@@ -65,6 +65,15 @@ defmodule SdmJavaArchive.ClassFileTest do
            ] = welcome.call_order
 
     assert Enum.sort(welcome.call_order) == welcome.calls
+
+    # The same entries in bytecode order, with lambda targets marked.
+    assert [
+             {:call, {"org.sdm.sample.owner.OwnerRepository", "findById", _}},
+             {:lambda, {_, "lambda$welcome$" <> _, _}},
+             {:call, {"java.util.Optional", "map", _}},
+             {:string, ""},
+             {:call, {"java.util.Optional", "orElse", _}}
+           ] = welcome.sequence
   end
 
   test "reads enum constants, arrays and parameter annotations" do

@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status (`ran`, `failed`, `skipped`, `excluded`, `not_applicable`), in the
   new required member `analyzers`. The configuration can disable an
   analyzer with `"enabled": false`.
+- `exposes` links found by a heuristic, such as those of functional
+  routes, carry `heuristic: true`.
 - The `spring` stereotype `xml_bean` for classes declared as beans in Spring
   XML files.
 - Keys of `template` and `resource_file` elements for files of a web

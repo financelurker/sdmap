@@ -207,7 +207,9 @@ There is at most one link of a type between two elements.
 A link found by a heuristic rather than read from the input carries the
 attribute `heuristic: true`. The `spring` analyzer's `renders` links are
 such links: a controller method renders a template if the template's view
-name appears as a string constant in the method.
+name appears as a string constant in the method. So are its `exposes`
+links of functional routes, read from the bytecode of the methods that
+declare them.
 
 A `calls` link may carry the attribute `order`, an integer: the rank of the
 call among the `calls` links from the same method, by the first place in

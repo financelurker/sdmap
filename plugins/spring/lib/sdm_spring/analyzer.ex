@@ -40,6 +40,7 @@ defmodule SdmSpring.Analyzer do
 
   New links: `injects` from a bean to the classes injected into it,
   `reads_config` from classes and methods to the keys they read, and
+  `exposes` links of functional routes (see `SdmSpring.Routes`) and
   `renders` from controller methods to templates whose view name appears
   as a string constant in the method (also in methods of beans that
   Spring XML declares as URL handlers). `renders` is a heuristic and its
@@ -67,7 +68,7 @@ defmodule SdmSpring.Analyzer do
 
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
-  alias SdmSpring.{Beans, Config, Java, Sql, War, Web, Yaml}
+  alias SdmSpring.{Beans, Config, Java, Routes, Sql, War, Web, Yaml}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -224,7 +225,8 @@ defmodule SdmSpring.Analyzer do
     {tables, table_warnings} = tables(java, files)
 
     classes = Java.classes(java)
-    endpoints = endpoints(java, classes)
+    {routes, route_warnings} = routes(java, archive, classes)
+    endpoints = endpoints(java, classes, routes)
     {jobs, job_links} = jobs(java, classes)
     {properties, config_links} = config(java, classes, files)
     injects = injects(java, classes)
@@ -239,11 +241,12 @@ defmodule SdmSpring.Analyzer do
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++ config_links ++ injects ++ renders ++ represents,
-      enrichments: enrichments(java, classes) ++ summary_enrichment(java, classes),
+      enrichments: enrichments(java, classes, endpoints) ++ summary_enrichment(java, classes),
       diagnostics:
         file_warnings ++
           table_warnings ++
           render_warnings ++
+          route_warnings ++
           summary_warnings(java, classes, endpoints) ++
           config_warnings(java, files) ++ war_warnings
     }
@@ -513,26 +516,83 @@ defmodule SdmSpring.Analyzer do
 
   ## Endpoints
 
-  defp endpoints(java, classes) do
-    for ep <- Web.endpoints(java, classes) do
-      key = ep.http_method <> " " <> ep.path
+  # Endpoints of request mappings, and of functional routes, whose
+  # `exposes` links are heuristic.
+  defp endpoints(java, classes, routes) do
+    mapped =
+      for ep <- Web.endpoints(java, classes), into: %{} do
+        {{ep.http_method, ep.path}, {ep, Enum.map(ep.handlers, &{&1, %{}})}}
+      end
 
-      element =
-        Element.new("http_endpoint", java.artifact.source, key,
-          name: key,
-          parent: java.artifact.id,
-          layers: ["spring"],
-          attributes:
-            compact(%{
-              "http_method" => ep.http_method,
-              "path" => ep.path,
-              "produces" => ep.produces,
-              "consumes" => ep.consumes
-            })
-        )
+    routed =
+      for {http, path, handler} <- routes,
+          reduce: mapped do
+        acc ->
+          path = Web.join(java.prefix, path)
+          ep = %{http_method: http, path: path, produces: [], consumes: []}
 
-      {element, for(h <- ep.handlers, do: Link.new("exposes", h.id, element.id))}
-    end
+          Map.update(acc, {http, path}, {ep, [{handler, %{"heuristic" => true}}]}, fn {ep, hs} ->
+            {ep, hs ++ [{handler, %{"heuristic" => true}}]}
+          end)
+      end
+
+    routed
+    |> Enum.sort_by(fn {{http, path}, _} -> {path, http} end)
+    |> Enum.map(fn {_, {ep, handlers}} -> endpoint(java, ep, handlers) end)
+  end
+
+  defp endpoint(java, ep, handlers) do
+    key = ep.http_method <> " " <> ep.path
+
+    element =
+      Element.new("http_endpoint", java.artifact.source, key,
+        name: key,
+        parent: java.artifact.id,
+        layers: ["spring"],
+        attributes:
+          compact(%{
+            "http_method" => ep.http_method,
+            "path" => ep.path,
+            "produces" => ep.produces,
+            "consumes" => ep.consumes
+          })
+      )
+
+    links =
+      handlers
+      |> Enum.uniq_by(fn {h, _} -> h.id end)
+      |> Enum.map(fn {h, attrs} -> Link.new("exposes", h.id, element.id, attrs) end)
+
+    {element, links}
+  end
+
+  ## Functional routes
+
+  defp routes(java, archive, classes) do
+    results =
+      for class <- classes,
+          routers = Enum.filter(Java.methods(java, class), &Routes.router?/1),
+          routers != [] do
+        entry = archive.prefix <> String.replace(class.key, ".", "/") <> ".class"
+
+        case parse_class(archive, entry) do
+          {:ok, parsed} ->
+            {:ok,
+             for(
+               m <- routers,
+               p <- parsed.methods,
+               "#{class.key}##{p.name}#{p.descriptor}" == m.key,
+               route <- Routes.routes(java, m, p),
+               do: route
+             )}
+
+          {:error, reason} ->
+            {:error,
+             warning(:invalid_class_file, "skipped a class file: #{reason}", archive, entry)}
+        end
+      end
+
+    {for({:ok, routes} <- results, r <- routes, do: r), for({:error, d} <- results, do: d)}
   end
 
   ## Jobs
@@ -751,9 +811,9 @@ defmodule SdmSpring.Analyzer do
 
   ## Enrichments
 
-  defp enrichments(java, classes) do
+  defp enrichments(java, classes, endpoints) do
     handler_ids =
-      for ep <- Web.endpoints(java, classes), h <- ep.handlers, into: MapSet.new(), do: h.id
+      for {_, links} <- endpoints, l <- links, into: MapSet.new(), do: l.from
 
     Enum.flat_map(classes, fn class ->
       stereotypes = Beans.stereotypes(java, class)

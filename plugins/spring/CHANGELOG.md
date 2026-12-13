@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Functional routes of Spring MVC and WebFlux, as a heuristic: in methods
+  returning a `RouterFunction`, `route(GET("/path"), handler::method)`,
+  `.andRoute(...)` and the builder's `GET("/path", handler::method)` give
+  `http_endpoint` elements with `exposes` links (`heuristic: true`) from
+  the handler method, or from the declaring method for inline lambdas.
 - In a WAR, the files of the web application outside `WEB-INF/classes/`,
   `WEB-INF/lib/` and `META-INF/` are found too, keyed by `/` and their path
   in the WAR: JSPs as `template` elements, whose view names come from the

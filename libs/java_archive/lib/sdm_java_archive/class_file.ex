@@ -13,6 +13,9 @@ defmodule SdmJavaArchive.ClassFile do
 
   A method's `calls` are sorted and without duplicates; `call_order` holds
   the same calls in the order of their first occurrence in the bytecode.
+  `sequence` holds the string constants, calls and lambda targets in
+  bytecode order, with repeats, up to #{10_000} entries; analyzers use it
+  to pair a call with the constants and method references before it.
 
   Class files are untrusted input: they are only parsed, never loaded. A
   malformed class file yields `{:error, reason}`, never an exception.
@@ -24,6 +27,7 @@ defmodule SdmJavaArchive.ClassFile do
   alias SdmJavaArchive.{Descriptor, ModifiedUtf8}
 
   @max_depth 32
+  @max_sequence 10_000
 
   @typedoc ~S(An annotation as JSON-compatible data: `%{"type" => ..., "values" => %{...}}`.)
   @type annotation :: map()
@@ -37,8 +41,18 @@ defmodule SdmJavaArchive.ClassFile do
           parameter_annotations: [[annotation()]],
           calls: [{String.t(), String.t(), String.t()}],
           call_order: [{String.t(), String.t(), String.t()}],
-          strings: [String.t()]
+          strings: [String.t()],
+          sequence: [sequence_entry()]
         }
+
+  @typedoc """
+  An entry of a method's `sequence`: a string constant, a call, or the
+  target of a lambda or method reference (`invokedynamic`).
+  """
+  @type sequence_entry ::
+          {:string, String.t()}
+          | {:call, {String.t(), String.t(), String.t()}}
+          | {:lambda, {String.t(), String.t(), String.t()}}
 
   @typedoc "A field."
   @type field :: %{
@@ -240,10 +254,10 @@ defmodule SdmJavaArchive.ClassFile do
   end
 
   defp method(m, pool, bootstrap) do
-    {calls, call_order, strings} =
+    {calls, call_order, strings, sequence} =
       case Map.fetch(m.attrs, "Code") do
         {:ok, code} -> code(code, pool, bootstrap)
-        :error -> {[], [], []}
+        :error -> {[], [], [], []}
       end
 
     %{
@@ -254,7 +268,8 @@ defmodule SdmJavaArchive.ClassFile do
       parameter_annotations: parameter_annotations(m.attrs, pool),
       calls: calls,
       call_order: call_order,
-      strings: strings
+      strings: strings,
+      sequence: sequence
     }
   end
 
@@ -425,39 +440,49 @@ defmodule SdmJavaArchive.ClassFile do
          pool,
          bootstrap
        ) do
-    # The scan collects calls last first.
-    {calls, strings} = scan(code, 0, code, pool, bootstrap, [], [])
+    # The scan collects entries last first.
+    {calls, strings, sequence} = scan(code, 0, pool, bootstrap, {[], [], []})
 
     {calls |> Enum.sort() |> Enum.dedup(), calls |> Enum.reverse() |> Enum.uniq(),
-     strings |> Enum.sort() |> Enum.dedup()}
+     strings |> Enum.sort() |> Enum.dedup(),
+     sequence |> Enum.reverse() |> Enum.take(@max_sequence)}
   end
 
-  defp scan(<<>>, _pc, _code, _pool, _bootstrap, calls, strings), do: {calls, strings}
+  defp scan(<<>>, _pc, _pool, _bootstrap, acc), do: acc
 
-  defp scan(<<op, _::binary>> = here, pc, code, pool, bootstrap, calls, strings) do
+  defp scan(<<op, _::binary>> = here, pc, pool, bootstrap, {calls, strings, seq}) do
     len = instruction_length(op, here, pc)
 
-    {calls, strings} =
+    acc =
       case here do
         <<op, i::16, _::binary>> when op in 0xB6..0xB9 ->
-          {[member_ref(pool, i) | calls], strings}
+          ref = member_ref(pool, i)
+          {[ref | calls], strings, [{:call, ref} | seq]}
 
         <<0xBA, i::16, _::binary>> ->
-          {Enum.reverse(lambda_targets(pool, i, bootstrap)) ++ calls, strings}
+          targets = Enum.reverse(lambda_targets(pool, i, bootstrap))
+          {targets ++ calls, strings, Enum.map(targets, &{:lambda, &1}) ++ seq}
 
         <<0x12, i, _::binary>> ->
-          {calls, string_constant(pool, i, strings)}
+          string(pool, i, {calls, strings, seq})
 
         <<0x13, i::16, _::binary>> ->
-          {calls, string_constant(pool, i, strings)}
+          string(pool, i, {calls, strings, seq})
 
         _ ->
-          {calls, strings}
+          {calls, strings, seq}
       end
 
     if len > byte_size(here), do: fail(:invalid_bytecode)
     rest = binary_part(here, len, byte_size(here) - len)
-    scan(rest, pc + len, code, pool, bootstrap, calls, strings)
+    scan(rest, pc + len, pool, bootstrap, acc)
+  end
+
+  defp string(pool, i, {calls, strings, seq}) do
+    case string_constant(pool, i, []) do
+      [s] -> {calls, [s | strings], [{:string, s} | seq]}
+      [] -> {calls, strings, seq}
+    end
   end
 
   defp lambda_targets(pool, i, bootstrap) do
