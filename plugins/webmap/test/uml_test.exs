@@ -95,6 +95,37 @@ defmodule SdmWebmap.UmlTest do
     assert Enum.sort(with_inner) == Enum.sort(Map.keys(diagrams))
   end
 
+  test "writes the interfaces of a component as ports of its root box" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+
+    endpoint =
+      public(
+        Element.new("http_endpoint", "s", "GET /x",
+          name: "GET /x",
+          parent: artifact.id,
+          layers: ["spring"]
+        )
+      )
+
+    files = files(%{base | elements: Enum.sort_by([endpoint | base.elements], & &1.id)})
+    {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
+    assert [root] = map["roots"]
+
+    assert [%{"kind" => "provided", "layers" => ["spring"], "label" => label} = port] =
+             root["ports"]
+
+    assert Enum.at(label, 3) == "HTTP API (1)"
+    assert [0, _] = port["at"]
+
+    # The port names the box that holds the endpoints.
+    {"diagram", [_, inner]} =
+      files |> List.keyfind("uml/d/#{root["h"]}.js", 0) |> elem(1) |> call()
+
+    assert Enum.any?(inner["boxes"], &(&1["h"] == port["h"] and &1["kind"] == "interface"))
+    refute Enum.any?(inner["boxes"], &Map.has_key?(&1, "ports"))
+  end
+
   test "numbers elements by their place in the search index" do
     files = files(input())
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()

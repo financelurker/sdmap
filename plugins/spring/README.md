@@ -20,7 +20,7 @@ What it finds:
 | Element or link | From |
 |---|---|
 | `http_endpoint`, `exposes` | `@Controller`/`@RestController` classes with `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, `@PatchMapping` |
-| `config_property`, `reads_config` | Keys (never values) in `application.properties` and `application-<profile>.properties` (also in `config/`), `@Value("${...}")`, `@ConfigurationProperties` |
+| `config_property`, `reads_config` | Keys (never values) in `application.properties`, `application-<profile>.properties` and their YAML forms (`.yml`, `.yaml`), also in `config/`; `@Value("${...}")`, `@ConfigurationProperties` |
 | `db_table` | `CREATE TABLE` in `schema.sql` and `schema-<platform>.sql` files (H2, MySQL/MariaDB, PostgreSQL) |
 | `template` | Files below `templates/` |
 | `scheduled_job`, `schedules` | `@Scheduled` and `@Schedules` |
@@ -30,10 +30,26 @@ What it finds:
 | Layer `spring`, attribute `spring` | Stereotypes of classes (`@Component`, `@Service`, `@Repository`, `@Controller`, `@Configuration`, Spring Data repositories, ...) and roles of methods (`handler`, `scheduled`, `bean`) |
 
 The artifact's own annotations that carry a Spring annotation (custom
-stereotypes) count as that annotation.
+stereotypes) count as that annotation. Of Spring's own composed
+annotations, `@AutoConfiguration`, `@SpringBootConfiguration` and
+`@TestConfiguration` count as `@Configuration`; `@Named` (JSR-330, `jakarta`
+and `javax`), `@ManagedBean` (JSR-250), `@JsonComponent`,
+`@JacksonComponent` and `@TestComponent` count as `@Component`.
 
-Not covered yet: YAML configuration, mappings inherited from interfaces or
-super classes, beans created only at runtime (auto-configuration,
+On the artifact, the attribute `spring` counts the bundled Spring
+libraries and the Spring classes. Only the artifact's own classes are
+analyzed (`BOOT-INF/classes/`, `WEB-INF/classes/` or the root of a plain
+JAR), not those of bundled libraries. If Spring is bundled but the
+artifact has no beans of its own besides the application class and no
+endpoints, as in multi-module builds whose code sits in module JARs below
+`BOOT-INF/lib/`, the analyzer warns (`no_own_spring_beans`) and names the
+bundled libraries of the artifact's own Maven group.
+
+Mappings are inherited from the artifact's own interfaces and super
+classes, as Spring does it, for example from interfaces generated from an
+OpenAPI description.
+
+Not covered yet: beans created only at runtime (auto-configuration,
 conditions), and files outside the classpath root of a WAR.
 
 Example analyzers in a project configuration:

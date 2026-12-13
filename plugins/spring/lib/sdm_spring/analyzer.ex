@@ -18,7 +18,8 @@ defmodule SdmSpring.Analyzer do
       declares (see `SdmSpring.Web`), with `exposes` links from the handler
       methods
     * `config_property` for each key defined in `application.properties`
-      or `application-<profile>.properties` (also under `config/`), or read
+      or `application-<profile>.properties`, or their YAML forms (`.yml`,
+      `.yaml`, read by `SdmSpring.Yaml`), also under `config/`, or read
       by `@Value` or a `@ConfigurationProperties` class. Only keys are
       recorded, never values.
     * `db_table` for each table created by a schema file (`schema.sql` or
@@ -36,7 +37,15 @@ defmodule SdmSpring.Analyzer do
 
   Enrichments: Spring classes (stereotypes, Spring Data repositories) and
   their handler, scheduled and `@Bean` methods get the layer `spring` and
-  an attribute `spring` with their `stereotypes` or `roles`.
+  an attribute `spring` with their `stereotypes` or `roles`. The artifact
+  gets an attribute `spring` with the number of bundled Spring `libraries`
+  and of Spring `classes`, if either is not zero.
+
+  Warning `no_own_spring_beans`: the artifact bundles Spring, but none of
+  its own classes is a bean other than the application class and it
+  declares no endpoint. Its code is then probably in bundled libraries,
+  which are not analyzed; the warning names those of the artifact's own
+  Maven group.
 
   ## Options
 
@@ -48,7 +57,7 @@ defmodule SdmSpring.Analyzer do
 
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
-  alias SdmSpring.{Beans, Config, Java, Sql, Web}
+  alias SdmSpring.{Beans, Config, Java, Sql, Web, Yaml}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -191,9 +200,109 @@ defmodule SdmSpring.Analyzer do
           resources ++ tables ++ Enum.map(endpoints, &elem(&1, 0)) ++ jobs ++ properties,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++ job_links ++ config_links ++ injects ++ renders,
-      enrichments: enrichments(java, classes),
-      diagnostics: file_warnings ++ table_warnings ++ render_warnings
+      enrichments: enrichments(java, classes) ++ summary_enrichment(java, classes),
+      diagnostics:
+        file_warnings ++
+          table_warnings ++
+          render_warnings ++
+          summary_warnings(java, classes, endpoints) ++ config_warnings(java, files)
     }
+  end
+
+  ## What the artifact shows of Spring
+
+  @max_candidates 10
+
+  # Spring libraries bundled with the artifact: Maven group
+  # `org.springframework` or below, or, without coordinates, a file name
+  # starting with `spring-`.
+  defp spring_libraries(java) do
+    for e <- Map.values(java.by_id),
+        e.type == "library",
+        e.parent == java.artifact.id,
+        spring_library?(e),
+        do: e
+  end
+
+  defp spring_library?(%{attributes: %{"group" => group}}),
+    do: group == "org.springframework" or String.starts_with?(group, "org.springframework.")
+
+  defp spring_library?(library),
+    do:
+      library.attributes
+      |> Map.get("path", "")
+      |> Path.basename()
+      |> String.starts_with?("spring-")
+
+  defp summary_enrichment(java, classes) do
+    libraries = length(spring_libraries(java))
+    spring_classes = Enum.count(classes, &(Beans.stereotypes(java, &1) != []))
+
+    if libraries == 0 and spring_classes == 0 do
+      []
+    else
+      [
+        Enrichment.new(java.artifact.id,
+          attributes: %{"spring" => %{"libraries" => libraries, "classes" => spring_classes}}
+        )
+      ]
+    end
+  end
+
+  # Spring is bundled, but none of the artifact's own classes is a bean
+  # other than the application class, and it declares no endpoint: its code
+  # is most likely in bundled libraries, which are not analyzed.
+  defp summary_warnings(java, classes, endpoints) do
+    own_beans? =
+      Enum.any?(classes, fn c -> Beans.stereotypes(java, c) -- ["application"] != [] end)
+
+    spring = spring_libraries(java)
+
+    if spring == [] or own_beans? or endpoints != [] do
+      []
+    else
+      [
+        Diagnostic.warning(
+          :no_own_spring_beans,
+          no_beans_message(length(spring), candidates(java)),
+          %{"source" => java.artifact.source, "item" => "artifact"}
+        )
+      ]
+    end
+  end
+
+  # Bundled libraries of the artifact's own Maven group, by key.
+  defp candidates(java) do
+    case java.artifact.attributes["group"] do
+      nil ->
+        []
+
+      group ->
+        for e <- Map.values(java.by_id),
+            e.type == "library",
+            e.parent == java.artifact.id,
+            e.attributes["group"] == group,
+            do: e
+    end
+    |> Enum.sort_by(& &1.key)
+    |> Enum.map(& &1.name)
+  end
+
+  defp no_beans_message(count, candidates) do
+    base =
+      "the artifact bundles #{count} Spring libraries, but none of its own classes is a " <>
+        "Spring bean other than the application class; its code is probably in bundled " <>
+        "libraries, which are not analyzed"
+
+    case candidates do
+      [] ->
+        base
+
+      list ->
+        {shown, rest} = Enum.split(list, @max_candidates)
+        more = if rest == [], do: "", else: " and #{length(rest)} more"
+        base <> " (of its own group: " <> Enum.join(shown, ", ") <> more <> ")"
+    end
   end
 
   # The files below the classpath root, without class files and Maven
@@ -356,7 +465,7 @@ defmodule SdmSpring.Analyzer do
     defined =
       for f <- files,
           {:ok, profile} <- [Config.config_file(f.path)],
-          key <- Properties.keys(f.content),
+          key <- elem(file_keys(f), 0),
           do: {key, f.entry, profile}
 
     file_keys = defined |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
@@ -386,6 +495,32 @@ defmodule SdmSpring.Analyzer do
     links = for {from, key} <- reads, do: Link.new("reads_config", from.id, properties[key].id)
     {properties |> Map.values() |> Enum.sort_by(& &1.key), links}
   end
+
+  # The keys a configuration file defines, and the lines of a YAML file
+  # that were skipped.
+  defp file_keys(f) do
+    if Path.extname(f.path) in [".yml", ".yaml"],
+      do: Yaml.keys(f.content),
+      else: {Properties.keys(f.content), []}
+  end
+
+  defp config_warnings(java, files) do
+    for f <- files,
+        {:ok, _profile} <- [Config.config_file(f.path)],
+        {line, reason} <- elem(file_keys(f), 1) do
+      Diagnostic.warning(
+        :skipped_yaml_line,
+        "skipped line #{line} of a YAML configuration file: #{yaml_reason(reason)}",
+        %{"source" => java.artifact.source, "item" => "artifact", "entry" => f.entry}
+      )
+    end
+  end
+
+  defp yaml_reason(:merge_key), do: "merge keys (<<) are not followed"
+  defp yaml_reason(:complex_key), do: "complex keys (?) are not supported"
+  defp yaml_reason(:tab_indent), do: "tabs are not allowed for indentation"
+  defp yaml_reason(:too_deep), do: "nested too deep"
+  defp yaml_reason(:unknown), do: "not a key"
 
   # {element, key} pairs: what the class and its methods read.
   defp class_reads(java, class, file_keys) do

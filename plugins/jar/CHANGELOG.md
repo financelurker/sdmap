@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The artifact's attribute `spring_boot_version`, from the manifest's
+  `Spring-Boot-Version`.
+
 - Connector `jar`: delivers a JAR file for the snapshot, checking a pinned
   `sha256:` revision.
 - Analyzer `jar`: reads plain, Spring Boot and WAR layouts; finds the

@@ -12,8 +12,16 @@ defmodule SdmSpring.Web do
   `@PutMapping`, `@DeleteMapping` or `@PatchMapping` declares one endpoint
   per combination of HTTP method and path, combined with the class's
   `@RequestMapping` paths. A mapping without HTTP method matches any; its
-  endpoints use the method `ANY`. Mappings inherited from interfaces or
-  super classes are not followed.
+  endpoints use the method `ANY`.
+
+  As in Spring, mappings are inherited: a controller's class-level
+  `@RequestMapping` may sit on one of its interfaces or super classes, and
+  a handler method's mapping on the method it implements or overrides
+  there (for example an interface generated from an OpenAPI description). A
+  handler inherited from a super class serves the controller's paths. The
+  method itself is the handler: the controller's own, or the nearest
+  inherited one that is not abstract. Only types of the artifact are
+  followed.
   """
 
   alias SdmSpring.Java
@@ -70,8 +78,8 @@ defmodule SdmSpring.Web do
       for class <- classes,
           controller?(java, class),
           base = class_mapping(java, class),
-          method <- Java.methods(java, class),
-          {http, path, produces, consumes} <- method_endpoints(java, method, base),
+          {method, annotations} <- handlers(java, class),
+          {http, path, produces, consumes} <- method_endpoints(java, annotations, base),
           do: {{http, path}, produces, consumes, method}
 
     found
@@ -89,8 +97,58 @@ defmodule SdmSpring.Web do
     |> Enum.sort_by(&{&1.path, &1.http_method})
   end
 
+  # The controller's handler methods, each with the annotations that map it:
+  # those of the nearest method with the same signature in the hierarchy
+  # that carries a mapping.
+  defp handlers(java, class) do
+    hierarchy = Java.hierarchy(java, class)
+    concrete = Java.super_classes(java, class)
+
+    signatures =
+      for type <- hierarchy,
+          m <- Java.methods(java, type),
+          candidate?(m),
+          uniq: true,
+          do: Java.signature(m)
+
+    for signature <- Enum.sort(signatures),
+        method = find_method(java, concrete, signature, &("abstract" not in access(&1))),
+        method != nil,
+        mapped = find_method(java, hierarchy, signature, &mapped?(java, &1)),
+        mapped != nil,
+        do: {method, Java.annotations(mapped)}
+  end
+
+  defp candidate?(method) do
+    name = Java.method_name(method)
+    access = access(method)
+
+    name not in ["<init>", "<clinit>"] and "static" not in access and "bridge" not in access and
+      "synthetic" not in access
+  end
+
+  defp access(method), do: Map.get(method.attributes, "access", [])
+
+  defp find_method(java, types, signature, keep?) do
+    Enum.find_value(types, fn type ->
+      Enum.find(Java.methods(java, type), &(Java.signature(&1) == signature and keep?.(&1)))
+    end)
+  end
+
+  defp mapped?(java, method) do
+    annotations = Java.annotations(method)
+
+    Enum.any?([@request_mapping | Map.keys(@shortcuts)], &Java.has?(java, annotations, &1))
+  end
+
   defp class_mapping(java, class) do
-    case Java.find(java, Java.annotations(class), @request_mapping) do
+    annotations =
+      java
+      |> Java.hierarchy(class)
+      |> Enum.map(&Java.annotations/1)
+      |> Enum.find([], &Java.has?(java, &1, @request_mapping))
+
+    case Java.find(java, annotations, @request_mapping) do
       [a | _] ->
         %{paths: paths(a), produces: strings(a, "produces"), consumes: strings(a, "consumes")}
 
@@ -99,9 +157,7 @@ defmodule SdmSpring.Web do
     end
   end
 
-  defp method_endpoints(java, method, base) do
-    annotations = Java.annotations(method)
-
+  defp method_endpoints(java, annotations, base) do
     mappings =
       Java.find(java, annotations, @request_mapping) |> Enum.map(&{&1, request_methods(&1)})
 
