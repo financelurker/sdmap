@@ -87,13 +87,13 @@ same snapshot, configuration, entry and options give the same text.
 `diagnose map` measures how smoothly the UML view of the built web map runs.
 It starts a headless Chromium, Chrome or Edge, opens the `webmap` output of
 the configuration offline, and drives it along random but repeatable paths:
-zoom with the mouse wheel, pinch, pan, jump to search entries, switch layers
+zoom with the mouse wheel, pinch, pan, jump to search entries, switch views
 and Fit. Then it prints, per path, how many animation frames were slower than
 34, 50 and 100 ms, and the ten slowest with the step and what was drawn:
 
 ```text
 sdm diagnose map: HeadlessChrome/131.0.6778.85, CPU slowdown 4, 60 steps per seed
-map: 6900 search entries, 2 layers
+map: 6900 search entries, 2 views
 frame times depend on the machine: compare runs on the same machine, not absolute values
 
 seed 7: 4210 frames, slower than 34 ms: 12, 50 ms: 5, 100 ms: 0, slowest 83 ms, page errors: 0

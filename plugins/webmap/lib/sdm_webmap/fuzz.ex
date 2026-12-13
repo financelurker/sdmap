@@ -10,7 +10,7 @@ defmodule SdmWebmap.Fuzz do
 
   A path is a number of steps, each one of: zoom in or out with the mouse
   wheel, pinch (wheel with Ctrl), pan (drag), jump to a search entry, switch
-  a layer off and on, or Fit. A seed picks the steps, the places and the
+  to one of the map's views, or Fit. A seed picks the steps, the places and the
   amounts, so the same seed walks the same path on every machine. Mouse
   input goes through the browser's input pipeline like a real mouse
   (`SdmWebmap.Fuzz.Browser`).
@@ -34,7 +34,7 @@ defmodule SdmWebmap.Fuzz do
 
   alias SdmWebmap.Fuzz.Browser
 
-  @actions ["wheel in", "wheel out", "pinch", "pan", "jump", "layer", "fit"]
+  @actions ["wheel in", "wheel out", "pinch", "pan", "jump", "view", "fit"]
 
   @typedoc "One measured animation frame."
   @type frame :: %{
@@ -68,7 +68,7 @@ defmodule SdmWebmap.Fuzz do
           steps: pos_integer(),
           slowdown: pos_integer(),
           entries: non_neg_integer() | nil,
-          layers: non_neg_integer() | nil,
+          views: non_neg_integer() | nil,
           runs: [run()]
         }
 
@@ -121,7 +121,7 @@ defmodule SdmWebmap.Fuzz do
            steps: steps,
            slowdown: slowdown,
            entries: info && info.entries,
-           layers: info && info.layers,
+           views: info && info.views,
            runs: runs
          }}
       after
@@ -206,8 +206,8 @@ defmodule SdmWebmap.Fuzz do
     browser = ok!(Browser.wait_for(browser, "SDM_UML.searchIndex() !== null", 120_000))
     {entries, browser} = value!(Browser.eval(browser, "SDM_UML.searchIndex().entries.length"))
 
-    {layers, browser} =
-      value!(Browser.eval(browser, "document.querySelectorAll('#uml-layers input').length"))
+    {views, browser} =
+      value!(Browser.eval(browser, "document.querySelectorAll('#uml-view-select option').length"))
 
     {[sx, sy, sw, sh], browser} =
       value!(
@@ -220,11 +220,11 @@ defmodule SdmWebmap.Fuzz do
     {fit, browser} = value!(Browser.eval(browser, "SDM_UML.stats().camera.k"))
     {_, browser} = value!(Browser.eval(browser, @recorder))
 
-    ctx = %{stage: {sx, sy, sw, sh}, fit: fit, entries: entries, layers: layers}
+    ctx = %{stage: {sx, sy, sw, sh}, fit: fit, entries: entries, views: views}
     rnd = start_seed(seed)
 
-    {browser, _rnd} =
-      Enum.reduce(1..steps//1, {browser, rnd}, fn _, {b, rnd} -> step(b, rnd, ctx) end)
+    {browser, _rnd, _ctx} =
+      Enum.reduce(1..steps//1, {browser, rnd, ctx}, fn _, {b, rnd, ctx} -> step(b, rnd, ctx) end)
 
     Process.sleep(1500)
 
@@ -232,7 +232,7 @@ defmodule SdmWebmap.Fuzz do
     {errors, browser} = value!(Browser.eval(browser, "window.__sdmErrors"))
     frames = Enum.map(raw, &frame(&1, fit))
 
-    {summary(seed, frames, errors), browser, %{entries: entries, layers: layers}}
+    {summary(seed, frames, errors), browser, %{entries: entries, views: views}}
   end
 
   defp file_url(path), do: "file://" <> URI.encode(path)
@@ -277,10 +277,16 @@ defmodule SdmWebmap.Fuzz do
     {ry, rnd} = next(rnd)
     x = sx + 50 + rx * (sw - 100)
     y = sy + 50 + ry * (sh - 100)
-    {browser, rnd} = act(action, browser, rnd, x, y, ctx)
+
+    {browser, rnd, ctx} =
+      case act(action, browser, rnd, x, y, ctx) do
+        {browser, rnd} -> {browser, rnd, ctx}
+        changed -> changed
+      end
+
     {rw, rnd} = next(rnd)
     Process.sleep(round(100 + rw * 400))
-    {browser, rnd}
+    {browser, rnd, ctx}
   end
 
   @doc false
@@ -292,7 +298,7 @@ defmodule SdmWebmap.Fuzz do
       r < 0.65 -> "pinch"
       r < 0.77 -> "pan"
       r < 0.87 -> "jump"
-      r < 0.93 -> "layer"
+      r < 0.93 -> "view"
       true -> "fit"
     end
   end
@@ -382,17 +388,25 @@ defmodule SdmWebmap.Fuzz do
     end
   end
 
-  defp act("layer", browser, rnd, _x, _y, ctx) do
-    {a, rnd} = next(rnd)
+  # The view is picked by its position in the selector, inside the page, so
+  # that its name never leaves it. A view has its own search index and Fit,
+  # so both are read again for the steps that follow.
+  defp act("view", browser, rnd, _x, _y, ctx) do
+    if ctx.views > 1 do
+      {a, rnd} = next(rnd)
 
-    if ctx.layers > 0 do
-      click =
-        "document.querySelectorAll('#uml-layers input')[#{floor(a * ctx.layers)}].click(), true"
+      script =
+        "new Promise(function (done) { " <>
+          "var o = document.querySelectorAll('#uml-view-select option')[#{floor(a * ctx.views)}]; " <>
+          "SDM_UML.switchView(o.value, function () { done(true); }); " <>
+          "setTimeout(function () { done(true); }, 10000); })"
 
-      {_, browser} = value!(Browser.eval(browser, click))
-      Process.sleep(200)
-      {_, browser} = value!(Browser.eval(browser, click))
-      {browser, rnd}
+      {_, browser} = value!(Browser.eval(browser, script, await: true))
+      {_, browser} = value!(Browser.eval(browser, "SDM_UML.loadSearch(), true"))
+      browser = ok!(Browser.wait_for(browser, "SDM_UML.searchIndex() !== null", 120_000))
+      {entries, browser} = value!(Browser.eval(browser, "SDM_UML.searchIndex().entries.length"))
+      {fit, browser} = value!(Browser.eval(browser, "SDM_UML.stats().camera.k"))
+      {browser, rnd, %{ctx | entries: entries, fit: fit}}
     else
       {browser, rnd}
     end
@@ -431,7 +445,7 @@ defmodule SdmWebmap.Fuzz do
   def format(report) do
     map =
       if report.entries,
-        do: "map: #{report.entries} search entries, #{report.layers} layers\n",
+        do: "map: #{report.entries} search entries, #{report.views} views\n",
         else: ""
 
     header =

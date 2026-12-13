@@ -49,13 +49,28 @@ defmodule SdmWebmap.BrowserFixturesTest do
     write(Path.join(dir, "large"), "Large map", elements, links)
   end
 
+  # The views are the defaults a core derives: code, and one per layer of
+  # representing elements (spring for the sample app).
   defp write(dir, name, elements, links) do
+    layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+    from = for %{type: "represents", from: f} <- links, into: MapSet.new(), do: f
+
+    shadowing =
+      elements
+      |> Enum.filter(&MapSet.member?(from, &1.id))
+      |> Enum.flat_map(& &1.layers)
+      |> Enum.uniq()
+      |> Enum.sort()
+
     input = %SdmSdk.Output.Input{
       name: name,
       sources: [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}],
       elements: Enum.sort_by(elements, & &1.id),
       links: Enum.sort_by(links, &Link.sort_key/1),
-      visibility_levels: ["public"]
+      visibility_levels: ["public"],
+      views:
+        [%{name: "code", layers: layers, shadow: false}] ++
+          for(l <- shadowing, do: %{name: l, layers: layers, shadow: true})
     }
 
     {:ok, files} = SdmWebmap.render(input, %{})

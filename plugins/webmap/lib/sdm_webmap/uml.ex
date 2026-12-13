@@ -7,13 +7,20 @@ defmodule SdmWebmap.Uml do
   `SdmUml.Layout`, split into one file per diagram so that the page loads
   only what is on screen.
 
-    * `uml/map.js`: the map's name, sources, layers, the root boxes and the
+    * `uml/map.js`: the map's name, sources, views, the root boxes and the
       text metrics of the layout
     * `uml/d/<box>.js`: the inner diagram of one box: its boxes (without
       their own inner diagrams), the edges between them, the details and
       links of the elements shown in it, and its Mermaid text
     * `uml/search.js`: the name, type, key and location of every element
       shown, loaded when the search or a link is first used
+
+  These files are written once per view of the map (see `SdmUml.View`):
+  for the first view in `uml/`, for each other one in `uml/v/<view>/`.
+  `map.js` lists all views with their folders, so the page can switch
+  between them. An element that represents another one, or is represented
+  by one, names its counterpart in the other views (`elsewhere`: view,
+  type, key and name), so the page can jump there.
 
   Each file is a script that hands its data to a function of the page
   (`SDM_UML.map`, `SDM_UML.diagram`, `SDM_UML.search`), because pages
@@ -34,6 +41,67 @@ defmodule SdmWebmap.Uml do
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmSdk.Output.Input.t(), [String.t()]) :: [{String.t(), iodata()}]
   def files(input, shown_attributes) do
+    views = views(input)
+    bases = for {v, i} <- Enum.with_index(views), do: {v.name, base(v, i)}
+    projected = for v <- views, do: {v, SdmUml.view(input.elements, input.links, v)}
+
+    shown_in =
+      for {v, {elements, _}} <- projected, into: %{}, do: {v.name, MapSet.new(elements, & &1.id)}
+
+    represents = for %{type: "represents"} = l <- input.links, do: l
+    by_id = Map.new(input.elements, &{&1.id, &1})
+
+    for {v, {elements, links}} <- projected do
+      others = %{
+        views: for({name, base} <- bases, do: %{"name" => name, "base" => base}),
+        view: v.name,
+        base: Map.new(bases)[v.name],
+        cross: cross(v.name, views, shown_in, represents, by_id)
+      }
+
+      view_files(%{input | elements: elements, links: links}, shown_attributes, others)
+    end
+    |> Enum.concat()
+  end
+
+  # Without views from the core (an older core), the code as it is.
+  defp views(%{views: []} = input) do
+    layers = input.elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+    [%{name: "code", layers: layers, shadow: false}]
+  end
+
+  defp views(input), do: input.views
+
+  # The first view's files are in uml/, the page loads its map.js; the
+  # others' in uml/v/<name>/.
+  defp base(_view, 0), do: "uml/"
+  defp base(view, _i), do: "uml/v/#{view.name}/"
+
+  # For the elements of this view that represent others or are represented,
+  # the counterpart in another view that shows it: element id → list of
+  # [view, type, key, name], by view order.
+  defp cross(name, views, shown_in, represents, by_id) do
+    here = shown_in[name]
+
+    pairs =
+      Enum.flat_map(represents, fn l -> [{l.from, l.to}, {l.to, l.from}] end)
+      |> Enum.filter(fn {id, other} ->
+        MapSet.member?(here, id) and Map.has_key?(by_id, other)
+      end)
+
+    for {id, other} <- pairs,
+        v <- views,
+        v.name != name,
+        MapSet.member?(shown_in[v.name], other),
+        not MapSet.member?(here, other) do
+      o = by_id[other]
+      {id, [v.name, o.type, o.key, o.name]}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {id, refs} -> {id, refs |> Enum.uniq() |> Enum.take(20)} end)
+  end
+
+  defp view_files(input, shown_attributes, others) do
     roots = SdmUml.diagrams(input.elements, input.links)
     layout = Layout.layout(roots)
     mermaid = roots |> SdmUml.mermaid() |> Map.new(&{&1.node, &1.text})
@@ -58,13 +126,15 @@ defmodule SdmWebmap.Uml do
       shown: shown_attributes,
       mermaid: mermaid,
       calls: calls(input.links, by_id, numbers),
-      entries: entries(input.elements, input.links, numbers)
+      entries: entries(input.elements, input.links, numbers),
+      cross: others.cross
     }
 
     map = %{
       "name" => input.name,
       "sources" => Enum.map(input.sources, &source/1),
-      "layers" => input.elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort(),
+      "views" => others.views,
+      "view" => others.view,
       "world" => [layout.width, layout.height],
       "metrics" => %{
         "font_size" => Layout.font_size(),
@@ -79,13 +149,16 @@ defmodule SdmWebmap.Uml do
 
     diagrams =
       for {%Box{inner: inner} = box, _chain} <- boxes, inner != nil do
-        {"uml/d/#{hashes[box.id]}.js", script("diagram", [hashes[box.id], diagram(box, ctx)])}
+        {"#{others.base}d/#{hashes[box.id]}.js",
+         script("diagram", [hashes[box.id], diagram(box, ctx)])}
       end
 
     search = search(by_id, numbers, locations)
 
-    [{"uml/map.js", script("map", [map])}, {"uml/search.js", script("search", [search])}] ++
-      Enum.sort(diagrams)
+    [
+      {"#{others.base}map.js", script("map", [map])},
+      {"#{others.base}search.js", script("search", [search])}
+    ] ++ Enum.sort(diagrams)
   end
 
   defp script(function, args) do
@@ -158,7 +231,10 @@ defmodule SdmWebmap.Uml do
   defp calls(links, by_id, numbers) do
     ordered = SdmUml.Sequence.calls(links)
 
-    for {from, _} <- ordered, Map.has_key?(numbers, from), into: %{} do
+    for {from, _} <- ordered,
+        Map.has_key?(numbers, from),
+        match?(%{type: "method"}, by_id[from]),
+        into: %{} do
       list =
         from
         |> visible_calls(ordered, by_id, numbers, [from])
@@ -189,7 +265,11 @@ defmodule SdmWebmap.Uml do
     end)
   end
 
-  defp class_number(%{parent: parent}, numbers) when is_binary(parent), do: numbers[parent]
+  # The lifeline of a method is its class; anything else (such as a bean
+  # that a call moved to in a view) is its own.
+  defp class_number(%{type: "method", parent: parent}, numbers) when is_binary(parent),
+    do: numbers[parent]
+
   defp class_number(_element, _numbers), do: nil
 
   # For each entry element (an HTTP endpoint, a scheduled job, …): the
@@ -205,6 +285,10 @@ defmodule SdmWebmap.Uml do
       &[numbers[&1.method.id], class_number(&1.method, numbers) || numbers[&1.method.id]]
     )
   end
+
+  # What the element represents, or is represented by, in another view.
+  defp with_cross(json, []), do: json
+  defp with_cross(json, refs), do: Map.put(json, "elsewhere", refs)
 
   defp with_entries(json, []), do: json
   defp with_entries(json, entries), do: Map.put(json, "entry", entries)
@@ -316,7 +400,8 @@ defmodule SdmWebmap.Uml do
          "links" => Map.get(ctx.links, n, [])
        }
        |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
-       |> with_entries(Map.get(ctx.entries, id, []))}
+       |> with_entries(Map.get(ctx.entries, id, []))
+       |> with_cross(Map.get(ctx.cross, id, []))}
     end
   end
 

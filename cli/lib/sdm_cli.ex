@@ -39,7 +39,7 @@ defmodule SdmCli do
 
   `diagnose map` measures how smoothly the UML view of the built web map
   runs: it drives a headless Chromium, Chrome or Edge along random but
-  repeatable paths (zoom, pinch, pan, jumps, layers, Fit) and prints frame
+  repeatable paths (zoom, pinch, pan, jumps, views, Fit) and prints frame
   times (see `SdmWebmap.Fuzz`). The map is the `webmap` output of the
   configuration; with several, `--output` picks one by its configured
   `path`. Each `--seed` is one path, default #{Enum.join(SdmWebmap.Fuzz.default_seeds(), ", ")};

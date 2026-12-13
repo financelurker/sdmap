@@ -34,7 +34,7 @@ defmodule SdmWebmap.FuzzTest do
     assert Fuzz.action(0.6, 0.0) == "pinch"
     assert Fuzz.action(0.7, 0.0) == "pan"
     assert Fuzz.action(0.8, 0.0) == "jump"
-    assert Fuzz.action(0.9, 0.0) == "layer"
+    assert Fuzz.action(0.9, 0.0) == "view"
     assert Fuzz.action(0.95, 0.0) == "fit"
   end
 
@@ -61,13 +61,13 @@ defmodule SdmWebmap.FuzzTest do
       steps: 4,
       slowdown: 4,
       entries: 12,
-      layers: 2,
+      views: 2,
       runs: [run, %{seed: 21, error: :timeout}]
     }
 
     assert Fuzz.format(report) == """
            sdm diagnose map: HeadlessChrome/1.2.3, CPU slowdown 4, 4 steps per seed
-           map: 12 search entries, 2 layers
+           map: 12 search entries, 2 views
            frame times depend on the machine: compare runs on the same machine, not absolute values
 
            seed 7: 4 frames, slower than 34 ms: 3, 50 ms: 2, 100 ms: 1, slowest 120 ms, page errors: 0
@@ -87,7 +87,7 @@ defmodule SdmWebmap.FuzzTest do
       steps: 1,
       slowdown: 1,
       entries: nil,
-      layers: nil,
+      views: nil,
       runs: []
     }
 

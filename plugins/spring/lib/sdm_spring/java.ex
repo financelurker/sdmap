@@ -6,9 +6,14 @@ defmodule SdmSpring.Java do
   An index over the Java elements of one artifact, as the `jar` analyzer
   found them, with helpers to read their annotations.
 
+  Classes that the `sdm_map` analyzer bundled from the maps of the
+  artifact's modules serve as super types, annotation classes and injected
+  types, so that a controller can inherit mappings from an interface in a
+  module; endpoints and beans still come from the artifact's own classes.
+
   Annotations are matched by their class name. An annotation class of the
-  artifact itself that is annotated with a Spring annotation counts as that
-  annotation too (a meta-annotation, such as a custom `@Service`-like
+  artifact itself (or of a bundled module) that is annotated with a Spring
+  annotation counts as that annotation too (a meta-annotation, such as a custom `@Service`-like
   stereotype), through any number of levels.
 
   Spring itself is not analyzed, so the meta-annotations of Spring's own
@@ -40,24 +45,39 @@ defmodule SdmSpring.Java do
     "org.springframework.boot.test.context.TestComponent" => [@component]
   }
 
-  @enforce_keys [:artifact, :classes, :methods_of, :by_id]
-  defstruct [:artifact, :classes, :methods_of, :by_id]
+  @enforce_keys [:artifact, :classes, :types, :methods_of, :by_id]
+  defstruct [:artifact, :classes, :types, :methods_of, :by_id]
 
+  @typedoc """
+  * `classes`: the artifact's own classes, by name
+  * `types`: those and the classes bundled from referenced maps of its
+    modules (own classes win on equal names), by name, for looking up
+    super types, annotation classes and injected types
+  * `methods_of`: the methods of both, by class id
+  * `by_id`: the artifact's own elements
+  """
   @type t :: %__MODULE__{
           artifact: Element.t(),
           classes: %{String.t() => Element.t()},
+          types: %{String.t() => Element.t()},
           methods_of: %{SdmSpec.Id.t() => [Element.t()]},
           by_id: %{SdmSpec.Id.t() => Element.t()}
         }
 
-  @doc "Indexes the elements below `artifact`, from the elements of the map."
+  @doc """
+  Indexes the elements below `artifact`, from the elements of the map: its
+  own, and those that the `sdm_map` analyzer bundled below its libraries
+  from the maps of its modules.
+  """
   @spec index(Element.t(), [Element.t()]) :: t()
   def index(artifact, elements) do
     own = for e <- elements, e.source == artifact.source, do: e
+    bundled = bundled(artifact, elements)
     classes = for e <- own, e.type == "class", into: %{}, do: {e.key, e}
+    bundled_classes = for e <- bundled, e.type == "class", into: %{}, do: {e.key, e}
 
     methods_of =
-      own
+      (own ++ bundled)
       |> Enum.filter(&(&1.type == "method"))
       |> Enum.group_by(& &1.parent)
       |> Map.new(fn {parent, methods} -> {parent, Enum.sort_by(methods, & &1.key)} end)
@@ -65,9 +85,24 @@ defmodule SdmSpring.Java do
     %__MODULE__{
       artifact: artifact,
       classes: classes,
+      types: Map.merge(bundled_classes, classes),
       methods_of: methods_of,
       by_id: Map.new(own, &{&1.id, &1})
     }
+  end
+
+  # Elements of other sources below the artifact that carry the attribute
+  # `origin`: what was bundled from referenced maps.
+  defp bundled(artifact, elements) do
+    children = Enum.group_by(elements, & &1.parent)
+
+    artifact.id
+    |> descendants(children, [])
+    |> Enum.filter(&(&1.source != artifact.source and Map.has_key?(&1.attributes, "origin")))
+  end
+
+  defp descendants(id, children, acc) do
+    Enum.reduce(Map.get(children, id, []), acc, &descendants(&1.id, children, [&1 | &2]))
   end
 
   @doc """
@@ -82,10 +117,10 @@ defmodule SdmSpring.Java do
   def classes(java), do: java.classes |> Map.values() |> Enum.sort_by(& &1.key)
 
   @doc """
-  The class and its super types that belong to the artifact, each once:
-  the class, then its interfaces (each followed by its own super types),
-  then its super class (followed by its own). Types outside the artifact
-  are left out, and so are their super types.
+  The class and its super types that belong to the artifact or to a
+  bundled module, each once: the class, then its interfaces (each followed
+  by its own super types), then its super class (followed by its own).
+  Other types are left out, and so are their super types.
   """
   @spec hierarchy(t(), Element.t()) :: [Element.t()]
   def hierarchy(java, class) do
@@ -101,7 +136,7 @@ defmodule SdmSpring.Java do
         Map.get(class.attributes, "interfaces", []) ++ List.wrap(class.attributes["super"])
 
       parents
-      |> Enum.map(&java.classes[&1])
+      |> Enum.map(&java.types[&1])
       |> Enum.reject(&is_nil/1)
       |> Enum.reduce({[class | acc], Map.put(seen, class.key, true)}, &visit(java, &1, &2))
     end
@@ -115,7 +150,7 @@ defmodule SdmSpring.Java do
     if Map.has_key?(seen, class.key) do
       []
     else
-      case java.classes[class.attributes["super"]] do
+      case java.types[class.attributes["super"]] do
         nil -> [class]
         parent -> [class | super_classes(java, parent, Map.put(seen, class.key, true))]
       end
@@ -160,7 +195,7 @@ defmodule SdmSpring.Java do
         Map.has_key?(seen, a["type"]) ->
           []
 
-        class = java.classes[a["type"]] ->
+        class = java.types[a["type"]] ->
           find(java, annotations(class), type, Map.put(seen, a["type"], true))
 
         meta = @spring_meta[a["type"]] ->

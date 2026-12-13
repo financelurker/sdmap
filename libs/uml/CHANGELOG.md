@@ -12,13 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- Components (such as Spring beans) are left out of the UML view for now;
-  the classes they represent are shown in the code.
-
 ### Added
 
+- `SdmUml.View` (and `SdmUml.view/3`): the map as a view shows it, with
+  components in place of what they represent and their links moved to
+  them. Components are framed by stereotype: Web, Services, Persistence,
+  Setup, Components.
 - `SdmUml.Sequence` and `SdmUml.sequences/3`: sequence diagrams of the
   map's entry points (methods of `exposes` and `schedules` links) from its
   `calls` links, in their `order`, a given number of levels deep, with

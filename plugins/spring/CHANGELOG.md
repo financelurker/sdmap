@@ -43,3 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The analyzer applies when the JAR shows Spring (a Spring Boot version, a
   bundled Spring library or an annotation from `org.springframework`), so
   it starts without being listed in the configuration.
+- Super types, annotation classes and injected types are also looked up
+  among classes that the `sdm_map` analyzer bundled from the maps of the
+  artifact's modules, so a controller inherits mappings from an interface
+  in a module.

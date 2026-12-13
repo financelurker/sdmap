@@ -592,7 +592,7 @@ defmodule SdmSpring.Analyzer do
     for class <- classes,
         Beans.stereotypes(java, class) != [],
         type <- Beans.injected_types(java, class),
-        target = java.classes[type],
+        target = java.types[type],
         target != nil and target.id != class.id,
         do: Link.new("injects", class.id, target.id)
   end

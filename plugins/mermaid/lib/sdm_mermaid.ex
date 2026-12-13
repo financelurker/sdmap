@@ -28,10 +28,22 @@ defmodule SdmMermaid do
   HTML is escaped. The map is already filtered to the output's
   `max_visibility`, so the diagrams show nothing beyond it.
 
+  ## Views
+
+  The diagrams are drawn once per view of the map (see the specification's
+  `configuration.md`), each projected by `SdmUml.View`: for a Spring
+  application by default `code` (the classes as they are) and `spring`
+  (beans in place of their classes, framed by stereotype). With a single
+  view the files are as described above; with several, each diagram's
+  heading starts with its view, and its file is
+  `diagrams/<view>/<name>-<id>.mmd`. Sequence diagrams are written once.
+
   ## Options
 
     * `sequence_depth`: how many levels of calls the sequence diagrams show
       below the entry method, an integer from 1 to #{20}; default 1.
+    * `views`: the names of the views to draw, in this order; default all.
+      A name that is not a view of the map is an error.
   """
 
   @behaviour SdmSdk.Output
@@ -59,21 +71,78 @@ defmodule SdmMermaid do
   defp option_error("sequence_depth", _),
     do: "must be an integer from 1 to #{@max_depth}"
 
+  defp option_error("views", [_ | _] = names) do
+    cond do
+      not Enum.all?(names, &(is_binary(&1) and &1 =~ ~r/\A[a-z][a-z0-9_-]{0,63}\z/)) ->
+        "must be a list of view names"
+
+      Enum.uniq(names) != names ->
+        "must not name a view twice"
+
+      true ->
+        nil
+    end
+  end
+
+  defp option_error("views", _), do: "must be a non-empty list of view names"
+
   defp option_error(_key, _value), do: "is not an option of the mermaid output"
 
   @impl true
   def render(input, options) do
     depth = Map.get(options, "sequence_depth", 1)
 
-    diagrams =
-      input.elements
-      |> SdmUml.diagrams(input.links)
-      |> SdmUml.mermaid()
-      |> Enum.concat(SdmUml.sequences(input.elements, input.links, depth))
-      |> Enum.map(&Map.put(&1, :file, file_name(&1)))
+    with {:ok, views} <- views(input, options["views"]) do
+      single? = length(views) == 1
 
-    files = for d <- diagrams, do: {d.file, d.text}
-    {:ok, [{"README.md", readme(input, diagrams)} | Enum.sort(files)]}
+      diagrams =
+        views
+        |> Enum.flat_map(&view_diagrams(input, &1, single?))
+        |> Enum.concat(SdmUml.sequences(input.elements, input.links, depth))
+        |> Enum.map(&Map.put(&1, :file, file_name(&1)))
+
+      files = for d <- diagrams, do: {d.file, d.text}
+      {:ok, [{"README.md", readme(input, diagrams)} | Enum.sort(files)]}
+    end
+  end
+
+  # Without views from the core (an older core), the code as it is.
+  defp views(%{views: []} = input, nil) do
+    layers = input.elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+    {:ok, [%{name: "code", layers: layers, shadow: false}]}
+  end
+
+  defp views(input, nil), do: {:ok, input.views}
+
+  defp views(input, names) do
+    by_name = Map.new(input.views, &{&1.name, &1})
+
+    case Enum.reject(names, &Map.has_key?(by_name, &1)) do
+      [] ->
+        {:ok, Enum.map(names, &by_name[&1])}
+
+      unknown ->
+        {:error,
+         SdmSdk.Diagnostic.error(
+           :unknown_view,
+           "option views names #{Enum.join(unknown, ", ")}, which the map has no view of",
+           %{"pointer" => "/options/views"}
+         )}
+    end
+  end
+
+  defp view_diagrams(input, view, single?) do
+    {elements, links} = SdmUml.view(input.elements, input.links, view)
+    diagrams = elements |> SdmUml.diagrams(links) |> SdmUml.mermaid()
+
+    if single?,
+      do: diagrams,
+      else:
+        for(
+          d <- diagrams,
+          do: %{d | node: view.name <> "/" <> d.node, path: [view.name | d.path]}
+        )
+        |> Enum.map(&Map.put(&1, :dir, view.name))
   end
 
   @slug_length 60
@@ -89,7 +158,8 @@ defmodule SdmMermaid do
       |> String.trim_trailing("-")
 
     id = binary_part(SdmSpec.Id.digest(diagram.node), 0, 12)
-    if slug == "", do: "diagrams/#{id}.mmd", else: "diagrams/#{slug}-#{id}.mmd"
+    dir = if view = diagram[:dir], do: "diagrams/#{view}/", else: "diagrams/"
+    if slug == "", do: "#{dir}#{id}.mmd", else: "#{dir}#{slug}-#{id}.mmd"
   end
 
   defp readme(input, diagrams) do
