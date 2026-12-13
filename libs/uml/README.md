@@ -13,7 +13,7 @@ plugin: it has no connector, analyzer or output of its own.
 |---|---|
 | `SdmUml.Build` | Turns a map's elements and links into nested diagrams: a component per artifact with its HTTP API, code, database, configuration, templates, jobs, files and libraries; a package diagram of the code; a class diagram per package |
 | `SdmUml.Node`, `SdmUml.Member`, `SdmUml.Edge` | The diagram model: boxes that nest, their attributes and operations, and the relationships between siblings |
-| `SdmUml.Layout` | Lays out the nested diagrams in integer units: each inner diagram drawn at 1/4 of the size of the box around it, boxes in layers with edges routed around them, text measured in monospace columns and shortened with "…" where it does not fit |
+| `SdmUml.Layout` | Lays out the nested diagrams in integer units: each inner diagram drawn at 1/4 of the size of the box around it, boxes in layers with edges routed around them (a package diagram of more than 40 packages as a nearly square grid by dependency layer, its edges kept as relations of each box instead of routed), text measured in monospace columns and shortened with "…" where it does not fit |
 | `SdmUml.Layout.Box`, `SdmUml.Layout.Line`, `SdmUml.Layout.Path` | The laid-out boxes, lines of text and edges that outputs draw |
 | `SdmUml.Mermaid` | Writes each diagram as Mermaid text: `classDiagram` for classes and tables, `flowchart` as an approximation of component and package diagrams |
 

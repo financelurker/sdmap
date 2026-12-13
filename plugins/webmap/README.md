@@ -22,6 +22,10 @@ diagram per package, down to the members of each class.
 - **Select** a box or a member to see where it sits, its details and its
   links in and out; links to what is on screen are drawn as lines.
   Following a link or a search result flies to that element.
+- **Large package diagrams:** more than 40 packages are laid out as a
+  nearly square grid by dependency layer and draw no edges, which would be
+  unreadable at that number. Selecting a package draws arrows to the
+  packages it uses and that use it, and lists both in the details panel.
 - **Mermaid:** a selected diagram shows its Mermaid text, to copy into other
   documents.
 

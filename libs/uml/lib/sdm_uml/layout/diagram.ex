@@ -28,6 +28,14 @@ defmodule SdmUml.Layout.Diagram do
   box, so it never crosses another box. Boxes without edges follow in rows
   below.
 
+  With `grid: true`, a diagram of more than 40 boxes with edges, such as
+  the package diagram of a large JAR, would put hundreds of boxes side by side in one
+  layer and draw hundreds of long edges across them. It is laid out as a
+  grid instead: the boxes in the order of their layers (as computed above,
+  then in the given order), in rows about four thirds as wide as high, and
+  no edge is routed (`grid: true`, `paths: []`); viewers show the edges of
+  a selected box.
+
   Everything is integer arithmetic on the given order, so the result is a
   function of its input.
   """
@@ -36,6 +44,7 @@ defmodule SdmUml.Layout.Diagram do
   @placement_rounds 2
   @dummy_width 20
   @label_rows 3
+  @grid_threshold 40
 
   @typedoc "A box to place: id, width, height."
   @type box :: {term(), pos_integer(), pos_integer()}
@@ -49,17 +58,29 @@ defmodule SdmUml.Layout.Diagram do
           positions: %{term() => point()},
           paths: [%{points: [point()], label_at: point()}],
           width: non_neg_integer(),
-          height: non_neg_integer()
+          height: non_neg_integer(),
+          grid: boolean()
         }
+
+  @doc "Above this number of boxes, a diagram with edges is laid out as a grid."
+  @spec grid_threshold() :: pos_integer()
+  def grid_threshold, do: @grid_threshold
 
   @doc """
   Places the boxes and routes the edges, with `gap` the horizontal space
   between boxes and `layer_gap` the vertical space between layers and rows.
+  `grid: true` allows the grid for many boxes (see above).
   Paths are in the order of `edges`, each from the source to the target.
   Edges must join two different boxes of the list.
   """
-  @spec arrange([box()], [edge()], pos_integer(), pos_integer()) :: result()
-  def arrange(boxes, edges, gap, layer_gap) do
+  @spec arrange([box()], [edge()], pos_integer(), pos_integer(), keyword()) :: result()
+  def arrange(boxes, edges, gap, layer_gap, opts \\ []) do
+    if Keyword.get(opts, :grid, false) and length(boxes) > @grid_threshold and edges != [],
+      do: grid(boxes, edges, gap, layer_gap),
+      else: layered_and_rows(boxes, edges, gap, layer_gap)
+  end
+
+  defp layered_and_rows(boxes, edges, gap, layer_gap) do
     sizes = Map.new(boxes, fn {id, w, h} -> {id, {w, h}} end)
     connected = edges |> Enum.flat_map(fn {a, b} -> [a, b] end) |> MapSet.new()
     {linked, loose} = Enum.split_with(boxes, fn {id, _, _} -> MapSet.member?(connected, id) end)
@@ -79,8 +100,35 @@ defmodule SdmUml.Layout.Diagram do
       positions: positions,
       paths: layered.paths,
       width: max(layered.width, rows_w),
-      height: if(loose == [], do: layered.height, else: top + rows_h)
+      height: if(loose == [], do: layered.height, else: top + rows_h),
+      grid: false
     }
+  end
+
+  ## Grid of many boxes
+
+  defp grid(boxes, edges, gap, row_gap) do
+    ids = Enum.map(boxes, &elem(&1, 0))
+    index = ids |> Enum.with_index() |> Map.new()
+    connected = edges |> Enum.flat_map(fn {a, b} -> [a, b] end) |> MapSet.new()
+    linked = Enum.filter(ids, &MapSet.member?(connected, &1))
+    dag = acyclic(linked, Enum.with_index(edges), index)
+    layer = layers(linked, dag)
+    loose_layer = (layer |> Map.values() |> Enum.max(fn -> -1 end)) + 1
+
+    ordered =
+      Enum.sort_by(boxes, fn {id, _, _} -> {Map.get(layer, id, loose_layer), index[id]} end)
+
+    {placed, w, h} = rows(ordered, grid_width(boxes), gap, row_gap)
+    %{positions: Map.new(placed), paths: [], width: w, height: h, grid: true}
+  end
+
+  # About four thirds as wide as high for the boxes' total area, counting
+  # the gaps around each box.
+  defp grid_width(boxes) do
+    area = boxes |> Enum.map(fn {_, w, h} -> w * h end) |> Enum.sum()
+    widest = boxes |> Enum.map(fn {_, w, _} -> w end) |> Enum.max()
+    max(widest, isqrt(div(area * 4 * 2, 3)))
   end
 
   ## Rows of boxes without edges

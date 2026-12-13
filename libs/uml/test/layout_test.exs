@@ -9,7 +9,7 @@ defmodule SdmUml.LayoutTest do
 
   alias SdmSpec.CanonicalJson
   alias SdmUml.{Edge, Layout, Member, Node}
-  alias SdmUml.Layout.{Box, Line, Path, Text}
+  alias SdmUml.Layout.{Box, Diagram, Line, Path, Text}
 
   doctest SdmUml.Layout.Text
 
@@ -281,6 +281,69 @@ defmodule SdmUml.LayoutTest do
     assert [%Path{from: "a", to: "b", label: nil}] = box.paths
     [a, b] = box.children
     assert a.y > b.y, "the target of an edge is above its source"
+  end
+
+  test "lays out a diagram of many boxes as a grid without routed edges" do
+    n = Diagram.grid_threshold() + 60
+
+    children =
+      for i <- 1..n, do: %Node{id: "c#{i}", kind: :package, name: "p#{i}", element: "c#{i}"}
+
+    # Package i uses i/2 and i/3, as in a large code base; 7 and 11 use each
+    # other, a cycle.
+    edges =
+      for i <- 2..n, j <- Enum.uniq([div(i, 2), div(i, 3)]), j >= 1, j != i do
+        %Edge{from: "c#{i}", to: "c#{j}", kind: :dependency}
+      end ++
+        [
+          %Edge{from: "c7", to: "c11", kind: :dependency},
+          %Edge{from: "c11", to: "c7", kind: :dependency}
+        ]
+
+    parent = %Node{id: "code", kind: :package, name: "Code", children: children, edges: edges}
+    %Layout{boxes: [box]} = layout = Layout.layout([parent])
+
+    assert box.paths == []
+    assert length(box.relations) == length(edges)
+    assert Enum.all?(box.relations, &(&1.points == [] and &1.label == nil))
+    assert Enum.map(box.relations, &{&1.from, &1.to}) == Enum.map(edges, &{&1.from, &1.to})
+
+    # Nearly square, and what a box uses comes before it: above, or earlier
+    # in the same row (except along the cycle).
+    assert box.inner.w * 10 <= box.inner.h * 30 and box.inner.h * 10 <= box.inner.w * 30
+    at = Map.new(box.children, &{&1.id, {&1.y, &1.x}})
+
+    for %Path{from: from, to: to} <- box.relations, Enum.sort([from, to]) != ["c11", "c7"] do
+      assert at[to] < at[from], "#{to} comes before #{from}"
+    end
+
+    check_layout(layout)
+  end
+
+  test "keeps routing the edges of a large class diagram" do
+    n = Diagram.grid_threshold() + 10
+
+    children =
+      for i <- 1..n, do: %Node{id: "c#{i}", kind: :class, name: "C#{i}", element: "c#{i}"}
+
+    edges = for i <- 2..n, do: %Edge{from: "c#{i}", to: "c#{div(i, 2)}", kind: :dependency}
+    parent = %Node{id: "p", kind: :package, name: "p", children: children, edges: edges}
+    %Layout{boxes: [box]} = Layout.layout([parent])
+    assert length(box.paths) == length(edges)
+    assert box.relations == []
+  end
+
+  test "keeps routing edges up to the grid threshold" do
+    n = Diagram.grid_threshold()
+
+    children =
+      for i <- 1..n, do: %Node{id: "c#{i}", kind: :package, name: "p#{i}", element: "c#{i}"}
+
+    edges = for i <- 2..n, do: %Edge{from: "c#{i}", to: "c1", kind: :dependency}
+    parent = %Node{id: "code", kind: :package, name: "Code", children: children, edges: edges}
+    %Layout{boxes: [box]} = Layout.layout([parent])
+    assert length(box.paths) == length(edges)
+    assert box.relations == []
   end
 
   ## Random diagrams

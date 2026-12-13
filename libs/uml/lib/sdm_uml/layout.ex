@@ -133,11 +133,19 @@ defmodule SdmUml.Layout do
         Enum.map(children, &{&1.id, &1.w, &1.h}),
         Enum.map(node.edges, &{&1.from, &1.to}),
         @gap,
-        @layer_gap
+        @layer_gap,
+        # Only a diagram of packages becomes a grid: class diagrams keep
+        # their relationships drawn.
+        grid: Enum.all?(node.children, &(&1.kind == :package))
       )
 
-    paths =
-      node.edges |> Enum.zip(arranged.paths) |> Enum.map(fn {%Edge{} = e, p} -> path(e, p) end)
+    {paths, relations} =
+      if arranged.grid,
+        do: {[], Enum.map(node.edges, &relation/1)},
+        else:
+          {node.edges
+           |> Enum.zip(arranged.paths)
+           |> Enum.map(fn {%Edge{} = e, p} -> path(e, p) end), []}
 
     # Labels may reach past the boxes: widen the diagram to hold them.
     labels = for %Path{label: %Line{} = l} <- paths, do: l
@@ -176,9 +184,13 @@ defmodule SdmUml.Layout do
         scale: @scale
       },
       children: children,
-      paths: paths
+      paths: paths,
+      relations: relations
     }
   end
+
+  defp relation(%Edge{} = e),
+    do: %Path{from: e.from, to: e.to, kind: e.kind, heuristic: e.heuristic, points: []}
 
   defp shift_path(%Path{} = p, dx, dy) do
     %{

@@ -153,6 +153,7 @@ defmodule SdmWebmap.Uml do
     %{
       "boxes" => Enum.map(box.children, &box_json(&1, ctx)),
       "paths" => Enum.map(box.paths, &path_json(&1, ctx.hashes)),
+      "relations" => Enum.map(box.relations, &relation_json(&1, ctx.hashes)),
       "mermaid" => Map.get(ctx.mermaid, box.id),
       "elements" => elements(box.children, ctx),
       "children_mermaid" => leaf_mermaid(box.children, ctx)
@@ -200,6 +201,10 @@ defmodule SdmWebmap.Uml do
       p.label && line_json(p.label, %{})
     ]
   end
+
+  # An edge of a diagram laid out as a grid, drawn only for a selected box.
+  defp relation_json(%Path{} = p, hashes),
+    do: [hashes[p.from], hashes[p.to], Atom.to_string(p.kind), if(p.heuristic, do: 1, else: 0)]
 
   # Details and links of the elements of these boxes and of their member
   # lines, by element number.

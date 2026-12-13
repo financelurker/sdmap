@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and scale the drawn picture and redraw only now and then, so large maps
   stay fast. Inner diagrams show as soon as their boxes can be made out,
   with a placeholder while they load.
+- Package diagrams of more than 40 packages show as a grid without edges;
+  a selected package gets arrows to the packages it uses and that use it,
+  and the details panel lists both. Inner diagrams waiting to load fill in
+  from the middle of the screen outwards.
 - The tile view stays available through a switch and loads only when used.
 - Browser tests (Playwright, test-only) that check the UML view renders
   cleanly, including a map of 20,000 classes.

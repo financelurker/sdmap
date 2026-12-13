@@ -199,6 +199,34 @@ test.describe("hostile", () => {
 test.describe("large", () => {
   test.skip(!maps.includes("large"), "no large map");
 
+  test("shows the relations of a package selected in the grid", async ({ page }) => {
+    const errors = await open(page, "large");
+
+    // The 400 packages form a grid that draws no edges by itself.
+    expect(await page.locator("#uml g.inner > path, #uml g.inner > g.edge").count()).toBe(0);
+
+    // Package p10 uses p5 and is used by p20 and p21 (see the fixture).
+    await page.fill("#uml-search", "com.example.p10");
+    await page.locator("#uml-results li", { hasText: /com\.example\.p10(?!\d)/ }).first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("com.example.p10");
+    await expect(page.locator("#uml line.relation.out")).toHaveCount(1);
+    await expect(page.locator("#uml line.relation.in")).toHaveCount(2);
+    await expect(page.locator("#uml-panel h3", { hasText: "Uses (1)" })).toHaveCount(1);
+    await expect(page.locator("#uml-panel h3", { hasText: "Used by (2)" })).toHaveCount(1);
+    await expect(page.locator("#uml-panel a.jump", { hasText: "com.example.p5" })).toHaveCount(1);
+    await expectClean(page, "package selected in the grid");
+    await shot(page, "large", "2-relations");
+
+    // A jump goes to the package at the other end.
+    await page.locator("#uml-panel a.jump", { hasText: "com.example.p5" }).click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("com.example.p5");
+    await expect(page.locator("#uml line.relation.in")).toHaveCount(2);
+
+    expect(errors).toEqual([]);
+  });
+
   test("keeps only a bounded part of a huge map", async ({ page }) => {
     const errors = await open(page, "large");
     const nodes = () => page.evaluate(() => document.querySelectorAll("#uml *").length);
@@ -208,16 +236,20 @@ test.describe("large", () => {
     expect(await page.evaluate(() => SDM_UML.stats().diagrams)).toBeLessThanOrEqual(3);
     expect(await nodes()).toBeLessThan(MAX_SVG_NODES);
 
-    // Zoomed in on the long row of packages until each is a small labelled
-    // box, nothing more is loaded: the packages are too small to show their
-    // classes, and there are far too many to fetch ahead.
+    // Zoomed in on the grid of packages, only the diagrams of packages that
+    // are drawn large enough to show their classes load; there are far too
+    // many packages near to fetch any ahead.
     await page.mouse.move(520, 470);
     for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(30); }
     await settle(page);
-    const row = await page.evaluate(() => SDM_UML.stats());
-    expect(row.camera.k, "zoomed in").toBeGreaterThan(0.2);
-    expect(row.diagrams, "diagrams over the row of packages").toBeLessThanOrEqual(3);
-    await shot(page, "large", "0-row");
+    const grid = await page.evaluate(() => ({
+      stats: SDM_UML.stats(),
+      shown: document.querySelectorAll("#uml g.kind-package > g.inner").length
+    }));
+    expect(grid.shown, "packages showing their classes").toBeGreaterThan(0);
+    // A few that were drawn on the way in stay cached.
+    expect(grid.stats.diagrams, "diagrams over the grid of packages").toBeLessThanOrEqual(grid.shown + 12);
+    await shot(page, "large", "0-grid");
 
     const count = await loadSearch(page);
 
