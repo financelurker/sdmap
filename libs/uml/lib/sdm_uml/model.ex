@@ -10,6 +10,11 @@ defmodule SdmUml.Node do
   `edges` are the relationships between those children. `element` is the
   id of the map element the node shows, or `nil` for a node that groups
   elements (such as "HTTP API" or "Database").
+
+  `port` marks a child of a «component» that is one of the component's
+  interfaces: `:provided` (such as the HTTP API, drawn as a ball on the
+  component's border) or `:required` (such as the database or the
+  configuration, drawn as a socket); `nil` for every other node.
   """
 
   @enforce_keys [:id, :kind, :name]
@@ -25,7 +30,8 @@ defmodule SdmUml.Node do
     operations: [],
     children: [],
     edges: [],
-    layers: []
+    layers: [],
+    port: nil
   ]
 
   @type kind :: :component | :interface | :package | :class | :table | :artifact | :library
@@ -42,8 +48,11 @@ defmodule SdmUml.Node do
           operations: [SdmUml.Member.t()],
           children: [t()],
           edges: [SdmUml.Edge.t()],
-          layers: [String.t()]
+          layers: [String.t()],
+          port: interface_kind() | nil
         }
+
+  @type interface_kind :: :provided | :required
 end
 
 defmodule SdmUml.Member do
