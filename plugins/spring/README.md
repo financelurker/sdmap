@@ -45,8 +45,12 @@ endpoints, as in multi-module builds whose code sits in module JARs below
 `BOOT-INF/lib/`, the analyzer warns (`no_own_spring_beans`) and names the
 bundled libraries of the artifact's own Maven group.
 
-Not covered yet: YAML configuration, mappings inherited from interfaces or
-super classes, beans created only at runtime (auto-configuration,
+Mappings are inherited from the artifact's own interfaces and super
+classes, as Spring does it, for example from interfaces generated from an
+OpenAPI description.
+
+Not covered yet: YAML configuration, beans created only at runtime
+(auto-configuration,
 conditions), and files outside the classpath root of a WAR.
 
 Example analyzers in a project configuration:

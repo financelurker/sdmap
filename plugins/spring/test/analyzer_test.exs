@@ -174,6 +174,81 @@ defmodule SdmSpring.AnalyzerTest do
     assert [%{attributes: %{"spring" => %{"stereotypes" => ["service"]}}}] = stereotypes
   end
 
+  test "inherits mappings from interfaces and super classes" do
+    package = Enum.find(jar_elements(), &(&1.key == "org.sdm.sample"))
+
+    ann = fn type, values ->
+      %{"type" => "org.springframework.web.bind.annotation." <> type, "values" => values}
+    end
+
+    class = fn name, attrs ->
+      Element.new("class", "app", "org.sdm.sample." <> name,
+        parent: package.id,
+        attributes: attrs
+      )
+    end
+
+    method = fn owner, sig, attrs ->
+      Element.new("method", "app", owner.key <> "#" <> sig, parent: owner.id, attributes: attrs)
+    end
+
+    # An interface as an OpenAPI generator writes it, and its implementation.
+    api =
+      class.("PetApi", %{
+        "kind" => "interface",
+        "annotations" => [ann.("RequestMapping", %{"value" => ["/pets"]})]
+      })
+
+    impl =
+      class.("PetController", %{
+        "interfaces" => ["org.sdm.sample.PetApi"],
+        "annotations" => [ann.("RestController", %{})]
+      })
+
+    # A base class with a handler, and a controller that only extends it.
+    base = class.("BaseController", %{"access" => ["abstract", "public"]})
+
+    status =
+      class.("StatusController", %{
+        "super" => "org.sdm.sample.BaseController",
+        "annotations" => [
+          ann.("RestController", %{}),
+          ann.("RequestMapping", %{"value" => ["/status"]})
+        ]
+      })
+
+    get = "getPet(J)Ljava/lang/String;"
+
+    elements = [
+      api,
+      impl,
+      base,
+      status,
+      method.(api, get, %{
+        "access" => ["abstract", "public"],
+        "annotations" => [ann.("GetMapping", %{"value" => ["/{id}"]})]
+      }),
+      method.(impl, get, %{"access" => ["public"]}),
+      method.(base, "health()Ljava/lang/String;", %{
+        "access" => ["public"],
+        "annotations" => [ann.("GetMapping", %{"value" => ["/health"]})]
+      })
+      | jar_elements()
+    ]
+
+    c = analyze(input(fixture(), elements))
+    n = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+    exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
+
+    assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
+
+    assert {"org.sdm.sample.BaseController#health()Ljava/lang/String;", "GET /status/health"} in exposes
+
+    # The interface and the abstract base class serve nothing themselves.
+    refute "GET /{id}" in by_type(c, "http_endpoint")
+    refute "GET /health" in by_type(c, "http_endpoint")
+  end
+
   test "resolves Spring's own composed annotations" do
     annotate = fn key, type ->
       fn
