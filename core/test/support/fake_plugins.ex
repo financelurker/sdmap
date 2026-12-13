@@ -143,28 +143,25 @@ defmodule SdmCore.Test.Enricher do
   @impl true
   def analyze(input) do
     classes = for e <- input.elements, e.type == "class", do: e
+    {:ok, %Contribution{enrichments: enrichments(input.options["case"], classes)}}
+  end
 
-    enrichments =
-      case input.options["case"] do
-        "conflict" ->
-          for c <- classes, do: Enrichment.new(c.id, attributes: %{"content" => "changed"})
+  defp enrichments("conflict", classes),
+    do: for(c <- classes, do: Enrichment.new(c.id, attributes: %{"content" => "changed"}))
 
-        "twice" ->
-          for c <- classes, _ <- 1..2, do: Enrichment.new(c.id, attributes: %{"role" => "x"})
+  defp enrichments("twice", classes),
+    do: for(c <- classes, _ <- 1..2, do: Enrichment.new(c.id, attributes: %{"role" => "x"}))
 
-        "unknown" ->
-          [Enrichment.new(String.duplicate("0", 64), layers: ["extra"])]
+  defp enrichments("unknown", _classes),
+    do: [Enrichment.new(String.duplicate("0", 64), layers: ["extra"])]
 
-        "layer" ->
-          for c <- classes, do: Enrichment.new(c.id, layers: ["Not A Layer"])
+  defp enrichments("layer", classes),
+    do: for(c <- classes, do: Enrichment.new(c.id, layers: ["Not A Layer"]))
 
-        _ ->
-          for c <- classes do
-            Enrichment.new(c.id, layers: ["extra", "java"], attributes: %{"role" => "bean"})
-          end
-      end
-
-    {:ok, %Contribution{enrichments: enrichments}}
+  defp enrichments(_valid, classes) do
+    for c <- classes do
+      Enrichment.new(c.id, layers: ["extra", "java"], attributes: %{"role" => "bean"})
+    end
   end
 end
 
