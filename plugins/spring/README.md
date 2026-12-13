@@ -36,6 +36,15 @@ annotations, `@AutoConfiguration`, `@SpringBootConfiguration` and
 and `javax`), `@ManagedBean` (JSR-250), `@JsonComponent`,
 `@JacksonComponent` and `@TestComponent` count as `@Component`.
 
+On the artifact, the attribute `spring` counts the bundled Spring
+libraries and the Spring classes. Only the artifact's own classes are
+analyzed (`BOOT-INF/classes/`, `WEB-INF/classes/` or the root of a plain
+JAR), not those of bundled libraries. If Spring is bundled but the
+artifact has no beans of its own besides the application class and no
+endpoints, as in multi-module builds whose code sits in module JARs below
+`BOOT-INF/lib/`, the analyzer warns (`no_own_spring_beans`) and names the
+bundled libraries of the artifact's own Maven group.
+
 Not covered yet: YAML configuration, mappings inherited from interfaces or
 super classes, beans created only at runtime (auto-configuration,
 conditions), and files outside the classpath root of a WAR.

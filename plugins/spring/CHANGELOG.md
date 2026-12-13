@@ -24,3 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `@Configuration`; `@Named`, `@ManagedBean`, `@JsonComponent`,
   `@JacksonComponent` and `@TestComponent` as `@Component`. Such classes
   were not recognized as Spring classes before.
+- The attribute `spring` on the artifact: how many Spring libraries it
+  bundles and how many of its classes are Spring classes.
+- The warning `no_own_spring_beans` when an artifact bundles Spring but
+  none of its own classes is a bean other than the application class and
+  it declares no endpoint, naming the bundled libraries of the artifact's
+  own Maven group, which probably hold its code.
