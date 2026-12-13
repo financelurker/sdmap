@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   templates, scheduled jobs and other files; `exposes`, `reads_config`,
   `injects`, `schedules` and heuristic `renders` links; the layer `spring`
   and the attribute `spring` (stereotypes, method roles) on Java elements.
+- Configuration keys from `application.yml`, `application-<profile>.yml`
+  and their `.yaml` forms, read by the new key-only reader `SdmSpring.Yaml`;
+  skipped lines are reported as `skipped_yaml_line`.
+- Request mappings are inherited from the artifact's own interfaces and
+  super classes: the class-level `@RequestMapping` and the mappings of
+  implemented or overridden methods, for example from interfaces generated
+  from an OpenAPI description. Their endpoints were missing before.
+- Spring's own composed annotations count as the annotations they carry:
+  `@AutoConfiguration`, `@SpringBootConfiguration` and `@TestConfiguration`
+  as `@Configuration`; `@Named`, `@ManagedBean`, `@JsonComponent`,
+  `@JacksonComponent` and `@TestComponent` as `@Component`. Such classes
+  were not recognized as Spring classes before.
 - The attribute `spring` on the artifact: how many Spring libraries it
   bundles and how many of its classes are Spring classes.
 - The warning `no_own_spring_beans` when an artifact bundles Spring but

@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a `library` element (purl and SHA-256), the `map` attribute of the
   library, and the `reference` and `bundle` modes with the `origin`
   attribute of bundled elements.
+- `config_property` elements also come from YAML configuration files
+  (`application.yml`); their profile is `default` as for
+  `application.properties`.
 - Attribute `spring_boot_version` of `artifact` elements (from the JAR's
   manifest), and the attribute `spring` that the `spring` analyzer adds to
   artifacts (`libraries`, `classes`).
