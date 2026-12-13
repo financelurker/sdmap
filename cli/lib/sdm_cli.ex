@@ -8,6 +8,7 @@ defmodule SdmCli do
       sdm acquire [--config FILE] [--verbose]
       sdm build   [--config FILE] [--verbose]
       sdm run     [--config FILE] [--verbose]
+      sdm update
       sdm version
       sdm help
 
@@ -19,6 +20,12 @@ defmodule SdmCli do
   the build runs with their previous snapshot entries. The exit code of
   `run` is the higher one of the two steps. The configuration defaults to
   `sdm.json` in the current directory.
+
+  `update` does nothing here: it exists so that the Bash function `sdm` in
+  `cli/shell/sdm.sh`, which runs the container image, can offer
+  `sdm update` (pull the repository, rebuild the image, reload the
+  function). The CLI prints a hint and exits with code 2, whatever
+  arguments follow.
 
   Exit codes:
 
@@ -42,6 +49,7 @@ defmodule SdmCli do
     sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
     sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
     sdm run     [--config FILE] [--verbose]   acquire, then build
+    sdm update                                does nothing; see cli/shell/sdm.sh
     sdm version                               print the version
     sdm help                                  print this help
 
@@ -50,7 +58,14 @@ defmodule SdmCli do
 
   @doc "The commands of the CLI, in the order of the usage text."
   @spec commands() :: [String.t()]
-  def commands, do: ~w(acquire build run version help)
+  def commands, do: ~w(acquire build run update version help)
+
+  @update_hint """
+  sdm update does nothing in this installation. It is a command of the Bash
+  function sdm in cli/shell/sdm.sh of the SDM repository, which pulls the
+  repository, rebuilds the container image and reloads itself. Source that
+  file from your shell, or define your own alias or function to update sdm.
+  """
 
   @doc "The plugin modules the CLI bundles."
   @spec plugins() :: [module()]
@@ -78,6 +93,7 @@ defmodule SdmCli do
     case OptionParser.parse(args, strict: [config: :string, verbose: :boolean, help: :boolean]) do
       {opts, [command], []} when command in ["acquire", "build", "run"] -> {:ok, command, opts}
       {_opts, [command], []} when command in ["version", "help"] -> {:ok, command, []}
+      {_opts, ["update" | _], _invalid} -> {:ok, "update", []}
       {_opts, [], []} -> {:ok, "help", []}
       {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
       {_opts, [command | _], []} -> {:error, "unknown command or extra arguments: #{command}"}
@@ -87,6 +103,11 @@ defmodule SdmCli do
   defp command("help", _config) do
     IO.write(@usage)
     0
+  end
+
+  defp command("update", _config) do
+    IO.write(:stderr, @update_hint)
+    2
   end
 
   defp command("version", _config) do

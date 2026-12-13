@@ -23,16 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Container image definition (`Dockerfile` in the repository root) with an
   Alpine base (default) and a Debian base (`--build-arg BASE=debian`); CI
   checks that both build the same map as the escript.
-- Bash functions `sdm` and `sdm-update` in `cli/shell/sdm.sh` to run the
-  container image like an installed command and to update it from the
-  repository.
+- Bash function `sdm` in `cli/shell/sdm.sh` to run the container image like
+  an installed command; `sdm update` updates it from the repository.
 - Command `run`: acquire, then build, in one go. The build does not run if
   acquire does nothing; failing single sources do not stop it. The exit code
   is the higher one of the two steps.
 - Bash completion of `sdm` in `cli/shell/sdm-completion.sh` (commands,
   options and `.json` files after `--config`); `cli/shell/sdm.sh` loads it,
-  so `sdm-update` reloads it together with the functions.
-- `sdm-update` prints one line per step and shows the output of git and the
+  so `sdm update` reloads it together with the function.
+- `sdm update` prints one line per step and shows the output of git and the
   image build only for a step that fails; `-v` or `--verbose` shows all of
   it. Bash completion of its options.
+- Command `update` in the CLI, which does nothing but print a hint (exit
+  code 2): the shell function `sdm` handles `sdm update` itself; with the
+  escript, define your own alias or function.
 - Bundles the `mermaid` output.

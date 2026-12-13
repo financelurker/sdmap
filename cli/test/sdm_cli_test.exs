@@ -170,4 +170,12 @@ defmodule SdmCliTest do
     assert out =~ "Usage:"
     assert {0, ^out, ""} = run([])
   end
+
+  test "update does nothing and points to the shell function, whatever follows" do
+    for args <- [["update"], ["update", "-v", "--", "--no-cache"], ["--verbose", "update", "x"]] do
+      assert {2, "", err} = run(args)
+      assert err =~ "sdm update does nothing in this installation"
+      assert err =~ "cli/shell/sdm.sh"
+    end
+  end
 end

@@ -86,12 +86,12 @@ defmodule SdmUpdateTest do
     git!(["add", "."], ctx.upstream)
     git!(["commit", "-q", "-m", "Second"], ctx.upstream)
 
-    {out, err, 0} = bash(ctx, "sdm-update")
+    {out, err, 0} = bash(ctx, "sdm update")
 
     assert out == """
-           sdm-update: pulling #{ctx.checkout} ...
-           sdm-update: building image sdm with podman ...
-           sdm-update: done (#{before}..#{head(ctx.upstream)})
+           sdm update: pulling #{ctx.checkout} ...
+           sdm update: building image sdm with podman ...
+           sdm update: done (#{before}..#{head(ctx.upstream)})
            """
 
     assert err == ""
@@ -99,31 +99,32 @@ defmodule SdmUpdateTest do
   end
 
   test "says when the repository is already up to date", ctx do
-    {out, "", 0} = bash(ctx, "sdm-update", [{"SDM_IMAGE", "sdm:debian"}])
-    assert out =~ "sdm-update: building image sdm:debian with podman ...\n"
-    assert out =~ "sdm-update: done (already up to date at #{head(ctx.checkout)})\n"
+    {out, "", 0} = bash(ctx, "sdm update", [{"SDM_IMAGE", "sdm:debian"}])
+    assert out =~ "sdm update: building image sdm:debian with podman ...\n"
+    assert out =~ "sdm update: done (already up to date at #{head(ctx.checkout)})\n"
   end
 
   test "--verbose shows the output of git and the build", ctx do
     for flag <- ["-v", "--verbose"] do
-      {out, err, 0} = bash(ctx, "sdm-update #{flag}")
+      {out, err, 0} = bash(ctx, "sdm update #{flag}")
       assert out =~ "Already up to date.\n"
       assert out =~ "podman output: build -t sdm #{ctx.checkout}\n"
+      refute out =~ "podman output: run"
       assert err == "podman error output\n"
     end
   end
 
   test "passes arguments after its own options to the build", ctx do
-    {out, _, 0} = bash(ctx, "sdm-update -v --build-arg BASE=debian -v /a:/b")
+    {out, _, 0} = bash(ctx, "sdm update -v --build-arg BASE=debian -v /a:/b")
     assert out =~ "podman output: build -t sdm --build-arg BASE=debian -v /a:/b #{ctx.checkout}\n"
 
-    {out, _, 0} = bash(ctx, "sdm-update --verbose -- -v /a:/b")
+    {out, _, 0} = bash(ctx, "sdm update --verbose -- -v /a:/b")
     assert out =~ "podman output: build -t sdm -v /a:/b #{ctx.checkout}\n"
   end
 
   test "shows the output of a failing step, returns its exit code and does not reload", ctx do
     # sdm.sh registers the completion of sdm when it is loaded again.
-    script = "complete -r sdm; sdm-update; s=$?; complete -p sdm >/dev/null 2>&1 && s=99; exit $s"
+    script = "complete -r sdm; sdm update; s=$?; complete -p sdm >/dev/null 2>&1 && s=99; exit $s"
     {out, err, 3} = bash(ctx, script, [{"FAKE_PODMAN_EXIT", "3"}])
 
     refute out =~ "done"
@@ -132,17 +133,17 @@ defmodule SdmUpdateTest do
     assert err == """
            podman output: build -t sdm #{ctx.checkout}
            podman error output
-           sdm-update: building image sdm with podman failed (exit code 3)
+           sdm update: building image sdm with podman failed (exit code 3)
            """
   end
 
-  test "completes its options until the first build argument", ctx do
+  test "completes the options of update until the first build argument", ctx do
     complete = fn line ->
       script = """
       read -ra COMP_WORDS <<<'#{line}'
       [[ '#{line}' == *' ' ]] && COMP_WORDS+=('')
       COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
-      _sdm_update_complete
+      _sdm_complete
       printf '%s\\n' "${COMPREPLY[@]}"
       """
 
@@ -150,11 +151,9 @@ defmodule SdmUpdateTest do
       String.split(out, "\n", trim: true)
     end
 
-    assert complete.("sdm-update -") == ["--verbose"]
-    assert complete.("sdm-update -v --v") == ["--verbose"]
-    assert complete.("sdm-update --build-arg -") == []
-
-    assert {"complete -F _sdm_update_complete sdm-update\n", "", 0} =
-             bash(ctx, "complete -p sdm-update")
+    assert complete.("sdm u") == ["update"]
+    assert complete.("sdm update -") == ["--verbose"]
+    assert complete.("sdm update -v --v") == ["--verbose"]
+    assert complete.("sdm update --build-arg -") == []
   end
 end
