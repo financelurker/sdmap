@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmTools.Layout do
+  @moduledoc """
+  The repository layout the checks enforce.
+
+  Folders follow license boundaries:
+
+    * `spec/`: Apache-2.0 for schemas and code, CC-BY-4.0 for Markdown text
+    * `sdk/`: Apache-2.0
+    * everything else (`core/`, `cli/`, `plugins/`, `tools/`, repository root):
+      AGPL-3.0-only
+
+  Dependencies between projects point one way only:
+  `spec <- sdk <- core <- cli`, and plugins depend on `spec` and `sdk` only.
+  No Apache-2.0 project may depend on an AGPL-3.0-only project.
+  """
+
+  @checked_extensions ~w(.ex .exs .erl .hrl .yml .yaml .md)
+  @skipped_dirs ~w(.git _build deps doc cover tmp .elixir_ls LICENSES plts)
+
+  @allowed_deps %{
+    "spec" => [],
+    "sdk" => ["spec"],
+    "core" => ["spec", "sdk"],
+    "cli" => ["spec", "sdk", "core"],
+    "tools" => []
+  }
+  @plugin_deps ["spec", "sdk"]
+
+  @allowed_licenses ~w(MIT Apache-2.0 BSD-2-Clause BSD-3-Clause ISC)
+
+  @doc "File extensions whose files must carry an SPDX header."
+  @spec checked_extensions() :: [String.t()]
+  def checked_extensions, do: @checked_extensions
+
+  @doc "Directory names that are never scanned, wherever they appear."
+  @spec skipped_dirs() :: [String.t()]
+  def skipped_dirs, do: @skipped_dirs
+
+  @doc "Licenses that dependencies may use, as SPDX identifiers."
+  @spec allowed_licenses() :: [String.t()]
+  def allowed_licenses, do: @allowed_licenses
+
+  @doc """
+  The SPDX license identifier a file must declare, given its path relative to
+  the repository root with `/` separators.
+  """
+  @spec expected_license(String.t()) :: String.t()
+  def expected_license("spec/" <> _ = path) do
+    if Path.extname(path) == ".md", do: "CC-BY-4.0", else: "Apache-2.0"
+  end
+
+  def expected_license("sdk/" <> _), do: "Apache-2.0"
+  def expected_license(_path), do: "AGPL-3.0-only"
+
+  @doc """
+  The sibling projects that the project at `project` (for example `"core"` or
+  `"plugins/git"`) may depend on, or `:error` for an unknown project.
+  """
+  @spec allowed_deps(String.t()) :: {:ok, [String.t()]} | :error
+  def allowed_deps("plugins/" <> name) when name != "", do: {:ok, @plugin_deps}
+  def allowed_deps(project), do: Map.fetch(@allowed_deps, project)
+
+  @doc """
+  Lists the Mix projects of the repository at `root`, as paths relative to
+  `root`, sorted.
+  """
+  @spec projects(Path.t()) :: [String.t()]
+  def projects(root) do
+    top = for name <- Map.keys(@allowed_deps), mix_project?(root, name), do: name
+
+    plugins =
+      case File.ls(Path.join(root, "plugins")) do
+        {:ok, names} -> for n <- names, mix_project?(root, "plugins/" <> n), do: "plugins/" <> n
+        {:error, _} -> []
+      end
+
+    Enum.sort(top ++ plugins)
+  end
+
+  defp mix_project?(root, project), do: File.regular?(Path.join([root, project, "mix.exs"]))
+end

@@ -1,0 +1,116 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmTools.Licenses do
+  @moduledoc """
+  Checks that every locked dependency comes from Hex under an allowed license.
+
+  The locked dependencies are the keys of a project's `mix.lock`. Their
+  licenses are read from `deps/<name>/hex_metadata.config`, which Hex writes
+  when it fetches a package, so `mix deps.get` must have run in the project.
+  Allowed licenses are listed in `SdmTools.Layout.allowed_licenses/0`.
+  """
+
+  alias SdmTools.Layout
+
+  @typedoc "What is known about one locked dependency of a project."
+  @type entry :: %{
+          project: String.t(),
+          dep: String.t(),
+          scm: atom(),
+          licenses: [String.t()] | :not_fetched
+        }
+
+  @typedoc "A finding: the project, the dependency and what is wrong with it."
+  @type issue ::
+          {project :: String.t(), dep :: String.t(),
+           :not_fetched | {:not_hex, atom()} | {:license, [String.t()]}}
+
+  @doc """
+  Checks the given entries and returns the findings sorted. The order of the
+  input does not matter.
+  """
+  @spec check_entries([entry()]) :: [issue()]
+  def check_entries(entries) do
+    entries
+    |> Enum.flat_map(&check_entry/1)
+    |> Enum.sort()
+  end
+
+  @doc """
+  Reads the locked dependencies of the project at `dir` (relative to `root`).
+  A project without `mix.lock` has no entries.
+  """
+  @spec read_entries(Path.t(), String.t()) :: {:ok, [entry()]} | {:error, String.t()}
+  def read_entries(root, dir) do
+    lock_path = Path.join([root, dir, "mix.lock"])
+
+    with {:ok, source} <- read_optional(lock_path),
+         {:ok, locked} <- parse_lock(source) do
+      entries =
+        for {dep, scm} <- locked do
+          meta = Path.join([root, dir, "deps", dep, "hex_metadata.config"])
+          %{project: dir, dep: dep, scm: scm, licenses: read_licenses(meta)}
+        end
+
+      {:ok, entries}
+    else
+      {:error, reason} -> {:error, "#{lock_path}: #{reason}"}
+    end
+  end
+
+  @doc """
+  Parses the source of a `mix.lock` without evaluating it and returns each
+  dependency name with the SCM it is locked to, such as `:hex` or `:git`.
+  """
+  @spec parse_lock(binary()) :: {:ok, [{String.t(), atom()}]} | {:error, String.t()}
+  def parse_lock(""), do: {:ok, []}
+
+  def parse_lock(source) do
+    case Code.string_to_quoted(source, emit_warnings: false) do
+      {:ok, {:%{}, _, pairs}} ->
+        {:ok, pairs |> Enum.map(&lock_pair/1) |> Enum.sort()}
+
+      _ ->
+        {:error, "not a valid mix.lock"}
+    end
+  end
+
+  # Lock keys are quoted keywords such as `"jason":`, which parse as atoms.
+  defp lock_pair({dep, {:{}, _, [scm | _]}}) when is_atom(scm), do: {to_string(dep), scm}
+  defp lock_pair({dep, _}), do: {to_string(dep), :unknown}
+
+  defp read_optional(path) do
+    case File.read(path) do
+      {:ok, source} -> {:ok, source}
+      {:error, :enoent} -> {:ok, ""}
+      {:error, reason} -> {:error, inspect(reason)}
+    end
+  end
+
+  defp read_licenses(meta_path) do
+    case :file.consult(String.to_charlist(meta_path)) do
+      {:ok, terms} ->
+        terms
+        |> List.keyfind("licenses", 0, {"licenses", []})
+        |> elem(1)
+        |> Enum.sort()
+
+      {:error, _} ->
+        :not_fetched
+    end
+  end
+
+  defp check_entry(%{project: p, dep: d, scm: scm}) when scm != :hex,
+    do: [{p, d, {:not_hex, scm}}]
+
+  defp check_entry(%{project: p, dep: d, licenses: :not_fetched}), do: [{p, d, :not_fetched}]
+
+  defp check_entry(%{project: p, dep: d, licenses: licenses}) do
+    allowed = Layout.allowed_licenses()
+
+    if licenses != [] and Enum.all?(licenses, &(&1 in allowed)),
+      do: [],
+      else: [{p, d, {:license, licenses}}]
+  end
+end
