@@ -87,6 +87,35 @@ is relabeled: append `:Z` to the volume, as in `-v "$PWD":/work:Z` (this
 applies to every mount below as well). Both images build byte-identical maps,
 which CI checks.
 
+To type `sdm` instead, source [`cli/shell/sdm.sh`](cli/shell/sdm.sh) from
+Bash. Link it rather than copy it, so that every new shell loads the version
+of your checkout:
+
+```sh
+mkdir -p ~/.bashrc.d   # then, in this repository:
+ln -s "$PWD/cli/shell/sdm.sh" ~/.bashrc.d/sdm.sh
+```
+
+Fedora and RHEL read `~/.bashrc.d` by default. Elsewhere, add this to
+`~/.bashrc`:
+
+```sh
+for f in ~/.bashrc.d/*.sh; do [ -r "$f" ] && . "$f"; done
+```
+
+It defines two functions:
+
+- `sdm ...` runs the image with the nearest folder, from the current one
+  upwards, that holds `sdm.json` mounted at `/work`. It adds `:Z` when
+  SELinux is enabled and, with Docker, `--user`.
+- `sdm-update` pulls this repository (fast-forward only), rebuilds the image
+  and reloads the functions in the current shell. Its arguments go to the
+  build command.
+
+`SDM_ENGINE` (`podman` or `docker`; default: Podman if installed) and
+`SDM_IMAGE` (default: `sdm`) change the engine and image, for example
+`SDM_IMAGE=sdm:debian sdm-update --build-arg BASE=debian`.
+
 See the [CLI](cli/README.md) and the [specification](spec/docs/README.md)
 for details.
 

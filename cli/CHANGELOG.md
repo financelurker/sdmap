@@ -23,3 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Container image definition (`Dockerfile` in the repository root) with an
   Alpine base (default) and a Debian base (`--build-arg BASE=debian`); CI
   checks that both build the same map as the escript.
+- Bash functions `sdm` and `sdm-update` in `cli/shell/sdm.sh` to run the
+  container image like an installed command and to update it from the
+  repository.
