@@ -23,11 +23,21 @@ and packages down to classes and methods, with layers you can show and hide.
 ## Getting started
 
 Build the `sdm` command (needs the Erlang/OTP and Elixir versions in
-[`.tool-versions`](.tool-versions)):
+[`.tool-versions`](.tool-versions)) from a full clone of this repository. The
+CLI uses its sibling folders (`core/`, `plugins/…`) as path dependencies, so
+building the `cli/` folder on its own fails with "the dependency is not
+available".
 
 ```sh
-cd cli && MIX_ENV=prod mix deps.get && MIX_ENV=prod mix escript.build
+git clone https://github.com/financelurker/software-documentation-map.git
+cd software-documentation-map/cli
+mix local.hex --force   # once per machine; Mix needs Hex to fetch dependencies
+MIX_ENV=prod mix deps.get
+MIX_ENV=prod mix escript.build   # writes ./sdm
 ```
+
+Both Mix commands need `MIX_ENV=prod`. If a wrapper or container runs `mix`,
+it must see the whole repository and pass `MIX_ENV` through.
 
 Next to your JAR, write `sdm.json`:
 
