@@ -168,13 +168,24 @@ defmodule SdmSpring.Web do
     end)
   end
 
-  defp mapped?(java, method) do
+  @doc "Whether a method carries a request mapping (`@RequestMapping` or a shortcut)."
+  @spec mapped?(Java.t(), SdmSdk.Element.t()) :: boolean()
+  def mapped?(java, method) do
     annotations = Java.annotations(method)
 
     Enum.any?([@request_mapping | Map.keys(@shortcuts)], &Java.has?(java, annotations, &1))
   end
 
-  defp class_mapping(java, class) do
+  @doc """
+  The class-level `@RequestMapping` of a class or the nearest type in its
+  hierarchy that has one: its paths (`[""]` without one) and media types.
+  """
+  @spec class_mapping(Java.t(), SdmSdk.Element.t()) :: %{
+          paths: [String.t()],
+          produces: [String.t()],
+          consumes: [String.t()]
+        }
+  def class_mapping(java, class) do
     annotations =
       java
       |> Java.hierarchy(class)
@@ -190,7 +201,14 @@ defmodule SdmSpring.Web do
     end
   end
 
-  defp method_endpoints(java, annotations, base) do
+  @doc """
+  The HTTP methods, paths and media types that a method's mapping
+  `annotations` declare below `base` (see `class_mapping/2`).
+  """
+  @spec method_endpoints(Java.t(), [map()], map()) :: [
+          {String.t(), String.t(), [String.t()], [String.t()]}
+        ]
+  def method_endpoints(java, annotations, base) do
     mappings =
       Java.find(java, annotations, @request_mapping) |> Enum.map(&{&1, request_methods(&1)})
 

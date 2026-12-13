@@ -33,6 +33,12 @@ defmodule SdmSpring.Analyzer do
       web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and
       `META-INF/`, keyed by `/` and their path in the WAR
 
+    * `message_channel` for each Kafka topic, RabbitMQ queue or JMS
+      destination that a listener method names (see `SdmSpring.Messaging`),
+      with `listens` links from the listener methods
+    * `remote_endpoint` for each service, HTTP method and path that a
+      Feign client requests (see `SdmSpring.Clients`), with `requests`
+      links from the client's methods
     * `component` for each class with a stereotype (a bean), other than
       custom stereotype annotations, with a
       `represents` link to the class; attributes `framework` (`spring`)
@@ -67,7 +73,7 @@ defmodule SdmSpring.Analyzer do
 
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
-  alias SdmSpring.{Beans, Config, Java, Sql, War, Web, Yaml}
+  alias SdmSpring.{Beans, Clients, Config, Java, Messaging, Sql, War, Web, Yaml}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -230,15 +236,19 @@ defmodule SdmSpring.Analyzer do
     injects = injects(java, classes)
     {renders, render_warnings} = renders(java, archive, classes, templates)
     {components, represents} = components(java, classes)
+    {channels, listens} = channels(java, classes)
+    {remotes, requests} = remotes(java, classes)
 
     %{
       elements:
         templates ++
           resources ++
-          tables ++ Enum.map(endpoints, &elem(&1, 0)) ++ jobs ++ properties ++ components,
+          tables ++
+          Enum.map(endpoints, &elem(&1, 0)) ++
+          jobs ++ properties ++ components ++ channels ++ remotes,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
-          job_links ++ config_links ++ injects ++ renders ++ represents,
+          job_links ++ config_links ++ injects ++ renders ++ represents ++ listens ++ requests,
       enrichments: enrichments(java, classes) ++ summary_enrichment(java, classes),
       diagnostics:
         file_warnings ++
@@ -535,6 +545,57 @@ defmodule SdmSpring.Analyzer do
     end
   end
 
+  ## Messaging
+
+  defp channels(java, classes) do
+    listeners = Messaging.listeners(java, classes)
+
+    channels =
+      for {system, channel} <- listeners |> Enum.map(&{elem(&1, 0), elem(&1, 1)}) |> Enum.uniq(),
+          into: %{} do
+        key = system <> " " <> channel
+
+        {{system, channel},
+         Element.new("message_channel", java.artifact.source, key,
+           name: key,
+           parent: java.artifact.id,
+           layers: ["messaging"],
+           attributes: %{"system" => system, "name" => channel}
+         )}
+      end
+
+    links =
+      for {system, channel, method} <- listeners,
+          do: Link.new("listens", method.id, channels[{system, channel}].id)
+
+    {channels |> Map.values() |> Enum.sort_by(& &1.key), links}
+  end
+
+  ## Remote endpoints
+
+  defp remotes(java, classes) do
+    found =
+      for r <- Clients.remote_endpoints(java, classes) do
+        key = Enum.join([r.service, r.http_method, r.path], " ")
+
+        element =
+          Element.new("remote_endpoint", java.artifact.source, key,
+            name: key,
+            parent: java.artifact.id,
+            layers: ["clients"],
+            attributes: %{
+              "service" => r.service,
+              "http_method" => r.http_method,
+              "path" => r.path
+            }
+          )
+
+        {element, for(m <- r.methods, do: Link.new("requests", m.id, element.id))}
+      end
+
+    {Enum.map(found, &elem(&1, 0)), Enum.flat_map(found, &elem(&1, 1))}
+  end
+
   ## Jobs
 
   defp jobs(java, classes) do
@@ -755,6 +816,17 @@ defmodule SdmSpring.Analyzer do
     handler_ids =
       for ep <- Web.endpoints(java, classes), h <- ep.handlers, into: MapSet.new(), do: h.id
 
+    listener_ids =
+      for {_, _, m} <- Messaging.listeners(java, classes), into: MapSet.new(), do: m.id
+
+    client_ids =
+      for r <- Clients.remote_endpoints(java, classes),
+          m <- r.methods,
+          into: MapSet.new(),
+          do: m.id
+
+    ids = %{handler: handler_ids, listener: listener_ids, client: client_ids}
+
     Enum.flat_map(classes, fn class ->
       stereotypes = Beans.stereotypes(java, class)
 
@@ -770,7 +842,7 @@ defmodule SdmSpring.Analyzer do
 
       method_enrichments =
         for m <- Java.methods(java, class),
-            roles = method_roles(java, m, handler_ids),
+            roles = method_roles(java, m, ids),
             roles != [],
             do:
               Enrichment.new(m.id,
@@ -782,9 +854,11 @@ defmodule SdmSpring.Analyzer do
     end)
   end
 
-  defp method_roles(java, method, handler_ids) do
+  defp method_roles(java, method, ids) do
     [
-      {"handler", MapSet.member?(handler_ids, method.id)},
+      {"handler", MapSet.member?(ids.handler, method.id)},
+      {"listener", MapSet.member?(ids.listener, method.id)},
+      {"client", MapSet.member?(ids.client, method.id)},
       {"scheduled", Beans.schedules(java, method) != []},
       {"bean", Beans.bean_method?(java, method)}
     ]
