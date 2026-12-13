@@ -1,0 +1,552 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJar.Analyzer do
+  @moduledoc """
+  Analyzer `jar`: turns the JARs of `jar` sources into the Java structure of
+  the map.
+
+  For each source it reads the item `artifact` and finds:
+
+    * the `artifact` itself, with its layout (`spring-boot`, `war` or
+      `plain`) and, if the JAR names them, its Maven coordinates
+    * a `library` for each JAR bundled in `BOOT-INF/lib/` or `WEB-INF/lib/`,
+      with name and version from its `pom.properties`; libraries are not
+      analyzed further
+    * a `package`, `class` and `method` for the artifact's own classes, with
+      access flags, annotations and fields
+    * `calls` links between the artifact's own methods, including calls into
+      lambda bodies, and `references` links between its own classes
+
+  Nested classes are children of their outer class. Problems with single
+  entries, such as a malformed class file, are reported as warnings and the
+  entry is skipped.
+
+  ## Options
+
+  `max_entries`, `max_entry_size`, `max_total_size` and `max_ratio` override
+  the limits of `SdmJar.Zip`.
+  """
+
+  @behaviour SdmSdk.Analyzer
+
+  alias SdmJar.{ClassFile, Descriptor, Properties, Zip}
+  alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+
+  @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
+
+  @impl true
+  def type, do: "jar"
+
+  @impl true
+  def sdk_version, do: "0.1.0"
+
+  @impl true
+  def requires, do: []
+
+  @impl true
+  def validate_options(options) do
+    errors =
+      for {key, value} <- Enum.sort(options),
+          error <- option_error(key, value),
+          do: error
+
+    if errors == [], do: :ok, else: {:error, errors}
+  end
+
+  defp option_error(key, value) when key in @limit_keys do
+    if is_integer(value) and value > 0, do: [], else: [{"/" <> key, "must be a positive integer"}]
+  end
+
+  defp option_error(key, _value), do: [{"/" <> key, "is not an option of the jar analyzer"}]
+
+  @impl true
+  def analyze(input), do: analyze(input, max_concurrency: System.schedulers_online())
+
+  @doc """
+  Like `c:SdmSdk.Analyzer.analyze/1`, with the number of class files parsed
+  at the same time. The result does not depend on it.
+  """
+  @spec analyze(SdmSdk.Analyzer.Input.t(), keyword()) :: {:ok, Contribution.t()}
+  def analyze(input, opts) do
+    limits =
+      Map.merge(
+        Zip.default_limits(),
+        Map.new(input.options, fn {k, v} -> {String.to_existing_atom(k), v} end)
+      )
+
+    results =
+      for source <- input.sources, source.type == "jar" do
+        analyze_source(source, input.read, limits, opts)
+      end
+
+    {:ok,
+     %Contribution{
+       elements: Enum.flat_map(results, & &1.elements),
+       links: Enum.flat_map(results, & &1.links),
+       diagnostics: Enum.flat_map(results, & &1.diagnostics)
+     }}
+  end
+
+  defp analyze_source(source, read, limits, opts) do
+    loc = %{"source" => source.id, "item" => "artifact"}
+
+    with {:ok, item} <- fetch_item(source),
+         {:ok, bytes} <- read.(source.id, "artifact"),
+         {:ok, entries, problems} <- zip_entries(bytes, limits, loc) do
+      jar = %{
+        source: source,
+        item: item,
+        bytes: bytes,
+        entries: entries,
+        loc: loc,
+        limits: limits
+      }
+
+      warnings = Enum.map(problems, &entry_problem(&1, loc))
+      result = build(jar, opts)
+      %{result | diagnostics: warnings ++ result.diagnostics}
+    else
+      {:error, %Diagnostic{} = d} -> %{elements: [], links: [], diagnostics: [d]}
+    end
+  end
+
+  defp fetch_item(source) do
+    case Enum.find(source.items, &(&1.key == "artifact")) do
+      nil ->
+        {:error,
+         Diagnostic.error(:missing_artifact, "the source has no item \"artifact\"", %{
+           "source" => source.id
+         })}
+
+      item ->
+        {:ok, item}
+    end
+  end
+
+  defp zip_entries(bytes, limits, loc) do
+    case Zip.entries(bytes, limits) do
+      {:ok, entries, problems} ->
+        {:ok, entries, problems}
+
+      {:error, reason} ->
+        {:error, Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", loc)}
+    end
+  end
+
+  defp entry_problem({entry, reason}, loc),
+    do:
+      Diagnostic.warning(
+        :skipped_entry,
+        "skipped an entry: #{reason}",
+        Map.put(loc, "entry", to_string(entry))
+      )
+
+  ## Building elements
+
+  defp build(jar, opts) do
+    layout = layout(jar.entries)
+    {classes_prefix, lib_prefix} = prefixes(layout)
+    {coordinates, coord_warnings} = own_coordinates(jar)
+    manifest = manifest(jar)
+
+    artifact =
+      Element.new("artifact", jar.source.id, "artifact",
+        name: artifact_name(jar.item, coordinates),
+        attributes:
+          compact(%{
+            "sha256" => jar.item.sha256,
+            "size" => jar.item.size,
+            "layout" => layout,
+            "purl" => coordinates[:purl],
+            "group" => coordinates[:group],
+            "artifact" => coordinates[:artifact],
+            "version" => coordinates[:version],
+            "main_class" => manifest["Main-Class"],
+            "start_class" => manifest["Start-Class"]
+          })
+      )
+
+    {libraries, lib_warnings} = libraries(jar, lib_prefix, artifact)
+    {classes, package_infos, class_warnings} = classes(jar, classes_prefix, opts)
+    {java_elements, links} = java(jar.source.id, artifact, classes, package_infos)
+
+    %{
+      elements: [artifact | libraries] ++ java_elements,
+      links: links,
+      diagnostics: coord_warnings ++ lib_warnings ++ class_warnings
+    }
+  end
+
+  defp layout(entries) do
+    cond do
+      Enum.any?(entries, &String.starts_with?(&1.name, "BOOT-INF/classes/")) -> "spring-boot"
+      Enum.any?(entries, &String.starts_with?(&1.name, "WEB-INF/classes/")) -> "war"
+      true -> "plain"
+    end
+  end
+
+  defp prefixes("spring-boot"), do: {"BOOT-INF/classes/", "BOOT-INF/lib/"}
+  defp prefixes("war"), do: {"WEB-INF/classes/", "WEB-INF/lib/"}
+  defp prefixes("plain"), do: {"", nil}
+
+  defp artifact_name(item, coordinates) do
+    cond do
+      coordinates[:artifact] -> "#{coordinates[:artifact]} #{coordinates[:version]}"
+      Map.get(item, :origin) -> Path.basename(item.origin)
+      true -> "artifact"
+    end
+  end
+
+  defp manifest(jar) do
+    case read_entry(jar.bytes, jar.entries, "META-INF/MANIFEST.MF") do
+      {:ok, content} -> Properties.parse_manifest(content)
+      _ -> %{}
+    end
+  end
+
+  # The artifact's own Maven coordinates, from the pom.properties at the top
+  # of the JAR, if there is exactly one.
+  defp own_coordinates(jar) do
+    poms = for e <- jar.entries, pom_properties?(e.name), do: e
+
+    case poms do
+      [pom] ->
+        case read_entry(jar.bytes, jar.entries, pom.name) do
+          {:ok, content} -> {coordinates(Properties.parse_properties(content)), []}
+          {:error, reason} -> {%{}, [entry_problem({pom.name, reason}, jar.loc)]}
+        end
+
+      _ ->
+        {%{}, []}
+    end
+  end
+
+  defp pom_properties?(name),
+    do: Regex.match?(~r{\AMETA-INF/maven/[^/]+/[^/]+/pom\.properties\z}, name)
+
+  defp coordinates(%{"groupId" => g, "artifactId" => a, "version" => v}),
+    do: %{group: g, artifact: a, version: v, purl: "pkg:maven/#{g}/#{a}@#{v}"}
+
+  defp coordinates(_props), do: %{}
+
+  defp compact(map), do: map |> Enum.reject(fn {_, v} -> is_nil(v) end) |> Map.new()
+
+  defp read_entry(bytes, entries, name) do
+    case Enum.find(entries, &(&1.name == name)) do
+      nil -> {:error, :missing}
+      entry -> Zip.read(bytes, entry)
+    end
+  end
+
+  ## Libraries
+
+  defp libraries(_jar, nil, _artifact), do: {[], []}
+
+  defp libraries(jar, prefix, artifact) do
+    jars =
+      for e <- jar.entries,
+          String.starts_with?(e.name, prefix),
+          rest = String.replace_prefix(e.name, prefix, ""),
+          not String.contains?(rest, "/"),
+          String.ends_with?(rest, ".jar"),
+          do: e
+
+    {found, warnings} =
+      jars
+      |> Enum.map(&library(jar, &1))
+      |> Enum.unzip()
+
+    # Two bundled JARs with the same coordinates keep their paths as keys.
+    dup_purls =
+      found
+      |> Enum.map(& &1.attrs["purl"])
+      |> Enum.reject(&is_nil/1)
+      |> Enum.frequencies()
+      |> Enum.filter(fn {_, n} -> n > 1 end)
+      |> MapSet.new(&elem(&1, 0))
+
+    elements =
+      for lib <- found do
+        purl = lib.attrs["purl"]
+        key = if purl && not MapSet.member?(dup_purls, purl), do: purl, else: "path:" <> lib.path
+
+        Element.new("library", jar.source.id, key,
+          name: lib.name,
+          parent: artifact.id,
+          layers: ["libraries"],
+          attributes: lib.attrs
+        )
+      end
+
+    {elements, List.flatten(warnings)}
+  end
+
+  defp library(jar, entry) do
+    file = Path.basename(entry.name)
+    base = %{path: entry.name, name: file, attrs: %{"path" => entry.name, "size" => entry.size}}
+
+    with {:ok, bytes} <- Zip.read(jar.bytes, entry),
+         base = put_in(base.attrs["sha256"], SdmSpec.Id.digest(bytes)),
+         {:ok, entries, _problems} <- Zip.entries(bytes, jar.limits) do
+      coords = library_coordinates(bytes, entries, file)
+
+      lib =
+        if coords == %{},
+          do: base,
+          else: %{
+            base
+            | name: "#{coords.artifact} #{coords.version}",
+              attrs:
+                Map.merge(base.attrs, %{
+                  "purl" => coords.purl,
+                  "group" => coords.group,
+                  "artifact" => coords.artifact,
+                  "version" => coords.version
+                })
+          }
+
+      {lib, []}
+    else
+      {:error, reason} -> {base, [entry_problem({entry.name, reason}, jar.loc)]}
+    end
+  end
+
+  # A library may contain several pom.properties (for example when it is
+  # shaded). Take the only one, or the one matching the file name.
+  defp library_coordinates(bytes, entries, file) do
+    candidates =
+      for e <- entries,
+          String.starts_with?(e.name, "META-INF/maven/"),
+          String.ends_with?(e.name, "/pom.properties"),
+          {:ok, content} <- [Zip.read(bytes, e)],
+          coords = coordinates(Properties.parse_properties(content)),
+          coords != %{},
+          do: coords
+
+    case candidates do
+      [one] -> one
+      many -> Enum.find(many, %{}, &(file == "#{&1.artifact}-#{&1.version}.jar"))
+    end
+  end
+
+  ## Classes
+
+  defp classes(jar, prefix, opts) do
+    class_entries =
+      for e <- jar.entries,
+          String.starts_with?(e.name, prefix),
+          rest = String.replace_prefix(e.name, prefix, ""),
+          String.ends_with?(rest, ".class"),
+          not String.starts_with?(rest, "META-INF/"),
+          prefix != "" or not library_dir?(rest),
+          Path.basename(rest) != "module-info.class",
+          do: {e, rest}
+
+    parsed =
+      class_entries
+      |> Task.async_stream(fn {e, rest} -> {e, rest, parse_class(jar.bytes, e)} end,
+        max_concurrency: Keyword.fetch!(opts, :max_concurrency),
+        ordered: true,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    {ok, warnings} =
+      Enum.reduce(parsed, {[], []}, fn
+        {e, rest, {:ok, class}}, {ok, warnings} ->
+          expected = rest |> String.replace_suffix(".class", "") |> String.replace("/", ".")
+
+          if class.name == expected,
+            do: {[class | ok], warnings},
+            else:
+              {ok, [entry_problem({e.name, :class_name_does_not_match_path}, jar.loc) | warnings]}
+
+        {e, _rest, {:error, reason}}, {ok, warnings} ->
+          d =
+            Diagnostic.warning(
+              :invalid_class_file,
+              "skipped a class file: #{reason}",
+              Map.put(jar.loc, "entry", e.name)
+            )
+
+          {ok, [d | warnings]}
+      end)
+
+    {package_infos, classes} = Enum.split_with(ok, &String.ends_with?(&1.name, ".package-info"))
+
+    {Enum.sort_by(classes, & &1.name), Map.new(package_infos, &{package_of(&1.name), &1}),
+     Enum.reverse(warnings)}
+  end
+
+  defp library_dir?(rest), do: String.starts_with?(rest, ["BOOT-INF/", "WEB-INF/"])
+
+  defp parse_class(bytes, entry) do
+    with {:ok, content} <- Zip.read(bytes, entry), do: ClassFile.parse(content)
+  end
+
+  defp package_of(class_name) do
+    case String.split(class_name, ".") |> Enum.drop(-1) do
+      [] -> ""
+      parts -> Enum.join(parts, ".")
+    end
+  end
+
+  ## Java elements and links
+
+  defp java(source, artifact, classes, package_infos) do
+    by_name = Map.new(classes, &{&1.name, &1})
+
+    packages =
+      classes
+      |> Enum.map(&package_of(&1.name))
+      |> Enum.uniq()
+      |> Map.new(fn pkg ->
+        info = package_infos[pkg]
+
+        {pkg,
+         Element.new("package", source, package_key(pkg),
+           parent: artifact.id,
+           layers: ["java"],
+           attributes: if(info, do: %{"annotations" => info.annotations}, else: %{})
+         )}
+      end)
+
+    class_elements = Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages)})
+
+    method_elements =
+      for class <- classes, method <- class.methods, into: %{} do
+        {{class.name, method.name, method.descriptor},
+         method_element(source, class, method, class_elements)}
+      end
+
+    calls =
+      for class <- classes,
+          method <- class.methods,
+          from = method_elements[{class.name, method.name, method.descriptor}],
+          call <- method.calls,
+          to = resolve_call(call, by_name, method_elements),
+          to != nil and to.id != from.id,
+          do: Link.new("calls", from.id, to.id)
+
+    references =
+      for class <- classes,
+          ref <- class.references,
+          target = class_elements[ref],
+          target != nil,
+          do: Link.new("references", class_elements[class.name].id, target.id)
+
+    elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
+    {elements, Enum.uniq(calls ++ references)}
+  end
+
+  defp package_key(""), do: "(default package)"
+  defp package_key(pkg), do: pkg
+
+  defp class_element(source, class, by_name, packages) do
+    {parent, name} =
+      case outer_class(class.name, by_name) do
+        nil ->
+          {packages[package_of(class.name)].id, class.name |> String.split(".") |> List.last()}
+
+        outer ->
+          {SdmSpec.Id.element_id("class", source, outer),
+           String.replace_prefix(class.name, outer <> "$", "")}
+      end
+
+    Element.new("class", source, class.name,
+      name: name,
+      parent: parent,
+      layers: ["java"],
+      attributes:
+        compact(%{
+          "kind" => class.kind,
+          "access" => class.access,
+          "super" => class.super,
+          "interfaces" => class.interfaces,
+          "annotations" => class.annotations,
+          "source_file" => class.source_file,
+          "major_version" => class.major_version,
+          "fields" => Enum.map(class.fields, &field_json/1)
+        })
+    )
+  end
+
+  # The longest prefix before a `$` that names another class of the artifact.
+  defp outer_class(name, by_name) do
+    parts = String.split(name, "$")
+
+    (length(parts) - 1)..1//-1
+    |> Enum.map(&Enum.join(Enum.take(parts, &1), "$"))
+    |> Enum.find(&Map.has_key?(by_name, &1))
+  end
+
+  defp field_json(field) do
+    type =
+      case Descriptor.field(field.descriptor) do
+        {:ok, type} -> type
+        :error -> field.descriptor
+      end
+
+    %{
+      "name" => field.name,
+      "type" => type,
+      "access" => field.access,
+      "annotations" => field.annotations
+    }
+  end
+
+  defp method_element(source, class, method, class_elements) do
+    {params, returns} =
+      case Descriptor.method(method.descriptor) do
+        {:ok, result} -> result
+        :error -> {[], "?"}
+      end
+
+    Element.new("method", source, "#{class.name}##{method.name}#{method.descriptor}",
+      name: method_name(class.name, method.name, params),
+      parent: class_elements[class.name].id,
+      layers: ["java"],
+      attributes:
+        compact(%{
+          "descriptor" => method.descriptor,
+          "parameters" => params,
+          "returns" => returns,
+          "access" => method.access,
+          "annotations" => method.annotations,
+          "parameter_annotations" =>
+            if(Enum.all?(method.parameter_annotations, &(&1 == [])),
+              do: nil,
+              else: method.parameter_annotations
+            )
+        })
+    )
+  end
+
+  defp method_name(_class, "<clinit>", _params), do: "static initializer"
+
+  defp method_name(class, name, params) do
+    name = if name == "<init>", do: class |> String.split(".") |> List.last(), else: name
+    "#{name}(#{Enum.map_join(params, ", ", &simple_type/1)})"
+  end
+
+  defp simple_type(type), do: type |> String.split(".") |> List.last()
+
+  # A call names the class it was compiled against; the method may be
+  # declared in one of that class's own super classes.
+  defp resolve_call({class, name, descriptor}, by_name, methods) do
+    case methods[{class, name, descriptor}] do
+      nil ->
+        case by_name[class] do
+          %{super: super} when is_binary(super) ->
+            resolve_call({super, name, descriptor}, by_name, methods)
+
+          _ ->
+            nil
+        end
+
+      element ->
+        element
+    end
+  end
+end

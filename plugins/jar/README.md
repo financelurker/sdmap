@@ -1,0 +1,51 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# JAR plugin (`sdm_jar`)
+
+Reads a built Java artifact (JAR, Spring Boot JAR or WAR) and turns it into
+the Java structure of the map. Nothing in the JAR is executed or loaded; it
+is only parsed.
+
+| Plugin | Type | Does |
+|---|---|---|
+| `SdmJar.Connector` | connector `jar` | Delivers the file at `options.path` as item `artifact`, with revision `sha256:<digest>` |
+| `SdmJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` and `references` |
+
+Example source and analyzer in a project configuration:
+
+```json
+{
+  "sources": [
+    {"id": "app", "type": "jar", "mode": "pinned", "revision": "sha256:…",
+     "options": {"path": "target/app.jar"}}
+  ],
+  "analyzers": [{"type": "jar"}]
+}
+```
+
+The analyzer accepts the options `max_entries`, `max_entry_size`,
+`max_total_size` and `max_ratio`, which tighten or relax the limits that
+protect against oversized archives and decompression bombs (see
+`SdmJar.Zip`).
+
+## Test fixture
+
+`test/fixtures/sample-app/` holds a small Spring-style app, a bundled
+library, and `sample-app.jar` built from them. The Spring annotations in
+`stubs/` are placeholders with the real names, so no Spring code is needed.
+Rebuild or verify the JAR with JDK 21:
+
+```sh
+test/fixtures/sample-app/build.sh          # rebuild
+test/fixtures/sample-app/build.sh --check  # compare with a fresh build
+```
+
+After a change to the analyzer, update the golden file with
+`SDM_UPDATE_GOLDEN=1 mix test` and review its diff.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

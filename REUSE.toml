@@ -11,3 +11,8 @@ version = 1
 path = ["spec/priv/schemas/*.json", "spec/examples/*.json"]
 SPDX-FileCopyrightText = "2026 financelurker"
 SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "plugins/jar/test/golden/*.jsonl"
+SPDX-FileCopyrightText = "2026 financelurker"
+SPDX-License-Identifier = "AGPL-3.0-only"

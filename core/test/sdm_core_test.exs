@@ -1,0 +1,257 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCoreTest do
+  use ExUnit.Case, async: true
+
+  import SdmCore.TestHelper
+
+  alias SdmCore.Snapshot
+
+  @moduletag :tmp_dir
+
+  test "acquire writes a valid snapshot with provenance", %{tmp_dir: dir} do
+    config = write_config(dir)
+    assert {:ok, report} = SdmCore.acquire(config, plugins(), now: now())
+    assert report.sources == %{"a" => :acquired, "b" => :acquired}
+
+    {:ok, manifest} = Snapshot.read_manifest(Path.join(dir, "snapshot"))
+    assert [%{"id" => "a"}, %{"id" => "b", "items" => [y, z]}] = manifest["sources"]
+    assert y["key"] == "x.Y"
+    assert y["retrieved_at"] == "2026-12-13T10:00:00Z"
+    assert y["origin"] == "options"
+    assert File.read!(Snapshot.blob_path(Path.join(dir, "snapshot"), z["sha256"])) == ""
+  end
+
+  test "build renders each output filtered by visibility", %{tmp_dir: dir} do
+    config = write_config(dir)
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    assert [%{code: :note}, %{code: :note}] =
+             report.diagnostics |> Enum.filter(&(&1.code == :note)) |> then(&[hd(&1), hd(&1)])
+
+    assert length(report.map["elements"]) == 2 + 3 + 3
+
+    public = File.read!(Path.join(dir, "out/public/elements.txt"))
+    internal = File.read!(Path.join(dir, "out/internal/elements.txt"))
+    refute public =~ "p.Q"
+    assert public =~ "class x.Y public"
+    assert internal =~ "class p.Q internal"
+    assert internal =~ "method p.Q#run()V internal"
+    assert File.read!(Path.join(dir, "out/public/sub/links.txt")) =~ "references"
+    assert File.exists?(Path.join(dir, "out/public/.sdm-output"))
+  end
+
+  test "building twice gives byte-identical outputs, and so does a re-acquire at another time", %{
+    tmp_dir: dir
+  } do
+    config = write_config(dir)
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    {:ok, first_report} = SdmCore.build(config, plugins())
+    first = tree(Path.join(dir, "out"))
+    {:ok, second_report} = SdmCore.build(config, plugins())
+    assert tree(Path.join(dir, "out")) == first
+    assert first_report.map == second_report.map
+
+    # A new acquire changes the retrieval time, so the snapshot ids change;
+    # everything else stays.
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: fn -> ~U[2027-01-01 00:00:00Z] end)
+    {:ok, third} = SdmCore.build(config, plugins())
+    assert third.map["elements"] == first_report.map["elements"]
+    refute third.map["sources"] == first_report.map["sources"]
+  end
+
+  test "the order of sources and analyzers in the configuration does not change the map", %{
+    tmp_dir: dir
+  } do
+    a = Path.join(dir, "a")
+    b = Path.join(dir, "b")
+    File.mkdir_p!(a)
+    File.mkdir_p!(b)
+    config_a = write_config(a)
+    doc = config_a |> File.read!() |> JSON.decode!()
+
+    config_b =
+      write_config(b, %{
+        "sources" => Enum.reverse(doc["sources"]),
+        "analyzers" => Enum.reverse(doc["analyzers"])
+      })
+
+    for c <- [config_a, config_b], do: {:ok, _} = SdmCore.acquire(c, plugins(), now: now())
+    {:ok, ra} = SdmCore.build(config_a, plugins())
+    {:ok, rb} = SdmCore.build(config_b, plugins())
+    assert ra.map == rb.map
+    assert tree(Path.join(a, "out")) == tree(Path.join(b, "out"))
+  end
+
+  test "a crashing analyzer is reported, the build goes on", %{tmp_dir: dir} do
+    config = write_config(dir, %{"analyzers" => [%{"type" => "fake"}, %{"type" => "crashing"}]})
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    assert Enum.any?(
+             report.diagnostics,
+             &(&1.code == :analyzer_crashed and &1.location["analyzer"] == "crashing")
+           )
+
+    assert File.exists?(Path.join(dir, "out/public/elements.txt"))
+  end
+
+  test "an analyzer whose requirement is missing is skipped", %{tmp_dir: dir} do
+    config = write_config(dir, %{"analyzers" => [%{"type" => "dependent"}]})
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    assert [%{code: :analyzer_skipped}] = report.diagnostics
+    assert report.map["elements"] == []
+  end
+
+  test "a failing source keeps its previous entry and is reported", %{tmp_dir: dir} do
+    config = write_config(dir)
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    doc = config |> File.read!() |> JSON.decode!()
+    [b, a] = doc["sources"]
+    write_config(dir, %{"sources" => [b, put_in(a, ["options", "items"], %{"fail" => ""})]})
+
+    assert {:ok, report} =
+             SdmCore.acquire(config, plugins(), now: fn -> ~U[2027-01-01 00:00:00Z] end)
+
+    assert report.sources == %{"a" => :failed, "b" => :acquired}
+    assert [%{code: :failed, location: %{"source" => "a"}}] = report.diagnostics
+    {:ok, manifest} = Snapshot.read_manifest(Path.join(dir, "snapshot"))
+    assert [%{"items" => [%{"retrieved_at" => "2026-12-13T10:00:00Z"}]}, _] = manifest["sources"]
+  end
+
+  test "frozen sources keep their entry; missing ones are errors", %{tmp_dir: dir} do
+    config = write_config(dir)
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    doc = config |> File.read!() |> JSON.decode!()
+    [b, a] = doc["sources"]
+    new = %{"id" => "c", "type" => "fake", "mode" => "frozen"}
+    write_config(dir, %{"sources" => [b, Map.put(a, "mode", "frozen"), new]})
+
+    assert {:ok, report} =
+             SdmCore.acquire(config, plugins(), now: fn -> ~U[2027-01-01 00:00:00Z] end)
+
+    assert report.sources == %{"a" => :kept, "b" => :acquired, "c" => :failed}
+    {:ok, manifest} = Snapshot.read_manifest(Path.join(dir, "snapshot"))
+
+    assert [
+             %{
+               "id" => "a",
+               "mode" => "frozen",
+               "items" => [%{"retrieved_at" => "2026-12-13T10:00:00Z"}]
+             },
+             %{"id" => "b"}
+           ] = manifest["sources"]
+
+    assert {:error, [%{code: :source_not_in_snapshot, location: %{"source" => "c"}}]} =
+             SdmCore.build(config, plugins())
+  end
+
+  test "build without a snapshot is an error", %{tmp_dir: dir} do
+    assert {:error, [%{code: :missing_snapshot}]} = SdmCore.build(write_config(dir), plugins())
+  end
+
+  test "a corrupted blob is reported by the analyzer that reads it", %{tmp_dir: dir} do
+    config = write_config(dir, %{"analyzers" => [%{"type" => "fake"}]})
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    {:ok, manifest} = Snapshot.read_manifest(Path.join(dir, "snapshot"))
+    [%{"items" => [item]} | _] = manifest["sources"]
+    File.write!(Snapshot.blob_path(Path.join(dir, "snapshot"), item["sha256"]), "tampered")
+
+    # The fake analyzer matches {:ok, _} on reads, so it crashes and is reported.
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    assert [%{code: :analyzer_crashed}] = Enum.reject(report.diagnostics, &(&1.code == :note))
+  end
+
+  test "unknown plugins and invalid options are configuration errors", %{tmp_dir: dir} do
+    config =
+      write_config(dir, %{
+        "sources" => [
+          %{"id" => "a", "type" => "nope", "mode" => "refreshed"},
+          %{"id" => "b", "type" => "fake", "mode" => "refreshed"}
+        ],
+        "outputs" => [%{"type" => "html", "path" => "out", "max_visibility" => "public"}]
+      })
+
+    assert {:error, errors} = SdmCore.acquire(config, plugins())
+
+    assert Enum.map(errors, & &1.location["pointer"]) == [
+             "/sources/0/type",
+             "/sources/1/options/items"
+           ]
+
+    {:error, errors} = SdmCore.build(config, plugins())
+    assert [%{code: :unknown_plugin, location: %{"pointer" => "/outputs/0/type"}}] = errors
+  end
+
+  test "invalid configurations are reported with pointers", %{tmp_dir: dir} do
+    config = write_config(dir, %{"snapshot" => "../outside", "extra" => true})
+    assert {:error, errors} = SdmCore.acquire(config, plugins())
+    assert Enum.map(errors, & &1.location["pointer"]) == ["/extra", "/snapshot"]
+
+    File.write!(config, "{")
+    assert {:error, [%{code: :invalid_config}]} = SdmCore.build(config, plugins())
+
+    assert {:error, [%{code: :unreadable_config}]} =
+             SdmCore.build(Path.join(dir, "missing.json"), plugins())
+  end
+
+  test "outputs never replace a directory SDM did not create, nor write unsafe paths", %{
+    tmp_dir: dir
+  } do
+    config =
+      write_config(dir, %{
+        "outputs" => [%{"type" => "lines", "path" => "mine", "max_visibility" => "public"}]
+      })
+
+    File.mkdir_p!(Path.join(dir, "mine"))
+    File.write!(Path.join(dir, "mine/keep.txt"), "precious")
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    assert [%{code: :foreign_output_dir}] = Enum.reject(report.diagnostics, &(&1.code == :note))
+    assert File.read!(Path.join(dir, "mine/keep.txt")) == "precious"
+
+    for bad <- ["../escape.txt", "/abs.txt", "a//b", "a\\b", ".sdm-output"] do
+      write_config(dir, %{
+        "outputs" => [
+          %{
+            "type" => "lines",
+            "path" => "out",
+            "max_visibility" => "public",
+            "options" => %{"extra" => bad}
+          }
+        ]
+      })
+
+      assert {:ok, report} = SdmCore.build(config, plugins())
+
+      assert [%{code: :unsafe_output_path}] = Enum.reject(report.diagnostics, &(&1.code == :note)),
+             bad
+    end
+
+    refute File.exists?(Path.join(dir, "escape.txt"))
+  end
+
+  test "stale output files are removed on rebuild", %{tmp_dir: dir} do
+    config = write_config(dir)
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    {:ok, _} = SdmCore.build(config, plugins())
+    File.write!(Path.join(dir, "out/public/stale.txt"), "old")
+    {:ok, _} = SdmCore.build(config, plugins())
+    refute File.exists?(Path.join(dir, "out/public/stale.txt"))
+  end
+
+  test "acquire prunes blobs that nothing references", %{tmp_dir: dir} do
+    config = write_config(dir)
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    doc = config |> File.read!() |> JSON.decode!()
+    [b, _a] = doc["sources"]
+    write_config(dir, %{"sources" => [b]})
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+
+    blobs = dir |> Path.join("snapshot/blobs/sha256/*/*") |> Path.wildcard()
+    assert length(blobs) == 2
+  end
+end

@@ -19,3 +19,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SdmSdk.Output`, with the data structs `SdmSdk.Element`, `SdmSdk.Link`,
   `SdmSdk.Source`, `SdmSdk.Item` and `SdmSdk.Diagnostic`.
 - `SdmSdk.compatible?/2` checks whether a plugin's SDK version fits.
+- Items of `SdmSdk.Analyzer.SnapshotSource` also carry `origin` and
+  `revision`.

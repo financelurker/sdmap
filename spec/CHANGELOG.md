@@ -24,3 +24,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   content-derived identifiers (`SdmSpec.Id`), a validator for the JSON Schema
   subset the schemas use (`SdmSpec.Schema`), the rules schemas cannot express
   (`SdmSpec.Rules`), and `SdmSpec.validate/2`.
+- Attributes of Java elements (`artifact`, `library`, `package`, `class`,
+  `method`).
