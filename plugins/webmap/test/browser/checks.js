@@ -50,9 +50,13 @@ function renderProblems(limit) {
       }
     });
 
-    // Lines of text of one box do not run into each other.
+    // Lines of text of one box do not run into each other. The small name
+    // label lies on top of the text on purpose, over a strip that covers it,
+    // while one fades into the other.
+    const isLabel = texts.map((t) => t.parentNode.classList.contains("tiny-label"));
     for (let i = 0; i < rects.length; i++) {
       for (let j = i + 1; j < rects.length; j++) {
+        if (isLabel[i] !== isLabel[j]) continue;
         const over = overlap(rects[i], rects[j]);
         if (over.h > 0.25 * Math.min(rects[i].height, rects[j].height) && over.w > 1) {
           report("text lines overlap", texts[j]);

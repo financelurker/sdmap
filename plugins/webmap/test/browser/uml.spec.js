@@ -125,6 +125,57 @@ for (const name of maps) {
   });
 }
 
+// Whether each box fully on screen shows a readable name: its small label
+// fully there, or its text fully there and at least READABLE_PX high. A box
+// whose header has faded out over its inner diagram counts as neither.
+const READABLE_PX = 9;
+async function readableNames(page) {
+  return page.evaluate((minPx) => {
+    const screen = document.getElementById("uml").getBoundingClientRect();
+    const out = {};
+    for (const g of document.querySelectorAll("#uml g.box[data-h]")) {
+      const f = g.querySelector(":scope > rect.frame").getBoundingClientRect();
+      if (f.left < screen.left || f.top < screen.top || f.right > screen.right || f.bottom > screen.bottom) continue;
+      const label = g.querySelector(":scope > g.tiny-label > text");
+      const text = g.querySelector(":scope > g.text > text");
+      const full = (t) => t && parseFloat(getComputedStyle(t).fillOpacity) >= 0.9;
+      if (full(label) || (full(text) && text.getBoundingClientRect().height >= minPx)) out[g.getAttribute("data-h")] = true;
+      else if (!label && !text && g.querySelector(":scope > g.inner")) out[g.getAttribute("data-h")] = null;
+      else out[g.getAttribute("data-h")] = false;
+    }
+    return out;
+  }, READABLE_PX);
+}
+
+for (const name of maps) {
+  test.describe(name, () => {
+    test("keeps a name readable once it is, while zooming in", async ({ page }) => {
+      const errors = await open(page, name);
+      const start = await page.evaluate(() => SDM_UML.stats().camera);
+      const size = page.viewportSize();
+      const cx = start.x + size.width / 2 / start.k;
+      const cy = start.y + size.height / 2 / start.k;
+      let before = {};
+      const lost = [];
+      // Small steps, so that no level of detail is skipped.
+      for (let step = 0; step <= 50; step++) {
+        const k = start.k * Math.pow(1.15, step);
+        await page.evaluate(([x, y, k]) => SDM_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
+        await settle(page);
+        const now = await readableNames(page);
+        for (const h of Object.keys(now)) {
+          if (before[h] === true && now[h] === false) lost.push("box " + h + " at zoom step " + step);
+        }
+        if (lost.length > 0) await shot(page, name, "names-lost-" + step);
+        if (lost.length > 0) break;
+        before = now;
+      }
+      expect(lost, "names that were readable and are not after zooming in").toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  });
+}
+
 test.describe("sample-app", () => {
   test.skip(!maps.includes("sample-app"), "no sample-app map");
 
