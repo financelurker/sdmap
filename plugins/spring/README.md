@@ -32,6 +32,15 @@ What it finds:
 The artifact's own annotations that carry a Spring annotation (custom
 stereotypes) count as that annotation.
 
+On the artifact, the attribute `spring` counts the bundled Spring
+libraries and the Spring classes. Only the artifact's own classes are
+analyzed (`BOOT-INF/classes/`, `WEB-INF/classes/` or the root of a plain
+JAR), not those of bundled libraries. If Spring is bundled but the
+artifact has no beans of its own besides the application class and no
+endpoints, as in multi-module builds whose code sits in module JARs below
+`BOOT-INF/lib/`, the analyzer warns (`no_own_spring_beans`) and names the
+bundled libraries of the artifact's own Maven group.
+
 Not covered yet: YAML configuration, mappings inherited from interfaces or
 super classes, beans created only at runtime (auto-configuration,
 conditions), and files outside the classpath root of a WAR.
