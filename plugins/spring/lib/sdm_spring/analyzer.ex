@@ -10,7 +10,8 @@ defmodule SdmSpring.Analyzer do
   It reads the Java elements of the map (classes, methods, annotations with
   their values) and, through `SdmJavaArchive`, the files of the JAR below
   its classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/`, or the JAR's
-  root). Nothing is executed.
+  root; an EAR has none, its files are in its modules). Nothing is
+  executed.
 
   New elements, each a child of the artifact:
 
@@ -216,6 +217,7 @@ defmodule SdmSpring.Analyzer do
     case artifact.attributes["layout"] do
       "spring-boot" -> "BOOT-INF/classes/"
       "war" -> "WEB-INF/classes/"
+      "ear" -> nil
       _ -> ""
     end
   end
@@ -390,6 +392,9 @@ defmodule SdmSpring.Analyzer do
 
     {for({:ok, f} <- found, do: f), for({:error, d} <- found, do: d)}
   end
+
+  # An EAR holds its files in its modules.
+  defp file_path(_name, nil), do: nil
 
   defp file_path(name, prefix) do
     path = String.replace_prefix(name, prefix, "")

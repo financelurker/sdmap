@@ -71,7 +71,7 @@ leads in a circle.
 | Type | What it is | Typical parent |
 |---|---|---|
 | `artifact` | A shippable artifact, such as a JAR | none |
-| `library` | An artifact contained in another one, such as a JAR in `BOOT-INF/lib/` | `artifact` |
+| `library` | An artifact contained in another one, such as a JAR in `BOOT-INF/lib/` or a module of an EAR | `artifact` |
 | `package` | A Java package | `artifact` |
 | `class` | A class, interface, enum, record or annotation type | `package` |
 | `method` | A method or constructor | `class` |
@@ -107,7 +107,7 @@ strings, as are integers beyond the range of attribute values.
 
 | Type | Key | Attributes |
 |---|---|---|
-| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
+| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
