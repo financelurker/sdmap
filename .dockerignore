@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Keeps local build output and caches out of the container build context.
+
+.git
+**/_build
+**/deps
+**/cover
+**/doc
+**/priv/plts
+**/.elixir_ls
+**/tmp
+**/erl_crash.dump
+cli/sdm
+.github
