@@ -77,6 +77,21 @@ function renderProblems(limit) {
       }
     }
   }
+
+  // Edges and selection lines are cut to the drawn area, the screen plus
+  // half its size on every side (OVERSCAN in uml.js). A dashed line far
+  // longer than that makes the browser draw every dash and freeze.
+  const stage = svg.parentNode.getBoundingClientRect();
+  const area = {
+    left: stage.left - stage.width / 2 - 2, right: stage.right + stage.width / 2 + 2,
+    top: stage.top - stage.height / 2 - 2, bottom: stage.bottom + stage.height / 2 + 2
+  };
+  for (const line of svg.querySelectorAll("polyline.edge, line.xref")) {
+    const r = line.getBoundingClientRect();
+    if (r.left < area.left || r.right > area.right || r.top < area.top || r.bottom > area.bottom) {
+      report("line beyond the drawn area (" + rectText(r) + ")", line);
+    }
+  }
   return problems;
 
   function overlap(a, b) {

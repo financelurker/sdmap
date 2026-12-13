@@ -238,16 +238,25 @@ test.describe("large", () => {
 
     // Zoomed in on the grid of packages, only the diagrams of packages that
     // are drawn large enough to show their classes load; there are far too
-    // many packages near to fetch any ahead.
-    await page.mouse.move(520, 470);
-    for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(30); }
+    // many packages near to fetch any ahead. The camera jumps to where twelve
+    // wheel steps at (520, 470) would take it: with real wheel events, how
+    // many diagrams the frames on the way load depends on timing.
+    await page.evaluate(() => {
+      const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const sx = 520 - r.left, sy = 470 - r.top;
+      const c = SDM_UML.stats().camera;
+      const k = c.k * Math.pow(Math.exp(120 * 0.0015), 12);
+      const wx = c.x + sx / c.k, wy = c.y + sy / c.k;
+      SDM_UML.zoomTo(wx - sx / k, wy - sy / k, k);
+    });
     await settle(page);
     const grid = await page.evaluate(() => ({
       stats: SDM_UML.stats(),
       shown: document.querySelectorAll("#uml g.kind-package > g.inner").length
     }));
     expect(grid.shown, "packages showing their classes").toBeGreaterThan(0);
-    // A few that were drawn on the way in stay cached.
+    // Besides those, at most a few that are about to show are fetched ahead
+    // (PREFETCH_MAX_NEAR in uml.js).
     expect(grid.stats.diagrams, "diagrams over the grid of packages").toBeLessThanOrEqual(grid.shown + 12);
     await shot(page, "large", "0-grid");
 
