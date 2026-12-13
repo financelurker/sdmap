@@ -37,7 +37,10 @@ jobs:
             ${{ matrix.project }}/deps
             ${{ matrix.project }}/_build
             ${{ matrix.project }}/priv/plts
-          key: ${{ matrix.project }}-${{ hashFiles('.tool-versions', format('{0}/mix.lock', matrix.project)) }}
+          # The PLT and _build also hold the sibling projects (path
+          # dependencies), so their sources are part of the key; otherwise
+          # Dialyzer would check against stale copies of them.
+          key: ${{ matrix.project }}-${{ hashFiles('.tool-versions', format('{0}/mix.lock', matrix.project), '*/mix.exs', '*/lib/**', '*/priv/**', '*/*/mix.exs', '*/*/lib/**', '*/*/priv/**') }}
       - run: mix deps.get --check-locked
       - run: mix format --check-formatted
       - run: mix compile --warnings-as-errors

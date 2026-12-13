@@ -4,7 +4,7 @@
 defmodule SdmSdkTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.{Element, Link}
+  alias SdmSdk.{Element, Enrichment, Link}
 
   doctest SdmSdk
 
@@ -28,6 +28,15 @@ defmodule SdmSdkTest do
     assert e.id == SdmSpec.Id.element_id("class", "app", "com.example.Foo")
     assert e.layers == ["java", "spring"]
     assert Element.new("package", "app", "com.example").name == "com.example"
+  end
+
+  test "enrichments name an element and get sorted layers" do
+    id = SdmSpec.Id.element_id("class", "app", "com.example.Foo")
+    e = Enrichment.new(id, layers: ["spring", "java", "spring"], attributes: %{"role" => "x"})
+    assert e.element == id
+    assert e.layers == ["java", "spring"]
+    assert e.attributes == %{"role" => "x"}
+    assert Enrichment.new(id) == %Enrichment{element: id, layers: [], attributes: %{}}
   end
 
   test "elements and links in a map satisfy the specification" do
