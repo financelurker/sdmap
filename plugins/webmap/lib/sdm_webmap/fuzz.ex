@@ -5,7 +5,8 @@ defmodule SdmWebmap.Fuzz do
   @moduledoc """
   Drives the UML view of a built web map along random but repeatable paths
   and measures how smooth it stays: the gaps between animation frames, how
-  many frames were slower than 34, 50 and 100 ms, and the slowest frames
+  many frames were slower than 20 ms (one frame missed at 60 Hz), 34, 50
+  and 100 ms, how often the view was redrawn, and the slowest frames
   with what was drawn at the time. The CLI runs it as `sdm diagnose map`.
 
   A path is a number of steps, each one of: zoom in or out with the mouse
@@ -55,7 +56,13 @@ defmodule SdmWebmap.Fuzz do
           %{
             seed: pos_integer(),
             frames: non_neg_integer(),
-            slower: %{34 => non_neg_integer(), 50 => non_neg_integer(), 100 => non_neg_integer()},
+            slower: %{
+              20 => non_neg_integer(),
+              34 => non_neg_integer(),
+              50 => non_neg_integer(),
+              100 => non_neg_integer()
+            },
+            redraws: non_neg_integer(),
             slowest: [frame()],
             page_errors: non_neg_integer()
           }
@@ -218,6 +225,7 @@ defmodule SdmWebmap.Fuzz do
       )
 
     {fit, browser} = value!(Browser.eval(browser, "SDM_UML.stats().camera.k"))
+    {first, browser} = value!(Browser.eval(browser, "SDM_UML.stats().frame"))
     {_, browser} = value!(Browser.eval(browser, @recorder))
 
     ctx = %{stage: {sx, sy, sw, sh}, fit: fit, entries: entries, views: views}
@@ -230,9 +238,10 @@ defmodule SdmWebmap.Fuzz do
 
     {raw, browser} = value!(Browser.eval(browser, "window.__frames"))
     {errors, browser} = value!(Browser.eval(browser, "window.__sdmErrors"))
+    {last, browser} = value!(Browser.eval(browser, "SDM_UML.stats().frame"))
     frames = Enum.map(raw, &frame(&1, fit))
 
-    {summary(seed, frames, errors), browser, %{entries: entries, views: views}}
+    {summary(seed, frames, errors, last - first), browser, %{entries: entries, views: views}}
   end
 
   defp file_url(path), do: "file://" <> URI.encode(path)
@@ -250,14 +259,15 @@ defmodule SdmWebmap.Fuzz do
   end
 
   @doc false
-  @spec summary(pos_integer(), [frame()], non_neg_integer()) :: run()
-  def summary(seed, frames, errors) do
+  @spec summary(pos_integer(), [frame()], non_neg_integer(), non_neg_integer()) :: run()
+  def summary(seed, frames, errors, redraws) do
     slower = fn ms -> Enum.count(frames, &(&1.gap > ms)) end
 
     %{
       seed: seed,
       frames: length(frames),
-      slower: %{34 => slower.(34), 50 => slower.(50), 100 => slower.(100)},
+      slower: %{20 => slower.(20), 34 => slower.(34), 50 => slower.(50), 100 => slower.(100)},
+      redraws: redraws,
       slowest: frames |> Enum.sort_by(& &1.gap, :desc) |> Enum.take(10),
       page_errors: errors
     }
@@ -463,7 +473,8 @@ defmodule SdmWebmap.Fuzz do
     slowest = run.slowest |> Enum.map(& &1.gap) |> Enum.max(fn -> 0.0 end)
 
     head =
-      "\nseed #{run.seed}: #{run.frames} frames, slower than 34 ms: #{run.slower[34]}, " <>
+      "\nseed #{run.seed}: #{run.frames} frames, #{run.redraws} redraws, " <>
+        "slower than 20 ms: #{run.slower[20]}, 34 ms: #{run.slower[34]}, " <>
         "50 ms: #{run.slower[50]}, 100 ms: #{run.slower[100]}, slowest #{round(slowest)} ms, " <>
         "page errors: #{run.page_errors}\n"
 

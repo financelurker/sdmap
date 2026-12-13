@@ -467,6 +467,79 @@ test.describe("large", () => {
     expect(errors).toEqual([]);
   });
 
+  test("keeps the elements of the picture between redraws", async ({ page }) => {
+    const errors = await open(page, "large");
+
+    // Zoom in until classes show, so that boxes, text and outlines are drawn.
+    for (let i = 0; i < 8; i++) {
+      await page.evaluate(() => {
+        const c = SDM_UML.stats().camera;
+        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const k = c.k * 1.5;
+        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+      });
+      await settle(page);
+    }
+
+    // The SVG under the camera, each element with its attributes sorted, so
+    // that a kept element and a new one with the same attributes compare
+    // equal.
+    const picture = () => page.evaluate(() => {
+      const write = (n) => n.nodeType === 3 ? n.data : "<" + n.tagName + [...n.attributes].map((a) => " " + a.name + "=" + JSON.stringify(a.value)).sort().join("") + ">" + [...n.childNodes].map(write).join("") + "</" + n.tagName + ">";
+      return write(document.querySelector("#uml g.camera"));
+    });
+
+    // A redraw of the same camera keeps every element.
+    const before = await page.evaluate(() => {
+      window.__marked = [...document.querySelectorAll("#uml g.camera *")];
+      window.__marked.forEach((n) => { n.__mark = true; });
+      const c = SDM_UML.stats().camera;
+      SDM_UML.zoomTo(c.x, c.y, c.k);
+      return window.__marked.length;
+    });
+    expect(before, "elements drawn").toBeGreaterThan(50);
+    const kept = await page.evaluate(() => [...document.querySelectorAll("#uml g.camera *")].filter((n) => n.__mark).length);
+    expect(kept).toBe(before);
+
+    // Panning a little keeps most of them.
+    await page.evaluate(() => {
+      const c = SDM_UML.stats().camera;
+      SDM_UML.zoomTo(c.x + 40 / c.k, c.y + 30 / c.k, c.k);
+    });
+    await settle(page);
+    const afterPan = await page.evaluate(() => [...document.querySelectorAll("#uml g.camera *")].filter((n) => n.__mark).length);
+    expect(afterPan / before, "share of elements kept by a small pan").toBeGreaterThan(0.8);
+
+    // Zooming in and out again, and panning back, gives exactly the picture
+    // that a redraw from nothing gives.
+    for (const f of [2, 2, 0.5, 0.5]) {
+      await page.evaluate((f) => {
+        const c = SDM_UML.stats().camera;
+        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const k = c.k * f;
+        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+      }, f);
+      await settle(page);
+    }
+    await page.evaluate(() => {
+      const c = SDM_UML.stats().camera;
+      SDM_UML.zoomTo(c.x - 40 / c.k, c.y - 30 / c.k, c.k);
+    });
+    await settle(page);
+    const reused = await picture();
+    await page.evaluate(() => {
+      const camera = document.querySelector("#uml g.camera");
+      while (camera.firstChild) camera.removeChild(camera.firstChild);
+      const c = SDM_UML.stats().camera;
+      SDM_UML.zoomTo(c.x, c.y, c.k);
+    });
+    const fresh = await picture();
+    expect(reused.length).toBeGreaterThan(2000);
+    expect(reused === fresh, "the kept picture equals a fresh one").toBe(true);
+    await expectClean(page, "after reuse");
+    expect(errors).toEqual([]);
+  });
+
   test("keeps only a bounded part of a huge map", async ({ page }) => {
     const errors = await open(page, "large");
     const nodes = () => page.evaluate(() => document.querySelectorAll("#uml *").length);

@@ -88,15 +88,17 @@ same snapshot, configuration, entry and options give the same text.
 It starts a headless Chromium, Chrome or Edge, opens the `webmap` output of
 the configuration offline, and drives it along random but repeatable paths:
 zoom with the mouse wheel, pinch, pan, jump to search entries, switch views
-and Fit. Then it prints, per path, how many animation frames were slower than
-34, 50 and 100 ms, and the ten slowest with the step and what was drawn:
+and Fit. Then it prints, per path, how often the view was redrawn, how many
+animation frames were slower than 20 ms (one frame missed at 60 Hz, a
+noticeable stutter), 34, 50 and 100 ms, and the ten slowest with the step and
+what was drawn:
 
 ```text
 sdm diagnose map: HeadlessChrome/131.0.6778.85, CPU slowdown 4, 60 steps per seed
 map: 6900 search entries, 2 views
 frame times depend on the machine: compare runs on the same machine, not absolute values
 
-seed 7: 4210 frames, slower than 34 ms: 12, 50 ms: 5, 100 ms: 0, slowest 83 ms, page errors: 0
+seed 7: 4210 frames, 389 redraws, slower than 20 ms: 31, 34 ms: 12, 50 ms: 5, 100 ms: 0, slowest 83 ms, page errors: 0
       83 ms  wheel in   zoom   3.1 doublings over Fit, boxes 113, edges 0, diagrams 13, loading 6
       …
 ```

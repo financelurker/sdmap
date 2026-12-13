@@ -111,6 +111,11 @@
   var idleTimer = null;
 
   var svg, viewport, overlay, panel, status;
+  // The current redraw (see el): its number, whether it runs, and the
+  // elements it made or kept.
+  var gen = 0;
+  var redrawing = false;
+  var made = [];
   var cam = { x: 0, y: 0, k: 1 };
   var pending = false;
   var lastMove = 0;
@@ -135,24 +140,97 @@
     place: function (n) { return place(n); }
   };
 
-  function el(name, attrs, parent) {
-    var e = document.createElementNS(SVG, name);
-    for (var a in attrs) if (attrs[a] !== null && attrs[a] !== undefined) e.setAttribute(a, attrs[a]);
-    if (parent) parent.appendChild(e);
-    return e;
+  // Makes an element. Inside a redraw (see draw), an element under the
+  // camera is the one the last redraw made at the same place, if there is
+  // one: same parent, same tag and the same key (by default its number
+  // among the elements of that tag in the parent). Only the attributes that
+  // changed are set again, and it is put in order. Rebuilding the whole SVG
+  // for every redraw made the browser lay out and paint all its text again,
+  // which was most of a redraw's time deep inside a diagram, and left much
+  // garbage to collect.
+  function el(name, attrs, parent, key) {
+    if (!redrawing || !parent || !parent.__live) {
+      var e = document.createElementNS(SVG, name);
+      for (var a in attrs) if (attrs[a] !== null && attrs[a] !== undefined) e.setAttribute(a, attrs[a]);
+      if (parent) parent.appendChild(e);
+      return e;
+    }
+    if (parent.__tgen !== gen) {
+      parent.__tgen = gen;
+      parent.__last = null;
+      parent.__seqs = {};
+      var old = new Map();
+      for (var c = parent.firstChild; c; c = c.nextSibling) if (c.__key !== undefined) old.set(c.__key, c);
+      parent.__old = old;
+    }
+    if (key === undefined) key = parent.__seqs[name] = (parent.__seqs[name] || 0) + 1;
+    var k = name + ":" + key;
+    var node = parent.__old.get(k);
+    if (node) parent.__old.delete(k);
+    else {
+      node = document.createElementNS(SVG, name);
+      node.__key = k;
+      node.__live = true;
+      node.__attrs = {};
+    }
+    node.__gen = gen;
+    made.push(node);
+    setAttrs(node, attrs);
+    var next = parent.__last ? parent.__last.nextSibling : parent.firstChild;
+    if (next !== node) parent.insertBefore(node, next);
+    parent.__last = node;
+    return node;
+  }
+
+  // Sets the attributes of an element that the last redraw may have made,
+  // touching only those that changed.
+  function setAttrs(node, attrs) {
+    var before = node.__attrs, now = {};
+    for (var a in attrs) {
+      var v = attrs[a];
+      if (v === null || v === undefined) continue;
+      v = String(v);
+      now[a] = v;
+      if (before[a] !== v) node.setAttribute(a, v);
+    }
+    for (var b in before) if (!(b in now)) node.removeAttribute(b);
+    node.__attrs = now;
+  }
+
+  // Sets the text of an element, unless it has it already. Text replaces
+  // the element's children, so it is set before any child (a title).
+  function setText(node, text) {
+    if (node.__text === text) return;
+    node.textContent = text;
+    node.__text = text;
+  }
+
+  // Removes what the last redraw made and this one did not make again.
+  function sweep() {
+    made.forEach(function (node) {
+      var c = node.firstChild;
+      while (c) {
+        var next = c.nextSibling;
+        if (c.__key !== undefined && c.__gen !== gen) node.removeChild(c);
+        c = next;
+      }
+    });
   }
 
   // Fades a group in without the opacity property: group opacity makes the
   // browser composite each group on its own, and with hundreds of fading
   // groups that work (Layerize in Chromium) took most of a frame. Fill and
   // stroke opacity are inherited instead, so nested fades pass their
-  // product down (alpha in drawBox). Takes attributes or an element.
-  function faded(target, alpha) {
-    if (alpha >= 1) return target;
-    var a = Math.round(alpha * 1000) / 1000;
-    if (target.setAttribute) { target.setAttribute("fill-opacity", a); target.setAttribute("stroke-opacity", a); }
-    else { target["fill-opacity"] = a; target["stroke-opacity"] = a; }
-    return target;
+  // product down (alpha in drawBox). Adds to the attributes of an element.
+  //
+  // The opacity is rounded to sixteenths, so that a small zoom step does
+  // not change the attributes of every fading element (see el).
+  function faded(attrs, alpha) {
+    var a = Math.round(alpha * 16) / 16;
+    if (a >= 1) return attrs;
+    attrs["fill-opacity"] = a;
+    attrs["stroke-opacity"] = a;
+    return attrs;
   }
 
   function has(v) { return v !== null && v !== undefined; }
@@ -172,6 +250,7 @@
     status = document.getElementById("uml-status");
     defs();
     viewport = el("g", { "class": "camera", "font-size": metrics.font_size }, svg);
+    viewport.__live = true;
     overlay = el("g", { "class": "overlay" }, svg);
 
 
@@ -380,7 +459,9 @@
     // Loads that nothing waits for are wanted again only if this frame
     // still needs them.
     queue = queue.filter(function (h) { return waiting[h]; });
-    while (viewport.firstChild) viewport.removeChild(viewport.firstChild);
+    gen++;
+    redrawing = true;
+    made = [viewport];
     positions = {};
     drawnBoxes = 0;
     drawnEdges = 0;
@@ -395,6 +476,9 @@
     near = [];
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
     data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, [], 1); });
+    redrawing = false;
+    sweep();
+    made = [];
     if (near.length <= PREFETCH_MAX_NEAR) near.forEach(prefetch);
     // Loads start after the frame, so that making room for them cannot drop
     // a diagram that this frame still draws.
@@ -430,7 +514,7 @@
     // No transform on the box: each transformed element is a node of its
     // own for the browser's compositing, which made redraws with hundreds
     // of boxes slow. Its parts are placed at the box's offset instead.
-    var g = el("g", { "class": "box kind-" + b.kind, "data-h": b.h }, parent);
+    var g = el("g", { "class": "box kind-" + b.kind, "data-h": b.h }, parent, b.h);
     var isSelected = selected && selected.h === b.h && !has(selected.member);
     // A box much larger than the drawn area is cut to it: deep inside a
     // diagram, the frames of the outer boxes are millions of pixels wide,
@@ -463,7 +547,7 @@
     if (b.inner) opacity = Math.min(opacity, 1 - fade(fontPx, HEADER_FADE_PX, HEADER_GONE_PX));
     if (opacity > 0) {
       var t = el("g", faded({ "class": "text" }, alpha * opacity), g);
-      b.lines.forEach(function (l) { drawLine(l, t, b, here, wx, wy, s, view); });
+      b.lines.forEach(function (l, n) { drawLine(l, n, t, b, here, wx, wy, s, view); });
     }
     // The small name label fades out only after the text is fully there,
     // so there is no zoom level without a readable name. For a short
@@ -497,12 +581,11 @@
       var shown = path.length === 0 ? 1 :
         fade(childPx, CHILD_PX, CHILD_FULL_PX) * fade(cam.k / fitZoom, FIT_ZOOM, FIT_ZOOM_FULL);
       if (shown <= 0) return;
-      var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
-      faded(ig, alpha * shown);
+      var ig = el("g", faded({ transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, alpha * shown), g);
       var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
       if (childPx >= EDGE_CHILD_PX) {
-        d.data.paths.forEach(function (p) {
-          if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
+        d.data.paths.forEach(function (p, n) {
+          if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
       }
       // Boxes too small for any text are only outlines, one path for each
@@ -514,7 +597,7 @@
         else drawBox(c, ox2, oy2, innerS, ig, view, here, alpha * shown);
       });
       Object.keys(outlines).sort().forEach(function (kind) {
-        var og = el("g", { "class": "outlines kind-" + kind }, ig);
+        var og = el("g", { "class": "outlines kind-" + kind }, ig, kind);
         var o = outlines[kind];
         var path = el("path", { d: o.d.join(""), "class": "frame" }, og);
         path.__outline = o;
@@ -564,7 +647,7 @@
     b.ports.forEach(function (p) {
       var c = p.circle, cx = c[0], cy = c[1], r = c[2];
       var isSelected = selected && selected.h === p.h && !has(selected.member);
-      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : ""), "data-h": p.h }, host);
+      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : ""), "data-h": p.h }, host, p.h);
       pg.__port = { h: p.h, path: path.concat([p.h]) };
       if (p.kind === "provided") {
         el("line", { x1: p.at[0], y1: p.at[1], x2: cx + r, y2: cy, "class": "stub" }, pg);
@@ -577,10 +660,9 @@
       el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
       if (textOpacity > 0) {
         var l = p.label;
-        var t = el("text", { x: l[0], y: l[1], "class": "line label port-label" }, pg);
-        faded(t, textOpacity);
-        t.textContent = l[3];
-        if (l[5]) el("title", {}, t).textContent = l[5];
+        var t = el("text", faded({ x: l[0], y: l[1], "class": "line label port-label" }, textOpacity), pg);
+        setText(t, l[3]);
+        if (l[5]) setText(el("title", {}, t), l[5]);
       }
     });
   }
@@ -698,24 +780,21 @@
     if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: b.rect[2] - 2 / unit, height: Math.min(LABEL_PX + 6, hpx - 2) / unit, "class": "cover" }, lg);
     el("rect", { x: x0 + 2 / unit, y: y0 + 2 / unit, width: (name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4) / unit, height: (LABEL_PX + 4) / unit }, lg);
     var t = el("text", { x: x0 + 4 / unit, y: y0 + (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
-    t.textContent = name;
+    setText(t, name);
   }
 
   // A line outside the drawn area is left out (a class can have hundreds),
   // but its member keeps its place for the lines of a selection.
-  function drawLine(l, parent, box, path, wx, wy, s, view) {
+  function drawLine(l, n, parent, box, path, wx, wy, s, view) {
     var cls = "line " + l[4];
     var member = l[6];
     var y = wy + (l[1] - metrics.font_size) * s, h = metrics.line_height * s;
     if (has(member) && !positions["e:" + member]) positions["e:" + member] = { x: wx + l[0] * s, y: y, w: l[2] * s, h: h };
     if (y > view.y + view.h || y + h < view.y) return;
-    var t = el("text", { x: box.rect[0] + l[0], y: box.rect[1] + l[1], "class": cls }, parent);
-    t.textContent = l[3];
-    if (has(member)) {
-      t.setAttribute("data-element", member);
-      if (selected && selected.member === member) t.setAttribute("class", cls + " selected");
-    }
-    if (l[5]) el("title", {}, t).textContent = l[5];
+    if (has(member) && selected && selected.member === member) cls += " selected";
+    var t = el("text", { x: box.rect[0] + l[0], y: box.rect[1] + l[1], "class": cls, "data-element": has(member) ? member : null }, parent, n);
+    setText(t, l[3]);
+    if (l[5]) setText(el("title", {}, t), l[5]);
     t.__line = { member: member, box: box, path: path };
   }
 
@@ -725,12 +804,12 @@
   // browser would draw every dash of it, freezing for seconds. Each piece
   // starts its dashes where the whole edge would have them, and only the
   // piece that keeps the edge's end gets the arrow.
-  function drawPath(p, parent, labels, ox, oy, s, view) {
+  function drawPath(p, n, parent, labels, ox, oy, s, view) {
     var kind = p[2];
     var marker = { generalization: "m-triangle", realization: "m-triangle", dependency: "m-arrow", nesting: "m-nest" }[kind];
     var cls = "edge " + kind + (p[3] ? " heuristic" : "");
     var rect = [(view.x - ox) / s, (view.y - oy) / s, (view.x + view.w - ox) / s, (view.y + view.h - oy) / s];
-    clipPolyline(p[4], rect).forEach(function (piece) {
+    clipPolyline(p[4], rect).forEach(function (piece, m) {
       var pts = [];
       for (var i = 0; i < piece.points.length; i += 2) pts.push(piece.points[i] + "," + piece.points[i + 1]);
       el("polyline", {
@@ -738,12 +817,12 @@
         "class": cls,
         "stroke-dashoffset": piece.offset > 0 ? piece.offset * s * cam.k : null,
         "marker-end": piece.end ? "url(#" + marker + ")" : null
-      }, parent);
+      }, parent, n + "." + m);
     });
     if (p[5] && labels) {
-      var t = el("text", { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") }, parent);
-      t.textContent = p[5][3];
-      if (p[5][5] || p[3]) el("title", {}, t).textContent = (p[5][5] || p[5][3]) + (p[3] ? " (heuristic)" : "");
+      var t = el("text", { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") }, parent, n);
+      setText(t, p[5][3]);
+      if (p[5][5] || p[3]) setText(el("title", {}, t), (p[5][5] || p[5][3]) + (p[3] ? " (heuristic)" : ""));
     }
   }
 

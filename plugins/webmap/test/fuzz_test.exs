@@ -51,8 +51,8 @@ defmodule SdmWebmap.FuzzTest do
             loading: 0
           }
 
-    run = Fuzz.summary(7, frames, 0)
-    assert run.slower == %{34 => 3, 50 => 2, 100 => 1}
+    run = Fuzz.summary(7, frames, 0, 5)
+    assert run.slower == %{20 => 3, 34 => 3, 50 => 2, 100 => 1}
     assert hd(run.slowest).gap == 120.2
 
     report = %{
@@ -70,7 +70,7 @@ defmodule SdmWebmap.FuzzTest do
            map: 12 search entries, 2 views
            frame times depend on the machine: compare runs on the same machine, not absolute values
 
-           seed 7: 4 frames, slower than 34 ms: 3, 50 ms: 2, 100 ms: 1, slowest 120 ms, page errors: 0
+           seed 7: 4 frames, 5 redraws, slower than 20 ms: 3, 34 ms: 3, 50 ms: 2, 100 ms: 1, slowest 120 ms, page errors: 0
                 120 ms  pan        zoom   2.3 doublings over Fit, boxes 10, edges 3, diagrams 4, loading 0
                  51 ms  start      zoom   2.3 doublings over Fit, boxes 10, edges 3, diagrams 4, loading 0
                  40 ms  fit        zoom   2.3 doublings over Fit, boxes 10, edges 3, diagrams 4, loading 0

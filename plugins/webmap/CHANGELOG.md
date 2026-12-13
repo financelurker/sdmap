@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The UML view keeps its SVG elements between redraws and changes only
+  what differs, instead of building the picture anew each time; the
+  browser no longer lays out and paints all text again on every redraw,
+  which caused single missed frames while zooming and jumping deep inside
+  large diagrams. Fades are rounded to sixteenths so that small zoom steps
+  change fewer elements. `SdmWebmap.Fuzz` also reports redraws and frames
+  slower than 20 ms (one missed frame at 60 Hz).
 - Components (such as Spring beans) are left out of the map view for now;
   the classes they represent are shown in the code.
 
