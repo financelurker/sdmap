@@ -174,6 +174,37 @@ defmodule SdmSpring.AnalyzerTest do
     assert [%{attributes: %{"spring" => %{"stereotypes" => ["service"]}}}] = stereotypes
   end
 
+  test "reads the keys of YAML configuration files" do
+    files = [
+      {~c"BOOT-INF/classes/application.properties", "server.port=8080\n"},
+      {~c"BOOT-INF/classes/application.yml",
+       "server:\n  port: 8081\n  bad\tkey\nsecret:\n  token: s3cr3t-value\n"},
+      {~c"BOOT-INF/classes/config/application-dev.yaml", "server.port: 9090\n"}
+    ]
+
+    {:ok, {_, jar}} = :zip.create(~c"app.jar", files, [:memory])
+    artifact = Enum.find(jar_elements(), &(&1.type == "artifact"))
+    c = analyze(input(jar, [artifact]))
+
+    properties =
+      for e <- c.elements, e.type == "config_property", into: %{}, do: {e.key, e.attributes}
+
+    assert properties["server.port"] == %{
+             "defined_in" => [
+               "BOOT-INF/classes/application.properties",
+               "BOOT-INF/classes/application.yml",
+               "BOOT-INF/classes/config/application-dev.yaml"
+             ],
+             "profiles" => ["default", "dev"]
+           }
+
+    assert Map.keys(properties) |> Enum.sort() == ["secret.token", "server.port"]
+    refute canonical(c) =~ "s3cr3t"
+
+    assert [%{code: :skipped_yaml_line, severity: :warning, location: location}] = c.diagnostics
+    assert location["entry"] == "BOOT-INF/classes/application.yml"
+  end
+
   test "the result does not depend on the order of the input elements" do
     expected = canonical(analyze(input()))
 

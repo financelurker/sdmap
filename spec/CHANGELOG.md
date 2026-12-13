@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Specification 0.1.0 (draft): data model of the map with element and link
   types, layers, visibility and containment; snapshot manifest with
   provenance and acquisition modes; project configuration.
+- `config_property` elements also come from YAML configuration files
+  (`application.yml`); their profile is `default` as for
+  `application.properties`.
 - JSON Schemas for the map, the snapshot manifest and the configuration, with
   an example of each.
 - Reference code: canonical JSON encoding (`SdmSpec.CanonicalJson`),

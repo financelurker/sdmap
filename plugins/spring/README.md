@@ -20,7 +20,7 @@ What it finds:
 | Element or link | From |
 |---|---|
 | `http_endpoint`, `exposes` | `@Controller`/`@RestController` classes with `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, `@PatchMapping` |
-| `config_property`, `reads_config` | Keys (never values) in `application.properties` and `application-<profile>.properties` (also in `config/`), `@Value("${...}")`, `@ConfigurationProperties` |
+| `config_property`, `reads_config` | Keys (never values) in `application.properties`, `application-<profile>.properties` and their YAML forms (`.yml`, `.yaml`), also in `config/`; `@Value("${...}")`, `@ConfigurationProperties` |
 | `db_table` | `CREATE TABLE` in `schema.sql` and `schema-<platform>.sql` files (H2, MySQL/MariaDB, PostgreSQL) |
 | `template` | Files below `templates/` |
 | `scheduled_job`, `schedules` | `@Scheduled` and `@Schedules` |
@@ -32,7 +32,7 @@ What it finds:
 The artifact's own annotations that carry a Spring annotation (custom
 stereotypes) count as that annotation.
 
-Not covered yet: YAML configuration, mappings inherited from interfaces or
+Not covered yet: mappings inherited from interfaces or
 super classes, beans created only at runtime (auto-configuration,
 conditions), and files outside the classpath root of a WAR.
 

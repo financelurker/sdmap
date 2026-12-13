@@ -19,3 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   templates, scheduled jobs and other files; `exposes`, `reads_config`,
   `injects`, `schedules` and heuristic `renders` links; the layer `spring`
   and the attribute `spring` (stereotypes, method roles) on Java elements.
+- Configuration keys from `application.yml`, `application-<profile>.yml`
+  and their `.yaml` forms, read by the new key-only reader `SdmSpring.Yaml`;
+  skipped lines are reported as `skipped_yaml_line`.
