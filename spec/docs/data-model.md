@@ -93,7 +93,7 @@ strings, as are integers beyond the range of attribute values.
 | Type | Key | Attributes |
 |---|---|---|
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
-| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version` |
+| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
 | `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations` |
@@ -144,6 +144,9 @@ configuration, ordered from least to most restrictive, for example `public`,
 `internal`, `confidential`. An element whose level is not known gets the
 most restrictive level. Each output renders only elements up to its
 `max_visibility`, and only links whose both ends it renders.
+
+Elements bundled from a referenced map carry the attribute `origin`, see
+[References between maps](map-references.md#reference-or-bundle).
 
 ### Attribute values
 
