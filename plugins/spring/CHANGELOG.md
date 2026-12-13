@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Functional routes of Spring MVC and WebFlux, as a heuristic: in methods
+  returning a `RouterFunction`, `route(GET("/path"), handler::method)`,
+  `.andRoute(...)` and the builder's `GET("/path", handler::method)` give
+  `http_endpoint` elements with `exposes` links (`heuristic: true`) from
+  the handler method, or from the declaring method for inline lambdas.
 - Message listeners: `message_channel` elements for the Kafka topics,
   RabbitMQ queues and JMS destinations named by `@KafkaListener`,
   `@RabbitListener` and `@JmsListener`, with `listens` links from the

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sequence` of each parsed method: its string constants, calls and lambda
+  targets in bytecode order, so that analyzers can pair a call with the
+  constants and method references before it.
 - `call_order` of each parsed method: its calls in the order of their first
   occurrence in the bytecode, next to the sorted `calls`.
 - The ZIP reader, class file parser, descriptor and modified UTF-8 decoders,
