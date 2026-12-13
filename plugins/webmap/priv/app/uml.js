@@ -86,7 +86,12 @@
   // What a selection shows, kept while it is selected even if the diagram
   // it came from is dropped.
   var kept = { element: null, name: null, mermaid: null, crumbs: [] };
-  var shownLayers = {};
+  // The view shown and the folder of its files; switching views loads the
+  // other view's map.js and starts over.
+  var base = "uml/";
+  var started = false;
+  // After a switch, what to do once the view's map has arrived.
+  var afterSwitch = null;
   var searchIndex = null;
   var selected = null;
   var positions = {};
@@ -109,14 +114,16 @@
 
   // Data scripts call these.
   window.SDM_UML = {
-    map: function (d) { data = d; start(); },
-    diagram: function (h, d) { received(h, d); },
+    map: function (d) { data = d; if (started) switched(); else start(); },
+    diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; searchLoaded(); },
     // For tests: what is loaded and drawn.
     stats: function () {
       return { diagrams: diagramCount, loading: loadingCount, queued: queue.length, flying: flying, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
+    switchView: function (name, done) { switchView(name, done); },
+    view: function () { return data.view; },
     zoomTo: function (x, y, k) { cam.x = x; cam.y = y; cam.k = k; render(true); },
     loadSearch: function () { loadSearch(); },
     searchIndex: function () { return searchIndex; },
@@ -168,7 +175,8 @@
       return s.id + " (" + s.type + ", " + s.mode + ", snapshot " + s.snapshot.slice(0, 12) + ")";
     }).join("; ");
 
-    layersControl();
+    started = true;
+    viewControl();
     interaction();
     searchControl();
     viewSwitch();
@@ -337,12 +345,6 @@
     setTimeout(function () { pending = false; if (dirty) draw(); }, wait);
   }
 
-  function layerShown(layers) {
-    if (!layers.length) return true;
-    for (var i = 0; i < layers.length; i++) if (shownLayers[layers[i]]) return true;
-    return false;
-  }
-
   function fade(px, from, to) {
     return Math.max(0, Math.min(1, (px - from) / (to - from)));
   }
@@ -416,7 +418,6 @@
     // The ports of a component lie left and right of its box.
     var ext = portExtent(b);
     if (wx - ext[0] * s > view.x + view.w || wy > view.y + view.h || wx + ww + ext[1] * s < view.x || wy + wh < view.y) return;
-    if (!layerShown(b.layers)) return;
     if (drawnBoxes >= MAX_BOXES) return;
     drawnBoxes++;
 
@@ -522,7 +523,6 @@
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
     if (ww * cam.k < MIN_BOX_PX || wh * cam.k < MIN_BOX_PX) return;
     if (wx > view.x + view.w || wy > view.y + view.h || wx + ww < view.x || wy + wh < view.y) return;
-    if (!layerShown(c.layers)) return;
     if (drawnBoxes >= MAX_BOXES) return;
     drawnBoxes++;
     positions[c.h] = { x: wx, y: wy, w: ww, h: wh };
@@ -556,7 +556,6 @@
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
     b.ports.forEach(function (p) {
-      if (!layerShown(p.layers)) return;
       var c = p.circle, cx = c[0], cy = c[1], r = c[2];
       var isSelected = selected && selected.h === p.h && !has(selected.member);
       var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : ""), "data-h": p.h }, host);
@@ -752,7 +751,7 @@
     loading[h] = true;
     loadingCount++;
     var script = document.createElement("script");
-    script.src = "uml/d/" + h + ".js";
+    script.src = base + "d/" + h + ".js";
     script.onload = function () { script.remove(); done(h); };
     script.onerror = function () { script.remove(); failed[h] = true; done(h); };
     document.head.appendChild(script);
@@ -1074,6 +1073,7 @@
         });
         html += "</dl>";
       }
+      html += elsewhere(e);
       html += sequenceSection(e, selected.element);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");
@@ -1088,6 +1088,17 @@
         '<pre class="mermaid-text" hidden>' + escapeHtml(mermaid) + "</pre>";
     }
     panel.innerHTML = html;
+  }
+
+  // What the element stands for, or is shown as, in the map's other views.
+  function elsewhere(e) {
+    if (!e.elsewhere || !e.elsewhere.length) return "";
+    var title = e.type === "component" ? "Represents" : "Represented by";
+    return "<h3>" + title + "</h3><ul>" + e.elsewhere.map(function (r) {
+      return '<li><a href="#" class="elsewhere" data-in-view="' + escapeHtml(r[0]) + '" data-type="' +
+        escapeHtml(r[1]) + '" data-key="' + escapeHtml(r[2]) + '">' + escapeHtml(r[3]) + "</a> " +
+        '<span class="type">' + escapeHtml(r[1]) + " · view " + escapeHtml(r[0]) + "</span></li>";
+    }).join("") + "</ul>";
   }
 
   // Names and places of linked elements come from the search index, which
@@ -1341,6 +1352,12 @@
 
   function panelClick(e) {
     if (sequenceClick(e)) return;
+    var other = e.target.closest("a.elsewhere");
+    if (other) {
+      e.preventDefault();
+      jumpElsewhere(other.dataset.inView, other.dataset.type, other.dataset.key);
+      return;
+    }
     var a = e.target.closest("a.jump");
     if (a) {
       var loc = locations[Number(a.dataset.location)];
@@ -1376,23 +1393,77 @@
     return ok;
   }
 
-  // ---- Layers ----
+  // ---- Views of the map ----
 
-  function layersControl() {
-    var box = document.getElementById("uml-layers");
-    data.layers.forEach(function (name) {
-      shownLayers[name] = true;
-      var label = document.createElement("label");
-      var input = document.createElement("input");
-      input.type = "checkbox";
-      input.value = name;
-      input.checked = true;
-      input.addEventListener("change", function () { shownLayers[name] = input.checked; render(true); });
-      label.appendChild(input);
-      label.appendChild(document.createTextNode(" " + name));
-      box.appendChild(label);
+  // A selector of the map's views (such as code and spring), shown when
+  // there is more than one. Each view has its own diagrams.
+  function viewControl() {
+    var box = document.getElementById("uml-viewsel");
+    var select = document.getElementById("uml-view-select");
+    (data.views || []).forEach(function (v) {
+      var option = document.createElement("option");
+      option.value = v.name;
+      option.textContent = v.name;
+      select.appendChild(option);
     });
-    if (!data.layers.length) box.hidden = true;
+    select.value = data.view;
+    select.addEventListener("change", function () { switchView(select.value); });
+    box.hidden = !data.views || data.views.length < 2;
+  }
+
+  function viewBase(name) {
+    var found = null;
+    (data.views || []).forEach(function (v) { if (v.name === name) found = v.base; });
+    return found;
+  }
+
+  function switchView(name, done) {
+    var next = viewBase(name);
+    if (next === null) { if (done) done(false); return; }
+    if (name === data.view) { if (done) done(true); return; }
+    land();
+    base = next;
+    afterSwitch = done || null;
+    diagrams = {}; diagramCount = 0; loading = {}; loadingCount = 0; queue = [];
+    failed = {}; waiting = {}; searchIndex = null; searchLoading = false;
+    selected = null; kept = { element: null, name: null, mermaid: null, crumbs: [] }; seq = null;
+    document.getElementById("uml-view-select").value = name;
+    var script = document.createElement("script");
+    script.src = base + "map.js";
+    script.onload = function () { script.remove(); };
+    document.head.appendChild(script);
+  }
+
+  function switched() {
+    metrics = data.metrics;
+    drawn = null;
+    renderPanel();
+    fit();
+    var done = afterSwitch;
+    afterSwitch = null;
+    if (done) done(true);
+  }
+
+  // Jumps to an element in another view, found by type and key in that
+  // view's search index.
+  function jumpElsewhere(view, type, key) {
+    switchView(view, function (ok) {
+      if (!ok) return;
+      whenSearch(function () {
+        var entries = searchIndex.entries;
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i][1] === type && entries[i][2] === key) { var p = place(i); flyTo(p[0], p[1]); return; }
+        }
+      });
+    });
+  }
+
+  var searchWaiters = [];
+
+  function whenSearch(f) {
+    if (searchIndex) { f(); return; }
+    searchWaiters.push(f);
+    loadSearch();
   }
 
   // ---- Search ----
@@ -1412,7 +1483,7 @@
     if (searchIndex || searchLoading) return;
     searchLoading = true;
     var script = document.createElement("script");
-    script.src = "uml/search.js";
+    script.src = base + "search.js";
     script.onload = function () { script.remove(); };
     document.head.appendChild(script);
   }
@@ -1420,6 +1491,9 @@
   var hits = [];
 
   function searchLoaded() {
+    var waiters = searchWaiters;
+    searchWaiters = [];
+    waiters.forEach(function (f) { f(); });
     runSearch();
     if (selected) renderPanel();
   }

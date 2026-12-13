@@ -19,12 +19,20 @@ The component diagram shows the artifact's interfaces in UML notation: the
 HTTP API it provides as a ball on the left border, the database and the
 configuration it requires as sockets on the right, each with its name and
 count. A click on one selects the area inside the component that lists its
-content; a port hides with the layers of that content.
+content.
 
 - **Zoom** goes from one diagram into the next; the more you zoom in, the
   more details become readable. Small boxes show their name as a label,
   which gives way to the box's own text once that is readable.
-- **Layers** (such as `java` and `libraries`) can be shown and hidden.
+- **Views** of the map (see the spec's
+  [configuration](../../spec/docs/configuration.md#views)) are chosen in
+  the toolbar when there is more than one: for a Spring application
+  `code`, the classes as they are, and `spring`, where each bean stands in
+  place of its class, framed by its stereotype (Web, Services,
+  Persistence, Setup, Components), with the links of its class drawn
+  between the beans. Each view has its own layout. A bean's details name
+  the class it represents in the other view, and the class names its bean;
+  a click jumps there.
 - **Select** a box or a member to see where it sits, its details and its
   links in and out; links to what is on screen are drawn as lines.
   Following a link or a search result flies to that element.
@@ -74,9 +82,10 @@ every element stays in the same place from build to build.
 | Path | Content |
 |---|---|
 | `index.html` | The page |
-| `uml/map.js` | Start of the UML view: the outer boxes, layers and sources |
+| `uml/map.js` | Start of the UML view (of the first view of the map): the outer boxes, the views and the sources |
 | `uml/d/<id>.js` | One inner diagram each, loaded when zoomed into |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
+| `uml/v/<view>/` | `map.js`, `d/` and `search.js` of each further view, loaded when it is chosen |
 | `data.js` | The data of the tile view |
 | `assets/uml.js`, `assets/map.js`, `assets/map.css` | The page's scripts and style |
 | `assets/leaflet/` | [Leaflet](https://leafletjs.com) 1.9.4 with its license |

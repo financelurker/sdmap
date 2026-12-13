@@ -79,7 +79,8 @@ defmodule SdmWebmap.UmlTest do
 
     {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
     assert map["name"] == "Demo"
-    assert map["layers"] == ["java", "libraries"]
+    assert map["views"] == [%{"name" => "code", "base" => "uml/"}]
+    assert map["view"] == "code"
 
     diagrams =
       for {"uml/d/" <> _ = path, content} <- files, into: %{} do
@@ -93,6 +94,73 @@ defmodule SdmWebmap.UmlTest do
     all = map["roots"] ++ Enum.flat_map(Map.values(diagrams), & &1["boxes"])
     with_inner = for b <- all, b["inner"] != nil, do: b["h"]
     assert Enum.sort(with_inner) == Enum.sort(Map.keys(diagrams))
+  end
+
+  test "writes each view on its own and links beans and classes across views" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+
+    bean =
+      public(
+        Element.new("component", "s", "com.x.A",
+          name: "A",
+          parent: artifact.id,
+          layers: ["spring"],
+          attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
+        )
+      )
+
+    all = ["java", "libraries", "spring"]
+
+    input = %{
+      base
+      | elements: Enum.sort_by([bean | base.elements], & &1.id),
+        links:
+          Enum.sort_by([Link.new("represents", bean.id, a.id) | base.links], &Link.sort_key/1),
+        views: [
+          %{name: "code", layers: all, shadow: false},
+          %{name: "spring", layers: all, shadow: true}
+        ]
+    }
+
+    files = files(input)
+    paths = Enum.map(files, &elem(&1, 0))
+    assert "uml/map.js" in paths
+    assert "uml/v/spring/map.js" in paths
+    assert "uml/v/spring/search.js" in paths
+    assert Enum.any?(paths, &String.starts_with?(&1, "uml/v/spring/d/"))
+
+    {"map", [code]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
+    {"map", [spring]} = files |> List.keyfind("uml/v/spring/map.js", 0) |> elem(1) |> call()
+
+    views = [
+      %{"name" => "code", "base" => "uml/"},
+      %{"name" => "spring", "base" => "uml/v/spring/"}
+    ]
+
+    assert code["views"] == views and spring["views"] == views
+    assert spring["view"] == "spring"
+
+    details = fn prefix ->
+      for {path, content} <- files,
+          String.starts_with?(path, prefix <> "d/") or path == prefix <> "map.js",
+          {_, args} = call(content),
+          d = List.last(args),
+          {_, e} <- d["elements"],
+          do: e
+    end
+
+    spring_bean = Enum.find(details.("uml/v/spring/"), &(&1["type"] == "component"))
+    assert spring_bean["elsewhere"] == [["code", "class", "com.x.A", "A"]]
+
+    code_class = Enum.find(details.("uml/"), &(&1["key"] == "com.x.A" and &1["type"] == "class"))
+    assert code_class["elsewhere"] == [["spring", "component", "com.x.A", "A"]]
+
+    refute Enum.any?(
+             details.("uml/v/spring/"),
+             &(&1["type"] == "class" and &1["key"] == "com.x.A")
+           )
   end
 
   test "writes the interfaces of a component as ports of its root box" do
