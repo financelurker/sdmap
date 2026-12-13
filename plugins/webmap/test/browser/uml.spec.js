@@ -33,6 +33,7 @@ if (maps.length === 0) throw new Error("no maps in " + mapsDir);
 const MAX_DIAGRAMS = 200;
 const MAX_LOADING = 6;
 const MAX_BOXES = 4000;
+const MAX_EDGES = 1500;
 const MAX_SVG_NODES = 20000;
 
 async function open(page, name) {
@@ -95,6 +96,9 @@ for (const name of maps) {
       const errors = await open(page, name);
       await shot(page, name, "0-fit");
       await expectClean(page, "fit");
+      // Fit shows the component diagram alone: the component and its
+      // areas, but nothing inside the areas.
+      expect(await page.locator("#uml g.inner g.inner").count(), "diagrams inside the areas at Fit").toBe(0);
 
       // Zoom into the middle of the world step by step.
       const start = await page.evaluate(() => SDM_UML.stats().camera);
@@ -262,8 +266,8 @@ test.describe("large", () => {
 
     const count = await loadSearch(page);
 
-    // Fitted to the package diagram, the packages already show their
-    // classes as boxes, long before any text is readable.
+    // Fitted to the package diagram, the packages show; their classes are
+    // still too small to make out and stay hidden.
     const code = await page.evaluate(() => {
       const ix = SDM_UML.searchIndex();
       const n = ix.entries.findIndex((e) => e[1] === "package");
@@ -271,11 +275,12 @@ test.describe("large", () => {
     });
     await page.evaluate((path) => new Promise((done) => SDM_UML.flyTo(path, null, done)), code);
     await settle(page);
-    expect(await page.evaluate(() => SDM_UML.stats().boxes), "boxes shown in the package diagram").toBeGreaterThan(400);
+    expect(await page.evaluate(() => SDM_UML.stats().boxes), "boxes shown in the package diagram").toBeGreaterThan(100);
+    expect(await page.locator("#uml g.kind-package g.kind-package > g.inner").count(), "packages showing their classes").toBe(0);
     await expectClean(page, "package diagram");
     await shot(page, "large", "0-packages");
 
-    let most = { diagrams: 0, loading: 0, boxes: 0, nodes: 0 };
+    let most = { diagrams: 0, loading: 0, boxes: 0, edges: 0, nodes: 0 };
     let i = 0;
     for (const n of sample(150, count)) {
       // Wait for each flight to land but not for its diagrams to load: the
@@ -286,6 +291,7 @@ test.describe("large", () => {
         diagrams: Math.max(most.diagrams, s.diagrams),
         loading: Math.max(most.loading, s.loading),
         boxes: Math.max(most.boxes, s.boxes),
+        edges: Math.max(most.edges, s.edges),
         nodes: Math.max(most.nodes, await nodes())
       };
       if (i++ % 30 === 0) {
@@ -312,6 +318,7 @@ test.describe("large", () => {
     expect(most.diagrams).toBeLessThanOrEqual(MAX_DIAGRAMS);
     expect(most.loading).toBeLessThanOrEqual(MAX_LOADING);
     expect(most.boxes).toBeLessThanOrEqual(MAX_BOXES);
+    expect(most.edges).toBeLessThanOrEqual(MAX_EDGES);
     expect(most.nodes).toBeLessThanOrEqual(MAX_SVG_NODES);
     expect(errors).toEqual([]);
   });

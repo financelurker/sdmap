@@ -7,8 +7,10 @@
 // diagram); this script only draws it. A box holds the diagram of its
 // contents at 1/scale of its size. Zooming in reveals one level after the
 // other: a diagram's file is loaded when its box is large enough on screen,
-// its text fades in as it becomes readable, and diagrams that have long
-// been out of sight are dropped again (at most MAX_DIAGRAMS are kept).
+// its boxes fade in once they are large enough to make out (Fit shows the
+// component diagram alone), its edges once lines can be told apart, its
+// text as it becomes readable, and diagrams that have long been out of
+// sight are dropped again (at most MAX_DIAGRAMS are kept).
 // Only boxes in view and larger than a few pixels are drawn.
 //
 // The page also switches to the tile view, loading Leaflet, data.js and
@@ -24,19 +26,32 @@
   var LABEL_FADE_PX = 4;
   var TEXT_PX = 5.5;
   var TEXT_FULL_PX = 8;
-  var INNER_PX = 1.2;
-  var INNER_FULL_PX = 2.5;
-  // An inner diagram also shows once its area is this wide on screen, even
-  // while its text is still far too small to read, so that zooming into a
-  // large box shows its contents early.
-  var INNER_BOX_PX = 60;
-  var INNER_BOX_FULL_PX = 160;
+  // An inner diagram loads once its text would be this large on screen
+  // (in pixels), which is shortly before its boxes are large enough to show.
+  var LOAD_PX = 0.2;
+  // A loaded inner diagram fades in while its typical box (the median
+  // width) grows from CHILD_PX to CHILD_FULL_PX on screen: smaller boxes
+  // are only grey noise and cost drawing time. The diagram of the
+  // component itself (its areas with names and counts) always shows.
+  var CHILD_PX = 8;
+  var CHILD_FULL_PX = 20;
+  // Diagrams inside the component's areas fade in only between these zoom
+  // factors over Fit, so that Fit shows the component diagram alone.
+  var FIT_ZOOM = 1.2;
+  var FIT_ZOOM_FULL = 2;
+  // A box whose inner diagram is loading is shaded once its inner area is
+  // this wide on screen.
+  var PENDING_PX = 160;
+  // Edges show once the typical box of their diagram is this wide, and an
+  // edge only if it is at least EDGE_MIN_PX long on screen.
+  var EDGE_CHILD_PX = 60;
+  var EDGE_MIN_PX = 12;
   var LABEL_PX = 11;
   var HEADER_FADE_PX = 60;
   var HEADER_GONE_PX = 140;
   var RENDER_MS = 60;
   var MAX_HITS = 30;
-  var MAX_EDGES = 4000;
+  var MAX_EDGES = 1500;
   // Each redraw covers this much more than the screen on every side, so
   // panning and small zoom steps only move what is drawn already; the
   // inner diagrams of boxes in that margin load ahead of time.
@@ -75,6 +90,8 @@
   var drawnEdges = 0;
   var wanted = [];
   var near = [];
+  // The zoom of Fit, for the current size of the screen.
+  var fitZoom = 1;
   var drawn = null;
   var dirty = true;
   var idleTimer = null;
@@ -326,6 +343,7 @@
     overlay.setAttribute("transform", t);
     svg.style.transform = "";
     near = [];
+    fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
     data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
     if (near.length <= PREFETCH_MAX_NEAR) near.forEach(prefetch);
     // Loads start after the frame, so that making room for them cannot drop
@@ -384,29 +402,41 @@
       var i = b.inner;
       var innerS = s / i[4];
       var innerPx = metrics.font_size * innerS * cam.k;
-      // The inner area is i[2] / i[4] box units wide.
-      var innerWidthPx = i[2] * innerS * cam.k;
-      var shown = Math.max(fade(innerPx, INNER_PX, INNER_FULL_PX), fade(innerWidthPx, INNER_BOX_PX, INNER_BOX_FULL_PX));
-      var closeness = Math.max(innerPx / INNER_PX, innerWidthPx / INNER_BOX_PX);
-      if (shown > 0) {
-        var d = diagrams[b.h];
-        if (!d) {
-          // Shows that something is on its way.
-          el("rect", { x: i[0], y: i[1], width: i[2] / i[4], height: i[3] / i[4], "class": "pending" }, g);
-          wanted.push(b.h);
-          return;
-        }
-        d.used = frame;
-        var ig = el("g", { transform: "translate(" + i[0] + "," + i[1] + ") scale(" + (1 / i[4]) + ")", "class": "inner", opacity: Math.max(shown, 0.35) }, g);
-        var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
+      if (innerPx < LOAD_PX && path.length > 0) {
+        if (innerPx >= LOAD_PX * PREFETCH_SHARE_OF_THRESHOLD) near.push(b.h);
+        return;
+      }
+      var d = diagrams[b.h];
+      if (!d) {
+        // Shows that something is on its way, in a box large enough to
+        // see it.
+        if (i[2] * innerS * cam.k >= PENDING_PX) el("rect", { x: i[0], y: i[1], width: i[2] / i[4], height: i[3] / i[4], "class": "pending" }, g);
+        wanted.push(b.h);
+        return;
+      }
+      d.used = frame;
+      var childPx = typicalWidth(d) * innerS * cam.k;
+      var shown = path.length === 0 ? 1 :
+        fade(childPx, CHILD_PX, CHILD_FULL_PX) * fade(cam.k / fitZoom, FIT_ZOOM, FIT_ZOOM_FULL);
+      if (shown <= 0) return;
+      var ig = el("g", { transform: "translate(" + i[0] + "," + i[1] + ") scale(" + (1 / i[4]) + ")", "class": "inner", opacity: shown }, g);
+      var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
+      if (childPx >= EDGE_CHILD_PX) {
         d.data.paths.forEach(function (p) {
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
-        d.data.boxes.forEach(function (c) { drawBox(c, ox2, oy2, innerS, ig, view, here); });
-      } else if (closeness >= PREFETCH_SHARE_OF_THRESHOLD) {
-        near.push(b.h);
       }
+      d.data.boxes.forEach(function (c) { drawBox(c, ox2, oy2, innerS, ig, view, here); });
     }
+  }
+
+  // The median width of the boxes of a loaded diagram, in its own units.
+  function typicalWidth(d) {
+    if (d.typical === undefined) {
+      var ws = d.data.boxes.map(function (c) { return c.rect[2]; }).sort(function (a, b) { return a - b; });
+      d.typical = ws.length ? ws[ws.length >> 1] : 0;
+    }
+    return d.typical;
   }
 
   // Loads an inner diagram that is about to be drawn, while there is room.
@@ -435,7 +465,7 @@
     var x0 = ox + p.bounds[0] * s, y0 = oy + p.bounds[1] * s;
     var x1 = ox + p.bounds[2] * s, y1 = oy + p.bounds[3] * s;
     if (x1 < view.x || y1 < view.y || x0 > view.x + view.w || y0 > view.y + view.h) return false;
-    return (x1 - x0 + y1 - y0) * cam.k >= 1;
+    return (x1 - x0 + y1 - y0) * cam.k >= EDGE_MIN_PX;
   }
 
   // The parts of a polyline [x0, y0, x1, y1, ...] inside rect [x0, y0, x1,
