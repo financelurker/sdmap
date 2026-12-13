@@ -31,7 +31,7 @@ defmodule SdmSpring.Web do
   followed.
   """
 
-  alias SdmSpring.Java
+  alias SdmSpring.{Java, JaxRs}
 
   @web "org.springframework.web.bind.annotation."
   @controller "org.springframework.stereotype.Controller"
@@ -78,23 +78,30 @@ defmodule SdmSpring.Web do
   @spec response_body?(Java.t(), SdmSdk.Element.t()) :: boolean()
   def response_body?(java, method), do: Java.has?(java, Java.annotations(method), @response_body)
 
-  @doc "The endpoints that the controllers among `classes` declare, sorted by HTTP method and path."
+  @doc """
+  The endpoints that the controllers and JAX-RS resources (see
+  `SdmSpring.JaxRs`) among `classes` declare, sorted by path and HTTP method.
+  """
   @spec endpoints(Java.t(), [SdmSdk.Element.t()]) :: [endpoint()]
   def endpoints(java, classes) do
     found =
       for class <- classes,
           controller?(java, class),
           base = class_mapping(java, class),
-          {method, annotations} <- handlers(java, class),
+          {method, annotations} <- handlers(java, class, &mapped?(java, &1)),
           {http, path, produces, consumes} <- method_endpoints(java, annotations, base),
           do: {{http, path}, produces, consumes, method}
 
-    (found ++ url_handlers(java, classes))
+    spring =
+      for {{http, path}, produces, consumes, method} <- found ++ url_handlers(java, classes),
+          do: {{http, join(java.prefix, path)}, produces, consumes, method}
+
+    (spring ++ JaxRs.endpoints(java, classes))
     |> Enum.group_by(&elem(&1, 0))
     |> Enum.map(fn {{http, path}, group} ->
       %{
         http_method: http,
-        path: join(java.prefix, path),
+        path: path,
         produces: group |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
         consumes: group |> Enum.flat_map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort(),
         handlers:
@@ -130,10 +137,16 @@ defmodule SdmSpring.Web do
     end)
   end
 
-  # The controller's handler methods, each with the annotations that map it:
-  # those of the nearest method with the same signature in the hierarchy
-  # that carries a mapping.
-  defp handlers(java, class) do
+  @doc """
+  The handler methods of a class, each with the annotations that map it:
+  those of the nearest method with the same signature in the class's
+  hierarchy for which `mapped?` holds. The handler itself is the class's
+  own method or the nearest inherited one that is not abstract.
+  """
+  @spec handlers(Java.t(), SdmSdk.Element.t(), (SdmSdk.Element.t() -> boolean())) :: [
+          {SdmSdk.Element.t(), [map()]}
+        ]
+  def handlers(java, class, mapped?) do
     hierarchy = Java.hierarchy(java, class)
     concrete = Java.super_classes(java, class)
 
@@ -147,7 +160,7 @@ defmodule SdmSpring.Web do
     for signature <- Enum.sort(signatures),
         method = find_method(java, concrete, signature, &("abstract" not in access(&1))),
         method != nil,
-        mapped = find_method(java, hierarchy, signature, &mapped?(java, &1)),
+        mapped = find_method(java, hierarchy, signature, mapped?),
         mapped != nil,
         do: {method, Java.annotations(mapped)}
   end

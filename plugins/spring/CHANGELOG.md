@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- HTTP endpoints of JAX-RS resources (`javax.ws.rs` and `jakarta.ws.rs`):
+  `@Path` on the class or on its interfaces and super classes, the HTTP
+  method annotations, `@Produces` and `@Consumes`, and the artifact's only
+  `@ApplicationPath` as prefix. The analyzer also applies to artifacts
+  whose classes carry JAX-RS annotations.
 - In a WAR, the files of the web application outside `WEB-INF/classes/`,
   `WEB-INF/lib/` and `META-INF/` are found too, keyed by `/` and their path
   in the WAR: JSPs as `template` elements, whose view names come from the
