@@ -10,6 +10,8 @@ defmodule SdmUml do
   database, and so on (see `SdmUml.Build`). The model is plain structs
   (`SdmUml.Node`, `SdmUml.Member`, `SdmUml.Edge`); `SdmUml.Layout` places
   it for drawing, and `SdmUml.Mermaid` writes each diagram as Mermaid text.
+  `SdmUml.Sequence` adds sequence diagrams of the map's entry points, built
+  from its `calls` links.
 
   Everything here is a pure function of the elements and links it is
   given: the same map gives the same diagrams and the same text, whatever
@@ -29,4 +31,35 @@ defmodule SdmUml do
   @doc "The Mermaid text of every diagram. See `SdmUml.Mermaid.diagrams/1`."
   @spec mermaid([SdmUml.Node.t()]) :: [SdmUml.Mermaid.diagram()]
   defdelegate mermaid(roots), to: SdmUml.Mermaid, as: :diagrams
+
+  @typedoc "The Mermaid text of the sequence diagram of one entry point."
+  @type sequence :: %{
+          node: String.t(),
+          path: [String.t()],
+          type: :sequence_diagram,
+          text: String.t()
+        }
+
+  @doc """
+  The Mermaid sequence diagram of every entry point of the map, `depth`
+  levels of calls deep (see `SdmUml.Sequence`), in the order of
+  `SdmUml.Sequence.entry_points/2`.
+
+  `node` identifies the diagram (the entry element and its method), `path`
+  is `["Sequences", <entry element's name>]`.
+  """
+  @spec sequences([SdmSdk.Element.t()], [SdmSdk.Link.t()], pos_integer()) :: [sequence()]
+  def sequences(elements, links, depth) when is_integer(depth) and depth > 0 do
+    by_id = Map.new(elements, &{&1.id, &1})
+    calls = SdmUml.Sequence.calls(links)
+
+    for entry <- SdmUml.Sequence.entry_points(elements, links) do
+      %{
+        node: "sequence/" <> entry.element.id <> "/" <> entry.method.id,
+        path: ["Sequences", entry.element.name],
+        type: :sequence_diagram,
+        text: SdmUml.Sequence.mermaid(entry, depth, by_id, calls)
+      }
+    end
+  end
 end

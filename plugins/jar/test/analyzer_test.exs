@@ -65,7 +65,25 @@ defmodule SdmJar.AnalyzerTest do
     show = by_key[{"method", "org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;"}]
     welcome = by_key[{"method", "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"}]
     assert show.name == "show(long)"
-    assert Link.new("calls", show.id, welcome.id) in c.links
+    assert Link.new("calls", show.id, welcome.id, %{"order" => 0}) in c.links
+
+    # welcome calls findById, then its lambda body: ranked in code order.
+    find =
+      by_key[{"method", "org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}]
+
+    calls = for %Link{type: "calls", from: from} = l <- c.links, from == welcome.id, do: l
+
+    assert [%Link{to: to, attributes: %{"order" => 0}}, %Link{attributes: %{"order" => 1}}] =
+             Enum.sort_by(calls, & &1.attributes["order"])
+
+    assert to == find.id
+
+    # Every caller's ranks are 0, 1, 2, … without gaps.
+    for {_from, links} <-
+          c.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.from) do
+      assert links |> Enum.map(& &1.attributes["order"]) |> Enum.sort() ==
+               Enum.to_list(0..(length(links) - 1))
+    end
   end
 
   test "the result does not depend on parallelism" do

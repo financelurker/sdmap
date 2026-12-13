@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A Mermaid `sequenceDiagram` for each entry point of the map (the method of
+  an HTTP endpoint or a scheduled job), with the option `sequence_depth`
+  (1 to 20, default 1) for how many levels of calls it shows.
+
 - The flowchart of a component shows its interfaces as circles,
   "provides HTTP API (n)" or "requires Database (n)", linked to the node that
   holds their content.

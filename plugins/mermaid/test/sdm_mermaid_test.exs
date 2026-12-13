@@ -24,8 +24,8 @@ defmodule SdmMermaidTest do
     input(elements, links)
   end
 
-  defp render(input) do
-    {:ok, files} = SdmMermaid.render(input, %{})
+  defp render(input, options \\ %{}) do
+    {:ok, files} = SdmMermaid.render(input, options)
     Enum.map(files, fn {path, content} -> {path, IO.iodata_to_binary(content)} end)
   end
 
@@ -43,8 +43,11 @@ defmodule SdmMermaidTest do
     [{"README.md", readme} | files] = render(sample())
     texts = Enum.map(files, &elem(&1, 1))
 
+    %{elements: elements, links: links} = sample()
+
     assert length(files) ==
-             length(SdmUml.mermaid(SdmUml.diagrams(sample().elements, sample().links)))
+             length(SdmUml.mermaid(SdmUml.diagrams(elements, links))) +
+               length(SdmUml.sequences(elements, links, 1))
 
     assert Enum.sort(blocks(readme)) == Enum.sort(texts)
     assert Enum.map(files, &elem(&1, 0)) == Enum.sort(Enum.map(files, &elem(&1, 0)))
@@ -101,8 +104,33 @@ defmodule SdmMermaidTest do
     assert readme =~ "The map has no diagrams."
   end
 
-  test "has no options" do
+  test "writes a sequence diagram per entry point, as deep as configured" do
+    [{"README.md", readme} | _] = render(sample())
+    assert readme =~ "\n## Sequences › GET /owners/\\{id\\}\n"
+
+    show = fn files ->
+      [{_, text}] =
+        for {path, text} <- files, path =~ ~r"\Adiagrams/get-owners-id-", do: {path, text}
+
+      text
+    end
+
+    shallow = show.(render(sample()))
+    deep = show.(render(sample(), %{"sequence_depth" => 2}))
+    assert shallow =~ "p1->>p2: welcome#40;long#41;\n"
+    refute shallow =~ "findById"
+    assert deep =~ "p2->>p3: findById#40;long#41;\n"
+  end
+
+  test "checks its options" do
     assert SdmMermaid.validate_options(%{}) == :ok
+    assert SdmMermaid.validate_options(%{"sequence_depth" => 1}) == :ok
+    assert SdmMermaid.validate_options(%{"sequence_depth" => 20}) == :ok
     assert {:error, [{"/x", _}]} = SdmMermaid.validate_options(%{"x" => 1})
+
+    for bad <- [0, 21, "2", 1.5, nil] do
+      assert {:error, [{"/sequence_depth", "must be an integer from 1 to 20"}]} =
+               SdmMermaid.validate_options(%{"sequence_depth" => bad})
+    end
   end
 end

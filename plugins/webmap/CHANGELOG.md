@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams in the details panel of an HTTP endpoint, a scheduled
+  job or a calling method: one level of calls at first, each call opens and
+  closes, with lambda bodies inlined, recursion marked, at most 500
+  messages, a larger view and the Mermaid text of what is open. The diagram
+  files list each method's calls in order and the methods of entry points.
+
 - The component diagram of the UML view shows the artifact's interfaces in
   UML notation: the provided HTTP API as a ball, the required database and
   configuration as sockets, with name and count. A click selects the area
@@ -28,7 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stay fast. Fit shows the component diagram alone; an inner diagram fades
   in once its typical box is a few pixels wide on screen, and its edges
   once its boxes are large enough to tell lines apart, with a placeholder
-  while large boxes load. Edges and selection lines are cut to
+  while large boxes load. Boxes too small for text are drawn as one
+  outline path per kind; boxes carry no transform and fades use fill and
+  stroke opacity, so the browser lays out, paints and composites far less
+  on each redraw; loaded diagrams wait for the redraw after the last move,
+  the picture is not hit-tested while it moves, and box frames thousands of
+  times larger than the screen are cut to the drawn area. Edges and selection lines are cut to
   the drawn area, so that zooming deep into a diagram does not freeze the
   page drawing the dashes of edges millions of pixels long.
 - Package diagrams of more than 40 packages show as a grid without edges;

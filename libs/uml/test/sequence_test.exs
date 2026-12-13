@@ -1,0 +1,206 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.SequenceTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmUml.TestHelper
+
+  alias SdmSdk.Link
+  alias SdmUml.Sequence
+
+  @golden Path.expand("golden/sample-app.sequences.md", __DIR__)
+
+  test "matches the golden file for the sample app" do
+    {elements, links} = sample_app()
+
+    # Markdown with Mermaid blocks, so that the diagrams can be seen on GitHub.
+    header = """
+    <!--
+    SPDX-FileCopyrightText: 2026 financelurker
+    SPDX-License-Identifier: AGPL-3.0-only
+    -->
+
+    # Sample app: sequence diagrams, 3 levels deep
+
+    Golden file of `libs/uml/test/sequence_test.exs`.
+    """
+
+    sections =
+      for d <- SdmUml.sequences(elements, links, 3),
+          do: "## #{Enum.join(d.path, " / ")}\n\n```mermaid\n#{d.text}```\n"
+
+    actual = Enum.join([header | sections], "\n")
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "depth 1 shows the entry method's own calls only, lambda bodies inlined" do
+    {elements, links} = sample_app()
+
+    [show] =
+      for d <- SdmUml.sequences(elements, links, 1),
+          d.path == ["Sequences", "GET /owners/#{"{id}"}"],
+          do: d
+
+    assert messages(show.text) == ["p0->>p1: show#40;long#41;", "p1->>p2: welcome#40;long#41;"]
+
+    [deeper] =
+      for d <- SdmUml.sequences(elements, links, 2), d.path == show.path, do: d
+
+    # welcome calls findById, then, in its lambda body, Owner.name().
+    assert messages(deeper.text) == [
+             "p0->>p1: show#40;long#41;",
+             "p1->>p2: welcome#40;long#41;",
+             "p2->>p3: findById#40;long#41;",
+             "p2->>p4: name#40;#41;"
+           ]
+  end
+
+  # A small map: class A with entry method a, which calls b.x, then a.y,
+  # then the lambda body l; l calls b.z; b.x calls back a.a.
+  defp small(extra_links \\ []) do
+    artifact = element("artifact", "app.jar", name: "app")
+    pkg = element("package", "p", parent: artifact.id)
+    a = element("class", "p.A", name: "A", parent: pkg.id, attributes: %{"kind" => "class"})
+    b = element("class", "p.B", name: "B", parent: pkg.id, attributes: %{"kind" => "class"})
+
+    m = fn class, key, name, attrs ->
+      element("method", key, name: name, parent: class.id, attributes: attrs)
+    end
+
+    aa = m.(a, "p.A#a()", "a()", %{})
+    ay = m.(a, "p.A#y()", "y()", %{})
+
+    l =
+      m.(a, "p.A#lambda$a$0()", "lambda$a$0()", %{"access" => ["private", "static", "synthetic"]})
+
+    bx = m.(b, "p.B#x()", "x()", %{})
+    bz = m.(b, "p.B#z()", "z()", %{})
+    endpoint = element("http_endpoint", "GET /a", name: "GET /a", parent: artifact.id)
+
+    links =
+      [
+        Link.new("exposes", aa.id, endpoint.id),
+        Link.new("calls", aa.id, bx.id, %{"order" => 0}),
+        Link.new("calls", aa.id, ay.id, %{"order" => 1}),
+        Link.new("calls", aa.id, l.id, %{"order" => 2}),
+        Link.new("calls", l.id, bz.id, %{"order" => 0}),
+        Link.new("calls", bx.id, aa.id, %{"order" => 0})
+      ] ++ extra_links
+
+    {[artifact, pkg, a, b, aa, ay, l, bx, bz, endpoint], links}
+  end
+
+  test "follows order, inlines lambda bodies and marks recursion" do
+    {elements, links} = small()
+    [d] = SdmUml.sequences(elements, links, 5)
+
+    assert d.text =~ "participant p0 as GET /a\n  participant p1 as A\n  participant p2 as B\n"
+
+    assert messages(d.text) == [
+             "p0->>p1: a#40;#41;",
+             "p1->>p2: x#40;#41;",
+             "p2->>p1: a#40;#41;",
+             "Note right of p1: recursion",
+             "p1->>p1: y#40;#41;",
+             "p1->>p2: z#40;#41;"
+           ]
+  end
+
+  test "puts calls without order after those with it, by id" do
+    {elements, links} = small()
+    unordered = Enum.map(links, &%{&1 | attributes: %{}})
+    calls = Sequence.calls(unordered)
+    from = Enum.find(elements, &(&1.name == "a()")).id
+    assert calls[from] == Enum.sort(calls[from])
+
+    mixed =
+      Sequence.calls([Link.new("calls", "m", "z", %{"order" => 0}), Link.new("calls", "m", "a")])
+
+    assert mixed["m"] == ["z", "a"]
+  end
+
+  test "finds entry points from exposes and schedules links" do
+    {elements, links} = small()
+    job = element("scheduled_job", "job", name: "Job")
+    by_name = Map.new(elements, &{&1.name, &1})
+
+    entries =
+      Sequence.entry_points(
+        [job | elements],
+        [Link.new("schedules", job.id, by_name["y()"].id) | links]
+      )
+
+    assert Enum.map(entries, &{&1.element.name, &1.method.name}) == [
+             {"GET /a", "a()"},
+             {"Job", "y()"}
+           ]
+  end
+
+  test "stops at the maximum number of messages and says so" do
+    {elements, links} = small()
+    a = Enum.find(elements, &(&1.name == "a()"))
+    b = Enum.find(elements, &(&1.name == "B"))
+
+    many =
+      for i <- 1..(Sequence.max_messages() + 50) do
+        element("method", "p.B#m#{i}()", name: "m#{i}()", parent: b.id)
+      end
+
+    calls =
+      for {m, i} <- Enum.with_index(many), do: Link.new("calls", a.id, m.id, %{"order" => 10 + i})
+
+    [d] = SdmUml.sequences(elements ++ many, links ++ calls, 1)
+
+    # The entry message plus the limit.
+    assert length(Regex.scan(~r/->>/, d.text)) == Sequence.max_messages() + 1
+    assert d.text =~ "Note over p1: more calls not shown\n"
+
+    # Exactly the maximum is not cut.
+    exact = Enum.take(calls, Sequence.max_messages() - 3)
+    [d] = SdmUml.sequences(elements ++ many, links ++ exact, 1)
+    assert length(Regex.scan(~r/->>/, d.text)) == Sequence.max_messages() + 1
+    refute d.text =~ "more calls not shown"
+  end
+
+  # Every line a sequence diagram can have.
+  @text "(?:[A-Za-z0-9 _.,:=/@'\\-«»]|#\\d+;)"
+  @lines [
+    ~r/\AsequenceDiagram\z/u,
+    ~r/\A  %% Calls in the order of the code: branches and loops are not shown\.\z/u,
+    ~r/\A  participant p\d+ as #{@text}+\z/u,
+    ~r/\A  p\d+->>p\d+: #{@text}+\z/u,
+    ~r/\A  Note right of p\d+: recursion\z/u,
+    ~r/\A  Note over p\d+: more calls not shown\z/u
+  ]
+
+  property "writes only well-formed lines and does not depend on input order" do
+    check all({elements, links} <- hostile_map(), seed <- StreamData.integer(), max_runs: 50) do
+      # Every method an entry point, so that the hostile calls are drawn.
+      endpoint = element("http_endpoint", "GET /entry", name: "GET /entry")
+      exposes = for e <- elements, e.type == "method", do: Link.new("exposes", e.id, endpoint.id)
+      elements = [endpoint | elements]
+      links = links ++ exposes
+      expected = SdmUml.sequences(elements, links, 3)
+
+      for d <- expected, line <- String.split(d.text, "\n", trim: true) do
+        assert Enum.any?(@lines, &Regex.match?(&1, line)), "unexpected line #{inspect(line)}"
+      end
+
+      :rand.seed(:exsss, seed)
+      assert SdmUml.sequences(Enum.shuffle(elements), Enum.shuffle(links), 3) == expected
+    end
+  end
+
+  defp messages(text) do
+    text
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.filter(&(&1 =~ ~r/->>|\ANote /))
+  end
+end
