@@ -101,12 +101,12 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
-      # The runner's Maven instead of ./mvnw: the wrapper downloads Maven
-      # with a single wget, which fails when Maven Central answers 429 (Too
-      # Many Requests). Maven itself retries those.
+      # The runner's Maven instead of ./mvnw, which downloads Maven from
+      # Maven Central, and a mirror of Maven Central, because Maven Central
+      # answers GitHub runners with 429 (Too Many Requests) at times.
       - name: Build spring-petclinic
         working-directory: petclinic
-        run: mvn -B -q package -DskipTests
+        run: mvn -B -q -s ../.github/maven-settings.xml package -DskipTests
       - name: Build the sdm escript
         working-directory: cli
         run: mix deps.get --check-locked && mix escript.build
