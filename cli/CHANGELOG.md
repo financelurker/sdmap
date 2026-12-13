@@ -19,3 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes and one-line diagnostics on standard error.
 - Bundles the `jar` connector and analyzer and the `webmap` output.
 - Packaged as an escript (`mix escript.build`).
+- Container image definition (`Dockerfile` in the repository root) with an
+  Alpine base (default) and a Debian base (`--build-arg BASE=debian`); CI
+  checks that both build the same map as the escript.

@@ -25,6 +25,15 @@ MIX_ENV=prod mix escript.build   # writes ./sdm
 Both Mix commands need `MIX_ENV=prod`; without it the second one checks the
 `dev` environment instead.
 
+Alternatively, build the container image from the repository root (see the
+[`Dockerfile`](../Dockerfile)); Alpine is the default base, and
+`--build-arg BASE=debian` selects Debian:
+
+```sh
+docker build -t sdm .
+docker run --rm -v "$PWD":/work sdm build
+```
+
 ## Commands
 
 ```text
