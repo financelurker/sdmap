@@ -24,10 +24,14 @@ defmodule SdmSpring.Analyzer do
       recorded, never values.
     * `db_table` for each table created by a schema file (`schema.sql` or
       `schema-<platform>.sql`, in any folder)
-    * `template` for each file below `templates/`
+    * `template` for each file below `templates/` and, in a WAR, each JSP
+      of the web application (`.jsp`, `.jspx`, `.jspf`), whose view name
+      comes from the view resolvers declared in Spring XML
     * `scheduled_job` for each `@Scheduled` annotation, with a `schedules`
       link to its method
-    * `resource_file` for every other file
+    * `resource_file` for every other file; in a WAR also the files of the
+      web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and
+      `META-INF/`, keyed by `/` and their path in the WAR
 
     * `component` for each class with a stereotype (a bean), other than
       custom stereotype annotations, with a
@@ -37,7 +41,8 @@ defmodule SdmSpring.Analyzer do
   New links: `injects` from a bean to the classes injected into it,
   `reads_config` from classes and methods to the keys they read, and
   `renders` from controller methods to templates whose view name appears
-  as a string constant in the method. `renders` is a heuristic and its
+  as a string constant in the method (also in methods of beans that
+  Spring XML declares as URL handlers). `renders` is a heuristic and its
   links carry the attribute `heuristic: true`.
 
   Enrichments: Spring classes (stereotypes, Spring Data repositories) and
@@ -211,12 +216,10 @@ defmodule SdmSpring.Analyzer do
   ## Building
 
   defp build(java, archive) do
-    {java, war_warnings} = with_war(java, archive)
+    {java, views, war_warnings} = with_war(java, archive)
     {files, file_warnings} = files(archive)
-    templates = for f <- files, String.starts_with?(f.path, "templates/"), do: template(java, f)
-
-    resources =
-      for f <- files, not String.starts_with?(f.path, "templates/"), do: resource(java, f)
+    templates = for f <- files, template?(f), do: template(java, f, views)
+    resources = for f <- files, not template?(f), do: resource(java, f)
 
     {tables, table_warnings} = tables(java, files)
 
@@ -259,10 +262,10 @@ defmodule SdmSpring.Analyzer do
         acc -> Map.put_new(acc, name, b.class)
       end
 
-    {%{java | xml_beans: beans, xml_ids: ids, prefix: war.prefix}, war.diagnostics}
+    {%{java | xml_beans: beans, xml_ids: ids, prefix: war.prefix}, war.views, war.diagnostics}
   end
 
-  defp with_war(java, _archive), do: {java, []}
+  defp with_war(java, _archive), do: {java, [], []}
 
   ## What the artifact shows of Spring
 
@@ -361,13 +364,14 @@ defmodule SdmSpring.Analyzer do
   end
 
   # The files below the classpath root, without class files and Maven
-  # metadata, each with its path relative to the root and its content.
+  # metadata, each with its path relative to the root and its content. In
+  # a WAR also the files of the web application outside `WEB-INF/classes/`
+  # and `WEB-INF/lib/`, with `/` and their path in the WAR.
   defp files(archive) do
     found =
       for e <- archive.entries,
-          String.starts_with?(e.name, archive.prefix),
-          path = String.replace_prefix(e.name, archive.prefix, ""),
-          own_file?(path, archive.prefix) do
+          path = file_path(e.name, archive.prefix),
+          path != nil do
         case Zip.read(archive.bytes, e) do
           {:ok, content} ->
             {:ok, %{path: path, entry: e.name, content: content}}
@@ -378,6 +382,21 @@ defmodule SdmSpring.Analyzer do
       end
 
     {for({:ok, f} <- found, do: f), for({:error, d} <- found, do: d)}
+  end
+
+  defp file_path(name, prefix) do
+    path = String.replace_prefix(name, prefix, "")
+
+    cond do
+      String.starts_with?(name, prefix) and own_file?(path, prefix) -> path
+      prefix == "WEB-INF/classes/" and web_file?(name) -> "/" <> name
+      true -> nil
+    end
+  end
+
+  defp web_file?(name) do
+    not String.starts_with?(name, ["WEB-INF/classes/", "WEB-INF/lib/", "META-INF/"]) and
+      not String.ends_with?(name, ".class")
   end
 
   defp own_file?(path, prefix) do
@@ -399,15 +418,42 @@ defmodule SdmSpring.Analyzer do
     })
   end
 
-  defp template(java, f) do
-    view = f.path |> String.replace_prefix("templates/", "") |> Path.rootname()
+  @jsp [".jsp", ".jspx", ".jspf"]
+
+  defp template?(f) do
+    String.starts_with?(f.path, "templates/") or
+      (String.starts_with?(f.path, "/") and String.downcase(Path.extname(f.path)) in @jsp)
+  end
+
+  defp template(java, f, views) do
+    view = view_name(f.path, views)
 
     Element.new("template", java.artifact.source, f.path,
-      name: view,
+      name: view || f.path,
       parent: java.artifact.id,
       layers: ["templates"],
-      attributes: Map.put(file_attributes(f), "view_name", view)
+      attributes: compact(Map.put(file_attributes(f), "view_name", view))
     )
+  end
+
+  # Below `templates/` the path without folder and extension; a JSP's
+  # view name comes from the first view resolver whose prefix and suffix
+  # it has.
+  defp view_name("templates/" <> path, _views), do: Path.rootname(path)
+
+  defp view_name(path, views) do
+    Enum.find_value(views, fn %{prefix: prefix, suffix: suffix} ->
+      prefix = "/" <> String.trim_leading(prefix, "/")
+
+      if String.starts_with?(path, prefix) and String.ends_with?(path, suffix) and
+           byte_size(path) > byte_size(prefix) + byte_size(suffix) do
+        binary_part(
+          path,
+          byte_size(prefix),
+          byte_size(path) - byte_size(prefix) - byte_size(suffix)
+        )
+      end
+    end)
   end
 
   defp resource(java, f) do
@@ -623,10 +669,16 @@ defmodule SdmSpring.Analyzer do
   defp renders(_java, _archive, _classes, []), do: {[], []}
 
   defp renders(java, archive, classes, templates) do
-    by_view = Map.new(templates, &{&1.attributes["view_name"], &1})
+    by_view =
+      for t <- Enum.sort_by(templates, & &1.key),
+          view = t.attributes["view_name"],
+          view != nil,
+          reduce: %{} do
+        acc -> Map.put_new(acc, view, t)
+      end
 
     results =
-      for class <- classes, Web.view_controller?(java, class) do
+      for class <- classes, renders_views?(java, class) do
         entry = archive.prefix <> String.replace(class.key, ".", "/") <> ".class"
 
         case parse_class(archive, entry) do
@@ -640,6 +692,14 @@ defmodule SdmSpring.Analyzer do
       end
 
     {for({:ok, links} <- results, link <- links, do: link), for({:error, d} <- results, do: d)}
+  end
+
+  # Annotated controllers without response bodies, and beans declared in
+  # Spring XML as URL handlers.
+  defp renders_views?(java, class) do
+    Web.view_controller?(java, class) or
+      (Map.has_key?(java.xml_beans, class.key) and
+         "controller" in Beans.stereotypes(java, class))
   end
 
   defp parse_class(archive, name) do
