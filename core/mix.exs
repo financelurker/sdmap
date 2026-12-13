@@ -13,6 +13,7 @@ defmodule SdmCore.MixProject do
       version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
+      elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
       description: "Core of Software Documentation Map: builds the map from a snapshot.",
       package: package(),
@@ -23,8 +24,11 @@ defmodule SdmCore.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger]]
+    [extra_applications: [:logger, :crypto]]
   end
+
+  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(_env), do: ["lib"]
 
   defp deps do
     [
@@ -32,7 +36,8 @@ defmodule SdmCore.MixProject do
       {:sdm_sdk, sdm_dep("sdk", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
-      {:ex_doc, "~> 0.40", only: :dev, runtime: false}
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false},
+      {:stream_data, "~> 1.4", only: :test}
     ]
   end
 

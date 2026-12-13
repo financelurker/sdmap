@@ -1,0 +1,518 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJar.ClassFile do
+  @moduledoc """
+  Parses Java class files (JVM specification, chapter 4) into plain data.
+
+  The parser reads what the map needs: the class, its super class and
+  interfaces, fields, methods, annotations (visible and invisible, including
+  parameter annotations), the methods each method calls (including lambda
+  bodies reached through `invokedynamic`), the string constants each method
+  loads, and the classes the class refers to.
+
+  Class files are untrusted input: they are only parsed, never loaded. A
+  malformed class file yields `{:error, reason}`, never an exception.
+  Annotations nested deeper than #{32} levels are malformed.
+  """
+
+  import Bitwise
+
+  alias SdmJar.{Descriptor, ModifiedUtf8}
+
+  @max_depth 32
+
+  @typedoc ~S(An annotation as JSON-compatible data: `%{"type" => ..., "values" => %{...}}`.)
+  @type annotation :: map()
+
+  @typedoc "A method or constructor."
+  @type method :: %{
+          name: String.t(),
+          descriptor: String.t(),
+          access: [String.t()],
+          annotations: [annotation()],
+          parameter_annotations: [[annotation()]],
+          calls: [{String.t(), String.t(), String.t()}],
+          strings: [String.t()]
+        }
+
+  @typedoc "A field."
+  @type field :: %{
+          name: String.t(),
+          descriptor: String.t(),
+          access: [String.t()],
+          annotations: [annotation()]
+        }
+
+  @typedoc "A parsed class. Class names are dotted, such as `java.lang.String`."
+  @type t :: %{
+          name: String.t(),
+          major_version: non_neg_integer(),
+          kind: String.t(),
+          access: [String.t()],
+          super: String.t() | nil,
+          interfaces: [String.t()],
+          source_file: String.t() | nil,
+          annotations: [annotation()],
+          fields: [field()],
+          methods: [method()],
+          references: [String.t()]
+        }
+
+  @class_flags [
+    {0x0001, "public"},
+    {0x0010, "final"},
+    {0x0400, "abstract"},
+    {0x1000, "synthetic"}
+  ]
+  @field_flags [
+    {0x0001, "public"},
+    {0x0002, "private"},
+    {0x0004, "protected"},
+    {0x0008, "static"},
+    {0x0010, "final"},
+    {0x0040, "volatile"},
+    {0x0080, "transient"},
+    {0x1000, "synthetic"},
+    {0x4000, "enum"}
+  ]
+  @method_flags [
+    {0x0001, "public"},
+    {0x0002, "private"},
+    {0x0004, "protected"},
+    {0x0008, "static"},
+    {0x0010, "final"},
+    {0x0020, "synchronized"},
+    {0x0040, "bridge"},
+    {0x0080, "varargs"},
+    {0x0100, "native"},
+    {0x0400, "abstract"},
+    {0x1000, "synthetic"}
+  ]
+
+  @doc "Parses a class file."
+  @spec parse(binary()) :: {:ok, t()} | {:error, atom()}
+  def parse(<<0xCAFEBABE::32, _minor::16, major::16, count::16, rest::binary>>) do
+    {pool, rest} = constant_pool(rest, 1, count, %{})
+    {:ok, body(rest, pool, major)}
+  rescue
+    # Structural mismatches in untrusted bytes surface as match errors.
+    _ in [MatchError, CaseClauseError, FunctionClauseError, KeyError, ArgumentError] ->
+      {:error, :malformed_class_file}
+  catch
+    {:class_file, reason} -> {:error, reason}
+  end
+
+  def parse(_bytes), do: {:error, :not_a_class_file}
+
+  ## Constant pool
+
+  defp constant_pool(rest, index, count, pool) when index >= count, do: {pool, rest}
+
+  defp constant_pool(<<tag, rest::binary>>, index, count, pool) do
+    {entry, slots, rest} = constant(tag, rest)
+    constant_pool(rest, index + slots, count, Map.put(pool, index, entry))
+  end
+
+  defp constant(1, <<len::16, bytes::binary-size(len), rest::binary>>) do
+    case ModifiedUtf8.decode(bytes) do
+      {:ok, string} -> {{:utf8, string}, 1, rest}
+      {:error, reason} -> fail(reason)
+    end
+  end
+
+  defp constant(3, <<v::32-signed, rest::binary>>), do: {{:int, v}, 1, rest}
+  defp constant(4, <<v::binary-size(4), rest::binary>>), do: {{:float, v}, 1, rest}
+  defp constant(5, <<v::64-signed, rest::binary>>), do: {{:long, v}, 2, rest}
+  defp constant(6, <<v::binary-size(8), rest::binary>>), do: {{:double, v}, 2, rest}
+  defp constant(7, <<i::16, rest::binary>>), do: {{:class, i}, 1, rest}
+  defp constant(8, <<i::16, rest::binary>>), do: {{:string, i}, 1, rest}
+
+  defp constant(t, <<c::16, nt::16, rest::binary>>) when t in 9..11,
+    do: {{:member, c, nt}, 1, rest}
+
+  defp constant(12, <<n::16, d::16, rest::binary>>), do: {{:name_and_type, n, d}, 1, rest}
+  defp constant(15, <<kind, ref::16, rest::binary>>), do: {{:method_handle, kind, ref}, 1, rest}
+  defp constant(16, <<_::16, rest::binary>>), do: {:method_type, 1, rest}
+  defp constant(17, <<_::16, _::16, rest::binary>>), do: {:dynamic, 1, rest}
+  defp constant(18, <<bsm::16, _nt::16, rest::binary>>), do: {{:invokedynamic, bsm}, 1, rest}
+  defp constant(t, <<_::16, rest::binary>>) when t in [19, 20], do: {:module, 1, rest}
+  defp constant(_tag, _rest), do: fail(:invalid_constant)
+
+  defp utf8(pool, i) do
+    case Map.fetch(pool, i) do
+      {:ok, {:utf8, s}} -> s
+      _ -> fail(:invalid_constant_reference)
+    end
+  end
+
+  defp class_ref(pool, i) do
+    case Map.fetch(pool, i) do
+      {:ok, {:class, n}} -> utf8(pool, n)
+      _ -> fail(:invalid_constant_reference)
+    end
+  end
+
+  # A field or method reference: {class, name, descriptor}.
+  defp member_ref(pool, i) do
+    with {:ok, {:member, c, nt}} <- Map.fetch(pool, i),
+         {:ok, {:name_and_type, n, d}} <- Map.fetch(pool, nt) do
+      {Descriptor.class_name(class_ref(pool, c)), utf8(pool, n), utf8(pool, d)}
+    else
+      _ -> fail(:invalid_constant_reference)
+    end
+  end
+
+  ## Class body
+
+  defp body(bin, pool, major) do
+    <<access::16, this::16, super::16, icount::16, ifaces::binary-size(icount * 2), rest::binary>> =
+      bin
+
+    {fields, rest} = members(rest, pool)
+    {methods, rest} = members(rest, pool)
+    <<acount::16, rest::binary>> = rest
+    {attrs, <<>>} = attributes(rest, acount, pool, [])
+    bootstrap = bootstrap_targets(Map.get(attrs, "BootstrapMethods"), pool)
+
+    name = Descriptor.class_name(class_ref(pool, this))
+    super = if super == 0, do: nil, else: Descriptor.class_name(class_ref(pool, super))
+    interfaces = for <<i::16 <- ifaces>>, do: Descriptor.class_name(class_ref(pool, i))
+
+    fields = Enum.map(fields, &field(&1, pool))
+    methods = Enum.map(methods, &method(&1, pool, bootstrap))
+
+    %{
+      name: name,
+      major_version: major,
+      kind: kind(access, super, attrs),
+      access: flags(access, @class_flags),
+      super: super,
+      interfaces: interfaces,
+      source_file: source_file(attrs, pool),
+      annotations: annotations_attr(attrs, pool),
+      fields: fields,
+      methods: methods,
+      references: references(pool, name, fields, methods)
+    }
+  end
+
+  defp kind(access, super, attrs) do
+    cond do
+      (access &&& 0x8000) != 0 -> "module"
+      (access &&& 0x2000) != 0 -> "annotation"
+      (access &&& 0x0200) != 0 -> "interface"
+      (access &&& 0x4000) != 0 -> "enum"
+      super == "java.lang.Record" and Map.has_key?(attrs, "Record") -> "record"
+      true -> "class"
+    end
+  end
+
+  defp members(<<count::16, rest::binary>>, pool), do: members(rest, count, pool, [])
+
+  defp members(rest, 0, _pool, acc), do: {Enum.reverse(acc), rest}
+
+  defp members(<<access::16, n::16, d::16, acount::16, rest::binary>>, count, pool, acc) do
+    {attrs, rest} = attributes(rest, acount, pool, [])
+    member = %{access: access, name: utf8(pool, n), descriptor: utf8(pool, d), attrs: attrs}
+    members(rest, count - 1, pool, [member | acc])
+  end
+
+  # Attributes by name. Repeated attributes are a format error, except for
+  # unknown ones, which are ignored.
+  defp attributes(rest, 0, _pool, acc), do: {Map.new(acc), rest}
+
+  defp attributes(<<n::16, len::32, info::binary-size(len), rest::binary>>, count, pool, acc) do
+    attributes(rest, count - 1, pool, [{utf8(pool, n), info} | acc])
+  end
+
+  defp field(m, pool) do
+    %{
+      name: m.name,
+      descriptor: m.descriptor,
+      access: flags(m.access, @field_flags),
+      annotations: annotations_attr(m.attrs, pool)
+    }
+  end
+
+  defp method(m, pool, bootstrap) do
+    {calls, strings} =
+      case Map.fetch(m.attrs, "Code") do
+        {:ok, code} -> code(code, pool, bootstrap)
+        :error -> {[], []}
+      end
+
+    %{
+      name: m.name,
+      descriptor: m.descriptor,
+      access: flags(m.access, @method_flags),
+      annotations: annotations_attr(m.attrs, pool),
+      parameter_annotations: parameter_annotations(m.attrs, pool),
+      calls: calls,
+      strings: strings
+    }
+  end
+
+  defp flags(access, table),
+    do: for({bit, name} <- table, (access &&& bit) != 0, do: name) |> Enum.sort()
+
+  defp source_file(attrs, pool) do
+    case Map.fetch(attrs, "SourceFile") do
+      {:ok, <<i::16>>} -> utf8(pool, i)
+      _ -> nil
+    end
+  end
+
+  # Every class the class names: class constants, and the types in the
+  # descriptors of its fields, methods and calls. Without the class itself.
+  defp references(pool, name, fields, methods) do
+    consts =
+      for {_, {:class, n}} <- pool,
+          class = Descriptor.class_name(utf8(pool, n)),
+          class != nil,
+          do: class
+
+    descriptors =
+      Enum.map(fields, & &1.descriptor) ++
+        Enum.map(methods, & &1.descriptor) ++
+        for m <- methods, {_, _, d} <- m.calls, do: d
+
+    (consts ++ Enum.flat_map(descriptors, &Descriptor.classes/1))
+    |> Enum.reject(&(&1 == name))
+    |> Enum.sort()
+    |> Enum.dedup()
+  end
+
+  ## Annotations
+
+  defp annotations_attr(attrs, pool) do
+    for key <- ["RuntimeVisibleAnnotations", "RuntimeInvisibleAnnotations"],
+        {:ok, bin} <- [Map.fetch(attrs, key)],
+        annotation <- annotation_list(bin, pool),
+        do: annotation
+  end
+
+  defp parameter_annotations(attrs, pool) do
+    lists =
+      for key <- ["RuntimeVisibleParameterAnnotations", "RuntimeInvisibleParameterAnnotations"],
+          {:ok, <<count, rest::binary>>} <- [Map.fetch(attrs, key)] do
+        {lists, <<>>} = repeat(rest, count, &annotations(&1, pool))
+        lists
+      end
+
+    case lists do
+      [] -> []
+      [one] -> one
+      [a, b] -> zip_longest(a, b)
+    end
+  end
+
+  defp zip_longest([a | as], [b | bs]), do: [a ++ b | zip_longest(as, bs)]
+  defp zip_longest(as, []), do: as
+  defp zip_longest([], bs), do: bs
+
+  defp annotation_list(bin, pool) do
+    {list, <<>>} = annotations(bin, pool)
+    list
+  end
+
+  defp annotations(<<count::16, rest::binary>>, pool),
+    do: repeat(rest, count, &annotation(&1, pool, 0))
+
+  defp annotation(_bin, _pool, depth) when depth > @max_depth, do: fail(:annotation_too_deep)
+
+  defp annotation(<<type::16, count::16, rest::binary>>, pool, depth) do
+    {pairs, rest} =
+      repeat(rest, count, fn <<n::16, rest::binary>> ->
+        {value, rest} = element_value(rest, pool, depth + 1)
+        {{utf8(pool, n), value}, rest}
+      end)
+
+    type = pool |> utf8(type) |> descriptor_type()
+    {%{"type" => type, "values" => Map.new(pairs)}, rest}
+  end
+
+  defp element_value(<<tag, i::16, rest::binary>>, pool, _depth) when tag in ~c"BISZCJ" do
+    value =
+      case {tag, Map.fetch(pool, i)} do
+        {?Z, {:ok, {:int, v}}} -> v != 0
+        {?C, {:ok, {:int, v}}} -> <<v::utf8>>
+        {?J, {:ok, {:long, v}}} -> json_int(v)
+        {_, {:ok, {:int, v}}} when tag in ~c"BIS" -> v
+        _ -> fail(:invalid_annotation)
+      end
+
+    {value, rest}
+  end
+
+  defp element_value(<<tag, i::16, rest::binary>>, pool, _depth) when tag in ~c"FD" do
+    value =
+      case Map.fetch(pool, i) do
+        {:ok, {:float, <<f::float-32>>}} when tag == ?F -> float_string(f)
+        {:ok, {:double, <<f::float-64>>}} when tag == ?D -> float_string(f)
+        {:ok, {kind, _}} when kind in [:float, :double] -> "NaN or Infinity"
+        _ -> fail(:invalid_annotation)
+      end
+
+    {value, rest}
+  end
+
+  defp element_value(<<?s, i::16, rest::binary>>, pool, _depth), do: {utf8(pool, i), rest}
+
+  defp element_value(<<?e, t::16, c::16, rest::binary>>, pool, _depth),
+    do: {%{"enum" => descriptor_type(utf8(pool, t)), "constant" => utf8(pool, c)}, rest}
+
+  defp element_value(<<?c, i::16, rest::binary>>, pool, _depth),
+    do: {%{"class" => descriptor_type(utf8(pool, i))}, rest}
+
+  defp element_value(<<?@, rest::binary>>, pool, depth), do: annotation(rest, pool, depth)
+
+  defp element_value(<<?[, count::16, rest::binary>>, pool, depth),
+    do: repeat(rest, count, &element_value(&1, pool, depth + 1))
+
+  defp element_value(_bin, _pool, _depth), do: fail(:invalid_annotation)
+
+  defp descriptor_type(descriptor) do
+    case Descriptor.field(descriptor) do
+      {:ok, type} -> type
+      :error -> fail(:invalid_descriptor)
+    end
+  end
+
+  # Map values allow no floats and integers only up to 2^53 - 1.
+  defp json_int(v) when abs(v) <= 9_007_199_254_740_991, do: v
+  defp json_int(v), do: Integer.to_string(v)
+
+  defp float_string(f), do: :erlang.float_to_binary(f, [:short])
+
+  defp repeat(rest, count, fun), do: repeat(rest, count, fun, [])
+  defp repeat(rest, 0, _fun, acc), do: {Enum.reverse(acc), rest}
+
+  defp repeat(rest, count, fun, acc) do
+    {item, rest} = fun.(rest)
+    repeat(rest, count - 1, fun, [item | acc])
+  end
+
+  ## Bytecode
+
+  # For each bootstrap method, the methods its arguments point to through
+  # method handles, which is how lambdas and method references name their
+  # target.
+  defp bootstrap_targets(nil, _pool), do: %{}
+
+  defp bootstrap_targets(<<count::16, rest::binary>>, pool) do
+    {entries, _} =
+      repeat(rest, count, fn <<_ref::16, n::16, args::binary-size(n * 2), rest::binary>> ->
+        targets =
+          for <<a::16 <- args>>,
+              {:ok, {:method_handle, kind, ref}} <- [Map.fetch(pool, a)],
+              kind in 5..9,
+              do: member_ref(pool, ref)
+
+        {targets, rest}
+      end)
+
+    entries |> Enum.with_index() |> Map.new(fn {targets, i} -> {i, targets} end)
+  end
+
+  defp code(
+         <<_stack::16, _locals::16, len::32, code::binary-size(len), _::binary>>,
+         pool,
+         bootstrap
+       ) do
+    {calls, strings} = scan(code, 0, code, pool, bootstrap, [], [])
+    {calls |> Enum.sort() |> Enum.dedup(), strings |> Enum.sort() |> Enum.dedup()}
+  end
+
+  defp scan(<<>>, _pc, _code, _pool, _bootstrap, calls, strings), do: {calls, strings}
+
+  defp scan(<<op, _::binary>> = here, pc, code, pool, bootstrap, calls, strings) do
+    len = instruction_length(op, here, pc)
+
+    {calls, strings} =
+      case here do
+        <<op, i::16, _::binary>> when op in 0xB6..0xB9 ->
+          {[member_ref(pool, i) | calls], strings}
+
+        <<0xBA, i::16, _::binary>> ->
+          {lambda_targets(pool, i, bootstrap) ++ calls, strings}
+
+        <<0x12, i, _::binary>> ->
+          {calls, string_constant(pool, i, strings)}
+
+        <<0x13, i::16, _::binary>> ->
+          {calls, string_constant(pool, i, strings)}
+
+        _ ->
+          {calls, strings}
+      end
+
+    if len > byte_size(here), do: fail(:invalid_bytecode)
+    rest = binary_part(here, len, byte_size(here) - len)
+    scan(rest, pc + len, code, pool, bootstrap, calls, strings)
+  end
+
+  defp lambda_targets(pool, i, bootstrap) do
+    case Map.fetch(pool, i) do
+      {:ok, {:invokedynamic, bsm}} -> Map.get(bootstrap, bsm, [])
+      _ -> fail(:invalid_constant_reference)
+    end
+  end
+
+  defp string_constant(pool, i, strings) do
+    case Map.fetch(pool, i) do
+      {:ok, {:string, s}} -> [utf8(pool, s) | strings]
+      _ -> strings
+    end
+  end
+
+  # Lengths of JVM instructions, in bytes, including the opcode.
+  defp instruction_length(op, _here, _pc) when op in 0x00..0x0F, do: 1
+  defp instruction_length(0x10, _, _), do: 2
+  defp instruction_length(0x11, _, _), do: 3
+  defp instruction_length(0x12, _, _), do: 2
+  defp instruction_length(op, _, _) when op in [0x13, 0x14], do: 3
+  defp instruction_length(op, _, _) when op in 0x15..0x19, do: 2
+  defp instruction_length(op, _, _) when op in 0x1A..0x35, do: 1
+  defp instruction_length(op, _, _) when op in 0x36..0x3A, do: 2
+  defp instruction_length(op, _, _) when op in 0x3B..0x83, do: 1
+  defp instruction_length(0x84, _, _), do: 3
+  defp instruction_length(op, _, _) when op in 0x85..0x98, do: 1
+  defp instruction_length(op, _, _) when op in 0x99..0xA8, do: 3
+  defp instruction_length(0xA9, _, _), do: 2
+
+  defp instruction_length(0xAA, here, pc) do
+    pad = rem(4 - rem(pc + 1, 4), 4)
+    <<_default::32, low::32-signed, high::32-signed, _::binary>> = skip(here, 1 + pad)
+    if high < low, do: fail(:invalid_bytecode)
+    1 + pad + 12 + (high - low + 1) * 4
+  end
+
+  defp instruction_length(0xAB, here, pc) do
+    pad = rem(4 - rem(pc + 1, 4), 4)
+    <<_default::32, pairs::32-signed, _::binary>> = skip(here, 1 + pad)
+    if pairs < 0, do: fail(:invalid_bytecode)
+    1 + pad + 8 + pairs * 8
+  end
+
+  defp instruction_length(op, _, _) when op in 0xAC..0xB1, do: 1
+  defp instruction_length(op, _, _) when op in 0xB2..0xB8, do: 3
+  defp instruction_length(op, _, _) when op in [0xB9, 0xBA], do: 5
+  defp instruction_length(0xBB, _, _), do: 3
+  defp instruction_length(0xBC, _, _), do: 2
+  defp instruction_length(0xBD, _, _), do: 3
+  defp instruction_length(op, _, _) when op in [0xBE, 0xBF], do: 1
+  defp instruction_length(op, _, _) when op in [0xC0, 0xC1], do: 3
+  defp instruction_length(op, _, _) when op in [0xC2, 0xC3], do: 1
+  defp instruction_length(0xC4, <<_, 0x84, _::binary>>, _), do: 6
+  defp instruction_length(0xC4, _, _), do: 4
+  defp instruction_length(0xC5, _, _), do: 4
+  defp instruction_length(op, _, _) when op in [0xC6, 0xC7], do: 3
+  defp instruction_length(op, _, _) when op in [0xC8, 0xC9], do: 5
+  defp instruction_length(_op, _, _), do: fail(:invalid_bytecode)
+
+  defp skip(bin, n) when n <= byte_size(bin), do: binary_part(bin, n, byte_size(bin) - n)
+  defp skip(_bin, _n), do: fail(:invalid_bytecode)
+
+  defp fail(reason), do: throw({:class_file, reason})
+end

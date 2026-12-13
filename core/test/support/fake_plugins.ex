@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCore.Test.Connector do
+  @moduledoc false
+  @behaviour SdmSdk.Connector
+
+  @impl true
+  def type, do: "fake"
+  @impl true
+  def sdk_version, do: "0.1.0"
+
+  @impl true
+  def validate_options(%{"items" => items}) when is_map(items), do: :ok
+  def validate_options(_), do: {:error, [{"/items", "must be an object"}]}
+
+  # Items come from the options: key => content. A key "fail" fails.
+  @impl true
+  def acquire(source) do
+    items = source.options["items"]
+
+    if Map.has_key?(items, "fail") do
+      {:error, SdmSdk.Diagnostic.error(:failed, "asked to fail")}
+    else
+      {:ok,
+       for {key, content} <- items do
+         %SdmSdk.Item{key: key, content: {:binary, content}, origin: "options", revision: "r1"}
+       end}
+    end
+  end
+end
+
+defmodule SdmCore.Test.Analyzer do
+  @moduledoc false
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Element, Link}
+
+  @impl true
+  def type, do: "fake"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: []
+  @impl true
+  def validate_options(_), do: :ok
+
+  # One artifact per source; one class per item, whose content names the
+  # class it references (if any).
+  @impl true
+  def analyze(input) do
+    found =
+      for s <- input.sources do
+        artifact = Element.new("artifact", s.id, "artifact", layers: [])
+
+        classes =
+          for item <- s.items do
+            {:ok, content} = input.read.(s.id, item.key)
+
+            {Element.new("class", s.id, item.key,
+               parent: artifact.id,
+               layers: ["java"],
+               attributes: %{"content" => content}
+             ), content}
+          end
+
+        ids = Map.new(classes, fn {e, _} -> {e.key, e.id} end)
+
+        links =
+          for {e, ref} <- classes,
+              Map.has_key?(ids, ref),
+              do: Link.new("references", e.id, ids[ref])
+
+        {[artifact | Enum.map(classes, &elem(&1, 0))], links}
+      end
+
+    {:ok,
+     %Contribution{
+       elements: Enum.flat_map(found, &elem(&1, 0)),
+       links: Enum.flat_map(found, &elem(&1, 1)),
+       diagnostics: [SdmSdk.Diagnostic.warning(:note, "analyzed")]
+     }}
+  end
+end
+
+defmodule SdmCore.Test.Dependent do
+  @moduledoc false
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Element}
+
+  @impl true
+  def type, do: "dependent"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  # A method under every class the fake analyzer found.
+  @impl true
+  def analyze(input) do
+    elements =
+      for e <- input.elements, e.type == "class" do
+        Element.new("method", e.source, e.key <> "#run()V", parent: e.id, layers: ["java"])
+      end
+
+    {:ok, %Contribution{elements: elements}}
+  end
+end
+
+defmodule SdmCore.Test.Crashing do
+  @moduledoc false
+  @behaviour SdmSdk.Analyzer
+
+  @impl true
+  def type, do: "crashing"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: []
+  @impl true
+  def validate_options(_), do: :ok
+  @impl true
+  def analyze(_input), do: raise("boom")
+end
+
+defmodule SdmCore.Test.Output do
+  @moduledoc false
+  @behaviour SdmSdk.Output
+
+  @impl true
+  def type, do: "lines"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def render(input, options) do
+    lines =
+      for e <- input.elements, do: "#{e.type} #{e.key} #{e.visibility}\n"
+
+    links = for l <- input.links, do: "#{l.type} #{l.from} #{l.to}\n"
+    sources = for s <- input.sources, do: "#{s.id} #{s.mode} #{s.snapshot}\n"
+
+    files = [{"elements.txt", lines}, {"sub/links.txt", links}, {"sources.txt", sources}]
+    files = if path = options["extra"], do: [{path, "x"} | files], else: files
+    {:ok, files}
+  end
+end

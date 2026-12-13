@@ -1,0 +1,158 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJar.AnalyzerTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmJar.TestHelper
+
+  alias SdmJar.Analyzer
+  alias SdmSdk.{Element, Link}
+  alias SdmSpec.CanonicalJson
+
+  @golden Path.expand("golden/sample-app.jsonl", __DIR__)
+
+  # The contribution in a canonical, diff-friendly form: one JSON value per
+  # line, elements by id, links by from, type and to, as in a map.
+  defp canonical(contribution) do
+    elements = contribution.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
+    links = contribution.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+
+    diagnostics =
+      for d <- contribution.diagnostics do
+        %{
+          "severity" => Atom.to_string(d.severity),
+          "code" => Atom.to_string(d.code),
+          "message" => d.message,
+          "location" => d.location
+        }
+      end
+
+    Enum.map_join(elements ++ links ++ diagnostics, &(CanonicalJson.encode!(&1) <> "\n"))
+  end
+
+  test "matches the golden file for the sample app" do
+    {:ok, contribution} = Analyzer.analyze(input(fixture()))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "finds the artifact, its library, and the Java structure" do
+    {:ok, c} = Analyzer.analyze(input(fixture()))
+    by_key = Map.new(c.elements, &{{&1.type, &1.key}, &1})
+
+    artifact = by_key[{"artifact", "artifact"}]
+    assert artifact.name == "sample-app 0.1.0"
+    assert artifact.attributes["layout"] == "spring-boot"
+    assert artifact.attributes["start_class"] == "org.sdm.sample.SampleApplication"
+
+    lib = by_key[{"library", "pkg:maven/org.sdm/greeting-lib@1.0.0"}]
+    assert lib.parent == artifact.id
+    assert lib.layers == ["libraries"]
+
+    status = by_key[{"class", "org.sdm.sample.owner.Owner$Status"}]
+    assert status.name == "Status"
+    assert status.parent == by_key[{"class", "org.sdm.sample.owner.Owner"}].id
+
+    # Library classes are not part of the artifact's own structure.
+    refute Map.has_key?(by_key, {"class", "org.sdm.greeting.Greeter"})
+
+    show = by_key[{"method", "org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;"}]
+    welcome = by_key[{"method", "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"}]
+    assert show.name == "show(long)"
+    assert Link.new("calls", show.id, welcome.id) in c.links
+  end
+
+  test "the result does not depend on parallelism" do
+    in1 = input(fixture())
+    {:ok, a} = Analyzer.analyze(in1, max_concurrency: 1)
+    {:ok, b} = Analyzer.analyze(in1, max_concurrency: 16)
+    assert canonical(a) == canonical(b)
+  end
+
+  test "skips a broken class file with a warning and keeps the rest" do
+    jar = fixture()
+    {:ok, entries, _} = SdmJar.Zip.entries(jar)
+
+    files =
+      for e <- entries do
+        {:ok, content} = SdmJar.Zip.read(jar, e)
+        content = if String.ends_with?(e.name, "OwnerApi.class"), do: "broken", else: content
+        {e.name, content}
+      end
+
+    {:ok, c} = Analyzer.analyze(input(zip(files)))
+
+    assert [
+             %{
+               severity: :warning,
+               code: :invalid_class_file,
+               location: %{"entry" => "BOOT-INF/classes/org/sdm/sample/owner/OwnerApi.class"}
+             }
+           ] = c.diagnostics
+
+    assert Enum.any?(c.elements, &(&1.key == "org.sdm.sample.owner.OwnerService"))
+    refute Enum.any?(c.elements, &(&1.key == "org.sdm.sample.owner.OwnerApi"))
+  end
+
+  test "reports an unreadable JAR as an error of its source only" do
+    {:ok, c} = Analyzer.analyze(input("not a jar"))
+    assert c.elements == []
+    assert [%{severity: :error, code: :invalid_jar}] = c.diagnostics
+  end
+
+  test "reads plain JARs" do
+    jar = fixture()
+    {:ok, entries, _} = SdmJar.Zip.entries(jar)
+    lib = Enum.find(entries, &(&1.name == "BOOT-INF/lib/greeting-lib-1.0.0.jar"))
+    {:ok, lib_bytes} = SdmJar.Zip.read(jar, lib)
+
+    {:ok, c} = Analyzer.analyze(input(lib_bytes))
+    types = c.elements |> Enum.map(&{&1.type, &1.key}) |> Enum.sort()
+
+    assert types == [
+             {"artifact", "artifact"},
+             {"class", "org.sdm.greeting.Greeter"},
+             {"method", "org.sdm.greeting.Greeter#<init>()V"},
+             {"method",
+              "org.sdm.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
+             {"package", "org.sdm.greeting"}
+           ]
+
+    assert Enum.find(c.elements, &(&1.type == "artifact")).attributes["purl"] ==
+             "pkg:maven/org.sdm/greeting-lib@1.0.0"
+  end
+
+  test "validates options" do
+    assert Analyzer.validate_options(%{"max_entries" => 10}) == :ok
+
+    assert {:error, [{"/max_ratio", _}, {"/x", _}]} =
+             Analyzer.validate_options(%{"max_ratio" => 0, "x" => 1})
+  end
+
+  property "the result does not depend on the order of entries in the JAR" do
+    jar = fixture()
+    {:ok, entries, _} = SdmJar.Zip.entries(jar)
+    files = for e <- entries, do: {e.name, elem(SdmJar.Zip.read(jar, e), 1)}
+    {:ok, expected} = Analyzer.analyze(input(zip(files)))
+    expected = canonical(%{expected | elements: Enum.map(expected.elements, &strip_digests/1)})
+
+    check all(seed <- integer(), max_runs: 10) do
+      shuffled = Enum.sort_by(files, &:erlang.phash2({&1, seed}))
+      {:ok, c} = Analyzer.analyze(input(zip(shuffled)))
+      assert canonical(%{c | elements: Enum.map(c.elements, &strip_digests/1)}) == expected
+    end
+  end
+
+  # The digest and size of the artifact change with the entry order; all
+  # else must not.
+  defp strip_digests(%Element{type: "artifact"} = e),
+    do: %{e | attributes: Map.drop(e.attributes, ["sha256", "size"])}
+
+  defp strip_digests(e), do: e
+end

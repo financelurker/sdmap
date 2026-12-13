@@ -15,3 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Initial project skeleton.
+- Loading and validation of the project configuration, with errors that
+  point into the file.
+- Snapshots: content-addressed blobs, a canonical manifest with provenance,
+  integrity checks on read, and pruning of unreferenced blobs.
+- Acquire: runs connectors per source, honors the `frozen`, `pinned` and
+  `refreshed` modes, and keeps a failing source's previous entry.
+- Build: runs analyzers in dependency order with isolated failures, checks
+  every contribution, assigns visibility per source, validates the map
+  against the specification, and renders each output filtered to its
+  `max_visibility`.
+- Output directories are replaced completely on each build, but only if SDM
+  created them.

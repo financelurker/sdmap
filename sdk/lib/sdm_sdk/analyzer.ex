@@ -43,12 +43,23 @@ defmodule SdmSdk.Analyzer do
     @enforce_keys [:id, :type, :mode, :items]
     defstruct [:id, :type, :mode, :items]
 
-    @typedoc "Items carry their `key`, `sha256` digest and `size` in bytes."
+    @typedoc """
+    Items carry their `key`, `sha256` digest, `size` in bytes, and `origin`
+    and `revision` as recorded in the snapshot manifest.
+    """
     @type t :: %__MODULE__{
             id: String.t(),
             type: String.t(),
             mode: :frozen | :pinned | :refreshed,
-            items: [%{key: String.t(), sha256: String.t(), size: non_neg_integer()}]
+            items: [
+              %{
+                key: String.t(),
+                sha256: String.t(),
+                size: non_neg_integer(),
+                origin: String.t(),
+                revision: String.t()
+              }
+            ]
           }
   end
 

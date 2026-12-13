@@ -69,7 +69,29 @@ leads in a circle.
 | `resource_file` | Any other file contained in the artifact | `artifact` |
 
 The attributes of each type are specified together with the first analyzer
-that produces them.
+that produces them; see [Attributes of Java elements](#attributes-of-java-elements)
+for the first ones. Attributes without a value are left out.
+
+### Attributes of Java elements
+
+Class names are binary names in dotted form, such as
+`com.example.Owner$Status`. Types are written as in Java source, such as
+`java.lang.String[]` or `int`. Annotations are objects
+`{"type": <class name>, "values": {<name>: <value>}}`, where a value is a
+string, integer, boolean, array, annotation, `{"enum": <class>, "constant":
+<name>}` or `{"class": <type>}`; floating point values are written as
+strings, as are integers beyond the range of attribute values.
+
+| Type | Key | Attributes |
+|---|---|---|
+| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class` |
+| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version` |
+| `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
+| `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
+| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations` |
+
+`access` lists the Java modifiers that apply, sorted, such as
+`["final", "public"]`. A nested class's parent is its outer class.
 
 ### Layers
 

@@ -1,0 +1,484 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCore.Build do
+  @moduledoc """
+  The build step: snapshot + configuration → map → outputs.
+
+  The build reads only the snapshot and the configuration. It never uses the
+  network, the clock or the environment, so the same snapshot, configuration
+  and SDM version give byte-identical outputs.
+
+  1. Every configured source must have an entry of the same type in the
+     snapshot.
+  2. Analyzers run one at a time, each after those it requires; ties keep
+     the order of the configuration. Each gets the elements and links found
+     so far, sorted as in a map.
+  3. A contribution is checked before it is merged: element ids must match
+     type, source and key; sources, parents and link ends must exist; ids
+     must be new. A failing or crashing analyzer, or an invalid
+     contribution, is reported and left out; the build goes on. Analyzers
+     that require it are skipped.
+  4. Each element gets the visibility level of its source.
+  5. The map is checked against the specification.
+  6. Each output gets the map filtered to its `max_visibility`: an element
+     is rendered if its level is not more restrictive and its parent is
+     rendered; a link if both ends are. `SdmCore.Writer` writes the files.
+  """
+
+  require Logger
+
+  alias SdmCore.{Config, Plugins, Snapshot, Writer}
+  alias SdmSdk.Analyzer.{Contribution, Input, SnapshotSource}
+  alias SdmSdk.{Diagnostic, Element, Link}
+
+  @typedoc "What happened: the map document, the diagnostics, and the output directories written."
+  @type report :: %{map: map(), diagnostics: [Diagnostic.t()], outputs: [Path.t()]}
+
+  @doc "Runs the build."
+  @spec run(Config.t(), Plugins.t()) :: {:ok, report()} | {:error, [Diagnostic.t()]}
+  def run(config, plugins) do
+    with :ok <- Plugins.check(plugins, config, [:analyzers, :outputs]),
+         {:ok, manifest} <- manifest(config),
+         {:ok, sources} <- snapshot_sources(config, manifest) do
+      read = reader(config.snapshot_dir, manifest)
+      {elements, links, analyzer_diagnostics} = analyze(config, plugins, sources, read)
+      elements = assign_visibility(elements, config)
+      map = map_document(config, manifest, elements, links)
+      :ok = check_map(map)
+
+      {written, output_diagnostics} = render_outputs(config, plugins, map, elements, links)
+      diagnostics = analyzer_diagnostics ++ output_diagnostics
+
+      Logger.info(
+        "build finished: #{length(elements)} elements, #{length(links)} links, #{length(written)} outputs"
+      )
+
+      {:ok, %{map: map, diagnostics: diagnostics, outputs: written}}
+    end
+  end
+
+  ## Snapshot
+
+  defp manifest(config) do
+    case Snapshot.read_manifest(config.snapshot_dir) do
+      {:ok, manifest} ->
+        {:ok, manifest}
+
+      {:error, :missing} ->
+        {:error,
+         [
+           Diagnostic.error(:missing_snapshot, "there is no snapshot yet; run acquire first", %{
+             "dir" => config.snapshot_dir
+           })
+         ]}
+
+      {:error, diagnostics} ->
+        {:error, diagnostics}
+    end
+  end
+
+  defp snapshot_sources(config, manifest) do
+    entries = Map.new(manifest["sources"], &{&1["id"], &1})
+
+    {sources, errors} =
+      Enum.reduce(config.sources, {[], []}, fn %{source: source}, {ok, errors} ->
+        case entries[source.id] do
+          %{"type" => type} = entry when type == source.type ->
+            {[snapshot_source(entry) | ok], errors}
+
+          nil ->
+            {ok,
+             [missing(source, "the snapshot has no entry for this source; run acquire") | errors]}
+
+          entry ->
+            {ok,
+             [
+               missing(source, "the snapshot entry has type #{entry["type"]}; run acquire")
+               | errors
+             ]}
+        end
+      end)
+
+    if errors == [], do: {:ok, Enum.reverse(sources)}, else: {:error, Enum.reverse(errors)}
+  end
+
+  defp missing(source, message),
+    do: Diagnostic.error(:source_not_in_snapshot, message, %{"source" => source.id})
+
+  defp snapshot_source(entry) do
+    %SnapshotSource{
+      id: entry["id"],
+      type: entry["type"],
+      mode: Config.mode(entry["mode"]),
+      items:
+        for i <- entry["items"] do
+          %{
+            key: i["key"],
+            sha256: i["sha256"],
+            size: i["size"],
+            origin: i["origin"],
+            revision: i["revision"]
+          }
+        end
+    }
+  end
+
+  defp reader(dir, manifest) do
+    items = for s <- manifest["sources"], i <- s["items"], into: %{}, do: {{s["id"], i["key"]}, i}
+
+    fn source_id, key ->
+      case Map.fetch(items, {source_id, key}) do
+        {:ok, item} ->
+          Snapshot.read_item(dir, item)
+
+        :error ->
+          {:error,
+           Diagnostic.error(:unknown_item, "the snapshot has no such item", %{
+             "source" => source_id,
+             "item" => key
+           })}
+      end
+    end
+  end
+
+  ## Analyzers
+
+  defp analyze(config, plugins, sources, read) do
+    source_ids = MapSet.new(config.sources, & &1.source.id)
+    configured = MapSet.new(config.analyzers, & &1.type)
+
+    initial = %{
+      elements: %{},
+      links: [],
+      diagnostics: [],
+      done: MapSet.new(),
+      failed: MapSet.new()
+    }
+
+    state =
+      config.analyzers
+      |> order(plugins)
+      |> Enum.reduce(initial, fn analyzer, state ->
+        module = Map.fetch!(plugins.analyzers, analyzer.type)
+        requires = module.requires()
+
+        cond do
+          Enum.any?(requires, &(not MapSet.member?(configured, &1))) ->
+            missing = Enum.reject(requires, &MapSet.member?(configured, &1))
+
+            skip(
+              state,
+              analyzer,
+              "requires the analyzers #{Enum.join(missing, ", ")}, which are not configured"
+            )
+
+          Enum.any?(requires, &(not MapSet.member?(state.done, &1))) ->
+            skip(state, analyzer, "requires an analyzer that failed or could not run")
+
+          true ->
+            run_analyzer(state, analyzer, module, sources, read, source_ids)
+        end
+      end)
+
+    elements = state.elements |> Map.values() |> Enum.sort_by(& &1.id)
+
+    links =
+      state.links
+      |> Enum.reverse()
+      |> List.flatten()
+      |> Enum.uniq_by(&Link.sort_key/1)
+      |> Enum.sort_by(&Link.sort_key/1)
+
+    {elements, links, state.diagnostics}
+  end
+
+  # Topological order; ties and cycles keep the configuration's order. An
+  # analyzer in a cycle runs before its requirements and is then skipped.
+  defp order(analyzers, plugins) do
+    requires = Map.new(analyzers, &{&1.type, Map.fetch!(plugins.analyzers, &1.type).requires()})
+    types = Enum.map(analyzers, & &1.type)
+    do_order(analyzers, requires, types, [], [])
+  end
+
+  defp do_order([], _requires, _types, _placed, acc), do: Enum.reverse(acc)
+
+  defp do_order(pending, requires, types, placed, acc) do
+    ready? = fn a -> Enum.all?(requires[a.type], &(&1 in placed or &1 not in types)) end
+    next = Enum.find(pending, ready?) || hd(pending)
+    do_order(List.delete(pending, next), requires, types, [next.type | placed], [next | acc])
+  end
+
+  defp skip(state, analyzer, message) do
+    d =
+      Diagnostic.error(:analyzer_skipped, "analyzer #{analyzer.type} #{message}", %{
+        "pointer" => analyzer.pointer
+      })
+
+    %{
+      state
+      | diagnostics: state.diagnostics ++ [d],
+        failed: MapSet.put(state.failed, analyzer.type)
+    }
+  end
+
+  defp run_analyzer(state, analyzer, module, sources, read, source_ids) do
+    input = %Input{
+      sources: sources,
+      read: read,
+      elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
+      links:
+        state.links
+        |> Enum.reverse()
+        |> List.flatten()
+        |> Enum.uniq_by(&Link.sort_key/1)
+        |> Enum.sort_by(&Link.sort_key/1),
+      options: analyzer.options
+    }
+
+    loc = %{"analyzer" => analyzer.type, "pointer" => analyzer.pointer}
+
+    with {:ok, contribution} <- call_analyzer(module, input, loc),
+         {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc) do
+      %{
+        state
+        | elements: Map.merge(state.elements, new_elements),
+          links: [contribution.links | state.links],
+          diagnostics: state.diagnostics ++ Enum.map(contribution.diagnostics, &locate(&1, loc)),
+          done: MapSet.put(state.done, analyzer.type)
+      }
+    else
+      {:error, diagnostics} ->
+        %{
+          state
+          | diagnostics: state.diagnostics ++ diagnostics,
+            failed: MapSet.put(state.failed, analyzer.type)
+        }
+    end
+  end
+
+  defp call_analyzer(module, input, loc) do
+    case module.analyze(input) do
+      {:ok, %Contribution{} = c} ->
+        {:ok, c}
+
+      {:error, %Diagnostic{} = d} ->
+        {:error, [locate(d, loc)]}
+
+      other ->
+        {:error,
+         [
+           Diagnostic.error(
+             :invalid_analyzer_result,
+             "the analyzer returned #{inspect(other, limit: 3)}",
+             loc
+           )
+         ]}
+    end
+  rescue
+    e ->
+      {:error,
+       [Diagnostic.error(:analyzer_crashed, "the analyzer failed: #{Exception.message(e)}", loc)]}
+  end
+
+  defp locate(%Diagnostic{} = d, loc), do: %{d | location: Map.merge(loc, d.location)}
+
+  defp check_contribution(c, existing, source_ids, loc) do
+    with :ok <-
+           check(
+             Enum.all?(c.elements, &match?(%Element{}, &1)),
+             "an element is not an SdmSdk.Element",
+             loc
+           ),
+         :ok <-
+           check(Enum.all?(c.links, &match?(%Link{}, &1)), "a link is not an SdmSdk.Link", loc),
+         :ok <-
+           check(
+             Enum.all?(c.diagnostics, &match?(%Diagnostic{}, &1)),
+             "a diagnostic is not an SdmSdk.Diagnostic",
+             loc
+           ),
+         new = Map.new(c.elements, &{&1.id, &1}),
+         :ok <- check(map_size(new) == length(c.elements), "two elements have the same id", loc),
+         :ok <-
+           check(
+             Enum.all?(c.elements, &(not Map.has_key?(existing, &1.id))),
+             "an element already exists",
+             loc
+           ),
+         :ok <-
+           check(
+             Enum.all?(c.elements, &(&1.id == SdmSpec.Id.element_id(&1.type, &1.source, &1.key))),
+             "an element id does not match its type, source and key",
+             loc
+           ),
+         :ok <-
+           check(
+             Enum.all?(c.elements, &MapSet.member?(source_ids, &1.source)),
+             "an element names a source that is not configured",
+             loc
+           ),
+         all = Map.merge(existing, new),
+         :ok <-
+           check(
+             Enum.all?(c.elements, &(is_nil(&1.parent) or Map.has_key?(all, &1.parent))),
+             "an element's parent does not exist",
+             loc
+           ),
+         :ok <-
+           check(
+             Enum.all?(c.links, &(Map.has_key?(all, &1.from) and Map.has_key?(all, &1.to))),
+             "a link's end does not exist",
+             loc
+           ) do
+      {:ok, new}
+    end
+  end
+
+  defp check(true, _message, _loc), do: :ok
+
+  defp check(false, message, loc),
+    do:
+      {:error,
+       [
+         Diagnostic.error(
+           :invalid_contribution,
+           "the analyzer's result was left out: #{message}",
+           loc
+         )
+       ]}
+
+  ## Map
+
+  defp assign_visibility(elements, config) do
+    levels = Map.new(config.sources, &{&1.source.id, &1.visibility})
+    Enum.map(elements, &%{&1 | visibility: Map.get(levels, &1.source, List.last(config.levels))})
+  end
+
+  defp map_document(config, manifest, elements, links) do
+    entries = Map.new(manifest["sources"], &{&1["id"], &1})
+
+    %{
+      "spec_version" => SdmSpec.version(),
+      "name" => config.name,
+      "sources" =>
+        for %{source: s} <- config.sources do
+          entry = entries[s.id]
+
+          %{
+            "id" => s.id,
+            "type" => s.type,
+            "mode" => entry["mode"],
+            "snapshot" => SdmSpec.Id.value_id(entry)
+          }
+        end,
+      "elements" => Enum.map(elements, &Element.to_json/1),
+      "links" => Enum.map(links, &Link.to_json/1)
+    }
+  end
+
+  # The steps above guarantee a valid map; a failure here is a bug.
+  defp check_map(map) do
+    case SdmSpec.validate(:map, map) do
+      :ok ->
+        :ok
+
+      {:error, errors} ->
+        raise "internal error: the map violates the specification: #{inspect(Enum.take(errors, 5))}"
+    end
+  end
+
+  ## Outputs
+
+  defp render_outputs(config, plugins, map, elements, links) do
+    results =
+      for output <- config.outputs do
+        module = Map.fetch!(plugins.outputs, output.type)
+        loc = %{"output" => output.type, "pointer" => output.pointer}
+        {visible, visible_links} = filter(elements, links, config.levels, output.max_visibility)
+
+        input = %SdmSdk.Output.Input{
+          name: config.name,
+          sources:
+            for s <- map["sources"] do
+              %{
+                id: s["id"],
+                type: s["type"],
+                mode: Config.mode(s["mode"]),
+                snapshot: s["snapshot"]
+              }
+            end,
+          elements: visible,
+          links: visible_links,
+          visibility_levels: config.levels
+        }
+
+        with {:ok, files} <- call_output(module, input, output.options, loc),
+             :ok <- Writer.write(output.dir, files, loc) do
+          {:ok, output.dir}
+        end
+      end
+
+    {for({:ok, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
+  end
+
+  @doc false
+  # Elements up to `max` whose parents are visible, and links between them.
+  def filter(elements, links, levels, max) do
+    rank = levels |> Enum.with_index() |> Map.new()
+    limit = Map.fetch!(rank, max)
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    visible_ids =
+      Enum.reduce(elements, %{}, fn e, memo ->
+        visible?(e.id, by_id, rank, limit, memo) |> elem(1)
+      end)
+
+    visible = Enum.filter(elements, &Map.fetch!(visible_ids, &1.id))
+    ids = MapSet.new(visible, & &1.id)
+    {visible, Enum.filter(links, &(MapSet.member?(ids, &1.from) and MapSet.member?(ids, &1.to)))}
+  end
+
+  defp visible?(nil, _by_id, _rank, _limit, memo), do: {true, memo}
+
+  defp visible?(id, by_id, rank, limit, memo) do
+    case Map.fetch(memo, id) do
+      {:ok, v} ->
+        {v, memo}
+
+      :error ->
+        e = Map.fetch!(by_id, id)
+        own = Map.get(rank, e.visibility, :infinity) <= limit
+
+        {parent, memo} =
+          if own, do: visible?(e.parent, by_id, rank, limit, memo), else: {false, memo}
+
+        v = own and parent
+        {v, Map.put(memo, id, v)}
+    end
+  end
+
+  defp call_output(module, input, options, loc) do
+    case module.render(input, options) do
+      {:ok, files} when is_list(files) ->
+        {:ok, files}
+
+      {:error, %Diagnostic{} = d} ->
+        {:error, [locate(d, loc)]}
+
+      other ->
+        {:error,
+         [
+           Diagnostic.error(
+             :invalid_output_result,
+             "the output returned #{inspect(other, limit: 3)}",
+             loc
+           )
+         ]}
+    end
+  rescue
+    e ->
+      {:error,
+       [Diagnostic.error(:output_crashed, "the output failed: #{Exception.message(e)}", loc)]}
+  end
+end
