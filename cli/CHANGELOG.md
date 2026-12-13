@@ -35,3 +35,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sdm-update` prints one line per step and shows the output of git and the
   image build only for a step that fails; `-v` or `--verbose` shows all of
   it. Bash completion of its options.
+- Bundles the `mermaid` output.
