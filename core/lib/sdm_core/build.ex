@@ -16,9 +16,11 @@ defmodule SdmCore.Build do
      so far, sorted as in a map.
   3. A contribution is checked before it is merged: element ids must match
      type, source and key; sources, parents and link ends must exist; ids
-     must be new. A failing or crashing analyzer, or an invalid
-     contribution, is reported and left out; the build goes on. Analyzers
-     that require it are skipped.
+     must be new. Enrichments may only name elements of earlier analyzers
+     and only add layers and new attributes (see `SdmSdk.Enrichment`). A
+     failing or crashing analyzer, or an invalid contribution, is reported
+     and left out; the build goes on. Analyzers that require it are
+     skipped.
   4. Each element gets the visibility level of its source.
   5. The map is checked against the specification.
   6. Each output gets the map filtered to its `max_visibility`: an element
@@ -28,9 +30,11 @@ defmodule SdmCore.Build do
 
   require Logger
 
+  @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
+
   alias SdmCore.{Config, Plugins, Snapshot, Writer}
   alias SdmSdk.Analyzer.{Contribution, Input, SnapshotSource}
-  alias SdmSdk.{Diagnostic, Element, Link}
+  alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
 
   @typedoc "What happened: the map document, the diagnostics, and the output directories written."
   @type report :: %{map: map(), diagnostics: [Diagnostic.t()], outputs: [Path.t()]}
@@ -239,10 +243,11 @@ defmodule SdmCore.Build do
     loc = %{"analyzer" => analyzer.type, "pointer" => analyzer.pointer}
 
     with {:ok, contribution} <- call_analyzer(module, input, loc),
-         {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc) do
+         {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc),
+         {:ok, enriched} <- enrich(contribution.enrichments, state.elements, loc) do
       %{
         state
-        | elements: Map.merge(state.elements, new_elements),
+        | elements: state.elements |> Map.merge(enriched) |> Map.merge(new_elements),
           links: [contribution.links | state.links],
           diagnostics: state.diagnostics ++ Enum.map(contribution.diagnostics, &locate(&1, loc)),
           done: MapSet.put(state.done, analyzer.type)
@@ -333,6 +338,65 @@ defmodule SdmCore.Build do
            ) do
       {:ok, new}
     end
+  end
+
+  # Applies the enrichments to the elements of earlier analyzers and returns
+  # the changed elements, or an error if one of them would change what is
+  # already there.
+  defp enrich(enrichments, existing, loc) do
+    with :ok <-
+           check(
+             is_list(enrichments) and Enum.all?(enrichments, &match?(%Enrichment{}, &1)),
+             "an enrichment is not an SdmSdk.Enrichment",
+             loc
+           ),
+         :ok <-
+           check(
+             Enum.all?(enrichments, &Map.has_key?(existing, &1.element)),
+             "an enrichment names an element that earlier analyzers did not find",
+             loc
+           ),
+         :ok <-
+           check(
+             Enum.all?(
+               enrichments,
+               &(is_list(&1.layers) and
+                   Enum.all?(&1.layers, fn l -> is_binary(l) and Regex.match?(@layer_name, l) end))
+             ),
+             "an enrichment has an invalid layer name",
+             loc
+           ),
+         :ok <-
+           check(
+             Enum.all?(enrichments, &is_map(&1.attributes)),
+             "an enrichment's attributes are not a map",
+             loc
+           ),
+         set = for(e <- enrichments, key <- Map.keys(e.attributes), do: {e.element, key}),
+         :ok <-
+           check(
+             length(Enum.uniq(set)) == length(set),
+             "two enrichments set the same attribute of an element",
+             loc
+           ),
+         :ok <-
+           check(
+             Enum.all?(set, fn {id, key} -> not Map.has_key?(existing[id].attributes, key) end),
+             "an enrichment sets an attribute that the element already has",
+             loc
+           ) do
+      {:ok, Enum.reduce(enrichments, %{}, &apply_enrichment(&1, &2, existing))}
+    end
+  end
+
+  defp apply_enrichment(enrichment, acc, existing) do
+    element = Map.get(acc, enrichment.element, existing[enrichment.element])
+
+    Map.put(acc, element.id, %{
+      element
+      | layers: (element.layers ++ enrichment.layers) |> Enum.sort() |> Enum.dedup(),
+        attributes: Map.merge(element.attributes, enrichment.attributes)
+    })
   end
 
   defp check(true, _message, _loc), do: :ok

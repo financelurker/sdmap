@@ -124,6 +124,47 @@ defmodule SdmCore.Test.Crashing do
   def analyze(_input), do: raise("boom")
 end
 
+defmodule SdmCore.Test.Enricher do
+  @moduledoc false
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Enrichment}
+
+  @impl true
+  def type, do: "enricher"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  # Enriches every class the fake analyzer found. The option "case" asks
+  # for an invalid enrichment.
+  @impl true
+  def analyze(input) do
+    classes = for e <- input.elements, e.type == "class", do: e
+    {:ok, %Contribution{enrichments: enrichments(input.options["case"], classes)}}
+  end
+
+  defp enrichments("conflict", classes),
+    do: for(c <- classes, do: Enrichment.new(c.id, attributes: %{"content" => "changed"}))
+
+  defp enrichments("twice", classes),
+    do: for(c <- classes, _ <- 1..2, do: Enrichment.new(c.id, attributes: %{"role" => "x"}))
+
+  defp enrichments("unknown", _classes),
+    do: [Enrichment.new(String.duplicate("0", 64), layers: ["extra"])]
+
+  defp enrichments("layer", classes),
+    do: for(c <- classes, do: Enrichment.new(c.id, layers: ["Not A Layer"]))
+
+  defp enrichments(_valid, classes) do
+    for c <- classes do
+      Enrichment.new(c.id, layers: ["extra", "java"], attributes: %{"role" => "bean"})
+    end
+  end
+end
+
 defmodule SdmCore.Test.Output do
   @moduledoc false
   @behaviour SdmSdk.Output

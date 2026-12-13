@@ -27,3 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `max_visibility`.
 - Output directories are replaced completely on each build, but only if SDM
   created them.
+- Build applies the enrichments of analyzers to elements of earlier
+  analyzers. A contribution whose enrichments name an unknown element, have
+  an invalid layer name, or set an attribute that the element already has
+  (or that two enrichments set) is reported and left out.

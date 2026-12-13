@@ -21,3 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmSdk.compatible?/2` checks whether a plugin's SDK version fits.
 - Items of `SdmSdk.Analyzer.SnapshotSource` also carry `origin` and
   `revision`.
+- Analyzers can add layers and new attributes to elements of earlier
+  analyzers: `SdmSdk.Enrichment` and the field `enrichments` of
+  `SdmSdk.Analyzer.Contribution` (empty by default, so existing analyzers
+  are unaffected).

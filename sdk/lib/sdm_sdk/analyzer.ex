@@ -13,7 +13,8 @@ defmodule SdmSdk.Analyzer do
   SDM runs analyzers one after another, each after the analyzers it
   `requires/0`, and passes each one the elements and links found so far. An
   analyzer for a framework can so build on the elements of a language
-  analyzer, for example.
+  analyzer, for example, and add layers and attributes to them with
+  `SdmSdk.Enrichment`.
 
   A problem with part of the input is reported as a warning in the
   contribution, and the analyzer goes on. An error stops only this analyzer.
@@ -86,15 +87,22 @@ defmodule SdmSdk.Analyzer do
 
   defmodule Contribution do
     @moduledoc """
-    What an analyzer found: new elements and links, and warnings. Order does
-    not matter; SDM sorts. An element with the id of an existing element is
-    an error, as is a link whose ends do not exist.
+    What an analyzer found: new elements and links, enrichments of elements
+    found by earlier analyzers, and warnings. Order does not matter; SDM
+    sorts.
+
+    SDM leaves out the whole contribution, and reports why, if an element
+    has the id of an existing element, a link's ends do not exist, an
+    enrichment names an element that earlier analyzers did not find, or an
+    enrichment sets an attribute that the element already has or that
+    another enrichment in the contribution also sets.
     """
-    defstruct elements: [], links: [], diagnostics: []
+    defstruct elements: [], links: [], enrichments: [], diagnostics: []
 
     @type t :: %__MODULE__{
             elements: [SdmSdk.Element.t()],
             links: [SdmSdk.Link.t()],
+            enrichments: [SdmSdk.Enrichment.t()],
             diagnostics: [SdmSdk.Diagnostic.t()]
           }
   end
