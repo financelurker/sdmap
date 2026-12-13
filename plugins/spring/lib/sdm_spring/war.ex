@@ -29,6 +29,14 @@ defmodule SdmSpring.War do
   the beans it refers to (`ref` attributes, `<ref bean>`, `p:…-ref`), and
   the configuration keys its values read (`${…}` placeholders).
 
+  ## View resolvers
+
+  The `prefix` and `suffix` of each `InternalResourceViewResolver` or
+  `UrlBasedViewResolver` bean and each `<mvc:jsp>` in `<mvc:view-resolvers>`
+  (default `/WEB-INF/` and `.jsp`), which turn a view name into the path
+  of a JSP. A resolver whose prefix or suffix holds a `${…}` placeholder is
+  left out: configuration values are not read.
+
   All files are untrusted and read with `SdmSpring.Xml`; a file that cannot
   be read is reported as a warning and skipped.
   """
@@ -39,6 +47,11 @@ defmodule SdmSpring.War do
   @dispatcher "org.springframework.web.servlet.DispatcherServlet"
   @loader "org.springframework.web.context.ContextLoaderListener"
   @beans_ns ["http://www.springframework.org/schema/beans", ""]
+  @mvc_ns "http://www.springframework.org/schema/mvc"
+  @view_resolvers [
+    "org.springframework.web.servlet.view.InternalResourceViewResolver",
+    "org.springframework.web.servlet.view.UrlBasedViewResolver"
+  ]
   @max_files 100
 
   @typedoc "A bean declared in XML."
@@ -51,8 +64,16 @@ defmodule SdmSpring.War do
           keys: [String.t()]
         }
 
-  @typedoc "What the WAR declares: servlet prefix, beans, and warnings."
-  @type t :: %{prefix: String.t(), beans: [bean()], diagnostics: [SdmSdk.Diagnostic.t()]}
+  @typedoc "The prefix and suffix that a view resolver adds to a view name."
+  @type view :: %{prefix: String.t(), suffix: String.t()}
+
+  @typedoc "What the WAR declares: servlet prefix, beans, view resolvers, and warnings."
+  @type t :: %{
+          prefix: String.t(),
+          beans: [bean()],
+          views: [view()],
+          diagnostics: [SdmSdk.Diagnostic.t()]
+        }
 
   @doc """
   Reads `web.xml` and the context files from the entries of the archive.
@@ -67,13 +88,20 @@ defmodule SdmSpring.War do
         {prefix, prefix_warnings} = prefix(web, loc)
         {files, file_warnings} = context_files(web, bytes, by_name, loc)
         beans = for {file, root} <- files, bean <- beans(root, file), do: bean
-        %{prefix: prefix, beans: beans, diagnostics: prefix_warnings ++ file_warnings}
+        views = for {_file, root} <- files, view <- views(root), uniq: true, do: view
+
+        %{
+          prefix: prefix,
+          beans: beans,
+          views: views,
+          diagnostics: prefix_warnings ++ file_warnings
+        }
 
       :missing ->
-        %{prefix: "", beans: [], diagnostics: []}
+        %{prefix: "", beans: [], views: [], diagnostics: []}
 
       {:error, d} ->
-        %{prefix: "", beans: [], diagnostics: [d]}
+        %{prefix: "", beans: [], views: [], diagnostics: [d]}
     end
   end
 
@@ -350,6 +378,40 @@ defmodule SdmSpring.War do
         key <- Config.placeholder_keys(value),
         uniq: true,
         do: key
+  end
+
+  ## View resolvers
+
+  defp views(root) do
+    beans =
+      for b <- descendants(root, "bean"),
+          b.ns in @beans_ns,
+          b.attrs["class"] in @view_resolvers,
+          do: {property(b, "prefix") || "", property(b, "suffix") || ""}
+
+    jsps =
+      for r <- descendants(root, "view-resolvers"),
+          r.ns == @mvc_ns,
+          j <- Xml.children(r, "jsp"),
+          do: {Map.get(j.attrs, "prefix", "/WEB-INF/"), Map.get(j.attrs, "suffix", ".jsp")}
+
+    for {prefix, suffix} <- beans ++ jsps,
+        not String.contains?(prefix <> suffix, "${"),
+        do: %{prefix: prefix, suffix: suffix}
+  end
+
+  # A property's value: a `p:` attribute, or a `<property>` with a `value`
+  # attribute or element.
+  defp property(bean, name) do
+    case Map.fetch(bean.attrs, name) do
+      {:ok, value} ->
+        value
+
+      :error ->
+        bean.children
+        |> Enum.filter(&(&1.name == "property" and &1.attrs["name"] == name))
+        |> Enum.find_value(&(&1.attrs["value"] || Xml.child_text(&1, "value")))
+    end
   end
 
   defp descendants(element, name) do

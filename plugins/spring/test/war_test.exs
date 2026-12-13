@@ -219,6 +219,130 @@ defmodule SdmSpring.WarTest do
     assert for(e <- c.elements, e.type == "http_endpoint", do: e.key) == ["GET /legacy"]
   end
 
+  @views """
+  <beans xmlns="http://www.springframework.org/schema/beans"
+         xmlns:mvc="http://www.springframework.org/schema/mvc">
+    <bean class="org.springframework.web.servlet.view.InternalResourceViewResolver">
+      <property name="prefix" value="/WEB-INF/views/"/>
+      <property name="suffix" value=".jsp"/>
+    </bean>
+    <bean class="org.springframework.web.servlet.view.UrlBasedViewResolver"
+          p:prefix="${view.prefix}" p:suffix=".jsp"
+          xmlns:p="http://www.springframework.org/schema/p"/>
+    <mvc:view-resolvers><mvc:jsp/></mvc:view-resolvers>
+  </beans>
+  """
+
+  # A minimal class file: `class` with one method `name` + `descriptor`
+  # that loads the string constant `string` and returns it.
+  defp class_file(class, name, descriptor, string) do
+    utf8 = fn s -> <<1, byte_size(s)::16, s::binary>> end
+
+    pool = [
+      utf8.(String.replace(class, ".", "/")),
+      <<7, 1::16>>,
+      utf8.("java/lang/Object"),
+      <<7, 3::16>>,
+      utf8.(name),
+      utf8.(descriptor),
+      utf8.("Code"),
+      utf8.(string),
+      <<8, 8::16>>
+    ]
+
+    code = <<0x12, 9, 0xB0>>
+    code_attr = <<1::16, 3::16, byte_size(code)::32, code::binary, 0::16, 0::16>>
+
+    IO.iodata_to_binary([
+      <<0xCAFEBABE::32, 0::16, 52::16, length(pool) + 1::16>>,
+      pool,
+      <<0x21::16, 2::16, 4::16, 0::16, 0::16, 1::16>>,
+      <<0x04::16, 5::16, 6::16, 1::16, 7::16, byte_size(code_attr)::32, code_attr::binary>>,
+      <<0::16>>
+    ])
+  end
+
+  defp web_files do
+    handler =
+      class_file(
+        "org.example.legacy.OrderController",
+        "handleRequestInternal",
+        "(Ljavax/servlet/http/HttpServletRequest;Ljavax/servlet/http/HttpServletResponse;)Lorg/springframework/web/servlet/ModelAndView;",
+        "orders/list"
+      )
+
+    annotated =
+      class_file(
+        "org.example.legacy.AnnotatedController",
+        "legacy",
+        "()Ljava/lang/String;",
+        "legacy"
+      )
+
+    files()
+    |> List.keyreplace("WEB-INF/dispatcher-servlet.xml", 0, {
+      "WEB-INF/dispatcher-servlet.xml",
+      String.replace(@dispatcher, "</beans>", "<import resource=\"views.xml\"/></beans>")
+    })
+    |> Kernel.++([
+      {"WEB-INF/views.xml", @views},
+      {"WEB-INF/classes/org/example/legacy/OrderController.class", handler},
+      {"WEB-INF/classes/org/example/legacy/AnnotatedController.class", annotated},
+      {"WEB-INF/views/orders/list.jsp", "<html/>"},
+      {"WEB-INF/legacy.jsp", "<html/>"},
+      {"WEB-INF/tags/header.jspf", "<p/>"},
+      {"index.html", "<html/>"},
+      {"css/site.css", "body {}"},
+      {"WEB-INF/lib/library.jar", "not read"},
+      {"META-INF/context.xml", "<Context/>"}
+    ])
+  end
+
+  test "finds the JSPs and static files of the web application" do
+    c = analyze(war(web_files()))
+
+    templates =
+      for e <- c.elements, e.type == "template", do: {e.key, e.name, e.attributes["view_name"]}
+
+    assert Enum.sort(templates) == [
+             {"/WEB-INF/legacy.jsp", "legacy", "legacy"},
+             {"/WEB-INF/tags/header.jspf", "/WEB-INF/tags/header.jspf", nil},
+             {"/WEB-INF/views/orders/list.jsp", "orders/list", "orders/list"}
+           ]
+
+    resources = for e <- c.elements, e.type == "resource_file", do: e.key
+
+    assert Enum.sort(resources) == [
+             "/WEB-INF/applicationContext.xml",
+             "/WEB-INF/dispatcher-servlet.xml",
+             "/WEB-INF/views.xml",
+             "/WEB-INF/web.xml",
+             "/css/site.css",
+             "/index.html",
+             "application.properties",
+             "services.xml"
+           ]
+
+    assert %{"path" => "css/site.css", "media_type" => "text/css"} =
+             Enum.find(c.elements, &(&1.key == "/css/site.css")).attributes
+
+    assert c.diagnostics == []
+  end
+
+  test "links controllers and URL handler beans to the JSPs they render" do
+    c = analyze(war(web_files()))
+    n = names(c)
+
+    renders = for l <- c.links, l.type == "renders", do: {n[l.from], n[l.to]}
+
+    assert Enum.sort(renders) == [
+             {"org.example.legacy.AnnotatedController#legacy()Ljava/lang/String;",
+              "/WEB-INF/legacy.jsp"},
+             {"org.example.legacy.OrderController#handleRequestInternal(Ljavax/servlet/http/HttpServletRequest;Ljavax/servlet/http/HttpServletResponse;)Lorg/springframework/web/servlet/ModelAndView;",
+              "/WEB-INF/views/orders/list.jsp"}
+           ]
+  end
+
   describe "XML reader" do
     test "refuses entity declarations and never loads external DTDs" do
       assert {:error, :entity_declaration} = Xml.parse(~s(<!DOCTYPE a [<!ELEMENT a ANY>]><a/>))

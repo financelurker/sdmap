@@ -128,9 +128,9 @@ the attributes naming files give the full path inside the artifact.
 | `http_endpoint` | HTTP method, a space and path, such as `GET /owners/{id}`; the method `ANY` stands for a mapping without HTTP method | `http_method`, `path`, `produces`, `consumes` |
 | `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`). Values are never recorded. |
 | `db_table` | the schema file's path, `#`, and the table name, qualified by its schema if the file names one | `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
-| `template` | the file's path, such as `templates/owners/details.html` | `path`, `size`, `sha256`, `media_type`, `view_name` |
+| `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name` |
 | `scheduled_job` | the key of the method it runs, followed by `#` and a number from 1 if the method has several schedules | `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
-| `resource_file` | the file's path | `path`, `size`, `sha256`, `media_type` |
+| `resource_file` | the file's path, as for `template` | `path`, `size`, `sha256`, `media_type` |
 | `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class |
 
 The `spring` analyzer also adds the layer `spring` and the attribute

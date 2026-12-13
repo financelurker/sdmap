@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In a WAR, the files of the web application outside `WEB-INF/classes/`,
+  `WEB-INF/lib/` and `META-INF/` are found too, keyed by `/` and their path
+  in the WAR: JSPs as `template` elements, whose view names come from the
+  view resolvers declared in Spring XML (`InternalResourceViewResolver`,
+  `UrlBasedViewResolver`, `<mvc:jsp>`), and all other files as
+  `resource_file` elements. URL handler beans from Spring XML get
+  `renders` links like annotated controllers.
 - Each bean (a class with a stereotype, other than a custom stereotype
   annotation) is a `component` element with a `represents` link to its
   class, so views can show beans in place of their classes.
