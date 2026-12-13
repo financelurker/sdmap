@@ -17,7 +17,9 @@ defmodule SdmJar.Analyzer do
     * a `package`, `class` and `method` for the artifact's own classes, with
       access flags, annotations and fields
     * `calls` links between the artifact's own methods, including calls into
-      lambda bodies, and `references` links between its own classes
+      lambda bodies, with the attribute `order`: the rank of the call among
+      the caller's calls, by first occurrence in its bytecode; and
+      `references` links between its own classes
 
   Nested classes are children of their outer class. Problems with single
   entries, such as a malformed class file, are reported as warnings and the
@@ -422,14 +424,20 @@ defmodule SdmJar.Analyzer do
          method_element(source, class, method, class_elements)}
       end
 
+    # Ranked by first occurrence in the caller's code: `order` is 0, 1, 2,
+    # … over the caller's calls links.
     calls =
       for class <- classes,
           method <- class.methods,
           from = method_elements[{class.name, method.name, method.descriptor}],
-          call <- method.calls,
-          to = resolve_call(call, by_name, method_elements),
-          to != nil and to.id != from.id,
-          do: Link.new("calls", from.id, to.id)
+          {to_id, rank} <-
+            method.call_order
+            |> Enum.map(&resolve_call(&1, by_name, method_elements))
+            |> Enum.reject(&(&1 == nil or &1.id == from.id))
+            |> Enum.map(& &1.id)
+            |> Enum.uniq()
+            |> Enum.with_index(),
+          do: Link.new("calls", from.id, to_id, %{"order" => rank})
 
     references =
       for class <- classes,

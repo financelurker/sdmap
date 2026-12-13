@@ -32,5 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Attributes of Spring elements (`http_endpoint`, `config_property`,
   `db_table`, `template`, `scheduled_job`, `resource_file`), the `spring`
   attribute on Java elements, and the link attribute `heuristic`.
+- The link attribute `order` of `calls` links: the rank of a call among the
+  calls of the same method, by first occurrence in its code.
 - The layers and attributes of an element can come from several analyzers;
   later analyzers only add to them. The map format is unchanged.
