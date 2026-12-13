@@ -12,7 +12,7 @@ is only parsed.
 | Plugin | Type | Does |
 |---|---|---|
 | `SdmJar.Connector` | connector `jar` | Delivers the file at `options.path` as item `artifact`, with revision `sha256:<digest>` |
-| `SdmJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` and `references` |
+| `SdmJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` (ranked by `order`) and `references` |
 
 Example source and analyzer in a project configuration:
 

@@ -55,6 +55,16 @@ defmodule SdmJavaArchive.ClassFileTest do
            end)
 
     assert "org.sdm.greeting.Greeter" in c.references
+
+    # `repository.findById(id).map(o -> …).orElse("")`, in this order.
+    assert [
+             {"org.sdm.sample.owner.OwnerRepository", "findById", "(J)Ljava/util/Optional;"},
+             {_, "lambda$welcome$" <> _, _},
+             {"java.util.Optional", "map", _},
+             {"java.util.Optional", "orElse", _}
+           ] = welcome.call_order
+
+    assert Enum.sort(welcome.call_order) == welcome.calls
   end
 
   test "reads enum constants, arrays and parameter annotations" do
