@@ -47,7 +47,9 @@ docker build -t sdm .                                  # Alpine
 docker build -t sdm:debian --build-arg BASE=debian .   # Debian
 ```
 
-Next to your JAR, write `sdm.json`:
+In the root folder of the project you want to map, write `sdm.json`. Paths
+in it are relative to that folder, so `target/my-app.jar` below is the JAR
+your build produced:
 
 ```json
 {
@@ -64,7 +66,7 @@ Next to your JAR, write `sdm.json`:
 }
 ```
 
-Then run:
+Then run, from the same folder:
 
 ```sh
 sdm acquire   # copies the JAR into the snapshot
