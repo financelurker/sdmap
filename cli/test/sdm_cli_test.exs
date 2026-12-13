@@ -163,6 +163,71 @@ defmodule SdmCliTest do
     assert err =~ "[missing_snapshot]"
   end
 
+  test "diagram sequence prints the sequence of an entry point, offline", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    assert {0, _, ""} = run(["acquire", "--config", config])
+
+    # The sample app's source is "internal"; the default shows only "public".
+    args = ["diagram", "sequence", "GET /owners/{id}", "--config", config]
+    assert {2, "", err} = run(args)
+    assert err =~ ~s(no entry point and no method "GET /owners/{id}")
+    assert err =~ "the map has no entry points"
+
+    assert {0, shallow, ""} = run(args ++ ["--max-visibility", "internal"])
+    assert shallow =~ "sequenceDiagram\n"
+    assert shallow =~ "  p1->>p2: welcome#40;long#41;\n"
+    refute shallow =~ "findById"
+
+    assert {0, deep, ""} = run(args ++ ["--max-visibility", "internal", "--depth", "2"])
+    assert deep =~ "  p2->>p3: findById#40;long#41;\n"
+
+    # The same text as the mermaid output at that depth, and again on a second run.
+    assert {0, ^deep, ""} = run(args ++ ["--max-visibility", "internal", "--depth", "2"])
+
+    # A method by its key, called by "Caller".
+    key = "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
+
+    assert {0, out, ""} =
+             run(["diagram", "sequence", key, "--config", config, "--max-visibility", "internal"])
+
+    assert out =~ "participant p0 as Caller\n"
+
+    # Unknown entries list the entry points.
+    assert {2, "", err} =
+             run([
+               "diagram",
+               "sequence",
+               "nope",
+               "--config",
+               config,
+               "--max-visibility",
+               "internal"
+             ])
+
+    assert err =~ "entry points:\n  CleanupJob.run\n  GET /api/owners\n"
+
+    # Usage errors.
+    for bad <- [
+          ["diagram"],
+          ["diagram", "class", "x"],
+          ["diagram", "sequence"],
+          ["diagram", "sequence", "a", "b"],
+          ["diagram", "sequence", "x", "--depth", "0"],
+          ["diagram", "sequence", "x", "--depth", "21"],
+          ["diagram", "sequence", "x", "--depth", "two"],
+          ["diagram", "sequence", "x", "--nope"]
+        ] do
+      assert {2, "", err} = run(bad ++ ["--config", config])
+      assert err =~ "error: ", inspect(bad)
+    end
+
+    assert {2, "", err} = run(args ++ ["--max-visibility", "secret"])
+    assert err =~ "--max-visibility must be one of public, internal, confidential"
+
+    # No outputs are written.
+    refute File.exists?(Path.join(dir, "sdm/map"))
+  end
+
   test "version and help" do
     assert {0, out, ""} = run(["version"])
     assert out =~ "specification 0.1.0"

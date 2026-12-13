@@ -8,6 +8,8 @@ defmodule SdmCli do
       sdm acquire [--config FILE] [--verbose]
       sdm build   [--config FILE] [--verbose]
       sdm run     [--config FILE] [--verbose]
+      sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]
+                  [--config FILE] [--verbose]
       sdm update
       sdm version
       sdm help
@@ -20,6 +22,18 @@ defmodule SdmCli do
   the build runs with their previous snapshot entries. The exit code of
   `run` is the higher one of the two steps. The configuration defaults to
   `sdm.json` in the current directory.
+
+  `diagram sequence` builds the map from the snapshot like `build`,
+  offline, but writes no outputs: it prints the Mermaid sequence diagram of
+  one entry point to standard output (see `SdmUml.Sequence`). `ENTRY` is
+  the name, key or id of the entry element (such as `"GET /owners/{id}"` or
+  a scheduled job) or the key or id of a method. `--depth` is how many
+  levels of calls it shows, 1 to #{20}, default 1. `--max-visibility` is
+  the most restrictive visibility level the diagram may show, default the
+  least restrictive (most public) configured level. If an entry element is
+  served by several methods, their diagrams follow each other, separated by
+  an empty line. The same snapshot, configuration, entry and options give
+  the same text.
 
   `update` does nothing here: it exists so that the Bash function `sdm` in
   `cli/shell/sdm.sh`, which runs the container image, can offer
@@ -49,6 +63,9 @@ defmodule SdmCli do
     sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
     sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
     sdm run     [--config FILE] [--verbose]   acquire, then build
+    sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose]
+                                              print the Mermaid sequence diagram of an
+                                              entry point (endpoint, job) or a method
     sdm update                                does nothing; see cli/shell/sdm.sh
     sdm version                               print the version
     sdm help                                  print this help
@@ -58,7 +75,7 @@ defmodule SdmCli do
 
   @doc "The commands of the CLI, in the order of the usage text."
   @spec commands() :: [String.t()]
-  def commands, do: ~w(acquire build run update version help)
+  def commands, do: ~w(acquire build run diagram update version help)
 
   @update_hint """
   sdm update does nothing in this installation. It is a command of the Bash
@@ -79,6 +96,10 @@ defmodule SdmCli do
   @spec run([String.t()]) :: non_neg_integer()
   def run(args) do
     case parse(args) do
+      {:ok, {"diagram", kind, entry}, opts} ->
+        Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
+        diagram(kind, entry, opts)
+
       {:ok, command, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
         command(command, Keyword.get(opts, :config, "sdm.json"))
@@ -86,6 +107,30 @@ defmodule SdmCli do
       {:error, message} ->
         IO.puts(:stderr, "error: #{message}\n\n#{@usage}")
         2
+    end
+  end
+
+  @max_depth 20
+
+  defp parse(["diagram" | rest]) do
+    strict = [config: :string, verbose: :boolean, depth: :integer, max_visibility: :string]
+
+    case OptionParser.parse(rest, strict: strict) do
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown or invalid option #{option}"}
+
+      {opts, ["sequence", entry], []} ->
+        depth = Keyword.get(opts, :depth, 1)
+
+        if depth in 1..@max_depth,
+          do: {:ok, {"diagram", "sequence", entry}, opts},
+          else: {:error, "--depth must be from 1 to #{@max_depth}"}
+
+      {_opts, ["sequence" | _], []} ->
+        {:error, "diagram sequence needs exactly one ENTRY"}
+
+      {_opts, _args, []} ->
+        {:error, "diagram needs a kind of diagram: sequence"}
     end
   end
 
@@ -140,6 +185,74 @@ defmodule SdmCli do
       "built map #{inspect(report.map["name"])}: #{length(report.map["elements"])} elements, " <>
         "#{length(report.map["links"])} links; wrote #{if outputs == "", do: "no output", else: outputs}"
     end)
+  end
+
+  # The diagram goes to standard output, everything else to standard error.
+  defp diagram("sequence", entry, opts) do
+    config_path = Keyword.get(opts, :config, "sdm.json")
+
+    with {:ok, config, built} <- SdmCore.build_map(config_path, plugins()),
+         Enum.each(built.diagnostics, &print/1),
+         {:ok, max} <- max_visibility(opts, config.levels),
+         {elements, links} = SdmCore.Build.filter(built.elements, built.links, config.levels, max),
+         {:ok, starts} <- sequence_starts(entry, elements, links) do
+      by_id = Map.new(elements, &{&1.id, &1})
+      calls = SdmUml.Sequence.calls(links)
+      depth = Keyword.get(opts, :depth, 1)
+
+      starts
+      |> Enum.map(&SdmUml.Sequence.mermaid(&1, depth, by_id, calls))
+      |> Enum.intersperse("\n")
+      |> IO.write()
+
+      if Enum.any?(built.diagnostics, &(&1.severity == :error)), do: 1, else: 0
+    else
+      {:error, diagnostics} when is_list(diagnostics) ->
+        Enum.each(diagnostics, &print/1)
+        2
+
+      {:error, message} ->
+        IO.puts(:stderr, "error: " <> message)
+        2
+    end
+  end
+
+  defp max_visibility(opts, levels) do
+    case Keyword.get(opts, :max_visibility, hd(levels)) do
+      level when is_binary(level) ->
+        if level in levels,
+          do: {:ok, level},
+          else: {:error, "--max-visibility must be one of #{Enum.join(levels, ", ")}"}
+    end
+  end
+
+  # The entry points whose element has the given name, key or id; else the
+  # method with that key or id, called by "Caller".
+  defp sequence_starts(query, elements, links) do
+    entries = SdmUml.Sequence.entry_points(elements, links)
+
+    case Enum.filter(entries, &(query in [&1.element.name, &1.element.key, &1.element.id])) do
+      [] ->
+        case Enum.filter(elements, &(&1.type == "method" and query in [&1.key, &1.id])) do
+          [] -> {:error, not_found(query, entries)}
+          methods -> {:ok, for(m <- methods, do: %{element: %{m | name: "Caller"}, method: m})}
+        end
+
+      found ->
+        {:ok, found}
+    end
+  end
+
+  defp not_found(query, entries) do
+    names = entries |> Enum.map(& &1.element.name) |> Enum.uniq()
+    shown = names |> Enum.take(10) |> Enum.map_join("\n", &("  " <> &1))
+    more = if length(names) > 10, do: "\n  … #{length(names) - 10} more", else: ""
+
+    "no entry point and no method #{inspect(query)} in the map (within the visibility shown)" <>
+      if(names == [],
+        do: "; the map has no entry points",
+        else: "; entry points:\n" <> shown <> more
+      )
   end
 
   defp finish({:error, diagnostics}, _summary) do

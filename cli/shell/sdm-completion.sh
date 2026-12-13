@@ -7,15 +7,19 @@
 #
 #   ln -s /path/to/software-documentation-map/cli/shell/sdm-completion.sh ~/.bashrc.d/
 #
-# Completes the commands, their options, and files after --config. After
+# Completes the commands, their options, and files after --config; after
+# diagram, the kind of diagram (sequence) and its options. After
 # update, the command of the shell function in sdm.sh, it completes --verbose
 # until the first argument for the image build.
 
 # The commands of sdm; a test checks that they match the CLI.
-_SDM_COMMANDS="acquire build run update version help"
+_SDM_COMMANDS="acquire build run diagram update version help"
 
 # The options of the commands that read a configuration.
 _SDM_OPTIONS="--config --verbose"
+
+# The options of diagram sequence.
+_SDM_DIAGRAM_OPTIONS="--config --verbose --depth --max-visibility"
 
 _sdm_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}" prev="" command="" i j
@@ -26,7 +30,7 @@ _sdm_complete() {
   # value of --config.
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
-      --config) i=$((i + 1)) ;;
+      --config | --depth | --max-visibility) i=$((i + 1)) ;;
       -*) ;;
       *) command="${COMP_WORDS[i]}"; break ;;
     esac
@@ -39,6 +43,7 @@ _sdm_complete() {
   elif [[ "$cur" == -* ]]; then
     case "$command" in
       acquire | build | run | "") mapfile -t COMPREPLY < <(compgen -W "$_SDM_OPTIONS" -- "$cur") ;;
+      diagram) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGRAM_OPTIONS" -- "$cur") ;;
       update)
         for ((j = i + 1; j < COMP_CWORD; j++)); do
           case "${COMP_WORDS[j]}" in
@@ -51,6 +56,16 @@ _sdm_complete() {
     esac
   elif [ -z "$command" ]; then
     mapfile -t COMPREPLY < <(compgen -W "$_SDM_COMMANDS" -- "$cur")
+  elif [ "$command" = diagram ]; then
+    # The kind of diagram, once; then the entry, which is not completed.
+    for ((j = i + 1; j < COMP_CWORD; j++)); do
+      case "${COMP_WORDS[j]}" in
+        --config | --depth | --max-visibility) j=$((j + 1)) ;;
+        -*) ;;
+        *) return ;;
+      esac
+    done
+    mapfile -t COMPREPLY < <(compgen -W "sequence" -- "$cur")
   fi
 }
 

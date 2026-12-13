@@ -39,26 +39,51 @@ defmodule SdmCore.Build do
   @typedoc "What happened: the map document, the diagnostics, and the output directories written."
   @type report :: %{map: map(), diagnostics: [Diagnostic.t()], outputs: [Path.t()]}
 
+  @typedoc """
+  The map without outputs: the map document, its elements and links (with
+  their visibility), and the diagnostics of the analyzers.
+  """
+  @type built :: %{
+          map: map(),
+          elements: [Element.t()],
+          links: [Link.t()],
+          diagnostics: [Diagnostic.t()]
+        }
+
   @doc "Runs the build."
   @spec run(Config.t(), Plugins.t()) :: {:ok, report()} | {:error, [Diagnostic.t()]}
   def run(config, plugins) do
-    with :ok <- Plugins.check(plugins, config, [:analyzers, :outputs]),
+    with :ok <- Plugins.check(plugins, config, [:outputs]),
+         {:ok, built} <- map(config, plugins) do
+      {written, output_diagnostics} =
+        render_outputs(config, plugins, built.map, built.elements, built.links)
+
+      Logger.info(
+        "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
+          "#{length(written)} outputs"
+      )
+
+      {:ok,
+       %{map: built.map, diagnostics: built.diagnostics ++ output_diagnostics, outputs: written}}
+    end
+  end
+
+  @doc """
+  Steps 1 to 5 of the build: the map, without rendering any output. For
+  callers that need the map itself, such as a command that writes a single
+  diagram; the result is the same as in `run/2`.
+  """
+  @spec map(Config.t(), Plugins.t()) :: {:ok, built()} | {:error, [Diagnostic.t()]}
+  def map(config, plugins) do
+    with :ok <- Plugins.check(plugins, config, [:analyzers]),
          {:ok, manifest} <- manifest(config),
          {:ok, sources} <- snapshot_sources(config, manifest) do
       read = reader(config.snapshot_dir, manifest)
-      {elements, links, analyzer_diagnostics} = analyze(config, plugins, sources, read)
+      {elements, links, diagnostics} = analyze(config, plugins, sources, read)
       elements = assign_visibility(elements, config)
       map = map_document(config, manifest, elements, links)
       :ok = check_map(map)
-
-      {written, output_diagnostics} = render_outputs(config, plugins, map, elements, links)
-      diagnostics = analyzer_diagnostics ++ output_diagnostics
-
-      Logger.info(
-        "build finished: #{length(elements)} elements, #{length(links)} links, #{length(written)} outputs"
-      )
-
-      {:ok, %{map: map, diagnostics: diagnostics, outputs: written}}
+      {:ok, %{map: map, elements: elements, links: links, diagnostics: diagnostics}}
     end
   end
 
@@ -486,8 +511,13 @@ defmodule SdmCore.Build do
     {for({:ok, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
   end
 
-  @doc false
-  # Elements up to `max` whose parents are visible, and links between them.
+  @doc """
+  The elements up to visibility level `max` whose parents are visible, and
+  the links between them: what an output with that `max_visibility` gets.
+  `levels` are the configured levels, from the least to the most
+  restrictive.
+  """
+  @spec filter([Element.t()], [Link.t()], [String.t()], String.t()) :: {[Element.t()], [Link.t()]}
   def filter(elements, links, levels, max) do
     rank = levels |> Enum.with_index() |> Map.new()
     limit = Map.fetch!(rank, max)
