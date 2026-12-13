@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/financelurker/software-documentation-map/spec/schemas/0.1/map.schema.json",
+  "title": "SDM map",
+  "description": "A map of one artifact or release: its elements and the links between them. Spec version 0.1.0.",
+  "type": "object",
+  "required": ["spec_version", "name", "sources", "elements", "links"],
+  "additionalProperties": false,
+  "properties": {
+    "spec_version": {"const": "0.1.0"},
+    "name": {"$ref": "#/$defs/text"},
+    "sources": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/source"}
+    },
+    "elements": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/element"}
+    },
+    "links": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/link"}
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "source": {
+      "type": "object",
+      "required": ["id", "type", "mode", "snapshot"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "type": {"$ref": "#/$defs/name"},
+        "mode": {"enum": ["frozen", "pinned", "refreshed"]},
+        "snapshot": {"$ref": "#/$defs/id"}
+      }
+    },
+    "element": {
+      "type": "object",
+      "required": ["id", "type", "key", "name", "source", "parent", "layers", "visibility", "attributes"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {
+          "enum": [
+            "artifact",
+            "library",
+            "package",
+            "class",
+            "method",
+            "http_endpoint",
+            "config_property",
+            "db_table",
+            "template",
+            "scheduled_job",
+            "resource_file"
+          ]
+        },
+        "key": {"$ref": "#/$defs/text"},
+        "name": {"$ref": "#/$defs/text"},
+        "source": {"$ref": "#/$defs/name"},
+        "parent": {
+          "oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]
+        },
+        "layers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/name"}
+        },
+        "visibility": {"$ref": "#/$defs/name"},
+        "attributes": {"$ref": "#/$defs/attributes"}
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": ["type", "from", "to", "attributes"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["calls", "references", "injects", "exposes", "reads_config", "renders", "schedules"]
+        },
+        "from": {"$ref": "#/$defs/id"},
+        "to": {"$ref": "#/$defs/id"},
+        "attributes": {"$ref": "#/$defs/attributes"}
+      }
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/value"}
+    },
+    "value": {
+      "oneOf": [
+        {"type": "string"},
+        {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991},
+        {"type": "boolean"},
+        {"type": "null"},
+        {"type": "array", "items": {"$ref": "#/$defs/value"}},
+        {"type": "object", "additionalProperties": {"$ref": "#/$defs/value"}}
+      ]
+    }
+  }
+}

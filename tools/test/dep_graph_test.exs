@@ -23,7 +23,10 @@ defmodule SdmTools.DepGraphTest do
       {"spec", mix_exs("")},
       {"sdk", mix_exs(~s|{:sdm_spec, sdm_dep("spec", "~> 0.1")}|)},
       {"core", mix_exs(~s|{:sdm_sdk, sdm_dep("sdk", "~> 0.1")}|)},
-      {"cli", mix_exs(~s|{:sdm_core, sdm_dep("core", "~> 0.1")}|)},
+      {"cli",
+       mix_exs(
+         ~s|{:sdm_core, sdm_dep("core", "~> 0.1")}, {:sdm_jar, sdm_dep("plugins/jar", "~> 0.1")}|
+       )},
       {"plugins/git", mix_exs(~s|{:sdm_sdk, sdm_dep("sdk", "~> 0.1")}|)}
     ]
 
@@ -33,6 +36,11 @@ defmodule SdmTools.DepGraphTest do
   test "rejects an Apache-2.0 project depending on an AGPL-3.0-only project" do
     sources = [{"sdk", mix_exs(~s|{:sdm_core, sdm_dep("core", "~> 0.1")}|)}]
     assert DepGraph.check_sources(sources) == [{"sdk", {:forbidden_dep, "core"}}]
+  end
+
+  test "rejects the core depending on plugins" do
+    sources = [{"core", mix_exs(~s|{:sdm_jar, sdm_dep("plugins/jar", "~> 0.1")}|)}]
+    assert DepGraph.check_sources(sources) == [{"core", {:forbidden_dep, "plugins/jar"}}]
   end
 
   test "rejects plugins depending on the core" do

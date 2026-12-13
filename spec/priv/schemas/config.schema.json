@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/financelurker/software-documentation-map/spec/schemas/0.1/config.schema.json",
+  "title": "SDM project configuration",
+  "description": "What SDM acquires, how it builds the map and which outputs it renders. Spec version 0.1.0.",
+  "type": "object",
+  "required": ["config_version", "name", "snapshot", "visibility", "sources", "analyzers", "outputs"],
+  "additionalProperties": false,
+  "properties": {
+    "config_version": {"const": "0.1.0"},
+    "name": {"type": "string", "minLength": 1},
+    "snapshot": {"$ref": "#/$defs/relative_path"},
+    "visibility": {
+      "type": "object",
+      "required": ["levels", "default"],
+      "additionalProperties": false,
+      "properties": {
+        "levels": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/name"}
+        },
+        "default": {"$ref": "#/$defs/name"}
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/source"}
+    },
+    "analyzers": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/plugin"}
+    },
+    "outputs": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/output"}
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "relative_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\]+$"
+    },
+    "options": {"type": "object"},
+    "source": {
+      "type": "object",
+      "required": ["id", "type", "mode"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "type": {"$ref": "#/$defs/name"},
+        "mode": {"enum": ["frozen", "pinned", "refreshed"]},
+        "revision": {"type": "string", "minLength": 1},
+        "visibility": {"$ref": "#/$defs/name"},
+        "options": {"$ref": "#/$defs/options"}
+      },
+      "if": {"properties": {"mode": {"const": "pinned"}}},
+      "then": {"required": ["revision"]}
+    },
+    "plugin": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"$ref": "#/$defs/name"},
+        "options": {"$ref": "#/$defs/options"}
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": ["type", "path", "max_visibility"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"$ref": "#/$defs/name"},
+        "path": {"$ref": "#/$defs/relative_path"},
+        "max_visibility": {"$ref": "#/$defs/name"},
+        "options": {"$ref": "#/$defs/options"}
+      }
+    }
+  }
+}

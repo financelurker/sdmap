@@ -1,0 +1,181 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule SdmSpec.Rules do
+  @moduledoc """
+  The rules of the specification that the JSON Schemas cannot express.
+
+  The functions expect documents that already match their schema.
+
+  **Map**
+
+    * `sources` are sorted by `id`, without duplicates.
+    * `elements` are sorted by `id`, without duplicates.
+    * Each element's `source` names a source of the map.
+    * Each element's `parent` is `null` or the `id` of another element, and
+      following parents never leads in a circle.
+    * Each element's `layers` are sorted.
+    * `links` are sorted by `from`, then `type`, then `to`, without
+      duplicates, and both ends are elements of the map.
+
+  **Snapshot manifest**
+
+    * `sources` are sorted by `id`, without duplicates.
+    * Each source's `items` are sorted by `key`, without duplicates.
+
+  **Configuration**
+
+    * Source `id`s, analyzer `type`s and output `path`s are unique.
+    * `visibility.default`, each source's `visibility` and each output's
+      `max_visibility` name one of `visibility.levels`.
+    * No output path equals the snapshot path or contains it, and the
+      snapshot path does not contain an output path.
+
+  Sorting compares strings by their UTF-8 bytes.
+  """
+
+  @doc "Checks the rules for a document of the given kind."
+  @spec check(SdmSpec.kind(), map()) :: :ok | {:error, [SdmSpec.error()]}
+  def check(kind, document) do
+    case kind |> errors(document) |> Enum.sort() do
+      [] -> :ok
+      errors -> {:error, errors}
+    end
+  end
+
+  defp errors(:map, doc) do
+    %{"sources" => sources, "elements" => elements, "links" => links} = doc
+    source_ids = MapSet.new(sources, & &1["id"])
+    element_ids = MapSet.new(elements, & &1["id"])
+    parents = Map.new(elements, &{&1["id"], &1["parent"]})
+
+    element_errors =
+      for {element, index} <- Enum.with_index(elements),
+          error <- element_errors(element, "/elements/#{index}", source_ids, element_ids, parents),
+          do: error
+
+    link_errors =
+      for {link, index} <- Enum.with_index(links),
+          {field, id} <- [{"from", link["from"]}, {"to", link["to"]}],
+          not MapSet.member?(element_ids, id),
+          do: {"/links/#{index}/#{field}", "must be the id of an element of the map"}
+
+    sorted(sources, "/sources", & &1["id"]) ++
+      sorted(elements, "/elements", & &1["id"]) ++
+      sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]}) ++
+      element_errors ++ link_errors
+  end
+
+  defp errors(:snapshot, %{"sources" => sources}) do
+    item_errors =
+      for {source, index} <- Enum.with_index(sources),
+          error <- sorted(source["items"], "/sources/#{index}/items", & &1["key"]),
+          do: error
+
+    sorted(sources, "/sources", & &1["id"]) ++ item_errors
+  end
+
+  defp errors(:config, doc) do
+    %{"visibility" => %{"levels" => levels}, "sources" => sources, "outputs" => outputs} = doc
+    level? = &(&1 in levels)
+
+    level_errors =
+      [{"/visibility/default", doc["visibility"]["default"]}] ++
+        for(
+          {s, i} <- Enum.with_index(sources),
+          Map.has_key?(s, "visibility"),
+          do: {"/sources/#{i}/visibility", s["visibility"]}
+        ) ++
+        for(
+          {o, i} <- Enum.with_index(outputs),
+          do: {"/outputs/#{i}/max_visibility", o["max_visibility"]}
+        )
+
+    level_errors =
+      for {path, level} <- level_errors,
+          not level?.(level),
+          do: {path, "must be one of the visibility levels"}
+
+    path_errors =
+      for {o, i} <- Enum.with_index(outputs),
+          overlap?(o["path"], doc["snapshot"]),
+          do: {"/outputs/#{i}/path", "must not overlap the snapshot path"}
+
+    unique(sources, "/sources", "id") ++
+      unique(doc["analyzers"], "/analyzers", "type") ++
+      unique(outputs, "/outputs", "path") ++ level_errors ++ path_errors
+  end
+
+  defp element_errors(element, path, source_ids, element_ids, parents) do
+    source =
+      if MapSet.member?(source_ids, element["source"]),
+        do: [],
+        else: [{path <> "/source", "must be the id of a source of the map"}]
+
+    layers =
+      if element["layers"] == Enum.sort(element["layers"]),
+        do: [],
+        else: [{path <> "/layers", "must be sorted"}]
+
+    parent =
+      case element["parent"] do
+        nil ->
+          []
+
+        id ->
+          cond do
+            not MapSet.member?(element_ids, id) ->
+              [{path <> "/parent", "must be null or the id of an element of the map"}]
+
+            cycle?(element["id"], parents) ->
+              [{path <> "/parent", "must not lead in a circle"}]
+
+            true ->
+              []
+          end
+      end
+
+    source ++ layers ++ parent
+  end
+
+  # Follows parents from `id`. A chain longer than the number of elements
+  # must contain a circle.
+  defp cycle?(id, parents), do: cycle?(parents[id], id, parents, map_size(parents))
+
+  defp cycle?(nil, _start, _parents, _budget), do: false
+  defp cycle?(start, start, _parents, _budget), do: true
+  defp cycle?(_id, _start, _parents, 0), do: true
+  defp cycle?(id, start, parents, budget), do: cycle?(parents[id], start, parents, budget - 1)
+
+  defp sorted(items, path, key_fun) do
+    items
+    |> Enum.map(key_fun)
+    |> Enum.with_index()
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.flat_map(fn [{a, _}, {b, index}] ->
+      cond do
+        a < b -> []
+        a == b -> [{"#{path}/#{index}", "duplicates the item before it"}]
+        true -> [{"#{path}/#{index}", "is not sorted after the item before it"}]
+      end
+    end)
+  end
+
+  defp unique(items, path, field) do
+    items
+    |> Enum.with_index()
+    |> Enum.group_by(fn {item, _} -> item[field] end, fn {_, index} -> index end)
+    |> Enum.flat_map(fn {_value, [_first | dups]} ->
+      for index <- dups, do: {"#{path}/#{index}/#{field}", "must be unique"}
+    end)
+  end
+
+  defp overlap?(a, b) do
+    a = normalize(a)
+    b = normalize(b)
+    a == b or String.starts_with?(a, b <> "/") or String.starts_with?(b, a <> "/")
+  end
+
+  defp normalize(path),
+    do: path |> String.split("/", trim: true) |> Enum.reject(&(&1 == ".")) |> Enum.join("/")
+end

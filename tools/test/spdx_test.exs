@@ -49,6 +49,37 @@ defmodule SdmTools.SpdxTest do
              ]
     end
 
+    test "takes licenses from REUSE.toml annotations when a file has no header" do
+      annotations = [
+        %{paths: ["spec/priv/**"], license: "Apache-2.0", copyright: ["x"]},
+        %{paths: ["core/x.json"], license: "Apache-2.0", copyright: ["x"]},
+        %{paths: ["plugins/webmap/priv/vendor/**"], license: "BSD-2-Clause", copyright: ["y"]},
+        %{paths: ["plugins/webmap/priv/vendor/bad.js"], license: "GPL-3.0-only", copyright: ["z"]}
+      ]
+
+      files = [
+        {"spec/priv/schemas/map.schema.json", "{}"},
+        {"core/x.json", "{}"},
+        {"core/y.json", "{}"},
+        {"plugins/webmap/priv/vendor/leaflet.js", "/* Leaflet */"},
+        {"plugins/webmap/priv/vendor/bad.js", ""},
+        {"plugins/webmap/priv/vendor/own.js", "// SPDX-License-Identifier: MIT\n"},
+        {"plugins/webmap/priv/app.js", "// SPDX-License-Identifier: BSD-2-Clause\n"}
+      ]
+
+      assert Spdx.check_files(files, annotations) == [
+               {"core/x.json", {:mismatch, "Apache-2.0", "AGPL-3.0-only"}},
+               {"core/y.json", :missing},
+               {"plugins/webmap/priv/app.js", {:mismatch, "BSD-2-Clause", "AGPL-3.0-only"}},
+               {"plugins/webmap/priv/vendor/bad.js", {:vendored_license, "GPL-3.0-only"}}
+             ]
+    end
+
+    test "a header wins over an annotation" do
+      annotations = [%{paths: ["core/**"], license: "MIT", copyright: ["x"]}]
+      assert Spdx.check_files([{"core/a.ex", header("AGPL-3.0-only")}], annotations) == []
+    end
+
     property "the report does not depend on the order of the files" do
       check all(
               files <-
@@ -71,12 +102,13 @@ defmodule SdmTools.SpdxTest do
   describe "list_files/1" do
     @tag :tmp_dir
     test "lists checked files sorted and skips build folders", %{tmp_dir: dir} do
-      for path <- ~w(b.md a/x.ex a/deps/y.ex a/_build/z.ex a/tmp/t.ex LICENSES/l.md notes.txt) do
+      for path <-
+            ~w(b.md a/x.ex a/deps/y.ex a/_build/z.ex a/tmp/t.ex LICENSES/l.md notes.txt c/S.java c/s.json) do
         File.mkdir_p!(Path.dirname(Path.join(dir, path)))
         File.write!(Path.join(dir, path), "")
       end
 
-      assert Spdx.list_files(dir) == ["a/x.ex", "b.md"]
+      assert Spdx.list_files(dir) == ["a/x.ex", "b.md", "c/S.java", "c/s.json"]
     end
   end
 end

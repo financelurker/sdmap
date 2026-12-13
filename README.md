@@ -26,7 +26,7 @@ lockfile, license and changelog, and is released on its own.
 
 | Folder | Package | Contents | License |
 |---|---|---|---|
-| [`spec/`](spec/) | `sdm_spec` | Open specification: data model and map-to-map references | Apache-2.0 (schemas, code), CC-BY-4.0 (text) |
+| [`spec/`](spec/) | `sdm_spec` | Open specification: data model, snapshot and configuration ([docs](spec/docs/README.md)) | Apache-2.0 (schemas, code), CC-BY-4.0 (text) |
 | [`sdk/`](sdk/) | `sdm_sdk` | Plugin SDK and behaviours | Apache-2.0 |
 | [`core/`](core/) | `sdm_core` | Builds the map from a snapshot | AGPL-3.0-only |
 | [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
@@ -34,8 +34,9 @@ lockfile, license and changelog, and is released on its own.
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 
 Dependencies point one way: `spec <- sdk <- core <- cli`, and plugins depend
-only on `spec` and `sdk`. CI enforces this, the license of every file, and the
-licenses of all dependencies.
+only on `spec` and `sdk`. The CLI also depends on the built-in plugins, which
+it bundles. CI enforces this, the license of every file, and the licenses of
+all dependencies and vendored files.
 
 ## Development
 
@@ -69,7 +70,9 @@ licensed under [Apache-2.0](LICENSES/Apache-2.0.txt). The specification is
 licensed under Apache-2.0 for schemas and reference code and
 [CC-BY-4.0](LICENSES/CC-BY-4.0.txt) for its text.
 
-Every source file states its license in an SPDX header.
+Every source file states its license in an SPDX header. Files that cannot
+carry one, such as JSON, and vendored third-party files, which keep their own
+license, are listed in [`REUSE.toml`](REUSE.toml).
 
 "Software Documentation Map" is a name owned by the project owner.
 

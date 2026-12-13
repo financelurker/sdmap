@@ -1,0 +1,124 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: CC-BY-4.0
+-->
+
+# Data model
+
+A **map** describes one artifact or release as a graph: **elements** (things
+such as a class or an HTTP endpoint) and **links** between them (such as one
+method calling another). A map also names the **sources** it was built from.
+
+```json
+{
+  "spec_version": "0.1.0",
+  "name": "Spring PetClinic",
+  "sources": [ ... ],
+  "elements": [ ... ],
+  "links": [ ... ]
+}
+```
+
+## Sources
+
+Each source entry names a source of the project configuration and records how
+it was acquired:
+
+| Member | Meaning |
+|---|---|
+| `id` | The source's id from the configuration |
+| `type` | The connector type, for example `jar` |
+| `mode` | `frozen`, `pinned` or `refreshed` (see [Snapshots](snapshots.md)) |
+| `snapshot` | The [value id](encoding-and-ids.md#identifiers) of the source's entry in the snapshot manifest |
+
+## Elements
+
+| Member | Meaning |
+|---|---|
+| `id` | The [element id](encoding-and-ids.md#identifiers) of `type`, `source` and `key` |
+| `type` | One of the element types below |
+| `key` | The natural key of the element within its source and type, for example the fully qualified name of a class |
+| `name` | A short display name |
+| `source` | The id of the source the element comes from |
+| `parent` | The id of the element that contains it, or `null` |
+| `layers` | The [layers](#layers) the element belongs to, sorted |
+| `visibility` | Its [visibility level](#visibility) |
+| `attributes` | Further facts, as a JSON object (see below) |
+
+### Containment and zoom levels
+
+`parent` forms a tree (a forest, if there are several roots). Tools use it to
+show the map at different levels of detail: a viewer that zooms out shows
+parents, and one that zooms in shows their children. A chain of parents never
+leads in a circle.
+
+### Element types
+
+| Type | What it is | Typical parent |
+|---|---|---|
+| `artifact` | A shippable artifact, such as a JAR | none |
+| `library` | An artifact contained in another one, such as a JAR in `BOOT-INF/lib/` | `artifact` |
+| `package` | A Java package | `artifact` |
+| `class` | A class, interface, enum, record or annotation type | `package` |
+| `method` | A method or constructor | `class` |
+| `http_endpoint` | An HTTP method and path that the artifact serves | `artifact` |
+| `config_property` | A configuration key the artifact defines or reads | `artifact` |
+| `db_table` | A database table defined by a schema file in the artifact | `artifact` |
+| `template` | A view template contained in the artifact | `artifact` |
+| `scheduled_job` | A job the artifact runs on a schedule | `artifact` |
+| `resource_file` | Any other file contained in the artifact | `artifact` |
+
+The attributes of each type are specified together with the first analyzer
+that produces them.
+
+### Layers
+
+Layers group elements and links by technical concern, so that a viewer can
+show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
+uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
+`resources` and `libraries`. Other names MAY be used by plugins.
+
+### Visibility
+
+Every element has a visibility level. The levels are defined by the project
+configuration, ordered from least to most restrictive, for example `public`,
+`internal`, `confidential`. An element whose level is not known gets the
+most restrictive level. Each output renders only elements up to its
+`max_visibility`, and only links whose both ends it renders.
+
+### Attribute values
+
+Attribute values are JSON values without fractions: strings, integers
+between -(2^53 - 1) and 2^53 - 1, booleans, `null`, arrays and objects of
+these.
+
+## Links
+
+| Member | Meaning |
+|---|---|
+| `type` | One of the link types below |
+| `from`, `to` | Element ids |
+| `attributes` | Further facts, as for elements |
+
+| Type | From → to |
+|---|---|
+| `calls` | method → method |
+| `references` | class → class it uses |
+| `injects` | class → class injected into it by a framework |
+| `exposes` | method → `http_endpoint` it serves |
+| `reads_config` | class or method → `config_property` |
+| `renders` | method → `template` |
+| `schedules` | `scheduled_job` → method it runs |
+
+There is at most one link of a type between two elements.
+
+## Order
+
+A map is written in a fixed order, so that equal maps are equal bytes:
+
+- `sources` sorted by `id`;
+- `elements` sorted by `id`;
+- `links` sorted by `from`, then `type`, then `to`;
+- `layers` of each element sorted.
+
+Strings are compared by their UTF-8 bytes. Duplicates are not allowed.

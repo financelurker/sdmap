@@ -38,6 +38,22 @@ defmodule SdmTools.Licenses do
   end
 
   @doc """
+  Checks vendored files, each a `{path, license}` pair with `license` `nil`
+  if none is declared, and returns the findings sorted.
+  """
+  @spec check_vendored([{String.t(), String.t() | nil}]) :: [
+          {String.t(), {:vendored, String.t() | nil}}
+        ]
+  def check_vendored(files) do
+    allowed = Layout.allowed_licenses()
+
+    files
+    |> Enum.reject(fn {_path, license} -> license in allowed end)
+    |> Enum.map(fn {path, license} -> {path, {:vendored, license}} end)
+    |> Enum.sort()
+  end
+
+  @doc """
   Reads the locked dependencies of the project at `dir` (relative to `root`).
   A project without `mix.lock` has no entries.
   """

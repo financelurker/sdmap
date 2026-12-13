@@ -15,3 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Initial project skeleton.
+- Plugin behaviours 0.1.0 (draft): `SdmSdk.Connector`, `SdmSdk.Analyzer` and
+  `SdmSdk.Output`, with the data structs `SdmSdk.Element`, `SdmSdk.Link`,
+  `SdmSdk.Source`, `SdmSdk.Item` and `SdmSdk.Diagnostic`.
+- `SdmSdk.compatible?/2` checks whether a plugin's SDK version fits.

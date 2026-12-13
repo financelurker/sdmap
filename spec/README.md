@@ -8,7 +8,13 @@ SPDX-License-Identifier: CC-BY-4.0
 The open, versioned specification of the Software Documentation Map: the map
 data model and the map-to-map reference format, with machine-readable schemas.
 
-Status: not yet written. The first version arrives with the core data model.
+Status: version 0.1.0, draft and unreleased. Start with [docs/README.md](docs/README.md).
+
+- `priv/schemas/`: JSON Schemas of the map, the snapshot manifest and the
+  project configuration
+- `examples/`: a valid example of each document
+- `docs/`: the specification text
+- `lib/`: reference code in Elixir (canonical JSON, identifiers, validation)
 
 ## License
 

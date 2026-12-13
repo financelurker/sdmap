@@ -22,6 +22,19 @@ defmodule SdmTools.LicensesTest do
     assert {:error, _} = Licenses.parse_lock("System.halt()")
   end
 
+  test "checks vendored files against the allowlist" do
+    files = [
+      {"v/vendor/a.js", "BSD-2-Clause"},
+      {"v/vendor/c.js", nil},
+      {"v/vendor/b.js", "GPL-2.0-only"}
+    ]
+
+    assert Licenses.check_vendored(files) == [
+             {"v/vendor/b.js", {:vendored, "GPL-2.0-only"}},
+             {"v/vendor/c.js", {:vendored, nil}}
+           ]
+  end
+
   test "accepts allowed licenses and reports everything else" do
     entries = [
       entry("ok", :hex, ["MIT"]),

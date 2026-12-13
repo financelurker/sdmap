@@ -6,11 +6,13 @@ defmodule SdmTools.Spdx do
   Checks that every source file declares the SPDX license of its folder.
 
   The identifier must appear as `SPDX-License-Identifier: <id>` within the
-  first 10 lines of the file. The expected identifier comes from
-  `SdmTools.Layout.expected_license/1`.
+  first 10 lines of the file, or, for files without one, in an annotation of
+  `REUSE.toml` (see `SdmTools.Reuse`). The expected identifier comes from
+  `SdmTools.Layout.expected_license/1`. Vendored files (see
+  `SdmTools.Layout.vendored?/1`) may declare any license on the allowlist.
   """
 
-  alias SdmTools.Layout
+  alias SdmTools.{Layout, Reuse}
 
   @header_lines 10
   @pattern ~r/SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)/
@@ -19,17 +21,27 @@ defmodule SdmTools.Spdx do
   @type issue ::
           {path :: String.t(), :missing}
           | {path :: String.t(), {:mismatch, found :: String.t(), expected :: String.t()}}
+          | {path :: String.t(), {:vendored_license, found :: String.t()}}
 
   @doc """
-  Checks the given files, each a `{relative_path, content}` pair, and returns
-  the findings sorted by path. The order of the input does not matter.
+  Checks the given files, each a `{relative_path, content}` pair, against
+  their headers and the `REUSE.toml` annotations, and returns the findings
+  sorted by path. The order of the input does not matter.
   """
-  @spec check_files([{String.t(), binary()}]) :: [issue()]
-  def check_files(files) do
+  @spec check_files([{String.t(), binary()}], [Reuse.annotation()]) :: [issue()]
+  def check_files(files, annotations \\ []) do
     files
-    |> Enum.flat_map(&check_file/1)
+    |> Enum.flat_map(&check_file(&1, annotations))
     |> Enum.sort()
   end
+
+  @doc """
+  The license a file declares: in its header, or else in the last matching
+  `REUSE.toml` annotation. `nil` if neither declares one.
+  """
+  @spec license_of(String.t(), binary(), [Reuse.annotation()]) :: String.t() | nil
+  def license_of(path, content, annotations),
+    do: declared_license(content) || Reuse.license_for(annotations, path)
 
   @doc """
   Returns the license identifier declared in the header of `content`, or
@@ -59,13 +71,21 @@ defmodule SdmTools.Spdx do
     |> Enum.sort()
   end
 
-  defp check_file({path, content}) do
+  defp check_file({path, content}, annotations) do
     expected = Layout.expected_license(path)
 
-    case declared_license(content) do
-      nil -> [{path, :missing}]
-      ^expected -> []
-      found -> [{path, {:mismatch, found, expected}}]
+    case {license_of(path, content, annotations), Layout.vendored?(path)} do
+      {nil, _} ->
+        [{path, :missing}]
+
+      {found, true} ->
+        if found in Layout.allowed_licenses(), do: [], else: [{path, {:vendored_license, found}}]
+
+      {^expected, false} ->
+        []
+
+      {found, false} ->
+        [{path, {:mismatch, found, expected}}]
     end
   end
 
