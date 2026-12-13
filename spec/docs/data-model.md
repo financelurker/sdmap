@@ -72,6 +72,14 @@ The attributes of each type are specified together with the first analyzer
 that produces them; see [Attributes of Java elements](#attributes-of-java-elements)
 for the first ones. Attributes without a value are left out.
 
+The layers and attributes of one element can come from several analyzers:
+one analyzer finds the element, and later ones MAY add layers and
+attributes to it, for example a framework analyzer that marks a class
+found by a language analyzer. Later analyzers only add: they never change
+or remove a layer or an attribute value that is already there. The
+attribute tables in this specification name, for each attribute, the
+analyzer that adds it when it is not the one that finds the element.
+
 ### Attributes of Java elements
 
 Class names are binary names in dotted form, such as

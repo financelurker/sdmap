@@ -98,6 +98,54 @@ defmodule SdmCoreTest do
     assert File.exists?(Path.join(dir, "out/public/elements.txt"))
   end
 
+  test "later analyzers add layers and new attributes to existing elements", %{tmp_dir: dir} do
+    config =
+      write_config(dir, %{"analyzers" => [%{"type" => "enricher"}, %{"type" => "fake"}]})
+
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    classes = for e <- report.map["elements"], e["type"] == "class", do: e
+    assert classes != []
+
+    for c <- classes do
+      assert c["layers"] == ["extra", "java"]
+      assert c["attributes"]["role"] == "bean"
+      assert is_binary(c["attributes"]["content"])
+    end
+
+    assert Enum.all?(report.diagnostics, &(&1.severity != :error))
+  end
+
+  test "enrichments never change what is there; such a contribution is left out", %{
+    tmp_dir: dir
+  } do
+    for kind <- ~w(conflict twice unknown layer) do
+      sub = Path.join(dir, kind)
+      File.mkdir_p!(sub)
+
+      config =
+        write_config(sub, %{
+          "analyzers" => [
+            %{"type" => "fake"},
+            %{"type" => "enricher", "options" => %{"case" => kind}}
+          ]
+        })
+
+      {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+      assert {:ok, report} = SdmCore.build(config, plugins())
+
+      assert [%{code: :invalid_contribution, location: %{"analyzer" => "enricher"}}] =
+               Enum.filter(report.diagnostics, &(&1.severity == :error)),
+             kind
+
+      for e <- report.map["elements"] do
+        refute Map.has_key?(e["attributes"], "role")
+        refute "extra" in e["layers"]
+        refute e["attributes"]["content"] == "changed"
+      end
+    end
+  end
+
   test "an analyzer whose requirement is missing is skipped", %{tmp_dir: dir} do
     config = write_config(dir, %{"analyzers" => [%{"type" => "dependent"}]})
     {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
