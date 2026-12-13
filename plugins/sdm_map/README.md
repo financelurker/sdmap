@@ -13,7 +13,7 @@ project: the product's JAR bundles the module JARs, and each module has its
 own map.
 
 The module writes its map with the [`json`](../json/) output. The product
-names that map as a source and adds the analyzer:
+names that map as a source; the analyzer `sdm_map` then starts on its own:
 
 ```json
 {
@@ -21,8 +21,7 @@ names that map as a source and adds the analyzer:
     {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/app.jar"}},
     {"id": "orders", "type": "sdm_map", "mode": "refreshed", "visibility": "internal",
      "options": {"path": "../orders/sdm/json", "include": "reference"}}
-  ],
-  "analyzers": [{"type": "jar"}, {"type": "spring"}, {"type": "sdm_map"}]
+  ]
 }
 ```
 
@@ -39,7 +38,8 @@ acquired with.
 
 ## What the analyzer does
 
-The analyzer requires `jar` and has no options. A referenced map belongs to
+The analyzer requires `jar`, applies when there is a source of type
+`sdm_map`, and has no options. A referenced map belongs to
 a `library` element if the library's purl and SHA-256 equal those of an
 `artifact` element of the map; equal coordinates with another digest, for
 example a rebuilt snapshot version, do not match and are reported with the

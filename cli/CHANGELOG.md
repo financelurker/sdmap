@@ -43,3 +43,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bundles the `mermaid` output.
 - Bundles the `json` output.
 - Bundles the `sdm_map` connector and analyzer.
+- The configuration no longer needs to list analyzers; `jar`, `spring` and
+  `sdm_map` start on their own when they apply.

@@ -53,10 +53,13 @@ OpenAPI description.
 Not covered yet: beans created only at runtime (auto-configuration,
 conditions), and files outside the classpath root of a WAR.
 
-Example analyzers in a project configuration:
+The analyzer starts on its own after `jar` when the JAR shows Spring: a
+Spring Boot version in its manifest, a bundled Spring library, or a class
+with an annotation from `org.springframework`. To set its options or to
+keep it from running:
 
 ```json
-{"analyzers": [{"type": "jar"}, {"type": "spring"}]}
+{"analyzers": [{"type": "spring", "enabled": false}]}
 ```
 
 The analyzer accepts the options `max_entries`, `max_entry_size`,

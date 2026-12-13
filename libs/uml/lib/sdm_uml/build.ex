@@ -19,7 +19,6 @@ defmodule SdmUml.Build do
     * **Jobs**: a «scheduled» class with the jobs as operations
     * **Libraries**: a package of «library» nodes
     * **Other**: elements of types this module does not know
-
     * **Web**, **Services**, **Persistence**, **Setup**, **Components**:
       the map's components (such as Spring beans), framed by their
       stereotypes (`controller`, `service`, `repository`, `configuration`

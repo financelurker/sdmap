@@ -224,3 +224,33 @@ defmodule SdmCore.Test.Leveled do
     {:ok, %Contribution{elements: elements}}
   end
 end
+
+defmodule SdmCore.Test.Auto do
+  @moduledoc false
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Enrichment}
+
+  @impl true
+  def type, do: "auto"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  # Applies to classes of the package x, which the fake analyzer finds in
+  # source b.
+  @impl true
+  def applies?(input), do: Enum.any?(input.elements, &String.starts_with?(&1.key, "x."))
+
+  @impl true
+  def analyze(input) do
+    enrichments =
+      for e <- input.elements,
+          e.type == "class",
+          do: Enrichment.new(e.id, attributes: %{"auto" => true})
+
+    {:ok, %Contribution{enrichments: enrichments}}
+  end
+end

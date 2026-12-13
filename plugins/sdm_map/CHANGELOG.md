@@ -21,3 +21,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SHA-256, records the reference in the library's attribute `map`, and with
   `include` `bundle` bundles the referenced map's elements below the
   library.
+- The analyzer applies when there is a source of type `sdm_map`.

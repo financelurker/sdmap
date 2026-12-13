@@ -42,6 +42,12 @@ defmodule SdmJar.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  test "applies when there is a jar source" do
+    input = input(fixture())
+    assert Analyzer.applies?(input)
+    refute Analyzer.applies?(%{input | sources: Enum.map(input.sources, &%{&1 | type: "other"})})
+  end
+
   test "finds the artifact, its library, and the Java structure" do
     {:ok, c} = Analyzer.analyze(input(fixture()))
     by_key = Map.new(c.elements, &{{&1.type, &1.key}, &1})

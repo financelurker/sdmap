@@ -4,7 +4,7 @@
   "title": "SDM project configuration",
   "description": "What SDM acquires, how it builds the map and which outputs it renders. Spec version 0.1.0.",
   "type": "object",
-  "required": ["config_version", "name", "snapshot", "visibility", "sources", "analyzers", "outputs"],
+  "required": ["config_version", "name", "snapshot", "visibility", "sources", "outputs"],
   "additionalProperties": false,
   "properties": {
     "config_version": {"const": "0.1.0"},
