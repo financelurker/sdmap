@@ -46,7 +46,16 @@ defmodule SdmSpring.Java do
   }
 
   @enforce_keys [:artifact, :classes, :types, :methods_of, :by_id]
-  defstruct [:artifact, :classes, :types, :methods_of, :by_id]
+  defstruct [
+    :artifact,
+    :classes,
+    :types,
+    :methods_of,
+    :by_id,
+    xml_beans: %{},
+    xml_ids: %{},
+    prefix: ""
+  ]
 
   @typedoc """
   * `classes`: the artifact's own classes, by name
@@ -55,13 +64,19 @@ defmodule SdmSpring.Java do
     super types, annotation classes and injected types
   * `methods_of`: the methods of both, by class id
   * `by_id`: the artifact's own elements
+  * `xml_beans`: beans declared in Spring XML files (`SdmSpring.War`), by
+    class name, and `xml_ids`: their classes by bean id and name
+  * `prefix`: the servlet path that `web.xml` maps Spring MVC to, or `""`
   """
   @type t :: %__MODULE__{
           artifact: Element.t(),
           classes: %{String.t() => Element.t()},
           types: %{String.t() => Element.t()},
           methods_of: %{SdmSpec.Id.t() => [Element.t()]},
-          by_id: %{SdmSpec.Id.t() => Element.t()}
+          by_id: %{SdmSpec.Id.t() => Element.t()},
+          xml_beans: %{String.t() => [SdmSpring.War.bean()]},
+          xml_ids: %{String.t() => String.t()},
+          prefix: String.t()
         }
 
   @doc """

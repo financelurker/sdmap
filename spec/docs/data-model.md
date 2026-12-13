@@ -137,7 +137,8 @@ The `spring` analyzer also adds the layer `spring` and the attribute
 `spring` to Java elements found by the `jar` analyzer: on classes
 `{"stereotypes": [...]}` with values such as `application`, `configuration`,
 `component`, `service`, `repository`, `controller`, `rest_controller`,
-`controller_advice` and `configuration_properties`; on methods
+`controller_advice`, `configuration_properties` and `xml_bean` (declared in
+a Spring XML file); on methods
 `{"roles": [...]}` with `handler`, `scheduled` and `bean`; on the artifact,
 if it bundles Spring libraries or has Spring classes,
 `{"libraries": <number of bundled libraries of the Maven group
