@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status (`ran`, `failed`, `skipped`, `excluded`, `not_applicable`), in the
   new required member `analyzers`. The configuration can disable an
   analyzer with `"enabled": false`.
+- Element types `message_channel` (a channel of a messaging system that
+  the artifact listens on) and `remote_endpoint` (an HTTP endpoint of
+  another service that the artifact requests), link types `listens` and
+  `requests`, layers `messaging` and `clients`, and the `spring` method
+  roles `listener` and `client`.
 - The `spring` stereotype `xml_bean` for classes declared as beans in Spring
   XML files.
 - Layout `ear` of `artifact` elements; the modules of an EAR are `library`

@@ -82,6 +82,8 @@ leads in a circle.
 | `scheduled_job` | A job the artifact runs on a schedule | `artifact` |
 | `resource_file` | Any other file contained in the artifact | `artifact` |
 | `component` | A unit of the application that a framework manages, such as a Spring bean; it [represents](#representation-and-views) the code it is made of | `artifact` |
+| `message_channel` | A channel of a messaging system that the artifact listens on, such as a Kafka topic or a JMS queue | `artifact` |
+| `remote_endpoint` | An HTTP endpoint of another service that the artifact requests | `artifact` |
 
 The attributes of each type are specified together with the first analyzer
 that produces them; see [Attributes of Java elements](#attributes-of-java-elements)
@@ -132,6 +134,8 @@ the attributes naming files give the full path inside the artifact.
 | `scheduled_job` | the key of the method it runs, followed by `#` and a number from 1 if the method has several schedules | `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
 | `resource_file` | the file's path, as for `template` | `path`, `size`, `sha256`, `media_type` |
 | `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class |
+| `message_channel` | the messaging system, a space and the channel's name as written in the code, such as `kafka orders` (a `${…}` placeholder stays as text) | `system` (`kafka`, `rabbitmq` or `jms`), `name` |
+| `remote_endpoint` | the service, HTTP method and path, separated by spaces, such as `inventory GET /stock/{id}`; the service as written in the code | `service`, `http_method`, `path` |
 
 The `spring` analyzer also adds the layer `spring` and the attribute
 `spring` to Java elements found by the `jar` analyzer: on classes
@@ -139,7 +143,8 @@ The `spring` analyzer also adds the layer `spring` and the attribute
 `component`, `service`, `repository`, `controller`, `rest_controller`,
 `controller_advice`, `configuration_properties` and `xml_bean` (declared in
 a Spring XML file); on methods
-`{"roles": [...]}` with `handler`, `scheduled` and `bean`; on the artifact,
+`{"roles": [...]}` with `handler`, `listener`, `client`, `scheduled` and
+`bean`; on the artifact,
 if it bundles Spring libraries or has Spring classes,
 `{"libraries": <number of bundled libraries of the Maven group
 org.springframework or below>, "classes": <number of its classes with a
@@ -162,7 +167,7 @@ The type is not tied to one framework: analyzers for other frameworks
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources` and `libraries`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging` and `clients`. Other names MAY be used by plugins.
 
 ### Visibility
 
@@ -200,6 +205,8 @@ these.
 | `reads_config` | class or method → `config_property` |
 | `renders` | method → `template` |
 | `schedules` | `scheduled_job` → method it runs |
+| `listens` | method → `message_channel` it receives messages from |
+| `requests` | method → `remote_endpoint` it sends requests to |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 
 There is at most one link of a type between two elements.

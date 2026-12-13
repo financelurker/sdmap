@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Message listeners: `message_channel` elements for the Kafka topics,
+  RabbitMQ queues and JMS destinations named by `@KafkaListener`,
+  `@RabbitListener` and `@JmsListener`, with `listens` links from the
+  listener methods (method role `listener`).
+- Feign clients: `remote_endpoint` elements for the service, HTTP method
+  and path that `@FeignClient` interfaces request, with `requests` links
+  from their methods (method role `client`).
 - HTTP endpoints of JAX-RS resources (`javax.ws.rs` and `jakarta.ws.rs`):
   `@Path` on the class or on its interfaces and super classes, the HTTP
   method annotations, `@Produces` and `@Consumes`, and the artifact's only

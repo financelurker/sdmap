@@ -23,12 +23,14 @@ What it finds:
 | `config_property`, `reads_config` | Keys (never values) in `application.properties`, `application-<profile>.properties` and their YAML forms (`.yml`, `.yaml`), also in `config/`; `@Value("${...}")`, `@ConfigurationProperties`, `${...}` in Spring XML bean definitions |
 | `db_table` | `CREATE TABLE` in `schema.sql` and `schema-<platform>.sql` files (H2, MySQL/MariaDB, PostgreSQL) |
 | `template` | Files below `templates/`; in a WAR, the JSPs of the web application (`.jsp`, `.jspx`, `.jspf`), named by the view resolvers in Spring XML (`InternalResourceViewResolver`, `UrlBasedViewResolver`, `<mvc:jsp>`) |
+| `message_channel`, `listens` | `@KafkaListener` (`topics`), `@RabbitListener` (`queues`), `@JmsListener` (`destination`) on methods, or on classes with `@KafkaHandler`/`@RabbitHandler` methods; names as written |
+| `remote_endpoint`, `requests` | Methods of `@FeignClient` interfaces with Spring MVC mappings; service from `name`, `value` or `url`, paths from `path`, the interface's `@RequestMapping` and the method |
 | `scheduled_job`, `schedules` | `@Scheduled` and `@Schedules` |
 | `resource_file` | All other files below the classpath root; in a WAR also the files outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`, keyed by `/` and their path in the WAR |
 | `component`, `represents` | Each class with a stereotype (a bean; custom stereotype annotations excepted): a component with `framework` `spring` and its `stereotypes`, which represents the class. In a view with shadowing, the bean stands for its class (see the spec's "Representation and views") |
 | `injects` | Constructor, `@Autowired`/`@Inject`/`@Resource` and `@Bean` parameter injection between the artifact's own classes; references between beans in Spring XML |
 | `renders` (heuristic) | A template's view name as a string constant in a controller method or in a method of a URL handler bean from Spring XML |
-| Layer `spring`, attribute `spring` | Stereotypes of classes (`@Component`, `@Service`, `@Repository`, `@Controller`, `@Configuration`, Spring Data repositories, ...) and roles of methods (`handler`, `scheduled`, `bean`) |
+| Layer `spring`, attribute `spring` | Stereotypes of classes (`@Component`, `@Service`, `@Repository`, `@Controller`, `@Configuration`, Spring Data repositories, ...) and roles of methods (`handler`, `listener`, `client`, `scheduled`, `bean`) |
 
 The artifact's own annotations that carry a Spring annotation (custom
 stereotypes) count as that annotation. Of Spring's own composed
