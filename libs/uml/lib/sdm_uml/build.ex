@@ -7,11 +7,14 @@ defmodule SdmUml.Build do
 
   Each artifact becomes a «component». Inside it:
 
-    * **HTTP API**: an «interface» with the endpoints as operations
+    * **HTTP API**: an «interface» with the endpoints as operations, the
+      component's provided interface
     * **Code**: a package diagram of the Java packages, each a class
       diagram of its classes (fields as attributes, methods as operations)
-    * **Database**: a package per schema file with its tables and columns
-    * **Configuration**: a «properties» class with the keys as attributes
+    * **Database**: a package per schema file with its tables and columns,
+      a required interface of the component
+    * **Configuration**: a «properties» class with the keys as attributes,
+      a required interface of the component
     * **Templates**, **Files**: packages per folder with «artifact» nodes
     * **Jobs**: a «scheduled» class with the jobs as operations
     * **Libraries**: a package of «library» nodes
@@ -150,6 +153,7 @@ defmodule SdmUml.Build do
       kind: :interface,
       name: "HTTP API",
       stereotypes: ["interface"],
+      port: :provided,
       operations: ops,
       layers: layers_of(endpoints)
     }
@@ -355,7 +359,13 @@ defmodule SdmUml.Build do
           end
       end
 
-    %Node{id: base <> "/database", kind: :package, name: "Database", children: children}
+    %Node{
+      id: base <> "/database",
+      kind: :package,
+      name: "Database",
+      children: children,
+      port: :required
+    }
   end
 
   ## Configuration
@@ -368,6 +378,7 @@ defmodule SdmUml.Build do
       kind: :class,
       name: "Configuration",
       stereotypes: ["properties"],
+      port: :required,
       layers: layers_of(keys),
       attributes:
         for k <- keys do
