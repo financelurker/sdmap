@@ -8,7 +8,17 @@ SPDX-License-Identifier: Apache-2.0
 Behaviours and helpers for writing Software Documentation Map plugins:
 connectors, analyzers, outputs and views.
 
-Status: skeleton only.
+Status: version 0.1.0 of the behaviours, draft and unreleased.
+
+| Behaviour | Plugin kind | Step |
+|---|---|---|
+| `SdmSdk.Connector` | Reads a source and delivers items for the snapshot | acquire |
+| `SdmSdk.Analyzer` | Turns snapshot items and earlier findings into elements and links | build |
+| `SdmSdk.Output` | Renders the map into files | build |
+
+Analyzers and outputs are pure functions of their input: no file system,
+network, clock or environment, and byte-identical results for equal input.
+See the module documentation of `SdmSdk` for details and versioning.
 
 ## License
 

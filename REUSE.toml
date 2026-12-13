@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Licenses of files that cannot carry an SPDX header, and of vendored
+# third-party files. See https://reuse.software/spec-3.3/ and
+# tools/lib/sdm_tools/reuse.ex for the subset of the format SDM accepts.
+
+version = 1
+
+[[annotations]]
+path = ["spec/priv/schemas/*.json", "spec/examples/*.json"]
+SPDX-FileCopyrightText = "2026 financelurker"
+SPDX-License-Identifier = "Apache-2.0"

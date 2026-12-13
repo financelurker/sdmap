@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule SdmSpecTest do
+  use ExUnit.Case, async: true
+
+  @examples Path.expand("../examples", __DIR__)
+
+  defp example(kind), do: @examples |> Path.join("#{kind}.json") |> File.read!() |> JSON.decode!()
+
+  test "the schemas are drafts 2020-12 of spec version 0.1.0" do
+    for kind <- SdmSpec.kinds() do
+      schema = SdmSpec.schema(kind)
+      assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+      assert schema["$id"] =~ "/schemas/0.1/#{kind}.schema.json"
+    end
+
+    assert SdmSpec.version() == "0.1.0"
+  end
+
+  test "the examples are valid and canonically encoded" do
+    for kind <- SdmSpec.kinds() do
+      source = File.read!(Path.join(@examples, "#{kind}.json"))
+      doc = JSON.decode!(source)
+
+      assert SdmSpec.validate(kind, doc) == :ok,
+             "#{kind}: #{inspect(SdmSpec.validate(kind, doc))}"
+
+      assert SdmSpec.CanonicalJson.encode!(doc) <> "\n" == source
+    end
+  end
+
+  test "the map example's source names the snapshot entry by its value id" do
+    [entry] = example(:snapshot)["sources"]
+    [source] = example(:map)["sources"]
+    assert source["snapshot"] == SdmSpec.Id.value_id(entry)
+  end
+
+  describe "map rules" do
+    test "report unsorted elements, unknown references and circles" do
+      map = example(:map)
+      [a, b | rest] = map["elements"]
+
+      broken = %{
+        map
+        | "elements" => [
+            %{b | "parent" => a["id"]},
+            %{a | "parent" => b["id"], "layers" => ["z", "a"], "source" => "other"}
+            | rest
+          ],
+          "links" => [
+            %{
+              "type" => "calls",
+              "from" => a["id"],
+              "to" => String.duplicate("0", 64),
+              "attributes" => %{}
+            }
+          ]
+      }
+
+      assert {:error, errors} = SdmSpec.validate(:map, broken)
+
+      # Every element whose parent chain reaches the circle is reported.
+      expected = [
+        {"/elements/0/parent", "must not lead in a circle"},
+        {"/elements/1", "is not sorted after the item before it"},
+        {"/elements/1/layers", "must be sorted"},
+        {"/elements/1/parent", "must not lead in a circle"},
+        {"/elements/1/source", "must be the id of a source of the map"},
+        {"/links/0/to", "must be the id of an element of the map"}
+      ]
+
+      assert expected -- errors == []
+      assert Enum.all?(errors -- expected, &match?({_, "must not lead in a circle"}, &1))
+    end
+
+    test "report duplicate links" do
+      map = example(:map)
+      [link] = map["links"]
+
+      assert {:error, [{"/links/1", "duplicates the item before it"}]} =
+               SdmSpec.validate(:map, %{map | "links" => [link, link]})
+    end
+  end
+
+  describe "snapshot rules" do
+    test "report unsorted items" do
+      snapshot = example(:snapshot)
+      [source] = snapshot["sources"]
+      [item] = source["items"]
+      source = %{source | "items" => [%{item | "key" => "b"}, %{item | "key" => "a"}]}
+
+      assert SdmSpec.validate(:snapshot, %{snapshot | "sources" => [source]}) ==
+               {:error, [{"/sources/0/items/1", "is not sorted after the item before it"}]}
+    end
+  end
+
+  describe "configuration" do
+    test "reports schema errors with pointers" do
+      config = example(:config)
+      [source] = config["sources"]
+
+      broken = %{
+        config
+        | "sources" => [
+            Map.delete(%{source | "mode" => "sometimes"}, "revision"),
+            Map.delete(source, "revision")
+          ],
+          "snapshot" => "../outside"
+      }
+
+      assert {:error, errors} = SdmSpec.validate(:config, Map.put(broken, "extra", 1))
+
+      assert errors == [
+               {"/extra", "is not an allowed member"},
+               {"/snapshot", "must match the pattern ^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\]+$"},
+               {"/sources/0/mode", ~s(must be one of "frozen", "pinned", "refreshed")},
+               {"/sources/1", "is missing the member revision"}
+             ]
+    end
+
+    test "reports rule errors" do
+      config = example(:config)
+      [source] = config["sources"]
+      [output] = config["outputs"]
+
+      broken = %{
+        config
+        | "sources" => [source, %{source | "visibility" => "secret"}],
+          "outputs" => [
+            output,
+            %{output | "max_visibility" => "top"},
+            %{output | "path" => "sdm/snapshot/x"}
+          ],
+          "analyzers" => [%{"type" => "jar"}, %{"type" => "jar"}]
+      }
+
+      assert SdmSpec.validate(:config, broken) ==
+               {:error,
+                [
+                  {"/analyzers/1/type", "must be unique"},
+                  {"/outputs/1/max_visibility", "must be one of the visibility levels"},
+                  {"/outputs/1/path", "must be unique"},
+                  {"/outputs/2/path", "must not overlap the snapshot path"},
+                  {"/sources/1/id", "must be unique"},
+                  {"/sources/1/visibility", "must be one of the visibility levels"}
+                ]}
+    end
+  end
+end

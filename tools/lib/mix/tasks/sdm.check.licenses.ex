@@ -6,7 +6,8 @@ defmodule Mix.Tasks.Sdm.Check.Licenses do
   @moduledoc """
   Checks every locked dependency of every project in the repository: it must
   come from Hex, be fetched, and use only licenses from
-  `SdmTools.Layout.allowed_licenses/0`.
+  `SdmTools.Layout.allowed_licenses/0`. Vendored third-party files (see
+  `SdmTools.Layout.vendored?/1`) are listed and checked the same way.
 
       mix sdm.check.licenses [ROOT]
 
@@ -16,7 +17,7 @@ defmodule Mix.Tasks.Sdm.Check.Licenses do
 
   use Mix.Task
 
-  alias SdmTools.{Layout, Licenses, Report}
+  alias SdmTools.{Layout, Licenses, Report, Reuse, Spdx}
 
   @impl Mix.Task
   def run(args) do
@@ -30,11 +31,23 @@ defmodule Mix.Tasks.Sdm.Check.Licenses do
         end
       end)
 
-    entries
-    |> Licenses.check_entries()
+    annotations = Reuse.read!(root)
+
+    vendored =
+      for path <- Spdx.list_files(root), Layout.vendored?(path) do
+        license = Spdx.license_of(path, File.read!(Path.join(root, path)), annotations)
+        Mix.shell().info("vendored: #{path} (#{license || "no license"})")
+        {path, license}
+      end
+
+    (Licenses.check_entries(entries) ++ Licenses.check_vendored(vendored))
     |> Enum.map(&format/1)
-    |> Report.finish("dependency licenses", length(entries))
+    |> Report.finish("dependency licenses", length(entries) + length(vendored))
   end
+
+  defp format({path, {:vendored, license}}),
+    do:
+      "#{path}: vendored file under #{license || "no declared license"}, which is not on the allowlist"
 
   defp format({project, dep, :not_fetched}),
     do: "#{project}: #{dep} is locked but not fetched, run mix deps.get"

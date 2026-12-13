@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/financelurker/software-documentation-map/spec/schemas/0.1/snapshot.schema.json",
+  "title": "SDM snapshot manifest",
+  "description": "The manifest of a snapshot: what each source delivered and where it came from. Spec version 0.1.0.",
+  "type": "object",
+  "required": ["snapshot_version", "sources"],
+  "additionalProperties": false,
+  "properties": {
+    "snapshot_version": {"const": "0.1.0"},
+    "sources": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/source"}
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "source": {
+      "type": "object",
+      "required": ["id", "type", "mode", "items"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "type": {"$ref": "#/$defs/name"},
+        "mode": {"enum": ["frozen", "pinned", "refreshed"]},
+        "items": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/item"}
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["key", "sha256", "size", "origin", "revision", "retrieved_at"],
+      "additionalProperties": false,
+      "properties": {
+        "key": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "origin": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "retrieved_at": {"$ref": "#/$defs/timestamp"}
+      }
+    }
+  }
+}

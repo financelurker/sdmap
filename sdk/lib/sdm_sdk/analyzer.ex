@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule SdmSdk.Analyzer do
+  @moduledoc """
+  Behaviour of analyzers: plugins that build the map from the snapshot.
+
+  An analyzer is a pure function of its input. It MUST NOT read files, the
+  network, the clock or the environment, and MUST return the same result for
+  the same input, whatever order its input lists are in. It only parses the
+  snapshot's content and never executes or loads it.
+
+  SDM runs analyzers one after another, each after the analyzers it
+  `requires/0`, and passes each one the elements and links found so far. An
+  analyzer for a framework can so build on the elements of a language
+  analyzer, for example.
+
+  A problem with part of the input is reported as a warning in the
+  contribution, and the analyzer goes on. An error stops only this analyzer.
+  """
+
+  @doc "The analyzer type, as used in the configuration."
+  @callback type() :: String.t()
+
+  @doc "The SDK version the analyzer was written for. See `SdmSdk.compatible?/1`."
+  @callback sdk_version() :: String.t()
+
+  @doc "The types of the analyzers that must run before this one."
+  @callback requires() :: [String.t()]
+
+  @doc """
+  Checks the analyzer's `options` from the configuration. Errors carry JSON
+  Pointers relative to the options object.
+  """
+  @callback validate_options(options :: map()) :: :ok | {:error, [SdmSpec.error()]}
+
+  @doc "Analyzes the input and returns what it found."
+  @callback analyze(SdmSdk.Analyzer.Input.t()) ::
+              {:ok, SdmSdk.Analyzer.Contribution.t()} | {:error, SdmSdk.Diagnostic.t()}
+
+  defmodule SnapshotSource do
+    @moduledoc "A source as recorded in the snapshot, with its items."
+    @enforce_keys [:id, :type, :mode, :items]
+    defstruct [:id, :type, :mode, :items]
+
+    @typedoc "Items carry their `key`, `sha256` digest and `size` in bytes."
+    @type t :: %__MODULE__{
+            id: String.t(),
+            type: String.t(),
+            mode: :frozen | :pinned | :refreshed,
+            items: [%{key: String.t(), sha256: String.t(), size: non_neg_integer()}]
+          }
+  end
+
+  defmodule Input do
+    @moduledoc """
+    What an analyzer gets.
+
+    * `sources`: the snapshot's sources, sorted by id
+    * `read`: reads an item's bytes, given source id and item key
+    * `elements`, `links`: what earlier analyzers found, in map order
+    * `options`: the analyzer's options from the configuration
+    """
+    @enforce_keys [:sources, :read, :elements, :links, :options]
+    defstruct [:sources, :read, :elements, :links, :options]
+
+    @type t :: %__MODULE__{
+            sources: [SnapshotSource.t()],
+            read: (String.t(), String.t() -> {:ok, binary()} | {:error, SdmSdk.Diagnostic.t()}),
+            elements: [SdmSdk.Element.t()],
+            links: [SdmSdk.Link.t()],
+            options: map()
+          }
+  end
+
+  defmodule Contribution do
+    @moduledoc """
+    What an analyzer found: new elements and links, and warnings. Order does
+    not matter; SDM sorts. An element with the id of an existing element is
+    an error, as is a link whose ends do not exist.
+    """
+    defstruct elements: [], links: [], diagnostics: []
+
+    @type t :: %__MODULE__{
+            elements: [SdmSdk.Element.t()],
+            links: [SdmSdk.Link.t()],
+            diagnostics: [SdmSdk.Diagnostic.t()]
+          }
+  end
+end

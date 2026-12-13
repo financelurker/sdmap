@@ -12,19 +12,24 @@ defmodule SdmTools.Layout do
     * everything else (`core/`, `cli/`, `plugins/`, `tools/`, repository root):
       AGPL-3.0-only
 
+  Third-party files copied into the repository live in a folder named
+  `vendor/` and keep their own license, which `REUSE.toml` declares and which
+  must be on the dependency license allowlist.
+
   Dependencies between projects point one way only:
   `spec <- sdk <- core <- cli`, and plugins depend on `spec` and `sdk` only.
+  The CLI may also depend on plugins, because it bundles the built-in ones.
   No Apache-2.0 project may depend on an AGPL-3.0-only project.
   """
 
-  @checked_extensions ~w(.ex .exs .erl .hrl .yml .yaml .md)
+  @checked_extensions ~w(.ex .exs .erl .hrl .yml .yaml .md .json .java .js .html .css .sh)
   @skipped_dirs ~w(.git _build deps doc cover tmp .elixir_ls LICENSES plts)
 
   @allowed_deps %{
     "spec" => [],
     "sdk" => ["spec"],
     "core" => ["spec", "sdk"],
-    "cli" => ["spec", "sdk", "core"],
+    "cli" => ["spec", "sdk", "core", "plugins/*"],
     "tools" => []
   }
   @plugin_deps ["spec", "sdk"]
@@ -56,12 +61,27 @@ defmodule SdmTools.Layout do
   def expected_license(_path), do: "AGPL-3.0-only"
 
   @doc """
+  Whether a file is a vendored third-party file: some folder on its path,
+  relative to the repository root, is named `vendor`.
+  """
+  @spec vendored?(String.t()) :: boolean()
+  def vendored?(path), do: path |> Path.split() |> Enum.drop(-1) |> Enum.member?("vendor")
+
+  @doc """
   The sibling projects that the project at `project` (for example `"core"` or
-  `"plugins/git"`) may depend on, or `:error` for an unknown project.
+  `"plugins/git"`) may depend on, or `:error` for an unknown project. The
+  entry `"plugins/*"` stands for every plugin.
   """
   @spec allowed_deps(String.t()) :: {:ok, [String.t()]} | :error
   def allowed_deps("plugins/" <> name) when name != "", do: {:ok, @plugin_deps}
   def allowed_deps(project), do: Map.fetch(@allowed_deps, project)
+
+  @doc "Whether `dep` is covered by a list returned from `allowed_deps/1`."
+  @spec dep_allowed?([String.t()], String.t()) :: boolean()
+  def dep_allowed?(allowed, "plugins/" <> name = dep) when name != "",
+    do: dep in allowed or "plugins/*" in allowed
+
+  def dep_allowed?(allowed, dep), do: dep in allowed
 
   @doc """
   Lists the Mix projects of the repository at `root`, as paths relative to

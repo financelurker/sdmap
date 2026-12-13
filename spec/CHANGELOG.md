@@ -15,3 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Initial project skeleton.
+- Specification 0.1.0 (draft): data model of the map with element and link
+  types, layers, visibility and containment; snapshot manifest with
+  provenance and acquisition modes; project configuration.
+- JSON Schemas for the map, the snapshot manifest and the configuration, with
+  an example of each.
+- Reference code: canonical JSON encoding (`SdmSpec.CanonicalJson`),
+  content-derived identifiers (`SdmSpec.Id`), a validator for the JSON Schema
+  subset the schemas use (`SdmSpec.Schema`), the rules schemas cannot express
+  (`SdmSpec.Rules`), and `SdmSpec.validate/2`.

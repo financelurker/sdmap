@@ -5,7 +5,8 @@ defmodule Mix.Tasks.Sdm.Check.Spdx do
   @shortdoc "Checks SPDX license headers against the folder layout"
   @moduledoc """
   Checks that every source file carries the SPDX license identifier of its
-  folder, as defined by `SdmTools.Layout`.
+  folder, as defined by `SdmTools.Layout`, in a header or in an annotation
+  of the repository's `REUSE.toml`.
 
       mix sdm.check.spdx [ROOT]
 
@@ -15,7 +16,7 @@ defmodule Mix.Tasks.Sdm.Check.Spdx do
 
   use Mix.Task
 
-  alias SdmTools.{Report, Spdx}
+  alias SdmTools.{Report, Reuse, Spdx}
 
   @impl Mix.Task
   def run(args) do
@@ -27,12 +28,16 @@ defmodule Mix.Tasks.Sdm.Check.Spdx do
       end
 
     files
-    |> Spdx.check_files()
+    |> Spdx.check_files(Reuse.read!(root))
     |> Enum.map(&format/1)
     |> Report.finish("SPDX headers", length(files))
   end
 
-  defp format({path, :missing}), do: "#{path}: no SPDX-License-Identifier header"
+  defp format({path, :missing}),
+    do: "#{path}: no SPDX-License-Identifier header and no REUSE.toml annotation"
+
+  defp format({path, {:vendored_license, found}}),
+    do: "#{path}: vendored file under #{found}, which is not on the license allowlist"
 
   defp format({path, {:mismatch, found, expected}}),
     do: "#{path}: declares #{found}, but its folder requires #{expected}"

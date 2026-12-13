@@ -66,7 +66,9 @@ defmodule SdmTools.DepGraph do
         [{project, :unknown_project}]
 
       {{:ok, allowed}, {:ok, deps, findings}} ->
-        forbidden = for dep <- deps, dep not in allowed, do: {:forbidden_dep, dep}
+        forbidden =
+          for dep <- deps, not Layout.dep_allowed?(allowed, dep), do: {:forbidden_dep, dep}
+
         Enum.map(forbidden ++ findings, &{project, &1})
     end
   end

@@ -1,0 +1,1 @@
+{"snapshot_version":"0.1.0","sources":[{"id":"petclinic","items":[{"key":"artifact","origin":"target/spring-petclinic.jar","retrieved_at":"2026-12-13T05:00:00Z","revision":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1234}],"mode":"pinned","type":"jar"}]}
