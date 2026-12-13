@@ -8,6 +8,8 @@
 #   docker build -t sdm:debian --build-arg BASE=debian .   # Debian
 #   docker run --rm -v "$PWD":/work sdm build
 #
+# With SELinux enforcing, mount with :Z (-v "$PWD":/work:Z).
+#
 # The Erlang/OTP and Elixir versions match .tool-versions; keep them in step.
 # Base images are pinned by digest. The build stage (--target build) has
 # Elixir, Hex and the sources and can serve as a development environment.

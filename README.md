@@ -79,8 +79,11 @@ docker run --rm -v "$PWD":/work sdm build
 ```
 
 With Docker, add `--user "$(id -u):$(id -g)"` so that the files belong to
-you; rootless Podman does that already. Both images build byte-identical
-maps, which CI checks.
+you; rootless Podman does that already. On hosts with SELinux enforcing (for
+example Fedora or RHEL), the container cannot read a mounted folder until it
+is relabeled: append `:Z` to the volume, as in `-v "$PWD":/work:Z` (this
+applies to every mount below as well). Both images build byte-identical maps,
+which CI checks.
 
 See the [CLI](cli/README.md) and the [specification](spec/docs/README.md)
 for details.
