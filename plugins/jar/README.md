@@ -5,8 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # JAR plugin (`sdm_jar`)
 
-Reads a built Java artifact (JAR, Spring Boot JAR or WAR) and turns it into
-the Java structure of the map. Nothing in the JAR is executed or loaded; it
+Reads a built Java artifact (JAR, Spring Boot JAR, WAR or EAR) and turns
+it into the Java structure of the map. Of an EAR it lists the modules
+(`.war`, `.jar`, `.rar` at its top level) and the JARs in `lib/` as
+libraries; their code is described by their own maps (see `plugins/sdm_map`). Nothing in the JAR is executed or loaded; it
 is only parsed.
 
 | Plugin | Type | Does |

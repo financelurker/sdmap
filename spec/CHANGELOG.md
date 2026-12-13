@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   roles `listener` and `client`.
 - The `spring` stereotype `xml_bean` for classes declared as beans in Spring
   XML files.
+- Layout `ear` of `artifact` elements; the modules of an EAR are `library`
+  elements.
 - Keys of `template` and `resource_file` elements for files of a web
   application outside the classpath: `/` and the file's path in the WAR.
 - The configuration's `analyzers` is optional: analyzers start on their own

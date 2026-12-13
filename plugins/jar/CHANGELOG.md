@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- EARs (layout `ear`): an archive with `META-INF/application.xml`, or with
+  a `.war` at its top level and no `BOOT-INF/classes/` or
+  `WEB-INF/classes/`. Its modules (`.war`, `.jar` and `.rar` at its top
+  level) and the JARs in `lib/` become `library` elements; its classes are
+  not read.
 - `calls` links carry the attribute `order`: the rank of the call among the
   caller's calls, by first occurrence in its bytecode.
 - The artifact's attribute `spring_boot_version`, from the manifest's

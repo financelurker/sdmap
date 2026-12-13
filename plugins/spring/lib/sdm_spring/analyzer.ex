@@ -10,12 +10,14 @@ defmodule SdmSpring.Analyzer do
   It reads the Java elements of the map (classes, methods, annotations with
   their values) and, through `SdmJavaArchive`, the files of the JAR below
   its classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/`, or the JAR's
-  root). Nothing is executed.
+  root; an EAR has none, its files are in its modules). Nothing is
+  executed.
 
   New elements, each a child of the artifact:
 
-    * `http_endpoint` for each HTTP method and path that a controller
-      declares (see `SdmSpring.Web`), with `exposes` links from the handler
+    * `http_endpoint` for each HTTP method and path that a controller or
+      a JAX-RS resource declares (see `SdmSpring.Web` and
+      `SdmSpring.JaxRs`), with `exposes` links from the handler
       methods
     * `config_property` for each key defined in `application.properties`
       or `application-<profile>.properties`, or their YAML forms (`.yml`,
@@ -73,7 +75,7 @@ defmodule SdmSpring.Analyzer do
 
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
-  alias SdmSpring.{Beans, Clients, Config, Java, Messaging, Sql, War, Web, Yaml}
+  alias SdmSpring.{Beans, Clients, Config, Java, JaxRs, Messaging, Sql, War, Web, Yaml}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -113,7 +115,8 @@ defmodule SdmSpring.Analyzer do
   @doc """
   Applies if the `jar` analyzer found Spring: an artifact with a Spring Boot
   version, a bundled Spring library, or a class annotated with an
-  annotation from `org.springframework`.
+  annotation from `org.springframework` or JAX-RS (`javax.ws.rs`,
+  `jakarta.ws.rs`).
   """
   @impl true
   def applies?(input) do
@@ -133,7 +136,12 @@ defmodule SdmSpring.Analyzer do
   end
 
   defp spring_annotation?(annotations) when is_list(annotations),
-    do: Enum.any?(annotations, &match?(%{"type" => "org.springframework." <> _}, &1))
+    do:
+      Enum.any?(annotations, fn
+        %{"type" => "org.springframework." <> _} -> true
+        %{"type" => type} when is_binary(type) -> JaxRs.annotation?(type)
+        _ -> false
+      end)
 
   defp spring_annotation?(_), do: false
 
@@ -215,6 +223,7 @@ defmodule SdmSpring.Analyzer do
     case artifact.attributes["layout"] do
       "spring-boot" -> "BOOT-INF/classes/"
       "war" -> "WEB-INF/classes/"
+      "ear" -> nil
       _ -> ""
     end
   end
@@ -393,6 +402,9 @@ defmodule SdmSpring.Analyzer do
 
     {for({:ok, f} <- found, do: f), for({:error, d} <- found, do: d)}
   end
+
+  # An EAR holds its files in its modules.
+  defp file_path(_name, nil), do: nil
 
   defp file_path(name, prefix) do
     path = String.replace_prefix(name, prefix, "")
