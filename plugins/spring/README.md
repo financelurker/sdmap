@@ -48,7 +48,9 @@ bundled libraries of the artifact's own Maven group.
 
 Mappings are inherited from the artifact's own interfaces and super
 classes, as Spring does it, for example from interfaces generated from an
-OpenAPI description.
+OpenAPI description. If such an interface or base class lives in a module
+JAR whose map is bundled with `sdm_map` (`"include": "bundle"`), the
+analyzer finds it there too, and also injections of the module's beans.
 
 Not covered yet: beans created only at runtime (auto-configuration,
 conditions), and files outside the classpath root of a WAR.

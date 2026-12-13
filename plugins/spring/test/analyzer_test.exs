@@ -326,6 +326,73 @@ defmodule SdmSpring.AnalyzerTest do
     refute "GET /health" in by_type(c, "http_endpoint")
   end
 
+  test "inherits mappings from an interface bundled from a module's map" do
+    library = Enum.find(jar_elements(), &(&1.type == "library"))
+    package = Enum.find(jar_elements(), &(&1.key == "org.sdm.sample"))
+
+    ann = fn type, values ->
+      %{"type" => "org.springframework.web.bind.annotation." <> type, "values" => values}
+    end
+
+    origin = fn key -> %{"map" => "Pet API", "id" => SdmSpec.Id.digest(key)} end
+
+    # The interface lives in a module; the sdm_map analyzer bundled it below
+    # the library, with the id of its source "petapi".
+    module_package =
+      Element.new("package", "petapi", "org.sdm.api",
+        parent: library.id,
+        attributes: %{"origin" => origin.("p")}
+      )
+
+    api =
+      Element.new("class", "petapi", "org.sdm.api.PetApi",
+        parent: module_package.id,
+        attributes: %{
+          "kind" => "interface",
+          "annotations" => [ann.("RequestMapping", %{"value" => ["/pets"]})],
+          "origin" => origin.("c")
+        }
+      )
+
+    get = "getPet(J)Ljava/lang/String;"
+
+    api_get =
+      Element.new("method", "petapi", api.key <> "#" <> get,
+        parent: api.id,
+        attributes: %{
+          "access" => ["abstract", "public"],
+          "annotations" => [ann.("GetMapping", %{"value" => ["/{id}"]})],
+          "origin" => origin.("m")
+        }
+      )
+
+    impl =
+      Element.new("class", "app", "org.sdm.sample.PetController",
+        parent: package.id,
+        attributes: %{
+          "interfaces" => ["org.sdm.api.PetApi"],
+          "annotations" => [ann.("RestController", %{})]
+        }
+      )
+
+    impl_get =
+      Element.new("method", "app", impl.key <> "#" <> get,
+        parent: impl.id,
+        attributes: %{"access" => ["public"]}
+      )
+
+    elements = [module_package, api, api_get, impl, impl_get | jar_elements()]
+    c = analyze(input(fixture(), elements))
+    n = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+    exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
+
+    assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
+
+    # The bundled interface is not a controller of this artifact.
+    refute "GET /{id}" in by_type(c, "http_endpoint")
+    refute Enum.any?(c.enrichments, &(&1.element == api.id))
+  end
+
   test "resolves Spring's own composed annotations" do
     annotate = fn key, type ->
       fn
