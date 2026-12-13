@@ -18,8 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more detail the further you zoom in, with layers, search, a details panel
   with links, and the Mermaid text of each diagram. Inner diagrams are
   separate files loaded on demand, at most 200 are kept in memory, and only
-  boxes and edges in view plus a margin are drawn, so panning moves what is
-  drawn instead of redrawing it and large maps stay fast.
+  boxes and edges in view plus a margin are drawn; panning and zooming move
+  and scale the drawn picture and redraw only now and then, so large maps
+  stay fast. Inner diagrams show as soon as their boxes can be made out,
+  with a placeholder while they load.
 - The tile view stays available through a switch and loads only when used.
 - Browser tests (Playwright, test-only) that check the UML view renders
   cleanly, including a map of 20,000 classes.

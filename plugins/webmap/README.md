@@ -27,10 +27,15 @@ diagram per package, down to the members of each class.
 
 Large maps stay fast: the build computes the layout once; the page starts
 with the outer boxes only and loads each inner diagram from its own file
-when it is zoomed into. It keeps at most 200 diagrams in memory, dropping
-those used longest ago, and draws only boxes and edges in view plus a margin
-around it, so panning moves what is drawn instead of redrawing it; inner
-diagrams in that margin load ahead of time.
+when it is zoomed into. A box shows its inner diagram as soon as it is
+large enough on screen to make out the boxes inside, long before their text
+is readable, with a grey placeholder while the file loads. The page keeps
+at most 200 diagrams in memory, dropping those used longest ago, and draws
+only boxes and edges in view plus a margin around it. While you pan and
+zoom, the browser only moves and scales the picture it has already drawn;
+the SVG is rebuilt when the view leaves the margin, the zoom has changed by
+more than 1.6 times, or the view comes to rest. Inner diagrams in the
+margin load ahead of time.
 
 ## Tile view
 
