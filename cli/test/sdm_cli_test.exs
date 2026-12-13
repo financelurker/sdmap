@@ -105,6 +105,41 @@ defmodule SdmCliTest do
     assert tree(Path.join(dir, "sdm/map")) == first
   end
 
+  test "run acquires and builds the sample app in one go", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    assert {0, out, ""} = run(["run", "--config", config])
+    assert out =~ "acquired 1 source(s)"
+    assert out =~ ~s(built map "Sample app")
+    assert map_lines(dir) == File.read!(@golden)
+  end
+
+  test "run builds exactly what a separate build builds", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    {0, _, _} = run(["run", "--config", config])
+    first = tree(Path.join(dir, "sdm/map"))
+    {0, _, _} = run(["build", "--config", config])
+    assert tree(Path.join(dir, "sdm/map")) == first
+  end
+
+  test "run still builds when a source fails, and exits with 1", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    {0, _, _} = run(["run", "--config", config])
+    File.rm_rf!(Path.join(dir, "sdm/map"))
+
+    # The source fails now and keeps its previous snapshot entry.
+    config = setup_project(dir, "pinned", "sha256:" <> String.duplicate("0", 64))
+    assert {1, out, err} = run(["run", "--config", config])
+    assert err =~ "[revision_mismatch]"
+    assert out =~ ~s(built map "Sample app")
+    assert File.exists?(Path.join(dir, "sdm/map/index.html"))
+  end
+
+  test "run does not build when acquire does nothing", %{tmp_dir: dir} do
+    assert {2, "", err} = run(["run", "--config", Path.join(dir, "missing.json")])
+    assert err =~ "[unreadable_config]"
+    refute File.exists?(Path.join(dir, "sdm"))
+  end
+
   test "a pinned revision that does not match is an error of that source", %{tmp_dir: dir} do
     config = setup_project(dir, "pinned", "sha256:" <> String.duplicate("0", 64))
     assert {1, _out, err} = run(["acquire", "--config", config])

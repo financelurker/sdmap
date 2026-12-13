@@ -43,6 +43,7 @@ denied".
 ```text
 sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
 sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
+sdm run     [--config FILE] [--verbose]   acquire, then build
 sdm version                               print the version
 sdm help                                  print this help
 ```
@@ -50,6 +51,15 @@ sdm help                                  print this help
 The configuration defaults to `sdm.json` in the current directory; its
 format is described in the specification's
 [configuration.md](../spec/docs/configuration.md).
+
+`run` does acquire and then build, as two separate steps: the build still
+reads only the snapshot. If acquire does nothing (exit code 2), the build
+does not run. If single sources fail, the build runs with their previous
+snapshot entries and the errors are reported. `run` exits with the higher
+exit code of the two steps.
+
+Bash completion for these commands is in
+[`shell/sdm-completion.sh`](shell/sdm-completion.sh); `shell/sdm.sh` loads it.
 
 | Exit code | Meaning |
 |---|---|
