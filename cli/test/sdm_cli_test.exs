@@ -34,7 +34,10 @@ defmodule SdmCliTest do
       },
       "sources" => [source],
       "analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}],
-      "outputs" => [%{"type" => "webmap", "path" => "sdm/map", "max_visibility" => "internal"}]
+      "outputs" => [
+        %{"type" => "webmap", "path" => "sdm/map", "max_visibility" => "internal"},
+        %{"type" => "mermaid", "path" => "sdm/mermaid", "max_visibility" => "internal"}
+      ]
     }
 
     path = Path.join(dir, "sdm.json")
@@ -89,6 +92,7 @@ defmodule SdmCliTest do
     assert out =~ ~s(built map "Sample app")
 
     assert File.exists?(Path.join(dir, "sdm/map/index.html"))
+    assert File.read!(Path.join(dir, "sdm/mermaid/README.md")) =~ "```mermaid\n"
     actual = map_lines(dir)
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
@@ -100,9 +104,9 @@ defmodule SdmCliTest do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])
     {0, _, _} = run(["build", "--config", config])
-    first = tree(Path.join(dir, "sdm/map"))
+    first = tree(Path.join(dir, "sdm"))
     {0, _, _} = run(["build", "--config", config])
-    assert tree(Path.join(dir, "sdm/map")) == first
+    assert tree(Path.join(dir, "sdm")) == first
   end
 
   test "run acquires and builds the sample app in one go", %{tmp_dir: dir} do
