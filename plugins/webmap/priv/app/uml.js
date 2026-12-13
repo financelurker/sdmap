@@ -31,6 +31,20 @@
   var HEADER_GONE_PX = 140;
   var RENDER_MS = 60;
   var MAX_HITS = 30;
+  var MAX_EDGES = 4000;
+  // Each redraw covers this much more than the screen on every side, so
+  // panning and small zoom steps only move what is drawn already; the
+  // inner diagrams of boxes in that margin load ahead of time.
+  var OVERSCAN = 0.5;
+  // A redraw is due once the zoom has changed by this factor since the
+  // last one, or the screen has left the drawn area.
+  var LOD_STEP = 1.25;
+  // After the last move, one redraw at the exact zoom.
+  var IDLE_MS = 150;
+  // Inner diagrams start loading a little before they are drawn, while at
+  // most this share of MAX_DIAGRAMS is in memory.
+  var PREFETCH_PX = INNER_PX * 0.4;
+  var PREFETCH_SHARE = 0.75;
 
   var data = null;
   var metrics = null;
@@ -49,6 +63,10 @@
   var selected = null;
   var positions = {};
   var drawnBoxes = 0;
+  var drawnEdges = 0;
+  var drawn = null;
+  var dirty = true;
+  var idleTimer = null;
 
   var svg, viewport, overlay, panel, status;
   var cam = { x: 0, y: 0, k: 1 };
@@ -62,7 +80,7 @@
     search: function (index) { searchIndex = index; searchLoaded(); },
     // For tests: what is loaded and drawn.
     stats: function () {
-      return { diagrams: diagramCount, loading: loadingCount, boxes: drawnBoxes, frame: frame, camera: cam };
+      return { diagrams: diagramCount, loading: loadingCount, queued: queue.length, flying: flying, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     zoomTo: function (x, y, k) { cam.x = x; cam.y = y; cam.k = k; render(true); },
@@ -188,6 +206,7 @@
   }
 
   function zoomAt(sx, sy, factor) {
+    land();
     var k = Math.min(Math.max(cam.k * factor, 1e-4), 1e5);
     var wx = cam.x + sx / cam.k;
     var wy = cam.y + sy / cam.k;
@@ -195,7 +214,16 @@
     render(false);
   }
 
+  // The running flight; a new flight, a drag or a wheel zoom ends it, and
+  // an ended flight does not call back.
+  var flight = 0;
+  var flying = false;
+
+  function land() { flight++; flying = false; }
+
   function animateTo(target, done) {
+    var id = ++flight;
+    flying = true;
     var from = { x: cam.x, y: cam.y, k: cam.k };
     var s = size();
     var t0 = performance.now();
@@ -203,6 +231,7 @@
     var fromCenter = { x: from.x + s.w / 2 / from.k, y: from.y + s.h / 2 / from.k };
     var toCenter = { x: target.x + s.w / 2 / target.k, y: target.y + s.h / 2 / target.k };
     function step(now) {
+      if (id !== flight) return;
       var t = Math.min((now - t0) / duration, 1);
       var e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
       var k = Math.exp(Math.log(from.k) + (Math.log(target.k) - Math.log(from.k)) * e);
@@ -210,7 +239,9 @@
       var cy = fromCenter.y + (toCenter.y - fromCenter.y) * e;
       cam = { k: k, x: cx - s.w / 2 / k, y: cy - s.h / 2 / k };
       render(t === 1);
-      if (t < 1) requestAnimationFrame(step); else if (done) done();
+      if (t < 1) { requestAnimationFrame(step); return; }
+      flying = false;
+      if (done) done();
     }
     requestAnimationFrame(step);
   }
@@ -218,8 +249,13 @@
   // ---- Rendering ----
 
   function render(now) {
-    viewport.setAttribute("transform", "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")");
+    var t = "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")";
+    viewport.setAttribute("transform", t);
+    overlay.setAttribute("transform", t);
     if (now) { draw(); return; }
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () { idleTimer = null; draw(); }, IDLE_MS);
+    if (!dirty && covered()) return;
     if (pending) return;
     pending = true;
     var wait = Math.max(0, RENDER_MS - (performance.now() - lastRender));
@@ -238,14 +274,30 @@
 
   // Draws everything in view. A box at level scale s (world units per
   // box unit) at world offset (ox, oy) has its rect at ox + x * s, ...
+  // Whether the last redraw still serves the camera.
+  function covered() {
+    if (!drawn) return false;
+    var s = size();
+    var w = s.w / cam.k, h = s.h / cam.k, r = cam.k / drawn.k;
+    return r < LOD_STEP && r > 1 / LOD_STEP && cam.x >= drawn.x && cam.y >= drawn.y &&
+      cam.x + w <= drawn.x + drawn.w && cam.y + h <= drawn.y + drawn.h;
+  }
+
   function draw() {
     lastRender = performance.now();
     frame++;
+    dirty = false;
+    // Loads that nothing waits for are wanted again only if this frame
+    // still needs them.
+    queue = queue.filter(function (h) { return waiting[h]; });
     while (viewport.firstChild) viewport.removeChild(viewport.firstChild);
     positions = {};
     drawnBoxes = 0;
+    drawnEdges = 0;
     var s = size();
-    var view = { x: cam.x, y: cam.y, w: s.w / cam.k, h: s.h / cam.k };
+    var w = s.w / cam.k, h = s.h / cam.k;
+    var view = { x: cam.x - w * OVERSCAN, y: cam.y - h * OVERSCAN, w: w * (1 + 2 * OVERSCAN), h: h * (1 + 2 * OVERSCAN) };
+    drawn = { x: view.x, y: view.y, w: view.w, h: view.h, k: cam.k };
     data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
     evict();
     drawSelection();
@@ -296,10 +348,43 @@
         d.used = frame;
         var ig = el("g", { transform: "translate(" + i[0] + "," + i[1] + ") scale(" + (1 / i[4]) + ")", "class": "inner", opacity: fade(innerPx, INNER_PX, INNER_FULL_PX) }, g);
         var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
-        d.data.paths.forEach(function (p) { drawPath(p, ig, innerPx >= TEXT_PX); });
+        d.data.paths.forEach(function (p) {
+          if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, ig, innerPx >= TEXT_PX); }
+        });
         d.data.boxes.forEach(function (c) { drawBox(c, ox2, oy2, innerS, ig, view, here); });
+      } else if (innerPx >= PREFETCH_PX) {
+        prefetch(b.h);
       }
     }
+  }
+
+  // Loads an inner diagram that is about to be drawn, while there is room.
+  function prefetch(h) {
+    if (diagrams[h]) { diagrams[h].used = frame; return; }
+    if (diagramCount + loadingCount + queue.length < MAX_DIAGRAMS * PREFETCH_SHARE) load(h);
+  }
+
+  // Whether an edge (with its label) lies in view and is longer than a
+  // pixel. Its bounds are computed once per loaded diagram.
+  function pathShown(p, ox, oy, s, view) {
+    if (!p.bounds) {
+      var b = [Infinity, Infinity, -Infinity, -Infinity];
+      var pts = p[4];
+      for (var i = 0; i < pts.length; i += 2) {
+        b[0] = Math.min(b[0], pts[i]); b[1] = Math.min(b[1], pts[i + 1]);
+        b[2] = Math.max(b[2], pts[i]); b[3] = Math.max(b[3], pts[i + 1]);
+      }
+      if (p[5]) {
+        var l = p[5], fs = metrics.font_size;
+        b[0] = Math.min(b[0], l[0]); b[1] = Math.min(b[1], l[1] - fs);
+        b[2] = Math.max(b[2], l[0] + l[2]); b[3] = Math.max(b[3], l[1] + fs);
+      }
+      p.bounds = b;
+    }
+    var x0 = ox + p.bounds[0] * s, y0 = oy + p.bounds[1] * s;
+    var x1 = ox + p.bounds[2] * s, y1 = oy + p.bounds[3] * s;
+    if (x1 < view.x || y1 < view.y || x0 > view.x + view.w || y0 > view.y + view.h) return false;
+    return (x1 - x0 + y1 - y0) * cam.k >= 1;
   }
 
   // Before its text is readable, a box large enough on screen shows its
@@ -366,6 +451,7 @@
 
   function done(h) {
     if (loading[h]) { delete loading[h]; loadingCount--; }
+    dirty = true;
     while (queue.length && loadingCount < MAX_LOADING) load(queue.shift());
     render(false);
     var waiters = waiting[h] || [];
@@ -451,6 +537,7 @@
       zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
     }, { passive: false });
     svg.addEventListener("pointerdown", function (e) {
+      land();
       drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
       svg.setPointerCapture(e.pointerId);
     });

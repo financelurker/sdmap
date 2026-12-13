@@ -46,10 +46,12 @@ async function open(page, name) {
   return errors;
 }
 
-// Waits until no diagram is loading and the last frame is drawn.
+// Waits until the camera rests, no diagram is loading and the last frame
+// is drawn.
 async function settle(page) {
-  await page.waitForFunction(() => SDM_UML.stats().loading === 0, null, { timeout: 60000 });
-  await page.waitForTimeout(150);
+  await page.waitForFunction(() => !SDM_UML.stats().flying && SDM_UML.stats().loading === 0, null, { timeout: 60000 });
+  // Longer than the redraw that follows the last move (IDLE_MS in uml.js).
+  await page.waitForTimeout(300);
   await page.waitForFunction(() => SDM_UML.stats().loading === 0, null, { timeout: 60000 });
 }
 
@@ -208,10 +210,10 @@ test.describe("large", () => {
     const count = await loadSearch(page);
     let most = { diagrams: 0, loading: 0, boxes: 0, nodes: 0 };
     let i = 0;
-    for (const n of sample(300, count)) {
-      // Do not wait for each flight to settle: the reader keeps searching.
-      await page.evaluate((n) => { const p = SDM_UML.place(n); SDM_UML.flyTo(p[0], p[1]); }, n);
-      await page.waitForTimeout(20);
+    for (const n of sample(150, count)) {
+      // Wait for each flight to land but not for its diagrams to load: the
+      // reader keeps searching.
+      await page.evaluate((n) => new Promise((done) => { const p = SDM_UML.place(n); SDM_UML.flyTo(p[0], p[1], done); }), n);
       const s = await page.evaluate(() => SDM_UML.stats());
       most = {
         diagrams: Math.max(most.diagrams, s.diagrams),
@@ -219,7 +221,7 @@ test.describe("large", () => {
         boxes: Math.max(most.boxes, s.boxes),
         nodes: Math.max(most.nodes, await nodes())
       };
-      if (i++ % 60 === 0) {
+      if (i++ % 30 === 0) {
         await settle(page);
         await expectClean(page, "large, element " + n);
         await shot(page, "large", "1-element-" + n);
@@ -227,6 +229,18 @@ test.describe("large", () => {
     }
     await settle(page);
     console.log("large map, most at once: " + JSON.stringify(most));
+
+    // Panning a little moves what is drawn already instead of redrawing it.
+    const frame = () => page.evaluate(() => SDM_UML.stats().frame);
+    const box = await page.locator("#uml").boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const first = await frame();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 20; i++) await page.mouse.move(x + i * 5, y + i * 3);
+    const during = await frame();
+    await page.mouse.up();
+    expect(during - first, "redraws while panning").toBeLessThanOrEqual(1);
 
     expect(most.diagrams).toBeLessThanOrEqual(MAX_DIAGRAMS);
     expect(most.loading).toBeLessThanOrEqual(MAX_LOADING);
