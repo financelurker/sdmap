@@ -19,12 +19,16 @@ defmodule SdmUml.Layout do
   not fit are shortened with "…" and keep their full text. Every text has
   its position: `x` of its left end and `y` of its baseline.
 
-  The roots are placed in rows. The layout is a pure function of the nodes,
-  with integer coordinates only.
+  A root «component» shows its interfaces on its border (see
+  `SdmUml.Layout.Port`): provided ones as balls on the left, required ones
+  as sockets on the right, each labelled with its name and count.
+
+  The roots are placed in rows, with room for their ports. The layout is a
+  pure function of the nodes, with integer coordinates only.
   """
 
   alias SdmUml.{Edge, Member, Node}
-  alias SdmUml.Layout.{Box, Diagram, Line, Path, Text}
+  alias SdmUml.Layout.{Box, Diagram, Line, Path, Port, Text}
 
   @scale 4
   @font_size 20
@@ -38,6 +42,10 @@ defmodule SdmUml.Layout do
   @gap 60
   @margin 2 * @gap
   @layer_gap 4 * @line_height
+  @port_stub 48
+  @port_radius 16
+  @port_gap 12
+  @port_spacing 3 * @line_height
 
   @enforce_keys [:width, :height, :boxes]
   defstruct [:width, :height, :boxes]
@@ -71,8 +79,19 @@ defmodule SdmUml.Layout do
   @doc "Lays out the root nodes and everything inside them."
   @spec layout([Node.t()]) :: t()
   def layout(roots) do
-    boxes = Enum.map(roots, &box/1)
-    arranged = Diagram.arrange(Enum.map(boxes, &{&1.id, &1.w, &1.h}), [], @gap, @layer_gap)
+    boxes = Enum.map(roots, &(&1 |> box() |> with_ports(&1)))
+    extents = Map.new(boxes, &{&1.id, extent(&1)})
+
+    arranged =
+      Diagram.arrange(
+        Enum.map(boxes, fn b ->
+          {left, right} = extents[b.id]
+          {b.id, left + b.w + right, b.h}
+        end),
+        [],
+        @gap,
+        @layer_gap
+      )
 
     %__MODULE__{
       width: arranged.width + 2 * @margin,
@@ -80,8 +99,22 @@ defmodule SdmUml.Layout do
       boxes:
         boxes
         |> place(arranged.positions)
-        |> Enum.map(&%{&1 | x: &1.x + @margin, y: &1.y + @margin})
+        |> Enum.map(fn b ->
+          {left, _right} = extents[b.id]
+          %{b | x: b.x + left + @margin, y: b.y + @margin}
+        end)
     }
+  end
+
+  @doc """
+  How far the ports of a box reach past its left and right border, in
+  units: `{left, right}`.
+  """
+  @spec extent(Box.t()) :: {non_neg_integer(), non_neg_integer()}
+  def extent(%Box{ports: ports, w: w}) do
+    lefts = for p <- ports, do: min(p.label.x, p.cx - p.r)
+    rights = for p <- ports, do: max(p.label.x + p.label.width, p.cx + p.r)
+    {max(0, -Enum.min(lefts, fn -> 0 end)), max(0, Enum.max(rights, fn -> w end) - w)}
   end
 
   defp place(boxes, positions) do
@@ -189,6 +222,66 @@ defmodule SdmUml.Layout do
     }
   end
 
+  ## Ports
+
+  # The provided interfaces of a component on its left border, the
+  # required ones on its right, from below the header down, in the order
+  # of the component's children. The box grows if they need more height.
+  defp with_ports(%Box{} = box, %Node{kind: :component, children: children}) do
+    baseline = box.lines |> Enum.map(& &1.y) |> Enum.max(fn -> 0 end)
+    top = baseline + @line_height - @baseline + @pad
+
+    place_side = fn kind ->
+      children
+      |> Enum.filter(&(&1.port == kind))
+      |> Enum.with_index()
+      |> Enum.map(fn {node, i} ->
+        port(node, kind, box.w, top + @port_radius + i * @port_spacing)
+      end)
+    end
+
+    ports = place_side.(:provided) ++ place_side.(:required)
+    bottom = ports |> Enum.map(&(&1.cy + @port_radius + @pad)) |> Enum.max(fn -> 0 end)
+    %{box | ports: ports, h: max(box.h, bottom)}
+  end
+
+  defp with_ports(%Box{} = box, %Node{}), do: box
+
+  defp port(node, kind, w, y) do
+    {text, full} = Text.fit(header_name(node), @label_columns)
+    width = Text.columns(text) * @char_width
+
+    {x, cx, label_x} =
+      case kind do
+        :provided ->
+          cx = -(@port_stub + @port_radius)
+          {0, cx, cx - @port_radius - @port_gap - width}
+
+        :required ->
+          cx = w + @port_stub + @port_radius
+          {w, cx, cx + @port_radius + @port_gap}
+      end
+
+    %Port{
+      node: node.id,
+      kind: kind,
+      x: x,
+      y: y,
+      cx: cx,
+      cy: y,
+      r: @port_radius,
+      label: %Line{
+        x: label_x,
+        y: y + div(@baseline, 2),
+        width: width,
+        text: text,
+        full: full,
+        style: :label,
+        element: nil
+      }
+    }
+  end
+
   defp relation(%Edge{} = e),
     do: %Path{from: e.from, to: e.to, kind: e.kind, heuristic: e.heuristic, points: []}
 
@@ -214,10 +307,12 @@ defmodule SdmUml.Layout do
         list -> [%{text: "«" <> Enum.join(list, ", ") <> "»", style: :stereotype, element: nil}]
       end
 
-    name = if count(node), do: "#{node.name} (#{count(node)})", else: node.name
     style = if node.abstract, do: :abstract_name, else: :name
-    stereotypes ++ [%{text: name, style: style, element: nil}]
+    stereotypes ++ [%{text: header_name(node), style: style, element: nil}]
   end
+
+  defp header_name(node),
+    do: if(count(node), do: "#{node.name} (#{count(node)})", else: node.name)
 
   defp stereotypes(%Node{kind: :component, stereotypes: []}), do: ["component"]
   defp stereotypes(%Node{stereotypes: list}), do: list

@@ -15,6 +15,10 @@ defmodule SdmUml.Layout.Box do
   in `relations` instead, as paths without points, for viewers to show on
   demand. `separators` are the y of the lines that start each
   compartment, across the whole box.
+
+  `ports` are the interfaces of a root «component», drawn on its border
+  (see `SdmUml.Layout.Port`). They lie outside the box's rectangle, in the
+  box's coordinates; the layout keeps room for them.
   """
 
   @enforce_keys [:id, :kind, :w, :h]
@@ -32,7 +36,8 @@ defmodule SdmUml.Layout.Box do
     inner: nil,
     children: [],
     paths: [],
-    relations: []
+    relations: [],
+    ports: []
   ]
 
   @type inner :: %{
@@ -57,7 +62,37 @@ defmodule SdmUml.Layout.Box do
           inner: inner() | nil,
           children: [t()],
           paths: [SdmUml.Layout.Path.t()],
-          relations: [SdmUml.Layout.Path.t()]
+          relations: [SdmUml.Layout.Path.t()],
+          ports: [SdmUml.Layout.Port.t()]
+        }
+end
+
+defmodule SdmUml.Layout.Port do
+  @moduledoc """
+  An interface of a «component» in UML notation, in the coordinates of the
+  component's box.
+
+  A `:provided` interface (`kind`) is a ball on the left border, a
+  `:required` one a socket on the right border. `{x, y}` is where its stub
+  leaves the border; the stub runs horizontally to the circle of radius
+  `r` around `{cx, cy}`: a ball is the whole circle, a socket the half
+  that faces the component. `label` names the interface and how much it
+  holds, such as "HTTP API (17)". `node` is the id of the node inside the
+  component that holds the interface's content.
+  """
+
+  @enforce_keys [:node, :kind, :x, :y, :cx, :cy, :r, :label]
+  defstruct [:node, :kind, :x, :y, :cx, :cy, :r, :label]
+
+  @type t :: %__MODULE__{
+          node: String.t(),
+          kind: SdmUml.Node.interface_kind(),
+          x: integer(),
+          y: integer(),
+          cx: integer(),
+          cy: integer(),
+          r: pos_integer(),
+          label: SdmUml.Layout.Line.t()
         }
 end
 
@@ -67,7 +102,8 @@ defmodule SdmUml.Layout.Line do
   units, the text as drawn and, if it was shortened, the `full` text.
 
   `style` is `:stereotype`, `:name`, `:abstract_name` (italic),
-  `:member`, `:static_member` (underlined) or `:label` (of an edge).
+  `:member`, `:static_member` (underlined) or `:label` (of an edge or a
+  port).
   `element` is the map element of a member line.
   """
 

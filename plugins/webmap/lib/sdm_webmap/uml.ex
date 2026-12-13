@@ -178,6 +178,26 @@ defmodule SdmWebmap.Uml do
       "inner" => b.inner && [b.inner.x, b.inner.y, b.inner.w, b.inner.h, b.inner.scale],
       "layers" => b.layers
     }
+    |> with_ports(b.ports, ctx)
+  end
+
+  # Only root components have ports; other boxes leave the key out.
+  defp with_ports(json, [], _ctx), do: json
+
+  defp with_ports(json, ports, ctx) do
+    Map.put(
+      json,
+      "ports",
+      for p <- ports do
+        %{
+          "kind" => Atom.to_string(p.kind),
+          "h" => ctx.hashes[p.node],
+          "at" => [p.x, p.y],
+          "circle" => [p.cx, p.cy, p.r],
+          "label" => line_json(p.label, ctx.numbers)
+        }
+      end
+    )
   end
 
   defp line_json(%Line{} = l, numbers),
