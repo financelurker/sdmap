@@ -203,7 +203,7 @@ defmodule SdmCoreTest do
     end
   end
 
-  test "the map records each configured analyzer with its version and status", %{tmp_dir: dir} do
+  test "the map records every analyzer with its version and status", %{tmp_dir: dir} do
     config =
       write_config(dir, %{
         "analyzers" => [
@@ -220,14 +220,62 @@ defmodule SdmCoreTest do
     version = :sdm_core |> Application.spec(:vsn) |> List.to_string()
 
     assert report.map["analyzers"] == [
+             %{"type" => "auto", "version" => version, "status" => "not_applicable"},
              %{"type" => "crashing", "version" => version, "status" => "failed"},
              %{"type" => "dependent", "version" => version, "status" => "skipped"},
+             %{"type" => "enricher", "version" => version, "status" => "not_applicable"},
              %{"type" => "fake", "version" => version, "status" => "excluded"},
              %{"type" => "leveled", "version" => version, "status" => "ran"}
            ]
 
-    assert Enum.any?(report.diagnostics, &(&1.message =~ "not configured or are disabled"))
+    assert Enum.any?(
+             report.diagnostics,
+             &(&1.message =~ "requires the analyzers fake, which did not run")
+           )
+
     refute File.read!(Path.join(dir, "out/internal/elements.txt")) =~ "class"
+  end
+
+  test "an analyzer that is not listed runs when it applies, after what it requires", %{
+    tmp_dir: dir
+  } do
+    config = write_config(dir, %{"analyzers" => [%{"type" => "fake"}]})
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    status = Map.new(report.map["analyzers"], &{&1["type"], &1["status"]})
+    assert status["fake"] == "ran"
+    assert status["auto"] == "ran"
+    assert status["enricher"] == "not_applicable"
+
+    classes = for e <- report.map["elements"], e["type"] == "class", do: e
+    assert classes != [] and Enum.all?(classes, &(&1["attributes"]["auto"] == true))
+  end
+
+  test "an excluded analyzer does not run, even if it applies", %{tmp_dir: dir} do
+    config =
+      write_config(dir, %{
+        "analyzers" => [%{"type" => "fake"}, %{"type" => "auto", "enabled" => false}]
+      })
+
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    assert %{"type" => "auto", "status" => "excluded"} in Enum.map(
+             report.map["analyzers"],
+             &Map.delete(&1, "version")
+           )
+
+    refute Enum.any?(report.map["elements"], &Map.has_key?(&1["attributes"], "auto"))
+  end
+
+  test "without listed analyzers, only those that apply run", %{tmp_dir: dir} do
+    config = write_config(dir, %{"analyzers" => []})
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    assert Enum.all?(report.map["analyzers"], &(&1["status"] == "not_applicable"))
+    assert report.map["elements"] == []
   end
 
   test "an analyzer whose requirement is missing is skipped", %{tmp_dir: dir} do

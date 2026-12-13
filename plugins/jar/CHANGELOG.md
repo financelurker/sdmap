@@ -36,3 +36,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Defensive in-memory ZIP reader with limits against oversized archives and
   decompression bombs, and a class file parser that reports malformed input
   instead of failing.
+- The analyzer applies when there is a source of type `jar`, so it starts
+  without being listed in the configuration.

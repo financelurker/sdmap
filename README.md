@@ -63,7 +63,6 @@ your build produced:
     {"id": "app", "type": "jar", "mode": "refreshed", "visibility": "internal",
      "options": {"path": "target/my-app.jar"}}
   ],
-  "analyzers": [{"type": "jar"}, {"type": "spring"}],
   "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
 }
 ```
@@ -97,10 +96,18 @@ To get the map itself as one JSON document, in the form of the
 
 It writes `sdm/json/map.json`.
 
+Analyzers start on their own when they apply: `jar` for a JAR source,
+then `spring` if the JAR contains Spring, and so on. The map lists every
+analyzer with its version and whether it ran. To keep one from running,
+or to give it options, add it to `analyzers`:
+
+```json
+"analyzers": [{"type": "spring", "enabled": false}]
+```
+
 If your product bundles modules that are SDM projects of their own, name
-their `map.json` as sources of type `sdm_map` and add the analyzer
-`sdm_map`: the bundled libraries then refer to the modules' maps, or contain
-their elements. See [`plugins/sdm_map`](plugins/sdm_map/).
+their `map.json` as sources of type `sdm_map`: the bundled libraries then
+refer to the modules' maps, or contain their elements. See [`plugins/sdm_map`](plugins/sdm_map/).
 
 With the container image, mount the folder that holds `sdm.json` at `/work`:
 

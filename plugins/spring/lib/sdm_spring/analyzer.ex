@@ -99,6 +99,33 @@ defmodule SdmSpring.Analyzer do
   @impl true
   def requires, do: ["jar"]
 
+  @doc """
+  Applies if the `jar` analyzer found Spring: an artifact with a Spring Boot
+  version, a bundled Spring library, or a class annotated with an
+  annotation from `org.springframework`.
+  """
+  @impl true
+  def applies?(input) do
+    Enum.any?(input.elements, fn
+      %{type: "artifact", attributes: %{"spring_boot_version" => v}} when is_binary(v) ->
+        true
+
+      %{type: "library"} = library ->
+        spring_library?(library)
+
+      %{type: "class", attributes: %{"annotations" => annotations}} ->
+        spring_annotation?(annotations)
+
+      _ ->
+        false
+    end)
+  end
+
+  defp spring_annotation?(annotations) when is_list(annotations),
+    do: Enum.any?(annotations, &match?(%{"type" => "org.springframework." <> _}, &1))
+
+  defp spring_annotation?(_), do: false
+
   @impl true
   def validate_options(options) do
     errors =

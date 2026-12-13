@@ -65,6 +65,29 @@ defmodule SdmSpring.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  test "applies when the jar analyzer found Spring" do
+    assert Analyzer.applies?(input())
+
+    plain = Element.new("artifact", "app", "plain.jar")
+
+    plain_class =
+      Element.new("class", "app", "a.B",
+        attributes: %{"annotations" => [%{"type" => "jakarta.Foo", "values" => %{}}]}
+      )
+
+    refute Analyzer.applies?(input(fixture(), [plain, plain_class]))
+
+    annotated =
+      put_in(plain_class.attributes["annotations"], [
+        %{"type" => "org.springframework.stereotype.Service", "values" => %{}}
+      ])
+
+    assert Analyzer.applies?(input(fixture(), [plain, annotated]))
+
+    boot = %{plain | attributes: %{"spring_boot_version" => "3.3.0"}}
+    assert Analyzer.applies?(input(fixture(), [boot]))
+  end
+
   test "finds endpoints from class and method mappings, linked to their handlers" do
     c = analyze(input())
 
