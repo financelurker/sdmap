@@ -39,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stroke opacity, so the browser lays out, paints and composites far less
   on each redraw; loaded diagrams wait for the redraw after the last move,
   the picture is not hit-tested while it moves, and box frames thousands of
-  times larger than the screen are cut to the drawn area. Edges and selection lines are cut to
+  times larger than the screen are cut to the drawn area. Edges with
+  neither end in the drawn area are left out. Edges and selection lines are cut to
   the drawn area, so that zooming deep into a diagram does not freeze the
   page drawing the dashes of edges millions of pixels long.
 - Package diagrams of more than 40 packages show as a grid without edges;
