@@ -39,8 +39,10 @@ defmodule SdmSpring.Beans do
   @doc """
   The stereotypes of a class, sorted: from Spring's stereotype annotations
   (directly, through the artifact's own annotations, or through Spring's
-  composed annotations listed in `SdmSpring.Java`), and `repository`
-  for interfaces that extend a Spring Data repository interface.
+  composed annotations listed in `SdmSpring.Java`), `repository`
+  for interfaces that extend a Spring Data repository interface, and
+  `xml_bean` for classes declared as beans in Spring XML files (also
+  `controller` if a bean's name is a URL path).
   """
   @spec stereotypes(Java.t(), SdmSdk.Element.t()) :: [String.t()]
   def stereotypes(java, class) do
@@ -54,7 +56,21 @@ defmodule SdmSpring.Beans do
         do: ["repository"],
         else: []
 
-    (from_annotations ++ data) |> Enum.uniq() |> Enum.sort()
+    xml =
+      case Map.get(java.xml_beans, class.key, []) do
+        [] -> []
+        beans -> ["xml_bean" | url_handler(beans)]
+      end
+
+    (from_annotations ++ data ++ xml) |> Enum.uniq() |> Enum.sort()
+  end
+
+  # A bean whose name is a URL path is a controller of Spring MVC's
+  # BeanNameUrlHandlerMapping.
+  defp url_handler(beans) do
+    if Enum.any?(beans, fn b -> Enum.any?(b.names, &String.starts_with?(&1, "/")) end),
+      do: ["controller"],
+      else: []
   end
 
   defp spring_data_repository?(name),
@@ -66,7 +82,8 @@ defmodule SdmSpring.Beans do
   The class names a bean gets injected: parameters of its constructor (the
   only one, or those annotated `@Autowired` or `@Inject`), fields and
   methods annotated `@Autowired`, `@Inject` or `@Resource`, and parameters
-  of its `@Bean` methods. Parameters and fields annotated `@Value` are
+  of its `@Bean` methods, and the classes of the beans its Spring XML
+  definitions refer to. Parameters and fields annotated `@Value` are
   configuration, not beans.
   """
   @spec injected_types(Java.t(), SdmSdk.Element.t()) :: [String.t()]
@@ -100,7 +117,14 @@ defmodule SdmSpring.Beans do
           not Java.has?(java, a, @value),
           do: f["type"]
 
-    (params ++ fields) |> Enum.uniq() |> Enum.sort()
+    xml =
+      for bean <- Map.get(java.xml_beans, class.key, []),
+          ref <- bean.refs,
+          type = java.xml_ids[ref],
+          type != nil,
+          do: type
+
+    (params ++ fields ++ xml) |> Enum.uniq() |> Enum.sort()
   end
 
   defp injection_point?(java, annotations),

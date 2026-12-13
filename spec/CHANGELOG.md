@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status (`ran`, `failed`, `skipped`, `excluded`, `not_applicable`), in the
   new required member `analyzers`. The configuration can disable an
   analyzer with `"enabled": false`.
+- The `spring` stereotype `xml_bean` for classes declared as beans in Spring
+  XML files.
 - The configuration's `analyzers` is optional: analyzers start on their own
   when they apply, and the map lists every analyzer SDM knew for the build.
 - Attribute `spring_boot_version` of `artifact` elements (from the JAR's

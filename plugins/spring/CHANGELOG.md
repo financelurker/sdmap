@@ -47,3 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   among classes that the `sdm_map` analyzer bundled from the maps of the
   artifact's modules, so a controller inherits mappings from an interface
   in a module.
+- WARs without Spring Boot: endpoints get the servlet path that `web.xml`
+  maps `DispatcherServlet` to (such as `/app`); beans declared in the Spring
+  XML files of the contexts (and their imports) get the stereotype
+  `xml_bean`, their references become `injects` links and their `${...}`
+  values `reads_config` links; beans named with a URL path declare `ANY`
+  endpoints served by `handleRequest`/`handleRequestInternal`. XML is read
+  with OTP's `xmerl_sax_parser`; files declaring entities are skipped with
+  the warning `skipped_xml`, external DTDs are never loaded.

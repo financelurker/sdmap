@@ -14,6 +14,13 @@ defmodule SdmSpring.Web do
   `@RequestMapping` paths. A mapping without HTTP method matches any; its
   endpoints use the method `ANY`.
 
+  Classes declared as beans in Spring XML under a URL path as name (Spring
+  MVC's `BeanNameUrlHandlerMapping`, for example `<bean name="/orders">`)
+  declare an endpoint `ANY` for that path, served by their
+  `handleRequest` or `handleRequestInternal` methods. All paths are
+  prefixed with the servlet path that `web.xml` maps Spring MVC to (see
+  `SdmSpring.War`).
+
   As in Spring, mappings are inherited: a controller's class-level
   `@RequestMapping` may sit on one of its interfaces or super classes, and
   a handler method's mapping on the method it implements or overrides
@@ -82,12 +89,12 @@ defmodule SdmSpring.Web do
           {http, path, produces, consumes} <- method_endpoints(java, annotations, base),
           do: {{http, path}, produces, consumes, method}
 
-    found
+    (found ++ url_handlers(java, classes))
     |> Enum.group_by(&elem(&1, 0))
     |> Enum.map(fn {{http, path}, group} ->
       %{
         http_method: http,
-        path: path,
+        path: join(java.prefix, path),
         produces: group |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
         consumes: group |> Enum.flat_map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort(),
         handlers:
@@ -95,6 +102,32 @@ defmodule SdmSpring.Web do
       }
     end)
     |> Enum.sort_by(&{&1.path, &1.http_method})
+  end
+
+  @url_handler_methods ["handleRequest", "handleRequestInternal"]
+
+  # Beans declared in XML whose name is a URL path (Spring MVC's
+  # BeanNameUrlHandlerMapping), served by the class's `handleRequest` or
+  # `handleRequestInternal` methods, its own or those of its nearest super
+  # class in the artifact that has them; the HTTP method is not known.
+  defp url_handlers(java, classes) do
+    for class <- classes,
+        bean <- Map.get(java.xml_beans, class.key, []),
+        name <- bean.names,
+        String.starts_with?(name, "/"),
+        method <- url_handler_methods(java, class),
+        do: {{"ANY", name}, [], [], method}
+  end
+
+  defp url_handler_methods(java, class) do
+    java
+    |> Java.super_classes(class)
+    |> Enum.find_value([], fn type ->
+      case Enum.filter(Java.methods(java, type), &(Java.method_name(&1) in @url_handler_methods)) do
+        [] -> nil
+        methods -> methods
+      end
+    end)
   end
 
   # The controller's handler methods, each with the annotations that map it:

@@ -62,7 +62,7 @@ defmodule SdmSpring.Analyzer do
 
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
-  alias SdmSpring.{Beans, Config, Java, Sql, Web, Yaml}
+  alias SdmSpring.{Beans, Config, Java, Sql, War, Web, Yaml}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -211,6 +211,7 @@ defmodule SdmSpring.Analyzer do
   ## Building
 
   defp build(java, archive) do
+    {java, war_warnings} = with_war(java, archive)
     {files, file_warnings} = files(archive)
     templates = for f <- files, String.starts_with?(f.path, "templates/"), do: template(java, f)
 
@@ -240,9 +241,28 @@ defmodule SdmSpring.Analyzer do
         file_warnings ++
           table_warnings ++
           render_warnings ++
-          summary_warnings(java, classes, endpoints) ++ config_warnings(java, files)
+          summary_warnings(java, classes, endpoints) ++
+          config_warnings(java, files) ++ war_warnings
     }
   end
+
+  # A WAR's servlet prefix and XML beans, from web.xml and the Spring XML
+  # files it names.
+  defp with_war(java, %{prefix: "WEB-INF/classes/"} = archive) do
+    war = War.read(archive.bytes, archive.entries, archive.loc)
+    beans = Enum.group_by(war.beans, & &1.class)
+
+    ids =
+      for b <- Enum.sort_by(war.beans, &{&1.file, &1.class}),
+          name <- List.wrap(b.id) ++ b.names,
+          reduce: %{} do
+        acc -> Map.put_new(acc, name, b.class)
+      end
+
+    {%{java | xml_beans: beans, xml_ids: ids, prefix: war.prefix}, war.diagnostics}
+  end
+
+  defp with_war(java, _archive), do: {java, []}
 
   ## What the artifact shows of Spring
 
@@ -566,7 +586,8 @@ defmodule SdmSpring.Analyzer do
         prefix -> Beans.bound_keys(class, prefix)
       end
 
-    own = Beans.value_keys(java, class) ++ bound
+    xml = for bean <- Map.get(java.xml_beans, class.key, []), key <- bean.keys, do: key
+    own = Enum.uniq(Beans.value_keys(java, class) ++ bound ++ xml)
 
     methods =
       for m <- Java.methods(java, class),

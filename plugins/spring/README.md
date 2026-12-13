@@ -19,14 +19,14 @@ What it finds:
 
 | Element or link | From |
 |---|---|
-| `http_endpoint`, `exposes` | `@Controller`/`@RestController` classes with `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, `@PatchMapping` |
-| `config_property`, `reads_config` | Keys (never values) in `application.properties`, `application-<profile>.properties` and their YAML forms (`.yml`, `.yaml`), also in `config/`; `@Value("${...}")`, `@ConfigurationProperties` |
+| `http_endpoint`, `exposes` | `@Controller`/`@RestController` classes with `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, `@PatchMapping`; in a WAR, beans declared in Spring XML with a URL path as name (`ANY`); all prefixed with the servlet path from `web.xml` |
+| `config_property`, `reads_config` | Keys (never values) in `application.properties`, `application-<profile>.properties` and their YAML forms (`.yml`, `.yaml`), also in `config/`; `@Value("${...}")`, `@ConfigurationProperties`, `${...}` in Spring XML bean definitions |
 | `db_table` | `CREATE TABLE` in `schema.sql` and `schema-<platform>.sql` files (H2, MySQL/MariaDB, PostgreSQL) |
 | `template` | Files below `templates/` |
 | `scheduled_job`, `schedules` | `@Scheduled` and `@Schedules` |
 | `resource_file` | All other files below the classpath root |
 | `component`, `represents` | Each class with a stereotype (a bean; custom stereotype annotations excepted): a component with `framework` `spring` and its `stereotypes`, which represents the class. In a view with shadowing, the bean stands for its class (see the spec's "Representation and views") |
-| `injects` | Constructor, `@Autowired`/`@Inject`/`@Resource` and `@Bean` parameter injection between the artifact's own classes |
+| `injects` | Constructor, `@Autowired`/`@Inject`/`@Resource` and `@Bean` parameter injection between the artifact's own classes; references between beans in Spring XML |
 | `renders` (heuristic) | A template's view name as a string constant in a controller method |
 | Layer `spring`, attribute `spring` | Stereotypes of classes (`@Component`, `@Service`, `@Repository`, `@Controller`, `@Configuration`, Spring Data repositories, ...) and roles of methods (`handler`, `scheduled`, `bean`) |
 
@@ -51,6 +51,14 @@ classes, as Spring does it, for example from interfaces generated from an
 OpenAPI description. If such an interface or base class lives in a module
 JAR whose map is bundled with `sdm_map` (`"include": "bundle"`), the
 analyzer finds it there too, and also injections of the module's beans.
+
+In a WAR without Spring Boot, the analyzer reads `WEB-INF/web.xml`: the
+URL pattern of the only `DispatcherServlet` mapping (such as `/app/*`)
+prefixes all endpoints, and the Spring XML files that the contexts load
+(`contextConfigLocation`, or Spring's defaults, and their `<import>`s)
+declare beans. XML is read with OTP's `xmerl_sax_parser`; a file that
+declares entities is skipped with a warning, and external DTDs are never
+loaded.
 
 Not covered yet: beans created only at runtime (auto-configuration,
 conditions), and files outside the classpath root of a WAR.
