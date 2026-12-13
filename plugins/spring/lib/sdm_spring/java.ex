@@ -10,9 +10,35 @@ defmodule SdmSpring.Java do
   artifact itself that is annotated with a Spring annotation counts as that
   annotation too (a meta-annotation, such as a custom `@Service`-like
   stereotype), through any number of levels.
+
+  Spring itself is not analyzed, so the meta-annotations of Spring's own
+  composed annotations that matter for Spring's view of a class come from a
+  fixed table (`spring_meta_annotations/0`): `@AutoConfiguration` and
+  `@SpringBootConfiguration` are configurations; JSR-330 `@Named`,
+  JSR-250 `@ManagedBean`, `@JsonComponent`, `@JacksonComponent` and
+  `@TestComponent` are components.
   """
 
   alias SdmSdk.Element
+
+  @configuration %{
+    "type" => "org.springframework.context.annotation.Configuration",
+    "values" => %{}
+  }
+  @component %{"type" => "org.springframework.stereotype.Component", "values" => %{}}
+
+  @spring_meta %{
+    "org.springframework.boot.autoconfigure.AutoConfiguration" => [@configuration],
+    "org.springframework.boot.SpringBootConfiguration" => [@configuration],
+    "org.springframework.boot.test.context.TestConfiguration" => [@configuration],
+    "jakarta.inject.Named" => [@component],
+    "javax.inject.Named" => [@component],
+    "jakarta.annotation.ManagedBean" => [@component],
+    "javax.annotation.ManagedBean" => [@component],
+    "org.springframework.boot.jackson.JsonComponent" => [@component],
+    "org.springframework.boot.jackson.JacksonComponent" => [@component],
+    "org.springframework.boot.test.context.TestComponent" => [@component]
+  }
 
   @enforce_keys [:artifact, :classes, :methods_of, :by_id]
   defstruct [:artifact, :classes, :methods_of, :by_id]
@@ -44,6 +70,13 @@ defmodule SdmSpring.Java do
     }
   end
 
+  @doc """
+  The table of Spring's own composed annotations and the annotations they
+  carry, by class name.
+  """
+  @spec spring_meta_annotations() :: %{String.t() => [map()]}
+  def spring_meta_annotations, do: @spring_meta
+
   @doc "The classes, sorted by name."
   @spec classes(t()) :: [Element.t()]
   def classes(java), do: java.classes |> Map.values() |> Enum.sort_by(& &1.key)
@@ -65,9 +98,10 @@ defmodule SdmSpring.Java do
 
   @doc """
   The annotations on `element` whose type is `type`, directly or through
-  meta-annotations of the artifact's own annotation classes. Each is
-  returned as found on the element (for a meta-annotation: the annotation
-  as declared on the annotation class).
+  meta-annotations of the artifact's own annotation classes and of Spring's
+  composed annotations. Each is returned as found on the element (for a
+  meta-annotation: the annotation as declared on the annotation class, or,
+  for Spring's own, without values).
   """
   @spec find(t(), [map()], String.t()) :: [map()]
   def find(java, annotations, type), do: find(java, annotations, type, %{})
@@ -83,6 +117,9 @@ defmodule SdmSpring.Java do
 
         class = java.classes[a["type"]] ->
           find(java, annotations(class), type, Map.put(seen, a["type"], true))
+
+        meta = @spring_meta[a["type"]] ->
+          find(java, meta, type, Map.put(seen, a["type"], true))
 
         true ->
           []
