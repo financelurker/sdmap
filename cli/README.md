@@ -12,7 +12,7 @@ Status: early development. Packaged as an escript, which needs Erlang/OTP
 
 ## Build
 
-Build from a full clone of the repository: `core/` and `plugins/…` next to
+Build from a full clone of the repository: `core/`, `libs/` and `plugins/…` next to
 this folder are path dependencies, so `cli/` alone does not build.
 
 ```sh
@@ -24,6 +24,15 @@ MIX_ENV=prod mix escript.build   # writes ./sdm
 
 Both Mix commands need `MIX_ENV=prod`; without it the second one checks the
 `dev` environment instead.
+
+Alternatively, build the container image from the repository root (see the
+[`Dockerfile`](../Dockerfile)); Alpine is the default base, and
+`--build-arg BASE=debian` selects Debian:
+
+```sh
+docker build -t sdm .
+docker run --rm -v "$PWD":/work sdm build
+```
 
 ## Commands
 

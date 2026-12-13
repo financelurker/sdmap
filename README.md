@@ -24,7 +24,7 @@ and packages down to classes and methods, with layers you can show and hide.
 
 Build the `sdm` command (needs the Erlang/OTP and Elixir versions in
 [`.tool-versions`](.tool-versions)) from a full clone of this repository. The
-CLI uses its sibling folders (`core/`, `plugins/…`) as path dependencies, so
+CLI uses its sibling folders (`core/`, `libs/`, `plugins/…`) as path dependencies, so
 building the `cli/` folder on its own fails with "the dependency is not
 available".
 
@@ -38,6 +38,14 @@ MIX_ENV=prod mix escript.build   # writes ./sdm
 
 Both Mix commands need `MIX_ENV=prod`. If a wrapper or container runs `mix`,
 it must see the whole repository and pass `MIX_ENV` through.
+
+Or build a container image instead, with Docker or Podman and no local
+Erlang or Elixir. Alpine is the default base; Debian is available too:
+
+```sh
+docker build -t sdm .                                  # Alpine
+docker build -t sdm:debian --build-arg BASE=debian .   # Debian
+```
 
 Next to your JAR, write `sdm.json`:
 
@@ -62,6 +70,17 @@ Then run:
 sdm acquire   # copies the JAR into the snapshot
 sdm build     # writes sdm/map/index.html; open it in a browser
 ```
+
+With the container image, mount the folder that holds `sdm.json` at `/work`:
+
+```sh
+docker run --rm -v "$PWD":/work sdm acquire
+docker run --rm -v "$PWD":/work sdm build
+```
+
+With Docker, add `--user "$(id -u):$(id -g)"` so that the files belong to
+you; rootless Podman does that already. Both images build byte-identical
+maps, which CI checks.
 
 See the [CLI](cli/README.md) and the [specification](spec/docs/README.md)
 for details.
@@ -92,7 +111,11 @@ all dependencies and vendored files.
 ## Development
 
 Install the versions in [`.tool-versions`](.tool-versions) (for example with
-`asdf` or `mise`), then work inside a project folder:
+`asdf` or `mise`), or use the build stage of the [`Dockerfile`](Dockerfile),
+which has them (`docker build --target build -t sdm-dev .`, then mount the
+whole repository, for example
+`docker run --rm -it -v "$PWD":/src -w /src/core sdm-dev mix test`). Work
+inside a project folder:
 
 ```sh
 cd core

@@ -115,6 +115,16 @@ jobs:
         run: mix deps.get --check-locked && mix escript.build
       - name: Build the map twice and compare
         run: .github/scripts/petclinic-map.sh cli/sdm petclinic/target/spring-petclinic-4.0.0-SNAPSHOT.jar petclinic-sdm
+      # The container images (Alpine, the default, and Debian) must build the
+      # same map from the same snapshot as the escript above.
+      - name: Build the container images
+        run: |
+          docker build -t sdm:alpine .
+          docker build -t sdm:debian --build-arg BASE=debian .
+      - name: Build the map in each container image and compare
+        run: |
+          .github/scripts/container-map.sh sdm:alpine petclinic-sdm petclinic-sdm-alpine
+          .github/scripts/container-map.sh sdm:debian petclinic-sdm petclinic-sdm-debian
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: petclinic-map
