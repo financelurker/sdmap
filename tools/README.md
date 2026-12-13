@@ -1,0 +1,21 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Repository tools (`sdm_tools`)
+
+Checks that keep the repository's license and dependency boundaries intact.
+CI runs them on every pull request. This project is not published.
+
+Run them from this folder; the optional argument is the repository root and
+defaults to `..`.
+
+| Task | Checks |
+|---|---|
+| `mix sdm.check.spdx` | Every source file carries the SPDX license identifier of its folder. |
+| `mix sdm.check.deps` | Projects depend on siblings only in the allowed direction, and never through Git or undeclared paths. |
+| `mix sdm.check.licenses` | Every fetched dependency comes from Hex under an allowed license. Run `mix deps.get` in each project first. |
+
+The folder-to-license mapping, the allowed dependency directions and the
+license allowlist live in `SdmTools.Layout`.

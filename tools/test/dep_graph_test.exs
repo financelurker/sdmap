@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmTools.DepGraphTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmTools.DepGraph
+
+  defp mix_exs(deps) do
+    """
+    defmodule X.MixProject do
+      defp deps, do: [#{deps}]
+      defp sdm_dep(dir, requirement) do
+        if System.get_env("SDM_HEX") == "1", do: requirement, else: [path: "../#{"#"}{dir}"]
+      end
+    end
+    """
+  end
+
+  test "allows the documented direction" do
+    sources = [
+      {"spec", mix_exs("")},
+      {"sdk", mix_exs(~s|{:sdm_spec, sdm_dep("spec", "~> 0.1")}|)},
+      {"core", mix_exs(~s|{:sdm_sdk, sdm_dep("sdk", "~> 0.1")}|)},
+      {"cli", mix_exs(~s|{:sdm_core, sdm_dep("core", "~> 0.1")}|)},
+      {"plugins/git", mix_exs(~s|{:sdm_sdk, sdm_dep("sdk", "~> 0.1")}|)}
+    ]
+
+    assert DepGraph.check_sources(sources) == []
+  end
+
+  test "rejects an Apache-2.0 project depending on an AGPL-3.0-only project" do
+    sources = [{"sdk", mix_exs(~s|{:sdm_core, sdm_dep("core", "~> 0.1")}|)}]
+    assert DepGraph.check_sources(sources) == [{"sdk", {:forbidden_dep, "core"}}]
+  end
+
+  test "rejects plugins depending on the core" do
+    sources = [{"plugins/git", mix_exs(~s|{:sdm_core, sdm_dep("core", "~> 0.1")}|)}]
+    assert DepGraph.check_sources(sources) == [{"plugins/git", {:forbidden_dep, "core"}}]
+  end
+
+  test "rejects dependencies that bypass sdm_dep/2" do
+    deps =
+      ~s|{:a, path: "../core"}, {:b, git: "https://x"}, {:c, github: "x/c"}, {:d, sdm_dep(d, "1")}|
+
+    assert DepGraph.check_sources([{"core", mix_exs(deps)}]) == [
+             {"core", :non_literal_sdm_dep},
+             {"core", {:literal_path, "../core"}},
+             {"core", {:scm_dep, :git}},
+             {"core", {:scm_dep, :github}}
+           ]
+  end
+
+  test "reports unknown projects and syntax errors" do
+    assert [{"web", :unknown_project}] = DepGraph.check_sources([{"web", mix_exs("")}])
+    assert [{"core", {:syntax_error, _}}] = DepGraph.check_sources([{"core", "defmodule X do"}])
+  end
+
+  property "the report does not depend on the order of the projects" do
+    sources = [
+      {"sdk", mix_exs(~s|{:sdm_core, sdm_dep("core", "~> 0.1")}|)},
+      {"spec", mix_exs(~s|{:sdm_sdk, sdm_dep("sdk", "~> 0.1")}|)},
+      {"web", mix_exs("")}
+    ]
+
+    expected = DepGraph.check_sources(sources)
+
+    check all(seed <- integer()) do
+      shuffled = Enum.sort_by(sources, &:erlang.phash2({&1, seed}))
+      assert DepGraph.check_sources(shuffled) == expected
+    end
+  end
+end

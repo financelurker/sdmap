@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmTools.LicensesTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmTools.Licenses
+
+  defp entry(dep, scm, licenses), do: %{project: "core", dep: dep, scm: scm, licenses: licenses}
+
+  test "parses mix.lock without evaluating it" do
+    lock = """
+    %{
+      "jason": {:hex, :jason, "1.4.5", "abc", [:mix], [], "hexpm", "def"},
+      "x": {:git, "https://example.com/x.git", "abc", []},
+    }
+    """
+
+    assert Licenses.parse_lock(lock) == {:ok, [{"jason", :hex}, {"x", :git}]}
+    assert Licenses.parse_lock("") == {:ok, []}
+    assert {:error, _} = Licenses.parse_lock("System.halt()")
+  end
+
+  test "accepts allowed licenses and reports everything else" do
+    entries = [
+      entry("ok", :hex, ["MIT"]),
+      entry("dual", :hex, ["Apache-2.0", "MIT"]),
+      entry("gpl", :hex, ["GPL-3.0-only"]),
+      entry("mixed", :hex, ["MIT", "LGPL-2.1-only"]),
+      entry("none", :hex, []),
+      entry("missing", :hex, :not_fetched),
+      entry("git", :git, :not_fetched)
+    ]
+
+    assert Licenses.check_entries(entries) == [
+             {"core", "git", {:not_hex, :git}},
+             {"core", "gpl", {:license, ["GPL-3.0-only"]}},
+             {"core", "missing", :not_fetched},
+             {"core", "mixed", {:license, ["MIT", "LGPL-2.1-only"]}},
+             {"core", "none", {:license, []}}
+           ]
+  end
+
+  @tag :tmp_dir
+  test "reads licenses from fetched Hex metadata", %{tmp_dir: dir} do
+    File.mkdir_p!(Path.join(dir, "core/deps/jason"))
+    File.write!(Path.join(dir, "core/mix.lock"), ~s|%{"jason": {:hex, :jason, "1.4.5"}}|)
+
+    File.write!(
+      Path.join(dir, "core/deps/jason/hex_metadata.config"),
+      ~s|{<<"licenses">>,[<<"Apache-2.0">>]}.\n|
+    )
+
+    assert Licenses.read_entries(dir, "core") ==
+             {:ok, [%{project: "core", dep: "jason", scm: :hex, licenses: ["Apache-2.0"]}]}
+  end
+
+  property "the report does not depend on the order of the entries" do
+    check all(
+            entries <-
+              list_of(
+                tuple(
+                  {string(:alphanumeric), member_of([:hex, :git]),
+                   member_of([["MIT"], ["GPL-3.0-only"], :not_fetched])}
+                ),
+                max_length: 20
+              ),
+            seed <- integer()
+          ) do
+      entries = Enum.map(entries, fn {d, s, l} -> entry(d, s, l) end)
+      shuffled = Enum.sort_by(entries, &:erlang.phash2({&1, seed}))
+      assert Licenses.check_entries(shuffled) == Licenses.check_entries(entries)
+    end
+  end
+end

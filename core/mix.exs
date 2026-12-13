@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCore.MixProject do
+  use Mix.Project
+
+  @version "0.0.0-dev"
+  @source_url "https://github.com/financelurker/software-documentation-map"
+
+  def project do
+    [
+      app: :sdm_core,
+      version: @version,
+      elixir: "~> 1.20",
+      start_permanent: Mix.env() == :prod,
+      deps: deps(),
+      description: "Core of Software Documentation Map: builds the map from a snapshot.",
+      package: package(),
+      docs: docs(),
+      source_url: @source_url,
+      dialyzer: [plt_local_path: "priv/plts", plt_core_path: "priv/plts"]
+    ]
+  end
+
+  def application do
+    [extra_applications: [:logger]]
+  end
+
+  defp deps do
+    [
+      {:sdm_spec, sdm_dep("spec", "~> 0.0.0-dev")},
+      {:sdm_sdk, sdm_dep("sdk", "~> 0.0.0-dev")},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false}
+    ]
+  end
+
+  # Sibling projects in this repository are path dependencies during
+  # development. Set SDM_HEX=1 to resolve them from Hex instead, which is
+  # required when publishing, because Hex packages cannot depend on paths.
+  defp sdm_dep(dir, requirement) do
+    if System.get_env("SDM_HEX") == "1", do: requirement, else: [path: "../#{dir}"]
+  end
+
+  defp package do
+    [
+      licenses: ["AGPL-3.0-only"],
+      links: %{"GitHub" => @source_url},
+      files: ~w(lib mix.exs README.md CHANGELOG.md LICENSES)
+    ]
+  end
+
+  defp docs do
+    [main: "readme", extras: ["README.md", "CHANGELOG.md"]]
+  end
+end

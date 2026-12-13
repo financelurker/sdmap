@@ -1,0 +1,9 @@
+_build/
+deps/
+cover/
+doc/
+**/priv/plts/
+*.ez
+erl_crash.dump
+.elixir_ls/
+tmp/
