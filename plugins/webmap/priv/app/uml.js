@@ -26,6 +26,11 @@
   var TEXT_FULL_PX = 8;
   var INNER_PX = 1.2;
   var INNER_FULL_PX = 2.5;
+  // An inner diagram also shows once its area is this wide on screen, even
+  // while its text is still far too small to read, so that zooming into a
+  // large box shows its contents early.
+  var INNER_BOX_PX = 60;
+  var INNER_BOX_FULL_PX = 160;
   var LABEL_PX = 11;
   var HEADER_FADE_PX = 60;
   var HEADER_GONE_PX = 140;
@@ -38,13 +43,17 @@
   var OVERSCAN = 0.5;
   // A redraw is due once the zoom has changed by this factor since the
   // last one, or the screen has left the drawn area.
-  var LOD_STEP = 1.25;
+  var LOD_STEP = 1.6;
   // After the last move, one redraw at the exact zoom.
   var IDLE_MS = 150;
   // Inner diagrams start loading a little before they are drawn, while at
   // most this share of MAX_DIAGRAMS is in memory.
-  var PREFETCH_PX = INNER_PX * 0.4;
+  var PREFETCH_SHARE_OF_THRESHOLD = 0.4;
   var PREFETCH_SHARE = 0.75;
+  // Prefetching only pays when the camera closes in on a few boxes. When
+  // more boxes than this are near, as over a long row of packages, none is
+  // prefetched and diagrams load once they are drawn.
+  var PREFETCH_MAX_NEAR = 12;
 
   var data = null;
   var metrics = null;
@@ -64,6 +73,8 @@
   var positions = {};
   var drawnBoxes = 0;
   var drawnEdges = 0;
+  var wanted = [];
+  var near = [];
   var drawn = null;
   var dirty = true;
   var idleTimer = null;
@@ -189,7 +200,7 @@
   // ---- Camera ----
 
   function size() {
-    var r = svg.getBoundingClientRect();
+    var r = svg.parentNode.getBoundingClientRect();
     return { w: Math.max(r.width, 1), h: Math.max(r.height, 1) };
   }
 
@@ -248,11 +259,13 @@
 
   // ---- Rendering ----
 
+  // Between redraws the browser only moves and scales the picture it has
+  // already rasterized (a CSS transform on the SVG element, which it
+  // composites without painting again); a redraw then sets the camera in
+  // the SVG itself.
   function render(now) {
-    var t = "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")";
-    viewport.setAttribute("transform", t);
-    overlay.setAttribute("transform", t);
     if (now) { draw(); return; }
+    follow();
     clearTimeout(idleTimer);
     idleTimer = setTimeout(function () { idleTimer = null; draw(); }, IDLE_MS);
     if (!dirty && covered()) return;
@@ -274,6 +287,13 @@
 
   // Draws everything in view. A box at level scale s (world units per
   // box unit) at world offset (ox, oy) has its rect at ox + x * s, ...
+  function follow() {
+    if (!drawn) return;
+    var r = cam.k / drawn.k;
+    var tx = (drawn.cx - cam.x) * cam.k, ty = (drawn.cy - cam.y) * cam.k;
+    svg.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + r + ")";
+  }
+
   // Whether the last redraw still serves the camera.
   function covered() {
     if (!drawn) return false;
@@ -297,9 +317,20 @@
     var s = size();
     var w = s.w / cam.k, h = s.h / cam.k;
     var view = { x: cam.x - w * OVERSCAN, y: cam.y - h * OVERSCAN, w: w * (1 + 2 * OVERSCAN), h: h * (1 + 2 * OVERSCAN) };
-    drawn = { x: view.x, y: view.y, w: view.w, h: view.h, k: cam.k };
+    drawn = { x: view.x, y: view.y, w: view.w, h: view.h, k: cam.k, cx: cam.x, cy: cam.y };
+    var t = "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")";
+    viewport.setAttribute("transform", t);
+    overlay.setAttribute("transform", t);
+    svg.style.transform = "";
+    near = [];
     data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
+    if (near.length <= PREFETCH_MAX_NEAR) near.forEach(prefetch);
+    // Loads start after the frame, so that making room for them cannot drop
+    // a diagram that this frame still draws.
     evict();
+    var wants = wanted;
+    wanted = [];
+    wants.forEach(load);
     drawSelection();
     status.hidden = loadingCount === 0;
     status.textContent = loadingCount ? "Loading " + loadingCount + " diagram" + (loadingCount > 1 ? "s" : "") + "…" : "";
@@ -342,18 +373,27 @@
       var i = b.inner;
       var innerS = s / i[4];
       var innerPx = metrics.font_size * innerS * cam.k;
-      if (innerPx >= INNER_PX) {
+      // The inner area is i[2] / i[4] box units wide.
+      var innerWidthPx = i[2] * innerS * cam.k;
+      var shown = Math.max(fade(innerPx, INNER_PX, INNER_FULL_PX), fade(innerWidthPx, INNER_BOX_PX, INNER_BOX_FULL_PX));
+      var closeness = Math.max(innerPx / INNER_PX, innerWidthPx / INNER_BOX_PX);
+      if (shown > 0) {
         var d = diagrams[b.h];
-        if (!d) { load(b.h); return; }
+        if (!d) {
+          // Shows that something is on its way.
+          el("rect", { x: i[0], y: i[1], width: i[2] / i[4], height: i[3] / i[4], "class": "pending" }, g);
+          wanted.push(b.h);
+          return;
+        }
         d.used = frame;
-        var ig = el("g", { transform: "translate(" + i[0] + "," + i[1] + ") scale(" + (1 / i[4]) + ")", "class": "inner", opacity: fade(innerPx, INNER_PX, INNER_FULL_PX) }, g);
+        var ig = el("g", { transform: "translate(" + i[0] + "," + i[1] + ") scale(" + (1 / i[4]) + ")", "class": "inner", opacity: Math.max(shown, 0.35) }, g);
         var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
         d.data.paths.forEach(function (p) {
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, ig, innerPx >= TEXT_PX); }
         });
         d.data.boxes.forEach(function (c) { drawBox(c, ox2, oy2, innerS, ig, view, here); });
-      } else if (innerPx >= PREFETCH_PX) {
-        prefetch(b.h);
+      } else if (closeness >= PREFETCH_SHARE_OF_THRESHOLD) {
+        near.push(b.h);
       }
     }
   }
@@ -361,7 +401,7 @@
   // Loads an inner diagram that is about to be drawn, while there is room.
   function prefetch(h) {
     if (diagrams[h]) { diagrams[h].used = frame; return; }
-    if (diagramCount + loadingCount + queue.length < MAX_DIAGRAMS * PREFETCH_SHARE) load(h);
+    if (diagramCount + loadingCount + queue.length + wanted.length < MAX_DIAGRAMS * PREFETCH_SHARE) wanted.push(h);
   }
 
   // Whether an edge (with its label) lies in view and is longer than a
@@ -440,6 +480,11 @@
   function load(h) {
     if (diagrams[h] || loading[h] || failed[h]) return;
     if (loadingCount >= MAX_LOADING) { if (queue.indexOf(h) < 0) queue.push(h); return; }
+    // Make room first. If every loaded diagram is drawn now, only a load
+    // that a flight waits for goes ahead; the others are asked for again
+    // by a later frame.
+    evict(loadingCount + 1);
+    if (diagramCount + loadingCount >= MAX_DIAGRAMS && !waiting[h]) return;
     loading[h] = true;
     loadingCount++;
     var script = document.createElement("script");
@@ -462,15 +507,18 @@
   function received(h, d) {
     if (!diagrams[h]) diagramCount++;
     diagrams[h] = { data: d, used: frame };
+    evict();
     if (keep()) renderPanel();
   }
 
   // Drops the diagrams used longest ago, never those drawn now.
-  function evict() {
-    if (diagramCount <= MAX_DIAGRAMS) return;
+  // Keeps room for `room` more diagrams (none by default).
+  function evict(room) {
+    var limit = MAX_DIAGRAMS - (room || 0);
+    if (diagramCount <= limit) return;
     var old = Object.keys(diagrams).filter(function (h) { return diagrams[h].used < frame; });
     old.sort(function (a, b) { return diagrams[a].used - diagrams[b].used; });
-    for (var i = 0; i < old.length && diagramCount > MAX_DIAGRAMS; i++) {
+    for (var i = 0; i < old.length && diagramCount > limit; i++) {
       delete diagrams[old[i]];
       diagramCount--;
     }
@@ -533,7 +581,7 @@
     var drag = null;
     svg.addEventListener("wheel", function (e) {
       e.preventDefault();
-      var r = svg.getBoundingClientRect();
+      var r = svg.parentNode.getBoundingClientRect();
       zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
     }, { passive: false });
     svg.addEventListener("pointerdown", function (e) {

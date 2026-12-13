@@ -203,11 +203,37 @@ test.describe("large", () => {
     const errors = await open(page, "large");
     const nodes = () => page.evaluate(() => document.querySelectorAll("#uml *").length);
 
-    // The start shows the outer boxes and loads nothing else.
-    expect(await page.evaluate(() => SDM_UML.stats().diagrams)).toBeLessThanOrEqual(1);
-    expect(await nodes()).toBeLessThan(200);
+    // The start shows the outer boxes and the diagrams right inside them,
+    // a handful out of 402.
+    expect(await page.evaluate(() => SDM_UML.stats().diagrams)).toBeLessThanOrEqual(3);
+    expect(await nodes()).toBeLessThan(MAX_SVG_NODES);
+
+    // Zoomed in on the long row of packages until each is a small labelled
+    // box, nothing more is loaded: the packages are too small to show their
+    // classes, and there are far too many to fetch ahead.
+    await page.mouse.move(520, 470);
+    for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(30); }
+    await settle(page);
+    const row = await page.evaluate(() => SDM_UML.stats());
+    expect(row.camera.k, "zoomed in").toBeGreaterThan(0.2);
+    expect(row.diagrams, "diagrams over the row of packages").toBeLessThanOrEqual(3);
+    await shot(page, "large", "0-row");
 
     const count = await loadSearch(page);
+
+    // Fitted to the package diagram, the packages already show their
+    // classes as boxes, long before any text is readable.
+    const code = await page.evaluate(() => {
+      const ix = SDM_UML.searchIndex();
+      const n = ix.entries.findIndex((e) => e[1] === "package");
+      return ix.paths[ix.entries[n][3]].slice(0, 2);
+    });
+    await page.evaluate((path) => new Promise((done) => SDM_UML.flyTo(path, null, done)), code);
+    await settle(page);
+    expect(await page.evaluate(() => SDM_UML.stats().boxes), "boxes shown in the package diagram").toBeGreaterThan(400);
+    await expectClean(page, "package diagram");
+    await shot(page, "large", "0-packages");
+
     let most = { diagrams: 0, loading: 0, boxes: 0, nodes: 0 };
     let i = 0;
     for (const n of sample(150, count)) {
