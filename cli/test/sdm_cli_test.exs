@@ -33,7 +33,7 @@ defmodule SdmCliTest do
         "default" => "confidential"
       },
       "sources" => [source],
-      "analyzers" => [%{"type" => "jar"}],
+      "analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}],
       "outputs" => [%{"type" => "webmap", "path" => "sdm/map", "max_visibility" => "internal"}]
     }
 

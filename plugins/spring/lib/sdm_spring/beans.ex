@@ -1,0 +1,213 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.Beans do
+  @moduledoc """
+  Spring beans: stereotypes, dependency injection, `@Bean` methods,
+  scheduled methods and the configuration keys that code reads.
+
+  Only what the bytecode shows is used: annotations, field and parameter
+  types. Beans that only exist at runtime (auto-configuration, component
+  scanning of other JARs, conditions) are not resolved.
+  """
+
+  alias SdmSpring.{Config, Java}
+
+  @stereotypes [
+    {"org.springframework.boot.autoconfigure.SpringBootApplication", "application"},
+    {"org.springframework.context.annotation.Configuration", "configuration"},
+    {"org.springframework.stereotype.Component", "component"},
+    {"org.springframework.stereotype.Service", "service"},
+    {"org.springframework.stereotype.Repository", "repository"},
+    {"org.springframework.stereotype.Controller", "controller"},
+    {"org.springframework.web.bind.annotation.RestController", "rest_controller"},
+    {"org.springframework.web.bind.annotation.ControllerAdvice", "controller_advice"},
+    {"org.springframework.web.bind.annotation.RestControllerAdvice", "controller_advice"},
+    {"org.springframework.boot.context.properties.ConfigurationProperties",
+     "configuration_properties"}
+  ]
+
+  @autowired "org.springframework.beans.factory.annotation.Autowired"
+  @inject ["jakarta.inject.Inject", "javax.inject.Inject"]
+  @resource ["jakarta.annotation.Resource", "javax.annotation.Resource"]
+  @value "org.springframework.beans.factory.annotation.Value"
+  @bean "org.springframework.context.annotation.Bean"
+  @configuration_properties "org.springframework.boot.context.properties.ConfigurationProperties"
+  @scheduled "org.springframework.scheduling.annotation.Scheduled"
+  @schedules "org.springframework.scheduling.annotation.Schedules"
+
+  @doc """
+  The stereotypes of a class, sorted: from Spring's stereotype annotations
+  (directly or through the artifact's own annotations), and `repository`
+  for interfaces that extend a Spring Data repository interface.
+  """
+  @spec stereotypes(Java.t(), SdmSdk.Element.t()) :: [String.t()]
+  def stereotypes(java, class) do
+    annotations = Java.annotations(class)
+
+    from_annotations =
+      for {type, name} <- @stereotypes, Java.has?(java, annotations, type), do: name
+
+    data =
+      if Enum.any?(Map.get(class.attributes, "interfaces", []), &spring_data_repository?/1),
+        do: ["repository"],
+        else: []
+
+    (from_annotations ++ data) |> Enum.uniq() |> Enum.sort()
+  end
+
+  defp spring_data_repository?(name),
+    do:
+      String.starts_with?(name, "org.springframework.data.") and
+        String.ends_with?(name, "Repository")
+
+  @doc """
+  The class names a bean gets injected: parameters of its constructor (the
+  only one, or those annotated `@Autowired` or `@Inject`), fields and
+  methods annotated `@Autowired`, `@Inject` or `@Resource`, and parameters
+  of its `@Bean` methods. Parameters and fields annotated `@Value` are
+  configuration, not beans.
+  """
+  @spec injected_types(Java.t(), SdmSdk.Element.t()) :: [String.t()]
+  def injected_types(java, class) do
+    methods = Java.methods(java, class)
+    constructors = Enum.filter(methods, &(Java.method_name(&1) == "<init>"))
+
+    injecting_constructors =
+      case constructors do
+        [one] -> [one]
+        many -> Enum.filter(many, &injection_point?(java, Java.annotations(&1)))
+      end
+
+    injecting_methods =
+      Enum.filter(methods, fn m ->
+        Java.method_name(m) != "<init>" and
+          (injection_point?(java, Java.annotations(m)) or
+             Java.has?(java, Java.annotations(m), @bean))
+      end)
+
+    params =
+      for m <- injecting_constructors ++ injecting_methods,
+          {type, annotations} <- parameters(m),
+          not Java.has?(java, annotations, @value),
+          do: type
+
+    fields =
+      for f <- Map.get(class.attributes, "fields", []),
+          a = Map.get(f, "annotations", []),
+          injection_point?(java, a) or Enum.any?(@resource, &Java.has?(java, a, &1)),
+          not Java.has?(java, a, @value),
+          do: f["type"]
+
+    (params ++ fields) |> Enum.uniq() |> Enum.sort()
+  end
+
+  defp injection_point?(java, annotations),
+    do: Enum.any?([@autowired | @inject], &Java.has?(java, annotations, &1))
+
+  defp parameters(method) do
+    types = Map.get(method.attributes, "parameters", [])
+    annotations = Map.get(method.attributes, "parameter_annotations", [])
+
+    Enum.zip(
+      types,
+      annotations ++ List.duplicate([], max(length(types) - length(annotations), 0))
+    )
+  end
+
+  @doc "Whether a method is a `@Bean` method."
+  @spec bean_method?(Java.t(), SdmSdk.Element.t()) :: boolean()
+  def bean_method?(java, method), do: Java.has?(java, Java.annotations(method), @bean)
+
+  @doc """
+  The configuration keys an element reads through `@Value`: on a class,
+  its fields; on a method, the method and its parameters.
+  """
+  @spec value_keys(Java.t(), SdmSdk.Element.t()) :: [String.t()]
+  def value_keys(java, %{type: "class"} = class) do
+    for f <- Map.get(class.attributes, "fields", []),
+        key <- value_keys_of(java, Map.get(f, "annotations", [])),
+        uniq: true,
+        do: key
+  end
+
+  def value_keys(java, %{type: "method"} = method) do
+    lists = [Java.annotations(method) | Enum.map(parameters(method), &elem(&1, 1))]
+
+    for list <- lists, key <- value_keys_of(java, list), uniq: true, do: key
+  end
+
+  defp value_keys_of(java, annotations) do
+    for a <- Java.find(java, annotations, @value),
+        expression <- Java.values(a, "value"),
+        is_binary(expression),
+        key <- Config.placeholder_keys(expression),
+        do: key
+  end
+
+  @doc """
+  The prefix of a `@ConfigurationProperties` annotation on the element, or
+  `nil`.
+  """
+  @spec properties_prefix(Java.t(), SdmSdk.Element.t()) :: String.t() | nil
+  def properties_prefix(java, element) do
+    case Java.find(java, Java.annotations(element), @configuration_properties) do
+      [a | _] -> Java.string(a, "prefix") || Java.string(a, "value")
+      [] -> nil
+    end
+  end
+
+  @doc """
+  The keys bound to the fields of a `@ConfigurationProperties` class with
+  the given prefix: one per instance field, in kebab case.
+  """
+  @spec bound_keys(SdmSdk.Element.t(), String.t()) :: [String.t()]
+  def bound_keys(class, prefix) do
+    for f <- Map.get(class.attributes, "fields", []),
+        "static" not in Map.get(f, "access", []),
+        uniq: true,
+        do: Config.property_key(prefix, f["name"])
+  end
+
+  @doc """
+  The `@Scheduled` annotations on a method (also inside `@Schedules`), as
+  attribute maps with the keys of the specification (`cron`, `zone`,
+  `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit`).
+  """
+  @spec schedules(Java.t(), SdmSdk.Element.t()) :: [map()]
+  def schedules(java, method) do
+    annotations = Java.annotations(method)
+
+    nested =
+      for container <- Java.find(java, annotations, @schedules),
+          a <- Java.values(container, "value"),
+          is_map(a),
+          do: a
+
+    for a <- Java.find(java, annotations, @scheduled) ++ nested, do: schedule(a)
+  end
+
+  defp schedule(a) do
+    values = Map.get(a, "values", %{})
+    pick = fn names -> Enum.find_value(names, &schedule_value(values[&1])) end
+
+    %{
+      "cron" => pick.(["cron"]),
+      "zone" => pick.(["zone"]),
+      "fixed_delay" => pick.(["fixedDelay", "fixedDelayString"]),
+      "fixed_rate" => pick.(["fixedRate", "fixedRateString"]),
+      "initial_delay" => pick.(["initialDelay", "initialDelayString"]),
+      "time_unit" => time_unit(values["timeUnit"])
+    }
+    |> Enum.reject(fn {_, v} -> is_nil(v) end)
+    |> Map.new()
+  end
+
+  # Spring's defaults (-1, "") mean "not set".
+  defp schedule_value(v) when is_integer(v) and v >= 0, do: v
+  defp schedule_value(v) when is_binary(v) and v != "", do: v
+  defp schedule_value(_v), do: nil
+
+  defp time_unit(%{"constant" => c}), do: c
+  defp time_unit(_value), do: nil
+end

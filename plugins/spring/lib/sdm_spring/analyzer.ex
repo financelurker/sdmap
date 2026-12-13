@@ -1,0 +1,521 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.Analyzer do
+  @moduledoc """
+  Analyzer `spring`: adds what a Spring (Boot) application offers to the
+  outside, and Spring's view of its classes, to the map of each artifact
+  the `jar` analyzer found.
+
+  It reads the Java elements of the map (classes, methods, annotations with
+  their values) and, through `SdmJavaArchive`, the files of the JAR below
+  its classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/`, or the JAR's
+  root). Nothing is executed.
+
+  New elements, each a child of the artifact:
+
+    * `http_endpoint` for each HTTP method and path that a controller
+      declares (see `SdmSpring.Web`), with `exposes` links from the handler
+      methods
+    * `config_property` for each key defined in `application.properties`
+      or `application-<profile>.properties` (also under `config/`), or read
+      by `@Value` or a `@ConfigurationProperties` class. Only keys are
+      recorded, never values.
+    * `db_table` for each table created by a schema file (`schema.sql` or
+      `schema-<platform>.sql`, in any folder)
+    * `template` for each file below `templates/`
+    * `scheduled_job` for each `@Scheduled` annotation, with a `schedules`
+      link to its method
+    * `resource_file` for every other file
+
+  New links: `injects` from a bean to the classes injected into it,
+  `reads_config` from classes and methods to the keys they read, and
+  `renders` from controller methods to templates whose view name appears
+  as a string constant in the method. `renders` is a heuristic and its
+  links carry the attribute `heuristic: true`.
+
+  Enrichments: Spring classes (stereotypes, Spring Data repositories) and
+  their handler, scheduled and `@Bean` methods get the layer `spring` and
+  an attribute `spring` with their `stereotypes` or `roles`.
+
+  ## Options
+
+  `max_entries`, `max_entry_size`, `max_total_size` and `max_ratio`
+  override the limits of `SdmJavaArchive.Zip`.
+  """
+
+  @behaviour SdmSdk.Analyzer
+
+  alias SdmJavaArchive.{ClassFile, Properties, Zip}
+  alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
+  alias SdmSpring.{Beans, Config, Java, Sql, Web}
+
+  @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
+  @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
+  @media_types %{
+    ".css" => "text/css",
+    ".eot" => "application/vnd.ms-fontobject",
+    ".gif" => "image/gif",
+    ".htm" => "text/html",
+    ".html" => "text/html",
+    ".ico" => "image/vnd.microsoft.icon",
+    ".jpeg" => "image/jpeg",
+    ".jpg" => "image/jpeg",
+    ".js" => "text/javascript",
+    ".json" => "application/json",
+    ".png" => "image/png",
+    ".properties" => "text/x-java-properties",
+    ".sql" => "application/sql",
+    ".svg" => "image/svg+xml",
+    ".ttf" => "font/ttf",
+    ".txt" => "text/plain",
+    ".woff" => "font/woff",
+    ".woff2" => "font/woff2",
+    ".xml" => "application/xml",
+    ".yaml" => "application/yaml",
+    ".yml" => "application/yaml"
+  }
+
+  @impl true
+  def type, do: "spring"
+
+  @impl true
+  def sdk_version, do: "0.1.0"
+
+  @impl true
+  def requires, do: ["jar"]
+
+  @impl true
+  def validate_options(options) do
+    errors =
+      for {key, value} <- Enum.sort(options),
+          error <- option_error(key, value),
+          do: error
+
+    if errors == [], do: :ok, else: {:error, errors}
+  end
+
+  defp option_error(key, value) when key in @limit_keys do
+    if is_integer(value) and value > 0, do: [], else: [{"/" <> key, "must be a positive integer"}]
+  end
+
+  defp option_error(key, _value), do: [{"/" <> key, "is not an option of the spring analyzer"}]
+
+  @impl true
+  def analyze(input) do
+    limits =
+      Map.merge(
+        Zip.default_limits(),
+        Map.new(input.options, fn {k, v} -> {String.to_existing_atom(k), v} end)
+      )
+
+    artifacts =
+      for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
+
+    results =
+      for source <- input.sources,
+          source.type == "jar",
+          artifact = artifacts[source.id],
+          artifact != nil do
+        java = Java.index(artifact, input.elements)
+        analyze_artifact(java, input.read, limits)
+      end
+
+    {:ok,
+     %Contribution{
+       elements: Enum.flat_map(results, & &1.elements),
+       links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
+       enrichments: Enum.flat_map(results, & &1.enrichments),
+       diagnostics: Enum.flat_map(results, & &1.diagnostics)
+     }}
+  end
+
+  defp analyze_artifact(java, read, limits) do
+    source = java.artifact.source
+    loc = %{"source" => source, "item" => "artifact"}
+
+    with {:ok, bytes} <- read.(source, "artifact"),
+         {:ok, entries, _problems} <- zip_entries(bytes, limits, loc) do
+      archive = %{
+        bytes: bytes,
+        entries: entries,
+        prefix: classpath_root(java.artifact),
+        loc: loc
+      }
+
+      build(java, archive)
+    else
+      {:error, %Diagnostic{} = d} -> %{elements: [], links: [], enrichments: [], diagnostics: [d]}
+    end
+  end
+
+  defp zip_entries(bytes, limits, loc) do
+    case Zip.entries(bytes, limits) do
+      {:ok, entries, problems} ->
+        {:ok, entries, problems}
+
+      {:error, reason} ->
+        {:error, Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", loc)}
+    end
+  end
+
+  defp classpath_root(artifact) do
+    case artifact.attributes["layout"] do
+      "spring-boot" -> "BOOT-INF/classes/"
+      "war" -> "WEB-INF/classes/"
+      _ -> ""
+    end
+  end
+
+  ## Building
+
+  defp build(java, archive) do
+    {files, file_warnings} = files(archive)
+    templates = for f <- files, String.starts_with?(f.path, "templates/"), do: template(java, f)
+
+    resources =
+      for f <- files, not String.starts_with?(f.path, "templates/"), do: resource(java, f)
+
+    {tables, table_warnings} = tables(java, files)
+
+    classes = Java.classes(java)
+    endpoints = endpoints(java, classes)
+    {jobs, job_links} = jobs(java, classes)
+    {properties, config_links} = config(java, classes, files)
+    injects = injects(java, classes)
+    {renders, render_warnings} = renders(java, archive, classes, templates)
+
+    %{
+      elements:
+        templates ++
+          resources ++ tables ++ Enum.map(endpoints, &elem(&1, 0)) ++ jobs ++ properties,
+      links:
+        Enum.flat_map(endpoints, &elem(&1, 1)) ++ job_links ++ config_links ++ injects ++ renders,
+      enrichments: enrichments(java, classes),
+      diagnostics: file_warnings ++ table_warnings ++ render_warnings
+    }
+  end
+
+  # The files below the classpath root, without class files and Maven
+  # metadata, each with its path relative to the root and its content.
+  defp files(archive) do
+    found =
+      for e <- archive.entries,
+          String.starts_with?(e.name, archive.prefix),
+          path = String.replace_prefix(e.name, archive.prefix, ""),
+          own_file?(path, archive.prefix) do
+        case Zip.read(archive.bytes, e) do
+          {:ok, content} ->
+            {:ok, %{path: path, entry: e.name, content: content}}
+
+          {:error, reason} ->
+            {:error, warning(:skipped_entry, "skipped an entry: #{reason}", archive, e.name)}
+        end
+      end
+
+    {for({:ok, f} <- found, do: f), for({:error, d} <- found, do: d)}
+  end
+
+  defp own_file?(path, prefix) do
+    not String.ends_with?(path, ".class") and
+      not String.starts_with?(path, "META-INF/maven/") and
+      path != "META-INF/MANIFEST.MF" and
+      (prefix != "" or not String.starts_with?(path, ["BOOT-INF/", "WEB-INF/"]))
+  end
+
+  defp warning(code, message, archive, entry),
+    do: Diagnostic.warning(code, message, Map.put(archive.loc, "entry", entry))
+
+  defp file_attributes(f) do
+    compact(%{
+      "path" => f.entry,
+      "size" => byte_size(f.content),
+      "sha256" => SdmSpec.Id.digest(f.content),
+      "media_type" => @media_types[f.path |> Path.extname() |> String.downcase()]
+    })
+  end
+
+  defp template(java, f) do
+    view = f.path |> String.replace_prefix("templates/", "") |> Path.rootname()
+
+    Element.new("template", java.artifact.source, f.path,
+      name: view,
+      parent: java.artifact.id,
+      layers: ["templates"],
+      attributes: Map.put(file_attributes(f), "view_name", view)
+    )
+  end
+
+  defp resource(java, f) do
+    Element.new("resource_file", java.artifact.source, f.path,
+      name: f.path,
+      parent: java.artifact.id,
+      layers: ["resources"],
+      attributes: file_attributes(f)
+    )
+  end
+
+  ## Database tables
+
+  defp tables(java, files) do
+    found =
+      for f <- files, Regex.match?(@schema_file, f.path), table <- Sql.tables(f.content) do
+        qualified = if table.schema, do: table.schema <> "." <> table.name, else: table.name
+        {f, qualified, table}
+      end
+
+    # The same table created twice in one file keeps its first definition.
+    {unique, dups} =
+      found
+      |> Enum.group_by(fn {f, q, _} -> {f.path, q} end)
+      |> Enum.sort()
+      |> Enum.map(fn {_, [first | rest]} -> {first, rest} end)
+      |> Enum.unzip()
+
+    warnings =
+      for {f, q, _} <- List.flatten(dups) do
+        Diagnostic.warning(:duplicate_table, "the table #{q} is created more than once", %{
+          "source" => java.artifact.source,
+          "item" => "artifact",
+          "entry" => f.entry
+        })
+      end
+
+    elements =
+      for {f, q, t} <- unique do
+        Element.new("db_table", java.artifact.source, f.path <> "#" <> q,
+          name: q,
+          parent: java.artifact.id,
+          layers: ["database"],
+          attributes:
+            compact(%{
+              "schema_file" => f.entry,
+              "schema" => t.schema,
+              "columns" => Enum.map(t.columns, &%{"name" => &1.name, "type" => &1.type}),
+              "primary_key" => t.primary_key,
+              "references" => t.references
+            })
+        )
+      end
+
+    {elements, Enum.uniq(warnings)}
+  end
+
+  ## Endpoints
+
+  defp endpoints(java, classes) do
+    for ep <- Web.endpoints(java, classes) do
+      key = ep.http_method <> " " <> ep.path
+
+      element =
+        Element.new("http_endpoint", java.artifact.source, key,
+          name: key,
+          parent: java.artifact.id,
+          layers: ["spring"],
+          attributes:
+            compact(%{
+              "http_method" => ep.http_method,
+              "path" => ep.path,
+              "produces" => ep.produces,
+              "consumes" => ep.consumes
+            })
+        )
+
+      {element, for(h <- ep.handlers, do: Link.new("exposes", h.id, element.id))}
+    end
+  end
+
+  ## Jobs
+
+  defp jobs(java, classes) do
+    found =
+      for class <- classes,
+          method <- Java.methods(java, class),
+          schedules = Beans.schedules(java, method),
+          {attrs, i} <- Enum.with_index(schedules, 1) do
+        key = if length(schedules) == 1, do: method.key, else: "#{method.key}##{i}"
+        simple = class.key |> String.split(".") |> List.last()
+
+        job =
+          Element.new("scheduled_job", java.artifact.source, key,
+            name: "#{simple}.#{Java.method_name(method)}",
+            parent: java.artifact.id,
+            layers: ["jobs", "spring"],
+            attributes: attrs
+          )
+
+        {job, Link.new("schedules", job.id, method.id)}
+      end
+
+    Enum.unzip(found)
+  end
+
+  ## Configuration
+
+  defp config(java, classes, files) do
+    defined =
+      for f <- files,
+          {:ok, profile} <- [Config.config_file(f.path)],
+          key <- Properties.keys(f.content),
+          do: {key, f.entry, profile}
+
+    file_keys = defined |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+
+    reads =
+      for class <- classes, read <- class_reads(java, class, file_keys), uniq: true, do: read
+
+    keys = Enum.uniq(file_keys ++ Enum.map(reads, &elem(&1, 1)))
+    by_key = Enum.group_by(defined, &elem(&1, 0))
+
+    properties =
+      Map.new(keys, fn key ->
+        defs = Map.get(by_key, key, [])
+
+        {key,
+         Element.new("config_property", java.artifact.source, key,
+           parent: java.artifact.id,
+           layers: ["config"],
+           attributes:
+             compact(%{
+               "defined_in" => defs |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
+               "profiles" => defs |> Enum.map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort()
+             })
+         )}
+      end)
+
+    links = for {from, key} <- reads, do: Link.new("reads_config", from.id, properties[key].id)
+    {properties |> Map.values() |> Enum.sort_by(& &1.key), links}
+  end
+
+  # {element, key} pairs: what the class and its methods read.
+  defp class_reads(java, class, file_keys) do
+    # A @ConfigurationProperties class binds the keys of its fields.
+    bound =
+      case Beans.properties_prefix(java, class) do
+        nil -> []
+        prefix -> Beans.bound_keys(class, prefix)
+      end
+
+    own = Beans.value_keys(java, class) ++ bound
+
+    methods =
+      for m <- Java.methods(java, class),
+          key <- Beans.value_keys(java, m) ++ bound_by_prefix(java, m, file_keys),
+          do: {m, key}
+
+    for(key <- own, do: {class, key}) ++ methods
+  end
+
+  # A @ConfigurationProperties @Bean method binds the keys under its prefix.
+  defp bound_by_prefix(java, method, file_keys) do
+    case Beans.properties_prefix(java, method) do
+      nil -> []
+      prefix -> prefixed(file_keys, prefix)
+    end
+  end
+
+  defp prefixed(keys, prefix), do: Enum.filter(keys, &String.starts_with?(&1, prefix <> "."))
+
+  ## Injection
+
+  defp injects(java, classes) do
+    for class <- classes,
+        Beans.stereotypes(java, class) != [],
+        type <- Beans.injected_types(java, class),
+        target = java.classes[type],
+        target != nil and target.id != class.id,
+        do: Link.new("injects", class.id, target.id)
+  end
+
+  ## Templates rendered by controllers
+
+  defp renders(_java, _archive, _classes, []), do: {[], []}
+
+  defp renders(java, archive, classes, templates) do
+    by_view = Map.new(templates, &{&1.attributes["view_name"], &1})
+
+    results =
+      for class <- classes, Web.view_controller?(java, class) do
+        entry = archive.prefix <> String.replace(class.key, ".", "/") <> ".class"
+
+        case parse_class(archive, entry) do
+          {:ok, parsed} ->
+            {:ok, class_renders(java, class, parsed, by_view)}
+
+          {:error, reason} ->
+            {:error,
+             warning(:invalid_class_file, "skipped a class file: #{reason}", archive, entry)}
+        end
+      end
+
+    {for({:ok, links} <- results, link <- links, do: link), for({:error, d} <- results, do: d)}
+  end
+
+  defp parse_class(archive, name) do
+    with %{} = entry <- Enum.find(archive.entries, {:error, :missing}, &(&1.name == name)),
+         {:ok, bytes} <- Zip.read(archive.bytes, entry) do
+      ClassFile.parse(bytes)
+    end
+  end
+
+  defp class_renders(java, class, parsed, by_view) do
+    methods = Map.new(Java.methods(java, class), &{&1.key, &1})
+
+    for m <- parsed.methods,
+        element = methods["#{class.key}##{m.name}#{m.descriptor}"],
+        element != nil,
+        not Web.response_body?(java, element),
+        view <- Enum.uniq(m.strings),
+        template = by_view[view],
+        template != nil,
+        do: Link.new("renders", element.id, template.id, %{"heuristic" => true})
+  end
+
+  ## Enrichments
+
+  defp enrichments(java, classes) do
+    handler_ids =
+      for ep <- Web.endpoints(java, classes), h <- ep.handlers, into: MapSet.new(), do: h.id
+
+    Enum.flat_map(classes, fn class ->
+      stereotypes = Beans.stereotypes(java, class)
+
+      class_enrichment =
+        if stereotypes == [],
+          do: [],
+          else: [
+            Enrichment.new(class.id,
+              layers: ["spring"],
+              attributes: %{"spring" => %{"stereotypes" => stereotypes}}
+            )
+          ]
+
+      method_enrichments =
+        for m <- Java.methods(java, class),
+            roles = method_roles(java, m, handler_ids),
+            roles != [],
+            do:
+              Enrichment.new(m.id,
+                layers: ["spring"],
+                attributes: %{"spring" => %{"roles" => roles}}
+              )
+
+      class_enrichment ++ method_enrichments
+    end)
+  end
+
+  defp method_roles(java, method, handler_ids) do
+    [
+      {"handler", MapSet.member?(handler_ids, method.id)},
+      {"scheduled", Beans.schedules(java, method) != []},
+      {"bean", Beans.bean_method?(java, method)}
+    ]
+    |> Enum.filter(&elem(&1, 1))
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.sort()
+  end
+
+  defp compact(map) do
+    map |> Enum.reject(fn {_, v} -> is_nil(v) or v == [] end) |> Map.new()
+  end
+end

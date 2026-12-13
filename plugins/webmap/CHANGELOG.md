@@ -19,3 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to show and hide, search, and a details panel with links.
 - Deterministic squarified treemap layout with integer coordinates.
 - Bundles Leaflet 1.9.4 (BSD-2-Clause).
+- Shows the attributes of endpoints, configuration keys, tables, templates,
+  jobs and files, and the `spring` attribute; draws links found by a
+  heuristic dashed and marks them in the details panel.

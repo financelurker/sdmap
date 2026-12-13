@@ -25,7 +25,7 @@ cat > "$WORK/sdm.json" <<'JSON'
   "sources": [
     {"id": "petclinic", "type": "jar", "mode": "refreshed", "visibility": "internal", "options": {"path": "app.jar"}}
   ],
-  "analyzers": [{"type": "jar"}],
+  "analyzers": [{"type": "jar"}, {"type": "spring"}],
   "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
 }
 JSON

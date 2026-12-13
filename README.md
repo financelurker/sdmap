@@ -59,7 +59,7 @@ Next to your JAR, write `sdm.json`:
     {"id": "app", "type": "jar", "mode": "refreshed", "visibility": "internal",
      "options": {"path": "target/my-app.jar"}}
   ],
-  "analyzers": [{"type": "jar"}],
+  "analyzers": [{"type": "jar"}, {"type": "spring"}],
   "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
 }
 ```
@@ -101,6 +101,7 @@ lockfile, license and changelog, and is released on its own.
 | [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
 | [`libs/java_archive/`](libs/java_archive/) | `sdm_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
+| [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 

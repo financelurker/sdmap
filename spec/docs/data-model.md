@@ -101,6 +101,31 @@ strings, as are integers beyond the range of attribute values.
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class.
 
+### Attributes of Spring elements
+
+The `spring` analyzer finds the outer surface of a Spring (Boot)
+application. Paths of files inside an artifact are relative to its
+classpath root (for example `BOOT-INF/classes/`); the attribute `path` and
+the attributes naming files give the full path inside the artifact.
+
+| Type | Key | Attributes |
+|---|---|---|
+| `http_endpoint` | HTTP method, a space and path, such as `GET /owners/{id}`; the method `ANY` stands for a mapping without HTTP method | `http_method`, `path`, `produces`, `consumes` |
+| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties`). Values are never recorded. |
+| `db_table` | the schema file's path, `#`, and the table name, qualified by its schema if the file names one | `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
+| `template` | the file's path, such as `templates/owners/details.html` | `path`, `size`, `sha256`, `media_type`, `view_name` |
+| `scheduled_job` | the key of the method it runs, followed by `#` and a number from 1 if the method has several schedules | `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
+| `resource_file` | the file's path | `path`, `size`, `sha256`, `media_type` |
+
+The `spring` analyzer also adds the layer `spring` and the attribute
+`spring` to Java elements found by the `jar` analyzer: on classes
+`{"stereotypes": [...]}` with values such as `application`, `configuration`,
+`component`, `service`, `repository`, `controller`, `rest_controller`,
+`controller_advice` and `configuration_properties`; on methods
+`{"roles": [...]}` with `handler`, `scheduled` and `bean`. Attributes that
+later analyzers add to elements of other analyzers are named after the
+analyzer's type, so that analyzers for different frameworks cannot collide.
+
 ### Layers
 
 Layers group elements and links by technical concern, so that a viewer can
@@ -141,6 +166,11 @@ these.
 | `schedules` | `scheduled_job` → method it runs |
 
 There is at most one link of a type between two elements.
+
+A link found by a heuristic rather than read from the input carries the
+attribute `heuristic: true`. The `spring` analyzer's `renders` links are
+such links: a controller method renders a template if the template's view
+name appears as a string constant in the method.
 
 ## Order
 

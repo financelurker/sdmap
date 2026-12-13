@@ -1,0 +1,202 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.AnalyzerTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmSpring.TestHelper
+
+  alias SdmSdk.{Element, Link}
+  alias SdmSpec.CanonicalJson
+  alias SdmSpring.Analyzer
+
+  doctest SdmSpring.Config
+  doctest SdmSpring.Web
+
+  @golden Path.expand("golden/sample-app.jsonl", __DIR__)
+
+  # The contribution in a canonical, diff-friendly form: one JSON value per
+  # line, elements by id, links by from, type and to, then enrichments by
+  # element, then diagnostics.
+  defp canonical(c) do
+    elements = c.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
+    links = c.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+
+    enrichments =
+      for e <- Enum.sort_by(c.enrichments, & &1.element),
+          do: %{"enrich" => e.element, "layers" => e.layers, "attributes" => e.attributes}
+
+    diagnostics =
+      for d <- c.diagnostics,
+          do: %{
+            "code" => Atom.to_string(d.code),
+            "message" => d.message,
+            "location" => d.location
+          }
+
+    Enum.map_join(
+      elements ++ links ++ enrichments ++ diagnostics,
+      &(CanonicalJson.encode!(&1) <> "\n")
+    )
+  end
+
+  defp analyze(input) do
+    {:ok, c} = Analyzer.analyze(input)
+    c
+  end
+
+  defp by_type(c, type), do: c.elements |> Enum.filter(&(&1.type == type)) |> Enum.map(& &1.key)
+
+  defp names(c) do
+    Map.new(jar_elements() ++ c.elements, &{&1.id, &1.key})
+  end
+
+  defp links(c, type) do
+    n = names(c)
+    for l <- c.links, l.type == type, do: {n[l.from], n[l.to]}
+  end
+
+  test "matches the golden file for the sample app" do
+    actual = canonical(analyze(input()))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "finds endpoints from class and method mappings, linked to their handlers" do
+    c = analyze(input())
+
+    assert by_type(c, "http_endpoint") |> Enum.sort() == [
+             "GET /api/owners",
+             "GET /api/owners/",
+             "GET /api/ping",
+             "GET /owners/{id}",
+             "POST /api/owners/archive"
+           ]
+
+    assert {"org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;", "GET /owners/{id}"} in links(
+             c,
+             "exposes"
+           )
+  end
+
+  test "records configuration keys, never values" do
+    c = analyze(input())
+
+    assert by_type(c, "config_property") |> Enum.sort() ==
+             ["sample.greeting", "sample.page-size", "spring.datasource.password"]
+
+    refute canonical(c) =~ "not-a-real-secret"
+    refute canonical(c) =~ "Hello"
+
+    reads = links(c, "reads_config")
+    assert {"org.sdm.sample.owner.OwnerService", "sample.greeting"} in reads
+    assert {"org.sdm.sample.SampleProperties", "sample.page-size"} in reads
+    refute {"org.sdm.sample.SampleProperties", "sample.greeting"} in reads
+  end
+
+  test "finds tables, templates, jobs and other files" do
+    c = analyze(input())
+    assert by_type(c, "db_table") == ["schema.sql#owners"]
+    assert by_type(c, "template") == ["templates/owners/details.html"]
+    assert by_type(c, "scheduled_job") == ["org.sdm.sample.jobs.CleanupJob#run()V"]
+
+    assert by_type(c, "resource_file") |> Enum.sort() ==
+             ["application.properties", "schema.sql", "static/css/sample.css"]
+
+    assert {"org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;",
+            "templates/owners/details.html"} in links(c, "renders")
+
+    assert Enum.all?(
+             for l <- c.links, l.type == "renders", do: l.attributes == %{"heuristic" => true}
+           )
+  end
+
+  test "marks Spring classes and methods through enrichments" do
+    c = analyze(input())
+    n = names(c)
+    e = Map.new(c.enrichments, &{n[&1.element], &1})
+
+    assert e["org.sdm.sample.owner.OwnerService"].attributes == %{
+             "spring" => %{"stereotypes" => ["service"]}
+           }
+
+    assert e["org.sdm.sample.owner.OwnerService"].layers == ["spring"]
+
+    assert e["org.sdm.sample.jobs.CleanupJob#run()V"].attributes == %{
+             "spring" => %{"roles" => ["scheduled"]}
+           }
+
+    refute Map.has_key?(e, "org.sdm.sample.owner.Owner")
+
+    assert {"org.sdm.sample.owner.OwnerService", "org.sdm.sample.owner.OwnerRepository"} in links(
+             c,
+             "injects"
+           )
+  end
+
+  test "resolves the artifact's own meta-annotations" do
+    elements =
+      Enum.map(jar_elements(), fn
+        %{key: "org.sdm.sample.owner.OwnerService"} = e ->
+          put_in(e.attributes["annotations"], [
+            %{"type" => "org.sdm.sample.MyService", "values" => %{}}
+          ])
+
+        e ->
+          e
+      end)
+
+    artifact = Enum.find(elements, &(&1.type == "artifact"))
+    package = Enum.find(elements, &(&1.key == "org.sdm.sample"))
+
+    meta =
+      Element.new("class", "app", "org.sdm.sample.MyService",
+        parent: package.id,
+        attributes: %{
+          "kind" => "annotation",
+          "annotations" => [
+            %{"type" => "org.sdm.sample.MyService", "values" => %{}},
+            %{"type" => "org.springframework.stereotype.Service", "values" => %{}}
+          ]
+        }
+      )
+
+    assert artifact
+    c = analyze(input(fixture(), [meta | elements]))
+    n = names(c)
+
+    stereotypes =
+      for x <- c.enrichments, n[x.element] == "org.sdm.sample.owner.OwnerService", do: x
+
+    assert [%{attributes: %{"spring" => %{"stereotypes" => ["service"]}}}] = stereotypes
+  end
+
+  test "the result does not depend on the order of the input elements" do
+    expected = canonical(analyze(input()))
+
+    check all(elements <- constant(jar_elements()) |> map(&Enum.shuffle/1), max_runs: 10) do
+      assert canonical(analyze(input(fixture(), elements))) == expected
+    end
+  end
+
+  test "a source without an artifact element is skipped; a broken JAR is reported" do
+    without = Enum.reject(jar_elements(), &(&1.type == "artifact"))
+    c = analyze(input(fixture(), without))
+    assert c.elements == [] and c.links == [] and c.enrichments == []
+
+    c = analyze(input("not a jar"))
+    assert [%{code: :invalid_jar, severity: :error}] = c.diagnostics
+    assert c.elements == []
+  end
+
+  test "validates its options" do
+    assert Analyzer.validate_options(%{}) == :ok
+    assert Analyzer.validate_options(%{"max_entries" => 10}) == :ok
+
+    assert {:error, [{"/max_entries", _}, {"/other", _}]} =
+             Analyzer.validate_options(%{"max_entries" => 0, "other" => 1})
+  end
+end
