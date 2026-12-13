@@ -8,16 +8,21 @@ defmodule SdmSpring.Config do
   fields map to keys.
   """
 
-  @config_file ~r{\A(?:config/)?application(?:-([^/]+))?\.properties\z}
+  @config_file ~r{\A(?:config/)?application(?:-([^/]+))?\.(?:properties|ya?ml)\z}
 
   @doc """
   If `path` (relative to the classpath root) is a configuration file that
   Spring Boot reads, returns `{:ok, profile}`, where the profile is
-  `"default"` for `application.properties`. Otherwise `:error`.
+  `"default"` for `application.properties` and `application.yml`.
+  Otherwise `:error`.
 
       iex> SdmSpring.Config.config_file("application-mysql.properties")
       {:ok, "mysql"}
       iex> SdmSpring.Config.config_file("config/application.properties")
+      {:ok, "default"}
+      iex> SdmSpring.Config.config_file("application-dev.yml")
+      {:ok, "dev"}
+      iex> SdmSpring.Config.config_file("application.yaml")
       {:ok, "default"}
       iex> SdmSpring.Config.config_file("messages/messages.properties")
       :error

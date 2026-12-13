@@ -106,6 +106,22 @@ defmodule SdmJar.AnalyzerTest do
     assert [%{severity: :error, code: :invalid_jar}] = c.diagnostics
   end
 
+  test "records the manifest's main class, start class and Spring Boot version" do
+    manifest =
+      "Manifest-Version: 1.0\r\nMain-Class: org.springframework.boot.loader.JarLauncher\r\n" <>
+        "Start-Class: org.example.App\r\nSpring-Boot-Version: 2.1.4.RELEASE\r\n\r\n"
+
+    {:ok, c} = Analyzer.analyze(input(zip([{"META-INF/MANIFEST.MF", manifest}])))
+    artifact = Enum.find(c.elements, &(&1.type == "artifact"))
+
+    assert Map.take(artifact.attributes, ["main_class", "start_class", "spring_boot_version"]) ==
+             %{
+               "main_class" => "org.springframework.boot.loader.JarLauncher",
+               "start_class" => "org.example.App",
+               "spring_boot_version" => "2.1.4.RELEASE"
+             }
+  end
+
   test "reads plain JARs" do
     jar = fixture()
     {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)

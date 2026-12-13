@@ -165,6 +165,46 @@ test.describe("sample-app", () => {
     await java.check();
     await settle(page);
 
+    // The component's interfaces: the HTTP API as a ball on the left, the
+    // database and the configuration as sockets on the right, labelled
+    // with their counts, each label in its measured width clear of its
+    // shape and of the component's frame.
+    await page.click("#uml-fit");
+    await settle(page);
+    await expect(page.locator("#uml g.port.provided")).toHaveCount(1);
+    await expect(page.locator("#uml g.port.required")).toHaveCount(2);
+    await expect(page.locator("#uml g.port.provided text")).toHaveText("HTTP API (5)");
+    await expect(page.locator("#uml g.port.required text")).toHaveText(["Database (1)", "Configuration (3)"]);
+    const portProblems = await page.evaluate(() => {
+      const problems = [];
+      const frame = document.querySelector("#uml g.kind-component > rect.frame").getBoundingClientRect();
+      for (const g of document.querySelectorAll("#uml g.port")) {
+        const shape = g.querySelector(".ball, .socket").getBoundingClientRect();
+        const label = g.querySelector("text").getBoundingClientRect();
+        if (g.classList.contains("provided")) {
+          if (!(label.right <= shape.left && shape.right <= frame.left)) problems.push("ball or its label on the frame");
+        } else if (!(frame.right <= shape.left && shape.right <= label.left)) {
+          problems.push("socket or its label on the frame");
+        }
+      }
+      return problems;
+    });
+    expect(portProblems).toEqual([]);
+    await shot(page, "sample-app", "5-ports");
+
+    // A click on the ball selects the HTTP API inside the component.
+    await page.locator("#uml g.port.provided .hit").click();
+    await expect(page.locator("#uml-panel h2")).toHaveText("HTTP API (5)");
+    await expect(page.locator("#uml g.port.provided.selected")).toHaveCount(1);
+
+    // A port goes with the layers of its content.
+    const spring = page.locator("#uml-layers input[value=spring]");
+    await spring.uncheck();
+    await settle(page);
+    await expect(page.locator("#uml g.port.provided")).toHaveCount(0);
+    await spring.check();
+    await settle(page);
+
     await page.click("#views button[data-view=tiles]");
     await expect(page.locator("#map.leaflet-container")).toBeVisible();
     await expect(page.locator("#uml-view")).toBeHidden();

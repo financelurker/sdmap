@@ -28,6 +28,7 @@
 {"attributes":{"spring":{"roles":["handler"]}},"enrich":"2a4d01572a698eea7a9e7a5a8aecf0611012401d06a2da54633b0ecf115ad08d","layers":["spring"]}
 {"attributes":{"spring":{"stereotypes":["repository"]}},"enrich":"2ef28d7aef29154b0c44ed60491f4faa3f97e391fe6626fa65dca106eee70554","layers":["spring"]}
 {"attributes":{"spring":{"stereotypes":["configuration_properties"]}},"enrich":"35e8781a6adc645f2b1221108c8c645768e1568008d42c359b5825250df66759","layers":["spring"]}
+{"attributes":{"spring":{"classes":7,"libraries":0}},"enrich":"38f4c0102ed90b487e9d4bf89abc664fbe1c26ca42bfabc1d6c413439a2e4cbe","layers":[]}
 {"attributes":{"spring":{"stereotypes":["component"]}},"enrich":"4419a3032ddb7e345a23f616fc74e3a10e8af1bf2e4b27e652de3315cba8993c","layers":["spring"]}
 {"attributes":{"spring":{"stereotypes":["controller"]}},"enrich":"4e3c8ac823a637ea1dc841c2b0cb794e2c2fbb3f1f501b8b5c594b8b11fb29c9","layers":["spring"]}
 {"attributes":{"spring":{"roles":["handler"]}},"enrich":"5661eb568ccd8b317e3303e9417f35ec8432a0af95079e970511030a27e8b96d","layers":["spring"]}

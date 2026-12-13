@@ -92,7 +92,7 @@ strings, as are integers beyond the range of attribute values.
 
 | Type | Key | Attributes |
 |---|---|---|
-| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class` |
+| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version` |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
@@ -111,7 +111,7 @@ the attributes naming files give the full path inside the artifact.
 | Type | Key | Attributes |
 |---|---|---|
 | `http_endpoint` | HTTP method, a space and path, such as `GET /owners/{id}`; the method `ANY` stands for a mapping without HTTP method | `http_method`, `path`, `produces`, `consumes` |
-| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties`). Values are never recorded. |
+| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`). Values are never recorded. |
 | `db_table` | the schema file's path, `#`, and the table name, qualified by its schema if the file names one | `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
 | `template` | the file's path, such as `templates/owners/details.html` | `path`, `size`, `sha256`, `media_type`, `view_name` |
 | `scheduled_job` | the key of the method it runs, followed by `#` and a number from 1 if the method has several schedules | `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
@@ -122,7 +122,11 @@ The `spring` analyzer also adds the layer `spring` and the attribute
 `{"stereotypes": [...]}` with values such as `application`, `configuration`,
 `component`, `service`, `repository`, `controller`, `rest_controller`,
 `controller_advice` and `configuration_properties`; on methods
-`{"roles": [...]}` with `handler`, `scheduled` and `bean`. Attributes that
+`{"roles": [...]}` with `handler`, `scheduled` and `bean`; on the artifact,
+if it bundles Spring libraries or has Spring classes,
+`{"libraries": <number of bundled libraries of the Maven group
+org.springframework or below>, "classes": <number of its classes with a
+stereotype>}`. Attributes that
 later analyzers add to elements of other analyzers are named after the
 analyzer's type, so that analyzers for different frameworks cannot collide.
 

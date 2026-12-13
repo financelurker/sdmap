@@ -413,7 +413,9 @@
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
     var px = ww * cam.k;
     if (px < MIN_BOX_PX || r[3] * s * cam.k < MIN_BOX_PX) return;
-    if (wx > view.x + view.w || wy > view.y + view.h || wx + ww < view.x || wy + wh < view.y) return;
+    // The ports of a component lie left and right of its box.
+    var ext = portExtent(b);
+    if (wx - ext[0] * s > view.x + view.w || wy > view.y + view.h || wx + ww + ext[1] * s < view.x || wy + wh < view.y) return;
     if (!layerShown(b.layers)) return;
     if (drawnBoxes >= MAX_BOXES) return;
     drawnBoxes++;
@@ -461,6 +463,7 @@
     // never lie on top of each other.
     var labelOpacity = 1 - fade(fontPx, LABEL_FADE_PX, TEXT_PX);
     if (labelOpacity > 0) tinyLabel(b, g, s, alpha * labelOpacity);
+    if (b.ports) drawPorts(b, g, here, alpha * fade(fontPx, TEXT_PX, TEXT_FULL_PX));
 
     if (b.inner) {
       var i = b.inner;
@@ -528,6 +531,53 @@
     o.d.push("M" + r[0] + "," + r[1] + "h" + r[2] + "v" + r[3] + "h" + (-r[2]) + "z");
     o.boxes.push(c);
     if (selected && selected.h === c.h && !has(selected.member)) o.selected.push(r);
+  }
+
+  // How far the ports of a box reach past its left and right border, in
+  // the box's units; computed once.
+  function portExtent(b) {
+    if (!b.ports) return [0, 0];
+    if (!b.ext) {
+      var left = 0, right = 0, w = b.rect[2];
+      b.ports.forEach(function (p) {
+        var c = p.circle, l = p.label;
+        left = Math.max(left, -Math.min(l[0], c[0] - c[2]));
+        right = Math.max(right, Math.max(l[0] + l[2], c[0] + c[2]) - w);
+      });
+      b.ext = [left, right];
+    }
+    return b.ext;
+  }
+
+  // The interfaces of a component in UML notation: a provided one as a
+  // ball on a stub, a required one as a socket (the half circle facing the
+  // component). A click selects the box inside that holds its content.
+  function drawPorts(b, g, path, textOpacity) {
+    // Ports are placed relative to the box, which has no transform itself.
+    var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
+    b.ports.forEach(function (p) {
+      if (!layerShown(p.layers)) return;
+      var c = p.circle, cx = c[0], cy = c[1], r = c[2];
+      var isSelected = selected && selected.h === p.h && !has(selected.member);
+      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : ""), "data-h": p.h }, host);
+      pg.__port = { h: p.h, path: path.concat([p.h]) };
+      if (p.kind === "provided") {
+        el("line", { x1: p.at[0], y1: p.at[1], x2: cx + r, y2: cy, "class": "stub" }, pg);
+        el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
+      } else {
+        el("line", { x1: p.at[0], y1: p.at[1], x2: cx - r, y2: cy, "class": "stub" }, pg);
+        el("path", { d: "M" + cx + "," + (cy - r) + " A" + r + "," + r + " 0 0 0 " + cx + "," + (cy + r), "class": "socket" }, pg);
+      }
+      // A transparent target, so that the thin shapes are easy to hit.
+      el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
+      if (textOpacity > 0) {
+        var l = p.label;
+        var t = el("text", { x: l[0], y: l[1], "class": "line label port-label" }, pg);
+        faded(t, textOpacity);
+        t.textContent = l[3];
+        if (l[5]) el("title", {}, t).textContent = l[5];
+      }
+    });
   }
 
   // The median width of the boxes of a loaded diagram, in its own units.
@@ -823,13 +873,17 @@
   function click(e, zoom) {
     if (moving) { moving = false; svg.classList.remove("moving"); }
     var target = document.elementFromPoint(e.clientX, e.clientY);
-    var line = null, boxG = null;
+    var line = null, boxG = null, port = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
+      if (!port && n.__port) port = n.__port;
       if (n.__outline) { boxG = outlineAt(n.__outline, e); if (boxG) break; }
       if (n.__box) { boxG = n.__box; break; }
     }
     if (!boxG) { select(null); return; }
+    // A port stands for the box inside its component that holds its content.
+    var inner = port && boxOf(port.h);
+    if (inner) { line = null; boxG = { box: inner, path: port.path }; }
     if (line) select({ h: boxG.box.h, element: line.member, member: line.member, path: boxG.path });
     else select({ h: boxG.box.h, element: boxG.box.element, member: null, path: boxG.path });
     if (zoom) flyTo(boxG.path, line ? line.member : null);

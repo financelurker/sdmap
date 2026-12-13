@@ -14,5 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The flowchart of a component shows its interfaces as circles,
+  "provides HTTP API (n)" or "requires Database (n)", linked to the node that
+  holds their content.
+
 - Output `mermaid`: the UML diagrams of the map as a `README.md` with one
   Mermaid block per diagram and one `.mmd` file per diagram.
