@@ -4,7 +4,8 @@
   "description": "Browser tests of the web map: open built maps in Chromium and check how they render",
   "license": "AGPL-3.0-only",
   "scripts": {
-    "test": "playwright test"
+    "test": "playwright test",
+    "fuzz": "node fuzz.js"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0"

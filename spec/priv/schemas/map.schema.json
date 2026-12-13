@@ -4,7 +4,7 @@
   "title": "SDM map",
   "description": "A map of one artifact or release: its elements and the links between them. Spec version 0.1.0.",
   "type": "object",
-  "required": ["spec_version", "name", "sources", "elements", "links"],
+  "required": ["spec_version", "name", "sources", "analyzers", "elements", "links"],
   "additionalProperties": false,
   "properties": {
     "spec_version": {"const": "0.1.0"},
@@ -12,6 +12,10 @@
     "sources": {
       "type": "array",
       "items": {"$ref": "#/$defs/source"}
+    },
+    "analyzers": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/analyzer"}
     },
     "elements": {
       "type": "array",
@@ -26,6 +30,16 @@
     "text": {"type": "string", "minLength": 1},
     "id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "analyzer": {
+      "type": "object",
+      "required": ["type", "version", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"$ref": "#/$defs/name"},
+        "version": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["ran", "failed", "skipped", "excluded", "not_applicable"]}
+      }
+    },
     "source": {
       "type": "object",
       "required": ["id", "type", "mode", "snapshot"],

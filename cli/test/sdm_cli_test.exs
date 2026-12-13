@@ -98,6 +98,12 @@ defmodule SdmCliTest do
     map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
     assert SdmSpec.validate(:map, map) == :ok
     assert map["name"] == "Sample app"
+
+    assert for(a <- map["analyzers"], do: {a["type"], a["status"]}) == [
+             {"jar", "ran"},
+             {"spring", "ran"}
+           ]
+
     actual = map_lines(dir)
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 

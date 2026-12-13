@@ -30,7 +30,7 @@ defmodule SdmCore.Config do
   @type source :: %{source: Source.t(), visibility: String.t(), pointer: String.t()}
 
   @typedoc "A configured analyzer."
-  @type analyzer :: %{type: String.t(), options: map(), pointer: String.t()}
+  @type analyzer :: %{type: String.t(), enabled: boolean(), options: map(), pointer: String.t()}
 
   @typedoc "A configured output; `dir` is the resolved `path`."
   @type output :: %{
@@ -105,7 +105,12 @@ defmodule SdmCore.Config do
 
     analyzers =
       for {a, i} <- Enum.with_index(doc["analyzers"]),
-          do: %{type: a["type"], options: Map.get(a, "options", %{}), pointer: "/analyzers/#{i}"}
+          do: %{
+            type: a["type"],
+            enabled: Map.get(a, "enabled", true),
+            options: Map.get(a, "options", %{}),
+            pointer: "/analyzers/#{i}"
+          }
 
     outputs =
       for {o, i} <- Enum.with_index(doc["outputs"]) do

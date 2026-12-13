@@ -64,6 +64,7 @@ defmodule SdmMap.AnalyzerTest do
           "snapshot" => String.duplicate("c", 64)
         }
       ],
+      "analyzers" => [%{"type" => "jar", "version" => "0.0.0-dev", "status" => "ran"}],
       "elements" => elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1),
       "links" => links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
     }

@@ -81,6 +81,20 @@ defmodule SdmSpecTest do
       assert {:error, [{"/links/1", "duplicates the item before it"}]} =
                SdmSpec.validate(:map, %{map | "links" => [link, link]})
     end
+
+    test "report unsorted analyzers and unknown statuses" do
+      map = example(:map)
+      [jar, spring] = map["analyzers"]
+
+      assert {:error, [{"/analyzers/1", "is not sorted after the item before it"}]} =
+               SdmSpec.validate(:map, %{map | "analyzers" => [spring, jar]})
+
+      assert {:error, [{"/analyzers/0/status", _}]} =
+               SdmSpec.validate(:map, %{map | "analyzers" => [%{jar | "status" => "maybe"}]})
+
+      assert {:error, [{"", "is missing the member analyzers"}]} =
+               SdmSpec.validate(:map, Map.delete(map, "analyzers"))
+    end
   end
 
   test "report a represents link to itself, a second representer and chains" do
@@ -139,6 +153,17 @@ defmodule SdmSpecTest do
   end
 
   describe "configuration" do
+    test "an analyzer can be disabled" do
+      config = %{example(:config) | "analyzers" => [%{"type" => "spring", "enabled" => false}]}
+      assert SdmSpec.validate(:config, config) == :ok
+
+      assert {:error, [{"/analyzers/0/enabled", _}]} =
+               SdmSpec.validate(:config, %{
+                 config
+                 | "analyzers" => [%{"type" => "x", "enabled" => "no"}]
+               })
+    end
+
     test "reports schema errors with pointers" do
       config = example(:config)
       [source] = config["sources"]

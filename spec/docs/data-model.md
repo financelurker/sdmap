@@ -14,6 +14,7 @@ method calling another). A map also names the **sources** it was built from.
   "spec_version": "0.1.0",
   "name": "Spring PetClinic",
   "sources": [ ... ],
+  "analyzers": [ ... ],
   "elements": [ ... ],
   "links": [ ... ]
 }
@@ -30,6 +31,18 @@ it was acquired:
 | `type` | The connector type, for example `jar` |
 | `mode` | `frozen`, `pinned` or `refreshed` (see [Snapshots](snapshots.md)) |
 | `snapshot` | The [value id](encoding-and-ids.md#identifiers) of the source's entry in the snapshot manifest |
+
+## Analyzers
+
+Each analyzer entry records an analyzer that SDM knew for the build and what
+became of it, so that a reader can tell an analyzer that found nothing from
+one that did not run. Entries are sorted by `type`.
+
+| Member | Meaning |
+|---|---|
+| `type` | The analyzer type, for example `spring` |
+| `version` | The version of the plugin that provides the analyzer |
+| `status` | `ran`: it ran and its result is in the map. `failed`: it ran, but failed or returned an invalid result, which was left out. `skipped`: it could not run, because an analyzer it requires is missing or did not run. `excluded`: the configuration disabled it (`"enabled": false`). `not_applicable`: it was available, but not configured, and found nothing in the input to work on. |
 
 ## Elements
 

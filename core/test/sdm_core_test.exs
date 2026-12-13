@@ -203,6 +203,33 @@ defmodule SdmCoreTest do
     end
   end
 
+  test "the map records each configured analyzer with its version and status", %{tmp_dir: dir} do
+    config =
+      write_config(dir, %{
+        "analyzers" => [
+          %{"type" => "crashing"},
+          %{"type" => "dependent"},
+          %{"type" => "fake", "enabled" => false},
+          %{"type" => "leveled", "options" => %{"levels" => []}}
+        ]
+      })
+
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    version = :sdm_core |> Application.spec(:vsn) |> List.to_string()
+
+    assert report.map["analyzers"] == [
+             %{"type" => "crashing", "version" => version, "status" => "failed"},
+             %{"type" => "dependent", "version" => version, "status" => "skipped"},
+             %{"type" => "fake", "version" => version, "status" => "excluded"},
+             %{"type" => "leveled", "version" => version, "status" => "ran"}
+           ]
+
+    assert Enum.any?(report.diagnostics, &(&1.message =~ "not configured or are disabled"))
+    refute File.read!(Path.join(dir, "out/internal/elements.txt")) =~ "class"
+  end
+
   test "an analyzer whose requirement is missing is skipped", %{tmp_dir: dir} do
     config = write_config(dir, %{"analyzers" => [%{"type" => "dependent"}]})
     {:ok, _} = SdmCore.acquire(config, plugins(), now: now())

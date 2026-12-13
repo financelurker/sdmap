@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `config_property` elements also come from YAML configuration files
   (`application.yml`); their profile is `default` as for
   `application.properties`.
+- The map lists the analyzers of the build with their plugin version and
+  status (`ran`, `failed`, `skipped`, `excluded`, `not_applicable`), in the
+  new required member `analyzers`. The configuration can disable an
+  analyzer with `"enabled": false`.
 - Attribute `spring_boot_version` of `artifact` elements (from the JAR's
   manifest), and the attribute `spring` that the `spring` analyzer adds to
   artifacts (`libraries`, `classes`).
