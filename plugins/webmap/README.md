@@ -28,7 +28,9 @@ diagram per package, down to the members of each class.
 Large maps stay fast: the build computes the layout once; the page starts
 with the outer boxes only and loads each inner diagram from its own file
 when it is zoomed into. It keeps at most 200 diagrams in memory, dropping
-those used longest ago, and draws only what is in view.
+those used longest ago, and draws only boxes and edges in view plus a margin
+around it, so panning moves what is drawn instead of redrawing it; inner
+diagrams in that margin load ahead of time.
 
 ## Tile view
 
