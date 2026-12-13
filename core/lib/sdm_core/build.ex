@@ -26,8 +26,10 @@ defmodule SdmCore.Build do
      configuration does not know counts as its most restrictive level.
   5. The map is checked against the specification.
   6. Each output gets the map filtered to its `max_visibility`: an element
-     is rendered if its level is not more restrictive and its parent is
-     rendered; a link if both ends are. `SdmCore.Writer` writes the files.
+     is rendered if its level is not more restrictive, its parent is
+     rendered and, if it represents others, all of them are rendered; a
+     link if both ends are. It also gets the views (see `views/3`).
+     `SdmCore.Writer` writes the files.
   """
 
   require Logger
@@ -85,6 +87,7 @@ defmodule SdmCore.Build do
       elements = assign_visibility(elements, config)
       map = map_document(config, manifest, elements, links)
       :ok = check_map(map)
+      diagnostics = diagnostics ++ view_warnings(config, elements)
       {:ok, %{map: map, elements: elements, links: links, diagnostics: diagnostics}}
     end
   end
@@ -519,7 +522,8 @@ defmodule SdmCore.Build do
             end,
           elements: visible,
           links: visible_links,
-          visibility_levels: config.levels
+          visibility_levels: config.levels,
+          views: views(config.views, visible, visible_links)
         }
 
         with {:ok, files} <- call_output(module, input, output.options, loc),
@@ -532,8 +536,58 @@ defmodule SdmCore.Build do
   end
 
   @doc """
+  The views an output offers, with their layers resolved, for the elements
+  and links it gets.
+
+  `configured` are the configuration's views, or `nil` for the default
+  views: `code` (all layers, without shadowing) and, for each layer of the
+  elements that represent others (the `from` of a `represents` link), in
+  name order, a view of that name with all layers and shadowing. A view
+  without layers selects all layers of `elements`, sorted.
+  """
+  @spec views([Config.view()] | nil, [Element.t()], [Link.t()]) :: [SdmSdk.Output.Input.view()]
+  def views(configured, elements, links) do
+    all = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+
+    for v <- configured || default_views(elements, links),
+        do: %{name: v.name, layers: v.layers || all, shadow: v.shadow}
+  end
+
+  defp default_views(elements, links) do
+    representing =
+      for %Link{type: "represents", from: from} <- links, into: MapSet.new(), do: from
+
+    layers =
+      elements
+      |> Enum.filter(&MapSet.member?(representing, &1.id))
+      |> Enum.flat_map(& &1.layers)
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    [%{name: "code", layers: nil, shadow: false}] ++
+      for(layer <- layers, layer != "code", do: %{name: layer, layers: nil, shadow: true})
+  end
+
+  # A configured view whose layers no element has is offered empty; say so.
+  defp view_warnings(%Config{views: nil}, _elements), do: []
+
+  defp view_warnings(%Config{views: views}, elements) do
+    present = elements |> Enum.flat_map(& &1.layers) |> MapSet.new()
+
+    for %{layers: [_ | _] = layers} = v <- views,
+        not Enum.any?(layers, &MapSet.member?(present, &1)) do
+      Diagnostic.warning(
+        :empty_view,
+        "no element of the map has a layer of view #{v.name}: #{Enum.join(layers, ", ")}",
+        %{"pointer" => v.pointer <> "/layers"}
+      )
+    end
+  end
+
+  @doc """
   The elements up to visibility level `max` whose parents are visible, and
-  the links between them: what an output with that `max_visibility` gets.
+  that, if they represent others, represent only visible elements, and the
+  links between them: what an output with that `max_visibility` gets.
   `levels` are the configured levels, from the least to the most
   restrictive.
   """
@@ -543,10 +597,24 @@ defmodule SdmCore.Build do
     limit = Map.fetch!(rank, max)
     by_id = Map.new(elements, &{&1.id, &1})
 
-    visible_ids =
-      Enum.reduce(elements, %{}, fn e, memo ->
+    walk = fn memo ->
+      Enum.reduce(elements, memo, fn e, memo ->
         visible?(e.id, by_id, rank, limit, memo) |> elem(1)
       end)
+    end
+
+    visible_ids = walk.(%{})
+
+    # An element that represents others is visible only if they all are.
+    # Representing elements are not represented themselves, so one more
+    # walk, with them hidden, settles it (it also hides their children).
+    hidden =
+      for %Link{type: "represents", from: from, to: to} <- links,
+          visible_ids[from] and not visible_ids[to],
+          into: %{},
+          do: {from, false}
+
+    visible_ids = if hidden == %{}, do: visible_ids, else: walk.(hidden)
 
     visible = Enum.filter(elements, &Map.fetch!(visible_ids, &1.id))
     ids = MapSet.new(visible, & &1.id)

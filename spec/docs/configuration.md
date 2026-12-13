@@ -31,6 +31,10 @@ must not start with `/` or contain `..` segments.
   "analyzers": [{"type": "jar"}],
   "outputs": [
     {"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}
+  ],
+  "views": [
+    {"name": "code", "shadow": false},
+    {"name": "spring"}
   ]
 }
 ```
@@ -44,13 +48,39 @@ must not start with `/` or contain `..` segments.
 | `sources` | What to acquire. `type` selects the connector, `options` are passed to it. `revision` is required in mode `pinned`. `visibility` is the level of the source's elements. |
 | `analyzers` | Which analyzers build the map, with their `options` |
 | `outputs` | What to render, where, and up to which visibility level |
+| `views` | Optional: the [views](#views) that outputs offer |
 
 The meaning of `options` is defined by each plugin.
 
 Besides the schema, a configuration follows these rules:
 
-- source ids, analyzer types and output paths are unique;
+- source ids, analyzer types, output paths and view names are unique;
 - every visibility level named is one of `visibility.levels`;
 - output paths and the snapshot path do not contain each other.
 
 Validation reports each error with a JSON Pointer to the offending value.
+
+## Views
+
+A view shows the map with a selection of its layers, and lets representing
+elements shadow what they represent (see
+[Representation and views](data-model.md#representation-and-views)). Each
+view has
+
+| Member | Meaning |
+|---|---|
+| `name` | The view's name |
+| `layers` | The layers it selects; without it, all layers of the map |
+| `shadow` | `true` (the default): representing elements are shown and shadow what they represent. `false`: representing elements (the `from` of a `represents` link) are left out, so the represented code is shown as it is |
+
+Outputs that offer views offer them in the order of the configuration.
+
+Without `views`, SDM uses default views, derived from the map alone:
+
+- `code`: all layers, with `shadow: false`;
+- if the map has `represents` links, for each layer of representing
+  elements, in name order, a view of that name with all layers and
+  `shadow: true`; for a Spring application, `spring`.
+
+A view whose layers no element of the map has is reported as a warning
+and offered empty.

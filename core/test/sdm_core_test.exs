@@ -43,6 +43,32 @@ defmodule SdmCoreTest do
     assert File.exists?(Path.join(dir, "out/public/.sdm-output"))
   end
 
+  test "outputs get the default views, or the configured ones; empty views are warned", %{
+    tmp_dir: dir
+  } do
+    config = write_config(dir)
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    assert File.read!(Path.join(dir, "out/public/views.txt")) == "code java false\n"
+    refute Enum.any?(report.diagnostics, &(&1.code == :empty_view))
+
+    views = [
+      %{"name" => "spring", "layers" => ["spring", "java"]},
+      %{"name" => "all", "shadow" => false},
+      %{"name" => "none", "layers" => ["nothing"]}
+    ]
+
+    config = write_config(dir, %{"views" => views})
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    assert File.read!(Path.join(dir, "out/public/views.txt")) ==
+             "spring java,spring true\nall java false\nnone nothing true\n"
+
+    assert [warning] = Enum.filter(report.diagnostics, &(&1.code == :empty_view))
+    assert warning.severity == :warning
+    assert warning.location["pointer"] == "/views/2/layers"
+  end
+
   test "an element keeps a level of its own if it is more restrictive than its source's", %{
     tmp_dir: dir
   } do

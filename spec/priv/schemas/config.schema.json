@@ -35,6 +35,10 @@
     "outputs": {
       "type": "array",
       "items": {"$ref": "#/$defs/output"}
+    },
+    "views": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/view"}
     }
   },
   "$defs": {
@@ -67,6 +71,21 @@
       "properties": {
         "type": {"$ref": "#/$defs/name"},
         "options": {"$ref": "#/$defs/options"}
+      }
+    },
+    "view": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "layers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/name"}
+        },
+        "shadow": {"type": "boolean"}
       }
     },
     "output": {

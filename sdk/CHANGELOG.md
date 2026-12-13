@@ -28,3 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Analyzers may set the `visibility` of an element they create, for example
   one taken over from a referenced map; SDM keeps the more restrictive of it
   and the source's level.
+- `SdmSdk.Output.Input` carries `views`: the views an output may offer,
+  with their layers resolved (empty by default, so existing outputs are
+  unaffected).

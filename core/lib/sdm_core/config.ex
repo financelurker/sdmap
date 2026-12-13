@@ -21,7 +21,8 @@ defmodule SdmCore.Config do
     :default_visibility,
     :sources,
     :analyzers,
-    :outputs
+    :outputs,
+    :views
   ]
   defstruct @enforce_keys
 
@@ -41,6 +42,16 @@ defmodule SdmCore.Config do
           pointer: String.t()
         }
 
+  @typedoc """
+  A configured view; `layers` is `nil` if the view selects all layers.
+  """
+  @type view :: %{
+          name: String.t(),
+          layers: [String.t()] | nil,
+          shadow: boolean(),
+          pointer: String.t()
+        }
+
   @type t :: %__MODULE__{
           path: Path.t(),
           base_dir: Path.t(),
@@ -50,7 +61,8 @@ defmodule SdmCore.Config do
           default_visibility: String.t(),
           sources: [source()],
           analyzers: [analyzer()],
-          outputs: [output()]
+          outputs: [output()],
+          views: [view()] | nil
         }
 
   @doc """
@@ -107,6 +119,18 @@ defmodule SdmCore.Config do
         }
       end
 
+    views =
+      if doc["views"] do
+        for {v, i} <- Enum.with_index(doc["views"]) do
+          %{
+            name: v["name"],
+            layers: if(v["layers"], do: Enum.sort(v["layers"])),
+            shadow: Map.get(v, "shadow", true),
+            pointer: "/views/#{i}"
+          }
+        end
+      end
+
     %__MODULE__{
       path: path,
       base_dir: base_dir,
@@ -116,7 +140,8 @@ defmodule SdmCore.Config do
       default_visibility: vis["default"],
       sources: sources,
       analyzers: analyzers,
-      outputs: outputs
+      outputs: outputs,
+      views: views
     }
   end
 

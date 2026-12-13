@@ -184,7 +184,15 @@ defmodule SdmCore.Test.Output do
     links = for l <- input.links, do: "#{l.type} #{l.from} #{l.to}\n"
     sources = for s <- input.sources, do: "#{s.id} #{s.mode} #{s.snapshot}\n"
 
-    files = [{"elements.txt", lines}, {"sub/links.txt", links}, {"sources.txt", sources}]
+    views = for v <- input.views, do: "#{v.name} #{Enum.join(v.layers, ",")} #{v.shadow}\n"
+
+    files = [
+      {"elements.txt", lines},
+      {"sub/links.txt", links},
+      {"sources.txt", sources},
+      {"views.txt", views}
+    ]
+
     files = if path = options["extra"], do: [{path, "x"} | files], else: files
     {:ok, files}
   end

@@ -76,11 +76,54 @@ defmodule SdmSpecTest do
 
     test "report duplicate links" do
       map = example(:map)
-      [link] = map["links"]
+      [link | _] = map["links"]
 
       assert {:error, [{"/links/1", "duplicates the item before it"}]} =
                SdmSpec.validate(:map, %{map | "links" => [link, link]})
     end
+  end
+
+  test "report a represents link to itself, a second representer and chains" do
+    map = example(:map)
+    component = Enum.find(map["elements"], &(&1["type"] == "component"))
+    class = Enum.find(map["elements"], &(&1["type"] == "class"))
+    package = Enum.find(map["elements"], &(&1["type"] == "package"))
+    link = &%{"type" => "represents", "from" => &1["id"], "to" => &2["id"], "attributes" => %{}}
+
+    links =
+      Enum.sort_by(
+        [
+          link.(component, class),
+          link.(package, class),
+          link.(class, class),
+          link.(package, component)
+        ],
+        &{&1["from"], &1["type"], &1["to"]}
+      )
+
+    assert {:error, errors} = SdmSpec.validate(:map, %{map | "links" => links})
+
+    index = fn from, to ->
+      Enum.find_index(links, &(&1["from"] == from["id"] and &1["to"] == to["id"]))
+    end
+
+    second = Enum.max([index.(component, class), index.(package, class)])
+
+    assert {"/links/#{index.(class, class)}/to", "must not be the element that represents it"} in errors
+    assert {"/links/#{second}/to", "is already represented by another element"} in errors
+
+    assert {"/links/#{index.(component, class)}/from",
+            "is represented by another element, so it must not represent one"} in errors
+
+    assert {"/links/#{index.(class, class)}/from",
+            "is represented by another element, so it must not represent one"} in errors
+  end
+
+  test "accept the example's represents link" do
+    assert [%{"type" => "represents"}] =
+             Enum.filter(example(:map)["links"], &(&1["type"] == "represents"))
+
+    assert SdmSpec.validate(:map, example(:map)) == :ok
   end
 
   describe "snapshot rules" do
@@ -109,13 +152,16 @@ defmodule SdmSpecTest do
           "snapshot" => "../outside"
       }
 
+      broken = Map.put(broken, "views", [%{"name" => "Code", "layers" => []}])
       assert {:error, errors} = SdmSpec.validate(:config, Map.put(broken, "extra", 1))
 
       assert errors == [
                {"/extra", "is not an allowed member"},
                {"/snapshot", "must match the pattern ^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\]+$"},
                {"/sources/0/mode", ~s(must be one of "frozen", "pinned", "refreshed")},
-               {"/sources/1", "is missing the member revision"}
+               {"/sources/1", "is missing the member revision"},
+               {"/views/0/layers", "must have at least 1 items"},
+               {"/views/0/name", "must match the pattern ^[a-z][a-z0-9_-]{0,63}$"}
              ]
     end
 
@@ -132,7 +178,8 @@ defmodule SdmSpecTest do
             %{output | "max_visibility" => "top"},
             %{output | "path" => "sdm/snapshot/x"}
           ],
-          "analyzers" => [%{"type" => "jar"}, %{"type" => "jar"}]
+          "analyzers" => [%{"type" => "jar"}, %{"type" => "jar"}],
+          "views" => [%{"name" => "code"}, %{"name" => "code", "layers" => ["java"]}]
       }
 
       assert SdmSpec.validate(:config, broken) ==
@@ -143,7 +190,8 @@ defmodule SdmSpecTest do
                   {"/outputs/1/path", "must be unique"},
                   {"/outputs/2/path", "must not overlap the snapshot path"},
                   {"/sources/1/id", "must be unique"},
-                  {"/sources/1/visibility", "must be one of the visibility levels"}
+                  {"/sources/1/visibility", "must be one of the visibility levels"},
+                  {"/views/1/name", "must be unique"}
                 ]}
     end
   end
