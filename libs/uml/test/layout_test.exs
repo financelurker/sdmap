@@ -59,7 +59,8 @@ defmodule SdmUml.LayoutTest do
             "kind" => Atom.to_string(p.kind),
             "at" => [p.x, p.y],
             "circle" => [p.cx, p.cy, p.r],
-            "label" => line(p.label)
+            "label" => line(p.label),
+            "layers" => p.layers
           }
         end)
     }
@@ -374,6 +375,8 @@ defmodule SdmUml.LayoutTest do
            ] = box.ports
 
     assert ball.x == 0 and s1.x == box.w and s2.y > s1.y
+    assert ball.layers == []
+    assert %Port{layers: ["spring"]} = port_of(%{api | layers: ["spring"]})
     {left, right} = Layout.extent(box)
     assert left == -ball.label.x and right == s2.label.x + s2.label.width - box.w
     assert box.x - left == @margin
@@ -384,6 +387,12 @@ defmodule SdmUml.LayoutTest do
     assert package.ports == []
     %Layout{boxes: [outer]} = Layout.layout([%{code | children: [component]}])
     assert [%Box{ports: []}] = outer.children
+  end
+
+  defp port_of(api) do
+    component = %Node{id: "app", kind: :component, name: "app", element: "app", children: [api]}
+    %Layout{boxes: [%Box{ports: [port]}]} = Layout.layout([component])
+    port
   end
 
   test "lays out a diagram of many boxes as a grid without routed edges" do

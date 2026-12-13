@@ -194,7 +194,8 @@ defmodule SdmWebmap.Uml do
           "h" => ctx.hashes[p.node],
           "at" => [p.x, p.y],
           "circle" => [p.cx, p.cy, p.r],
-          "label" => line_json(p.label, ctx.numbers)
+          "label" => line_json(p.label, ctx.numbers),
+          "layers" => p.layers
         }
       end
     )

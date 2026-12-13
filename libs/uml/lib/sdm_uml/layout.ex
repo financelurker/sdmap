@@ -270,6 +270,7 @@ defmodule SdmUml.Layout do
       cx: cx,
       cy: y,
       r: @port_radius,
+      layers: node.layers,
       label: %Line{
         x: label_x,
         y: y + div(@baseline, 2),

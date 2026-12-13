@@ -78,11 +78,12 @@ defmodule SdmUml.Layout.Port do
   `r` around `{cx, cy}`: a ball is the whole circle, a socket the half
   that faces the component. `label` names the interface and how much it
   holds, such as "HTTP API (17)". `node` is the id of the node inside the
-  component that holds the interface's content.
+  component that holds the interface's content, and `layers` its layers,
+  so that a viewer hides the port with the node.
   """
 
   @enforce_keys [:node, :kind, :x, :y, :cx, :cy, :r, :label]
-  defstruct [:node, :kind, :x, :y, :cx, :cy, :r, :label]
+  defstruct [:node, :kind, :x, :y, :cx, :cy, :r, :label, layers: []]
 
   @type t :: %__MODULE__{
           node: String.t(),
@@ -92,7 +93,8 @@ defmodule SdmUml.Layout.Port do
           cx: integer(),
           cy: integer(),
           r: pos_integer(),
-          label: SdmUml.Layout.Line.t()
+          label: SdmUml.Layout.Line.t(),
+          layers: [String.t()]
         }
 end
 
