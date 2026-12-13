@@ -41,3 +41,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   code 2): the shell function `sdm` handles `sdm update` itself; with the
   escript, define your own alias or function.
 - Bundles the `mermaid` output.
+- Bundles the `json` output.
+- Bundles the `sdm_map` connector and analyzer.

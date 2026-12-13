@@ -12,6 +12,7 @@ defmodule SdmCore.TestHelper do
     SdmCore.Test.Dependent,
     SdmCore.Test.Crashing,
     SdmCore.Test.Enricher,
+    SdmCore.Test.Leveled,
     SdmCore.Test.Output
   ]
 

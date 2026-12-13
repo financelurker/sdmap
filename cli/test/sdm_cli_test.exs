@@ -36,7 +36,8 @@ defmodule SdmCliTest do
       "analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}],
       "outputs" => [
         %{"type" => "webmap", "path" => "sdm/map", "max_visibility" => "internal"},
-        %{"type" => "mermaid", "path" => "sdm/mermaid", "max_visibility" => "internal"}
+        %{"type" => "mermaid", "path" => "sdm/mermaid", "max_visibility" => "internal"},
+        %{"type" => "json", "path" => "sdm/json", "max_visibility" => "internal"}
       ]
     }
 
@@ -93,11 +94,114 @@ defmodule SdmCliTest do
 
     assert File.exists?(Path.join(dir, "sdm/map/index.html"))
     assert File.read!(Path.join(dir, "sdm/mermaid/README.md")) =~ "```mermaid\n"
+
+    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    assert SdmSpec.validate(:map, map) == :ok
+    assert map["name"] == "Sample app"
     actual = map_lines(dir)
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "a product bundles the map of a module it contains", %{tmp_dir: dir} do
+    # The module: the library inside the sample app, as its own SDM project.
+    module = Path.join(dir, "module")
+    product = Path.join(dir, "product")
+    File.mkdir_p!(module)
+    File.mkdir_p!(product)
+
+    {:ok, [{_, jar}]} =
+      :zip.extract(String.to_charlist(@fixture), [
+        {:file_list, [~c"BOOT-INF/lib/greeting-lib-1.0.0.jar"]},
+        :memory
+      ])
+
+    File.write!(Path.join(module, "greeting-lib.jar"), jar)
+
+    module_config =
+      project_config(
+        "Greeting lib",
+        [
+          %{
+            "id" => "lib",
+            "type" => "jar",
+            "mode" => "refreshed",
+            "visibility" => "public",
+            "options" => %{"path" => "greeting-lib.jar"}
+          }
+        ],
+        [%{"type" => "jar"}]
+      )
+
+    File.write!(Path.join(module, "sdm.json"), JSON.encode!(module_config))
+    assert {0, _, ""} = run(["run", "--config", Path.join(module, "sdm.json")])
+
+    File.cp!(@fixture, Path.join(product, "app.jar"))
+
+    product_config =
+      project_config(
+        "Sample app",
+        [
+          %{
+            "id" => "app",
+            "type" => "jar",
+            "mode" => "refreshed",
+            "visibility" => "public",
+            "options" => %{"path" => "app.jar"}
+          },
+          %{
+            "id" => "greeting",
+            "type" => "sdm_map",
+            "mode" => "refreshed",
+            "visibility" => "internal",
+            "options" => %{"path" => "../module/sdm/json", "include" => "bundle"}
+          }
+        ],
+        [%{"type" => "jar"}, %{"type" => "spring"}, %{"type" => "sdm_map"}]
+      )
+
+    File.write!(Path.join(product, "sdm.json"), JSON.encode!(product_config))
+    assert {0, _, ""} = run(["run", "--config", Path.join(product, "sdm.json")])
+
+    map = JSON.decode!(File.read!(Path.join(product, "sdm/json/map.json")))
+    assert SdmSpec.validate(:map, map) == :ok
+
+    [library] = for e <- map["elements"], e["type"] == "library", do: e
+
+    assert %{
+             "name" => "Greeting lib",
+             "purl" => "pkg:maven/org.sdm/greeting-lib@1.0.0",
+             "include" => "bundle",
+             "path" => "../module/sdm/json"
+           } = library["attributes"]["map"]
+
+    assert library["attributes"]["map"]["sha256"] == library["attributes"]["sha256"]
+
+    bundled = for e <- map["elements"], e["source"] == "greeting", do: e
+    assert Enum.any?(bundled, &(&1["type"] == "class"))
+    assert Enum.any?(bundled, &(&1["parent"] == library["id"]))
+
+    for e <- bundled do
+      assert e["visibility"] == "internal"
+      assert %{"map" => "Greeting lib", "id" => _} = e["attributes"]["origin"]
+    end
+  end
+
+  defp project_config(name, sources, analyzers) do
+    %{
+      "config_version" => "0.1.0",
+      "name" => name,
+      "snapshot" => "sdm/snapshot",
+      "visibility" => %{
+        "levels" => ["public", "internal", "confidential"],
+        "default" => "confidential"
+      },
+      "sources" => sources,
+      "analyzers" => analyzers,
+      "outputs" => [%{"type" => "json", "path" => "sdm/json", "max_visibility" => "internal"}]
+    }
   end
 
   test "building twice gives byte-identical output", %{tmp_dir: dir} do

@@ -56,7 +56,9 @@ defmodule SdmWebmap.Uml do
       numbers: numbers,
       links: links(input.links, numbers),
       shown: shown_attributes,
-      mermaid: mermaid
+      mermaid: mermaid,
+      calls: calls(input.links, by_id, numbers),
+      entries: entries(input.elements, input.links, numbers)
     }
 
     map = %{
@@ -148,6 +150,71 @@ defmodule SdmWebmap.Uml do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {n, list} -> {n, Enum.sort(list)} end)
   end
+
+  # For each method: the methods it calls, in order, as [method number,
+  # number of the method's class], for the sequence diagrams of the page.
+  # The calls of a lambda body (a synthetic method, which the page does not
+  # show) count as calls of the method around it. Only shown methods.
+  defp calls(links, by_id, numbers) do
+    ordered = SdmUml.Sequence.calls(links)
+
+    for {from, _} <- ordered, Map.has_key?(numbers, from), into: %{} do
+      list =
+        from
+        |> visible_calls(ordered, by_id, numbers, [from])
+        |> Enum.uniq()
+        |> Enum.map(fn to -> [numbers[to], class_number(by_id[to], numbers) || numbers[to]] end)
+
+      {from, list}
+    end
+  end
+
+  defp visible_calls(id, ordered, by_id, numbers, seen) do
+    Enum.flat_map(Map.get(ordered, id, []), fn to ->
+      target = by_id[to]
+
+      cond do
+        target == nil or to in seen ->
+          []
+
+        "synthetic" in Map.get(target.attributes, "access", []) ->
+          visible_calls(to, ordered, by_id, numbers, [to | seen])
+
+        Map.has_key?(numbers, to) ->
+          [to]
+
+        true ->
+          []
+      end
+    end)
+  end
+
+  defp class_number(%{parent: parent}, numbers) when is_binary(parent), do: numbers[parent]
+  defp class_number(_element, _numbers), do: nil
+
+  # For each entry element (an HTTP endpoint, a scheduled job, …): the
+  # methods that serve it, as [method number, number of the method's class].
+  defp entries(elements, links, numbers) do
+    elements
+    |> SdmUml.Sequence.entry_points(links)
+    |> Enum.filter(
+      &(Map.has_key?(numbers, &1.element.id) and Map.has_key?(numbers, &1.method.id))
+    )
+    |> Enum.group_by(
+      & &1.element.id,
+      &[numbers[&1.method.id], class_number(&1.method, numbers) || numbers[&1.method.id]]
+    )
+  end
+
+  defp with_entries(json, []), do: json
+  defp with_entries(json, entries), do: Map.put(json, "entry", entries)
+
+  # A method with calls also names its class, the first lifeline of its
+  # sequence diagram.
+  defp with_calls(json, [], _class), do: json
+
+  defp with_calls(json, calls, class),
+    do: json |> Map.put("calls", calls) |> Map.put("class", class)
 
   defp diagram(%Box{} = box, ctx) do
     %{
@@ -247,7 +314,9 @@ defmodule SdmWebmap.Uml do
          "layers" => e.layers,
          "attributes" => Map.take(e.attributes, ctx.shown),
          "links" => Map.get(ctx.links, n, [])
-       }}
+       }
+       |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
+       |> with_entries(Map.get(ctx.entries, id, []))}
     end
   end
 
