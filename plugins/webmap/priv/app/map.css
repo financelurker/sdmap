@@ -79,6 +79,11 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .kind-library > .frame, #uml .kind-artifact > .frame { fill: #f7f4fb; }
 #uml .kind-interface > .frame { fill: #fffdf5; }
 #uml .frame.selected { stroke: #0969da; stroke-width: 3; }
+#uml .port .stub, #uml .port .ball, #uml .port .socket { fill: none; stroke: #57606a; stroke-width: 2; vector-effect: non-scaling-stroke; }
+#uml .port .ball { fill: #fff; }
+#uml .port .hit { fill: transparent; stroke: none; cursor: pointer; }
+#uml .port .port-label { fill: #1f2328; }
+#uml .port.selected .stub, #uml .port.selected .ball, #uml .port.selected .socket { stroke: #0969da; stroke-width: 3; }
 #uml .separator { stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml text { font-family: "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #1f2328; white-space: pre; }
 #uml text.stereotype { fill: #59636e; }

@@ -89,7 +89,8 @@ defmodule SdmUml.MermaidTest do
     ~r/\A {2,4}n\d+\["#{@text}+(<br\/>#{@text}*)?"\]\z/u,
     ~r/\A  subgraph n\d+\["#{@text}+(<br\/>#{@text}*)?"\]\z/u,
     ~r/\A  end\z/u,
-    ~r/\A  n\d+ (-->|-\.->)(\|"#{@text}+"\|)? n\d+\z/u
+    ~r/\A  n\d+ (-->|-\.->)(\|"#{@text}+"\|)? n\d+\z/u,
+    ~r/\A  i\d+\(\("(provides|requires) #{@text}+"\)\) --- n\d+\z/u
   ]
 
   property "writes only well-formed lines, whatever the names in the map" do

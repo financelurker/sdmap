@@ -35,6 +35,9 @@ flowchart TB
   n1 -.->|"read"| n3
   n1 -.->|"render #40;heuristic#41;"| n4
   n5 -.->|"schedule"| n1
+  i0(("provides HTTP API #40;5#41;")) --- n0
+  i1(("requires Database #40;1#41;")) --- n2
+  i2(("requires Configuration #40;3#41;")) --- n3
 ```
 
 ## sample-app 0.1.0 › HTTP API
