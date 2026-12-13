@@ -70,7 +70,9 @@
             "template",
             "scheduled_job",
             "resource_file",
-            "component"
+            "component",
+            "message_channel",
+            "remote_endpoint"
           ]
         },
         "key": {"$ref": "#/$defs/text"},
@@ -94,7 +96,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "exposes", "reads_config", "renders", "schedules", "represents"]
+          "enum": ["calls", "references", "injects", "exposes", "reads_config", "renders", "schedules", "represents", "listens", "requests"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},

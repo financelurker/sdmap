@@ -8,18 +8,25 @@ defmodule SdmJar.Analyzer do
 
   For each source it reads the item `artifact` and finds:
 
-    * the `artifact` itself, with its layout (`spring-boot`, `war` or
-      `plain`) and, if the JAR names them, its Maven coordinates, main
+    * the `artifact` itself, with its layout (`spring-boot`, `war`, `ear`
+      or `plain`) and, if the JAR names them, its Maven coordinates, main
       and start class, and the Spring Boot version that packaged it
     * a `library` for each JAR bundled in `BOOT-INF/lib/` or `WEB-INF/lib/`,
-      with name and version from its `pom.properties`; libraries are not
-      analyzed further
+      and in an EAR for each module (a `.war`, `.jar` or `.rar` at its top
+      level) and each JAR in `lib/`, with name and version from its
+      `pom.properties`; libraries are not analyzed further (their code is
+      described by their own maps, see the `sdm_map` plugin)
     * a `package`, `class` and `method` for the artifact's own classes, with
       access flags, annotations and fields
     * `calls` links between the artifact's own methods, including calls into
       lambda bodies, with the attribute `order`: the rank of the call among
       the caller's calls, by first occurrence in its bytecode; and
       `references` links between its own classes
+
+  An EAR is an archive with `META-INF/application.xml` or with a `.war`
+  at its top level and no classes of its own at `BOOT-INF/classes/` or
+  `WEB-INF/classes/`. Its classes, if any, are not read: an EAR holds its
+  code in its modules.
 
   Nested classes are children of their outer class. Problems with single
   entries, such as a malformed class file, are reported as warnings and the
@@ -153,7 +160,7 @@ defmodule SdmJar.Analyzer do
 
   defp build(jar, opts) do
     layout = layout(jar.entries)
-    {classes_prefix, lib_prefix} = prefixes(layout)
+    {classes_prefix, lib_prefixes} = prefixes(layout)
     {coordinates, coord_warnings} = own_coordinates(jar)
     manifest = manifest(jar)
 
@@ -175,7 +182,7 @@ defmodule SdmJar.Analyzer do
           })
       )
 
-    {libraries, lib_warnings} = libraries(jar, lib_prefix, artifact)
+    {libraries, lib_warnings} = libraries(jar, lib_prefixes, artifact)
     {classes, package_infos, class_warnings} = classes(jar, classes_prefix, opts)
     {java_elements, links} = java(jar.source.id, artifact, classes, package_infos)
 
@@ -190,13 +197,22 @@ defmodule SdmJar.Analyzer do
     cond do
       Enum.any?(entries, &String.starts_with?(&1.name, "BOOT-INF/classes/")) -> "spring-boot"
       Enum.any?(entries, &String.starts_with?(&1.name, "WEB-INF/classes/")) -> "war"
+      Enum.any?(entries, &ear_entry?(&1.name)) -> "ear"
       true -> "plain"
     end
   end
 
-  defp prefixes("spring-boot"), do: {"BOOT-INF/classes/", "BOOT-INF/lib/"}
-  defp prefixes("war"), do: {"WEB-INF/classes/", "WEB-INF/lib/"}
-  defp prefixes("plain"), do: {"", nil}
+  defp ear_entry?(name),
+    do:
+      name == "META-INF/application.xml" or
+        (String.ends_with?(name, ".war") and not String.contains?(name, "/"))
+
+  # The prefix of the artifact's own classes (nil: none are read) and the
+  # folders of bundled archives, each with the extensions that count.
+  defp prefixes("spring-boot"), do: {"BOOT-INF/classes/", [{"BOOT-INF/lib/", [".jar"]}]}
+  defp prefixes("war"), do: {"WEB-INF/classes/", [{"WEB-INF/lib/", [".jar"]}]}
+  defp prefixes("ear"), do: {nil, [{"", [".jar", ".war", ".rar"]}, {"lib/", [".jar"]}]}
+  defp prefixes("plain"), do: {"", []}
 
   defp artifact_name(item, coordinates) do
     cond do
@@ -249,15 +265,14 @@ defmodule SdmJar.Analyzer do
 
   ## Libraries
 
-  defp libraries(_jar, nil, _artifact), do: {[], []}
-
-  defp libraries(jar, prefix, artifact) do
+  defp libraries(jar, prefixes, artifact) do
     jars =
       for e <- jar.entries,
-          String.starts_with?(e.name, prefix),
-          rest = String.replace_prefix(e.name, prefix, ""),
-          not String.contains?(rest, "/"),
-          String.ends_with?(rest, ".jar"),
+          Enum.any?(prefixes, fn {prefix, extensions} ->
+            String.starts_with?(e.name, prefix) and
+              not String.contains?(String.replace_prefix(e.name, prefix, ""), "/") and
+              String.ends_with?(e.name, extensions)
+          end),
           do: e
 
     {found, warnings} =
@@ -339,6 +354,8 @@ defmodule SdmJar.Analyzer do
   end
 
   ## Classes
+
+  defp classes(_jar, nil, _opts), do: {[], %{}, []}
 
   defp classes(jar, prefix, opts) do
     class_entries =

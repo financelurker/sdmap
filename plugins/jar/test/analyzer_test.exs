@@ -168,6 +168,51 @@ defmodule SdmJar.AnalyzerTest do
              "pkg:maven/org.sdm/greeting-lib@1.0.0"
   end
 
+  defp pom(group, artifact, version) do
+    {"META-INF/maven/#{group}/#{artifact}/pom.properties",
+     "groupId=#{group}\nartifactId=#{artifact}\nversion=#{version}\n"}
+  end
+
+  test "reads the modules and shared libraries of an EAR, not its classes" do
+    web = zip([pom("org.example", "orders-web", "1.0"), {"WEB-INF/web.xml", "<web-app/>"}])
+    ejb = zip([{"org/example/Orders.class", "not read"}])
+    shared = zip([pom("org.example", "shared", "2.0")])
+
+    ear =
+      zip([
+        {"META-INF/application.xml", "<application/>"},
+        {"orders-web-1.0.war", web},
+        {"orders-ejb.jar", ejb},
+        {"lib/shared-2.0.jar", shared},
+        {"lib/nested/ignored.jar", shared},
+        {"org/example/Stray.class", "not read"}
+      ])
+
+    {:ok, c} = Analyzer.analyze(input(ear))
+
+    artifact = Enum.find(c.elements, &(&1.type == "artifact"))
+    assert artifact.attributes["layout"] == "ear"
+
+    libraries =
+      for e <- c.elements, e.type == "library", do: {e.key, e.name, e.attributes["path"]}
+
+    assert Enum.sort(libraries) == [
+             {"path:orders-ejb.jar", "orders-ejb.jar", "orders-ejb.jar"},
+             {"pkg:maven/org.example/orders-web@1.0", "orders-web 1.0", "orders-web-1.0.war"},
+             {"pkg:maven/org.example/shared@2.0", "shared 2.0", "lib/shared-2.0.jar"}
+           ]
+
+    assert Enum.map(c.elements, & &1.type) -- ["artifact", "library", "library", "library"] == []
+    assert c.diagnostics == []
+  end
+
+  test "an archive with a WAR at its top level and without application.xml is an EAR" do
+    ear = zip([{"app.war", zip([{"WEB-INF/web.xml", "<web-app/>"}])}])
+    {:ok, c} = Analyzer.analyze(input(ear))
+    assert Enum.find(c.elements, &(&1.type == "artifact")).attributes["layout"] == "ear"
+    assert [%{key: "path:app.war"}] = Enum.filter(c.elements, &(&1.type == "library"))
+  end
+
   test "validates options" do
     assert Analyzer.validate_options(%{"max_entries" => 10}) == :ok
 
