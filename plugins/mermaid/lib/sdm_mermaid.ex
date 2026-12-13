@@ -18,14 +18,20 @@ defmodule SdmMermaid do
 
   Class diagrams are Mermaid `classDiagram`s. Mermaid has no component or
   package diagrams, so those are `flowchart`s with subgraphs, and the text
-  says so in a comment.
+  says so in a comment. After them comes a `sequenceDiagram` for each entry
+  point of the map (an HTTP endpoint, a scheduled job, …), built from its
+  `calls` links (see `SdmUml.Sequence`).
 
   Names come from the analyzed software and are untrusted: inside the
   Mermaid text `SdmUml.Mermaid` writes them as entity codes; in the
   Markdown headings every character that means something to Markdown or
   HTML is escaped. The map is already filtered to the output's
-  `max_visibility`, so the diagrams show nothing beyond it. The output has
-  no options.
+  `max_visibility`, so the diagrams show nothing beyond it.
+
+  ## Options
+
+    * `sequence_depth`: how many levels of calls the sequence diagrams show
+      below the entry method, an integer from 1 to #{20}; default 1.
   """
 
   @behaviour SdmSdk.Output
@@ -36,20 +42,34 @@ defmodule SdmMermaid do
   @impl true
   def sdk_version, do: "0.1.0"
 
-  @impl true
-  def validate_options(options) do
-    case Map.keys(options) |> Enum.sort() do
-      [] -> :ok
-      keys -> {:error, for(k <- keys, do: {"/" <> k, "is not an option of the mermaid output"})}
-    end
-  end
+  @max_depth 20
 
   @impl true
-  def render(input, _options) do
+  def validate_options(options) do
+    errors =
+      for {key, value} <- Enum.sort(options), error = option_error(key, value), error != nil do
+        {"/" <> key, error}
+      end
+
+    if errors == [], do: :ok, else: {:error, errors}
+  end
+
+  defp option_error("sequence_depth", n) when is_integer(n) and n in 1..@max_depth, do: nil
+
+  defp option_error("sequence_depth", _),
+    do: "must be an integer from 1 to #{@max_depth}"
+
+  defp option_error(_key, _value), do: "is not an option of the mermaid output"
+
+  @impl true
+  def render(input, options) do
+    depth = Map.get(options, "sequence_depth", 1)
+
     diagrams =
       input.elements
       |> SdmUml.diagrams(input.links)
       |> SdmUml.mermaid()
+      |> Enum.concat(SdmUml.sequences(input.elements, input.links, depth))
       |> Enum.map(&Map.put(&1, :file, file_name(&1)))
 
     files = for d <- diagrams, do: {d.file, d.text}

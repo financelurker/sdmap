@@ -299,3 +299,83 @@ flowchart TB
 flowchart TB
   n0["«library»<br/>greeting-lib 1.0.0"]
 ```
+
+## Sequences › CleanupJob.run
+
+[cleanupjob-run-18ebdaab2668.mmd](diagrams/cleanupjob-run-18ebdaab2668.mmd)
+
+```mermaid
+sequenceDiagram
+  %% Calls in the order of the code: branches and loops are not shown.
+  participant p0 as CleanupJob.run
+  participant p1 as CleanupJob
+  p0->>p1: run#40;#41;
+```
+
+## Sequences › GET /api/owners
+
+[get-api-owners-6a544377bce1.mmd](diagrams/get-api-owners-6a544377bce1.mmd)
+
+```mermaid
+sequenceDiagram
+  %% Calls in the order of the code: branches and loops are not shown.
+  participant p0 as GET /api/owners
+  participant p1 as OwnerApi
+  participant p2 as OwnerService
+  p0->>p1: list#40;#41;
+  p1->>p2: all#40;#41;
+```
+
+## Sequences › GET /api/owners/
+
+[get-api-owners-7d3d1441fb43.mmd](diagrams/get-api-owners-7d3d1441fb43.mmd)
+
+```mermaid
+sequenceDiagram
+  %% Calls in the order of the code: branches and loops are not shown.
+  participant p0 as GET /api/owners/
+  participant p1 as OwnerApi
+  participant p2 as OwnerService
+  p0->>p1: list#40;#41;
+  p1->>p2: all#40;#41;
+```
+
+## Sequences › GET /api/ping
+
+[get-api-ping-bf6756c792e0.mmd](diagrams/get-api-ping-bf6756c792e0.mmd)
+
+```mermaid
+sequenceDiagram
+  %% Calls in the order of the code: branches and loops are not shown.
+  participant p0 as GET /api/ping
+  participant p1 as OwnerApi
+  p0->>p1: ping#40;#41;
+```
+
+## Sequences › GET /owners/\{id\}
+
+[get-owners-id-e0eaf2d15630.mmd](diagrams/get-owners-id-e0eaf2d15630.mmd)
+
+```mermaid
+sequenceDiagram
+  %% Calls in the order of the code: branches and loops are not shown.
+  participant p0 as GET /owners/#123;id#125;
+  participant p1 as OwnerController
+  participant p2 as OwnerService
+  p0->>p1: show#40;long#41;
+  p1->>p2: welcome#40;long#41;
+```
+
+## Sequences › POST /api/owners/archive
+
+[post-api-owners-archive-6e9740974a2c.mmd](diagrams/post-api-owners-archive-6e9740974a2c.mmd)
+
+```mermaid
+sequenceDiagram
+  %% Calls in the order of the code: branches and loops are not shown.
+  participant p0 as POST /api/owners/archive
+  participant p1 as OwnerApi
+  participant p2 as OwnerService
+  p0->>p1: archive#40;#41;
+  p1->>p2: archive#40;#41;
+```
