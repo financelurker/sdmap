@@ -34,6 +34,10 @@ docker build -t sdm .
 docker run --rm -v "$PWD":/work sdm build
 ```
 
+On hosts with SELinux enforcing, mount the folder with `:Z`
+(`-v "$PWD":/work:Z`); otherwise reading `sdm.json` fails with "permission
+denied".
+
 ## Commands
 
 ```text
