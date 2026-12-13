@@ -46,3 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   show those of a selected package.
 - Mermaid text of every diagram, with all names from the map written as
   entity codes.
+
+### Changed
+
+- Java packages nest by name, and folders of templates and files by path:
+  a package holds its classes and the packages below it. A path that holds
+  nothing but one path below it is merged with it (`com` → `example` →
+  `utils` becomes `com.example.utils`); a node is named by its path below
+  its parent. A path without an element of its own gets a node id from the
+  group and its full path.
+- Boxes without edges and the grid of many packages are laid out in rows
+  the highest first, in the width (of a few candidates) that needs the
+  least area, so that rows have less empty space.

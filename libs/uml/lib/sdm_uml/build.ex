@@ -9,13 +9,16 @@ defmodule SdmUml.Build do
 
     * **HTTP API**: an «interface» with the endpoints as operations, the
       component's provided interface
-    * **Code**: a package diagram of the Java packages, each a class
-      diagram of its classes (fields as attributes, methods as operations)
+    * **Code**: a package diagram of the Java packages, nested by name,
+      each a diagram of its classes (fields as attributes, methods as
+      operations) and the packages below it; a path that holds nothing but
+      one path below it is merged with it (`com.example.utils`)
     * **Database**: a package per schema file with its tables and columns,
       a required interface of the component
     * **Configuration**: a «properties» class with the keys as attributes,
       a required interface of the component
-    * **Templates**, **Files**: packages per folder with «artifact» nodes
+    * **Templates**, **Files**: packages per folder with «artifact» nodes,
+      merged like Java packages (`src/main/resources`)
     * **Jobs**: a «scheduled» class with the jobs as operations
     * **Libraries**: a package of «library» nodes
     * **Other**: elements of types this module does not know
@@ -217,23 +220,80 @@ defmodule SdmUml.Build do
   ## Code
 
   defp code(base, packages, children) do
-    nodes =
+    entries =
       for p <- packages do
         classes = descendants_of_type(p.id, children, "class")
 
-        %Node{
+        package = %Node{
           id: p.id,
           element: p.id,
           kind: :package,
           name: p.name,
           layers: p.layers,
-          annotations: annotation_names(p),
-          children:
-            classes |> Enum.map(&class(&1, p, children)) |> Enum.sort_by(&{&1.name, &1.id})
+          annotations: annotation_names(p)
         }
+
+        class_nodes =
+          classes |> Enum.map(&class(&1, p, children)) |> Enum.sort_by(&{&1.name, &1.id})
+
+        {String.split(p.key, "."), package, class_nodes}
       end
 
-    group(base <> "/code", "Code", :package, nodes, [])
+    group(base <> "/code", "Code", :package, nest(entries, base <> "/code/", "."), [])
+  end
+
+  ## Nesting by path
+
+  # Nests packages (or folders) by the segments of their path. Each entry
+  # is {segments, node or nil, leaves}: the node of that path if the map
+  # has an element for it, and what it holds (classes, files). A path with
+  # neither a node nor leaves of its own and exactly one path below it is
+  # merged with that one, so that `com` → `example` → `utils` becomes one
+  # package `com.example.utils`; a node is named by its path below its
+  # parent. A path without an element gets the id `prefix` + its full path.
+  # Paths come first, then leaves, each in the given order.
+  @spec nest([{[String.t()], Node.t() | nil, [Node.t()]}], String.t(), String.t()) :: [Node.t()]
+  defp nest(entries, prefix, sep) do
+    {here, deeper} = Enum.split_with(entries, fn {segments, _, _} -> segments == [] end)
+    nested(deeper, [], prefix, sep) ++ Enum.flat_map(here, fn {_, _, leaves} -> leaves end)
+  end
+
+  defp nested(entries, above, prefix, sep) do
+    entries
+    |> below()
+    |> Enum.map(fn {segment, sub} ->
+      nest_node(above ++ [segment], [segment], sub, prefix, sep)
+    end)
+  end
+
+  defp nest_node(path, name, entries, prefix, sep) do
+    {here, deeper} = Enum.split_with(entries, fn {segments, _, _} -> segments == [] end)
+    own = Enum.find_value(here, fn {_, node, _} -> node end)
+    leaves = Enum.flat_map(here, fn {_, _, leaves} -> leaves end)
+
+    case {own, leaves, below(deeper)} do
+      {nil, [], [{segment, sub}]} ->
+        nest_node(path ++ [segment], name ++ [segment], sub, prefix, sep)
+
+      _ ->
+        node = own || %Node{id: prefix <> Enum.join(path, sep), kind: :package, name: ""}
+
+        %{
+          node
+          | name: Enum.join(name, sep),
+            children: nested(deeper, path, prefix, sep) ++ leaves
+        }
+    end
+  end
+
+  # The entries grouped by their first segment, with that segment removed,
+  # sorted by segment.
+  defp below(entries) do
+    entries
+    |> Enum.group_by(fn {[first | _], _, _} -> first end, fn {[_ | rest], node, leaves} ->
+      {rest, node, leaves}
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
   end
 
   # Classes below a package, including nested classes, which become
@@ -480,39 +540,23 @@ defmodule SdmUml.Build do
 
   defp folders(id, name, elements, prefix, kind) do
     entries =
-      for e <- elements do
+      for e <- Enum.sort_by(elements, &{&1.key, &1.id}) do
         path = e.key |> String.replace_prefix(prefix, "") |> String.split("/")
-        {Enum.drop(path, -1), e}
+        {Enum.drop(path, -1), nil, [file_node(e, kind)]}
       end
 
-    %Node{id: id, kind: :package, name: name, children: folder_children(id, entries, kind)}
+    %Node{id: id, kind: :package, name: name, children: nest(entries, id <> "/", "/")}
   end
 
-  defp folder_children(id, entries, kind) do
-    {here, deeper} = Enum.split_with(entries, fn {dirs, _} -> dirs == [] end)
-
-    subfolders =
-      deeper
-      |> Enum.group_by(fn {[dir | _], _} -> dir end, fn {[_ | rest], e} -> {rest, e} end)
-      |> Enum.sort()
-      |> Enum.map(fn {dir, sub} ->
-        sub_id = id <> "/" <> dir
-        %Node{id: sub_id, kind: :package, name: dir, children: folder_children(sub_id, sub, kind)}
-      end)
-
-    files =
-      for {_, e} <- Enum.sort_by(here, fn {_, e} -> {e.key, e.id} end) do
-        %Node{
-          id: e.id,
-          element: e.id,
-          kind: :artifact,
-          name: file_name(e, kind),
-          stereotypes: [if(kind == :template, do: "template", else: "file")],
-          layers: e.layers
-        }
-      end
-
-    subfolders ++ files
+  defp file_node(e, kind) do
+    %Node{
+      id: e.id,
+      element: e.id,
+      kind: :artifact,
+      name: file_name(e, kind),
+      stereotypes: [if(kind == :template, do: "template", else: "file")],
+      layers: e.layers
+    }
   end
 
   defp file_name(e, :template), do: e.key |> String.split("/") |> List.last()

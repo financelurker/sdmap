@@ -26,14 +26,15 @@ defmodule SdmUml.Layout.Diagram do
   its lower box, crosses each gap diagonally, runs vertically through the
   layers between (in its reserved slot) and enters the bottom of its upper
   box, so it never crosses another box. Boxes without edges follow in rows
-  below.
+  below: the highest first, so that boxes of about the same height share a
+  row, in the width (of a few candidates) that needs the least area.
 
   With `grid: true`, a diagram of more than 40 boxes with edges, such as
   the package diagram of a large JAR, would put hundreds of boxes side by side in one
   layer and draw hundreds of long edges across them. It is laid out as a
-  grid instead: the boxes in the order of their layers (as computed above,
-  then in the given order), in rows about four thirds as wide as high, and
-  no edge is routed (`grid: true`, `paths: []`); viewers show the edges of
+  grid instead: the boxes in rows (see below), with boxes of equal height
+  in the order of their layers (as computed above, then in the given
+  order), about four thirds as wide as high, and no edge is routed (`grid: true`, `paths: []`); viewers show the edges of
   a selected box.
 
   Everything is integer arithmetic on the given order, so the result is a
@@ -91,7 +92,7 @@ defmodule SdmUml.Layout.Diagram do
         else: layered(Enum.map(linked, &elem(&1, 0)), edges, sizes, gap, layer_gap)
 
     top = if linked == [], do: 0, else: layered.height + layer_gap
-    {rows, rows_w, rows_h} = rows(loose, max(layered.width, row_width(loose)), gap, layer_gap)
+    {rows, rows_w, rows_h} = packed(loose, layered.width, {2, 1}, gap, layer_gap)
 
     positions =
       Map.merge(layered.positions, Map.new(rows, fn {id, {x, y}} -> {id, {x, y + top}} end))
@@ -119,27 +120,35 @@ defmodule SdmUml.Layout.Diagram do
     ordered =
       Enum.sort_by(boxes, fn {id, _, _} -> {Map.get(layer, id, loose_layer), index[id]} end)
 
-    {placed, w, h} = rows(ordered, grid_width(boxes), gap, row_gap)
+    {placed, w, h} = packed(ordered, 0, {4, 3}, gap, row_gap)
     %{positions: Map.new(placed), paths: [], width: w, height: h, grid: true}
-  end
-
-  # About four thirds as wide as high for the boxes' total area, counting
-  # the gaps around each box.
-  defp grid_width(boxes) do
-    area = boxes |> Enum.map(fn {_, w, h} -> w * h end) |> Enum.sum()
-    widest = boxes |> Enum.map(fn {_, w, _} -> w end) |> Enum.max()
-    max(widest, isqrt(div(area * 4 * 2, 3)))
   end
 
   ## Rows of boxes without edges
 
-  # About twice as wide as high for the boxes' total area.
-  defp row_width([]), do: 0
+  # Boxes in rows, the highest first (equal heights in the given order),
+  # so that boxes of about the same height share a row and a row is not
+  # mostly empty below its boxes. The width is the one of a few candidates
+  # (at least `min_width`, from square to three times as wide as high)
+  # that needs the least area; ties go to the shape closest to `target`
+  # (width to height).
+  defp packed([], _min_width, _target, _gap, _row_gap), do: {[], 0, 0}
 
-  defp row_width(boxes) do
-    area = boxes |> Enum.map(fn {_, w, h} -> w * h end) |> Enum.sum()
+  defp packed(boxes, min_width, {tw, th}, gap, row_gap) do
+    sorted =
+      boxes
+      |> Enum.with_index()
+      |> Enum.sort_by(fn {{_, _, h}, i} -> {-h, i} end)
+      |> Enum.map(&elem(&1, 0))
+
+    area = boxes |> Enum.map(fn {_, w, h} -> (w + gap) * (h + row_gap) end) |> Enum.sum()
     widest = boxes |> Enum.map(fn {_, w, _} -> w end) |> Enum.max()
-    max(widest, isqrt(area * 2))
+
+    [{1, 1}, {4, 3}, {3, 2}, {2, 1}, {5, 2}, {3, 1}]
+    |> Enum.map(fn {n, d} -> Enum.max([widest, min_width, isqrt(div(area * n, d))]) end)
+    |> Enum.uniq()
+    |> Enum.map(&rows(sorted, &1, gap, row_gap))
+    |> Enum.min_by(fn {_, w, h} -> {max(w, min_width) * h, abs(w * th - h * tw), w} end)
   end
 
   defp rows([], _width, _gap, _row_gap), do: {[], 0, 0}

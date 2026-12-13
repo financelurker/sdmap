@@ -15,24 +15,22 @@ flowchart TB
   n0["«interface»<br/>HTTP API"]
   subgraph n1["Code"]
     n8["org.sdm.sample"]
-    n9["org.sdm.sample.jobs"]
-    n10["org.sdm.sample.owner"]
   end
   subgraph n2["Database"]
-    n11["«table»<br/>owners"]
+    n9["«table»<br/>owners"]
   end
   n3["«properties»<br/>Configuration"]
   subgraph n4["Templates"]
-    n12["owners"]
+    n10["owners"]
   end
   n5["«scheduled»<br/>Jobs"]
   subgraph n6["Files"]
-    n13["static"]
-    n14["«file»<br/>application.properties"]
-    n15["«file»<br/>schema.sql"]
+    n11["static/css"]
+    n12["«file»<br/>application.properties"]
+    n13["«file»<br/>schema.sql"]
   end
   subgraph n7["Libraries"]
-    n16["«library»<br/>greeting-lib 1.0.0"]
+    n14["«library»<br/>greeting-lib 1.0.0"]
   end
   n1 -.->|"realizes"| n0
   n1 -.->|"read"| n3
@@ -63,50 +61,43 @@ classDiagram
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
 flowchart TB
   subgraph n0["org.sdm.sample"]
+    n1["jobs"]
+    n2["owner"]
     n3["«application»<br/>SampleApplication"]
     n4["«configuration_properties»<br/>SampleProperties"]
   end
-  subgraph n1["org.sdm.sample.jobs"]
-    n5["«component»<br/>CleanupJob"]
-  end
-  subgraph n2["org.sdm.sample.owner"]
-    n6["«record»<br/>Owner"]
-    n7["«enum»<br/>Owner.Status"]
-    n8["«rest_controller»<br/>OwnerApi"]
-    n9["«controller»<br/>OwnerController"]
-    n10["«repository»<br/>OwnerRepository"]
-    n11["«service»<br/>OwnerService"]
-  end
-  n10 -.->|"use"| n7
-  n10 -.->|"use"| n6
-  n9 -.->|"call, inject, use"| n11
-  n7 -.->|"use"| n6
-  n7 -->|"nested in"| n6
-  n6 -.->|"use"| n7
-  n8 -.->|"call, inject, use"| n11
-  n11 -.->|"call, inject, use"| n10
-  n11 -.->|"use"| n6
 ```
 
 ## sample-app 0.1.0 / Code / org.sdm.sample
 
 ```mermaid
-classDiagram
-  class n0["SampleApplication"] {
-    <<application>>
-    +«create» SampleApplication()
-    +main(String#91;#93;)$
-  }
-  class n1["SampleProperties"] {
-    <<configuration_properties>>
-    -pageSize : int
-    +«create» SampleProperties()
-    +getPageSize() int
-    +setPageSize(int)
-  }
+%% Mermaid has no component or package diagrams: approximated as a flowchart.
+flowchart TB
+  subgraph n0["jobs"]
+    n4["«component»<br/>CleanupJob"]
+  end
+  subgraph n1["owner"]
+    n5["«record»<br/>Owner"]
+    n6["«enum»<br/>Owner.Status"]
+    n7["«rest_controller»<br/>OwnerApi"]
+    n8["«controller»<br/>OwnerController"]
+    n9["«repository»<br/>OwnerRepository"]
+    n10["«service»<br/>OwnerService"]
+  end
+  n2["«application»<br/>SampleApplication"]
+  n3["«configuration_properties»<br/>SampleProperties"]
+  n9 -.->|"use"| n6
+  n9 -.->|"use"| n5
+  n8 -.->|"call, inject, use"| n10
+  n6 -.->|"use"| n5
+  n6 -->|"nested in"| n5
+  n5 -.->|"use"| n6
+  n7 -.->|"call, inject, use"| n10
+  n10 -.->|"call, inject, use"| n9
+  n10 -.->|"use"| n5
 ```
 
-## sample-app 0.1.0 / Code / org.sdm.sample.jobs
+## sample-app 0.1.0 / Code / org.sdm.sample / jobs
 
 ```mermaid
 classDiagram
@@ -118,7 +109,7 @@ classDiagram
   }
 ```
 
-## sample-app 0.1.0 / Code / org.sdm.sample.owner
+## sample-app 0.1.0 / Code / org.sdm.sample / owner
 
 ```mermaid
 classDiagram
@@ -185,6 +176,30 @@ classDiagram
   n5 ..> n0 : use
 ```
 
+## sample-app 0.1.0 / Code / org.sdm.sample / SampleApplication
+
+```mermaid
+classDiagram
+  class n0["SampleApplication"] {
+    <<application>>
+    +«create» SampleApplication()
+    +main(String#91;#93;)$
+  }
+```
+
+## sample-app 0.1.0 / Code / org.sdm.sample / SampleProperties
+
+```mermaid
+classDiagram
+  class n0["SampleProperties"] {
+    <<configuration_properties>>
+    -pageSize : int
+    +«create» SampleProperties()
+    +getPageSize() int
+    +setPageSize(int)
+  }
+```
+
 ## sample-app 0.1.0 / Database
 
 ```mermaid
@@ -242,24 +257,14 @@ classDiagram
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
 flowchart TB
-  subgraph n0["static"]
-    n3["css"]
+  subgraph n0["static/css"]
+    n3["«file»<br/>sample.css"]
   end
   n1["«file»<br/>application.properties"]
   n2["«file»<br/>schema.sql"]
 ```
 
-## sample-app 0.1.0 / Files / static
-
-```mermaid
-%% Mermaid has no component or package diagrams: approximated as a flowchart.
-flowchart TB
-  subgraph n0["css"]
-    n1["«file»<br/>sample.css"]
-  end
-```
-
-## sample-app 0.1.0 / Files / static / css
+## sample-app 0.1.0 / Files / static/css
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.

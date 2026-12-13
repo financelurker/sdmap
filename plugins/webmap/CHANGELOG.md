@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   large diagrams. Fades are rounded to sixteenths so that small zoom steps
   change fewer elements. `SdmWebmap.Fuzz` also reports redraws and frames
   slower than 20 ms (one missed frame at 60 Hz).
+- The UML view shows Java packages and folders nested, with paths that
+  hold nothing else merged into one box, and packs package grids and rows
+  of boxes more densely (see `sdm_uml`).
 - Components (such as Spring beans) are left out of the map view for now;
   the classes they represent are shown in the code.
 
