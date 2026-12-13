@@ -30,7 +30,7 @@
     },
     "analyzers": {
       "type": "array",
-      "items": {"$ref": "#/$defs/plugin"}
+      "items": {"$ref": "#/$defs/analyzer"}
     },
     "outputs": {
       "type": "array",
@@ -60,12 +60,13 @@
       "if": {"properties": {"mode": {"const": "pinned"}}},
       "then": {"required": ["revision"]}
     },
-    "plugin": {
+    "analyzer": {
       "type": "object",
       "required": ["type"],
       "additionalProperties": false,
       "properties": {
         "type": {"$ref": "#/$defs/name"},
+        "enabled": {"type": "boolean"},
         "options": {"$ref": "#/$defs/options"}
       }
     },

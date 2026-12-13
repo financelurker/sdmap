@@ -29,6 +29,10 @@ defmodule SdmJsonTest do
     %SdmSdk.Output.Input{
       name: "Sample \"app\" </script>",
       sources: [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}],
+      analyzers: [
+        %{type: "spring", version: "1.2.0", status: :excluded},
+        %{type: "jar", version: "1.0.0", status: :ran}
+      ],
       elements: elements,
       links: [Link.new("references", class.id, package.id)],
       visibility_levels: ["public", "internal"]
@@ -50,6 +54,11 @@ defmodule SdmJsonTest do
     assert [%{"mode" => "pinned", "id" => "app"}] = document["sources"]
     assert length(document["elements"]) == 3
     assert [%{"type" => "references"}] = document["links"]
+
+    assert document["analyzers"] == [
+             %{"type" => "jar", "version" => "1.0.0", "status" => "ran"},
+             %{"type" => "spring", "version" => "1.2.0", "status" => "excluded"}
+           ]
   end
 
   property "the file does not depend on the order of elements and links" do

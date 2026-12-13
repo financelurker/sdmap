@@ -51,6 +51,7 @@ defmodule SdmSdkTest do
       "sources" => [
         %{"id" => "app", "type" => "jar", "mode" => "pinned", "snapshot" => SdmSpec.Id.digest("")}
       ],
+      "analyzers" => [%{"type" => "jar", "version" => "0.1.0", "status" => "ran"}],
       "elements" =>
         [artifact, class, other]
         |> Enum.map(&%{&1 | visibility: "internal"})
