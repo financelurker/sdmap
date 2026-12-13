@@ -18,7 +18,8 @@ defmodule SdmSpring.Analyzer do
       declares (see `SdmSpring.Web`), with `exposes` links from the handler
       methods
     * `config_property` for each key defined in `application.properties`
-      or `application-<profile>.properties` (also under `config/`), or read
+      or `application-<profile>.properties`, or their YAML forms (`.yml`,
+      `.yaml`, read by `SdmSpring.Yaml`), also under `config/`, or read
       by `@Value` or a `@ConfigurationProperties` class. Only keys are
       recorded, never values.
     * `db_table` for each table created by a schema file (`schema.sql` or
@@ -56,7 +57,7 @@ defmodule SdmSpring.Analyzer do
 
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
-  alias SdmSpring.{Beans, Config, Java, Sql, Web}
+  alias SdmSpring.{Beans, Config, Java, Sql, Web, Yaml}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -202,7 +203,9 @@ defmodule SdmSpring.Analyzer do
       enrichments: enrichments(java, classes) ++ summary_enrichment(java, classes),
       diagnostics:
         file_warnings ++
-          table_warnings ++ render_warnings ++ summary_warnings(java, classes, endpoints)
+          table_warnings ++
+          render_warnings ++
+          summary_warnings(java, classes, endpoints) ++ config_warnings(java, files)
     }
   end
 
@@ -462,7 +465,7 @@ defmodule SdmSpring.Analyzer do
     defined =
       for f <- files,
           {:ok, profile} <- [Config.config_file(f.path)],
-          key <- Properties.keys(f.content),
+          key <- elem(file_keys(f), 0),
           do: {key, f.entry, profile}
 
     file_keys = defined |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
@@ -492,6 +495,32 @@ defmodule SdmSpring.Analyzer do
     links = for {from, key} <- reads, do: Link.new("reads_config", from.id, properties[key].id)
     {properties |> Map.values() |> Enum.sort_by(& &1.key), links}
   end
+
+  # The keys a configuration file defines, and the lines of a YAML file
+  # that were skipped.
+  defp file_keys(f) do
+    if Path.extname(f.path) in [".yml", ".yaml"],
+      do: Yaml.keys(f.content),
+      else: {Properties.keys(f.content), []}
+  end
+
+  defp config_warnings(java, files) do
+    for f <- files,
+        {:ok, _profile} <- [Config.config_file(f.path)],
+        {line, reason} <- elem(file_keys(f), 1) do
+      Diagnostic.warning(
+        :skipped_yaml_line,
+        "skipped line #{line} of a YAML configuration file: #{yaml_reason(reason)}",
+        %{"source" => java.artifact.source, "item" => "artifact", "entry" => f.entry}
+      )
+    end
+  end
+
+  defp yaml_reason(:merge_key), do: "merge keys (<<) are not followed"
+  defp yaml_reason(:complex_key), do: "complex keys (?) are not supported"
+  defp yaml_reason(:tab_indent), do: "tabs are not allowed for indentation"
+  defp yaml_reason(:too_deep), do: "nested too deep"
+  defp yaml_reason(:unknown), do: "not a key"
 
   # {element, key} pairs: what the class and its methods read.
   defp class_reads(java, class, file_keys) do
