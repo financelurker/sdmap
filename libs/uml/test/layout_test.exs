@@ -9,7 +9,7 @@ defmodule SdmUml.LayoutTest do
 
   alias SdmSpec.CanonicalJson
   alias SdmUml.{Edge, Layout, Member, Node}
-  alias SdmUml.Layout.{Box, Diagram, Line, Path, Text}
+  alias SdmUml.Layout.{Box, Diagram, Line, Path, Port, Text}
 
   doctest SdmUml.Layout.Text
 
@@ -51,6 +51,17 @@ defmodule SdmUml.LayoutTest do
             "points" => Enum.map(p.points, &Tuple.to_list/1),
             "label" => p.label && line(p.label)
           }
+        end),
+      "ports" =>
+        Enum.map(b.ports, fn p ->
+          %{
+            "node" => p.node,
+            "kind" => Atom.to_string(p.kind),
+            "at" => [p.x, p.y],
+            "circle" => [p.cx, p.cy, p.r],
+            "label" => line(p.label),
+            "layers" => p.layers
+          }
         end)
     }
 
@@ -74,11 +85,46 @@ defmodule SdmUml.LayoutTest do
   # Checks every rule a drawing must follow; returns the number of boxes.
   defp check_layout(%Layout{} = layout) do
     check_siblings(layout.boxes, layout.width, layout.height)
+    Enum.each(layout.boxes, &check_ports/1)
     layout.boxes |> Enum.map(&check_box/1) |> Enum.sum()
+  end
+
+  defp check_port(%Port{} = p, %Box{} = b) do
+    for v <- [p.x, p.y, p.cx, p.cy, p.r], do: assert(is_integer(v))
+    assert p.y == p.cy and p.r > 0
+    assert Enum.any?(b.children, &(&1.id == p.node)), "port of #{b.id} without its node"
+    assert p.y - p.r > b.lines |> Enum.map(& &1.y) |> Enum.max(), "port over the header"
+    assert p.y + p.r <= b.h - @pad, "port of #{b.id} below its box"
+    l = p.label
+    assert l.width == Text.columns(l.text) * @cw and l.style == :label
+
+    case p.kind do
+      :provided ->
+        assert p.x == 0 and p.cx + p.r < 0
+        assert l.x + l.width < p.cx - p.r, "label on the ball"
+
+      :required ->
+        assert p.x == b.w and p.cx - p.r > b.w
+        assert l.x > p.cx + p.r, "label on the socket"
+    end
+  end
+
+  # Balls on the left border, sockets on the right, each with its stub,
+  # circle and label in this order outwards, one below the other.
+  defp check_ports(%Box{} = b) do
+    Enum.each(b.ports, &check_port(&1, b))
+
+    for side <- [:provided, :required] do
+      ys = for p <- b.ports, p.kind == side, do: p.y
+
+      assert ys |> Enum.chunk_every(2, 1, :discard) |> Enum.all?(fn [a, c] -> c - a >= @lh end),
+             "ports of #{b.id} overlap"
+    end
   end
 
   defp check_box(%Box{} = b) do
     for v <- [b.x, b.y, b.w, b.h], do: assert(is_integer(v))
+    for c <- b.children, do: assert(c.ports == [], "ports on #{c.id}, which is not a root")
     assert b.w > 0 and b.h > 0
 
     check_lines(b)
@@ -133,16 +179,23 @@ defmodule SdmUml.LayoutTest do
     assert ys |> Enum.chunk_every(2, 1, :discard) |> Enum.all?(fn [a, c] -> c - a >= @lh end)
   end
 
+  # Boxes with their ports.
   defp check_siblings(boxes, w, h) do
     for b <- boxes do
-      assert b.x >= @margin and b.y >= @margin and b.x + b.w <= w - @margin and
-               b.y + b.h <= h - @margin,
+      {x, y, bw, bh} = outer(b)
+
+      assert x >= @margin and y >= @margin and x + bw <= w - @margin and y + bh <= h - @margin,
              "#{b.id} not inside the margin of its diagram"
     end
 
     for {a, i} <- Enum.with_index(boxes), {c, j} <- Enum.with_index(boxes), i < j do
-      refute overlap?(rect(a), rect(c)), "#{a.id} overlaps #{c.id}"
+      refute overlap?(outer(a), outer(c)), "#{a.id} overlaps #{c.id}"
     end
+  end
+
+  defp outer(%Box{} = b) do
+    {left, right} = Layout.extent(b)
+    {b.x - left, b.y, left + b.w + right, b.h}
   end
 
   defp check_path(%Path{} = p, siblings, inner) do
@@ -283,6 +336,65 @@ defmodule SdmUml.LayoutTest do
     assert a.y > b.y, "the target of an edge is above its source"
   end
 
+  test "draws the interfaces of a root component on its border" do
+    api = %Node{
+      id: "api",
+      kind: :interface,
+      name: "HTTP API",
+      port: :provided,
+      operations: [%Member{name: "GET /a"}, %Member{name: "GET /b"}]
+    }
+
+    table = %Node{id: "t", kind: :table, name: "t", element: "t"}
+    db = %Node{id: "db", kind: :package, name: "Database", port: :required, children: [table]}
+
+    config = %Node{
+      id: "config",
+      kind: :class,
+      name: "Configuration",
+      port: :required,
+      attributes: [%Member{name: "a"}]
+    }
+
+    code = %Node{id: "code", kind: :package, name: "Code", children: [%{table | id: "c"}]}
+
+    component = %Node{
+      id: "app",
+      kind: :component,
+      name: "app",
+      element: "app",
+      children: [api, code, db, config]
+    }
+
+    %Layout{boxes: [box]} = layout = Layout.layout([component])
+
+    assert [
+             %Port{node: "api", kind: :provided, label: %Line{text: "HTTP API (2)"}} = ball,
+             %Port{node: "db", kind: :required, label: %Line{text: "Database (1)"}} = s1,
+             %Port{node: "config", kind: :required, label: %Line{text: "Configuration (1)"}} = s2
+           ] = box.ports
+
+    assert ball.x == 0 and s1.x == box.w and s2.y > s1.y
+    assert ball.layers == []
+    assert %Port{layers: ["spring"]} = port_of(%{api | layers: ["spring"]})
+    {left, right} = Layout.extent(box)
+    assert left == -ball.label.x and right == s2.label.x + s2.label.width - box.w
+    assert box.x - left == @margin
+    check_layout(layout)
+
+    # The same nodes in a package, or below the root, have no ports.
+    %Layout{boxes: [package]} = Layout.layout([%{component | kind: :package}])
+    assert package.ports == []
+    %Layout{boxes: [outer]} = Layout.layout([%{code | children: [component]}])
+    assert [%Box{ports: []}] = outer.children
+  end
+
+  defp port_of(api) do
+    component = %Node{id: "app", kind: :component, name: "app", element: "app", children: [api]}
+    %Layout{boxes: [%Box{ports: [port]}]} = Layout.layout([component])
+    port
+  end
+
   test "lays out a diagram of many boxes as a grid without routed edges" do
     n = Diagram.grid_threshold() + 60
 
@@ -380,7 +492,8 @@ defmodule SdmUml.LayoutTest do
           attributes <- StreamData.list_of(member(), max_length: 6),
           operations <- StreamData.list_of(member(), max_length: 6),
           stereotypes <- StreamData.list_of(name(), max_length: 2),
-          abstract <- StreamData.boolean()
+          abstract <- StreamData.boolean(),
+          port <- StreamData.member_of([nil, nil, :provided, :required])
         ) do
       %Node{
         id: "",
@@ -390,7 +503,8 @@ defmodule SdmUml.LayoutTest do
         attributes: attributes,
         operations: operations,
         stereotypes: stereotypes,
-        abstract: abstract
+        abstract: abstract,
+        port: port
       }
     end
   end

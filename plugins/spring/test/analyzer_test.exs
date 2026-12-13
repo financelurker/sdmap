@@ -205,6 +205,48 @@ defmodule SdmSpring.AnalyzerTest do
     assert location["entry"] == "BOOT-INF/classes/application.yml"
   end
 
+  test "summarizes Spring on the artifact" do
+    c = analyze(input())
+    n = names(c)
+    [summary] = for x <- c.enrichments, n[x.element] == "artifact", do: x
+    assert summary.attributes == %{"spring" => %{"libraries" => 0, "classes" => 7}}
+    assert summary.layers == []
+    assert c.diagnostics == []
+  end
+
+  test "warns when Spring is bundled but the artifact has no beans of its own" do
+    artifact = Enum.find(jar_elements(), &(&1.type == "artifact"))
+
+    spring =
+      Element.new("library", "app", "pkg:maven/org.springframework/spring-web@7.0.0",
+        name: "spring-web 7.0.0",
+        parent: artifact.id,
+        attributes: %{"group" => "org.springframework", "path" => "BOOT-INF/lib/spring-web.jar"}
+      )
+
+    # Only the application class is left of the artifact's own code.
+    elements =
+      for e <- jar_elements(),
+          e.type not in ["class", "method"] or
+            String.starts_with?(e.key, "org.sdm.sample.SampleApplication"),
+          do: e
+
+    c = analyze(input(fixture(), [spring | elements]))
+
+    assert [%{code: :no_own_spring_beans, severity: :warning, message: message}] =
+             c.diagnostics
+
+    assert message =~ "bundles 1 Spring libraries"
+    assert message =~ "(of its own group: greeting-lib 1.0.0)"
+    n = names(c)
+    [summary] = for x <- c.enrichments, n[x.element] == "artifact", do: x
+    assert summary.attributes == %{"spring" => %{"libraries" => 1, "classes" => 1}}
+
+    # Without Spring libraries, nothing is said about Spring.
+    c = analyze(input(fixture(), elements))
+    assert c.diagnostics == []
+  end
+
   test "the result does not depend on the order of the input elements" do
     expected = canonical(analyze(input()))
 

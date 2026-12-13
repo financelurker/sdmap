@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `config_property` elements also come from YAML configuration files
   (`application.yml`); their profile is `default` as for
   `application.properties`.
+- Attribute `spring_boot_version` of `artifact` elements (from the JAR's
+  manifest), and the attribute `spring` that the `spring` analyzer adds to
+  artifacts (`libraries`, `classes`).
 - JSON Schemas for the map, the snapshot manifest and the configuration, with
   an example of each.
 - Reference code: canonical JSON encoding (`SdmSpec.CanonicalJson`),

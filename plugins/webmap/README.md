@@ -15,6 +15,12 @@ The map as nested UML diagrams (built by [`sdm_uml`](../../libs/uml)): a
 component diagram of the artifact, a package diagram of its code, a class
 diagram per package, down to the members of each class.
 
+The component diagram shows the artifact's interfaces in UML notation: the
+HTTP API it provides as a ball on the left border, the database and the
+configuration it requires as sockets on the right, each with its name and
+count. A click on one selects the area inside the component that lists its
+content; a port hides with the layers of that content.
+
 - **Zoom** goes from one diagram into the next; the more you zoom in, the
   more details become readable. Small boxes show their name as a label,
   which gives way to the box's own text once that is readable.

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The component diagram of the UML view shows the artifact's interfaces in
+  UML notation: the provided HTTP API as a ball, the required database and
+  configuration as sockets, with name and count. A click selects the area
+  that holds the content; a port hides with the layers of its content.
+
 - UML view, the new default: the map as nested UML diagrams that reveal
   more detail the further you zoom in, with layers, search, a details panel
   with links, and the Mermaid text of each diagram. Inner diagrams are
