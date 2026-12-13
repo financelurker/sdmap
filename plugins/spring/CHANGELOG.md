@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An EAR has no files of its own for the analyzer: no `template` or
+  `resource_file` elements for its modules and `META-INF` files.
 - In a WAR, the files of the web application outside `WEB-INF/classes/`,
   `WEB-INF/lib/` and `META-INF/` are found too, keyed by `/` and their path
   in the WAR: JSPs as `template` elements, whose view names come from the

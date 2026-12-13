@@ -343,6 +343,18 @@ defmodule SdmSpring.WarTest do
            ]
   end
 
+  test "an EAR has no files of its own" do
+    [artifact | rest] = elements()
+    ear = %{artifact | attributes: Map.put(artifact.attributes, "layout", "ear")}
+
+    c =
+      analyze(war([{"META-INF/application.xml", "<application/>"}, {"app.war", "x"}]), [
+        ear | rest
+      ])
+
+    assert for(e <- c.elements, e.type in ["template", "resource_file"], do: e) == []
+  end
+
   describe "XML reader" do
     test "refuses entity declarations and never loads external DTDs" do
       assert {:error, :entity_declaration} = Xml.parse(~s(<!DOCTYPE a [<!ELEMENT a ANY>]><a/>))
