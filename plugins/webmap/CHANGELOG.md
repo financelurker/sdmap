@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   boxes and edges in view plus a margin are drawn; panning and zooming move
   and scale the drawn picture and redraw only now and then, so large maps
   stay fast. Inner diagrams show as soon as their boxes can be made out,
-  with a placeholder while they load.
+  with a placeholder while they load. Edges and selection lines are cut to
+  the drawn area, so that zooming deep into a diagram does not freeze the
+  page drawing the dashes of edges millions of pixels long.
 - Package diagrams of more than 40 packages show as a grid without edges;
   a selected package gets arrows to the packages it uses and that use it,
   and the details panel lists both. Inner diagrams waiting to load fill in

@@ -400,7 +400,7 @@
         var ig = el("g", { transform: "translate(" + i[0] + "," + i[1] + ") scale(" + (1 / i[4]) + ")", "class": "inner", opacity: Math.max(shown, 0.35) }, g);
         var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
         d.data.paths.forEach(function (p) {
-          if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, ig, innerPx >= TEXT_PX); }
+          if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
         d.data.boxes.forEach(function (c) { drawBox(c, ox2, oy2, innerS, ig, view, here); });
       } else if (closeness >= PREFETCH_SHARE_OF_THRESHOLD) {
@@ -438,6 +438,55 @@
     return (x1 - x0 + y1 - y0) * cam.k >= 1;
   }
 
+  // The parts of a polyline [x0, y0, x1, y1, ...] inside rect [x0, y0, x1,
+  // y1], each as { points, offset: the polyline's length before the part,
+  // end: whether the part keeps the polyline's last point }. Each segment is
+  // cut with the Liang-Barsky algorithm; parts that meet are joined.
+  function clipPolyline(pts, rect) {
+    var pieces = [];
+    var current = null;
+    var before = 0;
+    var last = pts.length / 2 - 1;
+    for (var i = 0; i < last; i++) {
+      var x0 = pts[2 * i], y0 = pts[2 * i + 1], x1 = pts[2 * i + 2], y1 = pts[2 * i + 3];
+      var dx = x1 - x0, dy = y1 - y0;
+      var len = Math.sqrt(dx * dx + dy * dy);
+      var t = clipSegment(x0, y0, dx, dy, rect);
+      if (t) {
+        var ax = x0 + t[0] * dx, ay = y0 + t[0] * dy, bx = x0 + t[1] * dx, by = y0 + t[1] * dy;
+        if (!current || t[0] > 0) {
+          current = { points: [ax, ay], offset: before + t[0] * len, end: false };
+          pieces.push(current);
+        }
+        current.points.push(bx, by);
+        if (t[1] < 1) current = null;
+        else if (i === last - 1) current.end = true;
+      } else {
+        current = null;
+      }
+      before += len;
+    }
+    return pieces;
+  }
+
+  // [t0, t1] of the part of the segment from (x, y) along (dx, dy) that lies
+  // in rect, or null.
+  function clipSegment(x, y, dx, dy, rect) {
+    var t0 = 0, t1 = 1;
+    var p = [-dx, dx, -dy, dy];
+    var q = [x - rect[0], rect[2] - x, y - rect[1], rect[3] - y];
+    for (var i = 0; i < 4; i++) {
+      if (p[i] === 0) {
+        if (q[i] < 0) return null;
+      } else {
+        var r = q[i] / p[i];
+        if (p[i] < 0) { if (r > t1) return null; if (r > t0) t0 = r; }
+        else { if (r < t0) return null; if (r < t1) t1 = r; }
+      }
+    }
+    return [t0, t1];
+  }
+
   // Before its text is readable, a box large enough on screen shows its
   // name at a fixed small size, cut to the box's width, like a map label.
   function tinyLabel(b, g, s, opacity) {
@@ -469,16 +518,27 @@
     t.__line = { member: member, box: box, path: path };
   }
 
-  function drawPath(p, parent, labels) {
-    var pts = [];
-    for (var i = 0; i < p[4].length; i += 2) pts.push(p[4][i] + "," + p[4][i + 1]);
+  // An edge is cut to the drawn area (view, in world units, mapped into the
+  // diagram at offset ox, oy and scale s) before it is drawn. Deep inside a
+  // diagram an edge of an outer one can be millions of pixels long, and the
+  // browser would draw every dash of it, freezing for seconds. Each piece
+  // starts its dashes where the whole edge would have them, and only the
+  // piece that keeps the edge's end gets the arrow.
+  function drawPath(p, parent, labels, ox, oy, s, view) {
     var kind = p[2];
     var marker = { generalization: "m-triangle", realization: "m-triangle", dependency: "m-arrow", nesting: "m-nest" }[kind];
-    el("polyline", {
-      points: pts.join(" "),
-      "class": "edge " + kind + (p[3] ? " heuristic" : ""),
-      "marker-end": "url(#" + marker + ")"
-    }, parent);
+    var cls = "edge " + kind + (p[3] ? " heuristic" : "");
+    var rect = [(view.x - ox) / s, (view.y - oy) / s, (view.x + view.w - ox) / s, (view.y + view.h - oy) / s];
+    clipPolyline(p[4], rect).forEach(function (piece) {
+      var pts = [];
+      for (var i = 0; i < piece.points.length; i += 2) pts.push(piece.points[i] + "," + piece.points[i + 1]);
+      el("polyline", {
+        points: pts.join(" "),
+        "class": cls,
+        "stroke-dashoffset": piece.offset > 0 ? piece.offset * s * cam.k : null,
+        "marker-end": piece.end ? "url(#" + marker + ")" : null
+      }, parent);
+    });
     if (p[5] && labels) {
       var t = el("text", { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") }, parent);
       t.textContent = p[5][3];
@@ -687,12 +747,7 @@
       var other = { x: from.x + (o[0] - mine[0]) * s, y: from.y + (o[1] - mine[1]) * s, w: o[2] * s, h: o[3] * s };
       var src = r[1] ? from : other, dst = r[1] ? other : from;
       var a = border(src, center(dst)), b = border(dst, center(src));
-      el("line", {
-        x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-        "class": "xref relation " + (r[1] ? "out" : "in") + (r[3] ? " heuristic" : ""),
-        "stroke-width": 2 / cam.k,
-        "marker-end": "url(#m-rel)"
-      }, overlay);
+      overlayLine(a, b, "xref relation " + (r[1] ? "out" : "in") + (r[3] ? " heuristic" : ""), "url(#m-rel)");
     });
   }
 
@@ -716,13 +771,26 @@
     e.links.forEach(function (l) {
       var to = positions["e:" + l[1]];
       if (!to) return;
-      var a = center(from), b = center(to);
-      el("line", {
-        x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-        "class": "xref " + l[0] + (l[3] ? " heuristic" : ""),
-        "stroke-width": 2 / cam.k
-      }, overlay);
+      overlayLine(center(from), center(to), "xref " + l[0] + (l[3] ? " heuristic" : ""), null);
     });
+  }
+
+  // A line of the selection, cut to the drawn area like the edges (see
+  // drawPath); its stroke and dashes keep their size on screen.
+  function overlayLine(a, b, cls, marker) {
+    var rect = [drawn.x, drawn.y, drawn.x + drawn.w, drawn.y + drawn.h];
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var t = clipSegment(a.x, a.y, dx, dy, rect);
+    if (!t) return;
+    var dash = cls.indexOf("heuristic") >= 0 ? 6 / cam.k + " " + 6 / cam.k : null;
+    el("line", {
+      x1: a.x + t[0] * dx, y1: a.y + t[0] * dy, x2: a.x + t[1] * dx, y2: a.y + t[1] * dy,
+      "class": cls,
+      "stroke-width": 2 / cam.k,
+      "stroke-dasharray": dash,
+      "stroke-dashoffset": dash && t[0] > 0 ? t[0] * Math.sqrt(dx * dx + dy * dy) : null,
+      "marker-end": marker && t[1] === 1 ? marker : null
+    }, overlay);
   }
 
   function value(v) {
