@@ -47,6 +47,10 @@ defmodule SdmMap.Analyzer do
   @impl true
   def requires, do: ["jar"]
 
+  @doc "Applies if the snapshot has a source of type `sdm_map`."
+  @impl true
+  def applies?(input), do: Enum.any?(input.sources, &(&1.type == "sdm_map"))
+
   @impl true
   def validate_options(options) do
     case Enum.sort(Map.keys(options)) do

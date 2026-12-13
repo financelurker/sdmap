@@ -252,6 +252,13 @@ defmodule SdmMap.AnalyzerTest do
     }
   end
 
+  test "applies when there is an sdm_map source" do
+    {source, _} = source("module", module_map())
+    input = %Input{sources: [source], read: nil, elements: [], links: [], options: %{}}
+    assert Analyzer.applies?(input)
+    refute Analyzer.applies?(%{input | sources: [%{source | type: "jar"}]})
+  end
+
   test "has no options" do
     assert Analyzer.validate_options(%{}) == :ok
     assert {:error, [{"/x", _}]} = Analyzer.validate_options(%{"x" => 1})

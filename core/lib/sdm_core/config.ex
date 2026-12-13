@@ -92,7 +92,7 @@ defmodule SdmCore.Config do
       end
 
     analyzers =
-      for {a, i} <- Enum.with_index(doc["analyzers"]),
+      for {a, i} <- Enum.with_index(Map.get(doc, "analyzers", [])),
           do: %{
             type: a["type"],
             enabled: Map.get(a, "enabled", true),

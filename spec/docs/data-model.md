@@ -34,15 +34,16 @@ it was acquired:
 
 ## Analyzers
 
-Each analyzer entry records an analyzer that SDM knew for the build and what
-became of it, so that a reader can tell an analyzer that found nothing from
-one that did not run. Entries are sorted by `type`.
+Each analyzer entry records an analyzer that SDM knew for the build (every
+analyzer of the plugins it was run with) and what became of it, so that a
+reader can tell an analyzer that found nothing from one that did not run.
+Entries are sorted by `type`.
 
 | Member | Meaning |
 |---|---|
 | `type` | The analyzer type, for example `spring` |
 | `version` | The version of the plugin that provides the analyzer |
-| `status` | `ran`: it ran and its result is in the map. `failed`: it ran, but failed or returned an invalid result, which was left out. `skipped`: it could not run, because an analyzer it requires is missing or did not run. `excluded`: the configuration disabled it (`"enabled": false`). `not_applicable`: it was available, but not configured, and found nothing in the input to work on. |
+| `status` | `ran`: it ran and its result is in the map. `failed`: it ran, but failed or returned an invalid result, which was left out. `skipped`: it could not run, because an analyzer it requires is missing or did not run. `excluded`: the configuration disabled it (`"enabled": false`). `not_applicable`: it was available and not listed in the configuration, and did not apply to the input (or an analyzer it requires did not run). |
 
 ## Elements
 

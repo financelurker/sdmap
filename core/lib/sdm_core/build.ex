@@ -11,11 +11,16 @@ defmodule SdmCore.Build do
 
   1. Every configured source must have an entry of the same type in the
      snapshot.
-  2. Analyzers run one at a time, each after those it requires; ties keep
-     the order of the configuration. Each gets the elements and links found
-     so far, sorted as in a map. Analyzers with `"enabled": false` do not
-     run. The map records each configured analyzer with the version of its
-     plugin and whether it ran, failed, was skipped or was excluded.
+  2. Analyzers run one at a time. Every analyzer SDM knows is a candidate,
+     except those with `"enabled": false`. In each round the first
+     candidate by type runs whose required analyzers have run and that
+     is listed in the configuration or applies to what was found so far
+     (`c:SdmSdk.Analyzer.applies?/1`); then the next round starts. Each
+     analyzer runs at most once, so the build ends, and the order depends
+     only on the input. Each gets the elements and links found so far,
+     sorted as in a map. The map records every analyzer with the version
+     of its plugin and whether it ran, failed, was skipped (listed, but a
+     required analyzer did not run), was excluded or did not apply.
   3. A contribution is checked before it is merged: element ids must match
      type, source and key; sources, parents and link ends must exist; ids
      must be new. Enrichments may only name elements of earlier analyzers
@@ -180,57 +185,107 @@ defmodule SdmCore.Build do
   defp analyze(config, plugins, sources, read) do
     source_ids = MapSet.new(config.sources, & &1.source.id)
     {enabled, disabled} = Enum.split_with(config.analyzers, & &1.enabled)
-    configured = MapSet.new(enabled, & &1.type)
+    listed = Map.new(enabled, &{&1.type, &1})
+    excluded = MapSet.new(disabled, & &1.type)
+
+    # Every analyzer SDM knows, except the excluded ones, sorted by type. An
+    # analyzer that is not listed runs with no options and no pointer.
+    candidates =
+      for type <- plugins.analyzers |> Map.keys() |> Enum.sort(),
+          not MapSet.member?(excluded, type),
+          do: Map.get(listed, type, %{type: type, options: %{}, pointer: nil})
 
     initial = %{
       elements: %{},
       links: [],
       diagnostics: [],
       done: MapSet.new(),
-      failed: MapSet.new(),
       status: Map.new(disabled, &{&1.type, :excluded})
     }
 
-    state =
-      enabled
-      |> order(plugins)
-      |> Enum.reduce(initial, fn analyzer, state ->
-        module = Map.fetch!(plugins.analyzers, analyzer.type)
-        requires = module.requires()
-
-        cond do
-          Enum.any?(requires, &(not MapSet.member?(configured, &1))) ->
-            missing = Enum.reject(requires, &MapSet.member?(configured, &1))
-
-            skip(
-              state,
-              analyzer,
-              "requires the analyzers #{Enum.join(missing, ", ")}, which are not configured or are disabled"
-            )
-
-          Enum.any?(requires, &(not MapSet.member?(state.done, &1))) ->
-            skip(state, analyzer, "requires an analyzer that failed or could not run")
-
-          true ->
-            run_analyzer(state, analyzer, module, sources, read, source_ids)
-        end
-      end)
+    state = run_rounds(candidates, listed, plugins, sources, read, source_ids, initial)
 
     elements = state.elements |> Map.values() |> Enum.sort_by(& &1.id)
-
-    links =
-      state.links
-      |> Enum.reverse()
-      |> List.flatten()
-      |> Enum.uniq_by(&Link.sort_key/1)
-      |> Enum.sort_by(&Link.sort_key/1)
 
     analyzers =
       for {type, status} <- Enum.sort(state.status) do
         %{type: type, version: version(Map.fetch!(plugins.analyzers, type)), status: status}
       end
 
-    {elements, links, analyzers, state.diagnostics}
+    {elements, sorted_links(state), analyzers, state.diagnostics}
+  end
+
+  # Runs, one at a time, the first candidate by type whose requirements have
+  # run and that is listed in the configuration or applies to what is found
+  # so far, until none is left. Each analyzer runs at most once, so this
+  # ends; the order depends only on the input.
+  defp run_rounds(candidates, listed, plugins, sources, read, source_ids, state) do
+    probe = input(state, sources, read, %{})
+
+    ready =
+      Enum.find_value(candidates, fn analyzer ->
+        module = Map.fetch!(plugins.analyzers, analyzer.type)
+
+        if Enum.all?(module.requires(), &MapSet.member?(state.done, &1)) and
+             (Map.has_key?(listed, analyzer.type) or applies?(module, probe)),
+           do: {analyzer, module}
+      end)
+
+    case ready do
+      {analyzer, module} ->
+        state = run_analyzer(state, analyzer, module, sources, read, source_ids)
+        rest = List.delete(candidates, analyzer)
+        run_rounds(rest, listed, plugins, sources, read, source_ids, state)
+
+      nil ->
+        Enum.reduce(candidates, state, &leave_out(&1, &2, listed, plugins))
+    end
+  end
+
+  # What becomes of a candidate that never got to run: a listed one is
+  # skipped and reported, any other one did not apply.
+  defp leave_out(analyzer, state, listed, plugins) do
+    if Map.has_key?(listed, analyzer.type) do
+      missing =
+        plugins.analyzers
+        |> Map.fetch!(analyzer.type)
+        |> then(& &1.requires())
+        |> Enum.reject(&MapSet.member?(state.done, &1))
+
+      skip(
+        state,
+        analyzer,
+        "requires the analyzers #{Enum.join(missing, ", ")}, which did not run"
+      )
+    else
+      %{state | status: Map.put(state.status, analyzer.type, :not_applicable)}
+    end
+  end
+
+  # An analyzer without the optional callback applies only if listed. A
+  # crash counts as not applying; the analyzer's own run would report it.
+  defp applies?(module, input) do
+    function_exported?(module, :applies?, 1) and module.applies?(input) == true
+  rescue
+    _ -> false
+  end
+
+  defp input(state, sources, read, options) do
+    %Input{
+      sources: sources,
+      read: read,
+      elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
+      links: sorted_links(state),
+      options: options
+    }
+  end
+
+  defp sorted_links(state) do
+    state.links
+    |> Enum.reverse()
+    |> List.flatten()
+    |> Enum.uniq_by(&Link.sort_key/1)
+    |> Enum.sort_by(&Link.sort_key/1)
   end
 
   # The version of the application that the plugin module belongs to.
@@ -243,51 +298,30 @@ defmodule SdmCore.Build do
     end
   end
 
-  # Topological order; ties and cycles keep the configuration's order. An
-  # analyzer in a cycle runs before its requirements and is then skipped.
-  defp order(analyzers, plugins) do
-    requires = Map.new(analyzers, &{&1.type, Map.fetch!(plugins.analyzers, &1.type).requires()})
-    types = Enum.map(analyzers, & &1.type)
-    do_order(analyzers, requires, types, [], [])
-  end
-
-  defp do_order([], _requires, _types, _placed, acc), do: Enum.reverse(acc)
-
-  defp do_order(pending, requires, types, placed, acc) do
-    ready? = fn a -> Enum.all?(requires[a.type], &(&1 in placed or &1 not in types)) end
-    next = Enum.find(pending, ready?) || hd(pending)
-    do_order(List.delete(pending, next), requires, types, [next.type | placed], [next | acc])
+  defp location(analyzer) do
+    if analyzer.pointer,
+      do: %{"analyzer" => analyzer.type, "pointer" => analyzer.pointer},
+      else: %{"analyzer" => analyzer.type}
   end
 
   defp skip(state, analyzer, message) do
     d =
-      Diagnostic.error(:analyzer_skipped, "analyzer #{analyzer.type} #{message}", %{
-        "pointer" => analyzer.pointer
-      })
+      Diagnostic.error(
+        :analyzer_skipped,
+        "analyzer #{analyzer.type} #{message}",
+        location(analyzer)
+      )
 
     %{
       state
       | diagnostics: state.diagnostics ++ [d],
-        failed: MapSet.put(state.failed, analyzer.type),
         status: Map.put(state.status, analyzer.type, :skipped)
     }
   end
 
   defp run_analyzer(state, analyzer, module, sources, read, source_ids) do
-    input = %Input{
-      sources: sources,
-      read: read,
-      elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
-      links:
-        state.links
-        |> Enum.reverse()
-        |> List.flatten()
-        |> Enum.uniq_by(&Link.sort_key/1)
-        |> Enum.sort_by(&Link.sort_key/1),
-      options: analyzer.options
-    }
-
-    loc = %{"analyzer" => analyzer.type, "pointer" => analyzer.pointer}
+    input = input(state, sources, read, analyzer.options)
+    loc = location(analyzer)
 
     with {:ok, contribution} <- call_analyzer(module, input, loc),
          {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc),
@@ -305,7 +339,6 @@ defmodule SdmCore.Build do
         %{
           state
           | diagnostics: state.diagnostics ++ diagnostics,
-            failed: MapSet.put(state.failed, analyzer.type),
             status: Map.put(state.status, analyzer.type, :failed)
         }
     end

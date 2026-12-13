@@ -37,3 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   none of its own classes is a bean other than the application class and
   it declares no endpoint, naming the bundled libraries of the artifact's
   own Maven group, which probably hold its code.
+- The analyzer applies when the JAR shows Spring (a Spring Boot version, a
+  bundled Spring library or an annotation from `org.springframework`), so
+  it starts without being listed in the configuration.

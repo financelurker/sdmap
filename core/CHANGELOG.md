@@ -41,3 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lists each configured analyzer with the version of its plugin and its
   status (`ran`, `failed`, `skipped` or `excluded`), and outputs get the
   list in `SdmSdk.Output.Input`.
+- Analyzers start on their own: every analyzer of the plugins is a
+  candidate, and one that the configuration does not list runs when it
+  applies to what earlier analyzers found. The map lists every analyzer,
+  with the status `not_applicable` for those that did not apply.

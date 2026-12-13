@@ -11,10 +11,12 @@ defmodule SdmSdk.Analyzer do
   snapshot's content and never executes or loads it.
 
   SDM runs analyzers one after another, each after the analyzers it
-  `requires/0`, and passes each one the elements and links found so far. An
-  analyzer for a framework can so build on the elements of a language
-  analyzer, for example, and add layers and attributes to them with
-  `SdmSdk.Enrichment`.
+  `requires/0`, and passes each one the elements and links found so far.
+  Analyzers that the configuration does not list start on their own when
+  they say they apply (`c:applies?/1`), so that, for example, a framework
+  analyzer runs whenever a language analyzer found that framework. It can
+  build on the language analyzer's elements and add layers and attributes
+  to them with `SdmSdk.Enrichment`.
 
   A problem with part of the input is reported as a warning in the
   contribution, and the analyzer goes on. An error stops only this analyzer.
@@ -28,6 +30,21 @@ defmodule SdmSdk.Analyzer do
 
   @doc "The types of the analyzers that must run before this one."
   @callback requires() :: [String.t()]
+
+  @doc """
+  Whether the analyzer can work on the input, which holds the snapshot's
+  sources and what earlier analyzers found; `options` are empty. SDM asks
+  every analyzer that is not listed in the configuration, after each
+  analyzer that ran, and runs it if it answers `true`. A listed analyzer
+  always runs.
+
+  Like `analyze/1`, it MUST be a pure function of its input. It should be
+  cheap: look at source types or at elements, not at items' bytes. An
+  analyzer that does not implement it runs only if it is listed.
+  """
+  @callback applies?(SdmSdk.Analyzer.Input.t()) :: boolean()
+
+  @optional_callbacks applies?: 1
 
   @doc """
   Checks the analyzer's `options` from the configuration. Errors carry JSON

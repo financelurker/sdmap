@@ -47,6 +47,10 @@ defmodule SdmJar.Analyzer do
   @impl true
   def requires, do: []
 
+  @doc "Applies if the snapshot has a source of type `jar`."
+  @impl true
+  def applies?(input), do: Enum.any?(input.sources, &(&1.type == "jar"))
+
   @impl true
   def validate_options(options) do
     errors =

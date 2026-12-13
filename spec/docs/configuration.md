@@ -28,7 +28,7 @@ must not start with `/` or contain `..` segments.
       "options": {"path": "target/spring-petclinic.jar"}
     }
   ],
-  "analyzers": [{"type": "jar"}],
+  "analyzers": [{"type": "spring", "options": {"max_entries": 50000}}],
   "outputs": [
     {"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}
   ]
@@ -42,7 +42,7 @@ must not start with `/` or contain `..` segments.
 | `visibility.levels` | Visibility levels, from least to most restrictive |
 | `visibility.default` | The level of elements whose source sets none |
 | `sources` | What to acquire. `type` selects the connector, `options` are passed to it. `revision` is required in mode `pinned`. `visibility` is the level of the source's elements. |
-| `analyzers` | Which analyzers build the map, with their `options`. `"enabled": false` excludes an analyzer; the map then records it as `excluded`. |
+| `analyzers` | Optional. Analyzers start on their own when they apply to the input; an entry here makes an analyzer run in any case and passes it `options`. `"enabled": false` excludes an analyzer; the map then records it as `excluded`. |
 | `outputs` | What to render, where, and up to which visibility level |
 
 The meaning of `options` is defined by each plugin.

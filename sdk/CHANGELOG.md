@@ -30,3 +30,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the source's level.
 - `SdmSdk.Output.Input` carries the map's `analyzers` with their version and
   status (empty by default, so existing outputs are unaffected).
+- Optional analyzer callback `applies?/1`: an analyzer that the
+  configuration does not list runs when it returns `true`.
