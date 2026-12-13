@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Each bean (a class with a stereotype, other than a custom stereotype
+  annotation) is a `component` element with a `represents` link to its
+  class, so views can show beans in place of their classes.
 - Analyzer `spring`, building on the `jar` analyzer: HTTP endpoints,
   configuration keys (never values), database tables from schema files,
   templates, scheduled jobs and other files; `exposes`, `reads_config`,

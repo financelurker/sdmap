@@ -32,3 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status (empty by default, so existing outputs are unaffected).
 - Optional analyzer callback `applies?/1`: an analyzer that the
   configuration does not list runs when it returns `true`.
+- `SdmSdk.Output.Input` carries `views`: the views an output may offer,
+  with their layers resolved (empty by default, so existing outputs are
+  unaffected).

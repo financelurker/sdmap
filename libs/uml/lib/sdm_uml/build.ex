@@ -20,6 +20,9 @@ defmodule SdmUml.Build do
     * **Libraries**: a package of «library» nodes
     * **Other**: elements of types this module does not know
 
+  Components (such as Spring beans) represent classes that the Code group
+  already shows, so they are left out here.
+
   Only groups that have content appear. Relationships come from the map's
   links and from classes' super classes and interfaces. A link is drawn in
   the innermost diagram that contains both of its ends, between the two
@@ -110,7 +113,7 @@ defmodule SdmUml.Build do
 
   defp known_types,
     do:
-      ~w(http_endpoint package db_table config_property template scheduled_job resource_file library)
+      ~w(http_endpoint package db_table config_property template scheduled_job resource_file library component)
 
   defp plain(element) do
     %Node{

@@ -69,7 +69,8 @@
             "db_table",
             "template",
             "scheduled_job",
-            "resource_file"
+            "resource_file",
+            "component"
           ]
         },
         "key": {"$ref": "#/$defs/text"},
@@ -93,7 +94,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "exposes", "reads_config", "renders", "schedules"]
+          "enum": ["calls", "references", "injects", "exposes", "reads_config", "renders", "schedules", "represents"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},
