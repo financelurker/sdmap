@@ -25,3 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   analyzers: `SdmSdk.Enrichment` and the field `enrichments` of
   `SdmSdk.Analyzer.Contribution` (empty by default, so existing analyzers
   are unaffected).
+- Analyzers may set the `visibility` of an element they create, for example
+  one taken over from a referenced map; SDM keeps the more restrictive of it
+  and the source's level.

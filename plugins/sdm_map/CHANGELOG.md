@@ -1,0 +1,23 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Changelog
+
+All notable changes to `sdm_map` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Connector `sdm_map`: delivers the map of another project, named by a path
+  to its `map.json` or to the directory that holds it, with the option
+  `include` (`reference` or `bundle`).
+- Analyzer `sdm_map`: matches such a map to a `library` element by purl and
+  SHA-256, records the reference in the library's attribute `map`, and with
+  `include` `bundle` bundles the referenced map's elements below the
+  library.

@@ -38,7 +38,8 @@ defmodule SdmCli do
   Problems are printed to standard error, a summary to standard output.
 
   The CLI bundles the built-in plugins: connector and analyzer `jar`
-  (`SdmJar`), analyzer `spring` (`SdmSpring`) and outputs `webmap`
+  (`SdmJar`), analyzer `spring` (`SdmSpring`), connector and analyzer
+  `sdm_map` (`SdmMap`) and outputs `webmap`
   (`SdmWebmap`), `mermaid` (`SdmMermaid`) and `json` (`SdmJson`).
   """
 
@@ -69,7 +70,10 @@ defmodule SdmCli do
 
   @doc "The plugin modules the CLI bundles."
   @spec plugins() :: [module()]
-  def plugins, do: SdmJar.plugins() ++ SdmSpring.plugins() ++ [SdmWebmap, SdmMermaid, SdmJson]
+  def plugins,
+    do:
+      SdmJar.plugins() ++
+        SdmSpring.plugins() ++ SdmMap.plugins() ++ [SdmWebmap, SdmMermaid, SdmJson]
 
   @doc "Entry point of the escript."
   @spec main([String.t()]) :: no_return()

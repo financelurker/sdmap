@@ -43,6 +43,37 @@ defmodule SdmCoreTest do
     assert File.exists?(Path.join(dir, "out/public/.sdm-output"))
   end
 
+  test "an element keeps a level of its own if it is more restrictive than its source's", %{
+    tmp_dir: dir
+  } do
+    config =
+      write_config(dir, %{
+        "analyzers" => [
+          %{
+            "type" => "leveled",
+            "options" => %{"levels" => [nil, "public", "confidential", "secret"]}
+          }
+        ]
+      })
+
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    levels = Map.new(report.map["elements"], &{{&1["source"], &1["key"]}, &1["visibility"]})
+
+    # Source b is public, source a internal; "secret" is not a known level.
+    assert levels == %{
+             {"b", "lv.none"} => "public",
+             {"b", "lv.public"} => "public",
+             {"b", "lv.confidential"} => "confidential",
+             {"b", "lv.secret"} => "confidential",
+             {"a", "lv.none"} => "internal",
+             {"a", "lv.public"} => "internal",
+             {"a", "lv.confidential"} => "confidential",
+             {"a", "lv.secret"} => "confidential"
+           }
+  end
+
   test "building twice gives byte-identical outputs, and so does a re-acquire at another time", %{
     tmp_dir: dir
   } do
