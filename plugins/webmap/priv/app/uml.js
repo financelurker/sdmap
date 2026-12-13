@@ -23,9 +23,14 @@
   var MAX_LOADING = 6;
   var MAX_BOXES = 4000;
   var MIN_BOX_PX = 2;
-  var LABEL_FADE_PX = 4;
+  // A box's text fades in between TEXT_PX and TEXT_FULL_PX (font size on
+  // screen). Until then its name shows as a small label of fixed size,
+  // which stays until the text is fully there and only then fades out
+  // (up to LABEL_GONE_PX): a name once readable stays readable when
+  // zooming in further.
   var TEXT_PX = 5.5;
   var TEXT_FULL_PX = 8;
+  var LABEL_GONE_PX = 9.5;
   // An inner diagram loads once its text would be this large on screen
   // (in pixels), which is shortly before its boxes are large enough to show.
   var LOAD_PX = 0.2;
@@ -460,10 +465,11 @@
       var t = el("g", faded({ "class": "text" }, alpha * opacity), g);
       b.lines.forEach(function (l) { drawLine(l, t, b, here, wx, wy, s, view); });
     }
-    // The small name label fades out before the text fades in, so the two
-    // never lie on top of each other.
-    var labelOpacity = 1 - fade(fontPx, LABEL_FADE_PX, TEXT_PX);
-    if (labelOpacity > 0) tinyLabel(b, g, s, alpha * labelOpacity);
+    // The small name label fades out only after the text is fully there,
+    // so there is no zoom level without a readable name. For a short
+    // while both show; the label's background covers the header below it.
+    var labelOpacity = 1 - fade(fontPx, TEXT_FULL_PX, LABEL_GONE_PX);
+    if (labelOpacity > 0) tinyLabel(b, g, s, alpha * labelOpacity, opacity > 0);
     if (b.ports) drawPorts(b, g, here, alpha * fade(fontPx, TEXT_PX, TEXT_FULL_PX));
 
     if (b.inner) {
@@ -677,7 +683,9 @@
 
   // Before its text is readable, a box large enough on screen shows its
   // name at a fixed small size, cut to the box's width, like a map label.
-  function tinyLabel(b, g, s, opacity) {
+  // While the text shows as well, a strip in the box's colour covers the
+  // top of the box, so the header below does not shine through.
+  function tinyLabel(b, g, s, opacity, overText) {
     var unit = s * cam.k;
     var wpx = b.rect[2] * unit, hpx = b.rect[3] * unit;
     if (wpx < 40 || hpx < LABEL_PX + 6) return;
@@ -687,6 +695,7 @@
     if (name.length > maxChars) name = name.slice(0, maxChars - 1) + "…";
     var lg = el("g", faded({ "class": "tiny-label" }, opacity), g);
     var x0 = b.rect[0], y0 = b.rect[1];
+    if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: b.rect[2] - 2 / unit, height: Math.min(LABEL_PX + 6, hpx - 2) / unit, "class": "cover" }, lg);
     el("rect", { x: x0 + 2 / unit, y: y0 + 2 / unit, width: (name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4) / unit, height: (LABEL_PX + 4) / unit }, lg);
     var t = el("text", { x: x0 + 4 / unit, y: y0 + (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
     t.textContent = name;

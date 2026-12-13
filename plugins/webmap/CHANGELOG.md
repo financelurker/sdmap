@@ -80,3 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shows the attributes of endpoints, configuration keys, tables, templates,
   jobs and files, and the `spring` attribute; draws links found by a
   heuristic dashed and marks them in the details panel.
+
+### Fixed
+
+- The UML view no longer loses a box's name at some zoom levels: the
+  small name label stays until the box's own text is fully shown, so a
+  name once readable stays readable when zooming in further.
