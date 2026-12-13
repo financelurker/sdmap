@@ -14,15 +14,15 @@ is only parsed.
 | `SdmJar.Connector` | connector `jar` | Delivers the file at `options.path` as item `artifact`, with revision `sha256:<digest>` |
 | `SdmJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` (ranked by `order`) and `references` |
 
-Example source and analyzer in a project configuration:
+Example source in a project configuration; the analyzer `jar` starts on
+its own when there is a source of type `jar`:
 
 ```json
 {
   "sources": [
     {"id": "app", "type": "jar", "mode": "pinned", "revision": "sha256:…",
      "options": {"path": "target/app.jar"}}
-  ],
-  "analyzers": [{"type": "jar"}]
+  ]
 }
 ```
 

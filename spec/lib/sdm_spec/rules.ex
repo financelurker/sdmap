@@ -108,7 +108,7 @@ defmodule SdmSpec.Rules do
           do: {"/outputs/#{i}/path", "must not overlap the snapshot path"}
 
     unique(sources, "/sources", "id") ++
-      unique(doc["analyzers"], "/analyzers", "type") ++
+      unique(Map.get(doc, "analyzers", []), "/analyzers", "type") ++
       unique(outputs, "/outputs", "path") ++
       unique(Map.get(doc, "views", []), "/views", "name") ++ level_errors ++ path_errors
   end

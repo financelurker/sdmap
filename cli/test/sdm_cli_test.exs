@@ -101,6 +101,7 @@ defmodule SdmCliTest do
 
     assert for(a <- map["analyzers"], do: {a["type"], a["status"]}) == [
              {"jar", "ran"},
+             {"sdm_map", "not_applicable"},
              {"spring", "ran"}
            ]
 
@@ -208,6 +209,25 @@ defmodule SdmCliTest do
       "analyzers" => analyzers,
       "outputs" => [%{"type" => "json", "path" => "sdm/json", "max_visibility" => "internal"}]
     }
+  end
+
+  test "without a list of analyzers, jar and spring start on their own", %{tmp_dir: dir} do
+    listed = Path.join(dir, "listed")
+    auto = Path.join(dir, "auto")
+    File.mkdir_p!(listed)
+    File.mkdir_p!(auto)
+
+    {0, _, ""} = run(["run", "--config", setup_project(listed)])
+
+    config = setup_project(auto)
+    doc = config |> File.read!() |> JSON.decode!() |> Map.delete("analyzers")
+    File.write!(config, JSON.encode!(doc))
+    {0, _, ""} = run(["run", "--config", config])
+
+    read = &(Path.join(&1, "sdm/json/map.json") |> File.read!() |> JSON.decode!())
+    assert read.(auto)["elements"] == read.(listed)["elements"]
+    assert read.(auto)["analyzers"] == read.(listed)["analyzers"]
+    assert map_lines(auto) == map_lines(listed)
   end
 
   test "building twice gives byte-identical output", %{tmp_dir: dir} do
