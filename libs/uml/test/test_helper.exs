@@ -24,7 +24,7 @@ defmodule SdmUml.TestHelper do
   def sample_app do
     {elements, links} = sample_app(:raw)
     layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
-    SdmUml.View.project(elements, links, %{name: "code", layers: layers, shadow: false})
+    SdmUml.View.project(elements, links, %{name: "code", layers: layers, abstractions: []})
   end
 
   @doc "The elements and links of the sample app as the analyzers found them."

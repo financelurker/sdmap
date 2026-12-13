@@ -6,18 +6,22 @@ defmodule SdmUml.View do
   Projects a map onto a view, as the specification's data model describes
   it ("Representation and views").
 
-  A view (see `SdmSdk.Output.Input`) selects layers. An element is in the
-  view if one of its layers is selected or it has no layers. Elements that
-  are not in the view stay only as containers of elements that are.
+  A view (see `SdmSdk.Output.Input`) selects layers and abstractions. An
+  element is in the view if one of its layers is selected or it has no
+  layers; an element that represents others (the `from` of a `represents`
+  link) only if, in addition, one of its layers is a selected abstraction.
+  Elements that are not in the view stay only as containers of elements
+  that are.
 
-  Without shadowing, elements that represent others (the `from` of a
-  `represents` link) are left out, so the code is shown as it is. With
-  shadowing, an element in the view that represents others hides them and
-  their descendants, and the links of hidden elements move to it; links
-  that then join an element to itself are dropped and equal links merged.
-  A container whose contents were all hidden is hidden as well, so a
-  package of beans does not stay behind empty. `represents` links are never
-  part of the result.
+  Representing elements in the view shadow what they represent: an element
+  is hidden by the last element in the view on the chain of its
+  representers (so the highest selected abstraction wins, and one that is
+  not selected passes the element on to the ones above it), and so are its
+  descendants. Links of hidden elements move to the element that hides
+  them; links that then join an element to itself are dropped and equal
+  links merged. A container whose contents were all hidden is hidden as
+  well, so a package of beans does not stay behind empty. `represents`
+  links are never part of the result.
 
   The result is sorted as in a map (elements by id, links by `from`, type
   and `to`), so it does not depend on the order of the input.
@@ -25,19 +29,20 @@ defmodule SdmUml.View do
 
   alias SdmSdk.{Element, Link}
 
-  @typedoc "A view: its name, the layers it selects, and whether representing elements shadow."
-  @type t :: %{name: String.t(), layers: [String.t()], shadow: boolean()}
+  @typedoc "A view: its name, the layers it selects and the abstractions it selects."
+  @type t :: %{name: String.t(), layers: [String.t()], abstractions: [String.t()]}
 
   @doc "The elements and links that the view shows."
   @spec project([Element.t()], [Link.t()], t()) :: {[Element.t()], [Link.t()]}
   def project(elements, links, view) do
     selected = MapSet.new(view.layers)
+    abstractions = MapSet.new(view.abstractions)
     by_id = Map.new(elements, &{&1.id, &1})
     {represents, links} = Enum.split_with(links, &(&1.type == "represents"))
     representing = MapSet.new(represents, & &1.from)
 
-    in_view? = fn e -> in_view?(e, selected, representing, view.shadow) end
-    representer = if view.shadow, do: representers(represents, by_id, in_view?), else: %{}
+    in_view? = fn e -> in_view?(e, selected, abstractions, representing) end
+    representer = shadowers(represents, by_id, in_view?)
 
     shadow = Map.new(elements, &{&1.id, shadower(&1, by_id, representer)})
     emptied = emptied(elements, shadow)
@@ -68,19 +73,38 @@ defmodule SdmUml.View do
     {elements, links}
   end
 
-  defp in_view?(e, selected, representing, shadow?) do
+  defp in_view?(e, selected, abstractions, representing) do
     (e.layers == [] or Enum.any?(e.layers, &MapSet.member?(selected, &1))) and
-      (shadow? or not MapSet.member?(representing, e.id))
+      (not MapSet.member?(representing, e.id) or
+         Enum.any?(e.layers, &MapSet.member?(abstractions, &1)))
   end
 
-  # The representer of each represented element, if it is in the view.
-  defp representers(represents, by_id, in_view?) do
-    for l <- represents,
-        from = by_id[l.from],
-        from != nil and in_view?.(from),
-        Map.has_key?(by_id, l.to),
+  # The shadower of each represented element that has one: the last
+  # element in the view on the chain of its representers. The map's rules
+  # forbid circles and a second representer; the walk is bounded all the
+  # same, so a broken map cannot hang it.
+  defp shadowers(represents, by_id, in_view?) do
+    up =
+      for l <- represents,
+          Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
+          into: %{},
+          do: {l.to, l.from}
+
+    steps = map_size(up)
+
+    for {to, _} <- up,
+        top = top(up[to], up, by_id, in_view?, nil, steps),
+        top != nil,
         into: %{},
-        do: {l.to, l.from}
+        do: {to, top}
+  end
+
+  defp top(nil, _up, _by_id, _in_view?, best, _steps), do: best
+  defp top(_id, _up, _by_id, _in_view?, best, 0), do: best
+
+  defp top(id, up, by_id, in_view?, best, steps) do
+    best = if in_view?.(by_id[id]), do: id, else: best
+    top(up[id], up, by_id, in_view?, best, steps - 1)
   end
 
   # The element that hides `e`: the representer of `e` or of its nearest

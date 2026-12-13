@@ -43,12 +43,13 @@ defmodule SdmCore.Config do
         }
 
   @typedoc """
-  A configured view; `layers` is `nil` if the view selects all layers.
+  A configured view; `layers` is `nil` if the view selects all layers,
+  `abstractions` is `:all` if it selects all abstractions of the map.
   """
   @type view :: %{
           name: String.t(),
           layers: [String.t()] | nil,
-          shadow: boolean(),
+          abstractions: :all | [String.t()],
           pointer: String.t()
         }
 
@@ -130,7 +131,7 @@ defmodule SdmCore.Config do
           %{
             name: v["name"],
             layers: if(v["layers"], do: Enum.sort(v["layers"])),
-            shadow: Map.get(v, "shadow", true),
+            abstractions: abstractions(Map.get(v, "abstractions", "all")),
             pointer: "/views/#{i}"
           }
         end
@@ -199,6 +200,10 @@ defmodule SdmCore.Config do
          end}
     end
   end
+
+  defp abstractions("all"), do: :all
+  defp abstractions("none"), do: []
+  defp abstractions(layers) when is_list(layers), do: Enum.sort(layers)
 
   defp pointer_text(""), do: "(top level)"
   defp pointer_text(pointer), do: pointer

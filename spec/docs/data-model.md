@@ -235,25 +235,32 @@ A `represents` link says that one element stands for another one in a
 higher layer of abstraction: a Spring bean (`component`) represents its
 class. An element represents the element it links to **together with all
 its descendants** (a class with its methods and nested classes). An element
-can represent several elements, but each element is the `to` of at most
-one `represents` link, and an element that represents others is not itself
-represented.
+can represent several elements, and each element is the `to` of at most
+one `represents` link. A representing element can itself be represented,
+so representers form **chains**: a gRPC service represents a Spring bean,
+which represents a class. Following representers never leads in a circle.
+The layers of representing elements are the map's **abstractions**.
 
-A **view** shows a selection of layers (see the configuration's
-[`views`](configuration.md#views)). An element is in a view if one of its
-layers is selected, or if it has no layers. A view either leaves
-representing elements out, so the code is shown as it is, or shows them,
-and then they **shadow** what they represent:
+A **view** shows a selection of layers and of abstractions (see the
+configuration's [`views`](configuration.md#views)). An element is in a view
+if one of its layers is selected, or if it has no layers; a representing
+element is in it only if, in addition, one of its layers is a selected
+abstraction. Representing elements in the view **shadow** what they
+represent:
 
-1. An element is shadowed if it, or its nearest ancestor that is the `to`
-   of a `represents` link, is represented by an element in the view. It is
-   then shadowed by that element.
-2. Shadowed elements are not shown.
-3. A link with an end in a shadowed element is shown with that end moved to
+1. The **shadower** of an element that is the `to` of a `represents` link
+   is the last element in the view on the chain of its representers (its
+   representer, that one's representer, and so on): the highest selected
+   abstraction wins, and a representer that is not in the view passes the
+   element on to the representers above it.
+2. An element is shadowed if it, or its nearest ancestor that has a
+   shadower, has a shadower. It is then shadowed by that shadower.
+3. Shadowed elements are not shown.
+4. A link with an end in a shadowed element is shown with that end moved to
    the shadowing element. A link whose ends then are the same element is
    not shown, and links that then have the same type and ends are shown
    once.
-4. The `represents` links themselves are not shown.
+5. The `represents` links themselves are not shown.
 
 A viewer that offers several views shows each on its own, laid out for the
 elements that it shows.

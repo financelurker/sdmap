@@ -49,12 +49,12 @@ defmodule SdmCoreTest do
     config = write_config(dir)
     {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
     assert {:ok, report} = SdmCore.build(config, plugins())
-    assert File.read!(Path.join(dir, "out/public/views.txt")) == "code java false\n"
+    assert File.read!(Path.join(dir, "out/public/views.txt")) == "code java \n"
     refute Enum.any?(report.diagnostics, &(&1.code == :empty_view))
 
     views = [
-      %{"name" => "spring", "layers" => ["spring", "java"]},
-      %{"name" => "all", "shadow" => false},
+      %{"name" => "spring", "layers" => ["spring", "java"], "abstractions" => ["spring"]},
+      %{"name" => "all", "abstractions" => "none"},
       %{"name" => "none", "layers" => ["nothing"]}
     ]
 
@@ -62,11 +62,14 @@ defmodule SdmCoreTest do
     assert {:ok, report} = SdmCore.build(config, plugins())
 
     assert File.read!(Path.join(dir, "out/public/views.txt")) ==
-             "spring java,spring true\nall java false\nnone nothing true\n"
+             "spring java,spring spring\nall java \nnone nothing \n"
 
     assert [warning] = Enum.filter(report.diagnostics, &(&1.code == :empty_view))
     assert warning.severity == :warning
     assert warning.location["pointer"] == "/views/2/layers"
+
+    assert [unknown] = Enum.filter(report.diagnostics, &(&1.code == :unknown_abstraction))
+    assert unknown.location["pointer"] == "/views/0/abstractions"
   end
 
   test "an element keeps a level of its own if it is more restrictive than its source's", %{

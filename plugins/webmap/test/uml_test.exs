@@ -119,8 +119,8 @@ defmodule SdmWebmap.UmlTest do
         links:
           Enum.sort_by([Link.new("represents", bean.id, a.id) | base.links], &Link.sort_key/1),
         views: [
-          %{name: "code", layers: all, shadow: false},
-          %{name: "spring", layers: all, shadow: true}
+          %{name: "code", layers: all, abstractions: []},
+          %{name: "spring", layers: all, abstractions: ["spring"]}
         ]
     }
 
@@ -161,6 +161,69 @@ defmodule SdmWebmap.UmlTest do
              details.("uml/v/spring/"),
              &(&1["type"] == "class" and &1["key"] == "com.x.A")
            )
+  end
+
+  test "links the top of a chain of representers to the class at its bottom" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+
+    bean =
+      public(
+        Element.new("component", "s", "com.x.A",
+          name: "A",
+          parent: artifact.id,
+          layers: ["spring"],
+          attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
+        )
+      )
+
+    service =
+      public(
+        Element.new("component", "s", "grpc:A",
+          name: "AService",
+          parent: artifact.id,
+          layers: ["grpc"]
+        )
+      )
+
+    all = ["grpc", "java", "libraries", "spring"]
+
+    input = %{
+      base
+      | elements: Enum.sort_by([bean, service | base.elements], & &1.id),
+        links:
+          Enum.sort_by(
+            [
+              Link.new("represents", bean.id, a.id),
+              Link.new("represents", service.id, bean.id) | base.links
+            ],
+            &Link.sort_key/1
+          ),
+        views: [
+          %{name: "augmented", layers: all, abstractions: ["grpc", "spring"]},
+          %{name: "code", layers: all, abstractions: []}
+        ]
+    }
+
+    files = files(input)
+
+    details = fn prefix ->
+      for {path, content} <- files,
+          String.starts_with?(path, prefix <> "d/") or path == prefix <> "map.js",
+          {_, args} = call(content),
+          d = List.last(args),
+          {_, e} <- d["elements"],
+          do: e
+    end
+
+    augmented = details.("uml/")
+    top = Enum.find(augmented, &(&1["key"] == "grpc:A"))
+    assert top["elsewhere"] == [["code", "class", "com.x.A", "A"]]
+    refute Enum.any?(augmented, &(&1["key"] == "com.x.A"))
+
+    class = Enum.find(details.("uml/v/code/"), &(&1["key"] == "com.x.A"))
+    assert class["elsewhere"] == [["augmented", "component", "grpc:A", "AService"]]
   end
 
   test "writes the interfaces of a component as ports of its root box" do

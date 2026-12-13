@@ -184,7 +184,9 @@ defmodule SdmCore.Test.Output do
     links = for l <- input.links, do: "#{l.type} #{l.from} #{l.to}\n"
     sources = for s <- input.sources, do: "#{s.id} #{s.mode} #{s.snapshot}\n"
 
-    views = for v <- input.views, do: "#{v.name} #{Enum.join(v.layers, ",")} #{v.shadow}\n"
+    views =
+      for v <- input.views,
+          do: "#{v.name} #{Enum.join(v.layers, ",")} #{Enum.join(v.abstractions, ",")}\n"
 
     files = [
       {"elements.txt", lines},

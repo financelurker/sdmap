@@ -1483,7 +1483,7 @@
 
   // ---- Views of the map ----
 
-  // A selector of the map's views (such as code and spring), shown when
+  // A selector of the map's views (such as augmented and code), shown when
   // there is more than one. Each view has its own diagrams.
   function viewControl() {
     var box = document.getElementById("uml-viewsel");

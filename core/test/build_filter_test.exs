@@ -59,22 +59,54 @@ defmodule SdmCore.BuildFilterTest do
     assert length(visible) == 6
   end
 
+  test "hides the whole chain of representers above a hidden element" do
+    root = el("root", "public")
+    secret = el("secret", "confidential", root)
+    bean = el("bean", "public", root)
+    service = el("service", "public", root)
+    method = el("method", "public", service)
+
+    links = [
+      Link.new("represents", bean.id, secret.id),
+      Link.new("represents", service.id, bean.id)
+    ]
+
+    {visible, visible_links} =
+      Build.filter([root, secret, bean, service, method], links, @levels, "internal")
+
+    assert Enum.map(visible, & &1.key) == ["root"]
+    assert visible_links == []
+
+    {visible, visible_links} =
+      Build.filter([root, secret, bean, service, method], links, @levels, "confidential")
+
+    assert length(visible) == 5
+    assert length(visible_links) == 2
+  end
+
   describe "views" do
     defp layered(key, layers), do: %{el(key, "public") | layers: layers}
 
-    test "default views: code, then one per layer of representing elements" do
+    test "default views: augmented with all abstractions, then code" do
       class = layered("class", ["java", "spring"])
       bean = layered("bean", ["spring"])
+      service = layered("service", ["grpc"])
       table = layered("table", ["database"])
-      links = [Link.new("represents", bean.id, class.id)]
 
-      assert Build.views(nil, [class, bean, table], links) == [
-               %{name: "code", layers: ["database", "java", "spring"], shadow: false},
-               %{name: "spring", layers: ["database", "java", "spring"], shadow: true}
+      links = [
+        Link.new("represents", bean.id, class.id),
+        Link.new("represents", service.id, bean.id)
+      ]
+
+      layers = ["database", "grpc", "java", "spring"]
+
+      assert Build.views(nil, [class, bean, service, table], links) == [
+               %{name: "augmented", layers: layers, abstractions: ["grpc", "spring"]},
+               %{name: "code", layers: layers, abstractions: []}
              ]
 
       assert Build.views(nil, [class, table], []) == [
-               %{name: "code", layers: ["database", "java", "spring"], shadow: false}
+               %{name: "code", layers: ["database", "java", "spring"], abstractions: []}
              ]
     end
 
@@ -82,13 +114,15 @@ defmodule SdmCore.BuildFilterTest do
       class = layered("class", ["java"])
 
       configured = [
-        %{name: "z", layers: ["java"], shadow: true, pointer: "/views/0"},
-        %{name: "a", layers: nil, shadow: false, pointer: "/views/1"}
+        %{name: "z", layers: ["java"], abstractions: ["spring"], pointer: "/views/0"},
+        %{name: "a", layers: nil, abstractions: [], pointer: "/views/1"},
+        %{name: "m", layers: nil, abstractions: :all, pointer: "/views/2"}
       ]
 
       assert Build.views(configured, [class], []) == [
-               %{name: "z", layers: ["java"], shadow: true},
-               %{name: "a", layers: ["java"], shadow: false}
+               %{name: "z", layers: ["java"], abstractions: ["spring"]},
+               %{name: "a", layers: ["java"], abstractions: []},
+               %{name: "m", layers: ["java"], abstractions: []}
              ]
     end
   end

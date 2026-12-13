@@ -49,13 +49,13 @@ defmodule SdmWebmap.BrowserFixturesTest do
     write(Path.join(dir, "large"), "Large map", elements, links)
   end
 
-  # The views are the defaults a core derives: code, and one per layer of
-  # representing elements (spring for the sample app).
+  # The views are the defaults a core derives: augmented (all
+  # abstractions), if there are any, then code.
   defp write(dir, name, elements, links) do
     layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
     from = for %{type: "represents", from: f} <- links, into: MapSet.new(), do: f
 
-    shadowing =
+    abstractions =
       elements
       |> Enum.filter(&MapSet.member?(from, &1.id))
       |> Enum.flat_map(& &1.layers)
@@ -69,8 +69,10 @@ defmodule SdmWebmap.BrowserFixturesTest do
       links: Enum.sort_by(links, &Link.sort_key/1),
       visibility_levels: ["public"],
       views:
-        [%{name: "code", layers: layers, shadow: false}] ++
-          for(l <- shadowing, do: %{name: l, layers: layers, shadow: true})
+        if(abstractions == [],
+          do: [],
+          else: [%{name: "augmented", layers: layers, abstractions: abstractions}]
+        ) ++ [%{name: "code", layers: layers, abstractions: []}]
     }
 
     {:ok, files} = SdmWebmap.render(input, %{})

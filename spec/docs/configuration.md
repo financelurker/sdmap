@@ -33,8 +33,8 @@ must not start with `/` or contain `..` segments.
     {"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}
   ],
   "views": [
-    {"name": "code", "shadow": false},
-    {"name": "spring"}
+    {"name": "augmented", "abstractions": "all"},
+    {"name": "code", "abstractions": "none"}
   ]
 }
 ```
@@ -62,25 +62,29 @@ Validation reports each error with a JSON Pointer to the offending value.
 
 ## Views
 
-A view shows the map with a selection of its layers, and lets representing
-elements shadow what they represent (see
-[Representation and views](data-model.md#representation-and-views)). Each
-view has
+A view shows the map with a selection of its layers and of its
+**abstractions**: the layers of representing elements (the `from` of a
+`represents` link), such as `spring` for Spring beans. The elements of the
+abstractions a view selects shadow what they represent; the elements of
+other abstractions are left out (see
+[Representation and views](data-model.md#representation-and-views)). Code
+that no selected abstraction represents is shown as it is. Each view has
 
 | Member | Meaning |
 |---|---|
 | `name` | The view's name |
 | `layers` | The layers it selects; without it, all layers of the map |
-| `shadow` | `true` (the default): representing elements are shown and shadow what they represent. `false`: representing elements (the `from` of a `represents` link) are left out, so the represented code is shown as it is |
+| `abstractions` | `"all"` (the default): every abstraction of the map. `"none"`: no abstraction, so the code is shown as it is. A list of layer names: those abstractions |
 
-Outputs that offer views offer them in the order of the configuration.
+Outputs that offer views offer them in the order of the configuration; the
+first is the one they show first.
 
 Without `views`, SDM uses default views, derived from the map alone:
 
-- `code`: all layers, with `shadow: false`;
-- if the map has `represents` links, for each layer of representing
-  elements, in name order, a view of that name with all layers and
-  `shadow: true`; for a Spring application, `spring`.
+- if the map has `represents` links, `augmented`: all layers and all
+  abstractions, so the highest abstraction of each element shows;
+- `code`: all layers, without abstractions.
 
-A view whose layers no element of the map has is reported as a warning
-and offered empty.
+A view whose layers no element of the map has, or that names an
+abstraction that no representing element of the map has, is reported as a
+warning; it is offered all the same.

@@ -14,12 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Views: outputs get the configured `views`, or the default views `code`
-  and one per layer of representing elements, with their layers resolved
-  (`SdmCore.Build.views/3`). A configured view whose layers no element has
-  is reported as warning `empty_view`.
+- Views: outputs get the configured `views`, or the default views
+  `augmented` (all abstractions, if the map has any) and `code`, with their
+  layers and abstractions resolved (`SdmCore.Build.views/3`). A configured
+  view whose layers no element has is reported as warning `empty_view`,
+  one that names an abstraction no representing element has as warning
+  `unknown_abstraction`.
 - The visibility filter hides an element that represents others unless all
-  of them are visible.
+  of them are visible, along whole chains of representers.
 
 - `SdmCore.build_map/2` and `SdmCore.Build.map/2`: the map of a build
   without rendering outputs; `SdmCore.Build.filter/4` is public, for
