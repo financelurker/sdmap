@@ -156,15 +156,6 @@ test.describe("sample-app", () => {
       await expectClean(page, "after jump");
     }
 
-    // Hiding a layer hides its boxes.
-    const before = await page.evaluate(() => SDM_UML.stats().boxes);
-    const java = page.locator("#uml-layers input[value=java]");
-    await java.uncheck();
-    await settle(page);
-    expect(await page.evaluate(() => SDM_UML.stats().boxes)).toBeLessThan(before);
-    await java.check();
-    await settle(page);
-
     // The component's interfaces: the HTTP API as a ball on the left, the
     // database and the configuration as sockets on the right, labelled
     // with their counts, each label in its measured width clear of its
@@ -197,13 +188,47 @@ test.describe("sample-app", () => {
     await expect(page.locator("#uml-panel h2")).toHaveText("HTTP API (5)");
     await expect(page.locator("#uml g.port.provided.selected")).toHaveCount(1);
 
-    // A port goes with the layers of its content.
-    const spring = page.locator("#uml-layers input[value=spring]");
-    await spring.uncheck();
+    // The view spring shows the beans in frames by stereotype, in place of
+    // their classes; a bean names the class it represents in the view
+    // code, and the link goes there.
+    await expect(page.locator("#uml-viewsel")).toBeVisible();
+    await expect(page.locator("#uml-view-select option")).toHaveText(["code", "spring"]);
+    await page.selectOption("#uml-view-select", "spring");
+    await page.waitForFunction(() => SDM_UML.view() === "spring");
     await settle(page);
-    await expect(page.locator("#uml g.port.provided")).toHaveCount(0);
-    await spring.check();
+    await expectClean(page, "view spring");
+    for (let i = 0; i < 3; i++) { await page.click("#uml-in"); await settle(page); }
+    for (const frame of ["Services (1)", "Persistence (1)"]) {
+      await expect(page.locator("#uml text").filter({ hasText: frame }).first()).toBeAttached();
+    }
+    await expect(page.locator("#uml text").filter({ hasText: "OwnerRepository" }).first()).toBeAttached();
+    await expectClean(page, "view spring, zoomed in");
+    await shot(page, "sample-app", "6-view-spring");
+    await page.evaluate(() => SDM_UML.loadSearch());
+    await page.waitForFunction(() => SDM_UML.searchIndex() !== null);
+    const bean = await page.evaluate(() => {
+      const entries = SDM_UML.searchIndex().entries;
+      const at = entries.findIndex((e) => e[1] === "component" && e[0] === "OwnerService");
+      const classes = entries.filter((e) => e[1] === "class" && e[0] === "OwnerService").length;
+      return { at, classes };
+    });
+    expect(bean.at).toBeGreaterThanOrEqual(0);
+    expect(bean.classes).toBe(0);
+    await page.fill("#uml-search", "OwnerService");
+    await page.locator("#uml-results li").first().click();
     await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("OwnerService");
+    await expect(page.locator("#uml-panel .type").first()).toContainText("component");
+    await expect(page.locator("#uml-panel .seq-start")).toHaveCount(0);
+    await expect(page.locator("#uml-panel a.elsewhere")).toHaveText("OwnerService");
+    await page.locator("#uml-panel a.elsewhere").click();
+    await page.waitForFunction(() => SDM_UML.view() === "code");
+    await settle(page);
+    await expect(page.locator("#uml-view-select")).toHaveValue("code");
+    await expect(page.locator("#uml-panel h2")).toHaveText("OwnerService");
+    await expect(page.locator("#uml-panel .type").first()).toContainText("class");
+    await expect(page.locator("#uml-panel a.elsewhere")).toHaveText("OwnerService");
+    await expectClean(page, "back in view code");
 
     await page.click("#views button[data-view=tiles]");
     await expect(page.locator("#map.leaflet-container")).toBeVisible();

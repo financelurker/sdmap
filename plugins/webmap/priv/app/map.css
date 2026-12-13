@@ -64,8 +64,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
   background: rgba(255,255,255,.92); border: 1px solid #d0d7de; border-radius: 6px; padding: 6px; font-size: 12px;
 }
 #uml-tools button { font: inherit; padding: 2px 8px; border: 1px solid #d0d7de; border-radius: 4px; background: #fff; cursor: pointer; }
-#uml-layers { border: 0; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; }
-#uml-layers legend { color: #59636e; padding: 0; }
+#uml-viewsel { margin: 4px 0 0; color: #59636e; display: flex; flex-direction: column; gap: 2px; }
 #uml-status { position: absolute; bottom: 8px; left: 8px; margin: 0; padding: 2px 8px; font-size: 12px; background: #fff8c5; border-radius: 4px; }
 #uml .pending { fill: #d8dee4; opacity: .5; stroke: none; }
 /* Between redraws the SVG element is moved by a CSS transform, so its own
