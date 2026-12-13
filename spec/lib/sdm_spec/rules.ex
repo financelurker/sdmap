@@ -19,8 +19,9 @@ defmodule SdmSpec.Rules do
     * `links` are sorted by `from`, then `type`, then `to`, without
       duplicates, and both ends are elements of the map.
     * A `represents` link joins two different elements; an element is the
-      `to` of at most one `represents` link, and the `from` of a
-      `represents` link is not the `to` of one.
+      `to` of at most one `represents` link, and following `represents`
+      links from an element to the element that represents it never leads
+      in a circle.
 
   **Snapshot manifest**
 
@@ -118,8 +119,6 @@ defmodule SdmSpec.Rules do
       for {%{"type" => "represents"} = link, index} <- Enum.with_index(links),
           do: {link, "/links/#{index}"}
 
-    represented = MapSet.new(represents, fn {link, _} -> link["to"] end)
-
     self_errors =
       for {%{"from" => id, "to" => id}, path} <- represents,
           do: {path <> "/to", "must not be the element that represents it"}
@@ -132,13 +131,33 @@ defmodule SdmSpec.Rules do
             do: {path <> "/to", "is already represented by another element"}
       end)
 
-    chain_errors =
-      for {link, path} <- represents,
-          MapSet.member?(represented, link["from"]),
-          do: {path <> "/from", "is represented by another element, so it must not represent one"}
+    # Each element's representer, by the first link that names it.
+    representer =
+      represents
+      |> Enum.reverse()
+      |> Map.new(fn {link, _} -> {link["to"], link["from"]} end)
 
-    self_errors ++ twice_errors ++ chain_errors
+    cycle_errors =
+      for {%{"from" => from, "to" => to}, path} <- represents,
+          from != to,
+          in_cycle?(to, representer),
+          do: {path <> "/from", "represents an element that it is represented by, in a circle"}
+
+    self_errors ++ twice_errors ++ cycle_errors
   end
+
+  # Whether following representers from `id` leads back to it. Every
+  # element has at most one representer here, so a walk of at most as many
+  # steps as there are representers settles it.
+  defp in_cycle?(id, representer),
+    do: in_cycle?(representer[id], id, representer, map_size(representer))
+
+  defp in_cycle?(nil, _start, _representer, _steps), do: false
+  defp in_cycle?(_id, _start, _representer, 0), do: false
+  defp in_cycle?(start, start, _representer, _steps), do: true
+
+  defp in_cycle?(id, start, representer, steps),
+    do: in_cycle?(representer[id], start, representer, steps - 1)
 
   defp link_index("/links/" <> index), do: String.to_integer(index)
 

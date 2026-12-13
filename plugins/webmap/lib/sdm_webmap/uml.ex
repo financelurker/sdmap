@@ -67,7 +67,7 @@ defmodule SdmWebmap.Uml do
   # Without views from the core (an older core), the code as it is.
   defp views(%{views: []} = input) do
     layers = input.elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
-    [%{name: "code", layers: layers, shadow: false}]
+    [%{name: "code", layers: layers, abstractions: []}]
   end
 
   defp views(input), do: input.views
@@ -79,12 +79,15 @@ defmodule SdmWebmap.Uml do
 
   # For the elements of this view that represent others or are represented,
   # the counterpart in another view that shows it: element id → list of
-  # [view, type, key, name], by view order.
+  # [view, type, key, name], by view order. Counterparts are found along
+  # the whole chain of representers, so a gRPC service names the class
+  # that its bean represents.
   defp cross(name, views, shown_in, represents, by_id) do
     here = shown_in[name]
 
     pairs =
-      Enum.flat_map(represents, fn l -> [{l.from, l.to}, {l.to, l.from}] end)
+      represents
+      |> chain_pairs()
       |> Enum.filter(fn {id, other} ->
         MapSet.member?(here, id) and Map.has_key?(by_id, other)
       end)
@@ -99,6 +102,28 @@ defmodule SdmWebmap.Uml do
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {id, refs} -> {id, refs |> Enum.uniq() |> Enum.take(20)} end)
+  end
+
+  # Each element that is represented, paired with every representer above
+  # it on its chain, both ways round, in the order of the links. The walk
+  # is bounded, so a broken map cannot hang it.
+  defp chain_pairs(represents) do
+    up = Map.new(represents, &{&1.to, &1.from})
+
+    Enum.flat_map(represents, fn l ->
+      for above <- above(l.from, up, [l.from], map_size(up)),
+          pair <- [{l.to, above}, {above, l.to}],
+          do: pair
+    end)
+  end
+
+  defp above(_id, _up, acc, 0), do: Enum.reverse(acc)
+
+  defp above(id, up, acc, steps) do
+    case Map.fetch(up, id) do
+      {:ok, next} -> above(next, up, [next | acc], steps - 1)
+      :error -> Enum.reverse(acc)
+    end
   end
 
   defp view_files(input, shown_attributes, others) do

@@ -47,8 +47,12 @@ defmodule SdmSdk.Output do
     @enforce_keys [:name, :sources, :elements, :links, :visibility_levels]
     defstruct [:name, :sources, :elements, :links, :visibility_levels, analyzers: [], views: []]
 
-    @typedoc "A view: its name, the layers it selects, and whether representing elements shadow."
-    @type view :: %{name: String.t(), layers: [String.t()], shadow: boolean()}
+    @typedoc """
+    A view: its name, the layers it selects, and the abstractions it selects
+    (layers of representing elements, which shadow what they represent),
+    both sorted.
+    """
+    @type view :: %{name: String.t(), layers: [String.t()], abstractions: [String.t()]}
 
     @typedoc """
     Sources carry `id`, `type`, `mode` and `snapshot`, analyzers `type`,

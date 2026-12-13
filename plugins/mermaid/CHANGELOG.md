@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Diagrams per view of the map (by default `code` and, for a Spring
-  application, `spring` with beans framed by stereotype), in
+- Diagrams per view of the map (by default, for a Spring application,
+  `augmented` with beans framed by stereotype, and `code`), in
   `diagrams/<view>/` when there are several; option `views` selects them.
 - A Mermaid `sequenceDiagram` for each entry point of the map (the method of
   an HTTP endpoint or a scheduled job), with the option `sequence_depth`

@@ -97,7 +97,34 @@ defmodule SdmSpecTest do
     end
   end
 
-  test "report a represents link to itself, a second representer and chains" do
+  test "report a represents link to itself, a second representer and circles" do
+    map = example(:map)
+    component = Enum.find(map["elements"], &(&1["type"] == "component"))
+    class = Enum.find(map["elements"], &(&1["type"] == "class"))
+    package = Enum.find(map["elements"], &(&1["type"] == "package"))
+    link = &%{"type" => "represents", "from" => &1["id"], "to" => &2["id"], "attributes" => %{}}
+    sorted = &Enum.sort_by(&1, fn l -> {l["from"], l["type"], l["to"]} end)
+    index = &Enum.find_index(&1, fn l -> l["from"] == &2["id"] and l["to"] == &3["id"] end)
+
+    links = sorted.([link.(component, class), link.(package, class), link.(class, class)])
+    assert {:error, errors} = SdmSpec.validate(:map, %{map | "links" => links})
+    second = Enum.max([index.(links, component, class), index.(links, package, class)])
+
+    assert {"/links/#{index.(links, class, class)}/to",
+            "must not be the element that represents it"} in errors
+
+    assert {"/links/#{second}/to", "is already represented by another element"} in errors
+
+    circle = sorted.([link.(component, class), link.(class, package), link.(package, component)])
+    assert {:error, errors} = SdmSpec.validate(:map, %{map | "links" => circle})
+
+    for {from, to} <- [{component, class}, {class, package}, {package, component}] do
+      assert {"/links/#{index.(circle, from, to)}/from",
+              "represents an element that it is represented by, in a circle"} in errors
+    end
+  end
+
+  test "accept a chain of representers" do
     map = example(:map)
     component = Enum.find(map["elements"], &(&1["type"] == "component"))
     class = Enum.find(map["elements"], &(&1["type"] == "class"))
@@ -106,31 +133,11 @@ defmodule SdmSpecTest do
 
     links =
       Enum.sort_by(
-        [
-          link.(component, class),
-          link.(package, class),
-          link.(class, class),
-          link.(package, component)
-        ],
+        [link.(component, class), link.(package, component)],
         &{&1["from"], &1["type"], &1["to"]}
       )
 
-    assert {:error, errors} = SdmSpec.validate(:map, %{map | "links" => links})
-
-    index = fn from, to ->
-      Enum.find_index(links, &(&1["from"] == from["id"] and &1["to"] == to["id"]))
-    end
-
-    second = Enum.max([index.(component, class), index.(package, class)])
-
-    assert {"/links/#{index.(class, class)}/to", "must not be the element that represents it"} in errors
-    assert {"/links/#{second}/to", "is already represented by another element"} in errors
-
-    assert {"/links/#{index.(component, class)}/from",
-            "is represented by another element, so it must not represent one"} in errors
-
-    assert {"/links/#{index.(class, class)}/from",
-            "is represented by another element, so it must not represent one"} in errors
+    assert SdmSpec.validate(:map, %{map | "links" => links}) == :ok
   end
 
   test "accept the example's represents link" do

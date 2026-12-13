@@ -94,7 +94,7 @@ defmodule SdmCore.Build do
       elements = assign_visibility(elements, config)
       map = map_document(config, manifest, analyzers, elements, links)
       :ok = check_map(map)
-      diagnostics = diagnostics ++ view_warnings(config, elements)
+      diagnostics = diagnostics ++ view_warnings(config, elements, links)
       {:ok, %{map: map, elements: elements, links: links, diagnostics: diagnostics}}
     end
   end
@@ -605,52 +605,83 @@ defmodule SdmCore.Build do
   defp status("not_applicable"), do: :not_applicable
 
   @doc """
-  The views an output offers, with their layers resolved, for the elements
-  and links it gets.
+  The views an output offers, with their layers and abstractions resolved,
+  for the elements and links it gets.
 
   `configured` are the configuration's views, or `nil` for the default
-  views: `code` (all layers, without shadowing) and, for each layer of the
-  elements that represent others (the `from` of a `represents` link), in
-  name order, a view of that name with all layers and shadowing. A view
-  without layers selects all layers of `elements`, sorted.
+  views: `augmented` (all layers and all abstractions), if the elements
+  have abstractions, then `code` (all layers, no abstractions). The
+  abstractions are the layers of the elements that represent others (the
+  `from` of a `represents` link). A view without `layers` selects all
+  layers of `elements`, sorted; `abstractions: :all` selects all
+  abstractions, sorted.
   """
   @spec views([Config.view()] | nil, [Element.t()], [Link.t()]) :: [SdmSdk.Output.Input.view()]
   def views(configured, elements, links) do
     all = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+    abstractions = abstractions(elements, links)
 
-    for v <- configured || default_views(elements, links),
-        do: %{name: v.name, layers: v.layers || all, shadow: v.shadow}
+    for v <- configured || default_views(abstractions) do
+      %{
+        name: v.name,
+        layers: v.layers || all,
+        abstractions: if(v.abstractions == :all, do: abstractions, else: v.abstractions)
+      }
+    end
   end
 
-  defp default_views(elements, links) do
+  # The layers of representing elements, sorted.
+  defp abstractions(elements, links) do
     representing =
       for %Link{type: "represents", from: from} <- links, into: MapSet.new(), do: from
 
-    layers =
-      elements
-      |> Enum.filter(&MapSet.member?(representing, &1.id))
-      |> Enum.flat_map(& &1.layers)
-      |> Enum.uniq()
-      |> Enum.sort()
-
-    [%{name: "code", layers: nil, shadow: false}] ++
-      for(layer <- layers, layer != "code", do: %{name: layer, layers: nil, shadow: true})
+    elements
+    |> Enum.filter(&MapSet.member?(representing, &1.id))
+    |> Enum.flat_map(& &1.layers)
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
-  # A configured view whose layers no element has is offered empty; say so.
-  defp view_warnings(%Config{views: nil}, _elements), do: []
+  defp default_views([]), do: [%{name: "code", layers: nil, abstractions: []}]
 
-  defp view_warnings(%Config{views: views}, elements) do
+  defp default_views(_abstractions) do
+    [
+      %{name: "augmented", layers: nil, abstractions: :all},
+      %{name: "code", layers: nil, abstractions: []}
+    ]
+  end
+
+  # A configured view whose layers no element has, or that names an
+  # abstraction no representing element has, is offered all the same; say so.
+  defp view_warnings(%Config{views: nil}, _elements, _links), do: []
+
+  defp view_warnings(%Config{views: views}, elements, links) do
     present = elements |> Enum.flat_map(& &1.layers) |> MapSet.new()
+    abstractions = elements |> abstractions(links) |> MapSet.new()
 
-    for %{layers: [_ | _] = layers} = v <- views,
-        not Enum.any?(layers, &MapSet.member?(present, &1)) do
-      Diagnostic.warning(
-        :empty_view,
-        "no element of the map has a layer of view #{v.name}: #{Enum.join(layers, ", ")}",
-        %{"pointer" => v.pointer <> "/layers"}
-      )
-    end
+    empty =
+      for %{layers: [_ | _] = layers} = v <- views,
+          not Enum.any?(layers, &MapSet.member?(present, &1)) do
+        Diagnostic.warning(
+          :empty_view,
+          "no element of the map has a layer of view #{v.name}: #{Enum.join(layers, ", ")}",
+          %{"pointer" => v.pointer <> "/layers"}
+        )
+      end
+
+    unknown =
+      for %{abstractions: [_ | _] = names} = v <- views,
+          missing = Enum.reject(names, &MapSet.member?(abstractions, &1)),
+          missing != [] do
+        Diagnostic.warning(
+          :unknown_abstraction,
+          "no representing element of the map has a layer of view #{v.name}: " <>
+            Enum.join(missing, ", "),
+          %{"pointer" => v.pointer <> "/abstractions"}
+        )
+      end
+
+    empty ++ unknown
   end
 
   @doc """
@@ -672,22 +703,31 @@ defmodule SdmCore.Build do
       end)
     end
 
-    visible_ids = walk.(%{})
-
-    # An element that represents others is visible only if they all are.
-    # Representing elements are not represented themselves, so one more
-    # walk, with them hidden, settles it (it also hides their children).
-    hidden =
-      for %Link{type: "represents", from: from, to: to} <- links,
-          visible_ids[from] and not visible_ids[to],
-          into: %{},
-          do: {from, false}
-
-    visible_ids = if hidden == %{}, do: visible_ids, else: walk.(hidden)
+    represents = for %Link{type: "represents"} = l <- links, do: {l.from, l.to}
+    visible_ids = hide_representers(walk, represents, %{})
 
     visible = Enum.filter(elements, &Map.fetch!(visible_ids, &1.id))
     ids = MapSet.new(visible, & &1.id)
     {visible, Enum.filter(links, &(MapSet.member?(ids, &1.from) and MapSet.member?(ids, &1.to)))}
+  end
+
+  # An element that represents others is visible only if they all are. A
+  # walk with such representers hidden also hides their children; since
+  # representers can be represented in turn (a chain), walk again until no
+  # more representers are hidden. Each round hides at least one more, and
+  # the map's rules forbid circles, so this ends.
+  defp hide_representers(walk, represents, hidden) do
+    visible_ids = walk.(hidden)
+
+    more =
+      for {from, to} <- represents,
+          visible_ids[from] and not visible_ids[to],
+          into: %{},
+          do: {from, false}
+
+    if more == %{},
+      do: visible_ids,
+      else: hide_representers(walk, represents, Map.merge(hidden, more))
   end
 
   defp visible?(nil, _by_id, _rank, _limit, memo), do: {true, memo}

@@ -15,8 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `SdmUml.View` (and `SdmUml.view/3`): the map as a view shows it, with
-  components in place of what they represent and their links moved to
-  them. Components are framed by stereotype: Web, Services, Persistence,
+  the components of its selected abstractions in place of what they
+  represent and their links moved to them; along a chain of representers
+  (a gRPC service, its Spring bean, its class) the highest selected one
+  wins. Components are framed by stereotype: Web, Services, Persistence,
   Setup, Components.
 - `SdmUml.Sequence` and `SdmUml.sequences/3`: sequence diagrams of the
   map's entry points (methods of `exposes` and `schedules` links) from its

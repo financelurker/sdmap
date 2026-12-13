@@ -65,7 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Element type `component` (a unit a framework manages, such as a Spring
   bean) and link type `represents`, with the rules of shadowing: in a view,
   a representing element hides what it represents, and links of hidden
-  elements move to it. An output renders a representing element only if it
-  renders everything that element represents.
-- Configuration: optional `views` (name, layers, `shadow`), with default
-  views `code` and one per layer of representing elements.
+  elements move to it. Representers can form chains (a gRPC service
+  represents a Spring bean, which represents a class), without circles; the
+  highest abstraction in a view wins. An output renders a representing
+  element only if it renders everything that element represents.
+- Configuration: optional `views` (name, layers, `abstractions`: `"all"`,
+  `"none"` or a list of layers), with default views `augmented` (all
+  abstractions, first) and `code` (none).

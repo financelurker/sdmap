@@ -27,8 +27,8 @@ defmodule SdmMermaidTest do
     %{
       input(elements, links)
       | views: [
-          %{name: "code", layers: layers, shadow: false},
-          %{name: "spring", layers: layers, shadow: true}
+          %{name: "code", layers: layers, abstractions: []},
+          %{name: "spring", layers: layers, abstractions: ["spring"]}
         ]
     }
   end

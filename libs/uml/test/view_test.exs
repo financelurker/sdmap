@@ -41,11 +41,11 @@ defmodule SdmUml.ViewTest do
 
   defp keys(elements), do: elements |> Enum.map(&{&1.type, &1.key}) |> Enum.sort()
 
-  test "without shadowing, representing elements are left out" do
+  test "without abstractions, representing elements are left out" do
     m = small()
 
     {elements, links} =
-      View.project(m.elements, m.links, %{name: "code", layers: @all, shadow: false})
+      View.project(m.elements, m.links, %{name: "code", layers: @all, abstractions: []})
 
     refute {"component", "p.A"} in keys(elements)
     assert {"class", "p.A"} in keys(elements)
@@ -53,12 +53,12 @@ defmodule SdmUml.ViewTest do
     refute Enum.any?(links, &(&1.type == "represents"))
   end
 
-  test "with shadowing, a bean hides its class and takes over its links" do
+  test "with its abstraction, a bean hides its class and takes over its links" do
     m = small()
     %{bean: bean, b1: b1, b: b} = m.ids
 
     {elements, links} =
-      View.project(m.elements, m.links, %{name: "spring", layers: @all, shadow: true})
+      View.project(m.elements, m.links, %{name: "spring", layers: @all, abstractions: ["spring"]})
 
     assert keys(elements) == [
              {"artifact", "app"},
@@ -82,7 +82,11 @@ defmodule SdmUml.ViewTest do
     links = [Link.new("represents", other.id, m.ids.b.id) | m.links]
 
     {elements, links} =
-      View.project([other | m.elements], links, %{name: "spring", layers: @all, shadow: true})
+      View.project([other | m.elements], links, %{
+        name: "spring",
+        layers: @all,
+        abstractions: ["spring"]
+      })
 
     assert keys(elements) == [{"artifact", "app"}, {"component", "p.A"}, {"component", "p.B"}]
 
@@ -98,25 +102,97 @@ defmodule SdmUml.ViewTest do
     m = small()
 
     {elements, links} =
-      View.project(m.elements, m.links, %{name: "spring", layers: ["spring"], shadow: true})
+      View.project(m.elements, m.links, %{
+        name: "spring",
+        layers: ["spring"],
+        abstractions: ["spring"]
+      })
 
     assert keys(elements) == [{"artifact", "app"}, {"component", "p.A"}]
     assert links == []
   end
 
-  test "a representer outside the view shadows nothing" do
+  test "a representer outside the selected layers shadows nothing" do
     m = small()
 
     {elements, _} =
-      View.project(m.elements, m.links, %{name: "java", layers: ["java"], shadow: true})
+      View.project(m.elements, m.links, %{
+        name: "java",
+        layers: ["java"],
+        abstractions: ["spring"]
+      })
 
     assert {"class", "p.A"} in keys(elements)
     refute {"component", "p.A"} in keys(elements)
   end
 
-  property "the projection does not depend on the order of elements and links" do
+  # small/0 with a gRPC service (layer grpc) that represents the bean.
+  defp chain do
     m = small()
-    view = %{name: "spring", layers: @all, shadow: true}
+    service = Element.new("grpc_service", "s", "A", parent: m.ids.artifact.id, layers: ["grpc"])
+    links = [Link.new("represents", service.id, m.ids.bean.id) | m.links]
+    %{m | elements: [service | m.elements], links: links, ids: Map.put(m.ids, :service, service)}
+  end
+
+  defp project_chain(abstractions) do
+    m = chain()
+    layers = ["grpc", "java", "spring"]
+
+    {elements, links} =
+      View.project(m.elements, m.links, %{name: "v", layers: layers, abstractions: abstractions})
+
+    {m.ids, keys(elements), links}
+  end
+
+  describe "a chain of representers" do
+    test "the highest selected abstraction wins and takes over the links below it" do
+      {ids, keys, links} = project_chain(["grpc", "spring"])
+
+      assert {"grpc_service", "A"} in keys
+      refute {"component", "p.A"} in keys
+      refute {"class", "p.A"} in keys
+
+      assert links ==
+               Enum.sort_by(
+                 [
+                   Link.new("calls", ids.b1.id, ids.service.id),
+                   Link.new("references", ids.b.id, ids.service.id)
+                 ],
+                 &Link.sort_key/1
+               )
+    end
+
+    test "an abstraction that is not selected passes on what it represents" do
+      {ids, keys, links} = project_chain(["grpc"])
+
+      assert {"grpc_service", "A"} in keys
+      refute {"component", "p.A"} in keys
+      refute {"class", "p.A"} in keys
+      assert Link.new("references", ids.b.id, ids.service.id) in links
+    end
+
+    test "a lower abstraction shows when the higher one is not selected" do
+      {ids, keys, links} = project_chain(["spring"])
+
+      refute {"grpc_service", "A"} in keys
+      assert {"component", "p.A"} in keys
+      refute {"class", "p.A"} in keys
+      assert Link.new("references", ids.b.id, ids.bean.id) in links
+    end
+
+    test "without abstractions, the code shows as it is" do
+      {_ids, keys, links} = project_chain([])
+
+      refute {"grpc_service", "A"} in keys
+      refute {"component", "p.A"} in keys
+      assert {"class", "p.A"} in keys
+      assert length(links) == 4
+    end
+  end
+
+  property "the projection does not depend on the order of elements and links" do
+    m = chain()
+    view = %{name: "v", layers: ["grpc" | @all], abstractions: ["grpc", "spring"]}
     expected = View.project(m.elements, m.links, view)
 
     check all(
@@ -131,7 +207,15 @@ defmodule SdmUml.ViewTest do
     setup do
       {elements, links} = sample_app(:raw)
       layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
-      %{view: View.project(elements, links, %{name: "spring", layers: layers, shadow: true})}
+
+      %{
+        view:
+          View.project(elements, links, %{
+            name: "spring",
+            layers: layers,
+            abstractions: ["spring"]
+          })
+      }
     end
 
     test "frames the beans by stereotype and keeps the plain classes in the code", %{

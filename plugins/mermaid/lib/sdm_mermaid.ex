@@ -32,8 +32,9 @@ defmodule SdmMermaid do
 
   The diagrams are drawn once per view of the map (see the specification's
   `configuration.md`), each projected by `SdmUml.View`: for a Spring
-  application by default `code` (the classes as they are) and `spring`
-  (beans in place of their classes, framed by stereotype). With a single
+  application by default `augmented` (beans in place of their classes,
+  framed by stereotype, and the highest abstraction of each class) and
+  `code` (the classes as they are). With a single
   view the files are as described above; with several, each diagram's
   heading starts with its view, and its file is
   `diagrams/<view>/<name>-<id>.mmd`. Sequence diagrams are written once.
@@ -109,7 +110,7 @@ defmodule SdmMermaid do
   # Without views from the core (an older core), the code as it is.
   defp views(%{views: []} = input, nil) do
     layers = input.elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
-    {:ok, [%{name: "code", layers: layers, shadow: false}]}
+    {:ok, [%{name: "code", layers: layers, abstractions: []}]}
   end
 
   defp views(input, nil), do: {:ok, input.views}

@@ -47,6 +47,18 @@ async function open(page, name) {
   return errors;
 }
 
+// Opens the map in `view`: the page starts in the first view (augmented,
+// where the map has abstractions), so other views are switched to.
+async function openIn(page, name, view) {
+  const errors = await open(page, name);
+  if (await page.evaluate(() => SDM_UML.view()) !== view) {
+    await page.selectOption("#uml-view-select", view);
+    await page.waitForFunction((v) => SDM_UML.view() === v, view);
+    await settle(page);
+  }
+  return errors;
+}
+
 // Waits until the camera rests, no diagram is loading and the last frame
 // is drawn.
 async function settle(page) {
@@ -182,6 +194,13 @@ test.describe("sample-app", () => {
   test("searches, shows details and Mermaid text, switches to tiles", async ({ page }) => {
     const errors = await open(page, "sample-app");
 
+    // The page starts in the view augmented, then offers code.
+    await expect(page.locator("#uml-view-select option")).toHaveText(["augmented", "code"]);
+    await expect(page.locator("#uml-view-select")).toHaveValue("augmented");
+    await page.selectOption("#uml-view-select", "code");
+    await page.waitForFunction(() => SDM_UML.view() === "code");
+    await settle(page);
+
     await page.fill("#uml-search", "findById");
     await page.locator("#uml-results li").first().click();
     await settle(page);
@@ -239,22 +258,21 @@ test.describe("sample-app", () => {
     await expect(page.locator("#uml-panel h2")).toHaveText("HTTP API (5)");
     await expect(page.locator("#uml g.port.provided.selected")).toHaveCount(1);
 
-    // The view spring shows the beans in frames by stereotype, in place of
-    // their classes; a bean names the class it represents in the view
+    // The view augmented shows the beans in frames by stereotype, in place
+    // of their classes; a bean names the class it represents in the view
     // code, and the link goes there.
     await expect(page.locator("#uml-viewsel")).toBeVisible();
-    await expect(page.locator("#uml-view-select option")).toHaveText(["code", "spring"]);
-    await page.selectOption("#uml-view-select", "spring");
-    await page.waitForFunction(() => SDM_UML.view() === "spring");
+    await page.selectOption("#uml-view-select", "augmented");
+    await page.waitForFunction(() => SDM_UML.view() === "augmented");
     await settle(page);
-    await expectClean(page, "view spring");
+    await expectClean(page, "view augmented");
     for (let i = 0; i < 3; i++) { await page.click("#uml-in"); await settle(page); }
     for (const frame of ["Services (1)", "Persistence (1)"]) {
       await expect(page.locator("#uml text").filter({ hasText: frame }).first()).toBeAttached();
     }
     await expect(page.locator("#uml text").filter({ hasText: "OwnerRepository" }).first()).toBeAttached();
-    await expectClean(page, "view spring, zoomed in");
-    await shot(page, "sample-app", "6-view-spring");
+    await expectClean(page, "view augmented, zoomed in");
+    await shot(page, "sample-app", "6-view-augmented");
     await page.evaluate(() => SDM_UML.loadSearch());
     await page.waitForFunction(() => SDM_UML.searchIndex() !== null);
     const bean = await page.evaluate(() => {
@@ -298,7 +316,7 @@ test.describe("sample-app sequence", () => {
   test.skip(!maps.includes("sample-app"), "no sample-app map");
 
   test("shows the sequence of an endpoint and opens and closes its calls", async ({ page }) => {
-    const errors = await open(page, "sample-app");
+    const errors = await openIn(page, "sample-app", "code");
     await page.fill("#uml-search", "GET /owners/{id}");
     await page.locator("#uml-results li").first().click();
     await settle(page);

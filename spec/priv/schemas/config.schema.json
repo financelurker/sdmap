@@ -86,7 +86,17 @@
           "uniqueItems": true,
           "items": {"$ref": "#/$defs/name"}
         },
-        "shadow": {"type": "boolean"}
+        "abstractions": {
+          "oneOf": [
+            {"enum": ["all", "none"]},
+            {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/name"}
+            }
+          ]
+        }
       }
     },
     "output": {
