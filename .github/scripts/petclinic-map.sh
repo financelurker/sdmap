@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Builds the web map of spring-petclinic with the sdm escript and checks
-# that the build is deterministic: a second build, with another time zone,
-# locale and scheduler count, must give byte-identical files.
+# Builds the web map and the Mermaid diagrams of spring-petclinic with the
+# sdm escript and checks that the build is deterministic: a second build,
+# with another time zone, locale and scheduler count, must give
+# byte-identical files.
 #
 #   .github/scripts/petclinic-map.sh SDM PETCLINIC_JAR WORK_DIR
 set -eu
@@ -26,7 +27,10 @@ cat > "$WORK/sdm.json" <<'JSON'
     {"id": "petclinic", "type": "jar", "mode": "refreshed", "visibility": "internal", "options": {"path": "app.jar"}}
   ],
   "analyzers": [{"type": "jar"}, {"type": "spring"}],
-  "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
+  "outputs": [
+    {"type": "webmap", "path": "sdm/map", "max_visibility": "internal"},
+    {"type": "mermaid", "path": "sdm/mermaid", "max_visibility": "internal"}
+  ]
 }
 JSON
 
@@ -35,8 +39,10 @@ cd "$WORK"
 "$SDM" acquire
 "$SDM" build
 cp -R sdm/map first-build
+cp -R sdm/mermaid first-mermaid
 
 TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDM" build
 diff -r first-build sdm/map
+diff -r first-mermaid sdm/mermaid
 echo "second build is byte-identical"
-rm -rf first-build
+rm -rf first-build first-mermaid

@@ -32,3 +32,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bash completion of `sdm` in `cli/shell/sdm-completion.sh` (commands,
   options and `.json` files after `--config`); `cli/shell/sdm.sh` loads it,
   so `sdm-update` reloads it together with the functions.
+- Bundles the `mermaid` output.

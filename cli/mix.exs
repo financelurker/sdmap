@@ -33,6 +33,7 @@ defmodule SdmCli.MixProject do
       {:sdm_jar, sdm_dep("plugins/jar", "~> 0.0.0-dev")},
       {:sdm_spring, sdm_dep("plugins/spring", "~> 0.0.0-dev")},
       {:sdm_webmap, sdm_dep("plugins/webmap", "~> 0.0.0-dev")},
+      {:sdm_mermaid, sdm_dep("plugins/mermaid", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}

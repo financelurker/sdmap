@@ -77,6 +77,17 @@ sdm build     # writes sdm/map/index.html; open it in a browser
 
 or both in one go with `sdm run`.
 
+To get the UML diagrams as [Mermaid](https://mermaid.js.org) text as well,
+for example to keep them next to the code, where GitHub and GitLab draw
+them, add a second output:
+
+```json
+{"type": "mermaid", "path": "docs/uml", "max_visibility": "public"}
+```
+
+It writes `docs/uml/README.md` with every diagram and one `.mmd` file per
+diagram in `docs/uml/diagrams/`.
+
 With the container image, mount the folder that holds `sdm.json` at `/work`:
 
 ```sh
@@ -143,6 +154,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
 | [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
+| [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams as Mermaid text and Markdown | AGPL-3.0-only |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 
 Dependencies point one way: `spec <- sdk <- core <- cli`. Libraries in
