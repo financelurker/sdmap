@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Sequence` and `SdmUml.sequences/3`: sequence diagrams of the
+  map's entry points (methods of `exposes` and `schedules` links) from its
+  `calls` links, in their `order`, a given number of levels deep, with
+  lambda bodies inlined, recursion marked and at most 500 messages, as
+  Mermaid `sequenceDiagram` text.
+
 - The interfaces of a component in UML notation: the HTTP API as a provided
   interface (a ball on the left border), the database and the configuration
   as required interfaces (sockets on the right border), each labelled with
