@@ -18,6 +18,7 @@ defmodule SdmUml.LayoutTest do
   @pad Layout.padding()
   @cw Layout.char_width()
   @lh Layout.line_height()
+  @margin Layout.margin()
 
   ## Golden file
 
@@ -134,8 +135,9 @@ defmodule SdmUml.LayoutTest do
 
   defp check_siblings(boxes, w, h) do
     for b <- boxes do
-      assert b.x >= 0 and b.y >= 0 and b.x + b.w <= w and b.y + b.h <= h,
-             "#{b.id} outside its diagram"
+      assert b.x >= @margin and b.y >= @margin and b.x + b.w <= w - @margin and
+               b.y + b.h <= h - @margin,
+             "#{b.id} not inside the margin of its diagram"
     end
 
     for {a, i} <- Enum.with_index(boxes), {c, j} <- Enum.with_index(boxes), i < j do
@@ -152,7 +154,12 @@ defmodule SdmUml.LayoutTest do
     assert on_border?(List.last(p.points), rect(to)), "path does not end at #{p.to}"
 
     for {x, y} <- p.points,
-        do: assert(is_integer(x) and is_integer(y) and x in 0..inner.w and y in 0..inner.h)
+        do:
+          assert(
+            is_integer(x) and is_integer(y) and x in @margin..(inner.w - @margin) and
+              y in @margin..(inner.h - @margin),
+            "path #{p.from} -> #{p.to} reaches into the margin"
+          )
 
     for [a, c] <- Enum.chunk_every(p.points, 2, 1, :discard), s <- siblings do
       refute crosses?(a, c, rect(s)), "path #{p.from} -> #{p.to} crosses #{s.id}"
@@ -165,7 +172,10 @@ defmodule SdmUml.LayoutTest do
 
   defp check_label(%Line{} = l, siblings, inner) do
     box = {l.x, l.y - Layout.font_size(), l.width, @lh}
-    assert l.x >= 0 and l.x + l.width <= inner.w, "label outside the diagram"
+
+    assert l.x >= @margin and l.x + l.width <= inner.w - @margin,
+           "label in the margin of the diagram"
+
     for s <- siblings, do: refute(overlap?(box, rect(s)), "label #{inspect(l.text)} on #{s.id}")
   end
 
@@ -246,12 +256,12 @@ defmodule SdmUml.LayoutTest do
       attributes: [%Member{name: long, type: "表" <> long}]
     }
 
-    %Layout{boxes: [box]} = Layout.layout([node])
+    %Layout{boxes: [box]} = layout = Layout.layout([node])
 
     assert [%Line{full: ^long, style: :name} = name, %Line{full: full}] = box.lines
     assert String.ends_with?(name.text, "…")
     assert full == long <> ": 表" <> long
-    check_layout(%Layout{width: box.w, height: box.h, boxes: [box]})
+    check_layout(layout)
   end
 
   test "draws the inner diagram smaller by the scale" do

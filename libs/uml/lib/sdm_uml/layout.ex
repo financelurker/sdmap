@@ -36,6 +36,7 @@ defmodule SdmUml.Layout do
   @min_columns 6
   @label_columns 32
   @gap 60
+  @margin 2 * @gap
   @layer_gap 4 * @line_height
 
   @enforce_keys [:width, :height, :boxes]
@@ -59,6 +60,10 @@ defmodule SdmUml.Layout do
   @spec line_height() :: pos_integer()
   def line_height, do: @line_height
 
+  @doc "The empty space around each diagram, in the diagram's units."
+  @spec margin() :: pos_integer()
+  def margin, do: @margin
+
   @doc "The space between a box's border and its text or inner diagram, in units."
   @spec padding() :: pos_integer()
   def padding, do: @pad
@@ -70,9 +75,12 @@ defmodule SdmUml.Layout do
     arranged = Diagram.arrange(Enum.map(boxes, &{&1.id, &1.w, &1.h}), [], @gap, @layer_gap)
 
     %__MODULE__{
-      width: arranged.width,
-      height: arranged.height,
-      boxes: place(boxes, arranged.positions)
+      width: arranged.width + 2 * @margin,
+      height: arranged.height + 2 * @margin,
+      boxes:
+        boxes
+        |> place(arranged.positions)
+        |> Enum.map(&%{&1 | x: &1.x + @margin, y: &1.y + @margin})
     }
   end
 
@@ -135,12 +143,18 @@ defmodule SdmUml.Layout do
     labels = for %Path{label: %Line{} = l} <- paths, do: l
     left = labels |> Enum.map(& &1.x) |> Enum.min(fn -> 0 end) |> min(0)
     right = labels |> Enum.map(&(&1.x + &1.width)) |> Enum.max(fn -> 0 end) |> max(arranged.width)
-    diagram_w = right - left
-    children = children |> place(arranged.positions) |> Enum.map(&%{&1 | x: &1.x - left})
-    paths = Enum.map(paths, &shift_path(&1, -left))
+    # A margin all around keeps boxes, edges and labels off the border.
+    dx = @margin - left
+    diagram_w = right - left + 2 * @margin
+    diagram_h = arranged.height + 2 * @margin
+
+    children =
+      children |> place(arranged.positions) |> Enum.map(&%{&1 | x: &1.x + dx, y: &1.y + @margin})
+
+    paths = Enum.map(paths, &shift_path(&1, dx, @margin))
 
     inner_w = ceil_div(diagram_w, @scale)
-    inner_h = ceil_div(arranged.height, @scale)
+    inner_h = ceil_div(diagram_h, @scale)
     header = header(node)
     columns = header |> Enum.map(&Text.columns(Text.clean(&1.text))) |> Enum.max()
     w = max(clamp(columns) * @char_width, inner_w) + 2 * @pad
@@ -158,7 +172,7 @@ defmodule SdmUml.Layout do
         x: div(w - inner_w, 2),
         y: y + @pad,
         w: diagram_w,
-        h: arranged.height,
+        h: diagram_h,
         scale: @scale
       },
       children: children,
@@ -166,11 +180,11 @@ defmodule SdmUml.Layout do
     }
   end
 
-  defp shift_path(%Path{} = p, dx) do
+  defp shift_path(%Path{} = p, dx, dy) do
     %{
       p
-      | points: Enum.map(p.points, fn {x, y} -> {x + dx, y} end),
-        label: p.label && %{p.label | x: p.label.x + dx}
+      | points: Enum.map(p.points, fn {x, y} -> {x + dx, y + dy} end),
+        label: p.label && %{p.label | x: p.label.x + dx, y: p.label.y + dy}
     }
   end
 
