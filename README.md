@@ -49,6 +49,10 @@ docker build -t sdm .                                  # Alpine
 docker build -t sdm:debian --build-arg BASE=debian .   # Debian
 ```
 
+Add `--build-arg BROWSER=chromium` to put Chromium into the image, for
+`sdm diagnose map` (it makes the image a few hundred MB larger). With the
+shell function below: `sdm update --build-arg BROWSER=chromium`.
+
 In the root folder of the project you want to map, write `sdm.json`. Paths
 in it are relative to that folder, so `target/my-app.jar` below is the JAR
 your build produced:

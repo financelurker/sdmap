@@ -10,6 +10,8 @@ defmodule SdmCli do
       sdm run     [--config FILE] [--verbose]
       sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]
                   [--config FILE] [--verbose]
+      sdm diagnose map [--config FILE] [--output PATH] [--seed N]...
+                  [--steps N] [--slowdown N] [--browser PATH]
       sdm update
       sdm version
       sdm help
@@ -34,6 +36,20 @@ defmodule SdmCli do
   served by several methods, their diagrams follow each other, separated by
   an empty line. The same snapshot, configuration, entry and options give
   the same text.
+
+  `diagnose map` measures how smoothly the UML view of the built web map
+  runs: it drives a headless Chromium, Chrome or Edge along random but
+  repeatable paths (zoom, pinch, pan, jumps, views, Fit) and prints frame
+  times (see `SdmWebmap.Fuzz`). The map is the `webmap` output of the
+  configuration; with several, `--output` picks one by its configured
+  `path`. Each `--seed` is one path, default #{Enum.join(SdmWebmap.Fuzz.default_seeds(), ", ")};
+  `--steps` per path, 1 to #{1000}, default 60; `--slowdown` of the CPU, 1
+  (none) to #{20}, default 4. `--browser` names the browser; else the
+  environment variable `SDM_BROWSER`, else the first one found on the
+  `PATH`. The output holds only numbers and step names, nothing of the
+  map's content or paths, so it can be passed on from a confidential
+  project. It needs a POSIX shell (Linux or macOS). Frame times depend on
+  the machine: compare runs on the same machine. It changes nothing.
 
   `update` does nothing here: it exists so that the Bash function `sdm` in
   `cli/shell/sdm.sh`, which runs the container image, can offer
@@ -67,6 +83,11 @@ defmodule SdmCli do
     sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose]
                                               print the Mermaid sequence diagram of an
                                               entry point (endpoint, job) or a method
+    sdm diagnose map [--config FILE] [--output PATH] [--seed N]... [--steps N]
+                     [--slowdown N] [--browser PATH]
+                                              measure how smoothly the UML view of the
+                                              web map runs (needs Chromium, Chrome or
+                                              Edge); prints only numbers
     sdm update                                does nothing; see cli/shell/sdm.sh
     sdm version                               print the version
     sdm help                                  print this help
@@ -76,7 +97,7 @@ defmodule SdmCli do
 
   @doc "The commands of the CLI, in the order of the usage text."
   @spec commands() :: [String.t()]
-  def commands, do: ~w(acquire build run diagram update version help)
+  def commands, do: ~w(acquire build run diagram diagnose update version help)
 
   @update_hint """
   sdm update does nothing in this installation. It is a command of the Bash
@@ -103,6 +124,10 @@ defmodule SdmCli do
       {:ok, {"diagram", kind, entry}, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
         diagram(kind, entry, opts)
+
+      {:ok, {"diagnose", "map"}, opts} ->
+        Logger.configure(level: :warning)
+        diagnose_map(opts)
 
       {:ok, command, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
@@ -138,6 +163,31 @@ defmodule SdmCli do
     end
   end
 
+  @max_steps 1000
+  @max_slowdown 20
+
+  defp parse(["diagnose" | rest]) do
+    strict = [
+      config: :string,
+      output: :string,
+      seed: [:integer, :keep],
+      steps: :integer,
+      slowdown: :integer,
+      browser: :string
+    ]
+
+    case OptionParser.parse(rest, strict: strict) do
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown or invalid option #{option}"}
+
+      {opts, ["map"], []} ->
+        check_diagnose(opts)
+
+      {_opts, _args, []} ->
+        {:error, "diagnose needs exactly one thing to diagnose: map"}
+    end
+  end
+
   defp parse(args) do
     case OptionParser.parse(args, strict: [config: :string, verbose: :boolean, help: :boolean]) do
       {opts, [command], []} when command in ["acquire", "build", "run"] -> {:ok, command, opts}
@@ -146,6 +196,24 @@ defmodule SdmCli do
       {_opts, [], []} -> {:ok, "help", []}
       {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
       {_opts, [command | _], []} -> {:error, "unknown command or extra arguments: #{command}"}
+    end
+  end
+
+  defp check_diagnose(opts) do
+    seeds = Keyword.get_values(opts, :seed)
+
+    cond do
+      not Enum.all?(seeds, &(&1 in 1..4_294_967_295)) ->
+        {:error, "--seed must be from 1 to 4294967295"}
+
+      Keyword.get(opts, :steps, 60) not in 1..@max_steps ->
+        {:error, "--steps must be from 1 to #{@max_steps}"}
+
+      Keyword.get(opts, :slowdown, 4) not in 1..@max_slowdown ->
+        {:error, "--slowdown must be from 1 to #{@max_slowdown}"}
+
+      true ->
+        {:ok, {"diagnose", "map"}, opts}
     end
   end
 
@@ -218,6 +286,57 @@ defmodule SdmCli do
       {:error, message} ->
         IO.puts(:stderr, "error: " <> message)
         2
+    end
+  end
+
+  # The report goes to standard output, problems to standard error. Neither
+  # names the map's content or paths.
+  defp diagnose_map(opts) do
+    with {:ok, config} <- SdmCore.Config.load(Keyword.get(opts, :config, "sdm.json")),
+         {:ok, dir} <- webmap_dir(config.outputs, opts[:output]),
+         {:ok, report} <-
+           SdmWebmap.Fuzz.run(dir,
+             seeds: Keyword.get_values(opts, :seed) |> default_seeds(),
+             steps: Keyword.get(opts, :steps, 60),
+             slowdown: Keyword.get(opts, :slowdown, 4),
+             browser: opts[:browser]
+           ) do
+      IO.write(SdmWebmap.Fuzz.format(report))
+      if Enum.any?(report.runs, &Map.has_key?(&1, :error)), do: 1, else: 0
+    else
+      {:error, diagnostics} when is_list(diagnostics) ->
+        Enum.each(diagnostics, &print/1)
+        2
+
+      {:error, message} when is_binary(message) ->
+        IO.puts(:stderr, "error: " <> message)
+        2
+
+      {:error, reason} ->
+        IO.puts(:stderr, "error: " <> SdmWebmap.Fuzz.reason(reason))
+        2
+    end
+  end
+
+  defp default_seeds([]), do: SdmWebmap.Fuzz.default_seeds()
+  defp default_seeds(seeds), do: seeds
+
+  defp webmap_dir(outputs, wanted) do
+    case {Enum.filter(outputs, &(&1.type == "webmap")), wanted} do
+      {[], _} ->
+        {:error, "the configuration has no webmap output"}
+
+      {[output], nil} ->
+        {:ok, output.dir}
+
+      {_several, nil} ->
+        {:error, "the configuration has several webmap outputs; pick one with --output PATH"}
+
+      {webmaps, path} ->
+        case Enum.find(webmaps, &(&1.path == path)) do
+          nil -> {:error, "no webmap output with that --output path in the configuration"}
+          output -> {:ok, output.dir}
+        end
     end
   end
 
