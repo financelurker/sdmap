@@ -413,12 +413,13 @@ test.describe("large", () => {
     await expect(page.locator("#uml line.relation.in")).toHaveCount(2);
     await expect(page.locator("#uml-panel h3", { hasText: "Uses (1)" })).toHaveCount(1);
     await expect(page.locator("#uml-panel h3", { hasText: "Used by (2)" })).toHaveCount(1);
-    await expect(page.locator("#uml-panel a.jump", { hasText: "com.example.p5" })).toHaveCount(1);
+    // Inside the package com.example, its packages are named relative to it.
+    await expect(page.locator("#uml-panel a.jump", { hasText: /^p5$/ })).toHaveCount(1);
     await expectClean(page, "package selected in the grid");
     await shot(page, "large", "2-relations");
 
     // A jump goes to the package at the other end.
-    await page.locator("#uml-panel a.jump", { hasText: "com.example.p5" }).click();
+    await page.locator("#uml-panel a.jump", { hasText: /^p5$/ }).click();
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("com.example.p5");
     await expect(page.locator("#uml line.relation.in")).toHaveCount(2);
@@ -429,7 +430,8 @@ test.describe("large", () => {
   test("selects a box drawn as an outline", async ({ page }) => {
     const errors = await open(page, "large");
 
-    // Zoom in until the classes of some package show as outlines.
+    // Zoom in until the packages or the classes of some package show as
+    // outlines.
     const outlines = page.locator("#uml g.kind-package g.outlines > path.frame");
     for (let i = 0; i < 12 && (await outlines.count()) === 0; i++) {
       await page.evaluate(() => {
@@ -462,7 +464,7 @@ test.describe("large", () => {
     expect(point, "an outlined box on screen").not.toBeNull();
     await page.mouse.click(point.x, point.y);
     await settle(page);
-    await expect(page.locator("#uml-panel h2")).toHaveText(/^Class\d+$/);
+    await expect(page.locator("#uml-panel h2")).toHaveText(/^(Class\d+|com\.example\.p\d+)$/);
     await expect(page.locator("#uml g.outlines > rect.frame.selected")).toHaveCount(1);
     expect(errors).toEqual([]);
   });
@@ -552,13 +554,14 @@ test.describe("large", () => {
     // Zoomed in on the grid of packages, only the diagrams of packages that
     // are drawn large enough to show their classes load; there are far too
     // many packages near to fetch any ahead. The camera jumps to where twelve
-    // wheel steps at (520, 470) would take it: with real wheel events, how
+    // wheel steps at (520, 470) would take it, and four times further, as
+    // the packages lie inside com.example: with real wheel events, how
     // many diagrams the frames on the way load depends on timing.
     await page.evaluate(() => {
       const r = document.getElementById("uml").parentNode.getBoundingClientRect();
       const sx = 520 - r.left, sy = 470 - r.top;
       const c = SDM_UML.stats().camera;
-      const k = c.k * Math.pow(Math.exp(120 * 0.0015), 12);
+      const k = c.k * Math.pow(Math.exp(120 * 0.0015), 12) * 4;
       const wx = c.x + sx / c.k, wy = c.y + sy / c.k;
       SDM_UML.zoomTo(wx - sx / k, wy - sy / k, k);
     });
@@ -580,12 +583,13 @@ test.describe("large", () => {
     const code = await page.evaluate(() => {
       const ix = SDM_UML.searchIndex();
       const n = ix.entries.findIndex((e) => e[1] === "package");
-      return ix.paths[ix.entries[n][3]].slice(0, 2);
+      // The component, Code and com.example, which holds the packages.
+      return ix.paths[ix.entries[n][3]].slice(0, 3);
     });
     await page.evaluate((path) => new Promise((done) => SDM_UML.flyTo(path, null, done)), code);
     await settle(page);
     expect(await page.evaluate(() => SDM_UML.stats().boxes), "boxes shown in the package diagram").toBeGreaterThan(100);
-    expect(await page.locator("#uml g.kind-package g.kind-package > g.inner").count(), "packages showing their classes").toBe(0);
+    expect(await page.locator("#uml g.kind-package g.kind-package g.kind-package > g.inner").count(), "packages showing their classes").toBe(0);
     await expectClean(page, "package diagram");
     await shot(page, "large", "0-packages");
 

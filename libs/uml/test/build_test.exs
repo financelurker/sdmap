@@ -84,13 +84,14 @@ defmodule SdmUml.BuildTest do
     } do
       code = find(app, "Code")
 
-      assert names(code.children) == [
-               "org.sdm.sample",
-               "org.sdm.sample.jobs",
-               "org.sdm.sample.owner"
-             ]
+      # Packages nest by name; `org` and `org.sdm` hold nothing else and
+      # merge into `org.sdm.sample`.
+      assert names(code.children) == ["org.sdm.sample"]
+      sample = find(code, "org.sdm.sample")
+      assert ["jobs", "owner" | classes] = names(sample.children)
+      assert classes != []
 
-      owner = find(code, "org.sdm.sample.owner")
+      owner = find(sample, "owner")
 
       assert names(owner.children) ==
                [
@@ -154,7 +155,7 @@ defmodule SdmUml.BuildTest do
       assert [%{properties: ["cron = 0 0 3 * * *"]}] = find(app, "Jobs").operations
 
       assert names(find(app, "Files").children) == [
-               "static",
+               "static/css",
                "application.properties",
                "schema.sql"
              ]
@@ -262,6 +263,82 @@ defmodule SdmUml.BuildTest do
     database = find(root, "Database")
     assert names(database.children) == ["one.sql", "two.sql"]
     assert names(find(database, "two.sql").children) == ["u"]
+  end
+
+  describe "packages and folders" do
+    setup do
+      artifact = element("artifact", "a.jar")
+      [artifact: artifact]
+    end
+
+    defp code_of(elements) do
+      [root] = Build.build(elements, [])
+      find(root, "Code")
+    end
+
+    test "nest by name and merge paths that hold nothing else", %{artifact: a} do
+      ab = element("package", "com.example.a", parent: a.id)
+      b = element("package", "com.example.b.impl", parent: a.id)
+      top = element("package", "org", parent: a.id)
+      deep = element("package", "org.x.y", parent: a.id)
+      default = element("package", "(default package)", parent: a.id)
+      classes = for p <- [ab, b, top, deep, default], do: class(p, "C")
+
+      code = code_of([a, ab, b, top, deep, default] ++ classes)
+      assert names(code.children) == ["(default package)", "com.example", "org"]
+
+      # `com` and `com.example` hold no classes: one box without an element.
+      example = find(code, "com.example")
+      assert example.id == a.id <> "/code/com.example"
+      assert example.element == nil
+      assert names(example.children) == ["a", "b.impl"]
+      assert find(example, "a").element == ab.id
+      assert find(example, "b.impl").element == b.id
+
+      # `org` has classes of its own: it stays, with `x.y` inside next to them.
+      org = find(code, "org")
+      assert org.element == top.id
+      assert names(org.children) == ["x.y", "C"]
+      assert find(org, "x.y").element == deep.id
+      assert names(find(org, "x.y").children) == ["C"]
+    end
+
+    test "do not merge a package of the map that has no classes", %{artifact: a} do
+      empty = element("package", "p", parent: a.id)
+      inner = element("package", "p.q", parent: a.id)
+      code = code_of([a, empty, inner, class(inner, "C")])
+      assert [%Node{name: "p", element: id} = p] = code.children
+      assert id == empty.id
+      assert names(p.children) == ["q"]
+    end
+
+    property "nest the same whatever the order of the elements", %{artifact: a} do
+      packages =
+        for key <- ~w(a.b.c a.b.d a.e f f.g.h), do: element("package", key, parent: a.id)
+
+      elements = [a | packages] ++ Enum.map(packages, &class(&1, "K"))
+      expected = code_of(elements)
+
+      check all(seed <- StreamData.integer(), max_runs: 20) do
+        :rand.seed(:exsss, seed)
+        assert code_of(Enum.shuffle(elements)) == expected
+      end
+    end
+
+    test "merge folders that hold nothing else", %{artifact: a} do
+      files =
+        for key <-
+              ~w(src/main/resources/static/app.css src/main/resources/static/img/logo.png top.txt) do
+          element("resource_file", key, parent: a.id)
+        end
+
+      [root] = Build.build([a | files], [])
+      folders = find(root, "Files")
+      assert names(folders.children) == ["src/main/resources/static", "top.txt"]
+      static = find(folders, "src/main/resources/static")
+      assert static.id == folders.id <> "/src/main/resources/static"
+      assert names(static.children) == ["img", "app.css"]
+    end
   end
 
   test "puts elements of unknown types under Other, and other roots in a package" do

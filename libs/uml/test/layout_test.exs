@@ -273,7 +273,7 @@ defmodule SdmUml.LayoutTest do
 
   test "the sample app follows the drawing rules" do
     {elements, links} = sample_app()
-    assert check_layout(elements |> SdmUml.diagrams(links) |> Layout.layout()) == 30
+    assert check_layout(elements |> SdmUml.diagrams(links) |> Layout.layout()) == 29
   end
 
   property "random maps with hostile names follow the drawing rules" do
@@ -430,6 +430,55 @@ defmodule SdmUml.LayoutTest do
     end
 
     check_layout(layout)
+  end
+
+  test "puts boxes of about the same height in a row, without much empty space" do
+    # One tall box among many flat ones, in an order that mixes them: in
+    # that order, rows would be as tall as the tall box with empty space
+    # below the flat ones.
+    boxes =
+      for i <- 1..30 do
+        if i == 4,
+          do: {"b#{i}", 300, 900},
+          else: {"b#{i}", 200 + rem(i * 37, 5) * 40, 80 + rem(i, 3) * 20}
+      end
+
+    result = Diagram.arrange(boxes, [], 60, 104)
+    used = boxes |> Enum.map(fn {_, w, h} -> w * h end) |> Enum.sum()
+
+    # The tall box starts the first row; at least a third of the area is boxes.
+    assert result.positions["b4"] == {0, 0}
+    assert used * 3 >= result.width * result.height
+
+    # Flat boxes of equal height keep their given order.
+    flat = for {id, _, 80} <- boxes, do: id
+    at = Map.new(result.positions, fn {id, {x, y}} -> {id, {y, x}} end)
+    assert flat == Enum.sort_by(flat, &at[&1])
+  end
+
+  property "rows of boxes never overlap and hold every box" do
+    check all(
+            sizes <-
+              StreamData.list_of({StreamData.integer(10..400), StreamData.integer(10..400)},
+                min_length: 1,
+                max_length: 60
+              ),
+            max_runs: 50
+          ) do
+      boxes = sizes |> Enum.with_index() |> Enum.map(fn {{w, h}, i} -> {i, w, h} end)
+      %{positions: positions, width: width, height: height} = Diagram.arrange(boxes, [], 60, 104)
+      assert map_size(positions) == length(boxes)
+      rects = for {id, w, h} <- boxes, {x, y} = positions[id], do: {x, y, w, h}
+
+      for {x, y, w, h} <- rects,
+          do: assert(x >= 0 and y >= 0 and x + w <= width and y + h <= height)
+
+      for {a, i} <- Enum.with_index(rects), {b, j} <- Enum.with_index(rects), i < j do
+        {ax, ay, aw, ah} = a
+        {bx, by, bw, bh} = b
+        refute ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+      end
+    end
   end
 
   test "keeps routing the edges of a large class diagram" do
