@@ -38,7 +38,8 @@ defmodule SdmSpring.Beans do
 
   @doc """
   The stereotypes of a class, sorted: from Spring's stereotype annotations
-  (directly or through the artifact's own annotations), and `repository`
+  (directly, through the artifact's own annotations, or through Spring's
+  composed annotations listed in `SdmSpring.Java`), and `repository`
   for interfaces that extend a Spring Data repository interface.
   """
   @spec stereotypes(Java.t(), SdmSdk.Element.t()) :: [String.t()]
