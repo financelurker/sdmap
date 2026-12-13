@@ -9,7 +9,8 @@ defmodule SdmJar.Analyzer do
   For each source it reads the item `artifact` and finds:
 
     * the `artifact` itself, with its layout (`spring-boot`, `war` or
-      `plain`) and, if the JAR names them, its Maven coordinates
+      `plain`) and, if the JAR names them, its Maven coordinates, main
+      and start class, and the Spring Boot version that packaged it
     * a `library` for each JAR bundled in `BOOT-INF/lib/` or `WEB-INF/lib/`,
       with name and version from its `pom.properties`; libraries are not
       analyzed further
@@ -163,7 +164,8 @@ defmodule SdmJar.Analyzer do
             "artifact" => coordinates[:artifact],
             "version" => coordinates[:version],
             "main_class" => manifest["Main-Class"],
-            "start_class" => manifest["Start-Class"]
+            "start_class" => manifest["Start-Class"],
+            "spring_boot_version" => manifest["Spring-Boot-Version"]
           })
       )
 
