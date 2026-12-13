@@ -358,6 +358,70 @@ defmodule SdmCliTest do
     refute File.exists?(Path.join(dir, "sdm/map"))
   end
 
+  test "diagnose map checks its usage, the map and the browser", %{tmp_dir: dir} do
+    config = setup_project(dir)
+
+    for bad <- [
+          ["diagnose"],
+          ["diagnose", "maps"],
+          ["diagnose", "map", "extra"],
+          ["diagnose", "map", "--steps", "0"],
+          ["diagnose", "map", "--steps", "1001"],
+          ["diagnose", "map", "--slowdown", "0"],
+          ["diagnose", "map", "--slowdown", "21"],
+          ["diagnose", "map", "--seed", "0"],
+          ["diagnose", "map", "--seed", "x"],
+          ["diagnose", "map", "--nope"]
+        ] do
+      assert {2, "", err} = run(bad ++ ["--config", config])
+      assert err =~ "error: ", inspect(bad)
+    end
+
+    assert {2, "", err} = run(["diagnose", "map", "--config", config])
+    assert err == "error: the web map has not been built yet (no index.html)\n"
+
+    assert {0, _, ""} = run(["run", "--config", config])
+    missing = Path.join(dir, "no-browser")
+
+    assert {2, "", err} = run(["diagnose", "map", "--config", config, "--browser", missing])
+    assert err =~ "no Chromium, Chrome or Edge found"
+    refute err =~ dir
+
+    assert {2, "", err} =
+             run(["diagnose", "map", "--config", config, "--output", "sdm/other"])
+
+    assert err =~ "no webmap output with that --output path"
+  end
+
+  # The report must not quote the map: no names, keys or paths of it.
+  @tag :browser
+  test "diagnose map fuzzes the web map and prints only numbers", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    assert {0, _, ""} = run(["run", "--config", config])
+
+    args = ["diagnose", "map", "--config", config, "--seed", "3", "--seed", "8", "--steps", "6"]
+    assert {0, out, ""} = run(args ++ ["--slowdown", "1", "--output", "sdm/map"])
+
+    assert out =~
+             ~r/^sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown 1, 6 steps per seed\n/
+
+    assert out =~ ~r/\nseed 3: \d+ frames, slower than 34 ms: \d+, .*page errors: 0\n/
+    assert out =~ ~r/\nseed 8: \d+ frames/
+
+    for word <- ["Owner", "owner", "sdm.sample", "Sample", "CleanupJob", "sdm/map", dir] do
+      refute out =~ word, "the report quotes #{inspect(word)}"
+    end
+
+    # Every line is one of the known shapes, made of numbers and step names.
+    line =
+      ~r/^(sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries, \d+ views|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, slower than 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|view|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
+
+    for l <- String.split(out, "\n"), do: assert(l =~ line, "unexpected line: " <> l)
+
+    # The temporary browser profile is gone.
+    assert Path.wildcard(Path.join(System.tmp_dir!(), "sdm-diagnose-#{System.pid()}-*")) == []
+  end
+
   test "version and help" do
     assert {0, out, ""} = run(["version"])
     assert out =~ "specification 0.1.0"
