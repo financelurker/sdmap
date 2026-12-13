@@ -18,6 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Specification 0.1.0 (draft): data model of the map with element and link
   types, layers, visibility and containment; snapshot manifest with
   provenance and acquisition modes; project configuration.
+- References between maps: how a referenced map is identified and matched to
+  a `library` element (purl and SHA-256), the `map` attribute of the
+  library, and the `reference` and `bundle` modes with the `origin`
+  attribute of bundled elements.
+- `config_property` elements also come from YAML configuration files
+  (`application.yml`); their profile is `default` as for
+  `application.properties`.
 - Attribute `spring_boot_version` of `artifact` elements (from the JAR's
   manifest), and the attribute `spring` that the `spring` analyzer adds to
   artifacts (`libraries`, `classes`).

@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJsonTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmSdk.{Element, Link}
+
+  defp sample do
+    artifact =
+      Element.new("artifact", "app", "artifact",
+        name: "app 1.0",
+        attributes: %{"sha256" => String.duplicate("a", 64), "size" => 10}
+      )
+
+    package = Element.new("package", "app", "org.example", parent: artifact.id, layers: ["java"])
+
+    class =
+      Element.new("class", "app", "org.example.Owner",
+        name: "Owner",
+        parent: package.id,
+        layers: ["java"],
+        attributes: %{"kind" => "class"}
+      )
+
+    elements = Enum.map([artifact, package, class], &%{&1 | visibility: "internal"})
+
+    %SdmSdk.Output.Input{
+      name: "Sample \"app\" </script>",
+      sources: [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}],
+      elements: elements,
+      links: [Link.new("references", class.id, package.id)],
+      visibility_levels: ["public", "internal"]
+    }
+  end
+
+  defp render(input) do
+    {:ok, [{"map.json", content}]} = SdmJson.render(input, %{})
+    IO.iodata_to_binary(content)
+  end
+
+  test "writes the map as a valid map document" do
+    json = render(sample())
+    assert String.ends_with?(json, "}\n")
+    document = JSON.decode!(json)
+    assert SdmSpec.validate(:map, document) == :ok
+    assert document["name"] == "Sample \"app\" </script>"
+    assert document["spec_version"] == SdmSpec.version()
+    assert [%{"mode" => "pinned", "id" => "app"}] = document["sources"]
+    assert length(document["elements"]) == 3
+    assert [%{"type" => "references"}] = document["links"]
+  end
+
+  property "the file does not depend on the order of elements and links" do
+    input = sample()
+    expected = render(input)
+
+    check all(elements <- constant(input.elements) |> map(&Enum.shuffle/1), max_runs: 20) do
+      assert render(%{input | elements: elements}) == expected
+    end
+  end
+
+  test "has no options" do
+    assert SdmJson.validate_options(%{}) == :ok
+    assert {:error, [{"/path", _}]} = SdmJson.validate_options(%{"path" => "x"})
+  end
+end

@@ -19,6 +19,9 @@ The specification defines three documents, each with a JSON Schema in
 | Snapshot manifest: what each source delivered, and from where | `snapshot.schema.json` | [Snapshots](snapshots.md) |
 | Project configuration | `config.schema.json` | [Configuration](configuration.md) |
 
+How one map refers to another, and how it may bundle what it needs from
+it, is described in [References between maps](map-references.md).
+
 All three are written in the [canonical JSON encoding](encoding-and-ids.md),
 and every identifier is derived from content as described there.
 
@@ -34,5 +37,5 @@ While the major version is 0, a minor version may break compatibility; from
 
 ## Not yet specified
 
-References from one map to another, views and roles, and the vocabulary of
+Views and roles, and the vocabulary of
 further element and link types. They are added when SDM first needs them.

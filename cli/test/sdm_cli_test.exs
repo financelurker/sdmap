@@ -36,7 +36,8 @@ defmodule SdmCliTest do
       "analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}],
       "outputs" => [
         %{"type" => "webmap", "path" => "sdm/map", "max_visibility" => "internal"},
-        %{"type" => "mermaid", "path" => "sdm/mermaid", "max_visibility" => "internal"}
+        %{"type" => "mermaid", "path" => "sdm/mermaid", "max_visibility" => "internal"},
+        %{"type" => "json", "path" => "sdm/json", "max_visibility" => "internal"}
       ]
     }
 
@@ -93,6 +94,10 @@ defmodule SdmCliTest do
 
     assert File.exists?(Path.join(dir, "sdm/map/index.html"))
     assert File.read!(Path.join(dir, "sdm/mermaid/README.md")) =~ "```mermaid\n"
+
+    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    assert SdmSpec.validate(:map, map) == :ok
+    assert map["name"] == "Sample app"
     actual = map_lines(dir)
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 

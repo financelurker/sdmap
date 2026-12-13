@@ -29,7 +29,8 @@ cat > "$WORK/sdm.json" <<'JSON'
   "analyzers": [{"type": "jar"}, {"type": "spring"}],
   "outputs": [
     {"type": "webmap", "path": "sdm/map", "max_visibility": "internal"},
-    {"type": "mermaid", "path": "sdm/mermaid", "max_visibility": "internal"}
+    {"type": "mermaid", "path": "sdm/mermaid", "max_visibility": "internal"},
+    {"type": "json", "path": "sdm/json", "max_visibility": "internal"}
   ]
 }
 JSON
@@ -40,9 +41,11 @@ cd "$WORK"
 "$SDM" build
 cp -R sdm/map first-build
 cp -R sdm/mermaid first-mermaid
+cp -R sdm/json first-json
 
 TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDM" build
 diff -r first-build sdm/map
 diff -r first-mermaid sdm/mermaid
+diff -r first-json sdm/json
 echo "second build is byte-identical"
-rm -rf first-build first-mermaid
+rm -rf first-build first-mermaid first-json
