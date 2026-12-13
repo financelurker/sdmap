@@ -121,6 +121,9 @@ but a temporary browser profile, which is removed afterwards.
 
 It needs a POSIX shell (Linux or macOS). The browser keeps its sandbox,
 except as root or inside a container, where Chromium cannot start with it.
+If it exits at once with the sandbox (some hosts restrict the user
+namespaces it needs), it is started again without it, and the first line of
+the report says `(without sandbox)`.
 Frame times depend on the machine and the browser draws without a GPU in a
 container, so compare runs on the same machine rather than absolute values.
 A path that fails (for example a timeout) is reported and the exit code is 1.

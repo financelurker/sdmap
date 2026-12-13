@@ -402,7 +402,9 @@ defmodule SdmCliTest do
     args = ["diagnose", "map", "--config", config, "--seed", "3", "--seed", "8", "--steps", "6"]
     assert {0, out, ""} = run(args ++ ["--slowdown", "1", "--output", "sdm/map"])
 
-    assert out =~ ~r/^sdm diagnose map: \S+, CPU slowdown 1, 6 steps per seed\n/
+    assert out =~
+             ~r/^sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown 1, 6 steps per seed\n/
+
     assert out =~ ~r/\nseed 3: \d+ frames, slower than 34 ms: \d+, .*page errors: 0\n/
     assert out =~ ~r/\nseed 8: \d+ frames/
 
@@ -412,7 +414,7 @@ defmodule SdmCliTest do
 
     # Every line is one of the known shapes, made of numbers and step names.
     line =
-      ~r/^(sdm diagnose map: \S+, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries, \d+ layers|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, slower than 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|layer|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
+      ~r/^(sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries, \d+ layers|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, slower than 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|layer|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
 
     for l <- String.split(out, "\n"), do: assert(l =~ line, "unexpected line: " <> l)
 

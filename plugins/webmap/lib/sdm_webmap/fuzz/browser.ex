@@ -23,7 +23,7 @@ defmodule SdmWebmap.Fuzz.Browser do
 
   import Bitwise
 
-  defstruct [:port, :profile, buffer: "", next_id: 1, session: nil]
+  defstruct [:port, :profile, buffer: "", next_id: 1, session: nil, sandbox: true]
 
   @typedoc "A running browser."
   @type t :: %__MODULE__{
@@ -31,7 +31,8 @@ defmodule SdmWebmap.Fuzz.Browser do
           profile: Path.t(),
           buffer: binary(),
           next_id: pos_integer(),
-          session: String.t() | nil
+          session: String.t() | nil,
+          sandbox: boolean()
         }
 
   @typedoc "Why the browser could not do what was asked."
@@ -105,43 +106,59 @@ defmodule SdmWebmap.Fuzz.Browser do
   @doc """
   Starts the browser at `executable` with a fresh profile.
 
-  As root or inside a container, Chromium cannot start with its sandbox
-  (it needs user namespaces, which containers usually block), so it runs
-  without it there, inside the container's own isolation. Elsewhere it
-  keeps its sandbox.
+  The browser keeps its sandbox where it can. As root or inside a
+  container, Chromium cannot start with it (it needs user namespaces, which
+  containers usually block), so it runs without it there, inside the
+  container's own isolation. Hosts that restrict user namespaces in other
+  ways (such as AppArmor on Ubuntu 24.04) make the browser exit at once; it
+  is then started a second time, without the sandbox, and `sandbox?/1`
+  says so. `sandbox: false` starts it without the sandbox right away.
   """
-  @spec start(Path.t()) :: {:ok, t()} | {:error, reason()}
-  def start(executable) do
+  @spec start(Path.t(), keyword()) :: {:ok, t()} | {:error, reason()}
+  def start(executable, opts \\ []) do
+    sandbox = Keyword.get(opts, :sandbox, not (root?() or container?()))
+
     with {:ok, sh} <- shell() do
-      profile =
-        Path.join(
-          System.tmp_dir!(),
-          "sdm-diagnose-#{System.pid()}-#{System.unique_integer([:positive])}"
-        )
-
-      File.mkdir_p!(profile)
-      script = ~s(exec "$0" "$@" 3<&0 4>&1 1>/dev/null 2>&1)
-
-      port =
-        Port.open({:spawn_executable, sh}, [
-          :binary,
-          :exit_status,
-          :use_stdio,
-          args: ["-c", script, executable | flags(profile, root?() or container?())]
-        ])
-
-      browser = %__MODULE__{port: port, profile: profile}
-
-      case call(browser, "Browser.getVersion", %{}) do
-        {:ok, _, browser} ->
-          {:ok, browser}
-
-        {:error, reason, browser} ->
-          stop(browser)
-          {:error, reason}
+      case launch(sh, executable, sandbox) do
+        {:error, :browser_exited} when sandbox -> launch(sh, executable, false)
+        result -> result
       end
     end
   end
+
+  defp launch(sh, executable, sandbox) do
+    profile =
+      Path.join(
+        System.tmp_dir!(),
+        "sdm-diagnose-#{System.pid()}-#{System.unique_integer([:positive])}"
+      )
+
+    File.mkdir_p!(profile)
+    script = ~s(exec "$0" "$@" 3<&0 4>&1 1>/dev/null 2>&1)
+
+    port =
+      Port.open({:spawn_executable, sh}, [
+        :binary,
+        :exit_status,
+        :use_stdio,
+        args: ["-c", script, executable | flags(profile, not sandbox)]
+      ])
+
+    browser = %__MODULE__{port: port, profile: profile, sandbox: sandbox}
+
+    case call(browser, "Browser.getVersion", %{}) do
+      {:ok, _, browser} ->
+        {:ok, browser}
+
+      {:error, reason, browser} ->
+        stop(browser)
+        {:error, reason}
+    end
+  end
+
+  @doc "Whether the browser runs with its sandbox."
+  @spec sandbox?(t()) :: boolean()
+  def sandbox?(browser), do: browser.sandbox
 
   defp shell do
     case {:os.type(), System.find_executable("sh")} do

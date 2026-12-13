@@ -57,6 +57,7 @@ defmodule SdmWebmap.FuzzTest do
 
     report = %{
       browser: "HeadlessChrome/1.2.3",
+      sandbox: true,
       steps: 4,
       slowdown: 4,
       entries: 12,
@@ -77,6 +78,21 @@ defmodule SdmWebmap.FuzzTest do
 
            seed 21: failed (the browser did not answer in time)
            """
+  end
+
+  test "a browser without its sandbox is named in the report" do
+    report = %{
+      browser: "Chrome/1",
+      sandbox: false,
+      steps: 1,
+      slowdown: 1,
+      entries: nil,
+      layers: nil,
+      runs: []
+    }
+
+    assert Fuzz.format(report) =~
+             ~r/^sdm diagnose map: Chrome\/1 \(without sandbox\), CPU slowdown 1,/
   end
 
   @tag :tmp_dir

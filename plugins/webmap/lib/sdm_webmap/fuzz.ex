@@ -64,6 +64,7 @@ defmodule SdmWebmap.Fuzz do
   @typedoc "The whole report."
   @type report :: %{
           browser: String.t(),
+          sandbox: boolean(),
           steps: pos_integer(),
           slowdown: pos_integer(),
           entries: non_neg_integer() | nil,
@@ -116,6 +117,7 @@ defmodule SdmWebmap.Fuzz do
         {:ok,
          %{
            browser: product,
+           sandbox: Browser.sandbox?(browser),
            steps: steps,
            slowdown: slowdown,
            entries: info && info.entries,
@@ -433,7 +435,7 @@ defmodule SdmWebmap.Fuzz do
         else: ""
 
     header =
-      "sdm diagnose map: #{report.browser}, CPU slowdown #{report.slowdown}, " <>
+      "sdm diagnose map: #{report.browser}#{if report.sandbox, do: "", else: " (without sandbox)"}, CPU slowdown #{report.slowdown}, " <>
         "#{report.steps} steps per seed\n" <>
         map <>
         "frame times depend on the machine: compare runs on the same machine, not absolute values\n"
