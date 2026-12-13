@@ -130,6 +130,7 @@ the attributes naming files give the full path inside the artifact.
 | `template` | the file's path, such as `templates/owners/details.html` | `path`, `size`, `sha256`, `media_type`, `view_name` |
 | `scheduled_job` | the key of the method it runs, followed by `#` and a number from 1 if the method has several schedules | `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
 | `resource_file` | the file's path | `path`, `size`, `sha256`, `media_type` |
+| `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class |
 
 The `spring` analyzer also adds the layer `spring` and the attribute
 `spring` to Java elements found by the `jar` analyzer: on classes

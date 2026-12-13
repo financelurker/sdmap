@@ -9,7 +9,8 @@ defmodule SdmWebmap.Data do
   each root element (an artifact), the children are grouped into areas:
   the outer surface (API, configuration, database, templates, jobs, files),
   the bundled libraries, and the code. Areas are drawn like elements, but
-  are not elements of the map.
+  are not elements of the map. Components (such as Spring beans) are left
+  out, since the classes they represent are shown in the code.
 
   Only attributes meant for display are passed on; anything else an
   analyzer recorded stays out of the page.
@@ -41,7 +42,20 @@ defmodule SdmWebmap.Data do
   @doc "The page data for the given output input, as a JSON-compatible map."
   @spec build(SdmSdk.Output.Input.t()) :: map()
   def build(input) do
-    elements = input.elements
+    # Components (such as Spring beans) represent classes the Code area
+    # already shows; the map view leaves them and their links out.
+    elements = Enum.reject(input.elements, &(&1.type == "component"))
+    shown = MapSet.new(elements, & &1.id)
+
+    input = %{
+      input
+      | links:
+          Enum.filter(
+            input.links,
+            &(MapSet.member?(shown, &1.from) and MapSet.member?(shown, &1.to))
+          )
+    }
+
     by_id = Map.new(elements, &{&1.id, &1})
     children = Enum.group_by(elements, & &1.parent)
 

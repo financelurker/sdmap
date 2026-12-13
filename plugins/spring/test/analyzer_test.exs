@@ -172,6 +172,29 @@ defmodule SdmSpring.AnalyzerTest do
       for x <- c.enrichments, n[x.element] == "org.sdm.sample.owner.OwnerService", do: x
 
     assert [%{attributes: %{"spring" => %{"stereotypes" => ["service"]}}}] = stereotypes
+
+    components = for e <- c.elements, e.type == "component", do: e.key
+    assert "org.sdm.sample.owner.OwnerService" in components
+    refute "org.sdm.sample.MyService" in components
+  end
+
+  test "each bean is a component that represents its class" do
+    c = analyze(input(fixture(), jar_elements()))
+    n = names(c)
+    components = for e <- c.elements, e.type == "component", into: %{}, do: {e.key, e}
+
+    assert %{
+             layers: ["spring"],
+             name: "OwnerService",
+             attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
+           } = components["org.sdm.sample.owner.OwnerService"]
+
+    represents = for l <- c.links, l.type == "represents", do: {n[l.from], n[l.to]}
+    assert length(represents) == map_size(components)
+
+    assert {"org.sdm.sample.owner.OwnerService", "org.sdm.sample.owner.OwnerService"} in represents
+
+    refute Map.has_key?(components, "org.sdm.sample.owner.Owner")
   end
 
   test "reads the keys of YAML configuration files" do

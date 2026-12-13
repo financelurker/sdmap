@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Components (such as Spring beans) are left out of the map view for now;
+  the classes they represent are shown in the code.
+
 ### Added
 
 - Sequence diagrams in the details panel of an HTTP endpoint, a scheduled

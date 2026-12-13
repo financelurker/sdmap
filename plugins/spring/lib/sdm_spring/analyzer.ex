@@ -29,6 +29,11 @@ defmodule SdmSpring.Analyzer do
       link to its method
     * `resource_file` for every other file
 
+    * `component` for each class with a stereotype (a bean), other than
+      custom stereotype annotations, with a
+      `represents` link to the class; attributes `framework` (`spring`)
+      and `stereotypes`
+
   New links: `injects` from a bean to the classes injected into it,
   `reads_config` from classes and methods to the keys they read, and
   `renders` from controller methods to templates whose view name appears
@@ -193,13 +198,16 @@ defmodule SdmSpring.Analyzer do
     {properties, config_links} = config(java, classes, files)
     injects = injects(java, classes)
     {renders, render_warnings} = renders(java, archive, classes, templates)
+    {components, represents} = components(java, classes)
 
     %{
       elements:
         templates ++
-          resources ++ tables ++ Enum.map(endpoints, &elem(&1, 0)) ++ jobs ++ properties,
+          resources ++
+          tables ++ Enum.map(endpoints, &elem(&1, 0)) ++ jobs ++ properties ++ components,
       links:
-        Enum.flat_map(endpoints, &elem(&1, 1)) ++ job_links ++ config_links ++ injects ++ renders,
+        Enum.flat_map(endpoints, &elem(&1, 1)) ++
+          job_links ++ config_links ++ injects ++ renders ++ represents,
       enrichments: enrichments(java, classes) ++ summary_enrichment(java, classes),
       diagnostics:
         file_warnings ++
@@ -604,6 +612,33 @@ defmodule SdmSpring.Analyzer do
         template = by_view[view],
         template != nil,
         do: Link.new("renders", element.id, template.id, %{"heuristic" => true})
+  end
+
+  ## Components
+
+  # A bean for each class with a stereotype, which represents the class.
+  # An annotation type with a stereotype is a custom stereotype, not a bean.
+  defp components(java, classes) do
+    classes
+    |> Enum.reject(&(&1.attributes["kind"] == "annotation"))
+    |> Enum.flat_map(fn class ->
+      case Beans.stereotypes(java, class) do
+        [] ->
+          []
+
+        stereotypes ->
+          component =
+            Element.new("component", java.artifact.source, class.key,
+              name: class.name,
+              parent: java.artifact.id,
+              layers: ["spring"],
+              attributes: %{"framework" => "spring", "stereotypes" => stereotypes}
+            )
+
+          [{component, Link.new("represents", component.id, class.id)}]
+      end
+    end)
+    |> Enum.unzip()
   end
 
   ## Enrichments

@@ -13,7 +13,7 @@ Nothing in the JAR is executed or loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmSpring.Analyzer` | analyzer `spring` (requires `jar`) | Finds HTTP endpoints, configuration keys, database tables, templates, scheduled jobs and other files; links handlers, injection, configuration reads and rendered templates; marks Spring classes and methods |
+| `SdmSpring.Analyzer` | analyzer `spring` (requires `jar`) | Finds beans, HTTP endpoints, configuration keys, database tables, templates, scheduled jobs and other files; links handlers, injection, configuration reads and rendered templates; marks Spring classes and methods |
 
 What it finds:
 
@@ -25,6 +25,7 @@ What it finds:
 | `template` | Files below `templates/` |
 | `scheduled_job`, `schedules` | `@Scheduled` and `@Schedules` |
 | `resource_file` | All other files below the classpath root |
+| `component`, `represents` | Each class with a stereotype (a bean; custom stereotype annotations excepted): a component with `framework` `spring` and its `stereotypes`, which represents the class. In a view with shadowing, the bean stands for its class (see the spec's "Representation and views") |
 | `injects` | Constructor, `@Autowired`/`@Inject`/`@Resource` and `@Bean` parameter injection between the artifact's own classes |
 | `renders` (heuristic) | A template's view name as a string constant in a controller method |
 | Layer `spring`, attribute `spring` | Stereotypes of classes (`@Component`, `@Service`, `@Repository`, `@Controller`, `@Configuration`, Spring Data repositories, ...) and roles of methods (`handler`, `scheduled`, `bean`) |
