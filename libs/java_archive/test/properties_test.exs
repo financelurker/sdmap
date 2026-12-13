@@ -30,6 +30,13 @@ defmodule SdmJavaArchive.PropertiesTest do
     assert Properties.keys(<<"gr", 0xFC, "n=1">>) == ["grün"]
   end
 
+  test "keys drops a malformed \\u escape without splitting characters" do
+    # Not UTF-8, so read as ISO-8859-1: `\\u`, NUL, `¤` and U+0093.
+    assert Properties.keys(<<92, 117, 0, 164, 147>>) == [<<0, "¤", 0xC2, 0x93>>]
+    assert Properties.keys("\\uZZZZab=1") == ["ZZZZab"]
+    assert Properties.keys("\\u00e4\\u00E4=1") == ["ää"]
+  end
+
   property "keys never raises" do
     check all(bin <- binary()) do
       assert is_list(Properties.keys(bin))

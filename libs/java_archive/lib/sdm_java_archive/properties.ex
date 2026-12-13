@@ -84,21 +84,32 @@ defmodule SdmJavaArchive.Properties do
     rem(length(trailing), 2) == 1
   end
 
+  @hex ~c"0123456789abcdefABCDEF"
+
   defp key(line), do: key(line, [])
 
   defp key(<<>>, acc), do: IO.iodata_to_binary(Enum.reverse(acc))
   defp key(<<c, _::binary>>, acc) when c in [?=, ?:, ?\s, ?\t, ?\f], do: key(<<>>, acc)
 
-  defp key(<<?\\, ?u, hex::binary-size(4), rest::binary>>, acc) do
-    case Integer.parse(hex, 16) do
-      {cp, ""} when cp in 0..0xD7FF or cp in 0xE000..0xFFFF -> key(rest, [<<cp::utf8>> | acc])
+  # Only four ASCII hex digits make a `\\uXXXX` escape; anything else after
+  # `\\u` is malformed (Java rejects it) and is dropped together with the
+  # `\\u`, without splitting a multi-byte character.
+  defp key(<<?\\, ?u, a, b, c, d, rest::binary>>, acc)
+       when a in @hex and b in @hex and c in @hex and d in @hex do
+    case String.to_integer(<<a, b, c, d>>, 16) do
+      cp when cp in 0..0xD7FF or cp in 0xE000..0xFFFF -> key(rest, [<<cp::utf8>> | acc])
       _ -> key(rest, acc)
     end
   end
 
+  defp key(<<?\\, ?u, rest::binary>>, acc), do: key(rest, acc)
+
   defp key(<<?\\, c::utf8, rest::binary>>, acc), do: key(rest, [unescape(c) | acc])
   defp key(<<?\\>>, acc), do: key(<<>>, acc)
   defp key(<<c::utf8, rest::binary>>, acc), do: key(rest, [<<c::utf8>> | acc])
+  # Not reachable for text from `keys/1`, which is valid UTF-8; kept so that
+  # no byte sequence can stop the reader.
+  defp key(<<_, rest::binary>>, acc), do: key(rest, acc)
 
   defp unescape(?t), do: "\t"
   defp unescape(?n), do: "\n"
