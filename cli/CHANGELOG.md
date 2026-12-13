@@ -39,3 +39,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   escript, define your own alias or function.
 - Bundles the `mermaid` output.
 - Bundles the `json` output.
+- Bundles the `sdm_map` connector and analyzer.

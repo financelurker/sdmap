@@ -21,7 +21,9 @@ defmodule SdmCore.Build do
      failing or crashing analyzer, or an invalid contribution, is reported
      and left out; the build goes on. Analyzers that require it are
      skipped.
-  4. Each element gets the visibility level of its source.
+  4. Each element gets the visibility level of its source, or the level the
+     analyzer set on it if that is more restrictive. A level the
+     configuration does not know counts as its most restrictive level.
   5. The map is checked against the specification.
   6. Each output gets the map filtered to its `max_visibility`: an element
      is rendered if its level is not more restrictive and its parent is
@@ -414,9 +416,27 @@ defmodule SdmCore.Build do
 
   ## Map
 
+  # The source's level, or the element's own level if an analyzer set a more
+  # restrictive one. A level the configuration does not know counts as its
+  # most restrictive level.
   defp assign_visibility(elements, config) do
+    strictest = List.last(config.levels)
     levels = Map.new(config.sources, &{&1.source.id, &1.visibility})
-    Enum.map(elements, &%{&1 | visibility: Map.get(levels, &1.source, List.last(config.levels))})
+    rank = config.levels |> Enum.with_index() |> Map.new()
+
+    Enum.map(elements, fn e ->
+      source_level = Map.get(levels, e.source, strictest)
+
+      own =
+        if is_nil(e.visibility) or Map.has_key?(rank, e.visibility),
+          do: e.visibility,
+          else: strictest
+
+      level =
+        if own && rank[own] > rank[source_level], do: own, else: source_level
+
+      %{e | visibility: level}
+    end)
   end
 
   defp map_document(config, manifest, elements, links) do
