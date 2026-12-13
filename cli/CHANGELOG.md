@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]`: prints
+  the Mermaid sequence diagram of one entry point or method, built offline
+  from the snapshot, without writing outputs; with Bash completion.
 - Initial project skeleton.
 - Commands `acquire`, `build`, `version` and `help`, with documented exit
   codes and one-line diagnostics on standard error.

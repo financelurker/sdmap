@@ -44,6 +44,9 @@ denied".
 sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
 sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
 sdm run     [--config FILE] [--verbose]   acquire, then build
+sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose]
+                                          print the Mermaid sequence diagram of an
+                                          entry point (endpoint, job) or a method
 sdm update                                does nothing; see below
 sdm version                               print the version
 sdm help                                  print this help
@@ -58,6 +61,23 @@ reads only the snapshot. If acquire does nothing (exit code 2), the build
 does not run. If single sources fail, the build runs with their previous
 snapshot entries and the errors are reported. `run` exits with the higher
 exit code of the two steps.
+
+`diagram sequence` builds the map from the snapshot like `build`, offline,
+writes no outputs, and prints the Mermaid sequence diagram of one entry point
+to standard output, for example with more levels of calls than the `mermaid`
+output writes:
+
+```sh
+sdm diagram sequence "GET /owners/{id}" --depth 4 --max-visibility internal > owner.mmd
+```
+
+`ENTRY` is the name, key or id of an entry element (an HTTP endpoint, a
+scheduled job) or the key or id of a method. `--depth` (1 to 20, default 1)
+is how many levels of calls it shows. `--max-visibility` is the most
+restrictive visibility level the diagram may contain; it defaults to the
+least restrictive configured level (usually `public`), so nothing internal
+is shown by accident. An unknown entry lists the entry points there are. The
+same snapshot, configuration, entry and options give the same text.
 
 `update` does nothing in the CLI: it prints a hint and exits with code 2.
 The Bash function `sdm` in [`shell/sdm.sh`](shell/sdm.sh), which runs the
