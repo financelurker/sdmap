@@ -30,7 +30,11 @@ What it finds:
 | Layer `spring`, attribute `spring` | Stereotypes of classes (`@Component`, `@Service`, `@Repository`, `@Controller`, `@Configuration`, Spring Data repositories, ...) and roles of methods (`handler`, `scheduled`, `bean`) |
 
 The artifact's own annotations that carry a Spring annotation (custom
-stereotypes) count as that annotation.
+stereotypes) count as that annotation. Of Spring's own composed
+annotations, `@AutoConfiguration`, `@SpringBootConfiguration` and
+`@TestConfiguration` count as `@Configuration`; `@Named` (JSR-330, `jakarta`
+and `javax`), `@ManagedBean` (JSR-250), `@JsonComponent`,
+`@JacksonComponent` and `@TestComponent` count as `@Component`.
 
 Not covered yet: YAML configuration, mappings inherited from interfaces or
 super classes, beans created only at runtime (auto-configuration,

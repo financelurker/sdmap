@@ -19,3 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   templates, scheduled jobs and other files; `exposes`, `reads_config`,
   `injects`, `schedules` and heuristic `renders` links; the layer `spring`
   and the attribute `spring` (stereotypes, method roles) on Java elements.
+- Spring's own composed annotations count as the annotations they carry:
+  `@AutoConfiguration`, `@SpringBootConfiguration` and `@TestConfiguration`
+  as `@Configuration`; `@Named`, `@ManagedBean`, `@JsonComponent`,
+  `@JacksonComponent` and `@TestComponent` as `@Component`. Such classes
+  were not recognized as Spring classes before.

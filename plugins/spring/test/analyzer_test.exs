@@ -174,6 +174,46 @@ defmodule SdmSpring.AnalyzerTest do
     assert [%{attributes: %{"spring" => %{"stereotypes" => ["service"]}}}] = stereotypes
   end
 
+  test "resolves Spring's own composed annotations" do
+    annotate = fn key, type ->
+      fn
+        %{key: ^key} = e ->
+          put_in(e.attributes["annotations"], [%{"type" => type, "values" => %{}}])
+
+        e ->
+          e
+      end
+    end
+
+    elements =
+      jar_elements()
+      |> Enum.map(
+        annotate.(
+          "org.sdm.sample.owner.OwnerService",
+          "org.springframework.boot.autoconfigure.AutoConfiguration"
+        )
+      )
+      |> Enum.map(annotate.("org.sdm.sample.owner.OwnerRepository", "jakarta.inject.Named"))
+
+    c = analyze(input(fixture(), elements))
+    n = names(c)
+    e = Map.new(c.enrichments, &{n[&1.element], &1.attributes})
+
+    assert e["org.sdm.sample.owner.OwnerService"] == %{
+             "spring" => %{"stereotypes" => ["configuration"]}
+           }
+
+    assert e["org.sdm.sample.owner.OwnerRepository"] == %{
+             "spring" => %{"stereotypes" => ["component"]}
+           }
+
+    # A configuration gets its dependencies injected like any bean.
+    assert {"org.sdm.sample.owner.OwnerService", "org.sdm.sample.owner.OwnerRepository"} in links(
+             c,
+             "injects"
+           )
+  end
+
   test "the result does not depend on the order of the input elements" do
     expected = canonical(analyze(input()))
 
