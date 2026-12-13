@@ -30,12 +30,9 @@ ENV LANG=C.UTF-8 \
     HEX_HOME=/opt/hex
 RUN mix local.hex --force
 WORKDIR /src
-# The CLI uses its siblings as path dependencies, so all of them are needed.
-COPY spec spec
-COPY sdk sdk
-COPY core core
-COPY plugins plugins
-COPY cli cli
+# The CLI uses its siblings as path dependencies, so the whole repository is
+# copied (without local build output, see .dockerignore).
+COPY . .
 WORKDIR /src/cli
 RUN MIX_ENV=prod mix deps.get --only prod --check-locked \
  && MIX_ENV=prod mix escript.build

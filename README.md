@@ -24,7 +24,7 @@ and packages down to classes and methods, with layers you can show and hide.
 
 Build the `sdm` command (needs the Erlang/OTP and Elixir versions in
 [`.tool-versions`](.tool-versions)) from a full clone of this repository. The
-CLI uses its sibling folders (`core/`, `plugins/…`) as path dependencies, so
+CLI uses its sibling folders (`core/`, `libs/`, `plugins/…`) as path dependencies, so
 building the `cli/` folder on its own fails with "the dependency is not
 available".
 

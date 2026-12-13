@@ -12,7 +12,7 @@ Status: early development. Packaged as an escript, which needs Erlang/OTP
 
 ## Build
 
-Build from a full clone of the repository: `core/` and `plugins/…` next to
+Build from a full clone of the repository: `core/`, `libs/` and `plugins/…` next to
 this folder are path dependencies, so `cli/` alone does not build.
 
 ```sh
