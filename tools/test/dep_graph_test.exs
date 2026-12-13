@@ -48,6 +48,24 @@ defmodule SdmTools.DepGraphTest do
     assert DepGraph.check_sources(sources) == [{"plugins/git", {:forbidden_dep, "core"}}]
   end
 
+  test "plugins may use libraries; libraries use neither plugins nor the core" do
+    sources = [
+      {"plugins/spring",
+       mix_exs(
+         ~s|{:a, sdm_dep("libs/java_archive", "~> 0.1")}, {:b, sdm_dep("plugins/jar", "~> 0.1")}|
+       )},
+      {"libs/java_archive",
+       mix_exs(~s|{:c, sdm_dep("plugins/jar", "~> 0.1")}, {:d, sdm_dep("core", "~> 0.1")}|)},
+      {"libs/other", mix_exs(~s|{:e, sdm_dep("spec", "~> 0.1")}|)}
+    ]
+
+    assert DepGraph.check_sources(sources) == [
+             {"libs/java_archive", {:forbidden_dep, "core"}},
+             {"libs/java_archive", {:forbidden_dep, "plugins/jar"}},
+             {"plugins/spring", {:forbidden_dep, "plugins/jar"}}
+           ]
+  end
+
   test "rejects dependencies that bypass sdm_dep/2" do
     deps =
       ~s|{:a, path: "../core"}, {:b, git: "https://x"}, {:c, github: "x/c"}, {:d, sdm_dep(d, "1")}|

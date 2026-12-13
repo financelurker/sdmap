@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJar.ModifiedUtf8 do
+defmodule SdmJavaArchive.ModifiedUtf8 do
   @moduledoc """
   Decodes the "modified UTF-8" of Java class files into standard UTF-8.
 
@@ -15,7 +15,7 @@ defmodule SdmJar.ModifiedUtf8 do
   @doc """
   Decodes modified UTF-8.
 
-      iex> SdmJar.ModifiedUtf8.decode(<<0x41, 0xC0, 0x80>>)
+      iex> SdmJavaArchive.ModifiedUtf8.decode(<<0x41, 0xC0, 0x80>>)
       {:ok, <<?A, 0>>}
   """
   @spec decode(binary()) :: {:ok, String.t()} | {:error, :invalid_modified_utf8}

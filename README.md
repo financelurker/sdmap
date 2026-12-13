@@ -77,13 +77,16 @@ lockfile, license and changelog, and is released on its own.
 | [`sdk/`](sdk/) | `sdm_sdk` | Plugin SDK and behaviours | Apache-2.0 |
 | [`core/`](core/) | `sdm_core` | Builds the map from a snapshot | AGPL-3.0-only |
 | [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
+| [`libs/java_archive/`](libs/java_archive/) | `sdm_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 
-Dependencies point one way: `spec <- sdk <- core <- cli`, and plugins depend
-only on `spec` and `sdk`. The CLI also depends on the built-in plugins, which
-it bundles. CI enforces this, the license of every file, and the licenses of
+Dependencies point one way: `spec <- sdk <- core <- cli`. Libraries in
+`libs/` hold parsing code that several plugins share and depend only on
+`spec` and `sdk`. Plugins depend on `spec`, `sdk` and libraries, never on
+each other or on the core. The CLI also depends on the built-in plugins,
+which it bundles. CI enforces this, the license of every file, and the licenses of
 all dependencies and vendored files.
 
 ## Development

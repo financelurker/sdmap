@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJar.ClassFileTest do
+defmodule SdmJavaArchive.ClassFileTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmJar.TestHelper
+  import SdmJavaArchive.TestHelper
 
-  alias SdmJar.{ClassFile, Descriptor, ModifiedUtf8, Zip}
+  alias SdmJavaArchive.{ClassFile, Descriptor, ModifiedUtf8, Zip}
 
   doctest Descriptor
   doctest ModifiedUtf8

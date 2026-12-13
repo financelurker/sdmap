@@ -77,11 +77,11 @@ defmodule SdmJar.AnalyzerTest do
 
   test "skips a broken class file with a warning and keeps the rest" do
     jar = fixture()
-    {:ok, entries, _} = SdmJar.Zip.entries(jar)
+    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
 
     files =
       for e <- entries do
-        {:ok, content} = SdmJar.Zip.read(jar, e)
+        {:ok, content} = SdmJavaArchive.Zip.read(jar, e)
         content = if String.ends_with?(e.name, "OwnerApi.class"), do: "broken", else: content
         {e.name, content}
       end
@@ -108,9 +108,9 @@ defmodule SdmJar.AnalyzerTest do
 
   test "reads plain JARs" do
     jar = fixture()
-    {:ok, entries, _} = SdmJar.Zip.entries(jar)
+    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
     lib = Enum.find(entries, &(&1.name == "BOOT-INF/lib/greeting-lib-1.0.0.jar"))
-    {:ok, lib_bytes} = SdmJar.Zip.read(jar, lib)
+    {:ok, lib_bytes} = SdmJavaArchive.Zip.read(jar, lib)
 
     {:ok, c} = Analyzer.analyze(input(lib_bytes))
     types = c.elements |> Enum.map(&{&1.type, &1.key}) |> Enum.sort()
@@ -137,8 +137,8 @@ defmodule SdmJar.AnalyzerTest do
 
   property "the result does not depend on the order of entries in the JAR" do
     jar = fixture()
-    {:ok, entries, _} = SdmJar.Zip.entries(jar)
-    files = for e <- entries, do: {e.name, elem(SdmJar.Zip.read(jar, e), 1)}
+    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
+    files = for e <- entries, do: {e.name, elem(SdmJavaArchive.Zip.read(jar, e), 1)}
     {:ok, expected} = Analyzer.analyze(input(zip(files)))
     expected = canonical(%{expected | elements: Enum.map(expected.elements, &strip_digests/1)})
 
