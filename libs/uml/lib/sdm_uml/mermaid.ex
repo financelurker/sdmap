@@ -1,0 +1,295 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.Mermaid do
+  @moduledoc """
+  [Mermaid](https://mermaid.js.org) text of the UML diagrams.
+
+  Every node with children has a diagram of what is inside it:
+
+    * a `classDiagram` when its children are classes, interfaces and
+      tables (a class diagram per Java package, the tables of a database);
+    * a `flowchart` otherwise, with each child that has children of its own
+      drawn as a subgraph of them. Mermaid has no component or package
+      diagrams, so this is an approximation, and the text says so in a
+      comment.
+
+  A class, interface or table that appears only as a box in a flowchart
+  (such as the HTTP API or the configuration keys of a component) has a
+  `classDiagram` of its own, so that every member is shown somewhere.
+
+  ## Untrusted text
+
+  Names come from the analyzed software and are untrusted. All of them are
+  written as Mermaid entity codes (`#123;`) except ASCII letters, digits
+  and a few harmless punctuation characters, so no name can end a label, start a
+  directive (`%%{init: …}%%`), add a `click` handler or change how Mermaid
+  reads a line. Control characters become spaces and invalid UTF-8 the
+  replacement character. Mermaid ids are generated (`n0`, `n1`, …).
+  """
+
+  alias SdmUml.{Edge, Member, Node}
+
+  @type diagram_type :: :class_diagram | :flowchart
+
+  @type diagram :: %{
+          node: String.t(),
+          path: [String.t()],
+          type: diagram_type(),
+          text: String.t()
+        }
+
+  @class_like [:class, :interface, :table]
+
+  @doc """
+  All diagrams of the given root nodes, in depth-first order of the nodes.
+
+  `node` is the id of the node the diagram shows the inside of, `path`
+  the names of the nodes from the root down to it.
+  """
+  @spec diagrams([Node.t()]) :: [diagram()]
+  def diagrams(roots) do
+    Enum.flat_map(roots, &collect(&1, [], nil))
+  end
+
+  defp collect(node, path, parent_type) do
+    path = path ++ [node.name]
+
+    case type(node) do
+      nil ->
+        if node.kind in @class_like and parent_type == :flowchart and members?(node),
+          do: [%{node: node.id, path: path, type: :class_diagram, text: diagram(node)}],
+          else: []
+
+      type ->
+        here = %{node: node.id, path: path, type: type, text: diagram(node)}
+        [here | Enum.flat_map(node.children, &collect(&1, path, type))]
+    end
+  end
+
+  defp members?(node), do: node.attributes != [] or node.operations != []
+
+  @doc """
+  The type of diagram that shows the inside of a node, or `nil` for a node
+  without children.
+  """
+  @spec type(Node.t()) :: diagram_type() | nil
+  def type(%Node{children: []}), do: nil
+
+  def type(%Node{children: children}) do
+    if Enum.all?(children, &(&1.kind in @class_like and &1.children == [])),
+      do: :class_diagram,
+      else: :flowchart
+  end
+
+  @doc """
+  The Mermaid text of the diagram inside a node, or of a class, interface
+  or table on its own if it has no children.
+  """
+  @spec diagram(Node.t()) :: String.t()
+  def diagram(node) do
+    lines =
+      case type(node) do
+        :class_diagram -> class_diagram(node.children, node.edges)
+        :flowchart -> flowchart(node)
+        nil -> class_diagram([node], [])
+      end
+
+    Enum.join(lines, "\n") <> "\n"
+  end
+
+  ## Class diagrams
+
+  defp class_diagram(nodes, edges) do
+    ids = ids(nodes)
+
+    ["classDiagram"] ++
+      Enum.flat_map(nodes, &class_lines(&1, ids)) ++
+      Enum.map(edges, &class_edge(&1, ids))
+  end
+
+  defp class_lines(node, ids) do
+    head = "  class #{ids[node.id]}[\"#{label(node.name)}\"]"
+
+    stereotypes =
+      case node.stereotypes ++ if(node.abstract, do: ["abstract"], else: []) do
+        [] -> []
+        list -> ["    <<#{Enum.map_join(list, ", ", &escape/1)}>>"]
+      end
+
+    body =
+      stereotypes ++
+        Enum.map(node.attributes, &("    " <> attribute(&1))) ++
+        Enum.map(node.operations, &("    " <> operation(&1)))
+
+    if body == [], do: [head], else: [head <> " {"] ++ body ++ ["  }"]
+  end
+
+  defp attribute(%Member{} = m) do
+    visibility(m) <>
+      escape_member_start(m, m.name) <>
+      if(m.type, do: " : " <> escape(m.type), else: "") <>
+      properties(m) <> if(m.static, do: "$", else: "")
+  end
+
+  defp operation(%Member{} = m) do
+    stereotypes =
+      case m.stereotypes do
+        [] -> ""
+        list -> escape("«" <> Enum.join(list, ", ") <> "» ")
+      end
+
+    name =
+      if stereotypes == "",
+        do: escape_member_start(m, m.name),
+        else: stereotypes <> escape(m.name)
+
+    visibility(m) <>
+      name <>
+      "(" <>
+      (m.parameters |> List.wrap() |> Enum.map_join(", ", &escape/1)) <>
+      ")" <>
+      if(m.type, do: " " <> escape(m.type), else: "") <>
+      properties(m) <> if(m.static, do: "$", else: "")
+  end
+
+  defp visibility(%Member{visibility: nil}), do: ""
+  defp visibility(%Member{visibility: v}), do: v
+
+  # Without a visibility, a leading + - # ~ would be read as one.
+  defp escape_member_start(%Member{visibility: nil}, <<c, rest::binary>>) when c in ~c"+-#~",
+    do: "##{c};" <> escape(rest)
+
+  defp escape_member_start(_member, text), do: escape(text)
+
+  defp properties(%Member{properties: []}), do: ""
+
+  defp properties(%Member{properties: list}),
+    do: " " <> escape("{" <> Enum.join(list, "; ") <> "}")
+
+  defp class_edge(%Edge{} = e, ids) do
+    arrow =
+      case e.kind do
+        :generalization -> "--|>"
+        :realization -> "..|>"
+        :dependency -> "..>"
+        :nesting -> "-->"
+      end
+
+    label =
+      case edge_label(e) do
+        "" -> ""
+        text -> " : " <> escape(text)
+      end
+
+    "  #{ids[e.from]} #{arrow} #{ids[e.to]}" <> label
+  end
+
+  defp edge_label(%Edge{} = e) do
+    base =
+      case e.kind do
+        :nesting -> ["nested in"]
+        _ -> e.labels
+      end
+
+    text = Enum.join(base, ", ")
+    if e.heuristic, do: String.trim_leading(text <> " (heuristic)"), else: text
+  end
+
+  ## Flowcharts
+
+  defp flowchart(node) do
+    nodes = node.children
+    inner = Enum.flat_map(nodes, & &1.children)
+    ids = ids(nodes ++ inner)
+    edges = node.edges ++ Enum.flat_map(nodes, & &1.edges)
+
+    [
+      "%% Mermaid has no component or package diagrams: approximated as a flowchart.",
+      "flowchart TB"
+    ] ++
+      Enum.flat_map(nodes, &flow_node(&1, ids)) ++
+      Enum.map(edges, &flow_edge(&1, ids))
+  end
+
+  defp flow_node(%Node{children: []} = node, ids),
+    do: ["  #{ids[node.id]}[\"#{flow_label(node)}\"]"]
+
+  defp flow_node(node, ids) do
+    ["  subgraph #{ids[node.id]}[\"#{flow_label(node)}\"]"] ++
+      Enum.map(node.children, &"    #{ids[&1.id]}[\"#{flow_label(&1)}\"]") ++
+      ["  end"]
+  end
+
+  defp flow_label(node) do
+    stereotypes = stereotypes(node)
+
+    case stereotypes do
+      [] -> label(node.name)
+      list -> escape("«" <> Enum.join(list, ", ") <> "»") <> "<br/>" <> escape(node.name)
+    end
+  end
+
+  defp stereotypes(%Node{kind: :component, stereotypes: []}), do: ["component"]
+  defp stereotypes(node), do: node.stereotypes
+
+  defp flow_edge(%Edge{} = e, ids) do
+    arrow =
+      case e.kind do
+        kind when kind in [:generalization, :nesting] -> "-->"
+        _ -> "-.->"
+      end
+
+    label =
+      case {e.kind, edge_label(e)} do
+        {:generalization, text} -> join_label("extends", text)
+        {:realization, text} -> join_label("realizes", text)
+        {_, text} -> text
+      end
+
+    case label do
+      "" -> "  #{ids[e.from]} #{arrow} #{ids[e.to]}"
+      text -> "  #{ids[e.from]} #{arrow}|\"#{escape(text)}\"| #{ids[e.to]}"
+    end
+  end
+
+  defp join_label(word, ""), do: word
+  defp join_label(word, text), do: word <> " " <> text
+
+  ## Ids and escaping
+
+  # Mermaid does not accept an empty label.
+  defp label(""), do: " "
+  defp label(text), do: escape(text)
+
+  defp ids(nodes) do
+    nodes |> Enum.with_index() |> Map.new(fn {node, i} -> {node.id, "n#{i}"} end)
+  end
+
+  @doc """
+  Text as Mermaid entity codes, except ASCII letters, digits, space,
+  `_ . , : = / @ ' -` and the guillemets `« »` of stereotypes.
+
+      iex> SdmUml.Mermaid.escape("a%%{init}%%")
+      "a#37;#37;#123;init#125;#37;#37;"
+
+      iex> SdmUml.Mermaid.escape("Größe")
+      "Gr#246;#223;e"
+  """
+  @spec escape(String.t()) :: String.t()
+  def escape(text), do: text |> escape([]) |> IO.iodata_to_binary()
+
+  defp escape(<<>>, acc), do: Enum.reverse(acc)
+
+  defp escape(<<c::utf8, rest::binary>>, acc) do
+    escape(rest, [char(c) | acc])
+  end
+
+  defp escape(<<_invalid, rest::binary>>, acc), do: escape(rest, ["#65533;" | acc])
+
+  defp char(c) when c in ?a..?z or c in ?A..?Z or c in ?0..?9, do: <<c>>
+  defp char(c) when c in ~c" _.,:=/@'-", do: <<c>>
+  defp char(c) when c in [?«, ?»], do: <<c::utf8>>
+  defp char(c) when c < 32 or c == 127, do: " "
+  defp char(c), do: "##{c};"
+end

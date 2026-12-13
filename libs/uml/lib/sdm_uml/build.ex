@@ -1,0 +1,616 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.Build do
+  @moduledoc """
+  Turns the elements and links of a map into nested UML diagrams.
+
+  Each artifact becomes a «component». Inside it:
+
+    * **HTTP API**: an «interface» with the endpoints as operations
+    * **Code**: a package diagram of the Java packages, each a class
+      diagram of its classes (fields as attributes, methods as operations)
+    * **Database**: a package per schema file with its tables and columns
+    * **Configuration**: a «properties» class with the keys as attributes
+    * **Templates**, **Files**: packages per folder with «artifact» nodes
+    * **Jobs**: a «scheduled» class with the jobs as operations
+    * **Libraries**: a package of «library» nodes
+    * **Other**: elements of types this module does not know
+
+  Only groups that have content appear. Relationships come from the map's
+  links and from classes' super classes and interfaces. A link is drawn in
+  the innermost diagram that contains both of its ends, between the two
+  nodes there that contain them; links of the same kind between the same
+  two nodes are merged into one edge. A link inside a single node (such as
+  a call between two methods of one class) is not drawn.
+
+  Stereotypes come from the class kind (`interface`, `enum`, `record`,
+  `annotation`) and from any element attribute holding a map with a list
+  `stereotypes` (as framework analyzers add them); method roles likewise
+  from a list `roles`. No framework is known by name.
+  """
+
+  alias SdmUml.{Edge, Member, Node}
+
+  @link_labels %{
+    "calls" => "call",
+    "references" => "use",
+    "injects" => "inject",
+    "reads_config" => "read",
+    "renders" => "render",
+    "schedules" => "schedule"
+  }
+
+  @doc "The UML root nodes of the map: one per root element, sorted by name and id."
+  @spec build([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: [Node.t()]
+  def build(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    children = Enum.group_by(elements, & &1.parent)
+
+    roots =
+      children
+      |> Map.get(nil, [])
+      |> Enum.sort_by(&{&1.name, &1.id})
+      |> Enum.map(&root(&1, children))
+
+    owners = owners(roots)
+    relations = relations(elements, by_id, links)
+
+    roots
+    |> Enum.map(&add_edges(&1, owners, relations))
+    |> Enum.map(&with_layers/1)
+  end
+
+  ## Roots
+
+  defp root(%{type: "artifact"} = artifact, children) do
+    kids = Map.get(children, artifact.id, [])
+    of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
+    base = artifact.id
+
+    groups = [
+      api(base, of.("http_endpoint")),
+      code(base, of.("package"), children),
+      database(base, of.("db_table")),
+      configuration(base, of.("config_property")),
+      folders(base <> "/templates", "Templates", of.("template"), "templates/", :template),
+      jobs(base, of.("scheduled_job")),
+      folders(base <> "/files", "Files", of.("resource_file"), "", :file),
+      libraries(base, of.("library")),
+      other(base, Enum.reject(kids, &(&1.type in known_types())))
+    ]
+
+    %Node{
+      id: artifact.id,
+      element: artifact.id,
+      kind: :component,
+      name: artifact.name,
+      layers: artifact.layers,
+      children: Enum.reject(groups, &is_nil/1)
+    }
+  end
+
+  defp root(element, children) do
+    %Node{
+      id: element.id,
+      element: element.id,
+      kind: :package,
+      name: element.name,
+      layers: element.layers,
+      children:
+        children
+        |> Map.get(element.id, [])
+        |> Enum.sort_by(&{&1.name, &1.id})
+        |> Enum.map(&plain/1)
+    }
+  end
+
+  defp known_types,
+    do:
+      ~w(http_endpoint package db_table config_property template scheduled_job resource_file library)
+
+  defp plain(element) do
+    %Node{
+      id: element.id,
+      element: element.id,
+      kind: :artifact,
+      name: element.name,
+      layers: element.layers
+    }
+  end
+
+  defp group(_id, _name, _kind, [], _opts), do: nil
+
+  defp group(id, name, kind, children, opts) do
+    struct!(%Node{id: id, kind: kind, name: name, children: children}, opts)
+  end
+
+  ## HTTP API
+
+  defp api(_base, []), do: nil
+
+  defp api(base, endpoints) do
+    ops =
+      for e <-
+            Enum.sort_by(
+              endpoints,
+              &{&1.attributes["path"], &1.attributes["http_method"], &1.key}
+            ) do
+        %Member{
+          element: e.id,
+          name: e.name,
+          properties:
+            Enum.map(Map.get(e.attributes, "produces", []), &("produces " <> &1)) ++
+              Enum.map(Map.get(e.attributes, "consumes", []), &("consumes " <> &1))
+        }
+      end
+
+    %Node{
+      id: base <> "/api",
+      kind: :interface,
+      name: "HTTP API",
+      stereotypes: ["interface"],
+      operations: ops,
+      layers: layers_of(endpoints)
+    }
+  end
+
+  ## Code
+
+  defp code(base, packages, children) do
+    nodes =
+      for p <- packages do
+        classes = descendants_of_type(p.id, children, "class")
+
+        %Node{
+          id: p.id,
+          element: p.id,
+          kind: :package,
+          name: p.name,
+          layers: p.layers,
+          annotations: annotation_names(p),
+          children:
+            classes |> Enum.map(&class(&1, p, children)) |> Enum.sort_by(&{&1.name, &1.id})
+        }
+      end
+
+    group(base <> "/code", "Code", :package, nodes, [])
+  end
+
+  # Classes below a package, including nested classes, which become
+  # siblings of their outer class.
+  defp descendants_of_type(id, children, type) do
+    for c <- Map.get(children, id, []), c.type == type do
+      [c | descendants_of_type(c.id, children, type)]
+    end
+    |> List.flatten()
+  end
+
+  defp class(c, package, children) do
+    a = c.attributes
+    kind = a["kind"]
+
+    methods =
+      for m <- Map.get(children, c.id, []),
+          m.type == "method",
+          "synthetic" not in Map.get(m.attributes, "access", []),
+          not String.contains?(m.key, "#<clinit>("),
+          do: m
+
+    %Node{
+      id: c.id,
+      element: c.id,
+      kind: :class,
+      name: class_name(c.key, package),
+      layers: c.layers,
+      abstract: "abstract" in Map.get(a, "access", []) and kind == "class",
+      stereotypes: kind_stereotypes(kind) ++ extension_list(a, "stereotypes"),
+      annotations: annotation_names(c),
+      attributes:
+        for f <- Map.get(a, "fields", []),
+            "synthetic" not in Map.get(f, "access", []) do
+          %Member{
+            name: f["name"],
+            visibility: visibility(Map.get(f, "access", [])),
+            type: simple_type(f["type"]),
+            static: "static" in Map.get(f, "access", []),
+            annotations: f |> Map.get("annotations", []) |> Enum.map(&simple_type(&1["type"]))
+          }
+        end,
+      operations:
+        methods |> Enum.map(&operation(&1, c, package)) |> Enum.sort_by(&operation_order/1)
+    }
+  end
+
+  defp class_name(key, package) do
+    prefix = if package.key == "(default package)", do: "", else: package.key <> "."
+    key |> String.replace_prefix(prefix, "") |> String.replace("$", ".")
+  end
+
+  defp kind_stereotypes(kind) when kind in ~w(interface enum record annotation), do: [kind]
+  defp kind_stereotypes(_kind), do: []
+
+  # Lists that analyzers put into a map-valued attribute, such as
+  # %{"spring" => %{"stereotypes" => [...]}}.
+  defp extension_list(attributes, name) do
+    attributes
+    |> Enum.sort()
+    |> Enum.flat_map(fn
+      {_key, %{^name => list}} when is_list(list) ->
+        Enum.filter(list, &(is_binary(&1) and &1 != ""))
+
+      _ ->
+        []
+    end)
+    |> Enum.uniq()
+  end
+
+  defp operation(m, class, package) do
+    a = m.attributes
+    access = Map.get(a, "access", [])
+    constructor? = String.contains?(m.key, "#<init>(")
+
+    %Member{
+      element: m.id,
+      name:
+        if(constructor?,
+          do: class_name(class.key, package) |> String.split(".") |> List.last(),
+          else: method_name(m.key)
+        ),
+      visibility: visibility(access),
+      parameters: Enum.map(Map.get(a, "parameters", []), &simple_type/1),
+      type:
+        if(constructor? or a["returns"] in [nil, "void"],
+          do: nil,
+          else: simple_type(a["returns"])
+        ),
+      static: "static" in access,
+      stereotypes: if(constructor?, do: ["create"], else: []) ++ extension_list(a, "roles"),
+      annotations: m |> annotation_names()
+    }
+  end
+
+  defp operation_order(op),
+    do: {if("create" in op.stereotypes, do: 0, else: 1), op.name, op.parameters}
+
+  defp method_name(key), do: key |> String.split("#") |> Enum.at(1) |> String.split("(") |> hd()
+
+  defp annotation_names(element),
+    do: element.attributes |> Map.get("annotations", []) |> Enum.map(&simple_type(&1["type"]))
+
+  defp visibility(access) do
+    cond do
+      "public" in access -> "+"
+      "private" in access -> "-"
+      "protected" in access -> "#"
+      true -> "~"
+    end
+  end
+
+  @doc """
+  The simple name of a Java type: without package, nested classes joined
+  with a dot, array brackets kept.
+
+      iex> SdmUml.Build.simple_type("java.util.Map$Entry[]")
+      "Map.Entry[]"
+  """
+  @spec simple_type(String.t() | nil) :: String.t() | nil
+  def simple_type(nil), do: nil
+
+  def simple_type(type) do
+    {base, arrays} = split_arrays(type)
+    (base |> String.split(".") |> List.last() |> String.replace("$", ".")) <> arrays
+  end
+
+  defp split_arrays(type) do
+    case Regex.run(~r/\A(.*?)((?:\[\])*)\z/, type) do
+      [_, base, arrays] -> {base, arrays}
+      _ -> {type, ""}
+    end
+  end
+
+  ## Database
+
+  defp database(_base, []), do: nil
+
+  defp database(base, tables) do
+    by_file = Enum.group_by(tables, &(&1.attributes["schema_file"] || ""))
+
+    table_nodes = fn list ->
+      for t <- Enum.sort_by(list, &{&1.name, &1.id}) do
+        pk = Map.get(t.attributes, "primary_key", [])
+
+        %Node{
+          id: t.id,
+          element: t.id,
+          kind: :table,
+          name: t.name,
+          stereotypes: ["table"],
+          layers: t.layers,
+          attributes:
+            for col <- Map.get(t.attributes, "columns", []) do
+              %Member{
+                name: col["name"],
+                type: col["type"],
+                properties: if(col["name"] in pk, do: ["PK"], else: [])
+              }
+            end
+        }
+      end
+    end
+
+    children =
+      case Map.keys(by_file) do
+        [_one] ->
+          table_nodes.(tables)
+
+        files ->
+          for file <- Enum.sort(files) do
+            %Node{
+              id: base <> "/database/" <> file,
+              kind: :package,
+              name: file,
+              children: table_nodes.(by_file[file])
+            }
+          end
+      end
+
+    %Node{id: base <> "/database", kind: :package, name: "Database", children: children}
+  end
+
+  ## Configuration
+
+  defp configuration(_base, []), do: nil
+
+  defp configuration(base, keys) do
+    %Node{
+      id: base <> "/configuration",
+      kind: :class,
+      name: "Configuration",
+      stereotypes: ["properties"],
+      layers: layers_of(keys),
+      attributes:
+        for k <- keys do
+          %Member{
+            element: k.id,
+            name: k.key,
+            properties: Enum.map(Map.get(k.attributes, "profiles", []), &("profile " <> &1))
+          }
+        end
+    }
+  end
+
+  ## Jobs
+
+  defp jobs(_base, []), do: nil
+
+  defp jobs(base, jobs) do
+    %Node{
+      id: base <> "/jobs",
+      kind: :class,
+      name: "Jobs",
+      stereotypes: ["scheduled"],
+      layers: layers_of(jobs),
+      operations:
+        for j <- Enum.sort_by(jobs, &{&1.name, &1.id}) do
+          %Member{
+            element: j.id,
+            name: j.name,
+            properties: job_properties(j)
+          }
+        end
+    }
+  end
+
+  @job_keys ~w(cron zone fixed_delay fixed_rate initial_delay time_unit)
+
+  defp job_properties(job) do
+    for k <- @job_keys, v = job.attributes[k], v != nil, do: "#{k} = #{v}"
+  end
+
+  ## Templates and files, by folder
+
+  defp folders(_id, _name, [], _prefix, _kind), do: nil
+
+  defp folders(id, name, elements, prefix, kind) do
+    entries =
+      for e <- elements do
+        path = e.key |> String.replace_prefix(prefix, "") |> String.split("/")
+        {Enum.drop(path, -1), e}
+      end
+
+    %Node{id: id, kind: :package, name: name, children: folder_children(id, entries, kind)}
+  end
+
+  defp folder_children(id, entries, kind) do
+    {here, deeper} = Enum.split_with(entries, fn {dirs, _} -> dirs == [] end)
+
+    subfolders =
+      deeper
+      |> Enum.group_by(fn {[dir | _], _} -> dir end, fn {[_ | rest], e} -> {rest, e} end)
+      |> Enum.sort()
+      |> Enum.map(fn {dir, sub} ->
+        sub_id = id <> "/" <> dir
+        %Node{id: sub_id, kind: :package, name: dir, children: folder_children(sub_id, sub, kind)}
+      end)
+
+    files =
+      for {_, e} <- Enum.sort_by(here, fn {_, e} -> {e.key, e.id} end) do
+        %Node{
+          id: e.id,
+          element: e.id,
+          kind: :artifact,
+          name: file_name(e, kind),
+          stereotypes: [if(kind == :template, do: "template", else: "file")],
+          layers: e.layers
+        }
+      end
+
+    subfolders ++ files
+  end
+
+  defp file_name(e, :template), do: e.key |> String.split("/") |> List.last()
+  defp file_name(e, :file), do: e.key |> String.split("/") |> List.last()
+
+  ## Libraries and other elements
+
+  defp libraries(base, libs) do
+    nodes =
+      for l <- libs do
+        %Node{
+          id: l.id,
+          element: l.id,
+          kind: :library,
+          name: l.name,
+          stereotypes: ["library"],
+          layers: l.layers
+        }
+      end
+
+    group(base <> "/libraries", "Libraries", :package, nodes, [])
+  end
+
+  defp other(base, elements) do
+    group(
+      base <> "/other",
+      "Other",
+      :package,
+      elements |> Enum.sort_by(&{&1.name, &1.id}) |> Enum.map(&plain/1),
+      []
+    )
+  end
+
+  defp layers_of(elements),
+    do: elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+
+  ## Edges
+
+  # For each element shown in a node or as a member of one: the path of
+  # node ids from the root to that node.
+  defp owners(roots) do
+    Enum.reduce(roots, %{}, &collect_owners(&1, [], &2))
+  end
+
+  defp collect_owners(node, path, acc) do
+    path = path ++ [node.id]
+    acc = if node.element, do: Map.put(acc, node.element, path), else: acc
+
+    acc =
+      Enum.reduce(node.attributes ++ node.operations, acc, fn
+        %Member{element: nil}, acc -> acc
+        %Member{element: id}, acc -> Map.put(acc, id, path)
+      end)
+
+    Enum.reduce(node.children, acc, &collect_owners(&1, path, &2))
+  end
+
+  # {from element, to element, kind, label, heuristic?}
+  defp relations(elements, by_id, links) do
+    class_ids = for e <- elements, e.type == "class", into: %{}, do: {e.key, e.id}
+
+    from_links =
+      for l <- links do
+        {kind, label} =
+          case l.type do
+            "exposes" -> {:realization, nil}
+            type -> {:dependency, Map.get(@link_labels, type, type)}
+          end
+
+        {l.from, l.to, kind, label, Map.get(l.attributes, "heuristic") == true}
+      end
+
+    from_classes =
+      for e <- elements, e.type == "class", rel <- class_relations(e, class_ids, by_id), do: rel
+
+    from_links ++ from_classes
+  end
+
+  defp class_relations(class, class_ids, by_id) do
+    a = class.attributes
+
+    supers =
+      for s <- List.wrap(a["super"]),
+          id = class_ids[s],
+          id != nil,
+          do: {class.id, id, :generalization, nil, false}
+
+    interfaces =
+      for i <- Map.get(a, "interfaces", []), id = class_ids[i], id != nil do
+        kind = if a["kind"] == "interface", do: :generalization, else: :realization
+        {class.id, id, kind, nil, false}
+      end
+
+    nesting =
+      case by_id[class.parent] do
+        %{type: "class", id: outer} -> [{class.id, outer, :nesting, nil, false}]
+        _ -> []
+      end
+
+    supers ++ interfaces ++ nesting
+  end
+
+  defp add_edges(root, owners, relations) do
+    by_container =
+      relations
+      |> Enum.flat_map(fn {from, to, kind, label, heuristic} ->
+        with pa when is_list(pa) <- owners[from],
+             pb when is_list(pb) <- owners[to],
+             {:ok, container, a, b} <- split(pa, pb),
+             true <- hd(pa) == root.id do
+          [{container, {a, b, kind}, label, heuristic}]
+        else
+          _ -> []
+        end
+      end)
+      |> Enum.group_by(&elem(&1, 0))
+
+    put_edges(root, by_container)
+  end
+
+  # The innermost common node of two paths and the two nodes below it.
+  defp split(pa, pb) do
+    common = pa |> Enum.zip(pb) |> Enum.take_while(fn {x, y} -> x == y end) |> length()
+
+    if common > 0 and common < length(pa) and common < length(pb),
+      do: {:ok, Enum.at(pa, common - 1), Enum.at(pa, common), Enum.at(pb, common)},
+      else: :error
+  end
+
+  defp put_edges(node, by_container) do
+    edges =
+      by_container
+      |> Map.get(node.id, [])
+      |> Enum.group_by(&elem(&1, 1))
+      |> Enum.map(fn {{from, to, kind}, group} ->
+        %Edge{
+          from: from,
+          to: to,
+          kind: kind,
+          labels:
+            group
+            |> Enum.map(&elem(&1, 2))
+            |> Enum.reject(&is_nil/1)
+            |> Enum.uniq()
+            |> Enum.sort(),
+          heuristic: Enum.all?(group, &elem(&1, 3))
+        }
+      end)
+      |> Enum.sort_by(&{&1.from, &1.to, &1.kind})
+
+    %{node | edges: edges, children: Enum.map(node.children, &put_edges(&1, by_container))}
+  end
+
+  ## Layers
+
+  # A grouping node belongs to the layers of everything below it.
+  defp with_layers(node) do
+    node |> layered() |> elem(0)
+  end
+
+  defp layered(node) do
+    {children, below} = node.children |> Enum.map(&layered/1) |> Enum.unzip()
+    all = (node.layers ++ List.flatten(below)) |> Enum.uniq() |> Enum.sort()
+    layers = if node.element, do: node.layers, else: all
+    {%{node | children: children, layers: layers}, all}
+  end
+end
