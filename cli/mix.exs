@@ -14,6 +14,7 @@ defmodule SdmCli.MixProject do
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
+      escript: [main_module: SdmCli, name: "sdm"],
       description: "Command line interface of Software Documentation Map.",
       package: package(),
       docs: docs(),
@@ -29,6 +30,8 @@ defmodule SdmCli.MixProject do
   defp deps do
     [
       {:sdm_core, sdm_dep("core", "~> 0.0.0-dev")},
+      {:sdm_jar, sdm_dep("plugins/jar", "~> 0.0.0-dev")},
+      {:sdm_webmap, sdm_dep("plugins/webmap", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}

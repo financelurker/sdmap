@@ -1,0 +1,46 @@
+/* SPDX-FileCopyrightText: 2026 financelurker */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+#bar {
+  display: flex; align-items: center; gap: 16px;
+  padding: 8px 16px; background: #fff; border-bottom: 1px solid #d0d7de;
+  position: relative; z-index: 1000;
+}
+#bar h1 { font-size: 16px; margin: 0; white-space: nowrap; }
+#search { flex: 0 1 320px; padding: 6px 10px; border: 1px solid #d0d7de; border-radius: 6px; font: inherit; }
+#results {
+  position: absolute; top: 100%; left: 16px; width: 480px; max-height: 60vh; overflow: auto;
+  margin: 4px 0 0; padding: 4px 0; list-style: none; background: #fff;
+  border: 1px solid #d0d7de; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.12);
+}
+#results li { padding: 4px 12px; cursor: pointer; }
+#results li:hover, #results li:focus { background: #ddf4ff; outline: none; }
+main { display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
+#map { background: #eef1f4; min-height: 0; }
+#panel { overflow: auto; padding: 12px 16px; background: #fff; border-left: 1px solid #d0d7de; }
+#panel h2 { font-size: 16px; margin: 0 0 4px; word-break: break-word; }
+#panel h3 { font-size: 13px; margin: 16px 0 4px; color: #59636e; text-transform: uppercase; letter-spacing: .04em; }
+#panel .type { color: #59636e; font-size: 12px; }
+#panel .key { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #59636e; word-break: break-all; }
+#panel dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
+#panel dt { color: #59636e; }
+#panel dd { margin: 0; word-break: break-word; }
+#panel ul { margin: 0; padding-left: 18px; }
+#panel .hint { color: #59636e; }
+a.jump { color: #0969da; cursor: pointer; text-decoration: none; }
+a.jump:hover { text-decoration: underline; }
+#sources { padding: 4px 16px; font-size: 12px; color: #59636e; background: #fff; border-top: 1px solid #d0d7de; }
+.sdm-label {
+  font-size: 12px; line-height: 1.2; color: #1f2328; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; pointer-events: none; padding: 2px 4px;
+}
+.sdm-label.depth-0 { font-weight: 600; font-size: 14px; }
+.sdm-label.area { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; color: #59636e; }

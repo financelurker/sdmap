@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Builds the web map of spring-petclinic with the sdm escript and checks
+# that the build is deterministic: a second build, with another time zone,
+# locale and scheduler count, must give byte-identical files.
+#
+#   .github/scripts/petclinic-map.sh SDM PETCLINIC_JAR WORK_DIR
+set -eu
+
+SDM=$(realpath "$1")
+JAR=$(realpath "$2")
+WORK=$3
+
+rm -rf "$WORK"
+mkdir -p "$WORK"
+cp "$JAR" "$WORK/app.jar"
+cat > "$WORK/sdm.json" <<'JSON'
+{
+  "config_version": "0.1.0",
+  "name": "Spring PetClinic",
+  "snapshot": "sdm/snapshot",
+  "visibility": {"levels": ["public", "internal", "confidential"], "default": "confidential"},
+  "sources": [
+    {"id": "petclinic", "type": "jar", "mode": "refreshed", "visibility": "internal", "options": {"path": "app.jar"}}
+  ],
+  "analyzers": [{"type": "jar"}],
+  "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
+}
+JSON
+
+cd "$WORK"
+"$SDM" version
+"$SDM" acquire
+"$SDM" build
+cp -R sdm/map first-build
+
+TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDM" build
+diff -r first-build sdm/map
+echo "second build is byte-identical"
+rm -rf first-build

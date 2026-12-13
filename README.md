@@ -15,9 +15,46 @@ links to other maps), rendered into the outputs each project chooses.
 The build is offline and deterministic: the same snapshot, configuration and
 SDM version always produce byte-identical output.
 
-**Status:** early development. Nothing is usable yet. The first milestone is a
-thin vertical slice: Git history and code of one repository, through the core
-data model, to Markdown output, driven by a command line tool.
+**Status:** early development. The first technical slice works end to end: a
+built Java JAR is analyzed statically and rendered as an offline web map that
+you navigate like a geographic map, zooming from the artifact over its areas
+and packages down to classes and methods, with layers you can show and hide.
+
+## Getting started
+
+Build the `sdm` command (needs the Erlang/OTP and Elixir versions in
+[`.tool-versions`](.tool-versions)):
+
+```sh
+cd cli && MIX_ENV=prod mix deps.get && MIX_ENV=prod mix escript.build
+```
+
+Next to your JAR, write `sdm.json`:
+
+```json
+{
+  "config_version": "0.1.0",
+  "name": "My app",
+  "snapshot": "sdm/snapshot",
+  "visibility": {"levels": ["public", "internal", "confidential"], "default": "confidential"},
+  "sources": [
+    {"id": "app", "type": "jar", "mode": "refreshed", "visibility": "internal",
+     "options": {"path": "target/my-app.jar"}}
+  ],
+  "analyzers": [{"type": "jar"}],
+  "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
+}
+```
+
+Then run:
+
+```sh
+sdm acquire   # copies the JAR into the snapshot
+sdm build     # writes sdm/map/index.html; open it in a browser
+```
+
+See the [CLI](cli/README.md) and the [specification](spec/docs/README.md)
+for details.
 
 ## Repository layout
 
@@ -31,6 +68,7 @@ lockfile, license and changelog, and is released on its own.
 | [`core/`](core/) | `sdm_core` | Builds the map from a snapshot | AGPL-3.0-only |
 | [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
+| [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 
 Dependencies point one way: `spec <- sdk <- core <- cli`, and plugins depend

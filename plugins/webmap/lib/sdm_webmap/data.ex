@@ -1,0 +1,139 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmWebmap.Data do
+  @moduledoc """
+  Turns the map into the data the web page shows.
+
+  The containment tree of the map becomes the zoom levels. Directly below
+  each root element (an artifact), the children are grouped into areas:
+  the outer surface (API, configuration, database, templates, jobs, files),
+  the bundled libraries, and the code. Areas are drawn like elements, but
+  are not elements of the map.
+
+  Only attributes meant for display are passed on; anything else an
+  analyzer recorded stays out of the page.
+  """
+
+  alias SdmWebmap.Layout
+
+  @areas [
+    {"api", "API", ["http_endpoint"]},
+    {"config", "Configuration", ["config_property"]},
+    {"database", "Database", ["db_table"]},
+    {"templates", "Templates", ["template"]},
+    {"jobs", "Jobs", ["scheduled_job"]},
+    {"files", "Files", ["resource_file"]},
+    {"libraries", "Libraries", ["library"]},
+    {"code", "Code", ["package", "class", "method"]}
+  ]
+
+  @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
+                       returns layout purl group artifact version main_class start_class path size)
+
+  @doc "The page data for the given output input, as a JSON-compatible map."
+  @spec build(SdmSdk.Output.Input.t()) :: map()
+  def build(input) do
+    elements = input.elements
+    by_id = Map.new(elements, &{&1.id, &1})
+    children = Enum.group_by(elements, & &1.parent)
+
+    roots =
+      for root <- Map.get(children, nil, []) |> Enum.sort_by(& &1.id) do
+        tree(root, children, true)
+      end
+
+    rects = Layout.layout(roots)
+    nodes = roots |> Enum.flat_map(&flatten(&1, nil, 0)) |> Enum.map(&node(&1, by_id, rects))
+    index = nodes |> Enum.with_index() |> Map.new(fn {n, i} -> {n["id"], i} end)
+    link_types = input.links |> Enum.map(& &1.type) |> Enum.uniq() |> Enum.sort()
+    type_index = link_types |> Enum.with_index() |> Map.new()
+    {w, h} = Layout.world()
+
+    links =
+      for l <- input.links,
+          Map.has_key?(index, l.from) and Map.has_key?(index, l.to),
+          do: [index[l.from], index[l.to], type_index[l.type]]
+
+    %{
+      "name" => input.name,
+      "sources" => Enum.map(input.sources, &source/1),
+      "world" => %{"width" => w, "height" => h},
+      "layers" => nodes |> Enum.flat_map(& &1["layers"]) |> Enum.uniq() |> Enum.sort(),
+      "nodes" => nodes,
+      "link_types" => link_types,
+      "links" => links
+    }
+  end
+
+  defp source(s),
+    do: %{
+      "id" => s.id,
+      "type" => s.type,
+      "mode" => Atom.to_string(s.mode),
+      "snapshot" => s.snapshot
+    }
+
+  defp tree(element, children, root?) do
+    kids = Map.get(children, element.id, [])
+
+    kid_trees =
+      if root? do
+        for {key, name, types} <- @areas,
+            members = Enum.filter(kids, &(&1.type in types)),
+            members != [] do
+          %{
+            id: "area:" <> element.id <> ":" <> key,
+            name: name,
+            area: key,
+            children: Enum.map(members, &tree(&1, children, false))
+          }
+        end ++ Enum.map(Enum.reject(kids, &known_type?/1), &tree(&1, children, false))
+      else
+        Enum.map(kids, &tree(&1, children, false))
+      end
+
+    %{id: element.id, name: element.name, children: kid_trees}
+  end
+
+  defp known_type?(e), do: Enum.any?(@areas, fn {_, _, types} -> e.type in types end)
+
+  # Pre-order, so that parents come before their children.
+  defp flatten(tree, parent, depth) do
+    [{tree, parent, depth} | Enum.flat_map(tree.children, &flatten(&1, tree.id, depth + 1))]
+  end
+
+  defp node({tree, parent, depth}, by_id, rects) do
+    base = %{
+      "id" => tree.id,
+      "parent" => parent,
+      "depth" => depth,
+      "rect" => Map.fetch!(rects, tree.id)
+    }
+
+    case Map.fetch(by_id, tree.id) do
+      {:ok, e} ->
+        Map.merge(base, %{
+          "type" => e.type,
+          "name" => e.name,
+          "key" => e.key,
+          "layers" => e.layers,
+          "attributes" => Map.take(e.attributes, @shown_attributes)
+        })
+
+      :error ->
+        layers =
+          tree.children |> Enum.flat_map(&layers_of(&1, by_id)) |> Enum.uniq() |> Enum.sort()
+
+        Map.merge(base, %{
+          "type" => "area",
+          "name" => tree.name,
+          "key" => tree.area,
+          "layers" => layers,
+          "attributes" => %{}
+        })
+    end
+  end
+
+  defp layers_of(tree, by_id), do: by_id |> Map.fetch!(tree.id) |> Map.fetch!(:layers)
+end

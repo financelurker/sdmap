@@ -16,3 +16,11 @@ SPDX-License-Identifier = "Apache-2.0"
 path = "plugins/jar/test/golden/*.jsonl"
 SPDX-FileCopyrightText = "2026 financelurker"
 SPDX-License-Identifier = "AGPL-3.0-only"
+
+# Leaflet 1.9.4 from https://registry.npmjs.org/leaflet/-/leaflet-1.9.4.tgz
+# (sha1 23fae724e282fa25745aff82ca4d394748db7d8d): dist/leaflet.js,
+# dist/leaflet.css, LICENSE, dist/images/layers.png, dist/images/layers-2x.png.
+[[annotations]]
+path = "plugins/webmap/priv/vendor/leaflet/**"
+SPDX-FileCopyrightText = ["2010-2023 Volodymyr Agafonkin", "2010-2011 CloudMade"]
+SPDX-License-Identifier = "BSD-2-Clause"
