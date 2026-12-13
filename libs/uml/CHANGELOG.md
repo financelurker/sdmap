@@ -21,5 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nested layout of the diagrams in integer units: inner diagrams drawn at
   1/4 of the size of the box around them, a layered layout with edges
   routed around boxes, and text shortened with "…" where it does not fit.
+- A package diagram of more than 40 packages is laid out as a nearly square
+  grid, ordered by dependency layer, instead of one very wide row. Its edges
+  are not routed; each box lists them as relations, so that a viewer can
+  show those of a selected package.
 - Mermaid text of every diagram, with all names from the map written as
   entity codes.

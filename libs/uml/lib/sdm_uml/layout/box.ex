@@ -10,7 +10,10 @@ defmodule SdmUml.Layout.Box do
   `inner` is the area of the inner diagram in the box's coordinates (`x`,
   `y`) and the size of the inner diagram in its own units (`w`, `h`),
   which are `scale` times smaller when drawn. `children` and `paths` are in
-  those units. `separators` are the y of the lines that start each
+  those units. An inner diagram of more than 40 packages is laid out as a
+  grid (see `SdmUml.Layout.Diagram`): it has no `paths`, and its edges are
+  in `relations` instead, as paths without points, for viewers to show on
+  demand. `separators` are the y of the lines that start each
   compartment, across the whole box.
   """
 
@@ -28,7 +31,8 @@ defmodule SdmUml.Layout.Box do
     separators: [],
     inner: nil,
     children: [],
-    paths: []
+    paths: [],
+    relations: []
   ]
 
   @type inner :: %{
@@ -52,7 +56,8 @@ defmodule SdmUml.Layout.Box do
           separators: [non_neg_integer()],
           inner: inner() | nil,
           children: [t()],
-          paths: [SdmUml.Layout.Path.t()]
+          paths: [SdmUml.Layout.Path.t()],
+          relations: [SdmUml.Layout.Path.t()]
         }
 end
 
