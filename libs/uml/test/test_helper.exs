@@ -6,6 +6,8 @@ ExUnit.start()
 defmodule SdmUml.TestHelper do
   @moduledoc false
 
+  use ExUnitProperties
+
   alias SdmSdk.{Element, Link}
 
   # The sample app as the JAR and Spring analyzers see it: the golden files
@@ -54,6 +56,111 @@ defmodule SdmUml.TestHelper do
       for l <- lines,
           Map.has_key?(l, "from"),
           do: Link.new(l["type"], l["from"], l["to"], l["attributes"])
+
+    {elements, links}
+  end
+
+  @doc "A random map with names made of characters that mean something to Mermaid, Markdown or HTML."
+  def hostile_map do
+    name =
+      StreamData.string(
+        Enum.concat([~c"aZ09 _.$#%{}()[]<>\"'`|;:*~+-=/\\\n", [?ä, ?«, ?», 0x1F600]]),
+        min_length: 1,
+        max_length: 12
+      )
+
+    gen all(
+          names <- StreamData.uniq_list_of(name, min_length: 8, max_length: 20),
+          picks <-
+            StreamData.list_of(
+              StreamData.tuple({StreamData.integer(0..100), StreamData.integer(0..100)}),
+              max_length: 20
+            )
+        ) do
+      build_map(names, picks)
+    end
+  end
+
+  defp build_map(names, picks) do
+    [n1, n2, n3, n4, n5, n6, n7, n8 | more] = names
+    artifact = element("artifact", "app.jar", name: n1)
+    package = element("package", "p", name: n2, parent: artifact.id)
+
+    class =
+      element("class", "p.C",
+        name: n3,
+        parent: package.id,
+        attributes: %{
+          "kind" => "class",
+          "access" => ["public", "abstract"],
+          "fields" => [%{"name" => n4, "type" => n5, "access" => ["private", "static"]}],
+          "s" => %{"stereotypes" => [n6]}
+        }
+      )
+
+    inner =
+      element("class", "p.C$I", name: n7, parent: class.id, attributes: %{"kind" => "interface"})
+
+    method =
+      element("method", "p.C#m(int)",
+        name: "m",
+        parent: class.id,
+        attributes: %{
+          "parameters" => [n8],
+          "returns" => n5,
+          "access" => ["protected"],
+          "s" => %{"roles" => [n4]}
+        }
+      )
+
+    extra =
+      for {text, i} <- Enum.with_index(more) do
+        case rem(i, 5) do
+          0 ->
+            element("http_endpoint", "GET " <> text,
+              name: text,
+              parent: artifact.id,
+              attributes: %{"produces" => [text]}
+            )
+
+          1 ->
+            element("config_property", text,
+              parent: artifact.id,
+              attributes: %{"profiles" => [text]}
+            )
+
+          2 ->
+            element("db_table", "s.sql#" <> text,
+              name: text,
+              parent: artifact.id,
+              attributes: %{
+                "columns" => [%{"name" => text, "type" => text}],
+                "primary_key" => [text]
+              }
+            )
+
+          3 ->
+            element("resource_file", "x/" <> text <> "/y", parent: artifact.id)
+
+          4 ->
+            element(text, text, parent: artifact.id)
+        end
+      end
+
+    elements = [artifact, package, class, inner, method | extra]
+    ids = Enum.map(elements, & &1.id)
+    types = ["calls", "exposes", "references", "renders", Enum.at(names, 3)]
+
+    links =
+      for {a, b} <- picks,
+          from = Enum.at(ids, rem(a, length(ids))),
+          to = Enum.at(ids, rem(b, length(ids))),
+          from != to do
+        Link.new(Enum.at(types, rem(a + b, length(types))), from, to, %{
+          "heuristic" => rem(a, 2) == 0
+        })
+      end
+      |> Enum.uniq_by(&{&1.from, &1.type, &1.to})
 
     {elements, links}
   end

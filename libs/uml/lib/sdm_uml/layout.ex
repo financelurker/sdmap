@@ -1,0 +1,302 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.Layout do
+  @moduledoc """
+  Nested layout of the UML diagrams, in integer units.
+
+  Every node becomes a `SdmUml.Layout.Box`. A box with children holds the
+  diagram of its children in its `inner` area, drawn at 1/4 of the
+  size: zooming in by that factor shows the inner diagram at the size of
+  the outer one, so each level of detail becomes readable in turn. The
+  coordinates of the children and of the edges between them are in the
+  units of the inner diagram, with its origin at the top left of the inner
+  area.
+
+  Text is measured in columns of a monospace font (see
+  `SdmUml.Layout.Text`): a column is `char_width/0` units wide and a line
+  `line_height/0` units high, at a font size of `font_size/0`. Lines that do
+  not fit are shortened with "…" and keep their full text. Every text has
+  its position: `x` of its left end and `y` of its baseline.
+
+  The roots are placed in rows. The layout is a pure function of the nodes,
+  with integer coordinates only.
+  """
+
+  alias SdmUml.{Edge, Member, Node}
+  alias SdmUml.Layout.{Box, Diagram, Line, Path, Text}
+
+  @scale 4
+  @font_size 20
+  @char_width 13
+  @line_height 26
+  @baseline 20
+  @pad 12
+  @max_columns 48
+  @min_columns 6
+  @label_columns 32
+  @gap 60
+  @layer_gap 4 * @line_height
+
+  @enforce_keys [:width, :height, :boxes]
+  defstruct [:width, :height, :boxes]
+
+  @type t :: %__MODULE__{width: non_neg_integer(), height: non_neg_integer(), boxes: [Box.t()]}
+
+  @doc "How much smaller an inner diagram is drawn than the box around it."
+  @spec scale() :: pos_integer()
+  def scale, do: @scale
+
+  @doc "The font size of all text, in units."
+  @spec font_size() :: pos_integer()
+  def font_size, do: @font_size
+
+  @doc "The width of one column of text, in units."
+  @spec char_width() :: pos_integer()
+  def char_width, do: @char_width
+
+  @doc "The height of one line of text, in units."
+  @spec line_height() :: pos_integer()
+  def line_height, do: @line_height
+
+  @doc "The space between a box's border and its text or inner diagram, in units."
+  @spec padding() :: pos_integer()
+  def padding, do: @pad
+
+  @doc "Lays out the root nodes and everything inside them."
+  @spec layout([Node.t()]) :: t()
+  def layout(roots) do
+    boxes = Enum.map(roots, &box/1)
+    arranged = Diagram.arrange(Enum.map(boxes, &{&1.id, &1.w, &1.h}), [], @gap, @layer_gap)
+
+    %__MODULE__{
+      width: arranged.width,
+      height: arranged.height,
+      boxes: place(boxes, arranged.positions)
+    }
+  end
+
+  defp place(boxes, positions) do
+    Enum.map(boxes, fn b ->
+      {x, y} = positions[b.id]
+      %{b | x: x, y: y}
+    end)
+  end
+
+  ## Boxes
+
+  defp box(%Node{children: []} = node) do
+    header = header(node)
+    compartments = compartments(node)
+
+    columns =
+      (header ++ Enum.concat(compartments))
+      |> Enum.map(&Text.columns(Text.clean(&1.text)))
+      |> Enum.max(fn -> 0 end)
+
+    w = clamp(columns) * @char_width + 2 * @pad
+
+    {header_lines, y} = lines(header, @pad, w, :center)
+
+    {compartment_lines, separators, y} =
+      Enum.reduce(compartments, {[], [], y + @pad}, fn members, {acc, seps, y} ->
+        {ls, bottom} = lines(members, y + div(@pad, 2), w, :left)
+        bottom = if members == [], do: y + @pad, else: bottom + div(@pad, 2)
+        {acc ++ ls, seps ++ [y], bottom}
+      end)
+
+    %Box{
+      id: node.id,
+      element: node.element,
+      kind: node.kind,
+      layers: node.layers,
+      w: w,
+      h: y,
+      lines: header_lines ++ compartment_lines,
+      separators: separators
+    }
+  end
+
+  defp box(%Node{} = node) do
+    children = Enum.map(node.children, &box/1)
+
+    arranged =
+      Diagram.arrange(
+        Enum.map(children, &{&1.id, &1.w, &1.h}),
+        Enum.map(node.edges, &{&1.from, &1.to}),
+        @gap,
+        @layer_gap
+      )
+
+    paths =
+      node.edges |> Enum.zip(arranged.paths) |> Enum.map(fn {%Edge{} = e, p} -> path(e, p) end)
+
+    # Labels may reach past the boxes: widen the diagram to hold them.
+    labels = for %Path{label: %Line{} = l} <- paths, do: l
+    left = labels |> Enum.map(& &1.x) |> Enum.min(fn -> 0 end) |> min(0)
+    right = labels |> Enum.map(&(&1.x + &1.width)) |> Enum.max(fn -> 0 end) |> max(arranged.width)
+    diagram_w = right - left
+    children = children |> place(arranged.positions) |> Enum.map(&%{&1 | x: &1.x - left})
+    paths = Enum.map(paths, &shift_path(&1, -left))
+
+    inner_w = ceil_div(diagram_w, @scale)
+    inner_h = ceil_div(arranged.height, @scale)
+    header = header(node)
+    columns = header |> Enum.map(&Text.columns(Text.clean(&1.text))) |> Enum.max()
+    w = max(clamp(columns) * @char_width, inner_w) + 2 * @pad
+    {header_lines, y} = lines(header, @pad, w, :center)
+
+    %Box{
+      id: node.id,
+      element: node.element,
+      kind: node.kind,
+      layers: node.layers,
+      w: w,
+      h: y + @pad + inner_h + @pad,
+      lines: header_lines,
+      inner: %{
+        x: div(w - inner_w, 2),
+        y: y + @pad,
+        w: diagram_w,
+        h: arranged.height,
+        scale: @scale
+      },
+      children: children,
+      paths: paths
+    }
+  end
+
+  defp shift_path(%Path{} = p, dx) do
+    %{
+      p
+      | points: Enum.map(p.points, fn {x, y} -> {x + dx, y} end),
+        label: p.label && %{p.label | x: p.label.x + dx}
+    }
+  end
+
+  defp clamp(columns), do: columns |> max(@min_columns) |> min(@max_columns)
+
+  defp ceil_div(a, b), do: div(a + b - 1, b)
+
+  ## Text
+
+  # {text, style, element} before placing.
+  defp header(node) do
+    stereotypes =
+      case stereotypes(node) do
+        [] -> []
+        list -> [%{text: "«" <> Enum.join(list, ", ") <> "»", style: :stereotype, element: nil}]
+      end
+
+    name = if count(node), do: "#{node.name} (#{count(node)})", else: node.name
+    style = if node.abstract, do: :abstract_name, else: :name
+    stereotypes ++ [%{text: name, style: style, element: nil}]
+  end
+
+  defp stereotypes(%Node{kind: :component, stereotypes: []}), do: ["component"]
+  defp stereotypes(%Node{stereotypes: list}), do: list
+
+  # Grouping nodes show how much they hold.
+  defp count(%Node{element: nil, children: [_ | _] = children}), do: length(children)
+
+  defp count(%Node{element: nil, attributes: a, operations: o}) when a != [] or o != [],
+    do: length(a) + length(o)
+
+  defp count(_node), do: nil
+
+  # Classes, interfaces and tables show their compartments even when empty,
+  # as UML does; grouping nodes (such as the HTTP API) only those with
+  # content.
+  defp compartments(%Node{kind: kind} = node) when kind in [:class, :interface, :table] do
+    list =
+      if kind == :table and node.operations == [],
+        do: [Enum.map(node.attributes, &attribute/1)],
+        else: [Enum.map(node.attributes, &attribute/1), Enum.map(node.operations, &operation/1)]
+
+    if node.element, do: list, else: Enum.reject(list, &(&1 == []))
+  end
+
+  defp compartments(_node), do: []
+
+  defp attribute(%Member{} = m) do
+    text = (m.visibility || "") <> m.name <> type(m) <> properties(m)
+    %{text: text, style: if(m.static, do: :static_member, else: :member), element: m.element}
+  end
+
+  defp operation(%Member{} = m) do
+    stereotypes =
+      if m.stereotypes == [], do: "", else: "«" <> Enum.join(m.stereotypes, ", ") <> "» "
+
+    params = "(" <> Enum.join(m.parameters || [], ", ") <> ")"
+    text = (m.visibility || "") <> stereotypes <> m.name <> params <> type(m) <> properties(m)
+    %{text: text, style: if(m.static, do: :static_member, else: :member), element: m.element}
+  end
+
+  defp type(%Member{type: nil}), do: ""
+  defp type(%Member{type: t}), do: ": " <> t
+
+  defp properties(%Member{properties: []}), do: ""
+  defp properties(%Member{properties: list}), do: " {" <> Enum.join(list, "; ") <> "}"
+
+  # Places lines from `top` down; returns them and the y below the last.
+  defp lines(specs, top, w, align) do
+    max = div(w - 2 * @pad, @char_width)
+
+    {lines, y} =
+      Enum.map_reduce(specs, top, fn spec, y ->
+        {text, full} = Text.fit(spec.text, max)
+        width = Text.columns(text) * @char_width
+        x = if align == :center, do: div(w - width, 2), else: @pad
+
+        line = %Line{
+          x: x,
+          y: y + @baseline,
+          width: width,
+          text: text,
+          full: full,
+          style: spec.style,
+          element: spec.element
+        }
+
+        {line, y + @line_height}
+      end)
+
+    {lines, y}
+  end
+
+  ## Edges
+
+  defp path(%Edge{} = e, %{points: points, label_at: {lx, ly}}) do
+    label_text =
+      case {e.kind, e.labels} do
+        {:nesting, _} -> "nested in"
+        {_, []} -> nil
+        {_, labels} -> Enum.join(labels, ", ")
+      end
+
+    label =
+      if label_text do
+        {text, full} = Text.fit(label_text, @label_columns)
+        width = Text.columns(text) * @char_width
+
+        %Line{
+          x: lx - div(width, 2),
+          y: ly + div(@baseline, 2),
+          width: width,
+          text: text,
+          full: full,
+          style: :label,
+          element: nil
+        }
+      end
+
+    %Path{
+      from: e.from,
+      to: e.to,
+      kind: e.kind,
+      heuristic: e.heuristic,
+      points: points,
+      label: label
+    }
+  end
+end

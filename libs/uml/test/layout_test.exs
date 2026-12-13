@@ -1,0 +1,385 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.LayoutTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmUml.TestHelper
+
+  alias SdmSpec.CanonicalJson
+  alias SdmUml.{Edge, Layout, Member, Node}
+  alias SdmUml.Layout.{Box, Line, Path, Text}
+
+  doctest SdmUml.Layout.Text
+
+  @golden Elixir.Path.expand("golden/sample-app.layout.jsonl", __DIR__)
+
+  @pad Layout.padding()
+  @cw Layout.char_width()
+  @lh Layout.line_height()
+
+  ## Golden file
+
+  # One box per line, depth first, with its children and paths left out.
+  defp canonical(%Layout{} = layout) do
+    head = %{"width" => layout.width, "height" => layout.height}
+
+    Enum.map_join(
+      [head | Enum.flat_map(layout.boxes, &flatten(&1, []))],
+      &(CanonicalJson.encode!(&1) <> "\n")
+    )
+  end
+
+  defp flatten(%Box{} = b, path) do
+    path = path ++ [b.id]
+
+    json = %{
+      "path" => path,
+      "kind" => Atom.to_string(b.kind),
+      "rect" => [b.x, b.y, b.w, b.h],
+      "lines" => Enum.map(b.lines, &line/1),
+      "separators" => b.separators,
+      "inner" => b.inner && [b.inner.x, b.inner.y, b.inner.w, b.inner.h, b.inner.scale],
+      "paths" =>
+        Enum.map(b.paths, fn p ->
+          %{
+            "from" => p.from,
+            "to" => p.to,
+            "kind" => Atom.to_string(p.kind),
+            "points" => Enum.map(p.points, &Tuple.to_list/1),
+            "label" => p.label && line(p.label)
+          }
+        end)
+    }
+
+    [json | Enum.flat_map(b.children, &flatten(&1, path))]
+  end
+
+  defp line(%Line{} = l), do: [l.x, l.y, l.width, l.text, Atom.to_string(l.style)]
+
+  test "matches the golden file for the sample app" do
+    {elements, links} = sample_app()
+    actual = elements |> SdmUml.diagrams(links) |> Layout.layout() |> canonical()
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  ## Invariants
+
+  # Checks every rule a drawing must follow; returns the number of boxes.
+  defp check_layout(%Layout{} = layout) do
+    check_siblings(layout.boxes, layout.width, layout.height)
+    layout.boxes |> Enum.map(&check_box/1) |> Enum.sum()
+  end
+
+  defp check_box(%Box{} = b) do
+    for v <- [b.x, b.y, b.w, b.h], do: assert(is_integer(v))
+    assert b.w > 0 and b.h > 0
+
+    check_lines(b)
+
+    for s <- b.separators, do: assert(s > 0 and s < b.h, "separator outside #{b.id}")
+
+    check_inner(b)
+  end
+
+  defp check_inner(%Box{inner: nil} = b) do
+    assert b.children == [] and b.paths == []
+    1
+  end
+
+  defp check_inner(%Box{inner: inner} = b) do
+    drawn_w = div(inner.w + inner.scale - 1, inner.scale)
+    drawn_h = div(inner.h + inner.scale - 1, inner.scale)
+    last_line = b.lines |> Enum.map(& &1.y) |> Enum.max()
+
+    assert inner.x >= @pad and inner.x + drawn_w <= b.w - @pad, "inner diagram outside #{b.id}"
+
+    assert inner.y > last_line and inner.y + drawn_h <= b.h - @pad,
+           "inner diagram outside #{b.id}"
+
+    assert b.children != [], "empty inner diagram in #{b.id}"
+
+    check_siblings(b.children, inner.w, inner.h)
+    Enum.each(b.paths, &check_path(&1, b.children, inner))
+    1 + (b.children |> Enum.map(&check_box/1) |> Enum.sum())
+  end
+
+  defp check_lines(%Box{} = b) do
+    for %Line{} = l <- b.lines do
+      assert l.width == Text.columns(l.text) * @cw
+
+      assert l.x >= @pad and l.x + l.width <= b.w - @pad,
+             "text #{inspect(l.text)} does not fit #{b.id}"
+
+      assert l.y - Layout.font_size() >= 0 and l.y <= b.h - div(@pad, 2),
+             "text #{inspect(l.text)} outside #{b.id}"
+
+      assert l.text == Text.clean(l.text)
+
+      if l.full do
+        assert String.ends_with?(l.text, "…")
+        assert Text.columns(l.full) > Text.columns(l.text) - 1
+      end
+    end
+
+    ys = Enum.map(b.lines, & &1.y)
+    assert ys == Enum.sort(ys)
+    assert ys |> Enum.chunk_every(2, 1, :discard) |> Enum.all?(fn [a, c] -> c - a >= @lh end)
+  end
+
+  defp check_siblings(boxes, w, h) do
+    for b <- boxes do
+      assert b.x >= 0 and b.y >= 0 and b.x + b.w <= w and b.y + b.h <= h,
+             "#{b.id} outside its diagram"
+    end
+
+    for {a, i} <- Enum.with_index(boxes), {c, j} <- Enum.with_index(boxes), i < j do
+      refute overlap?(rect(a), rect(c)), "#{a.id} overlaps #{c.id}"
+    end
+  end
+
+  defp check_path(%Path{} = p, siblings, inner) do
+    from = Enum.find(siblings, &(&1.id == p.from))
+    to = Enum.find(siblings, &(&1.id == p.to))
+    assert from && to
+
+    assert on_border?(hd(p.points), rect(from)), "path does not start at #{p.from}"
+    assert on_border?(List.last(p.points), rect(to)), "path does not end at #{p.to}"
+
+    for {x, y} <- p.points,
+        do: assert(is_integer(x) and is_integer(y) and x in 0..inner.w and y in 0..inner.h)
+
+    for [a, c] <- Enum.chunk_every(p.points, 2, 1, :discard), s <- siblings do
+      refute crosses?(a, c, rect(s)), "path #{p.from} -> #{p.to} crosses #{s.id}"
+    end
+
+    check_label(p.label, siblings, inner)
+  end
+
+  defp check_label(nil, _siblings, _inner), do: :ok
+
+  defp check_label(%Line{} = l, siblings, inner) do
+    box = {l.x, l.y - Layout.font_size(), l.width, @lh}
+    assert l.x >= 0 and l.x + l.width <= inner.w, "label outside the diagram"
+    for s <- siblings, do: refute(overlap?(box, rect(s)), "label #{inspect(l.text)} on #{s.id}")
+  end
+
+  defp rect(%Box{} = b), do: {b.x, b.y, b.w, b.h}
+
+  defp overlap?({x1, y1, w1, h1}, {x2, y2, w2, h2}),
+    do: x1 < x2 + w2 and x2 < x1 + w1 and y1 < y2 + h2 and y2 < y1 + h1
+
+  defp on_border?({x, y}, {bx, by, w, h}) do
+    inside = x >= bx and x <= bx + w and y >= by and y <= by + h
+    inside and (x == bx or x == bx + w or y == by or y == by + h)
+  end
+
+  # Whether the segment from a to c enters the open interior of the rect
+  # (Liang-Barsky clipping).
+  defp crosses?({x1, y1}, {x2, y2}, {bx, by, w, h}) do
+    dx = x2 - x1
+    dy = y2 - y1
+    checks = [{-dx, x1 - bx}, {dx, bx + w - x1}, {-dy, y1 - by}, {dy, by + h - y1}]
+
+    result =
+      Enum.reduce_while(checks, {0.0, 1.0}, fn {p, q}, {t0, t1} ->
+        cond do
+          p == 0 and q <= 0 -> {:halt, :outside}
+          p == 0 -> {:cont, {t0, t1}}
+          p < 0 -> {:cont, {max(t0, q / p), t1}}
+          true -> {:cont, {t0, min(t1, q / p)}}
+        end
+      end)
+
+    case result do
+      :outside ->
+        false
+
+      {t0, t1} ->
+        t1 - t0 > 1.0e-9 and
+          interior?(x1 + dx * (t0 + t1) / 2, y1 + dy * (t0 + t1) / 2, bx, by, w, h)
+    end
+  end
+
+  defp interior?(x, y, bx, by, w, h), do: x > bx and x < bx + w and y > by and y < by + h
+
+  test "the sample app follows the drawing rules" do
+    {elements, links} = sample_app()
+    assert check_layout(elements |> SdmUml.diagrams(links) |> Layout.layout()) == 30
+  end
+
+  property "random maps with hostile names follow the drawing rules" do
+    check all({elements, links} <- hostile_map(), max_runs: 50) do
+      check_layout(elements |> SdmUml.diagrams(links) |> Layout.layout())
+    end
+  end
+
+  property "random diagrams with many boxes, long names and cycles follow the drawing rules" do
+    check all(roots <- roots(), max_runs: 60) do
+      check_layout(Layout.layout(roots))
+    end
+  end
+
+  property "the layout depends only on the map" do
+    check all({elements, links} <- hostile_map(), seed <- StreamData.integer(), max_runs: 25) do
+      expected = elements |> SdmUml.diagrams(links) |> Layout.layout()
+      :rand.seed(:exsss, seed)
+
+      assert elements |> Enum.shuffle() |> SdmUml.diagrams(Enum.shuffle(links)) |> Layout.layout() ==
+               expected
+    end
+  end
+
+  test "shortens long text and keeps it in full" do
+    long = String.duplicate("x", 200)
+
+    node = %Node{
+      id: "c",
+      kind: :class,
+      name: long,
+      element: "c",
+      attributes: [%Member{name: long, type: "表" <> long}]
+    }
+
+    %Layout{boxes: [box]} = Layout.layout([node])
+
+    assert [%Line{full: ^long, style: :name} = name, %Line{full: full}] = box.lines
+    assert String.ends_with?(name.text, "…")
+    assert full == long <> ": 表" <> long
+    check_layout(%Layout{width: box.w, height: box.h, boxes: [box]})
+  end
+
+  test "draws the inner diagram smaller by the scale" do
+    child = %Node{id: "a", kind: :class, name: "A", element: "a"}
+    other = %Node{id: "b", kind: :class, name: "B", element: "b"}
+
+    parent = %Node{
+      id: "p",
+      kind: :package,
+      name: "p",
+      children: [child, other],
+      edges: [%Edge{from: "a", to: "b", kind: :dependency}]
+    }
+
+    %Layout{boxes: [box]} = Layout.layout([parent])
+    assert box.inner.scale == Layout.scale()
+    assert [%Path{from: "a", to: "b", label: nil}] = box.paths
+    [a, b] = box.children
+    assert a.y > b.y, "the target of an edge is above its source"
+  end
+
+  ## Random diagrams
+
+  defp roots do
+    tree(3)
+    |> StreamData.list_of(min_length: 1, max_length: 3)
+    |> StreamData.map(&number_ids(&1, "r"))
+  end
+
+  defp tree(0), do: leaf()
+
+  defp tree(depth) do
+    StreamData.frequency([
+      {2, leaf()},
+      {3,
+       gen all(
+             name <- name(),
+             kind <- StreamData.member_of([:package, :component]),
+             children <- StreamData.list_of(tree(depth - 1), min_length: 1, max_length: 12),
+             edges <- StreamData.list_of(edge_spec(), max_length: 30)
+           ) do
+         %Node{id: "", kind: kind, name: name, children: children, edges: edges}
+       end}
+    ])
+  end
+
+  defp leaf do
+    gen all(
+          name <- name(),
+          kind <-
+            StreamData.member_of([:class, :interface, :table, :artifact, :library, :package]),
+          element? <- StreamData.boolean(),
+          attributes <- StreamData.list_of(member(), max_length: 6),
+          operations <- StreamData.list_of(member(), max_length: 6),
+          stereotypes <- StreamData.list_of(name(), max_length: 2),
+          abstract <- StreamData.boolean()
+        ) do
+      %Node{
+        id: "",
+        kind: kind,
+        name: name,
+        element: if(element?, do: "e", else: nil),
+        attributes: attributes,
+        operations: operations,
+        stereotypes: stereotypes,
+        abstract: abstract
+      }
+    end
+  end
+
+  defp member do
+    gen all(
+          name <- name(),
+          type <- StreamData.one_of([StreamData.constant(nil), name()]),
+          static <- StreamData.boolean(),
+          parameters <-
+            StreamData.one_of([
+              StreamData.constant(nil),
+              StreamData.list_of(name(), max_length: 3)
+            ])
+        ) do
+      %Member{
+        name: name,
+        type: type,
+        static: static,
+        parameters: parameters,
+        visibility: "+",
+        properties: ["PK"]
+      }
+    end
+  end
+
+  defp name do
+    StreamData.one_of([
+      StreamData.string(:alphanumeric, min_length: 1, max_length: 12),
+      StreamData.string(:printable, max_length: 80),
+      StreamData.string([?表, ?😀, ?a, ?\n, ?́], max_length: 30)
+    ])
+  end
+
+  # Indexes into the children, resolved by number_ids/2.
+  defp edge_spec do
+    gen all(
+          a <- StreamData.integer(0..20),
+          b <- StreamData.integer(0..20),
+          kind <- StreamData.member_of([:generalization, :realization, :dependency, :nesting]),
+          labels <- StreamData.list_of(name(), max_length: 3),
+          heuristic <- StreamData.boolean()
+        ) do
+      %Edge{from: a, to: b, kind: kind, labels: labels, heuristic: heuristic}
+    end
+  end
+
+  defp number_ids(nodes, prefix) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.map(fn {node, i} ->
+      id = "#{prefix}/#{i}"
+      children = number_ids(node.children, id)
+      n = length(children)
+
+      edges =
+        for %Edge{from: a, to: b} = e <- node.edges, n > 1, rem(a, n) != rem(b, n) do
+          %{e | from: Enum.at(children, rem(a, n)).id, to: Enum.at(children, rem(b, n)).id}
+        end
+        |> Enum.uniq_by(&{&1.from, &1.to, &1.kind})
+
+      %{node | id: id, element: node.element && id, children: children, edges: edges}
+    end)
+  end
+end
