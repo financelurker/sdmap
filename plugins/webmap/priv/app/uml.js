@@ -51,7 +51,7 @@
   var PREFETCH_SHARE_OF_THRESHOLD = 0.4;
   var PREFETCH_SHARE = 0.75;
   // Prefetching only pays when the camera closes in on a few boxes. When
-  // more boxes than this are near, as over a long row of packages, none is
+  // more boxes than this are near, as over many packages at once, none is
   // prefetched and diagrams load once they are drawn.
   var PREFETCH_MAX_NEAR = 12;
 
@@ -192,6 +192,9 @@
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-hollow" }, tri);
     var arrow = el("marker", { id: "m-arrow", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, d);
     el("path", { d: "M0,0 L12,6 L0,12", "class": "marker-open" }, arrow);
+    // Arrow of a selected box's edges, sized by the stroke.
+    var rel = el("marker", { id: "m-rel", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 6, markerHeight: 6, orient: "auto", markerUnits: "strokeWidth" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-rel" }, rel);
     var nest = el("marker", { id: "m-nest", viewBox: "0 0 14 14", refX: 14, refY: 7, markerWidth: 14, markerHeight: 14, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("circle", { cx: 7, cy: 7, r: 6, "class": "marker-hollow" }, nest);
     el("path", { d: "M1,7 H13 M7,1 V13", "class": "marker-open" }, nest);
@@ -330,6 +333,14 @@
     evict();
     var wants = wanted;
     wanted = [];
+    // Middle of the screen first: over a grid of packages, the ones looked
+    // at fill in before those at the edge.
+    var mx = cam.x + w / 2, my = cam.y + h / 2;
+    var away = function (h) {
+      var p = positions[h];
+      return p ? Math.pow(p.x + p.w / 2 - mx, 2) + Math.pow(p.y + p.h / 2 - my, 2) : Infinity;
+    };
+    wants.sort(function (a, b) { return away(a) - away(b); });
     wants.forEach(load);
     drawSelection();
     status.hidden = loadingCount === 0;
@@ -641,10 +652,63 @@
 
   function center(p) { return { x: p.x + p.w / 2, y: p.y + p.h / 2 }; }
 
+  // The edges of the selected box in a diagram laid out as a grid, which
+  // draws no edges by itself (too many to read): [other box, out?, kind,
+  // heuristic] for each.
+  function relationsOf(s) {
+    if (!s || has(s.member) || s.path.length < 2) return [];
+    var parent = diagrams[s.path[s.path.length - 2]];
+    var all = parent ? parent.data.relations : [];
+    var found = [];
+    all.forEach(function (r) {
+      if (r[0] === s.h) found.push([r[1], true, r[2], r[3]]);
+      else if (r[1] === s.h) found.push([r[0], false, r[2], r[3]]);
+    });
+    return found;
+  }
+
+  // From the border of one box to the border of the other, towards the
+  // other's centre, with an arrow at the target.
+  function drawRelations() {
+    var from = selected && positions[selected.h];
+    if (!from) return;
+    var parent = diagrams[selected.path[selected.path.length - 2]];
+    if (!parent) return;
+    var rects = {};
+    parent.data.boxes.forEach(function (b) { rects[b.h] = b.rect; });
+    var mine = rects[selected.h];
+    if (!mine) return;
+    // Boxes of the same diagram, drawn or not, placed relative to the
+    // selected one.
+    var s = from.w / mine[2];
+    relationsOf(selected).forEach(function (r) {
+      var o = rects[r[0]];
+      if (!o) return;
+      var other = { x: from.x + (o[0] - mine[0]) * s, y: from.y + (o[1] - mine[1]) * s, w: o[2] * s, h: o[3] * s };
+      var src = r[1] ? from : other, dst = r[1] ? other : from;
+      var a = border(src, center(dst)), b = border(dst, center(src));
+      el("line", {
+        x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+        "class": "xref relation " + (r[1] ? "out" : "in") + (r[3] ? " heuristic" : ""),
+        "stroke-width": 2 / cam.k,
+        "marker-end": "url(#m-rel)"
+      }, overlay);
+    });
+  }
+
+  function border(rect, toward) {
+    var c = center(rect);
+    var dx = toward.x - c.x, dy = toward.y - c.y;
+    if (dx === 0 && dy === 0) return c;
+    var t = Math.min(dx ? rect.w / 2 / Math.abs(dx) : Infinity, dy ? rect.h / 2 / Math.abs(dy) : Infinity);
+    return { x: c.x + dx * t, y: c.y + dy * t };
+  }
+
   // Links of the selected element to elements drawn now, as lines.
   function drawSelection() {
     while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
     overlay.setAttribute("transform", "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")");
+    drawRelations();
     if (!selected || !has(selected.element)) return;
     var e = kept.element;
     var from = positions["e:" + selected.element];
@@ -678,6 +742,20 @@
   }
 
   var locations = [];
+
+  // The edges of a box in a grid diagram, as links to the boxes at the
+  // other end.
+  function relationList(title, out) {
+    var rels = relationsOf(selected).filter(function (r) { return r[1] === out; });
+    if (!rels.length) return "";
+    var parentPath = selected.path.slice(0, -1);
+    var items = rels.map(function (r) {
+      var b = boxOf(r[0]);
+      return "<li>" + jump(b ? nameOf(b) : "…", [parentPath.concat([r[0]]), null]) +
+        ' <span class="type">' + escapeHtml(r[2]) + (r[3] ? " (heuristic)" : "") + "</span></li>";
+    });
+    return "<h3>" + title + " (" + rels.length + ")</h3><ul>" + items.join("") + "</ul>";
+  }
 
   function jump(name, location) {
     locations.push(location);
@@ -720,6 +798,8 @@
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");
     }
+
+    html += relationList("Uses", true) + relationList("Used by", false);
 
     var mermaid = kept.mermaid;
     if (mermaid) {
