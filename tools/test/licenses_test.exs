@@ -69,6 +69,36 @@ defmodule SdmTools.LicensesTest do
              {:ok, [%{project: "core", dep: "jason", scm: :hex, licenses: ["Apache-2.0"]}]}
   end
 
+  @tag :tmp_dir
+  test "reads npm packages and their licenses from package-lock.json", %{tmp_dir: dir} do
+    File.mkdir_p!(Path.join(dir, "t"))
+
+    File.write!(Path.join(dir, "t/package-lock.json"), ~S"""
+    {"lockfileVersion": 3, "packages": {
+      "": {"name": "t", "license": "AGPL-3.0-only"},
+      "node_modules/b": {"resolved": "https://registry.npmjs.org/b/-/b-1.0.0.tgz", "license": "MIT"},
+      "node_modules/b/node_modules/@s/a": {"resolved": "https://example.com/a.tgz", "license": "ISC"},
+      "node_modules/c": {"resolved": "https://registry.npmjs.org/c/-/c-1.0.0.tgz"}
+    }}
+    """)
+
+    assert {:ok, entries} = Licenses.read_npm_entries(dir, "t/package-lock.json")
+
+    assert entries == [
+             %{project: "t", dep: "@s/a", scm: :unknown, licenses: ["ISC"]},
+             %{project: "t", dep: "b", scm: :npm, licenses: ["MIT"]},
+             %{project: "t", dep: "c", scm: :npm, licenses: []}
+           ]
+
+    assert Licenses.check_entries(entries) == [
+             {"t", "@s/a", {:not_hex, :unknown}},
+             {"t", "c", {:license, []}}
+           ]
+
+    File.write!(Path.join(dir, "t/package-lock.json"), "[]")
+    assert {:error, _} = Licenses.read_npm_entries(dir, "t/package-lock.json")
+  end
+
   property "the report does not depend on the order of the entries" do
     check all(
             entries <-

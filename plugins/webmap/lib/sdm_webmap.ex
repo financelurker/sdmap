@@ -6,32 +6,46 @@ defmodule SdmWebmap do
   Output `webmap`: renders the map as a static web page that works offline,
   opened straight from disk.
 
-  The page shows the map like a geographic map: zooming in goes from the
-  artifact over its areas (API, configuration, …, libraries, code) and
-  packages down to classes and methods; layers (such as `java`, `spring`,
-  `libraries`) can be shown and hidden; selecting an element shows its
-  details and links, and following a link flies to the linked element.
+  The page has two views:
+
+    * **UML** (the default): nested UML diagrams that can be zoomed like a
+      geographic map, from the component diagram of each artifact over the
+      package diagram of its code to the class diagram of each package and
+      the members of each class (see `SdmUml`). The page loads the diagram
+      inside a box only when it is zoomed in far enough, and forgets
+      diagrams that have long been out of sight, so large maps stay smooth.
+    * **Tiles**: the containment tree of the map as nested tiles, drawn with
+      Leaflet, which the page loads only when this view is opened.
+
+  In both, layers (such as `java`, `spring`, `libraries`) can be shown and
+  hidden; selecting an element shows its details and links, and following a
+  link flies to the linked element. The UML view also shows the Mermaid
+  text of each diagram.
 
   Files written:
 
     * `index.html`
-    * `data.js`: the map data, as a script, because browsers do not let
-      pages opened from disk fetch JSON files
-    * `assets/`: the page's script and style, and Leaflet 1.9.4
-      (BSD-2-Clause), which draws the map
+    * `uml/`: the UML view's data, one script per diagram (see
+      `SdmWebmap.Uml`)
+    * `data.js`: the tile view's data
+    * `assets/`: the page's scripts and style, and Leaflet 1.9.4
+      (BSD-2-Clause)
 
-  The layout is computed here, in the build, so the page shows every element
-  in the same place each time. The output has no options.
+  Data files are scripts because browsers do not let pages opened from disk
+  fetch JSON files. Layouts are computed here, in the build, so the page
+  shows every element in the same place each time. The output has no
+  options.
   """
 
   @behaviour SdmSdk.Output
 
   alias SdmSpec.CanonicalJson
-  alias SdmWebmap.Data
+  alias SdmWebmap.{Data, Uml}
 
   @priv Path.expand("../priv", __DIR__)
 
   @assets [
+    {"assets/uml.js", "app/uml.js"},
     {"assets/map.js", "app/map.js"},
     {"assets/map.css", "app/map.css"},
     {"assets/leaflet/leaflet.js", "vendor/leaflet/leaflet.js"},
@@ -71,7 +85,8 @@ defmodule SdmWebmap do
     data = Data.build(input)
     script = ["window.SDM_MAP = ", CanonicalJson.encode!(data), ";\n"]
     index = String.replace(@index_template, "{{title}}", html_escape(input.name))
-    {:ok, [{"index.html", index}, {"data.js", script} | @asset_contents]}
+    uml = Uml.files(input, Data.shown_attributes())
+    {:ok, [{"index.html", index}, {"data.js", script} | uml ++ @asset_contents]}
   end
 
   defp html_escape(text) do

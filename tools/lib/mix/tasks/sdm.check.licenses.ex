@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule Mix.Tasks.Sdm.Check.Licenses do
-  @shortdoc "Checks that all dependencies come from Hex under allowed licenses"
+  @shortdoc "Checks that all dependencies come from Hex or npm under allowed licenses"
   @moduledoc """
   Checks every locked dependency of every project in the repository: it must
   come from Hex, be fetched, and use only licenses from
-  `SdmTools.Layout.allowed_licenses/0`. Vendored third-party files (see
+  `SdmTools.Layout.allowed_licenses/0`. Packages locked in a
+  `package-lock.json` (JavaScript test tools) must come from the npm
+  registry under the same licenses. Vendored third-party files (see
   `SdmTools.Layout.vendored?/1`) are listed and checked the same way.
 
       mix sdm.check.licenses [ROOT]
@@ -31,6 +33,15 @@ defmodule Mix.Tasks.Sdm.Check.Licenses do
         end
       end)
 
+    npm =
+      for path <- Spdx.list_files(root), Path.basename(path) == "package-lock.json" do
+        case Licenses.read_npm_entries(root, path) do
+          {:ok, entries} -> entries
+          {:error, reason} -> Mix.raise(reason)
+        end
+      end
+
+    entries = entries ++ List.flatten(npm)
     annotations = Reuse.read!(root)
 
     vendored =
@@ -53,7 +64,7 @@ defmodule Mix.Tasks.Sdm.Check.Licenses do
     do: "#{project}: #{dep} is locked but not fetched, run mix deps.get"
 
   defp format({project, dep, {:not_hex, scm}}),
-    do: "#{project}: #{dep} comes from #{scm}, only Hex packages are allowed"
+    do: "#{project}: #{dep} comes from #{scm}, only Hex and npm registry packages are allowed"
 
   defp format({project, dep, {:license, licenses}}),
     do: "#{project}: #{dep} has license #{inspect(licenses)}, which is not on the allowlist"

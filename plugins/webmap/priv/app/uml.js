@@ -1,0 +1,777 @@
+// SPDX-FileCopyrightText: 2026 financelurker
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// The UML view of the Software Documentation Map web page.
+//
+// The layout comes from the build (uml/map.js and one uml/d/<box>.js per
+// diagram); this script only draws it. A box holds the diagram of its
+// contents at 1/scale of its size. Zooming in reveals one level after the
+// other: a diagram's file is loaded when its box is large enough on screen,
+// its text fades in as it becomes readable, and diagrams that have long
+// been out of sight are dropped again (at most MAX_DIAGRAMS are kept).
+// Only boxes in view and larger than a few pixels are drawn.
+//
+// The page also switches to the tile view, loading Leaflet, data.js and
+// map.js the first time.
+(function () {
+  "use strict";
+
+  var SVG = "http://www.w3.org/2000/svg";
+  var MAX_DIAGRAMS = 200;
+  var MAX_LOADING = 6;
+  var MAX_BOXES = 4000;
+  var MIN_BOX_PX = 2;
+  var LABEL_FADE_PX = 4;
+  var TEXT_PX = 5.5;
+  var TEXT_FULL_PX = 8;
+  var INNER_PX = 1.2;
+  var INNER_FULL_PX = 2.5;
+  var LABEL_PX = 11;
+  var HEADER_FADE_PX = 60;
+  var HEADER_GONE_PX = 140;
+  var RENDER_MS = 60;
+  var MAX_HITS = 30;
+
+  var data = null;
+  var metrics = null;
+  var diagrams = {};
+  var diagramCount = 0;
+  var loading = {};
+  var loadingCount = 0;
+  var queue = [];
+  var failed = {};
+  var frame = 0;
+  // What a selection shows, kept while it is selected even if the diagram
+  // it came from is dropped.
+  var kept = { element: null, name: null, mermaid: null, crumbs: [] };
+  var shownLayers = {};
+  var searchIndex = null;
+  var selected = null;
+  var positions = {};
+  var drawnBoxes = 0;
+
+  var svg, viewport, overlay, panel, status;
+  var cam = { x: 0, y: 0, k: 1 };
+  var pending = false;
+  var lastRender = 0;
+
+  // Data scripts call these.
+  window.SDM_UML = {
+    map: function (d) { data = d; start(); },
+    diagram: function (h, d) { received(h, d); },
+    search: function (index) { searchIndex = index; searchLoaded(); },
+    // For tests: what is loaded and drawn.
+    stats: function () {
+      return { diagrams: diagramCount, loading: loadingCount, boxes: drawnBoxes, frame: frame, camera: cam };
+    },
+    flyTo: function (path, member, done) { flyTo(path, member, done); },
+    zoomTo: function (x, y, k) { cam.x = x; cam.y = y; cam.k = k; render(true); },
+    loadSearch: function () { loadSearch(); },
+    searchIndex: function () { return searchIndex; },
+    place: function (n) { return place(n); }
+  };
+
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(SVG, name);
+    for (var a in attrs) if (attrs[a] !== null && attrs[a] !== undefined) e.setAttribute(a, attrs[a]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  function has(v) { return v !== null && v !== undefined; }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  // ---- Start ----
+
+  function start() {
+    metrics = data.metrics;
+    svg = document.getElementById("uml");
+    panel = document.getElementById("uml-panel");
+    status = document.getElementById("uml-status");
+    defs();
+    viewport = el("g", { "class": "camera", "font-size": metrics.font_size }, svg);
+    overlay = el("g", { "class": "overlay" }, svg);
+
+
+    document.getElementById("title").textContent = data.name;
+    document.getElementById("sources").textContent = "Sources: " + data.sources.map(function (s) {
+      return s.id + " (" + s.type + ", " + s.mode + ", snapshot " + s.snapshot.slice(0, 12) + ")";
+    }).join("; ");
+
+    layersControl();
+    interaction();
+    searchControl();
+    viewSwitch();
+    window.addEventListener("resize", function () { render(true); });
+    fit();
+  }
+
+  // Element, box and Mermaid data live in the start file and in the loaded
+  // diagrams only, so dropping a diagram frees them. Lookups go through the
+  // at most MAX_DIAGRAMS loaded diagrams.
+  function elementOf(n) {
+    if (data.elements[n]) return data.elements[n];
+    for (var h in diagrams) if (diagrams[h].data.elements[n]) return diagrams[h].data.elements[n];
+    return null;
+  }
+
+  function boxOf(h) {
+    var found = null;
+    data.roots.forEach(function (b) { if (b.h === h) found = b; });
+    for (var d in diagrams) {
+      if (found) break;
+      diagrams[d].data.boxes.forEach(function (b) { if (b.h === h) found = b; });
+    }
+    return found;
+  }
+
+  function mermaidOf(h) {
+    if (diagrams[h] && diagrams[h].data.mermaid) return diagrams[h].data.mermaid;
+    if (data.mermaid[h]) return data.mermaid[h];
+    for (var d in diagrams) if (diagrams[d].data.children_mermaid[h]) return diagrams[d].data.children_mermaid[h];
+    return null;
+  }
+
+  // Fills in what the selection shows from data loaded since it was made.
+  function keep() {
+    if (!selected) return false;
+    var changed = false;
+    if (!kept.element && has(selected.element)) { kept.element = elementOf(selected.element); changed = changed || !!kept.element; }
+    if (!kept.name) { var b = boxOf(selected.h); if (b) { kept.name = nameOf(b); changed = true; } }
+    if (!kept.mermaid && !has(selected.member)) { kept.mermaid = mermaidOf(selected.h); changed = changed || !!kept.mermaid; }
+    return changed;
+  }
+
+  function nameOf(box) {
+    var name = null;
+    box.lines.forEach(function (l) {
+      if (l[4] === "name" || l[4] === "abstract_name") name = l[5] || l[3];
+    });
+    return name || "";
+  }
+
+  function defs() {
+    var d = el("defs", {}, svg);
+    // Hollow triangle (generalization, realization), open arrow
+    // (dependency), circle with a cross (nesting, at the outer class).
+    var tri = el("marker", { id: "m-triangle", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-hollow" }, tri);
+    var arrow = el("marker", { id: "m-arrow", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12", "class": "marker-open" }, arrow);
+    var nest = el("marker", { id: "m-nest", viewBox: "0 0 14 14", refX: 14, refY: 7, markerWidth: 14, markerHeight: 14, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
+    el("circle", { cx: 7, cy: 7, r: 6, "class": "marker-hollow" }, nest);
+    el("path", { d: "M1,7 H13 M7,1 V13", "class": "marker-open" }, nest);
+  }
+
+  // ---- Camera ----
+
+  function size() {
+    var r = svg.getBoundingClientRect();
+    return { w: Math.max(r.width, 1), h: Math.max(r.height, 1) };
+  }
+
+  function fitRect(x, y, w, h, pad) {
+    var s = size();
+    var k = Math.min((s.w - 2 * pad) / w, (s.h - 2 * pad) / h);
+    return { k: k, x: x + w / 2 - s.w / 2 / k, y: y + h / 2 - s.h / 2 / k };
+  }
+
+  function fit() {
+    var c = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24);
+    cam = c;
+    render(true);
+  }
+
+  function zoomAt(sx, sy, factor) {
+    var k = Math.min(Math.max(cam.k * factor, 1e-4), 1e5);
+    var wx = cam.x + sx / cam.k;
+    var wy = cam.y + sy / cam.k;
+    cam = { k: k, x: wx - sx / k, y: wy - sy / k };
+    render(false);
+  }
+
+  function animateTo(target, done) {
+    var from = { x: cam.x, y: cam.y, k: cam.k };
+    var s = size();
+    var t0 = performance.now();
+    var duration = 600;
+    var fromCenter = { x: from.x + s.w / 2 / from.k, y: from.y + s.h / 2 / from.k };
+    var toCenter = { x: target.x + s.w / 2 / target.k, y: target.y + s.h / 2 / target.k };
+    function step(now) {
+      var t = Math.min((now - t0) / duration, 1);
+      var e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      var k = Math.exp(Math.log(from.k) + (Math.log(target.k) - Math.log(from.k)) * e);
+      var cx = fromCenter.x + (toCenter.x - fromCenter.x) * e;
+      var cy = fromCenter.y + (toCenter.y - fromCenter.y) * e;
+      cam = { k: k, x: cx - s.w / 2 / k, y: cy - s.h / 2 / k };
+      render(t === 1);
+      if (t < 1) requestAnimationFrame(step); else if (done) done();
+    }
+    requestAnimationFrame(step);
+  }
+
+  // ---- Rendering ----
+
+  function render(now) {
+    viewport.setAttribute("transform", "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")");
+    if (now) { draw(); return; }
+    if (pending) return;
+    pending = true;
+    var wait = Math.max(0, RENDER_MS - (performance.now() - lastRender));
+    setTimeout(function () { pending = false; draw(); }, wait);
+  }
+
+  function layerShown(layers) {
+    if (!layers.length) return true;
+    for (var i = 0; i < layers.length; i++) if (shownLayers[layers[i]]) return true;
+    return false;
+  }
+
+  function fade(px, from, to) {
+    return Math.max(0, Math.min(1, (px - from) / (to - from)));
+  }
+
+  // Draws everything in view. A box at level scale s (world units per
+  // box unit) at world offset (ox, oy) has its rect at ox + x * s, ...
+  function draw() {
+    lastRender = performance.now();
+    frame++;
+    while (viewport.firstChild) viewport.removeChild(viewport.firstChild);
+    positions = {};
+    drawnBoxes = 0;
+    var s = size();
+    var view = { x: cam.x, y: cam.y, w: s.w / cam.k, h: s.h / cam.k };
+    data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
+    evict();
+    drawSelection();
+    status.hidden = loadingCount === 0;
+    status.textContent = loadingCount ? "Loading " + loadingCount + " diagram" + (loadingCount > 1 ? "s" : "") + "…" : "";
+  }
+
+  function drawBox(b, ox, oy, s, parent, view, path) {
+    var r = b.rect;
+    var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
+    var px = ww * cam.k;
+    if (px < MIN_BOX_PX || r[3] * s * cam.k < MIN_BOX_PX) return;
+    if (wx > view.x + view.w || wy > view.y + view.h || wx + ww < view.x || wy + wh < view.y) return;
+    if (!layerShown(b.layers)) return;
+    if (drawnBoxes >= MAX_BOXES) return;
+    drawnBoxes++;
+
+    var here = path.concat([b.h]);
+    var g = el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "box kind-" + b.kind, "data-h": b.h }, parent);
+    var isSelected = selected && selected.h === b.h && !has(selected.member);
+    el("rect", { width: r[2], height: r[3], "class": isSelected ? "frame selected" : "frame" }, g);
+    b.separators.forEach(function (y) { el("line", { x1: 0, y1: y, x2: r[2], y2: y, "class": "separator" }, g); });
+    g.__box = { box: b, path: here };
+    positions[b.h] = { x: wx, y: wy, w: ww, h: wh };
+    if (has(b.element) && !positions["e:" + b.element]) positions["e:" + b.element] = positions[b.h];
+
+    // Text fades in as it becomes readable; the header of a box whose
+    // inner diagram is shown fades out again once it is huge.
+    var fontPx = metrics.font_size * s * cam.k;
+    var opacity = fade(fontPx, TEXT_PX, TEXT_FULL_PX);
+    if (b.inner) opacity = Math.min(opacity, 1 - fade(fontPx, HEADER_FADE_PX, HEADER_GONE_PX));
+    if (opacity > 0) {
+      var t = el("g", { "class": "text", opacity: opacity }, g);
+      b.lines.forEach(function (l) { drawLine(l, t, b, here, wx, wy, s); });
+    }
+    // The small name label fades out before the text fades in, so the two
+    // never lie on top of each other.
+    var labelOpacity = 1 - fade(fontPx, LABEL_FADE_PX, TEXT_PX);
+    if (labelOpacity > 0) tinyLabel(b, g, s, labelOpacity);
+
+    if (b.inner) {
+      var i = b.inner;
+      var innerS = s / i[4];
+      var innerPx = metrics.font_size * innerS * cam.k;
+      if (innerPx >= INNER_PX) {
+        var d = diagrams[b.h];
+        if (!d) { load(b.h); return; }
+        d.used = frame;
+        var ig = el("g", { transform: "translate(" + i[0] + "," + i[1] + ") scale(" + (1 / i[4]) + ")", "class": "inner", opacity: fade(innerPx, INNER_PX, INNER_FULL_PX) }, g);
+        var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
+        d.data.paths.forEach(function (p) { drawPath(p, ig, innerPx >= TEXT_PX); });
+        d.data.boxes.forEach(function (c) { drawBox(c, ox2, oy2, innerS, ig, view, here); });
+      }
+    }
+  }
+
+  // Before its text is readable, a box large enough on screen shows its
+  // name at a fixed small size, cut to the box's width, like a map label.
+  function tinyLabel(b, g, s, opacity) {
+    var unit = s * cam.k;
+    var wpx = b.rect[2] * unit, hpx = b.rect[3] * unit;
+    if (wpx < 40 || hpx < LABEL_PX + 6) return;
+    var name = nameOf(b);
+    var maxChars = Math.floor((wpx - 8) / (LABEL_PX * metrics.char_width / metrics.font_size));
+    if (maxChars < 3) return;
+    if (name.length > maxChars) name = name.slice(0, maxChars - 1) + "…";
+    var lg = el("g", { "class": "tiny-label", opacity: opacity }, g);
+    el("rect", { x: 2 / unit, y: 2 / unit, width: (name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4) / unit, height: (LABEL_PX + 4) / unit }, lg);
+    var t = el("text", { x: 4 / unit, y: (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
+    t.textContent = name;
+  }
+
+  function drawLine(l, parent, box, path, wx, wy, s) {
+    var cls = "line " + l[4];
+    var t = el("text", { x: l[0], y: l[1], "class": cls }, parent);
+    t.textContent = l[3];
+    var member = l[6];
+    if (has(member)) {
+      t.setAttribute("data-element", member);
+      var pos = { x: wx + l[0] * s, y: wy + (l[1] - metrics.font_size) * s, w: l[2] * s, h: metrics.line_height * s };
+      if (!positions["e:" + member]) positions["e:" + member] = pos;
+      if (selected && selected.member === member) t.setAttribute("class", cls + " selected");
+    }
+    if (l[5]) el("title", {}, t).textContent = l[5];
+    t.__line = { member: member, box: box, path: path };
+  }
+
+  function drawPath(p, parent, labels) {
+    var pts = [];
+    for (var i = 0; i < p[4].length; i += 2) pts.push(p[4][i] + "," + p[4][i + 1]);
+    var kind = p[2];
+    var marker = { generalization: "m-triangle", realization: "m-triangle", dependency: "m-arrow", nesting: "m-nest" }[kind];
+    el("polyline", {
+      points: pts.join(" "),
+      "class": "edge " + kind + (p[3] ? " heuristic" : ""),
+      "marker-end": "url(#" + marker + ")"
+    }, parent);
+    if (p[5] && labels) {
+      var t = el("text", { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") }, parent);
+      t.textContent = p[5][3];
+      if (p[5][5] || p[3]) el("title", {}, t).textContent = (p[5][5] || p[5][3]) + (p[3] ? " (heuristic)" : "");
+    }
+  }
+
+  // ---- Loading diagrams ----
+
+  function load(h) {
+    if (diagrams[h] || loading[h] || failed[h]) return;
+    if (loadingCount >= MAX_LOADING) { if (queue.indexOf(h) < 0) queue.push(h); return; }
+    loading[h] = true;
+    loadingCount++;
+    var script = document.createElement("script");
+    script.src = "uml/d/" + h + ".js";
+    script.onload = function () { script.remove(); done(h); };
+    script.onerror = function () { script.remove(); failed[h] = true; done(h); };
+    document.head.appendChild(script);
+  }
+
+  function done(h) {
+    if (loading[h]) { delete loading[h]; loadingCount--; }
+    while (queue.length && loadingCount < MAX_LOADING) load(queue.shift());
+    render(false);
+    var waiters = waiting[h] || [];
+    delete waiting[h];
+    waiters.forEach(function (f) { f(); });
+  }
+
+  function received(h, d) {
+    if (!diagrams[h]) diagramCount++;
+    diagrams[h] = { data: d, used: frame };
+    if (keep()) renderPanel();
+  }
+
+  // Drops the diagrams used longest ago, never those drawn now.
+  function evict() {
+    if (diagramCount <= MAX_DIAGRAMS) return;
+    var old = Object.keys(diagrams).filter(function (h) { return diagrams[h].used < frame; });
+    old.sort(function (a, b) { return diagrams[a].used - diagrams[b].used; });
+    for (var i = 0; i < old.length && diagramCount > MAX_DIAGRAMS; i++) {
+      delete diagrams[old[i]];
+      diagramCount--;
+    }
+  }
+
+  var waiting = {};
+
+  function whenLoaded(h, f) {
+    if (diagrams[h]) { f(); return; }
+    if (failed[h]) { f(); return; }
+    (waiting[h] = waiting[h] || []).push(f);
+    load(h);
+  }
+
+  // ---- Finding boxes ----
+
+  // The world rect of the box at the end of a path of box files, once the
+  // diagrams along it are loaded.
+  function locate(path, cb) {
+    var i = 0;
+    var ox = 0, oy = 0, s = 1;
+    var boxes = data.roots;
+    function step() {
+      var b = null;
+      for (var j = 0; j < boxes.length; j++) if (boxes[j].h === path[i]) b = boxes[j];
+      if (!b) { cb(null); return; }
+      var r = b.rect;
+      var x = ox + r[0] * s, y = oy + r[1] * s;
+      if (i === path.length - 1) { cb({ box: b, x: x, y: y, w: r[2] * s, h: r[3] * s, s: s }); return; }
+      whenLoaded(b.h, function () {
+        var d = diagrams[b.h];
+        if (!d) { cb(null); return; }
+        ox = x + b.inner[0] * s; oy = y + b.inner[1] * s; s = s / b.inner[4];
+        boxes = d.data.boxes;
+        i++;
+        step();
+      });
+    }
+    step();
+  }
+
+  function flyTo(path, member, done) {
+    locate(path, function (found) {
+      if (!found) { if (done) done(false); return; }
+      var target = fitRect(found.x, found.y, found.w, found.h, 40);
+      // Zoom in far enough to read the box's text.
+      var readable = TEXT_FULL_PX / (metrics.font_size * found.s);
+      if (target.k < readable) {
+        var sz = size();
+        target = { k: readable, x: found.x + found.w / 2 - sz.w / 2 / readable, y: found.y + found.h / 2 - sz.h / 2 / readable };
+      }
+      select({ h: found.box.h, element: has(member) ? member : found.box.element, member: has(member) ? member : null, path: path });
+      animateTo(target, function () { if (done) done(true); });
+    });
+  }
+
+  // ---- Interaction ----
+
+  function interaction() {
+    var drag = null;
+    svg.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      var r = svg.getBoundingClientRect();
+      zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
+    }, { passive: false });
+    svg.addEventListener("pointerdown", function (e) {
+      drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
+      svg.setPointerCapture(e.pointerId);
+    });
+    svg.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      cam.x = drag.cx - dx / cam.k;
+      cam.y = drag.cy - dy / cam.k;
+      render(false);
+    });
+    svg.addEventListener("pointerup", function (e) {
+      var moved = drag && drag.moved;
+      drag = null;
+      if (!moved) click(e, false);
+    });
+    svg.addEventListener("dblclick", function (e) { click(e, true); });
+    document.getElementById("uml-fit").addEventListener("click", fit);
+    document.getElementById("uml-in").addEventListener("click", function () { var s = size(); zoomAt(s.w / 2, s.h / 2, 2); });
+    document.getElementById("uml-out").addEventListener("click", function () { var s = size(); zoomAt(s.w / 2, s.h / 2, 0.5); });
+    svg.addEventListener("keydown", function (e) {
+      var s = size();
+      if (e.key === "+" || e.key === "=") zoomAt(s.w / 2, s.h / 2, 1.5);
+      if (e.key === "-") zoomAt(s.w / 2, s.h / 2, 1 / 1.5);
+    });
+    svg.setAttribute("tabindex", "0");
+    panel.addEventListener("click", panelClick);
+  }
+
+  function click(e, zoom) {
+    var target = document.elementFromPoint(e.clientX, e.clientY);
+    var line = null, boxG = null;
+    for (var n = target; n && n !== svg; n = n.parentNode) {
+      if (!line && n.__line && has(n.__line.member)) line = n.__line;
+      if (n.__box) { boxG = n.__box; break; }
+    }
+    if (!boxG) { select(null); return; }
+    if (line) select({ h: boxG.box.h, element: line.member, member: line.member, path: boxG.path });
+    else select({ h: boxG.box.h, element: boxG.box.element, member: null, path: boxG.path });
+    if (zoom) flyTo(boxG.path, line ? line.member : null);
+  }
+
+  // ---- Selection and panel ----
+
+  function select(s) {
+    selected = s;
+    kept = { element: null, name: null, mermaid: null, crumbs: [] };
+    if (s) kept.crumbs = s.path.map(function (h) { var b = boxOf(h); return b ? nameOf(b) : null; });
+    keep();
+    draw();
+    renderPanel();
+  }
+
+  function center(p) { return { x: p.x + p.w / 2, y: p.y + p.h / 2 }; }
+
+  // Links of the selected element to elements drawn now, as lines.
+  function drawSelection() {
+    while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
+    overlay.setAttribute("transform", "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")");
+    if (!selected || !has(selected.element)) return;
+    var e = kept.element;
+    var from = positions["e:" + selected.element];
+    if (!e || !from) return;
+    e.links.forEach(function (l) {
+      var to = positions["e:" + l[1]];
+      if (!to) return;
+      var a = center(from), b = center(to);
+      el("line", {
+        x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+        "class": "xref " + l[0] + (l[3] ? " heuristic" : ""),
+        "stroke-width": 2 / cam.k
+      }, overlay);
+    });
+  }
+
+  function value(v) {
+    if (v === null) return "";
+    if (Array.isArray(v)) return v.map(value).join(", ");
+    if (typeof v === "object") {
+      if (v.type && v.values) {
+        var args = Object.keys(v.values).map(function (k) { return k + "=" + value(v.values[k]); });
+        return "@" + v.type.split(".").pop() + (args.length ? "(" + args.join(", ") + ")" : "");
+      }
+      if (v.enum) return v.enum.split(".").pop() + "." + v.constant;
+      if (v["class"]) return v["class"] + ".class";
+      if (v.name && v.type) return v.name + ": " + v.type.split(".").pop();
+      return Object.keys(v).sort().map(function (k) { return k + ": " + value(v[k]); }).join("; ");
+    }
+    return String(v);
+  }
+
+  var locations = [];
+
+  function jump(name, location) {
+    locations.push(location);
+    return '<a class="jump" data-location="' + (locations.length - 1) + '">' + escapeHtml(name) + "</a>";
+  }
+
+  function renderPanel() {
+    locations = [];
+    if (!selected) { panel.innerHTML = panel.dataset.hint || panel.innerHTML; return; }
+    if (!panel.dataset.hint) panel.dataset.hint = panel.innerHTML;
+    var html = "";
+    var e = kept.element;
+    if (e) {
+      html += "<h2>" + escapeHtml(e.name) + '</h2><div class="type">' + escapeHtml(e.type) +
+        (e.layers.length ? " · " + e.layers.map(escapeHtml).join(", ") : "") + "</div>";
+      html += '<div class="key">' + escapeHtml(e.key) + "</div>";
+    } else {
+      html += "<h2>" + escapeHtml(kept.name || "") + "</h2>";
+    }
+
+    var crumbs = selected.path.slice(0, has(selected.member) ? selected.path.length : -1);
+    if (crumbs.length) {
+      html += "<h3>Inside</h3>" + crumbs.map(function (h, i) {
+        return jump(kept.crumbs[i] || "…", [selected.path.slice(0, i + 1), null]);
+      }).join(" › ");
+    }
+
+    if (e) {
+      var keys = Object.keys(e.attributes).sort().filter(function (k) {
+        var v = e.attributes[k];
+        return v !== null && v !== "" && !(Array.isArray(v) && v.length === 0);
+      });
+      if (keys.length) {
+        html += "<h3>Details</h3><dl>";
+        keys.forEach(function (k) {
+          html += "<dt>" + escapeHtml(k) + "</dt><dd>" + escapeHtml(value(e.attributes[k])) + "</dd>";
+        });
+        html += "</dl>";
+      }
+      html += linkList("Links out", e.links, "out");
+      html += linkList("Links in", e.links, "in");
+    }
+
+    var mermaid = kept.mermaid;
+    if (mermaid) {
+      html += '<h3>Mermaid</h3><button type="button" class="mermaid-toggle">Show Mermaid</button> ' +
+        '<button type="button" class="mermaid-copy">Copy</button>' +
+        '<pre class="mermaid-text" hidden>' + escapeHtml(mermaid) + "</pre>";
+    }
+    panel.innerHTML = html;
+  }
+
+  // Names and places of linked elements come from the search index, which
+  // is loaded the first time a link list is shown.
+  function linkList(title, links, dir) {
+    var list = links.filter(function (l) { return l[0] === dir; });
+    if (!list.length) return "";
+    var head = "<h3>" + title + " (" + list.length + ")</h3>";
+    if (!searchIndex) { loadSearch(); return head + '<p class="hint">Loading…</p>'; }
+    var html = head + "<ul>";
+    list.slice(0, 200).forEach(function (l) {
+      var e = searchIndex.entries[l[1]];
+      html += "<li>" + escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(e[0], place(l[1])) +
+        ' <span class="type">' + escapeHtml(e[1]) + "</span></li>";
+    });
+    return html + "</ul>";
+  }
+
+  // [box path, member element or null] of an element number.
+  function place(n) {
+    var e = searchIndex.entries[n];
+    return [searchIndex.paths[e[3]], e[4] ? n : null];
+  }
+
+  function panelClick(e) {
+    var a = e.target.closest("a.jump");
+    if (a) {
+      var loc = locations[Number(a.dataset.location)];
+      if (loc) flyTo(loc[0], loc[1]);
+      return;
+    }
+    var pre = panel.querySelector(".mermaid-text");
+    if (e.target.closest(".mermaid-toggle") && pre) {
+      pre.hidden = !pre.hidden;
+      e.target.textContent = pre.hidden ? "Show Mermaid" : "Hide Mermaid";
+    }
+    if (e.target.closest(".mermaid-copy") && pre) copy(pre.textContent, e.target);
+  }
+
+  function copy(text, button) {
+    function ok() { button.textContent = "Copied"; setTimeout(function () { button.textContent = "Copy"; }, 1500); }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(ok, function () { fallbackCopy(text) && ok(); });
+    } else if (fallbackCopy(text)) ok();
+  }
+
+  function fallbackCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+    area.remove();
+    return ok;
+  }
+
+  // ---- Layers ----
+
+  function layersControl() {
+    var box = document.getElementById("uml-layers");
+    data.layers.forEach(function (name) {
+      shownLayers[name] = true;
+      var label = document.createElement("label");
+      var input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = name;
+      input.checked = true;
+      input.addEventListener("change", function () { shownLayers[name] = input.checked; render(true); });
+      label.appendChild(input);
+      label.appendChild(document.createTextNode(" " + name));
+      box.appendChild(label);
+    });
+    if (!data.layers.length) box.hidden = true;
+  }
+
+  // ---- Search ----
+
+  var searchInput, searchResults, searchLoading = false;
+
+  function searchControl() {
+    searchInput = document.getElementById("uml-search");
+    searchResults = document.getElementById("uml-results");
+    searchInput.addEventListener("focus", loadSearch);
+    searchInput.addEventListener("input", function () { loadSearch(); runSearch(); });
+    searchResults.addEventListener("click", pick);
+    searchResults.addEventListener("keydown", function (e) { if (e.key === "Enter") pick(e); });
+  }
+
+  function loadSearch() {
+    if (searchIndex || searchLoading) return;
+    searchLoading = true;
+    var script = document.createElement("script");
+    script.src = "uml/search.js";
+    script.onload = function () { script.remove(); };
+    document.head.appendChild(script);
+  }
+
+  var hits = [];
+
+  function searchLoaded() {
+    runSearch();
+    if (selected) renderPanel();
+  }
+
+  function runSearch() {
+    if (!searchInput) return;
+    var q = searchInput.value.trim().toLowerCase();
+    if (q.length < 2 || !searchIndex) { searchResults.hidden = true; return; }
+    // Exact names first, then names that start with the query, then names
+    // that contain it, then keys that contain it; each in index order.
+    var ranks = [[], [], [], []];
+    var entries = searchIndex.entries;
+    for (var i = 0; i < entries.length && ranks[0].length < MAX_HITS; i++) {
+      var s = entries[i];
+      var name = s[0].toLowerCase();
+      var at = name.indexOf(q);
+      var rank = at === 0 ? (name.length === q.length ? 0 : 1) : at > 0 ? 2 : s[2].toLowerCase().indexOf(q) >= 0 ? 3 : -1;
+      if (rank >= 0 && ranks[rank].length < MAX_HITS) ranks[rank].push(i);
+    }
+    hits = ranks[0].concat(ranks[1], ranks[2], ranks[3]).slice(0, MAX_HITS);
+    searchResults.innerHTML = hits.map(function (n, i) {
+      var s = entries[n];
+      return '<li tabindex="0" data-hit="' + i + '">' + escapeHtml(s[0]) + ' <span class="type">' + escapeHtml(s[1]) + "</span></li>";
+    }).join("");
+    searchResults.hidden = hits.length === 0;
+  }
+
+  function pick(e) {
+    var li = e.target.closest("li");
+    if (!li) return;
+    searchResults.hidden = true;
+    var p = place(hits[Number(li.dataset.hit)]);
+    flyTo(p[0], p[1]);
+  }
+
+  // ---- Views ----
+
+  var tiles = null;
+
+  function viewSwitch() {
+    var buttons = document.querySelectorAll("#views button");
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () { show(b.dataset.view); });
+    });
+    if (location.hash === "#tiles") show("tiles");
+  }
+
+  function show(view) {
+    document.querySelectorAll("[data-view]").forEach(function (n) {
+      if (n.tagName === "BUTTON") n.setAttribute("aria-pressed", String(n.dataset.view === view));
+      else n.hidden = n.dataset.view !== view;
+    });
+    if (view === "tiles") {
+      if (location.hash !== "#tiles") history.replaceState(null, "", "#tiles");
+      if (!tiles) startTiles();
+      else if (tiles.invalidateSize) tiles.invalidateSize();
+    } else {
+      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+      render(true);
+    }
+  }
+
+  function startTiles() {
+    tiles = "starting";
+    var css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "assets/leaflet/leaflet.css";
+    document.head.appendChild(css);
+    var scripts = ["assets/leaflet/leaflet.js", "data.js", "assets/map.js"];
+    (function next() {
+      if (!scripts.length) { tiles = window.SDM_TILES.start(); return; }
+      var s = document.createElement("script");
+      s.src = scripts.shift();
+      s.onload = next;
+      document.head.appendChild(s);
+    })();
+  }
+})();

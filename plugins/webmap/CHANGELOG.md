@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- UML view, the new default: the map as nested UML diagrams that reveal
+  more detail the further you zoom in, with layers, search, a details panel
+  with links, and the Mermaid text of each diagram. Inner diagrams are
+  separate files loaded on demand, at most 200 are kept in memory, and only
+  what is in view is drawn, so large maps stay fast.
+- The tile view stays available through a switch and loads only when used.
+- Browser tests (Playwright, test-only) that check the UML view renders
+  cleanly, including a map of 20,000 classes.
+
 - Output `webmap`: a static, offline web page that shows the map like a
   geographic map, with zoom levels from the artifact down to methods, layers
   to show and hide, search, and a details panel with links.

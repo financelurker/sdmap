@@ -1,0 +1,237 @@
+// SPDX-FileCopyrightText: 2026 financelurker
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Opens each map in SDM_BROWSER_MAPS and checks that the UML view draws it
+// cleanly at every zoom level: no script errors, text inside its boxes,
+// boxes apart from each other, inner diagrams inside their parents. Some
+// maps get extra checks by name:
+//
+//   * sample-app: search, details, Mermaid text and the switch to tiles
+//   * hostile: names that try to break out of HTML, SVG or JavaScript
+//   * large: the page keeps only a bounded part of a huge map in memory
+//
+// Screenshots of every step go to SDM_BROWSER_SCREENSHOTS.
+
+const fs = require("fs");
+const path = require("path");
+const { test, expect } = require("@playwright/test");
+const { renderProblems } = require("./checks.js");
+
+const mapsDir = process.env.SDM_BROWSER_MAPS;
+const shotsDir = process.env.SDM_BROWSER_SCREENSHOTS || path.join(__dirname, "test-results", "screenshots");
+
+if (!mapsDir) throw new Error("set SDM_BROWSER_MAPS to the directory of the built maps");
+
+const maps = fs
+  .readdirSync(mapsDir)
+  .filter((name) => fs.existsSync(path.join(mapsDir, name, "index.html")))
+  .sort();
+
+if (maps.length === 0) throw new Error("no maps in " + mapsDir);
+
+// The limits the large map must stay under (see uml.js).
+const MAX_DIAGRAMS = 200;
+const MAX_LOADING = 6;
+const MAX_BOXES = 4000;
+const MAX_SVG_NODES = 20000;
+
+async function open(page, name) {
+  const errors = [];
+  page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") errors.push(m.type() + ": " + m.text()); });
+  page.on("pageerror", (e) => errors.push("page error: " + e.message));
+  page.on("dialog", (d) => { errors.push("dialog: " + d.message()); d.dismiss(); });
+  await page.goto("file://" + path.join(path.resolve(mapsDir), name, "index.html"));
+  await page.waitForFunction(() => window.SDM_UML && SDM_UML.stats().frame > 0);
+  await settle(page);
+  return errors;
+}
+
+// Waits until no diagram is loading and the last frame is drawn.
+async function settle(page) {
+  await page.waitForFunction(() => SDM_UML.stats().loading === 0, null, { timeout: 60000 });
+  await page.waitForTimeout(150);
+  await page.waitForFunction(() => SDM_UML.stats().loading === 0, null, { timeout: 60000 });
+}
+
+async function shot(page, name, step) {
+  fs.mkdirSync(shotsDir, { recursive: true });
+  await page.screenshot({ path: path.join(shotsDir, name + "-" + step + ".png") });
+}
+
+async function expectClean(page, where) {
+  const problems = await page.evaluate(renderProblems, 20);
+  expect(problems, where).toEqual([]);
+}
+
+async function loadSearch(page) {
+  await page.evaluate(() => SDM_UML.loadSearch());
+  await page.waitForFunction(() => SDM_UML.searchIndex() !== null);
+  return page.evaluate(() => SDM_UML.searchIndex().entries.length);
+}
+
+// Flies to element n (its number in the search index), as a search hit does.
+async function flyTo(page, n) {
+  const found = await page.evaluate((n) => new Promise((done) => {
+    const place = SDM_UML.place(n);
+    SDM_UML.flyTo(place[0], place[1], done);
+  }), n);
+  await settle(page);
+  return found;
+}
+
+// Elements spread over the whole index, the same ones every run.
+function sample(count, size) {
+  const step = Math.max(1, Math.floor(size / count));
+  const picks = [];
+  for (let i = 0; i < size && picks.length < count; i += step) picks.push(i);
+  return picks;
+}
+
+for (const name of maps) {
+  test.describe(name, () => {
+    test("renders cleanly at every zoom level", async ({ page }) => {
+      const errors = await open(page, name);
+      await shot(page, name, "0-fit");
+      await expectClean(page, "fit");
+
+      // Zoom into the middle of the world step by step.
+      const start = await page.evaluate(() => SDM_UML.stats().camera);
+      const size = page.viewportSize();
+      const cx = start.x + size.width / 2 / start.k;
+      const cy = start.y + size.height / 2 / start.k;
+      for (let step = 1; step <= 6; step++) {
+        const k = start.k * Math.pow(4, step);
+        await page.evaluate(([x, y, k]) => SDM_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
+        await settle(page);
+        await expectClean(page, "zoom step " + step);
+      }
+
+      // Fly to elements all over the map, as a search would.
+      const count = await loadSearch(page);
+      let i = 0;
+      for (const n of sample(25, count)) {
+        expect(await flyTo(page, n), "fly to element " + n).toBe(true);
+        await expectClean(page, "element " + n);
+        if (i++ % 5 === 0) await shot(page, name, "1-element-" + n);
+      }
+      expect(errors).toEqual([]);
+    });
+  });
+}
+
+test.describe("sample-app", () => {
+  test.skip(!maps.includes("sample-app"), "no sample-app map");
+
+  test("searches, shows details and Mermaid text, switches to tiles", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+
+    await page.fill("#uml-search", "findById");
+    await page.locator("#uml-results li").first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("findById(long)");
+    await expect(page.locator("#uml text.selected")).toHaveCount(1);
+    await expectClean(page, "method selected");
+    await shot(page, "sample-app", "2-method");
+
+    // A package: its diagram comes with Mermaid text.
+    await page.fill("#uml-search", "org.sdm.sample.owner");
+    await page.locator("#uml-results li").first().click();
+    await settle(page);
+    await page.locator("#uml-panel .mermaid-toggle").click();
+    await expect(page.locator("#uml-panel .mermaid-text")).toBeVisible();
+    await expect(page.locator("#uml-panel .mermaid-text")).toContainText("classDiagram");
+    await shot(page, "sample-app", "3-mermaid");
+
+    // Links in the panel jump to the other end.
+    const link = page.locator("#uml-panel a.jump").first();
+    if (await link.count() > 0) {
+      await link.click();
+      await settle(page);
+      await expectClean(page, "after jump");
+    }
+
+    // Hiding a layer hides its boxes.
+    const before = await page.evaluate(() => SDM_UML.stats().boxes);
+    const java = page.locator("#uml-layers input[value=java]");
+    await java.uncheck();
+    await settle(page);
+    expect(await page.evaluate(() => SDM_UML.stats().boxes)).toBeLessThan(before);
+    await java.check();
+    await settle(page);
+
+    await page.click("#views button[data-view=tiles]");
+    await expect(page.locator("#map.leaflet-container")).toBeVisible();
+    await expect(page.locator("#uml-view")).toBeHidden();
+    await shot(page, "sample-app", "4-tiles");
+    await page.click("#views button[data-view=uml]");
+    await expect(page.locator("#uml-view")).toBeVisible();
+    await settle(page);
+    await expectClean(page, "back from tiles");
+
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("hostile", () => {
+  test.skip(!maps.includes("hostile"), "no hostile map");
+
+  test("shows hostile names as text", async ({ page }) => {
+    const errors = await open(page, "hostile");
+    await expect(page.locator("#title")).toHaveText("<script>alert(1)</script> & \"co\"");
+
+    const count = await loadSearch(page);
+    for (let n = 0; n < count; n++) {
+      await flyTo(page, n);
+      const name = await page.evaluate((n) => SDM_UML.searchIndex().entries[n][0], n);
+      await expect(page.locator("#uml-panel h2")).toHaveText(name);
+    }
+    await shot(page, "hostile", "2-last");
+
+    // Nothing in the names became markup.
+    expect(await page.locator("img, foreignObject, #uml script, .panel script, iframe").count()).toBe(0);
+    expect(await page.evaluate(() => document.querySelectorAll("script").length)).toBeLessThanOrEqual(3);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("large", () => {
+  test.skip(!maps.includes("large"), "no large map");
+
+  test("keeps only a bounded part of a huge map", async ({ page }) => {
+    const errors = await open(page, "large");
+    const nodes = () => page.evaluate(() => document.querySelectorAll("#uml *").length);
+
+    // The start shows the outer boxes and loads nothing else.
+    expect(await page.evaluate(() => SDM_UML.stats().diagrams)).toBeLessThanOrEqual(1);
+    expect(await nodes()).toBeLessThan(200);
+
+    const count = await loadSearch(page);
+    let most = { diagrams: 0, loading: 0, boxes: 0, nodes: 0 };
+    let i = 0;
+    for (const n of sample(300, count)) {
+      // Do not wait for each flight to settle: the reader keeps searching.
+      await page.evaluate((n) => { const p = SDM_UML.place(n); SDM_UML.flyTo(p[0], p[1]); }, n);
+      await page.waitForTimeout(20);
+      const s = await page.evaluate(() => SDM_UML.stats());
+      most = {
+        diagrams: Math.max(most.diagrams, s.diagrams),
+        loading: Math.max(most.loading, s.loading),
+        boxes: Math.max(most.boxes, s.boxes),
+        nodes: Math.max(most.nodes, await nodes())
+      };
+      if (i++ % 60 === 0) {
+        await settle(page);
+        await expectClean(page, "large, element " + n);
+        await shot(page, "large", "1-element-" + n);
+      }
+    }
+    await settle(page);
+    console.log("large map, most at once: " + JSON.stringify(most));
+
+    expect(most.diagrams).toBeLessThanOrEqual(MAX_DIAGRAMS);
+    expect(most.loading).toBeLessThanOrEqual(MAX_LOADING);
+    expect(most.boxes).toBeLessThanOrEqual(MAX_BOXES);
+    expect(most.nodes).toBeLessThanOrEqual(MAX_SVG_NODES);
+    expect(errors).toEqual([]);
+  });
+});

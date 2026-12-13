@@ -1,0 +1,145 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmWebmap.UmlTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmSdk.{Element, Link}
+
+  defp public(e), do: %{e | visibility: "public"}
+
+  defp input do
+    artifact = public(Element.new("artifact", "s", "artifact", name: "app 1.0"))
+    pkg = public(Element.new("package", "s", "com.x", parent: artifact.id, layers: ["java"]))
+
+    classes =
+      for name <- ["A", "B", "C"] do
+        public(
+          Element.new("class", "s", "com.x." <> name,
+            name: name,
+            parent: pkg.id,
+            layers: ["java"],
+            attributes: %{"kind" => "class", "strings" => ["hidden"]}
+          )
+        )
+      end
+
+    [a, b, c] = classes
+
+    run =
+      public(
+        Element.new("method", "s", "com.x.A#run()V",
+          name: "run()",
+          parent: a.id,
+          layers: ["java"]
+        )
+      )
+
+    lib =
+      public(
+        Element.new("library", "s", "pkg:maven/g/a@1", parent: artifact.id, layers: ["libraries"])
+      )
+
+    %SdmSdk.Output.Input{
+      name: "Demo",
+      sources: [%{id: "s", type: "jar", mode: :pinned, snapshot: String.duplicate("a", 64)}],
+      elements: Enum.sort_by([artifact, pkg, run, lib | classes], & &1.id),
+      links:
+        Enum.sort_by(
+          [
+            Link.new("references", run.id, b.id),
+            Link.new("extends", c.id, a.id),
+            Link.new("references", a.id, lib.id)
+          ],
+          &Link.sort_key/1
+        ),
+      visibility_levels: ["public"]
+    }
+  end
+
+  defp files(input) do
+    input
+    |> SdmWebmap.Uml.files(SdmWebmap.Data.shown_attributes())
+    |> Enum.map(fn {path, content} -> {path, IO.iodata_to_binary(content)} end)
+  end
+
+  # Each file calls one function of SDM_UML with JSON arguments.
+  defp call(content) do
+    [_, function, args] = Regex.run(~r/\ASDM_UML\.(\w+)\((.*)\);\n\z/s, content)
+    {function, JSON.decode!("[" <> args <> "]")}
+  end
+
+  test "writes the start file, the search index and one file per inner diagram" do
+    files = files(input())
+    paths = Enum.map(files, &elem(&1, 0))
+    assert ["uml/map.js", "uml/search.js" | chunks] = paths
+    assert chunks == Enum.sort(chunks)
+    assert Enum.all?(chunks, &(&1 =~ ~r"\Auml/d/[0-9a-f]{20}\.js\z"))
+
+    {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
+    assert map["name"] == "Demo"
+    assert map["layers"] == ["java", "libraries"]
+
+    diagrams =
+      for {"uml/d/" <> _ = path, content} <- files, into: %{} do
+        {"diagram", [h, d]} = call(content)
+        assert path == "uml/d/#{h}.js"
+        {h, d}
+      end
+
+    # Every box with an inner diagram has its file, and every file belongs
+    # to such a box.
+    all = map["roots"] ++ Enum.flat_map(Map.values(diagrams), & &1["boxes"])
+    with_inner = for b <- all, b["inner"] != nil, do: b["h"]
+    assert Enum.sort(with_inner) == Enum.sort(Map.keys(diagrams))
+  end
+
+  test "numbers elements by their place in the search index" do
+    files = files(input())
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    entries = search["entries"]
+    names = Enum.map(entries, &Enum.at(&1, 0))
+    assert names == Enum.sort(names)
+
+    elements =
+      for {"uml/" <> _, content} <- files,
+          {_, args} = call(content),
+          arg <- args,
+          is_map(arg),
+          {n, e} <- Map.get(arg, "elements", %{}),
+          into: %{},
+          do: {String.to_integer(n), e}
+
+    for {n, e} <- elements do
+      [name, type, key, path, _member] = Enum.at(entries, n)
+      assert {name, type, key} == {e["name"], e["type"], e["key"]}
+      assert Enum.at(search["paths"], path) != nil
+
+      for [dir, other, _type, _heuristic] <- e["links"] do
+        assert dir in ["out", "in"]
+        assert other in 0..(length(entries) - 1)
+      end
+    end
+
+    # Attributes not meant for display stay out.
+    a = Enum.find(Map.values(elements), &(&1["name"] == "A"))
+    assert a["attributes"] == %{"kind" => "class"}
+  end
+
+  test "rendering twice gives the same bytes" do
+    assert files(input()) == files(input())
+  end
+
+  property "the files do not depend on the order of elements and links" do
+    base = input()
+    expected = files(base)
+
+    check all(seed <- integer(), max_runs: 20) do
+      shuffle = fn list -> Enum.sort_by(list, &:erlang.phash2({&1, seed})) end
+
+      assert files(%{base | elements: shuffle.(base.elements), links: shuffle.(base.links)}) ==
+               expected
+    end
+  end
+end

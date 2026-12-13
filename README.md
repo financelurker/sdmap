@@ -16,9 +16,11 @@ The build is offline and deterministic: the same snapshot, configuration and
 SDM version always produce byte-identical output.
 
 **Status:** early development. The first technical slice works end to end: a
-built Java JAR is analyzed statically and rendered as an offline web map that
-you navigate like a geographic map, zooming from the artifact over its areas
-and packages down to classes and methods, with layers you can show and hide.
+built Java JAR is analyzed statically and rendered as an offline web map of
+nested UML diagrams: you zoom from the component diagram of the artifact over
+its package diagram down to the classes of each package and their members,
+with layers you can show and hide. A tile view of the same map stays
+available.
 
 ## Getting started
 
