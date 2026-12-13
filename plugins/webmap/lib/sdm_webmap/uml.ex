@@ -34,6 +34,14 @@ defmodule SdmWebmap.Uml do
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmSdk.Output.Input.t(), [String.t()]) :: [{String.t(), iodata()}]
   def files(input, shown_attributes) do
+    # The code as it is, without components (such as Spring beans); the
+    # other views of the map follow with a view selector.
+    layers = input.elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+
+    {elements, links} =
+      SdmUml.view(input.elements, input.links, %{name: "code", layers: layers, shadow: false})
+
+    input = %{input | elements: elements, links: links}
     roots = SdmUml.diagrams(input.elements, input.links)
     layout = Layout.layout(roots)
     mermaid = roots |> SdmUml.mermaid() |> Map.new(&{&1.node, &1.text})

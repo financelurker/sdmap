@@ -11,7 +11,8 @@ plugin: it has no connector, analyzer or output of its own.
 
 | Module | Does |
 |---|---|
-| `SdmUml.Build` | Turns a map's elements and links into nested diagrams: a component per artifact with its HTTP API, code, database, configuration, templates, jobs, files and libraries; a package diagram of the code; a class diagram per package |
+| `SdmUml.View` | Projects the map onto a view: the layers it selects, and, with shadowing, components (such as Spring beans) in place of the classes they represent, with the links of those classes moved to them |
+| `SdmUml.Build` | Turns a map's elements and links into nested diagrams: a component per artifact with its HTTP API, components framed by stereotype (Web, Services, Persistence, Setup, Components), code, database, configuration, templates, jobs, files and libraries; a package diagram of the code; a class diagram per package |
 | `SdmUml.Node`, `SdmUml.Member`, `SdmUml.Edge` | The diagram model: boxes that nest, their attributes and operations, and the relationships between siblings |
 | `SdmUml.Layout` | Lays out the nested diagrams in integer units: each inner diagram drawn at 1/4 of the size of the box around it, boxes in layers with edges routed around them (a package diagram of more than 40 packages as a nearly square grid by dependency layer, its edges kept as relations of each box instead of routed), text measured in monospace columns and shortened with "…" where it does not fit |
 | `SdmUml.Layout.Box`, `SdmUml.Layout.Line`, `SdmUml.Layout.Path` | The laid-out boxes, lines of text and edges that outputs draw |

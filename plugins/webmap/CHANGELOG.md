@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The UML view shows the view `code` (classes as they are); a selector for
+  the other views follows.
 - Sequence diagrams in the details panel of an HTTP endpoint, a scheduled
   job or a calling method: one level of calls at first, each call opens and
   closes, with lambda bodies inlined, recursion marked, at most 500

@@ -19,9 +19,18 @@ defmodule SdmMermaidTest do
     }
   end
 
+  # The sample app with the default views a core derives for it.
   defp sample do
-    {elements, links} = SdmUml.TestHelper.sample_app()
-    input(elements, links)
+    {elements, links} = SdmUml.TestHelper.sample_app(:raw)
+    layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+
+    %{
+      input(elements, links)
+      | views: [
+          %{name: "code", layers: layers, shadow: false},
+          %{name: "spring", layers: layers, shadow: true}
+        ]
+    }
   end
 
   defp render(input, options \\ %{}) do
@@ -43,19 +52,50 @@ defmodule SdmMermaidTest do
     [{"README.md", readme} | files] = render(sample())
     texts = Enum.map(files, &elem(&1, 1))
 
-    %{elements: elements, links: links} = sample()
+    %{elements: elements, links: links, views: views} = sample()
 
-    assert length(files) ==
-             length(SdmUml.mermaid(SdmUml.diagrams(elements, links))) +
-               length(SdmUml.sequences(elements, links, 1))
+    per_view =
+      for v <- views do
+        {e, l} = SdmUml.view(elements, links, v)
+        length(SdmUml.mermaid(SdmUml.diagrams(e, l)))
+      end
+
+    assert length(files) == Enum.sum(per_view) + length(SdmUml.sequences(elements, links, 1))
 
     assert Enum.sort(blocks(readme)) == Enum.sort(texts)
     assert Enum.map(files, &elem(&1, 0)) == Enum.sort(Enum.map(files, &elem(&1, 0)))
 
     for {path, _} <- files do
-      assert path =~ ~r"\Adiagrams/([a-z0-9]+(-[a-z0-9]+)*-)?[0-9a-f]{12}\.mmd\z"
+      assert path =~
+               ~r"\Adiagrams/((code|spring)/)?([a-z0-9]+(-[a-z0-9]+)*-)?[0-9a-f]{12}\.mmd\z"
+
       assert readme =~ "](#{path})"
     end
+  end
+
+  test "draws each view on its own, and only the views asked for" do
+    [{"README.md", readme} | files] = render(sample())
+    assert readme =~ "## spring › sample-app 0.1.0 › Services"
+    refute readme =~ "## code › sample-app 0.1.0 › Services"
+    assert Enum.any?(files, fn {path, _} -> String.starts_with?(path, "diagrams/spring/") end)
+
+    [{"README.md", only} | files] = render(sample(), %{"views" => ["spring"]})
+    refute only =~ "## code"
+    refute only =~ "## spring"
+    assert only =~ "## sample-app 0.1.0 › Services"
+    refute Enum.any?(files, fn {path, _} -> String.starts_with?(path, "diagrams/spring/") end)
+
+    assert {:error, %{code: :unknown_view}} = SdmMermaid.render(sample(), %{"views" => ["ops"]})
+    assert SdmMermaid.validate_options(%{"views" => []}) != :ok
+    assert SdmMermaid.validate_options(%{"views" => ["code", "code"]}) != :ok
+    assert SdmMermaid.validate_options(%{"views" => ["spring"]}) == :ok
+  end
+
+  test "without views from the core, draws the code as it is" do
+    %{elements: elements, links: links} = sample()
+    [{"README.md", readme} | _] = render(input(elements, links))
+    refute readme =~ "Services"
+    refute readme =~ "## code"
   end
 
   test "rendering twice gives the same bytes" do

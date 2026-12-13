@@ -20,8 +20,11 @@ defmodule SdmUml.Build do
     * **Libraries**: a package of «library» nodes
     * **Other**: elements of types this module does not know
 
-  Components (such as Spring beans) represent classes that the Code group
-  already shows, so they are left out here.
+    * **Web**, **Services**, **Persistence**, **Setup**, **Components**:
+      the map's components (such as Spring beans), framed by their
+      stereotypes (`controller`, `service`, `repository`, `configuration`
+      and similar words; anything else under Components). They appear
+      where a view shows them (see `SdmUml.View`).
 
   Only groups that have content appear. Relationships come from the map's
   links and from classes' super classes and interfaces. A link is drawn in
@@ -74,17 +77,21 @@ defmodule SdmUml.Build do
     of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
     base = artifact.id
 
-    groups = [
-      api(base, of.("http_endpoint")),
-      code(base, of.("package"), children),
-      database(base, of.("db_table")),
-      configuration(base, of.("config_property")),
-      folders(base <> "/templates", "Templates", of.("template"), "templates/", :template),
-      jobs(base, of.("scheduled_job")),
-      folders(base <> "/files", "Files", of.("resource_file"), "", :file),
-      libraries(base, of.("library")),
-      other(base, Enum.reject(kids, &(&1.type in known_types())))
-    ]
+    groups =
+      [
+        api(base, of.("http_endpoint"))
+      ] ++
+        components(base, of.("component")) ++
+        [
+          code(base, of.("package"), children),
+          database(base, of.("db_table")),
+          configuration(base, of.("config_property")),
+          folders(base <> "/templates", "Templates", of.("template"), "templates/", :template),
+          jobs(base, of.("scheduled_job")),
+          folders(base <> "/files", "Files", of.("resource_file"), "", :file),
+          libraries(base, of.("library")),
+          other(base, Enum.reject(kids, &(&1.type in known_types())))
+        ]
 
     %Node{
       id: artifact.id,
@@ -160,6 +167,52 @@ defmodule SdmUml.Build do
       operations: ops,
       layers: layers_of(endpoints)
     }
+  end
+
+  ## Components
+
+  # Frames of components by stereotype: the first frame that names one of
+  # a component's stereotypes holds it, the last one all others. The words
+  # are those frameworks commonly use; no framework is named.
+  @frames [
+    {"web", "Web", ~w(controller rest_controller controller_advice)},
+    {"services", "Services", ~w(service)},
+    {"persistence", "Persistence", ~w(repository)},
+    {"setup", "Setup", ~w(application configuration configuration_properties)},
+    {"components", "Components", nil}
+  ]
+
+  defp components(_base, []), do: []
+
+  defp components(base, components) do
+    framed =
+      Enum.group_by(components, fn c ->
+        stereotypes = Map.get(c.attributes, "stereotypes", [])
+
+        Enum.find_value(@frames, fn {key, _, words} ->
+          (words == nil or Enum.any?(stereotypes, &(&1 in words))) && key
+        end)
+      end)
+
+    for {key, name, _} <- @frames, members = Map.get(framed, key, []), members != [] do
+      nodes =
+        for c <- Enum.sort_by(members, &{&1.name, &1.id}) do
+          %Node{
+            id: c.id,
+            element: c.id,
+            kind: :class,
+            name: c.name,
+            stereotypes:
+              c.attributes
+              |> Map.get("stereotypes", [])
+              |> List.wrap()
+              |> Enum.filter(&is_binary/1),
+            layers: c.layers
+          }
+        end
+
+      group(base <> "/components/" <> key, name, :package, nodes, [])
+    end
   end
 
   ## Code
