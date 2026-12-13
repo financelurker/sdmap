@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm diagnose map [--output PATH] [--seed N]... [--steps N] [--slowdown N]
+  [--browser PATH]`: drives a headless Chromium, Chrome or Edge through the
+  UML view of the built web map along repeatable random paths and prints
+  frame times. The output holds only numbers and step names, so it can be
+  shared from confidential projects. With Bash completion. The container
+  image gets Chromium with `--build-arg BROWSER=chromium`.
 - `sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]`: prints
   the Mermaid sequence diagram of one entry point or method, built offline
   from the snapshot, without writing outputs; with Bash completion.

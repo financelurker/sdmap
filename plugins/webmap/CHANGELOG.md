@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmWebmap.Fuzz`: measures how smoothly the UML view of a built map runs,
+  by driving a headless Chromium-based browser over the DevTools protocol
+  (through a pipe, without a network port and without new dependencies)
+  along repeatable random paths of zoom, pinch, pan, jumps, layer switches
+  and Fit. Its report holds only numbers and step names. It replaces the
+  Playwright script `test/browser/fuzz.js`.
+
 - Sequence diagrams in the details panel of an HTTP endpoint, a scheduled
   job or a calling method: one level of calls at first, each call opens and
   closes, with lambda bodies inlined, recursion marked, at most 500

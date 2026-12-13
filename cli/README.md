@@ -47,6 +47,11 @@ sdm run     [--config FILE] [--verbose]   acquire, then build
 sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose]
                                           print the Mermaid sequence diagram of an
                                           entry point (endpoint, job) or a method
+sdm diagnose map [--config FILE] [--output PATH] [--seed N]... [--steps N]
+                 [--slowdown N] [--browser PATH]
+                                          measure how smoothly the UML view of the
+                                          web map runs (needs Chromium, Chrome or
+                                          Edge); prints only numbers
 sdm update                                does nothing; see below
 sdm version                               print the version
 sdm help                                  print this help
@@ -78,6 +83,47 @@ restrictive visibility level the diagram may contain; it defaults to the
 least restrictive configured level (usually `public`), so nothing internal
 is shown by accident. An unknown entry lists the entry points there are. The
 same snapshot, configuration, entry and options give the same text.
+
+`diagnose map` measures how smoothly the UML view of the built web map runs.
+It starts a headless Chromium, Chrome or Edge, opens the `webmap` output of
+the configuration offline, and drives it along random but repeatable paths:
+zoom with the mouse wheel, pinch, pan, jump to search entries, switch layers
+and Fit. Then it prints, per path, how many animation frames were slower than
+34, 50 and 100 ms, and the ten slowest with the step and what was drawn:
+
+```text
+sdm diagnose map: HeadlessChrome/131.0.6778.85, CPU slowdown 4, 60 steps per seed
+map: 6900 search entries, 2 layers
+frame times depend on the machine: compare runs on the same machine, not absolute values
+
+seed 7: 4210 frames, slower than 34 ms: 12, 50 ms: 5, 100 ms: 0, slowest 83 ms, page errors: 0
+      83 ms  wheel in   zoom   3.1 doublings over Fit, boxes 113, edges 0, diagrams 13, loading 6
+      …
+```
+
+The output holds only numbers and step names: nothing of the map's content,
+no paths and no messages from the page, so it can be passed on from a
+confidential project. Nothing goes over the network and nothing is written
+but a temporary browser profile, which is removed afterwards.
+
+- Each `--seed` (1 to 4294967295) is one path; the same seed walks the same
+  path. Default: 7, 21 and 42.
+- `--steps` per path, 1 to 1000, default 60.
+- `--slowdown` slows the browser's CPU down, 1 (not at all) to 20, default 4,
+  so that stutters show on fast machines too.
+- `--output` picks the web map by its `path` in the configuration, if there
+  are several.
+- `--browser` is the browser's executable. Without it, `SDM_BROWSER`, else
+  the first of `chromium`, `chromium-browser`, `google-chrome`,
+  `google-chrome-stable`, `chrome`, `microsoft-edge` and `msedge` on the
+  `PATH`, else Chromium, Chrome or Edge in `/Applications` on macOS. In the
+  container image, build it with `--build-arg BROWSER=chromium`.
+
+It needs a POSIX shell (Linux or macOS). The browser keeps its sandbox,
+except as root or inside a container, where Chromium cannot start with it.
+Frame times depend on the machine and the browser draws without a GPU in a
+container, so compare runs on the same machine rather than absolute values.
+A path that fails (for example a timeout) is reported and the exit code is 1.
 
 `update` does nothing in the CLI: it prints a hint and exits with code 2.
 The Bash function `sdm` in [`shell/sdm.sh`](shell/sdm.sh), which runs the

@@ -8,6 +8,10 @@
 #   docker build -t sdm:debian --build-arg BASE=debian .   # Debian
 #   docker run --rm -v "$PWD":/work sdm build
 #
+# --build-arg BROWSER=chromium adds Chromium from the base's packages, for
+# sdm diagnose map (a few hundred MB more); without it, that command finds
+# no browser in the image.
+#
 # With SELinux enforcing, mount with :Z (-v "$PWD":/work:Z).
 #
 # The Erlang/OTP and Elixir versions match .tool-versions; keep them in step.
@@ -40,7 +44,20 @@ RUN MIX_ENV=prod mix deps.get --only prod --check-locked \
  && MIX_ENV=prod mix escript.build
 
 FROM runtime-${BASE} AS runtime
+ARG BASE
+ARG BROWSER=
 ENV LANG=C.UTF-8
+RUN if [ "$BROWSER" = chromium ]; then \
+      if [ "$BASE" = debian ]; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends chromium \
+        && rm -rf /var/lib/apt/lists/*; \
+      else \
+        apk add --no-cache chromium; \
+      fi; \
+    elif [ -n "$BROWSER" ]; then \
+      echo "BROWSER must be empty or chromium" >&2; exit 1; \
+    fi
 COPY --from=build /src/cli/sdm /usr/local/bin/sdm
 WORKDIR /work
 ENTRYPOINT ["sdm"]

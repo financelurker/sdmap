@@ -50,6 +50,22 @@ defmodule SdmCompletionTest do
     assert complete("sdm diagram sequence ", dir) == []
     assert complete("sdm diagram sequence x --d", dir) == ["--depth"]
 
+    assert complete("sdm di", dir) == ["diagnose", "diagram"]
+    assert complete("sdm diagnose ", dir) == ["map"]
+    assert complete("sdm diagnose --seed 7 m", dir) == ["map"]
+    assert complete("sdm diagnose map ", dir) == []
+    assert complete("sdm diagnose map --seed ", dir) == []
+    assert complete("sdm diagnose map --sl", dir) == ["--slowdown"]
+
+    assert complete("sdm diagnose -", dir) == [
+             "--browser",
+             "--config",
+             "--output",
+             "--seed",
+             "--slowdown",
+             "--steps"
+           ]
+
     assert complete("sdm diagram -", dir) == [
              "--config",
              "--depth",
