@@ -10,6 +10,7 @@ defmodule SdmSpec.Rules do
   **Map**
 
     * `sources` are sorted by `id`, without duplicates.
+    * `analyzers` are sorted by `type`, without duplicates.
     * `elements` are sorted by `id`, without duplicates.
     * Each element's `source` names a source of the map.
     * Each element's `parent` is `null` or the `id` of another element, and
@@ -61,6 +62,7 @@ defmodule SdmSpec.Rules do
           do: {"/links/#{index}/#{field}", "must be the id of an element of the map"}
 
     sorted(sources, "/sources", & &1["id"]) ++
+      sorted(doc["analyzers"], "/analyzers", & &1["type"]) ++
       sorted(elements, "/elements", & &1["id"]) ++
       sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]}) ++
       element_errors ++ link_errors

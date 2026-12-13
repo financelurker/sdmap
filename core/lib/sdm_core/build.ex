@@ -13,7 +13,9 @@ defmodule SdmCore.Build do
      snapshot.
   2. Analyzers run one at a time, each after those it requires; ties keep
      the order of the configuration. Each gets the elements and links found
-     so far, sorted as in a map.
+     so far, sorted as in a map. Analyzers with `"enabled": false` do not
+     run. The map records each configured analyzer with the version of its
+     plugin and whether it ran, failed, was skipped or was excluded.
   3. A contribution is checked before it is merged: element ids must match
      type, source and key; sources, parents and link ends must exist; ids
      must be new. Enrichments may only name elements of earlier analyzers
@@ -81,9 +83,9 @@ defmodule SdmCore.Build do
          {:ok, manifest} <- manifest(config),
          {:ok, sources} <- snapshot_sources(config, manifest) do
       read = reader(config.snapshot_dir, manifest)
-      {elements, links, diagnostics} = analyze(config, plugins, sources, read)
+      {elements, links, analyzers, diagnostics} = analyze(config, plugins, sources, read)
       elements = assign_visibility(elements, config)
-      map = map_document(config, manifest, elements, links)
+      map = map_document(config, manifest, analyzers, elements, links)
       :ok = check_map(map)
       {:ok, %{map: map, elements: elements, links: links, diagnostics: diagnostics}}
     end
@@ -177,18 +179,20 @@ defmodule SdmCore.Build do
 
   defp analyze(config, plugins, sources, read) do
     source_ids = MapSet.new(config.sources, & &1.source.id)
-    configured = MapSet.new(config.analyzers, & &1.type)
+    {enabled, disabled} = Enum.split_with(config.analyzers, & &1.enabled)
+    configured = MapSet.new(enabled, & &1.type)
 
     initial = %{
       elements: %{},
       links: [],
       diagnostics: [],
       done: MapSet.new(),
-      failed: MapSet.new()
+      failed: MapSet.new(),
+      status: Map.new(disabled, &{&1.type, :excluded})
     }
 
     state =
-      config.analyzers
+      enabled
       |> order(plugins)
       |> Enum.reduce(initial, fn analyzer, state ->
         module = Map.fetch!(plugins.analyzers, analyzer.type)
@@ -201,7 +205,7 @@ defmodule SdmCore.Build do
             skip(
               state,
               analyzer,
-              "requires the analyzers #{Enum.join(missing, ", ")}, which are not configured"
+              "requires the analyzers #{Enum.join(missing, ", ")}, which are not configured or are disabled"
             )
 
           Enum.any?(requires, &(not MapSet.member?(state.done, &1))) ->
@@ -221,7 +225,22 @@ defmodule SdmCore.Build do
       |> Enum.uniq_by(&Link.sort_key/1)
       |> Enum.sort_by(&Link.sort_key/1)
 
-    {elements, links, state.diagnostics}
+    analyzers =
+      for {type, status} <- Enum.sort(state.status) do
+        %{type: type, version: version(Map.fetch!(plugins.analyzers, type)), status: status}
+      end
+
+    {elements, links, analyzers, state.diagnostics}
+  end
+
+  # The version of the application that the plugin module belongs to.
+  defp version(module) do
+    with {:ok, app} <- :application.get_application(module),
+         vsn when is_list(vsn) <- Application.spec(app, :vsn) do
+      List.to_string(vsn)
+    else
+      _ -> "unknown"
+    end
   end
 
   # Topological order; ties and cycles keep the configuration's order. An
@@ -249,7 +268,8 @@ defmodule SdmCore.Build do
     %{
       state
       | diagnostics: state.diagnostics ++ [d],
-        failed: MapSet.put(state.failed, analyzer.type)
+        failed: MapSet.put(state.failed, analyzer.type),
+        status: Map.put(state.status, analyzer.type, :skipped)
     }
   end
 
@@ -277,14 +297,16 @@ defmodule SdmCore.Build do
         | elements: state.elements |> Map.merge(enriched) |> Map.merge(new_elements),
           links: [contribution.links | state.links],
           diagnostics: state.diagnostics ++ Enum.map(contribution.diagnostics, &locate(&1, loc)),
-          done: MapSet.put(state.done, analyzer.type)
+          done: MapSet.put(state.done, analyzer.type),
+          status: Map.put(state.status, analyzer.type, :ran)
       }
     else
       {:error, diagnostics} ->
         %{
           state
           | diagnostics: state.diagnostics ++ diagnostics,
-            failed: MapSet.put(state.failed, analyzer.type)
+            failed: MapSet.put(state.failed, analyzer.type),
+            status: Map.put(state.status, analyzer.type, :failed)
         }
     end
   end
@@ -464,7 +486,7 @@ defmodule SdmCore.Build do
     end)
   end
 
-  defp map_document(config, manifest, elements, links) do
+  defp map_document(config, manifest, analyzers, elements, links) do
     entries = Map.new(manifest["sources"], &{&1["id"], &1})
 
     %{
@@ -480,6 +502,10 @@ defmodule SdmCore.Build do
             "mode" => entry["mode"],
             "snapshot" => SdmSpec.Id.value_id(entry)
           }
+        end,
+      "analyzers" =>
+        for a <- analyzers do
+          %{"type" => a.type, "version" => a.version, "status" => Atom.to_string(a.status)}
         end,
       "elements" => Enum.map(elements, &Element.to_json/1),
       "links" => Enum.map(links, &Link.to_json/1)
@@ -517,6 +543,10 @@ defmodule SdmCore.Build do
                 snapshot: s["snapshot"]
               }
             end,
+          analyzers:
+            for a <- map["analyzers"] do
+              %{type: a["type"], version: a["version"], status: status(a["status"])}
+            end,
           elements: visible,
           links: visible_links,
           visibility_levels: config.levels
@@ -530,6 +560,12 @@ defmodule SdmCore.Build do
 
     {for({:ok, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
   end
+
+  defp status("ran"), do: :ran
+  defp status("failed"), do: :failed
+  defp status("skipped"), do: :skipped
+  defp status("excluded"), do: :excluded
+  defp status("not_applicable"), do: :not_applicable
 
   @doc """
   The elements up to visibility level `max` whose parents are visible, and

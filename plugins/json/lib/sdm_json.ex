@@ -6,7 +6,8 @@ defmodule SdmJson do
   Output `json`: writes the map as one JSON document, `map.json`, in the
   form of the specification's map schema (`map.schema.json`): the
   specification version, the map's name, its sources with their
-  acquisition mode and snapshot, and its elements and links.
+  acquisition mode and snapshot, its analyzers with their version and
+  status, and its elements and links.
 
   The document is canonical JSON (`SdmSpec.CanonicalJson`): object members
   sorted, no insignificant white space, followed by a line feed. Elements
@@ -56,6 +57,12 @@ defmodule SdmJson do
             "mode" => to_string(&1.mode),
             "snapshot" => &1.snapshot
           }
+        ),
+      "analyzers" =>
+        input.analyzers
+        |> Enum.sort_by(& &1.type)
+        |> Enum.map(
+          &%{"type" => &1.type, "version" => &1.version, "status" => to_string(&1.status)}
         ),
       "elements" => input.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1),
       "links" => input.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)

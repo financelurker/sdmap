@@ -34,17 +34,27 @@ defmodule SdmSdk.Output do
 
   defmodule Input do
     @moduledoc """
-    The map as an output gets it: its name, sources, elements and links in
-    map order, and the visibility levels of the configuration, from least to
-    most restrictive.
+    The map as an output gets it: its name, sources, analyzers, elements and
+    links in map order, and the visibility levels of the configuration, from
+    least to most restrictive.
     """
     @enforce_keys [:name, :sources, :elements, :links, :visibility_levels]
-    defstruct [:name, :sources, :elements, :links, :visibility_levels]
+    defstruct [:name, :sources, :elements, :links, :visibility_levels, analyzers: []]
 
-    @typedoc "Sources carry `id`, `type`, `mode` and `snapshot` as in the specification."
+    @typedoc """
+    Sources carry `id`, `type`, `mode` and `snapshot`, analyzers `type`,
+    `version` and `status`, as in the specification.
+    """
     @type t :: %__MODULE__{
             name: String.t(),
             sources: [%{id: String.t(), type: String.t(), mode: atom(), snapshot: String.t()}],
+            analyzers: [
+              %{
+                type: String.t(),
+                version: String.t(),
+                status: :ran | :failed | :skipped | :excluded | :not_applicable
+              }
+            ],
             elements: [SdmSdk.Element.t()],
             links: [SdmSdk.Link.t()],
             visibility_levels: [String.t()]

@@ -37,3 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Build keeps a visibility level that an analyzer set on an element if it is
   more restrictive than the level of the element's source; a level the
   configuration does not know counts as its most restrictive level.
+- Analyzers with `"enabled": false` in the configuration do not run. The map
+  lists each configured analyzer with the version of its plugin and its
+  status (`ran`, `failed`, `skipped` or `excluded`), and outputs get the
+  list in `SdmSdk.Output.Input`.
