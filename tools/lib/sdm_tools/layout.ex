@@ -25,7 +25,7 @@ defmodule SdmTools.Layout do
   """
 
   @checked_extensions ~w(.ex .exs .erl .hrl .yml .yaml .md .json .java .js .html .css .sh)
-  @skipped_dirs ~w(.git _build deps doc cover tmp .elixir_ls LICENSES plts)
+  @skipped_dirs ~w(.git _build deps doc cover tmp .elixir_ls LICENSES plts node_modules test-results)
 
   @allowed_deps %{
     "spec" => [],

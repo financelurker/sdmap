@@ -3,11 +3,14 @@
 
 defmodule SdmTools.Licenses do
   @moduledoc """
-  Checks that every locked dependency comes from Hex under an allowed license.
+  Checks that every locked dependency comes from Hex or the npm registry
+  under an allowed license.
 
-  The locked dependencies are the keys of a project's `mix.lock`. Their
-  licenses are read from `deps/<name>/hex_metadata.config`, which Hex writes
-  when it fetches a package, so `mix deps.get` must have run in the project.
+  The locked dependencies of a Mix project are the keys of its `mix.lock`.
+  Their licenses are read from `deps/<name>/hex_metadata.config`, which Hex
+  writes when it fetches a package, so `mix deps.get` must have run in the
+  project. Test tools written in JavaScript lock their packages in a
+  `package-lock.json`, which records each package's license itself.
   Allowed licenses are listed in `SdmTools.Layout.allowed_licenses/0`.
   """
 
@@ -76,6 +79,38 @@ defmodule SdmTools.Licenses do
   end
 
   @doc """
+  Reads the packages locked in the `package-lock.json` at `path` (relative
+  to `root`). The project is the lock file's directory. A package counts as
+  coming from npm only if it was resolved from the npm registry.
+  """
+  @spec read_npm_entries(Path.t(), String.t()) :: {:ok, [entry()]} | {:error, String.t()}
+  def read_npm_entries(root, path) do
+    with {:ok, source} <- File.read(Path.join(root, path)),
+         {:ok, %{"packages" => packages}} when is_map(packages) <- JSON.decode(source) do
+      entries =
+        for {"node_modules/" <> _ = key, package} <- packages do
+          %{
+            project: Path.dirname(path),
+            dep: key |> String.split("node_modules/") |> List.last(),
+            scm: npm_scm(package["resolved"]),
+            licenses: npm_licenses(package["license"])
+          }
+        end
+
+      {:ok, Enum.sort(entries)}
+    else
+      {:error, reason} -> {:error, "#{path}: #{inspect(reason)}"}
+      _ -> {:error, "#{path}: not a package-lock.json with packages"}
+    end
+  end
+
+  defp npm_scm("https://registry.npmjs.org/" <> _), do: :npm
+  defp npm_scm(_), do: :unknown
+
+  defp npm_licenses(license) when is_binary(license), do: [license]
+  defp npm_licenses(_), do: []
+
+  @doc """
   Parses the source of a `mix.lock` without evaluating it and returns each
   dependency name with the SCM it is locked to, such as `:hex` or `:git`.
   """
@@ -117,7 +152,7 @@ defmodule SdmTools.Licenses do
     end
   end
 
-  defp check_entry(%{project: p, dep: d, scm: scm}) when scm != :hex,
+  defp check_entry(%{project: p, dep: d, scm: scm}) when scm not in [:hex, :npm],
     do: [{p, d, {:not_hex, scm}}]
 
   defp check_entry(%{project: p, dep: d, licenses: :not_fetched}), do: [{p, d, :not_fetched}]
