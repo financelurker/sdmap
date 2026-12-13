@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a `library` element (purl and SHA-256), the `map` attribute of the
   library, and the `reference` and `bundle` modes with the `origin`
   attribute of bundled elements.
+- Attribute `spring_boot_version` of `artifact` elements (from the JAR's
+  manifest), and the attribute `spring` that the `spring` analyzer adds to
+  artifacts (`libraries`, `classes`).
 - JSON Schemas for the map, the snapshot manifest and the configuration, with
   an example of each.
 - Reference code: canonical JSON encoding (`SdmSpec.CanonicalJson`),

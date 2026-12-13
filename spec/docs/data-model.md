@@ -92,7 +92,7 @@ strings, as are integers beyond the range of attribute values.
 
 | Type | Key | Attributes |
 |---|---|---|
-| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class` |
+| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
@@ -122,7 +122,11 @@ The `spring` analyzer also adds the layer `spring` and the attribute
 `{"stereotypes": [...]}` with values such as `application`, `configuration`,
 `component`, `service`, `repository`, `controller`, `rest_controller`,
 `controller_advice` and `configuration_properties`; on methods
-`{"roles": [...]}` with `handler`, `scheduled` and `bean`. Attributes that
+`{"roles": [...]}` with `handler`, `scheduled` and `bean`; on the artifact,
+if it bundles Spring libraries or has Spring classes,
+`{"libraries": <number of bundled libraries of the Maven group
+org.springframework or below>, "classes": <number of its classes with a
+stereotype>}`. Attributes that
 later analyzers add to elements of other analyzers are named after the
 analyzer's type, so that analyzers for different frameworks cannot collide.
 

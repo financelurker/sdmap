@@ -36,7 +36,15 @@ defmodule SdmSpring.Analyzer do
 
   Enrichments: Spring classes (stereotypes, Spring Data repositories) and
   their handler, scheduled and `@Bean` methods get the layer `spring` and
-  an attribute `spring` with their `stereotypes` or `roles`.
+  an attribute `spring` with their `stereotypes` or `roles`. The artifact
+  gets an attribute `spring` with the number of bundled Spring `libraries`
+  and of Spring `classes`, if either is not zero.
+
+  Warning `no_own_spring_beans`: the artifact bundles Spring, but none of
+  its own classes is a bean other than the application class and it
+  declares no endpoint. Its code is then probably in bundled libraries,
+  which are not analyzed; the warning names those of the artifact's own
+  Maven group.
 
   ## Options
 
@@ -191,9 +199,107 @@ defmodule SdmSpring.Analyzer do
           resources ++ tables ++ Enum.map(endpoints, &elem(&1, 0)) ++ jobs ++ properties,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++ job_links ++ config_links ++ injects ++ renders,
-      enrichments: enrichments(java, classes),
-      diagnostics: file_warnings ++ table_warnings ++ render_warnings
+      enrichments: enrichments(java, classes) ++ summary_enrichment(java, classes),
+      diagnostics:
+        file_warnings ++
+          table_warnings ++ render_warnings ++ summary_warnings(java, classes, endpoints)
     }
+  end
+
+  ## What the artifact shows of Spring
+
+  @max_candidates 10
+
+  # Spring libraries bundled with the artifact: Maven group
+  # `org.springframework` or below, or, without coordinates, a file name
+  # starting with `spring-`.
+  defp spring_libraries(java) do
+    for e <- Map.values(java.by_id),
+        e.type == "library",
+        e.parent == java.artifact.id,
+        spring_library?(e),
+        do: e
+  end
+
+  defp spring_library?(%{attributes: %{"group" => group}}),
+    do: group == "org.springframework" or String.starts_with?(group, "org.springframework.")
+
+  defp spring_library?(library),
+    do:
+      library.attributes
+      |> Map.get("path", "")
+      |> Path.basename()
+      |> String.starts_with?("spring-")
+
+  defp summary_enrichment(java, classes) do
+    libraries = length(spring_libraries(java))
+    spring_classes = Enum.count(classes, &(Beans.stereotypes(java, &1) != []))
+
+    if libraries == 0 and spring_classes == 0 do
+      []
+    else
+      [
+        Enrichment.new(java.artifact.id,
+          attributes: %{"spring" => %{"libraries" => libraries, "classes" => spring_classes}}
+        )
+      ]
+    end
+  end
+
+  # Spring is bundled, but none of the artifact's own classes is a bean
+  # other than the application class, and it declares no endpoint: its code
+  # is most likely in bundled libraries, which are not analyzed.
+  defp summary_warnings(java, classes, endpoints) do
+    own_beans? =
+      Enum.any?(classes, fn c -> Beans.stereotypes(java, c) -- ["application"] != [] end)
+
+    spring = spring_libraries(java)
+
+    if spring == [] or own_beans? or endpoints != [] do
+      []
+    else
+      [
+        Diagnostic.warning(
+          :no_own_spring_beans,
+          no_beans_message(length(spring), candidates(java)),
+          %{"source" => java.artifact.source, "item" => "artifact"}
+        )
+      ]
+    end
+  end
+
+  # Bundled libraries of the artifact's own Maven group, by key.
+  defp candidates(java) do
+    case java.artifact.attributes["group"] do
+      nil ->
+        []
+
+      group ->
+        for e <- Map.values(java.by_id),
+            e.type == "library",
+            e.parent == java.artifact.id,
+            e.attributes["group"] == group,
+            do: e
+    end
+    |> Enum.sort_by(& &1.key)
+    |> Enum.map(& &1.name)
+  end
+
+  defp no_beans_message(count, candidates) do
+    base =
+      "the artifact bundles #{count} Spring libraries, but none of its own classes is a " <>
+        "Spring bean other than the application class; its code is probably in bundled " <>
+        "libraries, which are not analyzed"
+
+    case candidates do
+      [] ->
+        base
+
+      list ->
+        {shown, rest} = Enum.split(list, @max_candidates)
+        more = if rest == [], do: "", else: " and #{length(rest)} more"
+        base <> " (of its own group: " <> Enum.join(shown, ", ") <> more <> ")"
+    end
   end
 
   # The files below the classpath root, without class files and Maven
