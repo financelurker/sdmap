@@ -16,7 +16,17 @@ defmodule SdmTools.LayoutTest do
     {:ok, cli} = Layout.allowed_deps("cli")
     assert Layout.dep_allowed?(cli, "plugins/jar")
     refute Layout.dep_allowed?(cli, "plugins/")
+    assert Layout.dep_allowed?(cli, "libs/java_archive")
+    refute Layout.dep_allowed?(cli, "libs/")
     {:ok, core} = Layout.allowed_deps("core")
     refute Layout.dep_allowed?(core, "plugins/jar")
+    refute Layout.dep_allowed?(core, "libs/java_archive")
+  end
+
+  test "lists libraries and plugins as projects" do
+    projects = Layout.projects(Path.expand("..", File.cwd!()))
+    assert "libs/java_archive" in projects
+    assert "plugins/jar" in projects
+    assert projects == Enum.sort(projects)
   end
 end

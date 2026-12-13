@@ -25,12 +25,12 @@ defmodule SdmJar.Analyzer do
   ## Options
 
   `max_entries`, `max_entry_size`, `max_total_size` and `max_ratio` override
-  the limits of `SdmJar.Zip`.
+  the limits of `SdmJavaArchive.Zip`.
   """
 
   @behaviour SdmSdk.Analyzer
 
-  alias SdmJar.{ClassFile, Descriptor, Properties, Zip}
+  alias SdmJavaArchive.{ClassFile, Descriptor, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)

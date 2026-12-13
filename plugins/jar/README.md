@@ -29,7 +29,7 @@ Example source and analyzer in a project configuration:
 The analyzer accepts the options `max_entries`, `max_entry_size`,
 `max_total_size` and `max_ratio`, which tighten or relax the limits that
 protect against oversized archives and decompression bombs (see
-`SdmJar.Zip`).
+`SdmJavaArchive.Zip` in `libs/java_archive`).
 
 ## Test fixture
 

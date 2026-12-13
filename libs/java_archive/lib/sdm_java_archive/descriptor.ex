@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJar.Descriptor do
+defmodule SdmJavaArchive.Descriptor do
   @moduledoc """
   Reads Java type descriptors, such as `Ljava/lang/String;` or
   `(IJ[Ljava/lang/Object;)V`, into readable type names.
@@ -22,7 +22,7 @@ defmodule SdmJar.Descriptor do
   @doc """
   The readable type of a field descriptor.
 
-      iex> SdmJar.Descriptor.field("[[Ljava/util/Map$Entry;")
+      iex> SdmJavaArchive.Descriptor.field("[[Ljava/util/Map$Entry;")
       {:ok, "java.util.Map$Entry[][]"}
   """
   @spec field(String.t()) :: {:ok, String.t()} | :error
@@ -36,7 +36,7 @@ defmodule SdmJar.Descriptor do
   @doc """
   The readable parameter types and return type of a method descriptor.
 
-      iex> SdmJar.Descriptor.method("(JLjava/lang/String;)Ljava/util/List;")
+      iex> SdmJavaArchive.Descriptor.method("(JLjava/lang/String;)Ljava/util/List;")
       {:ok, {["long", "java.lang.String"], "java.util.List"}}
   """
   @spec method(String.t()) :: {:ok, {[String.t()], String.t()}} | :error
@@ -47,7 +47,7 @@ defmodule SdmJar.Descriptor do
   The classes a descriptor mentions, as dotted names, without primitives and
   array brackets.
 
-      iex> SdmJar.Descriptor.classes("([Lcom/a/B;I)Lcom/a/C;")
+      iex> SdmJavaArchive.Descriptor.classes("([Lcom/a/B;I)Lcom/a/C;")
       ["com.a.B", "com.a.C"]
   """
   @spec classes(String.t()) :: [String.t()]

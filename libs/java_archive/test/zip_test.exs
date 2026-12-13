@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJar.ZipTest do
+defmodule SdmJavaArchive.ZipTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmJar.TestHelper
+  import SdmJavaArchive.TestHelper
 
-  alias SdmJar.Zip
+  alias SdmJavaArchive.Zip
 
   test "lists and reads the entries of a JAR, sorted, without directories" do
     jar = fixture()

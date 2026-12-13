@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJar.Properties do
+defmodule SdmJavaArchive.Properties do
   @moduledoc """
   Reads the simple `key=value` files found in JARs: `pom.properties` and the
   main section of `META-INF/MANIFEST.MF` (`Key: value`, with continuation

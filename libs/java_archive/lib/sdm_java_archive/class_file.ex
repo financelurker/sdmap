@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJar.ClassFile do
+defmodule SdmJavaArchive.ClassFile do
   @moduledoc """
   Parses Java class files (JVM specification, chapter 4) into plain data.
 
@@ -18,7 +18,7 @@ defmodule SdmJar.ClassFile do
 
   import Bitwise
 
-  alias SdmJar.{Descriptor, ModifiedUtf8}
+  alias SdmJavaArchive.{Descriptor, ModifiedUtf8}
 
   @max_depth 32
 

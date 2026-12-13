@@ -9,16 +9,18 @@ defmodule SdmTools.Layout do
 
     * `spec/`: Apache-2.0 for schemas and code, CC-BY-4.0 for Markdown text
     * `sdk/`: Apache-2.0
-    * everything else (`core/`, `cli/`, `plugins/`, `tools/`, repository root):
-      AGPL-3.0-only
+    * everything else (`core/`, `cli/`, `plugins/`, `libs/`, `tools/`,
+      repository root): AGPL-3.0-only
 
   Third-party files copied into the repository live in a folder named
   `vendor/` and keep their own license, which `REUSE.toml` declares and which
   must be on the dependency license allowlist.
 
   Dependencies between projects point one way only:
-  `spec <- sdk <- core <- cli`, and plugins depend on `spec` and `sdk` only.
-  The CLI may also depend on plugins, because it bundles the built-in ones.
+  `spec <- sdk <- core <- cli`. Libraries in `libs/` hold parsing code that
+  several plugins share and depend on `spec` and `sdk` only. Plugins depend
+  on `spec`, `sdk` and libraries, never on each other. The CLI may also
+  depend on plugins and libraries, because it bundles the built-in plugins.
   No Apache-2.0 project may depend on an AGPL-3.0-only project.
   """
 
@@ -29,10 +31,11 @@ defmodule SdmTools.Layout do
     "spec" => [],
     "sdk" => ["spec"],
     "core" => ["spec", "sdk"],
-    "cli" => ["spec", "sdk", "core", "plugins/*"],
+    "cli" => ["spec", "sdk", "core", "plugins/*", "libs/*"],
     "tools" => []
   }
-  @plugin_deps ["spec", "sdk"]
+  @plugin_deps ["spec", "sdk", "libs/*"]
+  @lib_deps ["spec", "sdk"]
 
   @allowed_licenses ~w(MIT Apache-2.0 BSD-2-Clause BSD-3-Clause ISC)
 
@@ -70,16 +73,21 @@ defmodule SdmTools.Layout do
   @doc """
   The sibling projects that the project at `project` (for example `"core"` or
   `"plugins/git"`) may depend on, or `:error` for an unknown project. The
-  entry `"plugins/*"` stands for every plugin.
+  entries `"plugins/*"` and `"libs/*"` stand for every plugin and every
+  library.
   """
   @spec allowed_deps(String.t()) :: {:ok, [String.t()]} | :error
   def allowed_deps("plugins/" <> name) when name != "", do: {:ok, @plugin_deps}
+  def allowed_deps("libs/" <> name) when name != "", do: {:ok, @lib_deps}
   def allowed_deps(project), do: Map.fetch(@allowed_deps, project)
 
   @doc "Whether `dep` is covered by a list returned from `allowed_deps/1`."
   @spec dep_allowed?([String.t()], String.t()) :: boolean()
   def dep_allowed?(allowed, "plugins/" <> name = dep) when name != "",
     do: dep in allowed or "plugins/*" in allowed
+
+  def dep_allowed?(allowed, "libs/" <> name = dep) when name != "",
+    do: dep in allowed or "libs/*" in allowed
 
   def dep_allowed?(allowed, dep), do: dep in allowed
 
@@ -91,13 +99,15 @@ defmodule SdmTools.Layout do
   def projects(root) do
     top = for name <- Map.keys(@allowed_deps), mix_project?(root, name), do: name
 
-    plugins =
-      case File.ls(Path.join(root, "plugins")) do
-        {:ok, names} -> for n <- names, mix_project?(root, "plugins/" <> n), do: "plugins/" <> n
-        {:error, _} -> []
-      end
+    nested = for dir <- ["libs", "plugins"], project <- subprojects(root, dir), do: project
+    Enum.sort(top ++ nested)
+  end
 
-    Enum.sort(top ++ plugins)
+  defp subprojects(root, dir) do
+    case File.ls(Path.join(root, dir)) do
+      {:ok, names} -> for n <- names, mix_project?(root, dir <> "/" <> n), do: dir <> "/" <> n
+      {:error, _} -> []
+    end
   end
 
   defp mix_project?(root, project), do: File.regular?(Path.join([root, project, "mix.exs"]))
