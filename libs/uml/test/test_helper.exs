@@ -17,8 +17,18 @@ defmodule SdmUml.TestHelper do
     Path.expand("../../../plugins/spring/test/golden/sample-app.jsonl", __DIR__)
   ]
 
-  @doc "The elements and links of the sample app."
+  @doc """
+  The elements and links of the sample app, as the view `code` shows them
+  (without the Spring beans).
+  """
   def sample_app do
+    {elements, links} = sample_app(:raw)
+    layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+    SdmUml.View.project(elements, links, %{name: "code", layers: layers, shadow: false})
+  end
+
+  @doc "The elements and links of the sample app as the analyzers found them."
+  def sample_app(:raw) do
     lines =
       Enum.flat_map(@goldens, &(&1 |> File.read!() |> String.split("\n", trim: true)))
       |> Enum.map(&JSON.decode!/1)

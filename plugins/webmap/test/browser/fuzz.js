@@ -44,7 +44,7 @@ async function main() {
   await page.evaluate(() => SDM_UML.loadSearch());
   await page.waitForFunction(() => SDM_UML.searchIndex() !== null);
   const count = await page.evaluate(() => SDM_UML.searchIndex().entries.length);
-  const layers = await page.locator("#uml-layers input").count();
+  const views = await page.locator("#uml-view-select option").count();
   const stage = await page.locator("#uml").boundingBox();
   const fit = await page.evaluate(() => SDM_UML.stats().camera.k);
 
@@ -62,7 +62,7 @@ async function main() {
   for (let i = 0; i < steps; i++) {
     const deep = Math.log2((await page.evaluate(() => SDM_UML.stats().camera.k)) / fit);
     const r = rnd();
-    const action = r < 0.35 ? "wheel in" : r < 0.55 ? (deep > 1 ? "wheel out" : "wheel in") : r < 0.65 ? "pinch" : r < 0.77 ? "pan" : r < 0.87 ? "jump" : r < 0.93 ? "layer" : "fit";
+    const action = r < 0.35 ? "wheel in" : r < 0.55 ? (deep > 1 ? "wheel out" : "wheel in") : r < 0.65 ? "pinch" : r < 0.77 ? "pan" : r < 0.87 ? "jump" : r < 0.93 ? "view" : "fit";
     await page.evaluate((a) => { window.__action = a; }, action);
     const x = stage.x + 50 + rnd() * (stage.width - 100), y = stage.y + 50 + rnd() * (stage.height - 100);
     if (action === "wheel in" || action === "wheel out") {
@@ -84,11 +84,12 @@ async function main() {
     } else if (action === "jump") {
       const n = Math.floor(rnd() * count);
       await page.evaluate((n) => new Promise((done) => { const p = SDM_UML.place(n); SDM_UML.flyTo(p[0], p[1], done); setTimeout(done, 3000); }), n);
-    } else if (action === "layer") {
-      const box = page.locator("#uml-layers input").nth(Math.floor(rnd() * layers));
-      await box.click();
-      await page.waitForTimeout(200);
-      await box.click();
+    } else if (action === "view") {
+      if (views > 1) {
+        const names = await page.locator("#uml-view-select option").allTextContents();
+        const name = names[Math.floor(rnd() * names.length)];
+        await page.evaluate((v) => new Promise((done) => SDM_UML.switchView(v, done)), name);
+      }
     } else {
       await page.click("#uml-fit");
     }

@@ -17,8 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Components (such as Spring beans) are left out of the map view for now;
   the classes they represent are shown in the code.
 
+### Removed
+
+- The layer switches of the UML view; views replace them.
+
 ### Added
 
+- The UML view offers the views of the map (by default `code` and, for a
+  Spring application, `spring` with beans framed by stereotype), each with
+  its own layout, in `uml/v/<view>/` beyond the first; a selector in the
+  toolbar switches between them. Beans and their classes link to each
+  other across views.
 - Sequence diagrams in the details panel of an HTTP endpoint, a scheduled
   job or a calling method: one level of calls at first, each call opens and
   closes, with lambda bodies inlined, recursion marked, at most 500
