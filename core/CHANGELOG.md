@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.build_map/2` and `SdmCore.Build.map/2`: the map of a build
+  without rendering outputs; `SdmCore.Build.filter/4` is public, for
+  callers that show the map at a visibility level.
 - Initial project skeleton.
 - Loading and validation of the project configuration, with errors that
   point into the file.
