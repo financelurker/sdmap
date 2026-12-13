@@ -46,6 +46,10 @@
   // edge only if it is at least EDGE_MIN_PX long on screen.
   var EDGE_CHILD_PX = 60;
   var EDGE_MIN_PX = 12;
+  // Boxes narrower than this on screen are drawn as plain outlines.
+  var OUTLINE_PX = 40;
+  // Boxes more than this many times as large as the drawn area are cut to it.
+  var HUGE_BOX = 2000;
   var LABEL_PX = 11;
   var HEADER_FADE_PX = 60;
   var HEADER_GONE_PX = 140;
@@ -99,6 +103,8 @@
   var svg, viewport, overlay, panel, status;
   var cam = { x: 0, y: 0, k: 1 };
   var pending = false;
+  var lastMove = 0;
+  var moving = false;
   var lastRender = 0;
 
   // Data scripts call these.
@@ -122,6 +128,19 @@
     for (var a in attrs) if (attrs[a] !== null && attrs[a] !== undefined) e.setAttribute(a, attrs[a]);
     if (parent) parent.appendChild(e);
     return e;
+  }
+
+  // Fades a group in without the opacity property: group opacity makes the
+  // browser composite each group on its own, and with hundreds of fading
+  // groups that work (Layerize in Chromium) took most of a frame. Fill and
+  // stroke opacity are inherited instead, so nested fades pass their
+  // product down (alpha in drawBox). Takes attributes or an element.
+  function faded(target, alpha) {
+    if (alpha >= 1) return target;
+    var a = Math.round(alpha * 1000) / 1000;
+    if (target.setAttribute) { target.setAttribute("fill-opacity", a); target.setAttribute("stroke-opacity", a); }
+    else { target["fill-opacity"] = a; target["stroke-opacity"] = a; }
+    return target;
   }
 
   function has(v) { return v !== null && v !== undefined; }
@@ -153,7 +172,7 @@
     interaction();
     searchControl();
     viewSwitch();
-    window.addEventListener("resize", function () { render(true); });
+    window.addEventListener("resize", function () { stage = null; render(true); });
     fit();
   }
 
@@ -219,9 +238,17 @@
 
   // ---- Camera ----
 
+  // The size of the stage, measured again only after a resize: measuring
+  // right after a redraw would make the browser lay out the new picture
+  // at once, in the middle of a wheel or pointer event.
+  var stage = null;
+
   function size() {
-    var r = svg.parentNode.getBoundingClientRect();
-    return { w: Math.max(r.width, 1), h: Math.max(r.height, 1) };
+    if (!stage) {
+      var r = svg.parentNode.getBoundingClientRect();
+      stage = { w: Math.max(r.width, 1), h: Math.max(r.height, 1) };
+    }
+    return stage;
   }
 
   function fitRect(x, y, w, h, pad) {
@@ -285,14 +312,29 @@
   // the SVG itself.
   function render(now) {
     if (now) { draw(); return; }
+    lastMove = performance.now();
+    // While the camera moves, the picture is not hit-tested: the browser
+    // would look through all of it for every wheel and pointer event.
+    if (!moving) { moving = true; svg.classList.add("moving"); }
     follow();
     clearTimeout(idleTimer);
     idleTimer = setTimeout(function () { idleTimer = null; draw(); }, IDLE_MS);
-    if (!dirty && covered()) return;
+    // Diagrams that arrived while the camera moves wait for the redraw
+    // after the last move.
+    if (covered()) return;
     if (pending) return;
     pending = true;
     var wait = Math.max(0, RENDER_MS - (performance.now() - lastRender));
     setTimeout(function () { pending = false; draw(); }, wait);
+  }
+
+  // Draws what has arrived: at once (at most every RENDER_MS) while the
+  // camera rests, otherwise with the redraw after the last move.
+  function refresh() {
+    if (!dirty || pending || performance.now() - lastMove < IDLE_MS) return;
+    pending = true;
+    var wait = Math.max(0, RENDER_MS - (performance.now() - lastRender));
+    setTimeout(function () { pending = false; if (dirty) draw(); }, wait);
   }
 
   function layerShown(layers) {
@@ -325,6 +367,7 @@
 
   function draw() {
     lastRender = performance.now();
+    if (moving && lastRender - lastMove >= IDLE_MS) { moving = false; svg.classList.remove("moving"); }
     frame++;
     dirty = false;
     // Loads that nothing waits for are wanted again only if this frame
@@ -344,7 +387,7 @@
     svg.style.transform = "";
     near = [];
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
-    data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
+    data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, [], 1); });
     if (near.length <= PREFETCH_MAX_NEAR) near.forEach(prefetch);
     // Loads start after the frame, so that making room for them cannot drop
     // a diagram that this frame still draws.
@@ -365,7 +408,7 @@
     status.textContent = loadingCount ? "Loading " + loadingCount + " diagram" + (loadingCount > 1 ? "s" : "") + "…" : "";
   }
 
-  function drawBox(b, ox, oy, s, parent, view, path) {
+  function drawBox(b, ox, oy, s, parent, view, path, alpha) {
     var r = b.rect;
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
     var px = ww * cam.k;
@@ -376,10 +419,31 @@
     drawnBoxes++;
 
     var here = path.concat([b.h]);
-    var g = el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "box kind-" + b.kind, "data-h": b.h }, parent);
+    // No transform on the box: each transformed element is a node of its
+    // own for the browser's compositing, which made redraws with hundreds
+    // of boxes slow. Its parts are placed at the box's offset instead.
+    var g = el("g", { "class": "box kind-" + b.kind, "data-h": b.h }, parent);
     var isSelected = selected && selected.h === b.h && !has(selected.member);
-    el("rect", { width: r[2], height: r[3], "class": isSelected ? "frame selected" : "frame" }, g);
-    b.separators.forEach(function (y) { el("line", { x1: 0, y1: y, x2: r[2], y2: y, "class": "separator" }, g); });
+    // A box much larger than the drawn area is cut to it: deep inside a
+    // diagram, the frames of the outer boxes are millions of pixels wide,
+    // and the browser's compositor spent seconds on such huge shapes.
+    var lv = [(view.x - ox) / s, (view.y - oy) / s, (view.x + view.w - ox) / s, (view.y + view.h - oy) / s];
+    // Only boxes far larger than the drawn area are cut: cutting all that
+    // reach beyond it made the browser's layer work (Layerize) three times
+    // slower at ordinary zoom levels.
+    var huge = r[2] > HUGE_BOX * (lv[2] - lv[0]) || r[3] > HUGE_BOX * (lv[3] - lv[1]);
+    var pad = huge ? (lv[2] - lv[0]) * 0.02 : Infinity;
+    var fx = Math.max(r[0], lv[0] - pad), fy = Math.max(r[1], lv[1] - pad);
+    var fx2 = Math.min(r[0] + r[2], lv[2] + pad), fy2 = Math.min(r[1] + r[3], lv[3] + pad);
+    var clipped = fx > r[0] || fy > r[1] || fx2 < r[0] + r[2] || fy2 < r[1] + r[3];
+    el("rect", {
+      x: fx, y: fy, width: fx2 - fx, height: fy2 - fy,
+      "class": (isSelected ? "frame selected" : "frame") + (clipped ? " clipped" : ""),
+      "data-rect": clipped ? r.join(",") : null
+    }, g);
+    b.separators.forEach(function (y) {
+      if (r[1] + y >= fy && r[1] + y <= fy2) el("line", { x1: fx, y1: r[1] + y, x2: fx2, y2: r[1] + y, "class": "separator" }, g);
+    });
     g.__box = { box: b, path: here };
     positions[b.h] = { x: wx, y: wy, w: ww, h: wh };
     if (has(b.element) && !positions["e:" + b.element]) positions["e:" + b.element] = positions[b.h];
@@ -390,13 +454,13 @@
     var opacity = fade(fontPx, TEXT_PX, TEXT_FULL_PX);
     if (b.inner) opacity = Math.min(opacity, 1 - fade(fontPx, HEADER_FADE_PX, HEADER_GONE_PX));
     if (opacity > 0) {
-      var t = el("g", { "class": "text", opacity: opacity }, g);
-      b.lines.forEach(function (l) { drawLine(l, t, b, here, wx, wy, s); });
+      var t = el("g", faded({ "class": "text" }, alpha * opacity), g);
+      b.lines.forEach(function (l) { drawLine(l, t, b, here, wx, wy, s, view); });
     }
     // The small name label fades out before the text fades in, so the two
     // never lie on top of each other.
     var labelOpacity = 1 - fade(fontPx, LABEL_FADE_PX, TEXT_PX);
-    if (labelOpacity > 0) tinyLabel(b, g, s, labelOpacity);
+    if (labelOpacity > 0) tinyLabel(b, g, s, alpha * labelOpacity);
 
     if (b.inner) {
       var i = b.inner;
@@ -410,7 +474,11 @@
       if (!d) {
         // Shows that something is on its way, in a box large enough to
         // see it.
-        if (i[2] * innerS * cam.k >= PENDING_PX) el("rect", { x: i[0], y: i[1], width: i[2] / i[4], height: i[3] / i[4], "class": "pending" }, g);
+        if (i[2] * innerS * cam.k >= PENDING_PX) {
+          var px0 = Math.max(r[0] + i[0], lv[0] - pad), py0 = Math.max(r[1] + i[1], lv[1] - pad);
+          var px1 = Math.min(r[0] + i[0] + i[2] / i[4], lv[2] + pad), py1 = Math.min(r[1] + i[1] + i[3] / i[4], lv[3] + pad);
+          if (px1 > px0 && py1 > py0) el("rect", { x: px0, y: py0, width: px1 - px0, height: py1 - py0, "class": "pending" }, g);
+        }
         wanted.push(b.h);
         return;
       }
@@ -419,15 +487,47 @@
       var shown = path.length === 0 ? 1 :
         fade(childPx, CHILD_PX, CHILD_FULL_PX) * fade(cam.k / fitZoom, FIT_ZOOM, FIT_ZOOM_FULL);
       if (shown <= 0) return;
-      var ig = el("g", { transform: "translate(" + i[0] + "," + i[1] + ") scale(" + (1 / i[4]) + ")", "class": "inner", opacity: shown }, g);
+      var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
+      faded(ig, alpha * shown);
       var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
       if (childPx >= EDGE_CHILD_PX) {
         d.data.paths.forEach(function (p) {
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
       }
-      d.data.boxes.forEach(function (c) { drawBox(c, ox2, oy2, innerS, ig, view, here); });
+      // Boxes too small for any text are only outlines, one path for each
+      // kind of box instead of an element group each: hundreds of small
+      // groups made every redraw slow to lay out and paint.
+      var outlines = {};
+      d.data.boxes.forEach(function (c) {
+        if (c.rect[2] * innerS * cam.k < OUTLINE_PX) outlineBox(c, ox2, oy2, innerS, view, here, outlines);
+        else drawBox(c, ox2, oy2, innerS, ig, view, here, alpha * shown);
+      });
+      Object.keys(outlines).sort().forEach(function (kind) {
+        var og = el("g", { "class": "outlines kind-" + kind }, ig);
+        var o = outlines[kind];
+        var path = el("path", { d: o.d.join(""), "class": "frame" }, og);
+        path.__outline = o;
+        o.selected.forEach(function (r) { el("rect", { x: r[0], y: r[1], width: r[2], height: r[3], "class": "frame selected" }, og); });
+      });
     }
+  }
+
+  // Adds a box to the outlines of its kind, with the same checks as drawBox.
+  function outlineBox(c, ox, oy, s, view, path, outlines) {
+    var r = c.rect;
+    var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
+    if (ww * cam.k < MIN_BOX_PX || wh * cam.k < MIN_BOX_PX) return;
+    if (wx > view.x + view.w || wy > view.y + view.h || wx + ww < view.x || wy + wh < view.y) return;
+    if (!layerShown(c.layers)) return;
+    if (drawnBoxes >= MAX_BOXES) return;
+    drawnBoxes++;
+    positions[c.h] = { x: wx, y: wy, w: ww, h: wh };
+    if (has(c.element) && !positions["e:" + c.element]) positions["e:" + c.element] = positions[c.h];
+    var o = outlines[c.kind] = outlines[c.kind] || { d: [], boxes: [], selected: [], path: path };
+    o.d.push("M" + r[0] + "," + r[1] + "h" + r[2] + "v" + r[3] + "h" + (-r[2]) + "z");
+    o.boxes.push(c);
+    if (selected && selected.h === c.h && !has(selected.member)) o.selected.push(r);
   }
 
   // The median width of the boxes of a loaded diagram, in its own units.
@@ -527,21 +627,25 @@
     var maxChars = Math.floor((wpx - 8) / (LABEL_PX * metrics.char_width / metrics.font_size));
     if (maxChars < 3) return;
     if (name.length > maxChars) name = name.slice(0, maxChars - 1) + "…";
-    var lg = el("g", { "class": "tiny-label", opacity: opacity }, g);
-    el("rect", { x: 2 / unit, y: 2 / unit, width: (name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4) / unit, height: (LABEL_PX + 4) / unit }, lg);
-    var t = el("text", { x: 4 / unit, y: (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
+    var lg = el("g", faded({ "class": "tiny-label" }, opacity), g);
+    var x0 = b.rect[0], y0 = b.rect[1];
+    el("rect", { x: x0 + 2 / unit, y: y0 + 2 / unit, width: (name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4) / unit, height: (LABEL_PX + 4) / unit }, lg);
+    var t = el("text", { x: x0 + 4 / unit, y: y0 + (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
     t.textContent = name;
   }
 
-  function drawLine(l, parent, box, path, wx, wy, s) {
+  // A line outside the drawn area is left out (a class can have hundreds),
+  // but its member keeps its place for the lines of a selection.
+  function drawLine(l, parent, box, path, wx, wy, s, view) {
     var cls = "line " + l[4];
-    var t = el("text", { x: l[0], y: l[1], "class": cls }, parent);
-    t.textContent = l[3];
     var member = l[6];
+    var y = wy + (l[1] - metrics.font_size) * s, h = metrics.line_height * s;
+    if (has(member) && !positions["e:" + member]) positions["e:" + member] = { x: wx + l[0] * s, y: y, w: l[2] * s, h: h };
+    if (y > view.y + view.h || y + h < view.y) return;
+    var t = el("text", { x: box.rect[0] + l[0], y: box.rect[1] + l[1], "class": cls }, parent);
+    t.textContent = l[3];
     if (has(member)) {
       t.setAttribute("data-element", member);
-      var pos = { x: wx + l[0] * s, y: wy + (l[1] - metrics.font_size) * s, w: l[2] * s, h: metrics.line_height * s };
-      if (!positions["e:" + member]) positions["e:" + member] = pos;
       if (selected && selected.member === member) t.setAttribute("class", cls + " selected");
     }
     if (l[5]) el("title", {}, t).textContent = l[5];
@@ -599,7 +703,7 @@
     if (loading[h]) { delete loading[h]; loadingCount--; }
     dirty = true;
     while (queue.length && loadingCount < MAX_LOADING) load(queue.shift());
-    render(false);
+    refresh();
     var waiters = waiting[h] || [];
     delete waiting[h];
     waiters.forEach(function (f) { f(); });
@@ -717,16 +821,29 @@
   }
 
   function click(e, zoom) {
+    if (moving) { moving = false; svg.classList.remove("moving"); }
     var target = document.elementFromPoint(e.clientX, e.clientY);
     var line = null, boxG = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
+      if (n.__outline) { boxG = outlineAt(n.__outline, e); if (boxG) break; }
       if (n.__box) { boxG = n.__box; break; }
     }
     if (!boxG) { select(null); return; }
     if (line) select({ h: boxG.box.h, element: line.member, member: line.member, path: boxG.path });
     else select({ h: boxG.box.h, element: boxG.box.element, member: null, path: boxG.path });
     if (zoom) flyTo(boxG.path, line ? line.member : null);
+  }
+
+  // The box of a click on outlines, found by its place.
+  function outlineAt(o, e) {
+    var r = svg.parentNode.getBoundingClientRect();
+    var x = cam.x + (e.clientX - r.left) / cam.k, y = cam.y + (e.clientY - r.top) / cam.k;
+    for (var i = 0; i < o.boxes.length; i++) {
+      var p = positions[o.boxes[i].h];
+      if (p && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) return { box: o.boxes[i], path: o.path.concat([o.boxes[i].h]) };
+    }
+    return null;
   }
 
   // ---- Selection and panel ----
@@ -1068,6 +1185,7 @@
       else if (tiles.invalidateSize) tiles.invalidateSize();
     } else {
       if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+      stage = null;
       render(true);
     }
   }

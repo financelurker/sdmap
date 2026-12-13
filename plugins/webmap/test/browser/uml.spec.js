@@ -231,6 +231,47 @@ test.describe("large", () => {
     expect(errors).toEqual([]);
   });
 
+  test("selects a box drawn as an outline", async ({ page }) => {
+    const errors = await open(page, "large");
+
+    // Zoom in until the classes of some package show as outlines.
+    const outlines = page.locator("#uml g.kind-package g.outlines > path.frame");
+    for (let i = 0; i < 12 && (await outlines.count()) === 0; i++) {
+      await page.evaluate(() => {
+        const c = SDM_UML.stats().camera;
+        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const k = c.k * 1.5;
+        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+      });
+      await settle(page);
+    }
+    expect(await outlines.count(), "packages with outlined classes").toBeGreaterThan(0);
+
+    // The middle of an outlined box on screen (outlines also lie in the
+    // margin drawn around the screen).
+    const point = await page.evaluate(() => {
+      const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
+      for (const path of document.querySelectorAll("#uml g.kind-package g.outlines > path.frame")) {
+        const re = /M([-\d.e]+),([-\d.e]+)h([-\d.e]+)v([-\d.e]+)/g;
+        let m;
+        while ((m = re.exec(path.getAttribute("d")))) {
+          const p = path.ownerSVGElement.createSVGPoint();
+          p.x = Number(m[1]) + Number(m[3]) / 2;
+          p.y = Number(m[2]) + Number(m[4]) / 2;
+          const s = p.matrixTransform(path.getScreenCTM());
+          if (s.x > stage.left + 10 && s.x < stage.right - 10 && s.y > stage.top + 10 && s.y < stage.bottom - 10) return { x: s.x, y: s.y };
+        }
+      }
+      return null;
+    });
+    expect(point, "an outlined box on screen").not.toBeNull();
+    await page.mouse.click(point.x, point.y);
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText(/^Class\d+$/);
+    await expect(page.locator("#uml g.outlines > rect.frame.selected")).toHaveCount(1);
+    expect(errors).toEqual([]);
+  });
+
   test("keeps only a bounded part of a huge map", async ({ page }) => {
     const errors = await open(page, "large");
     const nodes = () => page.evaluate(() => document.querySelectorAll("#uml *").length);

@@ -11,6 +11,15 @@
 /* global document */
 
 function renderProblems(limit) {
+  // The screen rect of a box's frame; a frame cut to the drawn area keeps
+  // the box's full rect in data-rect.
+  const frameRect = (rect) => {
+    if (!rect.dataset.rect) return rect.getBoundingClientRect();
+    const [x, y, w, h] = rect.dataset.rect.split(",").map(Number);
+    const m = rect.getScreenCTM();
+    const a = new DOMPoint(x, y).matrixTransform(m), b = new DOMPoint(x + w, y + h).matrixTransform(m);
+    return { left: a.x, top: a.y, right: b.x, bottom: b.y, width: b.x - a.x, height: b.y - a.y };
+  };
   const problems = [];
   const report = (what, node) => {
     if (problems.length < limit) problems.push(what + ": " + describe(node));
@@ -26,7 +35,7 @@ function renderProblems(limit) {
 
   const boxes = Array.from(svg.querySelectorAll("g.box"));
   for (const g of boxes) {
-    const frame = g.querySelector(":scope > rect.frame").getBoundingClientRect();
+    const frame = frameRect(g.querySelector(":scope > rect.frame"));
     // Below this size a box is a dot; there is nothing to read in it.
     if (frame.width < 24 || frame.height < 12) continue;
     const tol = 1.5 + frame.width * 0.002;
@@ -69,7 +78,7 @@ function renderProblems(limit) {
     groups.set(g.parentNode, list);
   }
   for (const list of groups.values()) {
-    const rects = list.slice(0, 1500).map((g) => g.querySelector(":scope > rect.frame").getBoundingClientRect());
+    const rects = list.slice(0, 1500).map((g) => frameRect(g.querySelector(":scope > rect.frame")));
     for (let i = 0; i < rects.length; i++) {
       for (let j = i + 1; j < rects.length; j++) {
         const over = overlap(rects[i], rects[j]);
