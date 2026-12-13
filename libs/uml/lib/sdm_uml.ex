@@ -10,6 +10,8 @@ defmodule SdmUml do
   database, and so on (see `SdmUml.Build`). The model is plain structs
   (`SdmUml.Node`, `SdmUml.Member`, `SdmUml.Edge`); `SdmUml.Layout` places
   it for drawing, and `SdmUml.Mermaid` writes each diagram as Mermaid text.
+  `SdmUml.View` projects the map onto a view first, so that representing
+  elements (such as Spring beans) stand for what they represent.
   `SdmUml.Sequence` adds sequence diagrams of the map's entry points, built
   from its `calls` links.
 
@@ -23,6 +25,11 @@ defmodule SdmUml do
   @doc "The nested UML diagrams of a map's elements and links. See `SdmUml.Build.build/2`."
   @spec diagrams([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: [SdmUml.Node.t()]
   defdelegate diagrams(elements, links), to: SdmUml.Build, as: :build
+
+  @doc "The elements and links a view shows. See `SdmUml.View.project/3`."
+  @spec view([SdmSdk.Element.t()], [SdmSdk.Link.t()], SdmUml.View.t()) ::
+          {[SdmSdk.Element.t()], [SdmSdk.Link.t()]}
+  defdelegate view(elements, links, view), to: SdmUml.View, as: :project
 
   @doc "The nested layout of the diagrams. See `SdmUml.Layout.layout/1`."
   @spec layout([SdmUml.Node.t()]) :: SdmUml.Layout.t()

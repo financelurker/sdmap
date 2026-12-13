@@ -31,6 +31,18 @@ a comment. The interfaces of a component are circles linked to the node that
 holds their content, labelled "provides …" (the HTTP API) or "requires …"
 (the database and the configuration).
 
+## Views
+
+The diagrams are drawn once per view of the map (see the spec's
+[configuration](../../spec/docs/configuration.md#views)). By default a
+Spring application has two: `code`, the classes as they are, and `spring`,
+where each bean stands in place of its class, framed by its stereotype
+(Web, Services, Persistence, Setup, Components), with the calls,
+injections and other links of its class drawn between the beans. With a
+single view the files are as above; with several, each heading starts with
+the view's name, and the files are `diagrams/<view>/<name>-<id>.mmd`.
+Sequence diagrams are written once.
+
 ## Sequence diagrams
 
 After the UML diagrams comes a `sequenceDiagram` for each entry point of the
@@ -48,6 +60,7 @@ left out.
 | Option | Meaning |
 |---|---|
 | `sequence_depth` | How many levels of calls the sequence diagrams show below the entry method: an integer from 1 to 20, default 1 |
+| `views` | The names of the views to draw, in this order; default all views of the map. A name the map has no view of is an error |
 
 ```json
 {"type": "mermaid", "path": "docs/uml", "max_visibility": "public", "options": {"sequence_depth": 3}}
