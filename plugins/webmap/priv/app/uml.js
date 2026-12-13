@@ -246,7 +246,7 @@
   function size() {
     if (!stage) {
       var r = svg.parentNode.getBoundingClientRect();
-      stage = { w: Math.max(r.width, 1), h: Math.max(r.height, 1) };
+      stage = { w: Math.max(r.width, 1), h: Math.max(r.height, 1), left: r.left, top: r.top };
     }
     return stage;
   }
@@ -615,7 +615,16 @@
     var x0 = ox + p.bounds[0] * s, y0 = oy + p.bounds[1] * s;
     var x1 = ox + p.bounds[2] * s, y1 = oy + p.bounds[3] * s;
     if (x1 < view.x || y1 < view.y || x0 > view.x + view.w || y0 > view.y + view.h) return false;
-    return (x1 - x0 + y1 - y0) * cam.k >= EDGE_MIN_PX;
+    if ((x1 - x0 + y1 - y0) * cam.k < EDGE_MIN_PX) return false;
+    // An edge that only passes through, with neither of its boxes in the
+    // drawn area, is a line without context; deep inside a large diagram
+    // there were over a thousand of them, and they made redraws slow.
+    var pts2 = p[4], n = pts2.length;
+    return inView(ox + pts2[0] * s, oy + pts2[1] * s, view) || inView(ox + pts2[n - 2] * s, oy + pts2[n - 1] * s, view);
+  }
+
+  function inView(x, y, view) {
+    return x >= view.x && x <= view.x + view.w && y >= view.y && y <= view.y + view.h;
   }
 
   // The parts of a polyline [x0, y0, x1, y1, ...] inside rect [x0, y0, x1,
@@ -836,7 +845,7 @@
     var drag = null;
     svg.addEventListener("wheel", function (e) {
       e.preventDefault();
-      var r = svg.parentNode.getBoundingClientRect();
+      var r = size();
       zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015));
     }, { passive: false });
     svg.addEventListener("pointerdown", function (e) {
