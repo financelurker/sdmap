@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJson do
+  @moduledoc """
+  Output `json`: writes the map as one JSON document, `map.json`, in the
+  form of the specification's map schema (`map.schema.json`): the
+  specification version, the map's name, its sources with their
+  acquisition mode and snapshot, and its elements and links.
+
+  The document is canonical JSON (`SdmSpec.CanonicalJson`): object members
+  sorted, no insignificant white space, followed by a line feed. Elements
+  are sorted by id and links by their ends and type, so equal maps give
+  byte-identical files. Other tools, and later other maps, can read it.
+
+  The map is already filtered to the output's `max_visibility`, so the
+  document holds nothing beyond it. The output has no options.
+  """
+
+  @behaviour SdmSdk.Output
+
+  alias SdmSdk.{Element, Link}
+
+  @impl true
+  def type, do: "json"
+
+  @impl true
+  def sdk_version, do: "0.1.0"
+
+  @impl true
+  def validate_options(options) do
+    case Map.keys(options) |> Enum.sort() do
+      [] -> :ok
+      keys -> {:error, for(k <- keys, do: {"/" <> k, "is not an option of the json output"})}
+    end
+  end
+
+  @impl true
+  def render(input, _options) do
+    {:ok, [{"map.json", [SdmSpec.CanonicalJson.encode!(document(input)), "\n"]}]}
+  end
+
+  @doc "The map document of an output's input, as JSON values."
+  @spec document(SdmSdk.Output.Input.t()) :: map()
+  def document(input) do
+    %{
+      "spec_version" => SdmSpec.version(),
+      "name" => input.name,
+      "sources" =>
+        input.sources
+        |> Enum.sort_by(& &1.id)
+        |> Enum.map(
+          &%{
+            "id" => &1.id,
+            "type" => &1.type,
+            "mode" => to_string(&1.mode),
+            "snapshot" => &1.snapshot
+          }
+        ),
+      "elements" => input.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1),
+      "links" => input.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+    }
+  end
+end

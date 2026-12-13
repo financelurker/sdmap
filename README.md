@@ -88,6 +88,15 @@ them, add a second output:
 It writes `docs/uml/README.md` with every diagram and one `.mmd` file per
 diagram in `docs/uml/diagrams/`.
 
+To get the map itself as one JSON document, in the form of the
+[map schema](spec/priv/schemas/map.schema.json), for other tools:
+
+```json
+{"type": "json", "path": "sdm/json", "max_visibility": "internal"}
+```
+
+It writes `sdm/json/map.json`.
+
 With the container image, mount the folder that holds `sdm.json` at `/work`:
 
 ```sh
@@ -161,6 +170,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams as Mermaid text and Markdown | AGPL-3.0-only |
+| [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 
 Dependencies point one way: `spec <- sdk <- core <- cli`. Libraries in
