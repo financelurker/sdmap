@@ -20,7 +20,7 @@
   var outgoing = {};
   var incoming = {};
   data.links.forEach(function (l) {
-    var link = { from: nodes[l[0]], to: nodes[l[1]], type: data.link_types[l[2]] };
+    var link = { from: nodes[l[0]], to: nodes[l[1]], type: data.link_types[l[2]], heuristic: l[3] === 1 };
     (outgoing[link.from.id] = outgoing[link.from.id] || []).push(link);
     (incoming[link.to.id] = incoming[link.to.id] || []).push(link);
   });
@@ -116,7 +116,8 @@
     links.forEach(function (l) {
       var other = l.from === selected ? l.to : l.from;
       highlight.addLayer(L.polyline([center(selected), center(other)], {
-        color: l.from === selected ? "#0969da" : "#bf3989", weight: 2, opacity: 0.8, interactive: false
+        color: l.from === selected ? "#0969da" : "#bf3989", weight: 2, opacity: 0.8, interactive: false,
+        dashArray: l.heuristic ? "6 6" : null
       }));
     });
   }
@@ -158,7 +159,7 @@
       if (v.enum) return v.enum.split(".").pop() + "." + v.constant;
       if (v.class) return v.class + ".class";
       if (v.name && v.type) return v.name + ": " + v.type.split(".").pop();
-      return JSON.stringify(v);
+      return Object.keys(v).sort().map(function (k) { return k + ": " + value(v[k]); }).join("; ");
     }
     return String(v);
   }
@@ -200,7 +201,7 @@
     if (!links.length) return "";
     var html = "<h3>" + title + " (" + links.length + ")</h3><ul>";
     links.slice(0, 200).forEach(function (l) {
-      html += "<li>" + escapeHtml(l.type) + " " + jump(l[end]) + "</li>";
+      html += "<li>" + escapeHtml(l.type) + (l.heuristic ? " (heuristic)" : "") + " " + jump(l[end]) + "</li>";
     });
     return html + "</ul>";
   }

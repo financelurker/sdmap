@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.Config do
+  @moduledoc """
+  Spring's configuration conventions: which files hold configuration keys,
+  how `@Value` placeholders name keys, and how `@ConfigurationProperties`
+  fields map to keys.
+  """
+
+  @config_file ~r{\A(?:config/)?application(?:-([^/]+))?\.properties\z}
+
+  @doc """
+  If `path` (relative to the classpath root) is a configuration file that
+  Spring Boot reads, returns `{:ok, profile}`, where the profile is
+  `"default"` for `application.properties`. Otherwise `:error`.
+
+      iex> SdmSpring.Config.config_file("application-mysql.properties")
+      {:ok, "mysql"}
+      iex> SdmSpring.Config.config_file("config/application.properties")
+      {:ok, "default"}
+      iex> SdmSpring.Config.config_file("messages/messages.properties")
+      :error
+  """
+  @spec config_file(String.t()) :: {:ok, String.t()} | :error
+  def config_file(path) do
+    case Regex.run(@config_file, path) do
+      [_] -> {:ok, "default"}
+      [_, profile] -> {:ok, profile}
+      nil -> :error
+    end
+  end
+
+  @doc ~S"""
+  The configuration keys that a `@Value` expression names, sorted: every
+  `${key}` and `${key:default}`, including placeholders nested in
+  defaults. SpEL expressions (`#{...}`) are not evaluated.
+
+      iex> SdmSpring.Config.placeholder_keys("${a.b:${c}}-${d}")
+      ["a.b", "c", "d"]
+      iex> SdmSpring.Config.placeholder_keys("#{1 + 2}")
+      []
+  """
+  @spec placeholder_keys(String.t()) :: [String.t()]
+  def placeholder_keys(expression) do
+    expression |> scan([]) |> Enum.reject(&(&1 == "")) |> Enum.uniq() |> Enum.sort()
+  end
+
+  defp scan(text, acc) do
+    case :binary.split(text, "${") do
+      [_, rest] ->
+        {inner, after_} = take_braced(rest, 0, [])
+        {key, default} = split_default(inner)
+        scan(after_, scan(default, [String.trim(key) | acc]))
+
+      [_] ->
+        acc
+    end
+  end
+
+  # The text up to the `}` that closes the placeholder, and what follows it.
+  defp take_braced(<<>>, _depth, acc), do: {IO.iodata_to_binary(Enum.reverse(acc)), ""}
+
+  defp take_braced(<<"}", rest::binary>>, 0, acc),
+    do: {IO.iodata_to_binary(Enum.reverse(acc)), rest}
+
+  defp take_braced(<<"}", rest::binary>>, d, acc), do: take_braced(rest, d - 1, ["}" | acc])
+  defp take_braced(<<"${", rest::binary>>, d, acc), do: take_braced(rest, d + 1, ["${" | acc])
+  defp take_braced(<<c, rest::binary>>, d, acc), do: take_braced(rest, d, [c | acc])
+
+  # `key:default`, where the key ends at the first `:` outside nested
+  # placeholders.
+  defp split_default(inner), do: split_default(inner, 0, [])
+
+  defp split_default(<<>>, _depth, acc), do: {IO.iodata_to_binary(Enum.reverse(acc)), ""}
+
+  defp split_default(<<":", rest::binary>>, 0, acc),
+    do: {IO.iodata_to_binary(Enum.reverse(acc)), rest}
+
+  defp split_default(<<"${", rest::binary>>, d, acc), do: split_default(rest, d + 1, ["${" | acc])
+
+  defp split_default(<<"}", rest::binary>>, d, acc),
+    do: split_default(rest, max(d - 1, 0), ["}" | acc])
+
+  defp split_default(<<c, rest::binary>>, d, acc), do: split_default(rest, d, [c | acc])
+
+  @doc """
+  The canonical key of a `@ConfigurationProperties` field: the prefix, a
+  dot, and the field name in kebab case.
+
+      iex> SdmSpring.Config.property_key("sample", "pageSize")
+      "sample.page-size"
+  """
+  @spec property_key(String.t(), String.t()) :: String.t()
+  def property_key(prefix, field), do: prefix <> "." <> kebab(field)
+
+  defp kebab(name) do
+    name
+    |> String.replace(~r/([a-z0-9])([A-Z])/, "\\1-\\2")
+    |> String.downcase()
+  end
+end

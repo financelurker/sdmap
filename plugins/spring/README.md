@@ -1,0 +1,58 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Spring plugin (`sdm_spring`)
+
+Adds what a Spring (Boot) application offers to the outside, and Spring's
+view of its classes, to the map. It builds on the `jar` analyzer: it reads
+the classes, methods and annotations that analyzer found, and reads files
+inside the JAR through [`sdm_java_archive`](../../libs/java_archive/).
+Nothing in the JAR is executed or loaded.
+
+| Plugin | Type | Does |
+|---|---|---|
+| `SdmSpring.Analyzer` | analyzer `spring` (requires `jar`) | Finds HTTP endpoints, configuration keys, database tables, templates, scheduled jobs and other files; links handlers, injection, configuration reads and rendered templates; marks Spring classes and methods |
+
+What it finds:
+
+| Element or link | From |
+|---|---|
+| `http_endpoint`, `exposes` | `@Controller`/`@RestController` classes with `@RequestMapping`, `@GetMapping`, `@PostMapping`, `@PutMapping`, `@DeleteMapping`, `@PatchMapping` |
+| `config_property`, `reads_config` | Keys (never values) in `application.properties` and `application-<profile>.properties` (also in `config/`), `@Value("${...}")`, `@ConfigurationProperties` |
+| `db_table` | `CREATE TABLE` in `schema.sql` and `schema-<platform>.sql` files (H2, MySQL/MariaDB, PostgreSQL) |
+| `template` | Files below `templates/` |
+| `scheduled_job`, `schedules` | `@Scheduled` and `@Schedules` |
+| `resource_file` | All other files below the classpath root |
+| `injects` | Constructor, `@Autowired`/`@Inject`/`@Resource` and `@Bean` parameter injection between the artifact's own classes |
+| `renders` (heuristic) | A template's view name as a string constant in a controller method |
+| Layer `spring`, attribute `spring` | Stereotypes of classes (`@Component`, `@Service`, `@Repository`, `@Controller`, `@Configuration`, Spring Data repositories, ...) and roles of methods (`handler`, `scheduled`, `bean`) |
+
+The artifact's own annotations that carry a Spring annotation (custom
+stereotypes) count as that annotation.
+
+Not covered yet: YAML configuration, mappings inherited from interfaces or
+super classes, beans created only at runtime (auto-configuration,
+conditions), and files outside the classpath root of a WAR.
+
+Example analyzers in a project configuration:
+
+```json
+{"analyzers": [{"type": "jar"}, {"type": "spring"}]}
+```
+
+The analyzer accepts the options `max_entries`, `max_entry_size`,
+`max_total_size` and `max_ratio`, as the `jar` analyzer does.
+
+## Tests
+
+The tests use the sample app of the JAR plugin
+(`plugins/jar/test/fixtures/sample-app/`) and that plugin's golden file as
+the `jar` analyzer's result, since plugins do not depend on each other.
+After a change, update this plugin's golden file with
+`SDM_UPDATE_GOLDEN=1 mix test` and review its diff.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

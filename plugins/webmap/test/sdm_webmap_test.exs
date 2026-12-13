@@ -83,6 +83,17 @@ defmodule SdmWebmapTest do
     assert d["links"] == [[6, 5, 0]]
   end
 
+  test "marks links found by a heuristic" do
+    base = input()
+    m = Enum.find(base.elements, &(&1.type == "method"))
+    lib = Enum.find(base.elements, &(&1.type == "library"))
+    heuristic = Link.new("renders", m.id, lib.id, %{"heuristic" => true})
+    {:ok, files} = SdmWebmap.render(%{base | links: base.links ++ [heuristic]}, %{})
+    d = data(files)
+    assert d["link_types"] == ["references", "renders"]
+    assert [[_, _, 0], [_, _, 1, 1]] = Enum.sort_by(d["links"], &Enum.at(&1, 2))
+  end
+
   test "passes on only attributes meant for display" do
     {:ok, files} = SdmWebmap.render(input(), %{})
     cls = Enum.find(data(files)["nodes"], &(&1["type"] == "class"))

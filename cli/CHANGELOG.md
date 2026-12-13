@@ -17,5 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial project skeleton.
 - Commands `acquire`, `build`, `version` and `help`, with documented exit
   codes and one-line diagnostics on standard error.
-- Bundles the `jar` connector and analyzer and the `webmap` output.
+- Bundles the `jar` connector and analyzer, the `spring` analyzer and the
+  `webmap` output.
 - Packaged as an escript (`mix escript.build`).

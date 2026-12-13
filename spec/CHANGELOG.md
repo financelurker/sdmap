@@ -26,5 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`SdmSpec.Rules`), and `SdmSpec.validate/2`.
 - Attributes of Java elements (`artifact`, `library`, `package`, `class`,
   `method`).
+- Attributes of Spring elements (`http_endpoint`, `config_property`,
+  `db_table`, `template`, `scheduled_job`, `resource_file`), the `spring`
+  attribute on Java elements, and the link attribute `heuristic`.
 - The layers and attributes of an element can come from several analyzers;
   later analyzers only add to them. The map format is unchanged.

@@ -29,7 +29,10 @@ defmodule SdmWebmap.Data do
   ]
 
   @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
-                       returns layout purl group artifact version main_class start_class path size)
+                       returns layout purl group artifact version main_class start_class path size
+                       http_method produces consumes view_name media_type defined_in profiles
+                       schema_file schema columns primary_key references cron zone fixed_delay
+                       fixed_rate initial_delay time_unit spring)
 
   @doc "The page data for the given output input, as a JSON-compatible map."
   @spec build(SdmSdk.Output.Input.t()) :: map()
@@ -53,7 +56,7 @@ defmodule SdmWebmap.Data do
     links =
       for l <- input.links,
           Map.has_key?(index, l.from) and Map.has_key?(index, l.to),
-          do: [index[l.from], index[l.to], type_index[l.type]]
+          do: link(index[l.from], index[l.to], type_index[l.type], l.attributes)
 
     %{
       "name" => input.name,
@@ -65,6 +68,10 @@ defmodule SdmWebmap.Data do
       "links" => links
     }
   end
+
+  # A link is [from, to, type], plus a 1 if it was found by a heuristic.
+  defp link(from, to, type, %{"heuristic" => true}), do: [from, to, type, 1]
+  defp link(from, to, type, _attributes), do: [from, to, type]
 
   defp source(s),
     do: %{

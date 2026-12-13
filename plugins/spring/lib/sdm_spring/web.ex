@@ -1,0 +1,165 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.Web do
+  @moduledoc """
+  Spring MVC: controllers, their request mappings, and the HTTP endpoints
+  these declare.
+
+  A controller is a class annotated with `@Controller` or `@RestController`
+  (directly or through the artifact's own annotations). Each handler method
+  annotated with `@RequestMapping`, `@GetMapping`, `@PostMapping`,
+  `@PutMapping`, `@DeleteMapping` or `@PatchMapping` declares one endpoint
+  per combination of HTTP method and path, combined with the class's
+  `@RequestMapping` paths. A mapping without HTTP method matches any; its
+  endpoints use the method `ANY`. Mappings inherited from interfaces or
+  super classes are not followed.
+  """
+
+  alias SdmSpring.Java
+
+  @web "org.springframework.web.bind.annotation."
+  @controller "org.springframework.stereotype.Controller"
+  @rest_controller @web <> "RestController"
+  @request_mapping @web <> "RequestMapping"
+  @shortcuts %{
+    (@web <> "GetMapping") => "GET",
+    (@web <> "PostMapping") => "POST",
+    (@web <> "PutMapping") => "PUT",
+    (@web <> "DeleteMapping") => "DELETE",
+    (@web <> "PatchMapping") => "PATCH"
+  }
+  @response_body @web <> "ResponseBody"
+
+  @typedoc "An endpoint: HTTP method, path, media types and the handler methods."
+  @type endpoint :: %{
+          http_method: String.t(),
+          path: String.t(),
+          produces: [String.t()],
+          consumes: [String.t()],
+          handlers: [SdmSdk.Element.t()]
+        }
+
+  @doc "Whether the class is a controller."
+  @spec controller?(Java.t(), SdmSdk.Element.t()) :: boolean()
+  def controller?(java, class) do
+    a = Java.annotations(class)
+    Java.has?(java, a, @controller) or Java.has?(java, a, @rest_controller)
+  end
+
+  @doc """
+  Whether the controller's methods return views rather than response
+  bodies: it is not a `@RestController` and not annotated `@ResponseBody`.
+  """
+  @spec view_controller?(Java.t(), SdmSdk.Element.t()) :: boolean()
+  def view_controller?(java, class) do
+    a = Java.annotations(class)
+
+    Java.has?(java, a, @controller) and not Java.has?(java, a, @rest_controller) and
+      not Java.has?(java, a, @response_body)
+  end
+
+  @doc "Whether a method returns a response body (`@ResponseBody`)."
+  @spec response_body?(Java.t(), SdmSdk.Element.t()) :: boolean()
+  def response_body?(java, method), do: Java.has?(java, Java.annotations(method), @response_body)
+
+  @doc "The endpoints that the controllers among `classes` declare, sorted by HTTP method and path."
+  @spec endpoints(Java.t(), [SdmSdk.Element.t()]) :: [endpoint()]
+  def endpoints(java, classes) do
+    found =
+      for class <- classes,
+          controller?(java, class),
+          base = class_mapping(java, class),
+          method <- Java.methods(java, class),
+          {http, path, produces, consumes} <- method_endpoints(java, method, base),
+          do: {{http, path}, produces, consumes, method}
+
+    found
+    |> Enum.group_by(&elem(&1, 0))
+    |> Enum.map(fn {{http, path}, group} ->
+      %{
+        http_method: http,
+        path: path,
+        produces: group |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
+        consumes: group |> Enum.flat_map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort(),
+        handlers:
+          group |> Enum.map(&elem(&1, 3)) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.key)
+      }
+    end)
+    |> Enum.sort_by(&{&1.path, &1.http_method})
+  end
+
+  defp class_mapping(java, class) do
+    case Java.find(java, Java.annotations(class), @request_mapping) do
+      [a | _] ->
+        %{paths: paths(a), produces: strings(a, "produces"), consumes: strings(a, "consumes")}
+
+      [] ->
+        %{paths: [""], produces: [], consumes: []}
+    end
+  end
+
+  defp method_endpoints(java, method, base) do
+    annotations = Java.annotations(method)
+
+    mappings =
+      Java.find(java, annotations, @request_mapping) |> Enum.map(&{&1, request_methods(&1)})
+
+    shortcuts =
+      for {type, http} <- Enum.sort(@shortcuts),
+          a <- Java.find(java, annotations, type),
+          do: {a, [http]}
+
+    for {a, https} <- mappings ++ shortcuts,
+        http <- https,
+        base_path <- base.paths,
+        path <- paths(a) do
+      {http, join(base_path, path), or_default(strings(a, "produces"), base.produces),
+       or_default(strings(a, "consumes"), base.consumes)}
+    end
+  end
+
+  defp request_methods(a) do
+    case for(%{"constant" => c} <- Java.values(a, "method"), do: c) do
+      [] -> ["ANY"]
+      list -> list |> Enum.uniq() |> Enum.sort()
+    end
+  end
+
+  defp paths(a) do
+    case strings(a, "value") ++ strings(a, "path") do
+      [] -> [""]
+      list -> Enum.uniq(list)
+    end
+  end
+
+  defp strings(a, name), do: for(v <- Java.values(a, name), is_binary(v), do: v)
+
+  defp or_default([], default), do: default
+  defp or_default(list, _default), do: list
+
+  @doc """
+  Joins a class-level and a method-level path as Spring does.
+
+      iex> SdmSpring.Web.join("/owners", "/{id}")
+      "/owners/{id}"
+      iex> SdmSpring.Web.join("owners/", "")
+      "/owners/"
+      iex> SdmSpring.Web.join("", "")
+      "/"
+  """
+  @spec join(String.t(), String.t()) :: String.t()
+  def join(base, path) do
+    joined =
+      case {base, path} do
+        {b, ""} -> b
+        {"", p} -> p
+        {b, p} -> String.trim_trailing(b, "/") <> "/" <> String.trim_leading(p, "/")
+      end
+
+    case joined do
+      "/" <> _ -> joined
+      other -> "/" <> other
+    end
+  end
+end

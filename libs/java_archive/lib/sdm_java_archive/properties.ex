@@ -3,9 +3,10 @@
 
 defmodule SdmJavaArchive.Properties do
   @moduledoc """
-  Reads the simple `key=value` files found in JARs: `pom.properties` and the
-  main section of `META-INF/MANIFEST.MF` (`Key: value`, with continuation
-  lines that start with a space).
+  Reads the `key=value` files found in JARs: `pom.properties`, the keys of
+  configuration files such as `application.properties`, and the main
+  section of `META-INF/MANIFEST.MF` (`Key: value`, with continuation lines
+  that start with a space).
   """
 
   @doc """
@@ -23,6 +24,87 @@ defmodule SdmJavaArchive.Properties do
         into: %{},
         do: {key, value}
   end
+
+  @doc """
+  Returns the keys that a `.properties` file defines, sorted and without
+  duplicates, following the rules of `java.util.Properties`: logical lines
+  joined at a trailing unpaired backslash, comments, keys ending at the
+  first unescaped `=`, `:` or whitespace, and escapes such as `\\uXXXX`.
+
+  Values are deliberately not returned: they may hold secrets. Content that
+  is not valid UTF-8 is read as ISO-8859-1, the encoding of
+  `Properties.load(InputStream)`.
+  """
+  @spec keys(binary()) :: [String.t()]
+  def keys(content) do
+    text =
+      if String.valid?(content),
+        do: content,
+        else: :unicode.characters_to_binary(content, :latin1)
+
+    text
+    |> String.split(~r/\r\n|\r|\n/)
+    |> logical_lines([])
+    |> Enum.map(&key/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp logical_lines([], acc), do: Enum.reverse(acc)
+
+  defp logical_lines([line | rest], acc) do
+    line = trim_blanks(line)
+
+    if line == "" or String.starts_with?(line, ["#", "!"]),
+      do: logical_lines(rest, acc),
+      else: continue(line, rest, acc)
+  end
+
+  defp continue(line, rest, acc) do
+    if continued?(line) do
+      case rest do
+        [next | more] ->
+          joined = String.slice(line, 0..-2//1) <> trim_blanks(next)
+          continue(joined, more, acc)
+
+        [] ->
+          logical_lines([], [String.slice(line, 0..-2//1) | acc])
+      end
+    else
+      logical_lines(rest, [line | acc])
+    end
+  end
+
+  defp trim_blanks(line), do: String.replace(line, ~r/\A[ \t\f]+/, "")
+
+  # A line continues if it ends in an odd number of backslashes.
+  defp continued?(line) do
+    trailing = line |> String.reverse() |> String.graphemes() |> Enum.take_while(&(&1 == "\\"))
+    rem(length(trailing), 2) == 1
+  end
+
+  defp key(line), do: key(line, [])
+
+  defp key(<<>>, acc), do: IO.iodata_to_binary(Enum.reverse(acc))
+  defp key(<<c, _::binary>>, acc) when c in [?=, ?:, ?\s, ?\t, ?\f], do: key(<<>>, acc)
+
+  defp key(<<?\\, ?u, hex::binary-size(4), rest::binary>>, acc) do
+    case Integer.parse(hex, 16) do
+      {cp, ""} when cp in 0..0xD7FF or cp in 0xE000..0xFFFF -> key(rest, [<<cp::utf8>> | acc])
+      _ -> key(rest, acc)
+    end
+  end
+
+  defp key(<<?\\, c::utf8, rest::binary>>, acc), do: key(rest, [unescape(c) | acc])
+  defp key(<<?\\>>, acc), do: key(<<>>, acc)
+  defp key(<<c::utf8, rest::binary>>, acc), do: key(rest, [<<c::utf8>> | acc])
+
+  defp unescape(?t), do: "\t"
+  defp unescape(?n), do: "\n"
+  defp unescape(?r), do: "\r"
+  defp unescape(?f), do: "\f"
+  defp unescape(c), do: <<c::utf8>>
 
   @doc "Parses the main section of a JAR manifest."
   @spec parse_manifest(binary()) :: %{String.t() => String.t()}
