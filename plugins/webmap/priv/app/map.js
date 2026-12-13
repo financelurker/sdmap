@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2026 financelurker
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The Software Documentation Map web page. Reads window.SDM_MAP (data.js)
-// and draws it with Leaflet in a flat, non-geographic coordinate system.
-// Everything shown comes from the data; the page loads nothing else.
-(function () {
+// The tile view of the Software Documentation Map web page. Reads
+// window.SDM_MAP (data.js) and draws it with Leaflet in a flat,
+// non-geographic coordinate system. The page loads Leaflet, data.js and this
+// script only when the tile view is first opened, then calls
+// SDM_TILES.start(), which returns the Leaflet map. Everything shown comes
+// from the data.
+window.SDM_TILES = { start: function () {
   "use strict";
 
   var data = window.SDM_MAP;
@@ -244,4 +247,5 @@
   }).join("; ") + " · " + nodes.length + " nodes, " + data.links.length + " links";
 
   redraw();
-})();
+  return map;
+} };

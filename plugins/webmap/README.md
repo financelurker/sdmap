@@ -6,30 +6,75 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Web map output (`sdm_webmap`)
 
 Output `webmap`: renders the map as a static web page that works offline,
-opened straight from disk. No server and no network access are needed.
+opened straight from disk. No server and no network access are needed. The
+page has two views.
 
-- **Zoom** goes from the artifact over its areas (API, configuration,
-  database, templates, jobs, files, libraries, code) and packages down to
-  classes and methods. Labels appear when there is room for them.
+## UML view (default)
+
+The map as nested UML diagrams (built by [`sdm_uml`](../../libs/uml)): a
+component diagram of the artifact, a package diagram of its code, a class
+diagram per package, down to the members of each class.
+
+- **Zoom** goes from one diagram into the next; the more you zoom in, the
+  more details become readable. Small boxes show their name as a label,
+  which gives way to the box's own text once that is readable.
 - **Layers** (such as `java` and `libraries`) can be shown and hidden.
-- **Select** an element to see where it sits, its details, what it contains,
-  and its links in and out; links are drawn on the map. Following a link or
-  a search result flies to that element.
+- **Select** a box or a member to see where it sits, its details and its
+  links in and out; links to what is on screen are drawn as lines.
+  Following a link or a search result flies to that element.
+- **Mermaid:** a selected diagram shows its Mermaid text, to copy into other
+  documents.
 
-The layout (a squarified treemap of the containment tree) is computed during
-the build with integer coordinates, so every element stays in the same place
-from build to build.
+Large maps stay fast: the build computes the layout once; the page starts
+with the outer boxes only and loads each inner diagram from its own file
+when it is zoomed into. It keeps at most 200 diagrams in memory, dropping
+those used longest ago, and draws only what is in view.
+
+## Tile view
+
+The map like a geographic map (a squarified treemap of the containment
+tree, drawn with Leaflet), from the artifact over its areas and packages
+down to classes and methods. Its files load only when you switch to it.
+
+Both layouts are computed during the build with integer coordinates, so
+every element stays in the same place from build to build.
 
 ## Files
 
 | Path | Content |
 |---|---|
 | `index.html` | The page |
-| `data.js` | The map data; a script rather than JSON, because browsers do not let pages opened from disk fetch files |
-| `assets/map.js`, `assets/map.css` | The page's script and style |
+| `uml/map.js` | Start of the UML view: the outer boxes, layers and sources |
+| `uml/d/<id>.js` | One inner diagram each, loaded when zoomed into |
+| `uml/search.js` | The search index, loaded on first search; also names the ends of links |
+| `data.js` | The data of the tile view |
+| `assets/uml.js`, `assets/map.js`, `assets/map.css` | The page's scripts and style |
 | `assets/leaflet/` | [Leaflet](https://leafletjs.com) 1.9.4 with its license |
 
-Only attributes meant for display reach the page.
+Data files are scripts rather than JSON, because browsers do not let pages
+opened from disk fetch files. Only attributes meant for display reach the
+page.
+
+## Tests
+
+Besides the ExUnit tests, [`test/browser/`](test/browser/) opens built maps
+in Chromium with [Playwright](https://playwright.dev) and checks how they
+render: no script errors, text inside its boxes, boxes apart from each
+other, inner diagrams inside their parents, at every zoom level; hostile
+names stay text; a map of 20,000 classes stays under fixed limits of loaded
+diagrams and drawn SVG elements. Playwright is a test tool only and never
+part of SDM. To run the tests locally:
+
+```sh
+SDM_BROWSER_FIXTURES=/tmp/maps mix test --only browser_fixtures   # builds the test maps
+cd test/browser
+npm ci --ignore-scripts && npx playwright install chromium
+SDM_BROWSER_MAPS=/tmp/maps npx playwright test
+```
+
+`SDM_BROWSER_SCREENSHOTS` sets where screenshots go (default
+`test/browser/test-results/screenshots`), and `SDM_CHROMIUM` a Chromium
+binary to use instead of Playwright's own.
 
 ## Third-party code
 

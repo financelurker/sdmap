@@ -1,0 +1,245 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmWebmap.Uml do
+  @moduledoc """
+  The files of the UML view: the map's nested UML diagrams, laid out by
+  `SdmUml.Layout`, split into one file per diagram so that the page loads
+  only what is on screen.
+
+    * `uml/map.js`: the map's name, sources, layers, the root boxes and the
+      text metrics of the layout
+    * `uml/d/<box>.js`: the inner diagram of one box: its boxes (without
+      their own inner diagrams), the edges between them, the details and
+      links of the elements shown in it, and its Mermaid text
+    * `uml/search.js`: the name, type, key and location of every element
+      shown, loaded when the search or a link is first used
+
+  Each file is a script that hands its data to a function of the page
+  (`SDM_UML.map`, `SDM_UML.diagram`, `SDM_UML.search`), because pages
+  opened from disk may load scripts but not fetch files. A box's file is
+  named after a digest of the box's id, so names are stable and safe.
+
+  Elements are referred to by their number: their position in the search
+  index, which lists the shown elements by name and id. An element's
+  location is the list of box files from a root down to the box that shows
+  it, and whether it is a member line of that box (a field, method,
+  column, key, endpoint or job) rather than the box itself.
+  """
+
+  alias SdmSpec.CanonicalJson
+  alias SdmUml.Layout
+  alias SdmUml.Layout.{Box, Line, Path}
+
+  @doc "The files of the UML view, as `{path, iodata}` pairs."
+  @spec files(SdmSdk.Output.Input.t(), [String.t()]) :: [{String.t(), iodata()}]
+  def files(input, shown_attributes) do
+    roots = SdmUml.diagrams(input.elements, input.links)
+    layout = Layout.layout(roots)
+    mermaid = roots |> SdmUml.mermaid() |> Map.new(&{&1.node, &1.text})
+    by_id = Map.new(input.elements, &{&1.id, &1})
+
+    boxes = Enum.flat_map(layout.boxes, &walk(&1, []))
+    hashes = hashes(boxes)
+    locations = locations(boxes, hashes)
+
+    numbers =
+      input.elements
+      |> Enum.filter(&Map.has_key?(locations, &1.id))
+      |> Enum.sort_by(&{&1.name, &1.id})
+      |> Enum.with_index()
+      |> Map.new(fn {e, i} -> {e.id, i} end)
+
+    ctx = %{
+      hashes: hashes,
+      by_id: by_id,
+      numbers: numbers,
+      links: links(input.links, numbers),
+      shown: shown_attributes,
+      mermaid: mermaid
+    }
+
+    map = %{
+      "name" => input.name,
+      "sources" => Enum.map(input.sources, &source/1),
+      "layers" => input.elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort(),
+      "world" => [layout.width, layout.height],
+      "metrics" => %{
+        "font_size" => Layout.font_size(),
+        "char_width" => Layout.char_width(),
+        "line_height" => Layout.line_height(),
+        "scale" => Layout.scale()
+      },
+      "roots" => Enum.map(layout.boxes, &box_json(&1, ctx)),
+      "elements" => elements(layout.boxes, ctx),
+      "mermaid" => leaf_mermaid(layout.boxes, ctx)
+    }
+
+    diagrams =
+      for {%Box{inner: inner} = box, _chain} <- boxes, inner != nil do
+        {"uml/d/#{hashes[box.id]}.js", script("diagram", [hashes[box.id], diagram(box, ctx)])}
+      end
+
+    search = search(by_id, numbers, locations)
+
+    [{"uml/map.js", script("map", [map])}, {"uml/search.js", script("search", [search])}] ++
+      Enum.sort(diagrams)
+  end
+
+  defp script(function, args) do
+    [
+      "SDM_UML.",
+      function,
+      "(",
+      Enum.intersperse(Enum.map(args, &CanonicalJson.encode!/1), ","),
+      ");\n"
+    ]
+  end
+
+  defp source(s),
+    do: %{
+      "id" => s.id,
+      "type" => s.type,
+      "mode" => Atom.to_string(s.mode),
+      "snapshot" => s.snapshot
+    }
+
+  # Every box with the ids of the boxes above it, depth first.
+  defp walk(%Box{} = box, chain) do
+    chain = chain ++ [box.id]
+    [{box, chain} | Enum.flat_map(box.children, &walk(&1, chain))]
+  end
+
+  # Digests of box ids as file names; long enough not to collide.
+  defp hashes(boxes) do
+    hashes =
+      Map.new(boxes, fn {box, _} -> {box.id, binary_part(SdmSpec.Id.digest(box.id), 0, 20)} end)
+
+    if map_size(hashes) != hashes |> Map.values() |> Enum.uniq() |> length(),
+      do: raise("box file names collide")
+
+    hashes
+  end
+
+  # Where each element is shown first: the box files down to its box and
+  # whether it is a member line there.
+  defp locations(boxes, hashes) do
+    boxes
+    |> Enum.flat_map(fn {box, chain} ->
+      path = Enum.map(chain, &hashes[&1])
+      own = if box.element, do: [{box.element, {path, 0}}], else: []
+      own ++ for(%Line{element: e} <- box.lines, e != nil, do: {e, {path, 1}})
+    end)
+    |> Enum.reverse()
+    |> Map.new()
+  end
+
+  # For each element number: its links out and in to shown elements, as
+  # [direction, other element number, link type, heuristic].
+  defp links(links, numbers) do
+    links
+    |> Enum.filter(&(Map.has_key?(numbers, &1.from) and Map.has_key?(numbers, &1.to)))
+    |> Enum.flat_map(fn l ->
+      h = if Map.get(l.attributes, "heuristic") == true, do: 1, else: 0
+      from = numbers[l.from]
+      to = numbers[l.to]
+      [{from, ["out", to, l.type, h]}, {to, ["in", from, l.type, h]}]
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {n, list} -> {n, Enum.sort(list)} end)
+  end
+
+  defp diagram(%Box{} = box, ctx) do
+    %{
+      "boxes" => Enum.map(box.children, &box_json(&1, ctx)),
+      "paths" => Enum.map(box.paths, &path_json(&1, ctx.hashes)),
+      "mermaid" => Map.get(ctx.mermaid, box.id),
+      "elements" => elements(box.children, ctx),
+      "children_mermaid" => leaf_mermaid(box.children, ctx)
+    }
+  end
+
+  # Mermaid text of class-like boxes without an inner diagram of their own.
+  defp leaf_mermaid(boxes, ctx) do
+    for %Box{inner: nil, id: id} <- boxes, text = ctx.mermaid[id], text != nil, into: %{} do
+      {ctx.hashes[id], text}
+    end
+  end
+
+  defp box_json(%Box{} = b, ctx) do
+    %{
+      "h" => ctx.hashes[b.id],
+      "kind" => Atom.to_string(b.kind),
+      "element" => b.element && ctx.numbers[b.element],
+      "rect" => [b.x, b.y, b.w, b.h],
+      "lines" => Enum.map(b.lines, &line_json(&1, ctx.numbers)),
+      "separators" => b.separators,
+      "inner" => b.inner && [b.inner.x, b.inner.y, b.inner.w, b.inner.h, b.inner.scale],
+      "layers" => b.layers
+    }
+  end
+
+  defp line_json(%Line{} = l, numbers),
+    do: [
+      l.x,
+      l.y,
+      l.width,
+      l.text,
+      Atom.to_string(l.style),
+      l.full,
+      l.element && numbers[l.element]
+    ]
+
+  defp path_json(%Path{} = p, hashes) do
+    [
+      hashes[p.from],
+      hashes[p.to],
+      Atom.to_string(p.kind),
+      if(p.heuristic, do: 1, else: 0),
+      Enum.flat_map(p.points, &Tuple.to_list/1),
+      p.label && line_json(p.label, %{})
+    ]
+  end
+
+  # Details and links of the elements of these boxes and of their member
+  # lines, by element number.
+  defp elements(boxes, ctx) do
+    ids =
+      Enum.flat_map(boxes, fn b ->
+        if(b.element, do: [b.element], else: []) ++
+          for(%Line{element: e} <- b.lines, e != nil, do: e)
+      end)
+
+    for id <- ids, n = ctx.numbers[id], n != nil, into: %{} do
+      e = ctx.by_id[id]
+
+      {Integer.to_string(n),
+       %{
+         "type" => e.type,
+         "name" => e.name,
+         "key" => e.key,
+         "layers" => e.layers,
+         "attributes" => Map.take(e.attributes, ctx.shown),
+         "links" => Map.get(ctx.links, n, [])
+       }}
+    end
+  end
+
+  # The shown elements in number order: [name, type, key, path, member?],
+  # with each distinct path of box files listed once.
+  defp search(by_id, numbers, locations) do
+    entries = numbers |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
+    paths = entries |> Enum.map(&elem(locations[&1], 0)) |> Enum.uniq()
+    path_index = paths |> Enum.with_index() |> Map.new()
+
+    %{
+      "paths" => paths,
+      "entries" =>
+        for id <- entries do
+          e = by_id[id]
+          {path, member} = locations[id]
+          [e.name, e.type, e.key, path_index[path], member]
+        end
+    }
+  end
+end

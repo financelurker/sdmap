@@ -81,6 +81,36 @@ jobs:
       - name: Rebuild the sample JAR and compare bytes
         run: plugins/jar/test/fixtures/sample-app/build.sh --check
 
+  browser:
+    name: UML view renders cleanly in Chromium
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      # The sample app, a map with hostile names and a map of 20,000 classes.
+      - name: Build the test maps
+        working-directory: plugins/webmap
+        run: mix deps.get --check-locked && SDM_BROWSER_FIXTURES="$RUNNER_TEMP/maps" mix test --only browser_fixtures
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: plugins/webmap/test/browser/package-lock.json
+      - name: Install Playwright and Chromium
+        working-directory: plugins/webmap/test/browser
+        run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+      - name: Open the maps in Chromium
+        working-directory: plugins/webmap/test/browser
+        run: SDM_BROWSER_MAPS="$RUNNER_TEMP/maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/screenshots" npx playwright test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: uml-screenshots
+          path: ${{ runner.temp }}/screenshots
+
   petclinic:
     name: petclinic map is deterministic
     runs-on: ubuntu-24.04
@@ -130,3 +160,21 @@ jobs:
           name: petclinic-map
           path: petclinic-sdm/sdm/map
           include-hidden-files: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: plugins/webmap/test/browser/package-lock.json
+      - name: Open the petclinic map in Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/petclinic-maps"
+          cp -R petclinic-sdm/sdm/map "$RUNNER_TEMP/petclinic-maps/petclinic"
+          cd plugins/webmap/test/browser
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          SDM_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: petclinic-uml-screenshots
+          path: ${{ runner.temp }}/petclinic-screenshots

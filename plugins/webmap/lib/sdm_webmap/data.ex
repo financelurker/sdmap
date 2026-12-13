@@ -34,6 +34,10 @@ defmodule SdmWebmap.Data do
                        schema_file schema columns primary_key references cron zone fixed_delay
                        fixed_rate initial_delay time_unit spring)
 
+  @doc "The element attributes that the page shows; it leaves out all others."
+  @spec shown_attributes() :: [String.t()]
+  def shown_attributes, do: @shown_attributes
+
   @doc "The page data for the given output input, as a JSON-compatible map."
   @spec build(SdmSdk.Output.Input.t()) :: map()
   def build(input) do

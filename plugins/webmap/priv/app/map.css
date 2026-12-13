@@ -15,26 +15,25 @@ body {
   position: relative; z-index: 1000;
 }
 #bar h1 { font-size: 16px; margin: 0; white-space: nowrap; }
-#search { flex: 0 1 320px; padding: 6px 10px; border: 1px solid #d0d7de; border-radius: 6px; font: inherit; }
-#results {
-  position: absolute; top: 100%; left: 16px; width: 480px; max-height: 60vh; overflow: auto;
+.results {
+  position: absolute; top: 100%; left: 0; width: 480px; max-height: 60vh; overflow: auto;
   margin: 4px 0 0; padding: 4px 0; list-style: none; background: #fff;
   border: 1px solid #d0d7de; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.12);
 }
-#results li { padding: 4px 12px; cursor: pointer; }
-#results li:hover, #results li:focus { background: #ddf4ff; outline: none; }
-main { display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
+.results li { padding: 4px 12px; cursor: pointer; }
+.results li:hover, .results li:focus { background: #ddf4ff; outline: none; }
+.results .type { color: #59636e; font-size: 12px; }
 #map { background: #eef1f4; min-height: 0; }
-#panel { overflow: auto; padding: 12px 16px; background: #fff; border-left: 1px solid #d0d7de; }
-#panel h2 { font-size: 16px; margin: 0 0 4px; word-break: break-word; }
-#panel h3 { font-size: 13px; margin: 16px 0 4px; color: #59636e; text-transform: uppercase; letter-spacing: .04em; }
-#panel .type { color: #59636e; font-size: 12px; }
-#panel .key { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #59636e; word-break: break-all; }
-#panel dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
-#panel dt { color: #59636e; }
-#panel dd { margin: 0; word-break: break-word; }
-#panel ul { margin: 0; padding-left: 18px; }
-#panel .hint { color: #59636e; }
+.panel { overflow: auto; padding: 12px 16px; background: #fff; border-left: 1px solid #d0d7de; }
+.panel h2 { font-size: 16px; margin: 0 0 4px; word-break: break-word; }
+.panel h3 { font-size: 13px; margin: 16px 0 4px; color: #59636e; text-transform: uppercase; letter-spacing: .04em; }
+.panel .type { color: #59636e; font-size: 12px; }
+.panel .key { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #59636e; word-break: break-all; }
+.panel dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
+.panel dt { color: #59636e; }
+.panel dd { margin: 0; word-break: break-word; }
+.panel ul { margin: 0; padding-left: 18px; }
+.panel .hint { color: #59636e; }
 a.jump { color: #0969da; cursor: pointer; text-decoration: none; }
 a.jump:hover { text-decoration: underline; }
 #sources { padding: 4px 16px; font-size: 12px; color: #59636e; background: #fff; border-top: 1px solid #d0d7de; }
@@ -44,3 +43,57 @@ a.jump:hover { text-decoration: underline; }
 }
 .sdm-label.depth-0 { font-weight: 600; font-size: 14px; }
 .sdm-label.area { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; color: #59636e; }
+
+/* Views */
+#views { display: flex; border: 1px solid #d0d7de; border-radius: 6px; overflow: hidden; }
+#views button { font: inherit; padding: 4px 12px; border: 0; background: #fff; cursor: pointer; }
+#views button + button { border-left: 1px solid #d0d7de; }
+#views button[aria-pressed="true"] { background: #0969da; color: #fff; }
+.search { position: relative; flex: 0 1 320px; display: flex; }
+.search[hidden], .view[hidden] { display: none; }
+.search input { flex: 1; padding: 6px 10px; border: 1px solid #d0d7de; border-radius: 6px; font: inherit; }
+.view { display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
+main { display: grid; grid-template-columns: 1fr; min-height: 0; }
+
+/* UML view */
+#uml-stage { position: relative; min-height: 0; overflow: hidden; background: #fbfbfc; }
+#uml { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; touch-action: none; }
+#uml:active { cursor: grabbing; }
+#uml-tools {
+  position: absolute; top: 8px; left: 8px; display: flex; flex-direction: column; gap: 4px;
+  background: rgba(255,255,255,.92); border: 1px solid #d0d7de; border-radius: 6px; padding: 6px; font-size: 12px;
+}
+#uml-tools button { font: inherit; padding: 2px 8px; border: 1px solid #d0d7de; border-radius: 4px; background: #fff; cursor: pointer; }
+#uml-layers { border: 0; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; }
+#uml-layers legend { color: #59636e; padding: 0; }
+#uml-status { position: absolute; bottom: 8px; left: 8px; margin: 0; padding: 2px 8px; font-size: 12px; background: #fff8c5; border-radius: 4px; }
+#uml .frame { fill: #fff; stroke: #57606a; stroke-width: 2; vector-effect: non-scaling-stroke; }
+#uml .kind-package > .frame { fill: #fdf8ec; }
+#uml .kind-component > .frame { fill: #f3f6fd; }
+#uml .kind-table > .frame { fill: #f2faf3; }
+#uml .kind-library > .frame, #uml .kind-artifact > .frame { fill: #f7f4fb; }
+#uml .kind-interface > .frame { fill: #fffdf5; }
+#uml .frame.selected { stroke: #0969da; stroke-width: 3; }
+#uml .separator { stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml text { font-family: "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #1f2328; white-space: pre; }
+#uml text.stereotype { fill: #59636e; }
+#uml text.name { font-weight: 700; }
+#uml text.abstract_name { font-weight: 700; font-style: italic; }
+#uml text.static_member { text-decoration: underline; }
+#uml text.label { fill: #8250df; }
+#uml text.heuristic { fill: #8c959f; }
+#uml text.selected { fill: #0969da; font-weight: 700; }
+#uml text[data-element] { cursor: pointer; }
+#uml .edge { fill: none; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#uml .edge.realization, #uml .edge.dependency { stroke-dasharray: 6 4; }
+#uml .edge.heuristic { stroke: #afb8c1; }
+#uml .marker-hollow { fill: #fff; stroke: #57606a; stroke-width: 1.5; }
+#uml .marker-open { fill: none; stroke: #57606a; stroke-width: 1.5; }
+#uml .xref { stroke: #0969da; opacity: .75; }
+#uml .xref.in { stroke: #bf3989; }
+#uml .xref.heuristic { stroke-dasharray: 6 6; }
+.panel pre.mermaid-text { font-size: 12px; background: #f6f8fa; padding: 8px; overflow: auto; max-height: 40vh; }
+.panel button { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid #d0d7de; border-radius: 4px; background: #fff; cursor: pointer; }
+#uml .tiny-label { pointer-events: none; }
+#uml .tiny-label rect { fill: rgba(255,255,255,.85); }
+#uml .tiny-label text { fill: #424a53; font-weight: 600; }
