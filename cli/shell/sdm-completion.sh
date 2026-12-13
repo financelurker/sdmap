@@ -7,16 +7,18 @@
 #
 #   ln -s /path/to/software-documentation-map/cli/shell/sdm-completion.sh ~/.bashrc.d/
 #
-# Completes the commands, their options, and files after --config.
+# Completes the commands, their options, and files after --config. After
+# update, the command of the shell function in sdm.sh, it completes --verbose
+# until the first argument for the image build.
 
 # The commands of sdm; a test checks that they match the CLI.
-_SDM_COMMANDS="acquire build run version help"
+_SDM_COMMANDS="acquire build run update version help"
 
 # The options of the commands that read a configuration.
 _SDM_OPTIONS="--config --verbose"
 
 _sdm_complete() {
-  local cur="${COMP_WORDS[COMP_CWORD]}" prev="" command="" i
+  local cur="${COMP_WORDS[COMP_CWORD]}" prev="" command="" i j
   if [ "$COMP_CWORD" -gt 0 ]; then prev="${COMP_WORDS[COMP_CWORD - 1]}"; fi
   COMPREPLY=()
 
@@ -37,6 +39,15 @@ _sdm_complete() {
   elif [[ "$cur" == -* ]]; then
     case "$command" in
       acquire | build | run | "") mapfile -t COMPREPLY < <(compgen -W "$_SDM_OPTIONS" -- "$cur") ;;
+      update)
+        for ((j = i + 1; j < COMP_CWORD; j++)); do
+          case "${COMP_WORDS[j]}" in
+            -v | --verbose) ;;
+            *) return ;;
+          esac
+        done
+        mapfile -t COMPREPLY < <(compgen -W "--verbose" -- "$cur")
+        ;;
     esac
   elif [ -z "$command" ]; then
     mapfile -t COMPREPLY < <(compgen -W "$_SDM_COMMANDS" -- "$cur")

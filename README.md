@@ -117,24 +117,26 @@ Fedora and RHEL read `~/.bashrc.d` by default. Elsewhere, add this to
 for f in ~/.bashrc.d/*.sh; do [ -r "$f" ] && . "$f"; done
 ```
 
-It defines two functions and loads the Bash completion of `sdm` from
+It defines the function `sdm` and loads the Bash completion of `sdm` from
 [`cli/shell/sdm-completion.sh`](cli/shell/sdm-completion.sh) (commands,
 options, and `.json` files after `--config`):
 
 - `sdm ...` runs the image with the nearest folder, from the current one
   upwards, that holds `sdm.json` mounted at `/work`. It adds `:Z` when
   SELinux is enabled and, with Docker, `--user`.
-- `sdm-update` pulls this repository (fast-forward only), rebuilds the image
-  and reloads the functions and the completion in the current shell, so new
-  commands are ready right away. It prints one line per step and shows the
-  output of git and the build only for a step that fails; `-v` or
-  `--verbose` shows all of it. Its own options come first: the first other
-  argument and all after it go to the build command, and `--` ends its own
-  options (`sdm-update -v -- --no-cache`).
+- `sdm update` runs in the shell, not in the container: it pulls this
+  repository (fast-forward only), rebuilds the image and reloads the function
+  and the completion in the current shell, so new commands are ready right
+  away. It prints one line per step and shows the output of git and the
+  build only for a step that fails; `-v` or `--verbose` shows all of it. Its
+  own options come first: the first other argument and all after it go to
+  the build command, and `--` ends its own options
+  (`sdm update -v -- --no-cache`). The CLI's own `update` command does
+  nothing but print a hint.
 
 `SDM_ENGINE` (`podman` or `docker`; default: Podman if installed) and
 `SDM_IMAGE` (default: `sdm`) change the engine and image, for example
-`SDM_IMAGE=sdm:debian sdm-update --build-arg BASE=debian`.
+`SDM_IMAGE=sdm:debian sdm update --build-arg BASE=debian`.
 
 If you installed the escript instead, link only the completion:
 `ln -s "$PWD/cli/shell/sdm-completion.sh" ~/.bashrc.d/sdm-completion.sh`.

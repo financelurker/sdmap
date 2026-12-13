@@ -44,6 +44,7 @@ denied".
 sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
 sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
 sdm run     [--config FILE] [--verbose]   acquire, then build
+sdm update                                does nothing; see below
 sdm version                               print the version
 sdm help                                  print this help
 ```
@@ -57,6 +58,12 @@ reads only the snapshot. If acquire does nothing (exit code 2), the build
 does not run. If single sources fail, the build runs with their previous
 snapshot entries and the errors are reported. `run` exits with the higher
 exit code of the two steps.
+
+`update` does nothing in the CLI: it prints a hint and exits with code 2.
+The Bash function `sdm` in [`shell/sdm.sh`](shell/sdm.sh), which runs the
+container image, handles `sdm update` itself (see the
+[README](../README.md)); if you installed the escript, define your own alias
+or function for updating.
 
 Bash completion for these commands is in
 [`shell/sdm-completion.sh`](shell/sdm-completion.sh); `shell/sdm.sh` loads it.

@@ -10,19 +10,20 @@
 #   sdm acquire           # runs the image in the folder that holds sdm.json
 #   sdm build
 #   sdm run               # acquire, then build
-#   sdm-update            # pulls this repository, rebuilds the image and
+#   sdm update            # pulls this repository, rebuilds the image and
 #                         # reloads these functions and the completion;
 #                         # -v shows the output of git and the build
 #
-# It also loads the Bash completion of sdm from sdm-completion.sh next to it
-# and completes the options of sdm-update.
+# sdm update runs here, in the shell, not in the container; the update
+# command of the CLI itself only prints a hint. It also loads the Bash
+# completion of sdm from sdm-completion.sh next to it.
 #
 # Settings, as environment variables:
 #
 #   SDM_ENGINE   podman or docker (default: podman if installed, else docker)
 #   SDM_IMAGE    image name (default: sdm), for example sdm:debian
 
-# This file, with symbolic links resolved, so sdm-update finds the repository.
+# This file, with symbolic links resolved, so sdm update finds the repository.
 _SDM_SHELL_FILE="$(readlink -f "${BASH_SOURCE[0]}")"
 
 # shellcheck source=sdm-completion.sh
@@ -39,10 +40,16 @@ _sdm_engine() {
   fi
 }
 
-# Runs sdm in the container. The nearest folder, from here upwards, that holds
-# sdm.json is mounted at /work; without one, nothing is mounted (enough for
-# `sdm help` and `sdm version`).
+# Runs sdm in the container, except `sdm update`, which runs _sdm_update. The
+# nearest folder, from here upwards, that holds sdm.json is mounted at /work;
+# without one, nothing is mounted (enough for `sdm help` and `sdm version`).
 sdm() {
+  if [ "${1:-}" = update ]; then
+    shift
+    _sdm_update "$@"
+    return
+  fi
+
   local engine image dir label=""
   engine="$(_sdm_engine)"
   image="${SDM_IMAGE:-sdm}"
@@ -66,14 +73,14 @@ sdm() {
   "$engine" run "${opts[@]}" "$image" "$@"
 }
 
-# Runs one step of sdm-update, named by $1, with the command that follows.
+# Runs one step of sdm update, named by $1, with the command that follows.
 # Quiet (_SDM_UPDATE_VERBOSE empty): the output of the command is captured and
 # shown on standard error only if the command fails. Verbose: it is shown as it
 # comes. Returns the exit code of the command.
 _sdm_update_step() {
   local name="$1" out status
   shift
-  printf 'sdm-update: %s ...\n' "$name"
+  printf 'sdm update: %s ...\n' "$name"
   if [ -n "$_SDM_UPDATE_VERBOSE" ]; then
     "$@" && return
     status=$?
@@ -82,7 +89,7 @@ _sdm_update_step() {
     status=$?
     printf '%s\n' "$out" >&2
   fi
-  printf 'sdm-update: %s failed (exit code %d)\n' "$name" "$status" >&2
+  printf 'sdm update: %s failed (exit code %d)\n' "$name" "$status" >&2
   return "$status"
 }
 
@@ -97,10 +104,10 @@ _sdm_update_step() {
 # it, goes to the engine's build command. -- ends its own options. So a -v
 # after a build argument goes to the build (podman build -v adds a volume):
 #
-#   sdm-update -v
-#   SDM_IMAGE=sdm:debian sdm-update --build-arg BASE=debian
-#   sdm-update -v -- --no-cache
-sdm-update() {
+#   sdm update -v
+#   SDM_IMAGE=sdm:debian sdm update --build-arg BASE=debian
+#   sdm update -v -- --no-cache
+_sdm_update() {
   local file="$_SDM_SHELL_FILE" engine image repo before after _SDM_UPDATE_VERBOSE=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -120,25 +127,9 @@ sdm-update() {
   # shellcheck source=/dev/null
   source "$file" || return
   if [ "$before" = "$after" ]; then
-    printf 'sdm-update: done (already up to date at %s)\n' "$after"
+    printf 'sdm update: done (already up to date at %s)\n' "$after"
   else
-    printf 'sdm-update: done (%s..%s)\n' "$before" "$after"
+    printf 'sdm update: done (%s..%s)\n' "$before" "$after"
   fi
 }
 
-# Completes the options of sdm-update while no build argument came yet.
-_sdm_update_complete() {
-  local i
-  COMPREPLY=()
-  for ((i = 1; i < COMP_CWORD; i++)); do
-    case "${COMP_WORDS[i]}" in
-      -v | --verbose) ;;
-      *) return ;;
-    esac
-  done
-  if [[ "${COMP_WORDS[COMP_CWORD]}" == -* ]]; then
-    mapfile -t COMPREPLY < <(compgen -W "--verbose" -- "${COMP_WORDS[COMP_CWORD]}")
-  fi
-}
-
-complete -F _sdm_update_complete sdm-update
