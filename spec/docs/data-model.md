@@ -179,6 +179,17 @@ attribute `heuristic: true`. The `spring` analyzer's `renders` links are
 such links: a controller method renders a template if the template's view
 name appears as a string constant in the method.
 
+A `calls` link may carry the attribute `order`, an integer: the rank of the
+call among the `calls` links from the same method, by the first place in
+the method's code where the called method is called. The ranks of one
+method's `calls` links are `0`, `1`, `2`, … without gaps or repeats. A
+method that calls another one several times has one link, ranked by the
+first call. Analyzers that know the order of calls set it on every `calls`
+link of a method, or on none; viewers use it to draw calls in sequence (for
+example in sequence diagrams). The `jar` analyzer reads it from the
+bytecode, in which branches and loops are not resolved: the order is the
+order of the code, not necessarily the order of execution.
+
 ## Order
 
 A map is written in a fixed order, so that equal maps are equal bytes:

@@ -11,6 +11,9 @@ defmodule SdmJavaArchive.ClassFile do
   bodies reached through `invokedynamic`), the string constants each method
   loads, and the classes the class refers to.
 
+  A method's `calls` are sorted and without duplicates; `call_order` holds
+  the same calls in the order of their first occurrence in the bytecode.
+
   Class files are untrusted input: they are only parsed, never loaded. A
   malformed class file yields `{:error, reason}`, never an exception.
   Annotations nested deeper than #{32} levels are malformed.
@@ -33,6 +36,7 @@ defmodule SdmJavaArchive.ClassFile do
           annotations: [annotation()],
           parameter_annotations: [[annotation()]],
           calls: [{String.t(), String.t(), String.t()}],
+          call_order: [{String.t(), String.t(), String.t()}],
           strings: [String.t()]
         }
 
@@ -236,10 +240,10 @@ defmodule SdmJavaArchive.ClassFile do
   end
 
   defp method(m, pool, bootstrap) do
-    {calls, strings} =
+    {calls, call_order, strings} =
       case Map.fetch(m.attrs, "Code") do
         {:ok, code} -> code(code, pool, bootstrap)
-        :error -> {[], []}
+        :error -> {[], [], []}
       end
 
     %{
@@ -249,6 +253,7 @@ defmodule SdmJavaArchive.ClassFile do
       annotations: annotations_attr(m.attrs, pool),
       parameter_annotations: parameter_annotations(m.attrs, pool),
       calls: calls,
+      call_order: call_order,
       strings: strings
     }
   end
@@ -420,8 +425,11 @@ defmodule SdmJavaArchive.ClassFile do
          pool,
          bootstrap
        ) do
+    # The scan collects calls last first.
     {calls, strings} = scan(code, 0, code, pool, bootstrap, [], [])
-    {calls |> Enum.sort() |> Enum.dedup(), strings |> Enum.sort() |> Enum.dedup()}
+
+    {calls |> Enum.sort() |> Enum.dedup(), calls |> Enum.reverse() |> Enum.uniq(),
+     strings |> Enum.sort() |> Enum.dedup()}
   end
 
   defp scan(<<>>, _pc, _code, _pool, _bootstrap, calls, strings), do: {calls, strings}
@@ -435,7 +443,7 @@ defmodule SdmJavaArchive.ClassFile do
           {[member_ref(pool, i) | calls], strings}
 
         <<0xBA, i::16, _::binary>> ->
-          {lambda_targets(pool, i, bootstrap) ++ calls, strings}
+          {Enum.reverse(lambda_targets(pool, i, bootstrap)) ++ calls, strings}
 
         <<0x12, i, _::binary>> ->
           {calls, string_constant(pool, i, strings)}

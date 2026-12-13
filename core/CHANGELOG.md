@@ -31,3 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   analyzers. A contribution whose enrichments name an unknown element, have
   an invalid layer name, or set an attribute that the element already has
   (or that two enrichments set) is reported and left out.
+- Build keeps a visibility level that an analyzer set on an element if it is
+  more restrictive than the level of the element's source; a level the
+  configuration does not know counts as its most restrictive level.

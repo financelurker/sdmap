@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `calls` links carry the attribute `order`: the rank of the call among the
+  caller's calls, by first occurrence in its bytecode.
 - The artifact's attribute `spring_boot_version`, from the manifest's
   `Spring-Boot-Version`.
 

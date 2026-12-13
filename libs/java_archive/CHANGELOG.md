@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `call_order` of each parsed method: its calls in the order of their first
+  occurrence in the bytecode, next to the sorted `calls`.
 - The ZIP reader, class file parser, descriptor and modified UTF-8 decoders,
   and properties reader, moved here from `sdm_jar` so that framework plugins
   can use them. Their modules are now named `SdmJavaArchive.*`.
