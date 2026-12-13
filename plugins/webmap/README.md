@@ -34,8 +34,9 @@ at most 200 diagrams in memory, dropping those used longest ago, and draws
 only boxes and edges in view plus a margin around it. While you pan and
 zoom, the browser only moves and scales the picture it has already drawn;
 the SVG is rebuilt when the view leaves the margin, the zoom has changed by
-more than 1.6 times, or the view comes to rest. Inner diagrams in the
-margin load ahead of time.
+more than 1.6 times, or the view comes to rest. When you close in on a few
+boxes, their inner diagrams load ahead of time; over many boxes at once,
+such as a long row of packages, only the diagrams actually drawn load.
 
 ## Tile view
 

@@ -208,6 +208,17 @@ test.describe("large", () => {
     expect(await page.evaluate(() => SDM_UML.stats().diagrams)).toBeLessThanOrEqual(3);
     expect(await nodes()).toBeLessThan(MAX_SVG_NODES);
 
+    // Zoomed in on the long row of packages until each is a small labelled
+    // box, nothing more is loaded: the packages are too small to show their
+    // classes, and there are far too many to fetch ahead.
+    await page.mouse.move(520, 470);
+    for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(30); }
+    await settle(page);
+    const row = await page.evaluate(() => SDM_UML.stats());
+    expect(row.camera.k, "zoomed in").toBeGreaterThan(0.2);
+    expect(row.diagrams, "diagrams over the row of packages").toBeLessThanOrEqual(3);
+    await shot(page, "large", "0-row");
+
     const count = await loadSearch(page);
 
     // Fitted to the package diagram, the packages already show their

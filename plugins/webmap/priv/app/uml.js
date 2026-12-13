@@ -29,8 +29,8 @@
   // An inner diagram also shows once its area is this wide on screen, even
   // while its text is still far too small to read, so that zooming into a
   // large box shows its contents early.
-  var INNER_BOX_PX = 160;
-  var INNER_BOX_FULL_PX = 320;
+  var INNER_BOX_PX = 60;
+  var INNER_BOX_FULL_PX = 160;
   var LABEL_PX = 11;
   var HEADER_FADE_PX = 60;
   var HEADER_GONE_PX = 140;
@@ -50,6 +50,10 @@
   // most this share of MAX_DIAGRAMS is in memory.
   var PREFETCH_SHARE_OF_THRESHOLD = 0.4;
   var PREFETCH_SHARE = 0.75;
+  // Prefetching only pays when the camera closes in on a few boxes. When
+  // more boxes than this are near, as over a long row of packages, none is
+  // prefetched and diagrams load once they are drawn.
+  var PREFETCH_MAX_NEAR = 12;
 
   var data = null;
   var metrics = null;
@@ -70,6 +74,7 @@
   var drawnBoxes = 0;
   var drawnEdges = 0;
   var wanted = [];
+  var near = [];
   var drawn = null;
   var dirty = true;
   var idleTimer = null;
@@ -317,7 +322,9 @@
     viewport.setAttribute("transform", t);
     overlay.setAttribute("transform", t);
     svg.style.transform = "";
+    near = [];
     data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
+    if (near.length <= PREFETCH_MAX_NEAR) near.forEach(prefetch);
     // Loads start after the frame, so that making room for them cannot drop
     // a diagram that this frame still draws.
     evict();
@@ -366,14 +373,15 @@
       var i = b.inner;
       var innerS = s / i[4];
       var innerPx = metrics.font_size * innerS * cam.k;
-      var innerWidthPx = i[2] * s * cam.k;
+      // The inner area is i[2] / i[4] box units wide.
+      var innerWidthPx = i[2] * innerS * cam.k;
       var shown = Math.max(fade(innerPx, INNER_PX, INNER_FULL_PX), fade(innerWidthPx, INNER_BOX_PX, INNER_BOX_FULL_PX));
-      var near = Math.max(innerPx / INNER_PX, innerWidthPx / INNER_BOX_PX);
+      var closeness = Math.max(innerPx / INNER_PX, innerWidthPx / INNER_BOX_PX);
       if (shown > 0) {
         var d = diagrams[b.h];
         if (!d) {
           // Shows that something is on its way.
-          el("rect", { x: i[0], y: i[1], width: i[2], height: i[3], "class": "pending" }, g);
+          el("rect", { x: i[0], y: i[1], width: i[2] / i[4], height: i[3] / i[4], "class": "pending" }, g);
           wanted.push(b.h);
           return;
         }
@@ -384,8 +392,8 @@
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, ig, innerPx >= TEXT_PX); }
         });
         d.data.boxes.forEach(function (c) { drawBox(c, ox2, oy2, innerS, ig, view, here); });
-      } else if (near >= PREFETCH_SHARE_OF_THRESHOLD) {
-        prefetch(b.h);
+      } else if (closeness >= PREFETCH_SHARE_OF_THRESHOLD) {
+        near.push(b.h);
       }
     }
   }
