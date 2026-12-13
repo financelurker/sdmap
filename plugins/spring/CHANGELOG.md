@@ -23,3 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   super classes: the class-level `@RequestMapping` and the mappings of
   implemented or overridden methods, for example from interfaces generated
   from an OpenAPI description. Their endpoints were missing before.
+- The attribute `spring` on the artifact: how many Spring libraries it
+  bundles and how many of its classes are Spring classes.
+- The warning `no_own_spring_beans` when an artifact bundles Spring but
+  none of its own classes is a bean other than the application class and
+  it declares no endpoint, naming the bundled libraries of the artifact's
+  own Maven group, which probably hold its code.

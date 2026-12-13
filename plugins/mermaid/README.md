@@ -27,7 +27,9 @@ same from build to build.
 Class diagrams are Mermaid `classDiagram`s. Mermaid has no component or
 package diagrams, so the component diagram of an artifact and the package
 diagram of its code are `flowchart`s with subgraphs, and the text says so in
-a comment.
+a comment. The interfaces of a component are circles linked to the node that
+holds their content, labelled "provides …" (the HTTP API) or "requires …"
+(the database and the configuration).
 
 ## Untrusted names
 

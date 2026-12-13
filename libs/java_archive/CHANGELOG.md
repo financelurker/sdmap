@@ -19,3 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can use them. Their modules are now named `SdmJavaArchive.*`.
 - `SdmJavaArchive.Properties.keys/1` reads the keys of a `.properties` file
   as `java.util.Properties` does, without its values.
+- `SdmJavaArchive.Zip` reads ZIP64 archives, such as JARs with more than
+  65,535 entries, within the same limits as other archives.
+- `SdmJavaArchive.Zip` reads archives behind a prefix, such as the launch
+  script of a fully executable Spring Boot JAR, whether their offsets count
+  from the start of the file or of the archive. Such JARs were rejected as
+  `corrupt_central_directory` before.
