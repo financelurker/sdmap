@@ -8,6 +8,11 @@
 // what was drawn at the time. Not a test: frame times depend on the
 // machine, so it only prints numbers to compare before and after a change.
 //
+// The output holds only numbers and the names of the script's own actions:
+// no names, keys or other content of the map, no error messages from the
+// page (they could quote it) and not the map's path, so it can be shared
+// from a confidential project. Nothing goes over the network.
+//
 //   node fuzz.js MAP_DIR [SEED] [STEPS] [CPU_SLOWDOWN]
 //
 // MAP_DIR is the folder of a built map (the one with index.html). The same
@@ -19,7 +24,6 @@ const { chromium } = require("@playwright/test");
 
 async function main() {
   const [dir, seedArg, stepsArg, slowArg] = process.argv.slice(2);
-  if (!dir) throw new Error("usage: node fuzz.js MAP_DIR [SEED] [STEPS] [CPU_SLOWDOWN]");
   let seed = (Number(seedArg) || 1) >>> 0;
   const steps = Number(stepsArg) || 60;
   // xorshift32, so that a seed gives the same path every run.
@@ -31,7 +35,9 @@ async function main() {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: Number(slowArg) });
   }
-  page.on("pageerror", (e) => console.log("page error: " + e.message));
+  // Counted, not printed: an error message could quote the map's content.
+  let pageErrors = 0;
+  page.on("pageerror", () => { pageErrors++; });
   await page.goto("file://" + path.join(path.resolve(dir), "index.html"));
   await page.waitForFunction(() => window.SDM_UML && SDM_UML.stats().frame > 0);
   await page.waitForFunction(() => SDM_UML.stats().loading === 0, null, { timeout: 120000 });
@@ -92,7 +98,7 @@ async function main() {
 
   const frames = await page.evaluate(() => window.__frames);
   const slower = (ms) => frames.filter((f) => f.gap > ms).length;
-  console.log(`frames ${frames.length}, slower than 34 ms: ${slower(34)}, 50 ms: ${slower(50)}, 100 ms: ${slower(100)}`);
+  console.log(`frames ${frames.length}, slower than 34 ms: ${slower(34)}, 50 ms: ${slower(50)}, 100 ms: ${slower(100)}, page errors: ${pageErrors}`);
   for (const f of frames.slice().sort((a, b) => b.gap - a.gap).slice(0, 10)) {
     console.log(`  ${f.gap.toFixed(0).padStart(6)} ms  ${String(f.action).padEnd(9)} zoom ${Math.log2(f.zoom / fit).toFixed(1).padStart(5)} doublings over Fit, ` +
       `boxes ${f.boxes}, edges ${f.edges}, diagrams ${f.diagrams}, loading ${f.loading}`);
@@ -100,4 +106,10 @@ async function main() {
   await browser.close();
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+if (!process.argv[2]) {
+  console.error("usage: node fuzz.js MAP_DIR [SEED] [STEPS] [CPU_SLOWDOWN]");
+  process.exit(2);
+}
+
+// Only the kind of a failure: Playwright's messages name the page's path.
+main().catch((e) => { console.error("fuzz failed: " + (e && e.name ? e.name : "error")); process.exit(1); });
