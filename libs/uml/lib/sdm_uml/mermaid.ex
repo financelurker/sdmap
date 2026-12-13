@@ -12,7 +12,8 @@ defmodule SdmUml.Mermaid do
     * a `flowchart` otherwise, with each child that has children of its own
       drawn as a subgraph of them. Mermaid has no component or package
       diagrams, so this is an approximation, and the text says so in a
-      comment.
+      comment. The interfaces of a component are circles ("provides …",
+      "requires …") linked to the node that holds their content.
 
   A class, interface or table that appears only as a box in a flowchart
   (such as the HTTP API or the configuration keys of a component) has a
@@ -209,8 +210,29 @@ defmodule SdmUml.Mermaid do
       "flowchart TB"
     ] ++
       Enum.flat_map(nodes, &flow_node(&1, ids)) ++
-      Enum.map(edges, &flow_edge(&1, ids))
+      Enum.map(edges, &flow_edge(&1, ids)) ++
+      interfaces(node, ids)
   end
+
+  # The interfaces of a component as circles, linked to the node that
+  # holds their content: "provides" for a ball, "requires" for a socket.
+  defp interfaces(%Node{kind: :component, children: children}, ids) do
+    children
+    |> Enum.filter(& &1.port)
+    |> Enum.with_index()
+    |> Enum.map(fn {child, i} ->
+      word = if child.port == :provided, do: "provides", else: "requires"
+
+      count =
+        if child.children == [],
+          do: length(child.attributes) + length(child.operations),
+          else: length(child.children)
+
+      "  i#{i}((\"#{escape("#{word} #{child.name} (#{count})")}\")) --- #{ids[child.id]}"
+    end)
+  end
+
+  defp interfaces(_node, _ids), do: []
 
   defp flow_node(%Node{children: []} = node, ids),
     do: ["  #{ids[node.id]}[\"#{flow_label(node)}\"]"]

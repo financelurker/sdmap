@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The interfaces of a component in UML notation: the HTTP API as a provided
+  interface (a ball on the left border), the database and the configuration
+  as required interfaces (sockets on the right border), each labelled with
+  its name and count and carrying the layers of its content. Nodes mark
+  them with `port`; the layout places them as `SdmUml.Layout.Port`s on the
+  root component's box and keeps room for them; the Mermaid flowchart of a
+  component links them as circles ("provides …", "requires …") to the
+  nodes that hold their content.
+
 - The UML diagram model built from a map: a component per artifact with its
   HTTP API, code, database, configuration, templates, jobs, files and
   libraries; a package diagram of the code and a class diagram per package,
