@@ -174,6 +174,112 @@ defmodule SdmSpring.AnalyzerTest do
     assert [%{attributes: %{"spring" => %{"stereotypes" => ["service"]}}}] = stereotypes
   end
 
+  test "reads the keys of YAML configuration files" do
+    files = [
+      {~c"BOOT-INF/classes/application.properties", "server.port=8080\n"},
+      {~c"BOOT-INF/classes/application.yml",
+       "server:\n  port: 8081\n  bad\tkey\nsecret:\n  token: s3cr3t-value\n"},
+      {~c"BOOT-INF/classes/config/application-dev.yaml", "server.port: 9090\n"}
+    ]
+
+    {:ok, {_, jar}} = :zip.create(~c"app.jar", files, [:memory])
+    artifact = Enum.find(jar_elements(), &(&1.type == "artifact"))
+    c = analyze(input(jar, [artifact]))
+
+    properties =
+      for e <- c.elements, e.type == "config_property", into: %{}, do: {e.key, e.attributes}
+
+    assert properties["server.port"] == %{
+             "defined_in" => [
+               "BOOT-INF/classes/application.properties",
+               "BOOT-INF/classes/application.yml",
+               "BOOT-INF/classes/config/application-dev.yaml"
+             ],
+             "profiles" => ["default", "dev"]
+           }
+
+    assert Map.keys(properties) |> Enum.sort() == ["secret.token", "server.port"]
+    refute canonical(c) =~ "s3cr3t"
+
+    assert [%{code: :skipped_yaml_line, severity: :warning, location: location}] = c.diagnostics
+    assert location["entry"] == "BOOT-INF/classes/application.yml"
+  end
+
+  test "inherits mappings from interfaces and super classes" do
+    package = Enum.find(jar_elements(), &(&1.key == "org.sdm.sample"))
+
+    ann = fn type, values ->
+      %{"type" => "org.springframework.web.bind.annotation." <> type, "values" => values}
+    end
+
+    class = fn name, attrs ->
+      Element.new("class", "app", "org.sdm.sample." <> name,
+        parent: package.id,
+        attributes: attrs
+      )
+    end
+
+    method = fn owner, sig, attrs ->
+      Element.new("method", "app", owner.key <> "#" <> sig, parent: owner.id, attributes: attrs)
+    end
+
+    # An interface as an OpenAPI generator writes it, and its implementation.
+    api =
+      class.("PetApi", %{
+        "kind" => "interface",
+        "annotations" => [ann.("RequestMapping", %{"value" => ["/pets"]})]
+      })
+
+    impl =
+      class.("PetController", %{
+        "interfaces" => ["org.sdm.sample.PetApi"],
+        "annotations" => [ann.("RestController", %{})]
+      })
+
+    # A base class with a handler, and a controller that only extends it.
+    base = class.("BaseController", %{"access" => ["abstract", "public"]})
+
+    status =
+      class.("StatusController", %{
+        "super" => "org.sdm.sample.BaseController",
+        "annotations" => [
+          ann.("RestController", %{}),
+          ann.("RequestMapping", %{"value" => ["/status"]})
+        ]
+      })
+
+    get = "getPet(J)Ljava/lang/String;"
+
+    elements = [
+      api,
+      impl,
+      base,
+      status,
+      method.(api, get, %{
+        "access" => ["abstract", "public"],
+        "annotations" => [ann.("GetMapping", %{"value" => ["/{id}"]})]
+      }),
+      method.(impl, get, %{"access" => ["public"]}),
+      method.(base, "health()Ljava/lang/String;", %{
+        "access" => ["public"],
+        "annotations" => [ann.("GetMapping", %{"value" => ["/health"]})]
+      })
+      | jar_elements()
+    ]
+
+    c = analyze(input(fixture(), elements))
+    n = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+    exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
+
+    assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
+
+    assert {"org.sdm.sample.BaseController#health()Ljava/lang/String;", "GET /status/health"} in exposes
+
+    # The interface and the abstract base class serve nothing themselves.
+    refute "GET /{id}" in by_type(c, "http_endpoint")
+    refute "GET /health" in by_type(c, "http_endpoint")
+  end
+
   test "resolves Spring's own composed annotations" do
     annotate = fn key, type ->
       fn

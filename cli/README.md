@@ -90,6 +90,7 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 | Analyzer | `spring` | [`sdm_spring`](../plugins/spring/) |
 | Output | `webmap` | [`sdm_webmap`](../plugins/webmap/) |
 | Output | `mermaid` | [`sdm_mermaid`](../plugins/mermaid/) |
+| Output | `json` | [`sdm_json`](../plugins/json/) |
 
 ## License
 

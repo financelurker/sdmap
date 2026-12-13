@@ -33,4 +33,5 @@ cp -R "$SOURCE/sdm/snapshot" "$WORK/sdm/snapshot"
 run build
 diff -r "$SOURCE/sdm/map" "$WORK/sdm/map"
 diff -r "$SOURCE/sdm/mermaid" "$WORK/sdm/mermaid"
+diff -r "$SOURCE/sdm/json" "$WORK/sdm/json"
 echo "map built with $IMAGE is byte-identical"
