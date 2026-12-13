@@ -12,11 +12,18 @@ Status: early development. Packaged as an escript, which needs Erlang/OTP
 
 ## Build
 
+Build from a full clone of the repository: `core/` and `plugins/…` next to
+this folder are path dependencies, so `cli/` alone does not build.
+
 ```sh
 cd cli
+mix local.hex --force            # once per machine; Mix needs Hex
 MIX_ENV=prod mix deps.get
 MIX_ENV=prod mix escript.build   # writes ./sdm
 ```
+
+Both Mix commands need `MIX_ENV=prod`; without it the second one checks the
+`dev` environment instead.
 
 ## Commands
 
