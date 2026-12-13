@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [spec, sdk, core, cli, plugins/jar, tools]
+        project: [spec, sdk, core, cli, plugins/jar, plugins/webmap, tools]
     defaults:
       run:
         working-directory: ${{ matrix.project }}
@@ -55,7 +55,7 @@ jobs:
           version-file: .tool-versions
           version-type: strict
       - name: Fetch dependencies of all projects
-        run: for p in spec sdk core cli plugins/jar tools; do (cd "$p" && mix deps.get --check-locked); done
+        run: for p in spec sdk core cli plugins/jar plugins/webmap tools; do (cd "$p" && mix deps.get --check-locked); done
       - name: SPDX headers
         working-directory: tools
         run: mix sdm.check.spdx
@@ -74,6 +74,41 @@ jobs:
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "21.0.13+2"
       - name: Rebuild the sample JAR and compare bytes
         run: plugins/jar/test/fixtures/sample-app/build.sh --check
+
+  petclinic:
+    name: petclinic map is deterministic
+    runs-on: ubuntu-24.04
+    env:
+      MIX_ENV: prod
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spring-projects/spring-petclinic
+          ref: 1a87d2987d2cb7bd4247859db286b068cad1c40c
+          path: petclinic
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21.0.13+2"
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - name: Build spring-petclinic
+        working-directory: petclinic
+        run: ./mvnw -B -q package -DskipTests
+      - name: Build the sdm escript
+        working-directory: cli
+        run: mix deps.get --check-locked && mix escript.build
+      - name: Build the map twice and compare
+        run: .github/scripts/petclinic-map.sh cli/sdm petclinic/target/spring-petclinic-4.0.0-SNAPSHOT.jar petclinic-sdm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: petclinic-map
+          path: petclinic-sdm/sdm/map
+          include-hidden-files: false

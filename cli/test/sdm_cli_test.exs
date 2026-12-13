@@ -1,0 +1,134 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCliTest do
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureIO
+
+  @fixture Path.expand("../../plugins/jar/test/fixtures/sample-app/sample-app.jar", __DIR__)
+  @golden Path.expand("golden/sample-app.map.jsonl", __DIR__)
+
+  @moduletag :tmp_dir
+
+  defp setup_project(dir, mode \\ "refreshed", revision \\ nil) do
+    File.cp!(@fixture, Path.join(dir, "app.jar"))
+
+    source =
+      %{
+        "id" => "app",
+        "type" => "jar",
+        "mode" => mode,
+        "visibility" => "internal",
+        "options" => %{"path" => "app.jar"}
+      }
+      |> then(&if(revision, do: Map.put(&1, "revision", revision), else: &1))
+
+    config = %{
+      "config_version" => "0.1.0",
+      "name" => "Sample app",
+      "snapshot" => "sdm/snapshot",
+      "visibility" => %{
+        "levels" => ["public", "internal", "confidential"],
+        "default" => "confidential"
+      },
+      "sources" => [source],
+      "analyzers" => [%{"type" => "jar"}],
+      "outputs" => [%{"type" => "webmap", "path" => "sdm/map", "max_visibility" => "internal"}]
+    }
+
+    path = Path.join(dir, "sdm.json")
+    File.write!(path, JSON.encode!(config))
+    path
+  end
+
+  defp run(args) do
+    parent = self()
+
+    stderr =
+      capture_io(:stderr, fn ->
+        stdout = capture_io(fn -> send(parent, {:code, SdmCli.run(args)}) end)
+        send(parent, {:stdout, stdout})
+      end)
+
+    assert_received {:code, code}
+    assert_received {:stdout, stdout}
+    {code, stdout, stderr}
+  end
+
+  defp tree(dir) do
+    for path <- Path.wildcard(Path.join(dir, "**/*"), match_dot: true),
+        File.regular?(path),
+        into: %{} do
+      {Path.relative_to(path, dir), File.read!(path)}
+    end
+  end
+
+  # The map data of the web page, one JSON value per line, for a readable
+  # golden file. The snapshot id depends on the time of acquire, so it is
+  # masked.
+  defp map_lines(dir) do
+    "window.SDM_MAP = " <> json = File.read!(Path.join(dir, "sdm/map/data.js"))
+    data = json |> String.trim_trailing(";\n") |> JSON.decode!()
+
+    data =
+      update_in(data["sources"], fn sources ->
+        Enum.map(sources, &%{&1 | "snapshot" => "(masked)"})
+      end)
+
+    {nodes, data} = Map.pop(data, "nodes")
+    {links, data} = Map.pop(data, "links")
+    Enum.map_join([data | nodes] ++ links, &(SdmSpec.CanonicalJson.encode!(&1) <> "\n"))
+  end
+
+  test "acquire and build the sample app into a web map", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    assert {0, out, ""} = run(["acquire", "--config", config])
+    assert out =~ "acquired 1 source(s)"
+    assert {0, out, ""} = run(["build", "--config", config])
+    assert out =~ ~s(built map "Sample app")
+
+    assert File.exists?(Path.join(dir, "sdm/map/index.html"))
+    actual = map_lines(dir)
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "building twice gives byte-identical output", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    {0, _, _} = run(["acquire", "--config", config])
+    {0, _, _} = run(["build", "--config", config])
+    first = tree(Path.join(dir, "sdm/map"))
+    {0, _, _} = run(["build", "--config", config])
+    assert tree(Path.join(dir, "sdm/map")) == first
+  end
+
+  test "a pinned revision that does not match is an error of that source", %{tmp_dir: dir} do
+    config = setup_project(dir, "pinned", "sha256:" <> String.duplicate("0", 64))
+    assert {1, _out, err} = run(["acquire", "--config", config])
+    assert err =~ "error: the JAR does not match the pinned revision"
+    assert err =~ "[revision_mismatch]"
+  end
+
+  test "usage errors, a missing configuration and a missing snapshot exit with 2", %{tmp_dir: dir} do
+    assert {2, _, err} = run(["frobnicate"])
+    assert err =~ "unknown command"
+    assert {2, _, err} = run(["build", "--nope"])
+    assert err =~ "unknown option --nope"
+    assert {2, _, err} = run(["build", "--config", Path.join(dir, "missing.json")])
+    assert err =~ "[unreadable_config]"
+    config = setup_project(dir)
+    assert {2, _, err} = run(["build", "--config", config])
+    assert err =~ "[missing_snapshot]"
+  end
+
+  test "version and help" do
+    assert {0, out, ""} = run(["version"])
+    assert out =~ "specification 0.1.0"
+    assert {0, out, ""} = run(["help"])
+    assert out =~ "Usage:"
+    assert {0, ^out, ""} = run([])
+  end
+end

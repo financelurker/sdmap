@@ -4,5 +4,129 @@
 defmodule SdmCli do
   @moduledoc """
   Command line interface of the Software Documentation Map (SDM).
+
+      sdm acquire [--config FILE] [--verbose]
+      sdm build   [--config FILE] [--verbose]
+      sdm version
+      sdm help
+
+  `acquire` reads the configured sources into the snapshot; `build` turns
+  the snapshot into the map and writes the configured outputs, offline. The
+  configuration defaults to `sdm.json` in the current directory.
+
+  Exit codes:
+
+    * `0`: done; warnings may have been printed
+    * `1`: done, but with errors (for example a source that could not be
+      read, or an analyzer that failed); the rest was still processed
+    * `2`: nothing was done (wrong usage, invalid configuration, missing
+      snapshot)
+
+  Problems are printed to standard error, a summary to standard output.
+
+  The CLI bundles the built-in plugins: connector and analyzer `jar`
+  (`SdmJar`) and output `webmap` (`SdmWebmap`).
   """
+
+  alias SdmSdk.Diagnostic
+
+  @usage """
+  Usage:
+    sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
+    sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
+    sdm version                               print the version
+    sdm help                                  print this help
+
+  The configuration defaults to sdm.json in the current directory.
+  """
+
+  @doc "The plugin modules the CLI bundles."
+  @spec plugins() :: [module()]
+  def plugins, do: SdmJar.plugins() ++ [SdmWebmap]
+
+  @doc "Entry point of the escript."
+  @spec main([String.t()]) :: no_return()
+  def main(args), do: args |> run() |> System.halt()
+
+  @doc "Runs a command and returns its exit code."
+  @spec run([String.t()]) :: non_neg_integer()
+  def run(args) do
+    case parse(args) do
+      {:ok, command, opts} ->
+        Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
+        command(command, Keyword.get(opts, :config, "sdm.json"))
+
+      {:error, message} ->
+        IO.puts(:stderr, "error: #{message}\n\n#{@usage}")
+        2
+    end
+  end
+
+  defp parse(args) do
+    case OptionParser.parse(args, strict: [config: :string, verbose: :boolean, help: :boolean]) do
+      {opts, [command], []} when command in ["acquire", "build"] -> {:ok, command, opts}
+      {_opts, [command], []} when command in ["version", "help"] -> {:ok, command, []}
+      {_opts, [], []} -> {:ok, "help", []}
+      {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
+      {_opts, [command | _], []} -> {:error, "unknown command or extra arguments: #{command}"}
+    end
+  end
+
+  defp command("help", _config) do
+    IO.write(@usage)
+    0
+  end
+
+  defp command("version", _config) do
+    IO.puts("sdm #{version()} (specification #{SdmSpec.version()}, SDK #{SdmSdk.version()})")
+    0
+  end
+
+  defp command("acquire", config) do
+    finish(SdmCore.acquire(config, plugins()), fn report ->
+      acquired = report.sources |> Enum.filter(fn {_, s} -> s == :acquired end) |> length()
+      kept = report.sources |> Enum.filter(fn {_, s} -> s == :kept end) |> length()
+      "acquired #{acquired} source(s), kept #{kept} frozen source(s)"
+    end)
+  end
+
+  defp command("build", config) do
+    finish(SdmCore.build(config, plugins()), fn report ->
+      outputs = Enum.map_join(report.outputs, ", ", &Path.relative_to_cwd/1)
+
+      "built map #{inspect(report.map["name"])}: #{length(report.map["elements"])} elements, " <>
+        "#{length(report.map["links"])} links; wrote #{if outputs == "", do: "no output", else: outputs}"
+    end)
+  end
+
+  defp finish({:error, diagnostics}, _summary) do
+    Enum.each(diagnostics, &print/1)
+    2
+  end
+
+  defp finish({:ok, report}, summary) do
+    Enum.each(report.diagnostics, &print/1)
+    IO.puts(summary.(report))
+    if Enum.any?(report.diagnostics, &(&1.severity == :error)), do: 1, else: 0
+  end
+
+  @doc "Formats a diagnostic as one line."
+  @spec format(Diagnostic.t()) :: String.t()
+  def format(%Diagnostic{} = d) do
+    where =
+      d.location
+      |> Enum.sort()
+      |> Enum.map_join(", ", fn {k, v} -> "#{k}=#{v}" end)
+
+    "#{d.severity}: #{d.message} [#{d.code}]" <> if(where == "", do: "", else: " (#{where})")
+  end
+
+  defp print(d), do: IO.puts(:stderr, format(d))
+
+  defp version do
+    case Application.spec(:sdm_cli, :vsn) do
+      nil -> "unknown"
+      vsn -> List.to_string(vsn)
+    end
+  end
 end

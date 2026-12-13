@@ -7,3 +7,4 @@ doc/
 erl_crash.dump
 .elixir_ls/
 tmp/
+cli/sdm

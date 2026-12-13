@@ -7,8 +7,50 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 The `sdm` command line tool.
 
-Status: skeleton only. The packaging (escript, release or self-contained
-binary) is not decided yet.
+Status: early development. Packaged as an escript, which needs Erlang/OTP
+(see [`.tool-versions`](../.tool-versions)) on the machine that runs it.
+
+## Build
+
+```sh
+cd cli
+MIX_ENV=prod mix deps.get
+MIX_ENV=prod mix escript.build   # writes ./sdm
+```
+
+## Commands
+
+```text
+sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
+sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
+sdm version                               print the version
+sdm help                                  print this help
+```
+
+The configuration defaults to `sdm.json` in the current directory; its
+format is described in the specification's
+[configuration.md](../spec/docs/configuration.md).
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done; warnings may have been printed |
+| 1 | Done, but with errors (a source could not be read, an analyzer or output failed); everything else was processed |
+| 2 | Nothing was done: wrong usage, invalid configuration, or no snapshot yet |
+
+Problems go to standard error, one per line, with a stable code in brackets
+and where they happened, for example:
+
+```text
+error: the JAR does not match the pinned revision (it is sha256:…) [revision_mismatch] (path=app.jar, source=app)
+```
+
+## Bundled plugins
+
+| Kind | Type | Package |
+|---|---|---|
+| Connector | `jar` | [`sdm_jar`](../plugins/jar/) |
+| Analyzer | `jar` | [`sdm_jar`](../plugins/jar/) |
+| Output | `webmap` | [`sdm_webmap`](../plugins/webmap/) |
 
 ## License
 
