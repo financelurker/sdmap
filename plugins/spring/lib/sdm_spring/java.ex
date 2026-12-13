@@ -48,6 +48,51 @@ defmodule SdmSpring.Java do
   @spec classes(t()) :: [Element.t()]
   def classes(java), do: java.classes |> Map.values() |> Enum.sort_by(& &1.key)
 
+  @doc """
+  The class and its super types that belong to the artifact, each once:
+  the class, then its interfaces (each followed by its own super types),
+  then its super class (followed by its own). Types outside the artifact
+  are left out, and so are their super types.
+  """
+  @spec hierarchy(t(), Element.t()) :: [Element.t()]
+  def hierarchy(java, class) do
+    {list, _seen} = visit(java, class, {[], %{}})
+    Enum.reverse(list)
+  end
+
+  defp visit(java, class, {acc, seen}) do
+    if Map.has_key?(seen, class.key) do
+      {acc, seen}
+    else
+      parents =
+        Map.get(class.attributes, "interfaces", []) ++ List.wrap(class.attributes["super"])
+
+      parents
+      |> Enum.map(&java.classes[&1])
+      |> Enum.reject(&is_nil/1)
+      |> Enum.reduce({[class | acc], Map.put(seen, class.key, true)}, &visit(java, &1, &2))
+    end
+  end
+
+  @doc "The class and its super classes that belong to the artifact, nearest first."
+  @spec super_classes(t(), Element.t()) :: [Element.t()]
+  def super_classes(java, class), do: super_classes(java, class, %{})
+
+  defp super_classes(java, class, seen) do
+    if Map.has_key?(seen, class.key) do
+      []
+    else
+      case java.classes[class.attributes["super"]] do
+        nil -> [class]
+        parent -> [class | super_classes(java, parent, Map.put(seen, class.key, true))]
+      end
+    end
+  end
+
+  @doc "The method's name and descriptor, which identify it within its class hierarchy."
+  @spec signature(Element.t()) :: String.t()
+  def signature(method), do: method.key |> String.split("#", parts: 2) |> List.last()
+
   @doc "The methods of a class, sorted by key."
   @spec methods(t(), Element.t()) :: [Element.t()]
   def methods(java, class), do: Map.get(java.methods_of, class.id, [])

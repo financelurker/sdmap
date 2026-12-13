@@ -32,8 +32,11 @@ What it finds:
 The artifact's own annotations that carry a Spring annotation (custom
 stereotypes) count as that annotation.
 
-Not covered yet: YAML configuration, mappings inherited from interfaces or
-super classes, beans created only at runtime (auto-configuration,
+Mappings are inherited from the artifact's own interfaces and super
+classes, as Spring does it, for example from interfaces generated from an
+OpenAPI description.
+
+Not covered yet: YAML configuration, beans created only at runtime (auto-configuration,
 conditions), and files outside the classpath root of a WAR.
 
 Example analyzers in a project configuration:
