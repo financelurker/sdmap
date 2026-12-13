@@ -39,7 +39,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
   end
 
   test "writes a map with hostile names", %{dir: dir} do
-    write(Path.join(dir, "hostile"), "<script>alert(1)</script> & \"co\"", hostile_elements(), [])
+    {elements, links} = hostile_map()
+    write(Path.join(dir, "hostile"), "<script>alert(1)</script> & \"co\"", elements, links)
   end
 
   @tag timeout: :infinity
@@ -123,6 +124,27 @@ defmodule SdmWebmap.BrowserFixturesTest do
     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
     String.duplicate("VeryLongName", 20)
   ]
+
+  # The hostile elements, and a method with a hostile name in each class:
+  # each calls the next, the last calls the first, and the first serves the
+  # first endpoint, so that its sequence shows every name.
+  defp hostile_map do
+    elements = hostile_elements()
+    classes = for e <- elements, e.type == "class", do: e
+    endpoint = Enum.find(elements, &(&1.type == "http_endpoint" and &1.key == "GET /0"))
+
+    methods =
+      for {c, i} <- Enum.with_index(classes) do
+        Element.new("method", "app", "p.C#{i}#m()", name: Enum.at(@nasty, i), parent: c.id)
+      end
+
+    calls =
+      for {m, i} <- Enum.with_index(methods) do
+        Link.new("calls", m.id, Enum.at(methods, rem(i + 1, length(methods))).id, %{"order" => 0})
+      end
+
+    {elements ++ methods, [Link.new("exposes", hd(methods).id, endpoint.id) | calls]}
+  end
 
   defp hostile_elements do
     artifact = Element.new("artifact", "app", "artifact", name: Enum.at(@nasty, 0))

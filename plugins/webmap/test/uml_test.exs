@@ -126,6 +126,68 @@ defmodule SdmWebmap.UmlTest do
     refute Enum.any?(inner["boxes"], &Map.has_key?(&1, "ports"))
   end
 
+  test "lists each method's calls in order, with lambda bodies inlined, and the methods of entry points" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+    b = Enum.find(base.elements, &(&1.key == "com.x.B"))
+    run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
+
+    method = fn class, key, name, access ->
+      public(
+        Element.new("method", "s", key,
+          name: name,
+          parent: class.id,
+          layers: ["java"],
+          attributes: %{"access" => access}
+        )
+      )
+    end
+
+    x = method.(b, "com.x.B#x()V", "x()", ["public"])
+    y = method.(b, "com.x.B#y()V", "y()", ["public"])
+    lambda = method.(a, "com.x.A#lambda$run$0()V", "lambda$run$0()", ["private", "synthetic"])
+
+    endpoint =
+      public(Element.new("http_endpoint", "s", "GET /x", name: "GET /x", parent: artifact.id))
+
+    links = [
+      Link.new("calls", run.id, y.id, %{"order" => 1}),
+      Link.new("calls", run.id, lambda.id, %{"order" => 0}),
+      Link.new("calls", lambda.id, x.id, %{"order" => 0}),
+      Link.new("exposes", run.id, endpoint.id)
+    ]
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([x, y, lambda, endpoint | base.elements], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+      })
+
+    elements =
+      for {"uml/" <> _, content} <- files,
+          {f, [_ | _] = args} = call(content),
+          f in ["map", "diagram"],
+          reduce: %{} do
+        acc -> Map.merge(acc, List.last(args)["elements"] || %{})
+      end
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+
+    # run calls x (in the lambda body, first), then y; the lambda is not shown.
+    assert elements["#{number.(run)}"]["calls"] == [
+             [number.(x), number.(b)],
+             [number.(y), number.(b)]
+           ]
+
+    assert elements["#{number.(run)}"]["class"] == number.(a)
+    assert number.(lambda) == nil
+    refute Map.has_key?(elements["#{number.(x)}"], "calls")
+    assert elements["#{number.(endpoint)}"]["entry"] == [[number.(run), number.(a)]]
+  end
+
   test "numbers elements by their place in the search index" do
     files = files(input())
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()

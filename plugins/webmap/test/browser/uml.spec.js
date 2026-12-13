@@ -218,6 +218,61 @@ test.describe("sample-app", () => {
   });
 });
 
+test.describe("sample-app sequence", () => {
+  test.skip(!maps.includes("sample-app"), "no sample-app map");
+
+  test("shows the sequence of an endpoint and opens and closes its calls", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    await page.fill("#uml-search", "GET /owners/{id}");
+    await page.locator("#uml-results li").first().click();
+    await settle(page);
+    await page.locator("#uml-panel .seq-start").click();
+    const messages = page.locator("#uml-panel svg.seq .msg-text");
+
+    // One level of calls below the handler at first.
+    await expect(messages).toHaveText(["show(long)", "welcome(long)"]);
+    await page.locator("#uml-panel .seq-toggle").first().click();
+    await expect(messages).toHaveText(["show(long)", "welcome(long)", "findById(long)", "name()"]);
+    await expect(page.locator("#uml-panel svg.seq .head-text")).toHaveText(
+      ["GET /owners/{id}", "OwnerController", "OwnerService", "OwnerRepository", "Owner"]);
+
+    // Lifeline heads stay apart, and each label lies between the ends of its arrow.
+    const problems = await page.evaluate(() => {
+      const out = [];
+      const heads = Array.from(document.querySelectorAll("#uml-panel svg.seq rect.head")).map((r) => r.getBBox());
+      for (let i = 1; i < heads.length; i++) if (heads[i].x < heads[i - 1].x + heads[i - 1].width) out.push("heads overlap");
+      for (const t of document.querySelectorAll("#uml-panel svg.seq text.head-text")) {
+        const b = t.getBBox(), r = heads[Array.from(t.parentNode.querySelectorAll("text.head-text")).indexOf(t)];
+        if (b.x < r.x || b.x + b.width > r.x + r.width) out.push("name outside its head: " + t.textContent);
+      }
+      return out;
+    });
+    expect(problems).toEqual([]);
+    await shot(page, "sample-app", "6-sequence");
+
+    // The Mermaid text of what is open now.
+    await page.locator("#uml-panel .seq-mermaid-toggle").click();
+    await expect(page.locator("#uml-panel .seq-mermaid")).toContainText("p2->>p3: findById#40;long#41;");
+
+    await page.locator("#uml-panel .seq-collapse").click();
+    await expect(messages).toHaveText(["show(long)", "welcome(long)"]);
+
+    // A call jumps to its method, which has a sequence of its own.
+    await messages.nth(1).click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("welcome(long)");
+    await page.locator("#uml-panel .seq-start").click();
+    await expect(page.locator("#uml-panel svg.seq .head-text").first()).toHaveText("Caller");
+    await expect(messages).toHaveText(["welcome(long)", "findById(long)", "name()"]);
+    await page.locator("#uml-panel .seq-large").click();
+    await expect(page.locator("#uml-panel .sequence.large")).toBeVisible();
+    await shot(page, "sample-app", "7-sequence-large");
+    await page.locator("#uml-panel .sequence.large .seq-large").click();
+    await expect(page.locator("#uml-panel .sequence.large")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("hostile", () => {
   test.skip(!maps.includes("hostile"), "no hostile map");
 
@@ -232,6 +287,30 @@ test.describe("hostile", () => {
       await expect(page.locator("#uml-panel h2")).toHaveText(name);
     }
     await shot(page, "hostile", "2-last");
+
+    // A sequence through every hostile name, opened down to the recursion.
+    const endpoint = await page.evaluate(() =>
+      SDM_UML.searchIndex().entries.findIndex((e) => e[1] === "http_endpoint" && e[2] === "GET /0"));
+    await flyTo(page, endpoint);
+    await page.locator("#uml-panel .seq-start").click();
+    for (let i = 0; i < 20; i++) {
+      const toggles = page.locator("#uml-panel .seq-toggle");
+      const count = await toggles.count();
+      const open = await page.locator("#uml-panel .msg.recursion").count();
+      if (open > 0 || count === 0) break;
+      await toggles.last().click();
+      await page.waitForFunction((n) => document.querySelectorAll("#uml-panel svg.seq .msg-text").length > n, count);
+    }
+    await expect(page.locator("#uml-panel .msg.recursion")).toHaveCount(1);
+    const names = await page.evaluate(() => SDM_UML.searchIndex().entries.filter((e) => e[1] === "class").map((e) => e[0]));
+    const heads = await page.locator("#uml-panel svg.seq .head-text").allTextContents();
+    for (const name of names) expect(heads).toContain(name);
+    await page.locator("#uml-panel .seq-mermaid-toggle").click();
+    const mermaid = await page.locator("#uml-panel .seq-mermaid").textContent();
+    for (const line of mermaid.trim().split("\n")) {
+      expect(line).toMatch(/^(sequenceDiagram|  %% .*|  participant p\d+ as (?:[A-Za-z0-9 _.,:=\/@'\-«»]|#\d+;)+|  p\d+->>p\d+: (?:[A-Za-z0-9 _.,:=\/@'\-«»]|#\d+;)+|  Note right of p\d+: recursion)$/);
+    }
+    await shot(page, "hostile", "3-sequence");
 
     // Nothing in the names became markup.
     expect(await page.locator("img, foreignObject, #uml script, .panel script, iframe").count()).toBe(0);
