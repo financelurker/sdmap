@@ -18,6 +18,9 @@ defmodule SdmSpec.Rules do
     * Each element's `layers` are sorted.
     * `links` are sorted by `from`, then `type`, then `to`, without
       duplicates, and both ends are elements of the map.
+    * A `represents` link joins two different elements; an element is the
+      `to` of at most one `represents` link, and the `from` of a
+      `represents` link is not the `to` of one.
 
   **Snapshot manifest**
 
@@ -26,7 +29,8 @@ defmodule SdmSpec.Rules do
 
   **Configuration**
 
-    * Source `id`s, analyzer `type`s and output `path`s are unique.
+    * Source `id`s, analyzer `type`s, output `path`s and view `name`s are
+      unique.
     * `visibility.default`, each source's `visibility` and each output's
       `max_visibility` name one of `visibility.levels`.
     * No output path equals the snapshot path or contains it, and the
@@ -65,7 +69,7 @@ defmodule SdmSpec.Rules do
       sorted(doc["analyzers"], "/analyzers", & &1["type"]) ++
       sorted(elements, "/elements", & &1["id"]) ++
       sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]}) ++
-      element_errors ++ link_errors
+      element_errors ++ link_errors ++ represents_errors(links)
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -105,8 +109,38 @@ defmodule SdmSpec.Rules do
 
     unique(sources, "/sources", "id") ++
       unique(doc["analyzers"], "/analyzers", "type") ++
-      unique(outputs, "/outputs", "path") ++ level_errors ++ path_errors
+      unique(outputs, "/outputs", "path") ++
+      unique(Map.get(doc, "views", []), "/views", "name") ++ level_errors ++ path_errors
   end
+
+  defp represents_errors(links) do
+    represents =
+      for {%{"type" => "represents"} = link, index} <- Enum.with_index(links),
+          do: {link, "/links/#{index}"}
+
+    represented = MapSet.new(represents, fn {link, _} -> link["to"] end)
+
+    self_errors =
+      for {%{"from" => id, "to" => id}, path} <- represents,
+          do: {path <> "/to", "must not be the element that represents it"}
+
+    twice_errors =
+      represents
+      |> Enum.group_by(fn {link, _} -> link["to"] end, fn {_, path} -> path end)
+      |> Enum.flat_map(fn {_to, paths} ->
+        for path <- paths |> Enum.sort_by(&link_index/1) |> tl(),
+            do: {path <> "/to", "is already represented by another element"}
+      end)
+
+    chain_errors =
+      for {link, path} <- represents,
+          MapSet.member?(represented, link["from"]),
+          do: {path <> "/from", "is represented by another element, so it must not represent one"}
+
+    self_errors ++ twice_errors ++ chain_errors
+  end
+
+  defp link_index("/links/" <> index), do: String.to_integer(index)
 
   defp element_errors(element, path, source_ids, element_ids, parents) do
     source =

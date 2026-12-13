@@ -35,11 +35,20 @@ defmodule SdmSdk.Output do
   defmodule Input do
     @moduledoc """
     The map as an output gets it: its name, sources, analyzers, elements and
-    links in map order, and the visibility levels of the configuration, from
-    least to most restrictive.
+    links in map order, the visibility levels of the configuration, from
+    least to most restrictive, and the views an output may offer.
+
+    `views` are the configured views, or the default views if none are
+    configured (see the specification's `configuration.md`), in order.
+    Their `layers` are resolved: a view without `layers` lists all layers
+    of the elements the output gets, sorted. How a view shows the map is
+    specified in `data-model.md`, "Representation and views".
     """
     @enforce_keys [:name, :sources, :elements, :links, :visibility_levels]
-    defstruct [:name, :sources, :elements, :links, :visibility_levels, analyzers: []]
+    defstruct [:name, :sources, :elements, :links, :visibility_levels, analyzers: [], views: []]
+
+    @typedoc "A view: its name, the layers it selects, and whether representing elements shadow."
+    @type view :: %{name: String.t(), layers: [String.t()], shadow: boolean()}
 
     @typedoc """
     Sources carry `id`, `type`, `mode` and `snapshot`, analyzers `type`,
@@ -57,7 +66,8 @@ defmodule SdmSdk.Output do
             ],
             elements: [SdmSdk.Element.t()],
             links: [SdmSdk.Link.t()],
-            visibility_levels: [String.t()]
+            visibility_levels: [String.t()],
+            views: [view()]
           }
   end
 end

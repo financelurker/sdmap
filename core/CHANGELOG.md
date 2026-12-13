@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Views: outputs get the configured `views`, or the default views `code`
+  and one per layer of representing elements, with their layers resolved
+  (`SdmCore.Build.views/3`). A configured view whose layers no element has
+  is reported as warning `empty_view`.
+- The visibility filter hides an element that represents others unless all
+  of them are visible.
+
 - `SdmCore.build_map/2` and `SdmCore.Build.map/2`: the map of a build
   without rendering outputs; `SdmCore.Build.filter/4` is public, for
   callers that show the map at a visibility level.

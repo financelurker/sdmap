@@ -35,6 +35,64 @@ defmodule SdmCore.BuildFilterTest do
     assert visible == []
   end
 
+  test "hides an element that represents a hidden element, and its children" do
+    root = el("root", "public")
+    secret = el("secret", "confidential", root)
+    open = el("open", "public", root)
+    bean = el("bean", "public", root)
+    part = el("part", "public", bean)
+    other = el("other", "public", root)
+
+    links = [
+      Link.new("represents", bean.id, open.id),
+      Link.new("represents", bean.id, secret.id),
+      Link.new("represents", other.id, open.id)
+    ]
+
+    elements = [root, secret, open, bean, part, other]
+
+    {visible, visible_links} = Build.filter(elements, links, @levels, "internal")
+    assert Enum.map(visible, & &1.key) == ["root", "open", "other"]
+    assert visible_links == [Link.new("represents", other.id, open.id)]
+
+    {visible, _} = Build.filter(elements, links, @levels, "confidential")
+    assert length(visible) == 6
+  end
+
+  describe "views" do
+    defp layered(key, layers), do: %{el(key, "public") | layers: layers}
+
+    test "default views: code, then one per layer of representing elements" do
+      class = layered("class", ["java", "spring"])
+      bean = layered("bean", ["spring"])
+      table = layered("table", ["database"])
+      links = [Link.new("represents", bean.id, class.id)]
+
+      assert Build.views(nil, [class, bean, table], links) == [
+               %{name: "code", layers: ["database", "java", "spring"], shadow: false},
+               %{name: "spring", layers: ["database", "java", "spring"], shadow: true}
+             ]
+
+      assert Build.views(nil, [class, table], []) == [
+               %{name: "code", layers: ["database", "java", "spring"], shadow: false}
+             ]
+    end
+
+    test "configured views keep their order and resolve missing layers" do
+      class = layered("class", ["java"])
+
+      configured = [
+        %{name: "z", layers: ["java"], shadow: true, pointer: "/views/0"},
+        %{name: "a", layers: nil, shadow: false, pointer: "/views/1"}
+      ]
+
+      assert Build.views(configured, [class], []) == [
+               %{name: "z", layers: ["java"], shadow: true},
+               %{name: "a", layers: ["java"], shadow: false}
+             ]
+    end
+  end
+
   property "the filter does not depend on the order of elements" do
     root = el("root", "public")
     elements = [root | for(i <- 1..8, do: el("e#{i}", Enum.at(@levels, rem(i, 3)), root))]

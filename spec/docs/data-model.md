@@ -80,6 +80,7 @@ leads in a circle.
 | `template` | A view template contained in the artifact | `artifact` |
 | `scheduled_job` | A job the artifact runs on a schedule | `artifact` |
 | `resource_file` | Any other file contained in the artifact | `artifact` |
+| `component` | A unit of the application that a framework manages, such as a Spring bean; it [represents](#representation-and-views) the code it is made of | `artifact` |
 
 The attributes of each type are specified together with the first analyzer
 that produces them; see [Attributes of Java elements](#attributes-of-java-elements)
@@ -143,6 +144,16 @@ stereotype>}`. Attributes that
 later analyzers add to elements of other analyzers are named after the
 analyzer's type, so that analyzers for different frameworks cannot collide.
 
+### Attributes of components
+
+| Type | Key | Attributes |
+|---|---|---|
+| `component` | defined by the analyzer that finds it; for a component made of one class, the class name | `framework` (the analyzer's type, such as `spring`), `stereotypes` (sorted, such as `["service"]`) |
+
+The type is not tied to one framework: analyzers for other frameworks
+(for example CDI or Micronaut) use it as well, with their own
+`framework` and stereotypes.
+
 ### Layers
 
 Layers group elements and links by technical concern, so that a viewer can
@@ -156,7 +167,9 @@ Every element has a visibility level. The levels are defined by the project
 configuration, ordered from least to most restrictive, for example `public`,
 `internal`, `confidential`. An element whose level is not known gets the
 most restrictive level. Each output renders only elements up to its
-`max_visibility`, and only links whose both ends it renders.
+`max_visibility`, whose parent it renders, and, for an element that
+[represents](#representation-and-views) others, whose represented elements
+it all renders; and only links whose both ends it renders.
 
 Elements bundled from a referenced map carry the attribute `origin`, see
 [References between maps](map-references.md#reference-or-bundle).
@@ -184,6 +197,7 @@ these.
 | `reads_config` | class or method → `config_property` |
 | `renders` | method → `template` |
 | `schedules` | `scheduled_job` → method it runs |
+| `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 
 There is at most one link of a type between two elements.
 
@@ -202,6 +216,39 @@ link of a method, or on none; viewers use it to draw calls in sequence (for
 example in sequence diagrams). The `jar` analyzer reads it from the
 bytecode, in which branches and loops are not resolved: the order is the
 order of the code, not necessarily the order of execution.
+
+## Representation and views
+
+A `represents` link says that one element stands for another one in a
+higher layer of abstraction: a Spring bean (`component`) represents its
+class. An element represents the element it links to **together with all
+its descendants** (a class with its methods and nested classes). An element
+can represent several elements, but each element is the `to` of at most
+one `represents` link, and an element that represents others is not itself
+represented.
+
+A **view** shows a selection of layers (see the configuration's
+[`views`](configuration.md#views)). An element is in a view if one of its
+layers is selected, or if it has no layers. A view either leaves
+representing elements out, so the code is shown as it is, or shows them,
+and then they **shadow** what they represent:
+
+1. An element is shadowed if it, or its nearest ancestor that is the `to`
+   of a `represents` link, is represented by an element in the view. It is
+   then shadowed by that element.
+2. Shadowed elements are not shown.
+3. A link with an end in a shadowed element is shown with that end moved to
+   the shadowing element. A link whose ends then are the same element is
+   not shown, and links that then have the same type and ends are shown
+   once.
+4. The `represents` links themselves are not shown.
+
+A viewer that offers several views shows each on its own, laid out for the
+elements that it shows.
+
+An output renders a representing element only if it renders every element
+that it represents (see [Visibility](#visibility)), so a representing
+element never reveals code that the output hides.
 
 ## Order
 

@@ -47,3 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   calls of the same method, by first occurrence in its code.
 - The layers and attributes of an element can come from several analyzers;
   later analyzers only add to them. The map format is unchanged.
+- Element type `component` (a unit a framework manages, such as a Spring
+  bean) and link type `represents`, with the rules of shadowing: in a view,
+  a representing element hides what it represents, and links of hidden
+  elements move to it. An output renders a representing element only if it
+  renders everything that element represents.
+- Configuration: optional `views` (name, layers, `shadow`), with default
+  views `code` and one per layer of representing elements.
