@@ -126,7 +126,11 @@ options, and `.json` files after `--config`):
   SELinux is enabled and, with Docker, `--user`.
 - `sdm-update` pulls this repository (fast-forward only), rebuilds the image
   and reloads the functions and the completion in the current shell, so new
-  commands are ready right away. Its arguments go to the build command.
+  commands are ready right away. It prints one line per step and shows the
+  output of git and the build only for a step that fails; `-v` or
+  `--verbose` shows all of it. Its own options come first: the first other
+  argument and all after it go to the build command, and `--` ends its own
+  options (`sdm-update -v -- --no-cache`).
 
 `SDM_ENGINE` (`podman` or `docker`; default: Podman if installed) and
 `SDM_IMAGE` (default: `sdm`) change the engine and image, for example

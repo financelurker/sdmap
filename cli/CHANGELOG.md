@@ -32,4 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bash completion of `sdm` in `cli/shell/sdm-completion.sh` (commands,
   options and `.json` files after `--config`); `cli/shell/sdm.sh` loads it,
   so `sdm-update` reloads it together with the functions.
+- `sdm-update` prints one line per step and shows the output of git and the
+  image build only for a step that fails; `-v` or `--verbose` shows all of
+  it. Bash completion of its options.
 - Bundles the `mermaid` output.
