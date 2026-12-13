@@ -73,11 +73,12 @@ sdm acquire   # copies the JAR into the snapshot
 sdm build     # writes sdm/map/index.html; open it in a browser
 ```
 
+or both in one go with `sdm run`.
+
 With the container image, mount the folder that holds `sdm.json` at `/work`:
 
 ```sh
-docker run --rm -v "$PWD":/work sdm acquire
-docker run --rm -v "$PWD":/work sdm build
+docker run --rm -v "$PWD":/work sdm run   # acquire, then build
 ```
 
 With Docker, add `--user "$(id -u):$(id -g)"` so that the files belong to
@@ -103,18 +104,23 @@ Fedora and RHEL read `~/.bashrc.d` by default. Elsewhere, add this to
 for f in ~/.bashrc.d/*.sh; do [ -r "$f" ] && . "$f"; done
 ```
 
-It defines two functions:
+It defines two functions and loads the Bash completion of `sdm` from
+[`cli/shell/sdm-completion.sh`](cli/shell/sdm-completion.sh) (commands,
+options, and `.json` files after `--config`):
 
 - `sdm ...` runs the image with the nearest folder, from the current one
   upwards, that holds `sdm.json` mounted at `/work`. It adds `:Z` when
   SELinux is enabled and, with Docker, `--user`.
 - `sdm-update` pulls this repository (fast-forward only), rebuilds the image
-  and reloads the functions in the current shell. Its arguments go to the
-  build command.
+  and reloads the functions and the completion in the current shell, so new
+  commands are ready right away. Its arguments go to the build command.
 
 `SDM_ENGINE` (`podman` or `docker`; default: Podman if installed) and
 `SDM_IMAGE` (default: `sdm`) change the engine and image, for example
 `SDM_IMAGE=sdm:debian sdm-update --build-arg BASE=debian`.
+
+If you installed the escript instead, link only the completion:
+`ln -s "$PWD/cli/shell/sdm-completion.sh" ~/.bashrc.d/sdm-completion.sh`.
 
 See the [CLI](cli/README.md) and the [specification](spec/docs/README.md)
 for details.

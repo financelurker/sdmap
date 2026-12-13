@@ -26,3 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bash functions `sdm` and `sdm-update` in `cli/shell/sdm.sh` to run the
   container image like an installed command and to update it from the
   repository.
+- Command `run`: acquire, then build, in one go. The build does not run if
+  acquire does nothing; failing single sources do not stop it. The exit code
+  is the higher one of the two steps.
+- Bash completion of `sdm` in `cli/shell/sdm-completion.sh` (commands,
+  options and `.json` files after `--config`); `cli/shell/sdm.sh` loads it,
+  so `sdm-update` reloads it together with the functions.

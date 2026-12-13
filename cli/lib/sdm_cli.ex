@@ -7,12 +7,18 @@ defmodule SdmCli do
 
       sdm acquire [--config FILE] [--verbose]
       sdm build   [--config FILE] [--verbose]
+      sdm run     [--config FILE] [--verbose]
       sdm version
       sdm help
 
   `acquire` reads the configured sources into the snapshot; `build` turns
-  the snapshot into the map and writes the configured outputs, offline. The
-  configuration defaults to `sdm.json` in the current directory.
+  the snapshot into the map and writes the configured outputs, offline.
+  `run` does both in one go: acquire, then build. The two steps stay
+  separate; the build still reads only the snapshot. If acquire does
+  nothing (exit code 2), the build does not run; if single sources fail,
+  the build runs with their previous snapshot entries. The exit code of
+  `run` is the higher one of the two steps. The configuration defaults to
+  `sdm.json` in the current directory.
 
   Exit codes:
 
@@ -35,11 +41,16 @@ defmodule SdmCli do
   Usage:
     sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
     sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
+    sdm run     [--config FILE] [--verbose]   acquire, then build
     sdm version                               print the version
     sdm help                                  print this help
 
   The configuration defaults to sdm.json in the current directory.
   """
+
+  @doc "The commands of the CLI, in the order of the usage text."
+  @spec commands() :: [String.t()]
+  def commands, do: ~w(acquire build run version help)
 
   @doc "The plugin modules the CLI bundles."
   @spec plugins() :: [module()]
@@ -65,7 +76,7 @@ defmodule SdmCli do
 
   defp parse(args) do
     case OptionParser.parse(args, strict: [config: :string, verbose: :boolean, help: :boolean]) do
-      {opts, [command], []} when command in ["acquire", "build"] -> {:ok, command, opts}
+      {opts, [command], []} when command in ["acquire", "build", "run"] -> {:ok, command, opts}
       {_opts, [command], []} when command in ["version", "help"] -> {:ok, command, []}
       {_opts, [], []} -> {:ok, "help", []}
       {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
@@ -83,7 +94,17 @@ defmodule SdmCli do
     0
   end
 
-  defp command("acquire", config) do
+  defp command("acquire", config), do: acquire(config)
+  defp command("build", config), do: build(config)
+
+  defp command("run", config) do
+    case acquire(config) do
+      2 -> 2
+      code -> max(code, build(config))
+    end
+  end
+
+  defp acquire(config) do
     finish(SdmCore.acquire(config, plugins()), fn report ->
       acquired = report.sources |> Enum.filter(fn {_, s} -> s == :acquired end) |> length()
       kept = report.sources |> Enum.filter(fn {_, s} -> s == :kept end) |> length()
@@ -91,7 +112,7 @@ defmodule SdmCli do
     end)
   end
 
-  defp command("build", config) do
+  defp build(config) do
     finish(SdmCore.build(config, plugins()), fn report ->
       outputs = Enum.map_join(report.outputs, ", ", &Path.relative_to_cwd/1)
 

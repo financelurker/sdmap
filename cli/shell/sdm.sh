@@ -9,7 +9,11 @@
 #
 #   sdm acquire           # runs the image in the folder that holds sdm.json
 #   sdm build
-#   sdm-update            # pulls this repository and rebuilds the image
+#   sdm run               # acquire, then build
+#   sdm-update            # pulls this repository, rebuilds the image and
+#                         # reloads these functions and the completion
+#
+# It also loads the Bash completion of sdm from sdm-completion.sh next to it.
 #
 # Settings, as environment variables:
 #
@@ -18,6 +22,9 @@
 
 # This file, with symbolic links resolved, so sdm-update finds the repository.
 _SDM_SHELL_FILE="$(readlink -f "${BASH_SOURCE[0]}")"
+
+# shellcheck source=sdm-completion.sh
+source "$(dirname "$_SDM_SHELL_FILE")/sdm-completion.sh"
 
 # Prints the container engine to use.
 _sdm_engine() {
@@ -58,8 +65,9 @@ sdm() {
 }
 
 # Pulls the repository this file belongs to (fast-forward only), rebuilds the
-# image and reloads this file in the current shell. Arguments go to the
-# engine's build command, for example:
+# image and reloads this file in the current shell, so the new functions and
+# completion are ready right away. Arguments go to the engine's build
+# command, for example:
 #
 #   SDM_IMAGE=sdm:debian sdm-update --build-arg BASE=debian
 sdm-update() {
