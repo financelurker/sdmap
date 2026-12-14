@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Signature` reads generic class signatures, and each
+  parsed class has a `signature` with its generic super class and
+  interfaces, written as in Java source.
+- `SdmJavaArchive.ClassFile.call_sites/2` pairs the calls of given methods
+  with the string constants loaded before them, marked `heuristic` when a
+  call in between may have taken them.
+- `SdmJavaArchive.Properties.entries/1` reads the keys and values of a
+  `.properties` file, for analyzers that derive addresses from
+  configuration values without recording them.
+
 - `property` of each parsed method: `{:read, field}` for a plain getter and
   `{:write, field}` for a plain setter of a field of its own class, found
   in the bytecode (the whole body only returns the field, or only stores

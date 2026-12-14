@@ -111,11 +111,20 @@ strings, as are integers beyond the range of attribute values.
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
-| `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
+| `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
 | `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations`, `property` |
 
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class.
+
+`generic_super` and `generic_interfaces` are the super class and the
+interfaces with their type arguments, from the class's generic signature,
+such as `org.springframework.data.repository.CrudRepository<com.example.Owner,
+java.lang.Long>`. Type variables are written by name, wildcards as `?`,
+`? extends X` and `? super X`, and the type arguments of a nested class
+follow the class they belong to (`com.example.Outer<T>$Inner<U>`). Each is
+set only where it differs from `super` or `interfaces`; `generic_interfaces`
+lists all interfaces, in the order of `interfaces`.
 
 `property` marks a plain accessor of a field of the method's own class:
 `{"name": <field>, "access": "read"}` for a getter, such as a record
@@ -136,7 +145,7 @@ the attributes naming files give the full path inside the artifact.
 | Type | Key | Attributes |
 |---|---|---|
 | `operation` (technology `http`) | see [contract keys](#contract-elements) | `contract`; `http`: `method`, `path` (as written, such as `/owners/{id}`), `produces`, `consumes`, and for a requested endpoint `service` (as written in the code). The method `ANY` stands for a mapping without HTTP method |
-| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`). Values are never recorded. |
+| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`). Values are never recorded (see [Configuration values](#configuration-values)). |
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema_files` (every schema file that creates the table, sorted), and from the first of them `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
 | `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name` |
 | `trigger` (technology `schedule`) | see [contract keys](#contract-elements) | `contract`; `schedule`: `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
@@ -282,6 +291,45 @@ The **key** of a contract is its technology, its namespace (`-` if it is
 `null`) and its address, separated by spaces, such as
 `http - GET /owners/{}`. Within one source, a contract that code both uses
 and offers is therefore one element with links of both roles.
+
+A contract whose namespace or address an analyzer derived from
+configuration values (see [Configuration values](#configuration-values))
+has the attribute `resolved_from`: an array of `{"part": <"namespace" or
+"address">, "key": <configuration key>, "file": <file>, "profile":
+<profile>}`, sorted, one for each configuration value used.
+
+### Configuration values
+
+Configuration often names what a contract's address or namespace is made
+of: the topic behind `${topics.orders}`, the service name in
+`spring.application.name`, the database in a JDBC URL. Configuration also
+holds secrets. Analyzers therefore follow these rules:
+
+1. An analyzer MAY read a configuration value to resolve a placeholder in
+   the code or to derive a contract's address or namespace. **Values are
+   not recorded; a derived address or namespace may be**, with its
+   provenance in `resolved_from`. `config_property` elements never carry
+   values.
+2. The value of a **secret key** is never used: a key whose last segment
+   (after the last `.`) contains, ignoring case, one of `password`,
+   `passwd`, `secret`, `token`, `key`, `credentials` or `private`. A
+   placeholder that names a secret key stays unresolved.
+3. A value that a secret detection flags is never used.
+4. Before anything is derived from a URL, its user info, query and
+   fragment are removed.
+5. A placeholder with a default (`${key:default}`) takes the configured
+   value, otherwise the default. Placeholders in values and defaults are
+   resolved up to a depth of 8. A cycle, a placeholder without value or
+   default, or a deeper nesting leaves the address as written in the code,
+   and the analyzer reports a warning.
+6. A key with different values in different **profiles** gives one
+   contract per distinct value; `resolved_from` names the profile.
+   `default` stands for the configuration without a profile, and a
+   profile's own value overrides it.
+7. Only the snapshot is read: never environment variables, system
+   properties or command-line arguments.
+
+`SdmSpec.ConfigValue` implements rule 2.
 
 ### Following a chain
 

@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The build runs an analyzer after those it names in `runs_after/0` while
+  they are ready to run; it still runs if they never do.
+
 - `SdmCore.Query`: `find`, `show`, `links` and `entries` on a filtered map,
   sorted by stable keys and cut to a limit; elements are named by id, id
   prefix, `TYPE:KEY`, key or name. `SdmCore.Build.map/3` takes

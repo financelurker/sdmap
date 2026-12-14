@@ -223,6 +223,7 @@ defmodule SdmCoreTest do
     version = :sdm_core |> Application.spec(:vsn) |> List.to_string()
 
     assert report.map["analyzers"] == [
+             %{"type" => "afterward", "version" => version, "status" => "not_applicable"},
              %{"type" => "auto", "version" => version, "status" => "not_applicable"},
              %{"type" => "crashing", "version" => version, "status" => "failed"},
              %{"type" => "dependent", "version" => version, "status" => "skipped"},
@@ -253,6 +254,28 @@ defmodule SdmCoreTest do
 
     classes = for e <- report.map["elements"], e["type"] == "class", do: e
     assert classes != [] and Enum.all?(classes, &(&1["attributes"]["auto"] == true))
+  end
+
+  test "an analyzer runs after those it should run after, if they run", %{tmp_dir: dir} do
+    config = write_config(dir, %{"analyzers" => [%{"type" => "fake"}]})
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    # `afterward` comes before `auto` by type, but waits for it.
+    classes = for e <- report.map["elements"], e["type"] == "class", do: e
+    assert classes != [] and Enum.all?(classes, &(&1["attributes"]["saw_auto"] == true))
+
+    # Without `auto`, it runs all the same.
+    config =
+      write_config(dir, %{
+        "analyzers" => [%{"type" => "fake"}, %{"type" => "auto", "enabled" => false}]
+      })
+
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    status = Map.new(report.map["analyzers"], &{&1["type"], &1["status"]})
+    assert status["afterward"] == "ran"
+    classes = for e <- report.map["elements"], e["type"] == "class", do: e
+    assert classes != [] and Enum.all?(classes, &(&1["attributes"]["saw_auto"] == false))
   end
 
   test "an excluded analyzer does not run, even if it applies", %{tmp_dir: dir} do

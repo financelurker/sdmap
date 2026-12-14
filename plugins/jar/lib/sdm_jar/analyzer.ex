@@ -17,7 +17,8 @@ defmodule SdmJar.Analyzer do
       `pom.properties`; libraries are not analyzed further (their code is
       described by their own maps, see the `sdm_map` plugin)
     * a `package`, `class` and `method` for the artifact's own classes, with
-      access flags, annotations and fields
+      access flags, annotations, fields and, from generic signatures, the
+      generic super class and interfaces
     * `calls` links between the artifact's own methods, including calls into
       lambda bodies, with the attribute `order`: the rank of the call among
       the caller's calls, by first occurrence in its bytecode; and
@@ -495,6 +496,8 @@ defmodule SdmJar.Analyzer do
           "access" => class.access,
           "super" => class.super,
           "interfaces" => class.interfaces,
+          "generic_super" => generic_super(class),
+          "generic_interfaces" => generic_interfaces(class),
           "annotations" => class.annotations,
           "source_file" => class.source_file,
           "major_version" => class.major_version,
@@ -502,6 +505,18 @@ defmodule SdmJar.Analyzer do
         })
     )
   end
+
+  # The generic forms, only where they say more than the erased ones.
+  defp generic_super(%{signature: %{super: super}, super: erased}) when super != erased,
+    do: super
+
+  defp generic_super(_class), do: nil
+
+  defp generic_interfaces(%{signature: %{interfaces: generic}, interfaces: erased})
+       when generic != erased,
+       do: generic
+
+  defp generic_interfaces(_class), do: nil
 
   # The longest prefix before a `$` that names another class of the artifact.
   defp outer_class(name, by_name) do

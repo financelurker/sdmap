@@ -15,7 +15,10 @@ defmodule SdmCore.Build do
      except those with `"enabled": false`. In each round the first
      candidate by type runs whose required analyzers have run and that
      is listed in the configuration or applies to what was found so far
-     (`c:SdmSdk.Analyzer.applies?/1`); then the next round starts. Each
+     (`c:SdmSdk.Analyzer.applies?/1`), unless it should run after another
+     candidate that is also ready (`c:SdmSdk.Analyzer.runs_after/0`); if
+     every ready candidate waits for another one, the first by type runs.
+     Then the next round starts. Each
      analyzer runs at most once, so the build ends, and the order depends
      only on the input. Each gets the elements and links found so far,
      sorted as in a map. The map records every analyzer with the version
@@ -314,21 +317,27 @@ defmodule SdmCore.Build do
 
   # Runs, one at a time, the first candidate by type whose requirements have
   # run and that is listed in the configuration or applies to what is found
-  # so far, until none is left. Each analyzer runs at most once, so this
-  # ends; the order depends only on the input.
+  # so far, and that need not wait for another such candidate, until none
+  # is left. Each analyzer runs at most once, so this ends; the order
+  # depends only on the input.
   defp run_rounds(candidates, listed, plugins, sources, read, source_ids, state) do
     probe = input(state, sources, read, %{})
 
     ready =
-      Enum.find_value(candidates, fn analyzer ->
-        module = Map.fetch!(plugins.analyzers, analyzer.type)
+      for analyzer <- candidates,
+          module = Map.fetch!(plugins.analyzers, analyzer.type),
+          Enum.all?(module.requires(), &MapSet.member?(state.done, &1)),
+          Map.has_key?(listed, analyzer.type) or applies?(module, probe),
+          do: {analyzer, module}
 
-        if Enum.all?(module.requires(), &MapSet.member?(state.done, &1)) and
-             (Map.has_key?(listed, analyzer.type) or applies?(module, probe)),
-           do: {analyzer, module}
+    ready_types = MapSet.new(ready, fn {analyzer, _} -> analyzer.type end)
+
+    next =
+      Enum.find(ready, List.first(ready), fn {_, module} ->
+        not Enum.any?(runs_after(module), &MapSet.member?(ready_types, &1))
       end)
 
-    case ready do
+    case next do
       {analyzer, module} ->
         state = run_analyzer(state, analyzer, module, sources, read, source_ids)
         rest = List.delete(candidates, analyzer)
@@ -357,6 +366,10 @@ defmodule SdmCore.Build do
     else
       %{state | status: Map.put(state.status, analyzer.type, :not_applicable)}
     end
+  end
+
+  defp runs_after(module) do
+    if function_exported?(module, :runs_after, 0), do: module.runs_after(), else: []
   end
 
   # An analyzer without the optional callback applies only if listed. A

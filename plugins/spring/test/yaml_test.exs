@@ -111,7 +111,49 @@ defmodule SdmSpring.YamlTest do
           ) do
       {keys, problems} = Yaml.keys(text)
       assert keys == keys |> Enum.uniq() |> Enum.sort()
+      {entries, ^problems} = Yaml.entries(text)
+      assert entries |> Enum.map(& &1.key) |> Enum.uniq() |> Enum.sort() == keys
       assert Enum.all?(problems, fn {n, _} -> is_integer(n) and n > 0 end)
     end
+  end
+
+  test "entries have values only for scalars on the key's own line" do
+    yaml = """
+    plain: some value # comment
+    hash: a#b
+    anchored: &a value
+    tagged: !!str 42
+    alias: *a
+    block: |
+      text
+    folded: first
+      second
+    single: 'it''s'
+    double: "tab\\there"
+    broken: "open
+    after: 'x' y
+    empty:
+    nul: null
+    list:
+      - a
+    """
+
+    {entries, []} = Yaml.entries(yaml)
+
+    assert Map.new(entries, &{&1.key, &1.value}) == %{
+             "plain" => "some value",
+             "hash" => "a#b",
+             "anchored" => "value",
+             "tagged" => "42",
+             "alias" => nil,
+             "block" => nil,
+             "folded" => nil,
+             "single" => "it's",
+             "double" => "tab\there",
+             "broken" => nil,
+             "after" => nil,
+             "nul" => nil,
+             "list" => nil
+           }
   end
 end

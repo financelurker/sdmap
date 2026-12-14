@@ -14,6 +14,7 @@ defmodule SdmCore.TestHelper do
     SdmCore.Test.Enricher,
     SdmCore.Test.Leveled,
     SdmCore.Test.Auto,
+    SdmCore.Test.Afterward,
     SdmCore.Test.Output
   ]
 
