@@ -6,6 +6,10 @@ spring:
     name: shop
   datasource:
     password: fake-db-secret-4711
+  kafka:
+    bootstrap-servers: kafka-2:9092,kafka-1:9092
+    template:
+      default-topic: order-fallback
 server:
   servlet:
     context-path: /api
@@ -15,6 +19,8 @@ pricing:
   url: https://robot:fake-url-secret-4711@pricing.example/api?apikey=fake-query-secret-4711#frag
 api:
   token: fake-token-secret-4711
+topics:
+  orders: orders
 ---
 spring:
   config:
@@ -22,3 +28,4 @@ spring:
       on-profile: local
 inventory:
   url: http://localhost:9090/v1
+spring.kafka.bootstrap-servers: localhost:9092

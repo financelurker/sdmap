@@ -36,8 +36,12 @@ defmodule SdmSpring.Analyzer do
 
     * `channel` (technology `kafka`, `amqp` or `jms`) for each Kafka
       topic, RabbitMQ queue or JMS destination that a listener method
-      names (see `SdmSpring.Messaging`), with `listens` links from the
-      listener methods
+      names, with `listens` links from the listener methods, and for each
+      Kafka topic a method sends to (`@SendTo`, `KafkaTemplate.send`,
+      `sendDefault`), with `publishes` links (`heuristic: true` for those
+      found in the bytecode); see `SdmSpring.Messaging`. Placeholders in
+      channel names are resolved per profile; the namespace of a Kafka
+      topic is its cluster, from `spring.kafka.bootstrap-servers`
     * `operation` (technology `http`) for each service, HTTP method and
       path that a Feign client requests (see `SdmSpring.Clients`), with
       `requests` links from the client's methods; its namespace is the
@@ -283,7 +287,9 @@ defmodule SdmSpring.Analyzer do
     injects = injects(java, classes)
     {renders, render_warnings} = renders(java, archive, classes, templates)
     {components, represents} = components(java, classes)
-    {channels, listens} = channels(java, classes)
+
+    {channels, listens, channel_problems} =
+      channels(java, classes, values, &class_bytes(archive, &1))
 
     {clients, client_problems} =
       HttpClients.requests(java, classes, &class_bytes(archive, &1), values)
@@ -309,7 +315,7 @@ defmodule SdmSpring.Analyzer do
           route_warnings ++
           summary_warnings(java, classes, endpoints) ++
           config_warnings(java, files) ++
-          placeholder_warnings(java, client_problems) ++ war_warnings
+          placeholder_warnings(java, client_problems ++ channel_problems) ++ war_warnings
     }
   end
 
@@ -741,31 +747,126 @@ defmodule SdmSpring.Analyzer do
     "jms" => {"jms", "destination"}
   }
 
-  defp channels(java, classes) do
-    listeners = Messaging.listeners(java, classes)
+  # Channels that methods listen on or send to: one per distinct channel
+  # and namespace over the profiles. The namespace of a Kafka topic is its
+  # cluster (see `kafka_cluster/2`).
+  defp channels(java, classes, values, read) do
+    uses =
+      for(
+        {system, channel, m} <- Messaging.listeners(java, classes),
+        do: {system, channel, m, "listens", false}
+      ) ++
+        for {system, channel, m, heuristic} <- Messaging.senders(java, classes, read),
+            do: {system, channel, m, "publishes", heuristic}
 
-    channels =
-      for {system, channel} <- listeners |> Enum.map(&{elem(&1, 0), elem(&1, 1)}) |> Enum.uniq(),
-          into: %{} do
-        {technology, member} = Map.fetch!(@channel_technologies, system)
+    class_of = Map.new(classes, &{&1.key, &1})
 
-        {{system, channel},
-         Element.new("channel", java.artifact.source, Contract.key(technology, nil, channel),
-           name: technology <> " " <> channel,
-           parent: java.artifact.id,
-           layers: ["messaging"],
-           attributes: %{
-             "contract" => Contract.attribute("message", technology, nil, channel),
-             technology => %{member => channel}
-           }
-         )}
+    found =
+      for {system, text, m, link, heuristic} <- uses,
+          profile <- ConfigValues.profiles(values),
+          uniq: true do
+        {address, sources, problem} = channel_address(values, profile, text)
+        {namespace, ns_sources} = channel_namespace(values, profile, system)
+        class = class_of[m.key |> String.split("#") |> hd()]
+
+        %{
+          key: {system, namespace, address},
+          from: resolved_from("address", sources) ++ resolved_from("namespace", ns_sources),
+          link: {link, m, heuristic},
+          problem: problem && {class, text, problem}
+        }
       end
 
-    links =
-      for {system, channel, method} <- listeners,
-          do: Link.new("listens", method.id, channels[{system, channel}].id)
+    groups = Enum.group_by(found, & &1.key)
 
-    {channels |> Map.values() |> Enum.sort_by(& &1.key), links}
+    elements =
+      Map.new(groups, fn {{system, namespace, address} = key, group} ->
+        {technology, member} = Map.fetch!(@channel_technologies, system)
+
+        {key,
+         Element.new(
+           "channel",
+           java.artifact.source,
+           Contract.key(technology, namespace, address),
+           name: technology <> " " <> address,
+           parent: java.artifact.id,
+           layers: ["messaging"],
+           attributes:
+             compact(%{
+               "contract" => Contract.attribute("message", technology, namespace, address),
+               "resolved_from" => group |> Enum.flat_map(& &1.from) |> sorted_resolved_from(),
+               technology => %{member => address}
+             })
+         )}
+      end)
+
+    links =
+      for {key, group} <- groups,
+          {type, m, heuristic} <- group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic(),
+          do:
+            Link.new(
+              type,
+              m.id,
+              elements[key].id,
+              if(heuristic, do: %{"heuristic" => true}, else: %{})
+            )
+
+    problems = for %{problem: {class, _, _} = p} <- found, class != nil, uniq: true, do: p
+    {elements |> Map.values() |> Enum.sort_by(& &1.key), links, problems}
+  end
+
+  # A link found both exactly and by a heuristic is exact.
+  defp merge_heuristic(links) do
+    links
+    |> Enum.group_by(fn {type, m, _} -> {type, m.id} end)
+    |> Enum.sort()
+    |> Enum.map(fn {_, [{type, m, _} | _] = same} ->
+      {type, m, Enum.all?(same, fn {_, _, h} -> h end)}
+    end)
+  end
+
+  defp channel_address(values, profile, text) do
+    case ConfigValues.resolve_profile(values, profile, text) do
+      {:ok, value, sources} -> {String.trim(value), sources, nil}
+      {:error, reason} -> {text, [], reason}
+    end
+  end
+
+  defp channel_namespace(values, profile, "kafka") do
+    case ConfigValues.resolve_profile(values, profile, "${spring.kafka.bootstrap-servers}") do
+      {:ok, servers, sources} -> {kafka_cluster(servers), sources}
+      {:error, _} -> {nil, []}
+    end
+  end
+
+  defp channel_namespace(_values, _profile, _system), do: {nil, []}
+
+  # The cluster of a list of bootstrap servers: their host names, sorted,
+  # without ports, user info or scheme, joined with commas.
+  defp kafka_cluster(servers) do
+    hosts =
+      for server <- String.split(servers, ","),
+          server = String.trim(server),
+          server != "",
+          host = server_host(server),
+          host != "",
+          uniq: true,
+          do: host
+
+    case Enum.sort(hosts) do
+      [] -> nil
+      sorted -> Enum.join(sorted, ",")
+    end
+  end
+
+  defp server_host(server) do
+    without_scheme = server |> String.split("://", parts: 2) |> List.last()
+    hostport = without_scheme |> String.split("@") |> List.last() |> String.split("/") |> hd()
+
+    case Regex.run(~r/\A\[([^\]]*)\]/, hostport) do
+      [_, ipv6] -> String.downcase(ipv6)
+      nil -> hostport |> String.split(":") |> hd() |> String.downcase()
+    end
   end
 
   ## Remote endpoints

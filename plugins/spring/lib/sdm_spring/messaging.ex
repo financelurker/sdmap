@@ -14,12 +14,24 @@ defmodule SdmSpring.Messaging do
   A listener annotation on a method makes it a listener of each named
   channel. On a class, it makes the class's `@KafkaHandler` or
   `@RabbitHandler` methods listeners. Repeated annotations
-  (`@KafkaListeners`, `@JmsListeners`) count each. Names are taken as
-  written: a `${…}` placeholder stays as text, since configuration values
-  are not read. Topic patterns and queues declared through `bindings` name
-  no fixed channel and are left out.
+  (`@KafkaListeners`, `@JmsListeners`) count each. Names are returned as
+  written; the analyzer resolves `${…}` placeholders. Topic patterns and
+  queues declared through `bindings` name no fixed channel and are left
+  out.
+
+  Senders (`senders/3`), for Kafka:
+
+    * a Kafka listener method with `@SendTo("topic")` sends its result to
+      that topic;
+    * a call of `KafkaTemplate.send` (or `KafkaOperations.send`) sends to
+      its first argument: a string constant, or a `String` field with its
+      `@Value` expression, or else the class's only `@Value` expression,
+      such as a constructor parameter `@Value("${topics.orders}") String
+      topic` stored in the field; found in the bytecode, so heuristic;
+    * `sendDefault` sends to `spring.kafka.template.default-topic`.
   """
 
+  alias SdmJavaArchive.ClassFile
   alias SdmSpring.Java
 
   @kafka "org.springframework.kafka.annotation."
@@ -87,4 +99,88 @@ defmodule SdmSpring.Messaging do
 
     Java.find(java, annotations, type) ++ repeated
   end
+
+  @send_to "org.springframework.messaging.handler.annotation.SendTo"
+  @value "org.springframework.beans.factory.annotation.Value"
+  @templates [
+    "org.springframework.kafka.core.KafkaTemplate",
+    "org.springframework.kafka.core.KafkaOperations"
+  ]
+  @marker "org/springframework/kafka/core/Kafka"
+
+  @typedoc """
+  A sender: messaging system, channel name as written (a `${…}`
+  placeholder for the default topic), the sending method, and whether it
+  was found by a heuristic.
+  """
+  @type sender :: {String.t(), String.t(), SdmSdk.Element.t(), boolean()}
+
+  @doc """
+  The Kafka senders among `classes`, sorted; `read` gives a class's class
+  file bytes.
+  """
+  @spec senders(Java.t(), [SdmSdk.Element.t()], (SdmSdk.Element.t() ->
+                                                   {:ok, binary()} | {:error, term()})) ::
+          [sender()]
+  def senders(java, classes, read) do
+    replies =
+      for {"kafka", _channel, method} <- listeners(java, classes),
+          a <- Java.find(java, Java.annotations(method), @send_to),
+          topic <- Java.values(a, "value"),
+          is_binary(topic) and topic != "",
+          do: {"kafka", topic, method, false}
+
+    calls =
+      for class <- classes,
+          {:ok, bytes} <- [read.(class)],
+          :binary.match(bytes, @marker) != :nomatch,
+          {:ok, parsed} <- [ClassFile.parse(bytes)],
+          send <- template_sends(java, class, parsed),
+          do: send
+
+    (replies ++ calls)
+    |> Enum.uniq_by(fn {s, c, m, h} -> {s, c, m.id, h} end)
+    |> Enum.sort_by(fn {s, c, m, h} -> {s, c, m.key, h} end)
+  end
+
+  defp template_sends(java, class, parsed) do
+    methods = Map.new(Java.methods(java, class), &{&1.key, &1})
+    targets = for t <- @templates, name <- ["send", "sendDefault"], do: {t, name}
+
+    fallback =
+      case Java.value_expressions(java, class) do
+        [only] -> only
+        _ -> nil
+      end
+
+    for m <- parsed.methods,
+        element = methods["#{class.key}##{m.name}#{m.descriptor}"],
+        element != nil,
+        site <- ClassFile.call_sites(m, targets),
+        topic = send_topic(java, class, site, fallback),
+        topic != nil,
+        do: {"kafka", topic, element, true}
+  end
+
+  defp send_topic(_java, _class, %{call: {_, "sendDefault", _}}, _fallback),
+    do: "${spring.kafka.template.default-topic}"
+
+  defp send_topic(_java, _class, %{statement: [{:string, topic} | _]}, _fallback), do: topic
+
+  # A topic held in a field: the field's own `@Value`, or the class's only
+  # one (a constructor parameter stored in the field).
+  defp send_topic(java, class, %{statement: [{:field, {owner, name, _}} | _]}, fallback) do
+    own =
+      for f <- Map.get(class.attributes, "fields", []),
+          owner == class.key and f["name"] == name,
+          a <- Java.find(java, f["annotations"] || [], @value),
+          text = Java.string(a, "value"),
+          text != nil,
+          do: text
+
+    List.first(own) || fallback
+  end
+
+  # A parameter or a computed topic is not known.
+  defp send_topic(_java, _class, _site, _fallback), do: nil
 end

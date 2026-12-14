@@ -83,6 +83,65 @@ defmodule SdmSpring.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  describe "Kafka in the shop app" do
+    setup do
+      c = analyze(input(shop(), shop_elements()))
+      names = Map.new(shop_elements() ++ c.elements, &{&1.id, &1.key})
+
+      uses =
+        for l <- c.links, l.type in ["listens", "publishes"], into: MapSet.new() do
+          {l.type, names[l.from] |> String.split("#") |> List.last(), names[l.to],
+           l.attributes["heuristic"] == true}
+        end
+
+      %{c: c, uses: uses}
+    end
+
+    test "sender and listener of a configured topic meet on one channel per cluster", %{uses: u} do
+      for cluster <- ["kafka-1,kafka-2", "localhost"] do
+        assert {"publishes", "placed(J)V", "kafka #{cluster} orders", true} in u
+
+        assert {"listens", "onOrder(Ljava/lang/String;)Ljava/lang/String;",
+                "kafka #{cluster} orders", false} in u
+      end
+    end
+
+    test "constant topics, @SendTo and the default topic", %{uses: u} do
+      assert {"publishes", "audited(J)V", "kafka kafka-1,kafka-2 order-audit", true} in u
+
+      assert {"publishes", "onOrder(Ljava/lang/String;)Ljava/lang/String;",
+              "kafka kafka-1,kafka-2 shipments", false} in u
+
+      assert {"publishes", "fallback(Ljava/lang/String;)V",
+              "kafka kafka-1,kafka-2 order-fallback", true} in u
+    end
+
+    test "the channel records the configuration values it came from", %{c: c} do
+      orders = Enum.find(c.elements, &(&1.key == "kafka localhost orders"))
+
+      assert Enum.map(orders.attributes["resolved_from"], &{&1["part"], &1["key"], &1["profile"]}) ==
+               [
+                 {"address", "topics.orders", "default"},
+                 {"namespace", "spring.kafka.bootstrap-servers", "local"}
+               ]
+
+      assert orders.attributes["contract"]["namespace"] == "localhost"
+      assert orders.attributes["kafka"] == %{"topic" => "orders"}
+    end
+
+    test "an unresolved topic stays as written and is reported" do
+      jar = with_config([{"application.properties", "spring.application.name=shop\n"}], shop())
+      c = analyze(input(jar, shop_elements()))
+      assert Enum.any?(c.elements, &(&1.key == "kafka - ${topics.orders}"))
+
+      assert Enum.any?(
+               c.diagnostics,
+               &(&1.code == :unresolved_placeholder and
+                   &1.message =~ "no value or default for topics.orders")
+             )
+    end
+  end
+
   describe "HTTP clients of the shop app" do
     setup do
       c = analyze(input(shop(), shop_elements()))
@@ -195,8 +254,8 @@ defmodule SdmSpring.AnalyzerTest do
   end
 
   # The sample app with its configuration files replaced by `config`.
-  defp with_config(config) do
-    {:ok, files} = :zip.unzip(fixture(), [:memory])
+  defp with_config(config, jar \\ fixture()) do
+    {:ok, files} = :zip.unzip(jar, [:memory])
 
     kept =
       Enum.reject(files, fn {name, _} ->

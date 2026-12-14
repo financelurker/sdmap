@@ -146,32 +146,13 @@ defmodule SdmSpring.HttpClients do
     texts =
       Enum.flat_map(sites, fn
         %{strings: [text | _]} -> [text]
-        %{strings: []} -> value_expressions(java, class)
+        %{strings: []} -> Java.value_expressions(java, class)
       end)
 
     case Enum.uniq(texts) do
       [_] = one -> one
       _ -> []
     end
-  end
-
-  # The `@Value` expressions of a class's fields and of its methods'
-  # parameters (such as a constructor's).
-  defp value_expressions(java, class) do
-    value = "org.springframework.beans.factory.annotation.Value"
-    fields = for f <- Map.get(class.attributes, "fields", []), do: f["annotations"] || []
-
-    params =
-      for m <- Java.methods(java, class),
-          annotations <- Map.get(m.attributes, "parameter_annotations", []),
-          do: annotations
-
-    for annotations <- fields ++ params,
-        a <- Java.find(java, annotations, value),
-        text = Java.string(a, "value"),
-        text != nil,
-        uniq: true,
-        do: text
   end
 
   defp class_requests(java, class, parsed, base_texts, values) do

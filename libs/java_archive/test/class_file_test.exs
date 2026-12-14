@@ -196,6 +196,33 @@ defmodule SdmJavaArchive.ClassFileTest do
     assert c.signature == nil
   end
 
+  test "the strings of a call's statement start after the last call that returns nothing" do
+    send = {"org.springframework.kafka.core.KafkaTemplate", "send", "(Ljava/lang/String;)V"}
+
+    method = %{
+      sequence: [
+        {:string, "log"},
+        {:call, {"org.slf4j.Logger", "info", "(Ljava/lang/String;)V"}},
+        {:string, "topic"},
+        {:string, "x"},
+        {:call, {"com.x.Event", "<init>", "(Ljava/lang/String;)V"}},
+        {:call, {"java.lang.Long", "toString", "(J)Ljava/lang/String;"}},
+        {:string, "data"},
+        {:call, send}
+      ]
+    }
+
+    assert [
+             %{
+               strings: ["data"],
+               statement: [{:string, "topic"}, {:string, "x"}, {:string, "data"}]
+             }
+           ] =
+             ClassFile.call_sites(method, [
+               {"org.springframework.kafka.core.KafkaTemplate", "send"}
+             ])
+  end
+
   test "pairs calls with the string constants before them" do
     send = {"org.springframework.kafka.core.KafkaTemplate", "send", "(Ljava/lang/String;)V"}
     other = {"com.x.Mapper", "json", "()Ljava/lang/String;"}
@@ -225,11 +252,35 @@ defmodule SdmJavaArchive.ClassFileTest do
     get = {"org.springframework.http.HttpMethod", "GET", "Lorg/springframework/http/HttpMethod;"}
 
     assert ClassFile.call_sites(method, targets) == [
-             %{call: send, strings: ["a"], fields: [], heuristic: false},
-             %{call: send, strings: ["b", "c"], fields: [], heuristic: false},
-             %{call: send, strings: [], fields: [], heuristic: false},
-             %{call: send, strings: ["d"], fields: [], heuristic: true},
-             %{call: send, strings: ["e"], fields: [get], heuristic: false}
+             %{
+               call: send,
+               strings: ["a"],
+               fields: [],
+               statement: [{:string, "a"}],
+               heuristic: false
+             },
+             %{
+               call: send,
+               strings: ["b", "c"],
+               fields: [],
+               statement: [{:string, "log"}, {:string, "b"}, {:string, "c"}],
+               heuristic: false
+             },
+             %{call: send, strings: [], fields: [], statement: [], heuristic: false},
+             %{
+               call: send,
+               strings: ["d"],
+               fields: [],
+               statement: [{:string, "d"}],
+               heuristic: true
+             },
+             %{
+               call: send,
+               strings: ["e"],
+               fields: [get],
+               statement: [{:field, get}, {:string, "e"}],
+               heuristic: false
+             }
            ]
 
     assert ClassFile.call_sites(method, []) == []
