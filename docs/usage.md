@@ -1,0 +1,126 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Usage
+
+This page shows how to configure a project and what SDM writes. Every
+command and option is in the [CLI reference](../cli/README.md#commands); the
+full configuration format is in the
+[specification](../spec/docs/configuration.md).
+
+## Configure a project
+
+In the root folder of the project you want to map, write `sdm.json`. Paths
+in it are relative to that folder, so `target/my-app.jar` below is the JAR
+your build produced:
+
+```json
+{
+  "config_version": "0.1.0",
+  "name": "My app",
+  "snapshot": "sdm/snapshot",
+  "visibility": {"levels": ["public", "internal", "confidential"], "default": "confidential"},
+  "sources": [
+    {"id": "app", "type": "jar", "mode": "refreshed", "visibility": "internal",
+     "options": {"path": "target/my-app.jar"}}
+  ],
+  "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
+}
+```
+
+## Run
+
+From the same folder:
+
+```sh
+sdm acquire   # copies the JAR into the snapshot
+sdm build     # writes sdm/map/index.html; open it in a browser
+```
+
+or both in one go with `sdm run`.
+
+| Command | What it does |
+|---|---|
+| `sdm acquire` | Reads the configured sources into the snapshot |
+| `sdm build` | Builds the map and its outputs from the snapshot, offline |
+| `sdm run` | `acquire`, then `build` |
+| `sdm query` | Answers questions about the built map ([below](#query-the-map)) |
+| `sdm clean` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
+
+## Outputs
+
+Each entry in `outputs` writes one output. `max_visibility` limits which
+elements it shows.
+
+| Type | What it writes | Plugin |
+|---|---|---|
+| `webmap` | An offline web map of nested UML diagrams: `<path>/index.html` | [`webmap`](../plugins/webmap/) |
+| `mermaid` | The UML diagrams as [Mermaid](https://mermaid.js.org) text: `<path>/README.md` with every diagram, and one `.mmd` file per diagram in `<path>/diagrams/` | [`mermaid`](../plugins/mermaid/) |
+| `json` | The map as one JSON document in the form of the [map schema](../spec/priv/schemas/map.schema.json): `<path>/map.json` | [`json`](../plugins/json/) |
+
+For example, to keep the UML diagrams next to the code, where GitHub and
+GitLab draw them, add:
+
+```json
+{"type": "mermaid", "path": "docs/uml", "max_visibility": "public"}
+```
+
+To give other tools the whole map:
+
+```json
+{"type": "json", "path": "sdm/json", "max_visibility": "internal"}
+```
+
+## Analyzers
+
+Analyzers start on their own when they apply: `jar` for a JAR source, then
+`spring` if the JAR contains Spring, and so on. The map lists every analyzer
+with its version and whether it ran. To keep one from running, or to give it
+options, add it to `analyzers`:
+
+```json
+"analyzers": [{"type": "spring", "enabled": false}]
+```
+
+## Bundled modules
+
+If your product bundles modules that are SDM projects of their own, name
+their `map.json` as sources of type `sdm_map`: the bundled libraries then
+refer to the modules' maps, or contain their elements. See
+[`plugins/sdm_map`](../plugins/sdm_map/).
+
+## Cache
+
+The build keeps what it found in a cache, `sdm/cache` (set another folder
+with `"cache"` in `sdm.json`). As long as the snapshot, the configuration
+and SDM stay the same, the next `sdm build` or `sdm run` skips the analysis
+of the JARs and only renders the outputs; the result is the same.
+`--no-cache` analyzes again in any case.
+
+The cache holds the whole map, unfiltered, so treat it like the snapshot: it
+ignores itself in Git (through its own `.gitignore`) and must not be
+published.
+
+## Query the map
+
+`sdm query` answers small questions about the built map from the cache, for
+example for coding agents:
+
+```sh
+sdm query entries
+sdm query find Owner
+sdm query links "GET /owners/{id}" --direction in --depth 2
+```
+
+See the [CLI reference](../cli/README.md#commands).
+[`agents/`](../agents/) has an Agent Skill and an `AGENTS.md` section that
+teach coding agents to use it (Apache-2.0, so you can copy them into any
+repository).
+
+## Clean up
+
+`sdm clean` removes the outputs, the cache and the snapshot, so that the
+project folder is as before the first run. It removes only what SDM wrote,
+never your sources.
