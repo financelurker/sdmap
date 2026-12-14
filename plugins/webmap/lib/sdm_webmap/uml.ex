@@ -15,6 +15,13 @@ defmodule SdmWebmap.Uml do
     * `uml/search.js`: the name, type, key and location of every element
       shown, loaded when the search or a link is first used
 
+  A box with levels (such as a Spring bean, see `SdmUml.Layout.Box`)
+  lists them under `levels`, and each level has a `d/<level>.js` of its
+  own, named after the level's id, which the page loads only when the box
+  shows that level. Elements shown only on a level (such as the class of a
+  bean) are located through the level's file, and their links are those of
+  the full map.
+
   These files are written once per view of the map (see `SdmUml.View`):
   for the first view in `uml/`, for each other one in `uml/v/<view>/`.
   `map.js` lists all views with their folders, so the page can switch
@@ -56,7 +63,8 @@ defmodule SdmWebmap.Uml do
         views: for({name, base} <- bases, do: %{"name" => name, "base" => base}),
         view: v.name,
         base: Map.new(bases)[v.name],
-        cross: cross(v.name, views, shown_in, represents, by_id)
+        cross: cross(v.name, views, shown_in, represents, by_id),
+        full: {input.elements, input.links}
       }
 
       view_files(%{input | elements: elements, links: links}, shown_attributes, others)
@@ -127,27 +135,40 @@ defmodule SdmWebmap.Uml do
   end
 
   defp view_files(input, shown_attributes, others) do
-    roots = SdmUml.diagrams(input.elements, input.links)
+    {full_elements, full_links} = others.full
+    roots = SdmUml.diagrams(input.elements, input.links, others.full)
     layout = Layout.layout(roots)
     mermaid = roots |> SdmUml.mermaid() |> Map.new(&{&1.node, &1.text})
-    by_id = Map.new(input.elements, &{&1.id, &1})
+    in_view = Map.new(input.elements, &{&1.id, &1})
+    # Elements shown only on a lower level of a box (such as the class of a
+    # bean) are not in the view, but in the full map.
+    by_id = full_elements |> Map.new(&{&1.id, &1}) |> Map.merge(in_view)
 
     boxes = Enum.flat_map(layout.boxes, &walk(&1, []))
     hashes = hashes(boxes)
     locations = locations(boxes, hashes)
 
     numbers =
-      input.elements
+      by_id
+      |> Map.values()
       |> Enum.filter(&Map.has_key?(locations, &1.id))
       |> Enum.sort_by(&{&1.name, &1.id})
       |> Enum.with_index()
       |> Map.new(fn {e, i} -> {e.id, i} end)
 
+    # Their links are those of the full map.
+    on_levels = for {id, _} <- numbers, not Map.has_key?(in_view, id), into: MapSet.new(), do: id
+
+    level_links =
+      for l <- full_links,
+          MapSet.member?(on_levels, l.from) or MapSet.member?(on_levels, l.to),
+          do: l
+
     ctx = %{
       hashes: hashes,
       by_id: by_id,
       numbers: numbers,
-      links: links(input.links, numbers),
+      links: links(input.links ++ level_links, numbers),
       shown: shown_attributes,
       mermaid: mermaid,
       calls: calls(input.links, by_id, numbers),
@@ -204,10 +225,31 @@ defmodule SdmWebmap.Uml do
       "snapshot" => s.snapshot
     }
 
-  # Every box with the ids of the boxes above it, depth first.
+  # Every box with the ids of the boxes above it, depth first. Each level
+  # of a box (see `SdmUml.Layout.Box`) is a box of its own below it, with
+  # the box's header and the level's inner diagram, after its children.
   defp walk(%Box{} = box, chain) do
     chain = chain ++ [box.id]
-    [{box, chain} | Enum.flat_map(box.children, &walk(&1, chain))]
+
+    [{box, chain}] ++
+      Enum.flat_map(box.children, &walk(&1, chain)) ++
+      Enum.flat_map(box.levels, &walk(level_box(box, &1), chain))
+  end
+
+  defp level_box(%Box{} = box, level) do
+    %Box{
+      box
+      | id: level.id,
+        element: nil,
+        lines: level.lines,
+        separators: [],
+        inner: level.inner,
+        children: level.children,
+        paths: level.paths,
+        relations: level.relations,
+        ports: [],
+        levels: []
+    }
   end
 
   # Digests of box ids as file names; long enough not to collide.
@@ -355,6 +397,28 @@ defmodule SdmWebmap.Uml do
       "layers" => b.layers
     }
     |> with_ports(b.ports, ctx)
+    |> with_levels(b.levels, ctx)
+  end
+
+  # The lower levels of a box, which the page may show in its place: the
+  # file of each one's inner diagram, its name, how many lines of the box's
+  # header it keeps, and where its diagram lies. Other boxes leave the key
+  # out.
+  defp with_levels(json, [], _ctx), do: json
+
+  defp with_levels(json, levels, ctx) do
+    Map.put(
+      json,
+      "levels",
+      for l <- levels do
+        %{
+          "h" => ctx.hashes[l.id],
+          "name" => l.name,
+          "head" => length(l.lines),
+          "inner" => [l.inner.x, l.inner.y, l.inner.w, l.inner.h, l.inner.scale]
+        }
+      end
+    )
   end
 
   # Only root components have ports; other boxes leave the key out.

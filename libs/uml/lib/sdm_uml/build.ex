@@ -52,17 +52,32 @@ defmodule SdmUml.Build do
     "schedules" => "schedule"
   }
 
-  @doc "The UML root nodes of the map: one per root element, sorted by name and id."
-  @spec build([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: [Node.t()]
-  def build(elements, links) do
+  @doc """
+  The UML root nodes of the map: one per root element, sorted by name and
+  id.
+
+  `full` is the map before it was projected onto a view (see
+  `SdmUml.View`), if it was: the elements and links that components (such
+  as Spring beans) take their contracts, public operations and lower
+  levels from (see `SdmUml.Node`). Without it, components show only their
+  name and stereotypes.
+  """
+  @spec build(
+          [SdmSdk.Element.t()],
+          [SdmSdk.Link.t()],
+          {[SdmSdk.Element.t()], [SdmSdk.Link.t()]} | nil
+        ) ::
+          [Node.t()]
+  def build(elements, links, full \\ nil) do
     by_id = Map.new(elements, &{&1.id, &1})
     children = Enum.group_by(elements, & &1.parent)
+    full = full_context(full)
 
     roots =
       children
       |> Map.get(nil, [])
       |> Enum.sort_by(&{&1.name, &1.id})
-      |> Enum.map(&root(&1, children))
+      |> Enum.map(&root(&1, children, full))
 
     owners = owners(roots)
     relations = relations(elements, by_id, links)
@@ -74,7 +89,7 @@ defmodule SdmUml.Build do
 
   ## Roots
 
-  defp root(%{type: "artifact"} = artifact, children) do
+  defp root(%{type: "artifact"} = artifact, children, full) do
     kids = Map.get(children, artifact.id, [])
     of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
     base = artifact.id
@@ -83,7 +98,7 @@ defmodule SdmUml.Build do
       [
         api(base, of.("http_endpoint"))
       ] ++
-        components(base, of.("component")) ++
+        components(base, of.("component"), full) ++
         [
           code(base, of.("package"), children),
           database(base, of.("db_table")),
@@ -105,7 +120,7 @@ defmodule SdmUml.Build do
     }
   end
 
-  defp root(element, children) do
+  defp root(element, children, _full) do
     %Node{
       id: element.id,
       element: element.id,
@@ -184,9 +199,9 @@ defmodule SdmUml.Build do
     {"components", "Components", nil}
   ]
 
-  defp components(_base, []), do: []
+  defp components(_base, [], _full), do: []
 
-  defp components(base, components) do
+  defp components(base, components, full) do
     framed =
       Enum.group_by(components, fn c ->
         stereotypes = Map.get(c.attributes, "stereotypes", [])
@@ -199,21 +214,178 @@ defmodule SdmUml.Build do
     for {key, name, _} <- @frames, members = Map.get(framed, key, []), members != [] do
       nodes =
         for c <- Enum.sort_by(members, &{&1.name, &1.id}) do
-          %Node{
-            id: c.id,
-            element: c.id,
-            kind: :class,
-            name: c.name,
-            stereotypes:
-              c.attributes
-              |> Map.get("stereotypes", [])
-              |> List.wrap()
-              |> Enum.filter(&is_binary/1),
-            layers: c.layers
+          %{
+            representer(c, full)
+            | stereotypes:
+                c.attributes
+                |> Map.get("stereotypes", [])
+                |> List.wrap()
+                |> Enum.filter(&is_binary/1)
           }
         end
 
       group(base <> "/components/" <> key, name, :package, nodes, [])
+    end
+  end
+
+  ## Representers and their levels
+
+  # The full map, indexed: what representers take their contents from.
+  defp full_context(nil), do: nil
+
+  defp full_context({elements, links}) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    pairs = fn type -> for l <- links, l.type == type, do: {l.from, l.to} end
+
+    # Contracts realized by each method: endpoints it exposes, channels it
+    # listens on, remote endpoints it requests, jobs that run it.
+    realized =
+      (pairs.("exposes") ++
+         pairs.("listens") ++
+         pairs.("requests") ++
+         Enum.map(pairs.("schedules"), fn {job, m} -> {m, job} end))
+      |> Enum.filter(fn {m, c} -> Map.has_key?(by_id, m) and Map.has_key?(by_id, c) end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    %{
+      by_id: by_id,
+      children: Enum.group_by(elements, & &1.parent),
+      represents:
+        "represents"
+        |> pairs.()
+        |> Enum.filter(fn {_, to} -> Map.has_key?(by_id, to) end)
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
+      realized: realized
+    }
+  end
+
+  # A representing element (such as a Spring bean) as a node: its name,
+  # and, with the full map, the contracts and public operations of the
+  # code it represents and the levels below it.
+  defp representer(c, full) do
+    node = %Node{id: c.id, element: c.id, kind: :class, name: c.name, layers: c.layers}
+
+    case full && Map.get(full.represents, c.id, []) do
+      nil ->
+        node
+
+      [] ->
+        node
+
+      represented ->
+        represented = represented |> Enum.map(&full.by_id[&1]) |> Enum.sort_by(&{&1.key, &1.id})
+        methods = Enum.flat_map(represented, &methods_of(&1, full))
+        realizing = Enum.filter(methods, &Map.has_key?(full.realized, &1.id))
+
+        contracts =
+          realizing
+          |> Enum.flat_map(&full.realized[&1.id])
+          |> Enum.uniq()
+          |> Enum.map(&full.by_id[&1])
+          |> Enum.sort_by(&{&1.name, &1.id})
+          |> Enum.map(&%Member{element: &1.id, name: &1.name})
+
+        realizing_ids = MapSet.new(realizing, & &1.id)
+
+        public =
+          for m <- methods,
+              not MapSet.member?(realizing_ids, m.id),
+              op = operation(m, full.by_id[m.parent], package_of(m, full)),
+              op.visibility == "+" and "create" not in op.stereotypes,
+              do: op
+
+        %{
+          node
+          | contracts: contracts,
+            operations: Enum.sort_by(public, &operation_order/1),
+            levels: levels(c, represented, full)
+        }
+    end
+  end
+
+  # The levels below a representer, down its chain of represented
+  # elements: on each, what it represents there, as nodes.
+  defp levels(above, represented, full) do
+    name = level_name(represented, above)
+
+    nodes =
+      represented
+      |> Enum.flat_map(fn e ->
+        case e.type do
+          "class" -> Enum.map([e | nested_classes(e, full)], &level_class(&1, full))
+          _ -> [representer(e, full) |> Map.put(:levels, [])]
+        end
+      end)
+
+    below =
+      represented
+      |> Enum.flat_map(&Map.get(full.represents, &1.id, []))
+      |> Enum.uniq()
+      |> Enum.map(&full.by_id[&1])
+      |> Enum.sort_by(&{&1.key, &1.id})
+
+    [
+      %{name: name, children: nodes, edges: []}
+      | if(below == [], do: [], else: levels(hd(represented), below, full))
+    ]
+  end
+
+  # A level is named after the layers its elements have and the element
+  # above does not, such as "java" below a Spring bean.
+  defp level_name(represented, above) do
+    own = MapSet.new(above.layers)
+
+    represented
+    |> Enum.flat_map(& &1.layers)
+    |> Enum.reject(&MapSet.member?(own, &1))
+    |> Enum.sort()
+    |> List.first(hd(represented).type)
+  end
+
+  defp nested_classes(class, full) do
+    for c <- Map.get(full.children, class.id, []), c.type == "class" do
+      [c | nested_classes(c, full)]
+    end
+    |> List.flatten()
+    |> Enum.sort_by(&{&1.key, &1.id})
+  end
+
+  # A class on a lower level: as in the code, with the contracts that its
+  # methods realize as properties of their operations.
+  defp level_class(c, full) do
+    node = class(c, package_of(c, full), full.children)
+
+    ops =
+      for op <- node.operations do
+        case Map.get(full.realized, op.element, []) do
+          [] ->
+            op
+
+          contracts ->
+            names = contracts |> Enum.map(&full.by_id[&1].name) |> Enum.sort()
+            %{op | properties: op.properties ++ names}
+        end
+      end
+
+    %{node | operations: ops}
+  end
+
+  defp methods_of(%{type: "class"} = c, full) do
+    for m <- Map.get(full.children, c.id, []),
+        m.type == "method",
+        "synthetic" not in Map.get(m.attributes, "access", []),
+        not String.contains?(m.key, "#<clinit>("),
+        do: m
+  end
+
+  defp methods_of(_element, _full), do: []
+
+  # The package of an element, or a stand-in for the default package.
+  defp package_of(e, full) do
+    case e.parent && full.by_id[e.parent] do
+      nil -> %{key: "(default package)"}
+      %{type: "package"} = p -> p
+      parent -> package_of(parent, full)
     end
   end
 

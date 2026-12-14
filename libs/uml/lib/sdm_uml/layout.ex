@@ -36,6 +36,11 @@ defmodule SdmUml.Layout do
   @line_height 26
   @baseline 20
   @pad 12
+  # Lines of height that a box with levels (see `with_levels/3`) has at least
+  # below its header.
+  @min_level_lines 4
+  # Between the names of the levels of a box, in its header line of them.
+  @level_separator " | "
   @max_columns 48
   @min_columns 6
   @label_columns 32
@@ -156,46 +161,13 @@ defmodule SdmUml.Layout do
       lines: header_lines ++ compartment_lines,
       separators: separators
     }
+    |> with_levels(node, header_lines)
   end
 
   defp box(%Node{} = node) do
-    children = Enum.map(node.children, &box/1)
-
-    arranged =
-      Diagram.arrange(
-        Enum.map(children, &{&1.id, &1.w, &1.h}),
-        Enum.map(node.edges, &{&1.from, &1.to}),
-        @gap,
-        @layer_gap,
-        # Only a diagram of packages becomes a grid: class diagrams keep
-        # their relationships drawn.
-        grid: Enum.all?(node.children, &(&1.kind == :package))
-      )
-
-    {paths, relations} =
-      if arranged.grid,
-        do: {[], Enum.map(node.edges, &relation/1)},
-        else:
-          {node.edges
-           |> Enum.zip(arranged.paths)
-           |> Enum.map(fn {%Edge{} = e, p} -> path(e, p) end), []}
-
-    # Labels may reach past the boxes: widen the diagram to hold them.
-    labels = for %Path{label: %Line{} = l} <- paths, do: l
-    left = labels |> Enum.map(& &1.x) |> Enum.min(fn -> 0 end) |> min(0)
-    right = labels |> Enum.map(&(&1.x + &1.width)) |> Enum.max(fn -> 0 end) |> max(arranged.width)
-    # A margin all around keeps boxes, edges and labels off the border.
-    dx = @margin - left
-    diagram_w = right - left + 2 * @margin
-    diagram_h = arranged.height + 2 * @margin
-
-    children =
-      children |> place(arranged.positions) |> Enum.map(&%{&1 | x: &1.x + dx, y: &1.y + @margin})
-
-    paths = Enum.map(paths, &shift_path(&1, dx, @margin))
-
-    inner_w = ceil_div(diagram_w, @scale)
-    inner_h = ceil_div(diagram_h, @scale)
+    d = inner_diagram(node.children, node.edges)
+    inner_w = ceil_div(d.w, @scale)
+    inner_h = ceil_div(d.h, @scale)
     header = header(node)
     columns = header |> Enum.map(&Text.columns(Text.clean(&1.text))) |> Enum.max()
     w = max(clamp(columns) * @char_width, inner_w) + 2 * @pad
@@ -212,14 +184,93 @@ defmodule SdmUml.Layout do
       inner: %{
         x: div(w - inner_w, 2),
         y: y + @pad,
-        w: diagram_w,
-        h: diagram_h,
+        w: d.w,
+        h: d.h,
         scale: @scale
       },
-      children: children,
-      paths: paths,
-      relations: relations
+      children: d.children,
+      paths: d.paths,
+      relations: d.relations
     }
+  end
+
+  # The levels of a box (see `SdmUml.Node`): each in the box's rectangle,
+  # under the box's header, its diagram drawn as many times smaller as it
+  # needs to fit, but at least `scale/0` times, as any inner diagram.
+  defp with_levels(%Box{} = box, %Node{levels: []}, _header_lines), do: box
+
+  defp with_levels(%Box{} = box, %Node{levels: levels}, header_lines) do
+    top = (header_lines |> Enum.map(& &1.y) |> Enum.max()) + @line_height - @baseline + @pad
+    # A box with levels is tall enough to show one: a bean with no
+    # contracts or public operations would otherwise be its header alone.
+    box = %{box | h: max(box.h, top + @min_level_lines * @line_height + @pad)}
+    avail_w = box.w - 2 * @pad
+    avail_h = box.h - top - @pad
+
+    %{
+      box
+      | levels:
+          for level <- levels do
+            d = inner_diagram(level.children, level.edges)
+            scale = Enum.max([@scale, ceil_div(d.w, avail_w), ceil_div(d.h, avail_h)])
+
+            %{
+              id: box.id <> "#level:" <> level.name,
+              name: level.name,
+              lines: header_lines,
+              inner: %{
+                x: div(box.w - ceil_div(d.w, scale), 2),
+                y: top,
+                w: d.w,
+                h: d.h,
+                scale: scale
+              },
+              children: d.children,
+              paths: d.paths,
+              relations: d.relations
+            }
+          end
+    }
+  end
+
+  # The diagram of laid-out children and the edges between them, in its
+  # own units, with a margin all around.
+  defp inner_diagram(nodes, edges) do
+    children = Enum.map(nodes, &box/1)
+
+    arranged =
+      Diagram.arrange(
+        Enum.map(children, &{&1.id, &1.w, &1.h}),
+        Enum.map(edges, &{&1.from, &1.to}),
+        @gap,
+        @layer_gap,
+        # Only a diagram of packages becomes a grid: class diagrams keep
+        # their relationships drawn.
+        grid: Enum.all?(nodes, &(&1.kind == :package))
+      )
+
+    {paths, relations} =
+      if arranged.grid,
+        do: {[], Enum.map(edges, &relation/1)},
+        else:
+          {edges
+           |> Enum.zip(arranged.paths)
+           |> Enum.map(fn {%Edge{} = e, p} -> path(e, p) end), []}
+
+    # Labels may reach past the boxes: widen the diagram to hold them.
+    labels = for %Path{label: %Line{} = l} <- paths, do: l
+    left = labels |> Enum.map(& &1.x) |> Enum.min(fn -> 0 end) |> min(0)
+    right = labels |> Enum.map(&(&1.x + &1.width)) |> Enum.max(fn -> 0 end) |> max(arranged.width)
+    # A margin all around keeps boxes, edges and labels off the border.
+    dx = @margin - left
+    diagram_w = right - left + 2 * @margin
+    diagram_h = arranged.height + 2 * @margin
+
+    children =
+      children |> place(arranged.positions) |> Enum.map(&%{&1 | x: &1.x + dx, y: &1.y + @margin})
+
+    paths = Enum.map(paths, &shift_path(&1, dx, @margin))
+    %{w: diagram_w, h: diagram_h, children: children, paths: paths, relations: relations}
   end
 
   ## Ports
@@ -309,7 +360,17 @@ defmodule SdmUml.Layout do
       end
 
     style = if node.abstract, do: :abstract_name, else: :name
-    stereotypes ++ [%{text: header_name(node), style: style, element: nil}]
+    stereotypes ++ [%{text: header_name(node), style: style, element: nil}] ++ level_names(node)
+  end
+
+  # A box with levels names them under its name, its own level first, so
+  # that a viewer can offer to switch between them.
+  defp level_names(%Node{levels: []}), do: []
+
+  defp level_names(%Node{} = node) do
+    own = Enum.min(node.layers, fn -> "abstraction" end)
+    text = Enum.join([own | Enum.map(node.levels, & &1.name)], @level_separator)
+    [%{text: text, style: :levels, element: nil}]
   end
 
   defp header_name(node),
@@ -329,6 +390,17 @@ defmodule SdmUml.Layout do
   # Classes, interfaces and tables show their compartments even when empty,
   # as UML does; grouping nodes (such as the HTTP API) only those with
   # content.
+  # A node that represents code (such as a bean, with contracts or lower
+  # levels) shows its contracts first, then its operations, each only if
+  # there are any; it has no attributes of its own.
+  defp compartments(%Node{} = node) when node.contracts != [] or node.levels != [] do
+    [
+      Enum.map(node.contracts, &%{text: &1.name, style: :member, element: &1.element}),
+      Enum.map(node.operations, &operation/1)
+    ]
+    |> Enum.reject(&(&1 == []))
+  end
+
   defp compartments(%Node{kind: kind} = node) when kind in [:class, :interface, :table] do
     list =
       if kind == :table and node.operations == [],

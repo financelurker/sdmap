@@ -15,6 +15,16 @@ defmodule SdmUml.Node do
   interfaces: `:provided` (such as the HTTP API, drawn as a ball on the
   component's border) or `:required` (such as the database or the
   configuration, drawn as a socket); `nil` for every other node.
+
+  `contracts` are what a node offers that its code realizes, such as the
+  HTTP endpoints, jobs and listened channels of a Spring bean; they are
+  drawn in a compartment of their own, before the attributes.
+
+  `levels` are the lower levels of abstraction of a node that represents
+  code (see the specification's "Representation and views"), most
+  abstract first: each a name (such as `"java"`) and the diagram of what
+  the node stands for on that level. A viewer shows the node itself by
+  default and may show one of its levels in its place, in the same box.
   """
 
   @enforce_keys [:id, :kind, :name]
@@ -26,12 +36,14 @@ defmodule SdmUml.Node do
     stereotypes: [],
     annotations: [],
     abstract: false,
+    contracts: [],
     attributes: [],
     operations: [],
     children: [],
     edges: [],
     layers: [],
-    port: nil
+    port: nil,
+    levels: []
   ]
 
   @type kind :: :component | :interface | :package | :class | :table | :artifact | :library
@@ -44,13 +56,18 @@ defmodule SdmUml.Node do
           stereotypes: [String.t()],
           annotations: [String.t()],
           abstract: boolean(),
+          contracts: [SdmUml.Member.t()],
           attributes: [SdmUml.Member.t()],
           operations: [SdmUml.Member.t()],
           children: [t()],
           edges: [SdmUml.Edge.t()],
           layers: [String.t()],
-          port: interface_kind() | nil
+          port: interface_kind() | nil,
+          levels: [level()]
         }
+
+  @typedoc "A lower level of abstraction of a node: its name and its diagram."
+  @type level :: %{name: String.t(), children: [t()], edges: [SdmUml.Edge.t()]}
 
   @type interface_kind :: :provided | :required
 end

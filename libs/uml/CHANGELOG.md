@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Levels of abstraction per box: `SdmUml.diagrams/3` takes the full map
+  besides the view, and a component that represents code (a Spring bean)
+  then shows the contracts its code realizes (endpoints, jobs, channels,
+  remote endpoints), then its public operations, and carries the levels
+  below it (`Node.levels`): the represented classes with all members, down
+  the chain of representers. The layout keeps the box's size for every
+  level and draws a lower level as small as it must be to fit under the
+  box's header (`Box.levels`), which names the levels in a line of style
+  `:levels`.
 - `SdmUml.View` (and `SdmUml.view/3`): the map as a view shows it, with
   the components of its selected abstractions in place of what they
   represent and their links moved to them; along a chain of representers

@@ -157,11 +157,28 @@ defmodule SdmWebmap.UmlTest do
     code_class = Enum.find(details.("uml/"), &(&1["key"] == "com.x.A" and &1["type"] == "class"))
     assert code_class["elsewhere"] == [["spring", "component", "com.x.A", "A"]]
 
-    refute Enum.any?(
-             details.("uml/v/spring/"),
-             &(&1["type"] == "class" and &1["key"] == "com.x.A")
-           )
+    # The class is shown in the view spring only on the lower level of its
+    # bean, which has a diagram file of its own.
+    level_file = "uml/v/spring/d/#{level_hash(bean.id, "java")}.js"
+    {"diagram", [_, level]} = files |> List.keyfind(level_file, 0) |> elem(1) |> call()
+    assert Enum.any?(Map.values(level["elements"]), &(&1["key"] == "com.x.A"))
+
+    # Its bean names the level: «service», its name and the names of its
+    # levels stay at the top.
+    [levels] =
+      for {path, content} <- files,
+          String.starts_with?(path, "uml/v/spring/d/"),
+          {"diagram", [_, d]} = call(content),
+          b <- d["boxes"],
+          b["levels"] != nil,
+          do: b["levels"]
+
+    assert [%{"name" => "java", "h" => h, "head" => 3}] = levels
+    assert h == level_hash(bean.id, "java")
   end
+
+  defp level_hash(box_id, level),
+    do: binary_part(SdmSpec.Id.digest(box_id <> "#level:" <> level), 0, 20)
 
   test "links the top of a chain of representers to the class at its bottom" do
     base = input()
@@ -220,7 +237,13 @@ defmodule SdmWebmap.UmlTest do
     augmented = details.("uml/")
     top = Enum.find(augmented, &(&1["key"] == "grpc:A"))
     assert top["elsewhere"] == [["code", "class", "com.x.A", "A"]]
-    refute Enum.any?(augmented, &(&1["key"] == "com.x.A"))
+
+    # The bean and the class are on the levels of the service.
+    for {level, key} <- [{"spring", "com.x.A"}, {"java", "com.x.A"}] do
+      file = "uml/d/#{level_hash(service.id, level)}.js"
+      {"diagram", [_, d]} = files |> List.keyfind(file, 0) |> elem(1) |> call()
+      assert Enum.any?(Map.values(d["elements"]), &(&1["key"] == key))
+    end
 
     class = Enum.find(details.("uml/v/code/"), &(&1["key"] == "com.x.A"))
     assert class["elsewhere"] == [["augmented", "component", "grpc:A", "AService"]]

@@ -92,6 +92,9 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.label { fill: #8250df; }
 #uml text.heuristic { fill: #8c959f; }
 #uml text.selected { fill: #0969da; font-weight: 700; }
+#uml text.levels { fill: #0969da; cursor: pointer; }
+#uml text.levels.shown { fill: #1f2328; font-weight: 700; cursor: default; }
+#uml text.levels-separator { fill: #8c959f; }
 #uml text[data-element] { cursor: pointer; }
 #uml .edge { fill: none; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 #uml .edge.realization, #uml .edge.dependency { stroke-dasharray: 6 4; }

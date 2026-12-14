@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Levels in the UML view: a Spring bean shows its endpoints, jobs and
+  public operations, and the names of its levels under its name
+  (`spring | java`); a click on `java` shows the bean's classes with all
+  their members in the same box, drawn smaller, and `spring` switches
+  back. Each level has a diagram file of its own, loaded when shown; a
+  search hit on a class shows its bean at the `java` level.
 - `SdmWebmap.Fuzz`: measures how smoothly the UML view of a built map runs,
   by driving a headless Chromium-based browser over the DevTools protocol
   (through a pipe, without a network port and without new dependencies)

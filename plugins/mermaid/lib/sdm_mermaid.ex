@@ -134,7 +134,10 @@ defmodule SdmMermaid do
 
   defp view_diagrams(input, view, single?) do
     {elements, links} = SdmUml.view(input.elements, input.links, view)
-    diagrams = elements |> SdmUml.diagrams(links) |> SdmUml.mermaid()
+    # Beans and other components that represent code list the contracts
+    # and public operations of that code, from the full map.
+    diagrams =
+      elements |> SdmUml.diagrams(links, {input.elements, input.links}) |> SdmUml.mermaid()
 
     if single?,
       do: diagrams,

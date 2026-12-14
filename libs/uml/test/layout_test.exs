@@ -131,7 +131,25 @@ defmodule SdmUml.LayoutTest do
 
     for s <- b.separators, do: assert(s > 0 and s < b.h, "separator outside #{b.id}")
 
-    check_inner(b)
+    # Each level is drawn in place of the box's content: as an inner
+    # diagram under the same header.
+    levels =
+      for level <- b.levels do
+        assert level.id == b.id <> "#level:" <> level.name
+        assert level.inner.scale >= Layout.scale()
+
+        check_inner(%Box{
+          b
+          | lines: level.lines,
+            inner: level.inner,
+            children: level.children,
+            paths: level.paths,
+            relations: level.relations,
+            levels: []
+        })
+      end
+
+    check_inner(b) + Enum.sum(levels)
   end
 
   defp check_inner(%Box{inner: nil} = b) do
@@ -334,6 +352,54 @@ defmodule SdmUml.LayoutTest do
     assert [%Path{from: "a", to: "b", label: nil}] = box.paths
     [a, b] = box.children
     assert a.y > b.y, "the target of an edge is above its source"
+  end
+
+  test "draws each level of a box under its header, as small as it must be to fit" do
+    classes =
+      for i <- 1..12 do
+        %Node{
+          id: "c#{i}",
+          kind: :class,
+          name: "SomeRatherLongClassName#{i}",
+          element: "c#{i}",
+          operations: for(j <- 1..8, do: %Member{name: "operation#{j}", type: "void"})
+        }
+      end
+
+    bean = %Node{
+      id: "bean",
+      kind: :class,
+      name: "bean",
+      element: "bean",
+      contracts: [%Member{name: "GET /owners", element: "e"}],
+      levels: [%{name: "java", children: classes, edges: []}]
+    }
+
+    %Layout{boxes: [box]} = layout = Layout.layout([bean])
+    assert [%{name: "java", id: "bean#level:java"} = level] = box.levels
+    assert level.lines == Enum.filter(box.lines, &(&1.style in [:name, :levels]))
+    assert Enum.find(box.lines, &(&1.style == :levels)).text == "abstraction | java"
+    assert level.inner.scale > Layout.scale(), "a large level is drawn smaller"
+    assert length(level.children) == 12
+    assert check_layout(layout) == 1 + 1 + 12
+
+    # The contract is a line of the box, before its operations.
+    assert Enum.any?(box.lines, &(&1.text == "GET /owners" and &1.element == "e"))
+  end
+
+  test "gives a box with levels room for one, even without members" do
+    bean = %Node{
+      id: "bean",
+      kind: :class,
+      name: "bean",
+      element: "bean",
+      levels: [%{name: "java", children: [%Node{id: "c", kind: :class, name: "C"}], edges: []}]
+    }
+
+    %Layout{boxes: [box]} = layout = Layout.layout([bean])
+    [level] = box.levels
+    assert box.h - level.inner.y >= 4 * @lh
+    check_layout(layout)
   end
 
   test "draws the interfaces of a root component on its border" do
