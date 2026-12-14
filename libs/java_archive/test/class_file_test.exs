@@ -118,6 +118,106 @@ defmodule SdmJavaArchive.ClassFileTest do
              ClassFile.parse(class_bytes("org.sdm.sample.owner.Owner$Status"))
   end
 
+  test "finds plain getters and setters by their bytecode" do
+    {:ok, props} = ClassFile.parse(class_bytes("org.sdm.sample.SampleProperties"))
+    by_name = Map.new(props.methods, &{&1.name, &1.property})
+    assert by_name["getPageSize"] == {:read, "pageSize"}
+    assert by_name["setPageSize"] == {:write, "pageSize"}
+    assert by_name["<init>"] == nil
+
+    # The accessors of a record's components are getters, too.
+    {:ok, owner} = ClassFile.parse(class_bytes("org.sdm.sample.owner.Owner"))
+    by_name = Map.new(owner.methods, &{&1.name, &1.property})
+    assert by_name["name"] == {:read, "name"}
+    assert by_name["id"] == {:read, "id"}
+    assert by_name["toString"] == nil
+  end
+
+  test "takes only a whole body of one field access of the own class as an accessor" do
+    aload0 = 0x2A
+    getfield = 0xB4
+    putfield = 0xB5
+
+    {:ok, c} =
+      ClassFile.parse(
+        synthetic_class([
+          # int getF() { return f; }
+          {"getF", "()I", 0x0001, <<aload0, getfield, 8::16, 0xAC>>},
+          # void setF(int v) { f = v; }
+          {"setF", "(I)V", 0x0001, <<aload0, 0x1B, putfield, 8::16, 0xB1>>},
+          # String label() { return s; }
+          {"label", "()Ljava/lang/String;", 0x0001, <<aload0, getfield, 16::16, 0xB0>>},
+          # int total() { return f + 1; }: computes, no accessor.
+          {"total", "()I", 0x0001, <<aload0, getfield, 8::16, 0x04, 0x60, 0xAC>>},
+          # int other() { return other.f; }: a field of another class.
+          {"other", "()I", 0x0001, <<aload0, getfield, 12::16, 0xAC>>},
+          # static int getG() { … }: static methods are no accessors.
+          {"getG", "()I", 0x0009, <<aload0, getfield, 8::16, 0xAC>>},
+          # long getL() { return f; }: the types do not match.
+          {"getL", "()J", 0x0001, <<aload0, getfield, 8::16, 0xAD>>},
+          # void setTwice(int v) { f = v; f = v; }
+          {"setTwice", "(I)V", 0x0001,
+           <<aload0, 0x1B, putfield, 8::16, aload0, 0x1B, putfield, 8::16, 0xB1>>}
+        ])
+      )
+
+    assert Map.new(c.methods, &{&1.name, &1.property}) == %{
+             "getF" => {:read, "f"},
+             "setF" => {:write, "f"},
+             "label" => {:read, "s"},
+             "total" => nil,
+             "other" => nil,
+             "getG" => nil,
+             "getL" => nil,
+             "setTwice" => nil
+           }
+  end
+
+  # A class file of class T with the given methods: {name, descriptor,
+  # access flags, code}. Constant 8 is T.f (int), 12 is Other.f (int), 16 is
+  # T.s (String).
+  defp synthetic_class(methods) do
+    utf8 = fn text -> <<1, byte_size(text)::16, text::binary>> end
+
+    fixed = [
+      utf8.("T"),
+      <<7, 1::16>>,
+      utf8.("java/lang/Object"),
+      <<7, 3::16>>,
+      utf8.("f"),
+      utf8.("I"),
+      <<12, 5::16, 6::16>>,
+      <<9, 2::16, 7::16>>,
+      utf8.("Code"),
+      utf8.("Other"),
+      <<7, 10::16>>,
+      <<9, 11::16, 7::16>>,
+      utf8.("s"),
+      utf8.("Ljava/lang/String;"),
+      <<12, 13::16, 14::16>>,
+      <<9, 2::16, 15::16>>
+    ]
+
+    names =
+      Enum.flat_map(methods, fn {name, descriptor, _, _} -> [utf8.(name), utf8.(descriptor)] end)
+
+    pool = fixed ++ names
+
+    members =
+      methods
+      |> Enum.with_index()
+      |> Enum.map(fn {{_, _, access, code}, i} ->
+        attr = <<2::16, 2::16, byte_size(code)::32, code::binary, 0::16, 0::16>>
+        n = length(fixed) + 1 + 2 * i
+        <<access::16, n::16, n + 1::16, 1::16, 9::16, byte_size(attr)::32, attr::binary>>
+      end)
+
+    <<0xCAFEBABE::32, 0::16, 61::16, length(pool) + 1::16>> <>
+      IO.iodata_to_binary(pool) <>
+      <<0x0021::16, 2::16, 4::16, 0::16, 0::16, length(methods)::16>> <>
+      IO.iodata_to_binary(members) <> <<0::16>>
+  end
+
   test "decodes modified UTF-8 surrogate pairs and rejects broken ones" do
     # U+1F600 as two 3-byte surrogates.
     assert ModifiedUtf8.decode(<<0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80>>) == {:ok, "😀"}

@@ -17,6 +17,14 @@ defmodule SdmJavaArchive.ClassFile do
   bytecode order, with repeats, up to #{10_000} entries; analyzers use it
   to pair a call with the constants and method references before it.
 
+  A method's `property` is set when it is a plain **accessor** of a field
+  of its own class, by its bytecode, not its name: an instance method whose
+  whole body returns the field (`{:read, field}`, a getter or a record
+  component's accessor) or stores its only parameter in the field and
+  returns nothing (`{:write, field}`, a setter). The types must match. A
+  getter that computes its value, or a setter that does more than store,
+  is no accessor.
+
   Class files are untrusted input: they are only parsed, never loaded. A
   malformed class file yields `{:error, reason}`, never an exception.
   Annotations nested deeper than #{32} levels are malformed.
@@ -42,7 +50,8 @@ defmodule SdmJavaArchive.ClassFile do
           calls: [{String.t(), String.t(), String.t()}],
           call_order: [{String.t(), String.t(), String.t()}],
           strings: [String.t()],
-          sequence: [sequence_entry()]
+          sequence: [sequence_entry()],
+          property: {:read | :write, String.t()} | nil
         }
 
   @typedoc """
@@ -198,7 +207,7 @@ defmodule SdmJavaArchive.ClassFile do
     interfaces = for <<i::16 <- ifaces>>, do: Descriptor.class_name(class_ref(pool, i))
 
     fields = Enum.map(fields, &field(&1, pool))
-    methods = Enum.map(methods, &method(&1, pool, bootstrap))
+    methods = Enum.map(methods, &method(&1, pool, bootstrap, name))
 
     %{
       name: name,
@@ -253,25 +262,78 @@ defmodule SdmJavaArchive.ClassFile do
     }
   end
 
-  defp method(m, pool, bootstrap) do
-    {calls, call_order, strings, sequence} =
+  defp method(m, pool, bootstrap, class) do
+    access = flags(m.access, @method_flags)
+
+    {calls, call_order, strings, sequence, property} =
       case Map.fetch(m.attrs, "Code") do
-        {:ok, code} -> code(code, pool, bootstrap)
-        :error -> {[], [], [], []}
+        {:ok, code} ->
+          {calls, call_order, strings, sequence} = code(code, pool, bootstrap)
+          {calls, call_order, strings, sequence, accessor(code, pool, class, m, access)}
+
+        :error ->
+          {[], [], [], [], nil}
       end
 
     %{
       name: m.name,
       descriptor: m.descriptor,
-      access: flags(m.access, @method_flags),
+      access: access,
       annotations: annotations_attr(m.attrs, pool),
       parameter_annotations: parameter_annotations(m.attrs, pool),
       calls: calls,
       call_order: call_order,
       strings: strings,
-      sequence: sequence
+      sequence: sequence,
+      property: property
     }
   end
+
+  # A plain getter: aload_0; getfield <own field>; <type>return. A plain
+  # setter: aload_0; <type>load_1; putfield <own field>; return. Constructors
+  # and static methods are never accessors.
+  @returns %{0xAC => ~w(I Z B C S), 0xAD => ~w(J), 0xAE => ~w(F), 0xAF => ~w(D), 0xB0 => ~w(L [)}
+  @loads %{0x1B => ~w(I Z B C S), 0x1F => ~w(J), 0x23 => ~w(F), 0x27 => ~w(D), 0x2B => ~w(L [)}
+
+  defp accessor(_code, _pool, _class, %{name: "<" <> _}, _access), do: nil
+
+  defp accessor(code, pool, class, m, access) do
+    if "static" in access, do: nil, else: plain_accessor(code, pool, class, m.descriptor)
+  end
+
+  defp plain_accessor(
+         <<_stack::16, _locals::16, 5::32, 0x2A, 0xB4, i::16, ret, _::binary>>,
+         pool,
+         class,
+         descriptor
+       )
+       when is_map_key(@returns, ret) do
+    with {^class, field, type} <- member_ref(pool, i),
+         true <- descriptor == "()" <> type and type_fits?(type, @returns[ret]) do
+      {:read, field}
+    else
+      _ -> nil
+    end
+  end
+
+  defp plain_accessor(
+         <<_stack::16, _locals::16, 6::32, 0x2A, load, 0xB5, i::16, 0xB1, _::binary>>,
+         pool,
+         class,
+         descriptor
+       )
+       when is_map_key(@loads, load) do
+    with {^class, field, type} <- member_ref(pool, i),
+         true <- descriptor == "(" <> type <> ")V" and type_fits?(type, @loads[load]) do
+      {:write, field}
+    else
+      _ -> nil
+    end
+  end
+
+  defp plain_accessor(_code, _pool, _class, _descriptor), do: nil
+
+  defp type_fits?(type, kinds), do: String.first(type) in kinds
 
   defp flags(access, table),
     do: for({bit, name} <- table, (access &&& bit) != 0, do: name) |> Enum.sort()
