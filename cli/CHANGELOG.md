@@ -65,3 +65,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bundles the `sdm_map` connector and analyzer.
 - The configuration no longer needs to list analyzers; `jar`, `spring` and
   `sdm_map` start on their own when they apply.
+
+### Changed
+
+- `sdm help` is a short overview: the commands in groups, one line each,
+  and the exit codes. `sdm help COMMAND` and `sdm COMMAND --help` (or `-h`)
+  print the usage, description, options with their defaults, and examples
+  of one command. The help is as wide as the terminal (paragraphs at most
+  100 columns); without a terminal it is 80 columns wide, or `COLUMNS`. In
+  a terminal it uses a few standard ANSI colors, unless `NO_COLOR` is set
+  or `TERM` is `dumb`. Bash completion offers `sdm help COMMAND` and
+  `--help`.
+- A usage error prints the error, the usage of the command and where to
+  find its help, instead of the whole help.
+
+### Fixed
+
+- `--help` after a command (such as `sdm build --help`) no longer runs the
+  command.

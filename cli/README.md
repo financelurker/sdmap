@@ -40,33 +40,43 @@ denied".
 
 ## Commands
 
+`sdm help` prints this overview, as wide as the terminal:
+
 ```text
-sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
-sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
-sdm run     [--config FILE] [--verbose]   acquire, then build
-                                          (build and run: [--no-cache])
-sdm clean   [--config FILE]               remove the outputs, the map cache and
-                                          the snapshot
-sdm query find TERM [--type T]... [--limit N]
-                                          elements whose name or key contains TERM
-sdm query show ELEMENT                    one element: attributes, parents, links
-sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
-                                          elements linked to ELEMENT
-sdm query entries [--type T]... [--limit N]
-                                          endpoints, jobs, channels, remote endpoints
-                 query options: [--format text|json] [--max-visibility LEVEL] [--config FILE]
-sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose] [--no-cache]
-                                          print the Mermaid sequence diagram of an
-                                          entry point (endpoint, job) or a method
-sdm diagnose map [--config FILE] [--output PATH] [--seed N]... [--steps N]
-                 [--slowdown N] [--browser PATH]
-                                          measure how smoothly the UML view of the
-                                          web map runs (needs Chromium, Chrome or
-                                          Edge); prints only numbers
-sdm update                                does nothing; see below
-sdm version                               print the version
-sdm help                                  print this help
+sdm builds a map of a software release from its sources.
+
+Usage: sdm <command> [options]
+
+Build the map
+  acquire    Read the configured sources into the snapshot
+  build      Build the map and its outputs from the snapshot, offline
+  run        Acquire, then build
+  clean      Remove the outputs, the map cache and the snapshot
+
+Use the map
+  query      Query the built map: find, show, links, entries
+  diagram    Print the Mermaid sequence diagram of an entry point or a method
+
+Check and maintain
+  diagnose   Measure how smoothly the UML view of the web map runs
+  update     Update sdm (only in the shell function of cli/shell/sdm.sh)
+  version    Print the version
+  help       Print this help, or the help of one command
+
+Exit codes
+  0   Done; warnings may have been printed
+  1   Done, but with errors; the rest was still processed
+  2   Nothing was done: wrong usage, invalid configuration, missing snapshot
+
+Most commands read sdm.json in the current directory; --config FILE picks
+another. Run sdm help <command> for its usage and options.
 ```
+
+`sdm help COMMAND` or `sdm COMMAND --help` prints the usage, description and
+options of one command. In a terminal the help is colored, unless `NO_COLOR`
+is set or `TERM` is `dumb`; without a terminal it is plain text, 80 columns
+wide or as wide as `COLUMNS`. A usage error prints the error, the usage of the
+command and where to find its help.
 
 The configuration defaults to `sdm.json` in the current directory; its
 format is described in the specification's

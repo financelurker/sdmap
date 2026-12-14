@@ -5,76 +5,28 @@ defmodule SdmCli do
   @moduledoc """
   Command line interface of the Software Documentation Map (SDM).
 
-      sdm acquire [--config FILE] [--verbose]
-      sdm build   [--config FILE] [--verbose] [--no-cache]
-      sdm run     [--config FILE] [--verbose] [--no-cache]
-      sdm clean   [--config FILE]
+      sdm acquire | build | run | clean [options]
       sdm query find TERM | show ELEMENT | links ELEMENT | entries [options]
-      sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]
-                  [--config FILE] [--verbose] [--no-cache]
-      sdm diagnose map [--config FILE] [--output PATH] [--seed N]...
-                  [--steps N] [--slowdown N] [--browser PATH]
-      sdm update
-      sdm version
-      sdm help
+      sdm diagram sequence ENTRY [options]
+      sdm diagnose map [options]
+      sdm update | version
+      sdm help [COMMAND]
+
+  `sdm help` prints the overview of all commands and the exit codes;
+  `sdm help COMMAND` or `sdm COMMAND --help` prints the usage, description
+  and options of one command. The help is kept in `SdmCli.Help`, the one
+  place that describes the commands and their options.
 
   `acquire` reads the configured sources into the snapshot; `build` turns
-  the snapshot into the map and writes the configured outputs, offline.
-  `run` does both in one go: acquire, then build. The two steps stay
-  separate; the build still reads only the snapshot. If acquire does
-  nothing (exit code 2), the build does not run; if single sources fail,
-  the build runs with their previous snapshot entries. The exit code of
-  `run` is the higher one of the two steps. The configuration defaults to
-  `sdm.json` in the current directory.
-
-  `build`, `run` and `diagram` take what the analyzers found from the map
-  cache (see `SdmCore.MapCache`) if the snapshot, the configuration and
-  SDM are the same as when it was written, and analyze otherwise.
-  `--no-cache` analyzes in any case and replaces the cached map. The
-  result is the same either way. `--verbose` logs whether the cache was
-  used and how long each analyzer took.
-
-  `clean` removes what SDM wrote for the project: the output directories
-  (only those with SDM's marker file), the map cache and the snapshot,
-  including the entries of frozen sources. It prints what it removed. The
-  sources themselves are never touched.
-
-  `query` answers small questions about the built map, read only from the
-  map cache, without analyzing: `find` elements by name or key, `show` one
-  element, follow its `links`, list the `entries` (endpoints, jobs,
-  channels, remote endpoints). See `SdmCli.Query`.
-
-  `diagram sequence` builds the map from the snapshot like `build`,
-  offline, but writes no outputs: it prints the Mermaid sequence diagram of
-  one entry point to standard output (see `SdmUml.Sequence`). `ENTRY` is
-  the name, key or id of the entry element (such as `"GET /owners/{id}"` or
-  a scheduled job) or the key or id of a method. `--depth` is how many
-  levels of calls it shows, 1 to #{20}, default 1. `--max-visibility` is
-  the most restrictive visibility level the diagram may show, default the
-  least restrictive (most public) configured level. If an entry element is
-  served by several methods, their diagrams follow each other, separated by
-  an empty line. The same snapshot, configuration, entry and options give
-  the same text.
-
-  `diagnose map` measures how smoothly the UML view of the built web map
-  runs: it drives a headless Chromium, Chrome or Edge along random but
-  repeatable paths (zoom, pinch, pan, jumps, levels, views, Fit) and prints frame
-  times (see `SdmWebmap.Fuzz`). The map is the `webmap` output of the
-  configuration; with several, `--output` picks one by its configured
-  `path`. Each `--seed` is one path, default #{Enum.join(SdmWebmap.Fuzz.default_seeds(), ", ")};
-  `--steps` per path, 1 to #{1000}, default 60; `--slowdown` of the CPU, 1
-  (none) to #{20}, default 4. `--browser` names the browser; else the
-  environment variable `SDM_BROWSER`, else the first one found on the
-  `PATH`. The output holds only numbers and step names, nothing of the
-  map's content or paths, so it can be passed on from a confidential
-  project. It needs a POSIX shell (Linux or macOS). Frame times depend on
-  the machine: compare runs on the same machine. It changes nothing.
-
-  `update` does nothing here: it exists so that the Bash function `sdm` in
-  `cli/shell/sdm.sh`, which runs the container image, can offer
-  `sdm update` (pull the repository, rebuild the image, reload the
-  function). The CLI prints a hint and exits with code 2, whatever
-  arguments follow.
+  the snapshot into the map and writes the configured outputs, offline;
+  `run` does both. `build`, `run` and `diagram` take what the analyzers
+  found from the map cache (see `SdmCore.MapCache`) when nothing changed.
+  `clean` removes what SDM wrote. `query` answers small questions about the
+  built map from the cache (see `SdmCli.Query`). `diagram sequence` prints
+  the Mermaid sequence diagram of an entry point (see `SdmUml.Sequence`).
+  `diagnose map` measures how smoothly the UML view of the web map runs
+  (see `SdmWebmap.Fuzz`). `update` only exists for the Bash function in
+  `cli/shell/sdm.sh` and prints a hint here.
 
   Exit codes:
 
@@ -84,7 +36,9 @@ defmodule SdmCli do
     * `2`: nothing was done (wrong usage, invalid configuration, missing
       snapshot)
 
-  Problems are printed to standard error, a summary to standard output.
+  Problems are printed to standard error, a summary to standard output. A
+  usage error prints the error, the usage of the command and where to find
+  its help, not the whole help.
 
   The CLI bundles the built-in plugins: connector and analyzer `jar`
   (`SdmJar`), analyzer `spring` (`SdmSpring`), connector and analyzer
@@ -94,44 +48,11 @@ defmodule SdmCli do
 
   alias SdmSdk.Diagnostic
 
-  @usage """
-  Usage:
-    sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
-    sdm build   [--config FILE] [--verbose] [--no-cache]
-                                              build the map and its outputs, offline
-    sdm run     [--config FILE] [--verbose] [--no-cache]
-                                              acquire, then build
-    sdm clean   [--config FILE]               remove the outputs, the map cache and
-                                              the snapshot
-    sdm query find TERM [--type T]... [--limit N]
-                                              elements whose name or key contains TERM
-    sdm query show ELEMENT                    one element: attributes, parents, links
-    sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
-                                              elements linked to ELEMENT
-    sdm query entries [--type T]... [--limit N]
-                                              endpoints, jobs, channels, remote endpoints
-                     query options: [--format text|json] [--max-visibility LEVEL]
-                     [--config FILE]; reads only the map that build or run cached
-    sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE]
-                     [--verbose] [--no-cache]
-                                              print the Mermaid sequence diagram of an
-                                              entry point (endpoint, job) or a method
-    sdm diagnose map [--config FILE] [--output PATH] [--seed N]... [--steps N]
-                     [--slowdown N] [--browser PATH]
-                                              measure how smoothly the UML view of the
-                                              web map runs (needs Chromium, Chrome or
-                                              Edge); prints only numbers
-    sdm update                                does nothing; see cli/shell/sdm.sh
-    sdm version                               print the version
-    sdm help                                  print this help
+  alias SdmCli.Help
 
-  The configuration defaults to sdm.json in the current directory. build, run
-  and diagram reuse the map cache when nothing changed; --no-cache analyzes again.
-  """
-
-  @doc "The commands of the CLI, in the order of the usage text."
+  @doc "The commands of the CLI, in the order of the help."
   @spec commands() :: [String.t()]
-  def commands, do: ~w(acquire build run clean query diagram diagnose update version help)
+  defdelegate commands, to: Help
 
   @update_hint """
   sdm update does nothing in this installation. It is a command of the Bash
@@ -154,6 +75,20 @@ defmodule SdmCli do
   @doc "Runs a command and returns its exit code."
   @spec run([String.t()]) :: non_neg_integer()
   def run(args) do
+    case help_request(args) do
+      {:help, topic} ->
+        IO.write(Help.render(topic, Help.terminal(:stdio)))
+        0
+
+      {:error, message} ->
+        usage_error(message, nil)
+
+      nil ->
+        run_command(args)
+    end
+  end
+
+  defp run_command(args) do
     case parse(args) do
       {:ok, {"diagram", kind, entry}, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
@@ -172,15 +107,48 @@ defmodule SdmCli do
         command(command, opts)
 
       {:error, message} ->
-        IO.puts(:stderr, "error: #{message}\n\n#{@usage}")
-        2
+        usage_error(message, List.first(args))
     end
+  end
+
+  defp usage_error(message, command) do
+    IO.write(:stderr, Help.usage_error(message, command, Help.terminal(:stderr)))
+    2
+  end
+
+  @help_flags ["-h", "--help"]
+
+  # `sdm`, `sdm help [COMMAND]`, `sdm --help` and `sdm COMMAND ... --help`
+  # print the help instead of running anything. `update` takes any
+  # arguments, so its --help is left to it.
+  defp help_request([]), do: {:help, :overview}
+  defp help_request(["help"]), do: {:help, :overview}
+  defp help_request([flag | _]) when flag in @help_flags, do: {:help, :overview}
+
+  defp help_request(["help", command]) do
+    if Help.command?(command),
+      do: {:help, command},
+      else: {:error, "unknown command: #{command}"}
+  end
+
+  defp help_request(["help" | _]), do: {:error, "help takes at most one command"}
+  defp help_request(["update" | _]), do: nil
+
+  defp help_request([command | rest]) do
+    if Help.command?(command) and Enum.any?(rest, &(&1 in @help_flags)),
+      do: {:help, command},
+      else: nil
   end
 
   @max_depth 20
 
-  defp parse(["diagram" | rest]) do
-    strict = [
+  @doc false
+  # The options each command accepts, for OptionParser. A test checks that
+  # the help lists exactly these. acquire, build, run and version share one
+  # parser, which rejects --no-cache for acquire.
+  @spec strict(String.t()) :: keyword()
+  def strict("diagram"),
+    do: [
       config: :string,
       verbose: :boolean,
       depth: :integer,
@@ -188,7 +156,23 @@ defmodule SdmCli do
       no_cache: :boolean
     ]
 
-    case OptionParser.parse(rest, strict: strict) do
+  def strict("diagnose"),
+    do: [
+      config: :string,
+      output: :string,
+      seed: [:integer, :keep],
+      steps: :integer,
+      slowdown: :integer,
+      browser: :string
+    ]
+
+  def strict("query"), do: SdmCli.Query.options()
+  def strict("clean"), do: [config: :string]
+  def strict("acquire"), do: [config: :string, verbose: :boolean]
+  def strict(_build_or_run), do: [config: :string, verbose: :boolean, no_cache: :boolean]
+
+  defp parse(["diagram" | rest]) do
+    case OptionParser.parse(rest, strict: strict("diagram")) do
       {_opts, _args, [{option, _} | _]} ->
         {:error, "unknown or invalid option #{option}"}
 
@@ -211,16 +195,7 @@ defmodule SdmCli do
   @max_slowdown 20
 
   defp parse(["diagnose" | rest]) do
-    strict = [
-      config: :string,
-      output: :string,
-      seed: [:integer, :keep],
-      steps: :integer,
-      slowdown: :integer,
-      browser: :string
-    ]
-
-    case OptionParser.parse(rest, strict: strict) do
+    case OptionParser.parse(rest, strict: strict("diagnose")) do
       {_opts, _args, [{option, _} | _]} ->
         {:error, "unknown or invalid option #{option}"}
 
@@ -233,7 +208,7 @@ defmodule SdmCli do
   end
 
   defp parse(["query" | rest]) do
-    case OptionParser.parse(rest, strict: SdmCli.Query.options()) do
+    case OptionParser.parse(rest, strict: strict("query")) do
       {_opts, _args, [{option, _} | _]} ->
         {:error, "unknown or invalid option #{option}"}
 
@@ -243,7 +218,7 @@ defmodule SdmCli do
   end
 
   defp parse(["clean" | rest]) do
-    case OptionParser.parse(rest, strict: [config: :string]) do
+    case OptionParser.parse(rest, strict: strict("clean")) do
       {opts, [], []} -> {:ok, "clean", opts}
       {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
       {_opts, [arg | _], []} -> {:error, "clean takes no arguments: #{arg}"}
@@ -251,9 +226,7 @@ defmodule SdmCli do
   end
 
   defp parse(args) do
-    strict = [config: :string, verbose: :boolean, help: :boolean, no_cache: :boolean]
-
-    case OptionParser.parse(args, strict: strict) do
+    case OptionParser.parse(args, strict: strict("build")) do
       {opts, ["acquire"], []} ->
         if opts[:no_cache],
           do: {:error, "unknown option --no-cache"},
@@ -262,8 +235,8 @@ defmodule SdmCli do
       {opts, [command], []} when command in ["build", "run"] ->
         {:ok, command, opts}
 
-      {_opts, [command], []} when command in ["version", "help"] ->
-        {:ok, command, []}
+      {_opts, ["version"], []} ->
+        {:ok, "version", []}
 
       {_opts, ["update" | _], _invalid} ->
         {:ok, "update", []}
@@ -298,7 +271,7 @@ defmodule SdmCli do
   end
 
   defp command("help", _opts) do
-    IO.write(@usage)
+    IO.write(Help.render(:overview, Help.terminal(:stdio)))
     0
   end
 

@@ -40,9 +40,9 @@ defmodule SdmCompletionTest do
 
     assert complete("sdm r", dir) == ["run"]
     assert complete("sdm run --c", dir) == ["--config"]
-    assert complete("sdm build -", dir) == ["--config", "--no-cache", "--verbose"]
-    assert complete("sdm acquire -", dir) == ["--config", "--verbose"]
-    assert complete("sdm clean -", dir) == ["--config"]
+    assert complete("sdm build -", dir) == ["--config", "--help", "--no-cache", "--verbose"]
+    assert complete("sdm acquire -", dir) == ["--config", "--help", "--verbose"]
+    assert complete("sdm clean -", dir) == ["--config", "--help"]
     assert complete("sdm cl", dir) == ["clean"]
     assert complete("sdm query ", dir) == ["entries", "find", "links", "show"]
     assert complete("sdm query --format json l", dir) == ["links"]
@@ -50,7 +50,7 @@ defmodule SdmCompletionTest do
     assert complete("sdm query links x --format ", dir) == ["json", "text"]
     assert complete("sdm query links x --direction ", dir) == ["both", "in", "out"]
     assert complete("sdm query find x --l", dir) == ["--limit"]
-    assert complete("sdm version -", dir) == []
+    assert complete("sdm version -", dir) == ["--help"]
     assert complete("sdm run --config ", dir) == ["conf", "sdm.json"]
     assert complete("sdm --verbose b", dir) == ["build"]
     assert complete("sdm build --config sdm.json --verbose ", dir) == []
@@ -69,6 +69,7 @@ defmodule SdmCompletionTest do
     assert complete("sdm diagnose -", dir) == [
              "--browser",
              "--config",
+             "--help",
              "--output",
              "--seed",
              "--slowdown",
@@ -78,10 +79,24 @@ defmodule SdmCompletionTest do
     assert complete("sdm diagram -", dir) == [
              "--config",
              "--depth",
+             "--help",
              "--max-visibility",
              "--no-cache",
              "--verbose"
            ]
+  end
+
+  test "help completes the command to explain, once", %{tmp_dir: dir} do
+    assert complete("sdm help ", dir) == Enum.sort(SdmCli.commands())
+    assert complete("sdm help q", dir) == ["query"]
+    assert complete("sdm help query ", dir) == []
+  end
+
+  test "the options completed for each command are those its help lists", %{tmp_dir: dir} do
+    for command <- SdmCli.commands() -- ["update", "help"] do
+      expected = command |> SdmCli.Help.options() |> List.delete("-h") |> Enum.sort()
+      assert complete("sdm #{command} --", dir) == expected, command
+    end
   end
 
   test "sdm.sh loads the completion" do

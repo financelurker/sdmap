@@ -1,0 +1,553 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCli.Help do
+  @moduledoc """
+  The help of the CLI: an overview of all commands (`sdm help`) and the
+  usage, description and options of each command (`sdm help COMMAND`).
+
+  The help is kept as data here and laid out by `render/2`, a pure function
+  of the topic, the width and whether to use colors. Only `terminal/1`
+  looks at the environment: it tells the width of the terminal and whether
+  it takes colors, so that the help fills a wide terminal and stays at 80
+  columns, without colors, when it goes to a pipe or a file.
+
+  Paragraphs wrap at #{100} columns at most, so that they stay readable in
+  a very wide terminal; tables use the full width.
+
+  In text, a word in backticks is a literal (a command or an option) or a
+  placeholder (`FILE`, `<command>`); `(default: …)` is dimmed.
+  """
+
+  @typedoc "What to print: the overview of all commands, or one command."
+  @type topic() :: :overview | String.t()
+
+  @typedoc """
+  How to lay out the help: `:width` in columns (at least #{40}) and
+  `:color`, whether to use ANSI colors.
+  """
+  @type layout() :: %{width: pos_integer(), color: boolean()}
+
+  @min_width 40
+  @max_paragraph 100
+  @default_width 80
+  @gap 3
+
+  @config {"--config FILE", "Configuration file (default: `sdm.json`)"}
+  @verbose {"--verbose", "Log what happens, such as whether the map cache was used"}
+  @no_cache {"--no-cache", "Analyze in any case and replace the cached map"}
+  @max_visibility {"--max-visibility LEVEL",
+                   "Most restrictive visibility level to show " <>
+                     "(default: the least restrictive configured level)"}
+  @help {"-h, --help", "Print this help"}
+
+  @groups [
+    {"Build the map", ~w(acquire build run clean)},
+    {"Use the map", ~w(query diagram)},
+    {"Check and maintain", ~w(diagnose update version help)}
+  ]
+
+  @commands %{
+    "acquire" => %{
+      summary: "Read the configured sources into the snapshot",
+      usage: ["sdm acquire [options]"],
+      about: [
+        "Reads the configured sources into the snapshot. This is the only step that " <>
+          "reads the sources; `build` then works offline from the snapshot. If single " <>
+          "sources fail, their previous snapshot entries are kept and the errors are reported."
+      ],
+      options: [@config, {"--verbose", "Log what happens"}, @help],
+      examples: ["sdm acquire", "sdm acquire --config release/sdm.json"]
+    },
+    "build" => %{
+      summary: "Build the map and its outputs from the snapshot, offline",
+      usage: ["sdm build [options]"],
+      about: [
+        "Turns the snapshot into the map and writes the configured outputs, offline.",
+        "It takes what the analyzers found from the map cache if the snapshot, the " <>
+          "configuration and SDM are the same as when it was written, and analyzes " <>
+          "otherwise. The result is the same either way."
+      ],
+      options: [
+        @config,
+        {"--verbose", "Log whether the map cache was used and how long each analyzer took"},
+        @no_cache,
+        @help
+      ],
+      examples: ["sdm build", "sdm build --no-cache --verbose"]
+    },
+    "run" => %{
+      summary: "Acquire, then build",
+      usage: ["sdm run [options]"],
+      about: [
+        "Runs `acquire`, then `build`. The two steps stay separate: the build still " <>
+          "reads only the snapshot. If acquire does nothing (exit code 2), the build " <>
+          "does not run; if single sources fail, the build runs with their previous " <>
+          "snapshot entries. The exit code is the higher one of the two steps."
+      ],
+      options: [@config, @verbose, @no_cache, @help],
+      examples: ["sdm run"]
+    },
+    "clean" => %{
+      summary: "Remove the outputs, the map cache and the snapshot",
+      usage: ["sdm clean [options]"],
+      about: [
+        "Removes what SDM wrote for the project: the output directories (only those " <>
+          "with SDM's marker file), the map cache and the snapshot, including the " <>
+          "entries of frozen sources. It prints what it removed. The sources themselves " <>
+          "are never touched."
+      ],
+      options: [@config, @help],
+      examples: ["sdm clean"]
+    },
+    "query" => %{
+      summary: "Query the built map: find, show, links, entries",
+      usage: [
+        "sdm query find TERM [options]",
+        "sdm query show ELEMENT [options]",
+        "sdm query links ELEMENT [options]",
+        "sdm query entries [options]"
+      ],
+      about: [
+        "Answers small questions about the built map, read only from the map cache " <>
+          "that `build` and `run` fill. It never analyzes: without a cached map it fails " <>
+          "at once with exit code 2.",
+        "`ELEMENT` is an id, a unique id prefix of at least 8 digits, `TYPE:KEY`, a key " <>
+          "or a name."
+      ],
+      table:
+        {"Queries",
+         [
+           {"find TERM", "Elements whose name or key contains `TERM`, ignoring case"},
+           {"show ELEMENT", "One element: attributes, parents, links"},
+           {"links ELEMENT", "Elements linked to `ELEMENT`"},
+           {"entries", "Entry points: endpoints, jobs, channels, remote endpoints"}
+         ]},
+      options: [
+        {"--type T",
+         "`find`, `entries`: only elements of type `T`; `links`: only links of type `T`. " <>
+           "Repeatable"},
+        {"--limit N", "At most `N` results, 1 to 1000 (default: 50); not for `show`"},
+        {"--direction in|out|both", "`links`: which links to follow (default: out)"},
+        {"--depth N", "`links`: how many steps to follow, 1 to 5 (default: 1)"},
+        {"--format text|json",
+         "`text`: one line per element, tab-separated; `json`: one canonical JSON " <>
+           "document (default: text)"},
+        @max_visibility,
+        @config,
+        @help
+      ],
+      examples: [
+        "sdm query find Owner --type class",
+        "sdm query links 'GET /owners/{id}' --direction out --depth 2",
+        "sdm query entries --format json"
+      ]
+    },
+    "diagram" => %{
+      summary: "Print the Mermaid sequence diagram of an entry point or a method",
+      usage: ["sdm diagram sequence ENTRY [options]"],
+      about: [
+        "Builds the map from the snapshot like `build`, offline, but writes no outputs: " <>
+          "it prints the Mermaid sequence diagram of one entry point to standard output.",
+        "`ENTRY` is the name, key or id of an entry element (such as an endpoint or a " <>
+          "scheduled job) or the key or id of a method. If an entry element is served by " <>
+          "several methods, their diagrams follow each other, separated by an empty line."
+      ],
+      options: [
+        {"--depth N", "How many levels of calls to show, 1 to 20 (default: 1)"},
+        @max_visibility,
+        @config,
+        @verbose,
+        @no_cache,
+        @help
+      ],
+      examples: [
+        "sdm diagram sequence 'GET /owners/{id}' --depth 3",
+        "sdm diagram sequence CleanupJob.run > cleanup.mmd"
+      ]
+    },
+    "diagnose" => %{
+      summary: "Measure how smoothly the UML view of the web map runs",
+      usage: ["sdm diagnose map [options]"],
+      about: [
+        "Drives a headless Chromium, Chrome or Edge along random but repeatable paths " <>
+          "through the UML view of the built web map (zoom, pinch, pan, jumps, levels, " <>
+          "views, Fit) and prints frame times. It changes nothing.",
+        "The output holds only numbers and step names, nothing of the map's content or " <>
+          "paths, so it can be passed on from a confidential project. Frame times depend " <>
+          "on the machine: compare runs on the same machine. Needs a POSIX shell (Linux " <>
+          "or macOS)."
+      ],
+      options: [
+        {"--output PATH",
+         "The `webmap` output to measure, by its configured path; needed only with several"},
+        {"--seed N",
+         "One path per seed, 1 to 4294967295; repeatable (default: " <>
+           Enum.join(SdmWebmap.Fuzz.default_seeds(), ", ") <> ")"},
+        {"--steps N", "Steps per path, 1 to 1000 (default: 60)"},
+        {"--slowdown N", "CPU slowdown, 1 (none) to 20 (default: 4)"},
+        {"--browser PATH",
+         "The browser to drive (default: `$SDM_BROWSER`, else the first one on the `PATH`)"},
+        @config,
+        @help
+      ],
+      examples: ["sdm diagnose map", "sdm diagnose map --seed 1 --seed 2 --slowdown 1"]
+    },
+    "update" => %{
+      summary: "Update sdm (only in the shell function of cli/shell/sdm.sh)",
+      usage: ["sdm update"],
+      about: [
+        "Does nothing here: it exists so that the Bash function `sdm` in " <>
+          "`cli/shell/sdm.sh`, which runs the container image, can offer `sdm update`. " <>
+          "There it pulls the repository, rebuilds the image and reloads the function. " <>
+          "The CLI itself prints a hint and exits with code 2, whatever arguments follow."
+      ],
+      options: [],
+      examples: []
+    },
+    "version" => %{
+      summary: "Print the version",
+      usage: ["sdm version"],
+      about: ["Prints the version of sdm, of the specification and of the plugin SDK."],
+      options: [@help],
+      examples: []
+    },
+    "help" => %{
+      summary: "Print this help, or the help of one command",
+      usage: ["sdm help [<command>]"],
+      about: [
+        "Prints the overview of all commands or the help of one command, as wide as " <>
+          "the terminal. `sdm <command> --help` does the same."
+      ],
+      options: [],
+      examples: ["sdm help query"]
+    }
+  }
+
+  @exit_codes [
+    {"0", "Done; warnings may have been printed"},
+    {"1", "Done, but with errors; the rest was still processed"},
+    {"2", "Nothing was done: wrong usage, invalid configuration, missing snapshot"}
+  ]
+
+  @doc "The commands of the CLI, in the order of the overview."
+  @spec commands() :: [String.t()]
+  def commands, do: Enum.flat_map(@groups, &elem(&1, 1))
+
+  @doc """
+  The options of `command` as the help lists them, such as
+  `["--config", "--verbose", "--help"]`.
+  """
+  @spec options(String.t()) :: [String.t()]
+  def options(command) do
+    for {names, _} <- @commands[command].options,
+        name <- String.split(names, [", ", " "]),
+        String.starts_with?(name, "-"),
+        do: name
+  end
+
+  @doc """
+  Tells how to lay out text for `device` (`:stdio` or `:stderr`).
+
+  If the device is a terminal, the width is the terminal's and colors are on
+  unless the environment variable `NO_COLOR` is set or `TERM` is `dumb`.
+  Otherwise the width is `COLUMNS` if set, else #{@default_width}, and colors
+  are off. The width is at least #{@min_width}.
+  """
+  @spec terminal(:stdio | :stderr) :: layout()
+  def terminal(device) do
+    tty? = tty?(device)
+
+    width =
+      with true <- tty?, {:ok, columns} <- :io.columns(io_device(device)) do
+        columns
+      else
+        _ -> env_columns()
+      end
+
+    color? =
+      tty? and System.get_env("NO_COLOR", "") == "" and System.get_env("TERM") != "dumb"
+
+    %{width: max(width, @min_width), color: color?}
+  end
+
+  defp io_device(:stdio), do: :standard_io
+  defp io_device(:stderr), do: :standard_error
+
+  # The standard I/O server knows whether stdout and stderr are terminals;
+  # other group leaders, such as a StringIO in tests, do not.
+  defp tty?(device) do
+    key = if device == :stdio, do: :stdout, else: :stderr
+
+    case :io.getopts(:standard_io) do
+      opts when is_list(opts) -> Keyword.get(opts, key, false) == true
+      _ -> false
+    end
+  end
+
+  defp env_columns do
+    case Integer.parse(System.get_env("COLUMNS", "")) do
+      {columns, ""} when columns > 0 -> columns
+      _ -> @default_width
+    end
+  end
+
+  @doc """
+  Lays out the help of `topic` for `layout`. Raises for an unknown command;
+  check it with `command?/1` first.
+  """
+  @spec render(topic(), layout()) :: String.t()
+  def render(topic, %{width: width, color: color}) when width >= @min_width do
+    topic |> lines(width) |> Enum.map_join("", &(paint(&1, color) <> "\n"))
+  end
+
+  @doc "Whether `name` is a command that has a help."
+  @spec command?(String.t()) :: boolean()
+  def command?(name), do: Map.has_key?(@commands, name)
+
+  @doc """
+  The short message for a usage error of `command` (or `nil` if the command
+  is not known): the error, the usage of the command and where to find
+  more. Ends with a newline.
+  """
+  @spec usage_error(String.t(), String.t() | nil, layout()) :: String.t()
+  def usage_error(message, command, %{width: width, color: color}) do
+    hint =
+      if command?(command || ""),
+        do: [{:h, "Usage:"} | usage_lines(command, width)],
+        else: []
+
+    more = if command?(command || ""), do: "sdm help #{command}", else: "sdm help"
+    what = if command?(command || ""), do: "for its options.", else: "for the commands."
+
+    lines =
+      [[{:e, "error:"}, {:p, " " <> message}], []] ++
+        merge_usage(hint) ++ [[{:p, "Run "}, {:l, more}, {:p, " " <> what}]]
+
+    Enum.map_join(lines, "", &(paint(&1, color) <> "\n"))
+  end
+
+  # A line is a list of segments {style, text}: :p plain, :h heading,
+  # :l literal (command, option), :m placeholder, :d dimmed, :e error.
+
+  defp lines(:overview, width) do
+    names = commands()
+    w = names |> Enum.map(&String.length/1) |> Enum.max()
+
+    groups =
+      Enum.flat_map(@groups, fn {title, commands} ->
+        rows = for c <- commands, do: {[{:l, c}], c, @commands[c].summary}
+        [[{:h, title}] | table(rows, w, width)] ++ [[]]
+      end)
+
+    paragraph("sdm builds a map of a software release from its sources.", width) ++
+      [
+        [],
+        [
+          {:h, "Usage:"},
+          {:p, " "},
+          {:l, "sdm"},
+          {:p, " "},
+          {:m, "<command>"},
+          {:p, " [options]"}
+        ],
+        []
+      ] ++
+      groups ++
+      [[{:h, "Exit codes"}]] ++
+      named_table(@exit_codes, width) ++
+      [[]] ++
+      paragraph(
+        "Most commands read `sdm.json` in the current directory; `--config FILE` picks " <>
+          "another. Run `sdm help <command>` for its usage and options.",
+        width
+      )
+  end
+
+  defp lines(command, width) do
+    help = Map.fetch!(@commands, command)
+
+    usage = merge_usage([{:h, "Usage:"} | usage_lines(command, width)])
+    about = Enum.flat_map(help.about, &[[] | paragraph(&1, width)])
+
+    table =
+      case help[:table] do
+        {title, rows} -> [[], [{:h, title}] | named_table(rows, width)]
+        nil -> []
+      end
+
+    options =
+      if help.options == [],
+        do: [],
+        else: [[], [{:h, "Options"}] | named_table(help.options, width)]
+
+    examples =
+      if help.examples == [],
+        do: [],
+        else: [[], [{:h, "Examples"}] | Enum.map(help.examples, &[{:p, "  "}, {:d, &1}])]
+
+    usage ++ about ++ table ++ options ++ examples
+  end
+
+  # The usage lines of a command, each wrapped with a hanging indent under
+  # the first word after "Usage: ". Returns the lines without the heading;
+  # merge_usage/1 puts the heading in front of the first.
+  defp usage_lines(command, width) do
+    @commands[command].usage
+    |> Enum.flat_map(fn usage ->
+      [first | rest] = usage |> String.split(" ") |> Enum.map(&word/1)
+      wrap([first | rest], width - 7, 4)
+    end)
+  end
+
+  defp merge_usage([{:h, heading} | [first | rest]]) do
+    [[{:h, heading}, {:p, " "} | first] | Enum.map(rest, &[{:p, "       "} | &1])]
+  end
+
+  defp merge_usage(_), do: []
+
+  # Rows of {name, text}; the name is styled word by word.
+  defp named_table(rows, width) do
+    w = rows |> Enum.map(fn {name, _} -> String.length(name) end) |> Enum.max()
+    table(for({name, text} <- rows, do: {name_segments(name), name, text}), w, width)
+  end
+
+  # Rows of {segments, plain name, text} with the name column `w` wide. If
+  # the text column would be narrower than 20, the text goes below the name.
+  defp table(rows, w, width) do
+    col = 2 + w + @gap
+
+    Enum.flat_map(rows, fn {segments, name, text} ->
+      words = text_words(text)
+
+      if width - col >= 20 do
+        [first | rest] = wrap(words, width - col, 0)
+        pad = String.duplicate(" ", w - String.length(name) + @gap)
+        indent = String.duplicate(" ", col)
+        [[{:p, "  "} | segments] ++ [{:p, pad} | first] | Enum.map(rest, &[{:p, indent} | &1])]
+      else
+        indent = String.duplicate(" ", 6)
+        [[{:p, "  "} | segments] | Enum.map(wrap(words, width - 6, 0), &[{:p, indent} | &1])]
+      end
+    end)
+  end
+
+  defp paragraph(text, width), do: wrap(text_words(text), min(width, @max_paragraph), 0)
+
+  defp name_segments(name) do
+    name
+    |> String.split(" ")
+    |> Enum.map(&word/1)
+    |> Enum.intersperse([{:p, " "}])
+    |> List.flatten()
+  end
+
+  # Styles one word of a usage line or a name: options and lowercase words
+  # are literals, upper case words, <words> and alternatives are
+  # placeholders, [words] are plain.
+  defp word(w) do
+    cond do
+      String.starts_with?(w, "[") -> [{:p, w}]
+      String.ends_with?(w, ",") -> word(String.trim_trailing(w, ",")) ++ [{:p, ","}]
+      String.starts_with?(w, "-") -> [{:l, w}]
+      String.starts_with?(w, "<") or String.contains?(w, "|") -> [{:m, w}]
+      w =~ ~r/^\$?[A-Z][A-Z_:]*$/ -> [{:m, w}]
+      true -> [{:l, w}]
+    end
+  end
+
+  # Splits text into words, each a list of segments: words in backticks are
+  # styled with word/1, "(default: …)" is dimmed, the rest is plain.
+  defp text_words(text) do
+    ~r/`[^`]*`|\(default:[^)]*\)|[^`\s]+/
+    |> Regex.scan(text)
+    |> Enum.flat_map(fn [token] ->
+      cond do
+        String.starts_with?(token, "`") ->
+          token |> String.trim("`") |> String.split(" ") |> Enum.map(&word/1)
+
+        String.starts_with?(token, "(default:") ->
+          token |> String.replace("`", "") |> String.split(" ") |> Enum.map(&[{:d, &1}])
+
+        true ->
+          [[{:p, token}]]
+      end
+    end)
+    |> glue_punctuation()
+  end
+
+  # Joins a word of punctuation (such as the comma after a backtick word)
+  # to the word before it.
+  defp glue_punctuation(words) do
+    words
+    |> Enum.reduce([], fn
+      [{:p, <<c, _::binary>>} | _] = word, [prev | acc] when c in ~c",.;:)" ->
+        [prev ++ word | acc]
+
+      word, acc ->
+        [word | acc]
+    end)
+    |> Enum.reverse()
+  end
+
+  # Greedy word wrap: words (lists of segments) into lines of at most
+  # `width` columns, the first line at `width`, the others indented by
+  # `indent` within it. A word longer than a line gets a line of its own.
+  defp wrap(words, width, indent) do
+    {lines, current, _} =
+      Enum.reduce(words, {[], nil, 0}, fn word, {lines, current, len} ->
+        wlen = seg_length(word)
+
+        cond do
+          current == nil ->
+            {lines, word, wlen}
+
+          len + 1 + wlen <= width ->
+            {lines, current ++ [{:p, " "} | word], len + 1 + wlen}
+
+          true ->
+            pad = String.duplicate(" ", indent)
+            {[current | lines], [{:p, pad} | word], indent + wlen}
+        end
+      end)
+
+    case current do
+      nil -> [[]]
+      _ -> Enum.reverse([current | lines])
+    end
+  end
+
+  defp seg_length(segments), do: segments |> Enum.map(&String.length(elem(&1, 1))) |> Enum.sum()
+
+  # Colors: headings bold green, literals bold cyan, placeholders cyan,
+  # defaults and examples dim, errors bold red. Only the 16 standard colors,
+  # so that the terminal's own scheme decides the shades.
+  @styles %{
+    h: "\e[1;32m",
+    l: "\e[1;36m",
+    m: "\e[36m",
+    d: "\e[2m",
+    e: "\e[1;31m"
+  }
+
+  defp paint(segments, color) do
+    segments
+    |> merge_plain()
+    |> Enum.map_join(fn
+      {:p, text} -> text
+      {style, text} -> if color, do: @styles[style] <> text <> "\e[0m", else: text
+    end)
+  end
+
+  # Joins neighbouring segments of the same style, and a space between two
+  # segments of the same style, so that each colored run is one escape.
+  defp merge_plain(segments) do
+    segments
+    |> Enum.reduce([], fn
+      {s, t}, [{s, prev} | acc] -> [{s, prev <> t} | acc]
+      {s, t}, [{:p, " "}, {s, prev} | acc] -> [{s, prev <> " " <> t} | acc]
+      seg, acc -> [seg | acc]
+    end)
+    |> Enum.reverse()
+  end
+end
