@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Reads of `String` instance fields (`getfield`) are in a method's
+  `sequence`, and each call site has its `statement`: the constants and
+  field reads since the last call that returns nothing, so that the first
+  argument of a call is found behind calls in between.
+
 - The `sequence` of a method also holds the static fields it reads
   (`{:field, ref}`, such as `HttpMethod.DELETE`), and call sites carry
   them as `fields`. Boxing calls (`Long.valueOf` …) no longer count as

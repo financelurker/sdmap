@@ -244,4 +244,27 @@ defmodule SdmSpring.Java do
   def string(annotation, name) do
     Enum.find(values(annotation, name), &(is_binary(&1) and &1 != ""))
   end
+
+  @doc """
+  The `@Value` expressions of a class's fields and of its methods'
+  parameters (such as a constructor's), without duplicates, in the
+  order of the class.
+  """
+  @spec value_expressions(t(), SdmSdk.Element.t()) :: [String.t()]
+  def value_expressions(java, class) do
+    value = "org.springframework.beans.factory.annotation.Value"
+    fields = for f <- Map.get(class.attributes, "fields", []), do: f["annotations"] || []
+
+    params =
+      for m <- methods(java, class),
+          annotations <- Map.get(m.attributes, "parameter_annotations", []),
+          do: annotations
+
+    for annotations <- fields ++ params,
+        a <- find(java, annotations, value),
+        text = string(a, "value"),
+        text != nil,
+        uniq: true,
+        do: text
+  end
 end

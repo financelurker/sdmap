@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Technology `kafka`: the namespace is the cluster, the sorted host names
+  of its bootstrap servers; the address is the topic after placeholders
+  are resolved.
+
 - Technology `http`: the requesting side's namespace is the host of the
   requested URL; requested paths include the base URL's path, served
   paths the deployment's prefixes. `SdmSpec.ConfigValue.url/1` keeps only

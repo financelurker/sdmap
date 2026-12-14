@@ -64,8 +64,9 @@ defmodule SdmJavaArchive.ClassFile do
 
   @typedoc """
   An entry of a method's `sequence`: a string constant, a call, the
-  target of a lambda or method reference (`invokedynamic`), or a static
-  field that is read (`getstatic`), such as an enum constant.
+  target of a lambda or method reference (`invokedynamic`), or a field
+  that is read: any static field (`getstatic`), such as an enum constant,
+  and instance fields of type `String` (`getfield`).
   """
   @type sequence_entry ::
           {:string, String.t()}
@@ -151,6 +152,7 @@ defmodule SdmJavaArchive.ClassFile do
           call: {String.t(), String.t(), String.t()},
           strings: [String.t()],
           fields: [{String.t(), String.t(), String.t()}],
+          statement: [{:string, String.t()} | {:field, {String.t(), String.t(), String.t()}}],
           heuristic: boolean()
         }
 
@@ -167,6 +169,13 @@ defmodule SdmJavaArchive.ClassFile do
   call of a target), and the call site is marked `heuristic`, because they
   may belong to the calls in between. Boxing calls (`Long.valueOf` and the
   like) do not count as calls in between.
+
+  `statement` holds all string constants and field reads of the call's
+  statement, in order, as far as the bytecode shows it: those since the
+  last call before it that returns nothing (other than a constructor) or
+  the previous call of a target. Its first entry is the first argument
+  that is a constant or a field, as in `send("orders", key(order),
+  "text")` or `send(this.topic, "text")`.
 
       iex> method = %{sequence: [
       ...>   {:string, "sending"}, {:call, {"org.slf4j.Logger", "info", "(Ljava/lang/String;)V"}},
@@ -190,9 +199,11 @@ defmodule SdmJavaArchive.ClassFile do
           acc
 
         {:call, {class, name, _} = call}, {sites, since} ->
-          if MapSet.member?(targets, {class, name}),
-            do: {[call_site(call, since) | sites], []},
-            else: {sites, [:call | since]}
+          cond do
+            MapSet.member?(targets, {class, name}) -> {[call_site(call, since) | sites], []}
+            statement_end?(call) -> {sites, [:void | since]}
+            true -> {sites, [:call | since]}
+          end
 
         {:string, s}, {sites, since} ->
           {sites, [{:string, s} | since]}
@@ -211,9 +222,9 @@ defmodule SdmJavaArchive.ClassFile do
   # call, last first.
   defp call_site(call, since) do
     {constants, heuristic} =
-      case Enum.take_while(since, &(&1 != :call)) do
+      case Enum.take_while(since, &constant?/1) do
         [] ->
-          before = since |> Enum.drop_while(&(&1 == :call)) |> Enum.take_while(&(&1 != :call))
+          before = since |> Enum.drop_while(&(not constant?(&1))) |> Enum.take_while(&constant?/1)
           {before, Enum.any?(before, &match?({:string, _}, &1))}
 
         direct ->
@@ -222,13 +233,25 @@ defmodule SdmJavaArchive.ClassFile do
 
     constants = Enum.reverse(constants)
 
+    statement =
+      since |> Enum.take_while(&(&1 != :void)) |> Enum.reverse() |> Enum.filter(&constant?/1)
+
     %{
       call: call,
       strings: for({:string, s} <- constants, do: s),
       fields: for({:field, f} <- constants, do: f),
+      statement: statement,
       heuristic: heuristic
     }
   end
+
+  defp constant?({kind, _}) when kind in [:string, :field], do: true
+  defp constant?(_marker), do: false
+
+  # A call that returns nothing, other than a constructor, ends a statement:
+  # its result cannot be an argument of a later call.
+  defp statement_end?({_class, "<init>", _descriptor}), do: false
+  defp statement_end?({_class, _name, descriptor}), do: String.ends_with?(descriptor, ")V")
 
   ## Constant pool
 
@@ -623,34 +646,45 @@ defmodule SdmJavaArchive.ClassFile do
   defp scan(<<op, _::binary>> = here, pc, pool, bootstrap, {calls, strings, seq}) do
     len = instruction_length(op, here, pc)
 
-    acc =
-      case here do
-        <<0xB2, i::16, _::binary>> ->
-          ref = member_ref(pool, i)
-          {calls, strings, [{:field, ref} | seq]}
-
-        <<op, i::16, _::binary>> when op in 0xB6..0xB9 ->
-          ref = member_ref(pool, i)
-          {[ref | calls], strings, [{:call, ref} | seq]}
-
-        <<0xBA, i::16, _::binary>> ->
-          targets = Enum.reverse(lambda_targets(pool, i, bootstrap))
-          {targets ++ calls, strings, Enum.map(targets, &{:lambda, &1}) ++ seq}
-
-        <<0x12, i, _::binary>> ->
-          string(pool, i, {calls, strings, seq})
-
-        <<0x13, i::16, _::binary>> ->
-          string(pool, i, {calls, strings, seq})
-
-        _ ->
-          {calls, strings, seq}
-      end
+    acc = step(here, pool, bootstrap, {calls, strings, seq})
 
     if len > byte_size(here), do: fail(:invalid_bytecode)
     rest = binary_part(here, len, byte_size(here) - len)
     scan(rest, pc + len, pool, bootstrap, acc)
   end
+
+  # Records what one instruction contributes to the calls, strings and sequence.
+  defp step(here, pool, bootstrap, {calls, strings, seq}) do
+    case here do
+      <<op, i::16, _::binary>> when op in [0xB2, 0xB4] ->
+        field(op, member_ref(pool, i), {calls, strings, seq})
+
+      <<op, i::16, _::binary>> when op in 0xB6..0xB9 ->
+        ref = member_ref(pool, i)
+        {[ref | calls], strings, [{:call, ref} | seq]}
+
+      <<0xBA, i::16, _::binary>> ->
+        targets = Enum.reverse(lambda_targets(pool, i, bootstrap))
+        {targets ++ calls, strings, Enum.map(targets, &{:lambda, &1}) ++ seq}
+
+      <<0x12, i, _::binary>> ->
+        string(pool, i, {calls, strings, seq})
+
+      <<0x13, i::16, _::binary>> ->
+        string(pool, i, {calls, strings, seq})
+
+      _ ->
+        {calls, strings, seq}
+    end
+  end
+
+  # Every static field read counts, instance field reads only of strings.
+  defp field(0xB2, ref, {calls, strings, seq}), do: {calls, strings, [{:field, ref} | seq]}
+
+  defp field(0xB4, {_, _, "Ljava/lang/String;"} = ref, {calls, strings, seq}),
+    do: {calls, strings, [{:field, ref} | seq]}
+
+  defp field(0xB4, _ref, acc), do: acc
 
   defp string(pool, i, {calls, strings, seq}) do
     case string_constant(pool, i, []) do

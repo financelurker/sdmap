@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Kafka senders: `@SendTo` on Kafka listeners, `KafkaTemplate.send`
+  (topic from a constant, or a `String` field with its `@Value`) and
+  `sendDefault` (`spring.kafka.template.default-topic`) give `publishes`
+  links to the topic's `channel`, so sender and listener of a topic meet.
+  Placeholders in channel names are resolved per profile (one channel per
+  distinct name), and a Kafka topic's namespace is its cluster from
+  `spring.kafka.bootstrap-servers`. Unresolved placeholders are reported.
+
 - Requests of Spring's HTTP clients: HTTP interfaces (`@HttpExchange`,
   `@GetExchange`, …) from their annotations, and `RestTemplate`,
   `RestClient` and `WebClient` from the URL constants in the bytecode
