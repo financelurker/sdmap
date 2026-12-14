@@ -156,6 +156,17 @@ defmodule SdmSpring.ConfigValues do
     end
   end
 
+  @doc """
+  Resolves the placeholders in `text` for one profile, as `resolve/2`
+  does for each: `{:ok, value, sources}` or `{:error, reason}`.
+  """
+  @spec resolve_profile(t(), String.t(), String.t()) ::
+          {:ok, String.t(), [source()]} | {:error, term()}
+  def resolve_profile(config, profile, text) do
+    with {:ok, value, sources} <- resolve_in(config, profile, text, [], 0),
+         do: {:ok, value, sort_sources(sources)}
+  end
+
   defp candidates(config, fun) do
     config
     |> profiles()

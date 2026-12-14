@@ -12,7 +12,16 @@ defmodule SdmSpring.TestHelper do
   @fixture Path.expand("../../jar/test/fixtures/sample-app/sample-app.jar", __DIR__)
   @jar_golden Path.expand("../../jar/test/golden/sample-app.jsonl", __DIR__)
 
+  @shop Path.expand("../../jar/test/fixtures/shop-app/shop-app.jar", __DIR__)
+  @shop_golden Path.expand("../../jar/test/golden/shop-app.jsonl", __DIR__)
+
   def fixture, do: File.read!(@fixture)
+
+  @doc "The shop app: HTTP clients and configuration with profiles and fake secrets."
+  def shop, do: File.read!(@shop)
+
+  @doc "What the jar analyzer finds in the shop app."
+  def shop_elements, do: golden_elements(@shop_golden)
 
   @contracts ~w(operation channel dataset trigger)
 
@@ -20,8 +29,10 @@ defmodule SdmSpring.TestHelper do
   def label(%{type: type, name: name}) when type in @contracts, do: name
   def label(element), do: element.key
 
-  def jar_elements do
-    for line <- String.split(File.read!(@jar_golden), "\n", trim: true),
+  def jar_elements, do: golden_elements(@jar_golden)
+
+  defp golden_elements(path) do
+    for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "key") do
       %SdmSdk.Element{

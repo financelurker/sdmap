@@ -5,8 +5,9 @@ defmodule SdmSpec.ConfigValue do
   @moduledoc """
   Rules for configuration values, as the data model's "Configuration
   values" defines them: analyzers may use a value to derive a contract's
-  address or namespace, but never record it, and never use the value of a
-  secret key.
+  address or namespace, but never record it, never use the value of a
+  secret key (`secret_key?/1`), and derive nothing from a URL's user info,
+  query or fragment (`url/1`).
   """
 
   @secret_words ~w(password passwd secret token key credentials private)
@@ -36,5 +37,51 @@ defmodule SdmSpec.ConfigValue do
   def secret_key?(key) do
     last = key |> String.split(".") |> List.last() |> String.downcase()
     Enum.any?(@secret_words, &String.contains?(last, &1))
+  end
+
+  @typedoc "What may be derived from a URL: never its user info, query or fragment."
+  @type url :: %{
+          scheme: String.t(),
+          host: String.t(),
+          port: non_neg_integer() | nil,
+          path: String.t()
+        }
+
+  @doc """
+  The parts of an absolute URL that may be used: scheme and host (both in
+  lower case), port (if given) and path (`""` if none). User info, query
+  and fragment are dropped. `:error` if it is no absolute URL with a host.
+
+      iex> SdmSpec.ConfigValue.url("https://user:pw@Inventory.Example:8443/api/v1?token=x#top")
+      {:ok, %{scheme: "https", host: "inventory.example", port: 8443, path: "/api/v1"}}
+      iex> SdmSpec.ConfigValue.url("http://inventory")
+      {:ok, %{scheme: "http", host: "inventory", port: nil, path: ""}}
+      iex> SdmSpec.ConfigValue.url("/relative/path")
+      :error
+  """
+  @spec url(String.t()) :: {:ok, url()} | :error
+  def url(text) do
+    case URI.new(String.trim(text)) do
+      {:ok, %URI{scheme: scheme, host: host} = uri}
+      when is_binary(scheme) and is_binary(host) and host != "" ->
+        {:ok,
+         %{
+           scheme: String.downcase(scheme),
+           host: String.downcase(host),
+           port: explicit_port(uri, text),
+           path: uri.path || ""
+         }}
+
+      _ ->
+        :error
+    end
+  end
+
+  # URI fills in the scheme's default port; keep only a written one.
+  defp explicit_port(%URI{port: port, host: host}, text) do
+    if port != nil and
+         String.contains?(String.downcase(text), String.downcase(host) <> ":#{port}"),
+       do: port,
+       else: nil
   end
 end

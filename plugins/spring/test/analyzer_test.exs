@@ -15,6 +15,7 @@ defmodule SdmSpring.AnalyzerTest do
   doctest SdmSpring.Web
 
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
+  @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -72,6 +73,78 @@ defmodule SdmSpring.AnalyzerTest do
 
     assert actual == File.read!(@golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the shop app" do
+    actual = canonical(analyze(input(shop(), shop_elements())))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@shop_golden, actual)
+
+    assert actual == File.read!(@shop_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  describe "HTTP clients of the shop app" do
+    setup do
+      c = analyze(input(shop(), shop_elements()))
+      names = Map.new(shop_elements() ++ c.elements, &{&1.id, &1.key})
+
+      requests =
+        for l <- c.links, l.type == "requests", into: MapSet.new() do
+          {names[l.from] |> String.split("#") |> hd() |> String.split(".") |> List.last(),
+           names[l.to], l.attributes["heuristic"] == true}
+        end
+
+      %{c: c, requests: requests}
+    end
+
+    test "RestClient with a configured base URL, one request per profile", %{requests: r} do
+      for host <- ["inventory-service", "localhost"] do
+        assert {"InventoryClient", "http #{host} GET /v1/items/{}/stock", true} in r
+        assert {"InventoryClient", "http #{host} POST /v1/items/{}/reservations", true} in r
+      end
+    end
+
+    test "RestTemplate requests to its own service meet the served operations", %{
+      c: c,
+      requests: r
+    } do
+      assert {"OrderSelfCheck", "http shop GET /api/orders/{}", true} in r
+      # exchange(…, HttpMethod.DELETE, …)
+      assert {"OrderSelfCheck", "http shop DELETE /api/orders/{}", true} in r
+
+      show = Enum.find(c.elements, &(&1.key == "http shop GET /api/orders/{}"))
+      assert Enum.sort(show.layers) == ["clients", "spring"]
+      assert Enum.any?(c.links, &(&1.type == "exposes" and &1.to == show.id))
+    end
+
+    test "HTTP interfaces are read from their annotations, exactly", %{c: c, requests: r} do
+      assert {"PricingApi", "http pricing.example GET /api/prices/{}", false} in r
+      assert {"PricingApi", "http pricing.example POST /api/prices", false} in r
+
+      price = Enum.find(c.elements, &(&1.key == "http pricing.example GET /api/prices/{}"))
+
+      assert price.attributes["resolved_from"] == [
+               %{
+                 "part" => "namespace",
+                 "key" => "pricing.url",
+                 "file" => "BOOT-INF/classes/application.yml",
+                 "profile" => "default"
+               }
+             ]
+    end
+
+    test "an absolute URL in the code loses its query", %{requests: r} do
+      assert {"OrderSelfCheck", "http audit.example POST /entries", true} in r
+    end
+
+    test "no secret, user info or query of a configured URL reaches the result", %{c: c} do
+      text = canonical(c)
+
+      for secret <-
+            ~w(fake-db-secret fake-url-secret fake-query-secret fake-token-secret robot apikey frag) do
+        refute text =~ secret
+      end
+    end
   end
 
   test "applies when the jar analyzer found Spring" do
@@ -183,6 +256,23 @@ defmodule SdmSpring.AnalyzerTest do
     # Each handler exposes the operation in every namespace.
     for op <- ping, do: assert([%{type: "exposes"}] = Enum.filter(c.links, &(&1.to == op.id)))
     refute canonical(c) =~ "pw-1234"
+  end
+
+  test "puts the context path before all paths and the servlet path before Spring MVC's" do
+    jar =
+      with_config([
+        {"application.properties",
+         "server.servlet.context-path=/ctx\nspring.mvc.servlet.path=/mvc\n"}
+      ])
+
+    c = analyze(input(jar))
+    ping = Enum.find(c.elements, &(&1.name == "GET /ctx/mvc/api/ping"))
+    assert ping.attributes["contract"]["address"] == "GET /ctx/mvc/api/ping"
+
+    assert Enum.map(ping.attributes["resolved_from"], & &1["key"]) == [
+             "server.servlet.context-path",
+             "spring.mvc.servlet.path"
+           ]
   end
 
   test "never takes a namespace from a secret key" do

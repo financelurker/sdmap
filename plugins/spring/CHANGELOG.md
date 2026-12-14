@@ -25,6 +25,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Requests of Spring's HTTP clients: HTTP interfaces (`@HttpExchange`,
+  `@GetExchange`, …) from their annotations, and `RestTemplate`,
+  `RestClient` and `WebClient` from the URL constants in the bytecode
+  (heuristic), joined to the class's base URL (`baseUrl`, `create`,
+  `rootUri`, or a configured `@Value`). The namespace is the URL's host,
+  so a request to `http://shop/…` meets the operations of the
+  application `shop`. Placeholders are resolved per profile; a URL's user
+  info, query and fragment are never used. Unresolved placeholders are
+  reported (`unresolved_placeholder`).
+- Served HTTP paths start with `server.servlet.context-path` and, for
+  Spring MVC, `spring.mvc.servlet.path`, per profile.
+
 - The artifact's own HTTP operations get their namespace from
   `spring.application.name`, read from `application*.properties` and
   `.yml` (classpath root and `config/`, profiles from file names and YAML

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `sequence` of a method also holds the static fields it reads
+  (`{:field, ref}`, such as `HttpMethod.DELETE`), and call sites carry
+  them as `fields`. Boxing calls (`Long.valueOf` …) no longer count as
+  calls between a call and its constants.
+
 - `SdmJavaArchive.Signature` reads generic class signatures, and each
   parsed class has a `signature` with its generic super class and
   interfaces, written as in Java source.
