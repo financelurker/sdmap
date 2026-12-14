@@ -33,8 +33,17 @@ function renderProblems(limit) {
     }
   }
 
+  // No frame is drawn far larger than the screen: uml.js cuts frames more
+  // than HUGE_BOX (200) times as large as the drawn area (the screen and
+  // its overscan), because huge shapes stall the browser's paint for
+  // seconds. The limit here leaves room for any overscan up to 50 %.
+  const screen = svg.getBoundingClientRect();
+  const hugeW = 200 * 2 * screen.width, hugeH = 200 * 2 * screen.height;
+
   const boxes = Array.from(svg.querySelectorAll("g.box"));
   for (const g of boxes) {
+    const drawn = g.querySelector(":scope > rect.frame").getBoundingClientRect();
+    if (drawn.width > hugeW || drawn.height > hugeH) report("huge frame drawn (" + rectText(drawn) + ")", g);
     const frame = frameRect(g.querySelector(":scope > rect.frame"));
     // Below this size a box is a dot; there is nothing to read in it.
     if (frame.width < 24 || frame.height < 12) continue;
