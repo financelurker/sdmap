@@ -102,6 +102,94 @@ defmodule SdmCore.QueryTest do
     assert [%{direction: :in, element: %{key: "com.x.Foo#run()V"}}] = page.items
   end
 
+  defp contract(type, concept, technology, address, opts \\ []) do
+    {source, opts} = Keyword.pop(opts, :source, "app")
+
+    Element.new(type, source, SdmSpec.Contract.key(technology, "ns", address),
+      name: address,
+      attributes: %{
+        "contract" => SdmSpec.Contract.attribute(concept, technology, "ns", address)
+      }
+    )
+    |> Map.merge(Map.new(opts))
+  end
+
+  # Two services: the shop requests the inventory's stock over HTTP and
+  # publishes an event the inventory listens to; the inventory writes a
+  # table and reads a variable of its environment.
+  defp services do
+    order = el("method", "shop.Orders#place()V", name: "place()")
+    client = el("method", "shop.Client#stock()I", name: "stock()")
+    requested = contract("operation", "call", "http", "GET /stock")
+    published = contract("channel", "message", "kafka", "orders")
+
+    stock = Element.new("method", "inv", "inv.Stock#get()I", name: "get()")
+    served = contract("operation", "call", "http", "GET /stock", source: "inv")
+    listener = Element.new("method", "inv", "inv.Events#on()V", name: "on()")
+    heard = contract("channel", "message", "kafka", "orders", source: "inv")
+    table = contract("dataset", "data", "sql", "stock", source: "inv")
+    env = contract("config_source", "configuration", "env", "DB_URL", source: "inv")
+
+    links = [
+      Link.new("calls", order.id, client.id, %{"order" => 0}),
+      Link.new("publishes", order.id, published.id),
+      Link.new("requests", client.id, requested.id),
+      Link.new("exposes", stock.id, served.id),
+      Link.new("writes", stock.id, table.id),
+      Link.new("requires", stock.id, env.id),
+      Link.new("calls", stock.id, client.id),
+      Link.new("listens", listener.id, heard.id)
+    ]
+
+    {[order, client, requested, published, stock, served, listener, heard, table, env], links}
+  end
+
+  defp steps(page),
+    do: Enum.map(page.items, &{&1.depth, &1.link.type, &1.element.key, &1.seen, &1.ends})
+
+  test "chain follows calls and crosses contracts from out to in by contract id" do
+    {elements, links} = services()
+    {:ok, start, page} = Query.chain(elements, links, "place()", [])
+    assert start.key == "shop.Orders#place()V"
+
+    assert steps(page) == [
+             {1, "calls", "shop.Client#stock()I", false, false},
+             {2, "requests", "http ns GET /stock", false, false},
+             {3, "exposes", "inv.Stock#get()I", false, false},
+             {4, "calls", "shop.Client#stock()I", true, false},
+             {4, "requires", "env ns DB_URL", false, true},
+             {4, "writes", "sql ns stock", false, true},
+             {1, "publishes", "kafka ns orders", false, false},
+             {2, "listens", "inv.Events#on()V", false, false}
+           ]
+  end
+
+  test "chain from a contract, cut by depth and limit" do
+    {elements, links} = services()
+    contract = Enum.find(elements, &(&1.key == "kafka ns orders" and &1.source == "app"))
+    {:ok, _, page} = Query.chain(elements, links, contract.id, [])
+    assert steps(page) == [{1, "listens", "inv.Events#on()V", false, false}]
+
+    {:ok, _, page} = Query.chain(elements, links, "place()", depth: 1)
+    assert Enum.map(page.items, & &1.element.key) == ["shop.Client#stock()I", "kafka ns orders"]
+
+    {:ok, _, page} = Query.chain(elements, links, "place()", limit: 2)
+    assert page.total == 8
+    assert length(page.items) == 2
+  end
+
+  property "chain does not depend on the order of elements and links" do
+    {elements, links} = services()
+    {:ok, _, expected} = Query.chain(elements, links, "place()", [])
+
+    check all(
+            e <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
+            l <- StreamData.constant(links) |> StreamData.map(&Enum.shuffle/1)
+          ) do
+      assert {:ok, _, ^expected} = Query.chain(e, l, "place()", [])
+    end
+  end
+
   test "entries lists the contracts with the methods that realize them" do
     {elements, links} = map()
     page = Query.entries(elements, links, [], 50)

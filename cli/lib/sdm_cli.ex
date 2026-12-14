@@ -6,7 +6,7 @@ defmodule SdmCli do
   Command line interface of the Software Documentation Map (SDM).
 
       sdm acquire | build | run | clean [options]
-      sdm query find TERM | show ELEMENT | links ELEMENT | entries [options]
+      sdm query find TERM | show ELEMENT | links ELEMENT | entries | chain ELEMENT [options]
       sdm diagram sequence ENTRY [options]
       sdm diagnose map [options]
       sdm update | version
@@ -335,10 +335,11 @@ defmodule SdmCli do
          {:ok, starts} <- sequence_starts(entry, elements, links) do
       by_id = Map.new(elements, &{&1.id, &1})
       calls = SdmUml.Sequence.calls(links)
+      crossings = SdmUml.Sequence.crossings(elements, links)
       depth = Keyword.get(opts, :depth, 1)
 
       starts
-      |> Enum.map(&SdmUml.Sequence.mermaid(&1, depth, by_id, calls))
+      |> Enum.map(&SdmUml.Sequence.mermaid(&1, depth, by_id, calls, crossings))
       |> Enum.intersperse("\n")
       |> IO.write()
 

@@ -17,6 +17,7 @@ involved.
 - `sdm query find <name>`: elements by name or key (`--type method`, `--type class`, …)
 - `sdm query show <element>`: one element and its attributes
 - `sdm query links <element> --direction in --depth 2`: callers
+- `sdm query chain <element>`: what happens from there on, across HTTP and messaging contracts
 - `sdm diagram sequence "<endpoint>" --depth 3`: call flow as Mermaid
 - Add `--format json` when you need ids or attributes.
 

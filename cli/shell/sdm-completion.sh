@@ -109,7 +109,7 @@ _sdm_complete() {
         *) return ;;
       esac
     done
-    mapfile -t COMPREPLY < <(compgen -W "find show links entries" -- "$cur")
+    mapfile -t COMPREPLY < <(compgen -W "find show links entries chain" -- "$cur")
   elif [ "$command" = diagnose ]; then
     # What to diagnose, once.
     for ((j = i + 1; j < COMP_CWORD; j++)); do

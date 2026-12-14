@@ -101,12 +101,13 @@ defmodule SdmCli.Help do
       examples: ["sdm clean"]
     },
     "query" => %{
-      summary: "Query the built map: find, show, links, entries",
+      summary: "Query the built map: find, show, links, entries, chain",
       usage: [
         "sdm query find TERM [options]",
         "sdm query show ELEMENT [options]",
         "sdm query links ELEMENT [options]",
-        "sdm query entries [options]"
+        "sdm query entries [options]",
+        "sdm query chain ELEMENT [options]"
       ],
       about: [
         "Answers small questions about the built map, read only from the map cache " <>
@@ -121,7 +122,10 @@ defmodule SdmCli.Help do
            {"find TERM", "Elements whose name or key contains `TERM`, ignoring case"},
            {"show ELEMENT", "One element: attributes, parents, links"},
            {"links ELEMENT", "Elements linked to `ELEMENT`"},
-           {"entries", "Entry points: endpoints, jobs, channels, remote endpoints"}
+           {"entries", "Entry points: endpoints, jobs, channels, remote endpoints"},
+           {"chain ELEMENT",
+            "What happens from `ELEMENT` on: calls, and across contracts to the code on " <>
+              "the other side"}
          ]},
       options: [
         {"--type T",
@@ -129,7 +133,9 @@ defmodule SdmCli.Help do
            "Repeatable"},
         {"--limit N", "At most `N` results, 1 to 1000 (default: 50); not for `show`"},
         {"--direction in|out|both", "`links`: which links to follow (default: out)"},
-        {"--depth N", "`links`: how many steps to follow, 1 to 5 (default: 1)"},
+        {"--depth N",
+         "`links`: how many steps to follow, 1 to 5 (default: 1); `chain`: 1 to 20 " <>
+           "(default: 8)"},
         {"--format text|json",
          "`text`: one line per element, tab-separated; `json`: one canonical JSON " <>
            "document (default: text)"},
@@ -140,7 +146,8 @@ defmodule SdmCli.Help do
       examples: [
         "sdm query find Owner --type class",
         "sdm query links 'GET /owners/{id}' --direction out --depth 2",
-        "sdm query entries --format json"
+        "sdm query entries --format json",
+        "sdm query chain 'GET /owners/{id}'"
       ]
     },
     "diagram" => %{

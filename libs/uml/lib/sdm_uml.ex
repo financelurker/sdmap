@@ -73,13 +73,14 @@ defmodule SdmUml do
   def sequences(elements, links, depth) when is_integer(depth) and depth > 0 do
     by_id = Map.new(elements, &{&1.id, &1})
     calls = SdmUml.Sequence.calls(links)
+    crossings = SdmUml.Sequence.crossings(elements, links)
 
     for entry <- SdmUml.Sequence.entry_points(elements, links) do
       %{
         node: "sequence/" <> entry.element.id <> "/" <> entry.method.id,
         path: ["Sequences", entry.element.name],
         type: :sequence_diagram,
-        text: SdmUml.Sequence.mermaid(entry, depth, by_id, calls)
+        text: SdmUml.Sequence.mermaid(entry, depth, by_id, calls, crossings)
       }
     end
   end

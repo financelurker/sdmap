@@ -319,7 +319,9 @@ defmodule SdmCliTest do
     ~w(links class:org.sdm.sample.owner.OwnerService --direction both --depth 2),
     ~w[links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3],
     ~w(find welcome --type method --format json),
-    ["entries", "--type", "scheduled_job", "--format", "json"]
+    ["entries", "--type", "scheduled_job", "--format", "json"],
+    ["chain", "GET /owners/{id}"],
+    ["chain", "GET /api/owners", "--depth", "2", "--format", "json"]
   ]
 
   @queries_golden Path.expand("golden/sample-app.queries.txt", __DIR__)
@@ -363,7 +365,11 @@ defmodule SdmCliTest do
     q = &run(["query" | &1] ++ ["--max-visibility", "internal", "--config", config])
 
     assert {2, _, err} = run(["query"])
-    assert err =~ "query needs one of: find, show, links, entries"
+    assert err =~ "query needs one of: find, show, links, entries, chain"
+    assert {2, _, err} = q.(["chain", "x", "--depth", "21"])
+    assert err =~ "--depth must be from 1 to 20"
+    assert {2, _, err} = q.(["chain", "x", "--direction", "in"])
+    assert err =~ "query chain has no option --direction"
     assert {2, _, err} = q.(["show"])
     assert err =~ "query show needs exactly one ELEMENT"
     assert {2, _, err} = q.(["show", "x", "--limit", "3"])

@@ -119,6 +119,7 @@ defmodule SdmCliHelpTest do
                "       sdm query show ELEMENT [options]\n" <>
                "       sdm query links ELEMENT [options]\n" <>
                "       sdm query entries [options]\n" <>
+               "       sdm query chain ELEMENT [options]\n" <>
                "Run sdm help query for its options.\n"
 
     assert {2, "", err} = run(["frobnicate"])

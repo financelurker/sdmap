@@ -200,6 +200,122 @@ defmodule SdmCore.Query do
     walk(Enum.map(hops, & &1.element), depth + 1, max, dirs, index, by_id, seen, acc ++ hops)
   end
 
+  @typedoc """
+  One step of `chain/4`: how deep, the link followed (a `calls` link or a
+  realization link), the element it came from and the element reached;
+  `seen` if the element was already expanded earlier in the chain (it is
+  then not expanded again), `ends` for a contract that ends the chain
+  (stored `data` and `configuration`).
+  """
+  @type step :: %{
+          depth: pos_integer(),
+          link: Link.t(),
+          via: Element.t(),
+          element: Element.t(),
+          seen: boolean(),
+          ends: boolean()
+        }
+
+  @doc """
+  The chain of interactions from one element, as the specification's
+  "Following a chain" describes it, depth first: from code, its `calls`
+  (in their `order`, then by key) and then the contracts it realizes with
+  role `out` (by link type and key); from a contract, the code that
+  realizes a contract with the same contract id with role `in`, in this
+  map (by link type and key). A `data` or `configuration` contract ends
+  the chain. Each element is expanded once; a later step to it is marked
+  `seen`. Steps deeper than `depth` (default 8) are left out.
+  """
+  @spec chain([Element.t()], [Link.t()], String.t(), keyword()) ::
+          {:ok, Element.t(), page(step())} | {:error, ref_error()}
+  def chain(elements, links, ref, opts) do
+    with {:ok, start} <- resolve(elements, ref) do
+      graph = chain_graph(elements, links)
+      max = Keyword.get(opts, :depth, 8)
+      {steps, _expanded} = expand(start, 1, max, graph, MapSet.new([start.id]))
+      {:ok, start, page(steps, Keyword.get(opts, :limit, 50))}
+    end
+  end
+
+  defp chain_graph(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    present = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
+    role = fn l -> @entry_links |> Map.get(l.type, {nil, nil}) |> elem(1) end
+
+    contracts =
+      Enum.group_by(
+        for(e <- elements, SdmSpec.Contract.concept(e.type) != nil, do: e),
+        &contract_id/1
+      )
+
+    %{
+      by_id: by_id,
+      calls:
+        present
+        |> Enum.filter(&(&1.type == "calls"))
+        |> Enum.group_by(& &1.from)
+        |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, &call_rank(&1, by_id))} end),
+      out:
+        present
+        |> Enum.filter(&(role.(&1) == :out))
+        |> Enum.group_by(& &1.from)
+        |> Map.new(fn {from, ls} ->
+          {from, Enum.sort_by(ls, &{&1.type, by_id[&1.to].key, &1.to})}
+        end),
+      in: present |> Enum.filter(&(role.(&1) == :in)) |> Enum.group_by(& &1.to),
+      contracts: contracts
+    }
+  end
+
+  defp contract_id(element), do: get_in(element.attributes, ["contract", "id"]) || element.id
+
+  defp call_rank(link, by_id) do
+    case Map.get(link.attributes, "order") do
+      n when is_integer(n) -> {0, n, "", link.to}
+      _ -> {1, 0, by_id[link.to].key, link.to}
+    end
+  end
+
+  # The steps below an element, and the elements expanded so far.
+  defp expand(_element, depth, max, _graph, expanded) when depth > max, do: {[], expanded}
+
+  defp expand(element, depth, max, graph, expanded) do
+    next(element, graph)
+    |> Enum.reduce({[], expanded}, fn {link, target}, {acc, expanded} ->
+      ends = SdmSpec.Contract.concept(target.type) in ["data", "configuration"]
+      seen = MapSet.member?(expanded, target.id)
+
+      step = %{depth: depth, link: link, via: element, element: target, seen: seen, ends: ends}
+
+      if seen or ends do
+        {[step | acc], expanded}
+      else
+        {below, expanded} = expand(target, depth + 1, max, graph, MapSet.put(expanded, target.id))
+        {Enum.reverse(below, [step | acc]), expanded}
+      end
+    end)
+    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
+  end
+
+  # What a step leads to from an element: for code, its calls and the
+  # contracts it uses; for a contract, the code that offers a contract of
+  # the same id.
+  defp next(element, graph) do
+    if SdmSpec.Contract.concept(element.type) == nil do
+      for l <- Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []),
+          do: {l, graph.by_id[l.to]}
+    else
+      for c <- Map.get(graph.contracts, contract_id(element), []),
+          l <- Map.get(graph.in, c.id, []),
+          m = graph.by_id[l.from],
+          SdmSpec.Contract.concept(m.type) == nil do
+        {l, m}
+      end
+      |> Enum.uniq_by(fn {l, m} -> {l.type, m.id} end)
+      |> Enum.sort_by(fn {l, m} -> {l.type, m.key, m.id} end)
+    end
+  end
+
   @doc """
   The contracts of the system that behaviour runs through: the operations
   it serves or requests (such as HTTP endpoints), the channels it listens

@@ -74,3 +74,15 @@ $ sdm query find welcome --type method --format json
 
 $ sdm query entries --type scheduled_job --format json
 {"format":"sdm-query/1","map":"Sample app","query":{"command":"entries","limit":50,"max_visibility":"internal","types":["scheduled_job"]},"results":[],"sources":[{"id":"app","snapshot":"(masked)"}],"total":0,"truncated":false}
+
+$ sdm query chain GET /owners/{id}
+exposes	method	org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;	show(long)	5661eb568ccd
+  calls	method	org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;	welcome(long)	9f39f10e2288
+    calls	method	org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;	findById(long)	e4ad4355db60
+      calls	method	org.sdm.sample.owner.OwnerRepository#lambda$findById$0(JLorg/sdm/sample/owner/Owner;)Z	lambda$findById$0(long, Owner)	565830373577
+        calls	method	org.sdm.sample.owner.Owner#id()J	id()	dbc8a4d57072
+    calls	method	org.sdm.sample.owner.OwnerService#lambda$welcome$0(Lorg/sdm/sample/owner/Owner;)Ljava/lang/String;	lambda$welcome$0(Owner)	a18c0475500e
+      calls	method	org.sdm.sample.owner.Owner#name()Ljava/lang/String;	name()	7fea9cea53bd
+
+$ sdm query chain GET /api/owners --depth 2 --format json
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"chain","depth":2,"element":"GET /api/owners","limit":50,"max_visibility":"internal"},"results":[{"depth":1,"element":{"attributes":{"access":["public"],"annotations":[{"type":"org.springframework.web.bind.annotation.GetMapping","values":{"value":["/api/owners","/api/owners/"]}}],"descriptor":"()Ljava/util/List;","parameters":[],"returns":"java.util.List","spring":{"roles":["handler"]}},"id":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02","key":"org.sdm.sample.owner.OwnerApi#list()Ljava/util/List;","layers":["java","spring"],"name":"list()","parent":"ae015cea968722260f4aa8ef1e53025b74bd0f3b5d047b814959ae14d5c38891","source":"app","type":"method","visibility":"internal"},"ends":false,"link":{"attributes":{},"from":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02","to":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85","type":"exposes"},"seen":false,"via":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85"},{"depth":2,"element":{"attributes":{"access":["public"],"annotations":[],"descriptor":"()Ljava/util/List;","parameters":[],"returns":"java.util.List"},"id":"b83a7e8b057ae07ab8bd03dc7ceb6b0683bdbbe9962a5fae32dce8d1807179a0","key":"org.sdm.sample.owner.OwnerService#all()Ljava/util/List;","layers":["java"],"name":"all()","parent":"fb072391836640079dd6f767deeffbbdc6d5061991658dc5245c4fe9726f992a","source":"app","type":"method","visibility":"internal"},"ends":false,"link":{"attributes":{"order":0},"from":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02","to":"b83a7e8b057ae07ab8bd03dc7ceb6b0683bdbbe9962a5fae32dce8d1807179a0","type":"calls"},"seen":false,"via":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":2,"truncated":false}

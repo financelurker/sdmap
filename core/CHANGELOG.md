@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Query.chain/4`: the chain of interactions from a method or a
+  contract, depth first: calls in the order of the code, the contracts the
+  code uses, and across a contract to the code that offers a contract with
+  the same contract id. `data` and `configuration` contracts end a chain;
+  each element is expanded once.
+
 - The build runs an analyzer after those it names in `runs_after/0` while
   they are ready to run; it still runs if they never do.
 
