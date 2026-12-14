@@ -51,7 +51,10 @@
   // Boxes narrower than this on screen are drawn as plain outlines.
   var OUTLINE_PX = 40;
   // Boxes more than this many times as large as the drawn area are cut to it.
-  var HUGE_BOX = 2000;
+  // Deep inside a large component the frames of the outer boxes are about a
+  // thousand times as large as the drawn area; left whole, they stalled the
+  // browser's paint for seconds.
+  var HUGE_BOX = 200;
   var LABEL_PX = 11;
   // The header of a box whose inner diagram shows is left out once its
   // font is this large on screen; the inner diagram's text has taken over.
@@ -558,7 +561,8 @@
     var huge = r[2] > HUGE_BOX * (lv[2] - lv[0]) || r[3] > HUGE_BOX * (lv[3] - lv[1]);
     var pad = huge ? (lv[2] - lv[0]) * 0.02 : Infinity;
     var fx = Math.max(r[0], lv[0] - pad), fy = Math.max(r[1], lv[1] - pad);
-    var fx2 = Math.min(r[0] + r[2], lv[2] + pad), fy2 = Math.min(r[1] + r[3], lv[3] + pad);
+    // A huge box that lies beside the drawn area keeps an empty frame.
+    var fx2 = Math.max(fx, Math.min(r[0] + r[2], lv[2] + pad)), fy2 = Math.max(fy, Math.min(r[1] + r[3], lv[3] + pad));
     var clipped = fx > r[0] || fy > r[1] || fx2 < r[0] + r[2] || fy2 < r[1] + r[3];
     el("rect", {
       x: fx, y: fy, width: fx2 - fx, height: fy2 - fy,

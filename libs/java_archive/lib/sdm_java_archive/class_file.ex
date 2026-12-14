@@ -15,7 +15,14 @@ defmodule SdmJavaArchive.ClassFile do
   the same calls in the order of their first occurrence in the bytecode.
   `sequence` holds the string constants, calls and lambda targets in
   bytecode order, with repeats, up to #{10_000} entries; analyzers use it
-  to pair a call with the constants and method references before it.
+  to pair a call with the constants and method references before it, or
+  let `call_sites/2` do so.
+
+  A class's `signature` holds its generic super class and interfaces, as
+  read by `SdmJavaArchive.Signature` from its `Signature` attribute, such
+  as `org.springframework.data.repository.CrudRepository<com.example.Owner,
+  java.lang.Long>`; it is `nil` for a class without one (or with one that
+  does not follow the grammar).
 
   A method's `property` is set when it is a plain **accessor** of a field
   of its own class, by its bytecode, not its name: an instance method whose
@@ -32,7 +39,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   import Bitwise
 
-  alias SdmJavaArchive.{Descriptor, ModifiedUtf8}
+  alias SdmJavaArchive.{Descriptor, ModifiedUtf8, Signature}
 
   @max_depth 32
   @max_sequence 10_000
@@ -80,6 +87,7 @@ defmodule SdmJavaArchive.ClassFile do
           super: String.t() | nil,
           interfaces: [String.t()],
           source_file: String.t() | nil,
+          signature: Signature.class_signature() | nil,
           annotations: [annotation()],
           fields: [field()],
           methods: [method()],
@@ -131,6 +139,73 @@ defmodule SdmJavaArchive.ClassFile do
   end
 
   def parse(_bytes), do: {:error, :not_a_class_file}
+
+  @typedoc """
+  A call of a method that `call_sites/2` looked for, with the string
+  constants loaded before it.
+  """
+  @type call_site :: %{
+          call: {String.t(), String.t(), String.t()},
+          strings: [String.t()],
+          heuristic: boolean()
+        }
+
+  @doc """
+  The calls in a method's `sequence` of the methods in `targets`, each
+  given as class and method name, in bytecode order, with the string
+  constants loaded before each call: its arguments, as far as they are
+  constants.
+
+  These are the constants after the call before it. If there are none, a
+  constant may still be an argument, with a call in between that computes
+  another argument, as in `send("orders", toJson(order))`. Then the
+  constants before the calls in between are taken (back to the previous
+  call of a target), and the call site is marked `heuristic`, because they
+  may belong to the calls in between.
+
+      iex> method = %{sequence: [
+      ...>   {:string, "sending"}, {:call, {"org.slf4j.Logger", "info", "(Ljava/lang/String;)V"}},
+      ...>   {:string, "orders"}, {:call, {"com.x.Mapper", "json", "(Ljava/lang/Object;)Ljava/lang/String;"}},
+      ...>   {:call, {"org.springframework.kafka.core.KafkaTemplate", "send", "(Ljava/lang/String;Ljava/lang/Object;)V"}}
+      ...> ]}
+      iex> [site] = SdmJavaArchive.ClassFile.call_sites(method, [{"org.springframework.kafka.core.KafkaTemplate", "send"}])
+      iex> {site.strings, site.heuristic}
+      {["orders"], true}
+  """
+  @spec call_sites(%{sequence: [sequence_entry()]}, [{String.t(), String.t()}]) ::
+          [call_site()]
+  def call_sites(%{sequence: sequence}, targets) do
+    targets = MapSet.new(targets)
+
+    {sites, _since} =
+      Enum.reduce(sequence, {[], []}, fn
+        {:call, {class, name, _} = call}, {sites, since} ->
+          if MapSet.member?(targets, {class, name}),
+            do: {[call_site(call, since) | sites], []},
+            else: {sites, [:call | since]}
+
+        {:string, s}, {sites, since} ->
+          {sites, [s | since]}
+
+        {:lambda, _}, acc ->
+          acc
+      end)
+
+    Enum.reverse(sites)
+  end
+
+  # `since` holds the strings and other calls since the previous target
+  # call, last first.
+  defp call_site(call, since) do
+    case Enum.take_while(since, &is_binary/1) do
+      [] ->
+        strings = since |> Enum.drop_while(&(&1 == :call)) |> Enum.take_while(&is_binary/1)
+        %{call: call, strings: Enum.reverse(strings), heuristic: strings != []}
+
+      direct ->
+        %{call: call, strings: Enum.reverse(direct), heuristic: false}
+    end
+  end
 
   ## Constant pool
 
@@ -217,6 +292,7 @@ defmodule SdmJavaArchive.ClassFile do
       super: super,
       interfaces: interfaces,
       source_file: source_file(attrs, pool),
+      signature: signature(attrs, pool),
       annotations: annotations_attr(attrs, pool),
       fields: fields,
       methods: methods,
@@ -341,6 +417,15 @@ defmodule SdmJavaArchive.ClassFile do
   defp source_file(attrs, pool) do
     case Map.fetch(attrs, "SourceFile") do
       {:ok, <<i::16>>} -> utf8(pool, i)
+      _ -> nil
+    end
+  end
+
+  defp signature(attrs, pool) do
+    with {:ok, <<i::16>>} <- Map.fetch(attrs, "Signature"),
+         {:ok, signature} <- Signature.class(utf8(pool, i)) do
+      signature
+    else
       _ -> nil
     end
   end

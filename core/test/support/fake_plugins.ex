@@ -256,3 +256,35 @@ defmodule SdmCore.Test.Auto do
     {:ok, %Contribution{enrichments: enrichments}}
   end
 end
+
+defmodule SdmCore.Test.Afterward do
+  @moduledoc false
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Enrichment}
+
+  @impl true
+  def type, do: "afterward"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  # Before `auto` by type, but runs after it if it runs; `missing` never does.
+  @impl true
+  def runs_after, do: ["auto", "missing"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def applies?(input), do: Enum.any?(input.elements, &String.starts_with?(&1.key, "x."))
+
+  # Records whether `auto` ran before.
+  @impl true
+  def analyze(input) do
+    enrichments =
+      for e <- input.elements,
+          e.type == "class",
+          do: Enrichment.new(e.id, attributes: %{"saw_auto" => e.attributes["auto"] == true})
+
+    {:ok, %Contribution{enrichments: enrichments}}
+  end
+end

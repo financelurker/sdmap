@@ -1,0 +1,231 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.ConfigValues do
+  @moduledoc """
+  The values of a Spring Boot application's configuration files, to
+  resolve `${…}` placeholders and to derive contract addresses and
+  namespaces, following the specification's rules for configuration
+  values (`SdmSpec.ConfigValue`).
+
+  Values are only used during the analysis; what an analyzer records is
+  the part it derives, with where it came from (`t:source/0`), never the
+  value itself.
+
+  ## What is read
+
+  `application.properties` and `application.yml` (or `.yaml`) at the
+  classpath root and in `config/`, and their profile variants
+  (`application-<profile>.*`), as `SdmSpring.Config.config_file/1` finds
+  them. A YAML document that activates a profile
+  (`spring.config.activate.on-profile: <profile>`, or the older
+  `spring.profiles`) belongs to that profile; a document with a profile
+  expression (such as `!dev` or `dev & cloud`) is not used.
+
+  Within a profile, as in Spring Boot, `config/` overrides the classpath
+  root, `.properties` overrides YAML, and a later YAML document overrides
+  an earlier one. A profile's value overrides the `default` one, which
+  holds the files without a profile.
+
+  Never used: the values of secret keys (`SdmSpec.ConfigValue.secret_key?/1`).
+  Environment variables, system properties and command-line arguments are
+  never read: the analysis depends only on the snapshot.
+  """
+
+  alias SdmJavaArchive.Properties
+  alias SdmSpec.ConfigValue
+  alias SdmSpring.{Config, Yaml}
+
+  @max_depth 8
+
+  @typedoc "Where a value came from: its key, file (the entry in the artifact) and profile."
+  @type source :: %{key: String.t(), file: String.t(), profile: String.t()}
+
+  @typedoc """
+  A value for one profile (or several with the same value, then the first
+  of them: `default` first, the others by name), with the sources of the
+  configuration values it was resolved from.
+  """
+  @type candidate :: %{value: String.t(), profile: String.t(), sources: [source()]}
+
+  @typedoc "The configuration of an artifact: per profile, each key's value and file."
+  @opaque t :: %{String.t() => %{String.t() => {String.t(), String.t()}}}
+
+  @doc """
+  Reads the configuration files among `files`, each with its `path`
+  relative to the classpath root, its `entry` in the artifact and its
+  `content`.
+  """
+  @spec read([%{path: String.t(), entry: String.t(), content: binary()}]) :: t()
+  def read(files) do
+    layers =
+      for f <- files,
+          {:ok, file_profile} <- [Config.config_file(f.path)],
+          {profile, rank, entries} <- layers(f, file_profile),
+          do: {profile, rank, f.entry, entries}
+
+    layers
+    |> Enum.sort_by(fn {profile, rank, entry, _} -> {profile, rank, entry} end)
+    |> Enum.reduce(%{}, fn {profile, _rank, entry, entries}, acc ->
+      values =
+        for {key, value} <- entries,
+            value != nil,
+            not ConfigValue.secret_key?(key),
+            into: Map.get(acc, profile, %{}),
+            do: {key, {value, entry}}
+
+      Map.put(acc, profile, values)
+    end)
+  end
+
+  # The entries of a file, by profile, with their precedence within the
+  # profile: location, then format, then YAML document.
+  defp layers(f, file_profile) do
+    location = if String.starts_with?(f.path, "config/"), do: 1, else: 0
+
+    if Path.extname(f.path) == ".properties" do
+      [{file_profile, {location, 1, 0}, Properties.entries(f.content)}]
+    else
+      {entries, _problems} = Yaml.entries(f.content)
+
+      for {doc, doc_entries} <- entries |> Enum.group_by(& &1.document) |> Enum.sort(),
+          pairs = Enum.map(doc_entries, &{&1.key, &1.value}),
+          {:ok, profile} <- [document_profile(pairs, file_profile)],
+          do: {profile, {location, 0, doc}, pairs}
+    end
+  end
+
+  @activation ["spring.config.activate.on-profile", "spring.profiles"]
+
+  defp document_profile(pairs, file_profile) do
+    case for({key, value} <- pairs, key in @activation, do: value) do
+      [] ->
+        {:ok, file_profile}
+
+      [value | _] when file_profile == "default" and is_binary(value) ->
+        if Regex.match?(~r/\A[A-Za-z0-9_.-]+\z/, value), do: {:ok, value}, else: :error
+
+      _ ->
+        :error
+    end
+  end
+
+  @doc """
+  The profiles of the configuration: `default` first, then the others by
+  name.
+  """
+  @spec profiles(t()) :: [String.t()]
+  def profiles(config) do
+    ["default" | config |> Map.keys() |> Enum.reject(&(&1 == "default")) |> Enum.sort()]
+  end
+
+  @doc """
+  The values of `key`, one candidate per distinct value over the profiles.
+  Empty if no profile has a value, or if the key is a secret key.
+  """
+  @spec value(t(), String.t()) :: [candidate()]
+  def value(config, key) do
+    candidates(config, fn profile ->
+      case lookup(config, profile, key) do
+        {:ok, value, source} -> {:ok, value, [source]}
+        :error -> :error
+      end
+    end)
+  end
+
+  @doc ~S"""
+  Resolves the placeholders (`${key}`, `${key:default}`) in `text`, one
+  candidate per distinct result over the profiles. A placeholder without
+  a value takes its default, which may hold placeholders itself, up to a
+  depth of #{8}.
+
+  Returns `{:error, reason}` if no profile resolves every placeholder:
+  `{:unresolved, key}` for a key without value or default (also a secret
+  key), `{:cycle, key}` for a key whose value leads back to it, and
+  `:too_deep`. Text without placeholders is its own and only candidate.
+  """
+  @spec resolve(t(), String.t()) ::
+          {:ok, [candidate()]}
+          | {:error, {:unresolved, String.t()} | {:cycle, String.t()} | :too_deep}
+  def resolve(config, text) do
+    results = for p <- profiles(config), do: {p, resolve_in(config, p, text, [], 0)}
+
+    case candidates(config, fn p -> List.keyfind(results, p, 0) |> elem(1) end) do
+      [] -> results |> hd() |> elem(1)
+      candidates -> {:ok, candidates}
+    end
+  end
+
+  defp candidates(config, fun) do
+    config
+    |> profiles()
+    |> Enum.flat_map(fn profile ->
+      case fun.(profile) do
+        {:ok, value, sources} ->
+          [%{value: value, profile: profile, sources: sort_sources(sources)}]
+
+        _ ->
+          []
+      end
+    end)
+    |> Enum.uniq_by(& &1.value)
+  end
+
+  defp sort_sources(sources),
+    do: sources |> Enum.uniq() |> Enum.sort_by(&{&1.key, &1.file, &1.profile})
+
+  defp lookup(config, profile, key) do
+    with :error <- fetch(config, profile, key) do
+      if profile == "default", do: :error, else: fetch(config, "default", key)
+    end
+  end
+
+  defp fetch(config, profile, key) do
+    case config |> Map.get(profile, %{}) |> Map.fetch(key) do
+      {:ok, {value, file}} -> {:ok, value, %{key: key, file: file, profile: profile}}
+      :error -> :error
+    end
+  end
+
+  defp resolve_in(_config, _profile, _text, _seen, depth) when depth > @max_depth,
+    do: {:error, :too_deep}
+
+  defp resolve_in(config, profile, text, seen, depth) do
+    case Config.next_placeholder(text) do
+      :none ->
+        {:ok, text, []}
+
+      {:ok, before, key, default, after_} ->
+        with {:ok, value, sources} <- placeholder(config, profile, key, default, seen, depth),
+             {:ok, tail, more} <- resolve_in(config, profile, after_, seen, depth) do
+          {:ok, before <> value <> tail, sources ++ more}
+        end
+    end
+  end
+
+  defp placeholder(config, profile, key, default, seen, depth) do
+    cond do
+      key in seen ->
+        {:error, {:cycle, key}}
+
+      ConfigValue.secret_key?(key) ->
+        {:error, {:unresolved, key}}
+
+      true ->
+        config
+        |> lookup(profile, key)
+        |> placeholder_value(config, profile, key, default, seen, depth)
+    end
+  end
+
+  defp placeholder_value({:ok, value, source}, config, profile, key, _default, seen, depth) do
+    with {:ok, resolved, sources} <- resolve_in(config, profile, value, [key | seen], depth + 1),
+         do: {:ok, resolved, [source | sources]}
+  end
+
+  defp placeholder_value(:error, _config, _profile, key, nil, _seen, _depth),
+    do: {:error, {:unresolved, key}}
+
+  defp placeholder_value(:error, config, profile, _key, default, seen, depth),
+    do: resolve_in(config, profile, default, seen, depth + 1)
+end

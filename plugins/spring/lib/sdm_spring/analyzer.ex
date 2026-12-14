@@ -46,7 +46,11 @@ defmodule SdmSpring.Analyzer do
   Contracts (`operation`, `channel`, `dataset`, `trigger`) carry the
   attribute `contract` of the specification (`SdmSpec.Contract`); an
   operation that the artifact both serves and requests under the same
-  namespace is one element.
+  namespace is one element. The namespace of the artifact's own HTTP
+  operations is its application name (`spring.application.name`), read
+  with `SdmSpring.ConfigValues` by the specification's rules for
+  configuration values: one operation per distinct name over the
+  profiles, with the attribute `resolved_from`; no name, no namespace.
     * `component` for each class with a stereotype (a bean), other than
       custom stereotype annotations, with a
       `represents` link to the class; attributes `framework` (`spring`)
@@ -83,7 +87,21 @@ defmodule SdmSpring.Analyzer do
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
-  alias SdmSpring.{Beans, Clients, Config, Java, JaxRs, Messaging, Routes, Sql, War, Web, Yaml}
+
+  alias SdmSpring.{
+    Beans,
+    Clients,
+    Config,
+    ConfigValues,
+    Java,
+    JaxRs,
+    Messaging,
+    Routes,
+    Sql,
+    War,
+    Web,
+    Yaml
+  }
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -248,7 +266,8 @@ defmodule SdmSpring.Analyzer do
 
     classes = Java.classes(java)
     {routes, route_warnings} = routes(java, archive, classes)
-    endpoints = endpoints(java, classes, routes)
+    values = ConfigValues.read(files)
+    endpoints = endpoints(java, classes, routes, provider_namespaces(values))
     {jobs, job_links} = jobs(java, classes)
     {properties, config_links} = config(java, classes, files)
     injects = injects(java, classes)
@@ -561,7 +580,7 @@ defmodule SdmSpring.Analyzer do
 
   # Endpoints of request mappings, and of functional routes, whose
   # `exposes` links are heuristic.
-  defp endpoints(java, classes, routes) do
+  defp endpoints(java, classes, routes, namespaces) do
     mapped =
       for ep <- Web.endpoints(java, classes), into: %{} do
         {{ep.http_method, ep.path}, {ep, Enum.map(ep.handlers, &{&1, %{}})}}
@@ -581,27 +600,57 @@ defmodule SdmSpring.Analyzer do
 
     routed
     |> Enum.sort_by(fn {{http, path}, _} -> {path, http} end)
-    |> Enum.map(fn {_, {ep, handlers}} -> endpoint(java, ep, handlers) end)
+    |> Enum.flat_map(fn {_, {ep, handlers}} ->
+      for ns <- namespaces, do: endpoint(java, ep, handlers, ns)
+    end)
   end
 
-  defp endpoint(java, ep, handlers) do
+  # The namespaces of the artifact's own endpoints: its application name
+  # (`spring.application.name`), one for each distinct value over the
+  # profiles, with where it came from; `nil` if it has none.
+  defp provider_namespaces(values) do
+    candidates =
+      case ConfigValues.resolve(values, "${spring.application.name}") do
+        {:ok, candidates} -> candidates
+        {:error, _} -> []
+      end
+
+    namespaces =
+      for c <- candidates,
+          ns = Contract.namespace(String.trim(c.value)),
+          ns != nil,
+          uniq: true,
+          do: {ns, resolved_from("namespace", c.sources)}
+
+    if namespaces == [], do: [{nil, nil}], else: Enum.uniq_by(namespaces, &elem(&1, 0))
+  end
+
+  defp resolved_from(part, sources) do
+    sources
+    |> Enum.map(&%{"part" => part, "key" => &1.key, "file" => &1.file, "profile" => &1.profile})
+    |> Enum.sort_by(&{&1["part"], &1["key"], &1["file"], &1["profile"]})
+  end
+
+  defp endpoint(java, ep, handlers, {namespace, resolved_from}) do
     address = Contract.http_address(ep.http_method, ep.path)
 
     element =
-      Element.new("operation", java.artifact.source, Contract.key("http", nil, address),
+      Element.new("operation", java.artifact.source, Contract.key("http", namespace, address),
         name: ep.http_method <> " " <> ep.path,
         parent: java.artifact.id,
         layers: ["spring"],
-        attributes: %{
-          "contract" => Contract.attribute("call", "http", nil, address),
-          "http" =>
-            compact(%{
-              "method" => ep.http_method,
-              "path" => ep.path,
-              "produces" => ep.produces,
-              "consumes" => ep.consumes
-            })
-        }
+        attributes:
+          compact(%{
+            "contract" => Contract.attribute("call", "http", namespace, address),
+            "resolved_from" => resolved_from,
+            "http" =>
+              compact(%{
+                "method" => ep.http_method,
+                "path" => ep.path,
+                "produces" => ep.produces,
+                "consumes" => ep.consumes
+              })
+          })
       )
 
     links =
