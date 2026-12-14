@@ -93,11 +93,14 @@ function renderProblems(limit) {
 
   // Edges and selection lines are cut to the drawn area, the screen plus
   // half its size on every side (OVERSCAN in uml.js). A dashed line far
-  // longer than that makes the browser draw every dash and freeze.
+  // longer than that makes the browser draw every dash and freeze. Firefox
+  // counts the stroke and the arrow heads into a line's bounding box,
+  // Chromium only its points, hence the margin of a few pixels.
   const stage = svg.parentNode.getBoundingClientRect();
+  const m = 8;
   const area = {
-    left: stage.left - stage.width / 2 - 2, right: stage.right + stage.width / 2 + 2,
-    top: stage.top - stage.height / 2 - 2, bottom: stage.bottom + stage.height / 2 + 2
+    left: stage.left - stage.width / 2 - m, right: stage.right + stage.width / 2 + m,
+    top: stage.top - stage.height / 2 - m, bottom: stage.bottom + stage.height / 2 + m
   };
   for (const line of svg.querySelectorAll("polyline.edge, line.xref")) {
     const r = line.getBoundingClientRect();
