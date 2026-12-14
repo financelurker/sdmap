@@ -9,6 +9,7 @@ defmodule SdmCli do
       sdm build   [--config FILE] [--verbose] [--no-cache]
       sdm run     [--config FILE] [--verbose] [--no-cache]
       sdm clean   [--config FILE]
+      sdm query find TERM | show ELEMENT | links ELEMENT | entries [options]
       sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]
                   [--config FILE] [--verbose] [--no-cache]
       sdm diagnose map [--config FILE] [--output PATH] [--seed N]...
@@ -37,6 +38,11 @@ defmodule SdmCli do
   (only those with SDM's marker file), the map cache and the snapshot,
   including the entries of frozen sources. It prints what it removed. The
   sources themselves are never touched.
+
+  `query` answers small questions about the built map, read only from the
+  map cache, without analyzing: `find` elements by name or key, `show` one
+  element, follow its `links`, list the `entries` (endpoints, jobs,
+  channels, remote endpoints). See `SdmCli.Query`.
 
   `diagram sequence` builds the map from the snapshot like `build`,
   offline, but writes no outputs: it prints the Mermaid sequence diagram of
@@ -97,6 +103,15 @@ defmodule SdmCli do
                                               acquire, then build
     sdm clean   [--config FILE]               remove the outputs, the map cache and
                                               the snapshot
+    sdm query find TERM [--type T]... [--limit N]
+                                              elements whose name or key contains TERM
+    sdm query show ELEMENT                    one element: attributes, parents, links
+    sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
+                                              elements linked to ELEMENT
+    sdm query entries [--type T]... [--limit N]
+                                              endpoints, jobs, channels, remote endpoints
+                     query options: [--format text|json] [--max-visibility LEVEL]
+                     [--config FILE]; reads only the map that build or run cached
     sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE]
                      [--verbose] [--no-cache]
                                               print the Mermaid sequence diagram of an
@@ -116,7 +131,7 @@ defmodule SdmCli do
 
   @doc "The commands of the CLI, in the order of the usage text."
   @spec commands() :: [String.t()]
-  def commands, do: ~w(acquire build run clean diagram diagnose update version help)
+  def commands, do: ~w(acquire build run clean query diagram diagnose update version help)
 
   @update_hint """
   sdm update does nothing in this installation. It is a command of the Bash
@@ -143,6 +158,10 @@ defmodule SdmCli do
       {:ok, {"diagram", kind, entry}, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
         diagram(kind, entry, opts)
+
+      {:ok, {"query", query}} ->
+        Logger.configure(level: :warning)
+        SdmCli.Query.run(query, plugins(), &print/1)
 
       {:ok, {"diagnose", "map"}, opts} ->
         Logger.configure(level: :warning)
@@ -210,6 +229,16 @@ defmodule SdmCli do
 
       {_opts, _args, []} ->
         {:error, "diagnose needs exactly one thing to diagnose: map"}
+    end
+  end
+
+  defp parse(["query" | rest]) do
+    case OptionParser.parse(rest, strict: SdmCli.Query.options()) do
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown or invalid option #{option}"}
+
+      {opts, args, []} ->
+        with {:ok, query} <- SdmCli.Query.check(opts, args), do: {:ok, {"query", query}}
     end
   end
 

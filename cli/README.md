@@ -47,6 +47,14 @@ sdm run     [--config FILE] [--verbose]   acquire, then build
                                           (build and run: [--no-cache])
 sdm clean   [--config FILE]               remove the outputs, the map cache and
                                           the snapshot
+sdm query find TERM [--type T]... [--limit N]
+                                          elements whose name or key contains TERM
+sdm query show ELEMENT                    one element: attributes, parents, links
+sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
+                                          elements linked to ELEMENT
+sdm query entries [--type T]... [--limit N]
+                                          endpoints, jobs, channels, remote endpoints
+                 query options: [--format text|json] [--max-visibility LEVEL] [--config FILE]
 sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose] [--no-cache]
                                           print the Mermaid sequence diagram of an
                                           entry point (endpoint, job) or a method
@@ -87,6 +95,47 @@ and blobs, including those of `frozen` sources, which the next acquire then
 reads anew. Folders that become empty are
 removed up to the folder of the configuration; the sources themselves are
 never touched. It prints what it removed.
+
+`query` answers small questions about the built map, for people and for
+coding agents that should not read a whole map. It reads the map **only
+from the map cache** and never analyzes: if `build` or `run` has not built
+the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
+
+- `find TERM`: elements whose key or name contains `TERM`, ignoring case;
+  exact matches first, then those that start with it, then the rest.
+- `show ELEMENT`: one element with its attributes, its parents and the
+  number of its links by type.
+- `links ELEMENT`: the elements reached over links, breadth first, up to
+  `--depth` steps (1 to 5, default 1); `--direction out` (default) follows
+  links from the element, `in` links to it, `both` either way.
+- `entries`: the HTTP endpoints, scheduled jobs and message channels the
+  system offers and the remote endpoints it requests, each with the methods
+  that realize it.
+
+`ELEMENT` is an id, a unique id prefix of at least 8 digits, `TYPE:KEY`
+(`class:com.example.Foo`), a key or a name. A Spring bean and its class
+share their key; such a reference is ambiguous and the candidates are
+listed (`[ambiguous_element]`, exit code 2). `--type` (repeatable) keeps
+element types for `find` and `entries` and link types for `links`.
+`--limit` (1 to 1000, default 50) cuts the list. `--max-visibility` works
+as for `diagram sequence`: by default only the least restrictive level.
+
+`--format text` (default) prints one line per element with tab-separated
+columns (type, key, name, the first 12 digits of the id) and, if the list
+was cut, a last line starting with `#`. Text from the map comes from the
+analyzed code: control characters are written as `\u{…}` escapes and
+values longer than 200 characters are cut. `--format json` prints one
+canonical JSON document:
+
+```json
+{"format": "sdm-query/1", "map": "…", "sources": [{"id": "…", "snapshot": "…"}],
+ "query": {…}, "results": […], "total": 120, "truncated": true}
+```
+
+Elements in it have the form of the map schema; `sources` says which
+snapshot the answer comes from. The same map and arguments give the same
+bytes. See [`golden/sample-app.queries.txt`](test/golden/sample-app.queries.txt)
+for examples.
 
 `diagram sequence` builds the map from the snapshot like `build`, offline,
 writes no outputs, and prints the Mermaid sequence diagram of one entry point

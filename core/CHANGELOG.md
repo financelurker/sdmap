@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Query`: `find`, `show`, `links` and `entries` on a filtered map,
+  sorted by stable keys and cut to a limit; elements are named by id, id
+  prefix, `TYPE:KEY`, key or name. `SdmCore.Build.map/3` takes
+  `cache: :only`, which reads the map only from the cache and returns the
+  error `no_map` otherwise.
+
 - Map cache (`SdmCore.MapCache`): the build keeps what the analyzers found
   in the configured `cache` directory (default `sdm/cache`), keyed by a
   digest of the snapshot without retrieval times, the configuration the
