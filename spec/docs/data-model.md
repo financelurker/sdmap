@@ -83,6 +83,7 @@ leads in a circle.
 | `channel` | A contract of the concept `message`: a channel of a messaging system, such as a Kafka topic or a JMS queue | `artifact` |
 | `dataset` | A contract of the concept `data`: stored data, such as a database table | `artifact` |
 | `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule | `artifact` |
+| `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
 
 The attributes of each type are specified together with the first analyzer
 that produces them; see [Attributes of Java elements](#attributes-of-java-elements)
@@ -145,7 +146,8 @@ the attributes naming files give the full path inside the artifact.
 | Type | Key | Attributes |
 |---|---|---|
 | `operation` (technology `http`) | see [contract keys](#contract-elements) | `contract`; `http`: `method`, `path` (as written, such as `/owners/{id}`), `produces`, `consumes`, and for a requested endpoint `service` (as written in the code). The method `ANY` stands for a mapping without HTTP method |
-| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`). Values are never recorded (see [Configuration values](#configuration-values)). |
+| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`), `required` (the profiles in which the key is [required from the environment](#requirements-on-the-environment), sorted), `secret` (`true` for a secret key and for a key that a secret key's value delegates to), `packaged_default` (`true` for a secret key whose value delegates to placeholders with a default). Values are never recorded (see [Configuration values](#configuration-values)). |
+| `config_source` (technology `env`, `jvm_property`, `argument` or `file`) | see [contract keys](#contract-elements) | `contract`; `env`, `jvm_property`, `argument`: `name`; `file`: `path`, `config_tree` (`true` for a directory of files, one per key); `secret` (`true` if a secret key requires or binds it) |
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema_files` (every schema file that creates the table, sorted), and from the first of them `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
 | `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name` |
 | `trigger` (technology `schedule`) | see [contract keys](#contract-elements) | `contract`; `schedule`: `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
@@ -226,6 +228,9 @@ these.
 | `reads` | method → `dataset` it reads (realization, role `in`) |
 | `writes` | method → `dataset` it writes (realization, role `out`) |
 | `handles` | method → `trigger` that starts it (realization, role `in`) |
+| `requires` | method, class or `config_property` → `config_source` it needs a value from (realization, role `out`) |
+| `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
+| `binds` | `config_property` → `config_source` that the framework can bind the key from |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 
 There is at most one link of a type between two elements.
@@ -263,6 +268,7 @@ need nothing in this specification beyond the technology they use.
 | `message` | a one-way message, to any number of receivers | no | `channel` | `publishes` | `listens` |
 | `data` | stored data, shared through reading and writing | no | `dataset` | `writes` | `reads` |
 | `trigger` | something outside the code starts it, such as a user or a clock | no | `trigger` | (the actor) | `handles` |
+| `configuration` | the environment gives the code a value it needs | no | `config_source` | `requires` | `provides` |
 
 An element of a contract type is a **contract**. The links in the last two
 columns are the **realization** links: each leads from code (usually a
@@ -331,6 +337,43 @@ holds secrets. Analyzers therefore follow these rules:
 
 `SdmSpec.ConfigValue` implements rules 2 and 4.
 
+### Requirements on the environment
+
+An artifact needs some configuration values from the environment it runs
+in. Its **required interface** is the set of `config_source` contracts
+that it `requires`: environment variables, system properties, command-line
+arguments and files. A runtime environment (such as a container
+definition) `provides` them; equal contract ids meet, as for every
+contract. The namespace of a `config_source` is the application the
+environment serves (for Spring, `spring.application.name`), or `null`.
+
+Analyzers derive requirements from the packaged configuration and the
+code, by the rules for configuration values, and never record a value:
+
+1. A key is **required** in a profile if something reads it (code, or a
+   placeholder in a configuration value that the profile uses) without a
+   default, and neither the profile nor `default` gives it a value. Its
+   `config_property` lists the profile in `required`.
+2. A required key `requires` the environment variable that the framework
+   binds it from, and `binds` every source the framework can bind it
+   from (for Spring: the environment variable, the system property and
+   the command-line argument).
+3. A **secret key** is recorded with `secret: true`, never with its value.
+   If its value consists only of placeholders (such as `${DB_PASSWORD}`),
+   the analyzer reads only the placeholder names: the key `binds` the
+   environment variables of those names, the names are keys of their own
+   (with `secret: true`), and they are required unless a placeholder has a
+   default. A default makes the secret key `packaged_default: true`; the
+   default itself is never read. A secret key whose value has any other
+   text is a packaged secret: it is not required, and the analyzer reports
+   a warning with the key and file, never the value.
+4. Files the application loads from outside the artifact are `file`
+   contracts. A `requires` link to an optional file carries the attribute
+   `optional: true`.
+5. Code that reads an environment variable or a system property itself
+   `requires` it; such links are found in the bytecode and carry
+   `heuristic: true`, and `optional: true` if the code gives a default.
+
 ### Following a chain
 
 A chain of interactions is followed like this:
@@ -341,7 +384,8 @@ A chain of interactions is followed like this:
    `in` that leads to a contract with the same contract id, and go on
    there.
 4. A `call` returns along the same way; a `message` does not (an answer is
-   a message on a channel of its own); a `data` contract ends the chain.
+   a message on a channel of its own); a `data` or `configuration`
+   contract ends the chain.
 5. A `trigger` starts a chain.
 
 ## Representation and views

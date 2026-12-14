@@ -28,8 +28,11 @@ defmodule SdmSpring.ConfigValues do
   holds the files without a profile.
 
   Never used: the values of secret keys (`SdmSpec.ConfigValue.secret_key?/1`).
-  Environment variables, system properties and command-line arguments are
-  never read: the analysis depends only on the snapshot.
+  Of those, only their shape is kept (`secret/3`): whether the value is
+  made only of placeholders, with their names and whether one has a
+  default, or holds other text. Environment variables, system properties
+  and command-line arguments are never read: the analysis depends only on
+  the snapshot.
   """
 
   alias SdmJavaArchive.Properties
@@ -48,8 +51,20 @@ defmodule SdmSpring.ConfigValues do
   """
   @type candidate :: %{value: String.t(), profile: String.t(), sources: [source()]}
 
-  @typedoc "The configuration of an artifact: per profile, each key's value and file."
-  @opaque t :: %{String.t() => %{String.t() => {String.t(), String.t()}}}
+  @typedoc """
+  The shape of a secret key's value: empty, only placeholders (their
+  names, and whether one has a default), or other text.
+  """
+  @type secret :: :empty | {:placeholders, [String.t()], boolean()} | :literal
+
+  @typedoc """
+  The configuration of an artifact: per profile, each key's value and
+  file, and each secret key's shape and file.
+  """
+  @opaque t :: %{
+            values: %{String.t() => %{String.t() => {String.t(), String.t()}}},
+            secrets: %{String.t() => %{String.t() => {secret(), String.t()}}}
+          }
 
   @doc """
   Reads the configuration files among `files`, each with its `path`
@@ -66,16 +81,49 @@ defmodule SdmSpring.ConfigValues do
 
     layers
     |> Enum.sort_by(fn {profile, rank, entry, _} -> {profile, rank, entry} end)
-    |> Enum.reduce(%{}, fn {profile, _rank, entry, entries}, acc ->
+    |> Enum.reduce(%{values: %{}, secrets: %{}}, fn {profile, _rank, entry, entries}, acc ->
+      {secret, plain} =
+        entries
+        |> Enum.filter(fn {_key, value} -> is_binary(value) end)
+        |> Enum.split_with(fn {key, _} -> ConfigValue.secret_key?(key) end)
+
       values =
-        for {key, value} <- entries,
-            value != nil,
-            not ConfigValue.secret_key?(key),
-            into: Map.get(acc, profile, %{}),
+        for {key, value} <- plain,
+            into: profile_map(acc.values, profile),
             do: {key, {value, entry}}
 
-      Map.put(acc, profile, values)
+      secrets =
+        for {key, value} <- secret,
+            into: profile_map(acc.secrets, profile),
+            do: {key, {secret_shape(value), entry}}
+
+      %{
+        values: Map.put(acc.values, profile, values),
+        secrets: Map.put(acc.secrets, profile, secrets)
+      }
     end)
+  end
+
+  defp profile_map(maps, profile), do: Map.get(maps, profile, %{})
+
+  # Only the placeholder names of a secret value are read, and whether one
+  # has a default; never its text or the default itself.
+  defp secret_shape(value) do
+    if String.trim(value) == "", do: :empty, else: placeholders_only(value, [], false)
+  end
+
+  defp placeholders_only(text, names, default?) do
+    case Config.next_placeholder(text) do
+      {:ok, before, name, default, after_} ->
+        if String.trim(before) == "" and name != "",
+          do: placeholders_only(after_, [name | names], default? or default != nil),
+          else: :literal
+
+      :none ->
+        if String.trim(text) == "" and names != [],
+          do: {:placeholders, names |> Enum.uniq() |> Enum.sort(), default?},
+          else: :literal
+    end
   end
 
   # The entries of a file, by profile, with their precedence within the
@@ -116,7 +164,74 @@ defmodule SdmSpring.ConfigValues do
   """
   @spec profiles(t()) :: [String.t()]
   def profiles(config) do
-    ["default" | config |> Map.keys() |> Enum.reject(&(&1 == "default")) |> Enum.sort()]
+    others = Map.keys(config.values) ++ Map.keys(config.secrets)
+    ["default" | others |> Enum.uniq() |> Enum.reject(&(&1 == "default")) |> Enum.sort()]
+  end
+
+  @doc """
+  The shape of the secret key `key`'s value in `profile` (or `default`),
+  with the file that gives it, or `:error` if neither gives it. Only the
+  shape is kept, never the value.
+  """
+  @spec secret(t(), String.t(), String.t()) :: {:ok, secret(), String.t()} | :error
+  def secret(config, profile, key) do
+    with :error <- fetch_secret(config, profile, key) do
+      if profile == "default", do: :error, else: fetch_secret(config, "default", key)
+    end
+  end
+
+  defp fetch_secret(config, profile, key) do
+    case config.secrets |> Map.get(profile, %{}) |> Map.fetch(key) do
+      {:ok, {shape, file}} -> {:ok, shape, file}
+      :error -> :error
+    end
+  end
+
+  @doc """
+  The secret keys of the configuration, sorted, each with its profiles'
+  shapes and files: `{key, profile, shape, file}`.
+  """
+  @spec secrets(t()) :: [{String.t(), String.t(), secret(), String.t()}]
+  def secrets(config) do
+    entries =
+      for {profile, keys} <- config.secrets,
+          {key, {shape, file}} <- keys,
+          do: {key, profile, shape, file}
+
+    Enum.sort(entries)
+  end
+
+  @doc """
+  The keys with a value in `profile` or `default`, each with its value,
+  sorted by key: what a profile uses. Secret keys are not among them.
+  """
+  @spec effective(t(), String.t()) :: [{String.t(), String.t()}]
+  def effective(config, profile) do
+    default = Map.get(config.values, "default", %{})
+    own = if profile == "default", do: %{}, else: Map.get(config.values, profile, %{})
+
+    default
+    |> Map.merge(own)
+    |> Enum.map(fn {key, {value, _file}} -> {key, value} end)
+    |> Enum.sort()
+  end
+
+  @doc """
+  Whether `key` has a value (not a secret key) in `profile` or `default`.
+  """
+  @spec value?(t(), String.t(), String.t()) :: boolean()
+  def value?(config, profile, key), do: lookup(config, profile, key) != :error
+
+  @doc """
+  The value of `key` in `profile` or `default`, for the analysis only.
+  Secret keys have none.
+  """
+  @spec lookup_value(t(), String.t(), String.t()) :: {:ok, String.t()} | :error
+  def lookup_value(config, profile, key) do
+    case lookup(config, profile, key) do
+      {:ok, value, _source} -> {:ok, value}
+      :error -> :error
+    end
   end
 
   @doc """
@@ -192,7 +307,7 @@ defmodule SdmSpring.ConfigValues do
   end
 
   defp fetch(config, profile, key) do
-    case config |> Map.get(profile, %{}) |> Map.fetch(key) do
+    case config.values |> Map.get(profile, %{}) |> Map.fetch(key) do
       {:ok, {value, file}} -> {:ok, value, %{key: key, file: file, profile: profile}}
       :error -> :error
     end

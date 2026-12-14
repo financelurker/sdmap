@@ -46,7 +46,21 @@ defmodule SdmCliTest do
     path
   end
 
+  # The sample app packages a fake database password on purpose, which the
+  # spring analyzer reports on every build; `run_raw/1` keeps that warning.
   defp run(args) do
+    {code, stdout, stderr} = run_raw(args)
+
+    stderr =
+      stderr
+      |> String.split("\n", trim: true)
+      |> Enum.reject(&String.contains?(&1, "[packaged_secret]"))
+      |> Enum.map_join(&(&1 <> "\n"))
+
+    {code, stdout, stderr}
+  end
+
+  defp run_raw(args) do
     parent = self()
 
     stderr =
@@ -89,8 +103,10 @@ defmodule SdmCliTest do
     config = setup_project(dir)
     assert {0, out, ""} = run(["acquire", "--config", config])
     assert out =~ "acquired 1 source(s)"
-    assert {0, out, ""} = run(["build", "--config", config])
+    assert {0, out, err} = run_raw(["build", "--config", config, "--no-cache"])
     assert out =~ ~s(built map "Sample app")
+    assert err =~ "the secret key spring.datasource.password has a value packaged in the artifact"
+    refute err =~ "not-a-real-secret"
 
     assert File.exists?(Path.join(dir, "sdm/map/index.html"))
     assert File.read!(Path.join(dir, "sdm/mermaid/README.md")) =~ "```mermaid\n"

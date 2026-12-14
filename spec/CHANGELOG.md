@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Requirements on the environment: the concept `configuration` with the
+  contract type `config_source` and the technologies `env`,
+  `jvm_property`, `argument` and `file`; the realization links `requires`
+  (role `out`) and `provides` (role `in`); the link `binds` from a
+  `config_property` to the sources it can be bound from; the
+  `config_property` attributes `required`, `secret` and
+  `packaged_default`. The schema and `SdmSpec.Contract` know them, and
+  `SdmSpec.Rules` checks `binds` links.
+
 - Technology `kafka`: the namespace is the cluster, the sorted host names
   of its bootstrap servers; the address is the topic after placeholders
   are resolved.

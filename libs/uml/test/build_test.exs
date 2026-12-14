@@ -265,6 +265,43 @@ defmodule SdmUml.BuildTest do
     assert names(find(database, "two.sql").children) == ["u"]
   end
 
+  test "the environment is the required interface of the artifact's config sources" do
+    a = element("artifact", "a.jar")
+
+    env =
+      element("config_source", "env shop DB_PASSWORD",
+        name: "env DB_PASSWORD",
+        parent: a.id,
+        attributes: %{"secret" => true}
+      )
+
+    tree =
+      element("config_source", "file shop /etc/secrets/",
+        name: "file /etc/secrets/",
+        parent: a.id,
+        attributes: %{"file" => %{"path" => "/etc/secrets/", "config_tree" => true}}
+      )
+
+    key =
+      element("config_property", "DB_PASSWORD",
+        parent: a.id,
+        attributes: %{"required" => ["default"], "secret" => true}
+      )
+
+    [root] = Build.build([tree, a, env, key], [])
+
+    assert %Node{kind: :interface, port: :required, attributes: members} =
+             find(root, "Environment")
+
+    assert Enum.map(members, &{&1.name, &1.properties}) == [
+             {"env DB_PASSWORD", ["secret"]},
+             {"file /etc/secrets/", ["config tree"]}
+           ]
+
+    assert [%{properties: ["required in default", "secret"]}] =
+             find(root, "Configuration").attributes
+  end
+
   describe "packages and folders" do
     setup do
       artifact = element("artifact", "a.jar")

@@ -13,6 +13,7 @@ defmodule SdmSpring.AnalyzerTest do
 
   doctest SdmSpring.Config
   doctest SdmSpring.Web
+  doctest SdmSpring.Environment
 
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
@@ -139,6 +140,96 @@ defmodule SdmSpring.AnalyzerTest do
                &(&1.code == :unresolved_placeholder and
                    &1.message =~ "no value or default for topics.orders")
              )
+
+      # The topic's key is then required from the environment.
+      orders =
+        Enum.find(c.elements, &(&1.type == "config_property" and &1.key == "topics.orders"))
+
+      assert orders.attributes["required"] == ["default"]
+      assert Enum.any?(c.elements, &(&1.key == "env shop TOPICS_ORDERS"))
+    end
+  end
+
+  describe "requirements of the shop app on its environment" do
+    setup do
+      c = analyze(input(shop(), shop_elements()))
+      names = Map.new(shop_elements() ++ c.elements, &{&1.id, &1.key})
+
+      links =
+        for l <- c.links, l.type in ["requires", "binds"], into: MapSet.new() do
+          from = names[l.from] |> String.split(".") |> List.last()
+          {l.type, from, names[l.to], l.attributes}
+        end
+
+      properties =
+        for e <- c.elements, e.type == "config_property", into: %{}, do: {e.key, e.attributes}
+
+      %{c: c, links: links, properties: properties}
+    end
+
+    test "keys read without value or default are required, with every way in", ctx do
+      for key <- ["shipping.carrier", "mail.host", "DB_HOST", "SHOP_HOME"] do
+        assert ctx.properties[key]["required"] == ["default", "local"], key
+      end
+
+      refute Map.has_key?(ctx.properties["shipping.retries"], "required")
+      refute Map.has_key?(ctx.properties["mail.port"], "required")
+
+      assert {"requires", "carrier", "env shop SHIPPING_CARRIER", %{}} in ctx.links
+      assert {"binds", "carrier", "env shop SHIPPING_CARRIER", %{}} in ctx.links
+      assert {"binds", "carrier", "jvm_property shop shipping.carrier", %{}} in ctx.links
+      assert {"binds", "carrier", "argument shop shipping.carrier", %{}} in ctx.links
+    end
+
+    test "a secret delegated to placeholders shows their names, never a value", ctx do
+      assert ctx.properties["mail.password"]["secret"]
+
+      assert ctx.properties["MAIL_PASSWORD"] == %{
+               "required" => ["default", "local"],
+               "secret" => true
+             }
+
+      assert {"binds", "password", "env shop MAIL_PASSWORD", %{}} in ctx.links
+      assert {"requires", "MAIL_PASSWORD", "env shop MAIL_PASSWORD", %{}} in ctx.links
+
+      # A default only says that there is one.
+      assert ctx.properties["cache.secret"]["packaged_default"]
+      assert ctx.properties["CACHE_SECRET"] == %{"secret" => true}
+      assert {"binds", "secret", "env shop CACHE_SECRET", %{}} in ctx.links
+      refute canonical(ctx.c) =~ "fake-"
+
+      source = Enum.find(ctx.c.elements, &(&1.key == "env shop MAIL_PASSWORD"))
+      assert source.attributes["secret"]
+      assert source.attributes["contract"]["concept"] == "configuration"
+      assert source.attributes["env"] == %{"name" => "MAIL_PASSWORD"}
+    end
+
+    test "packaged secrets are reported by key and file", ctx do
+      messages = for d <- ctx.c.diagnostics, d.code == :packaged_secret, do: d.message
+
+      assert messages == [
+               "the secret key api.token has a value packaged in the artifact",
+               "the secret key spring.datasource.password has a value packaged in the artifact"
+             ]
+    end
+
+    test "files loaded from outside the artifact", ctx do
+      assert {"requires", "import", "file shop /etc/shop/extra.yml", %{}} in ctx.links
+      assert {"requires", "import", "file shop /etc/secrets/", %{"optional" => true}} in ctx.links
+
+      assert {"requires", "ShippingSettings", "file shop ${SHOP_HOME}/shipping.properties",
+              %{"optional" => true}} in ctx.links
+
+      tree = Enum.find(ctx.c.elements, &(&1.key == "file shop /etc/secrets/"))
+      assert tree.attributes["file"] == %{"path" => "/etc/secrets/", "config_tree" => true}
+    end
+
+    test "direct reads of environment variables and system properties", ctx do
+      assert {"requires", "ShippingSettings#region()Ljava/lang/String;", "env shop SHOP_REGION",
+              %{"heuristic" => true}} in ctx.links
+
+      assert {"requires", "ShippingSettings#debug()Ljava/lang/String;",
+              "jvm_property shop shop.debug", %{"heuristic" => true, "optional" => true}} in ctx.links
     end
   end
 
@@ -496,8 +587,14 @@ defmodule SdmSpring.AnalyzerTest do
     assert Map.keys(properties) |> Enum.sort() == ["secret.token", "server.port"]
     refute canonical(c) =~ "s3cr3t"
 
-    assert [%{code: :skipped_yaml_line, severity: :warning, location: location}] = c.diagnostics
+    assert [
+             %{code: :skipped_yaml_line, severity: :warning, location: location},
+             %{code: :packaged_secret, message: secret_message}
+           ] = c.diagnostics
+
     assert location["entry"] == "BOOT-INF/classes/application.yml"
+    assert secret_message =~ "secret.token"
+    refute secret_message =~ "s3cr3t"
   end
 
   test "inherits mappings from interfaces and super classes" do
@@ -688,7 +785,14 @@ defmodule SdmSpring.AnalyzerTest do
     [summary] = for x <- c.enrichments, n[x.element] == "artifact", do: x
     assert summary.attributes == %{"spring" => %{"libraries" => 0, "classes" => 7}}
     assert summary.layers == []
-    assert c.diagnostics == []
+
+    # The sample app packages a database password.
+    assert [%{code: :packaged_secret, message: message, location: location}] = c.diagnostics
+
+    assert message ==
+             "the secret key spring.datasource.password has a value packaged in the artifact"
+
+    assert location["entry"] == "BOOT-INF/classes/application.properties"
   end
 
   test "warns when Spring is bundled but the artifact has no beans of its own" do
@@ -711,7 +815,7 @@ defmodule SdmSpring.AnalyzerTest do
     c = analyze(input(fixture(), [spring | elements]))
 
     assert [%{code: :no_own_spring_beans, severity: :warning, message: message}] =
-             c.diagnostics
+             Enum.reject(c.diagnostics, &(&1.code == :packaged_secret))
 
     assert message =~ "bundles 1 Spring libraries"
     assert message =~ "(of its own group: greeting-lib 1.0.0)"
@@ -721,7 +825,7 @@ defmodule SdmSpring.AnalyzerTest do
 
     # Without Spring libraries, nothing is said about Spring.
     c = analyze(input(fixture(), elements))
-    assert c.diagnostics == []
+    refute Enum.any?(c.diagnostics, &(&1.code == :no_own_spring_beans))
   end
 
   test "the result does not depend on the order of the input elements" do

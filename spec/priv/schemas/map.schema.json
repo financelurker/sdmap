@@ -71,7 +71,8 @@
             "operation",
             "channel",
             "dataset",
-            "trigger"
+            "trigger",
+            "config_source"
           ]
         },
         "key": {"$ref": "#/$defs/text"},
@@ -89,7 +90,7 @@
         "attributes": {"$ref": "#/$defs/attributes"}
       },
       "if": {
-        "properties": {"type": {"enum": ["operation", "channel", "dataset", "trigger"]}}
+        "properties": {"type": {"enum": ["operation", "channel", "dataset", "trigger", "config_source"]}}
       },
       "then": {
         "properties": {
@@ -108,7 +109,7 @@
       "required": ["concept", "technology", "namespace", "address", "id"],
       "additionalProperties": false,
       "properties": {
-        "concept": {"enum": ["call", "message", "data", "trigger"]},
+        "concept": {"enum": ["call", "message", "data", "trigger", "configuration"]},
         "technology": {"$ref": "#/$defs/name"},
         "namespace": {
           "oneOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]
@@ -137,7 +138,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles"]
+          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},

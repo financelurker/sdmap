@@ -106,6 +106,34 @@ defmodule SdmSpring.ConfigValuesTest do
              {:error, {:unresolved, "db.password"}}
   end
 
+  test "keeps only the shape of a secret value: its placeholder names, a default, or other text" do
+    config =
+      read([
+        {"application.properties",
+         "a.password=${DB_PASSWORD}\nb.secret= ${X} ${Y:fallback} \nc.token=t0k3n\n" <>
+           "d.key=jdbc:${HOST}\ne.password=\n"},
+        {"application-dev.properties", "a.password=${DEV_PASSWORD}\n"}
+      ])
+
+    assert ConfigValues.secret(config, "default", "a.password") ==
+             {:ok, {:placeholders, ["DB_PASSWORD"], false}, "B/application.properties"}
+
+    assert {:ok, {:placeholders, ["DEV_PASSWORD"], false}, _} =
+             ConfigValues.secret(config, "dev", "a.password")
+
+    assert {:ok, {:placeholders, ["X", "Y"], true}, _} =
+             ConfigValues.secret(config, "dev", "b.secret")
+
+    assert {:ok, :literal, _} = ConfigValues.secret(config, "default", "c.token")
+    assert {:ok, :literal, _} = ConfigValues.secret(config, "default", "d.key")
+    assert {:ok, :empty, _} = ConfigValues.secret(config, "default", "e.password")
+    assert ConfigValues.secret(config, "default", "f.password") == :error
+
+    refute inspect(config) =~ "t0k3n"
+    refute inspect(config) =~ "fallback"
+    refute inspect(config) =~ "jdbc"
+  end
+
   property "the order of the files does not change the result" do
     pairs = [
       {"application.yml", "a: 1\nb: ${a}\n---\nspring.profiles: x\na: 2\n"},

@@ -9,7 +9,7 @@ defmodule SdmSpec.Contract do
   A **contract** is an element through which code interacts with
   something outside itself: an `operation` it calls or offers, a `channel`
   it sends to or listens on, a `dataset` it reads or writes, a `trigger`
-  that starts it. Each contract type stands for one **concept**; a
+  that starts it, a `config_source` it requires a value from. Each contract type stands for one **concept**; a
   **technology** (such as `http` or `kafka`) implements the concept.
 
   The **contract id** is the value id of `[concept, technology, namespace,
@@ -17,9 +17,9 @@ defmodule SdmSpec.Contract do
   in any language and any map, compute the same id for the same contract.
 
   Realization links lead from code to a contract and have a **role**:
-  `out` when the code uses or sends (`requests`, `publishes`, `writes`),
-  `in` when it offers or receives (`exposes`, `listens`, `reads`,
-  `handles`).
+  `out` when the code uses or sends (`requests`, `publishes`, `writes`,
+  `requires`), `in` when it offers or receives (`exposes`, `listens`,
+  `reads`, `handles`, `provides`).
   """
 
   alias SdmSpec.Id
@@ -28,7 +28,8 @@ defmodule SdmSpec.Contract do
     "operation" => "call",
     "channel" => "message",
     "dataset" => "data",
-    "trigger" => "trigger"
+    "trigger" => "trigger",
+    "config_source" => "configuration"
   }
 
   @links %{
@@ -38,12 +39,20 @@ defmodule SdmSpec.Contract do
     "listens" => {"message", :in},
     "writes" => {"data", :out},
     "reads" => {"data", :in},
-    "handles" => {"trigger", :in}
+    "handles" => {"trigger", :in},
+    "requires" => {"configuration", :out},
+    "provides" => {"configuration", :in}
   }
 
-  @returns %{"call" => true, "message" => false, "data" => false, "trigger" => false}
+  @returns %{
+    "call" => true,
+    "message" => false,
+    "data" => false,
+    "trigger" => false,
+    "configuration" => false
+  }
 
-  @typedoc "An interaction concept: `call`, `message`, `data` or `trigger`."
+  @typedoc "An interaction concept: `call`, `message`, `data`, `trigger` or `configuration`."
   @type concept :: String.t()
 
   @typedoc "The role of a realization link."

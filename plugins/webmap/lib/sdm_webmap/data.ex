@@ -20,7 +20,7 @@ defmodule SdmWebmap.Data do
 
   @areas [
     {"api", "API", ["operation"]},
-    {"config", "Configuration", ["config_property"]},
+    {"config", "Configuration", ["config_property", "config_source"]},
     {"database", "Database", ["dataset"]},
     {"templates", "Templates", ["template"]},
     {"jobs", "Jobs", ["trigger"]},
@@ -32,7 +32,8 @@ defmodule SdmWebmap.Data do
   @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
                        returns layout purl group artifact version main_class start_class path size
                        view_name media_type defined_in profiles contract http sql schedule kafka
-                       amqp jms spring)
+                       amqp jms spring required secret packaged_default env jvm_property
+                       argument file)
 
   @doc "The element attributes that the page shows; it leaves out all others."
   @spec shown_attributes() :: [String.t()]

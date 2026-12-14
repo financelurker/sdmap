@@ -21,8 +21,16 @@ defmodule SdmSpring.Analyzer do
     * `config_property` for each key defined in `application.properties`
       or `application-<profile>.properties`, or their YAML forms (`.yml`,
       `.yaml`, read by `SdmSpring.Yaml`), also under `config/`, or read
-      by `@Value` or a `@ConfigurationProperties` class. Only keys are
-      recorded, never values.
+      by `@Value` or a `@ConfigurationProperties` class, or required from
+      the environment. Only keys are recorded, never values; attributes
+      `required`, `secret` and `packaged_default` say what the environment
+      must give (see `SdmSpring.Environment`)
+    * `config_source` (technology `env`, `jvm_property`, `argument` or
+      `file`) for each way in which the environment gives a required key,
+      a file the application loads from outside the artifact, or a
+      variable or property the code reads itself, with `requires` and
+      `binds` links (see `SdmSpring.Environment`); a secret key packaged
+      with a value in the artifact gives the warning `packaged_secret`
     * `dataset` (technology `sql`) for each table created by a schema
       file (`schema.sql` or `schema-<platform>.sql`, in any folder)
     * `template` for each file below `templates/` and, in a WAR, each JSP
@@ -106,6 +114,7 @@ defmodule SdmSpring.Analyzer do
     Clients,
     Config,
     ConfigValues,
+    Environment,
     HttpClients,
     Java,
     JaxRs,
@@ -283,7 +292,6 @@ defmodule SdmSpring.Analyzer do
     values = ConfigValues.read(files)
     endpoints = endpoints(java, classes, routes, deployments(values))
     {jobs, job_links} = jobs(java, classes)
-    {properties, config_links} = config(java, classes, files)
     injects = injects(java, classes)
     {renders, render_warnings} = renders(java, archive, classes, templates)
     {components, represents} = components(java, classes)
@@ -295,6 +303,16 @@ defmodule SdmSpring.Analyzer do
       HttpClients.requests(java, classes, &class_bytes(archive, &1), values)
 
     {remotes, requests} = remotes(java, classes, clients)
+    problems = client_problems ++ channel_problems
+    unresolved = for {class, text, {:unresolved, _}} <- problems, uniq: true, do: {class, text}
+
+    environment =
+      Environment.requirements(java, classes, values, unresolved, &class_bytes(archive, &1))
+
+    {properties, config_links} = config(java, classes, files, environment)
+
+    {sources, source_links} =
+      Environment.contracts(java, environment, values, Map.new(properties, &{&1.key, &1}))
 
     %{
       elements:
@@ -302,10 +320,12 @@ defmodule SdmSpring.Analyzer do
           resources ++
           tables ++
           merge_contracts(Enum.map(endpoints, &elem(&1, 0)) ++ remotes) ++
-          jobs ++ properties ++ components ++ channels,
+          jobs ++ properties ++ components ++ channels ++ sources,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
-          job_links ++ config_links ++ injects ++ renders ++ represents ++ listens ++ requests,
+          job_links ++
+          config_links ++
+          injects ++ renders ++ represents ++ listens ++ requests ++ source_links,
       enrichments:
         enrichments(java, classes, endpoints, requests) ++ summary_enrichment(java, classes),
       diagnostics:
@@ -315,7 +335,8 @@ defmodule SdmSpring.Analyzer do
           route_warnings ++
           summary_warnings(java, classes, endpoints) ++
           config_warnings(java, files) ++
-          placeholder_warnings(java, client_problems ++ channel_problems) ++ war_warnings
+          placeholder_warnings(java, problems) ++
+          secret_warnings(java, values) ++ war_warnings
     }
   end
 
@@ -953,6 +974,16 @@ defmodule SdmSpring.Analyzer do
     end
   end
 
+  defp secret_warnings(java, values) do
+    for {key, file} <- Environment.packaged_secrets(values) do
+      Diagnostic.warning(
+        :packaged_secret,
+        "the secret key #{key} has a value packaged in the artifact",
+        %{"source" => java.artifact.source, "item" => "artifact", "entry" => file}
+      )
+    end
+  end
+
   defp placeholder_reason({:unresolved, key}), do: "no value or default for #{key}"
   defp placeholder_reason({:cycle, key}), do: "the value of #{key} leads back to it"
   defp placeholder_reason(:too_deep), do: "placeholders nested too deep"
@@ -1042,7 +1073,7 @@ defmodule SdmSpring.Analyzer do
 
   ## Configuration
 
-  defp config(java, classes, files) do
+  defp config(java, classes, files, environment) do
     defined =
       for f <- files,
           {:ok, profile} <- [Config.config_file(f.path)],
@@ -1052,9 +1083,18 @@ defmodule SdmSpring.Analyzer do
     file_keys = defined |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
 
     reads =
-      for class <- classes, read <- class_reads(java, class, file_keys), uniq: true, do: read
+      Enum.uniq(
+        for(class <- classes, read <- class_reads(java, class, file_keys), do: read) ++
+          environment.reads
+      )
 
-    keys = Enum.uniq(file_keys ++ Enum.map(reads, &elem(&1, 1)))
+    keys =
+      Enum.uniq(
+        file_keys ++
+          Enum.map(reads, &elem(&1, 1)) ++
+          Map.keys(environment.required) ++ MapSet.to_list(environment.secret)
+      )
+
     by_key = Enum.group_by(defined, &elem(&1, 0))
 
     properties =
@@ -1068,7 +1108,10 @@ defmodule SdmSpring.Analyzer do
            attributes:
              compact(%{
                "defined_in" => defs |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
-               "profiles" => defs |> Enum.map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort()
+               "profiles" => defs |> Enum.map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort(),
+               "required" => environment.required[key],
+               "secret" => MapSet.member?(environment.secret, key) || nil,
+               "packaged_default" => MapSet.member?(environment.packaged_default, key) || nil
              })
          )}
       end)
