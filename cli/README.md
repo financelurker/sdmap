@@ -212,8 +212,8 @@ A path that fails (for example a timeout) is reported and the exit code is 1.
 
 `update` does nothing in the CLI: it prints a hint and exits with code 2.
 The Bash function `sdm` in [`shell/sdm.sh`](shell/sdm.sh), which runs the
-container image, handles `sdm update` itself (see the
-[README](../README.md)); if you installed the escript, define your own alias
+container image, handles `sdm update` itself (see
+[Installation](../docs/installation.md#shell-function)); if you installed the escript, define your own alias
 or function for updating.
 
 Bash completion for these commands is in
