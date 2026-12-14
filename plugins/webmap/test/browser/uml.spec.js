@@ -185,6 +185,40 @@ for (const name of maps) {
       expect(lost, "names that were readable and are not after zooming in").toEqual([]);
       expect(errors).toEqual([]);
     });
+
+    test("draws every zoom level crisp once the camera rests", async ({ page }) => {
+      const errors = await open(page, name);
+      const start = await page.evaluate(() => SDM_UML.stats().camera);
+      const size = page.viewportSize();
+      const cx = start.x + size.width / 2 / start.k;
+      const cy = start.y + size.height / 2 / start.k;
+      const blurred = [];
+      // Zoom factors between the steps of the level of detail, where fades
+      // used to leave half transparent pictures.
+      for (let step = 0; step <= 24; step++) {
+        const k = start.k * Math.pow(1.37, step);
+        await page.evaluate(([x, y, k]) => SDM_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
+        await settle(page);
+        const found = await page.evaluate(() => {
+          const svg = document.getElementById("uml");
+          const c = SDM_UML.stats().camera;
+          const out = [];
+          // No scaled bitmap: no CSS transform and no layer of its own.
+          if (svg.style.transform) out.push("transform " + svg.style.transform);
+          if (getComputedStyle(svg).willChange !== "auto") out.push("will-change " + getComputedStyle(svg).willChange);
+          // The camera is the viewBox, the drawing has no camera transform.
+          const vb = svg.viewBox.baseVal;
+          if (Math.abs(vb.x - c.x) > 1e-6 * Math.max(1, Math.abs(c.x)) || Math.abs(vb.y - c.y) > 1e-6 * Math.max(1, Math.abs(c.y))) out.push("viewBox " + svg.getAttribute("viewBox"));
+          if (svg.querySelector("g.camera").hasAttribute("transform")) out.push("camera transform");
+          // Nothing half transparent.
+          for (const n of svg.querySelectorAll("[fill-opacity], [stroke-opacity], [opacity]")) out.push("faded " + n.getAttribute("class"));
+          return out.slice(0, 5);
+        });
+        if (found.length > 0) blurred.push("zoom step " + step + ": " + found.join(", "));
+      }
+      expect(blurred, "zoom levels not drawn crisp at rest").toEqual([]);
+      expect(errors).toEqual([]);
+    });
   });
 }
 

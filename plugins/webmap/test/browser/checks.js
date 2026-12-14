@@ -52,7 +52,7 @@ function renderProblems(limit) {
 
     // Lines of text of one box do not run into each other. The small name
     // label lies on top of the text on purpose, over a strip that covers it,
-    // while one fades into the other.
+    // until the text is large enough to read.
     const isLabel = texts.map((t) => t.parentNode.classList.contains("tiny-label"));
     for (let i = 0; i < rects.length; i++) {
       for (let j = i + 1; j < rects.length; j++) {
