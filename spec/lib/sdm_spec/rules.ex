@@ -30,6 +30,10 @@ defmodule SdmSpec.Rules do
       `reads`, `writes`, `handles`, `requires`, `provides`) leads from an
       element that is not a contract to a contract of the link's concept.
     * A `binds` link leads from a `config_property` to a `config_source`.
+    * In a `control_flow` attribute, the `from` and `to` of each edge and
+      the `nodes` and `handler` of each region are numbers of its nodes;
+      edges are sorted by `from`, `to` and `guard` without duplicates, and
+      a region's `nodes` are sorted without duplicates.
 
   **Snapshot manifest**
 
@@ -270,7 +274,51 @@ defmodule SdmSpec.Rules do
           end
       end
 
-    source ++ layers ++ parent
+    source ++ layers ++ parent ++ control_flow_errors(element["attributes"]["control_flow"], path)
+  end
+
+  defp control_flow_errors(nil, _path), do: []
+
+  defp control_flow_errors(flow, path) do
+    path = path <> "/attributes/control_flow"
+    count = length(flow["nodes"])
+    node? = &(&1 < count)
+
+    edges =
+      for {edge, i} <- Enum.with_index(flow["edges"]),
+          field <- ["from", "to"],
+          not node?.(edge[field]),
+          do: {"#{path}/edges/#{i}/#{field}", "must be the number of a node"}
+
+    regions =
+      for {region, i} <- Enum.with_index(flow["regions"]),
+          error <- region_errors(region, "#{path}/regions/#{i}", node?),
+          do: error
+
+    edges ++
+      regions ++
+      sorted(flow["edges"], path <> "/edges", &{&1["from"], &1["to"], &1["guard"] || ""})
+  end
+
+  defp region_errors(region, path, node?) do
+    handler =
+      if node?.(region["handler"]),
+        do: [],
+        else: [{path <> "/handler", "must be the number of a node"}]
+
+    nodes =
+      cond do
+        not Enum.all?(region["nodes"], node?) ->
+          [{path <> "/nodes", "must be numbers of nodes"}]
+
+        region["nodes"] != region["nodes"] |> Enum.sort() |> Enum.dedup() ->
+          [{path <> "/nodes", "must be sorted"}]
+
+        true ->
+          []
+      end
+
+    handler ++ nodes
   end
 
   # Follows parents from `id`. A chain longer than the number of elements

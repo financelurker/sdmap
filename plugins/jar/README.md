@@ -33,6 +33,13 @@ The analyzer accepts the options `max_entries`, `max_entry_size`,
 protect against oversized archives and decompression bombs (see
 `SdmJavaArchive.Zip` in `libs/java_archive`).
 
+Each method with code gets the attribute `control_flow`: its control flow
+read from the bytecode, as a graph in the terms of a UML activity (calls,
+object creation, reads and writes of fields, decisions with their
+conditions where they can be named, loops, exception regions; see the
+[data model](../../spec/docs/data-model.md#control-flow)). It makes the map
+larger; the option `"control_flow": false` leaves it out.
+
 ## Test fixture
 
 `test/fixtures/sample-app/` holds a small Spring-style app, a bundled

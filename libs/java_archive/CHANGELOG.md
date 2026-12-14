@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.ControlFlow` and the option `control_flow: true` of
+  `SdmJavaArchive.ClassFile.parse/2`: the control flow of each method as a
+  graph of calls, object creation, field reads and writes, decisions with
+  named or computed conditions, merges, throws and returns, with guarded
+  edges, exception regions and source lines, cut at 500 nodes. Jumps and
+  exception ranges that miss the instructions are malformed bytecode.
 - Reads of `String` instance fields (`getfield`) are in a method's
   `sequence`, and each call site has its `statement`: the constants and
   field reads since the last call that returns nothing, so that the first

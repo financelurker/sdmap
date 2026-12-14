@@ -37,6 +37,11 @@ defmodule SdmJar.Analyzer do
 
   `max_entries`, `max_entry_size`, `max_total_size` and `max_ratio` override
   the limits of `SdmJavaArchive.Zip`.
+
+  `control_flow` (boolean, default `true`): whether each method with code
+  gets the attribute `control_flow`, its control flow as a graph (see
+  `SdmJavaArchive.ControlFlow`). It makes the map larger; `false` leaves
+  it out.
   """
 
   @behaviour SdmSdk.Analyzer
@@ -73,6 +78,10 @@ defmodule SdmJar.Analyzer do
     if is_integer(value) and value > 0, do: [], else: [{"/" <> key, "must be a positive integer"}]
   end
 
+  defp option_error("control_flow", value) do
+    if is_boolean(value), do: [], else: [{"/control_flow", "must be true or false"}]
+  end
+
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the jar analyzer"}]
 
   @impl true
@@ -87,8 +96,12 @@ defmodule SdmJar.Analyzer do
     limits =
       Map.merge(
         Zip.default_limits(),
-        Map.new(input.options, fn {k, v} -> {String.to_existing_atom(k), v} end)
+        Map.new(Map.take(input.options, @limit_keys), fn {k, v} ->
+          {String.to_existing_atom(k), v}
+        end)
       )
+
+    opts = Keyword.put(opts, :control_flow, Map.get(input.options, "control_flow", true))
 
     results =
       for source <- input.sources, source.type == "jar" do
@@ -371,7 +384,8 @@ defmodule SdmJar.Analyzer do
 
     parsed =
       class_entries
-      |> Task.async_stream(fn {e, rest} -> {e, rest, parse_class(jar.bytes, e)} end,
+      |> Task.async_stream(
+        fn {e, rest} -> {e, rest, parse_class(jar.bytes, e, opts[:control_flow])} end,
         max_concurrency: Keyword.fetch!(opts, :max_concurrency),
         ordered: true,
         timeout: :infinity
@@ -407,8 +421,9 @@ defmodule SdmJar.Analyzer do
 
   defp library_dir?(rest), do: String.starts_with?(rest, ["BOOT-INF/", "WEB-INF/"])
 
-  defp parse_class(bytes, entry) do
-    with {:ok, content} <- Zip.read(bytes, entry), do: ClassFile.parse(content)
+  defp parse_class(bytes, entry, control_flow?) do
+    with {:ok, content} <- Zip.read(bytes, entry),
+         do: ClassFile.parse(content, control_flow: control_flow?)
   end
 
   defp package_of(class_name) do
@@ -565,7 +580,8 @@ defmodule SdmJar.Analyzer do
               do: nil,
               else: method.parameter_annotations
             ),
-          "property" => property(method.property)
+          "property" => property(method.property),
+          "control_flow" => method.control_flow
         })
     )
   end

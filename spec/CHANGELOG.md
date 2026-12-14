@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The attribute `control_flow` of `method`: the control flow of the method
+  as a graph in the terms of a UML activity (nodes for calls, object
+  creation, reads and writes of fields, decisions, merges, throws and
+  returns; guarded edges; exception regions), with its schema in
+  `map.schema.json` and the rules that its edges and regions point at its
+  nodes.
 - Requirements on the environment: the concept `configuration` with the
   contract type `config_source` and the technologies `env`,
   `jvm_property`, `argument` and `file`; the realization links `requires`

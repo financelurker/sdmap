@@ -40,7 +40,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   import Bitwise
 
-  alias SdmJavaArchive.{Descriptor, ModifiedUtf8, Signature}
+  alias SdmJavaArchive.{ControlFlow, Descriptor, ModifiedUtf8, Signature}
 
   @max_depth 32
   @max_sequence 10_000
@@ -59,6 +59,7 @@ defmodule SdmJavaArchive.ClassFile do
           call_order: [{String.t(), String.t(), String.t()}],
           strings: [String.t()],
           sequence: [sequence_entry()],
+          control_flow: map() | nil,
           property: {:read | :write, String.t()} | nil
         }
 
@@ -129,11 +130,19 @@ defmodule SdmJavaArchive.ClassFile do
     {0x1000, "synthetic"}
   ]
 
-  @doc "Parses a class file."
-  @spec parse(binary()) :: {:ok, t()} | {:error, atom()}
-  def parse(<<0xCAFEBABE::32, _minor::16, major::16, count::16, rest::binary>>) do
+  @doc """
+  Parses a class file.
+
+  With the option `control_flow: true`, each method with code gets its
+  `control_flow`, the graph `SdmJavaArchive.ControlFlow` builds; otherwise
+  it is `nil`.
+  """
+  @spec parse(binary(), keyword()) :: {:ok, t()} | {:error, atom()}
+  def parse(bytes, opts \\ [])
+
+  def parse(<<0xCAFEBABE::32, _minor::16, major::16, count::16, rest::binary>>, opts) do
     {pool, rest} = constant_pool(rest, 1, count, %{})
-    {:ok, body(rest, pool, major)}
+    {:ok, body(rest, pool, major, Keyword.get(opts, :control_flow, false))}
   rescue
     # Structural mismatches in untrusted bytes surface as match errors.
     _ in [MatchError, CaseClauseError, FunctionClauseError, KeyError, ArgumentError] ->
@@ -142,7 +151,7 @@ defmodule SdmJavaArchive.ClassFile do
     {:class_file, reason} -> {:error, reason}
   end
 
-  def parse(_bytes), do: {:error, :not_a_class_file}
+  def parse(_bytes, _opts), do: {:error, :not_a_class_file}
 
   @typedoc """
   A call of a method that `call_sites/2` looked for, with the string
@@ -313,7 +322,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   ## Class body
 
-  defp body(bin, pool, major) do
+  defp body(bin, pool, major, control_flow?) do
     <<access::16, this::16, super::16, icount::16, ifaces::binary-size(icount * 2), rest::binary>> =
       bin
 
@@ -328,7 +337,7 @@ defmodule SdmJavaArchive.ClassFile do
     interfaces = for <<i::16 <- ifaces>>, do: Descriptor.class_name(class_ref(pool, i))
 
     fields = Enum.map(fields, &field(&1, pool))
-    methods = Enum.map(methods, &method(&1, pool, bootstrap, name))
+    methods = Enum.map(methods, &method(&1, pool, bootstrap, name, control_flow?))
 
     %{
       name: name,
@@ -384,8 +393,14 @@ defmodule SdmJavaArchive.ClassFile do
     }
   end
 
-  defp method(m, pool, bootstrap, class) do
+  defp method(m, pool, bootstrap, class, control_flow?) do
     access = flags(m.access, @method_flags)
+
+    control_flow =
+      case Map.fetch(m.attrs, "Code") do
+        {:ok, code} when control_flow? -> control_flow(code, pool, bootstrap)
+        _ -> nil
+      end
 
     {calls, call_order, strings, sequence, property} =
       case Map.fetch(m.attrs, "Code") do
@@ -407,6 +422,7 @@ defmodule SdmJavaArchive.ClassFile do
       call_order: call_order,
       strings: strings,
       sequence: sequence,
+      control_flow: control_flow,
       property: property
     }
   end
@@ -685,6 +701,174 @@ defmodule SdmJavaArchive.ClassFile do
     do: {calls, strings, [{:field, ref} | seq]}
 
   defp field(0xB4, _ref, acc), do: acc
+
+  ## Control flow
+
+  # The Code attribute: its instructions decoded for SdmJavaArchive.ControlFlow,
+  # its exception table, and the line numbers and local variable names of
+  # its own attributes.
+  defp control_flow(
+         <<_stack::16, _locals::16, len::32, code::binary-size(len), n::16,
+           table::binary-size(n * 8), acount::16, rest::binary>>,
+         pool,
+         bootstrap
+       ) do
+    {attrs, _} = attributes(rest, acount, pool, [])
+
+    handlers =
+      for <<start::16, stop::16, handler::16, type::16 <- table>>,
+        do: {start, stop, handler, catch_type(pool, type)}
+
+    lines = line_numbers(Map.get(attrs, "LineNumberTable"))
+    locals = local_variables(Map.get(attrs, "LocalVariableTable"), pool)
+    instructions = decode(code, 0, pool, bootstrap, [])
+    ControlFlow.build(instructions, len, handlers, lines, locals)
+  end
+
+  defp control_flow(_code, _pool, _bootstrap), do: fail(:invalid_bytecode)
+
+  defp catch_type(_pool, 0), do: nil
+  defp catch_type(pool, i), do: Descriptor.class_name(class_ref(pool, i))
+
+  defp line_numbers(nil), do: []
+
+  defp line_numbers(<<count::16, entries::binary-size(count * 4)>>),
+    do: for(<<pc::16, line::16 <- entries>>, do: {pc, line})
+
+  defp line_numbers(_), do: fail(:invalid_bytecode)
+
+  defp local_variables(nil, _pool), do: []
+
+  defp local_variables(<<count::16, entries::binary-size(count * 10)>>, pool) do
+    for <<start::16, length::16, name::16, type::16, slot::16 <- entries>>,
+      do: {start, length, utf8(pool, name), utf8(pool, type), slot}
+  end
+
+  defp local_variables(_, _pool), do: fail(:invalid_bytecode)
+
+  defp decode(<<>>, _pc, _pool, _bootstrap, acc), do: Enum.reverse(acc)
+
+  defp decode(<<op, _::binary>> = here, pc, pool, bootstrap, acc) do
+    len = instruction_length(op, here, pc)
+    if len > byte_size(here), do: fail(:invalid_bytecode)
+    instr = instruction(here, pc, pool, bootstrap)
+    decode(skip(here, len), pc + len, pool, bootstrap, [{pc, instr} | acc])
+  end
+
+  @relations [:eq, :ne, :lt, :ge, :gt, :le]
+
+  defp instruction(<<op, i::16, _::binary>>, _pc, pool, _bootstrap) when op in 0xB6..0xB9,
+    do: {:call, member_ref(pool, i), if(op == 0xB8, do: :static, else: :instance)}
+
+  defp instruction(<<0xBA, i::16, _::binary>>, _pc, pool, bootstrap),
+    do: {:lambda, lambda_targets(pool, i, bootstrap)}
+
+  defp instruction(<<0xBB, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:new, Descriptor.class_name(class_ref(pool, i))}
+
+  defp instruction(<<0xB4, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:get, member_ref(pool, i)}
+
+  defp instruction(<<0xB5, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:put, member_ref(pool, i)}
+
+  defp instruction(<<0xB2, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:get_static, member_ref(pool, i)}
+
+  defp instruction(<<0xBF, _::binary>>, _pc, _pool, _bootstrap), do: :throw
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0xAC..0xB1, do: :return
+
+  defp instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in 0x99..0x9E,
+       do: {:if, :zero, Enum.at(@relations, op - 0x99), pc + off}
+
+  defp instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in 0x9F..0xA4,
+       do: {:if, :compare, Enum.at(@relations, op - 0x9F), pc + off}
+
+  defp instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in 0xA5..0xA6,
+       do: {:if, :compare, Enum.at(@relations, op - 0xA5), pc + off}
+
+  defp instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in 0xC6..0xC7,
+       do: {:if, :null, Enum.at(@relations, op - 0xC6), pc + off}
+
+  # jsr and ret (class files before version 50) are followed like goto and
+  # an end.
+  defp instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in [0xA7, 0xA8],
+       do: {:goto, pc + off}
+
+  defp instruction(<<op, off::32-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in [0xC8, 0xC9],
+       do: {:goto, pc + off}
+
+  defp instruction(<<0xA9, _::binary>>, _pc, _pool, _bootstrap), do: :ret
+  defp instruction(<<0xC4, 0xA9, _::binary>>, _pc, _pool, _bootstrap), do: :ret
+
+  defp instruction(<<0xAA, _::binary>> = here, pc, _pool, _bootstrap) do
+    pad = rem(4 - rem(pc + 1, 4), 4)
+    <<default::32-signed, low::32-signed, high::32-signed, rest::binary>> = skip(here, 1 + pad)
+    offsets = for <<off::32-signed <- binary_part(rest, 0, (high - low + 1) * 4)>>, do: off
+    cases = offsets |> Enum.with_index(low) |> Enum.map(fn {off, v} -> {v, pc + off} end)
+    {:switch, pc + default, cases}
+  end
+
+  defp instruction(<<0xAB, _::binary>> = here, pc, _pool, _bootstrap) do
+    pad = rem(4 - rem(pc + 1, 4), 4)
+    <<default::32-signed, pairs::32-signed, rest::binary>> = skip(here, 1 + pad)
+
+    cases =
+      for <<v::32-signed, off::32-signed <- binary_part(rest, 0, pairs * 8)>>, do: {v, pc + off}
+
+    {:switch, pc + default, cases}
+  end
+
+  defp instruction(<<0x01, _::binary>>, _pc, _pool, _bootstrap), do: {:const, "null", "null"}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x02..0x08,
+    do: {:const, Integer.to_string(op - 0x03), "I"}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x09..0x0A,
+    do: {:const, Integer.to_string(op - 0x09), "J"}
+
+  defp instruction(<<0x10, v::8-signed, _::binary>>, _pc, _pool, _bootstrap),
+    do: {:const, Integer.to_string(v), "I"}
+
+  defp instruction(<<0x11, v::16-signed, _::binary>>, _pc, _pool, _bootstrap),
+    do: {:const, Integer.to_string(v), "I"}
+
+  defp instruction(<<0x12, i, _::binary>>, _pc, pool, _bootstrap), do: number_constant(pool, i)
+
+  defp instruction(<<op, i::16, _::binary>>, _pc, pool, _bootstrap) when op in [0x13, 0x14],
+    do: number_constant(pool, i)
+
+  defp instruction(<<op, slot, _::binary>>, _pc, _pool, _bootstrap) when op in 0x15..0x19,
+    do: {:load, slot}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x1A..0x2D,
+    do: {:load, rem(op - 0x1A, 4)}
+
+  defp instruction(<<0xC4, op, slot::16, _::binary>>, _pc, _pool, _bootstrap)
+       when op in 0x15..0x19,
+       do: {:load, slot}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x94..0x98, do: :compare
+
+  defp instruction(<<0xC1, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:instanceof, Descriptor.class_name(class_ref(pool, i))}
+
+  defp instruction(_here, _pc, _pool, _bootstrap), do: :other
+
+  # Number constants only: string constants may hold secrets.
+  defp number_constant(pool, i) do
+    case Map.get(pool, i) do
+      {:int, v} -> {:const, Integer.to_string(v), "I"}
+      {:long, v} -> {:const, Integer.to_string(v), "J"}
+      _ -> :other
+    end
+  end
 
   defp string(pool, i, {calls, strings, seq}) do
     case string_constant(pool, i, []) do

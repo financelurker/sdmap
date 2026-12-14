@@ -230,6 +230,22 @@ defmodule SdmJar.AnalyzerTest do
 
     assert {:error, [{"/max_ratio", _}, {"/x", _}]} =
              Analyzer.validate_options(%{"max_ratio" => 0, "x" => 1})
+
+    assert Analyzer.validate_options(%{"control_flow" => false}) == :ok
+    assert {:error, [{"/control_flow", _}]} = Analyzer.validate_options(%{"control_flow" => "no"})
+  end
+
+  test "gives each method with code its control flow, unless switched off" do
+    method = fn c, key -> Enum.find(c.elements, &(&1.type == "method" and &1.key == key)) end
+    key = "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
+
+    {:ok, on} = Analyzer.analyze(input(fixture()))
+    flow = method.(on, key).attributes["control_flow"]
+    assert [%{"kind" => "initial"} | _] = flow["nodes"]
+    assert List.last(flow["nodes"]) == %{"kind" => "final"}
+
+    {:ok, off} = Analyzer.analyze(input(fixture(), %{"control_flow" => false}))
+    refute Map.has_key?(method.(off, key).attributes, "control_flow")
   end
 
   property "the result does not depend on the order of entries in the JAR" do

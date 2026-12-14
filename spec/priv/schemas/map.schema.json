@@ -87,7 +87,7 @@
           "items": {"$ref": "#/$defs/name"}
         },
         "visibility": {"$ref": "#/$defs/name"},
-        "attributes": {"$ref": "#/$defs/attributes"}
+        "attributes": {"$ref": "#/$defs/element_attributes"}
       },
       "if": {
         "properties": {"type": {"enum": ["operation", "channel", "dataset", "trigger", "config_source"]}}
@@ -104,6 +104,66 @@
         }
       }
     },
+    "element_attributes": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/value"},
+      "properties": {
+        "control_flow": {"$ref": "#/$defs/control_flow"}
+      }
+    },
+    "control_flow": {
+      "type": "object",
+      "required": ["nodes", "edges", "regions", "truncated"],
+      "additionalProperties": false,
+      "properties": {
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/flow_node"}},
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to"],
+            "additionalProperties": false,
+            "properties": {
+              "from": {"$ref": "#/$defs/flow_index"},
+              "to": {"$ref": "#/$defs/flow_index"},
+              "guard": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "regions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["nodes", "handler", "exception"],
+            "additionalProperties": false,
+            "properties": {
+              "nodes": {"type": "array", "items": {"$ref": "#/$defs/flow_index"}},
+              "handler": {"$ref": "#/$defs/flow_index"},
+              "exception": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "truncated": {"type": "boolean"}
+      }
+    },
+    "flow_node": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": ["initial", "final", "call", "create", "read", "write", "decision", "merge", "throw", "return"]
+        },
+        "method": {"$ref": "#/$defs/text"},
+        "class": {"$ref": "#/$defs/text"},
+        "field": {"$ref": "#/$defs/text"},
+        "lambda": {"const": true},
+        "condition": {"$ref": "#/$defs/text"},
+        "computed": {"const": true},
+        "line": {"type": "integer", "minimum": 0, "maximum": 65535}
+      }
+    },
+    "flow_index": {"type": "integer", "minimum": 0, "maximum": 65535},
     "contract": {
       "type": "object",
       "required": ["concept", "technology", "namespace", "address", "id"],

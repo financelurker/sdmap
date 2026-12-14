@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJavaArchive.ControlFlowTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmJavaArchive.{ClassFile, Zip}
+
+  # Classes built by javac from test/fixtures/control-flow/src (build.sh).
+  @jar Path.expand("fixtures/control-flow/control-flow.jar", __DIR__)
+  @golden Path.expand("golden/control-flow.txt", __DIR__)
+
+  defp class(name) do
+    jar = File.read!(@jar)
+    {:ok, entries, _} = Zip.entries(jar)
+    entry = Enum.find(entries, &(&1.name == "org/sdm/flow/" <> name <> ".class"))
+    {:ok, bytes} = Zip.read(jar, entry)
+    bytes
+  end
+
+  defp flows do
+    {:ok, c} = ClassFile.parse(class("Flows"), control_flow: true)
+    Map.new(c.methods, &{&1.name, &1.control_flow})
+  end
+
+  # The graph as text, one line per node, edge and region.
+  defp text(name, flow) do
+    nodes =
+      flow["nodes"]
+      |> Enum.with_index()
+      |> Enum.map(fn {n, i} ->
+        attrs =
+          n
+          |> Map.delete("kind")
+          |> Enum.sort()
+          |> Enum.map_join(" ", fn {k, v} -> "#{k}=#{v}" end)
+
+        "  #{i} #{n["kind"]} #{attrs}"
+      end)
+
+    edges = Enum.map(flow["edges"], &"  #{&1["from"]} -> #{&1["to"]} #{&1["guard"]}")
+
+    regions =
+      Enum.map(
+        flow["regions"],
+        &"  region #{inspect(&1["nodes"])} -> #{&1["handler"]} #{&1["exception"]}"
+      )
+
+    ["#{name} truncated=#{flow["truncated"]}" | nodes ++ edges ++ regions]
+    |> Enum.map_join("\n", &String.trim_trailing/1)
+    |> Kernel.<>("\n")
+  end
+
+  test "matches the golden file" do
+    actual =
+      flows()
+      |> Map.delete("huge")
+      |> Enum.sort()
+      |> Enum.map_join("\n", fn {name, flow} -> text(name, flow) end)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "the control flow changed; run SDM_UPDATE_GOLDEN=1 mix test to accept it"
+  end
+
+  test "names simple conditions and marks computed ones with their line" do
+    flows = flows()
+    decision = fn name -> Enum.find(flows[name]["nodes"], &(&1["kind"] == "decision")) end
+
+    assert decision.("find")["condition"] == "owner == null"
+    assert decision.("greet")["condition"] == "isNew()"
+    assert decision.("count")["condition"] == "i < limit"
+    assert decision.("check")["condition"] == "value instanceof Owner"
+    assert decision.("kind")["condition"] == "code"
+    assert %{"computed" => true, "line" => line} = decision.("computed")
+    assert is_integer(line)
+    refute Map.has_key?(decision.("computed"), "condition")
+  end
+
+  test "joins flows in merges, loops back, and guards the edges of a decision" do
+    flow = flows()["count"]
+    merge = Enum.find_index(flow["nodes"], &(&1["kind"] == "merge"))
+    assert Enum.count(flow["edges"], &(&1["to"] == merge)) == 2
+    guards = for e <- flow["edges"], e["guard"], do: e["guard"]
+    assert Enum.sort(guards) == ["false", "true"]
+  end
+
+  test "pairs new with its constructor and keeps lambdas as calls" do
+    flows = flows()
+
+    assert %{
+             "class" => "org.sdm.flow.NotFound",
+             "method" => "org.sdm.flow.NotFound#<init>(Ljava/lang/String;)V"
+           } =
+             Enum.find(flows["find"]["nodes"], &(&1["kind"] == "create"))
+
+    assert [%{"lambda" => true, "method" => "org.sdm.flow.Flows#lambda$later$0" <> _}] =
+             Enum.filter(flows["later"]["nodes"], &(&1["kind"] == "call"))
+  end
+
+  test "turns the exception table into regions" do
+    flow = flows()["guarded"]
+    assert [caught, finally] = flow["regions"]
+    assert caught["exception"] == "java.lang.IllegalStateException"
+    assert finally["exception"] == "any"
+    # The handler of the catch writes no field before it calls log.
+    assert Enum.at(flow["nodes"], caught["handler"])["kind"] == "call"
+  end
+
+  test "cuts a huge method at 500 nodes" do
+    flow = flows()["huge"]
+    assert flow["truncated"] == true
+    assert length(flow["nodes"]) == 500
+    assert Enum.all?(flow["edges"], &(&1["from"] < 500 and &1["to"] < 500))
+  end
+
+  test "edges and regions point at nodes, in a stable order" do
+    for {_name, flow} <- flows() do
+      count = length(flow["nodes"])
+
+      assert Enum.all?(
+               flow["edges"],
+               &(&1["from"] in 0..(count - 1) and &1["to"] in 0..(count - 1))
+             )
+
+      assert flow["edges"] ==
+               Enum.sort_by(flow["edges"], &{&1["from"], &1["to"], &1["guard"] || ""})
+
+      assert Enum.all?(
+               flow["regions"],
+               &(&1["handler"] < count and Enum.all?(&1["nodes"], fn n -> n < count end))
+             )
+    end
+  end
+
+  property "never raises on damaged class files" do
+    bytes = class("Flows")
+
+    check all(
+            pos <- integer(8..(byte_size(bytes) - 1)),
+            byte <- integer(0..255),
+            max_runs: 300
+          ) do
+      damaged =
+        binary_part(bytes, 0, pos) <>
+          <<byte>> <> binary_part(bytes, pos + 1, byte_size(bytes) - pos - 1)
+
+      assert match?({:ok, _}, ClassFile.parse(damaged, control_flow: true)) or
+               match?({:error, _}, ClassFile.parse(damaged, control_flow: true))
+    end
+  end
+end

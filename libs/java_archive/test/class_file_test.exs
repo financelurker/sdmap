@@ -330,7 +330,14 @@ defmodule SdmJavaArchive.ClassFileTest do
       methods
       |> Enum.with_index()
       |> Enum.map(fn {{_, _, access, code}, i} ->
-        attr = <<2::16, 2::16, byte_size(code)::32, code::binary, 0::16, 0::16>>
+        # The code, or the code and its exception table.
+        {code, table} = if is_tuple(code), do: code, else: {code, []}
+        table = for {s, e, h, t} <- table, into: <<>>, do: <<s::16, e::16, h::16, t::16>>
+
+        attr =
+          <<2::16, 2::16, byte_size(code)::32, code::binary, div(byte_size(table), 8)::16,
+            table::binary, 0::16>>
+
         n = length(fixed) + 1 + 2 * i
         <<access::16, n::16, n + 1::16, 1::16, 9::16, byte_size(attr)::32, attr::binary>>
       end)
@@ -339,6 +346,62 @@ defmodule SdmJavaArchive.ClassFileTest do
       IO.iodata_to_binary(pool) <>
       <<0x0021::16, 2::16, 4::16, 0::16, 0::16, length(methods)::16>> <>
       IO.iodata_to_binary(members) <> <<length(attrs)::16>> <> IO.iodata_to_binary(attrs)
+  end
+
+  describe "control flow" do
+    test "is built only when asked for" do
+      class = synthetic_class([{"m", "()V", 0x0001, <<0xB1>>}])
+      {:ok, %{methods: [m]}} = ClassFile.parse(class)
+      assert m.control_flow == nil
+      {:ok, %{methods: [m]}} = ClassFile.parse(class, control_flow: true)
+
+      assert m.control_flow["nodes"] == [
+               %{"kind" => "initial"},
+               %{"kind" => "return"},
+               %{"kind" => "final"}
+             ]
+    end
+
+    test "rejects jumps and exception ranges that miss the instructions" do
+      bad = [
+        # goto beyond the code
+        <<0xA7, 0x00, 0x10, 0xB1>>,
+        # goto into the middle of an instruction
+        <<0xA7, 0x00, 0x04, 0x11, 0x00, 0x01, 0xB1>>,
+        # tableswitch to a target before the code
+        <<0xAA, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x00, 0::32, 0::32, 0xB1>>,
+        # an exception range past the end of the code
+        {<<0x00, 0xB1>>, [{0, 9, 1, 0}]},
+        # a handler in the middle of nowhere
+        {<<0x00, 0xB1>>, [{0, 1, 7, 0}]},
+        # an empty exception range
+        {<<0x00, 0xB1>>, [{1, 1, 1, 0}]}
+      ]
+
+      for code <- bad do
+        assert {:error, _} =
+                 ClassFile.parse(synthetic_class([{"m", "()V", 0x0001, code}]),
+                   control_flow: true
+                 ),
+               "accepted #{inspect(code)}"
+      end
+    end
+
+    test "keeps an endless loop of arithmetic as a merge that loops" do
+      # iinc 1 1; goto 0
+      code = <<0x84, 1, 1, 0xA7, 0xFF, 0xFD>>
+
+      {:ok, %{methods: [m]}} =
+        ClassFile.parse(synthetic_class([{"m", "()V", 0x0001, code}]), control_flow: true)
+
+      assert m.control_flow["nodes"] == [
+               %{"kind" => "initial"},
+               %{"kind" => "merge"},
+               %{"kind" => "final"}
+             ]
+
+      assert m.control_flow["edges"] == [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 1}]
+    end
   end
 
   test "decodes modified UTF-8 surrogate pairs and rejects broken ones" do
