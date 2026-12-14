@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer runs after `flyway`: a table that `flyway` found in the
+  migrations is not created again from `schema.sql`, but gets the
+  attribute `spring` with its `schema_files`. The SQL reader moved to the
+  library `sdm_sql` (`libs/sql`).
+- Tables (`dataset`, technology `sql`) are in the namespace of the
+  application, its Maven `group:artifact`, instead of `null`; their ids
+  change.
+
 - Contracts follow the specification's interaction concepts: endpoints
   and the endpoints that Feign clients request are `operation` elements
   (technology `http`, attribute `http`), listened channels are `channel`

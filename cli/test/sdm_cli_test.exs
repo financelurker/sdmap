@@ -100,6 +100,7 @@ defmodule SdmCliTest do
     assert map["name"] == "Sample app"
 
     assert for(a <- map["analyzers"], do: {a["type"], a["status"]}) == [
+             {"flyway", "not_applicable"},
              {"jar", "ran"},
              {"sdm_map", "not_applicable"},
              {"spring", "ran"}

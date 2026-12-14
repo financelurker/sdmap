@@ -31,7 +31,10 @@ defmodule SdmSpring.Analyzer do
       variable or property the code reads itself, with `requires` and
       `binds` links (see `SdmSpring.Environment`)
     * `dataset` (technology `sql`) for each table created by a schema
-      file (`schema.sql` or `schema-<platform>.sql`, in any folder)
+      file (`schema.sql` or `schema-<platform>.sql`, in any folder),
+      in the namespace of the application (`SdmSql.namespace/1`); a
+      table that the `flyway` analyzer found gets the attribute `spring`
+      with its `schema_files` instead
     * `template` for each file below `templates/` and, in a WAR, each JSP
       of the web application (`.jsp`, `.jspx`, `.jspf`), whose view name
       comes from the view resolvers declared in Spring XML
@@ -160,6 +163,13 @@ defmodule SdmSpring.Analyzer do
   def requires, do: ["jar"]
 
   @doc """
+  Runs after `flyway`, if it runs: a table that it found is enriched, not
+  created again.
+  """
+  @impl true
+  def runs_after, do: ["flyway"]
+
+  @doc """
   Applies if the `jar` analyzer found Spring: an artifact with a Spring Boot
   version, a bundled Spring library, or a class annotated with an
   annotation from `org.springframework` or JAX-RS (`javax.ws.rs`,
@@ -284,6 +294,7 @@ defmodule SdmSpring.Analyzer do
     resources = for f <- files, not template?(f), do: resource(java, f)
 
     {tables, table_warnings} = tables(java, files)
+    {known_tables, tables} = Enum.split_with(tables, &Map.has_key?(java.by_id, &1.id))
 
     classes = Java.classes(java)
     {routes, route_warnings} = routes(java, archive, classes)
@@ -325,7 +336,8 @@ defmodule SdmSpring.Analyzer do
           config_links ++
           injects ++ renders ++ represents ++ listens ++ requests ++ source_links,
       enrichments:
-        enrichments(java, classes, endpoints, requests) ++ summary_enrichment(java, classes),
+        enrichments(java, classes, endpoints, requests) ++
+          summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),
       diagnostics:
         file_warnings ++
           table_warnings ++
@@ -597,12 +609,14 @@ defmodule SdmSpring.Analyzer do
   end
 
   defp table(java, address, [{f, q, t} | _] = defs) do
-    Element.new("dataset", java.artifact.source, Contract.key("sql", nil, address),
+    ns = SdmSql.namespace(java.artifact)
+
+    Element.new("dataset", java.artifact.source, Contract.key("sql", ns, address),
       name: q,
       parent: java.artifact.id,
       layers: ["database"],
       attributes: %{
-        "contract" => Contract.attribute("data", "sql", nil, address),
+        "contract" => Contract.attribute("data", "sql", ns, address),
         "sql" =>
           compact(%{
             "schema_files" => defs |> Enum.map(&elem(&1, 0).entry) |> Enum.uniq() |> Enum.sort(),
@@ -615,6 +629,14 @@ defmodule SdmSpring.Analyzer do
       }
     )
   end
+
+  # A table that another analyzer (such as `flyway`) already found keeps
+  # its element; the schema files that create it are added.
+  defp table_enrichment(table),
+    do:
+      Enrichment.new(table.id,
+        attributes: %{"spring" => %{"schema_files" => table.attributes["sql"]["schema_files"]}}
+      )
 
   ## Endpoints
 

@@ -32,6 +32,7 @@ defmodule SdmCli.MixProject do
       {:sdm_core, sdm_dep("core", "~> 0.0.0-dev")},
       {:sdm_jar, sdm_dep("plugins/jar", "~> 0.0.0-dev")},
       {:sdm_spring, sdm_dep("plugins/spring", "~> 0.0.0-dev")},
+      {:sdm_flyway, sdm_dep("plugins/flyway", "~> 0.0.0-dev")},
       {:sdm_webmap, sdm_dep("plugins/webmap", "~> 0.0.0-dev")},
       {:sdm_mermaid, sdm_dep("plugins/mermaid", "~> 0.0.0-dev")},
       {:sdm_json, sdm_dep("plugins/json", "~> 0.0.0-dev")},

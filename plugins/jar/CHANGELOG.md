@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The attribute `control_flow` on each method with code: its control flow
   read from the bytecode, as a graph in the terms of a UML activity. The
   option `control_flow` (default `true`) switches it off.
+- Without a `pom.properties`, the artifact's coordinates come from Spring
+  Boot's `META-INF/build-info.properties` (`build.group`,
+  `build.artifact`, `build.version`), which Gradle builds often have.
 - Class attributes `generic_super` and `generic_interfaces`: the super
   class and interfaces with their type arguments, from the class's generic
   signature, where they differ from `super` and `interfaces`.

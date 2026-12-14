@@ -72,7 +72,8 @@
             "channel",
             "dataset",
             "trigger",
-            "config_source"
+            "config_source",
+            "db_routine"
           ]
         },
         "key": {"$ref": "#/$defs/text"},

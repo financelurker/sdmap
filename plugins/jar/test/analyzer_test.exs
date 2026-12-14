@@ -158,6 +158,29 @@ defmodule SdmJar.AnalyzerTest do
              }
   end
 
+  test "takes the coordinates from Spring Boot's build information without a pom.properties" do
+    info =
+      "#Properties\nbuild.artifact=orders\nbuild.group=org.example\nbuild.name=orders\n" <>
+        "build.version=2.0.1\n"
+
+    artifact = fn files ->
+      {:ok, c} = Analyzer.analyze(input(zip(files)))
+      Enum.find(c.elements, &(&1.type == "artifact")).attributes
+    end
+
+    boot = [{"BOOT-INF/classes/META-INF/build-info.properties", info}]
+    assert artifact.(boot)["purl"] == "pkg:maven/org.example/orders@2.0.1"
+    assert artifact.([{"META-INF/build-info.properties", info}])["group"] == "org.example"
+
+    assert artifact.([pom("org.example", "orders-app", "2.0.1") | boot])["artifact"] ==
+             "orders-app"
+
+    refute Map.has_key?(
+             artifact.([{"META-INF/build-info.properties", "build.group=org.example\n"}]),
+             "group"
+           )
+  end
+
   test "reads plain JARs" do
     jar = fixture()
     {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)

@@ -38,6 +38,26 @@ defmodule SdmSql do
   @table_constraints ~w(CONSTRAINT PRIMARY FOREIGN UNIQUE KEY INDEX CHECK FULLTEXT
                         SPATIAL EXCLUDE LIKE PERIOD)
 
+  @doc ~S"""
+  The namespace of an artifact's tables and routines (technology `sql`):
+  the application, so that the databases of different applications never
+  meet in one contract. It is the artifact's Maven `group:artifact`
+  (without version, so it stays the same across releases), else the id of
+  its source in the project's configuration, which the team chooses.
+
+      iex> SdmSql.namespace(%{source: "app", attributes: %{"group" => "org.sdm", "artifact" => "shop"}})
+      "org.sdm:shop"
+
+      iex> SdmSql.namespace(%{source: "app", attributes: %{}})
+      "app"
+  """
+  @spec namespace(%{source: String.t(), attributes: map()}) :: String.t()
+  def namespace(%{attributes: %{"group" => g, "artifact" => a}})
+      when is_binary(g) and is_binary(a) and g != "" and a != "",
+      do: g <> ":" <> a
+
+  def namespace(%{source: source}), do: source
+
   @doc "Returns the tables created in `content`, in the order they appear."
   @spec tables(binary()) :: [table()]
   def tables(content) when is_binary(content) do

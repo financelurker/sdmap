@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the analyzer `flyway` (`sdm_flyway`), which adds the
+  tables and stored routines of an application's Flyway migrations.
 - `sdm query chain ELEMENT [--depth N]`: what happens from a method or a
   contract on, across HTTP operations and message channels to the code on
   the other side, as an indented list or JSON. `sdm diagram sequence`

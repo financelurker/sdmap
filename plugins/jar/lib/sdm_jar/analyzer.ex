@@ -9,7 +9,9 @@ defmodule SdmJar.Analyzer do
   For each source it reads the item `artifact` and finds:
 
     * the `artifact` itself, with its layout (`spring-boot`, `war`, `ear`
-      or `plain`) and, if the JAR names them, its Maven coordinates, main
+      or `plain`) and, if the JAR names them, its Maven coordinates (from
+      `META-INF/maven/…/pom.properties`, or else from Spring Boot's
+      `META-INF/build-info.properties` below the classpath root), main
       and start class, and the Spring Boot version that packaged it
     * a `library` for each JAR bundled in `BOOT-INF/lib/` or `WEB-INF/lib/`,
       and in an EAR for each module (a `.war`, `.jar` or `.rar` at its top
@@ -175,7 +177,7 @@ defmodule SdmJar.Analyzer do
   defp build(jar, opts) do
     layout = layout(jar.entries)
     {classes_prefix, lib_prefixes} = prefixes(layout)
-    {coordinates, coord_warnings} = own_coordinates(jar)
+    {coordinates, coord_warnings} = own_coordinates(jar, classes_prefix)
     manifest = manifest(jar)
 
     artifact =
@@ -244,8 +246,11 @@ defmodule SdmJar.Analyzer do
   end
 
   # The artifact's own Maven coordinates, from the pom.properties at the top
-  # of the JAR, if there is exactly one.
-  defp own_coordinates(jar) do
+  # of the JAR, if there is exactly one, or else from the build information
+  # that Spring Boot's Maven and Gradle plugins write (`build.group`,
+  # `build.artifact`, `build.version`), which Gradle builds without a
+  # pom.properties often have.
+  defp own_coordinates(jar, classes_prefix) do
     poms = for e <- jar.entries, pom_properties?(e.name), do: e
 
     case poms do
@@ -256,15 +261,39 @@ defmodule SdmJar.Analyzer do
         end
 
       _ ->
+        build_info(jar, classes_prefix)
+    end
+  end
+
+  defp build_info(_jar, nil), do: {%{}, []}
+
+  defp build_info(jar, classes_prefix) do
+    name = classes_prefix <> "META-INF/build-info.properties"
+
+    case read_entry(jar.bytes, jar.entries, name) do
+      {:ok, content} ->
+        props = Properties.parse_properties(content)
+
+        {coordinates(%{
+           "groupId" => props["build.group"],
+           "artifactId" => props["build.artifact"],
+           "version" => props["build.version"]
+         }), []}
+
+      {:error, :missing} ->
         {%{}, []}
+
+      {:error, reason} ->
+        {%{}, [entry_problem({name, reason}, jar.loc)]}
     end
   end
 
   defp pom_properties?(name),
     do: Regex.match?(~r{\AMETA-INF/maven/[^/]+/[^/]+/pom\.properties\z}, name)
 
-  defp coordinates(%{"groupId" => g, "artifactId" => a, "version" => v}),
-    do: %{group: g, artifact: a, version: v, purl: "pkg:maven/#{g}/#{a}@#{v}"}
+  defp coordinates(%{"groupId" => g, "artifactId" => a, "version" => v})
+       when is_binary(g) and is_binary(a) and is_binary(v) and g != "" and a != "" and v != "",
+       do: %{group: g, artifact: a, version: v, purl: "pkg:maven/#{g}/#{a}@#{v}"}
 
   defp coordinates(_props), do: %{}
 

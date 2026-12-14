@@ -475,6 +475,17 @@ defmodule SdmSpring.AnalyzerTest do
            )
   end
 
+  test "enriches a table that another analyzer found instead of creating it" do
+    [owners] = Enum.filter(analyze(input()).elements, &(&1.type == "dataset"))
+    found = %{owners | attributes: %{"flyway" => %{}}}
+    c = analyze(input(fixture(), jar_elements() ++ [found]))
+
+    assert Enum.filter(c.elements, &(&1.type == "dataset")) == []
+
+    assert %{attributes: %{"spring" => %{"schema_files" => ["BOOT-INF/classes/schema.sql"]}}} =
+             Enum.find(c.enrichments, &(&1.element == owners.id))
+  end
+
   test "marks Spring classes and methods through enrichments" do
     c = analyze(input())
     n = names(c)

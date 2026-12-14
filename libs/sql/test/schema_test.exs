@@ -8,6 +8,7 @@ defmodule SdmSql.SchemaTest do
   alias SdmSql.Schema
 
   doctest SdmSql.Schema
+  doctest SdmSql
 
   @v1 """
   CREATE SCHEMA IF NOT EXISTS shop;

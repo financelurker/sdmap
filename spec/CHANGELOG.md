@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns; guarded edges; exception regions), with its schema in
   `map.schema.json` and the rules that its edges and regions point at its
   nodes.
+- Technology `sql` also covers the concept `call`: a stored function or
+  procedure is an `operation`, overloads included, exposed by the new
+  element type `db_routine`, which `reads` and `writes` tables. The
+  attributes of the `flyway` analyzer's elements are specified.
+- The coordinates of an `artifact` can also come from Spring Boot's
+  `META-INF/build-info.properties`.
+
 - Requirements on the environment: the concept `configuration` with the
   contract type `config_source` and the technologies `env`,
   `jvm_property`, `argument` and `file`; the realization links `requires`
@@ -133,6 +140,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Technology `sql`: the namespace is the application that uses the
+  database (for a Java artifact its Maven `group:artifact`), no longer the
+  data source, so that the databases of different applications never
+  meet in one contract.
 - The contract element types are renamed before the first release, so
   that a type names a concept and not a technology. Migration:
 

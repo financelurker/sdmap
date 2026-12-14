@@ -83,6 +83,7 @@ leads in a circle.
 | `channel` | A contract of the concept `message`: a channel of a messaging system, such as a Kafka topic or a JMS queue | `artifact` |
 | `dataset` | A contract of the concept `data`: stored data, such as a database table | `artifact` |
 | `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule | `artifact` |
+| `db_routine` | A function or procedure stored in a database, as code: it `exposes` the `operation` through which it is called and `reads` and `writes` the tables its body uses | `artifact` |
 | `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
 
 The attributes of each type are specified together with the first analyzer
@@ -109,7 +110,7 @@ strings, as are integers beyond the range of attribute values.
 
 | Type | Key | Attributes |
 |---|---|---|
-| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version`, `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
+| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
@@ -223,6 +224,23 @@ stereotype>}`. Attributes that
 later analyzers add to elements of other analyzers are named after the
 analyzer's type, so that analyzers for different frameworks cannot collide.
 
+### Attributes of Flyway elements
+
+The `flyway` analyzer applies an artifact's Flyway migrations in their
+order and records the database schema after the last one. `migrations`
+lists the files that created and changed an element, by their full path
+inside the artifact, in the order they were applied.
+
+| Type | Key | Attributes |
+|---|---|---|
+| `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema`, `columns` (each with `name` and `type`), `primary_key`, `references`; `flyway`: `migrations` |
+| `db_routine` | the routine's name, qualified by its schema if one is named, in lower case | `sql`: `routine` (`function` or `procedure`), `schema`; `flyway`: `migrations`. It `exposes` its `operation` and `reads` and `writes` the tables its body uses, if they are known |
+| `operation` (technology `sql`) | see [contract keys](#contract-elements) | `contract` (concept `call`); `sql`: `routine`, `schema` |
+
+The `spring` analyzer runs after `flyway`: a table of a schema file that
+`flyway` already found gets the attribute `spring` with its
+`schema_files` instead of a second element.
+
 ### Attributes of components
 
 | Type | Key | Attributes |
@@ -274,12 +292,12 @@ these.
 | `injects` | class → class injected into it by a framework |
 | `reads_config` | class or method → `config_property` |
 | `renders` | method → `template` |
-| `exposes` | method → `operation` it serves (realization, role `in`) |
+| `exposes` | method or `db_routine` → `operation` it serves (realization, role `in`) |
 | `requests` | method → `operation` it calls (realization, role `out`) |
 | `listens` | method → `channel` it receives messages from (realization, role `in`) |
 | `publishes` | method → `channel` it sends messages to (realization, role `out`) |
-| `reads` | method → `dataset` it reads (realization, role `in`) |
-| `writes` | method → `dataset` it writes (realization, role `out`) |
+| `reads` | method or `db_routine` → `dataset` it reads (realization, role `in`) |
+| `writes` | method or `db_routine` → `dataset` it writes (realization, role `out`) |
 | `handles` | method → `trigger` that starts it (realization, role `in`) |
 | `requires` | method, class or `config_property` → `config_source` it needs a value from (realization, role `out`) |
 | `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
