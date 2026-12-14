@@ -92,6 +92,9 @@ unfiltered, so treat it like the snapshot: it ignores itself in Git
 for example for coding agents: `sdm query entries`, `sdm query find
 Owner`, `sdm query links "GET /owners/{id}" --direction in --depth 2`. See
 the [CLI](cli/README.md#commands).
+[`agents/`](agents/) has an Agent Skill and an `AGENTS.md` section that
+teach coding agents to use it (Apache-2.0, so you can copy them into any
+repository).
 
 `sdm clean` removes the outputs, the cache and the snapshot, so that the
 project folder is as before the first run. It removes only what SDM wrote,
@@ -205,6 +208,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams as Mermaid text and Markdown | AGPL-3.0-only |
 | [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |
 | [`plugins/sdm_map/`](plugins/sdm_map/) | `sdm_map` | References to the maps of bundled modules | AGPL-3.0-only |
+| [`agents/`](agents/) | not published | Agent Skill and `AGENTS.md` section for coding agents | Apache-2.0 |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 
 Dependencies point one way: `spec <- sdk <- core <- cli`. Libraries in
