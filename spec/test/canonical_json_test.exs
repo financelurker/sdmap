@@ -183,17 +183,12 @@ defmodule SdmSpec.CanonicalJsonTest do
         atom(:alphanumeric)
       ])
 
+    key = one_of([string(:printable), string(0..0x7F), atom(:alphanumeric), integer()])
+
     tree(leaf, fn child ->
       one_of([
         list_of(child, max_length: 4),
-        map(
-          list_of(
-            tuple(
-              {one_of([string(:printable), string(0..0x7F), atom(:alphanumeric), integer()]),
-               child}
-            ), max_length: 4),
-          &Map.new/1
-        )
+        map(list_of(tuple({key, child}), max_length: 4), &Map.new/1)
       ])
     end)
   end
