@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The UML view is crisp at every zoom level once the camera rests. Text,
+  name labels, ports, headers and inner diagrams no longer fade in and out
+  over a range of zoom levels; each shows at full opacity from a fixed
+  threshold on (text from 5.5 px, inner diagrams once their typical box is
+  12 px wide and from 1.5 times the zoom of Fit). In Firefox the camera
+  at rest is the SVG's `viewBox` instead of a transform, so that Firefox no
+  longer keeps a scaled, blurred bitmap of the drawing.
 - The UML view keeps its SVG elements between redraws and changes only
   what differs, instead of building the picture anew each time; the
   browser no longer lays out and paints all text again on every redraw,

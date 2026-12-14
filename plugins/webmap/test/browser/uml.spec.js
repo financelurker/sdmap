@@ -70,7 +70,8 @@ async function settle(page) {
 
 async function shot(page, name, step) {
   fs.mkdirSync(shotsDir, { recursive: true });
-  await page.screenshot({ path: path.join(shotsDir, name + "-" + step + ".png") });
+  const engine = page.context().browser().browserType().name();
+  await page.screenshot({ path: path.join(shotsDir, engine + "-" + name + "-" + step + ".png") });
 }
 
 async function expectClean(page, where) {
@@ -183,6 +184,45 @@ for (const name of maps) {
         before = now;
       }
       expect(lost, "names that were readable and are not after zooming in").toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
+    test("draws every zoom level crisp once the camera rests", async ({ page, browserName }) => {
+      const errors = await open(page, name);
+      const start = await page.evaluate(() => SDM_UML.stats().camera);
+      const size = page.viewportSize();
+      const cx = start.x + size.width / 2 / start.k;
+      const cy = start.y + size.height / 2 / start.k;
+      const blurred = [];
+      // Zoom factors between the steps of the level of detail, where fades
+      // used to leave half transparent pictures.
+      for (let step = 0; step <= 24; step++) {
+        const k = start.k * Math.pow(1.37, step);
+        await page.evaluate(([x, y, k]) => SDM_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
+        await settle(page);
+        const found = await page.evaluate((firefox) => {
+          const svg = document.getElementById("uml");
+          const c = SDM_UML.stats().camera;
+          const out = [];
+          // No scaled bitmap: no CSS transform left from moving.
+          if (svg.style.transform) out.push("transform " + svg.style.transform);
+          // The drawing shows the camera itself: in Chromium as a
+          // transform, in Firefox as the viewBox, without a transform that
+          // Firefox would keep as a scaled bitmap.
+          const t = svg.querySelector("g.camera").getAttribute("transform") || "";
+          if (firefox) {
+            const vb = svg.viewBox.baseVal;
+            const off = (a, b) => Math.abs(a - b) > 1e-6 * Math.max(1, Math.abs(b));
+            if (t) out.push("camera " + t);
+            if (off(vb.x, c.x) || off(vb.y, c.y)) out.push("viewBox " + svg.getAttribute("viewBox"));
+          } else if (!t.startsWith("scale(" + c.k + ")")) out.push("camera " + t);
+          // Nothing half transparent.
+          for (const n of svg.querySelectorAll("[fill-opacity], [stroke-opacity], [opacity]")) out.push("faded " + n.getAttribute("class"));
+          return out.slice(0, 5);
+        }, browserName === "firefox");
+        if (found.length > 0) blurred.push("zoom step " + step + ": " + found.join(", "));
+      }
+      expect(blurred, "zoom levels not drawn crisp at rest").toEqual([]);
       expect(errors).toEqual([]);
     });
   });

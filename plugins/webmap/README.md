@@ -97,9 +97,10 @@ page.
 ## Tests
 
 Besides the ExUnit tests, [`test/browser/`](test/browser/) opens built maps
-in Chromium with [Playwright](https://playwright.dev) and checks how they
-render: no script errors, text inside its boxes, boxes apart from each
-other, inner diagrams inside their parents, at every zoom level; hostile
+in Chromium and Firefox with [Playwright](https://playwright.dev) and checks
+how they render: no script errors, text inside its boxes, boxes apart from
+each other, inner diagrams inside their parents, every zoom level crisp at
+rest; hostile
 names stay text; a map of 20,000 classes stays under fixed limits of loaded
 diagrams and drawn SVG elements. Playwright is a test tool only and never
 part of SDM. To run the tests locally:
@@ -107,13 +108,14 @@ part of SDM. To run the tests locally:
 ```sh
 SDM_BROWSER_FIXTURES=/tmp/maps mix test --only browser_fixtures   # builds the test maps
 cd test/browser
-npm ci --ignore-scripts && npx playwright install chromium
+npm ci --ignore-scripts && npx playwright install chromium firefox
 SDM_BROWSER_MAPS=/tmp/maps npx playwright test
 ```
 
 `SDM_BROWSER_SCREENSHOTS` sets where screenshots go (default
-`test/browser/test-results/screenshots`), and `SDM_CHROMIUM` a Chromium
-binary to use instead of Playwright's own.
+`test/browser/test-results/screenshots`), `SDM_CHROMIUM` a Chromium
+binary to use instead of Playwright's own, and `SDM_BROWSER_ENGINES` the
+browsers to run in (default `chromium,firefox`).
 
 ## Third-party code
 

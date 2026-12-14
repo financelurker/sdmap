@@ -52,7 +52,7 @@ function renderProblems(limit) {
 
     // Lines of text of one box do not run into each other. The small name
     // label lies on top of the text on purpose, over a strip that covers it,
-    // while one fades into the other.
+    // until the text is large enough to read.
     const isLabel = texts.map((t) => t.parentNode.classList.contains("tiny-label"));
     for (let i = 0; i < rects.length; i++) {
       for (let j = i + 1; j < rects.length; j++) {
@@ -93,14 +93,24 @@ function renderProblems(limit) {
 
   // Edges and selection lines are cut to the drawn area, the screen plus
   // half its size on every side (OVERSCAN in uml.js). A dashed line far
-  // longer than that makes the browser draw every dash and freeze.
+  // longer than that makes the browser draw every dash and freeze. A line
+  // is measured by its points (getBBox on screen): Firefox counts the arrow
+  // heads into getBoundingClientRect, and they grow with the zoom.
   const stage = svg.parentNode.getBoundingClientRect();
   const area = {
     left: stage.left - stage.width / 2 - 2, right: stage.right + stage.width / 2 + 2,
     top: stage.top - stage.height / 2 - 2, bottom: stage.bottom + stage.height / 2 + 2
   };
+  const pointsRect = (node) => {
+    const b = node.getBBox(), m = node.getScreenCTM();
+    const corners = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]
+      .map(([x, y]) => new DOMPoint(x, y).matrixTransform(m));
+    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  };
   for (const line of svg.querySelectorAll("polyline.edge, line.xref")) {
-    const r = line.getBoundingClientRect();
+    const r = pointsRect(line);
     if (r.left < area.left || r.right > area.right || r.top < area.top || r.bottom > area.bottom) {
       report("line beyond the drawn area (" + rectText(r) + ")", line);
     }

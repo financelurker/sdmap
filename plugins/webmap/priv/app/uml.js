@@ -7,9 +7,9 @@
 // diagram); this script only draws it. A box holds the diagram of its
 // contents at 1/scale of its size. Zooming in reveals one level after the
 // other: a diagram's file is loaded when its box is large enough on screen,
-// its boxes fade in once they are large enough to make out (Fit shows the
+// its boxes show once they are large enough to make out (Fit shows the
 // component diagram alone), its edges once lines can be told apart, its
-// text as it becomes readable, and diagrams that have long been out of
+// text once it is readable, and diagrams that have long been out of
 // sight are dropped again (at most MAX_DIAGRAMS are kept).
 // Only boxes in view and larger than a few pixels are drawn.
 //
@@ -23,27 +23,24 @@
   var MAX_LOADING = 6;
   var MAX_BOXES = 4000;
   var MIN_BOX_PX = 2;
-  // A box's text fades in between TEXT_PX and TEXT_FULL_PX (font size on
-  // screen). Until then its name shows as a small label of fixed size,
-  // which stays until the text is fully there and only then fades out
-  // (up to LABEL_GONE_PX): a name once readable stays readable when
-  // zooming in further.
+  // Nothing fades: whatever shows is drawn at full opacity, so that every
+  // zoom level at which the camera rests is crisp. A box's text shows from
+  // TEXT_PX (font size on screen) on. Until TEXT_FULL_PX its name also
+  // shows as a small label of fixed size, which covers the header below:
+  // a name once readable stays readable when zooming in further.
   var TEXT_PX = 5.5;
   var TEXT_FULL_PX = 8;
-  var LABEL_GONE_PX = 9.5;
   // An inner diagram loads once its text would be this large on screen
   // (in pixels), which is shortly before its boxes are large enough to show.
   var LOAD_PX = 0.2;
-  // A loaded inner diagram fades in while its typical box (the median
-  // width) grows from CHILD_PX to CHILD_FULL_PX on screen: smaller boxes
-  // are only grey noise and cost drawing time. The diagram of the
-  // component itself (its areas with names and counts) always shows.
-  var CHILD_PX = 8;
-  var CHILD_FULL_PX = 20;
-  // Diagrams inside the component's areas fade in only between these zoom
-  // factors over Fit, so that Fit shows the component diagram alone.
-  var FIT_ZOOM = 1.2;
-  var FIT_ZOOM_FULL = 2;
+  // A loaded inner diagram shows once its typical box (the median width)
+  // is CHILD_PX wide on screen: smaller boxes are only grey noise and cost
+  // drawing time. The diagram of the component itself (its areas with
+  // names and counts) always shows.
+  var CHILD_PX = 12;
+  // Diagrams inside the component's areas show only from this zoom factor
+  // over Fit on, so that Fit shows the component diagram alone.
+  var FIT_ZOOM = 1.5;
   // A box whose inner diagram is loading is shaded once its inner area is
   // this wide on screen.
   var PENDING_PX = 160;
@@ -56,8 +53,9 @@
   // Boxes more than this many times as large as the drawn area are cut to it.
   var HUGE_BOX = 2000;
   var LABEL_PX = 11;
-  var HEADER_FADE_PX = 60;
-  var HEADER_GONE_PX = 140;
+  // The header of a box whose inner diagram shows is left out once its
+  // font is this large on screen; the inner diagram's text has taken over.
+  var HEADER_GONE_PX = 100;
   var RENDER_MS = 60;
   var MAX_HITS = 30;
   var MAX_EDGES = 1500;
@@ -70,6 +68,9 @@
   var LOD_STEP = 1.6;
   // After the last move, one redraw at the exact zoom.
   var IDLE_MS = 150;
+  // Whether the camera at rest is the SVG's viewBox (see camera): only in
+  // Firefox, recognized by a property that only it supports.
+  var VIEWBOX_AT_REST = !!(window.CSS && CSS.supports && CSS.supports("-moz-appearance", "none"));
   // Inner diagrams start loading a little before they are drawn, while at
   // most this share of MAX_DIAGRAMS is in memory.
   var PREFETCH_SHARE_OF_THRESHOLD = 0.4;
@@ -237,22 +238,6 @@
     });
   }
 
-  // Fades a group in without the opacity property: group opacity makes the
-  // browser composite each group on its own, and with hundreds of fading
-  // groups that work (Layerize in Chromium) took most of a frame. Fill and
-  // stroke opacity are inherited instead, so nested fades pass their
-  // product down (alpha in drawBox). Adds to the attributes of an element.
-  //
-  // The opacity is rounded to sixteenths, so that a small zoom step does
-  // not change the attributes of every fading element (see el).
-  function faded(attrs, alpha) {
-    var a = Math.round(alpha * 16) / 16;
-    if (a >= 1) return attrs;
-    attrs["fill-opacity"] = a;
-    attrs["stroke-opacity"] = a;
-    return attrs;
-  }
-
   function has(v) { return v !== null && v !== undefined; }
 
   function escapeHtml(s) {
@@ -269,6 +254,7 @@
     panel = document.getElementById("uml-panel");
     status = document.getElementById("uml-status");
     defs();
+    svg.setAttribute("preserveAspectRatio", "xMinYMin meet");
     viewport = el("g", { "class": "camera", "font-size": metrics.font_size }, svg);
     viewport.__live = true;
     overlay = el("g", { "class": "overlay" }, svg);
@@ -422,7 +408,7 @@
   // Between redraws the browser only moves and scales the picture it has
   // already rasterized (a CSS transform on the SVG element, which it
   // composites without painting again); a redraw then sets the camera in
-  // the SVG itself.
+  // the SVG itself (see camera).
   function render(now) {
     if (now) { draw(); return; }
     lastMove = performance.now();
@@ -450,10 +436,6 @@
     setTimeout(function () { pending = false; if (dirty) draw(); }, wait);
   }
 
-  function fade(px, from, to) {
-    return Math.max(0, Math.min(1, (px - from) / (to - from)));
-  }
-
   // Draws everything in view. A box at level scale s (world units per
   // box unit) at world offset (ox, oy) has its rect at ox + x * s, ...
   function follow() {
@@ -470,6 +452,27 @@
     var w = s.w / cam.k, h = s.h / cam.k, r = cam.k / drawn.k;
     return r < LOD_STEP && r > 1 / LOD_STEP && cam.x >= drawn.x && cam.y >= drawn.y &&
       cam.x + w <= drawn.x + drawn.w && cam.y + h <= drawn.y + drawn.h;
+  }
+
+  // Sets the camera of a redraw: a transform of the drawing, which the
+  // browser applies cheaply. In Firefox, once the camera rests, it is the
+  // SVG's viewBox instead: Firefox kept a transformed drawing as a scaled
+  // bitmap even at rest, which looked blurred, and lays it out anew at the
+  // current zoom for a viewBox. Chromium paints a transformed drawing
+  // crisply, and a viewBox, even only at rest, made it lay out the whole
+  // drawing again and miss frames, so it keeps the transform.
+  function camera(w, h) {
+    if (moving || !VIEWBOX_AT_REST) {
+      var t = "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")";
+      svg.removeAttribute("viewBox");
+      viewport.setAttribute("transform", t);
+      overlay.setAttribute("transform", t);
+    } else {
+      viewport.removeAttribute("transform");
+      overlay.removeAttribute("transform");
+      svg.setAttribute("viewBox", cam.x + " " + cam.y + " " + w + " " + h);
+    }
+    svg.style.transform = "";
   }
 
   function draw() {
@@ -490,13 +493,10 @@
     var w = s.w / cam.k, h = s.h / cam.k;
     var view = { x: cam.x - w * OVERSCAN, y: cam.y - h * OVERSCAN, w: w * (1 + 2 * OVERSCAN), h: h * (1 + 2 * OVERSCAN) };
     drawn = { x: view.x, y: view.y, w: view.w, h: view.h, k: cam.k, cx: cam.x, cy: cam.y };
-    var t = "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")";
-    viewport.setAttribute("transform", t);
-    overlay.setAttribute("transform", t);
-    svg.style.transform = "";
+    camera(w, h);
     near = [];
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
-    data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, [], 1); });
+    data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
     redrawing = false;
     sweep();
     made = [];
@@ -520,7 +520,7 @@
     status.textContent = loadingCount ? "Loading " + loadingCount + " diagram" + (loadingCount > 1 ? "s" : "") + "…" : "";
   }
 
-  function drawBox(b, ox, oy, s, parent, view, path, alpha) {
+  function drawBox(b, ox, oy, s, parent, view, path) {
     var r = b.rect;
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
     var px = ww * cam.k;
@@ -568,21 +568,19 @@
     positions[b.h] = { x: wx, y: wy, w: ww, h: wh };
     if (has(b.element) && !positions["e:" + b.element]) positions["e:" + b.element] = positions[b.h];
 
-    // Text fades in as it becomes readable; the header of a box whose
-    // inner diagram is shown fades out again once it is huge.
+    // Text shows once it is readable; the header of a box whose inner
+    // diagram is shown goes again once it is huge.
     var fontPx = metrics.font_size * s * cam.k;
-    var opacity = fade(fontPx, TEXT_PX, TEXT_FULL_PX);
-    if (inner) opacity = Math.min(opacity, 1 - fade(fontPx, HEADER_FADE_PX, HEADER_GONE_PX));
-    if (opacity > 0) {
-      var t = el("g", faded({ "class": "text" }, alpha * opacity), g);
+    var textShown = fontPx >= TEXT_PX && !(inner && fontPx >= HEADER_GONE_PX);
+    if (textShown) {
+      var t = el("g", { "class": "text" }, g);
       lines.forEach(function (l, n) { drawLine(l, n, t, b, here, wx, wy, s, view); });
     }
-    // The small name label fades out only after the text is fully there,
-    // so there is no zoom level without a readable name. For a short
+    // The small name label goes only once the text is large enough to
+    // read, so there is no zoom level without a readable name. For a
     // while both show; the label's background covers the header below it.
-    var labelOpacity = 1 - fade(fontPx, TEXT_FULL_PX, LABEL_GONE_PX);
-    if (labelOpacity > 0) tinyLabel(b, g, s, alpha * labelOpacity, opacity > 0);
-    if (b.ports) drawPorts(b, g, here, alpha * fade(fontPx, TEXT_PX, TEXT_FULL_PX));
+    if (fontPx < TEXT_FULL_PX) tinyLabel(b, g, s, textShown);
+    if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX);
 
     if (inner) {
       var i = inner;
@@ -606,10 +604,8 @@
       }
       d.used = frame;
       var childPx = typicalWidth(d) * innerS * cam.k;
-      var shown = path.length === 0 ? 1 :
-        fade(childPx, CHILD_PX, CHILD_FULL_PX) * fade(cam.k / fitZoom, FIT_ZOOM, FIT_ZOOM_FULL);
-      if (shown <= 0) return;
-      var ig = el("g", faded({ transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, alpha * shown), g);
+      if (path.length > 0 && (childPx < CHILD_PX || cam.k / fitZoom < FIT_ZOOM)) return;
+      var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
       var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
       if (childPx >= EDGE_CHILD_PX) {
         d.data.paths.forEach(function (p, n) {
@@ -622,7 +618,7 @@
       var outlines = {};
       d.data.boxes.forEach(function (c) {
         if (c.rect[2] * innerS * cam.k < OUTLINE_PX) outlineBox(c, ox2, oy2, innerS, view, innerPath, outlines);
-        else drawBox(c, ox2, oy2, innerS, ig, view, innerPath, alpha * shown);
+        else drawBox(c, ox2, oy2, innerS, ig, view, innerPath);
       });
       Object.keys(outlines).sort().forEach(function (kind) {
         var og = el("g", { "class": "outlines kind-" + kind }, ig, kind);
@@ -749,8 +745,13 @@
       el("circle", { cx: box.rect[0] + x - metrics.char_width * 0.7, cy: box.rect[1] + l[1] - metrics.font_size * 0.35, r: metrics.char_width * 0.3, "class": "level-own" }, parent, n + ".dot");
     }
     l[3].split(LEVEL_SEPARATOR).forEach(function (name, k) {
+      // The separator is drawn without its spaces, in the middle of its
+      // place: a text of spaces has a box on screen as well, which Firefox
+      // finds overlapping the ink of the next name (the hook of a "j").
       if (k > 0) {
-        setText(el("text", { x: box.rect[0] + x, y: box.rect[1] + l[1], "class": "line levels-separator" }, parent, n + ".s" + k), LEVEL_SEPARATOR);
+        var bar = LEVEL_SEPARATOR.trim();
+        var pad = LEVEL_SEPARATOR.indexOf(bar);
+        setText(el("text", { x: box.rect[0] + x + pad * metrics.char_width, y: box.rect[1] + l[1], "class": "line levels-separator" }, parent, n + ".s" + k), bar);
         x += LEVEL_SEPARATOR.length * metrics.char_width;
       }
       var t = el("text", {
@@ -783,7 +784,7 @@
   // The interfaces of a component in UML notation: a provided one as a
   // ball on a stub, a required one as a socket (the half circle facing the
   // component). A click selects the box inside that holds its content.
-  function drawPorts(b, g, path, textOpacity) {
+  function drawPorts(b, g, path, textShown) {
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
     b.ports.forEach(function (p) {
@@ -800,9 +801,9 @@
       }
       // A transparent target, so that the thin shapes are easy to hit.
       el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
-      if (textOpacity > 0) {
+      if (textShown) {
         var l = p.label;
-        var t = el("text", faded({ x: l[0], y: l[1], "class": "line label port-label" }, textOpacity), pg);
+        var t = el("text", { x: l[0], y: l[1], "class": "line label port-label" }, pg);
         setText(t, l[3]);
         if (l[5]) setText(el("title", {}, t), l[5]);
       }
@@ -909,7 +910,7 @@
   // name at a fixed small size, cut to the box's width, like a map label.
   // While the text shows as well, a strip in the box's colour covers the
   // top of the box, so the header below does not shine through.
-  function tinyLabel(b, g, s, opacity, overText) {
+  function tinyLabel(b, g, s, overText) {
     var unit = s * cam.k;
     var wpx = b.rect[2] * unit, hpx = b.rect[3] * unit;
     if (wpx < 40 || hpx < LABEL_PX + 6) return;
@@ -917,7 +918,7 @@
     var maxChars = Math.floor((wpx - 8) / (LABEL_PX * metrics.char_width / metrics.font_size));
     if (maxChars < 3) return;
     if (name.length > maxChars) name = name.slice(0, maxChars - 1) + "…";
-    var lg = el("g", faded({ "class": "tiny-label" }, opacity), g);
+    var lg = el("g", { "class": "tiny-label" }, g);
     var x0 = b.rect[0], y0 = b.rect[1];
     if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: b.rect[2] - 2 / unit, height: Math.min(LABEL_PX + 6, hpx - 2) / unit, "class": "cover" }, lg);
     el("rect", { x: x0 + 2 / unit, y: y0 + 2 / unit, width: (name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4) / unit, height: (LABEL_PX + 4) / unit }, lg);
@@ -1226,7 +1227,6 @@
   // Links of the selected element to elements drawn now, as lines.
   function drawSelection() {
     while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
-    overlay.setAttribute("transform", "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")");
     drawRelations();
     if (!selected || !has(selected.element)) return;
     var e = kept.element;
