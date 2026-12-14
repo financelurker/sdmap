@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdm diagnose map` starts the browser without background throttling and
+  input flood protection, and reports an input event that is not
+  acknowledged within 15 s as a timeout of the run instead of waiting.
 - The API area holds the `operation` elements that the map serves; Database
   and Jobs hold `dataset` and `trigger` elements. Details show the
   attributes `contract` and the technology attributes (`http`, `sql`,

@@ -559,7 +559,11 @@ defmodule SdmCliTest do
   end
 
   # The report must not quote the map: no names, keys or paths of it.
+  # The fuzzer drives a real browser in real time (pauses of 100 to 500 ms
+  # between steps), which takes about 20 s on a laptop and 35 to 50 s on a
+  # CI runner: close to ExUnit's default of 60 s, so it gets its own budget.
   @tag :browser
+  @tag timeout: 180_000
   test "diagnose map fuzzes the web map and prints only numbers", %{tmp_dir: dir} do
     config = setup_project(dir)
     assert {0, _, ""} = run(["run", "--config", config])
