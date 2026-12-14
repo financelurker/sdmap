@@ -68,6 +68,9 @@
   var LOD_STEP = 1.6;
   // After the last move, one redraw at the exact zoom.
   var IDLE_MS = 150;
+  // Whether the camera at rest is the SVG's viewBox (see camera): only in
+  // Firefox, recognized by a property that only it supports.
+  var VIEWBOX_AT_REST = !!(window.CSS && CSS.supports && CSS.supports("-moz-appearance", "none"));
   // Inner diagrams start loading a little before they are drawn, while at
   // most this share of MAX_DIAGRAMS is in memory.
   var PREFETCH_SHARE_OF_THRESHOLD = 0.4;
@@ -404,11 +407,8 @@
 
   // Between redraws the browser only moves and scales the picture it has
   // already rasterized (a CSS transform on the SVG element, which it
-  // composites without painting again); a redraw then sets the camera as
-  // the SVG's viewBox. The drawing itself has no camera transform: Firefox
-  // kept a transformed drawing as a scaled bitmap even at rest, which
-  // looked blurred. With a viewBox it lays the drawing out anew at the
-  // current zoom.
+  // composites without painting again); a redraw then sets the camera in
+  // the SVG itself (see camera).
   function render(now) {
     if (now) { draw(); return; }
     lastMove = performance.now();
@@ -454,6 +454,27 @@
       cam.x + w <= drawn.x + drawn.w && cam.y + h <= drawn.y + drawn.h;
   }
 
+  // Sets the camera of a redraw: a transform of the drawing, which the
+  // browser applies cheaply. In Firefox, once the camera rests, it is the
+  // SVG's viewBox instead: Firefox kept a transformed drawing as a scaled
+  // bitmap even at rest, which looked blurred, and lays it out anew at the
+  // current zoom for a viewBox. Chromium paints a transformed drawing
+  // crisply, and a viewBox, even only at rest, made it lay out the whole
+  // drawing again and miss frames, so it keeps the transform.
+  function camera(w, h) {
+    if (moving || !VIEWBOX_AT_REST) {
+      var t = "scale(" + cam.k + ") translate(" + (-cam.x) + "," + (-cam.y) + ")";
+      svg.removeAttribute("viewBox");
+      viewport.setAttribute("transform", t);
+      overlay.setAttribute("transform", t);
+    } else {
+      viewport.removeAttribute("transform");
+      overlay.removeAttribute("transform");
+      svg.setAttribute("viewBox", cam.x + " " + cam.y + " " + w + " " + h);
+    }
+    svg.style.transform = "";
+  }
+
   function draw() {
     lastRender = performance.now();
     if (moving && lastRender - lastMove >= IDLE_MS) { moving = false; svg.classList.remove("moving"); }
@@ -472,8 +493,7 @@
     var w = s.w / cam.k, h = s.h / cam.k;
     var view = { x: cam.x - w * OVERSCAN, y: cam.y - h * OVERSCAN, w: w * (1 + 2 * OVERSCAN), h: h * (1 + 2 * OVERSCAN) };
     drawn = { x: view.x, y: view.y, w: view.w, h: view.h, k: cam.k, cx: cam.x, cy: cam.y };
-    svg.setAttribute("viewBox", cam.x + " " + cam.y + " " + w + " " + h);
-    svg.style.transform = "";
+    camera(w, h);
     near = [];
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
     data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
