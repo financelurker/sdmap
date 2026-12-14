@@ -113,7 +113,7 @@ strings, as are integers beyond the range of attribute values.
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
-| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations`, `property` |
+| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow` |
 
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class.
@@ -135,6 +135,59 @@ method whose whole body returns the field, or stores its only parameter in
 the field and returns nothing, with matching types. A getter that computes
 its value, or a setter that does more, has no `property`. Viewers show
 accessors as the state of the class rather than as its behaviour.
+
+#### Control flow
+
+`control_flow` is the control flow of a method with code, as a graph in
+the terms of a UML activity, so that viewers can draw the method as an
+activity diagram. It holds:
+
+- `nodes`: the steps of the method in the order of the code. A node is
+  named by its place in this list, starting at `0`. Each has a `kind`:
+
+  | Kind | UML | Further fields |
+  |---|---|---|
+  | `initial` | initial node; always the first node | |
+  | `final` | activity final node; the last node, unless the graph is truncated | |
+  | `call` | call behavior action | `method`: the key of the called method; `lambda: true` for the body of a lambda or method reference |
+  | `create` | create object action | `class`; `method`: the constructor, if known |
+  | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
+  | `decision` | decision node | `condition`, or `computed: true` |
+  | `merge` | merge node, where flows join, such as the head of a loop | |
+  | `throw` | raise exception action | |
+  | `return` | the end of a path; its edge leads to `final` | |
+
+  Every node but `initial`, `final` and `merge` has the source `line`
+  where the class file records line numbers.
+- `edges`: the control flow, each from the node `from` to the node `to`,
+  sorted by `from`, `to` and `guard`. The edges out of a decision have a
+  `guard`: `true` and `false`, or `case 1, 2` and `default` after a switch.
+- `regions`: the protected ranges of the code, as interruptible regions:
+  the `nodes` in the range (sorted), the node `handler` where its exception
+  handler starts, and the `exception` class it catches, or `any` for a
+  `finally`.
+- `truncated`: `true` if the graph was cut after its first 500 nodes. Then
+  edges and regions to the nodes left out are left out too.
+
+A call of a plain getter or setter stays a `call`; viewers can show it as
+data flow through the called method's `property`. Arithmetic, local
+variables, constants and static fields are no nodes.
+
+`condition` is the condition under which the flow takes the edge with the
+guard `true`, written as the source most likely states it, such as
+`owner == null`, `isNew()`, `i < limit` or `value instanceof Owner`, and
+after a switch the value switched on. It is named only where the values
+compared come straight from calls (written `name()`, or `name(…)` with
+arguments), fields, named local variables or number constants. Where the
+code computes the condition in another way, the decision has
+`computed: true` instead, and its `line` shows where to look. String
+constants never appear in a condition.
+
+Static analysis gives every path through a method, not the path taken at
+run time. It cannot tell which implementation a call through an interface
+reaches, and it shows an exception only where the method throws it or a
+region catches it. The `jar` analyzer reads `control_flow` from bytecode;
+code that javac copies, such as a `finally` block, appears once per copy.
 
 ### Attributes of Spring elements
 

@@ -1,0 +1,596 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJavaArchive.ControlFlow do
+  @moduledoc """
+  The control flow of a method, built from its decoded bytecode as a graph
+  in the terms of a UML activity.
+
+  `build/5` takes the instructions that `SdmJavaArchive.ClassFile` decodes
+  from a method's `Code`, with its exception table, line numbers and local
+  variable names, and returns JSON-compatible data:
+
+    * `"nodes"`: the steps of the method, numbered by their place in the
+      list, in bytecode order. Kinds:
+      * `"initial"` and `"final"`: the start and end of the activity,
+        first and last;
+      * `"call"`: a call of the method `"method"` (its map key), with
+        `"lambda": true` for the body of a lambda or method reference;
+      * `"create"`: a `new` of `"class"`, with `"method"`, the constructor,
+        when the call of the constructor follows in the same block;
+      * `"read"` and `"write"`: a `getfield` or `putfield` of the field
+        `"field"` of `"class"`;
+      * `"decision"`: a branch, with the `"condition"` that the edge with
+        the guard `"true"` stands for, or `"computed": true` when the
+        bytecode computes it in a way that is not named here;
+      * `"merge"`: where two or more flows join, such as the head of a loop;
+      * `"throw"` and `"return"`.
+
+      Each node but `initial`, `final` and `merge` has the source `"line"`
+      if the class file has line numbers.
+    * `"edges"`: the control flow, `"from"` and `"to"` node numbers, with a
+      `"guard"` on the edges out of a decision: `"true"` and `"false"`, or
+      `"case 1, 2"` and `"default"` for a switch.
+    * `"regions"`: the protected ranges of the exception table, as UML
+      interruptible regions: the `"nodes"` in the range, the `"handler"`
+      node where the handler starts, and the `"exception"` it catches
+      (`"any"` for `finally`).
+    * `"truncated"`: whether the graph was cut at #{500} nodes.
+
+  Arithmetic, local variables, constants and static fields are no nodes:
+  blocks of only those are passed through. A decision's condition is named
+  when the values it compares come straight from calls, fields, named local
+  variables or number constants (`owner == null`, `isNew()`, `count > 0`,
+  `x instanceof Owner`). Conditions are written as the source most likely
+  states them: javac jumps over the `then` part when the condition fails,
+  so the condition is the negation of the jump's, and the flow that falls
+  through has the guard `"true"`. String constants never appear in a
+  condition, since they may hold secrets.
+
+  The bytecode is only read. Jump targets and exception ranges that do not
+  fall on instructions throw `{:class_file, :invalid_bytecode}`, which
+  `SdmJavaArchive.ClassFile.parse/2` turns into an error.
+  """
+
+  @max_nodes 500
+  @max_text 200
+  @max_operand_depth 8
+
+  @typedoc "A field or method reference: class (dotted), name, descriptor."
+  @type ref :: {String.t(), String.t(), String.t()}
+
+  @typedoc "How two values are compared by a conditional jump."
+  @type relation :: :eq | :ne | :lt | :ge | :gt | :le
+
+  @typedoc "A decoded instruction, reduced to what the control flow needs."
+  @type instruction ::
+          {:call, ref(), :static | :instance}
+          | {:lambda, [ref()]}
+          | {:new, String.t()}
+          | {:get, ref()}
+          | {:put, ref()}
+          | {:get_static, ref()}
+          | :throw
+          | :return
+          | {:if, :zero | :null | :compare, relation(), non_neg_integer()}
+          | {:goto, non_neg_integer()}
+          | {:switch, non_neg_integer(), [{integer(), non_neg_integer()}]}
+          | :ret
+          | {:const, String.t(), String.t()}
+          | {:load, non_neg_integer()}
+          | :compare
+          | {:instanceof, String.t()}
+          | :other
+
+  @typedoc "An entry of the exception table: start, end, handler, caught class or nil."
+  @type handler ::
+          {non_neg_integer(), non_neg_integer(), non_neg_integer(), String.t() | nil}
+
+  @typedoc "An entry of the local variable table: start, length, name, descriptor, slot."
+  @type local ::
+          {non_neg_integer(), non_neg_integer(), String.t(), String.t(), non_neg_integer()}
+
+  @doc """
+  Builds the control flow graph of a method from its instructions in
+  bytecode order (`{pc, instruction}`), the size of its code, its exception
+  table, its line numbers (`{start_pc, line}`) and its local variables.
+  """
+  @spec build(
+          [{non_neg_integer(), instruction()}],
+          non_neg_integer(),
+          [handler()],
+          [{non_neg_integer(), non_neg_integer()}],
+          [local()]
+        ) :: map()
+  def build(instructions, code_size, handlers, lines, locals) do
+    pcs = MapSet.new(instructions, &elem(&1, 0))
+    validate(instructions, code_size, handlers, pcs)
+
+    blocks = blocks(instructions, handlers)
+    block_at = Map.new(Enum.with_index(blocks), fn {b, i} -> {b.start, i} end)
+    blocks = Enum.map(blocks, &with_nodes(&1, locals))
+    succs = Enum.map(Enum.with_index(blocks), fn {b, i} -> successors(b, i, blocks, block_at) end)
+
+    {real, resolved} = resolve(blocks, succs)
+    entry = Map.get(resolved, 0)
+
+    %{
+      blocks: List.to_tuple(blocks),
+      succs: List.to_tuple(succs),
+      real: real |> Enum.sort(),
+      resolved: resolved,
+      entry: entry,
+      incoming: incoming(succs, real, resolved, entry),
+      block_at: block_at,
+      lines: lines
+    }
+    |> graph(handlers)
+    |> truncate()
+  end
+
+  # How many flows reach each real block: from the start and from the
+  # ways out of real blocks.
+  defp incoming(succs, real, resolved, entry) do
+    targets =
+      for {ways, i} <- Enum.with_index(succs),
+          MapSet.member?(real, i),
+          {t, _guard} <- ways,
+          r = Map.get(resolved, t),
+          r != nil,
+          do: r
+
+    Enum.frequencies([entry | targets])
+  end
+
+  ## Checks
+
+  defp validate(instructions, code_size, handlers, pcs) do
+    for {_pc, instr} <- instructions, t <- targets(instr) do
+      unless MapSet.member?(pcs, t), do: fail()
+    end
+
+    for {start, stop, handler, _} <- handlers do
+      unless MapSet.member?(pcs, start) and MapSet.member?(pcs, handler) and start < stop and
+               (stop == code_size or MapSet.member?(pcs, stop)),
+             do: fail()
+    end
+
+    :ok
+  end
+
+  defp targets({:if, _, _, t}), do: [t]
+  defp targets({:goto, t}), do: [t]
+  defp targets({:switch, default, cases}), do: [default | Enum.map(cases, &elem(&1, 1))]
+  defp targets(_), do: []
+
+  defp fail, do: throw({:class_file, :invalid_bytecode})
+
+  ## Basic blocks
+
+  defp blocks([], _handlers), do: []
+
+  defp blocks(instructions, handlers) do
+    after_jump =
+      instructions
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.flat_map(fn [{_, a}, {next, _}] -> if ends_block?(a), do: [next], else: [] end)
+
+    leaders =
+      MapSet.new(
+        [0 | after_jump] ++
+          Enum.flat_map(instructions, fn {_, i} -> targets(i) end) ++
+          Enum.map(handlers, &elem(&1, 2))
+      )
+
+    instructions
+    |> Enum.chunk_while(
+      [],
+      fn {pc, _} = i, acc ->
+        if acc != [] and MapSet.member?(leaders, pc),
+          do: {:cont, Enum.reverse(acc), [i]},
+          else: {:cont, [i | acc]}
+      end,
+      fn acc -> {:cont, Enum.reverse(acc), []} end
+    )
+    |> Enum.map(fn [{start, _} | _] = instrs -> %{start: start, instrs: instrs} end)
+  end
+
+  defp ends_block?({:if, _, _, _}), do: true
+  defp ends_block?({:goto, _}), do: true
+  defp ends_block?({:switch, _, _}), do: true
+  defp ends_block?(i) when i in [:throw, :return, :ret], do: true
+  defp ends_block?(_), do: false
+
+  # The nodes of a block: {pc, node}. A `new` takes the constructor that is
+  # called after it in the same block.
+  defp with_nodes(block, locals) do
+    {nodes, _pending, _before} =
+      Enum.reduce(block.instrs, {[], %{}, []}, fn {pc, instr} = here, {nodes, pending, before} ->
+        {nodes, pending} = node(instr, pc, before, nodes, pending, locals)
+        {nodes, pending, [here | before]}
+      end)
+
+    Map.put(block, :nodes, Enum.reverse(nodes))
+  end
+
+  defp node({:call, {class, "<init>", _} = ref, _}, pc, _before, nodes, pending, _locals) do
+    case Map.get(pending, class, []) do
+      [index | rest] ->
+        nodes = List.update_at(nodes, length(nodes) - 1 - index, &put_constructor(&1, ref))
+        {nodes, Map.put(pending, class, rest)}
+
+      [] ->
+        {[{pc, call(ref)} | nodes], pending}
+    end
+  end
+
+  defp node({:call, ref, _}, pc, _before, nodes, pending, _locals),
+    do: {[{pc, call(ref)} | nodes], pending}
+
+  defp node({:lambda, refs}, pc, _before, nodes, pending, _locals) do
+    lambdas = for ref <- Enum.reverse(refs), do: {pc, Map.put(call(ref), "lambda", true)}
+    {lambdas ++ nodes, pending}
+  end
+
+  defp node({:new, class}, pc, _before, nodes, pending, _locals) do
+    index = length(nodes)
+
+    {[{pc, %{"kind" => "create", "class" => class}} | nodes],
+     Map.update(pending, class, [index], &[index | &1])}
+  end
+
+  defp node({:get, {class, name, _}}, pc, _before, nodes, pending, _locals),
+    do: {[{pc, %{"kind" => "read", "class" => class, "field" => name}} | nodes], pending}
+
+  defp node({:put, {class, name, _}}, pc, _before, nodes, pending, _locals),
+    do: {[{pc, %{"kind" => "write", "class" => class, "field" => name}} | nodes], pending}
+
+  defp node(:throw, pc, _before, nodes, pending, _locals),
+    do: {[{pc, %{"kind" => "throw"}} | nodes], pending}
+
+  defp node(:return, pc, _before, nodes, pending, _locals),
+    do: {[{pc, %{"kind" => "return"}} | nodes], pending}
+
+  defp node({:if, _, _, _} = jump, pc, before, nodes, pending, locals),
+    do: {[{pc, decision(condition(jump, before, locals))} | nodes], pending}
+
+  defp node({:switch, _, _}, pc, before, nodes, pending, locals) do
+    text =
+      case operand(before, locals, 0) do
+        {:ok, text, _type, _rest} -> text
+        :error -> nil
+      end
+
+    {[{pc, decision(text)} | nodes], pending}
+  end
+
+  defp node(_instr, _pc, _before, nodes, pending, _locals), do: {nodes, pending}
+
+  # A method of an array of primitives (such as `clone()`) has no class
+  # name; arrays inherit their methods from Object.
+  defp call({nil, name, descriptor}), do: call({"java.lang.Object", name, descriptor})
+
+  defp call({class, name, descriptor}),
+    do: %{"kind" => "call", "method" => class <> "#" <> name <> descriptor}
+
+  defp put_constructor({pc, node}, {class, name, descriptor}),
+    do: {pc, Map.put(node, "method", class <> "#" <> name <> descriptor)}
+
+  defp decision(text) when is_binary(text) and byte_size(text) <= @max_text,
+    do: %{"kind" => "decision", "condition" => text}
+
+  defp decision(_), do: %{"kind" => "decision", "computed" => true}
+
+  ## Successors
+
+  # {block index or nil, guard} for each way out of a block.
+  defp successors(block, index, blocks, block_at) do
+    next = if index + 1 < length(blocks), do: index + 1, else: nil
+    {_pc, last} = List.last(block.instrs)
+
+    case last do
+      {:if, _, _, t} -> [{next, "true"}, {block_at[t], "false"}]
+      {:goto, t} -> [{block_at[t], nil}]
+      {:switch, default, cases} -> switch_edges(default, cases, block_at)
+      i when i in [:throw, :return, :ret] -> []
+      _ -> [{next, nil}]
+    end
+    |> Enum.reject(fn {t, _} -> is_nil(t) end)
+  end
+
+  defp switch_edges(default, cases, block_at) do
+    by_target =
+      cases
+      |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+      |> Enum.map(fn {t, values} ->
+        {block_at[t], "case " <> Enum.map_join(Enum.sort(values), ", ", &Integer.to_string/1)}
+      end)
+
+    [{block_at[default], "default"} | by_target]
+  end
+
+  # Blocks without nodes pass their only successor through. `real` holds
+  # the blocks that keep a place in the graph; `resolved` maps each block to
+  # the real block its flow reaches, if any. A cycle of empty blocks (an
+  # endless loop of arithmetic) keeps its first block as a real one.
+  defp resolve(blocks, succs) do
+    succs = List.to_tuple(succs)
+    empty = for {b, i} <- Enum.with_index(blocks), b.nodes == [], into: MapSet.new(), do: i
+    count = length(blocks)
+
+    {real, resolved} =
+      Enum.reduce(
+        0..(count - 1)//1,
+        {MapSet.new(0..(count - 1)//1) |> MapSet.difference(empty), %{}},
+        fn i, acc ->
+          follow(i, succs, empty, acc)
+        end
+      )
+
+    {real, resolved}
+  end
+
+  defp follow(i, succs, empty, {real, resolved}) do
+    if Map.has_key?(resolved, i),
+      do: {real, resolved},
+      else: walk(i, [], succs, empty, {real, resolved})
+  end
+
+  defp walk(i, path, succs, empty, {real, resolved}) do
+    cond do
+      Map.has_key?(resolved, i) ->
+        settle(path, Map.get(resolved, i), {real, resolved})
+
+      MapSet.member?(real, i) ->
+        settle([i | path], i, {real, resolved})
+
+      i in path ->
+        # A cycle of empty blocks: this one becomes real (it gets a merge).
+        settle([i | path], i, {MapSet.put(real, i), resolved})
+
+      true ->
+        case elem(succs, i) do
+          [{next, _}] -> walk(next, [i | path], succs, empty, {real, resolved})
+          _ -> settle([i | path], nil, {real, resolved})
+        end
+    end
+  end
+
+  defp settle(path, target, {real, resolved}),
+    do: {real, Enum.reduce(path, resolved, &Map.put(&2, &1, target))}
+
+  ## The graph
+
+  defp graph(ctx, handlers) do
+    # Node lists per real block, a merge first where flows join.
+    per_block =
+      Map.new(ctx.real, fn i ->
+        b = elem(ctx.blocks, i)
+        join? = Map.get(ctx.incoming, i, 0) >= 2 or b.nodes == []
+        {i, if(join?, do: [{b.start, %{"kind" => "merge"}} | b.nodes], else: b.nodes)}
+      end)
+
+    {ids, nodes, _} =
+      Enum.reduce(ctx.real, {%{}, [{nil, %{"kind" => "initial"}}], 1}, fn i, {ids, nodes, next} ->
+        list = per_block[i]
+
+        {Map.put(ids, i, {next, next + length(list) - 1}), Enum.reverse(list, nodes),
+         next + length(list)}
+      end)
+
+    nodes = Enum.reverse([{nil, %{"kind" => "final"}} | nodes])
+    ctx = Map.merge(ctx, %{ids: ids, per_block: per_block, final: length(nodes) - 1})
+
+    edges =
+      [edge(0, entry_of(ctx, ctx.entry), nil) | Enum.flat_map(ctx.real, &block_edges(ctx, &1))]
+      |> Enum.reject(&is_nil(&1["to"]))
+      |> Enum.sort_by(&{&1["from"], &1["to"], &1["guard"] || ""})
+      |> Enum.dedup()
+
+    %{
+      "nodes" => Enum.map(nodes, fn {pc, n} -> with_line(n, pc, ctx.lines) end),
+      "edges" => edges,
+      "regions" => regions(handlers, Enum.map(nodes, &elem(&1, 0)), ctx),
+      "truncated" => false
+    }
+  end
+
+  defp entry_of(_ctx, nil), do: nil
+  defp entry_of(ctx, block), do: elem(ctx.ids[block], 0)
+
+  # The edges inside a block and out of its last node.
+  defp block_edges(ctx, i) do
+    {first, last} = ctx.ids[i]
+    inner = for n <- first..(last - 1)//1, do: edge(n, n + 1, nil)
+    {_pc, last_node} = List.last(ctx.per_block[i])
+
+    out =
+      case last_node["kind"] do
+        "return" ->
+          [edge(last, ctx.final, nil)]
+
+        "throw" ->
+          []
+
+        _ ->
+          for {t, guard} <- elem(ctx.succs, i),
+              do: edge(last, entry_of(ctx, Map.get(ctx.resolved, t)), guard)
+      end
+
+    inner ++ out
+  end
+
+  defp edge(from, to, nil), do: %{"from" => from, "to" => to}
+  defp edge(from, to, guard), do: %{"from" => from, "to" => to, "guard" => guard}
+
+  defp with_line(%{"kind" => kind} = node, pc, lines)
+       when kind not in ["initial", "final", "merge"] do
+    case line(pc, lines) do
+      nil -> node
+      line -> Map.put(node, "line", line)
+    end
+  end
+
+  defp with_line(node, _pc, _lines), do: node
+
+  defp line(pc, lines) do
+    lines
+    |> Enum.filter(fn {start, _} -> start <= pc end)
+    |> Enum.max_by(fn {start, line} -> {start, -line} end, fn -> nil end)
+    |> case do
+      nil -> nil
+      {_, line} -> line
+    end
+  end
+
+  defp regions(handlers, pcs, ctx) do
+    numbered = for {pc, n} <- Enum.with_index(pcs), pc != nil, do: {pc, n}
+
+    handlers
+    |> Enum.group_by(fn {_, _, h, type} -> {h, type || "any"} end, fn {s, e, _, _} -> {s, e} end)
+    |> Enum.flat_map(fn {{h, type}, ranges} ->
+      case entry_of(ctx, Map.get(ctx.resolved, ctx.block_at[h])) do
+        nil ->
+          []
+
+        handler ->
+          [%{"nodes" => covered(numbered, ranges), "handler" => handler, "exception" => type}]
+      end
+    end)
+    |> Enum.sort_by(&{&1["handler"], &1["exception"], &1["nodes"]})
+  end
+
+  defp covered(numbered, ranges) do
+    for {pc, n} <- numbered, Enum.any?(ranges, fn {s, e} -> pc >= s and pc < e end), do: n
+  end
+
+  defp truncate(%{"nodes" => nodes} = graph) when length(nodes) <= @max_nodes, do: graph
+
+  defp truncate(%{"nodes" => nodes, "edges" => edges, "regions" => regions}) do
+    keep = @max_nodes
+    kept? = &(&1 < keep)
+
+    %{
+      "nodes" => Enum.take(nodes, keep),
+      "edges" => Enum.filter(edges, &(kept?.(&1["from"]) and kept?.(&1["to"]))),
+      "regions" =>
+        for r <- regions, kept?.(r["handler"]) do
+          %{r | "nodes" => Enum.filter(r["nodes"], kept?)}
+        end,
+      "truncated" => true
+    }
+  end
+
+  ## Conditions
+
+  @negate %{eq: :ne, ne: :eq, lt: :ge, ge: :lt, gt: :le, le: :gt}
+  @symbol %{eq: "==", ne: "!=", lt: "<", ge: ">=", gt: ">", le: "<="}
+
+  # The condition under which the flow falls through the jump, or nil.
+  defp condition({:if, :zero, rel, _}, [{_, :compare} | before], locals) do
+    with {:ok, b, _, rest} <- operand(before, locals, 0),
+         {:ok, a, _, _} <- operand(rest, locals, 0),
+         do: compare(a, rel, b),
+         else: (_ -> nil)
+  end
+
+  defp condition({:if, :zero, _, _}, [{_, {:instanceof, nil}} | _], _locals), do: nil
+
+  defp condition({:if, :zero, rel, _}, [{_, {:instanceof, class}} | before], locals)
+       when rel in [:eq, :ne] do
+    case operand(before, locals, 0) do
+      {:ok, a, _, _} ->
+        text = a <> " instanceof " <> simple(class)
+        if rel == :eq, do: text, else: "!(" <> text <> ")"
+
+      :error ->
+        nil
+    end
+  end
+
+  defp condition({:if, :zero, rel, _}, before, locals) do
+    case operand(before, locals, 0) do
+      {:ok, a, "Z", _} when rel == :eq -> a
+      {:ok, a, "Z", _} when rel == :ne -> "!" <> a
+      {:ok, a, _, _} -> compare(a, rel, "0")
+      :error -> nil
+    end
+  end
+
+  defp condition({:if, :null, rel, _}, before, locals) do
+    case operand(before, locals, 0) do
+      {:ok, a, _, _} -> compare(a, rel, "null")
+      :error -> nil
+    end
+  end
+
+  defp condition({:if, :compare, rel, _}, before, locals) do
+    with {:ok, b, _, rest} <- operand(before, locals, 0),
+         {:ok, a, _, _} <- operand(rest, locals, 0),
+         do: compare(a, rel, b),
+         else: (_ -> nil)
+  end
+
+  defp compare(a, rel, b), do: a <> " " <> @symbol[@negate[rel]] <> " " <> b
+
+  # The value on top of the stack, from the instructions before (last
+  # first): {:ok, text, type descriptor, the instructions before it}.
+  # A local variable without a name in the class file is no operand of a
+  # condition, but may be the receiver or an argument of one.
+  defp operand(before, locals, depth, named? \\ true)
+
+  defp operand(_before, _locals, depth, _named?) when depth > @max_operand_depth, do: :error
+
+  defp operand([{_, {:const, text, type}} | rest], _locals, _depth, _named?),
+    do: {:ok, text, type, rest}
+
+  defp operand([{pc, {:load, slot}} | rest], locals, _depth, named?) do
+    case local(locals, slot, pc) do
+      {name, type} -> {:ok, name, type, rest}
+      nil when named? -> :error
+      nil -> {:ok, "?", "?", rest}
+    end
+  end
+
+  defp operand([{_, {:get_static, {_, name, type}}} | rest], _locals, _depth, _named?),
+    do: {:ok, name, type, rest}
+
+  defp operand([{_, {:get, {_, name, type}}} | rest], locals, depth, _named?) do
+    with {:ok, _, _, rest} <- operand(rest, locals, depth + 1, false), do: {:ok, name, type, rest}
+  end
+
+  defp operand([{_, {:call, {_, name, descriptor}, kind}} | rest], locals, depth, _named?) do
+    case SdmJavaArchive.Descriptor.method(descriptor) do
+      {:ok, {params, _}} ->
+        count = length(params) + if(kind == :instance, do: 1, else: 0)
+        args = if params == [], do: "()", else: "(…)"
+
+        with {:ok, rest} <- skip_operands(rest, count, locals, depth + 1),
+             do: {:ok, name <> args, return_type(descriptor), rest}
+
+      :error ->
+        :error
+    end
+  end
+
+  defp operand(_before, _locals, _depth, _named?), do: :error
+
+  defp skip_operands(rest, 0, _locals, _depth), do: {:ok, rest}
+
+  defp skip_operands(rest, n, locals, depth) do
+    case operand(rest, locals, depth, false) do
+      {:ok, _, _, rest} -> skip_operands(rest, n - 1, locals, depth)
+      :error -> :error
+    end
+  end
+
+  defp return_type(descriptor), do: descriptor |> String.split(")") |> List.last()
+
+  defp local(locals, slot, pc) do
+    Enum.find_value(locals, fn {start, len, name, type, s} ->
+      if s == slot and pc >= start and pc <= start + len, do: {name, type}
+    end)
+  end
+
+  defp simple(class), do: class |> String.split(".") |> List.last()
+end

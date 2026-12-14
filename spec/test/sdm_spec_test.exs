@@ -37,6 +37,67 @@ defmodule SdmSpecTest do
   end
 
   describe "map rules" do
+    test "check the control flow of a method" do
+      map = example(:map)
+      [element | rest] = map["elements"]
+
+      flow = %{
+        "nodes" => [
+          %{"kind" => "initial"},
+          %{"kind" => "decision", "condition" => "owner == null", "line" => 12},
+          %{
+            "kind" => "call",
+            "method" => "com.example.Owner#name()Ljava/lang/String;",
+            "line" => 13
+          },
+          %{"kind" => "return", "line" => 14},
+          %{"kind" => "final"}
+        ],
+        "edges" => [
+          %{"from" => 0, "to" => 1},
+          %{"from" => 1, "to" => 2, "guard" => "false"},
+          %{"from" => 1, "to" => 3, "guard" => "true"},
+          %{"from" => 2, "to" => 3},
+          %{"from" => 3, "to" => 4}
+        ],
+        "regions" => [%{"nodes" => [2], "handler" => 3, "exception" => "any"}],
+        "truncated" => false
+      }
+
+      with_flow = fn flow ->
+        %{map | "elements" => [put_in(element, ["attributes", "control_flow"], flow) | rest]}
+      end
+
+      assert SdmSpec.validate(:map, with_flow.(flow)) == :ok
+
+      # The schema: unknown kinds and fields.
+      assert {:error, [{"/elements/0/attributes/control_flow/nodes/1/kind", _}]} =
+               SdmSpec.validate(
+                 :map,
+                 with_flow.(put_in(flow, ["nodes", Access.at(1), "kind"], "jump"))
+               )
+
+      assert {:error, _} = SdmSpec.validate(:map, with_flow.(Map.delete(flow, "truncated")))
+
+      # The rules: numbers of nodes and order.
+      broken = %{
+        flow
+        | "edges" => [%{"from" => 0, "to" => 9} | Enum.reverse(flow["edges"])],
+          "regions" => [%{"nodes" => [2, 2], "handler" => 7, "exception" => "any"}]
+      }
+
+      assert {:error, errors} = SdmSpec.validate(:map, with_flow.(broken))
+      paths = Enum.map(errors, &elem(&1, 0))
+      assert "/elements/0/attributes/control_flow/edges/0/to" in paths
+      assert "/elements/0/attributes/control_flow/regions/0/handler" in paths
+      assert "/elements/0/attributes/control_flow/regions/0/nodes" in paths
+
+      assert Enum.any?(
+               paths,
+               &String.starts_with?(&1, "/elements/0/attributes/control_flow/edges/")
+             )
+    end
+
     test "report unsorted elements, unknown references and circles" do
       map = example(:map)
       [a, b | rest] = map["elements"]
