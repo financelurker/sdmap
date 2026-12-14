@@ -22,7 +22,7 @@ mkdir -p "$WORK/classes"
 javac --release 17 -encoding UTF-8 -g:source,lines,vars -implicit:none -d "$WORK/classes" \
   $(find src -name '*.java' | LC_ALL=C sort)
 
-printf 'Manifest-Version: 1.0\r\n\r\n' > "$WORK/MANIFEST.MF"
+printf 'Manifest-Version: 1.0\nCreated-By: SDM test fixture\n\n' > "$WORK/MANIFEST.MF"
 (cd "$WORK/classes" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$WORK/list"
 args=""
 while IFS= read -r f; do args="$args -C $WORK/classes $f"; done < "$WORK/list"
