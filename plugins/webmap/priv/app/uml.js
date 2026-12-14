@@ -745,8 +745,13 @@
       el("circle", { cx: box.rect[0] + x - metrics.char_width * 0.7, cy: box.rect[1] + l[1] - metrics.font_size * 0.35, r: metrics.char_width * 0.3, "class": "level-own" }, parent, n + ".dot");
     }
     l[3].split(LEVEL_SEPARATOR).forEach(function (name, k) {
+      // The separator is drawn without its spaces, in the middle of its
+      // place: a text of spaces has a box on screen as well, which Firefox
+      // finds overlapping the ink of the next name (the hook of a "j").
       if (k > 0) {
-        setText(el("text", { x: box.rect[0] + x, y: box.rect[1] + l[1], "class": "line levels-separator" }, parent, n + ".s" + k), LEVEL_SEPARATOR);
+        var bar = LEVEL_SEPARATOR.trim();
+        var pad = LEVEL_SEPARATOR.indexOf(bar);
+        setText(el("text", { x: box.rect[0] + x + pad * metrics.char_width, y: box.rect[1] + l[1], "class": "line levels-separator" }, parent, n + ".s" + k), bar);
         x += LEVEL_SEPARATOR.length * metrics.char_width;
       }
       var t = el("text", {
