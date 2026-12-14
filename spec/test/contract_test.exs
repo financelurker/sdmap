@@ -106,6 +106,27 @@ defmodule SdmSpec.ContractTest do
                SdmSpec.validate(:map, map)
     end
 
+    test "resolved_from names the part, key, file and profile of each value used" do
+      map = example()
+      i = Enum.find_index(map["elements"], &(&1["type"] == "operation"))
+      at = ["elements", Access.at(i), "attributes", "resolved_from"]
+
+      source = %{
+        "part" => "namespace",
+        "key" => "spring.application.name",
+        "file" => "BOOT-INF/classes/application.yml",
+        "profile" => "default"
+      }
+
+      assert SdmSpec.validate(:map, put_in(map, at, [source])) == :ok
+
+      assert {:error, [{_, _}]} =
+               SdmSpec.validate(:map, put_in(map, at, [%{source | "part" => "value"}]))
+
+      assert {:error, [{_, _}]} =
+               SdmSpec.validate(:map, put_in(map, at, [Map.put(source, "value", "petclinic")]))
+    end
+
     test "report a wrong contract id, concept or namespace" do
       map = example()
       i = Enum.find_index(map["elements"], &(&1["type"] == "operation"))

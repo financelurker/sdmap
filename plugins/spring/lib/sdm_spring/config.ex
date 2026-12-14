@@ -52,14 +52,36 @@ defmodule SdmSpring.Config do
   end
 
   defp scan(text, acc) do
+    case next_placeholder(text) do
+      {:ok, _before, key, default, after_} -> scan(after_, scan(default || "", [key | acc]))
+      :none -> acc
+    end
+  end
+
+  @doc ~S"""
+  The first placeholder in `text`: the text before it, its key, its
+  default (`nil` if it has none) and the text after it. The key ends at
+  the first `:` outside nested placeholders, the placeholder at the `}`
+  that closes it (or the end of the text).
+
+      iex> SdmSpring.Config.next_placeholder("a-${b:${c}}-d")
+      {:ok, "a-", "b", "${c}", "-d"}
+      iex> SdmSpring.Config.next_placeholder("${x}")
+      {:ok, "", "x", nil, ""}
+      iex> SdmSpring.Config.next_placeholder("plain")
+      :none
+  """
+  @spec next_placeholder(String.t()) ::
+          {:ok, String.t(), String.t(), String.t() | nil, String.t()} | :none
+  def next_placeholder(text) do
     case :binary.split(text, "${") do
-      [_, rest] ->
+      [before, rest] ->
         {inner, after_} = take_braced(rest, 0, [])
-        {key, default} = split_default(inner)
-        scan(after_, scan(default, [String.trim(key) | acc]))
+        {key, default} = split_default(inner, 0, [])
+        {:ok, before, String.trim(key), default, after_}
 
       [_] ->
-        acc
+        :none
     end
   end
 
@@ -74,10 +96,8 @@ defmodule SdmSpring.Config do
   defp take_braced(<<c, rest::binary>>, d, acc), do: take_braced(rest, d, [c | acc])
 
   # `key:default`, where the key ends at the first `:` outside nested
-  # placeholders.
-  defp split_default(inner), do: split_default(inner, 0, [])
-
-  defp split_default(<<>>, _depth, acc), do: {IO.iodata_to_binary(Enum.reverse(acc)), ""}
+  # placeholders; no `:`, no default.
+  defp split_default(<<>>, _depth, acc), do: {IO.iodata_to_binary(Enum.reverse(acc)), nil}
 
   defp split_default(<<":", rest::binary>>, 0, acc),
     do: {IO.iodata_to_binary(Enum.reverse(acc)), rest}

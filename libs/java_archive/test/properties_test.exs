@@ -7,6 +7,8 @@ defmodule SdmJavaArchive.PropertiesTest do
 
   alias SdmJavaArchive.Properties
 
+  doctest Properties
+
   test "keys follows the rules of java.util.Properties and drops values" do
     content = """
     # comment=1
@@ -37,9 +39,30 @@ defmodule SdmJavaArchive.PropertiesTest do
     assert Properties.keys("\\u00e4\\u00E4=1") == ["ää"]
   end
 
-  property "keys never raises" do
+  test "entries reads values as java.util.Properties does, in file order" do
+    content = """
+    # comment
+    a = one \\
+        two
+    b\\:c=\\u0041\\tB
+    url : jdbc:postgresql://db/x
+    empty
+    a=again
+    """
+
+    assert Properties.entries(content) == [
+             {"a", "one two"},
+             {"b:c", "A\tB"},
+             {"url", "jdbc:postgresql://db/x"},
+             {"empty", ""},
+             {"a", "again"}
+           ]
+  end
+
+  property "keys and entries never raise" do
     check all(bin <- binary()) do
       assert is_list(Properties.keys(bin))
+      assert is_list(Properties.entries(bin))
     end
   end
 end

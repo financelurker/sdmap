@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Class attributes `generic_super` and `generic_interfaces`: the super
+  class and interfaces with their type arguments, from the class's generic
+  signature, where they differ from `super` and `interfaces`.
+
 - The `property` attribute on methods that are plain getters or setters of
   a field of their own class, including the accessors of record
   components (see the specification).
