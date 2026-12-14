@@ -9,6 +9,7 @@
 //   * sample-app: search, details, Mermaid text and the switch to tiles
 //   * hostile: names that try to break out of HTML, SVG or JavaScript
 //   * large: the page keeps only a bounded part of a huge map in memory
+//   * behaviours: the behaviours of beans, their grid and their flows
 //
 // Screenshots of every step go to SDM_BROWSER_SCREENSHOTS.
 
@@ -370,8 +371,8 @@ test.describe("sample-app levels", () => {
     const box = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "OwnerService" }).first();
     await expect(box.locator("text.levels")).toHaveText(["spring", "java"]);
     await expect(box.locator("text.levels.shown")).toHaveText("spring");
-    // On its own level the bean lists its public operations.
-    await expect(box.locator("text.member").filter({ hasText: "welcome(long)" })).toHaveCount(1);
+    // On its own level the bean shows its public operations as behaviours.
+    await expect(box.locator("text.behaviour").filter({ hasText: "welcome(long)" })).toHaveCount(1);
     await shot(page, "sample-app", "7-level-spring");
 
     // The java level: the class with all its members, drawn smaller in the
@@ -496,7 +497,8 @@ test.describe("sample-app sequence", () => {
     // One level of calls below the handler at first.
     await expect(messages).toHaveText(["show(long)", "welcome(long)"]);
     await page.locator("#uml-panel .seq-toggle").first().click();
-    await expect(messages).toHaveText(["show(long)", "welcome(long)", "findById(long)", "name()"]);
+    // The getter name() is no call but a read of the field name.
+    await expect(messages).toHaveText(["show(long)", "welcome(long)", "findById(long)", "◇ name"]);
     await expect(page.locator("#uml-panel svg.seq .head-text")).toHaveText(
       ["GET /owners/{id}", "OwnerController", "OwnerService", "OwnerRepository", "Owner"]);
 
@@ -527,12 +529,131 @@ test.describe("sample-app sequence", () => {
     await expect(page.locator("#uml-panel h2")).toHaveText("welcome(long)");
     await page.locator("#uml-panel .seq-start").click();
     await expect(page.locator("#uml-panel svg.seq .head-text").first()).toHaveText("Caller");
-    await expect(messages).toHaveText(["welcome(long)", "findById(long)", "name()"]);
+    await expect(messages).toHaveText(["welcome(long)", "findById(long)", "◇ name"]);
     await page.locator("#uml-panel .seq-large").click();
     await expect(page.locator("#uml-panel .sequence.large")).toBeVisible();
     await shot(page, "sample-app", "7-sequence-large");
     await page.locator("#uml-panel .sequence.large .seq-large").click();
     await expect(page.locator("#uml-panel .sequence.large")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+// The element number of the first element with this name.
+async function numberOf(page, name, type) {
+  await loadSearch(page);
+  return page.evaluate(([t, ty]) => SDM_UML.searchIndex().entries.findIndex((e) => e[0] === t && (!ty || e[1] === ty)), [name, type]);
+}
+
+// Zooms in on the middle of the screen by a factor.
+async function zoomIn(page, factor) {
+  await page.evaluate((f) => {
+    const c = SDM_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+    const k = c.k * f;
+    SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+  }, factor);
+  await settle(page);
+}
+
+// Zooms so that the first node matching the selector fills the screen.
+async function zoomToNode(page, selector) {
+  const r = await page.locator(selector).first().boundingBox();
+  await page.evaluate((r) => {
+    const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
+    const c = SDM_UML.stats().camera;
+    const x = c.x + (r.x - stage.left) / c.k, y = c.y + (r.y - stage.top) / c.k;
+    const w = r.width / c.k, h = r.height / c.k;
+    const k = Math.min(stage.width / w, stage.height / h) * 0.9;
+    SDM_UML.zoomTo(x + w / 2 - stage.width / 2 / k, y + h / 2 - stage.height / 2 / k, k);
+  }, r);
+  await settle(page);
+}
+
+const texts = (page, selector) => page.locator(selector).allTextContents();
+
+test.describe("sample-app behaviours", () => {
+  test.skip(!maps.includes("sample-app"), "no sample-app map");
+
+  test("shows the flow of an endpoint in its behaviour box", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    await shot(page, "sample-app", "behaviour-endpoint");
+    await expectClean(page, "behaviour of GET /owners/{id}");
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
+    expect(await texts(page, box + " > text.behaviour")).toEqual(["GET /owners/{id}"]);
+    // Caller, the controller and the service it calls.
+    expect(await texts(page, box + " > g.flow > text.flow-head-text")).toEqual(["Caller", "OwnerController", "OwnerService"]);
+    expect(await texts(page, box + " > g.flow > text.flow-text")).toEqual(["show(long)"]);
+    // The call of the service's operation is a ref to its own behaviour.
+    // Cut to fit, with the full name as its title.
+    expect(await texts(page, box + " > g.flow > text.flow-ref-text > title")).toEqual(["OwnerService.welcome(long)"]);
+
+    // Zoomed in, the ref shows the service's flow inside: its call of the
+    // repository, and the name it reads from an Owner.
+    await zoomToNode(page, box + " > g.flow > rect.flow-ref");
+    await expectClean(page, "zoomed into the ref");
+    await shot(page, "sample-app", "behaviour-ref");
+    expect(await texts(page, box + " g.flow g.flow > text.flow-ref-text > title")).toContain("OwnerRepository.findById(long)");
+    expect(await texts(page, box + " g.flow g.flow > text.flow-state-text")).toContain("◇ Owner.name");
+
+    // Showing the java level hides the behaviours; spring shows them again.
+    await page.selectOption("#uml-levels select", "java");
+    await settle(page);
+    expect(await page.locator("#uml g.behaviour").count()).toBe(0);
+    await page.selectOption("#uml-levels select", "spring");
+    await settle(page);
+    expect(await page.locator("#uml g.behaviour").count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("shows getters and setters as properties of the bean's state", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    expect(await flyTo(page, await numberOf(page, "SampleProperties", "component"))).toBe(true);
+    await expectClean(page, "SampleProperties");
+    expect(await page.locator("#uml g.box rect.state").count()).toBeGreaterThan(0);
+    expect(await texts(page, "#uml g.box > g.text > text.member")).toContain("pageSize: int {get; set}");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("behaviours", () => {
+  test.skip(!maps.includes("behaviours"), "no behaviours map");
+
+  test("lays many behaviours out as a grid and a long flow in sections", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    expect(await flyTo(page, await numberOf(page, "ClinicService", "component"))).toBe(true);
+    await shot(page, "behaviours", "grid");
+    await expectClean(page, "grid");
+    expect(await texts(page, "#uml text.behaviours")).toEqual(["Behaviour (23)"]);
+    // Entries first, then the operations by name.
+    const names = await texts(page, "#uml g.behaviour > text.behaviour");
+    expect(names.length).toBe(23);
+    expect(names[0]).toBe("importOwners()");
+    expect(names.slice(1)).toEqual(names.slice(1).slice().sort());
+
+    expect(await flyTo(page, await numberOf(page, "importOwners()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.flow";
+    // 70 calls in sections of 22 steps.
+    for (let i = 0; i < 3 && (await page.locator(box + " > text.flow-section").count()) === 0; i++) await zoomIn(page, 2);
+    await shot(page, "behaviours", "long-flow");
+    await expectClean(page, "long flow");
+    expect(await texts(page, box + " > text.flow-section")).toEqual(["Section 1/3", "Section 2/3", "Section 3/3"]);
+    // Lifelines are the beans, repeated for each section; a class that is
+    // no bean (Owner) has none.
+    const heads = await texts(page, box + " > text.flow-head-text");
+    expect(heads.slice(0, 6)).toEqual(["Caller", "ClinicService", "OwnerRepository", "ClinicSettings", "PetRepository", "Caller"]);
+    expect(heads).not.toContain("Owner");
+    const marks = await texts(page, box + " > text.flow-state-text");
+    expect(marks).toContain("◆ defaultCity");
+    expect(marks).toContain("◇ pageSize");
+    expect(marks).toContain("◇ Owner.city");
+    // Calls of its own operations are refs without the bean's name; the
+    // private helper check() is followed into, so its call of the pet
+    // repository is in the flow, and check() itself is not.
+    const refs = await texts(page, box + " > text.flow-ref-text");
+    expect(refs).toContain("operation05()");
+    expect(refs).toContain("PetRepository.save1()");
+    expect(refs.join(" ")).not.toContain("check()");
     expect(errors).toEqual([]);
   });
 });

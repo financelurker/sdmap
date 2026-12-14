@@ -53,7 +53,22 @@ content.
   call or a lifeline flies to that method or class; "Larger" shows the
   diagram over the map; the Mermaid text of what is open can be copied.
   The diagram is drawn in the page, because it depends on what is open;
-  the build only lists the calls of each method.
+  the build only lists the calls of each method. A call of a plain getter
+  or setter shows as a read (◇) or write (◆) of its field.
+- **Behaviours:** in the `spring` view a bean shows its state (its
+  properties from plain getters and setters, shaded green) and a box for
+  each of its behaviours: its entries (endpoints, jobs, …) and its public
+  operations, from seven on in a grid inside one box "Behaviour (n)",
+  entries first. Zooming into a behaviour shows its flow as a sequence
+  diagram, drawn in the page from the calls of the map: the caller, the
+  bean and the beans it calls as lifelines; a call of another bean's
+  method, or of one of the bean's own behaviours, as a `ref` frame with
+  that method's flow drawn small inside, to zoom into; the bean's private
+  helpers followed into; getters and setters as marks of the state they
+  read (◇) or write (◆), on the lifeline of their bean, or of the bean
+  itself for objects that are no beans. Branches and loops are not shown.
+  A flow longer than 22 steps goes on in sections side by side, and stops
+  after 200 steps. The java level of a bean shows its classes instead.
 
 Large maps stay fast: the build computes the layout once; the page starts
 with the outer boxes only and loads each inner diagram from its own file
@@ -101,7 +116,9 @@ in Chromium and Firefox with [Playwright](https://playwright.dev) and checks
 how they render: no script errors, text inside its boxes, boxes apart from
 each other, inner diagrams inside their parents, every zoom level crisp at
 rest; hostile
-names stay text; a map of 20,000 classes stays under fixed limits of loaded
+names stay text; behaviours of beans lie in their bean with their flows
+inside them, in a grid and in sections where there are many; a map of
+20,000 classes stays under fixed limits of loaded
 diagrams and drawn SVG elements. Playwright is a test tool only and never
 part of SDM. To run the tests locally:
 

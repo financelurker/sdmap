@@ -164,6 +164,8 @@ defmodule SdmWebmap.Uml do
           MapSet.member?(on_levels, l.from) or MapSet.member?(on_levels, l.to),
           do: l
 
+    beans = beans(full_links, numbers)
+
     ctx = %{
       hashes: hashes,
       by_id: by_id,
@@ -171,8 +173,9 @@ defmodule SdmWebmap.Uml do
       links: links(input.links ++ level_links, numbers),
       shown: shown_attributes,
       mermaid: mermaid,
-      calls: calls(input.links, by_id, numbers),
-      entries: entries(input.elements, input.links, numbers),
+      ids: Map.new(numbers, fn {id, n} -> {n, id} end),
+      calls: calls(full_links, by_id, numbers, beans),
+      entries: entries(full_elements, full_links, numbers, beans),
       cross: others.cross
     }
 
@@ -186,7 +189,8 @@ defmodule SdmWebmap.Uml do
         "font_size" => Layout.font_size(),
         "char_width" => Layout.char_width(),
         "line_height" => Layout.line_height(),
-        "scale" => Layout.scale()
+        "scale" => Layout.scale(),
+        "padding" => Layout.padding()
       },
       "roots" => Enum.map(layout.boxes, &box_json(&1, ctx)),
       "levels" => level_names(boxes),
@@ -249,7 +253,9 @@ defmodule SdmWebmap.Uml do
         paths: level.paths,
         relations: level.relations,
         ports: [],
-        levels: []
+        levels: [],
+        state: nil,
+        behaviours: nil
     }
   end
 
@@ -271,11 +277,18 @@ defmodule SdmWebmap.Uml do
     |> Enum.flat_map(fn {box, chain} ->
       path = Enum.map(chain, &hashes[&1])
       own = if box.element, do: [{box.element, {path, 0}}], else: []
-      own ++ for(%Line{element: e} <- box.lines, e != nil, do: {e, {path, 1}})
+
+      own ++
+        for %Line{element: e} <- member_lines(box), e != nil, do: {e, {path, 1}}
     end)
     |> Enum.reverse()
     |> Map.new()
   end
+
+  # The lines of a box that may name an element: its own lines and the
+  # names of its behaviours.
+  defp member_lines(%Box{behaviours: nil} = box), do: box.lines
+  defp member_lines(%Box{behaviours: bs} = box), do: box.lines ++ Enum.map(bs.items, & &1.line)
 
   # For each element number: its links out and in to shown elements, as
   # [direction, other element number, link type, heuristic].
@@ -293,10 +306,14 @@ defmodule SdmWebmap.Uml do
   end
 
   # For each method: the methods it calls, in order, as [method number,
-  # number of the method's class], for the sequence diagrams of the page.
-  # The calls of a lambda body (a synthetic method, which the page does not
+  # number of the method's class], and the number of the bean that
+  # represents that class, if any, for the sequence diagrams of the page
+  # and the flows of behaviours. A call of a plain getter or setter (see
+  # `SdmUml`), which the page does not show as a method, is ["get" or
+  # "set", the field's name, class number] and the bean, if any. The
+  # calls of a lambda body (a synthetic method, which the page does not
   # show) count as calls of the method around it. Only shown methods.
-  defp calls(links, by_id, numbers) do
+  defp calls(links, by_id, numbers, beans) do
     ordered = SdmUml.Sequence.calls(links)
 
     for {from, _} <- ordered,
@@ -307,9 +324,40 @@ defmodule SdmWebmap.Uml do
         from
         |> visible_calls(ordered, by_id, numbers, [from])
         |> Enum.uniq()
-        |> Enum.map(fn to -> [numbers[to], class_number(by_id[to], numbers) || numbers[to]] end)
+        |> Enum.flat_map(&call_json(&1, by_id, numbers, beans))
 
       {from, list}
+    end
+  end
+
+  defp call_json({:state, kind, field, class}, _by_id, numbers, beans) do
+    case numbers[class] do
+      nil -> []
+      n -> [with_bean([kind, field, n], n, beans)]
+    end
+  end
+
+  defp call_json(to, by_id, numbers, beans) do
+    class = class_number(by_id[to], numbers) || numbers[to]
+    [with_bean([numbers[to], class], class, beans)]
+  end
+
+  defp with_bean(call, class, beans) do
+    case beans[class] do
+      nil -> call
+      bean -> call ++ [bean]
+    end
+  end
+
+  # For each shown class that a shown bean represents: the bean's number
+  # (the lowest, if several represent it).
+  defp beans(links, numbers) do
+    for %{type: "represents", from: bean, to: class} <- links,
+        b = numbers[bean],
+        c = numbers[class],
+        b != nil and c != nil,
+        reduce: %{} do
+      acc -> Map.update(acc, c, b, &min(&1, b))
     end
   end
 
@@ -327,11 +375,32 @@ defmodule SdmWebmap.Uml do
         Map.has_key?(numbers, to) ->
           [to]
 
+        accessor = state_access(target) ->
+          [accessor]
+
         true ->
           []
       end
     end)
   end
+
+  # A plain getter or setter (the method attribute `property`) as an
+  # access of its field.
+  defp state_access(%{type: "method", parent: parent, attributes: %{"property" => p}})
+       when is_binary(parent) do
+    case p do
+      %{"name" => field, "access" => "read"} when is_binary(field) ->
+        {:state, "get", field, parent}
+
+      %{"name" => field, "access" => "write"} when is_binary(field) ->
+        {:state, "set", field, parent}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp state_access(_element), do: nil
 
   # The lifeline of a method is its class; anything else (such as a bean
   # that a call moved to in a view) is its own.
@@ -341,17 +410,18 @@ defmodule SdmWebmap.Uml do
   defp class_number(_element, _numbers), do: nil
 
   # For each entry element (an HTTP endpoint, a scheduled job, …): the
-  # methods that serve it, as [method number, number of the method's class].
-  defp entries(elements, links, numbers) do
+  # methods that serve it, as [method number, number of the method's
+  # class] and the bean that represents the class, if any.
+  defp entries(elements, links, numbers, beans) do
     elements
     |> SdmUml.Sequence.entry_points(links)
     |> Enum.filter(
       &(Map.has_key?(numbers, &1.element.id) and Map.has_key?(numbers, &1.method.id))
     )
-    |> Enum.group_by(
-      & &1.element.id,
-      &[numbers[&1.method.id], class_number(&1.method, numbers) || numbers[&1.method.id]]
-    )
+    |> Enum.group_by(& &1.element.id, fn e ->
+      class = class_number(e.method, numbers) || numbers[e.method.id]
+      with_bean([numbers[e.method.id], class], class, beans)
+    end)
   end
 
   # What the element represents, or is represented by, in another view.
@@ -369,15 +439,78 @@ defmodule SdmWebmap.Uml do
     do: json |> Map.put("calls", calls) |> Map.put("class", class)
 
   defp diagram(%Box{} = box, ctx) do
+    elements = elements(box.children, ctx)
+
     %{
       "boxes" => Enum.map(box.children, &box_json(&1, ctx)),
       "paths" => Enum.map(box.paths, &path_json(&1, ctx.hashes)),
       "relations" => Enum.map(box.relations, &relation_json(&1, ctx.hashes)),
       "mermaid" => Map.get(ctx.mermaid, box.id),
-      "elements" => elements(box.children, ctx),
+      "elements" => elements,
       "children_mermaid" => leaf_mermaid(box.children, ctx)
     }
+    |> with_names(names(box.children, elements, ctx))
   end
+
+  # The names of the elements that the flows of the behaviours in these
+  # boxes name (the methods they call and their beans or classes) and that
+  # the file does not hold already, by element number, so that the page
+  # draws the flows without the search index.
+  defp names(boxes, elements, ctx) do
+    for %Box{behaviours: %{items: items}} = b <- boxes,
+        id <- Enum.map(items, & &1.element) ++ serving(b, ctx),
+        e = elements[Integer.to_string(ctx.numbers[id] || -1)],
+        e != nil,
+        call <- Map.get(e, "calls", []) ++ Map.get(e, "entry", []),
+        n <- call,
+        is_integer(n),
+        not Map.has_key?(elements, Integer.to_string(n)),
+        into: %{} do
+      {Integer.to_string(n), ctx.by_id[ctx.ids[n]].name}
+    end
+  end
+
+  @flow_inline_depth 4
+
+  # The methods whose calls the flows of a bean's behaviours need: those
+  # that serve its entries, and the bean's own helpers (methods that are
+  # not behaviours) that these or its operations call, a few calls deep,
+  # as the page follows them (FLOW_INLINE_DEPTH in uml.js).
+  defp serving(%Box{behaviours: nil}, _ctx), do: []
+
+  defp serving(%Box{behaviours: bs} = b, ctx) do
+    starts =
+      for %{kind: :entry, element: e} <- bs.items,
+          [n | _] <- Map.get(ctx.entries, e, []),
+          do: ctx.ids[n]
+
+    own = b.element && ctx.numbers[b.element]
+    items = MapSet.new(bs.items, & &1.element)
+    first = starts ++ for(%{kind: :operation, element: e} <- bs.items, do: e)
+    starts ++ helpers(first, own, items, ctx, @flow_inline_depth, MapSet.new(first))
+  end
+
+  defp helpers(_ids, _own, _items, _ctx, 0, _seen), do: []
+
+  defp helpers(ids, own, items, ctx, depth, seen) do
+    next =
+      for id <- ids,
+          [n, _class, ^own] <- Map.get(ctx.calls, id, []),
+          is_integer(n),
+          callee = ctx.ids[n],
+          not MapSet.member?(items, callee),
+          not MapSet.member?(seen, callee),
+          uniq: true,
+          do: callee
+
+    case next do
+      [] -> []
+      _ -> next ++ helpers(next, own, items, ctx, depth - 1, MapSet.union(seen, MapSet.new(next)))
+    end
+  end
+
+  defp with_names(json, names) when names == %{}, do: json
+  defp with_names(json, names), do: Map.put(json, "names", names)
 
   # Mermaid text of class-like boxes without an inner diagram of their own.
   defp leaf_mermaid(boxes, ctx) do
@@ -399,6 +532,38 @@ defmodule SdmWebmap.Uml do
     }
     |> with_ports(b.ports, ctx)
     |> with_levels(b, ctx)
+    |> with_behaviours(b, ctx)
+  end
+
+  # The state compartment and the behaviours of a bean (see
+  # `SdmUml.Layout.Box`): "state" is [y, height]; "behaviours" has the
+  # frame of a grid of them ([x, y, w, h, title line]) or null, where their
+  # units lie in the box ([x, y, scale]), and each one as [x, y, w, h,
+  # name line, kind]. Other boxes leave the keys out.
+  defp with_behaviours(json, %Box{} = b, ctx) do
+    json
+    |> with_state(b.state)
+    |> with_behaviour_boxes(b.behaviours, ctx)
+  end
+
+  defp with_state(json, nil), do: json
+  defp with_state(json, state), do: Map.put(json, "state", [state.y, state.h])
+
+  defp with_behaviour_boxes(json, nil, _ctx), do: json
+
+  defp with_behaviour_boxes(json, bs, ctx) do
+    frame = bs.frame
+
+    json
+    |> Map.put("behaviours", %{
+      "frame" => frame && [frame.x, frame.y, frame.w, frame.h, line_json(frame.title, %{})],
+      "inner" => [bs.inner.x, bs.inner.y, bs.inner.scale],
+      "items" =>
+        Enum.map(
+          bs.items,
+          &[&1.x, &1.y, &1.w, &1.h, line_json(&1.line, ctx.numbers), Atom.to_string(&1.kind)]
+        )
+    })
   end
 
   # The lower levels of a box, which the page may show in its place: the
@@ -471,11 +636,13 @@ defmodule SdmWebmap.Uml do
 
   # Details and links of the elements of these boxes and of their member
   # lines, by element number.
+  # The methods that serve the entries among the behaviours are listed too,
+  # for the calls that their flows start with.
   defp elements(boxes, ctx) do
     ids =
       Enum.flat_map(boxes, fn b ->
         if(b.element, do: [b.element], else: []) ++
-          for(%Line{element: e} <- b.lines, e != nil, do: e)
+          for(%Line{element: e} <- member_lines(b), e != nil, do: e) ++ serving(b, ctx)
       end)
 
     for id <- ids, n = ctx.numbers[id], n != nil, into: %{} do

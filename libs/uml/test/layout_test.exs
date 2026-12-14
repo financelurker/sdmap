@@ -65,7 +65,24 @@ defmodule SdmUml.LayoutTest do
         end)
     }
 
+    json =
+      if b.behaviours,
+        do:
+          json
+          |> Map.put("state", b.state && [b.state.y, b.state.h])
+          |> Map.put("behaviours", behaviours_json(b.behaviours)),
+        else: json
+
     [json | Enum.flat_map(b.children, &flatten(&1, path))]
+  end
+
+  defp behaviours_json(bs) do
+    %{
+      "frame" =>
+        bs.frame && [bs.frame.x, bs.frame.y, bs.frame.w, bs.frame.h, line(bs.frame.title)],
+      "inner" => [bs.inner.x, bs.inner.y, bs.inner.scale],
+      "items" => Enum.map(bs.items, &[&1.element, &1.x, &1.y, &1.w, &1.h, line(&1.line)])
+    }
   end
 
   defp line(%Line{} = l), do: [l.x, l.y, l.width, l.text, Atom.to_string(l.style)]
@@ -128,6 +145,7 @@ defmodule SdmUml.LayoutTest do
     assert b.w > 0 and b.h > 0
 
     check_lines(b)
+    check_behaviours(b)
 
     for s <- b.separators, do: assert(s > 0 and s < b.h, "separator outside #{b.id}")
 
@@ -195,6 +213,46 @@ defmodule SdmUml.LayoutTest do
     ys = Enum.map(b.lines, & &1.y)
     assert ys == Enum.sort(ys)
     assert ys |> Enum.chunk_every(2, 1, :discard) |> Enum.all?(fn [a, c] -> c - a >= @lh end)
+  end
+
+  # Behaviour boxes lie below the box's text, inside the box (and inside
+  # their frame, if they have one), apart from each other, each with its
+  # name inside.
+  defp check_behaviours(%Box{behaviours: nil}), do: :ok
+
+  defp check_behaviours(%Box{behaviours: bs} = b) do
+    last_line = b.lines |> Enum.map(& &1.y) |> Enum.max()
+    s = bs.inner.scale
+
+    {fx, fy, fw, fh} =
+      if bs.frame,
+        do: {bs.frame.x, bs.frame.y, bs.frame.w, bs.frame.h},
+        else: {@pad, last_line + 1, b.w - 2 * @pad, b.h - @pad - last_line - 1}
+
+    assert fx >= @pad and fx + fw <= b.w - @pad and fy > last_line and fy + fh <= b.h - @pad
+
+    if bs.frame do
+      t = bs.frame.title
+      assert t.x >= @pad and t.x + t.width <= fw - @pad and t.y < bs.inner.y - fy
+    end
+
+    for i <- bs.items do
+      assert bs.inner.x + div(i.x, s) >= fx and bs.inner.x + div(i.x + i.w + s - 1, s) <= fx + fw,
+             "behaviour #{i.line.text} outside #{b.id}"
+
+      assert bs.inner.y + div(i.y, s) > last_line and
+               bs.inner.y + div(i.y + i.h + s - 1, s) <= fy + fh,
+             "behaviour #{i.line.text} outside #{b.id}"
+
+      l = i.line
+      assert l.x >= @pad and l.x + l.width <= i.w - @pad and l.y + @lh <= i.h - @pad
+    end
+
+    for {a, j} <- Enum.with_index(bs.items), {c, k} <- Enum.with_index(bs.items), j < k do
+      refute overlap?({a.x, a.y, a.w, a.h}, {c.x, c.y, c.w, c.h}), "behaviours overlap in #{b.id}"
+    end
+
+    :ok
   end
 
   # Boxes with their ports.
@@ -384,8 +442,83 @@ defmodule SdmUml.LayoutTest do
     assert length(level.children) == 12
     assert check_layout(layout) == 1 + 1 + 12
 
-    # The contract is a line of the box, before its operations.
-    assert Enum.any?(box.lines, &(&1.text == "GET /owners" and &1.element == "e"))
+    # The contract is a behaviour of the box, not a line.
+    assert [%{element: "e", kind: :entry, line: %{text: "GET /owners"}}] = box.behaviours.items
+    refute Enum.any?(box.lines, &(&1.element == "e"))
+  end
+
+  describe "behaviours of a bean" do
+    defp bean(contracts, operations, attributes \\ []) do
+      %Node{
+        id: "bean",
+        kind: :class,
+        name: "OwnerService",
+        element: "bean",
+        contracts: for(c <- contracts, do: %Member{name: c, element: "e:" <> c}),
+        operations:
+          for(
+            o <- operations,
+            do: %Member{name: o, parameters: ["long"], type: "Owner", element: "m:" <> o}
+          ),
+        attributes: attributes,
+        levels: [%{name: "java", children: [%Node{id: "c", kind: :class, name: "C"}], edges: []}]
+      }
+    end
+
+    test "lie in the bean, entries first, then operations by name" do
+      node = bean(["GET /owners"], ["save", "find"])
+      %Layout{boxes: [box]} = layout = Layout.layout([node])
+      check_layout(layout)
+
+      assert %{frame: nil, inner: %{scale: 1}, items: items} = box.behaviours
+
+      assert Enum.map(items, & &1.line.text) == [
+               "GET /owners",
+               "find(long): Owner",
+               "save(long): Owner"
+             ]
+
+      assert Enum.map(items, & &1.kind) == [:entry, :operation, :operation]
+      assert Enum.map(items, & &1.element) == ["e:GET /owners", "m:find", "m:save"]
+      # Two side by side.
+      assert [a, b, c] = items
+      assert a.y == b.y and b.x > a.x and c.y > a.y
+      # Their lines are no longer lines of the bean.
+      assert Enum.all?(box.lines, &is_nil(&1.element))
+    end
+
+    test "from 7 on lie in one box, as a grid drawn smaller" do
+      node = bean([], Enum.map(1..23, &"op#{String.pad_leading(Integer.to_string(&1), 2, "0")}"))
+      %Layout{boxes: [box]} = layout = Layout.layout([node])
+      check_layout(layout)
+
+      assert %{frame: %{title: %{text: "Behaviour (23)", style: :behaviours}}, inner: inner} =
+               box.behaviours
+
+      assert inner.scale >= Layout.scale()
+      assert length(box.behaviours.items) == 23
+      assert length(box.behaviours.items |> Enum.map(& &1.y) |> Enum.uniq()) < 23 / 2
+    end
+
+    test "come after the state" do
+      state = [
+        %Member{name: "pageSize", type: "int", visibility: "-", properties: ["get", "set"]}
+      ]
+
+      %Layout{boxes: [box]} = layout = Layout.layout([bean([], ["find"], state)])
+      check_layout(layout)
+
+      assert %{y: y, h: h} = box.state
+      assert [_, sep] = box.separators
+      assert sep == y + h
+      assert Enum.any?(box.lines, &(&1.text == "-pageSize: int {get; set}"))
+      assert box.behaviours.inner.y > y + h
+    end
+
+    test "are left out of a bean without any" do
+      %Layout{boxes: [box]} = Layout.layout([bean([], [])])
+      assert box.behaviours == nil and box.state == nil
+    end
   end
 
   test "gives a box with levels room for one, even without members" do

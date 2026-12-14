@@ -74,6 +74,48 @@ function renderProblems(limit) {
     }
   }
 
+  // A bean's behaviours: each lies inside its bean (and inside the frame
+  // of their grid) and apart from the others, with its name and its flow
+  // inside it. In a flow, texts do not run into each other, and the text
+  // of a state mark stays in its mark.
+  for (const g of boxes) {
+    const frame = frameRect(g.querySelector(":scope > rect.frame"));
+    if (frame.width < 24 || frame.height < 12) continue;
+    const tol = 1.5 + frame.width * 0.002;
+    const grid = g.querySelector(":scope > g.behaviours > rect.behaviours-frame");
+    const outer = grid ? grid.getBoundingClientRect() : frame;
+    const items = Array.from(g.querySelectorAll(":scope > g.behaviours g.behaviour"));
+    const rects = items.map((b) => b.querySelector(":scope > rect.behaviour-frame").getBoundingClientRect());
+    rects.forEach((r, i) => {
+      if (!inside(r, outer, tol)) report("behaviour outside its bean (" + rectText(r) + " in " + rectText(outer) + ")", items[i]);
+      const itol = 1.5 + r.width * 0.002;
+      for (const t of items[i].querySelectorAll(":scope > text")) {
+        const tr = t.getBoundingClientRect();
+        if (tr.width > 0 && !inside(tr, r, itol)) report("behaviour name outside its box", t);
+      }
+      const flow = items[i].querySelector(":scope > g.flow");
+      if (flow && flow.childElementCount > 0 && !inside(pointsRect(flow), r, itol)) report("flow outside its behaviour", items[i]);
+      for (let j = i + 1; j < rects.length; j++) {
+        const over = overlap(r, rects[j]);
+        if (over.w > 1 && over.h > 1) report("behaviours overlap", items[j]);
+      }
+    });
+  }
+  for (const flow of svg.querySelectorAll("g.flow")) {
+    const texts = Array.from(flow.querySelectorAll(":scope > text")).map((t) => [t, t.getBoundingClientRect()]).filter((x) => x[1].width > 0);
+    for (let i = 0; i < texts.length; i++) {
+      for (let j = i + 1; j < texts.length; j++) {
+        const over = overlap(texts[i][1], texts[j][1]);
+        if (over.h > 0.25 * Math.min(texts[i][1].height, texts[j][1].height) && over.w > 1) report("flow texts overlap", texts[j][0]);
+      }
+    }
+    for (const mark of flow.querySelectorAll(":scope > text.flow-state-text")) {
+      const pill = mark.previousElementSibling;
+      const r = mark.getBoundingClientRect();
+      if (pill && r.width > 0 && !inside(r, pill.getBoundingClientRect(), 1.5)) report("state mark text outside its mark", mark);
+    }
+  }
+
   // Boxes side by side in one diagram do not overlap.
   const groups = new Map();
   for (const g of boxes) {
@@ -101,14 +143,6 @@ function renderProblems(limit) {
     left: stage.left - stage.width / 2 - 2, right: stage.right + stage.width / 2 + 2,
     top: stage.top - stage.height / 2 - 2, bottom: stage.bottom + stage.height / 2 + 2
   };
-  const pointsRect = (node) => {
-    const b = node.getBBox(), m = node.getScreenCTM();
-    const corners = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]
-      .map(([x, y]) => new DOMPoint(x, y).matrixTransform(m));
-    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
-    const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
-    return { left, top, right, bottom, width: right - left, height: bottom - top };
-  };
   for (const line of svg.querySelectorAll("polyline.edge, line.xref")) {
     const r = pointsRect(line);
     if (r.left < area.left || r.right > area.right || r.top < area.top || r.bottom > area.bottom) {
@@ -116,6 +150,21 @@ function renderProblems(limit) {
     }
   }
   return problems;
+
+  // A node's rect on screen from its points (getBBox), without the arrow
+  // heads that Firefox counts into getBoundingClientRect.
+  function pointsRect(node) {
+    const b = node.getBBox(), m = node.getScreenCTM();
+    const corners = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]
+      .map(([x, y]) => new DOMPoint(x, y).matrixTransform(m));
+    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
+  function inside(r, o, tol) {
+    return r.left >= o.left - tol && r.right <= o.right + tol && r.top >= o.top - tol && r.bottom <= o.bottom + tol;
+  }
 
   function overlap(a, b) {
     return {

@@ -11,6 +11,9 @@ defmodule SdmWebmap.BrowserFixturesTest do
       something to HTML, SVG and JavaScript
     * `large`: 20,000 classes in 400 packages, to check that the page loads
       only what it shows
+    * `behaviours`: Spring beans with many behaviours (a grid of them) and
+      a long flow, with calls of other beans, of the bean's own
+      behaviours and helpers, and of getters and setters
 
   Run with `SDM_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
@@ -41,6 +44,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
   test "writes a map with hostile names", %{dir: dir} do
     {elements, links} = hostile_map()
     write(Path.join(dir, "hostile"), "<script>alert(1)</script> & \"co\"", elements, links)
+  end
+
+  test "writes a map of beans with many behaviours", %{dir: dir} do
+    {elements, links} = behaviours_map()
+    write(Path.join(dir, "behaviours"), "Behaviours", elements, links)
   end
 
   @tag timeout: :infinity
@@ -199,6 +207,132 @@ defmodule SdmWebmap.BrowserFixturesTest do
       end
 
     [artifact, package | classes] ++ List.flatten(others)
+  end
+
+  # A clinic service bean with 23 public operations, one of which,
+  # importOwners(), makes 70 calls: of repositories (beans), of its own
+  # operations, of a private helper, and of getters and setters of a
+  # settings bean and of a class that is no bean. A controller bean serves
+  # an endpoint by calling importOwners().
+  defp behaviours_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "clinic 1.0")
+    package = Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+    clinic = fixture_class(package, "ClinicService", [])
+    owners = fixture_class(package, "OwnerRepository", [])
+    pets = fixture_class(package, "PetRepository", [])
+    settings = fixture_class(package, "ClinicSettings", ["pageSize", "defaultCity"])
+    owner = fixture_class(package, "Owner", ["name", "city"])
+    controller = fixture_class(package, "ImportController", [])
+
+    beans_of =
+      for {c, stereotype} <- [
+            {clinic, "service"},
+            {owners, "repository"},
+            {pets, "repository"},
+            {settings, "configuration_properties"},
+            {controller, "controller"}
+          ],
+          do: {fixture_bean(artifact, c, stereotype), c}
+
+    ops =
+      for i <- 1..22,
+          do: fixture_method(clinic, "operation#{String.pad_leading("#{i}", 2, "0")}()", "public")
+
+    import = fixture_method(clinic, "importOwners()", "public")
+    helper = fixture_method(clinic, "check()", "private")
+    owner_methods = for i <- 1..30, do: fixture_method(owners, "query#{i}()", "public")
+    pet_methods = for i <- 1..5, do: fixture_method(pets, "save#{i}()", "public")
+    accessors = fixture_accessors(settings, ["pageSize", "defaultCity"])
+    owner_accessors = fixture_accessors(owner, ["name", "city"])
+    handler = fixture_method(controller, "importAll()", "public")
+
+    endpoint =
+      Element.new("http_endpoint", "app", "POST /import",
+        name: "POST /import",
+        parent: artifact.id
+      )
+
+    targets = import_targets(helper, ops, accessors ++ owner_accessors, owner_methods)
+
+    links =
+      fixture_calls(import, targets) ++
+        fixture_calls(helper, [hd(pet_methods), hd(owner_accessors)]) ++
+        Enum.flat_map(ops, &fixture_calls(&1, [hd(owner_methods), Enum.at(pet_methods, 1)])) ++
+        fixture_calls(handler, [import]) ++
+        [Link.new("exposes", handler.id, endpoint.id)] ++
+        for({b, c} <- beans_of, do: Link.new("represents", b.id, c.id))
+
+    elements =
+      [artifact, package, endpoint, import, helper, handler] ++
+        [clinic, owners, pets, settings, owner, controller] ++
+        Enum.map(beans_of, &elem(&1, 0)) ++
+        ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
+
+    {elements, Enum.uniq_by(links, &Link.sort_key/1)}
+  end
+
+  # 70 calls of importOwners(), the same ones every run.
+  defp import_targets(helper, ops, accessors, owner_methods) do
+    for i <- 0..69, uniq: true do
+      cond do
+        i == 10 -> helper
+        rem(i, 9) == 4 -> Enum.at(ops, rem(i, 22))
+        rem(i, 7) == 3 -> Enum.at(accessors, rem(i, 8))
+        true -> Enum.at(owner_methods, rem(i, 30))
+      end
+    end
+  end
+
+  defp fixture_class(package, name, fields) do
+    Element.new("class", "app", "com.clinic." <> name,
+      name: name,
+      parent: package.id,
+      layers: ["java"],
+      attributes: %{
+        "kind" => "class",
+        "access" => ["public"],
+        "fields" =>
+          for(
+            f <- fields,
+            do: %{"name" => f, "type" => "java.lang.String", "access" => ["private"]}
+          )
+      }
+    )
+  end
+
+  defp fixture_method(class, name, access, extra \\ %{}) do
+    Element.new("method", "app", class.key <> "#" <> name,
+      name: name,
+      parent: class.id,
+      layers: ["java"],
+      attributes:
+        Map.merge(
+          %{"access" => [access], "parameters" => [], "returns" => "void", "annotations" => []},
+          extra
+        )
+    )
+  end
+
+  # A getter and a setter for each field.
+  defp fixture_accessors(class, fields) do
+    for f <- fields, {prefix, kind} <- [{"get", "read"}, {"set", "write"}] do
+      fixture_method(class, prefix <> String.capitalize(f) <> "()", "public", %{
+        "property" => %{"name" => f, "access" => kind}
+      })
+    end
+  end
+
+  defp fixture_bean(artifact, class, stereotype) do
+    Element.new("component", "app", class.key,
+      name: class.name,
+      parent: artifact.id,
+      layers: ["spring"],
+      attributes: %{"framework" => "spring", "stereotypes" => [stereotype]}
+    )
+  end
+
+  defp fixture_calls(from, tos) do
+    for {to, i} <- Enum.with_index(tos), do: Link.new("calls", from.id, to.id, %{"order" => i})
   end
 
   # Packages of classes with fields and methods. Class c of package p uses
