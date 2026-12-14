@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm query find|show|links|entries`: small, deterministic answers about
+  the built map for people and coding agents, read only from the map cache
+  (`[no_map]` if the snapshot is not built yet). Text output with escaped
+  control characters, or canonical JSON (`sdm-query/1`). With Bash
+  completion.
+
 - `build`, `run` and `diagram sequence` reuse the map cache when the
   snapshot, configuration and SDM are unchanged, so they no longer analyze
   the same JARs again; `--no-cache` analyzes in any case. `--verbose` logs

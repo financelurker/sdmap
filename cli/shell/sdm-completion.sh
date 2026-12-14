@@ -8,13 +8,14 @@
 #   ln -s /path/to/software-documentation-map/cli/shell/sdm-completion.sh ~/.bashrc.d/
 #
 # Completes the commands, their options, and files after --config; after
-# diagram, the kind of diagram (sequence) and its options; after diagnose,
+# diagram, the kind of diagram (sequence) and its options; after query, its
+# subcommands, its options and the values of --format and --direction; after diagnose,
 # what to diagnose (map) and its options, and executables after --browser. After
 # update, the command of the shell function in sdm.sh, it completes --verbose
 # until the first argument for the image build.
 
 # The commands of sdm; a test checks that they match the CLI.
-_SDM_COMMANDS="acquire build run clean diagram diagnose update version help"
+_SDM_COMMANDS="acquire build run clean query diagram diagnose update version help"
 
 # The options of acquire.
 _SDM_OPTIONS="--config --verbose"
@@ -28,6 +29,9 @@ _SDM_CLEAN_OPTIONS="--config"
 # The options of diagram sequence.
 _SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --max-visibility"
 
+# The options of query (each subcommand takes a part of them).
+_SDM_QUERY_OPTIONS="--config --format --max-visibility --limit --type --direction --depth"
+
 # The options of diagnose map.
 _SDM_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser"
 
@@ -40,7 +44,7 @@ _sdm_complete() {
   # value of --config.
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
-      --config | --depth | --max-visibility | --output | --seed | --steps | --slowdown | --browser) i=$((i + 1)) ;;
+      --config | --depth | --max-visibility | --output | --seed | --steps | --slowdown | --browser | --format | --limit | --type | --direction) i=$((i + 1)) ;;
       -*) ;;
       *) command="${COMP_WORDS[i]}"; break ;;
     esac
@@ -53,13 +57,18 @@ _sdm_complete() {
   elif [ "$prev" = --browser ]; then
     compopt -o filenames 2>/dev/null
     mapfile -t COMPREPLY < <(compgen -f -- "$cur")
-  elif [[ "$prev" == --output || "$prev" == --seed || "$prev" == --steps || "$prev" == --slowdown ]]; then
+  elif [ "$prev" = --format ]; then
+    mapfile -t COMPREPLY < <(compgen -W "text json" -- "$cur")
+  elif [ "$prev" = --direction ]; then
+    mapfile -t COMPREPLY < <(compgen -W "in out both" -- "$cur")
+  elif [[ "$prev" == --output || "$prev" == --seed || "$prev" == --steps || "$prev" == --slowdown || "$prev" == --limit || "$prev" == --type ]]; then
     return
   elif [[ "$cur" == -* ]]; then
     case "$command" in
       acquire | "") mapfile -t COMPREPLY < <(compgen -W "$_SDM_OPTIONS" -- "$cur") ;;
       build | run) mapfile -t COMPREPLY < <(compgen -W "$_SDM_BUILD_OPTIONS" -- "$cur") ;;
       clean) mapfile -t COMPREPLY < <(compgen -W "$_SDM_CLEAN_OPTIONS" -- "$cur") ;;
+      query) mapfile -t COMPREPLY < <(compgen -W "$_SDM_QUERY_OPTIONS" -- "$cur") ;;
       diagram) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGRAM_OPTIONS" -- "$cur") ;;
       diagnose) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGNOSE_OPTIONS" -- "$cur") ;;
       update)
@@ -84,6 +93,16 @@ _sdm_complete() {
       esac
     done
     mapfile -t COMPREPLY < <(compgen -W "sequence" -- "$cur")
+  elif [ "$command" = query ]; then
+    # The subcommand, once; then its argument, which is not completed.
+    for ((j = i + 1; j < COMP_CWORD; j++)); do
+      case "${COMP_WORDS[j]}" in
+        --config | --format | --max-visibility | --limit | --type | --direction | --depth) j=$((j + 1)) ;;
+        -*) ;;
+        *) return ;;
+      esac
+    done
+    mapfile -t COMPREPLY < <(compgen -W "find show links entries" -- "$cur")
   elif [ "$command" = diagnose ]; then
     # What to diagnose, once.
     for ((j = i + 1; j < COMP_CWORD; j++)); do

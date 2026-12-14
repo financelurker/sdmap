@@ -1,0 +1,77 @@
+$ sdm query entries
+http_endpoint	GET /api/owners	GET /api/owners	a1154bc3ea9e	org.sdm.sample.owner.OwnerApi#list()Ljava/util/List;
+http_endpoint	GET /api/owners/	GET /api/owners/	c8c0b0bbe458	org.sdm.sample.owner.OwnerApi#list()Ljava/util/List;
+http_endpoint	GET /api/ping	GET /api/ping	0a15e623b0cd	org.sdm.sample.owner.OwnerApi#ping()Ljava/lang/String;
+http_endpoint	GET /owners/{id}	GET /owners/{id}	2dfdea909e71	org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;
+http_endpoint	POST /api/owners/archive	POST /api/owners/archive	37cbc3aefe3b	org.sdm.sample.owner.OwnerApi#archive()I
+scheduled_job	org.sdm.sample.jobs.CleanupJob#run()V	CleanupJob.run	05fd20ac45b4	org.sdm.sample.jobs.CleanupJob#run()V
+
+$ sdm query find owner --type class --type component
+class	org.sdm.sample.owner.Owner	Owner	aaaad66b7272
+component	org.sdm.sample.owner.OwnerApi	OwnerApi	7029d964a22e
+class	org.sdm.sample.owner.OwnerApi	OwnerApi	ae015cea9687
+component	org.sdm.sample.owner.OwnerController	OwnerController	05afaedbc14c
+class	org.sdm.sample.owner.OwnerController	OwnerController	4e3c8ac823a6
+class	org.sdm.sample.owner.OwnerRepository	OwnerRepository	2ef28d7aef29
+component	org.sdm.sample.owner.OwnerRepository	OwnerRepository	8785289a5a08
+component	org.sdm.sample.owner.OwnerService	OwnerService	7590934a201c
+class	org.sdm.sample.owner.OwnerService	OwnerService	fb0723918366
+class	org.sdm.sample.owner.Owner$Status	Status	99d0c30b750f
+
+$ sdm query find api --limit 3
+http_endpoint	GET /api/owners	GET /api/owners	a1154bc3ea9e
+http_endpoint	GET /api/owners/	GET /api/owners/	c8c0b0bbe458
+http_endpoint	GET /api/ping	GET /api/ping	0a15e623b0cd
+# 10 results, showing 3; raise --limit for more
+
+$ sdm query show GET /api/ping
+id	0a15e623b0cd36c1cca7cd7c6f279787edb0b186abd340dce8c0093d081fdebe
+type	http_endpoint
+key	GET /api/ping
+name	GET /api/ping
+source	app
+visibility	internal
+layers	spring
+parents	artifact sample-app 0.1.0
+attribute	http_method = "GET"
+attribute	path = "/api/ping"
+links out	none
+links in	exposes 1
+
+$ sdm query show component:org.sdm.sample.owner.OwnerService
+id	7590934a201c1b9e2d59be35bfda9c5c1134edf62e0d5b717fb037df04c00076
+type	component
+key	org.sdm.sample.owner.OwnerService
+name	OwnerService
+source	app
+visibility	internal
+layers	spring
+parents	artifact sample-app 0.1.0
+attribute	framework = "spring"
+attribute	stereotypes = ["service"]
+links out	represents 1
+links in	none
+
+$ sdm query links GET /api/ping --direction in --depth 3
+1	in	exposes	method	org.sdm.sample.owner.OwnerApi#ping()Ljava/lang/String;	ping()	c658b5119f05	via 0a15e623b0cd
+
+$ sdm query links class:org.sdm.sample.owner.OwnerService --direction both --depth 2
+1	in	injects	class	org.sdm.sample.owner.OwnerApi	OwnerApi	ae015cea9687	via fb0723918366
+1	in	injects	class	org.sdm.sample.owner.OwnerController	OwnerController	4e3c8ac823a6	via fb0723918366
+1	in	represents	component	org.sdm.sample.owner.OwnerService	OwnerService	7590934a201c	via fb0723918366
+1	out	injects	class	org.sdm.sample.owner.OwnerRepository	OwnerRepository	2ef28d7aef29	via fb0723918366
+1	out	reads_config	config_property	sample.greeting	sample.greeting	fd2e9964bdc1	via fb0723918366
+1	out	references	class	org.sdm.sample.owner.Owner	Owner	aaaad66b7272	via fb0723918366
+2	in	references	class	org.sdm.sample.owner.Owner$Status	Status	99d0c30b750f	via aaaad66b7272
+2	in	represents	component	org.sdm.sample.owner.OwnerApi	OwnerApi	7029d964a22e	via ae015cea9687
+2	in	represents	component	org.sdm.sample.owner.OwnerController	OwnerController	05afaedbc14c	via 4e3c8ac823a6
+2	in	represents	component	org.sdm.sample.owner.OwnerRepository	OwnerRepository	8785289a5a08	via 2ef28d7aef29
+
+$ sdm query links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3
+1	in	calls	method	org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;	show(long)	5661eb568ccd	via 9f39f10e2288
+
+$ sdm query find welcome --type method --format json
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"find","limit":50,"max_visibility":"internal","term":"welcome","types":["method"]},"results":[{"attributes":{"access":["public"],"annotations":[],"descriptor":"(J)Ljava/lang/String;","parameters":["long"],"returns":"java.lang.String"},"id":"9f39f10e22888eb2dc7cacc696c2acbe56de3a918eaeec3b1c4e21d7dab310b1","key":"org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;","layers":["java"],"name":"welcome(long)","parent":"fb072391836640079dd6f767deeffbbdc6d5061991658dc5245c4fe9726f992a","source":"app","type":"method","visibility":"internal"},{"attributes":{"access":["private","synthetic"],"annotations":[],"descriptor":"(Lorg/sdm/sample/owner/Owner;)Ljava/lang/String;","parameters":["org.sdm.sample.owner.Owner"],"returns":"java.lang.String"},"id":"a18c0475500ec048895c06f2af4a2350a68bf13b784cbe524d46b681199db569","key":"org.sdm.sample.owner.OwnerService#lambda$welcome$0(Lorg/sdm/sample/owner/Owner;)Ljava/lang/String;","layers":["java"],"name":"lambda$welcome$0(Owner)","parent":"fb072391836640079dd6f767deeffbbdc6d5061991658dc5245c4fe9726f992a","source":"app","type":"method","visibility":"internal"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":2,"truncated":false}
+
+$ sdm query entries --type scheduled_job --format json
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"entries","limit":50,"max_visibility":"internal","types":["scheduled_job"]},"results":[{"element":{"attributes":{"cron":"0 0 3 * * *"},"id":"05fd20ac45b4c62273020645003cafa0f2ccab7a18b9fbf6cadfe18901892b00","key":"org.sdm.sample.jobs.CleanupJob#run()V","layers":["jobs","spring"],"name":"CleanupJob.run","parent":"38f4c0102ed90b487e9d4bf89abc664fbe1c26ca42bfabc1d6c413439a2e4cbe","source":"app","type":"scheduled_job","visibility":"internal"},"methods":[{"id":"9769aaeda5ecb237b7ad2fde54fcfc01632b11632f66d21fc74b1012b4e05472","key":"org.sdm.sample.jobs.CleanupJob#run()V","name":"run()","type":"method"}]}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":1,"truncated":false}
