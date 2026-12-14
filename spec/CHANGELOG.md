@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `property` attribute of a `method`: marks a plain getter (`"access":
+  "read"`) or setter (`"access": "write"`) of a field of its own class,
+  found by what the method does, not by its name.
 - Configuration: optional `cache`, the directory of the map cache (default
   `sdm/cache`); it must not contain or be contained in the snapshot path or
   an output path.

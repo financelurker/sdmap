@@ -113,10 +113,19 @@ strings, as are integers beyond the range of attribute values.
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
-| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations` |
+| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations`, `property` |
 
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class.
+
+`property` marks a plain accessor of a field of the method's own class:
+`{"name": <field>, "access": "read"}` for a getter, such as a record
+component's accessor, and `{"name": <field>, "access": "write"}` for a
+setter. It is set by what the method does, not by its name: an instance
+method whose whole body returns the field, or stores its only parameter in
+the field and returns nothing, with matching types. A getter that computes
+its value, or a setter that does more, has no `property`. Viewers show
+accessors as the state of the class rather than as its behaviour.
 
 ### Attributes of Spring elements
 
