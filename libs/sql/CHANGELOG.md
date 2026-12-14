@@ -19,5 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CREATE TABLE`, `ALTER TABLE` (`ADD`, `DROP`, `RENAME COLUMN`,
   `RENAME TO`), `DROP TABLE`, `CREATE [OR REPLACE] FUNCTION|PROCEDURE`
   with the tables their bodies read and write, and `DROP FUNCTION|PROCEDURE`.
+- `SdmSql.uses/1`: the tables a statement or query (SQL or JPQL) reads and
+  writes.
 - `SdmSql.Schema` applies statements file by file and keeps the final
   tables and routines.

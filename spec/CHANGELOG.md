@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `spring` analyzer's links for Spring Data and Spring JDBC (`reads`,
+  `writes`, `requests` to `sql` contracts) are specified.
 - The attribute `control_flow` of `method`: the control flow of the method
   as a graph in the terms of a UML activity (nodes for calls, object
   creation, reads and writes of fields, decisions, merges, throws and

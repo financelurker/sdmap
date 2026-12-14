@@ -237,9 +237,13 @@ inside the artifact, in the order they were applied.
 | `db_routine` | the routine's name, qualified by its schema if one is named, in lower case | `sql`: `routine` (`function` or `procedure`), `schema`; `flyway`: `migrations`. It `exposes` its `operation` and `reads` and `writes` the tables its body uses, if they are known |
 | `operation` (technology `sql`) | see [contract keys](#contract-elements) | `contract` (concept `call`); `sql`: `routine`, `schema` |
 
-The `spring` analyzer runs after `flyway`: a table of a schema file that
-`flyway` already found gets the attribute `spring` with its
-`schema_files` instead of a second element.
+The `spring` analyzer runs after `flyway` and `jpa`: a table of a schema
+file that they already found gets the attribute `spring` with its
+`schema_files` instead of a second element. It links the methods of Spring
+Data repositories and Spring JDBC with `reads`, `writes` (to tables) and
+`requests` (to routines); a routine that no migration creates gets an
+`operation` whose `sql.routine` is `function` or `procedure`, as the call
+says.
 
 ### Attributes of JPA elements
 

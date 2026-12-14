@@ -58,6 +58,28 @@ defmodule SdmSql do
 
   def namespace(%{source: source}), do: source
 
+  @doc ~S"""
+  The tables that a statement or query reads and writes, as names split at
+  dots (as written, without duplicates, in order): `FROM` and `JOIN` read,
+  `INSERT INTO`, `MERGE INTO`, `UPDATE` and `DELETE FROM` write. It also
+  works for JPQL, whose names are entity names.
+
+      iex> SdmSql.uses("SELECT a.id FROM shop.orders a JOIN items i ON i.o = a.id")
+      %{reads: [["shop", "orders"], ["items"]], writes: []}
+
+      iex> SdmSql.uses("delete from PurchaseOrder o where o.status = 'done'")
+      %{reads: [], writes: [["PurchaseOrder"]]}
+  """
+  @spec uses(binary()) :: %{reads: [path()], writes: [path()]}
+  def uses(text) when is_binary(text) do
+    {reads, writes} = uses(tokens(text), {[], []})
+
+    %{
+      reads: reads |> Enum.reverse() |> Enum.uniq(),
+      writes: writes |> Enum.reverse() |> Enum.uniq()
+    }
+  end
+
   @doc "Returns the tables created in `content`, in the order they appear."
   @spec tables(binary()) :: [table()]
   def tables(content) when is_binary(content) do
