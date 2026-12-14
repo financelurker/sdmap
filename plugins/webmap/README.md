@@ -42,19 +42,6 @@ content.
   packages it uses and that use it, and lists both in the details panel.
 - **Mermaid:** a selected diagram shows its Mermaid text, to copy into other
   documents.
-- **Sequence diagrams:** a selected HTTP endpoint or scheduled job (any
-  element an `exposes` or `handles` link connects to a method), or a
-  method that calls others, shows "Show sequence": the calls of its method
-  from class to class, in the order of the code (branches and loops are not
-  shown). It starts with one level of calls; **+** opens a call to show the
-  calls it makes, **−** closes it, "Collapse all" goes back to the start.
-  Calls in a lambda body appear in its place; a call back into a method
-  already open is marked as recursion. At most 500 messages. A click on a
-  call or a lifeline flies to that method or class; "Larger" shows the
-  diagram over the map; the Mermaid text of what is open can be copied.
-  The diagram is drawn in the page, because it depends on what is open;
-  the build only lists the calls of each method. A call of a plain getter
-  or setter shows as a read (◇) or write (◆) of its field.
 - **Behaviours:** in the `spring` view a bean shows its state (its
   properties from plain getters and setters, shaded green) and a box for
   each of its behaviours: its entries (endpoints, jobs, …) and its public

@@ -812,6 +812,10 @@
   // Names of elements from the files loaded, for the flows (by number).
   var knownNames = {};
   var flowCache = {};
+  // The calls of methods whose diagram is not loaded, and the methods
+  // whose calls are being fetched.
+  var callsOf = {};
+  var fetching = {};
   var flowVersion = 0;
 
   function nameFor(n) {
@@ -1497,7 +1501,6 @@
   function select(s) {
     selected = s;
     kept = { element: null, name: null, mermaid: null, crumbs: [] };
-    seq = null;
     if (s) kept.crumbs = s.path.map(function (h) {
       var b = boxOf(h);
       if (b) return nameOf(b);
@@ -1665,7 +1668,6 @@
         html += "</dl>";
       }
       html += elsewhere(e);
-      html += sequenceSection(e, selected.element);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");
     }
@@ -1784,242 +1786,6 @@
     return html + "</ul>";
   }
 
-  // ---- Sequence diagrams ----
-  //
-  // The calls of a method (in the order of the code, lambda bodies inlined)
-  // come with its element details as [method, class] numbers. The diagram
-  // starts with the method's own calls; each call opens to show the calls
-  // it makes, and closes again. Calls of a method whose details are not
-  // loaded yet are fetched by loading the diagram that lists it. Drawn as
-  // SVG text built with escaped names.
-
-  var SEQ_MAX = 500;
-  var SEQ_ROW = 26, SEQ_HEAD = 34, SEQ_FONT = 12, SEQ_CW = 7.3, SEQ_GAP = 28, SEQ_LOOP = 22;
-  var seq = null;
-  var callsOf = {};
-  var fetching = {};
-
-  // Where a sequence starts for an element: the method itself, if it calls
-  // anything, or the methods that serve an entry element.
-  function sequenceStarts(e, n) {
-    if (e.calls) {
-      callsOf[n] = e.calls;
-      return [{ entry: null, method: n, cls: e["class"] }];
-    }
-    return (e.entry || []).map(function (m) { return { entry: n, method: m[0], cls: m[1] }; });
-  }
-
-  function sequenceSection(e, n) {
-    var starts = sequenceStarts(e, n);
-    if (!starts.length) return "";
-    var html = "<h3>Sequence</h3>";
-    if (!seq) {
-      return html + starts.map(function (st, i) {
-        return '<button type="button" class="seq-start" data-seq-start="' + i + '">Show sequence' +
-          (starts.length > 1 ? " " + (i + 1) : "") + "</button> ";
-      }).join("");
-    }
-    if (!searchIndex) { loadSearch(); return html + '<p class="hint">Loading…</p>'; }
-    var model = sequenceModel();
-    html += '<button type="button" class="seq-close">Hide sequence</button> ' +
-      '<button type="button" class="seq-collapse">Collapse all</button> ' +
-      '<button type="button" class="seq-large">' + (seq.large ? "Smaller" : "Larger") + "</button> " +
-      '<button type="button" class="seq-mermaid-toggle">Show Mermaid</button> ' +
-      '<button type="button" class="seq-mermaid-copy">Copy</button>' +
-      '<p class="hint">Calls in the order of the code; branches and loops are not shown. ' +
-      "Click + to open a call.</p>" +
-      '<div class="sequence' + (seq.large ? " large" : "") + '">' +
-      (seq.large ? '<div class="seq-bar"><button type="button" class="seq-large">Smaller</button></div>' : "") +
-      sequenceSvg(model) + "</div>" +
-      '<pre class="seq-mermaid" hidden>' + escapeHtml(sequenceMermaid(model)) + "</pre>";
-    return html;
-  }
-
-  // The rows of the diagram as it is opened now.
-  function sequenceModel() {
-    var rows = [], count = 0, cut = false;
-    // Whether the calls of a method are known, asking for them if not.
-    var known = function (n) {
-      if (!callsOf.hasOwnProperty(n)) fetchCalls(n);
-      return callsOf.hasOwnProperty(n);
-    };
-    var calls = known(seq.method) ? callsOf[seq.method] : [];
-    function walk(list, fromCls, path, key, depth) {
-      list.forEach(function (c, i) {
-        if (count >= SEQ_MAX) { cut = true; return; }
-        var callee = c[0], k = key + "." + i;
-        // A plain getter or setter: the field it reads (◇) or writes (◆).
-        if (typeof callee === "string") {
-          rows.push({ from: fromCls, to: c[2], method: null, label: (callee === "get" ? "◇ " : "◆ ") + c[1], key: k, depth: depth, state: "leaf" });
-          count++;
-          return;
-        }
-        var row = { from: fromCls, to: c[1], method: callee, key: k, depth: depth, state: "closed" };
-        rows.push(row);
-        count++;
-        var isKnown = callsOf.hasOwnProperty(callee);
-        if (path.indexOf(callee) >= 0) row.state = "recursion";
-        else if (isKnown && !callsOf[callee].length) row.state = "leaf";
-        else if (seq.open[k] && !known(callee)) row.state = "loading";
-        else if (seq.open[k] && !callsOf[callee].length) row.state = "leaf";
-        else if (seq.open[k]) { row.state = "open"; walk(callsOf[callee], c[1], path.concat([callee]), k, depth + 1); }
-      });
-    }
-    walk(calls, seq.cls, [seq.method], "", 0);
-    // Lifelines in the order they first appear.
-    var lifelines = [seq.cls];
-    rows.forEach(function (r) {
-      if (lifelines.indexOf(r.from) < 0) lifelines.push(r.from);
-      if (lifelines.indexOf(r.to) < 0) lifelines.push(r.to);
-    });
-    return { rows: rows, cut: cut, lifelines: lifelines };
-  }
-
-  function fetchCalls(n) {
-    if (fetching[n] || callsOf.hasOwnProperty(n) || !searchIndex) return;
-    var e = elementOf(n);
-    if (e) { callsOf[n] = e.calls || []; return; }
-    fetching[n] = true;
-    locate(place(n)[0], function () {
-      var found = elementOf(n);
-      callsOf[n] = found && found.calls ? found.calls : [];
-      delete fetching[n];
-      flowVersion++; flowCache = {};
-      dirty = true;
-      refresh();
-      if (seq) renderPanel();
-    });
-  }
-
-  function nameOfNumber(n) { return searchIndex.entries[n] ? searchIndex.entries[n][0] : "?"; }
-
-  function seqLabel(r) { return has(r.label) ? r.label : nameOfNumber(r.method) + (r.state === "recursion" ? " (recursion)" : ""); }
-
-  function sequenceSvg(m) {
-    var names = ["Caller"].concat(m.lifelines.map(nameOfNumber));
-    if (seq.entry !== null) names[0] = nameOfNumber(seq.entry);
-    // Column 0 is the caller; lifeline i is column i + 1.
-    var col = function (cls) { return m.lifelines.indexOf(cls) + 1; };
-    var widths = names.map(function (t) { return Math.max(60, t.length * SEQ_CW + 16); });
-    var x = [widths[0] / 2 + 24];
-    for (var i = 1; i < names.length; i++) x.push(x[i - 1] + (widths[i - 1] + widths[i]) / 2 + SEQ_GAP);
-    var msgs = [{ a: 0, b: 1, label: nameOfNumber(seq.method), row: null }].concat(m.rows.map(function (r) {
-      return { a: col(r.from), b: col(r.to), label: seqLabel(r), row: r };
-    }));
-    // Make room for each label between the lifelines it joins.
-    msgs.forEach(function (g) {
-      var lo = Math.min(g.a, g.b), hi = Math.max(g.a, g.b);
-      if (lo === hi) return;
-      var need = g.label.length * SEQ_CW + 24 - (x[hi] - x[lo]);
-      if (need > 0) for (var j = hi; j < x.length; j++) x[j] += need;
-    });
-    var right = x[x.length - 1] + widths[widths.length - 1] / 2;
-    msgs.forEach(function (g) {
-      if (g.a === g.b) right = Math.max(right, x[g.a] + SEQ_LOOP + 6 + g.label.length * SEQ_CW);
-    });
-    var height = SEQ_HEAD + (msgs.length + 1) * SEQ_ROW + (m.cut ? SEQ_ROW : 0);
-    var out = ['<svg class="seq" xmlns="http://www.w3.org/2000/svg" width="' + Math.ceil(right + 12) +
-      '" height="' + height + '" font-size="' + SEQ_FONT + '">'];
-    names.forEach(function (t, i) {
-      var w = widths[i], cx = x[i];
-      var jumpTo = i === 0 ? seq.entry : m.lifelines[i - 1];
-      out.push('<line class="lifeline" x1="' + cx + '" y1="' + (SEQ_HEAD - 6) + '" x2="' + cx + '" y2="' + height + '"/>');
-      out.push('<rect class="head" x="' + (cx - w / 2) + '" y="4" width="' + w + '" height="' + (SEQ_HEAD - 10) + '"/>');
-      out.push('<text class="head-text' + (jumpTo !== null ? ' seq-jump" data-seq-jump="' + jumpTo : "") +
-        '" x="' + cx + '" y="' + (SEQ_HEAD - 14) + '" text-anchor="middle">' + escapeHtml(t) + "</text>");
-    });
-    msgs.forEach(function (g, i) {
-      var y = SEQ_HEAD + (i + 1) * SEQ_ROW;
-      var r = g.row;
-      var cls = "msg" + (r && r.state === "recursion" ? " recursion" : "");
-      var xa = x[g.a], xb = x[g.b], tx;
-      if (g.a === g.b) {
-        out.push('<polyline class="' + cls + '" points="' + xa + "," + (y - 8) + " " + (xa + SEQ_LOOP) + "," + (y - 8) + " " +
-          (xa + SEQ_LOOP) + "," + (y + 4) + " " + (xa + 2) + "," + (y + 4) + '" marker-end="url(#seq-arrow)"/>');
-        tx = xa + SEQ_LOOP + 6;
-        out.push('<text class="msg-text' + (has(g.row.method) ? ' seq-jump" data-seq-jump="' + g.row.method : "") + '" x="' + tx + '" y="' + (y - 2) + '">' + escapeHtml(g.label) + "</text>");
-      } else {
-        out.push('<line class="' + cls + '" x1="' + xa + '" y1="' + y + '" x2="' + (xb + (xb > xa ? -2 : 2)) + '" y2="' + y + '" marker-end="url(#seq-arrow)"/>');
-        tx = (xa + xb) / 2;
-        var method = r ? r.method : seq.method;
-        out.push('<text class="msg-text' + (has(method) ? ' seq-jump" data-seq-jump="' + method : "") + '" x="' + tx + '" y="' + (y - 5) + '" text-anchor="middle">' + escapeHtml(g.label) + "</text>");
-      }
-      if (r && (r.state === "closed" || r.state === "open" || r.state === "loading")) {
-        var sign = r.state === "open" ? "−" : r.state === "loading" ? "…" : "+";
-        out.push('<g class="seq-toggle" data-seq-key="' + r.key + '"><rect x="' + (xa - 20) + '" y="' + (y - 7) + '" width="14" height="14" rx="2"/>' +
-          '<text x="' + (xa - 13) + '" y="' + (y + 4) + '" text-anchor="middle">' + sign + "</text></g>");
-      }
-    });
-    if (m.cut) {
-      out.push('<text class="hint" x="12" y="' + (height - 8) + '">More calls not shown (at most ' + SEQ_MAX + ").</text>");
-    }
-    out.push('<defs><marker id="seq-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
-      '<path d="M0,0 L10,5 L0,10 z"/></marker></defs></svg>');
-    return out.join("");
-  }
-
-  // The same text as the mermaid output (see SdmUml.Sequence), for the
-  // calls opened now.
-  function sequenceMermaid(m) {
-    var id = function (cls) { return "p" + (m.lifelines.indexOf(cls) + 1); };
-    var lines = ["sequenceDiagram", "  %% Calls in the order of the code: branches and loops are not shown.",
-      "  participant p0 as " + mmLabel(seq.entry !== null ? nameOfNumber(seq.entry) : "Caller")];
-    m.lifelines.forEach(function (c) { lines.push("  participant " + id(c) + " as " + mmLabel(nameOfNumber(c))); });
-    lines.push("  p0->>" + id(seq.cls) + ": " + mmLabel(nameOfNumber(seq.method)));
-    m.rows.forEach(function (r) {
-      lines.push("  " + id(r.from) + "->>" + id(r.to) + ": " + mmLabel(has(r.label) ? r.label : nameOfNumber(r.method)));
-      if (r.state === "recursion") lines.push("  Note right of " + id(r.to) + ": recursion");
-    });
-    if (m.cut) lines.push("  Note over " + id(seq.cls) + ": more calls not shown");
-    return lines.join("\n") + "\n";
-  }
-
-  // Mermaid entity codes for everything but harmless characters, as
-  // SdmUml.Mermaid.escape/1 writes them.
-  function mmLabel(text) {
-    if (text === "") return " ";
-    var out = "";
-    for (var ch of text) {
-      var c = ch.codePointAt(0);
-      if (/[A-Za-z0-9 _.,:=\/@'\-«»]/.test(ch)) out += ch;
-      else if (c < 32 || c === 127) out += " ";
-      else out += "#" + c + ";";
-    }
-    return out;
-  }
-
-  function sequenceClick(e) {
-    var t = e.target;
-    var start = t.closest("[data-seq-start]");
-    if (start) {
-      var el = kept.element;
-      var st = el && sequenceStarts(el, selected.element)[Number(start.dataset.seqStart)];
-      if (st) { seq = { entry: st.entry, method: st.method, cls: st.cls, open: {} }; renderPanel(); }
-      return true;
-    }
-    if (!seq) return false;
-    var toggle = t.closest("[data-seq-key]");
-    if (toggle) {
-      var k = toggle.getAttribute("data-seq-key");
-      if (seq.open[k]) delete seq.open[k]; else seq.open[k] = true;
-      renderPanel();
-      return true;
-    }
-    var jumpTo = t.closest("[data-seq-jump]");
-    if (jumpTo) { flyTo.apply(null, place(Number(jumpTo.getAttribute("data-seq-jump")))); return true; }
-    if (t.closest(".seq-close")) { seq = null; renderPanel(); return true; }
-    if (t.closest(".seq-collapse")) { seq.open = {}; renderPanel(); return true; }
-    if (t.closest(".seq-large")) { seq.large = !seq.large; renderPanel(); return true; }
-    var pre = panel.querySelector(".seq-mermaid");
-    if (t.closest(".seq-mermaid-toggle") && pre) {
-      pre.hidden = !pre.hidden;
-      t.textContent = pre.hidden ? "Show Mermaid" : "Hide Mermaid";
-      return true;
-    }
-    if (t.closest(".seq-mermaid-copy") && pre) { copy(pre.textContent, t); return true; }
-    return false;
-  }
-
   // [box path, member element or null] of an element number.
   function place(n) {
     var e = searchIndex.entries[n];
@@ -2027,7 +1793,6 @@
   }
 
   function panelClick(e) {
-    if (sequenceClick(e)) return;
     var all = e.target.closest("button.level-all");
     if (all) { setLevelDefault(all.dataset.own, all.dataset.name); return; }
     var other = e.target.closest("a.elsewhere");
@@ -2105,7 +1870,7 @@
     afterSwitch = done || null;
     diagrams = {}; diagramCount = 0; loading = {}; loadingCount = 0; queue = [];
     failed = {}; waiting = {}; searchIndex = null; searchLoading = false; levelChoice = {}; levelOwner = {};
-    selected = null; kept = { element: null, name: null, mermaid: null, crumbs: [] }; seq = null;
+    selected = null; kept = { element: null, name: null, mermaid: null, crumbs: [] };
     document.getElementById("uml-view-select").value = name;
     var script = document.createElement("script");
     script.src = base + "map.js";
