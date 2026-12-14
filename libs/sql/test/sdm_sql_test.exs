@@ -1,11 +1,9 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.SqlTest do
+defmodule SdmSqlTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
-
-  alias SdmSpring.Sql
 
   test "reads tables, columns, primary keys and references (MySQL)" do
     sql = """
@@ -26,7 +24,7 @@ defmodule SdmSpring.SqlTest do
     INSERT INTO owners VALUES (1, 'CREATE TABLE x (y INT)');
     """
 
-    assert [owners, pets] = Sql.tables(sql)
+    assert [owners, pets] = SdmSql.tables(sql)
 
     assert owners == %{
              name: "owners",
@@ -59,7 +57,7 @@ defmodule SdmSpring.SqlTest do
     CREATE MEMORY TABLE types (id INTEGER IDENTITY PRIMARY KEY, name VARCHAR(80));
     """
 
-    assert [visits, types] = Sql.tables(sql)
+    assert [visits, types] = SdmSql.tables(sql)
     assert visits.schema == "public"
     assert visits.name == "visits"
 
@@ -75,17 +73,17 @@ defmodule SdmSpring.SqlTest do
   end
 
   test "skips what it does not understand" do
-    assert Sql.tables("CREATE TABLE") == []
-    assert Sql.tables("CREATE TABLE t (a INT") == []
-    assert Sql.tables("CREATE VIEW v AS SELECT 1;") == []
-    assert Sql.tables("CREATE TABLE \"unterminated") == []
-    assert Sql.tables("'unterminated string") == []
+    assert SdmSql.tables("CREATE TABLE") == []
+    assert SdmSql.tables("CREATE TABLE t (a INT") == []
+    assert SdmSql.tables("CREATE VIEW v AS SELECT 1;") == []
+    assert SdmSql.tables("CREATE TABLE \"unterminated") == []
+    assert SdmSql.tables("'unterminated string") == []
   end
 
   property "never raises on arbitrary input" do
     check all(bin <- one_of([binary(), string(:printable)])) do
-      assert is_list(Sql.tables(bin))
-      assert is_list(Sql.tables("CREATE TABLE t (" <> bin))
+      assert is_list(SdmSql.tables(bin))
+      assert is_list(SdmSql.tables("CREATE TABLE t (" <> bin))
     end
   end
 end

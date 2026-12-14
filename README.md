@@ -104,9 +104,11 @@ lockfile, license and changelog, and is released on its own.
 | [`core/`](core/) | `sdm_core` | Builds the map from a snapshot | AGPL-3.0-only |
 | [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
 | [`libs/java_archive/`](libs/java_archive/) | `sdm_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
+| [`libs/sql/`](libs/sql/) | `sdm_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
 | [`libs/uml/`](libs/uml/) | `sdm_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
 | [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
+| [`plugins/flyway/`](plugins/flyway/) | `sdm_flyway` | Analyzer for Flyway database migrations | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams as Mermaid text and Markdown | AGPL-3.0-only |
 | [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |

@@ -21,7 +21,7 @@ defmodule SdmWebmap.Data do
   @areas [
     {"api", "API", ["operation"]},
     {"config", "Configuration", ["config_property", "config_source"]},
-    {"database", "Database", ["dataset"]},
+    {"database", "Database", ["dataset", "db_routine"]},
     {"templates", "Templates", ["template"]},
     {"jobs", "Jobs", ["trigger"]},
     {"files", "Files", ["resource_file"]},
@@ -32,7 +32,7 @@ defmodule SdmWebmap.Data do
   @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
                        returns layout purl group artifact version main_class start_class path size
                        view_name media_type defined_in profiles contract http sql schedule kafka
-                       amqp jms spring required secret env jvm_property
+                       amqp jms spring flyway required secret env jvm_property
                        argument file)
 
   @doc "The element attributes that the page shows; it leaves out all others."
