@@ -62,6 +62,11 @@ defmodule SdmSpring.Analyzer do
       from the requesting methods (`heuristic: true` for those found in
       the bytecode); its namespace is the host of the URL
 
+    * `reads`, `writes` and `requests` links of Spring Data repositories
+      and Spring JDBC to the tables (`dataset`) and stored routines
+      (`operation`, technology `sql`) of the map, with an `operation` for a
+      routine the map does not know (see `SdmSpring.Data`)
+
   Contracts (`operation`, `channel`, `dataset`, `trigger`) carry the
   attribute `contract` of the specification (`SdmSpec.Contract`); an
   operation that the artifact both serves and requests under the same
@@ -114,6 +119,7 @@ defmodule SdmSpring.Analyzer do
   alias SdmSpring.{
     Beans,
     Clients,
+    Data,
     Environment,
     HttpClients,
     Java,
@@ -236,7 +242,7 @@ defmodule SdmSpring.Analyzer do
           artifact = artifacts[source.id],
           artifact != nil do
         java = Java.index(artifact, input.elements)
-        analyze_artifact(java, input.read, limits)
+        analyze_artifact(java, input.read, limits, input.links)
       end
 
     {:ok,
@@ -248,7 +254,7 @@ defmodule SdmSpring.Analyzer do
      }}
   end
 
-  defp analyze_artifact(java, read, limits) do
+  defp analyze_artifact(java, read, limits, links) do
     source = java.artifact.source
     loc = %{"source" => source, "item" => "artifact"}
 
@@ -258,7 +264,8 @@ defmodule SdmSpring.Analyzer do
         bytes: bytes,
         entries: entries,
         prefix: classpath_root(java.artifact),
-        loc: loc
+        loc: loc,
+        links: links
       }
 
       build(java, archive)
@@ -324,18 +331,20 @@ defmodule SdmSpring.Analyzer do
     {sources, source_links} =
       Environment.contracts(java, environment, values, Map.new(properties, &{&1.key, &1}))
 
+    data = Data.analyze(java, classes, tables, archive.links, &class_bytes(archive, &1))
+
     %{
       elements:
         templates ++
           resources ++
           tables ++
           merge_contracts(Enum.map(endpoints, &elem(&1, 0)) ++ remotes) ++
-          jobs ++ properties ++ components ++ channels ++ sources,
+          jobs ++ properties ++ components ++ channels ++ sources ++ data.elements,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++
           config_links ++
-          injects ++ renders ++ represents ++ listens ++ requests ++ source_links,
+          injects ++ renders ++ represents ++ listens ++ requests ++ source_links ++ data.links,
       enrichments:
         enrichments(java, classes, endpoints, requests) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),

@@ -75,8 +75,8 @@ defmodule SdmSpring.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
-  test "matches the golden file for the shop app" do
-    actual = canonical(analyze(input(shop(), shop_elements())))
+  test "matches the golden file for the shop app, after the flyway and jpa analyzers" do
+    actual = canonical(analyze(shop_with_tables()))
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@shop_golden, actual)
 
     assert actual == File.read!(@shop_golden),
@@ -483,6 +483,87 @@ defmodule SdmSpring.AnalyzerTest do
 
     assert %{attributes: %{"spring" => %{"schema_files" => ["BOOT-INF/classes/schema.sql"]}}} =
              Enum.find(c.enrichments, &(&1.element == owners.id))
+  end
+
+  describe "Spring Data and JDBC" do
+    # Method or contract names of the links of a type, as {from, to}.
+    defp data_links(c, input, type) do
+      n =
+        Map.new(input.elements ++ c.elements, fn
+          %{type: t} = e when t in ["dataset", "operation"] -> {e.id, e.name}
+          e -> {e.id, e.key |> String.split(".") |> List.last()}
+        end)
+
+      for l <- c.links, l.type == type, do: {n[l.from], n[l.to], l.attributes}
+    end
+
+    test "repository methods read and write the tables of their entity or query" do
+      input = shop_with_tables()
+      c = analyze(input)
+      reads = data_links(c, input, "reads")
+      writes = data_links(c, input, "writes")
+
+      repo = "OrderRepository#"
+
+      assert {repo <> "findByStatus(Ljava/lang/String;)Ljava/util/List;", "shop.orders", %{}} in reads
+      assert {repo <> "countByStatus(Ljava/lang/String;)J", "shop.orders", %{}} in reads
+      assert {repo <> "deleteDone()I", "shop.orders", %{}} in writes
+      assert {repo <> "auditEntries()J", "shop.order_audit", %{}} in reads
+      refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ "archive" end)
+    end
+
+    test "calls of inherited repository methods read and write the entity's table" do
+      input = shop_with_tables()
+      c = analyze(input)
+
+      service = "OrderService#"
+      writes = data_links(c, input, "writes")
+      reads = data_links(c, input, "reads")
+
+      assert {service <>
+                "place(Lorg/sdm/shop/order/PurchaseOrder;)Lorg/sdm/shop/order/PurchaseOrder;",
+              "shop.orders", %{}} in writes
+
+      assert {service <> "known(J)Z", "shop.orders", %{}} in reads
+      # findByStatus is the repository's own method: the call is a calls link.
+      refute Enum.any?(reads, fn {from, _, _} -> from =~ "open()" end)
+    end
+
+    test "JdbcTemplate SQL is a heuristic, procedures and functions are requested" do
+      input = shop_with_tables()
+      c = analyze(input)
+      heuristic = %{"heuristic" => true}
+
+      assert {"OrderService#notes()Ljava/util/List;", "shop.order_audit", heuristic} in data_links(
+               c,
+               input,
+               "reads"
+             )
+
+      assert {"OrderService#forget()I", "shop.order_audit", heuristic} in data_links(
+               c,
+               input,
+               "writes"
+             )
+
+      requests = for {from, to, _} <- data_links(c, input, "requests"), do: {from, to}
+      assert {"OrderRepository#archive()V", "shop.archive_orders"} in requests
+
+      assert {"OrderService#placeDirect(Ljava/lang/String;)Ljava/util/Map;", "shop.place_order"} in requests
+
+      # Both routines exist in the migrations: no new operation.
+      refute Enum.any?(c.elements, &(&1.type == "operation" and &1.layers == ["database"]))
+    end
+
+    test "without the jpa and flyway analyzers, nothing is linked to tables" do
+      c = analyze(input(shop(), shop_elements()))
+      assert data_links(c, input(shop(), shop_elements()), "writes") == []
+
+      assert [%{name: "shop.archive_orders"}, %{name: "shop.place_order"}] =
+               c.elements
+               |> Enum.filter(&(&1.type == "operation" and &1.layers == ["database"]))
+               |> Enum.sort_by(& &1.name)
+    end
   end
 
   test "marks Spring classes and methods through enrichments" do

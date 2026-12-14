@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Spring Data and Spring JDBC (`SdmSpring.Data`): repository methods
+  (derived queries, `@Query`, `@Modifying`), calls of inherited repository
+  methods, and SQL constants of `JdbcTemplate` (heuristic) `read` and
+  `write` tables; `@Procedure` and `SimpleJdbcCall` `request` stored
+  routines (`operation`, technology `sql`).
 - The analyzer runs after `flyway` and `jpa`: a table that they found is
   not created again from `schema.sql`, but gets the
   attribute `spring` with its `schema_files`. The SQL reader moved to the

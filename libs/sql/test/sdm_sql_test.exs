@@ -84,6 +84,7 @@ defmodule SdmSqlTest do
     check all(bin <- one_of([binary(), string(:printable)])) do
       assert is_list(SdmSql.tables(bin))
       assert is_list(SdmSql.tables("CREATE TABLE t (" <> bin))
+      assert %{reads: _, writes: _} = SdmSql.uses("SELECT * FROM " <> bin)
     end
   end
 end

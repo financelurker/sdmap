@@ -31,6 +31,27 @@ defmodule SdmSpring.TestHelper do
 
   def jar_elements, do: golden_elements(@jar_golden)
 
+  @flyway_golden Path.expand("../../flyway/test/golden/shop-app.jsonl", __DIR__)
+  @jpa_golden Path.expand("../../jpa/test/golden/shop-app.jsonl", __DIR__)
+
+  @doc """
+  The shop app as the `jar`, `flyway` and `jpa` analyzers leave it: their
+  elements and links (from their golden files), as input for Spring Data.
+  """
+  def shop_with_tables do
+    elements = shop_elements() ++ golden_elements(@flyway_golden) ++ golden_elements(@jpa_golden)
+    links = golden_links(@flyway_golden) ++ golden_links(@jpa_golden)
+    %{input(shop(), elements) | links: links}
+  end
+
+  defp golden_links(path) do
+    for line <- String.split(File.read!(path), "\n", trim: true),
+        json = JSON.decode!(line),
+        Map.has_key?(json, "from") do
+      SdmSdk.Link.new(json["type"], json["from"], json["to"], json["attributes"])
+    end
+  end
+
   defp golden_elements(path) do
     for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
