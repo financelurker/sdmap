@@ -22,6 +22,10 @@ Each technology defines, for the contracts it implements:
 | [`jms`](jms.md) | `message` | `channel` |
 | [`sql`](sql.md) | `data` | `dataset` |
 | [`schedule`](schedule.md) | `trigger` | `trigger` |
+| [`env`](env.md) | `configuration` | `config_source` |
+| [`jvm_property`](jvm_property.md) | `configuration` | `config_source` |
+| [`argument`](argument.md) | `configuration` | `config_source` |
+| [`file`](file.md) | `configuration` | `config_source` |
 
 Technology names match `^[a-z][a-z0-9_-]{0,63}$`. A plugin MAY use a
 technology that this specification does not define; its name then starts

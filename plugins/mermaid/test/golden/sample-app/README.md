@@ -229,7 +229,7 @@ classDiagram
     <<properties>>
     sample.greeting #123;profile default#125;
     sample.page-size #123;profile default#125;
-    spring.datasource.password #123;profile default#125;
+    spring.datasource.password #123;profile default#59; secret#125;
   }
 ```
 
@@ -516,7 +516,7 @@ classDiagram
     <<properties>>
     sample.greeting #123;profile default#125;
     sample.page-size #123;profile default#125;
-    spring.datasource.password #123;profile default#125;
+    spring.datasource.password #123;profile default#59; secret#125;
   }
 ```
 

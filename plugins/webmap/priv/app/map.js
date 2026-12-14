@@ -31,6 +31,7 @@ window.SDM_TILES = { start: function () {
   var colors = {
     artifact: "#ffffff", area: "#f6f8fa", "package": "#dbe9f7", "class": "#c3dcf2",
     method: "#a9cbe8", library: "#e6dcf5", operation: "#d3f0d8", config_property: "#fbefc9",
+    config_source: "#f3e3a3",
     dataset: "#f7d9c4", template: "#f5d0e1", trigger: "#d0eff0", resource_file: "#e9ecef"
   };
 

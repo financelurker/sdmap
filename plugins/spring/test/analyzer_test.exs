@@ -13,6 +13,7 @@ defmodule SdmSpring.AnalyzerTest do
 
   doctest SdmSpring.Config
   doctest SdmSpring.Web
+  doctest SdmSpring.Environment
 
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
@@ -139,6 +140,94 @@ defmodule SdmSpring.AnalyzerTest do
                &(&1.code == :unresolved_placeholder and
                    &1.message =~ "no value or default for topics.orders")
              )
+
+      # The topic's key is then required from the environment.
+      orders =
+        Enum.find(c.elements, &(&1.type == "config_property" and &1.key == "topics.orders"))
+
+      assert orders.attributes["required"] == ["default"]
+      assert Enum.any?(c.elements, &(&1.key == "env shop TOPICS_ORDERS"))
+    end
+  end
+
+  describe "requirements of the shop app on its environment" do
+    setup do
+      c = analyze(input(shop(), shop_elements()))
+      names = Map.new(shop_elements() ++ c.elements, &{&1.id, &1.key})
+
+      links =
+        for l <- c.links, l.type in ["requires", "binds"], into: MapSet.new() do
+          from = names[l.from] |> String.split(".") |> List.last()
+          {l.type, from, names[l.to], l.attributes}
+        end
+
+      properties =
+        for e <- c.elements, e.type == "config_property", into: %{}, do: {e.key, e.attributes}
+
+      %{c: c, links: links, properties: properties}
+    end
+
+    test "keys read without value or default are required, with every way in", ctx do
+      for key <- ["shipping.carrier", "mail.host", "DB_HOST", "SHOP_HOME"] do
+        assert ctx.properties[key]["required"] == ["default", "local"], key
+      end
+
+      refute Map.has_key?(ctx.properties["shipping.retries"], "required")
+      refute Map.has_key?(ctx.properties["mail.port"], "required")
+
+      assert {"requires", "carrier", "env shop SHIPPING_CARRIER", %{}} in ctx.links
+      assert {"binds", "carrier", "env shop SHIPPING_CARRIER", %{}} in ctx.links
+      assert {"binds", "carrier", "jvm_property shop shipping.carrier", %{}} in ctx.links
+      assert {"binds", "carrier", "argument shop shipping.carrier", %{}} in ctx.links
+    end
+
+    test "a secret delegated to placeholders shows their names, never a value", ctx do
+      assert ctx.properties["mail.password"]["secret"]
+
+      assert ctx.properties["MAIL_PASSWORD"] == %{
+               "required" => ["default", "local"],
+               "secret" => true
+             }
+
+      assert {"binds", "password", "env shop MAIL_PASSWORD", %{}} in ctx.links
+      assert {"requires", "MAIL_PASSWORD", "env shop MAIL_PASSWORD", %{}} in ctx.links
+
+      # With a default, the delegated name is not required.
+      assert ctx.properties["CACHE_SECRET"] == %{"secret" => true}
+      assert {"binds", "secret", "env shop CACHE_SECRET", %{}} in ctx.links
+      refute canonical(ctx.c) =~ "fake-"
+
+      source = Enum.find(ctx.c.elements, &(&1.key == "env shop MAIL_PASSWORD"))
+      assert source.attributes["secret"]
+      assert source.attributes["contract"]["concept"] == "configuration"
+      assert source.attributes["env"] == %{"name" => "MAIL_PASSWORD"}
+    end
+
+    test "a secret with a packaged value is not required", ctx do
+      assert ctx.properties["api.token"] == %{
+               "defined_in" => ["BOOT-INF/classes/application.yml"],
+               "profiles" => ["default"],
+               "secret" => true
+             }
+    end
+
+    test "files loaded from outside the artifact", ctx do
+      assert {"requires", "import", "file shop /etc/shop/extra.yml", %{}} in ctx.links
+      assert {"requires", "import", "file shop /etc/secrets/", %{"optional" => true}} in ctx.links
+
+      assert {"requires", "ShippingSettings", "file shop ${SHOP_HOME}/shipping.properties",
+              %{"optional" => true}} in ctx.links
+
+      tree = Enum.find(ctx.c.elements, &(&1.key == "file shop /etc/secrets/"))
+      assert tree.attributes["file"] == %{"path" => "/etc/secrets/", "config_tree" => true}
+    end
+
+    test "direct reads of environment variables and system properties", ctx do
+      assert {"requires", "ShippingSettings#region()Ljava/lang/String;", "env shop SHOP_REGION",
+              %{"heuristic" => true}} in ctx.links
+
+      assert {"requires", "ShippingSettings#debug()Ljava/lang/String;",
+              "jvm_property shop shop.debug", %{"heuristic" => true, "optional" => true}} in ctx.links
     end
   end
 

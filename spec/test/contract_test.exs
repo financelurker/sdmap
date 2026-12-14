@@ -85,8 +85,12 @@ defmodule SdmSpec.ContractTest do
     assert Contract.concept("operation") == "call"
     assert Contract.concept("class") == nil
     assert Contract.realization_links()["publishes"] == {"message", :out}
+    assert Contract.concept("config_source") == "configuration"
+    assert Contract.realization_links()["requires"] == {"configuration", :out}
+    assert Contract.realization_links()["provides"] == {"configuration", :in}
     assert Contract.returns?("call")
     refute Contract.returns?("message")
+    refute Contract.returns?("configuration")
   end
 
   describe "map rules" do
@@ -166,6 +170,18 @@ defmodule SdmSpec.ContractTest do
 
       assert {:error, errors} = SdmSpec.validate(:map, %{map | "links" => links})
       assert {"/links/#{k}", "must lead from an element that is not a contract"} in errors
+    end
+
+    test "report a binds link that does not lead from a config_property to a config_source" do
+      map = example()
+      j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
+      binds = put_in(map, ["links", Access.at(j), "type"], "binds")
+
+      assert {:error, errors} = SdmSpec.validate(:map, binds)
+
+      assert Enum.any?(errors, fn {_, message} ->
+               message == "must lead from a config_property to a config_source"
+             end)
     end
   end
 end

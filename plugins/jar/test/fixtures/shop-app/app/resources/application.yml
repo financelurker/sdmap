@@ -4,7 +4,10 @@
 spring:
   application:
     name: shop
+  config:
+    import: optional:configtree:/etc/secrets/,file:/etc/shop/extra.yml
   datasource:
+    url: jdbc:postgresql://${DB_HOST}/shop
     password: fake-db-secret-4711
   kafka:
     bootstrap-servers: kafka-2:9092,kafka-1:9092
@@ -21,6 +24,10 @@ api:
   token: fake-token-secret-4711
 topics:
   orders: orders
+mail:
+  password: ${MAIL_PASSWORD}
+cache:
+  secret: ${CACHE_SECRET:fake-cache-secret-4711}
 ---
 spring:
   config:

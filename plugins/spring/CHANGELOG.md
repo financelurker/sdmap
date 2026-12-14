@@ -25,6 +25,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Requirements on the environment (`SdmSpring.Environment`): keys read
+  without value or default (`@Value`, `@PropertySource`, validated
+  `@ConfigurationProperties`, placeholders in configuration values and in
+  unresolved contract addresses) are `required` per profile and give
+  `config_source` contracts for their environment variable, system
+  property and command-line argument. Secret keys are marked `secret`;
+  a secret value made only of placeholders shows the names it delegates
+  to (`binds`), without reading any value or default. `spring.config.import`
+  and `@PropertySource` files and direct `System.getenv` and
+  `System.getProperty` reads are `requires` links too.
+  `SdmSpring.ConfigValues` keeps the shape of secret values (`secret/3`).
+
 - Kafka senders: `@SendTo` on Kafka listeners, `KafkaTemplate.send`
   (topic from a constant, or a `String` field with its `@Value`) and
   `sendDefault` (`spring.kafka.template.default-topic`) give `publishes`

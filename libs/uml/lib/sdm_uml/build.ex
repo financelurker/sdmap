@@ -17,8 +17,13 @@ defmodule SdmUml.Build do
     * **Database**: the `dataset` elements, as tables with their columns, in
       a package per schema file if there are several,
       a required interface of the component
-    * **Configuration**: a «properties» class with the keys as attributes,
-      a required interface of the component
+    * **Configuration**: a «properties» class with the keys as attributes
+      (with the profiles that define them, those that require them from the
+      environment, and whether they are secret), a required interface of
+      the component
+    * **Environment**: the `config_source` contracts (environment
+      variables, system properties, arguments, files) as attributes of an
+      «interface», the component's required interface to its environment
     * **Templates**, **Files**: packages per folder with «artifact» nodes,
       merged like Java packages (`src/main/resources`)
     * **Jobs**: a «scheduled» class with the triggers as operations
@@ -110,6 +115,7 @@ defmodule SdmUml.Build do
           code(base, of.("package"), children),
           database(base, of.("dataset")),
           configuration(base, of.("config_property")),
+          environment(base, of.("config_source")),
           folders(base <> "/templates", "Templates", of.("template"), "templates/", :template),
           jobs(base, of.("trigger")),
           folders(base <> "/files", "Files", of.("resource_file"), "", :file),
@@ -146,7 +152,8 @@ defmodule SdmUml.Build do
   end
 
   defp known_types,
-    do: ~w(package dataset config_property template trigger resource_file library component)
+    do:
+      ~w(package dataset config_property config_source template trigger resource_file library component)
 
   defp plain(element) do
     %Node{
@@ -730,7 +737,39 @@ defmodule SdmUml.Build do
           %Member{
             element: k.id,
             name: k.key,
-            properties: Enum.map(Map.get(k.attributes, "profiles", []), &("profile " <> &1))
+            properties:
+              Enum.map(Map.get(k.attributes, "profiles", []), &("profile " <> &1)) ++
+                Enum.map(Map.get(k.attributes, "required", []), &("required in " <> &1)) ++
+                if(k.attributes["secret"], do: ["secret"], else: [])
+          }
+        end
+    }
+  end
+
+  ## Environment
+
+  # What the artifact requires from its environment: its required
+  # interface, drawn as a socket.
+  defp environment(_base, []), do: nil
+
+  defp environment(base, sources) do
+    %Node{
+      id: base <> "/environment",
+      kind: :interface,
+      name: "Environment",
+      stereotypes: ["interface"],
+      port: :required,
+      layers: layers_of(sources),
+      attributes:
+        for s <- Enum.sort_by(sources, &{&1.name, &1.id}) do
+          file = Map.get(s.attributes, "file", %{})
+
+          %Member{
+            element: s.id,
+            name: s.name,
+            properties:
+              if(file["config_tree"], do: ["config tree"], else: []) ++
+                if(s.attributes["secret"], do: ["secret"], else: [])
           }
         end
     }

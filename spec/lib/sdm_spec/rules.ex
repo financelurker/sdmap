@@ -27,8 +27,9 @@ defmodule SdmSpec.Rules do
       is the contract id of its concept, technology, namespace and
       address. Its namespace is not `-`.
     * A realization link (`exposes`, `requests`, `listens`, `publishes`,
-      `reads`, `writes`, `handles`) leads from an element that is not a
-      contract to a contract of the link's concept.
+      `reads`, `writes`, `handles`, `requires`, `provides`) leads from an
+      element that is not a contract to a contract of the link's concept.
+    * A `binds` link leads from a `config_property` to a `config_source`.
 
   **Snapshot manifest**
 
@@ -81,7 +82,9 @@ defmodule SdmSpec.Rules do
       sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]}) ++
       element_errors ++
       link_errors ++
-      represents_errors(links) ++ contract_errors(elements) ++ realization_errors(elements, links)
+      represents_errors(links) ++
+      contract_errors(elements) ++
+      realization_errors(elements, links) ++ binds_errors(elements, links)
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -178,6 +181,17 @@ defmodule SdmSpec.Rules do
       true ->
         []
     end
+  end
+
+  defp binds_errors(elements, links) do
+    types = Map.new(elements, &{&1["id"], &1["type"]})
+
+    for {%{"type" => "binds"} = link, index} <- Enum.with_index(links),
+        from = types[link["from"]],
+        to = types[link["to"]],
+        from != nil and to != nil,
+        from != "config_property" or to != "config_source",
+        do: {"/links/#{index}", "must lead from a config_property to a config_source"}
   end
 
   defp represents_errors(links) do
