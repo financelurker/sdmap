@@ -423,7 +423,15 @@
     if (!moving) { moving = true; svg.classList.add("moving"); }
     follow();
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(function () { idleTimer = null; draw(); }, IDLE_MS);
+    // The camera rests once this fires (every move restarts it), so it ends
+    // the moving state itself: Firefox can fire it a little before IDLE_MS
+    // by performance.now(), and draw() alone would then keep the picture
+    // moving, and not hit-tested, until the next move.
+    idleTimer = setTimeout(function () {
+      idleTimer = null;
+      if (moving) { moving = false; svg.classList.remove("moving"); }
+      draw();
+    }, IDLE_MS);
     // Diagrams that arrived while the camera moves wait for the redraw
     // after the last move.
     if (covered()) return;

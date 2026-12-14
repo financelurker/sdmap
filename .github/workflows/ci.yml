@@ -126,7 +126,7 @@ jobs:
           engine: ${{ matrix.engine }}
       - name: Open the maps in ${{ matrix.name }}
         working-directory: plugins/webmap/test/browser
-        run: SDM_BROWSER_ENGINES=${{ matrix.engine }} SDM_BROWSER_MAPS="$RUNNER_TEMP/maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/screenshots" npx playwright test
+        run: SDM_BROWSER_WORKERS=4 SDM_BROWSER_ENGINES=${{ matrix.engine }} SDM_BROWSER_MAPS="$RUNNER_TEMP/maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/screenshots" npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -195,7 +195,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/petclinic-maps"
           cp -R petclinic-sdm/sdm/map "$RUNNER_TEMP/petclinic-maps/petclinic"
           cd plugins/webmap/test/browser
-          SDM_BROWSER_ENGINES=chromium SDM_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
+          SDM_BROWSER_WORKERS=4 SDM_BROWSER_ENGINES=chromium SDM_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
