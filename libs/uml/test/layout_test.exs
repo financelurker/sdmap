@@ -377,6 +377,7 @@ defmodule SdmUml.LayoutTest do
 
     %Layout{boxes: [box]} = layout = Layout.layout([bean])
     assert [%{name: "java", id: "bean#level:java"} = level] = box.levels
+    assert box.level == "abstraction"
     assert level.lines == Enum.filter(box.lines, &(&1.style in [:name, :levels]))
     assert Enum.find(box.lines, &(&1.style == :levels)).text == "abstraction | java"
     assert level.inner.scale > Layout.scale(), "a large level is drawn smaller"

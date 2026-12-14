@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Box.level`: the name of a box's own level, for boxes with levels.
 - Levels of abstraction per box: `SdmUml.diagrams/3` takes the full map
   besides the view, and a component that represents code (a Spring bean)
   then shows the contracts its code realizes (endpoints, jobs, channels,

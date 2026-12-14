@@ -199,11 +199,16 @@ defmodule SdmUml.Layout do
   # needs to fit, but at least `scale/0` times, as any inner diagram.
   defp with_levels(%Box{} = box, %Node{levels: []}, _header_lines), do: box
 
-  defp with_levels(%Box{} = box, %Node{levels: levels}, header_lines) do
+  defp with_levels(%Box{} = box, %Node{levels: levels} = node, header_lines) do
     top = (header_lines |> Enum.map(& &1.y) |> Enum.max()) + @line_height - @baseline + @pad
     # A box with levels is tall enough to show one: a bean with no
     # contracts or public operations would otherwise be its header alone.
-    box = %{box | h: max(box.h, top + @min_level_lines * @line_height + @pad)}
+    box = %{
+      box
+      | h: max(box.h, top + @min_level_lines * @line_height + @pad),
+        level: own_level(node)
+    }
+
     avail_w = box.w - 2 * @pad
     avail_h = box.h - top - @pad
 
@@ -368,10 +373,12 @@ defmodule SdmUml.Layout do
   defp level_names(%Node{levels: []}), do: []
 
   defp level_names(%Node{} = node) do
-    own = Enum.min(node.layers, fn -> "abstraction" end)
-    text = Enum.join([own | Enum.map(node.levels, & &1.name)], @level_separator)
+    text = Enum.join([own_level(node) | Enum.map(node.levels, & &1.name)], @level_separator)
     [%{text: text, style: :levels, element: nil}]
   end
+
+  # The name of a node's own level: its first layer.
+  defp own_level(node), do: Enum.min(node.layers, fn -> "abstraction" end)
 
   defp header_name(node),
     do: if(count(node), do: "#{node.name} (#{count(node)})", else: node.name)

@@ -34,6 +34,7 @@ defmodule SdmWebmap.FuzzTest do
     assert Fuzz.action(0.6, 0.0) == "pinch"
     assert Fuzz.action(0.7, 0.0) == "pan"
     assert Fuzz.action(0.8, 0.0) == "jump"
+    assert Fuzz.action(0.87, 0.0) == "level"
     assert Fuzz.action(0.9, 0.0) == "view"
     assert Fuzz.action(0.95, 0.0) == "fit"
   end
