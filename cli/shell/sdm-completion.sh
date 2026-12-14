@@ -12,28 +12,29 @@
 # subcommands, its options and the values of --format and --direction; after diagnose,
 # what to diagnose (map) and its options, and executables after --browser. After
 # update, the command of the shell function in sdm.sh, it completes --verbose
-# until the first argument for the image build.
+# until the first argument for the image build. After help, the command to
+# explain. Every command but update offers --help.
 
 # The commands of sdm; a test checks that they match the CLI.
 _SDM_COMMANDS="acquire build run clean query diagram diagnose update version help"
 
 # The options of acquire.
-_SDM_OPTIONS="--config --verbose"
+_SDM_OPTIONS="--config --verbose --help"
 
 # The options of build and run.
-_SDM_BUILD_OPTIONS="--config --verbose --no-cache"
+_SDM_BUILD_OPTIONS="--config --verbose --no-cache --help"
 
 # The options of clean.
-_SDM_CLEAN_OPTIONS="--config"
+_SDM_CLEAN_OPTIONS="--config --help"
 
 # The options of diagram sequence.
-_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --max-visibility"
+_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --max-visibility --help"
 
 # The options of query (each subcommand takes a part of them).
-_SDM_QUERY_OPTIONS="--config --format --max-visibility --limit --type --direction --depth"
+_SDM_QUERY_OPTIONS="--config --format --max-visibility --limit --type --direction --depth --help"
 
 # The options of diagnose map.
-_SDM_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser"
+_SDM_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser --help"
 
 _sdm_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}" prev="" command="" i j
@@ -71,6 +72,7 @@ _sdm_complete() {
       query) mapfile -t COMPREPLY < <(compgen -W "$_SDM_QUERY_OPTIONS" -- "$cur") ;;
       diagram) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGRAM_OPTIONS" -- "$cur") ;;
       diagnose) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGNOSE_OPTIONS" -- "$cur") ;;
+      version) mapfile -t COMPREPLY < <(compgen -W "--help" -- "$cur") ;;
       update)
         for ((j = i + 1; j < COMP_CWORD; j++)); do
           case "${COMP_WORDS[j]}" in
@@ -83,6 +85,11 @@ _sdm_complete() {
     esac
   elif [ -z "$command" ]; then
     mapfile -t COMPREPLY < <(compgen -W "$_SDM_COMMANDS" -- "$cur")
+  elif [ "$command" = help ]; then
+    # The command to explain, once.
+    if [ "$((i + 1))" -eq "$COMP_CWORD" ]; then
+      mapfile -t COMPREPLY < <(compgen -W "$_SDM_COMMANDS" -- "$cur")
+    fi
   elif [ "$command" = diagram ]; then
     # The kind of diagram, once; then the entry, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
