@@ -7,19 +7,21 @@ defmodule SdmUml.Build do
 
   Each artifact becomes a «component». Inside it:
 
-    * **HTTP API**: an «interface» with the endpoints as operations, the
+    * **HTTP API**: an «interface» with the operations the artifact serves
+      (`operation` elements with an `exposes` link) as operations, the
       component's provided interface
     * **Code**: a package diagram of the Java packages, nested by name,
       each a diagram of its classes (fields as attributes, methods as
       operations) and the packages below it; a path that holds nothing but
       one path below it is merged with it (`com.example.utils`)
-    * **Database**: a package per schema file with its tables and columns,
+    * **Database**: the `dataset` elements, as tables with their columns, in
+      a package per schema file if there are several,
       a required interface of the component
     * **Configuration**: a «properties» class with the keys as attributes,
       a required interface of the component
     * **Templates**, **Files**: packages per folder with «artifact» nodes,
       merged like Java packages (`src/main/resources`)
-    * **Jobs**: a «scheduled» class with the jobs as operations
+    * **Jobs**: a «scheduled» class with the triggers as operations
     * **Libraries**: a package of «library» nodes
     * **Other**: elements of types this module does not know
     * **Web**, **Services**, **Persistence**, **Setup**, **Components**:
@@ -49,7 +51,7 @@ defmodule SdmUml.Build do
     "injects" => "inject",
     "reads_config" => "read",
     "renders" => "render",
-    "schedules" => "schedule"
+    "handles" => "handle"
   }
 
   @doc """
@@ -73,11 +75,14 @@ defmodule SdmUml.Build do
     children = Enum.group_by(elements, & &1.parent)
     full = full_context(full)
 
+    # Operations the map serves, as opposed to those it only requests.
+    served = for l <- links, l.type == "exposes", into: MapSet.new(), do: l.to
+
     roots =
       children
       |> Map.get(nil, [])
       |> Enum.sort_by(&{&1.name, &1.id})
-      |> Enum.map(&root(&1, children, full))
+      |> Enum.map(&root(&1, children, full, served))
 
     owners = owners(roots)
     relations = relations(elements, by_id, links)
@@ -89,25 +94,30 @@ defmodule SdmUml.Build do
 
   ## Roots
 
-  defp root(%{type: "artifact"} = artifact, children, full) do
+  defp root(%{type: "artifact"} = artifact, children, full, served) do
     kids = Map.get(children, artifact.id, [])
     of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
     base = artifact.id
+    api = Enum.filter(of.("operation"), &MapSet.member?(served, &1.id))
+    api_ids = MapSet.new(api, & &1.id)
 
     groups =
       [
-        api(base, of.("http_endpoint"))
+        api(base, api)
       ] ++
         components(base, of.("component"), full) ++
         [
           code(base, of.("package"), children),
-          database(base, of.("db_table")),
+          database(base, of.("dataset")),
           configuration(base, of.("config_property")),
           folders(base <> "/templates", "Templates", of.("template"), "templates/", :template),
-          jobs(base, of.("scheduled_job")),
+          jobs(base, of.("trigger")),
           folders(base <> "/files", "Files", of.("resource_file"), "", :file),
           libraries(base, of.("library")),
-          other(base, Enum.reject(kids, &(&1.type in known_types())))
+          other(
+            base,
+            Enum.reject(kids, &(&1.type in known_types() or MapSet.member?(api_ids, &1.id)))
+          )
         ]
 
     %Node{
@@ -120,7 +130,7 @@ defmodule SdmUml.Build do
     }
   end
 
-  defp root(element, children, _full) do
+  defp root(element, children, _full, _served) do
     %Node{
       id: element.id,
       element: element.id,
@@ -136,8 +146,7 @@ defmodule SdmUml.Build do
   end
 
   defp known_types,
-    do:
-      ~w(http_endpoint package db_table config_property template scheduled_job resource_file library component)
+    do: ~w(package dataset config_property template trigger resource_file library component)
 
   defp plain(element) do
     %Node{
@@ -164,14 +173,14 @@ defmodule SdmUml.Build do
       for e <-
             Enum.sort_by(
               endpoints,
-              &{&1.attributes["path"], &1.attributes["http_method"], &1.key}
+              &{http(&1)["path"], http(&1)["method"], &1.key}
             ) do
         %Member{
           element: e.id,
           name: e.name,
           properties:
-            Enum.map(Map.get(e.attributes, "produces", []), &("produces " <> &1)) ++
-              Enum.map(Map.get(e.attributes, "consumes", []), &("consumes " <> &1))
+            Enum.map(Map.get(http(e), "produces", []), &("produces " <> &1)) ++
+              Enum.map(Map.get(http(e), "consumes", []), &("consumes " <> &1))
         }
       end
 
@@ -228,6 +237,8 @@ defmodule SdmUml.Build do
     end
   end
 
+  defp http(operation), do: Map.get(operation.attributes, "http", %{})
+
   ## Representers and their levels
 
   # The full map, indexed: what representers take their contents from.
@@ -237,13 +248,14 @@ defmodule SdmUml.Build do
     by_id = Map.new(elements, &{&1.id, &1})
     pairs = fn type -> for l <- links, l.type == type, do: {l.from, l.to} end
 
-    # Contracts realized by each method: endpoints it exposes, channels it
-    # listens on, remote endpoints it requests, jobs that run it.
+    # Contracts realized by each method: operations it serves or requests,
+    # channels it listens on or sends to, triggers that start it. Every
+    # realization link leads from the method to the contract.
     realized =
-      (pairs.("exposes") ++
-         pairs.("listens") ++
-         pairs.("requests") ++
-         Enum.map(pairs.("schedules"), fn {job, m} -> {m, job} end))
+      SdmSpec.Contract.realization_links()
+      |> Map.keys()
+      |> Enum.sort()
+      |> Enum.flat_map(pairs)
       |> Enum.filter(fn {m, c} -> Map.has_key?(by_id, m) and Map.has_key?(by_id, c) end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
@@ -605,11 +617,12 @@ defmodule SdmUml.Build do
   defp database(_base, []), do: nil
 
   defp database(base, tables) do
-    by_file = Enum.group_by(tables, &(&1.attributes["schema_file"] || ""))
+    sql = &Map.get(&1.attributes, "sql", %{})
+    by_file = Enum.group_by(tables, &(sql.(&1)["schema_file"] || ""))
 
     table_nodes = fn list ->
       for t <- Enum.sort_by(list, &{&1.name, &1.id}) do
-        pk = Map.get(t.attributes, "primary_key", [])
+        pk = Map.get(sql.(t), "primary_key", [])
 
         %Node{
           id: t.id,
@@ -619,7 +632,7 @@ defmodule SdmUml.Build do
           stereotypes: ["table"],
           layers: t.layers,
           attributes:
-            for col <- Map.get(t.attributes, "columns", []) do
+            for col <- Map.get(sql.(t), "columns", []) do
               %Member{
                 name: col["name"],
                 type: col["type"],
@@ -703,7 +716,8 @@ defmodule SdmUml.Build do
   @job_keys ~w(cron zone fixed_delay fixed_rate initial_delay time_unit)
 
   defp job_properties(job) do
-    for k <- @job_keys, v = job.attributes[k], v != nil, do: "#{k} = #{v}"
+    schedule = Map.get(job.attributes, "schedule", %{})
+    for k <- @job_keys, v = schedule[k], v != nil, do: "#{k} = #{v}"
   end
 
   ## Templates and files, by folder

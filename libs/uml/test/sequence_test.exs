@@ -81,7 +81,7 @@ defmodule SdmUml.SequenceTest do
 
     bx = m.(b, "p.B#x()", "x()", %{})
     bz = m.(b, "p.B#z()", "z()", %{})
-    endpoint = element("http_endpoint", "GET /a", name: "GET /a", parent: artifact.id)
+    endpoint = element("operation", "http - GET /a", name: "GET /a", parent: artifact.id)
 
     links =
       [
@@ -125,15 +125,15 @@ defmodule SdmUml.SequenceTest do
     assert mixed["m"] == ["z", "a"]
   end
 
-  test "finds entry points from exposes and schedules links" do
+  test "finds entry points from exposes and handles links" do
     {elements, links} = small()
-    job = element("scheduled_job", "job", name: "Job")
+    job = element("trigger", "schedule - job", name: "Job")
     by_name = Map.new(elements, &{&1.name, &1})
 
     entries =
       Sequence.entry_points(
         [job | elements],
-        [Link.new("schedules", job.id, by_name["y()"].id) | links]
+        [Link.new("handles", by_name["y()"].id, job.id) | links]
       )
 
     assert Enum.map(entries, &{&1.element.name, &1.method.name}) == [
@@ -182,7 +182,7 @@ defmodule SdmUml.SequenceTest do
   property "writes only well-formed lines and does not depend on input order" do
     check all({elements, links} <- hostile_map(), seed <- StreamData.integer(), max_runs: 50) do
       # Every method an entry point, so that the hostile calls are drawn.
-      endpoint = element("http_endpoint", "GET /entry", name: "GET /entry")
+      endpoint = element("operation", "http - GET /entry", name: "GET /entry")
       exposes = for e <- elements, e.type == "method", do: Link.new("exposes", e.id, endpoint.id)
       elements = [endpoint | elements]
       links = links ++ exposes

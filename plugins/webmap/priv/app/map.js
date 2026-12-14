@@ -30,8 +30,8 @@ window.SDM_TILES = { start: function () {
 
   var colors = {
     artifact: "#ffffff", area: "#f6f8fa", "package": "#dbe9f7", "class": "#c3dcf2",
-    method: "#a9cbe8", library: "#e6dcf5", http_endpoint: "#d3f0d8", config_property: "#fbefc9",
-    db_table: "#f7d9c4", template: "#f5d0e1", scheduled_job: "#d0eff0", resource_file: "#e9ecef"
+    method: "#a9cbe8", library: "#e6dcf5", operation: "#d3f0d8", config_property: "#fbefc9",
+    dataset: "#f7d9c4", template: "#f5d0e1", trigger: "#d0eff0", resource_file: "#e9ecef"
   };
 
   // World coordinates have y growing downwards; Leaflet's lat grows upwards.

@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule SdmSpec.Contract do
+  @moduledoc """
+  Interaction concepts, contracts and their identity, as the data model's
+  "Interaction concepts and contracts" defines them.
+
+  A **contract** is an element through which code interacts with
+  something outside itself: an `operation` it calls or offers, a `channel`
+  it sends to or listens on, a `dataset` it reads or writes, a `trigger`
+  that starts it. Each contract type stands for one **concept**; a
+  **technology** (such as `http` or `kafka`) implements the concept.
+
+  The **contract id** is the value id of `[concept, technology, namespace,
+  address]`. It does not depend on the source, so independent analyzers,
+  in any language and any map, compute the same id for the same contract.
+
+  Realization links lead from code to a contract and have a **role**:
+  `out` when the code uses or sends (`requests`, `publishes`, `writes`),
+  `in` when it offers or receives (`exposes`, `listens`, `reads`,
+  `handles`).
+  """
+
+  alias SdmSpec.Id
+
+  @concepts %{
+    "operation" => "call",
+    "channel" => "message",
+    "dataset" => "data",
+    "trigger" => "trigger"
+  }
+
+  @links %{
+    "requests" => {"call", :out},
+    "exposes" => {"call", :in},
+    "publishes" => {"message", :out},
+    "listens" => {"message", :in},
+    "writes" => {"data", :out},
+    "reads" => {"data", :in},
+    "handles" => {"trigger", :in}
+  }
+
+  @returns %{"call" => true, "message" => false, "data" => false, "trigger" => false}
+
+  @typedoc "An interaction concept: `call`, `message`, `data` or `trigger`."
+  @type concept :: String.t()
+
+  @typedoc "The role of a realization link."
+  @type role :: :in | :out
+
+  @doc """
+  The contract element types, each with its concept.
+
+      iex> SdmSpec.Contract.concepts()["operation"]
+      "call"
+  """
+  @spec concepts() :: %{String.t() => concept()}
+  def concepts, do: @concepts
+
+  @doc "The concept of a contract element type, or `nil` for other types."
+  @spec concept(String.t()) :: concept() | nil
+  def concept(type), do: Map.get(@concepts, type)
+
+  @doc "The realization link types, each with the concept of its contract and its role."
+  @spec realization_links() :: %{String.t() => {concept(), role()}}
+  def realization_links, do: @links
+
+  @doc "Whether an interaction of the concept returns to the code that started it."
+  @spec returns?(concept()) :: boolean()
+  def returns?(concept), do: Map.fetch!(@returns, concept)
+
+  @doc """
+  The contract id of a contract: the value id of `[concept, technology,
+  namespace, address]`, with `nil` for an unknown namespace.
+  """
+  @spec id(concept(), String.t(), String.t() | nil, String.t()) :: Id.t()
+  def id(concept, technology, namespace, address)
+      when is_binary(concept) and is_binary(technology) and
+             (is_binary(namespace) or is_nil(namespace)) and is_binary(address) do
+    Id.value_id([concept, technology, namespace, address])
+  end
+
+  @doc """
+  The `contract` attribute of a contract element.
+
+      iex> c = SdmSpec.Contract.attribute("call", "http", nil, "GET /owners/{}")
+      iex> Map.delete(c, "id")
+      %{"concept" => "call", "technology" => "http", "namespace" => nil, "address" => "GET /owners/{}"}
+  """
+  @spec attribute(concept(), String.t(), String.t() | nil, String.t()) :: map()
+  def attribute(concept, technology, namespace, address) do
+    %{
+      "concept" => concept,
+      "technology" => technology,
+      "namespace" => namespace,
+      "address" => address,
+      "id" => id(concept, technology, namespace, address)
+    }
+  end
+
+  @doc """
+  The key of a contract element: technology, namespace (`-` if unknown)
+  and address, separated by spaces.
+
+      iex> SdmSpec.Contract.key("http", nil, "GET /owners/{}")
+      "http - GET /owners/{}"
+  """
+  @spec key(String.t(), String.t() | nil, String.t()) :: String.t()
+  def key(technology, namespace, address),
+    do: Enum.join([technology, namespace || "-", address], " ")
+
+  @doc """
+  A namespace as the specification records it: `nil` for an unknown
+  namespace, including an empty one and `-`.
+  """
+  @spec namespace(String.t() | nil) :: String.t() | nil
+  def namespace(ns) when ns in [nil, "", "-"], do: nil
+  def namespace(ns) when is_binary(ns), do: ns
+
+  @doc """
+  The canonical address of an HTTP operation (technology `http`): the
+  method in upper case, a space, and the canonical path.
+
+  The canonical path starts with `/`, has no `/` at the end (unless it is
+  `/`), no empty segments, and no query or fragment. A path variable is
+  written `{}`: a `{…}` part (with its name and any pattern, such as
+  `{id:\\d+}`) and a segment that starts with `:` (such as `:id`). A
+  configuration placeholder `${…}` stays as written.
+
+      iex> SdmSpec.Contract.http_address("get", "owners/{ownerId:\\\\d+}/pets/:petId/")
+      "GET /owners/{}/pets/{}"
+  """
+  @spec http_address(String.t(), String.t()) :: String.t()
+  def http_address(method, path) when is_binary(method) and is_binary(path) do
+    String.upcase(method) <> " " <> http_path(path)
+  end
+
+  @doc "The canonical path of `http_address/2`."
+  @spec http_path(String.t()) :: String.t()
+  def http_path(path) when is_binary(path) do
+    segments =
+      path
+      |> String.split(["?", "#"], parts: 2)
+      |> hd()
+      |> erase_variables()
+      |> String.split("/", trim: true)
+      |> Enum.map(fn
+        ":" <> _ -> "{}"
+        segment -> segment
+      end)
+
+    "/" <> Enum.join(segments, "/")
+  end
+
+  # Replaces each `{…}` (balanced, so patterns with braces stay inside)
+  # by `{}`, except after `$`.
+  defp erase_variables(path), do: erase(path, [], nil)
+
+  defp erase(<<>>, acc, _prev), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp erase(<<?{, rest::binary>>, acc, prev) when prev != ?$ do
+    erase(skip_braces(rest, 1), ["{}" | acc], ?})
+  end
+
+  defp erase(<<c::utf8, rest::binary>>, acc, _prev), do: erase(rest, [<<c::utf8>> | acc], c)
+
+  defp erase(<<b, rest::binary>>, acc, _prev), do: erase(rest, [<<b>> | acc], b)
+
+  defp skip_braces(<<>>, _depth), do: <<>>
+  defp skip_braces(<<?}, rest::binary>>, 1), do: rest
+  defp skip_braces(<<?}, rest::binary>>, depth), do: skip_braces(rest, depth - 1)
+  defp skip_braces(<<?{, rest::binary>>, depth), do: skip_braces(rest, depth + 1)
+  defp skip_braces(<<_, rest::binary>>, depth), do: skip_braces(rest, depth)
+end

@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Interaction concepts and contracts: the concepts `call`, `message`,
+  `data` and `trigger`; the contract types `operation`, `channel`,
+  `dataset` and `trigger`, each with the attribute `contract` (`concept`,
+  `technology`, `namespace`, `address` and the source-independent contract
+  `id`); realization links with a role (`in`: `exposes`, `listens`,
+  `reads`, `handles`; `out`: `requests`, `publishes`, `writes`), the new
+  link types `publishes`, `reads`, `writes` and `handles`; the rule for
+  following a chain of interactions; and the technologies `http`, `kafka`,
+  `amqp`, `jms`, `sql` and `schedule` with their canonical addresses
+  (`docs/technologies/`). Reference implementation `SdmSpec.Contract`.
+
 - `property` attribute of a `method`: marks a plain getter (`"access":
   "read"`) or setter (`"access": "write"`) of a field of its own class,
   found by what the method does, not by its name.
@@ -85,3 +96,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration: optional `views` (name, layers, `abstractions`: `"all"`,
   `"none"` or a list of layers), with default views `augmented` (all
   abstractions, first) and `code` (none).
+
+### Changed
+
+- The contract element types are renamed before the first release, so
+  that a type names a concept and not a technology. Migration:
+
+  | Before | Now |
+  |---|---|
+  | `http_endpoint` (attributes `http_method`, `path`, `produces`, `consumes`) | `operation`, technology `http` (attribute `http`: `method`, `path`, `produces`, `consumes`) |
+  | `remote_endpoint` (attributes `service`, `http_method`, `path`) | `operation`, technology `http` (attribute `http`: `method`, `path`, `service`) |
+  | `message_channel` (attributes `system`, `name`) | `channel`, technology `kafka`, `amqp` (was `rabbitmq`) or `jms` (attribute `topic`, `queue` or `destination`) |
+  | `db_table`, one per schema file | `dataset`, technology `sql`, one per table (attribute `sql`) |
+  | `scheduled_job`, one per schedule of a method, and link `schedules` (job → method) | `trigger`, technology `schedule`, one per schedule, and link `handles` (method → trigger) |
+
+  Contract keys are technology, namespace and address (see "Contract
+  elements"), so contract element ids change.

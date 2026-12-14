@@ -75,15 +75,14 @@ leads in a circle.
 | `package` | A Java package | `artifact` |
 | `class` | A class, interface, enum, record or annotation type | `package` |
 | `method` | A method or constructor | `class` |
-| `http_endpoint` | An HTTP method and path that the artifact serves | `artifact` |
 | `config_property` | A configuration key the artifact defines or reads | `artifact` |
-| `db_table` | A database table defined by a schema file in the artifact | `artifact` |
 | `template` | A view template contained in the artifact | `artifact` |
-| `scheduled_job` | A job the artifact runs on a schedule | `artifact` |
 | `resource_file` | Any other file contained in the artifact | `artifact` |
 | `component` | A unit of the application that a framework manages, such as a Spring bean; it [represents](#representation-and-views) the code it is made of | `artifact` |
-| `message_channel` | A channel of a messaging system that the artifact listens on, such as a Kafka topic or a JMS queue | `artifact` |
-| `remote_endpoint` | An HTTP endpoint of another service that the artifact requests | `artifact` |
+| `operation` | A [contract](#interaction-concepts-and-contracts) of the concept `call`: something code calls and gets an answer from, such as an HTTP method and path, served or requested by the artifact | `artifact` |
+| `channel` | A contract of the concept `message`: a channel of a messaging system, such as a Kafka topic or a JMS queue | `artifact` |
+| `dataset` | A contract of the concept `data`: stored data, such as a database table | `artifact` |
+| `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule | `artifact` |
 
 The attributes of each type are specified together with the first analyzer
 that produces them; see [Attributes of Java elements](#attributes-of-java-elements)
@@ -136,15 +135,14 @@ the attributes naming files give the full path inside the artifact.
 
 | Type | Key | Attributes |
 |---|---|---|
-| `http_endpoint` | HTTP method, a space and path, such as `GET /owners/{id}`; the method `ANY` stands for a mapping without HTTP method | `http_method`, `path`, `produces`, `consumes` |
+| `operation` (technology `http`) | see [contract keys](#contract-elements) | `contract`; `http`: `method`, `path` (as written, such as `/owners/{id}`), `produces`, `consumes`, and for a requested endpoint `service` (as written in the code). The method `ANY` stands for a mapping without HTTP method |
 | `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`). Values are never recorded. |
-| `db_table` | the schema file's path, `#`, and the table name, qualified by its schema if the file names one | `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
+| `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema_files` (every schema file that creates the table, sorted), and from the first of them `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
 | `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name` |
-| `scheduled_job` | the key of the method it runs, followed by `#` and a number from 1 if the method has several schedules | `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
+| `trigger` (technology `schedule`) | see [contract keys](#contract-elements) | `contract`; `schedule`: `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
 | `resource_file` | the file's path, as for `template` | `path`, `size`, `sha256`, `media_type` |
 | `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class |
-| `message_channel` | the messaging system, a space and the channel's name as written in the code, such as `kafka orders` (a `${…}` placeholder stays as text) | `system` (`kafka`, `rabbitmq` or `jms`), `name` |
-| `remote_endpoint` | the service, HTTP method and path, separated by spaces, such as `inventory GET /stock/{id}`; the service as written in the code | `service`, `http_method`, `path` |
+| `channel` (technology `kafka`, `amqp` or `jms`) | see [contract keys](#contract-elements) | `contract`; `kafka`: `topic`; `amqp`: `queue`; `jms`: `destination` (as written in the code; a `${…}` placeholder stays as text) |
 
 The `spring` analyzer also adds the layer `spring` and the attribute
 `spring` to Java elements found by the `jar` analyzer: on classes
@@ -210,12 +208,15 @@ these.
 | `calls` | method → method |
 | `references` | class → class it uses |
 | `injects` | class → class injected into it by a framework |
-| `exposes` | method → `http_endpoint` it serves |
 | `reads_config` | class or method → `config_property` |
 | `renders` | method → `template` |
-| `schedules` | `scheduled_job` → method it runs |
-| `listens` | method → `message_channel` it receives messages from |
-| `requests` | method → `remote_endpoint` it sends requests to |
+| `exposes` | method → `operation` it serves (realization, role `in`) |
+| `requests` | method → `operation` it calls (realization, role `out`) |
+| `listens` | method → `channel` it receives messages from (realization, role `in`) |
+| `publishes` | method → `channel` it sends messages to (realization, role `out`) |
+| `reads` | method → `dataset` it reads (realization, role `in`) |
+| `writes` | method → `dataset` it writes (realization, role `out`) |
+| `handles` | method → `trigger` that starts it (realization, role `in`) |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 
 There is at most one link of a type between two elements.
@@ -237,6 +238,63 @@ link of a method, or on none; viewers use it to draw calls in sequence (for
 example in sequence diagrams). The `jar` analyzer reads it from the
 bytecode, in which branches and loops are not resolved: the order is the
 order of the code, not necessarily the order of execution.
+
+## Interaction concepts and contracts
+
+Programs interact with each other, and with the world around them, in a
+few ways that do not depend on the technology used. SDM names them
+**concepts**. A **technology** (such as HTTP or Kafka) implements one or
+more concepts, and a **framework** (such as Spring MVC or OpenFeign) makes
+a technology easy to use in code; frameworks are found by analyzers and
+need nothing in this specification beyond the technology they use.
+
+| Concept | Meaning | Returns | Contract type | Role `out`: code uses or sends | Role `in`: code offers or receives |
+|---|---|---|---|---|---|
+| `call` | a request that gets an answer | yes | `operation` | `requests` | `exposes` |
+| `message` | a one-way message, to any number of receivers | no | `channel` | `publishes` | `listens` |
+| `data` | stored data, shared through reading and writing | no | `dataset` | `writes` | `reads` |
+| `trigger` | something outside the code starts it, such as a user or a clock | no | `trigger` | (the actor) | `handles` |
+
+An element of a contract type is a **contract**. The links in the last two
+columns are the **realization** links: each leads from code (usually a
+method) to a contract of its concept, never from a contract. A contract
+realized with role `out` and role `in` is a **bridge** between the code on
+both sides, in one map or in several.
+
+### Contract elements
+
+Each contract has the attribute `contract`:
+
+| Member | Meaning |
+|---|---|
+| `concept` | The concept of its type |
+| `technology` | The [technology](technologies/README.md) that implements it, such as `http` |
+| `namespace` | Where its address is valid, as the technology defines it (for HTTP, the service), or `null` if it is not known |
+| `address` | Its canonical address, as the technology defines it, such as `GET /owners/{}` |
+| `id` | The **contract id**: the [value id](encoding-and-ids.md#identifiers) of the array `[concept, technology, namespace, address]` |
+
+The contract id does not depend on the source or the map, so analyzers of
+different languages, in different maps and organizations, give the same
+contract the same id. Facts that only the technology knows are in an
+attribute named after the technology, such as `http`.
+
+The **key** of a contract is its technology, its namespace (`-` if it is
+`null`) and its address, separated by spaces, such as
+`http - GET /owners/{}`. Within one source, a contract that code both uses
+and offers is therefore one element with links of both roles.
+
+### Following a chain
+
+A chain of interactions is followed like this:
+
+1. Within code, follow `calls` links.
+2. At a realization link with role `out`, go to its contract.
+3. From the contract, go to the code of every realization link with role
+   `in` that leads to a contract with the same contract id, and go on
+   there.
+4. A `call` returns along the same way; a `message` does not (an answer is
+   a message on a channel of its own); a `data` contract ends the chain.
+5. A `trigger` starts a chain.
 
 ## Representation and views
 
@@ -277,15 +335,13 @@ elements that it shows.
 ### Identity and realization
 
 `represents` is **identity**: the representer is the same thing as what it
-represents, seen at a higher level (a bean *is* its class). Some links say
-instead that code **realizes** a contract that the map has as an element of
-its own: `exposes` (a method serves an `http_endpoint`), `listens` (a
-method receives from a `message_channel`), `requests` (a method sends to a
-`remote_endpoint`) and `schedules` (a `scheduled_job` runs a method, so
-the method realizes the job). These are the **realization** links. A
-contract is never represented, so it is never shadowed: it stays in every
-view that shows it, and its realization link moves with its method to the
-method's shadower like any other link.
+represents, seen at a higher level (a bean *is* its class). The
+[realization links](#interaction-concepts-and-contracts) say instead that
+code **realizes** a contract that the map has as an element of its own (a
+method serves an `operation`, listens on a `channel`, handles a
+`trigger`). A contract is never represented, so it is never shadowed: it
+stays in every view that shows it, and its realization link moves with its
+method to the method's shadower like any other link.
 
 ### Levels
 

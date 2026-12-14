@@ -49,7 +49,7 @@ defmodule SdmSpring.MessagingTest do
     }
 
     {:ok, c} = Analyzer.analyze(input)
-    {c, Map.new(elements ++ c.elements, &{&1.id, &1.key})}
+    {c, Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})}
   end
 
   defp links(c, n, type), do: for(l <- c.links, l.type == type, do: {n[l.from], n[l.to]})
@@ -106,20 +106,22 @@ defmodule SdmSpring.MessagingTest do
     {c, n} = analyze(elements)
 
     channels =
-      for e <- c.elements, e.type == "message_channel", do: {e.key, e.attributes, e.layers}
+      for e <- c.elements,
+          e.type == "channel",
+          do: {e.name, Map.delete(e.attributes, "contract"), e.layers}
 
     assert channels == [
-             {"jms shipments", %{"system" => "jms", "name" => "shipments"}, ["messaging"]},
-             {"jms shipments.dlq", %{"system" => "jms", "name" => "shipments.dlq"},
+             {"amqp audit", %{"amqp" => %{"queue" => "audit"}}, ["messaging"]},
+             {"jms shipments", %{"jms" => %{"destination" => "shipments"}}, ["messaging"]},
+             {"jms shipments.dlq", %{"jms" => %{"destination" => "shipments.dlq"}},
               ["messaging"]},
-             {"kafka ${topics.returns}", %{"system" => "kafka", "name" => "${topics.returns}"},
+             {"kafka ${topics.returns}", %{"kafka" => %{"topic" => "${topics.returns}"}},
               ["messaging"]},
-             {"kafka orders", %{"system" => "kafka", "name" => "orders"}, ["messaging"]},
-             {"rabbitmq audit", %{"system" => "rabbitmq", "name" => "audit"}, ["messaging"]}
+             {"kafka orders", %{"kafka" => %{"topic" => "orders"}}, ["messaging"]}
            ]
 
     assert Enum.sort(links(c, n, "listens")) == [
-             {"org.example.AuditHandlers#audit(Ljava/lang/String;)V", "rabbitmq audit"},
+             {"org.example.AuditHandlers#audit(Ljava/lang/String;)V", "amqp audit"},
              {"org.example.OrderListeners#created(Ljava/lang/String;)V",
               "kafka ${topics.returns}"},
              {"org.example.OrderListeners#created(Ljava/lang/String;)V", "kafka orders"},
@@ -168,16 +170,28 @@ defmodule SdmSpring.MessagingTest do
 
     {c, n} = analyze(elements)
 
-    remotes = for e <- c.elements, e.type == "remote_endpoint", do: {e.key, e.attributes}
+    remotes = for e <- c.elements, e.type == "operation", do: {e.key, e.name, e.attributes}
+
+    contract = &SdmSpec.Contract.attribute("call", "http", "inventory", &1)
 
     assert remotes == [
-             {"inventory GET /v1/stock/{id}",
-              %{"service" => "inventory", "http_method" => "GET", "path" => "/v1/stock/{id}"}},
-             {"inventory POST /v1/stock/{id}/reserve",
+             {"http inventory GET /v1/stock/{}", "inventory GET /v1/stock/{id}",
               %{
-                "service" => "inventory",
-                "http_method" => "POST",
-                "path" => "/v1/stock/{id}/reserve"
+                "contract" => contract.("GET /v1/stock/{}"),
+                "http" => %{
+                  "service" => "inventory",
+                  "method" => "GET",
+                  "path" => "/v1/stock/{id}"
+                }
+              }},
+             {"http inventory POST /v1/stock/{}/reserve", "inventory POST /v1/stock/{id}/reserve",
+              %{
+                "contract" => contract.("POST /v1/stock/{}/reserve"),
+                "http" => %{
+                  "service" => "inventory",
+                  "method" => "POST",
+                  "path" => "/v1/stock/{id}/reserve"
+                }
               }}
            ]
 
@@ -187,6 +201,6 @@ defmodule SdmSpring.MessagingTest do
            ]
 
     assert roles(c, n)["org.example.StockClient#reserve(J)V"] == ["client"]
-    assert for(e <- c.elements, e.type == "http_endpoint", do: e) == []
+    assert for(e <- c.elements, "spring" in e.layers, e.type == "operation", do: e) == []
   end
 end

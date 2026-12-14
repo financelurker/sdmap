@@ -127,10 +127,10 @@ defmodule SdmUml.TestHelper do
       for {text, i} <- Enum.with_index(more) do
         case rem(i, 5) do
           0 ->
-            element("http_endpoint", "GET " <> text,
+            element("operation", "http - GET " <> text,
               name: text,
               parent: artifact.id,
-              attributes: %{"produces" => [text]}
+              attributes: %{"http" => %{"produces" => [text]}}
             )
 
           1 ->
@@ -140,12 +140,14 @@ defmodule SdmUml.TestHelper do
             )
 
           2 ->
-            element("db_table", "s.sql#" <> text,
+            element("dataset", "sql - " <> text,
               name: text,
               parent: artifact.id,
               attributes: %{
-                "columns" => [%{"name" => text, "type" => text}],
-                "primary_key" => [text]
+                "sql" => %{
+                  "columns" => [%{"name" => text, "type" => text}],
+                  "primary_key" => [text]
+                }
               }
             )
 
@@ -170,6 +172,10 @@ defmodule SdmUml.TestHelper do
           "heuristic" => rem(a, 2) == 0
         })
       end
+      |> Enum.concat(
+        # The method serves every operation, so that all are in the API.
+        for(e <- extra, e.type == "operation", do: Link.new("exposes", method.id, e.id))
+      )
       |> Enum.uniq_by(&{&1.from, &1.type, &1.to})
 
     {elements, links}

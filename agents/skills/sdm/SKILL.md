@@ -11,9 +11,10 @@ compatibility: Needs the sdm command (escript, or the container image through cl
 
 SDM builds a **map** of a built artifact (today: a Java JAR, with Spring
 detection): elements (artifact, packages, classes, methods, Spring beans,
-HTTP endpoints, scheduled jobs, message channels, remote endpoints,
-config properties, …) and links between them (`calls`, `references`,
-`injects`, `exposes`, `schedules`, `listens`, `requests`, `reads_config`,
+config properties, and contracts: `operation` such as an HTTP endpoint,
+`channel` such as a Kafka topic, `dataset` such as a table, `trigger` such
+as a schedule, …) and links between them (`calls`, `references`,
+`injects`, `exposes`, `requests`, `listens`, `handles`, `reads_config`,
 `renders`, `represents`). `sdm query` answers small questions about it,
 deterministically and offline.
 
@@ -63,8 +64,8 @@ id12  via id12`; entries add the realizing methods).
   `sdm query links <id12> --direction in --depth 2`
 - **Which endpoint ends up in this method?** links `--direction in` up to
   the handler method, then `sdm query links <handler id12> --type exposes`.
-  An endpoint is linked from its handler method (`exposes`), a job to its
-  method (`schedules`).
+  Every contract is linked from the method that realizes it: an endpoint
+  from its handler (`exposes`), a schedule from the job method (`handles`).
 - **What does a bean depend on?** `sdm query links class:com.x.FooService
   --type injects --type references`
 - **What happens behind an endpoint?** `sdm diagram sequence "GET /path"

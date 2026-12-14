@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Contracts follow the specification's interaction concepts: endpoints
+  and the endpoints that Feign clients request are `operation` elements
+  (technology `http`, attribute `http`), listened channels are `channel`
+  elements (technology `kafka`, `amqp` or `jms`), tables are `dataset`
+  elements (technology `sql`, one per table across schema files), and
+  schedules are `trigger` elements (technology `schedule`) with `handles`
+  links from their methods. Each carries the attribute `contract` with its
+  canonical address, so `/api/owners` and `/api/owners/` are one operation.
+
 ### Added
 
 - Functional routes of Spring MVC and WebFlux, as a heuristic: in methods

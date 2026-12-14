@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Follows the specification's contracts: the HTTP API holds the
+  `operation` elements that the map serves (`exposes`), Database the
+  `dataset` elements (columns from the attribute `sql`), Jobs the
+  `trigger` elements (schedule from the attribute `schedule`). Sequences
+  start at `exposes` and `handles` links; a method's contracts come from
+  every realization link. The edge to a job now leads from the code that
+  handles it.
+
 ### Added
 
 - `Box.level`: the name of a box's own level, for boxes with levels.

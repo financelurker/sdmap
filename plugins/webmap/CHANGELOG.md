@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The API area holds the `operation` elements that the map serves; Database
+  and Jobs hold `dataset` and `trigger` elements. Details show the
+  attributes `contract` and the technology attributes (`http`, `sql`,
+  `schedule`, `kafka`, `amqp`, `jms`) instead of the former flat ones.
+
 - The UML view is crisp at every zoom level once the camera rests. Text,
   name labels, ports, headers and inner diagrams no longer fade in and out
   over a range of zoom levels; each shows at full opacity from a fixed

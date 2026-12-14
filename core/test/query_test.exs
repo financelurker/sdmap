@@ -18,12 +18,18 @@ defmodule SdmCore.QueryTest do
     run = el("method", "com.x.Foo#run()V", name: "run()", parent: foo.id)
     helper = el("method", "com.x.Foo#helper()V", name: "helper()", parent: foo.id)
     deep = el("method", "com.x.Bar#deep()V", name: "deep()", parent: pkg.id)
-    ep = el("http_endpoint", "GET /foo", attributes: %{"path" => "/foo"})
-    job = el("scheduled_job", "com.x.Foo#helper()V#1", name: "Foo.helper")
+
+    ep =
+      el("operation", "http - GET /foo",
+        name: "GET /foo",
+        attributes: %{"http" => %{"path" => "/foo"}}
+      )
+
+    job = el("trigger", "schedule - fixed_rate 5", name: "fixed_rate 5")
 
     links = [
       Link.new("exposes", run.id, ep.id),
-      Link.new("schedules", job.id, helper.id),
+      Link.new("handles", helper.id, job.id),
       Link.new("calls", run.id, helper.id),
       Link.new("calls", helper.id, deep.id),
       Link.new("represents", bean.id, foo.id)
@@ -38,18 +44,17 @@ defmodule SdmCore.QueryTest do
     {elements, _} = map()
     page = Query.find(elements, "foo", [], 50)
 
-    # Within a rank by key: "GET /foo" sorts before "com…" by its bytes.
+    # Within a rank by key, sorted by the bytes of the key.
     assert keys(page) == [
              "com.x.Foo",
              "com.x.Foo",
-             "com.x.Foo#helper()V#1",
-             "GET /foo",
              "com.x.Foo#helper()V",
-             "com.x.Foo#run()V"
+             "com.x.Foo#run()V",
+             "http - GET /foo"
            ]
 
-    assert %{total: 6, items: [_, _]} = Query.find(elements, "FOO", [], 2)
-    assert keys(Query.find(elements, "foo", ["http_endpoint"], 50)) == ["GET /foo"]
+    assert %{total: 5, items: [_, _]} = Query.find(elements, "FOO", [], 2)
+    assert keys(Query.find(elements, "foo", ["operation"], 50)) == ["http - GET /foo"]
   end
 
   test "references: id, id prefix, TYPE:KEY, key, name; ambiguous and unknown" do
@@ -59,7 +64,7 @@ defmodule SdmCore.QueryTest do
     assert Query.resolve(elements, foo.id) == {:ok, foo}
     assert Query.resolve(elements, binary_part(foo.id, 0, 10)) == {:ok, foo}
     assert Query.resolve(elements, "component:com.x.Foo") == {:ok, bean}
-    assert {:ok, %{key: "GET /foo"}} = Query.resolve(elements, "GET /foo")
+    assert {:ok, %{key: "http - GET /foo"}} = Query.resolve(elements, "GET /foo")
     assert {:ok, %{key: "com.x.Foo#run()V"}} = Query.resolve(elements, "run()")
     assert {:error, {:ambiguous, "com.x.Foo", [_, _]}} = Query.resolve(elements, "com.x.Foo")
     assert {:error, {:not_found, "nope"}} = Query.resolve(elements, "nope")
@@ -85,8 +90,9 @@ defmodule SdmCore.QueryTest do
     assert Enum.map(page.items, &{&1.depth, &1.link.type, &1.element.key}) ==
              [
                {1, "calls", "com.x.Foo#helper()V"},
-               {1, "exposes", "GET /foo"},
-               {2, "calls", "com.x.Bar#deep()V"}
+               {1, "exposes", "http - GET /foo"},
+               {2, "calls", "com.x.Bar#deep()V"},
+               {2, "handles", "schedule - fixed_rate 5"}
              ]
 
     {:ok, _, page} =
@@ -101,15 +107,14 @@ defmodule SdmCore.QueryTest do
     page = Query.entries(elements, links, [], 50)
 
     assert Enum.map(page.items, &{&1.element.key, Enum.map(&1.methods, fn m -> m.key end)}) == [
-             {"GET /foo", ["com.x.Foo#run()V"]},
-             {"com.x.Foo#helper()V#1", ["com.x.Foo#helper()V"]}
+             {"http - GET /foo", ["com.x.Foo#run()V"]},
+             {"schedule - fixed_rate 5", ["com.x.Foo#helper()V"]}
            ]
 
     assert keys(%{
-             items:
-               Enum.map(Query.entries(elements, links, ["scheduled_job"], 50).items, & &1.element)
+             items: Enum.map(Query.entries(elements, links, ["trigger"], 50).items, & &1.element)
            }) ==
-             ["com.x.Foo#helper()V#1"]
+             ["schedule - fixed_rate 5"]
   end
 
   property "results do not depend on the order of elements and links" do

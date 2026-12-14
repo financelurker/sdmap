@@ -34,9 +34,9 @@ flowchart TB
   end
   n1 -.->|"realizes"| n0
   n1 -.->|"read"| n3
+  n1 -.->|"handle"| n5
   n1 -.->|"render #40;heuristic#41;"| n4
-  n5 -.->|"schedule"| n1
-  i0(("provides HTTP API #40;5#41;")) --- n0
+  i0(("provides HTTP API #40;4#41;")) --- n0
   i1(("requires Database #40;1#41;")) --- n2
   i2(("requires Configuration #40;3#41;")) --- n3
 ```
@@ -48,7 +48,6 @@ classDiagram
   class n0["HTTP API"] {
     <<interface>>
     GET /api/owners()
-    GET /api/owners/()
     POST /api/owners/archive()
     GET /api/ping()
     GET /owners/#123;id#125;()

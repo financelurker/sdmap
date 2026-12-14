@@ -22,6 +22,13 @@ defmodule SdmSpec.Rules do
       `to` of at most one `represents` link, and following `represents`
       links from an element to the element that represents it never leads
       in a circle.
+    * A contract element (see `SdmSpec.Contract`) has a `contract`
+      attribute whose `concept` is the concept of its type and whose `id`
+      is the contract id of its concept, technology, namespace and
+      address. Its namespace is not `-`.
+    * A realization link (`exposes`, `requests`, `listens`, `publishes`,
+      `reads`, `writes`, `handles`) leads from an element that is not a
+      contract to a contract of the link's concept.
 
   **Snapshot manifest**
 
@@ -72,7 +79,9 @@ defmodule SdmSpec.Rules do
       sorted(doc["analyzers"], "/analyzers", & &1["type"]) ++
       sorted(elements, "/elements", & &1["id"]) ++
       sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]}) ++
-      element_errors ++ link_errors ++ represents_errors(links)
+      element_errors ++
+      link_errors ++
+      represents_errors(links) ++ contract_errors(elements) ++ realization_errors(elements, links)
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -123,6 +132,52 @@ defmodule SdmSpec.Rules do
       unique(Map.get(doc, "analyzers", []), "/analyzers", "type") ++
       unique(outputs, "/outputs", "path") ++
       unique(Map.get(doc, "views", []), "/views", "name") ++ level_errors ++ path_errors
+  end
+
+  defp contract_errors(elements) do
+    for {element, index} <- Enum.with_index(elements),
+        concept = SdmSpec.Contract.concept(element["type"]),
+        concept != nil,
+        c = element["attributes"]["contract"],
+        error <- contract_error(c, concept),
+        do: {"/elements/#{index}/attributes/contract", error}
+  end
+
+  defp contract_error(c, concept) do
+    %{"concept" => k, "technology" => t, "namespace" => ns, "address" => a, "id" => id} = c
+
+    cond do
+      k != concept -> ["concept must be #{concept} for this element type"]
+      ns == "-" -> ["namespace must be null when it is unknown, not -"]
+      id != SdmSpec.Contract.id(k, t, ns, a) -> ["id must be the contract id"]
+      true -> []
+    end
+  end
+
+  defp realization_errors(elements, links) do
+    types = Map.new(elements, &{&1["id"], &1["type"]})
+    realizations = SdmSpec.Contract.realization_links()
+
+    for {link, index} <- Enum.with_index(links),
+        {concept, _role} <- [Map.get(realizations, link["type"])],
+        error <- realization_error(types[link["from"]], types[link["to"]], concept),
+        do: {"/links/#{index}", error}
+  end
+
+  defp realization_error(nil, _to, _concept), do: []
+  defp realization_error(_from, nil, _concept), do: []
+
+  defp realization_error(from, to, concept) do
+    cond do
+      SdmSpec.Contract.concept(from) != nil ->
+        ["must lead from an element that is not a contract"]
+
+      SdmSpec.Contract.concept(to) != concept ->
+        ["must lead to a contract of the concept #{concept}"]
+
+      true ->
+        []
+    end
   end
 
   defp represents_errors(links) do

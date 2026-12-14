@@ -274,7 +274,7 @@ test.describe("sample-app", () => {
     await settle(page);
     await expect(page.locator("#uml g.port.provided")).toHaveCount(1);
     await expect(page.locator("#uml g.port.required")).toHaveCount(2);
-    await expect(page.locator("#uml g.port.provided text")).toHaveText("HTTP API (5)");
+    await expect(page.locator("#uml g.port.provided text")).toHaveText("HTTP API (4)");
     await expect(page.locator("#uml g.port.required text")).toHaveText(["Database (1)", "Configuration (3)"]);
     const portProblems = await page.evaluate(() => {
       const problems = [];
@@ -295,7 +295,7 @@ test.describe("sample-app", () => {
 
     // A click on the ball selects the HTTP API inside the component.
     await page.locator("#uml g.port.provided .hit").click();
-    await expect(page.locator("#uml-panel h2")).toHaveText("HTTP API (5)");
+    await expect(page.locator("#uml-panel h2")).toHaveText("HTTP API (4)");
     await expect(page.locator("#uml g.port.provided.selected")).toHaveCount(1);
 
     // The view augmented shows the beans in frames by stereotype, in place
@@ -310,6 +310,12 @@ test.describe("sample-app", () => {
     for (const frame of ["Services (1)", "Persistence (1)"]) {
       await expect(page.locator("#uml text").filter({ hasText: frame }).first()).toBeAttached();
     }
+    // Where the beans lie depends on the layout, so fly to one of them.
+    await loadSearch(page);
+    const repository = await page.evaluate(() => SDM_UML.searchIndex().entries.findIndex(
+      (e) => e[1] === "component" && e[2] === "org.sdm.sample.owner.OwnerRepository"));
+    expect(repository).toBeGreaterThanOrEqual(0);
+    await flyTo(page, repository);
     await expect(page.locator("#uml text").filter({ hasText: "OwnerRepository" }).first()).toBeAttached();
     await expectClean(page, "view augmented, zoomed in");
     await shot(page, "sample-app", "6-view-augmented");
@@ -548,7 +554,7 @@ test.describe("hostile", () => {
 
     // A sequence through every hostile name, opened down to the recursion.
     const endpoint = await page.evaluate(() =>
-      SDM_UML.searchIndex().entries.findIndex((e) => e[1] === "http_endpoint" && e[2] === "GET /0"));
+      SDM_UML.searchIndex().entries.findIndex((e) => e[1] === "operation" && e[2] === "http - GET /0"));
     await flyTo(page, endpoint);
     await page.locator("#uml-panel .seq-start").click();
     for (let i = 0; i < 20; i++) {

@@ -100,11 +100,11 @@ defmodule SdmSpring.JaxRsTest do
     test "finds the endpoints of a resource whose interface maps them (#{ns})" do
       elements = elements(unquote(ns))
       c = analyze(elements)
-      n = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+      n = Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
 
       endpoints =
-        for e <- c.elements, e.type == "http_endpoint" do
-          {e.key, e.attributes["produces"], e.attributes["consumes"]}
+        for e <- c.elements, e.type == "operation" do
+          {e.name, e.attributes["http"]["produces"], e.attributes["http"]["consumes"]}
         end
 
       assert Enum.sort(endpoints) == [

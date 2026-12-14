@@ -246,17 +246,17 @@ defmodule SdmUml.BuildTest do
     a = element("artifact", "a.jar")
 
     t1 =
-      element("db_table", "one.sql#t",
+      element("dataset", "sql - t",
         name: "t",
         parent: a.id,
-        attributes: %{"schema_file" => "one.sql"}
+        attributes: %{"sql" => %{"schema_file" => "one.sql"}}
       )
 
     t2 =
-      element("db_table", "two.sql#u",
+      element("dataset", "sql - u",
         name: "u",
         parent: a.id,
-        attributes: %{"schema_file" => "two.sql"}
+        attributes: %{"sql" => %{"schema_file" => "two.sql"}}
       )
 
     [root] = Build.build([t2, a, t1], [])
@@ -369,7 +369,7 @@ defmodule SdmUml.BuildTest do
       find_m = method(owners, "find")
       check = method(owners, "check", attributes: %{"access" => ["private"]})
       init = method(owners, "<init>")
-      endpoint = element("http_endpoint", "GET /owners", parent: a.id, name: "GET /owners")
+      endpoint = element("operation", "http - GET /owners", parent: a.id, name: "GET /owners")
 
       bean =
         element("component", "owners",

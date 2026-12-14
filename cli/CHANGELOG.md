@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `sdm query` and `sdm diagram sequence` use the specification's contract
+  types: `--type operation`, `channel`, `dataset` or `trigger` in place of
+  `http_endpoint`, `remote_endpoint`, `message_channel`, `db_table` and
+  `scheduled_job`. Jobs are sequence entries through `handles` links.
+
 ### Added
 
 - `sdm query find|show|links|entries`: small, deterministic answers about

@@ -64,15 +64,14 @@
             "package",
             "class",
             "method",
-            "http_endpoint",
             "config_property",
-            "db_table",
             "template",
-            "scheduled_job",
             "resource_file",
             "component",
-            "message_channel",
-            "remote_endpoint"
+            "operation",
+            "channel",
+            "dataset",
+            "trigger"
           ]
         },
         "key": {"$ref": "#/$defs/text"},
@@ -88,6 +87,31 @@
         },
         "visibility": {"$ref": "#/$defs/name"},
         "attributes": {"$ref": "#/$defs/attributes"}
+      },
+      "if": {
+        "properties": {"type": {"enum": ["operation", "channel", "dataset", "trigger"]}}
+      },
+      "then": {
+        "properties": {
+          "attributes": {
+            "required": ["contract"],
+            "properties": {"contract": {"$ref": "#/$defs/contract"}}
+          }
+        }
+      }
+    },
+    "contract": {
+      "type": "object",
+      "required": ["concept", "technology", "namespace", "address", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "concept": {"enum": ["call", "message", "data", "trigger"]},
+        "technology": {"$ref": "#/$defs/name"},
+        "namespace": {
+          "oneOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]
+        },
+        "address": {"$ref": "#/$defs/text"},
+        "id": {"$ref": "#/$defs/id"}
       }
     },
     "link": {
@@ -96,7 +120,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "exposes", "reads_config", "renders", "schedules", "represents", "listens", "requests"]
+          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},
