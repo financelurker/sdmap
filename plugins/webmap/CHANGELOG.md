@@ -33,6 +33,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Levels for all boxes of a kind: the tools offer, for each kind of box
+  with levels (such as `spring`), the level all of them show; a box
+  switched on its own is marked with a dot, and choosing a level for all
+  drops such single choices. The panel of a bean offers to show its level
+  in all boxes of its kind.
+- The page's address keeps the view, the selected element (by type and
+  key) and the levels shown, so a link opens the same element on the same
+  level, also in a later build of the map.
+- Search hits on a lower level say where they lie, such as
+  "in OwnerService (java)" (`where` in `search.js`).
+- `sdm diagnose map` also switches levels, of single boxes and of all.
 - Levels in the UML view: a Spring bean shows its endpoints, jobs and
   public operations, and the names of its levels under its name
   (`spring | java`); a click on `java` shows the bean's classes with all

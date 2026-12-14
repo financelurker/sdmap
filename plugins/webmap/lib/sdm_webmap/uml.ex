@@ -189,6 +189,7 @@ defmodule SdmWebmap.Uml do
         "scale" => Layout.scale()
       },
       "roots" => Enum.map(layout.boxes, &box_json(&1, ctx)),
+      "levels" => level_names(boxes),
       "elements" => elements(layout.boxes, ctx),
       "mermaid" => leaf_mermaid(layout.boxes, ctx)
     }
@@ -199,7 +200,7 @@ defmodule SdmWebmap.Uml do
          script("diagram", [hashes[box.id], diagram(box, ctx)])}
       end
 
-    search = search(by_id, numbers, locations)
+    search = search(by_id, numbers, locations, level_places(boxes, hashes))
 
     [
       {"#{others.base}map.js", script("map", [map])},
@@ -397,20 +398,21 @@ defmodule SdmWebmap.Uml do
       "layers" => b.layers
     }
     |> with_ports(b.ports, ctx)
-    |> with_levels(b.levels, ctx)
+    |> with_levels(b, ctx)
   end
 
   # The lower levels of a box, which the page may show in its place: the
   # file of each one's inner diagram, its name, how many lines of the box's
   # header it keeps, and where its diagram lies. Other boxes leave the key
   # out.
-  defp with_levels(json, [], _ctx), do: json
+  defp with_levels(json, %Box{levels: []}, _ctx), do: json
 
-  defp with_levels(json, levels, ctx) do
-    Map.put(
-      json,
+  defp with_levels(json, %Box{} = b, ctx) do
+    json
+    |> Map.put("level", b.level)
+    |> Map.put(
       "levels",
-      for l <- levels do
+      for l <- b.levels do
         %{
           "h" => ctx.hashes[l.id],
           "name" => l.name,
@@ -494,15 +496,44 @@ defmodule SdmWebmap.Uml do
     end
   end
 
+  # The levels that the boxes of the view have, by the name of their own
+  # level (such as spring): that name, then the names below it, in order,
+  # so that the page can offer to show one level in all of them.
+  defp level_names(boxes) do
+    for {%Box{levels: [_ | _]} = b, _} <- boxes do
+      {b.level, [b.level | Enum.map(b.levels, & &1.name)]}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {own, lists} -> {own, lists |> Enum.sort() |> Enum.concat() |> Enum.uniq()} end)
+  end
+
+  # For the file of each level: the name of its box and of the level, as
+  # in "OwnerService (java)", to say where a search hit lies.
+  defp level_places(boxes, hashes) do
+    for {%Box{levels: [_ | _]} = b, _} <- boxes, l <- b.levels, into: %{} do
+      name = Enum.find(b.lines, &(&1.style in [:name, :abstract_name]))
+      {hashes[l.id], "#{name && (name.full || name.text)} (#{l.name})"}
+    end
+  end
+
   # The shown elements in number order: [name, type, key, path, member?],
-  # with each distinct path of box files listed once.
-  defp search(by_id, numbers, locations) do
+  # with each distinct path of box files listed once, and for paths through
+  # a lower level of a box, where they lie (the innermost level).
+  defp search(by_id, numbers, locations, places) do
     entries = numbers |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
     paths = entries |> Enum.map(&elem(locations[&1], 0)) |> Enum.uniq()
     path_index = paths |> Enum.with_index() |> Map.new()
 
+    where =
+      for {path, i} <- Enum.with_index(paths),
+          place = path |> Enum.reverse() |> Enum.find_value(&places[&1]),
+          place != nil,
+          into: %{},
+          do: {Integer.to_string(i), place}
+
     %{
       "paths" => paths,
+      "where" => where,
       "entries" =>
         for id <- entries do
           e = by_id[id]

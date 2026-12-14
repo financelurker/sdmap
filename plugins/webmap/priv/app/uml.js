@@ -102,10 +102,17 @@
   var afterSwitch = null;
   var searchIndex = null;
   var selected = null;
-  // The level shown in a box that has lower levels, by box file: 0 for
-  // the box's own (the default), n for its n-th lower level. A choice
-  // holds for that box only and stays while the view is shown.
+  // The level shown in boxes that have lower levels. By default a box
+  // shows the level chosen for all boxes of its own level (levelDefault,
+  // by the name of that level, such as spring: the name of the level to
+  // show; none means the box's own). A box can be switched on its own
+  // (levelChoice, by box file: 0 for its own level, n for its n-th lower
+  // one; levelOwner, by box file: the name of its own level); choosing a
+  // level for all boxes of a kind drops those single choices. Single
+  // choices hold while the view is shown.
+  var levelDefault = {};
   var levelChoice = {};
+  var levelOwner = {};
   var positions = {};
   var drawnBoxes = 0;
   var drawnEdges = 0;
@@ -141,7 +148,12 @@
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     switchView: function (name, done) { switchView(name, done); },
     view: function () { return data.view; },
-    level: function (h, n) { if (has(n)) { levelChoice[h] = n; render(true); } return levelChoice[h] || 0; },
+    level: function (h, n) {
+      var b = boxOf(h);
+      if (b && has(n)) { setLevel(b, n); render(true); }
+      return b ? levelIndex(b) : (levelChoice[h] || 0);
+    },
+    levelAll: function (own, name) { setLevelDefault(own, name); },
     zoomTo: function (x, y, k) { cam.x = x; cam.y = y; cam.k = k; render(true); },
     loadSearch: function () { loadSearch(); },
     searchIndex: function () { return searchIndex; },
@@ -274,6 +286,7 @@
     viewSwitch();
     window.addEventListener("resize", function () { stage = null; render(true); });
     fit();
+    readHash();
   }
 
   // Element, box and Mermaid data live in the start file and in the loaded
@@ -637,10 +650,78 @@
     if (selected && selected.h === c.h && !has(selected.member)) o.selected.push(r);
   }
 
+  // The level a box shows: 0 for its own, n for its n-th lower one.
+  function levelIndex(b) {
+    if (!b.levels) return 0;
+    if (has(levelChoice[b.h])) {
+      // A choice read from a link does not know the box's kind until the
+      // box is seen.
+      levelOwner[b.h] = b.level;
+      return levelChoice[b.h];
+    }
+    return defaultIndex(b);
+  }
+
+  // The level a box shows when it is not switched on its own.
+  function defaultIndex(b) {
+    var name = levelDefault[b.level];
+    if (!name) return 0;
+    for (var k = 0; k < b.levels.length; k++) if (b.levels[k].name === name) return k + 1;
+    return 0;
+  }
+
   // The lower level a box shows, or null for its own.
   function levelOf(b) {
-    var n = b.levels ? (levelChoice[b.h] || 0) : 0;
+    var n = levelIndex(b);
     return n > 0 && n <= b.levels.length ? b.levels[n - 1] : null;
+  }
+
+  // Switches one box to a level; the level all its kind shows is no
+  // single choice. Returns whether anything changed.
+  function setLevel(b, n) {
+    if (!b.levels || levelIndex(b) === n) return false;
+    if (n === defaultIndex(b)) { delete levelChoice[b.h]; delete levelOwner[b.h]; }
+    else { levelChoice[b.h] = n; levelOwner[b.h] = b.level; }
+    return true;
+  }
+
+  // Shows a level in all boxes whose own level is `own`, and drops their
+  // single choices.
+  function setLevelDefault(own, name) {
+    if (name === own) delete levelDefault[own]; else levelDefault[own] = name;
+    Object.keys(levelOwner).forEach(function (h) {
+      if (levelOwner[h] === own) { delete levelChoice[h]; delete levelOwner[h]; }
+    });
+    levelControl();
+    if (selected) renderPanel();
+    writeHash();
+    draw();
+  }
+
+  // For each kind of box with levels (by its own level), a choice of the
+  // level that all of them show.
+  function levelControl() {
+    var box = document.getElementById("uml-levels");
+    if (!box) return;
+    box.innerHTML = "";
+    var kinds = Object.keys(data.levels || {}).sort();
+    kinds.forEach(function (own) {
+      var label = document.createElement("label");
+      label.textContent = own + " boxes show ";
+      var select = document.createElement("select");
+      select.dataset.own = own;
+      data.levels[own].forEach(function (name) {
+        var option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        select.appendChild(option);
+      });
+      select.value = levelDefault[own] || own;
+      select.addEventListener("change", function () { setLevelDefault(own, select.value); });
+      label.appendChild(select);
+      box.appendChild(label);
+    });
+    box.hidden = kinds.length === 0;
   }
 
   // The lower level of some loaded box that has this file, with its box.
@@ -661,8 +742,12 @@
   function drawLevels(l, n, parent, box, wx, wy, s, view) {
     var y = wy + (l[1] - metrics.font_size) * s, h = metrics.line_height * s;
     if (y > view.y + view.h || y + h < view.y) return;
-    var shown = levelChoice[box.h] || 0;
+    var shown = levelIndex(box);
     var x = l[0];
+    // A box switched on its own is marked by a dot before the names.
+    if (has(levelChoice[box.h])) {
+      el("circle", { cx: box.rect[0] + x - metrics.char_width * 0.7, cy: box.rect[1] + l[1] - metrics.font_size * 0.35, r: metrics.char_width * 0.3, "class": "level-own" }, parent, n + ".dot");
+    }
     l[3].split(LEVEL_SEPARATOR).forEach(function (name, k) {
       if (k > 0) {
         setText(el("text", { x: box.rect[0] + x, y: box.rect[1] + l[1], "class": "line levels-separator" }, parent, n + ".s" + k), LEVEL_SEPARATOR);
@@ -961,8 +1046,7 @@
       var level = null;
       if (b.levels) {
         b.levels.forEach(function (l) { if (l.h === path[i + 1]) level = l; });
-        var n = level ? b.levels.indexOf(level) + 1 : 0;
-        if ((levelChoice[b.h] || 0) !== n) { levelChoice[b.h] = n; dirty = true; }
+        if (setLevel(b, level ? b.levels.indexOf(level) + 1 : 0)) dirty = true;
         if (level) i++;
       }
       if (i === path.length - 1) { cb({ box: b, x: x, y: y, w: r[2] * s, h: r[3] * s, s: s }); return; }
@@ -1056,8 +1140,9 @@
 
   // Shows a level of a box (0 for its own) in place of the shown one.
   function showLevel(b, n) {
-    if ((levelChoice[b.h] || 0) === n) return;
-    levelChoice[b.h] = n;
+    if (!setLevel(b, n)) return;
+    if (selected) renderPanel();
+    writeHash();
     draw();
   }
 
@@ -1211,7 +1296,7 @@
 
   function renderPanel() {
     locations = [];
-    if (!selected) { panel.innerHTML = panel.dataset.hint || panel.innerHTML; return; }
+    if (!selected) { panel.innerHTML = panel.dataset.hint || panel.innerHTML; writeHash(); return; }
     if (!panel.dataset.hint) panel.dataset.hint = panel.innerHTML;
     var html = "";
     var e = kept.element;
@@ -1229,6 +1314,9 @@
         return jump(kept.crumbs[i] || "…", [selected.path.slice(0, i + 1), null]);
       }).join(" › ");
     }
+
+    var shownBox = has(selected.member) ? null : boxOf(selected.h);
+    if (shownBox && shownBox.levels) html += levelSection(shownBox);
 
     if (e) {
       var keys = Object.keys(e.attributes).sort().filter(function (k) {
@@ -1257,6 +1345,82 @@
         '<pre class="mermaid-text" hidden>' + escapeHtml(mermaid) + "</pre>";
     }
     panel.innerHTML = html;
+    writeHash();
+  }
+
+  // The level a box shows, and the offer to show it in all boxes of its
+  // kind.
+  function levelSection(b) {
+    var names = [b.level].concat(b.levels.map(function (l) { return l.name; }));
+    var name = names[levelIndex(b)];
+    var all = levelDefault[b.level] || b.level;
+    var html = "<h3>Level</h3><p>Shows " + escapeHtml(name);
+    if (name === all) return html + ", as all " + escapeHtml(b.level) + " boxes.</p>";
+    return html + ' <button type="button" class="level-all" data-own="' + escapeHtml(b.level) + '" data-name="' + escapeHtml(name) + '">Show ' +
+      escapeHtml(name) + " in all " + escapeHtml(b.level) + " boxes</button></p>";
+  }
+
+  // ---- The link ----
+
+  // While a link is being followed, the address is left as it is.
+  var restoring = false;
+
+  // The address names the view, the selected element (by type and key, so
+  // that it holds for later builds of the map) and the levels shown.
+  function writeHash() {
+    if (!started || restoring || location.hash === "#tiles") return;
+    var parts = [];
+    if (data.views && data.views.length > 1) parts.push("view=" + encodeURIComponent(data.view));
+    var e = selected && has(selected.element) ? (kept.element || elementOf(selected.element)) : null;
+    if (e) parts.push("element=" + encodeURIComponent(e.type) + ":" + encodeURIComponent(e.key));
+    var all = Object.keys(levelDefault).sort().map(function (k) { return encodeURIComponent(k) + ":" + encodeURIComponent(levelDefault[k]); });
+    if (all.length) parts.push("levels=" + all.join(","));
+    var single = Object.keys(levelChoice).sort().map(function (h) { return h + ":" + levelChoice[h]; });
+    if (single.length) parts.push("boxes=" + single.join(","));
+    var hash = parts.length ? "#" + parts.join("&") : "";
+    if (hash !== location.hash) history.replaceState(null, "", location.pathname + location.search + hash);
+  }
+
+  // Follows the address of a link: view, levels, then the element.
+  function readHash() {
+    var text = location.hash.slice(1);
+    if (!text || text === "tiles") return;
+    var q = {};
+    text.split("&").forEach(function (p) {
+      var i = p.indexOf("=");
+      if (i > 0) q[p.slice(0, i)] = p.slice(i + 1);
+    });
+    var pairs = function (v) {
+      return (v || "").split(",").filter(Boolean).map(function (p) {
+        var i = p.indexOf(":");
+        return i > 0 ? [decodeURIComponent(p.slice(0, i)), decodeURIComponent(p.slice(i + 1))] : null;
+      }).filter(Boolean);
+    };
+    restoring = true;
+    var apply = function () {
+      levelDefault = {};
+      pairs(q.levels).forEach(function (p) { levelDefault[p[0]] = p[1]; });
+      levelChoice = {}; levelOwner = {};
+      pairs(q.boxes).forEach(function (p) { var n = Number(p[1]); if (n >= 0 && n === Math.floor(n)) levelChoice[p[0]] = n; });
+      levelControl();
+      var finish = function () { restoring = false; writeHash(); draw(); };
+      var target = pairs(q.element)[0];
+      if (!target) { finish(); return; }
+      whenSearch(function () {
+        var entries = searchIndex.entries;
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i][1] === target[0] && entries[i][2] === target[1]) {
+            var p = place(i);
+            flyTo(p[0], p[1], finish);
+            return;
+          }
+        }
+        finish();
+      });
+    };
+    var view = q.view && decodeURIComponent(q.view);
+    if (view && view !== data.view && viewBase(view) !== null) switchView(view, apply);
+    else apply();
   }
 
   // What the element stands for, or is shown as, in the map's other views.
@@ -1521,6 +1685,8 @@
 
   function panelClick(e) {
     if (sequenceClick(e)) return;
+    var all = e.target.closest("button.level-all");
+    if (all) { setLevelDefault(all.dataset.own, all.dataset.name); return; }
     var other = e.target.closest("a.elsewhere");
     if (other) {
       e.preventDefault();
@@ -1578,6 +1744,7 @@
     select.value = data.view;
     select.addEventListener("change", function () { switchView(select.value); });
     box.hidden = !data.views || data.views.length < 2;
+    levelControl();
   }
 
   function viewBase(name) {
@@ -1594,7 +1761,7 @@
     base = next;
     afterSwitch = done || null;
     diagrams = {}; diagramCount = 0; loading = {}; loadingCount = 0; queue = [];
-    failed = {}; waiting = {}; searchIndex = null; searchLoading = false; levelChoice = {};
+    failed = {}; waiting = {}; searchIndex = null; searchLoading = false; levelChoice = {}; levelOwner = {};
     selected = null; kept = { element: null, name: null, mermaid: null, crumbs: [] }; seq = null;
     document.getElementById("uml-view-select").value = name;
     var script = document.createElement("script");
@@ -1605,6 +1772,7 @@
 
   function switched() {
     metrics = data.metrics;
+    levelControl();
     drawn = null;
     renderPanel();
     fit();
@@ -1685,7 +1853,9 @@
     hits = ranks[0].concat(ranks[1], ranks[2], ranks[3]).slice(0, MAX_HITS);
     searchResults.innerHTML = hits.map(function (n, i) {
       var s = entries[n];
-      return '<li tabindex="0" data-hit="' + i + '">' + escapeHtml(s[0]) + ' <span class="type">' + escapeHtml(s[1]) + "</span></li>";
+      var where = searchIndex.where && searchIndex.where[s[3]];
+      return '<li tabindex="0" data-hit="' + i + '">' + escapeHtml(s[0]) + ' <span class="type">' + escapeHtml(s[1]) + "</span>" +
+        (where ? ' <span class="where">in ' + escapeHtml(where) + "</span>" : "") + "</li>";
     }).join("");
     searchResults.hidden = hits.length === 0;
   }
@@ -1721,6 +1891,7 @@
       else if (tiles.invalidateSize) tiles.invalidateSize();
     } else {
       if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+      writeHash();
       stage = null;
       render(true);
     }

@@ -19,6 +19,9 @@ defmodule SdmUml.Layout.Box do
   `ports` are the interfaces of a root «component», drawn on its border
   (see `SdmUml.Layout.Port`). They lie outside the box's rectangle, in the
   box's coordinates; the layout keeps room for them.
+
+  A box with `levels` shows its own `level` (its name, such as `spring`)
+  by default, and may show one of its lower levels in its place.
   """
 
   @enforce_keys [:id, :kind, :w, :h]
@@ -38,6 +41,7 @@ defmodule SdmUml.Layout.Box do
     paths: [],
     relations: [],
     ports: [],
+    level: nil,
     levels: []
   ]
 
@@ -65,6 +69,7 @@ defmodule SdmUml.Layout.Box do
           paths: [SdmUml.Layout.Path.t()],
           relations: [SdmUml.Layout.Path.t()],
           ports: [SdmUml.Layout.Port.t()],
+          level: String.t() | nil,
           levels: [level()]
         }
 

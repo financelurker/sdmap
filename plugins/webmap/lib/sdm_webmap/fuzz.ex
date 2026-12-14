@@ -11,7 +11,8 @@ defmodule SdmWebmap.Fuzz do
 
   A path is a number of steps, each one of: zoom in or out with the mouse
   wheel, pinch (wheel with Ctrl), pan (drag), jump to a search entry, switch
-  to one of the map's views, or Fit. A seed picks the steps, the places and the
+  the level of a box that is drawn or of all boxes of a kind (see
+  `SdmUml.Layout.Box`), switch to one of the map's views, or Fit. A seed picks the steps, the places and the
   amounts, so the same seed walks the same path on every machine. Mouse
   input goes through the browser's input pipeline like a real mouse
   (`SdmWebmap.Fuzz.Browser`).
@@ -35,7 +36,19 @@ defmodule SdmWebmap.Fuzz do
 
   alias SdmWebmap.Fuzz.Browser
 
-  @actions ["wheel in", "wheel out", "pinch", "pan", "jump", "view", "fit"]
+  @actions ["wheel in", "wheel out", "pinch", "pan", "jump", "level", "view", "fit"]
+
+  # How often each step is taken: a random number below the bound picks it,
+  # Fit takes the rest. Zooming out waits until the view is deep enough.
+  @shares [
+    {0.35, "wheel in"},
+    {0.55, :wheel_out},
+    {0.65, "pinch"},
+    {0.77, "pan"},
+    {0.85, "jump"},
+    {0.90, "level"},
+    {0.95, "view"}
+  ]
 
   @typedoc "One measured animation frame."
   @type frame :: %{
@@ -302,14 +315,10 @@ defmodule SdmWebmap.Fuzz do
   @doc false
   @spec action(float(), float()) :: String.t()
   def action(r, deep) do
-    cond do
-      r < 0.35 -> "wheel in"
-      r < 0.55 -> if deep > 1, do: "wheel out", else: "wheel in"
-      r < 0.65 -> "pinch"
-      r < 0.77 -> "pan"
-      r < 0.87 -> "jump"
-      r < 0.93 -> "view"
-      true -> "fit"
+    case Enum.find(@shares, fn {below, _} -> r < below end) do
+      {_, :wheel_out} -> if deep > 1, do: "wheel out", else: "wheel in"
+      {_, action} -> action
+      nil -> "fit"
     end
   end
 
@@ -396,6 +405,29 @@ defmodule SdmWebmap.Fuzz do
     else
       {browser, rnd}
     end
+  end
+
+  # A level is picked inside the page, so that no name leaves it: mostly
+  # one of a box that is drawn, sometimes the next one for all boxes of a
+  # kind. Without boxes with levels, nothing happens.
+  defp act("level", browser, rnd, _x, _y, _ctx) do
+    {a, rnd} = next(rnd)
+    {b, rnd} = next(rnd)
+
+    script =
+      "(function (a, b) { " <>
+        "var selects = document.querySelectorAll('#uml-levels select'); " <>
+        "if (b < 0.3 && selects.length) { " <>
+        "var s = selects[Math.floor(a * selects.length)]; " <>
+        "s.selectedIndex = (s.selectedIndex + 1) % s.options.length; " <>
+        "s.dispatchEvent(new Event('change')); return true; } " <>
+        "var names = document.querySelectorAll('#uml text.levels:not(.shown)'); " <>
+        "if (names.length) { var t = names[Math.floor(a * names.length)].__level; " <>
+        "if (t) SDM_UML.level(t.box.h, t.n); } " <>
+        "return true; })(#{a}, #{b})"
+
+    {_, browser} = value!(Browser.eval(browser, script))
+    {browser, rnd}
   end
 
   # The view is picked by its position in the selector, inside the page, so

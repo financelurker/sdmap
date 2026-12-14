@@ -364,6 +364,78 @@ test.describe("sample-app levels", () => {
   });
 });
 
+test.describe("sample-app levels for all boxes and links", () => {
+  test.skip(!maps.includes("sample-app"), "no sample-app map");
+
+  test("switches all beans, drops single choices, and keeps the state in the link", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    const all = page.locator("#uml-levels select");
+    await expect(all).toHaveCount(1);
+    await expect(all.locator("option")).toHaveText(["spring", "java"]);
+    await expect(all).toHaveValue("spring");
+
+    // A bean switched on its own is marked; the panel offers its level for all.
+    await page.fill("#uml-search", "OwnerService");
+    await page.locator("#uml-results li").filter({ hasText: "component" }).first().click();
+    await settle(page);
+    const service = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "OwnerService" }).first();
+    const h = await service.getAttribute("data-h");
+    const bean = page.locator('#uml g.box[data-h="' + h + '"]');
+    await bean.locator("text.levels", { hasText: "java" }).click();
+    await page.waitForFunction((h) => SDM_UML.level(h) === 1, h);
+    await settle(page);
+    await expect(page.locator("#uml .level-own")).toHaveCount(1);
+    await expect(page.locator("#uml-panel button.level-all")).toHaveText("Show java in all spring boxes");
+    expect(await page.evaluate(() => location.hash)).toContain("boxes=" + h + ":1");
+
+    // All beans to java: the single choice is now the same as all.
+    await page.locator("#uml-panel button.level-all").click();
+    await settle(page);
+    await expect(all).toHaveValue("java");
+    await expect(page.locator("#uml .level-own")).toHaveCount(0);
+    await expect(page.locator("#uml-panel")).toContainText("as all spring boxes");
+    expect(await page.evaluate(() => location.hash)).toContain("levels=spring:java");
+
+    // All back to spring; OwnerService alone on java; all to java, then all
+    // back to spring: OwnerService goes along.
+    await page.selectOption("#uml-levels select", "spring");
+    await page.waitForFunction((h) => SDM_UML.level(h) === 0, h);
+    await settle(page);
+    await bean.locator("text.levels", { hasText: "java" }).click();
+    await page.waitForFunction((h) => SDM_UML.level(h) === 1, h);
+    await expect(page.locator("#uml .level-own")).toHaveCount(1);
+    await page.selectOption("#uml-levels select", "java");
+    await page.selectOption("#uml-levels select", "spring");
+    await settle(page);
+    expect(await page.evaluate((h) => SDM_UML.level(h), h)).toBe(0);
+    await expect(page.locator("#uml .level-own")).toHaveCount(0);
+    await expectClean(page, "all beans switched");
+
+    // A search hit on a level says where it lies.
+    await page.fill("#uml-search", "OwnerService");
+    const hit = page.locator("#uml-results li").filter({ hasText: "class" }).first();
+    await expect(hit.locator(".where")).toHaveText("in OwnerService (java)");
+    await hit.click();
+    await settle(page);
+    const link = await page.evaluate(() => location.href);
+    expect(link).toContain("element=class:org.sdm.sample.owner.OwnerService");
+
+    // The link opens the class on its bean's java level in a fresh page.
+    const fresh = await page.context().newPage();
+    const freshErrors = [];
+    fresh.on("pageerror", (e) => freshErrors.push(e.message));
+    await fresh.goto(link);
+    await fresh.waitForFunction(() => window.SDM_UML && SDM_UML.stats().frame > 0);
+    await expect(fresh.locator("#uml-panel h2")).toHaveText("OwnerService", { timeout: 15000 });
+    await expect(fresh.locator("#uml-panel .type").first()).toContainText("class");
+    await settle(fresh);
+    expect(await fresh.evaluate((h) => SDM_UML.level(h), h)).toBe(1);
+    await expectClean(fresh, "opened from a link");
+    expect(freshErrors).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("sample-app sequence", () => {
   test.skip(!maps.includes("sample-app"), "no sample-app map");
 

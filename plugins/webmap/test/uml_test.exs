@@ -174,6 +174,17 @@ defmodule SdmWebmap.UmlTest do
           do: b["levels"]
 
     assert [%{"name" => "java", "h" => h, "head" => 3}] = levels
+
+    # The map lists the levels by kind of box, and the search says where
+    # an element on a level lies.
+    assert spring["levels"] == %{"spring" => ["spring", "java"]}
+    assert code["levels"] == %{}
+
+    {"search", [search]} =
+      files |> List.keyfind("uml/v/spring/search.js", 0) |> elem(1) |> call()
+
+    [class_entry] = for [_, "class", "com.x.A", path, _] <- search["entries"], do: path
+    assert search["where"][Integer.to_string(class_entry)] == "A (java)"
     assert h == level_hash(bean.id, "java")
   end
 
