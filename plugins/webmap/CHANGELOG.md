@@ -55,6 +55,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Database area also shows stored routines (`db_routine`) and the
   attribute `flyway` (the migrations of a table or routine), and the
   attribute `jpa` of entities and their tables.
+- Behaviour boxes show the activity of their method, drawn from its
+  control flow as a UML activity diagram: actions for calls of other beans
+  and of the bean's behaviours, which fly to that behaviour on a click
+  (the browser's Back button returns); internal steps for chains of calls
+  of helpers, libraries and the JDK, naming the beans and resources the
+  helpers reach; fields read left and written right of a step; the
+  method's parameters and result on the frame; decisions, loops, protected
+  regions and their handlers. Activities show by default; the toolbar and
+  a dot in each box switch to the sequence diagram, and the link keeps the
+  choice. The activities of a bean's behaviours are in `uml/f/<box>.js`,
+  loaded when one of them is drawn, and laid out in the page.
 - Behaviours in the UML view: a Spring bean shows a box for each of its
   entries and public operations (from seven on, in a grid inside one box
   "Behaviour (n)"), and zooming into one shows its flow as a sequence

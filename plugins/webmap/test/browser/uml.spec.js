@@ -63,10 +63,11 @@ async function openIn(page, name, view) {
 // Waits until the camera rests, no diagram is loading and the last frame
 // is drawn.
 async function settle(page) {
-  await page.waitForFunction(() => !SDM_UML.stats().flying && SDM_UML.stats().loading === 0, null, { timeout: 60000 });
+  const idle = () => !SDM_UML.stats().flying && SDM_UML.stats().loading === 0 && !SDM_UML.stats().activities;
+  await page.waitForFunction(idle, null, { timeout: 60000 });
   // Longer than the redraw that follows the last move (IDLE_MS in uml.js).
   await page.waitForTimeout(300);
-  await page.waitForFunction(() => SDM_UML.stats().loading === 0, null, { timeout: 60000 });
+  await page.waitForFunction(idle, null, { timeout: 60000 });
 }
 
 async function shot(page, name, step) {
@@ -522,6 +523,7 @@ test.describe("sample-app behaviours", () => {
 
   test("shows the flow of an endpoint in its behaviour box", async ({ page }) => {
     const errors = await open(page, "sample-app");
+    await page.selectOption("#uml-flow-mode", "sequence");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
     await shot(page, "sample-app", "behaviour-endpoint");
     await expectClean(page, "behaviour of GET /owners/{id}");
@@ -562,6 +564,80 @@ test.describe("sample-app behaviours", () => {
   });
 });
 
+test.describe("sample-app activities", () => {
+  test.skip(!maps.includes("sample-app"), "no sample-app map");
+
+  const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
+
+  test("shows the activity of an endpoint, jumps from its action and back", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    expect(await page.locator("#uml-flow-mode").inputValue()).toBe("activity");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    await shot(page, "sample-app", "activity-endpoint");
+    await expectClean(page, "activity of GET /owners/{id}");
+    // The method that serves the entry, its parameter and result on the
+    // frame, and its call of the service's behaviour, with the rake.
+    expect(await texts(page, box + " > g.activity > text.act-title")).toEqual(["act show(long)"]);
+    expect(await texts(page, box + " > g.activity > text.act-text")).toEqual(["OwnerService.welcome(long)", "long", "String"]);
+    expect(await page.locator(box + " > g.activity > rect.act-param").count()).toBe(2);
+    expect(await page.locator(box + " > g.activity > path.act-rake").count()).toBe(1);
+    // The service field it reads to call the service is no data flow.
+    expect(await page.locator(box + " > g.activity > rect.act-object").count()).toBe(0);
+
+    // A click on the action flies to the service's behaviour, Back returns.
+    const before = await page.evaluate(() => SDM_UML.stats().camera);
+    const link = page.url();
+    await page.locator(box + " > g.activity > rect.act-node.kind-action").click({ position: { x: 30, y: 6 } });
+    await settle(page);
+    expect(page.url()).toContain("element=method:");
+    expect(decodeURIComponent(page.url())).toContain("OwnerService#welcome");
+    const welcome = "#uml g.behaviour:has(> text.behaviour.selected)";
+    expect((await texts(page, welcome + " > text.behaviour"))[0]).toMatch(/^welcome\(long\)/);
+    await page.goBack();
+    await settle(page);
+    const after = await page.evaluate(() => SDM_UML.stats().camera);
+    expect(after.k).toBeCloseTo(before.k, 6);
+    expect(after.x).toBeCloseTo(before.x, 3);
+    expect(after.y).toBeCloseTo(before.y, 3);
+    expect(page.url()).toBe(link);
+    expect(errors).toEqual([]);
+  });
+
+  test("switches one box or all boxes to the sequence, kept in the link", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    expect(await page.locator(box + " > g.activity").count()).toBe(1);
+    // The dot of the box shows its sequence, and only its.
+    await page.locator(box + " > circle.flow-switch").click();
+    await settle(page);
+    expect(await page.locator(box + " > g.flow").count()).toBe(1);
+    expect(await page.locator(box + " > g.activity").count()).toBe(0);
+    expect(page.url()).toMatch(/switched=[0-9a-f]+:[0-9]+/);
+    const link = page.url();
+    await page.locator(box + " > circle.flow-switch").click();
+    await settle(page);
+    expect(await page.locator(box + " > g.activity").count()).toBe(1);
+    expect(page.url()).not.toContain("switched=");
+
+    // The toolbar switches all of them.
+    await page.selectOption("#uml-flow-mode", "sequence");
+    await settle(page);
+    expect(page.url()).toContain("behaviours=sequence");
+    expect(await page.locator("#uml g.behaviour > g.activity").count()).toBe(0);
+    expect(await page.locator(box + " > g.flow").count()).toBe(1);
+
+    // A link restores the single switch.
+    await page.goto(link);
+    await page.waitForFunction(() => window.SDM_UML && SDM_UML.stats().frame > 0);
+    await settle(page);
+    expect(await page.locator("#uml-flow-mode").inputValue()).toBe("activity");
+    expect(page.url()).toMatch(/switched=[0-9a-f]+:[0-9]+/);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("behaviours", () => {
   test.skip(!maps.includes("behaviours"), "no behaviours map");
 
@@ -574,9 +650,10 @@ test.describe("behaviours", () => {
     // Entries first, then the operations by name.
     const names = await texts(page, "#uml g.behaviour > text.behaviour");
     expect(names.length).toBe(23);
-    expect(names[0]).toBe("importOwners()");
+    expect(names[0]).toMatch(/^importOwners\(/);
     expect(names.slice(1)).toEqual(names.slice(1).slice().sort());
 
+    await page.selectOption("#uml-flow-mode", "sequence");
     expect(await flyTo(page, await numberOf(page, "importOwners()"))).toBe(true);
     const box = "#uml g.behaviour:has(> text.selected) > g.flow";
     // 70 calls in sections of 22 steps.
@@ -600,6 +677,74 @@ test.describe("behaviours", () => {
     expect(refs).toContain("operation05()");
     expect(refs).toContain("PetRepository.save1()");
     expect(refs.join(" ")).not.toContain("check()");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("behaviours activities", () => {
+  test.skip(!maps.includes("behaviours"), "no behaviours map");
+
+  const golden = path.join(__dirname, "golden", "activity-layouts.json");
+
+  // Nodes, object nodes and the parameters on the frame, as rects.
+  const rects = (lay) => lay.nodes.map((n) => [n.x - n.w / 2, n.y - n.h / 2, n.w, n.h])
+    .concat(lay.objects.map((o) => [o.x, o.y, o.w, o.h]))
+    .concat(lay.borders.map((o) => [o.x, o.y, o.w, o.h]));
+  const overlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+
+  test("draws branches, a loop, a protected region and data flow, laid out the same every time", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    expect(await flyTo(page, await numberOf(page, "importOwners()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.act-frame");
+    await shot(page, "behaviours", "activity");
+    await expectClean(page, "activity of importOwners()");
+    const words = await texts(page, box + " > text");
+    // Internal steps name their calls and what the helper reaches; calls
+    // of beans and of own behaviours are actions; a getter and a setter
+    // are data flow, so is the field written after the create.
+    expect(words).toContain("internal: check()");
+    expect(words).toContain("reaches PetRepository");
+    expect(words).toContain("internal: List.add()");
+    expect(words).toContain("OwnerRepository.query1()");
+    expect(words).toContain("operation05()");
+    expect(words).toContain("new Owner");
+    expect(words).toContain("pageSize : String");
+    expect(words).toContain("defaultCity : String");
+    expect(words).toContain("name : String");
+    expect(words).toContain("[true]");
+    expect(words).toContain("[false]");
+    expect(words).toContain("IllegalStateException");
+    expect(words).toContain("computed (line 18)");
+    expect(words).toContain("List");
+    expect(words).toContain("int");
+    expect(await page.locator(box + " > rect.act-region").count()).toBe(3);
+    expect(await page.locator(box + " > polyline.act-exception").count()).toBe(1);
+
+    // The layouts of both activities of the bean: nothing overlaps, and
+    // they are the same in every browser and every run.
+    const layouts = await page.evaluate(() => {
+      const out = {};
+      const files = SDM_UML.activityFiles();
+      Object.keys(files).sort().forEach((f) => files[f].forEach((m) => { out[f + ":" + m] = SDM_UML.activityLayout(f, m); }));
+      return out;
+    });
+    expect(Object.keys(layouts).length).toBe(2);
+    for (const [key, lay] of Object.entries(layouts)) {
+      const all = rects(lay);
+      for (let i = 0; i < all.length; i++) {
+        for (let j = i + 1; j < all.length; j++) expect(overlap(all[i], all[j]), key + ": " + i + " and " + j).toBe(false);
+      }
+      for (const r of all) {
+        expect(r[0] >= 0 && r[1] >= 0 && r[0] + r[2] <= lay.w + 1e-6 && r[1] + r[3] <= lay.h + 1e-6, key + " inside").toBe(true);
+      }
+    }
+    if (process.env.SDM_UPDATE_GOLDEN) {
+      fs.mkdirSync(path.dirname(golden), { recursive: true });
+      fs.writeFileSync(golden, JSON.stringify(layouts, null, 1) + "\n");
+    }
+    expect(layouts).toEqual(JSON.parse(fs.readFileSync(golden, "utf8")));
     expect(errors).toEqual([]);
   });
 });

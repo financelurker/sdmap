@@ -46,8 +46,11 @@ content.
   properties from plain getters and setters, shaded green) and a box for
   each of its behaviours: its entries (endpoints, jobs, …) and its public
   operations, from seven on in a grid inside one box "Behaviour (n)",
-  entries first. Zooming into a behaviour shows its flow as a sequence
-  diagram, drawn in the page from the calls of the map: the caller, the
+  entries first. Zooming into a behaviour shows its activity (below) or
+  its sequence diagram: the toolbar's "behaviours show" switches all boxes,
+  the dot at the top right of a box this box alone, and the link keeps
+  both (`behaviours=sequence`, `switched=<box>:<element>,…`). The
+  sequence diagram is drawn in the page from the calls of the map: the
   bean and the beans it calls as lifelines; a call of another bean's
   method, or of one of the bean's own behaviours, as a `ref` frame with
   that method's flow drawn small inside, to zoom into; the bean's private
@@ -56,6 +59,26 @@ content.
   itself for objects that are no beans. Branches and loops are not shown.
   A flow longer than 22 steps goes on in sections side by side, and stops
   after 200 steps. The java level of a bean shows its classes instead.
+- **Activities:** the activity of a behaviour is the control flow of its
+  method (of an entry: of the method that serves it), as the JAR analyzer
+  reads it from bytecode, drawn as a UML activity diagram inside a frame
+  with the method's parameters on its left border and its result on its
+  right one. A call of another bean or of a behaviour of the bean is an
+  action with the rake symbol; a click flies to that method's behaviour
+  box (or to the method), and the browser's Back button returns. Calls of
+  the bean's helpers, of classes that are no beans, of libraries and of
+  the JDK are folded into "internal" steps, one for each chain of them
+  without a branch, which name what they call and the beans and resources
+  that the helpers reach. Fields of an instance that a step reads stand
+  left of it, those it writes right of it (also through getters and
+  setters); reading an injected bean only names whom a call goes to and is
+  left out. Decisions show their condition, or "computed" with the source
+  line where the condition is computed; protected regions have dashed
+  outlines and a zigzag edge to their handler; loops return in lanes
+  right of the whole. The page lays each activity out once, in layers, and
+  keeps the layout; the same activity has the same layout in every
+  browser. A lambda is an action of its own; zooming into calls follows
+  later.
 
 Large maps stay fast: the build computes the layout once; the page starts
 with the outer boxes only and loads each inner diagram from its own file
@@ -86,8 +109,9 @@ every element stays in the same place from build to build.
 | `index.html` | The page |
 | `uml/map.js` | Start of the UML view (of the first view of the map): the outer boxes, the views and the sources |
 | `uml/d/<id>.js` | One inner diagram each, loaded when zoomed into |
+| `uml/f/<id>.js` | The activities of the behaviours of one bean, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
-| `uml/v/<view>/` | `map.js`, `d/` and `search.js` of each further view, loaded when it is chosen |
+| `uml/v/<view>/` | `map.js`, `d/`, `f/` and `search.js` of each further view, loaded when it is chosen |
 | `data.js` | The data of the tile view |
 | `assets/uml.js`, `assets/map.js`, `assets/map.css` | The page's scripts and style |
 | `assets/leaflet/` | [Leaflet](https://leafletjs.com) 1.9.4 with its license |
@@ -104,7 +128,11 @@ how they render: no script errors, text inside its boxes, boxes apart from
 each other, inner diagrams inside their parents, every zoom level crisp at
 rest; hostile
 names stay text; behaviours of beans lie in their bean with their flows
-inside them, in a grid and in sections where there are many; a map of
+inside them, in a grid and in sections where there are many; activities
+show their nodes apart from each other, with the same layout in every
+browser (`test/browser/golden/activity-layouts.json`, updated with
+`SDM_UPDATE_GOLDEN=1`), jump from an action and back, and switch to the
+sequence in the link; a map of
 20,000 classes stays under fixed limits of loaded
 diagrams and drawn SVG elements. Playwright is a test tool only and never
 part of SDM. To run the tests locally:

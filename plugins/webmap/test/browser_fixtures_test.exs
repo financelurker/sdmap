@@ -235,10 +235,19 @@ defmodule SdmWebmap.BrowserFixturesTest do
           do: {fixture_bean(artifact, c, stereotype), c}
 
     ops =
-      for i <- 1..22,
-          do: fixture_method(clinic, "operation#{String.pad_leading("#{i}", 2, "0")}()", "public")
+      for i <- 1..22 do
+        name = "operation#{String.pad_leading("#{i}", 2, "0")}()"
+        extra = if i == 1, do: %{"control_flow" => long_flow(owners)}, else: %{}
+        fixture_method(clinic, name, "public", extra)
+      end
 
-    import = fixture_method(clinic, "importOwners()", "public")
+    import =
+      fixture_method(clinic, "importOwners()", "public", %{
+        "parameters" => ["java.util.List", "boolean"],
+        "returns" => "int",
+        "control_flow" => import_flow()
+      })
+
     helper = fixture_method(clinic, "check()", "private")
     owner_methods = for i <- 1..30, do: fixture_method(owners, "query#{i}()", "public")
     pet_methods = for i <- 1..5, do: fixture_method(pets, "save#{i}()", "public")
@@ -269,6 +278,98 @@ defmodule SdmWebmap.BrowserFixturesTest do
         ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
 
     {elements, Enum.uniq_by(links, &Link.sort_key/1)}
+  end
+
+  # The control flow of importOwners(): a helper, a getter, a loop over
+  # calls of another bean, an own behaviour, the JDK and a setter in a
+  # protected region, then a branch that creates an owner and saves it, or
+  # throws.
+  defp import_flow do
+    call = fn m, line -> %{"kind" => "call", "method" => "com.clinic." <> m, "line" => line} end
+
+    nodes = [
+      %{"kind" => "initial"},
+      call.("ClinicService#check()", 10),
+      call.("ClinicSettings#getPagesize()", 11),
+      %{"kind" => "merge"},
+      %{"kind" => "decision", "condition" => "hasNext()", "line" => 12},
+      call.("OwnerRepository#query1()", 13),
+      call.("ClinicService#operation05()", 14),
+      %{"kind" => "call", "method" => "java.util.List#add(Ljava/lang/Object;)Z", "line" => 15},
+      call.("ClinicSettings#setDefaultcity()", 16),
+      %{"kind" => "decision", "computed" => true, "line" => 18},
+      %{"kind" => "create", "class" => "com.clinic.Owner", "line" => 19},
+      %{"kind" => "write", "class" => "com.clinic.Owner", "field" => "name", "line" => 19},
+      call.("PetRepository#save2()", 20),
+      %{"kind" => "throw", "line" => 22},
+      %{"kind" => "return", "line" => 23},
+      %{"kind" => "final"}
+    ]
+
+    edges =
+      [{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5, "true"}, {4, 9, "false"}, {5, 6}, {6, 7}, {7, 8}] ++
+        [{8, 3}, {9, 10, "true"}, {9, 13, "false"}, {10, 11}, {11, 12}, {12, 14}, {14, 15}]
+
+    %{
+      "nodes" => nodes,
+      "edges" =>
+        Enum.map(edges, fn
+          {f, t} -> %{"from" => f, "to" => t}
+          {f, t, g} -> %{"from" => f, "to" => t, "guard" => g}
+        end),
+      "regions" => [
+        %{
+          "nodes" => [5, 6, 7, 8],
+          "handler" => 13,
+          "exception" => "java.lang.IllegalStateException"
+        }
+      ],
+      "truncated" => false
+    }
+  end
+
+  # A long control flow: 40 steps, every fifth a branch whose two paths
+  # join again, and a loop back over the whole.
+  defp long_flow(owners) do
+    steps =
+      for i <- 1..40 do
+        if rem(i, 5) == 0,
+          do: %{"kind" => "decision", "condition" => "step#{i}()", "line" => i},
+          else: %{
+            "kind" => "call",
+            "method" => owners.key <> "#query#{rem(i, 30) + 1}()",
+            "line" => i
+          }
+      end
+
+    nodes = [%{"kind" => "initial"}, %{"kind" => "merge"}] ++ steps ++ [%{"kind" => "final"}]
+    last = length(nodes) - 1
+
+    edges =
+      for i <- 1..40, reduce: [{0, 1}, {1, 2}] do
+        acc ->
+          n = i + 1
+          next = if i == 40, do: last, else: n + 1
+
+          if rem(i, 5) == 0 and i < 40,
+            do: acc ++ [{n, next, "true"}, {n, min(next + 1, last - 1), "false"}],
+            else: acc ++ [{n, next}]
+      end
+
+    edges = edges ++ [{last - 1, 1, "again"}]
+
+    %{
+      "nodes" => nodes,
+      "edges" =>
+        edges
+        |> Enum.uniq()
+        |> Enum.map(fn
+          {f, t} -> %{"from" => f, "to" => t}
+          {f, t, g} -> %{"from" => f, "to" => t, "guard" => g}
+        end),
+      "regions" => [],
+      "truncated" => false
+    }
   end
 
   # 70 calls of importOwners(), the same ones every run.
