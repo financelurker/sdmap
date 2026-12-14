@@ -16,6 +16,8 @@ updates:
       dev-tools:
         patterns: ["*"]
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/playwright
     schedule:
       interval: weekly
