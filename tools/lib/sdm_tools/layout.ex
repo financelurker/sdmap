@@ -20,7 +20,8 @@ defmodule SdmTools.Layout do
 
   Dependencies between projects point one way only:
   `spec <- sdk <- core <- cli`. Libraries in `libs/` hold parsing code that
-  several plugins share and depend on `spec` and `sdk` only. Plugins depend
+  several plugins share and depend on `spec`, `sdk` and other libraries,
+  without cycles (`SdmTools.DepGraph` checks them). Plugins depend
   on `spec`, `sdk` and libraries, never on each other. The CLI may also
   depend on plugins and libraries, because it bundles the built-in plugins.
   No Apache-2.0 project may depend on an AGPL-3.0-only project.
@@ -37,7 +38,7 @@ defmodule SdmTools.Layout do
     "tools" => []
   }
   @plugin_deps ["spec", "sdk", "libs/*"]
-  @lib_deps ["spec", "sdk"]
+  @lib_deps ["spec", "sdk", "libs/*"]
 
   @allowed_licenses ~w(MIT Apache-2.0 BSD-2-Clause BSD-3-Clause ISC)
 

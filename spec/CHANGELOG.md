@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   procedure is an `operation`, overloads included, exposed by the new
   element type `db_routine`, which `reads` and `writes` tables. The
   attributes of the `flyway` analyzer's elements are specified.
+- Link type `maps`: from a `class` to the `dataset` an object-relational
+  mapper maps it to (structural); `SdmSpec.Rules` checks its ends. The
+  attributes of the `jpa` analyzer are specified.
 - The coordinates of an `artifact` can also come from Spring Boot's
   `META-INF/build-info.properties`.
 

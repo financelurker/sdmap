@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdm diagnose map` starts the browser without background throttling and
+  input flood protection, and reports an input event that is not
+  acknowledged within 15 s as a timeout of the run instead of waiting.
 - The API area holds the `operation` elements that the map serves; Database
   and Jobs hold `dataset` and `trigger` elements. Details show the
   attributes `contract` and the technology attributes (`http`, `sql`,
@@ -50,7 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The Database area also shows stored routines (`db_routine`) and the
-  attribute `flyway` (the migrations of a table or routine).
+  attribute `flyway` (the migrations of a table or routine), and the
+  attribute `jpa` of entities and their tables.
 - Behaviours in the UML view: a Spring bean shows a box for each of its
   entries and public operations (from seven on, in a grid inside one box
   "Behaviour (n)"), and zooming into one shows its flow as a sequence

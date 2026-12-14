@@ -14,10 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The analyzer runs after `flyway`: a table that `flyway` found in the
-  migrations is not created again from `schema.sql`, but gets the
+- The analyzer runs after `flyway` and `jpa`: a table that they found is
+  not created again from `schema.sql`, but gets the
   attribute `spring` with its `schema_files`. The SQL reader moved to the
   library `sdm_sql` (`libs/sql`).
+- The readers of configuration files and values (`SdmSpring.Config`,
+  `SdmSpring.ConfigValues`, `SdmSpring.Yaml`) moved to the library
+  `sdm_spring_config` (`libs/spring_config`) as `SdmSpringConfig`,
+  `SdmSpringConfig.Values` and `SdmSpringConfig.Yaml`, so that other
+  plugins can read Spring configuration.
 - Tables (`dataset`, technology `sql`) are in the namespace of the
   application, its Maven `group:artifact`, instead of `null`; their ids
   change.

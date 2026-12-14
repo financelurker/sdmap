@@ -32,6 +32,9 @@ defmodule Mix.Tasks.Sdm.Check.Deps do
   defp format({project, {:forbidden_dep, dep}}),
     do: "#{project}: must not depend on #{dep}"
 
+  defp format({project, {:dependency_cycle, path}}),
+    do: "#{project}: depends on itself through #{Enum.join(path, " -> ")}"
+
   defp format({project, :unknown_project}),
     do: "#{project}: unknown project, add it to SdmTools.Layout"
 

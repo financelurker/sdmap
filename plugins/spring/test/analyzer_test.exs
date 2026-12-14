@@ -11,7 +11,6 @@ defmodule SdmSpring.AnalyzerTest do
   alias SdmSpec.CanonicalJson
   alias SdmSpring.Analyzer
 
-  doctest SdmSpring.Config
   doctest SdmSpring.Web
   doctest SdmSpring.Environment
 

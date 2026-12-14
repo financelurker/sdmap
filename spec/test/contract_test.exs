@@ -183,5 +183,14 @@ defmodule SdmSpec.ContractTest do
                message == "must lead from a config_property to a config_source"
              end)
     end
+
+    test "report a maps link that does not lead from a class to a dataset" do
+      map = example()
+      j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
+      maps = put_in(map, ["links", Access.at(j), "type"], "maps")
+
+      assert {:error, errors} = SdmSpec.validate(:map, maps)
+      assert {"/links/#{j}", "must lead from a class to a dataset"} in errors
+    end
   end
 end

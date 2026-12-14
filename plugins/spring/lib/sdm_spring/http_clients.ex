@@ -29,7 +29,7 @@ defmodule SdmSpring.HttpClients do
   is the host of its URL, so that a request to `http://shop/…` meets the
   operations of the application named `shop`.
 
-  Placeholders are resolved with `SdmSpring.ConfigValues`, one request
+  Placeholders are resolved with `SdmSpringConfig.Values`, one request
   per distinct value over the profiles. Only the host and the path of a
   URL are used, never its user info, query or fragment
   (`SdmSpec.ConfigValue.url/1`).
@@ -37,7 +37,8 @@ defmodule SdmSpring.HttpClients do
 
   alias SdmJavaArchive.ClassFile
   alias SdmSpec.ConfigValue
-  alias SdmSpring.{ConfigValues, Java, Web}
+  alias SdmSpring.{Java, Web}
+  alias SdmSpringConfig.Values, as: ConfigValues
 
   @rest_client "org.springframework.web.client.RestClient"
   @web_client "org.springframework.web.reactive.function.client.WebClient"

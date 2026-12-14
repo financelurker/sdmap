@@ -20,7 +20,7 @@ defmodule SdmSpring.Analyzer do
       `SdmSpring.JaxRs`), with `exposes` links from the handler methods
     * `config_property` for each key defined in `application.properties`
       or `application-<profile>.properties`, or their YAML forms (`.yml`,
-      `.yaml`, read by `SdmSpring.Yaml`), also under `config/`, or read
+      `.yaml`, read by `SdmSpringConfig.Yaml`), also under `config/`, or read
       by `@Value` or a `@ConfigurationProperties` class, or required from
       the environment. Only keys are recorded, never values; attributes
       `required` and `secret` say what the environment
@@ -33,7 +33,7 @@ defmodule SdmSpring.Analyzer do
     * `dataset` (technology `sql`) for each table created by a schema
       file (`schema.sql` or `schema-<platform>.sql`, in any folder),
       in the namespace of the application (`SdmSql.namespace/1`); a
-      table that the `flyway` analyzer found gets the attribute `spring`
+      table that the `flyway` or `jpa` analyzer found gets the attribute `spring`
       with its `schema_files` instead
     * `template` for each file below `templates/` and, in a WAR, each JSP
       of the web application (`.jsp`, `.jspx`, `.jspf`), whose view name
@@ -69,7 +69,7 @@ defmodule SdmSpring.Analyzer do
   operations is its application name (`spring.application.name`), and
   their paths start with the context path (`server.servlet.context-path`)
   and, for Spring MVC, the servlet path (`spring.mvc.servlet.path`), read
-  with `SdmSpring.ConfigValues` by the specification's rules for
+  with `SdmSpringConfig.Values` by the specification's rules for
   configuration values: one operation per distinct name over the
   profiles, with the attribute `resolved_from`; no name, no namespace.
   A placeholder in an address that cannot be resolved stays as written,
@@ -114,8 +114,6 @@ defmodule SdmSpring.Analyzer do
   alias SdmSpring.{
     Beans,
     Clients,
-    Config,
-    ConfigValues,
     Environment,
     HttpClients,
     Java,
@@ -123,9 +121,12 @@ defmodule SdmSpring.Analyzer do
     Messaging,
     Routes,
     War,
-    Web,
-    Yaml
+    Web
   }
+
+  alias SdmSpringConfig, as: Config
+  alias SdmSpringConfig.Values, as: ConfigValues
+  alias SdmSpringConfig.Yaml
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -163,11 +164,11 @@ defmodule SdmSpring.Analyzer do
   def requires, do: ["jar"]
 
   @doc """
-  Runs after `flyway`, if it runs: a table that it found is enriched, not
-  created again.
+  Runs after `flyway` and `jpa`, if they run: a table that they found is
+  enriched, not created again.
   """
   @impl true
-  def runs_after, do: ["flyway"]
+  def runs_after, do: ["flyway", "jpa"]
 
   @doc """
   Applies if the `jar` analyzer found Spring: an artifact with a Spring Boot

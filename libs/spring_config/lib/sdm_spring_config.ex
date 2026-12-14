@@ -1,11 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.Config do
+defmodule SdmSpringConfig do
   @moduledoc """
-  Spring's configuration conventions: which files hold configuration keys,
-  how `@Value` placeholders name keys, and how `@ConfigurationProperties`
-  fields map to keys.
+  Spring's configuration, shared by Software Documentation Map plugins.
+
+  This module holds Spring's conventions: which files hold configuration
+  keys, how `@Value` placeholders name keys, and how
+  `@ConfigurationProperties` fields map to keys. `SdmSpringConfig.Values`
+  reads the values of the configuration files per profile, and
+  `SdmSpringConfig.Yaml` reads their YAML form. Only text is parsed;
+  nothing is executed.
   """
 
   @config_file ~r{\A(?:config/)?application(?:-([^/]+))?\.(?:properties|ya?ml)\z}
@@ -16,15 +21,15 @@ defmodule SdmSpring.Config do
   `"default"` for `application.properties` and `application.yml`.
   Otherwise `:error`.
 
-      iex> SdmSpring.Config.config_file("application-mysql.properties")
+      iex> SdmSpringConfig.config_file("application-mysql.properties")
       {:ok, "mysql"}
-      iex> SdmSpring.Config.config_file("config/application.properties")
+      iex> SdmSpringConfig.config_file("config/application.properties")
       {:ok, "default"}
-      iex> SdmSpring.Config.config_file("application-dev.yml")
+      iex> SdmSpringConfig.config_file("application-dev.yml")
       {:ok, "dev"}
-      iex> SdmSpring.Config.config_file("application.yaml")
+      iex> SdmSpringConfig.config_file("application.yaml")
       {:ok, "default"}
-      iex> SdmSpring.Config.config_file("messages/messages.properties")
+      iex> SdmSpringConfig.config_file("messages/messages.properties")
       :error
   """
   @spec config_file(String.t()) :: {:ok, String.t()} | :error
@@ -41,9 +46,9 @@ defmodule SdmSpring.Config do
   `${key}` and `${key:default}`, including placeholders nested in
   defaults. SpEL expressions (`#{...}`) are not evaluated.
 
-      iex> SdmSpring.Config.placeholder_keys("${a.b:${c}}-${d}")
+      iex> SdmSpringConfig.placeholder_keys("${a.b:${c}}-${d}")
       ["a.b", "c", "d"]
-      iex> SdmSpring.Config.placeholder_keys("#{1 + 2}")
+      iex> SdmSpringConfig.placeholder_keys("#{1 + 2}")
       []
   """
   @spec placeholder_keys(String.t()) :: [String.t()]
@@ -64,11 +69,11 @@ defmodule SdmSpring.Config do
   the first `:` outside nested placeholders, the placeholder at the `}`
   that closes it (or the end of the text).
 
-      iex> SdmSpring.Config.next_placeholder("a-${b:${c}}-d")
+      iex> SdmSpringConfig.next_placeholder("a-${b:${c}}-d")
       {:ok, "a-", "b", "${c}", "-d"}
-      iex> SdmSpring.Config.next_placeholder("${x}")
+      iex> SdmSpringConfig.next_placeholder("${x}")
       {:ok, "", "x", nil, ""}
-      iex> SdmSpring.Config.next_placeholder("plain")
+      iex> SdmSpringConfig.next_placeholder("plain")
       :none
   """
   @spec next_placeholder(String.t()) ::
@@ -113,7 +118,7 @@ defmodule SdmSpring.Config do
   The canonical key of a `@ConfigurationProperties` field: the prefix, a
   dot, and the field name in kebab case.
 
-      iex> SdmSpring.Config.property_key("sample", "pageSize")
+      iex> SdmSpringConfig.property_key("sample", "pageSize")
       "sample.page-size"
   """
   @spec property_key(String.t(), String.t()) :: String.t()

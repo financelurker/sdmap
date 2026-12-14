@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.ConfigValuesTest do
+defmodule SdmSpringConfig.ValuesTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSpring.ConfigValues
+  alias SdmSpringConfig.Values, as: ConfigValues
+
+  doctest SdmSpringConfig
 
   defp files(pairs),
     do: for({path, content} <- pairs, do: %{path: path, entry: "B/" <> path, content: content})

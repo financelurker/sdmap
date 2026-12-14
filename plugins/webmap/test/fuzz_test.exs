@@ -117,6 +117,8 @@ defmodule SdmWebmap.FuzzTest do
     assert "--remote-debugging-pipe" in flags
     assert "--user-data-dir=/tmp/profile" in flags
     assert "--disable-background-networking" in flags
+    assert "--disable-renderer-backgrounding" in flags
+    assert "--disable-ipc-flooding-protection" in flags
     refute "--no-sandbox" in flags
     refute Enum.any?(flags, &String.starts_with?(&1, "--remote-debugging-port"))
     assert "--no-sandbox" in Browser.flags("/tmp/profile", true)

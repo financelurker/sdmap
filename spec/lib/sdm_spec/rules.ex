@@ -30,6 +30,7 @@ defmodule SdmSpec.Rules do
       `reads`, `writes`, `handles`, `requires`, `provides`) leads from an
       element that is not a contract to a contract of the link's concept.
     * A `binds` link leads from a `config_property` to a `config_source`.
+    * A `maps` link leads from a `class` to a `dataset`.
     * In a `control_flow` attribute, the `from` and `to` of each edge and
       the `nodes` and `handler` of each region are numbers of its nodes;
       edges are sorted by `from`, `to` and `guard` without duplicates, and
@@ -88,7 +89,9 @@ defmodule SdmSpec.Rules do
       link_errors ++
       represents_errors(links) ++
       contract_errors(elements) ++
-      realization_errors(elements, links) ++ binds_errors(elements, links)
+      realization_errors(elements, links) ++
+      typed_errors(elements, links, "binds", "config_property", "config_source") ++
+      typed_errors(elements, links, "maps", "class", "dataset")
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -187,15 +190,16 @@ defmodule SdmSpec.Rules do
     end
   end
 
-  defp binds_errors(elements, links) do
+  # A link type that joins elements of one type to elements of another.
+  defp typed_errors(elements, links, type, from_type, to_type) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
 
-    for {%{"type" => "binds"} = link, index} <- Enum.with_index(links),
+    for {%{"type" => ^type} = link, index} <- Enum.with_index(links),
         from = types[link["from"]],
         to = types[link["to"]],
         from != nil and to != nil,
-        from != "config_property" or to != "config_source",
-        do: {"/links/#{index}", "must lead from a config_property to a config_source"}
+        from != from_type or to != to_type,
+        do: {"/links/#{index}", "must lead from a #{from_type} to a #{to_type}"}
   end
 
   defp represents_errors(links) do

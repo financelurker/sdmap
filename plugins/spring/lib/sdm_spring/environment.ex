@@ -22,7 +22,7 @@ defmodule SdmSpring.Environment do
   property and the command-line argument of its name.
 
   **Secret keys** (`SdmSpec.ConfigValue.secret_key?/1`) are read only by
-  their shape (`SdmSpring.ConfigValues.secret/3`). A value made only of
+  their shape (`SdmSpringConfig.Values.secret/3`). A value made only of
   placeholders delegates the key to their names: it `binds` their
   environment variables, the names count as secret keys that the
   configuration reads, and they are not required if a placeholder has a
@@ -45,7 +45,9 @@ defmodule SdmSpring.Environment do
   alias SdmJavaArchive.ClassFile
   alias SdmSdk.{Element, Link}
   alias SdmSpec.{ConfigValue, Contract}
-  alias SdmSpring.{Beans, Config, ConfigValues, Java}
+  alias SdmSpring.{Beans, Java}
+  alias SdmSpringConfig, as: Config
+  alias SdmSpringConfig.Values, as: ConfigValues
 
   @value "org.springframework.beans.factory.annotation.Value"
   @property_source "org.springframework.context.annotation.PropertySource"

@@ -52,6 +52,9 @@ defmodule SdmWebmap.Fuzz.Browser do
   ]
 
   @call_timeout 60_000
+  # An input event is acknowledged within a frame or two; one that is not
+  # within this time is reported as a timeout of the run, not a hang.
+  @input_timeout 15_000
 
   @doc """
   Finds the browser to start: `explicit` (the `--browser` option) if given,
@@ -93,6 +96,12 @@ defmodule SdmWebmap.Fuzz.Browser do
       "--disable-extensions",
       "--disable-sync",
       "--disable-background-networking",
+      # Without these, Chromium may throttle a page it considers hidden and
+      # delay input that arrives quickly, so input commands wait.
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
+      "--disable-ipc-flooding-protection",
       "--disable-component-update",
       "--disable-default-apps",
       "--metrics-recording-only",
@@ -302,7 +311,7 @@ defmodule SdmWebmap.Fuzz.Browser do
   def mouse(browser, type, x, y, extra \\ %{}) do
     params = Map.merge(%{"type" => type, "x" => x, "y" => y}, extra)
 
-    case page_call(browser, "Input.dispatchMouseEvent", params) do
+    case page_call(browser, "Input.dispatchMouseEvent", params, @input_timeout) do
       {:ok, _, browser} -> {:ok, browser}
       error -> error
     end

@@ -9,6 +9,10 @@ spring:
   datasource:
     url: jdbc:postgresql://${DB_HOST}/shop
     password: fake-db-secret-4711
+  jpa:
+    hibernate:
+      naming:
+        physical-strategy: org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy
   kafka:
     bootstrap-servers: kafka-2:9092,kafka-1:9092
     template:

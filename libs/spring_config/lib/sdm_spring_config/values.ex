@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.ConfigValues do
+defmodule SdmSpringConfig.Values do
   @moduledoc """
   The values of a Spring Boot application's configuration files, to
   resolve `${…}` placeholders and to derive contract addresses and
@@ -16,7 +16,7 @@ defmodule SdmSpring.ConfigValues do
 
   `application.properties` and `application.yml` (or `.yaml`) at the
   classpath root and in `config/`, and their profile variants
-  (`application-<profile>.*`), as `SdmSpring.Config.config_file/1` finds
+  (`application-<profile>.*`), as `SdmSpringConfig.config_file/1` finds
   them. A YAML document that activates a profile
   (`spring.config.activate.on-profile: <profile>`, or the older
   `spring.profiles`) belongs to that profile; a document with a profile
@@ -37,7 +37,8 @@ defmodule SdmSpring.ConfigValues do
 
   alias SdmJavaArchive.Properties
   alias SdmSpec.ConfigValue
-  alias SdmSpring.{Config, Yaml}
+  alias SdmSpringConfig, as: Config
+  alias SdmSpringConfig.Yaml
 
   @max_depth 8
 

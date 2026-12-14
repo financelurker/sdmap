@@ -42,7 +42,8 @@ defmodule SdmSpring.War do
   """
 
   alias SdmJavaArchive.Zip
-  alias SdmSpring.{Config, Xml}
+  alias SdmSpring.Xml
+  alias SdmSpringConfig, as: Config
 
   @dispatcher "org.springframework.web.servlet.DispatcherServlet"
   @loader "org.springframework.web.context.ContextLoaderListener"

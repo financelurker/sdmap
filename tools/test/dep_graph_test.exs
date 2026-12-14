@@ -66,6 +66,26 @@ defmodule SdmTools.DepGraphTest do
            ]
   end
 
+  test "libraries may use other libraries, but not in a circle" do
+    sources = [
+      {"libs/a", mix_exs(~s|{:b, sdm_dep("libs/b", "~> 0.1")}|)},
+      {"libs/b", mix_exs(~s|{:c, sdm_dep("libs/c", "~> 0.1")}|)},
+      {"libs/c", mix_exs(~s|{:a, sdm_dep("libs/a", "~> 0.1")}|)},
+      {"libs/d", mix_exs(~s|{:a, sdm_dep("libs/a", "~> 0.1")}|)},
+      {"libs/e", mix_exs(~s|{:spec, sdm_dep("spec", "~> 0.1")}|)},
+      {"libs/f", mix_exs(~s|{:e, sdm_dep("libs/e", "~> 0.1")}|)}
+    ]
+
+    assert DepGraph.check_sources(sources) == [
+             {"libs/a", {:dependency_cycle, ["libs/a", "libs/b", "libs/c", "libs/a"]}},
+             {"libs/b", {:dependency_cycle, ["libs/b", "libs/c", "libs/a", "libs/b"]}},
+             {"libs/c", {:dependency_cycle, ["libs/c", "libs/a", "libs/b", "libs/c"]}}
+           ]
+
+    assert DepGraph.check_sources([{"libs/x", mix_exs(~s|{:x, sdm_dep("libs/x", "1")}|)}]) ==
+             [{"libs/x", {:dependency_cycle, ["libs/x", "libs/x"]}}]
+  end
+
   test "rejects dependencies that bypass sdm_dep/2" do
     deps =
       ~s|{:a, path: "../core"}, {:b, git: "https://x"}, {:c, github: "x/c"}, {:d, sdm_dep(d, "1")}|

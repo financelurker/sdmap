@@ -241,6 +241,19 @@ The `spring` analyzer runs after `flyway`: a table of a schema file that
 `flyway` already found gets the attribute `spring` with its
 `schema_files` instead of a second element.
 
+### Attributes of JPA elements
+
+The `jpa` analyzer links each JPA entity to its table with `maps`. A table
+that no earlier analyzer (such as `flyway`) found is created from the
+entities that map it.
+
+| Type | Key | Attributes |
+|---|---|---|
+| `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema`, `columns` (each with `name` and the Java `type` of its field), `primary_key`, `references`; `jpa`: `entities` (the class names, sorted) |
+
+On an entity class it adds the layer `jpa` and the attribute `jpa` with
+`entity` (the entity name) and `table` (the table's address).
+
 ### Attributes of components
 
 | Type | Key | Attributes |
@@ -256,7 +269,7 @@ The type is not tied to one framework: analyzers for other frameworks
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources`, `libraries`, `messaging` and `clients`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging`, `clients` and `jpa`. Other names MAY be used by plugins.
 
 ### Visibility
 
@@ -302,6 +315,7 @@ these.
 | `requires` | method, class or `config_property` → `config_source` it needs a value from (realization, role `out`) |
 | `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
+| `maps` | `class` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization) |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 
 There is at most one link of a type between two elements.
