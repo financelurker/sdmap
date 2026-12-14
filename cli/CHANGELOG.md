@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm query chain ELEMENT [--depth N]`: what happens from a method or a
+  contract on, across HTTP operations and message channels to the code on
+  the other side, as an indented list or JSON. `sdm diagram sequence`
+  crosses contracts too, and listener methods are entries.
+
 - `sdm query find|show|links|entries`: small, deterministic answers about
   the built map for people and coding agents, read only from the map cache
   (`[no_map]` if the snapshot is not built yet). Text output with escaped

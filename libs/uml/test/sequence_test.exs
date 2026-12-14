@@ -7,7 +7,7 @@ defmodule SdmUml.SequenceTest do
 
   import SdmUml.TestHelper
 
-  alias SdmSdk.Link
+  alias SdmSdk.{Element, Link}
   alias SdmUml.Sequence
 
   @golden Path.expand("golden/sample-app.sequences.md", __DIR__)
@@ -142,6 +142,69 @@ defmodule SdmUml.SequenceTest do
            ]
   end
 
+  # A second service, S, serves the operation that B.z requests and
+  # listens on the channel that A.y publishes to.
+  defp across do
+    {elements, links} = small()
+    by_name = Map.new(elements, &{&1.name, &1})
+
+    contract = fn type, concept, tech, address, source ->
+      Element.new(type, source, SdmSpec.Contract.key(tech, "ns", address),
+        name: address,
+        attributes: %{"contract" => SdmSpec.Contract.attribute(concept, tech, "ns", address)}
+      )
+    end
+
+    s = Element.new("class", "inv", "q.S", name: "S", attributes: %{"kind" => "class"})
+    get = Element.new("method", "inv", "q.S#get()", name: "get()", parent: s.id)
+    on = Element.new("method", "inv", "q.S#on()", name: "on()", parent: s.id)
+    requested = contract.("operation", "call", "http", "GET /stock", "app")
+    served = contract.("operation", "call", "http", "GET /stock", "inv")
+    published = contract.("channel", "message", "kafka", "orders", "app")
+    heard = contract.("channel", "message", "kafka", "orders", "inv")
+
+    {elements ++ [s, get, on, requested, served, published, heard],
+     links ++
+       [
+         Link.new("requests", by_name["z()"].id, requested.id),
+         Link.new("exposes", get.id, served.id),
+         Link.new("publishes", by_name["y()"].id, published.id),
+         Link.new("listens", on.id, heard.id),
+         Link.new("calls", get.id, by_name["x()"].id, %{"order" => 0})
+       ]}
+  end
+
+  test "crosses contracts to the methods on the other side" do
+    {elements, links} = across()
+    [d | _] = SdmUml.sequences(elements, links, 5)
+
+    assert d.text =~
+             "participant p3 as orders\n  participant p4 as S\n  participant p5 as GET /stock\n"
+
+    assert messages(d.text) == [
+             "p0->>p1: a#40;#41;",
+             "p1->>p2: x#40;#41;",
+             "p2->>p1: a#40;#41;",
+             "Note right of p1: recursion",
+             "p1->>p1: y#40;#41;",
+             "p1-)p3: orders",
+             "p3-)p4: on#40;#41;",
+             "p1->>p2: z#40;#41;",
+             "p2->>p5: GET /stock",
+             "p5->>p4: get#40;#41;",
+             "p4->>p2: x#40;#41;",
+             "p2->>p1: a#40;#41;",
+             "Note right of p1: recursion"
+           ]
+  end
+
+  test "listeners are entry points" do
+    {elements, links} = across()
+
+    assert Enum.map(Sequence.entry_points(elements, links), &{&1.element.name, &1.method.name}) ==
+             [{"GET /a", "a()"}, {"GET /stock", "get()"}, {"orders", "on()"}]
+  end
+
   test "stops at the maximum number of messages and says so" do
     {elements, links} = small()
     a = Enum.find(elements, &(&1.name == "a()"))
@@ -201,6 +264,6 @@ defmodule SdmUml.SequenceTest do
     text
     |> String.split("\n", trim: true)
     |> Enum.map(&String.trim/1)
-    |> Enum.filter(&(&1 =~ ~r/->>|\ANote /))
+    |> Enum.filter(&(&1 =~ ~r/->>|-\)|\ANote /))
   end
 end

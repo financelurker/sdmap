@@ -10,6 +10,7 @@ defmodule SdmCli.Query do
       sdm query show ELEMENT
       sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
       sdm query entries [--type T]... [--limit N]
+      sdm query chain ELEMENT [--depth N] [--limit N]
 
   and for all of them `[--format text|json] [--max-visibility LEVEL]
   [--config FILE]`.
@@ -35,9 +36,11 @@ defmodule SdmCli.Query do
   alias SdmSpec.CanonicalJson
 
   @format "sdm-query/1"
-  @commands ~w(find show links entries)
+  @commands ~w(find show links entries chain)
   @max_limit 1000
   @max_depth 5
+  @max_chain_depth 20
+  @chain_depth 8
   @max_text 200
 
   @doc "The subcommands of `sdm query`, in the order of the usage text."
@@ -69,7 +72,7 @@ defmodule SdmCli.Query do
          {:ok, direction} <-
            one_of(Keyword.get(opts, :direction, "out"), ~w(in out both), "--direction"),
          :ok <- in_range(Keyword.get(opts, :limit, 50), @max_limit, "--limit"),
-         :ok <- in_range(Keyword.get(opts, :depth, 1), @max_depth, "--depth") do
+         :ok <- in_range(Keyword.get(opts, :depth, 1), max_depth(command), "--depth") do
       {:ok,
        %{
          command: command,
@@ -77,7 +80,7 @@ defmodule SdmCli.Query do
          format: format,
          direction: String.to_existing_atom(direction),
          limit: Keyword.get(opts, :limit, 50),
-         depth: Keyword.get(opts, :depth, 1),
+         depth: Keyword.get(opts, :depth, default_depth(command)),
          types: opts |> Keyword.get_values(:type) |> Enum.sort() |> Enum.uniq(),
          max_visibility: opts[:max_visibility],
          config: Keyword.get(opts, :config, "sdm.json")
@@ -85,10 +88,16 @@ defmodule SdmCli.Query do
     end
   end
 
-  defp command([c, arg]) when c in ["find", "show", "links"], do: {:ok, c, arg}
+  defp max_depth("chain"), do: @max_chain_depth
+  defp max_depth(_command), do: @max_depth
+
+  defp default_depth("chain"), do: @chain_depth
+  defp default_depth(_command), do: 1
+
+  defp command([c, arg]) when c in ["find", "show", "links", "chain"], do: {:ok, c, arg}
   defp command(["entries"]), do: {:ok, "entries", nil}
 
-  defp command([c | _]) when c in ["find", "show", "links"],
+  defp command([c | _]) when c in ["find", "show", "links", "chain"],
     do: {:error, "query #{c} needs exactly one #{if c == "find", do: "TERM", else: "ELEMENT"}"}
 
   defp command(["entries" | _]), do: {:error, "query entries takes no arguments"}
@@ -98,7 +107,8 @@ defmodule SdmCli.Query do
     "show" => [:limit, :type, :direction, :depth],
     "find" => [:direction, :depth],
     "entries" => [:direction, :depth],
-    "links" => []
+    "links" => [],
+    "chain" => [:type, :direction]
   }
 
   defp allowed(command, opts) do
@@ -193,6 +203,12 @@ defmodule SdmCli.Query do
     {:ok, page.items, page.total}
   end
 
+  defp answer(%{command: "chain"} = q, elements, links) do
+    with {:ok, _start, page} <-
+           Query.chain(elements, links, q.arg, depth: q.depth, limit: q.limit),
+         do: {:ok, page.items, page.total}
+  end
+
   ## JSON
 
   defp render("json", query, map, results, total) do
@@ -232,6 +248,9 @@ defmodule SdmCli.Query do
         "entries" ->
           %{"types" => q.types, "limit" => q.limit}
 
+        "chain" ->
+          %{"element" => q.arg, "limit" => q.limit, "depth" => q.depth}
+
         "links" ->
           %{
             "element" => q.arg,
@@ -262,6 +281,17 @@ defmodule SdmCli.Query do
       "link" => Link.to_json(hop.link),
       "via" => hop.via.id,
       "element" => Element.to_json(hop.element)
+    }
+  end
+
+  defp result_json("chain", step) do
+    %{
+      "depth" => step.depth,
+      "link" => Link.to_json(step.link),
+      "via" => step.via.id,
+      "element" => Element.to_json(step.element),
+      "seen" => step.seen,
+      "ends" => step.ends
     }
   end
 
@@ -306,6 +336,22 @@ defmodule SdmCli.Query do
         element_line(hop.element),
         "via " <> short(hop.via.id)
       ],
+      "\t"
+    )
+  end
+
+  # One line per step, indented by depth, so that the chain reads as a tree.
+  defp result_text("chain", step) do
+    note =
+      cond do
+        step.seen -> ["(shown above)"]
+        step.ends -> ["(ends the chain)"]
+        true -> []
+      end
+
+    Enum.join(
+      [String.duplicate("  ", step.depth - 1) <> step.link.type, element_line(step.element)] ++
+        note,
       "\t"
     )
   end

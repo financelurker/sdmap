@@ -41,6 +41,7 @@ sdm query entries                         # endpoints, jobs, channels, remote en
 sdm query find TERM [--type T]...         # elements whose key or name contains TERM
 sdm query show ELEMENT                    # attributes, parents, link counts
 sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth 1-5]
+sdm query chain ELEMENT [--depth 1-20]     # calls, then across HTTP/Kafka contracts to the other side
 sdm diagram sequence "GET /owners/{id}" --depth 3   # call flow as Mermaid
 ```
 
@@ -69,7 +70,8 @@ id12  via id12`; entries add the realizing methods).
 - **What does a bean depend on?** `sdm query links class:com.x.FooService
   --type injects --type references`
 - **What happens behind an endpoint?** `sdm diagram sequence "GET /path"
-  --depth 3`
+  --depth 3`, or as a list `sdm query chain "GET /path"`, which also
+  follows requests and messages to the service that handles them
 - **Impact of changing a method:** callers with `--direction in --depth 3`,
   then the entries reached; report what you found and what the map cannot
   know (reflection, dynamic dispatch, code outside the artifact).

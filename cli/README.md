@@ -54,7 +54,7 @@ Build the map
   clean      Remove the outputs, the map cache and the snapshot
 
 Use the map
-  query      Query the built map: find, show, links, entries
+  query      Query the built map: find, show, links, entries, chain
   diagram    Print the Mermaid sequence diagram of an entry point or a method
 
 Check and maintain
@@ -121,6 +121,14 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
 - `entries`: the HTTP endpoints, scheduled jobs and message channels the
   system offers and the remote endpoints it requests, each with the methods
   that realize it.
+- `chain ELEMENT`: what happens from a method or a contract on, depth
+  first, up to `--depth` steps (1 to 20, default 8): the calls of code (in
+  the order of the code), the contracts it uses (`requests`, `publishes`,
+  `writes`, `requires`), and from a contract the code that offers a
+  contract with the same contract id (`exposes`, `listens`, `handles`), in
+  any source of the map. A stored `data` or `configuration` contract ends
+  the chain. Each element is followed once; a later step to it is marked
+  `(shown above)`. Text output indents each step by its depth.
 
 `ELEMENT` is an id, a unique id prefix of at least 8 digits, `TYPE:KEY`
 (`class:com.example.Foo`), a key or a name. A Spring bean and its class
@@ -157,8 +165,11 @@ sdm diagram sequence "GET /owners/{id}" --depth 4 --max-visibility internal > ow
 ```
 
 `ENTRY` is the name, key or id of an entry element (an HTTP endpoint, a
-scheduled job) or the key or id of a method. `--depth` (1 to 20, default 1)
-is how many levels of calls it shows. `--max-visibility` is the most
+message channel, a scheduled job) or the key or id of a method. `--depth`
+(1 to 20, default 1) is how many levels of calls it shows. A request or a
+published message goes to the contract and on to the methods of the map
+that serve it or listen on it (asynchronous for messages), also in another
+source of the map. `--max-visibility` is the most
 restrictive visibility level the diagram may contain; it defaults to the
 least restrictive configured level (usually `public`), so nothing internal
 is shown by accident. An unknown entry lists the entry points there are. The

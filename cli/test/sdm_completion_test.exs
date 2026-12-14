@@ -44,7 +44,7 @@ defmodule SdmCompletionTest do
     assert complete("sdm acquire -", dir) == ["--config", "--help", "--verbose"]
     assert complete("sdm clean -", dir) == ["--config", "--help"]
     assert complete("sdm cl", dir) == ["clean"]
-    assert complete("sdm query ", dir) == ["entries", "find", "links", "show"]
+    assert complete("sdm query ", dir) == ["chain", "entries", "find", "links", "show"]
     assert complete("sdm query --format json l", dir) == ["links"]
     assert complete("sdm query links x ", dir) == []
     assert complete("sdm query links x --format ", dir) == ["json", "text"]

@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams cross contracts: a request or a published message
+  goes to the contract as a lifeline of its own and on to the methods that
+  serve the operation or listen on the channel under the same contract id
+  (`SdmUml.Sequence.crossings/2`); messages on channels are asynchronous
+  (open arrows). Methods that `listens` on a channel are entry points.
+
 - `Box.level`: the name of a box's own level, for boxes with levels.
 - Levels of abstraction per box: `SdmUml.diagrams/3` takes the full map
   besides the view, and a component that represents code (a Spring bean)
