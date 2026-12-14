@@ -84,6 +84,14 @@ public class Flows {
     }
   }
 
+  /** Arrays of primitives, which have no class name. */
+  public int[] arrays(Object value) {
+    if (value instanceof int[]) {
+      return ((int[]) value).clone();
+    }
+    return new int[0];
+  }
+
   /** A lambda. */
   public Supplier<String> later(Owner owner) {
     return () -> owner.getName();

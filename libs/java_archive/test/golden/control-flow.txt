@@ -7,6 +7,20 @@
   1 -> 2
   2 -> 3
 
+arrays truncated=false
+  0 initial
+  1 decision computed=true line=89
+  2 call line=90 method=java.lang.Object#clone()Ljava/lang/Object;
+  3 return line=90
+  4 return line=92
+  5 final
+  0 -> 1
+  1 -> 2 true
+  1 -> 4 false
+  2 -> 3
+  3 -> 5
+  4 -> 5
+
 check truncated=false
   0 initial
   1 decision condition=value instanceof Owner line=82
@@ -121,8 +135,8 @@ kind truncated=false
 
 lambda$later$0 truncated=false
   0 initial
-  1 call line=89 method=org.sdm.flow.Owner#getName()Ljava/lang/String;
-  2 return line=89
+  1 call line=97 method=org.sdm.flow.Owner#getName()Ljava/lang/String;
+  2 return line=97
   3 final
   0 -> 1
   1 -> 2
@@ -130,8 +144,8 @@ lambda$later$0 truncated=false
 
 later truncated=false
   0 initial
-  1 call lambda=true line=89 method=org.sdm.flow.Flows#lambda$later$0(Lorg/sdm/flow/Owner;)Ljava/lang/String;
-  2 return line=89
+  1 call lambda=true line=97 method=org.sdm.flow.Flows#lambda$later$0(Lorg/sdm/flow/Owner;)Ljava/lang/String;
+  2 return line=97
   3 final
   0 -> 1
   1 -> 2
@@ -139,10 +153,10 @@ later truncated=false
 
 log truncated=false
   0 initial
-  1 read class=org.sdm.flow.Flows field=limit line=150
-  2 call line=150 method=java.lang.String#length()I
-  3 write class=org.sdm.flow.Flows field=limit line=150
-  4 return line=151
+  1 read class=org.sdm.flow.Flows field=limit line=158
+  2 call line=158 method=java.lang.String#length()I
+  3 write class=org.sdm.flow.Flows field=limit line=158
+  4 return line=159
   5 final
   0 -> 1
   1 -> 2

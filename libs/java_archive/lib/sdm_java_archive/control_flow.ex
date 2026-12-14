@@ -266,6 +266,10 @@ defmodule SdmJavaArchive.ControlFlow do
 
   defp node(_instr, _pc, _before, nodes, pending, _locals), do: {nodes, pending}
 
+  # A method of an array of primitives (such as `clone()`) has no class
+  # name; arrays inherit their methods from Object.
+  defp call({nil, name, descriptor}), do: call({"java.lang.Object", name, descriptor})
+
   defp call({class, name, descriptor}),
     do: %{"kind" => "call", "method" => class <> "#" <> name <> descriptor}
 
@@ -489,6 +493,8 @@ defmodule SdmJavaArchive.ControlFlow do
          do: compare(a, rel, b),
          else: (_ -> nil)
   end
+
+  defp condition({:if, :zero, _, _}, [{_, {:instanceof, nil}} | _], _locals), do: nil
 
   defp condition({:if, :zero, rel, _}, [{_, {:instanceof, class}} | before], locals)
        when rel in [:eq, :ne] do
