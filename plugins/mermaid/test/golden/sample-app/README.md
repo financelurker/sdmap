@@ -121,15 +121,12 @@ classDiagram
 classDiagram
   class n0["Owner"] {
     <<record>>
-    -id : long
-    -name : String
-    -status : Owner.Status
+    -id : long #123;get#125;
+    -name : String #123;get#125;
+    -status : Owner.Status #123;get#125;
     +«create» Owner(long, String, Owner.Status)
     +equals(Object) boolean
     +hashCode() int
-    +id() long
-    +name() String
-    +status() Owner.Status
     +toString() String
   }
   class n1["Owner.Status"] {
@@ -203,10 +200,8 @@ classDiagram
 classDiagram
   class n0["SampleProperties"] {
     <<configuration_properties>>
-    -pageSize : int
+    -pageSize : int #123;get#59; set#125;
     +«create» SampleProperties()
-    +getPageSize() int
-    +setPageSize(int)
   }
 ```
 
@@ -352,7 +347,7 @@ flowchart TB
   end
   n5 -.->|"handle"| n10
   n3 -.->|"call, use"| n6
-  n2 -.->|"call, use"| n6
+  n2 -.->|"use"| n6
   n2 -.->|"call, inject, use"| n3
   n2 -.->|"read"| n8
   n4 -.->|"read"| n8
@@ -436,8 +431,7 @@ classDiagram
   }
   class n1["SampleProperties"] {
     <<configuration_properties>>
-    +getPageSize() int
-    +setPageSize(int)
+    pageSize : int #123;get#59; set#125;
   }
 ```
 
@@ -477,15 +471,12 @@ flowchart TB
 classDiagram
   class n0["Owner"] {
     <<record>>
-    -id : long
-    -name : String
-    -status : Owner.Status
+    -id : long #123;get#125;
+    -name : String #123;get#125;
+    -status : Owner.Status #123;get#125;
     +«create» Owner(long, String, Owner.Status)
     +equals(Object) boolean
     +hashCode() int
-    +id() long
-    +name() String
-    +status() Owner.Status
     +toString() String
   }
   class n1["Owner.Status"] {

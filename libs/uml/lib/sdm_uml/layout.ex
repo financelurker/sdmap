@@ -398,11 +398,13 @@ defmodule SdmUml.Layout do
   # as UML does; grouping nodes (such as the HTTP API) only those with
   # content.
   # A node that represents code (such as a bean, with contracts or lower
-  # levels) shows its contracts first, then its operations, each only if
-  # there are any; it has no attributes of its own.
+  # levels) shows its contracts first, then its state (the properties of
+  # its code, from plain getters and setters), then its operations, each
+  # only if there are any.
   defp compartments(%Node{} = node) when node.contracts != [] or node.levels != [] do
     [
       Enum.map(node.contracts, &%{text: &1.name, style: :member, element: &1.element}),
+      Enum.map(node.attributes, &attribute/1),
       Enum.map(node.operations, &operation/1)
     ]
     |> Enum.reject(&(&1 == []))
