@@ -4,15 +4,19 @@
 defmodule SdmSpring.Yaml do
   @moduledoc """
   Reads the configuration keys of a Spring Boot YAML file
-  (`application.yml`), never its values.
+  (`application.yml`) and, for `entries/1`, their single-line scalar
+  values.
 
   This is not a general YAML parser. It reads the block mappings that
   Spring configuration files are made of, line by line, and joins nested
   keys with dots as Spring does (`server:` / `port: 8080` is
   `server.port`). Documents separated by `---` are read one after the
   other. A key whose value is a sequence or a flow collection (`[...]`,
-  `{...}`) is recorded as it is, without indexes or nested keys; scalars
-  and block scalars (`|`, `>`) are skipped without being read.
+  `{...}`) is recorded as it is, without indexes or nested keys. `keys/1`
+  never reads values. `entries/1` reads a value only if it is a plain or
+  quoted scalar on the key's own line; sequences, flow collections, block
+  scalars (`|`, `>`), aliases and scalars continued on further lines have
+  no value.
 
   Content is untrusted. Nothing is resolved or evaluated: tags are
   ignored, aliases are not followed, and merge keys (`<<`) are reported
@@ -38,16 +42,49 @@ defmodule SdmSpring.Yaml do
   """
   @spec keys(binary()) :: {[String.t()], [problem()]}
   def keys(content) do
-    lines =
-      content
-      |> String.replace("\r\n", "\n")
-      |> String.split(["\n", "\r"])
-      |> Enum.with_index(1)
-
-    state = %{stack: [], skip: nil, keys: [], problems: []}
-    state = Enum.reduce(lines, state, &line/2)
-    {state.keys |> Enum.uniq() |> Enum.sort(), state.problems |> Enum.reverse() |> Enum.uniq()}
+    state = read(content)
+    keys = for({key, _value, _doc} <- state.keys, do: key) |> Enum.uniq() |> Enum.sort()
+    {keys, problems(state)}
   end
+
+  @typedoc """
+  An entry of a YAML file: its key, its scalar value or `nil`, and the
+  number of its document in the file, from 0.
+  """
+  @type entry :: %{key: String.t(), value: String.t() | nil, document: non_neg_integer()}
+
+  @doc ~S"""
+  The entries of a YAML file in the order of the file, and the lines it
+  skipped. Values may hold secrets: callers MUST NOT record them.
+
+      iex> SdmSpring.Yaml.entries("a:\n  b: 'x # y' # c\n  c: [1]\n---\nd: \"q\\\"\" \ne: ~\n")
+      {[
+         %{key: "a.b", value: "x # y", document: 0},
+         %{key: "a.c", value: nil, document: 0},
+         %{key: "d", value: "q\"", document: 1},
+         %{key: "e", value: nil, document: 1}
+       ], []}
+  """
+  @spec entries(binary()) :: {[entry()], [problem()]}
+  def entries(content) do
+    state = read(content)
+
+    entries =
+      for {key, value, doc} <- Enum.reverse(state.keys),
+          do: %{key: key, value: scalar(value), document: doc}
+
+    {entries, problems(state)}
+  end
+
+  defp read(content) do
+    content
+    |> String.replace("\r\n", "\n")
+    |> String.split(["\n", "\r"])
+    |> Enum.with_index(1)
+    |> Enum.reduce(%{stack: [], skip: nil, keys: [], problems: [], doc: 0}, &line/2)
+  end
+
+  defp problems(state), do: state.problems |> Enum.reverse() |> Enum.uniq()
 
   defp line({text, n}, state) do
     {indent, rest} = indentation(text)
@@ -55,8 +92,8 @@ defmodule SdmSpring.Yaml do
 
     cond do
       blank?(content) -> state
-      separator?(text) -> %{state | stack: [], skip: nil}
-      state.skip != nil and indent > state.skip -> state
+      separator?(text) -> %{state | stack: [], skip: nil, doc: state.doc + 1}
+      state.skip != nil and indent > state.skip -> continued(state)
       String.starts_with?(content, "\t") -> problem(%{state | skip: nil}, n, :tab_indent)
       true -> entry(content, indent, n, %{state | skip: nil})
     end
@@ -82,7 +119,7 @@ defmodule SdmSpring.Yaml do
       state = %{state | stack: stack, skip: indent}
 
       case stack do
-        [{_, path} | _] -> record(state, path)
+        [{_, path} | _] -> record(state, path, nil)
         [] -> state
       end
     else
@@ -110,7 +147,7 @@ defmodule SdmSpring.Yaml do
         cond do
           length(stack) >= @max_depth -> problem(%{state | skip: indent}, n, :too_deep)
           open?(value) -> %{state | stack: [{indent, path} | stack]}
-          true -> record(%{state | skip: indent}, path)
+          true -> record(%{state | skip: indent}, path, value)
         end
 
       :error ->
@@ -125,7 +162,66 @@ defmodule SdmSpring.Yaml do
   defp join(parent, "[" <> _ = key), do: parent <> key
   defp join(parent, key), do: parent <> "." <> key
 
-  defp record(state, path), do: %{state | keys: [path | state.keys]}
+  defp record(state, path, value), do: %{state | keys: [{path, value, state.doc} | state.keys]}
+
+  # A line below a recorded key: its value goes on, so it is no scalar
+  # of one line.
+  defp continued(%{keys: [{path, _value, doc} | rest]} = state),
+    do: %{state | keys: [{path, nil, doc} | rest]}
+
+  defp continued(state), do: state
+
+  # The value of a scalar on one line, or nil.
+  defp scalar(nil), do: nil
+
+  defp scalar(value) do
+    case value |> String.trim() |> strip_property() do
+      "\"" <> rest -> double_quoted(rest, [])
+      "'" <> rest -> single_quoted(rest, [])
+      <<c, _::binary>> when c in ~c"[{|>*@`%" -> nil
+      plain -> plain(plain)
+    end
+  end
+
+  # Anchors and tags before a value.
+  defp strip_property(<<c, _::binary>> = value) when c in [?&, ?!] do
+    case String.split(value, ~r/\s+/, parts: 2) do
+      [_, rest] -> strip_property(rest)
+      [_] -> ""
+    end
+  end
+
+  defp strip_property(value), do: value
+
+  defp plain(value) do
+    case value |> String.split(~r/(?:\A|\s)#/, parts: 2) |> hd() |> String.trim() do
+      v when v in ["", "~", "null", "Null", "NULL"] -> nil
+      v -> v
+    end
+  end
+
+  defp double_quoted(<<"\"", rest::binary>>, acc), do: after_quote(rest, acc)
+  defp double_quoted(<<"\\", c, rest::binary>>, acc), do: double_quoted(rest, [escape(c) | acc])
+  defp double_quoted(<<c::utf8, rest::binary>>, acc), do: double_quoted(rest, [<<c::utf8>> | acc])
+  defp double_quoted(_rest, _acc), do: nil
+
+  defp single_quoted(<<"''", rest::binary>>, acc), do: single_quoted(rest, ["'" | acc])
+  defp single_quoted(<<"'", rest::binary>>, acc), do: after_quote(rest, acc)
+  defp single_quoted(<<c::utf8, rest::binary>>, acc), do: single_quoted(rest, [<<c::utf8>> | acc])
+  defp single_quoted(_rest, _acc), do: nil
+
+  # Only blanks or a comment may follow a closing quote.
+  defp after_quote(rest, acc) do
+    if Regex.match?(~r/\A\s*(?:#.*)?\z/s, rest),
+      do: acc |> Enum.reverse() |> IO.iodata_to_binary(),
+      else: nil
+  end
+
+  defp escape(?n), do: "\n"
+  defp escape(?t), do: "\t"
+  defp escape(?r), do: "\r"
+  defp escape(?0), do: <<0>>
+  defp escape(c), do: <<c>>
   defp problem(state, n, reason), do: %{state | problems: [{n, reason} | state.problems]}
 
   # A value that opens a nested block: nothing, a comment, or only an

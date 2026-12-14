@@ -42,11 +42,24 @@ defmodule SdmSpring.Analyzer do
       path that a Feign client requests (see `SdmSpring.Clients`), with
       `requests` links from the client's methods; its namespace is the
       service if the client names it plainly
+    * `operation` (technology `http`) for each request of an HTTP
+      interface (`@HttpExchange`), a `RestTemplate`, a `RestClient` or a
+      `WebClient` (see `SdmSpring.HttpClients`), with `requests` links
+      from the requesting methods (`heuristic: true` for those found in
+      the bytecode); its namespace is the host of the URL
 
   Contracts (`operation`, `channel`, `dataset`, `trigger`) carry the
   attribute `contract` of the specification (`SdmSpec.Contract`); an
   operation that the artifact both serves and requests under the same
-  namespace is one element.
+  namespace is one element. The namespace of the artifact's own HTTP
+  operations is its application name (`spring.application.name`), and
+  their paths start with the context path (`server.servlet.context-path`)
+  and, for Spring MVC, the servlet path (`spring.mvc.servlet.path`), read
+  with `SdmSpring.ConfigValues` by the specification's rules for
+  configuration values: one operation per distinct name over the
+  profiles, with the attribute `resolved_from`; no name, no namespace.
+  A placeholder in an address that cannot be resolved stays as written,
+  with the warning `unresolved_placeholder`.
     * `component` for each class with a stereotype (a bean), other than
       custom stereotype annotations, with a
       `represents` link to the class; attributes `framework` (`spring`)
@@ -83,7 +96,22 @@ defmodule SdmSpring.Analyzer do
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
-  alias SdmSpring.{Beans, Clients, Config, Java, JaxRs, Messaging, Routes, Sql, War, Web, Yaml}
+
+  alias SdmSpring.{
+    Beans,
+    Clients,
+    Config,
+    ConfigValues,
+    HttpClients,
+    Java,
+    JaxRs,
+    Messaging,
+    Routes,
+    Sql,
+    War,
+    Web,
+    Yaml
+  }
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
@@ -248,14 +276,19 @@ defmodule SdmSpring.Analyzer do
 
     classes = Java.classes(java)
     {routes, route_warnings} = routes(java, archive, classes)
-    endpoints = endpoints(java, classes, routes)
+    values = ConfigValues.read(files)
+    endpoints = endpoints(java, classes, routes, deployments(values))
     {jobs, job_links} = jobs(java, classes)
     {properties, config_links} = config(java, classes, files)
     injects = injects(java, classes)
     {renders, render_warnings} = renders(java, archive, classes, templates)
     {components, represents} = components(java, classes)
     {channels, listens} = channels(java, classes)
-    {remotes, requests} = remotes(java, classes)
+
+    {clients, client_problems} =
+      HttpClients.requests(java, classes, &class_bytes(archive, &1), values)
+
+    {remotes, requests} = remotes(java, classes, clients)
 
     %{
       elements:
@@ -267,14 +300,16 @@ defmodule SdmSpring.Analyzer do
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++ config_links ++ injects ++ renders ++ represents ++ listens ++ requests,
-      enrichments: enrichments(java, classes, endpoints) ++ summary_enrichment(java, classes),
+      enrichments:
+        enrichments(java, classes, endpoints, requests) ++ summary_enrichment(java, classes),
       diagnostics:
         file_warnings ++
           table_warnings ++
           render_warnings ++
           route_warnings ++
           summary_warnings(java, classes, endpoints) ++
-          config_warnings(java, files) ++ war_warnings
+          config_warnings(java, files) ++
+          placeholder_warnings(java, client_problems) ++ war_warnings
     }
   end
 
@@ -560,8 +595,14 @@ defmodule SdmSpring.Analyzer do
   ## Endpoints
 
   # Endpoints of request mappings, and of functional routes, whose
-  # `exposes` links are heuristic.
-  defp endpoints(java, classes, routes) do
+  # `exposes` links are heuristic; for each deployment.
+  defp endpoints(java, classes, routes, deployments) do
+    Enum.flat_map(deployments, &deployed_endpoints(java, classes, routes, &1))
+  end
+
+  defp deployed_endpoints(java, classes, routes, deployment) do
+    java = %{java | prefix: Web.join(java.prefix, deployment.servlet_path)}
+
     mapped =
       for ep <- Web.endpoints(java, classes), into: %{} do
         {{ep.http_method, ep.path}, {ep, Enum.map(ep.handlers, &{&1, %{}})}}
@@ -581,27 +622,76 @@ defmodule SdmSpring.Analyzer do
 
     routed
     |> Enum.sort_by(fn {{http, path}, _} -> {path, http} end)
-    |> Enum.map(fn {_, {ep, handlers}} -> endpoint(java, ep, handlers) end)
+    |> Enum.map(fn {_, {ep, handlers}} ->
+      ep = %{ep | path: Web.join(deployment.context_path, ep.path)}
+      endpoint(java, ep, handlers, deployment)
+    end)
   end
 
-  defp endpoint(java, ep, handlers) do
+  # How the artifact is deployed, for each profile: the namespace of its
+  # own endpoints, its application name (`spring.application.name`); the
+  # servlet context path (`server.servlet.context-path`) before all of
+  # its paths, and the path of Spring MVC's dispatcher servlet
+  # (`spring.mvc.servlet.path`) before the paths of Spring MVC; with
+  # where they came from. One per distinct deployment, `default` first.
+  defp deployments(values) do
+    for profile <- ConfigValues.profiles(values) do
+      {namespace, ns_sources} = profile_value(values, profile, "${spring.application.name}")
+
+      {context, context_sources} =
+        profile_value(values, profile, "${server.servlet.context-path:}")
+
+      {servlet, servlet_sources} = profile_value(values, profile, "${spring.mvc.servlet.path:}")
+
+      %{
+        namespace: Contract.namespace(namespace),
+        context_path: context || "",
+        servlet_path: servlet || "",
+        resolved_from:
+          resolved_from("namespace", ns_sources) ++
+            resolved_from("address", context_sources ++ servlet_sources)
+      }
+    end
+    |> Enum.uniq_by(&{&1.namespace, &1.context_path, &1.servlet_path})
+  end
+
+  defp profile_value(values, profile, text) do
+    case ConfigValues.resolve_profile(values, profile, text) do
+      {:ok, value, sources} -> {String.trim(value), sources}
+      {:error, _} -> {nil, []}
+    end
+  end
+
+  defp resolved_from(part, sources) do
+    for s <- sources,
+        do: %{"part" => part, "key" => s.key, "file" => s.file, "profile" => s.profile}
+  end
+
+  defp sorted_resolved_from([]), do: nil
+
+  defp sorted_resolved_from(list),
+    do: list |> Enum.uniq() |> Enum.sort_by(&{&1["part"], &1["key"], &1["file"], &1["profile"]})
+
+  defp endpoint(java, ep, handlers, %{namespace: namespace} = deployment) do
     address = Contract.http_address(ep.http_method, ep.path)
 
     element =
-      Element.new("operation", java.artifact.source, Contract.key("http", nil, address),
+      Element.new("operation", java.artifact.source, Contract.key("http", namespace, address),
         name: ep.http_method <> " " <> ep.path,
         parent: java.artifact.id,
         layers: ["spring"],
-        attributes: %{
-          "contract" => Contract.attribute("call", "http", nil, address),
-          "http" =>
-            compact(%{
-              "method" => ep.http_method,
-              "path" => ep.path,
-              "produces" => ep.produces,
-              "consumes" => ep.consumes
-            })
-        }
+        attributes:
+          compact(%{
+            "contract" => Contract.attribute("call", "http", namespace, address),
+            "resolved_from" => sorted_resolved_from(deployment.resolved_from),
+            "http" =>
+              compact(%{
+                "method" => ep.http_method,
+                "path" => ep.path,
+                "produces" => ep.produces,
+                "consumes" => ep.consumes
+              })
+          })
       )
 
     links =
@@ -680,28 +770,91 @@ defmodule SdmSpring.Analyzer do
 
   ## Remote endpoints
 
-  defp remotes(java, classes) do
+  # The operations that Feign clients and Spring's HTTP clients request.
+  defp remotes(java, classes, clients) do
+    feign =
+      for r <- Clients.remote_endpoints(java, classes),
+          m <- r.methods,
+          do: %{
+            namespace: service_namespace(r.service),
+            http_method: r.http_method,
+            path: r.path,
+            service: r.service,
+            method: m,
+            heuristic: false,
+            resolved_from: []
+          }
+
     found =
-      for r <- Clients.remote_endpoints(java, classes) do
-        namespace = service_namespace(r.service)
-        address = Contract.http_address(r.http_method, r.path)
+      (feign ++ clients)
+      |> Enum.group_by(&{&1.namespace, Contract.http_address(&1.http_method, &1.path)})
+      |> Enum.sort()
+      |> Enum.map(fn {{namespace, address}, [first | _] = group} ->
+        service = Map.get(first, :service)
+        label = service || namespace
 
         element =
           Element.new("operation", java.artifact.source, Contract.key("http", namespace, address),
-            name: Enum.join([r.service, r.http_method, r.path], " "),
+            name:
+              [label, first.http_method, first.path] |> Enum.reject(&is_nil/1) |> Enum.join(" "),
             parent: java.artifact.id,
             layers: ["clients"],
-            attributes: %{
-              "contract" => Contract.attribute("call", "http", namespace, address),
-              "http" => %{"method" => r.http_method, "path" => r.path, "service" => r.service}
-            }
+            attributes:
+              compact(%{
+                "contract" => Contract.attribute("call", "http", namespace, address),
+                "resolved_from" =>
+                  group |> Enum.flat_map(& &1.resolved_from) |> sorted_resolved_from(),
+                "http" =>
+                  compact(%{
+                    "method" => first.http_method,
+                    "path" => first.path,
+                    "service" => service
+                  })
+              })
           )
 
-        {element, for(m <- r.methods, do: Link.new("requests", m.id, element.id))}
-      end
+        {element, request_links(group, element)}
+      end)
 
     {Enum.map(found, &elem(&1, 0)), Enum.flat_map(found, &elem(&1, 1))}
   end
+
+  # One link per requesting method, heuristic only if every way it was
+  # found is.
+  defp request_links(group, element) do
+    for {_, [r | _] = rs} <- group |> Enum.group_by(& &1.method.id) |> Enum.sort() do
+      attrs = if Enum.all?(rs, & &1.heuristic), do: %{"heuristic" => true}, else: %{}
+      Link.new("requests", r.method.id, element.id, attrs)
+    end
+  end
+
+  # An EAR holds its classes in its modules.
+  defp class_bytes(archive, class) do
+    case archive.prefix do
+      nil -> {:error, :no_classes}
+      prefix -> read_entry(archive, prefix <> String.replace(class.key, ".", "/") <> ".class")
+    end
+  end
+
+  defp read_entry(archive, entry) do
+    with %{} = e <- Enum.find(archive.entries, {:error, :missing}, &(&1.name == entry)),
+         do: Zip.read(archive.bytes, e)
+  end
+
+  defp placeholder_warnings(java, problems) do
+    for {class, text, reason} <-
+          problems |> Enum.uniq() |> Enum.sort_by(&{elem(&1, 0).key, elem(&1, 1)}) do
+      Diagnostic.warning(
+        :unresolved_placeholder,
+        "#{class.key}: the address #{inspect(text)} stays as written: #{placeholder_reason(reason)}",
+        %{"source" => java.artifact.source, "item" => "artifact", "element" => class.id}
+      )
+    end
+  end
+
+  defp placeholder_reason({:unresolved, key}), do: "no value or default for #{key}"
+  defp placeholder_reason({:cycle, key}), do: "the value of #{key} leads back to it"
+  defp placeholder_reason(:too_deep), do: "placeholders nested too deep"
 
   # A Feign client's service is a namespace if it is a plain name, not a
   # `${…}` placeholder or a URL.
@@ -977,18 +1130,14 @@ defmodule SdmSpring.Analyzer do
 
   ## Enrichments
 
-  defp enrichments(java, classes, endpoints) do
+  defp enrichments(java, classes, endpoints, requests) do
     handler_ids =
       for {_, links} <- endpoints, l <- links, into: MapSet.new(), do: l.from
 
     listener_ids =
       for {_, _, m} <- Messaging.listeners(java, classes), into: MapSet.new(), do: m.id
 
-    client_ids =
-      for r <- Clients.remote_endpoints(java, classes),
-          m <- r.methods,
-          into: MapSet.new(),
-          do: m.id
+    client_ids = MapSet.new(requests, & &1.from)
 
     ids = %{handler: handler_ids, listener: listener_ids, client: client_ids}
 

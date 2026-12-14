@@ -11,7 +11,9 @@ defmodule SdmSdk.Analyzer do
   snapshot's content and never executes or loads it.
 
   SDM runs analyzers one after another, each after the analyzers it
-  `requires/0`, and passes each one the elements and links found so far.
+  `requires/0` and, if they run, after those it should run after
+  (`c:runs_after/0`), and passes each one the elements and links found so
+  far.
   Analyzers that the configuration does not list start on their own when
   they say they apply (`c:applies?/1`), so that, for example, a framework
   analyzer runs whenever a language analyzer found that framework. It can
@@ -44,7 +46,22 @@ defmodule SdmSdk.Analyzer do
   """
   @callback applies?(SdmSdk.Analyzer.Input.t()) :: boolean()
 
-  @optional_callbacks applies?: 1
+  @doc """
+  The types of the analyzers that should run before this one if they run
+  at all, such as an analyzer whose elements this one links to when they
+  are there. Unlike `c:requires/0`, this analyzer still runs if they do
+  not.
+
+  SDM holds this analyzer back while one of them is ready to run (its
+  requirements have run, and it is listed or applies). One that is not
+  ready yet does not hold it back: it may never become ready. If every
+  ready analyzer is held back by another one, the first of them by type
+  runs. An analyzer that does not implement this callback runs after its
+  requirements only.
+  """
+  @callback runs_after() :: [String.t()]
+
+  @optional_callbacks applies?: 1, runs_after: 0
 
   @doc """
   Checks the analyzer's `options` from the configuration. Errors carry JSON

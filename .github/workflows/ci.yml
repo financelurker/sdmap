@@ -74,12 +74,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21.0.13+2"
-      - name: Rebuild the sample JAR and compare bytes
-        run: plugins/jar/test/fixtures/sample-app/build.sh --check
+      - name: Rebuild the sample JARs and compare bytes
+        run: plugins/jar/test/fixtures/sample-app/build.sh --check && plugins/jar/test/fixtures/shop-app/build.sh --check
 
   browser:
     # One job per browser, side by side. Chromium and Firefox draw SVG
@@ -126,7 +126,7 @@ jobs:
           engine: ${{ matrix.engine }}
       - name: Open the maps in ${{ matrix.name }}
         working-directory: plugins/webmap/test/browser
-        run: SDM_BROWSER_ENGINES=${{ matrix.engine }} SDM_BROWSER_MAPS="$RUNNER_TEMP/maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/screenshots" npx playwright test
+        run: SDM_BROWSER_WORKERS=4 SDM_BROWSER_ENGINES=${{ matrix.engine }} SDM_BROWSER_MAPS="$RUNNER_TEMP/maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/screenshots" npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -138,18 +138,28 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       MIX_ENV: prod
+      PETCLINIC_REF: 1a87d2987d2cb7bd4247859db286b068cad1c40c
+      PETCLINIC_JAVA: "21.0.13+2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: spring-projects/spring-petclinic
-          ref: 1a87d2987d2cb7bd4247859db286b068cad1c40c
+          ref: ${{ env.PETCLINIC_REF }}
           path: petclinic
           persist-credentials: false
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      # The pinned commit, the JDK and the Maven settings fix the JAR, so a
+      # cached one stands in for the build below.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: petclinic-jar
+        with:
+          path: petclinic/target/spring-petclinic-4.0.0-SNAPSHOT.jar
+          key: petclinic-jar-${{ env.PETCLINIC_REF }}-temurin-${{ env.PETCLINIC_JAVA }}-${{ hashFiles('.github/maven-settings.xml') }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.petclinic-jar.outputs.cache-hit != 'true'
         with:
           distribution: temurin
-          java-version: "21.0.13+2"
+          java-version: ${{ env.PETCLINIC_JAVA }}
           cache: maven
           cache-dependency-path: petclinic/pom.xml
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
@@ -160,6 +170,7 @@ jobs:
       # Maven Central, and a mirror of Maven Central, because Maven Central
       # answers GitHub runners with 429 (Too Many Requests) at times.
       - name: Build spring-petclinic
+        if: steps.petclinic-jar.outputs.cache-hit != 'true'
         working-directory: petclinic
         run: mvn -B -q -s ../.github/maven-settings.xml package -DskipTests
       - name: Build the sdm escript
@@ -195,7 +206,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/petclinic-maps"
           cp -R petclinic-sdm/sdm/map "$RUNNER_TEMP/petclinic-maps/petclinic"
           cd plugins/webmap/test/browser
-          SDM_BROWSER_ENGINES=chromium SDM_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
+          SDM_BROWSER_WORKERS=4 SDM_BROWSER_ENGINES=chromium SDM_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

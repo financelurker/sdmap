@@ -9,6 +9,7 @@ defmodule SdmJavaArchive.ClassFileTest do
 
   alias SdmJavaArchive.{ClassFile, Descriptor, ModifiedUtf8, Zip}
 
+  doctest ClassFile
   doctest Descriptor
   doctest ModifiedUtf8
 
@@ -173,10 +174,71 @@ defmodule SdmJavaArchive.ClassFileTest do
            }
   end
 
+  test "reads the generic super class and interfaces from the class signature" do
+    signature =
+      "<T:Ljava/lang/Object;>Lcom/x/Base<TT;>;" <>
+        "Lorg/springframework/data/repository/CrudRepository<Lcom/x/Owner;Ljava/lang/Long;>;"
+
+    {:ok, c} = ClassFile.parse(synthetic_class([], [{"Signature", signature}]))
+
+    assert c.signature == %{
+             super: "com.x.Base<T>",
+             interfaces: [
+               "org.springframework.data.repository.CrudRepository<com.x.Owner, java.lang.Long>"
+             ]
+           }
+
+    # A broken signature is left out; the class is still read.
+    {:ok, c} = ClassFile.parse(synthetic_class([], [{"Signature", "Lcom/x/Base<"}]))
+    assert c.signature == nil
+
+    {:ok, c} = ClassFile.parse(synthetic_class([]))
+    assert c.signature == nil
+  end
+
+  test "pairs calls with the string constants before them" do
+    send = {"org.springframework.kafka.core.KafkaTemplate", "send", "(Ljava/lang/String;)V"}
+    other = {"com.x.Mapper", "json", "()Ljava/lang/String;"}
+    targets = [{"org.springframework.kafka.core.KafkaTemplate", "send"}]
+
+    method = %{
+      sequence: [
+        {:string, "a"},
+        {:call, send},
+        {:string, "log"},
+        {:call, other},
+        {:string, "b"},
+        {:string, "c"},
+        {:lambda, other},
+        {:call, send},
+        {:call, send},
+        {:string, "d"},
+        {:call, other},
+        {:call, send},
+        {:field,
+         {"org.springframework.http.HttpMethod", "GET", "Lorg/springframework/http/HttpMethod;"}},
+        {:string, "e"},
+        {:call, send}
+      ]
+    }
+
+    get = {"org.springframework.http.HttpMethod", "GET", "Lorg/springframework/http/HttpMethod;"}
+
+    assert ClassFile.call_sites(method, targets) == [
+             %{call: send, strings: ["a"], fields: [], heuristic: false},
+             %{call: send, strings: ["b", "c"], fields: [], heuristic: false},
+             %{call: send, strings: [], fields: [], heuristic: false},
+             %{call: send, strings: ["d"], fields: [], heuristic: true},
+             %{call: send, strings: ["e"], fields: [get], heuristic: false}
+           ]
+
+    assert ClassFile.call_sites(method, []) == []
+  end
+
   # A class file of class T with the given methods: {name, descriptor,
-  # access flags, code}. Constant 8 is T.f (int), 12 is Other.f (int), 16 is
-  # T.s (String).
-  defp synthetic_class(methods) do
+  # access flags, code}, and class attributes {name, UTF-8 constant}.
+  # Constant 8 is T.f (int), 12 is Other.f (int), 16 is T.s (String).
+  defp synthetic_class(methods, class_attrs \\ []) do
     utf8 = fn text -> <<1, byte_size(text)::16, text::binary>> end
 
     fixed = [
@@ -201,7 +263,17 @@ defmodule SdmJavaArchive.ClassFileTest do
     names =
       Enum.flat_map(methods, fn {name, descriptor, _, _} -> [utf8.(name), utf8.(descriptor)] end)
 
-    pool = fixed ++ names
+    attr_base = length(fixed) + length(names) + 1
+
+    attr_constants =
+      Enum.flat_map(class_attrs, fn {name, value} -> [utf8.(name), utf8.(value)] end)
+
+    attrs =
+      class_attrs
+      |> Enum.with_index()
+      |> Enum.map(fn {_, i} -> <<attr_base + 2 * i::16, 2::32, attr_base + 2 * i + 1::16>> end)
+
+    pool = fixed ++ names ++ attr_constants
 
     members =
       methods
@@ -215,7 +287,7 @@ defmodule SdmJavaArchive.ClassFileTest do
     <<0xCAFEBABE::32, 0::16, 61::16, length(pool) + 1::16>> <>
       IO.iodata_to_binary(pool) <>
       <<0x0021::16, 2::16, 4::16, 0::16, 0::16, length(methods)::16>> <>
-      IO.iodata_to_binary(members) <> <<0::16>>
+      IO.iodata_to_binary(members) <> <<length(attrs)::16>> <> IO.iodata_to_binary(attrs)
   end
 
   test "decodes modified UTF-8 surrogate pairs and rejects broken ones" do

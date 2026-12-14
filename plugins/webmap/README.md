@@ -118,8 +118,10 @@ SDM_BROWSER_MAPS=/tmp/maps npx playwright test
 
 `SDM_BROWSER_SCREENSHOTS` sets where screenshots go (default
 `test/browser/test-results/screenshots`), `SDM_CHROMIUM` a Chromium
-binary to use instead of Playwright's own, and `SDM_BROWSER_ENGINES` the
-browsers to run in (default `chromium,firefox`).
+binary to use instead of Playwright's own, `SDM_BROWSER_ENGINES` the
+browsers to run in (default `chromium,firefox`), and `SDM_BROWSER_WORKERS`
+how many tests run side by side (default half the CPU cores; CI uses 4,
+one per core).
 
 ## Third-party code
 

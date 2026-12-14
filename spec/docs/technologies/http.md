@@ -10,7 +10,18 @@ HTTP requests, such as REST APIs. Concept: `call`; contract type:
 
 **Namespace:** the service that serves the operation, as a name (such as
 `inventory`), or `null` if it is not known. A name that the code gives as a
-`${…}` placeholder or as a URL is not a namespace.
+`${…}` placeholder that cannot be resolved is not a namespace. The serving
+side names itself (in Spring Boot, `spring.application.name`); the
+requesting side uses the host of the URL it requests, in lower case and
+without port, after placeholders are resolved by the rules for
+[configuration values](../data-model.md#configuration-values). Within a
+cluster, where a service is reached by its name, both are the same.
+
+The path of a requested operation includes the path of the base URL
+(`http://inventory/v1` and `/items` give `/v1/items`), and the path of a
+served operation includes the paths the deployment puts before it (in
+Spring Boot, `server.servlet.context-path` and, for Spring MVC,
+`spring.mvc.servlet.path`).
 
 **Address:** the HTTP method in upper case, a space, and the canonical path:
 

@@ -150,6 +150,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The UML view in Firefox no longer stays in its moving state after the
+  camera rests, which ignored clicks on the picture until the next move.
+
 - The UML view no longer stalls for seconds after a jump deep into a large
   component: frames more than 200 times as large as the drawn area (before:
   2000 times) are cut to it.

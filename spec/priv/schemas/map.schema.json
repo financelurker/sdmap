@@ -95,7 +95,10 @@
         "properties": {
           "attributes": {
             "required": ["contract"],
-            "properties": {"contract": {"$ref": "#/$defs/contract"}}
+            "properties": {
+              "contract": {"$ref": "#/$defs/contract"},
+              "resolved_from": {"$ref": "#/$defs/resolved_from"}
+            }
           }
         }
       }
@@ -112,6 +115,20 @@
         },
         "address": {"$ref": "#/$defs/text"},
         "id": {"$ref": "#/$defs/id"}
+      }
+    },
+    "resolved_from": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["part", "key", "file", "profile"],
+        "additionalProperties": false,
+        "properties": {
+          "part": {"enum": ["namespace", "address"]},
+          "key": {"$ref": "#/$defs/text"},
+          "file": {"$ref": "#/$defs/text"},
+          "profile": {"$ref": "#/$defs/text"}
+        }
       }
     },
     "link": {
