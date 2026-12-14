@@ -46,7 +46,10 @@ defmodule SdmSpec.CanonicalJsonTest do
   property "equal values give equal bytes, whatever order maps were built in" do
     check all(
             pairs <-
-              uniq_list_of(tuple({string(:printable), json_value()}), uniq_fun: &elem(&1, 0))
+              map(
+                list_of(tuple({string(:printable), json_value()})),
+                &Enum.uniq_by(&1, fn {key, _} -> key end)
+              )
           ) do
       forward = Map.new(pairs)
       backward = pairs |> Enum.reverse() |> Map.new()
@@ -65,7 +68,12 @@ defmodule SdmSpec.CanonicalJsonTest do
       ])
 
     tree(leaf, fn child ->
-      one_of([list_of(child, max_length: 4), map_of(string(:printable), child, max_length: 4)])
+      # Maps come from key-value lists rather than map_of/3: map_of/3 needs unique keys and
+      # raises when small generation sizes keep producing the same key, such as "".
+      one_of([
+        list_of(child, max_length: 4),
+        map(list_of(tuple({string(:printable), child}), max_length: 4), &Map.new/1)
+      ])
     end)
   end
 end
