@@ -119,7 +119,6 @@ defmodule SdmSpring.Analyzer do
     JaxRs,
     Messaging,
     Routes,
-    Sql,
     War,
     Web,
     Yaml
@@ -561,7 +560,7 @@ defmodule SdmSpring.Analyzer do
 
   defp tables(java, files) do
     found =
-      for f <- files, Regex.match?(@schema_file, f.path), table <- Sql.tables(f.content) do
+      for f <- files, Regex.match?(@schema_file, f.path), table <- SdmSql.tables(f.content) do
         qualified = if table.schema, do: table.schema <> "." <> table.name, else: table.name
         {f, qualified, table}
       end
