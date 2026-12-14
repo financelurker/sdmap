@@ -49,4 +49,3 @@
 {"attributes":{"spring":{"stereotypes":["application"]}},"enrich":"bcce899ed021282b32b0826b25fb8c3781c7c6cde53e64cdfa74c212afac7cea","layers":["spring"]}
 {"attributes":{"spring":{"roles":["handler"]}},"enrich":"c658b5119f05fc68247bea3c5b00209371f4e4097797c10f19015fb9aeec0953","layers":["spring"]}
 {"attributes":{"spring":{"stereotypes":["service"]}},"enrich":"fb072391836640079dd6f767deeffbbdc6d5061991658dc5245c4fe9726f992a","layers":["spring"]}
-{"code":"packaged_secret","location":{"entry":"BOOT-INF/classes/application.properties","item":"artifact","source":"app"},"message":"the secret key spring.datasource.password has a value packaged in the artifact"}

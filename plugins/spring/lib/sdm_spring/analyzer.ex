@@ -23,14 +23,13 @@ defmodule SdmSpring.Analyzer do
       `.yaml`, read by `SdmSpring.Yaml`), also under `config/`, or read
       by `@Value` or a `@ConfigurationProperties` class, or required from
       the environment. Only keys are recorded, never values; attributes
-      `required`, `secret` and `packaged_default` say what the environment
+      `required` and `secret` say what the environment
       must give (see `SdmSpring.Environment`)
     * `config_source` (technology `env`, `jvm_property`, `argument` or
       `file`) for each way in which the environment gives a required key,
       a file the application loads from outside the artifact, or a
       variable or property the code reads itself, with `requires` and
-      `binds` links (see `SdmSpring.Environment`); a secret key packaged
-      with a value in the artifact gives the warning `packaged_secret`
+      `binds` links (see `SdmSpring.Environment`)
     * `dataset` (technology `sql`) for each table created by a schema
       file (`schema.sql` or `schema-<platform>.sql`, in any folder)
     * `template` for each file below `templates/` and, in a WAR, each JSP
@@ -335,8 +334,7 @@ defmodule SdmSpring.Analyzer do
           route_warnings ++
           summary_warnings(java, classes, endpoints) ++
           config_warnings(java, files) ++
-          placeholder_warnings(java, problems) ++
-          secret_warnings(java, values) ++ war_warnings
+          placeholder_warnings(java, problems) ++ war_warnings
     }
   end
 
@@ -974,16 +972,6 @@ defmodule SdmSpring.Analyzer do
     end
   end
 
-  defp secret_warnings(java, values) do
-    for {key, file} <- Environment.packaged_secrets(values) do
-      Diagnostic.warning(
-        :packaged_secret,
-        "the secret key #{key} has a value packaged in the artifact",
-        %{"source" => java.artifact.source, "item" => "artifact", "entry" => file}
-      )
-    end
-  end
-
   defp placeholder_reason({:unresolved, key}), do: "no value or default for #{key}"
   defp placeholder_reason({:cycle, key}), do: "the value of #{key} leads back to it"
   defp placeholder_reason(:too_deep), do: "placeholders nested too deep"
@@ -1110,8 +1098,7 @@ defmodule SdmSpring.Analyzer do
                "defined_in" => defs |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
                "profiles" => defs |> Enum.map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort(),
                "required" => environment.required[key],
-               "secret" => MapSet.member?(environment.secret, key) || nil,
-               "packaged_default" => MapSet.member?(environment.packaged_default, key) || nil
+               "secret" => MapSet.member?(environment.secret, key) || nil
              })
          )}
       end)

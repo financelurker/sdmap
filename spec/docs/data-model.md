@@ -146,7 +146,7 @@ the attributes naming files give the full path inside the artifact.
 | Type | Key | Attributes |
 |---|---|---|
 | `operation` (technology `http`) | see [contract keys](#contract-elements) | `contract`; `http`: `method`, `path` (as written, such as `/owners/{id}`), `produces`, `consumes`, and for a requested endpoint `service` (as written in the code). The method `ANY` stands for a mapping without HTTP method |
-| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`), `required` (the profiles in which the key is [required from the environment](#requirements-on-the-environment), sorted), `secret` (`true` for a secret key and for a key that a secret key's value delegates to), `packaged_default` (`true` for a secret key whose value delegates to placeholders with a default). Values are never recorded (see [Configuration values](#configuration-values)). |
+| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`), `required` (the profiles in which the key is [required from the environment](#requirements-on-the-environment), sorted), `secret` (`true` for a secret key and for a key that a secret key's value delegates to). Values are never recorded (see [Configuration values](#configuration-values)). |
 | `config_source` (technology `env`, `jvm_property`, `argument` or `file`) | see [contract keys](#contract-elements) | `contract`; `env`, `jvm_property`, `argument`: `name`; `file`: `path`, `config_tree` (`true` for a directory of files, one per key); `secret` (`true` if a secret key requires or binds it) |
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema_files` (every schema file that creates the table, sorted), and from the first of them `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
 | `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name` |
@@ -363,10 +363,8 @@ code, by the rules for configuration values, and never record a value:
    the analyzer reads only the placeholder names: the key `binds` the
    environment variables of those names, the names are keys of their own
    (with `secret: true`), and they are required unless a placeholder has a
-   default. A default makes the secret key `packaged_default: true`; the
-   default itself is never read. A secret key whose value has any other
-   text is a packaged secret: it is not required, and the analyzer reports
-   a warning with the key and file, never the value.
+   default. The default itself is never read. A secret key whose value has
+   any other text is not required.
 4. Files the application loads from outside the artifact are `file`
    contracts. A `requires` link to an optional file carries the attribute
    `optional: true`.

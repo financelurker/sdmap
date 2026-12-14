@@ -32,8 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `config_source` contracts for their environment variable, system
   property and command-line argument. Secret keys are marked `secret`;
   a secret value made only of placeholders shows the names it delegates
-  to (`binds`, `packaged_default` for a default), and any other packaged
-  secret value gives the warning `packaged_secret`. `spring.config.import`
+  to (`binds`), without reading any value or default. `spring.config.import`
   and `@PropertySource` files and direct `System.getenv` and
   `System.getProperty` reads are `requires` links too.
   `SdmSpring.ConfigValues` keeps the shape of secret values (`secret/3`).

@@ -192,8 +192,7 @@ defmodule SdmSpring.AnalyzerTest do
       assert {"binds", "password", "env shop MAIL_PASSWORD", %{}} in ctx.links
       assert {"requires", "MAIL_PASSWORD", "env shop MAIL_PASSWORD", %{}} in ctx.links
 
-      # A default only says that there is one.
-      assert ctx.properties["cache.secret"]["packaged_default"]
+      # With a default, the delegated name is not required.
       assert ctx.properties["CACHE_SECRET"] == %{"secret" => true}
       assert {"binds", "secret", "env shop CACHE_SECRET", %{}} in ctx.links
       refute canonical(ctx.c) =~ "fake-"
@@ -204,13 +203,12 @@ defmodule SdmSpring.AnalyzerTest do
       assert source.attributes["env"] == %{"name" => "MAIL_PASSWORD"}
     end
 
-    test "packaged secrets are reported by key and file", ctx do
-      messages = for d <- ctx.c.diagnostics, d.code == :packaged_secret, do: d.message
-
-      assert messages == [
-               "the secret key api.token has a value packaged in the artifact",
-               "the secret key spring.datasource.password has a value packaged in the artifact"
-             ]
+    test "a secret with a packaged value is not required", ctx do
+      assert ctx.properties["api.token"] == %{
+               "defined_in" => ["BOOT-INF/classes/application.yml"],
+               "profiles" => ["default"],
+               "secret" => true
+             }
     end
 
     test "files loaded from outside the artifact", ctx do
@@ -587,14 +585,8 @@ defmodule SdmSpring.AnalyzerTest do
     assert Map.keys(properties) |> Enum.sort() == ["secret.token", "server.port"]
     refute canonical(c) =~ "s3cr3t"
 
-    assert [
-             %{code: :skipped_yaml_line, severity: :warning, location: location},
-             %{code: :packaged_secret, message: secret_message}
-           ] = c.diagnostics
-
+    assert [%{code: :skipped_yaml_line, severity: :warning, location: location}] = c.diagnostics
     assert location["entry"] == "BOOT-INF/classes/application.yml"
-    assert secret_message =~ "secret.token"
-    refute secret_message =~ "s3cr3t"
   end
 
   test "inherits mappings from interfaces and super classes" do
@@ -785,14 +777,7 @@ defmodule SdmSpring.AnalyzerTest do
     [summary] = for x <- c.enrichments, n[x.element] == "artifact", do: x
     assert summary.attributes == %{"spring" => %{"libraries" => 0, "classes" => 7}}
     assert summary.layers == []
-
-    # The sample app packages a database password.
-    assert [%{code: :packaged_secret, message: message, location: location}] = c.diagnostics
-
-    assert message ==
-             "the secret key spring.datasource.password has a value packaged in the artifact"
-
-    assert location["entry"] == "BOOT-INF/classes/application.properties"
+    assert c.diagnostics == []
   end
 
   test "warns when Spring is bundled but the artifact has no beans of its own" do
@@ -815,7 +800,7 @@ defmodule SdmSpring.AnalyzerTest do
     c = analyze(input(fixture(), [spring | elements]))
 
     assert [%{code: :no_own_spring_beans, severity: :warning, message: message}] =
-             Enum.reject(c.diagnostics, &(&1.code == :packaged_secret))
+             c.diagnostics
 
     assert message =~ "bundles 1 Spring libraries"
     assert message =~ "(of its own group: greeting-lib 1.0.0)"
@@ -825,7 +810,7 @@ defmodule SdmSpring.AnalyzerTest do
 
     # Without Spring libraries, nothing is said about Spring.
     c = analyze(input(fixture(), elements))
-    refute Enum.any?(c.diagnostics, &(&1.code == :no_own_spring_beans))
+    assert c.diagnostics == []
   end
 
   test "the result does not depend on the order of the input elements" do

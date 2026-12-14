@@ -25,9 +25,8 @@ defmodule SdmSpring.Environment do
   their shape (`SdmSpring.ConfigValues.secret/3`). A value made only of
   placeholders delegates the key to their names: it `binds` their
   environment variables, the names count as secret keys that the
-  configuration reads, and a placeholder default makes the key
-  `packaged_default`. A value with other text is a packaged secret,
-  reported by `packaged_secrets/1`.
+  configuration reads, and they are not required if a placeholder has a
+  default (which is never read).
 
   **Files.** `spring.config.import` locations with `file:` or
   `configtree:` (`optional:` makes the link optional), and
@@ -77,13 +76,12 @@ defmodule SdmSpring.Environment do
 
   @typedoc """
   The requirements of an application: required keys with their profiles,
-  secret keys (also delegated names), secret keys with a packaged default,
+  secret keys (also delegated names),
   what elements read, and the needs that become contracts and links.
   """
   @type t :: %{
           required: %{String.t() => [String.t()]},
           secret: MapSet.t(String.t()),
-          packaged_default: MapSet.t(String.t()),
           reads: [{Element.t(), String.t()}],
           needs: [need()]
         }
@@ -128,7 +126,6 @@ defmodule SdmSpring.Environment do
     %{
       required: required,
       secret: MapSet.new(secret_keys ++ delegated),
-      packaged_default: MapSet.new(for {key, _, _, true} <- delegations, do: key),
       reads:
         for(
           {element, text} <- texts ++ file_uses(sources),
@@ -143,17 +140,6 @@ defmodule SdmSpring.Environment do
           source_needs(values, profiles, sources) ++
           direct_needs(classes, profiles, read, java)
     }
-  end
-
-  @doc """
-  The secret keys whose value is packaged in the artifact: neither empty
-  nor made only of placeholders. `{key, file}`, sorted.
-  """
-  @spec packaged_secrets(ConfigValues.t()) :: [{String.t(), String.t()}]
-  def packaged_secrets(values) do
-    for {key, _profile, :literal, file} <- ConfigValues.secrets(values),
-        uniq: true,
-        do: {key, file}
   end
 
   @doc ~S"""
