@@ -214,15 +214,22 @@ defmodule SdmJavaArchive.ClassFileTest do
         {:call, send},
         {:string, "d"},
         {:call, other},
+        {:call, send},
+        {:field,
+         {"org.springframework.http.HttpMethod", "GET", "Lorg/springframework/http/HttpMethod;"}},
+        {:string, "e"},
         {:call, send}
       ]
     }
 
+    get = {"org.springframework.http.HttpMethod", "GET", "Lorg/springframework/http/HttpMethod;"}
+
     assert ClassFile.call_sites(method, targets) == [
-             %{call: send, strings: ["a"], heuristic: false},
-             %{call: send, strings: ["b", "c"], heuristic: false},
-             %{call: send, strings: [], heuristic: false},
-             %{call: send, strings: ["d"], heuristic: true}
+             %{call: send, strings: ["a"], fields: [], heuristic: false},
+             %{call: send, strings: ["b", "c"], fields: [], heuristic: false},
+             %{call: send, strings: [], fields: [], heuristic: false},
+             %{call: send, strings: ["d"], fields: [], heuristic: true},
+             %{call: send, strings: ["e"], fields: [get], heuristic: false}
            ]
 
     assert ClassFile.call_sites(method, []) == []

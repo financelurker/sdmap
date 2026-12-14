@@ -12,6 +12,8 @@ defmodule SdmJar.AnalyzerTest do
   alias SdmSpec.CanonicalJson
 
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
+  @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
+  @shop Path.expand("fixtures/shop-app/shop-app.jar", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, as in a map.
@@ -39,6 +41,16 @@ defmodule SdmJar.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the shop app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@shop)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@shop_golden, actual)
+
+    assert actual == File.read!(@shop_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

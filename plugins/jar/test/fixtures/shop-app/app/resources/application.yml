@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+# Test data: the secrets are fake and must never reach any output.
+spring:
+  application:
+    name: shop
+  datasource:
+    password: fake-db-secret-4711
+server:
+  servlet:
+    context-path: /api
+inventory:
+  url: http://inventory-service:8080/v1
+pricing:
+  url: https://robot:fake-url-secret-4711@pricing.example/api?apikey=fake-query-secret-4711#frag
+api:
+  token: fake-token-secret-4711
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+inventory:
+  url: http://localhost:9090/v1

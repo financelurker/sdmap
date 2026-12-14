@@ -57,6 +57,9 @@ defmodule SdmSpring.Routes do
 
         {:call, ref}, state ->
           call(java, method, ref, state)
+
+        _other, state ->
+          {[], state}
       end)
 
     Enum.uniq_by(routes, fn {http, path, handler} -> {http, path, handler.id} end)

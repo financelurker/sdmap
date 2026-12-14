@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Technology `http`: the requesting side's namespace is the host of the
+  requested URL; requested paths include the base URL's path, served
+  paths the deployment's prefixes. `SdmSpec.ConfigValue.url/1` keeps only
+  scheme, host, port and path of a URL.
+
 - Configuration values: analyzers may derive a contract's address or
   namespace from configuration values but never record the values; the
   values of secret keys (last segment containing `password`, `passwd`,

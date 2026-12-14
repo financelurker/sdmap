@@ -13,7 +13,8 @@ defmodule SdmJavaArchive.ClassFile do
 
   A method's `calls` are sorted and without duplicates; `call_order` holds
   the same calls in the order of their first occurrence in the bytecode.
-  `sequence` holds the string constants, calls and lambda targets in
+  `sequence` holds the string constants, static field reads, calls and
+  lambda targets in
   bytecode order, with repeats, up to #{10_000} entries; analyzers use it
   to pair a call with the constants and method references before it, or
   let `call_sites/2` do so.
@@ -62,13 +63,15 @@ defmodule SdmJavaArchive.ClassFile do
         }
 
   @typedoc """
-  An entry of a method's `sequence`: a string constant, a call, or the
-  target of a lambda or method reference (`invokedynamic`).
+  An entry of a method's `sequence`: a string constant, a call, the
+  target of a lambda or method reference (`invokedynamic`), or a static
+  field that is read (`getstatic`), such as an enum constant.
   """
   @type sequence_entry ::
           {:string, String.t()}
           | {:call, {String.t(), String.t(), String.t()}}
           | {:lambda, {String.t(), String.t(), String.t()}}
+          | {:field, {String.t(), String.t(), String.t()}}
 
   @typedoc "A field."
   @type field :: %{
@@ -142,18 +145,19 @@ defmodule SdmJavaArchive.ClassFile do
 
   @typedoc """
   A call of a method that `call_sites/2` looked for, with the string
-  constants loaded before it.
+  constants and static fields (such as `HttpMethod.GET`) loaded before it.
   """
   @type call_site :: %{
           call: {String.t(), String.t(), String.t()},
           strings: [String.t()],
+          fields: [{String.t(), String.t(), String.t()}],
           heuristic: boolean()
         }
 
   @doc """
   The calls in a method's `sequence` of the methods in `targets`, each
   given as class and method name, in bytecode order, with the string
-  constants loaded before each call: its arguments, as far as they are
+  constants and static fields loaded before each call: its arguments, as far as they are
   constants.
 
   These are the constants after the call before it. If there are none, a
@@ -161,7 +165,8 @@ defmodule SdmJavaArchive.ClassFile do
   another argument, as in `send("orders", toJson(order))`. Then the
   constants before the calls in between are taken (back to the previous
   call of a target), and the call site is marked `heuristic`, because they
-  may belong to the calls in between.
+  may belong to the calls in between. Boxing calls (`Long.valueOf` and the
+  like) do not count as calls in between.
 
       iex> method = %{sequence: [
       ...>   {:string, "sending"}, {:call, {"org.slf4j.Logger", "info", "(Ljava/lang/String;)V"}},
@@ -172,6 +177,8 @@ defmodule SdmJavaArchive.ClassFile do
       iex> {site.strings, site.heuristic}
       {["orders"], true}
   """
+  @boxes ~w(Boolean Byte Character Short Integer Long Float Double)
+
   @spec call_sites(%{sequence: [sequence_entry()]}, [{String.t(), String.t()}]) ::
           [call_site()]
   def call_sites(%{sequence: sequence}, targets) do
@@ -179,13 +186,19 @@ defmodule SdmJavaArchive.ClassFile do
 
     {sites, _since} =
       Enum.reduce(sequence, {[], []}, fn
+        {:call, {"java.lang." <> boxed, "valueOf", _}}, acc when boxed in @boxes ->
+          acc
+
         {:call, {class, name, _} = call}, {sites, since} ->
           if MapSet.member?(targets, {class, name}),
             do: {[call_site(call, since) | sites], []},
             else: {sites, [:call | since]}
 
         {:string, s}, {sites, since} ->
-          {sites, [s | since]}
+          {sites, [{:string, s} | since]}
+
+        {:field, f}, {sites, since} ->
+          {sites, [{:field, f} | since]}
 
         {:lambda, _}, acc ->
           acc
@@ -194,17 +207,27 @@ defmodule SdmJavaArchive.ClassFile do
     Enum.reverse(sites)
   end
 
-  # `since` holds the strings and other calls since the previous target
+  # `since` holds the constants and other calls since the previous target
   # call, last first.
   defp call_site(call, since) do
-    case Enum.take_while(since, &is_binary/1) do
-      [] ->
-        strings = since |> Enum.drop_while(&(&1 == :call)) |> Enum.take_while(&is_binary/1)
-        %{call: call, strings: Enum.reverse(strings), heuristic: strings != []}
+    {constants, heuristic} =
+      case Enum.take_while(since, &(&1 != :call)) do
+        [] ->
+          before = since |> Enum.drop_while(&(&1 == :call)) |> Enum.take_while(&(&1 != :call))
+          {before, Enum.any?(before, &match?({:string, _}, &1))}
 
-      direct ->
-        %{call: call, strings: Enum.reverse(direct), heuristic: false}
-    end
+        direct ->
+          {direct, false}
+      end
+
+    constants = Enum.reverse(constants)
+
+    %{
+      call: call,
+      strings: for({:string, s} <- constants, do: s),
+      fields: for({:field, f} <- constants, do: f),
+      heuristic: heuristic
+    }
   end
 
   ## Constant pool
@@ -602,6 +625,10 @@ defmodule SdmJavaArchive.ClassFile do
 
     acc =
       case here do
+        <<0xB2, i::16, _::binary>> ->
+          ref = member_ref(pool, i)
+          {calls, strings, [{:field, ref} | seq]}
+
         <<op, i::16, _::binary>> when op in 0xB6..0xB9 ->
           ref = member_ref(pool, i)
           {[ref | calls], strings, [{:call, ref} | seq]}

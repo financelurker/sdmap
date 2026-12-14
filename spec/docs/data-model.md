@@ -329,7 +329,7 @@ holds secrets. Analyzers therefore follow these rules:
 7. Only the snapshot is read: never environment variables, system
    properties or command-line arguments.
 
-`SdmSpec.ConfigValue` implements rule 2.
+`SdmSpec.ConfigValue` implements rules 2 and 4.
 
 ### Following a chain
 
