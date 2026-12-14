@@ -18,20 +18,20 @@ runs:
   using: composite
   steps:
     # apt-get keeps the packages it downloads; this sends them to a
-    # directory of the runner user, which the cache below saves and restores.
+    # directory the cache below saves and restores. It lies outside the home
+    # directory, which the user _apt that downloads them cannot enter.
     - name: Keep downloaded system packages for the cache
       shell: bash
       run: |
-        archives="$HOME/.cache/sdm-apt-archives"
-        mkdir -p "$archives/partial"
-        # apt downloads as the user _apt, into partial/.
-        sudo chown _apt "$archives/partial"
+        archives=/var/cache/sdm-apt-archives
+        sudo mkdir -p "$archives"
+        sudo chown "$(id -u):$(id -g)" "$archives"
         echo "Dir::Cache::Archives \"$archives\";" | sudo tee /etc/apt/apt.conf.d/90sdm-archives > /dev/null
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cache/ms-playwright
-          ~/.cache/sdm-apt-archives
+          /var/cache/sdm-apt-archives
         # The lock file pins the Playwright version, which pins the browser
         # build and the list of system packages.
         key: playwright-${{ runner.os }}-${{ inputs.engine }}-${{ hashFiles('plugins/webmap/test/browser/package-lock.json') }}
@@ -40,8 +40,11 @@ runs:
       working-directory: plugins/webmap/test/browser
       run: |
         npm ci --ignore-scripts
+        # apt downloads as the user _apt, into partial/.
+        mkdir -p /var/cache/sdm-apt-archives/partial
+        sudo chown _apt /var/cache/sdm-apt-archives/partial
         npx playwright install --with-deps ${{ inputs.engine }}
         # apt-get leaves files only root can read (its lock); the cache must
         # read every file to save the directory.
-        sudo rm -f "$HOME/.cache/sdm-apt-archives/lock"
-        sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/sdm-apt-archives"
+        sudo rm -f /var/cache/sdm-apt-archives/lock
+        sudo chown -R "$(id -u):$(id -g)" /var/cache/sdm-apt-archives
