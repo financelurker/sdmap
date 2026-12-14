@@ -11,7 +11,8 @@ defmodule SdmSpring.Beans do
   scanning of other JARs, conditions) are not resolved.
   """
 
-  alias SdmSpring.{Config, Java}
+  alias SdmSpring.Java
+  alias SdmSpringConfig, as: Config
 
   @stereotypes [
     {"org.springframework.boot.autoconfigure.SpringBootApplication", "application"},

@@ -105,10 +105,12 @@ lockfile, license and changelog, and is released on its own.
 | [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
 | [`libs/java_archive/`](libs/java_archive/) | `sdm_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
 | [`libs/sql/`](libs/sql/) | `sdm_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
+| [`libs/spring_config/`](libs/spring_config/) | `sdm_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
 | [`libs/uml/`](libs/uml/) | `sdm_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
 | [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
 | [`plugins/flyway/`](plugins/flyway/) | `sdm_flyway` | Analyzer for Flyway database migrations | AGPL-3.0-only |
+| [`plugins/jpa/`](plugins/jpa/) | `sdm_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams as Mermaid text and Markdown | AGPL-3.0-only |
 | [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |
@@ -118,7 +120,7 @@ lockfile, license and changelog, and is released on its own.
 
 Dependencies point one way: `spec <- sdk <- core <- cli`. Libraries in
 `libs/` hold code that several plugins share and depend only on
-`spec` and `sdk`. Plugins depend on `spec`, `sdk` and libraries, never on
+`spec`, `sdk` and other libraries, without cycles. Plugins depend on `spec`, `sdk` and libraries, never on
 each other or on the core. The CLI also depends on the built-in plugins,
 which it bundles. CI enforces this, the license of every file, and the licenses of
 all dependencies and vendored files.

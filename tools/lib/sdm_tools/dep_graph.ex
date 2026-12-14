@@ -11,6 +11,8 @@ defmodule SdmTools.DepGraph do
 
     * dependencies on siblings that `SdmTools.Layout.allowed_deps/1` does not
       allow, for example from an Apache-2.0 project to an AGPL-3.0-only one
+    * cycles: a project that depends, directly or through other projects,
+      on itself (libraries may depend on each other, but not in a circle)
     * `sdm_dep` calls whose folder is not a string literal
     * literal `path:` dependencies, which bypass the check
     * `git:` and `github:` dependencies, which Hex cannot publish and which
@@ -24,6 +26,7 @@ defmodule SdmTools.DepGraph do
           {project :: String.t(),
            {:forbidden_dep, String.t()}
            | :unknown_project
+           | {:dependency_cycle, [String.t()]}
            | :non_literal_sdm_dep
            | {:literal_path, String.t()}
            | {:scm_dep, :git | :github}
@@ -35,9 +38,40 @@ defmodule SdmTools.DepGraph do
   """
   @spec check_sources([{String.t(), binary()}]) :: [issue()]
   def check_sources(sources) do
+    graph =
+      for {project, source} <- sources, {:ok, deps, _} <- [scan(source)], into: %{} do
+        {project, deps}
+      end
+
     sources
     |> Enum.flat_map(&check_source/1)
+    |> Kernel.++(cycles(graph))
     |> Enum.sort()
+  end
+
+  # Each project that reaches itself, with the shortest such path found by
+  # a breadth-first search in sorted order.
+  defp cycles(graph) do
+    for project <- graph |> Map.keys() |> Enum.sort(),
+        path = cycle(graph, project),
+        path != nil,
+        do: {project, {:dependency_cycle, path}}
+  end
+
+  defp cycle(graph, start), do: bfs(graph, start, [[start]], %{})
+
+  defp bfs(_graph, _start, [], _seen), do: nil
+
+  defp bfs(graph, start, [path | rest], seen) do
+    deps = graph |> Map.get(hd(path), []) |> Enum.sort()
+
+    if start in deps do
+      Enum.reverse([start | path])
+    else
+      fresh = Enum.reject(deps, &Map.has_key?(seen, &1))
+      next = rest ++ Enum.map(fresh, &[&1 | path])
+      bfs(graph, start, next, Enum.reduce(fresh, seen, &Map.put(&2, &1, true)))
+    end
   end
 
   @doc """

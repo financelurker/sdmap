@@ -50,7 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The Database area also shows stored routines (`db_routine`) and the
-  attribute `flyway` (the migrations of a table or routine).
+  attribute `flyway` (the migrations of a table or routine), and the
+  attribute `jpa` of entities and their tables.
 - Behaviours in the UML view: a Spring bean shows a box for each of its
   entries and public operations (from seven on, in a grid inside one box
   "Behaviour (n)"), and zooming into one shows its flow as a sequence

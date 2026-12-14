@@ -33,6 +33,7 @@ defmodule SdmSpring.MixProject do
       {:sdm_sdk, sdm_dep("sdk", "~> 0.0.0-dev")},
       {:sdm_java_archive, sdm_dep("libs/java_archive", "~> 0.0.0-dev")},
       {:sdm_sql, sdm_dep("libs/sql", "~> 0.0.0-dev")},
+      {:sdm_spring_config, sdm_dep("libs/spring_config", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},

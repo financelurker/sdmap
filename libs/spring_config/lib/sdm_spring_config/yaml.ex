@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.Yaml do
+defmodule SdmSpringConfig.Yaml do
   @moduledoc """
   Reads the configuration keys of a Spring Boot YAML file
   (`application.yml`) and, for `entries/1`, their single-line scalar
@@ -35,9 +35,9 @@ defmodule SdmSpring.Yaml do
   The keys of a YAML file, sorted and without duplicates, and the lines it
   skipped.
 
-      iex> SdmSpring.Yaml.keys("server:\\n  port: 8080\\nspring:\\n  datasource:\\n    url: x # db\\n")
+      iex> SdmSpringConfig.Yaml.keys("server:\\n  port: 8080\\nspring:\\n  datasource:\\n    url: x # db\\n")
       {["server.port", "spring.datasource.url"], []}
-      iex> SdmSpring.Yaml.keys("a:\\n  - x\\n  - y\\nb: [1, 2]\\n---\\nc: |\\n  text: no\\n")
+      iex> SdmSpringConfig.Yaml.keys("a:\\n  - x\\n  - y\\nb: [1, 2]\\n---\\nc: |\\n  text: no\\n")
       {["a", "b", "c"], []}
   """
   @spec keys(binary()) :: {[String.t()], [problem()]}
@@ -57,7 +57,7 @@ defmodule SdmSpring.Yaml do
   The entries of a YAML file in the order of the file, and the lines it
   skipped. Values may hold secrets: callers MUST NOT record them.
 
-      iex> SdmSpring.Yaml.entries("a:\n  b: 'x # y' # c\n  c: [1]\n---\nd: \"q\\\"\" \ne: ~\n")
+      iex> SdmSpringConfig.Yaml.entries("a:\n  b: 'x # y' # c\n  c: [1]\n---\nd: \"q\\\"\" \ne: ~\n")
       {[
          %{key: "a.b", value: "x # y", document: 0},
          %{key: "a.c", value: nil, document: 0},
