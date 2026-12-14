@@ -11,8 +11,11 @@ module.exports = defineConfig({
   testDir: ".",
   testMatch: "*.spec.js",
   timeout: 300000,
-  fullyParallel: false,
-  workers: 1,
+  // The tests are independent, each opens its own page, and they mostly
+  // wait for the camera to rest, so several can run side by side.
+  // SDM_BROWSER_WORKERS sets how many (CI uses one per core of its runner).
+  fullyParallel: true,
+  workers: process.env.SDM_BROWSER_WORKERS ? Number(process.env.SDM_BROWSER_WORKERS) : 1,
   retries: 0,
   reporter: [["list"]],
   outputDir: "test-results/output",
