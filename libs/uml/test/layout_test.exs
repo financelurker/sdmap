@@ -222,13 +222,7 @@ defmodule SdmUml.LayoutTest do
 
   defp check_behaviours(%Box{behaviours: bs} = b) do
     last_line = b.lines |> Enum.map(& &1.y) |> Enum.max()
-    s = bs.inner.scale
-
-    {fx, fy, fw, fh} =
-      if bs.frame,
-        do: {bs.frame.x, bs.frame.y, bs.frame.w, bs.frame.h},
-        else: {@pad, last_line + 1, b.w - 2 * @pad, b.h - @pad - last_line - 1}
-
+    {fx, fy, fw, fh} = area = behaviours_area(b, last_line)
     assert fx >= @pad and fx + fw <= b.w - @pad and fy > last_line and fy + fh <= b.h - @pad
 
     if bs.frame do
@@ -236,23 +230,32 @@ defmodule SdmUml.LayoutTest do
       assert t.x >= @pad and t.x + t.width <= fw - @pad and t.y < bs.inner.y - fy
     end
 
-    for i <- bs.items do
-      assert bs.inner.x + div(i.x, s) >= fx and bs.inner.x + div(i.x + i.w + s - 1, s) <= fx + fw,
-             "behaviour #{i.line.text} outside #{b.id}"
-
-      assert bs.inner.y + div(i.y, s) > last_line and
-               bs.inner.y + div(i.y + i.h + s - 1, s) <= fy + fh,
-             "behaviour #{i.line.text} outside #{b.id}"
-
-      l = i.line
-      assert l.x >= @pad and l.x + l.width <= i.w - @pad and l.y + @lh <= i.h - @pad
-    end
+    Enum.each(bs.items, &check_behaviour(&1, bs.inner, area, last_line, b.id))
 
     for {a, j} <- Enum.with_index(bs.items), {c, k} <- Enum.with_index(bs.items), j < k do
       refute overlap?({a.x, a.y, a.w, a.h}, {c.x, c.y, c.w, c.h}), "behaviours overlap in #{b.id}"
     end
 
     :ok
+  end
+
+  # The frame of a grid of behaviours, or the box below its text.
+  defp behaviours_area(%Box{behaviours: %{frame: nil}} = b, last_line),
+    do: {@pad, last_line + 1, b.w - 2 * @pad, b.h - @pad - last_line - 1}
+
+  defp behaviours_area(%Box{behaviours: %{frame: f}}, _last_line), do: {f.x, f.y, f.w, f.h}
+
+  defp check_behaviour(i, inner, {fx, fy, fw, fh}, last_line, id) do
+    s = inner.scale
+
+    assert inner.x + div(i.x, s) >= fx and inner.x + div(i.x + i.w + s - 1, s) <= fx + fw,
+           "behaviour #{i.line.text} outside #{id}"
+
+    assert inner.y + div(i.y, s) > last_line and inner.y + div(i.y + i.h + s - 1, s) <= fy + fh,
+           "behaviour #{i.line.text} outside #{id}"
+
+    l = i.line
+    assert l.x >= @pad and l.x + l.width <= i.w - @pad and l.y + @lh <= i.h - @pad
   end
 
   # Boxes with their ports.

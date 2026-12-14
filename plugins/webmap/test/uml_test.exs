@@ -409,7 +409,7 @@ defmodule SdmWebmap.UmlTest do
     bean_b = bean.(b)
 
     endpoint =
-      public(Element.new("http_endpoint", "s", "GET /x", name: "GET /x", parent: artifact.id))
+      public(Element.new("operation", "s", "http - GET /x", name: "GET /x", parent: artifact.id))
 
     links = [
       Link.new("represents", bean_a.id, a.id),

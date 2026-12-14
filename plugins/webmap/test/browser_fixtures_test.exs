@@ -247,7 +247,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
     handler = fixture_method(controller, "importAll()", "public")
 
     endpoint =
-      Element.new("http_endpoint", "app", "POST /import",
+      Element.new("operation", "app", "http - POST /import",
         name: "POST /import",
         parent: artifact.id
       )
