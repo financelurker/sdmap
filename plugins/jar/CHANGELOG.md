@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `property` attribute on methods that are plain getters or setters of
+  a field of their own class, including the accessors of record
+  components (see the specification).
 - EARs (layout `ear`): an archive with `META-INF/application.xml`, or with
   a `.war` at its top level and no `BOOT-INF/classes/` or
   `WEB-INF/classes/`. Its modules (`.war`, `.jar` and `.rar` at its top

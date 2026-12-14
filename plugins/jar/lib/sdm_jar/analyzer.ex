@@ -549,10 +549,17 @@ defmodule SdmJar.Analyzer do
             if(Enum.all?(method.parameter_annotations, &(&1 == [])),
               do: nil,
               else: method.parameter_annotations
-            )
+            ),
+          "property" => property(method.property)
         })
     )
   end
+
+  # A plain getter or setter of a field of its own class (see
+  # SdmJavaArchive.ClassFile).
+  defp property({:read, field}), do: %{"name" => field, "access" => "read"}
+  defp property({:write, field}), do: %{"name" => field, "access" => "write"}
+  defp property(nil), do: nil
 
   defp method_name(_class, "<clinit>", _params), do: "static initializer"
 
