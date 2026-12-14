@@ -121,6 +121,85 @@ defmodule SdmSpring.AnalyzerTest do
            )
   end
 
+  # The sample app with its configuration files replaced by `config`.
+  defp with_config(config) do
+    {:ok, files} = :zip.unzip(fixture(), [:memory])
+
+    kept =
+      Enum.reject(files, fn {name, _} ->
+        name |> List.to_string() |> String.starts_with?("BOOT-INF/classes/application")
+      end)
+
+    added = for {path, content} <- config, do: {~c"BOOT-INF/classes/" ++ ~c"#{path}", content}
+    {:ok, {_, jar}} = :zip.create(~c"app.jar", kept ++ added, [:memory])
+    jar
+  end
+
+  test "names its endpoints' namespace after the application, per profile" do
+    jar =
+      with_config([
+        {"application.properties",
+         "spring.application.name=${app.name:petshop}\nspring.datasource.password=pw-1234\n"},
+        {"application-prod.yml", "app:\n  name: shop-prod\n"},
+        {"config/application-test.properties", "app.name=petshop\n"}
+      ])
+
+    c = analyze(input(jar))
+    ping = for e <- c.elements, e.name == "GET /api/ping", do: e
+
+    assert Enum.map(ping, & &1.key) |> Enum.sort() == [
+             "http petshop GET /api/ping",
+             "http shop-prod GET /api/ping"
+           ]
+
+    default = Enum.find(ping, &(&1.attributes["contract"]["namespace"] == "petshop"))
+
+    assert default.attributes["resolved_from"] == [
+             %{
+               "part" => "namespace",
+               "key" => "spring.application.name",
+               "file" => "BOOT-INF/classes/application.properties",
+               "profile" => "default"
+             }
+           ]
+
+    prod = Enum.find(ping, &(&1.attributes["contract"]["namespace"] == "shop-prod"))
+
+    assert prod.attributes["resolved_from"] == [
+             %{
+               "part" => "namespace",
+               "key" => "app.name",
+               "file" => "BOOT-INF/classes/application-prod.yml",
+               "profile" => "prod"
+             },
+             %{
+               "part" => "namespace",
+               "key" => "spring.application.name",
+               "file" => "BOOT-INF/classes/application.properties",
+               "profile" => "default"
+             }
+           ]
+
+    # Each handler exposes the operation in every namespace.
+    for op <- ping, do: assert([%{type: "exposes"}] = Enum.filter(c.links, &(&1.to == op.id)))
+    refute canonical(c) =~ "pw-1234"
+  end
+
+  test "never takes a namespace from a secret key" do
+    jar =
+      with_config([
+        {"application.yml",
+         "spring:\n  application:\n    name: ${spring.datasource.password}\n" <>
+           "  datasource:\n    password: hunter2\n"}
+      ])
+
+    c = analyze(input(jar))
+    ping = Enum.find(c.elements, &(&1.name == "GET /api/ping"))
+    assert ping.attributes["contract"]["namespace"] == nil
+    refute Map.has_key?(ping.attributes, "resolved_from")
+    refute canonical(c) =~ "hunter2"
+  end
+
   test "records configuration keys, never values" do
     c = analyze(input())
 

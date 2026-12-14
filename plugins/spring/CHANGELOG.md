@@ -25,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The artifact's own HTTP operations get their namespace from
+  `spring.application.name`, read from `application*.properties` and
+  `.yml` (classpath root and `config/`, profiles from file names and YAML
+  documents) by the specification's rules for configuration values:
+  values of secret keys are never used and no value is recorded; the
+  operation records where its namespace came from in `resolved_from`. A
+  name that differs between profiles gives one operation per name.
+- `SdmSpring.Yaml.entries/1` reads the scalar values of a YAML file along
+  with its keys.
+
 - Functional routes of Spring MVC and WebFlux, as a heuristic: in methods
   returning a `RouterFunction`, `route(GET("/path"), handler::method)`,
   `.andRoute(...)` and the builder's `GET("/path", handler::method)` give

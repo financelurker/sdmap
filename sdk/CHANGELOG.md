@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional analyzer callback `runs_after/0`: analyzers that should run
+  before this one if they run at all, without being required.
+
 - Initial project skeleton.
 - Plugin behaviours 0.1.0 (draft): `SdmSdk.Connector`, `SdmSdk.Analyzer` and
   `SdmSdk.Output`, with the data structs `SdmSdk.Element`, `SdmSdk.Link`,

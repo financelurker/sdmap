@@ -37,18 +37,20 @@ defmodule SdmJavaArchive.Properties do
   """
   @spec keys(binary()) :: [String.t()]
   def keys(content) do
-    text =
-      if String.valid?(content),
-        do: content,
-        else: :unicode.characters_to_binary(content, :latin1)
-
-    text
+    content
+    |> text_of()
     |> String.split(~r/\r\n|\r|\n/)
     |> logical_lines([])
     |> Enum.map(&key/1)
     |> Enum.reject(&(&1 == ""))
     |> Enum.uniq()
     |> Enum.sort()
+  end
+
+  defp text_of(content) do
+    if String.valid?(content),
+      do: content,
+      else: :unicode.characters_to_binary(content, :latin1)
   end
 
   defp logical_lines([], acc), do: Enum.reverse(acc)
@@ -85,37 +87,75 @@ defmodule SdmJavaArchive.Properties do
   end
 
   @hex ~c"0123456789abcdefABCDEF"
+  @separators [?=, ?:, ?\s, ?\t, ?\f]
 
-  defp key(line), do: key(line, [])
+  defp key(line), do: line |> text(true, []) |> elem(0)
 
-  defp key(<<>>, acc), do: IO.iodata_to_binary(Enum.reverse(acc))
-  defp key(<<c, _::binary>>, acc) when c in [?=, ?:, ?\s, ?\t, ?\f], do: key(<<>>, acc)
+  # The text up to the first unescaped separator (if `stop`), with escapes
+  # resolved, and the rest of the line from that separator.
+  defp text(<<>>, _stop, acc), do: {IO.iodata_to_binary(Enum.reverse(acc)), ""}
+
+  defp text(<<c, _::binary>> = rest, true, acc) when c in @separators,
+    do: {IO.iodata_to_binary(Enum.reverse(acc)), rest}
 
   # Only four ASCII hex digits make a `\\uXXXX` escape; anything else after
   # `\\u` is malformed (Java rejects it) and is dropped together with the
   # `\\u`, without splitting a multi-byte character.
-  defp key(<<?\\, ?u, a, b, c, d, rest::binary>>, acc)
+  defp text(<<?\\, ?u, a, b, c, d, rest::binary>>, stop, acc)
        when a in @hex and b in @hex and c in @hex and d in @hex do
     case String.to_integer(<<a, b, c, d>>, 16) do
-      cp when cp in 0..0xD7FF or cp in 0xE000..0xFFFF -> key(rest, [<<cp::utf8>> | acc])
-      _ -> key(rest, acc)
+      cp when cp in 0..0xD7FF or cp in 0xE000..0xFFFF -> text(rest, stop, [<<cp::utf8>> | acc])
+      _ -> text(rest, stop, acc)
     end
   end
 
-  defp key(<<?\\, ?u, rest::binary>>, acc), do: key(rest, acc)
+  defp text(<<?\\, ?u, rest::binary>>, stop, acc), do: text(rest, stop, acc)
 
-  defp key(<<?\\, c::utf8, rest::binary>>, acc), do: key(rest, [unescape(c) | acc])
-  defp key(<<?\\>>, acc), do: key(<<>>, acc)
-  defp key(<<c::utf8, rest::binary>>, acc), do: key(rest, [<<c::utf8>> | acc])
+  defp text(<<?\\, c::utf8, rest::binary>>, stop, acc),
+    do: text(rest, stop, [unescape(c) | acc])
+
+  defp text(<<?\\>>, stop, acc), do: text(<<>>, stop, acc)
+  defp text(<<c::utf8, rest::binary>>, stop, acc), do: text(rest, stop, [<<c::utf8>> | acc])
   # Not reachable for text from `keys/1`, which is valid UTF-8; kept so that
   # no byte sequence can stop the reader.
-  defp key(<<_, rest::binary>>, acc), do: key(rest, acc)
+  defp text(<<_, rest::binary>>, stop, acc), do: text(rest, stop, acc)
+
+  # `key = value`, `key: value` or `key value`: blanks, then at most one
+  # `=` or `:`, then blanks separate the key from the value.
+  defp entry(line) do
+    {key, rest} = text(line, true, [])
+    rest = String.replace(rest, ~r/\A[ \t\f]*[=:]?[ \t\f]*/, "", global: false)
+    {value, ""} = text(rest, false, [])
+    {key, value}
+  end
 
   defp unescape(?t), do: "\t"
   defp unescape(?n), do: "\n"
   defp unescape(?r), do: "\r"
   defp unescape(?f), do: "\f"
   defp unescape(c), do: <<c::utf8>>
+
+  @doc ~S"""
+  Returns the entries of a `.properties` file as `{key, value}` pairs, in
+  the order of the file, read by the same rules as `keys/1`. A key may
+  occur more than once; `java.util.Properties` keeps the last value.
+
+  Values may hold secrets. Callers MUST NOT record them; the
+  specification says what may be derived from them (configuration
+  values, in its data model).
+
+      iex> SdmJavaArchive.Properties.entries("a = 1\nb:x=y\nc\n")
+      [{"a", "1"}, {"b", "x=y"}, {"c", ""}]
+  """
+  @spec entries(binary()) :: [{String.t(), String.t()}]
+  def entries(content) do
+    content
+    |> text_of()
+    |> String.split(~r/\r\n|\r|\n/)
+    |> logical_lines([])
+    |> Enum.map(&entry/1)
+    |> Enum.reject(&(elem(&1, 0) == ""))
+  end
 
   @doc "Parses the main section of a JAR manifest."
   @spec parse_manifest(binary()) :: %{String.t() => String.t()}
