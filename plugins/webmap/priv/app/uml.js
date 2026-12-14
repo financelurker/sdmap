@@ -492,6 +492,7 @@
     positions = {};
     drawnBoxes = 0;
     drawnEdges = 0;
+    flowNodes = 0;
     var s = size();
     var w = s.w / cam.k, h = s.h / cam.k;
     var view = { x: cam.x - w * OVERSCAN, y: cam.y - h * OVERSCAN, w: w * (1 + 2 * OVERSCAN), h: h * (1 + 2 * OVERSCAN) };
@@ -788,6 +789,13 @@
   // A flow is drawn once its area is FLOW_PX wide on screen; its text, as
   // all text, once it is readable.
   var FLOW_PX = 60;
+  // A flow is drawn only once a step of it is FLOW_ROW_PX high on screen:
+  // a long flow in a small box would be hundreds of lines of a pixel. And
+  // a redraw makes at most FLOW_MAX_NODES elements of flows: zoomed into a
+  // long flow, each ref frame on screen draws the flow of its method.
+  var FLOW_ROW_PX = 8;
+  var FLOW_MAX_NODES = 6000;
+  var flowNodes = 0;
   var FLOW_SECTION = 22;
   var FLOW_MAX = 200;
   // How deep calls of a bean's own helpers are followed, and refs are
@@ -836,29 +844,37 @@
   // `starts` ([method, class, bean]): its lanes (lifeline numbers, after
   // the caller) and steps. `behaviours` holds the bean's own behaviours.
   function flowModel(starts, own, behaviours) {
-    var lanes = [own], steps = [], more = 0, complete = true;
+    var lanes = [own], steps = [], more = false, complete = true;
+    // Each helper is followed into once, and the walk stops once the flow
+    // is full: helpers that call each other must not make it exponential.
+    var followed = {}, known = {};
     var lane = function (b) { if (lanes.indexOf(b) < 0) lanes.push(b); return b; };
-    var push = function (s) { if (steps.length < FLOW_MAX) steps.push(s); else more++; };
-    function follow(method, depth, seen) {
-      var calls = callsFor(method);
-      if (calls === null) { complete = false; return; }
-      calls.forEach(function (c) {
+    var full = function () { return steps.length >= FLOW_MAX; };
+    var push = function (s) { if (full()) more = true; else steps.push(s); };
+    var calls = function (n) { if (!known.hasOwnProperty(n)) known[n] = callsFor(n); return known[n]; };
+    function follow(method, depth) {
+      var list = calls(method);
+      if (list === null) { complete = false; return; }
+      for (var i = 0; i < list.length && !more; i++) {
+        var c = list[i];
         if (typeof c[0] === "string") {
           if (has(c[3])) push({ kind: c[0], to: lane(c[3]), text: c[1] });
           else push({ kind: c[0], to: own, text: (nameFor(c[2]) || "?") + "." + c[1] });
-          return;
+          continue;
         }
-        if (!has(c[2])) return;
+        if (!has(c[2])) continue;
         if (c[2] === own && !behaviours[c[0]]) {
-          if (depth < FLOW_INLINE_DEPTH && seen.indexOf(c[0]) < 0) follow(c[0], depth + 1, seen.concat([c[0]]));
-          return;
+          if (depth < FLOW_INLINE_DEPTH && !followed[c[0]]) { followed[c[0]] = true; follow(c[0], depth + 1); }
+          continue;
         }
         push({ kind: "ref", to: lane(c[2]), method: c[0] });
-      });
+      }
     }
     starts.forEach(function (st) {
+      if (more) return;
       push({ kind: "call", to: own, method: st[0] });
-      follow(st[0], 0, [st[0]]);
+      followed[st[0]] = true;
+      follow(st[0], 0);
     });
     return { lanes: lanes, steps: steps, more: more, complete: complete };
   }
@@ -909,6 +925,7 @@
     var x0 = area[0] + (area[2] - z.w * fs) / 2, y0 = area[1];
     var k = unit * fs;
     var px = k * cam.k;
+    if (z.row * px < FLOW_ROW_PX || flowNodes >= FLOW_MAX_NODES) return;
     var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "flow" }, parent);
     var showText = metrics.font_size * px >= TEXT_PX;
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
@@ -927,6 +944,7 @@
       if (z.sections > 1 && showText) {
         setText(el("text", { x: ox, y: f, "class": "line flow-section" }, g), "Section " + (s + 1) + "/" + z.sections);
       }
+      flowNodes += 3 * names.length;
       names.forEach(function (l, i) {
         var c = cx(i, ox);
         el("rect", { x: c - z.lw / 2 + p, y: top, width: z.lw - 2 * p, height: z.head - p, "class": "flow-head" }, g);
@@ -939,7 +957,8 @@
       var part = m.steps.slice(s * FLOW_SECTION, (s + 1) * FLOW_SECTION);
       part.forEach(function (st, i) {
         var y = top + z.head + lh + i * z.row;
-        if (!visible(ox, y - z.row / 2, z.laneW, z.row)) return;
+        if (!visible(ox, y - z.row / 2, z.laneW, z.row) || flowNodes >= FLOW_MAX_NODES) return;
+        flowNodes += 3;
         var from = st.kind === "call" ? 0 : 1;
         var to = names.indexOf(st.to);
         var xa = cx(from, ox), xb = cx(to, ox);
@@ -960,7 +979,7 @@
       });
       if (m.more && s === z.sections - 1 && showText) {
         setText(el("text", { x: ox + p, y: top + z.head + lh + part.length * z.row, "class": "line flow-more" }, g),
-          "… " + m.more + " more calls");
+          "… more calls not shown");
       }
     }
   }
@@ -987,7 +1006,9 @@
     if (depth >= FLOW_REF_DEPTH || area[2] * unit * cam.k < FLOW_PX) return;
     var calls = callsFor(st.method);
     if (calls === null) { fetchFlowCalls(st.method); return; }
-    var inner = flowModel([[st.method, null, st.to]], st.to, {});
+    var key = "ref:" + st.to + ":" + st.method, c = flowCache[key];
+    var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, null, st.to]], st.to, {});
+    flowCache[key] = { version: flowVersion, model: inner };
     if (!inner.steps.length) return;
     drawFlow(inner, g, area, unit, at, view, depth + 1);
   }
@@ -1016,7 +1037,7 @@
       var e = elementOf(n);
       callsOf[n] = e && e.calls ? e.calls : [];
       delete fetching[n];
-      flowVersion++;
+      flowVersion++; flowCache = {};
       dirty = true;
       refresh();
     });
@@ -1307,7 +1328,7 @@
     if (!diagrams[h]) diagramCount++;
     diagrams[h] = { data: d, used: frame };
     if (d.names) for (var k in d.names) knownNames[k] = d.names[k];
-    flowVersion++;
+    flowVersion++; flowCache = {};
     evict();
     if (keep()) renderPanel();
   }
@@ -1859,7 +1880,7 @@
       var found = elementOf(n);
       callsOf[n] = found && found.calls ? found.calls : [];
       delete fetching[n];
-      flowVersion++;
+      flowVersion++; flowCache = {};
       dirty = true;
       refresh();
       if (seq) renderPanel();
@@ -2149,7 +2170,7 @@
     var waiters = searchWaiters;
     searchWaiters = [];
     waiters.forEach(function (f) { f(); });
-    flowVersion++;
+    flowVersion++; flowCache = {};
     dirty = true;
     refresh();
     runSearch();

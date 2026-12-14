@@ -56,7 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   small inside it; the bean's private helpers are followed into; a plain
   getter or setter is a mark of the state it reads (◇) or writes (◆). A
   flow longer than 22 steps goes on in sections side by side, and one of
-  more than 200 steps ends with the number of calls left out. Showing the
+  more than 200 steps ends with a note that more calls are left out. A
+  flow is drawn once a step of it is 8 px high on screen, and a redraw
+  makes at most 6,000 elements of flows. Showing the
   java level of a bean hides its behaviours. A search hit or link to a
   behaviour flies to its box.
 - A bean's state compartment (its properties from getters and setters) is
