@@ -80,7 +80,9 @@ defmodule SdmUml.TestHelper do
       )
 
     gen all(
-          names <- StreamData.uniq_list_of(name, min_length: 8, max_length: 20),
+          # Small generation sizes repeat names often; the default of 10 tries can run out
+          # before eight distinct names exist.
+          names <- StreamData.uniq_list_of(name, min_length: 8, max_length: 20, max_tries: 1_000),
           picks <-
             StreamData.list_of(
               StreamData.tuple({StreamData.integer(0..100), StreamData.integer(0..100)}),
