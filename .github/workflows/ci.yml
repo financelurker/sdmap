@@ -100,6 +100,18 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
+      # The cache of the plugins/webmap job above (same paths and key), so
+      # the maps are built without compiling webmap and its siblings anew.
+      # Restore only: that job saves it, with the Dialyzer PLT this job lacks.
+      # An older entry is good enough here, Mix recompiles what changed.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            plugins/webmap/deps
+            plugins/webmap/_build
+            plugins/webmap/priv/plts
+          key: plugins/webmap-${{ hashFiles('.tool-versions', 'plugins/webmap/mix.lock', '*/mix.exs', '*/lib/**', '*/priv/**', '*/*/mix.exs', '*/*/lib/**', '*/*/priv/**') }}
+          restore-keys: plugins/webmap-
       # The sample app, a map with hostile names and a map of 20,000 classes.
       - name: Build the test maps
         working-directory: plugins/webmap
@@ -109,9 +121,9 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: plugins/webmap/test/browser/package-lock.json
-      - name: Install Playwright and ${{ matrix.name }}
-        working-directory: plugins/webmap/test/browser
-        run: npm ci --ignore-scripts && npx playwright install --with-deps ${{ matrix.engine }}
+      - uses: ./.github/actions/playwright
+        with:
+          engine: ${{ matrix.engine }}
       - name: Open the maps in ${{ matrix.name }}
         working-directory: plugins/webmap/test/browser
         run: SDM_BROWSER_ENGINES=${{ matrix.engine }} SDM_BROWSER_MAPS="$RUNNER_TEMP/maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/screenshots" npx playwright test
@@ -175,13 +187,14 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: plugins/webmap/test/browser/package-lock.json
+      - uses: ./.github/actions/playwright
+        with:
+          engine: chromium
       - name: Open the petclinic map in Chromium
         run: |
           mkdir -p "$RUNNER_TEMP/petclinic-maps"
           cp -R petclinic-sdm/sdm/map "$RUNNER_TEMP/petclinic-maps/petclinic"
           cd plugins/webmap/test/browser
-          npm ci --ignore-scripts
-          npx playwright install --with-deps chromium
           SDM_BROWSER_ENGINES=chromium SDM_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
