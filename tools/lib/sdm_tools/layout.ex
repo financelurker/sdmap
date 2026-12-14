@@ -9,6 +9,8 @@ defmodule SdmTools.Layout do
 
     * `spec/`: Apache-2.0 for schemas and code, CC-BY-4.0 for Markdown text
     * `sdk/`: Apache-2.0
+    * `agents/`: Apache-2.0 (the agent skill and `AGENTS.md` snippet,
+      which users copy into their own repositories)
     * everything else (`core/`, `cli/`, `plugins/`, `libs/`, `tools/`,
       repository root): AGPL-3.0-only
 
@@ -61,6 +63,7 @@ defmodule SdmTools.Layout do
   end
 
   def expected_license("sdk/" <> _), do: "Apache-2.0"
+  def expected_license("agents/" <> _), do: "Apache-2.0"
   def expected_license(_path), do: "AGPL-3.0-only"
 
   @doc """

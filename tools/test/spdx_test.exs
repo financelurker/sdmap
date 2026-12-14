@@ -28,6 +28,7 @@ defmodule SdmTools.SpdxTest do
       files = [
         {"core/lib/a.ex", header("AGPL-3.0-only")},
         {"sdk/lib/a.ex", header("Apache-2.0")},
+        {"agents/README.md", "<!--\nSPDX-License-Identifier: Apache-2.0\n-->"},
         {"spec/lib/a.ex", header("Apache-2.0")},
         {"spec/README.md", "<!--\nSPDX-License-Identifier: CC-BY-4.0\n-->"},
         {"plugins/git/lib/a.ex", header("AGPL-3.0-only")},
