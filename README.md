@@ -80,6 +80,18 @@ sdm build     # writes sdm/map/index.html; open it in a browser
 
 or both in one go with `sdm run`.
 
+The build keeps what it found in a cache, `sdm/cache` (set another folder
+with `"cache"` in `sdm.json`). As long as the snapshot, the configuration
+and SDM stay the same, the next `sdm build` or `sdm run` skips the analysis
+of the JARs and only renders the outputs; the result is the same.
+`--no-cache` analyzes again in any case. The cache holds the whole map,
+unfiltered, so treat it like the snapshot: it ignores itself in Git
+(through its own `.gitignore`) and must not be published.
+
+`sdm clean` removes the outputs, the cache and the snapshot, so that the
+project folder is as before the first run. It removes only what SDM wrote,
+never your sources.
+
 To get the UML diagrams as [Mermaid](https://mermaid.js.org) text as well,
 for example to keep them next to the code, where GitHub and GitLab draw
 them, add a second output:

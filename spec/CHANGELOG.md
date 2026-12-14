@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Configuration: optional `cache`, the directory of the map cache (default
+  `sdm/cache`); it must not contain or be contained in the snapshot path or
+  an output path.
+
 - Identity and realization: `represents` says that an element is the same
   thing as another one at a higher level; `exposes`, `listens`, `requests`
   and `schedules` say that a method realizes a contract (an endpoint, a

@@ -44,7 +44,10 @@ denied".
 sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
 sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
 sdm run     [--config FILE] [--verbose]   acquire, then build
-sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose]
+                                          (build and run: [--no-cache])
+sdm clean   [--config FILE]               remove the outputs, the map cache and
+                                          the snapshot
+sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose] [--no-cache]
                                           print the Mermaid sequence diagram of an
                                           entry point (endpoint, job) or a method
 sdm diagnose map [--config FILE] [--output PATH] [--seed N]... [--steps N]
@@ -66,6 +69,24 @@ reads only the snapshot. If acquire does nothing (exit code 2), the build
 does not run. If single sources fail, the build runs with their previous
 snapshot entries and the errors are reported. `run` exits with the higher
 exit code of the two steps.
+
+`build`, `run` and `diagram sequence` keep what the analyzers found in the
+map cache (`cache` in the configuration, default `sdm/cache`) and reuse it
+while the snapshot, the configuration and SDM itself are unchanged: then
+the JARs are not analyzed again, and the result is the same. A refreshed
+acquire of an unchanged JAR keeps the cache valid, because only the
+retrieval time changes. `--no-cache` analyzes in any case and replaces the
+cached map. With `--verbose`, the log says whether the cache was used and
+how long each analyzer took. A cache file that cannot be used is reported
+as warning `[invalid_cache]` and the JARs are analyzed again.
+
+`clean` removes what SDM wrote: every output directory that carries SDM's
+marker file `.sdm-output` (one without it is reported as `[not_removed]`
+and kept, exit code 1), the cache's own files, and the snapshot's manifest
+and blobs, including those of `frozen` sources, which the next acquire then
+reads anew. Folders that become empty are
+removed up to the folder of the configuration; the sources themselves are
+never touched. It prints what it removed.
 
 `diagram sequence` builds the map from the snapshot like `build`, offline,
 writes no outputs, and prints the Mermaid sequence diagram of one entry point

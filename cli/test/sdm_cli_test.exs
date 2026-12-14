@@ -239,6 +239,76 @@ defmodule SdmCliTest do
     assert tree(Path.join(dir, "sdm")) == first
   end
 
+  test "a build from the map cache gives the same output as an analysis", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    {0, _, _} = run(["acquire", "--config", config])
+    {0, _, ""} = run(["build", "--config", config, "--no-cache"])
+    outputs = for out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdm/" <> out))
+
+    {0, sequence, ""} =
+      run([
+        "diagram",
+        "sequence",
+        "GET /api/ping",
+        "--config",
+        config,
+        "--max-visibility",
+        "internal"
+      ])
+
+    # Without the JAR in the snapshot, only the cache can give the same map.
+    File.rm_rf!(Path.join(dir, "sdm/snapshot/blobs"))
+    assert {0, _, ""} = run(["build", "--config", config])
+    assert for(out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdm/" <> out))) == outputs
+
+    assert {0, ^sequence, ""} =
+             run([
+               "diagram",
+               "sequence",
+               "GET /api/ping",
+               "--config",
+               config,
+               "--max-visibility",
+               "internal"
+             ])
+
+    assert {1, _, err} = run(["build", "--config", config, "--no-cache"])
+    assert err =~ "error:"
+    assert {2, _, err} = run(["acquire", "--no-cache", "--config", config])
+    assert err =~ "unknown option --no-cache"
+  end
+
+  test "clean removes the outputs, the cache and the snapshot, nothing else", %{
+    tmp_dir: dir
+  } do
+    config = setup_project(dir)
+    File.mkdir_p!(Path.join(dir, "sdm/notes"))
+    {0, _, _} = run(["run", "--config", config])
+
+    assert {0, out, ""} = run(["clean", "--config", config])
+    assert out == "removed sdm/cache, sdm/json, sdm/map, sdm/mermaid, sdm/snapshot\n"
+    assert File.ls!(Path.join(dir, "sdm")) == ["notes"]
+    assert File.exists?(Path.join(dir, "app.jar"))
+    assert {0, "nothing to remove\n", ""} = run(["clean", "--config", config])
+
+    File.rmdir!(Path.join(dir, "sdm/notes"))
+    {0, _, _} = run(["run", "--config", config])
+    {0, _, ""} = run(["clean", "--config", config])
+    refute File.exists?(Path.join(dir, "sdm"))
+    assert {2, _, err} = run(["clean", "--snapshot", "--config", config])
+    assert err =~ "unknown option --snapshot"
+  end
+
+  test "clean keeps an output directory that SDM did not create", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    File.mkdir_p!(Path.join(dir, "sdm/json"))
+    File.write!(Path.join(dir, "sdm/json/mine.txt"), "keep")
+    assert {1, out, err} = run(["clean", "--config", config])
+    assert out == "nothing to remove\n"
+    assert err =~ "[not_removed]"
+    assert File.read!(Path.join(dir, "sdm/json/mine.txt")) == "keep"
+  end
+
   test "run acquires and builds the sample app in one go", %{tmp_dir: dir} do
     config = setup_project(dir)
     assert {0, out, ""} = run(["run", "--config", config])

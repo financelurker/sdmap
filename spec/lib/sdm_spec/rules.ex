@@ -36,6 +36,8 @@ defmodule SdmSpec.Rules do
       `max_visibility` name one of `visibility.levels`.
     * No output path equals the snapshot path or contains it, and the
       snapshot path does not contain an output path.
+    * The same holds between the `cache` path, if given, and the snapshot
+      path and every output path.
 
   Sorting compares strings by their UTF-8 bytes.
   """
@@ -103,10 +105,19 @@ defmodule SdmSpec.Rules do
           not level?.(level),
           do: {path, "must be one of the visibility levels"}
 
+    cache = Map.get(doc, "cache")
+
     path_errors =
-      for {o, i} <- Enum.with_index(outputs),
-          overlap?(o["path"], doc["snapshot"]),
-          do: {"/outputs/#{i}/path", "must not overlap the snapshot path"}
+      for(
+        {o, i} <- Enum.with_index(outputs),
+        {other, name} <- [{doc["snapshot"], "snapshot"}, {cache, "cache"}],
+        other && overlap?(o["path"], other),
+        do: {"/outputs/#{i}/path", "must not overlap the #{name} path"}
+      ) ++
+        if(cache && overlap?(cache, doc["snapshot"]),
+          do: [{"/cache", "must not overlap the snapshot path"}],
+          else: []
+        )
 
     unique(sources, "/sources", "id") ++
       unique(Map.get(doc, "analyzers", []), "/analyzers", "type") ++

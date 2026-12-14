@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Map cache (`SdmCore.MapCache`): the build keeps what the analyzers found
+  in the configured `cache` directory (default `sdm/cache`), keyed by a
+  digest of the snapshot without retrieval times, the configuration the
+  analysis depends on and the MD5 of SDM's analyzing code. A build of an
+  unchanged snapshot then skips the analysis and gives the same result. An
+  unusable cache file is reported as warning `invalid_cache` and the
+  snapshot analyzed again; a cache that cannot be written as warning
+  `cache_not_written`. `SdmCore.build/3`, `SdmCore.build_map/3`,
+  `SdmCore.Build.run/3` and `SdmCore.Build.map/3` take `cache: false` to
+  analyze in any case. The log (level info) names the time of each
+  analyzer and of the whole analysis.
+- `SdmCore.clean/1` (`SdmCore.Clean`): removes the output directories that
+  carry SDM's marker, the map cache's own files and the snapshot's manifest
+  and blobs; an output directory
+  SDM did not create is reported as `not_removed` and kept.
+
 - Views: outputs get the configured `views`, or the default views
   `augmented` (all abstractions, if the map has any) and `code`, with their
   layers and abstractions resolved (`SdmCore.Build.views/3`). A configured

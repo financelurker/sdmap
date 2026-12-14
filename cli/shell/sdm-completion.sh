@@ -14,13 +14,19 @@
 # until the first argument for the image build.
 
 # The commands of sdm; a test checks that they match the CLI.
-_SDM_COMMANDS="acquire build run diagram diagnose update version help"
+_SDM_COMMANDS="acquire build run clean diagram diagnose update version help"
 
-# The options of the commands that read a configuration.
+# The options of acquire.
 _SDM_OPTIONS="--config --verbose"
 
+# The options of build and run.
+_SDM_BUILD_OPTIONS="--config --verbose --no-cache"
+
+# The options of clean.
+_SDM_CLEAN_OPTIONS="--config"
+
 # The options of diagram sequence.
-_SDM_DIAGRAM_OPTIONS="--config --verbose --depth --max-visibility"
+_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --max-visibility"
 
 # The options of diagnose map.
 _SDM_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser"
@@ -51,7 +57,9 @@ _sdm_complete() {
     return
   elif [[ "$cur" == -* ]]; then
     case "$command" in
-      acquire | build | run | "") mapfile -t COMPREPLY < <(compgen -W "$_SDM_OPTIONS" -- "$cur") ;;
+      acquire | "") mapfile -t COMPREPLY < <(compgen -W "$_SDM_OPTIONS" -- "$cur") ;;
+      build | run) mapfile -t COMPREPLY < <(compgen -W "$_SDM_BUILD_OPTIONS" -- "$cur") ;;
+      clean) mapfile -t COMPREPLY < <(compgen -W "$_SDM_CLEAN_OPTIONS" -- "$cur") ;;
       diagram) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGRAM_OPTIONS" -- "$cur") ;;
       diagnose) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGNOSE_OPTIONS" -- "$cur") ;;
       update)

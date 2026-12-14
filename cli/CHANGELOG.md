@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `build`, `run` and `diagram sequence` reuse the map cache when the
+  snapshot, configuration and SDM are unchanged, so they no longer analyze
+  the same JARs again; `--no-cache` analyzes in any case. `--verbose` logs
+  whether the cache was used and how long each analyzer took.
+- `sdm clean`: removes the outputs, the map cache and the snapshot, only
+  what SDM wrote. With Bash completion.
+
 - `sdm diagnose map [--output PATH] [--seed N]... [--steps N] [--slowdown N]
   [--browser PATH]`: drives a headless Chromium, Chrome or Edge through the
   UML view of the built web map along repeatable random paths and prints
