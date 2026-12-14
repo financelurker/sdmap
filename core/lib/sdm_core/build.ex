@@ -31,6 +31,10 @@ defmodule SdmCore.Build do
   4. Each element gets the visibility level of its source, or the level the
      analyzer set on it if that is more restrictive. A level the
      configuration does not know counts as its most restrictive level.
+
+     Steps 2 to 4 are skipped if the map cache (`SdmCore.MapCache`) has
+     their result for the same snapshot, configuration and code; otherwise
+     their result is put into the cache. Either way the map is the same.
   5. The map is checked against the specification.
   6. Each output gets the map filtered to its `max_visibility`: an element
      is rendered if its level is not more restrictive, its parent is
@@ -43,7 +47,7 @@ defmodule SdmCore.Build do
 
   @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
-  alias SdmCore.{Config, Plugins, Snapshot, Writer}
+  alias SdmCore.{Config, MapCache, Plugins, Snapshot, Writer}
   alias SdmSdk.Analyzer.{Contribution, Input, SnapshotSource}
   alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
 
@@ -61,11 +65,14 @@ defmodule SdmCore.Build do
           diagnostics: [Diagnostic.t()]
         }
 
-  @doc "Runs the build."
-  @spec run(Config.t(), Plugins.t()) :: {:ok, report()} | {:error, [Diagnostic.t()]}
-  def run(config, plugins) do
+  @doc """
+  Runs the build. Option `cache: false` analyzes the snapshot even if the
+  map cache has it, and replaces the cached entry.
+  """
+  @spec run(Config.t(), Plugins.t(), keyword()) :: {:ok, report()} | {:error, [Diagnostic.t()]}
+  def run(config, plugins, opts \\ []) do
     with :ok <- Plugins.check(plugins, config, [:outputs]),
-         {:ok, built} <- map(config, plugins) do
+         {:ok, built} <- map(config, plugins, opts) do
       {written, output_diagnostics} =
         render_outputs(config, plugins, built.map, built.elements, built.links)
 
@@ -82,21 +89,79 @@ defmodule SdmCore.Build do
   @doc """
   Steps 1 to 5 of the build: the map, without rendering any output. For
   callers that need the map itself, such as a command that writes a single
-  diagram; the result is the same as in `run/2`.
+  diagram; the result is the same as in `run/3`. Takes the option `cache`
+  as `run/3` does.
   """
-  @spec map(Config.t(), Plugins.t()) :: {:ok, built()} | {:error, [Diagnostic.t()]}
-  def map(config, plugins) do
+  @spec map(Config.t(), Plugins.t(), keyword()) :: {:ok, built()} | {:error, [Diagnostic.t()]}
+  def map(config, plugins, opts \\ []) do
     with :ok <- Plugins.check(plugins, config, [:analyzers]),
          {:ok, manifest} <- manifest(config),
          {:ok, sources} <- snapshot_sources(config, manifest) do
-      read = reader(config.snapshot_dir, manifest)
-      {elements, links, analyzers, diagnostics} = analyze(config, plugins, sources, read)
-      elements = assign_visibility(elements, config)
-      map = map_document(config, manifest, analyzers, elements, links)
+      {analysis, cache_diagnostics} = analysis(config, plugins, manifest, sources, opts)
+      %{elements: elements, links: links} = analysis
+      map = map_document(config, manifest, analysis.analyzers, elements, links)
       :ok = check_map(map)
-      diagnostics = diagnostics ++ view_warnings(config, elements, links)
+
+      diagnostics =
+        cache_diagnostics ++ analysis.diagnostics ++ view_warnings(config, elements, links)
+
       {:ok, %{map: map, elements: elements, links: links, diagnostics: diagnostics}}
     end
+  end
+
+  ## Cache
+
+  # What the analyzers find, from the cache if it has it; otherwise analyzed
+  # and put into the cache. Also returns the cache's own warnings.
+  defp analysis(config, plugins, manifest, sources, opts) do
+    if is_nil(config.cache_dir),
+      do: {analyze_snapshot(config, plugins, manifest, sources), []},
+      else: cached_analysis(config, plugins, manifest, sources, opts)
+  end
+
+  defp cached_analysis(config, plugins, manifest, sources, opts) do
+    key = MapCache.key(config, manifest, plugins)
+
+    {fetched, warnings} =
+      if Keyword.get(opts, :cache, true),
+        do: fetch_cached(config.cache_dir, key),
+        else: {:miss, []}
+
+    case fetched do
+      {:ok, analysis} ->
+        Logger.info("map taken from the cache")
+        {analysis, warnings}
+
+      :miss ->
+        analysis = analyze_snapshot(config, plugins, manifest, sources)
+
+        case MapCache.put(config.cache_dir, key, analysis) do
+          :ok -> {analysis, warnings}
+          {:error, warning} -> {analysis, warnings ++ [warning]}
+        end
+    end
+  end
+
+  defp fetch_cached(dir, key) do
+    case MapCache.fetch(dir, key) do
+      {:ok, analysis} -> {{:ok, analysis}, []}
+      :miss -> {:miss, []}
+      {:error, warning} -> {:miss, [warning]}
+    end
+  end
+
+  defp analyze_snapshot(config, plugins, manifest, sources) do
+    started = System.monotonic_time(:millisecond)
+    read = reader(config.snapshot_dir, manifest)
+    {elements, links, analyzers, diagnostics} = analyze(config, plugins, sources, read)
+    Logger.info("analyzed the snapshot in #{System.monotonic_time(:millisecond) - started} ms")
+
+    %{
+      elements: assign_visibility(elements, config),
+      links: links,
+      analyzers: analyzers,
+      diagnostics: diagnostics
+    }
   end
 
   ## Snapshot
@@ -325,8 +390,14 @@ defmodule SdmCore.Build do
   defp run_analyzer(state, analyzer, module, sources, read, source_ids) do
     input = input(state, sources, read, analyzer.options)
     loc = location(analyzer)
+    started = System.monotonic_time(:millisecond)
+    result = call_analyzer(module, input, loc)
 
-    with {:ok, contribution} <- call_analyzer(module, input, loc),
+    Logger.info(
+      "analyzer #{analyzer.type} took #{System.monotonic_time(:millisecond) - started} ms"
+    )
+
+    with {:ok, contribution} <- result,
          {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc),
          {:ok, enriched} <- enrich(contribution.enrichments, state.elements, loc) do
       %{

@@ -43,6 +43,7 @@ must not start with `/` or contain `..` segments.
 |---|---|
 | `name` | The name of the map |
 | `snapshot` | The snapshot directory |
+| `cache` | Optional: the directory of the map cache, default `sdm/cache`. Implementations MAY keep what the analysis of a snapshot found there and reuse it while the snapshot, the configuration and the implementation are the same; the result MUST be the same as without it. The cache holds unfiltered content and is as confidential as the snapshot. |
 | `visibility.levels` | Visibility levels, from least to most restrictive |
 | `visibility.default` | The level of elements whose source sets none |
 | `sources` | What to acquire. `type` selects the connector, `options` are passed to it. `revision` is required in mode `pinned`. `visibility` is the level of the source's elements. |
@@ -56,7 +57,8 @@ Besides the schema, a configuration follows these rules:
 
 - source ids, analyzer types, output paths and view names are unique;
 - every visibility level named is one of `visibility.levels`;
-- output paths and the snapshot path do not contain each other.
+- output paths, the snapshot path and the cache path do not contain each
+  other.
 
 Validation reports each error with a JSON Pointer to the offending value.
 

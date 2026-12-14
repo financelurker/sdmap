@@ -40,7 +40,10 @@ defmodule SdmCompletionTest do
 
     assert complete("sdm r", dir) == ["run"]
     assert complete("sdm run --c", dir) == ["--config"]
-    assert complete("sdm build -", dir) == ["--config", "--verbose"]
+    assert complete("sdm build -", dir) == ["--config", "--no-cache", "--verbose"]
+    assert complete("sdm acquire -", dir) == ["--config", "--verbose"]
+    assert complete("sdm clean -", dir) == ["--config"]
+    assert complete("sdm cl", dir) == ["clean"]
     assert complete("sdm version -", dir) == []
     assert complete("sdm run --config ", dir) == ["conf", "sdm.json"]
     assert complete("sdm --verbose b", dir) == ["build"]
@@ -70,6 +73,7 @@ defmodule SdmCompletionTest do
              "--config",
              "--depth",
              "--max-visibility",
+             "--no-cache",
              "--verbose"
            ]
   end

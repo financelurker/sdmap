@@ -1,0 +1,199 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCore.MapCacheTest do
+  use ExUnit.Case, async: true
+
+  import SdmCore.TestHelper
+
+  alias SdmCore.{Config, MapCache, Plugins, Snapshot}
+
+  @moduletag :tmp_dir
+
+  defp acquired(dir, overrides \\ %{}) do
+    path = write_config(dir, overrides)
+    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
+    path
+  end
+
+  defp key(path) do
+    {:ok, config} = Config.load(path)
+    {:ok, manifest} = Snapshot.read_manifest(config.snapshot_dir)
+    MapCache.key(config, manifest, Plugins.new(plugins()))
+  end
+
+  defp cache_files(dir), do: dir |> Path.join("sdm/cache") |> File.ls!() |> Enum.sort()
+
+  test "a second build takes the analysis from the cache and gives the same output", %{
+    tmp_dir: dir
+  } do
+    path = acquired(dir)
+    assert {:ok, first} = SdmCore.build(path, plugins())
+    outputs = tree(Path.join(dir, "out"))
+    assert [".gitignore", "map-" <> _] = cache_files(dir)
+    assert File.read!(Path.join(dir, "sdm/cache/.gitignore")) == "*\n"
+
+    # Without the snapshot's blobs, only the cache can give the same map.
+    File.rm_rf!(Path.join(dir, "snapshot/blobs"))
+    assert {:ok, second} = SdmCore.build(path, plugins())
+    assert second.map == first.map
+    assert second.diagnostics == first.diagnostics
+    assert tree(Path.join(dir, "out")) == outputs
+
+    # cache: false analyzes again, which now fails to read the snapshot.
+    assert {:ok, third} = SdmCore.build(path, plugins(), cache: false)
+    assert Enum.any?(third.diagnostics, &(&1.severity == :error))
+  end
+
+  test "the cache file is canonical and the same for the same input", %{tmp_dir: dir} do
+    one = Path.join(dir, "one")
+    two = Path.join(dir, "two")
+
+    for d <- [one, two] do
+      File.mkdir_p!(d)
+      {:ok, _} = d |> acquired() |> SdmCore.build(plugins())
+    end
+
+    assert tree(Path.join(one, "sdm/cache")) == tree(Path.join(two, "sdm/cache"))
+  end
+
+  test "the key ignores retrieval times, the name, outputs and views", %{tmp_dir: dir} do
+    path = acquired(dir)
+    base = key(path)
+
+    {:ok, _} = SdmCore.acquire(path, plugins(), now: fn -> ~U[2027-01-01 00:00:00Z] end)
+    assert key(path) == base
+
+    write_config(dir, %{
+      "name" => "Other",
+      "outputs" => [%{"type" => "lines", "path" => "elsewhere", "max_visibility" => "public"}],
+      "views" => [%{"name" => "v"}]
+    })
+
+    assert key(path) == base
+  end
+
+  test "the key changes with the snapshot, the analyzers' options and visibility", %{
+    tmp_dir: dir
+  } do
+    path = acquired(dir)
+    base = key(path)
+
+    write_config(dir, %{
+      "analyzers" => [%{"type" => "dependent"}, %{"type" => "fake", "options" => %{"x" => 1}}]
+    })
+
+    assert key(path) != base
+
+    write_config(dir, %{
+      "sources" => [
+        %{
+          "id" => "b",
+          "type" => "fake",
+          "mode" => "refreshed",
+          "visibility" => "public",
+          "options" => %{"items" => %{"x.Y" => "x.Z", "x.Z" => ""}}
+        },
+        %{
+          "id" => "a",
+          "type" => "fake",
+          "mode" => "refreshed",
+          "visibility" => "confidential",
+          "options" => %{"items" => %{"p.Q" => ""}}
+        }
+      ]
+    })
+
+    assert key(path) != base
+
+    path = write_config(dir)
+    assert key(path) == base
+
+    path =
+      acquired(dir, %{
+        "sources" => [
+          %{
+            "id" => "a",
+            "type" => "fake",
+            "mode" => "refreshed",
+            "options" => %{"items" => %{"other" => ""}}
+          }
+        ]
+      })
+
+    assert key(path) != base
+  end
+
+  test "a broken, foreign or invalid cache file is reported and the snapshot analyzed again", %{
+    tmp_dir: dir
+  } do
+    path = acquired(dir)
+    {:ok, first} = SdmCore.build(path, plugins())
+    [_, file] = cache_files(dir)
+    file = Path.join(dir, "sdm/cache/" <> file)
+    valid = File.read!(file)
+    doc = JSON.decode!(valid)
+
+    broken = [
+      "not json",
+      String.slice(valid, 0, div(byte_size(valid), 2)),
+      JSON.encode!(%{doc | "format" => 99}),
+      JSON.encode!(%{doc | "key" => String.duplicate("0", 64)}),
+      JSON.encode!(%{doc | "elements" => Enum.reverse(doc["elements"])}),
+      JSON.encode!(%{doc | "elements" => [%{"id" => "x"}]}),
+      JSON.encode!(%{
+        doc
+        | "diagnostics" => [
+            %{
+              "severity" => "error",
+              "code" => "no_such_code_#{System.unique_integer([:positive])}",
+              "message" => "m",
+              "location" => %{}
+            }
+          ]
+      })
+    ]
+
+    for content <- broken do
+      File.write!(file, content)
+      assert {:ok, report} = SdmCore.build(path, plugins())
+      assert [%{code: :invalid_cache, severity: :warning} | rest] = report.diagnostics
+      assert rest == first.diagnostics
+      assert report.map == first.map
+      # The analysis replaced the file.
+      assert File.read!(file) == valid
+    end
+  end
+
+  test "a cache that cannot be written is reported and the build goes on", %{tmp_dir: dir} do
+    path = acquired(dir, %{"cache" => "blocked"})
+    File.write!(Path.join(dir, "blocked"), "a file, not a folder")
+    assert {:ok, report} = SdmCore.build(path, plugins())
+    assert Enum.any?(report.diagnostics, &(&1.code == :cache_not_written))
+    assert length(report.map["elements"]) == 8
+  end
+
+  test "only the latest cache entry is kept", %{tmp_dir: dir} do
+    path = acquired(dir)
+    {:ok, _} = SdmCore.build(path, plugins())
+    [_, old] = cache_files(dir)
+    File.write!(Path.join(dir, "sdm/cache/keep-me.txt"), "")
+
+    write_config(dir, %{
+      "analyzers" => [%{"type" => "dependent"}, %{"type" => "fake", "options" => %{"x" => 1}}]
+    })
+
+    {:ok, _} = SdmCore.build(path, plugins())
+    assert [".gitignore", "keep-me.txt", "map-" <> _ = new] = cache_files(dir)
+    assert new != old
+  end
+
+  test "the configured cache path must not overlap the snapshot or an output", %{tmp_dir: dir} do
+    path = write_config(dir, %{"cache" => "snapshot/cache"})
+    assert {:error, [%{code: :invalid_config} = d]} = Config.load(path)
+    assert d.location["pointer"] == "/cache"
+
+    path = write_config(dir, %{"cache" => "out"})
+    assert {:error, [_, _]} = Config.load(path)
+  end
+end

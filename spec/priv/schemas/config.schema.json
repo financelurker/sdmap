@@ -10,6 +10,7 @@
     "config_version": {"const": "0.1.0"},
     "name": {"type": "string", "minLength": 1},
     "snapshot": {"$ref": "#/$defs/relative_path"},
+    "cache": {"$ref": "#/$defs/relative_path"},
     "visibility": {
       "type": "object",
       "required": ["levels", "default"],

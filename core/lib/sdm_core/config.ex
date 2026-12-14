@@ -7,10 +7,14 @@ defmodule SdmCore.Config do
   `configuration.md`).
 
   Paths in the configuration are relative to the directory of the
-  configuration file; the loaded configuration holds them resolved.
+  configuration file; the loaded configuration holds them resolved. The map
+  cache is in `cache`, by default `sdm/cache`; a configuration built
+  without a `cache_dir` uses no cache.
   """
 
   alias SdmSdk.{Diagnostic, Source}
+
+  @default_cache "sdm/cache"
 
   @enforce_keys [
     :path,
@@ -24,7 +28,7 @@ defmodule SdmCore.Config do
     :outputs,
     :views
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [cache_dir: nil]
 
   @typedoc "A configured source, with the visibility level of its elements."
   @type source :: %{source: Source.t(), visibility: String.t(), pointer: String.t()}
@@ -58,6 +62,7 @@ defmodule SdmCore.Config do
           base_dir: Path.t(),
           name: String.t(),
           snapshot_dir: Path.t(),
+          cache_dir: Path.t() | nil,
           levels: [String.t()],
           default_visibility: String.t(),
           sources: [source()],
@@ -142,6 +147,7 @@ defmodule SdmCore.Config do
       base_dir: base_dir,
       name: doc["name"],
       snapshot_dir: Path.expand(doc["snapshot"], base_dir),
+      cache_dir: Path.expand(Map.get(doc, "cache", @default_cache), base_dir),
       levels: vis["levels"],
       default_visibility: vis["default"],
       sources: sources,

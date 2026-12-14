@@ -6,10 +6,11 @@ defmodule SdmCli do
   Command line interface of the Software Documentation Map (SDM).
 
       sdm acquire [--config FILE] [--verbose]
-      sdm build   [--config FILE] [--verbose]
-      sdm run     [--config FILE] [--verbose]
+      sdm build   [--config FILE] [--verbose] [--no-cache]
+      sdm run     [--config FILE] [--verbose] [--no-cache]
+      sdm clean   [--config FILE]
       sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]
-                  [--config FILE] [--verbose]
+                  [--config FILE] [--verbose] [--no-cache]
       sdm diagnose map [--config FILE] [--output PATH] [--seed N]...
                   [--steps N] [--slowdown N] [--browser PATH]
       sdm update
@@ -24,6 +25,18 @@ defmodule SdmCli do
   the build runs with their previous snapshot entries. The exit code of
   `run` is the higher one of the two steps. The configuration defaults to
   `sdm.json` in the current directory.
+
+  `build`, `run` and `diagram` take what the analyzers found from the map
+  cache (see `SdmCore.MapCache`) if the snapshot, the configuration and
+  SDM are the same as when it was written, and analyze otherwise.
+  `--no-cache` analyzes in any case and replaces the cached map. The
+  result is the same either way. `--verbose` logs whether the cache was
+  used and how long each analyzer took.
+
+  `clean` removes what SDM wrote for the project: the output directories
+  (only those with SDM's marker file), the map cache and the snapshot,
+  including the entries of frozen sources. It prints what it removed. The
+  sources themselves are never touched.
 
   `diagram sequence` builds the map from the snapshot like `build`,
   offline, but writes no outputs: it prints the Mermaid sequence diagram of
@@ -78,9 +91,14 @@ defmodule SdmCli do
   @usage """
   Usage:
     sdm acquire [--config FILE] [--verbose]   read the sources into the snapshot
-    sdm build   [--config FILE] [--verbose]   build the map and its outputs, offline
-    sdm run     [--config FILE] [--verbose]   acquire, then build
-    sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE] [--verbose]
+    sdm build   [--config FILE] [--verbose] [--no-cache]
+                                              build the map and its outputs, offline
+    sdm run     [--config FILE] [--verbose] [--no-cache]
+                                              acquire, then build
+    sdm clean   [--config FILE]               remove the outputs, the map cache and
+                                              the snapshot
+    sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL] [--config FILE]
+                     [--verbose] [--no-cache]
                                               print the Mermaid sequence diagram of an
                                               entry point (endpoint, job) or a method
     sdm diagnose map [--config FILE] [--output PATH] [--seed N]... [--steps N]
@@ -92,12 +110,13 @@ defmodule SdmCli do
     sdm version                               print the version
     sdm help                                  print this help
 
-  The configuration defaults to sdm.json in the current directory.
+  The configuration defaults to sdm.json in the current directory. build, run
+  and diagram reuse the map cache when nothing changed; --no-cache analyzes again.
   """
 
   @doc "The commands of the CLI, in the order of the usage text."
   @spec commands() :: [String.t()]
-  def commands, do: ~w(acquire build run diagram diagnose update version help)
+  def commands, do: ~w(acquire build run clean diagram diagnose update version help)
 
   @update_hint """
   sdm update does nothing in this installation. It is a command of the Bash
@@ -131,7 +150,7 @@ defmodule SdmCli do
 
       {:ok, command, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
-        command(command, Keyword.get(opts, :config, "sdm.json"))
+        command(command, opts)
 
       {:error, message} ->
         IO.puts(:stderr, "error: #{message}\n\n#{@usage}")
@@ -142,7 +161,13 @@ defmodule SdmCli do
   @max_depth 20
 
   defp parse(["diagram" | rest]) do
-    strict = [config: :string, verbose: :boolean, depth: :integer, max_visibility: :string]
+    strict = [
+      config: :string,
+      verbose: :boolean,
+      depth: :integer,
+      max_visibility: :string,
+      no_cache: :boolean
+    ]
 
     case OptionParser.parse(rest, strict: strict) do
       {_opts, _args, [{option, _} | _]} ->
@@ -188,14 +213,40 @@ defmodule SdmCli do
     end
   end
 
-  defp parse(args) do
-    case OptionParser.parse(args, strict: [config: :string, verbose: :boolean, help: :boolean]) do
-      {opts, [command], []} when command in ["acquire", "build", "run"] -> {:ok, command, opts}
-      {_opts, [command], []} when command in ["version", "help"] -> {:ok, command, []}
-      {_opts, ["update" | _], _invalid} -> {:ok, "update", []}
-      {_opts, [], []} -> {:ok, "help", []}
+  defp parse(["clean" | rest]) do
+    case OptionParser.parse(rest, strict: [config: :string]) do
+      {opts, [], []} -> {:ok, "clean", opts}
       {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
-      {_opts, [command | _], []} -> {:error, "unknown command or extra arguments: #{command}"}
+      {_opts, [arg | _], []} -> {:error, "clean takes no arguments: #{arg}"}
+    end
+  end
+
+  defp parse(args) do
+    strict = [config: :string, verbose: :boolean, help: :boolean, no_cache: :boolean]
+
+    case OptionParser.parse(args, strict: strict) do
+      {opts, ["acquire"], []} ->
+        if opts[:no_cache],
+          do: {:error, "unknown option --no-cache"},
+          else: {:ok, "acquire", opts}
+
+      {opts, [command], []} when command in ["build", "run"] ->
+        {:ok, command, opts}
+
+      {_opts, [command], []} when command in ["version", "help"] ->
+        {:ok, command, []}
+
+      {_opts, ["update" | _], _invalid} ->
+        {:ok, "update", []}
+
+      {_opts, [], []} ->
+        {:ok, "help", []}
+
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown option #{option}"}
+
+      {_opts, [command | _], []} ->
+        {:error, "unknown command or extra arguments: #{command}"}
     end
   end
 
@@ -217,30 +268,42 @@ defmodule SdmCli do
     end
   end
 
-  defp command("help", _config) do
+  defp command("help", _opts) do
     IO.write(@usage)
     0
   end
 
-  defp command("update", _config) do
+  defp command("update", _opts) do
     IO.write(:stderr, @update_hint)
     2
   end
 
-  defp command("version", _config) do
+  defp command("version", _opts) do
     IO.puts("sdm #{version()} (specification #{SdmSpec.version()}, SDK #{SdmSdk.version()})")
     0
   end
 
-  defp command("acquire", config), do: acquire(config)
-  defp command("build", config), do: build(config)
+  defp command("acquire", opts), do: acquire(config_path(opts))
+  defp command("build", opts), do: build(config_path(opts), opts)
 
-  defp command("run", config) do
-    case acquire(config) do
+  defp command("run", opts) do
+    case acquire(config_path(opts)) do
       2 -> 2
-      code -> max(code, build(config))
+      code -> max(code, build(config_path(opts), opts))
     end
   end
+
+  defp command("clean", opts) do
+    finish(SdmCore.clean(config_path(opts)), fn report ->
+      if report.removed == [],
+        do: "nothing to remove",
+        else: "removed " <> Enum.join(report.removed, ", ")
+    end)
+  end
+
+  defp config_path(opts), do: Keyword.get(opts, :config, "sdm.json")
+
+  defp cache_option(opts), do: [cache: not Keyword.get(opts, :no_cache, false)]
 
   defp acquire(config) do
     finish(SdmCore.acquire(config, plugins()), fn report ->
@@ -250,8 +313,8 @@ defmodule SdmCli do
     end)
   end
 
-  defp build(config) do
-    finish(SdmCore.build(config, plugins()), fn report ->
+  defp build(config, opts) do
+    finish(SdmCore.build(config, plugins(), cache_option(opts)), fn report ->
       outputs = Enum.map_join(report.outputs, ", ", &Path.relative_to_cwd/1)
 
       "built map #{inspect(report.map["name"])}: #{length(report.map["elements"])} elements, " <>
@@ -263,7 +326,7 @@ defmodule SdmCli do
   defp diagram("sequence", entry, opts) do
     config_path = Keyword.get(opts, :config, "sdm.json")
 
-    with {:ok, config, built} <- SdmCore.build_map(config_path, plugins()),
+    with {:ok, config, built} <- SdmCore.build_map(config_path, plugins(), cache_option(opts)),
          Enum.each(built.diagnostics, &print/1),
          {:ok, max} <- max_visibility(opts, config.levels),
          {elements, links} = SdmCore.Build.filter(built.elements, built.links, config.levels, max),
