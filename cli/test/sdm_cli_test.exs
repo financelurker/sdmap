@@ -309,6 +309,93 @@ defmodule SdmCliTest do
     assert File.read!(Path.join(dir, "sdm/json/mine.txt")) == "keep"
   end
 
+  @queries [
+    ~w(entries),
+    ~w(find owner --type class --type component),
+    ~w(find api --limit 3),
+    ["show", "GET /api/ping"],
+    ["show", "component:org.sdm.sample.owner.OwnerService"],
+    ["links", "GET /api/ping", "--direction", "in", "--depth", "3"],
+    ~w(links class:org.sdm.sample.owner.OwnerService --direction both --depth 2),
+    ~w[links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3],
+    ~w(find welcome --type method --format json),
+    ["entries", "--type", "scheduled_job", "--format", "json"]
+  ]
+
+  @queries_golden Path.expand("golden/sample-app.queries.txt", __DIR__)
+
+  test "query answers from the map cache only, without analyzing", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    {0, _, _} = run(["acquire", "--config", config])
+    assert {2, "", err} = run(["query", "entries", "--config", config])
+    assert err =~ "[no_map]"
+    {0, _, _} = run(["build", "--config", config])
+
+    # The source is internal; by default only public elements are shown.
+    assert {0, "", ""} = run(["query", "entries", "--config", config])
+
+    # Queries never read the snapshot.
+    File.rm_rf!(Path.join(dir, "sdm/snapshot/blobs"))
+
+    actual =
+      Enum.map_join(@queries, "\n", fn args ->
+        assert {0, out, ""} =
+                 run(["query" | args] ++ ["--max-visibility", "internal", "--config", config])
+
+        "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
+      end)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@queries_golden, actual)
+
+    assert actual == File.read!(@queries_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  # The snapshot id depends on the time of acquire.
+  defp mask_snapshots(out),
+    do: Regex.replace(~r/"snapshot":"[0-9a-f]{64}"/, out, ~s|"snapshot":"(masked)"|)
+
+  test "query reports usage errors and references that name no single element", %{
+    tmp_dir: dir
+  } do
+    config = setup_project(dir)
+    {0, _, _} = run(["run", "--config", config])
+    q = &run(["query" | &1] ++ ["--max-visibility", "internal", "--config", config])
+
+    assert {2, _, err} = run(["query"])
+    assert err =~ "query needs one of: find, show, links, entries"
+    assert {2, _, err} = q.(["show"])
+    assert err =~ "query show needs exactly one ELEMENT"
+    assert {2, _, err} = q.(["show", "x", "--limit", "3"])
+    assert err =~ "query show has no option --limit"
+    assert {2, _, err} = q.(["links", "x", "--depth", "6"])
+    assert err =~ "--depth must be from 1 to 5"
+    assert {2, _, err} = q.(["find", "x", "--format", "xml"])
+    assert err =~ "--format must be one of text, json"
+
+    assert {2, _, err} =
+             run(["query", "entries", "--max-visibility", "secret", "--config", config])
+
+    assert err =~ "--max-visibility must be one of"
+
+    assert {2, "", err} = q.(["show", "nothing like this"])
+    assert err =~ "[unknown_element]"
+
+    # A class and the bean that represents it share the key.
+    assert {2, "", err} = q.(["show", "org.sdm.sample.owner.OwnerApi"])
+    assert err =~ "[ambiguous_element]"
+    assert err =~ "\n  class\torg.sdm.sample.owner.OwnerApi\t"
+    assert err =~ "\n  component\torg.sdm.sample.owner.OwnerApi\t"
+  end
+
+  test "query text cannot change the terminal or the line format" do
+    assert SdmCli.Query.text("a\e[31mred\tb\nc\u0085d\u2028e\u007f") ==
+             "a\\u{1B}[31mred\\u{9}b\\u{A}c\\u{85}d\\u{2028}e\\u{7F}"
+
+    long = String.duplicate("é", 250)
+    assert SdmCli.Query.text(long) == String.duplicate("é", 200) <> "…"
+  end
+
   test "run acquires and builds the sample app in one go", %{tmp_dir: dir} do
     config = setup_project(dir)
     assert {0, out, ""} = run(["run", "--config", config])

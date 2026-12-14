@@ -90,14 +90,15 @@ defmodule SdmCore.Build do
   Steps 1 to 5 of the build: the map, without rendering any output. For
   callers that need the map itself, such as a command that writes a single
   diagram; the result is the same as in `run/3`. Takes the option `cache`
-  as `run/3` does.
+  as `run/3` does, and also `cache: :only`: then the map comes only from
+  the cache, and a miss is the error `no_map`; nothing is analyzed.
   """
   @spec map(Config.t(), Plugins.t(), keyword()) :: {:ok, built()} | {:error, [Diagnostic.t()]}
   def map(config, plugins, opts \\ []) do
     with :ok <- Plugins.check(plugins, config, [:analyzers]),
          {:ok, manifest} <- manifest(config),
-         {:ok, sources} <- snapshot_sources(config, manifest) do
-      {analysis, cache_diagnostics} = analysis(config, plugins, manifest, sources, opts)
+         {:ok, sources} <- snapshot_sources(config, manifest),
+         {:ok, analysis, cache_diagnostics} <- analysis(config, plugins, manifest, sources, opts) do
       %{elements: elements, links: links} = analysis
       map = map_document(config, manifest, analysis.analyzers, elements, links)
       :ok = check_map(map)
@@ -112,11 +113,39 @@ defmodule SdmCore.Build do
   ## Cache
 
   # What the analyzers find, from the cache if it has it; otherwise analyzed
-  # and put into the cache. Also returns the cache's own warnings.
+  # and put into the cache. Also returns the cache's own warnings. With
+  # `cache: :only`, a miss is an error instead.
   defp analysis(config, plugins, manifest, sources, opts) do
-    if is_nil(config.cache_dir),
-      do: {analyze_snapshot(config, plugins, manifest, sources), []},
-      else: cached_analysis(config, plugins, manifest, sources, opts)
+    cond do
+      Keyword.get(opts, :cache) == :only ->
+        only_cached(config, plugins, manifest)
+
+      is_nil(config.cache_dir) ->
+        {:ok, analyze_snapshot(config, plugins, manifest, sources), []}
+
+      true ->
+        cached_analysis(config, plugins, manifest, sources, opts)
+    end
+  end
+
+  defp only_cached(config, plugins, manifest) do
+    key = if config.cache_dir, do: MapCache.key(config, manifest, plugins)
+
+    case if(key, do: fetch_cached(config.cache_dir, key), else: {:miss, []}) do
+      {{:ok, analysis}, []} ->
+        {:ok, analysis, []}
+
+      {:miss, warnings} ->
+        {:error,
+         warnings ++
+           [
+             Diagnostic.error(
+               :no_map,
+               "the map of this snapshot is not built yet; run sdm build (or sdm run) first",
+               %{"dir" => config.cache_dir || ""}
+             )
+           ]}
+    end
   end
 
   defp cached_analysis(config, plugins, manifest, sources, opts) do
@@ -130,14 +159,14 @@ defmodule SdmCore.Build do
     case fetched do
       {:ok, analysis} ->
         Logger.info("map taken from the cache")
-        {analysis, warnings}
+        {:ok, analysis, warnings}
 
       :miss ->
         analysis = analyze_snapshot(config, plugins, manifest, sources)
 
         case MapCache.put(config.cache_dir, key, analysis) do
-          :ok -> {analysis, warnings}
-          {:error, warning} -> {analysis, warnings ++ [warning]}
+          :ok -> {:ok, analysis, warnings}
+          {:error, warning} -> {:ok, analysis, warnings ++ [warning]}
         end
     end
   end

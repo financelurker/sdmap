@@ -88,6 +88,11 @@ of the JARs and only renders the outputs; the result is the same.
 unfiltered, so treat it like the snapshot: it ignores itself in Git
 (through its own `.gitignore`) and must not be published.
 
+`sdm query` answers small questions about the built map from the cache,
+for example for coding agents: `sdm query entries`, `sdm query find
+Owner`, `sdm query links "GET /owners/{id}" --direction in --depth 2`. See
+the [CLI](cli/README.md#commands).
+
 `sdm clean` removes the outputs, the cache and the snapshot, so that the
 project folder is as before the first run. It removes only what SDM wrote,
 never your sources.

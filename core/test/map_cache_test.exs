@@ -45,6 +45,16 @@ defmodule SdmCore.MapCacheTest do
     assert Enum.any?(third.diagnostics, &(&1.severity == :error))
   end
 
+  test "cache: :only takes the map from the cache or fails with no_map", %{tmp_dir: dir} do
+    path = acquired(dir)
+    assert {:error, [%{code: :no_map}]} = SdmCore.build_map(path, plugins(), cache: :only)
+    refute File.exists?(Path.join(dir, "sdm/cache"))
+
+    {:ok, built} = SdmCore.build(path, plugins())
+    assert {:ok, _config, cached} = SdmCore.build_map(path, plugins(), cache: :only)
+    assert cached.map == built.map
+  end
+
   test "the cache file is canonical and the same for the same input", %{tmp_dir: dir} do
     one = Path.join(dir, "one")
     two = Path.join(dir, "two")
