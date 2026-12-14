@@ -18,8 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Jobs hold `dataset` and `trigger` elements. Details show the
   attributes `contract` and the technology attributes (`http`, `sql`,
   `schedule`, `kafka`, `amqp`, `jms`) instead of the former flat ones.
-- The sequence in the side panel shows a call of a getter or setter as a
-  read (◇) or write (◆) of its field instead of a call of a method.
 
 - The UML view is crisp at every zoom level once the camera rests. Text,
   name labels, ports, headers and inner diagrams no longer fade in and out
@@ -43,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The sequence diagram in the details panel of the UML view, with its
+  larger view and Mermaid text. The flow of each behaviour is drawn in the
+  map itself; the details panel keeps attributes, level, links and the
+  diagram's Mermaid text. `sdm diagram sequence` is unchanged.
 - The layer switches of the UML view; views replace them.
 
 ### Added
