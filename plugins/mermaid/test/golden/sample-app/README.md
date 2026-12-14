@@ -389,9 +389,14 @@ classDiagram
 classDiagram
   class n0["OwnerApi"] {
     <<rest_controller>>
+    GET /api/owners
+    GET /api/owners/
+    GET /api/ping
+    POST /api/owners/archive
   }
   class n1["OwnerController"] {
     <<controller>>
+    GET /owners/#123;id#125;
   }
 ```
 
@@ -403,6 +408,8 @@ classDiagram
 classDiagram
   class n0["OwnerService"] {
     <<service>>
+    +all() List
+    +welcome(long) String
   }
 ```
 
@@ -414,6 +421,9 @@ classDiagram
 classDiagram
   class n0["OwnerRepository"] {
     <<repository>>
+    +archiveInactive() int
+    +findAll() List
+    +findById(long) Optional
   }
 ```
 
@@ -425,9 +435,12 @@ classDiagram
 classDiagram
   class n0["SampleApplication"] {
     <<application>>
+    +main(String#91;#93;)$
   }
   class n1["SampleProperties"] {
     <<configuration_properties>>
+    +getPageSize() int
+    +setPageSize(int)
   }
 ```
 
@@ -439,6 +452,7 @@ classDiagram
 classDiagram
   class n0["CleanupJob"] {
     <<component>>
+    CleanupJob.run
   }
 ```
 

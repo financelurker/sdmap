@@ -78,6 +78,9 @@
   // more boxes than this are near, as over many packages at once, none is
   // prefetched and diagrams load once they are drawn.
   var PREFETCH_MAX_NEAR = 12;
+  // Between the names of the levels of a box, in its line of them (as the
+  // layout writes it).
+  var LEVEL_SEPARATOR = " | ";
 
   var data = null;
   var metrics = null;
@@ -99,6 +102,10 @@
   var afterSwitch = null;
   var searchIndex = null;
   var selected = null;
+  // The level shown in a box that has lower levels, by box file: 0 for
+  // the box's own (the default), n for its n-th lower level. A choice
+  // holds for that box only and stays while the view is shown.
+  var levelChoice = {};
   var positions = {};
   var drawnBoxes = 0;
   var drawnEdges = 0;
@@ -134,6 +141,7 @@
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     switchView: function (name, done) { switchView(name, done); },
     view: function () { return data.view; },
+    level: function (h, n) { if (has(n)) { levelChoice[h] = n; render(true); } return levelChoice[h] || 0; },
     zoomTo: function (x, y, k) { cam.x = x; cam.y = y; cam.k = k; render(true); },
     loadSearch: function () { loadSearch(); },
     searchIndex: function () { return searchIndex; },
@@ -511,6 +519,13 @@
     drawnBoxes++;
 
     var here = path.concat([b.h]);
+    // A lower level keeps the box's frame and header and shows its own
+    // inner diagram, which has a file of its own, below the box's.
+    var level = levelOf(b);
+    var lines = level ? b.lines.slice(0, level.head) : b.lines;
+    var inner = level ? level.inner : b.inner;
+    var ih = level ? level.h : b.h;
+    var innerPath = level ? here.concat([level.h]) : here;
     // No transform on the box: each transformed element is a node of its
     // own for the browser's compositing, which made redraws with hundreds
     // of boxes slow. Its parts are placed at the box's offset instead.
@@ -533,7 +548,7 @@
       "class": (isSelected ? "frame selected" : "frame") + (clipped ? " clipped" : ""),
       "data-rect": clipped ? r.join(",") : null
     }, g);
-    b.separators.forEach(function (y) {
+    (level ? [] : b.separators).forEach(function (y) {
       if (r[1] + y >= fy && r[1] + y <= fy2) el("line", { x1: fx, y1: r[1] + y, x2: fx2, y2: r[1] + y, "class": "separator" }, g);
     });
     g.__box = { box: b, path: here };
@@ -544,10 +559,10 @@
     // inner diagram is shown fades out again once it is huge.
     var fontPx = metrics.font_size * s * cam.k;
     var opacity = fade(fontPx, TEXT_PX, TEXT_FULL_PX);
-    if (b.inner) opacity = Math.min(opacity, 1 - fade(fontPx, HEADER_FADE_PX, HEADER_GONE_PX));
+    if (inner) opacity = Math.min(opacity, 1 - fade(fontPx, HEADER_FADE_PX, HEADER_GONE_PX));
     if (opacity > 0) {
       var t = el("g", faded({ "class": "text" }, alpha * opacity), g);
-      b.lines.forEach(function (l, n) { drawLine(l, n, t, b, here, wx, wy, s, view); });
+      lines.forEach(function (l, n) { drawLine(l, n, t, b, here, wx, wy, s, view); });
     }
     // The small name label fades out only after the text is fully there,
     // so there is no zoom level without a readable name. For a short
@@ -556,15 +571,15 @@
     if (labelOpacity > 0) tinyLabel(b, g, s, alpha * labelOpacity, opacity > 0);
     if (b.ports) drawPorts(b, g, here, alpha * fade(fontPx, TEXT_PX, TEXT_FULL_PX));
 
-    if (b.inner) {
-      var i = b.inner;
+    if (inner) {
+      var i = inner;
       var innerS = s / i[4];
       var innerPx = metrics.font_size * innerS * cam.k;
       if (innerPx < LOAD_PX && path.length > 0) {
-        if (innerPx >= LOAD_PX * PREFETCH_SHARE_OF_THRESHOLD) near.push(b.h);
+        if (innerPx >= LOAD_PX * PREFETCH_SHARE_OF_THRESHOLD) near.push(ih);
         return;
       }
-      var d = diagrams[b.h];
+      var d = diagrams[ih];
       if (!d) {
         // Shows that something is on its way, in a box large enough to
         // see it.
@@ -573,7 +588,7 @@
           var px1 = Math.min(r[0] + i[0] + i[2] / i[4], lv[2] + pad), py1 = Math.min(r[1] + i[1] + i[3] / i[4], lv[3] + pad);
           if (px1 > px0 && py1 > py0) el("rect", { x: px0, y: py0, width: px1 - px0, height: py1 - py0, "class": "pending" }, g);
         }
-        wanted.push(b.h);
+        wanted.push(ih);
         return;
       }
       d.used = frame;
@@ -593,8 +608,8 @@
       // groups made every redraw slow to lay out and paint.
       var outlines = {};
       d.data.boxes.forEach(function (c) {
-        if (c.rect[2] * innerS * cam.k < OUTLINE_PX) outlineBox(c, ox2, oy2, innerS, view, here, outlines);
-        else drawBox(c, ox2, oy2, innerS, ig, view, here, alpha * shown);
+        if (c.rect[2] * innerS * cam.k < OUTLINE_PX) outlineBox(c, ox2, oy2, innerS, view, innerPath, outlines);
+        else drawBox(c, ox2, oy2, innerS, ig, view, innerPath, alpha * shown);
       });
       Object.keys(outlines).sort().forEach(function (kind) {
         var og = el("g", { "class": "outlines kind-" + kind }, ig, kind);
@@ -620,6 +635,48 @@
     o.d.push("M" + r[0] + "," + r[1] + "h" + r[2] + "v" + r[3] + "h" + (-r[2]) + "z");
     o.boxes.push(c);
     if (selected && selected.h === c.h && !has(selected.member)) o.selected.push(r);
+  }
+
+  // The lower level a box shows, or null for its own.
+  function levelOf(b) {
+    var n = b.levels ? (levelChoice[b.h] || 0) : 0;
+    return n > 0 && n <= b.levels.length ? b.levels[n - 1] : null;
+  }
+
+  // The lower level of some loaded box that has this file, with its box.
+  function levelByFile(h) {
+    var found = null;
+    function scan(boxes) {
+      boxes.forEach(function (b) {
+        if (b.levels) b.levels.forEach(function (l, n) { if (l.h === h) found = { box: b, level: l, n: n + 1 }; });
+      });
+    }
+    scan(data.roots);
+    for (var d in diagrams) { if (found) break; scan(diagrams[d].data.boxes); }
+    return found;
+  }
+
+  // The names of the levels of a box, its own first, each to switch to:
+  // the names are those of the line, cut where they are separated.
+  function drawLevels(l, n, parent, box, wx, wy, s, view) {
+    var y = wy + (l[1] - metrics.font_size) * s, h = metrics.line_height * s;
+    if (y > view.y + view.h || y + h < view.y) return;
+    var shown = levelChoice[box.h] || 0;
+    var x = l[0];
+    l[3].split(LEVEL_SEPARATOR).forEach(function (name, k) {
+      if (k > 0) {
+        setText(el("text", { x: box.rect[0] + x, y: box.rect[1] + l[1], "class": "line levels-separator" }, parent, n + ".s" + k), LEVEL_SEPARATOR);
+        x += LEVEL_SEPARATOR.length * metrics.char_width;
+      }
+      var t = el("text", {
+        x: box.rect[0] + x, y: box.rect[1] + l[1],
+        "class": "line levels" + (k === shown ? " shown" : ""),
+        "data-level": k
+      }, parent, n + "." + k);
+      setText(t, name);
+      t.__level = { box: box, n: k };
+      x += name.length * metrics.char_width;
+    });
   }
 
   // How far the ports of a box reach past its left and right border, in
@@ -786,6 +843,7 @@
   // A line outside the drawn area is left out (a class can have hundreds),
   // but its member keeps its place for the lines of a selection.
   function drawLine(l, n, parent, box, path, wx, wy, s, view) {
+    if (l[4] === "levels") { drawLevels(l, n, parent, box, wx, wy, s, view); return; }
     var cls = "line " + l[4];
     var member = l[6];
     var y = wy + (l[1] - metrics.font_size) * s, h = metrics.line_height * s;
@@ -898,11 +956,21 @@
       if (!b) { cb(null); return; }
       var r = b.rect;
       var x = ox + r[0] * s, y = oy + r[1] * s;
+      // The path goes through the level of the box that it names next,
+      // or the box's own; the box shows that level from now on.
+      var level = null;
+      if (b.levels) {
+        b.levels.forEach(function (l) { if (l.h === path[i + 1]) level = l; });
+        var n = level ? b.levels.indexOf(level) + 1 : 0;
+        if ((levelChoice[b.h] || 0) !== n) { levelChoice[b.h] = n; dirty = true; }
+        if (level) i++;
+      }
       if (i === path.length - 1) { cb({ box: b, x: x, y: y, w: r[2] * s, h: r[3] * s, s: s }); return; }
-      whenLoaded(b.h, function () {
-        var d = diagrams[b.h];
+      var inner = level ? level.inner : b.inner, ih = level ? level.h : b.h;
+      whenLoaded(ih, function () {
+        var d = diagrams[ih];
         if (!d) { cb(null); return; }
-        ox = x + b.inner[0] * s; oy = y + b.inner[1] * s; s = s / b.inner[4];
+        ox = x + inner[0] * s; oy = y + inner[1] * s; s = s / inner[4];
         boxes = d.data.boxes;
         i++;
         step();
@@ -971,6 +1039,7 @@
     var target = document.elementFromPoint(e.clientX, e.clientY);
     var line = null, boxG = null, port = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
+      if (n.__level) { showLevel(n.__level.box, n.__level.n); return; }
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
       if (!port && n.__port) port = n.__port;
       if (n.__outline) { boxG = outlineAt(n.__outline, e); if (boxG) break; }
@@ -983,6 +1052,13 @@
     if (line) select({ h: boxG.box.h, element: line.member, member: line.member, path: boxG.path });
     else select({ h: boxG.box.h, element: boxG.box.element, member: null, path: boxG.path });
     if (zoom) flyTo(boxG.path, line ? line.member : null);
+  }
+
+  // Shows a level of a box (0 for its own) in place of the shown one.
+  function showLevel(b, n) {
+    if ((levelChoice[b.h] || 0) === n) return;
+    levelChoice[b.h] = n;
+    draw();
   }
 
   // The box of a click on outlines, found by its place.
@@ -1002,7 +1078,12 @@
     selected = s;
     kept = { element: null, name: null, mermaid: null, crumbs: [] };
     seq = null;
-    if (s) kept.crumbs = s.path.map(function (h) { var b = boxOf(h); return b ? nameOf(b) : null; });
+    if (s) kept.crumbs = s.path.map(function (h) {
+      var b = boxOf(h);
+      if (b) return nameOf(b);
+      var l = levelByFile(h);
+      return l ? nameOf(l.box) + " (" + l.level.name + ")" : null;
+    });
     keep();
     draw();
     renderPanel();
@@ -1513,7 +1594,7 @@
     base = next;
     afterSwitch = done || null;
     diagrams = {}; diagramCount = 0; loading = {}; loadingCount = 0; queue = [];
-    failed = {}; waiting = {}; searchIndex = null; searchLoading = false;
+    failed = {}; waiting = {}; searchIndex = null; searchLoading = false; levelChoice = {};
     selected = null; kept = { element: null, name: null, mermaid: null, crumbs: [] }; seq = null;
     document.getElementById("uml-view-select").value = name;
     var script = document.createElement("script");

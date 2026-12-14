@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Identity and realization: `represents` says that an element is the same
+  thing as another one at a higher level; `exposes`, `listens`, `requests`
+  and `schedules` say that a method realizes a contract (an endpoint, a
+  channel, a remote endpoint, a job), which is never shadowed. Levels: a
+  viewer may show a representing element at its own level (its contracts
+  and public operations) or at the levels below it, down its chain.
 - Initial project skeleton.
 - Specification 0.1.0 (draft): data model of the map with element and link
   types, layers, visibility and containment; snapshot manifest with

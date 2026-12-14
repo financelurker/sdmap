@@ -265,6 +265,31 @@ represent:
 A viewer that offers several views shows each on its own, laid out for the
 elements that it shows.
 
+### Identity and realization
+
+`represents` is **identity**: the representer is the same thing as what it
+represents, seen at a higher level (a bean *is* its class). Some links say
+instead that code **realizes** a contract that the map has as an element of
+its own: `exposes` (a method serves an `http_endpoint`), `listens` (a
+method receives from a `message_channel`), `requests` (a method sends to a
+`remote_endpoint`) and `schedules` (a `scheduled_job` runs a method, so
+the method realizes the job). These are the **realization** links. A
+contract is never represented, so it is never shadowed: it stays in every
+view that shows it, and its realization link moves with its method to the
+method's shadower like any other link.
+
+### Levels
+
+A viewer may show a representing element with its **levels**: its own,
+then, down its chain, the elements it represents (the next level), what
+those represent, and so on. Each level is named after the layers of its
+elements that the level above does not have, such as `java` below a Spring
+bean. On its own level, a representing element shows the contracts that
+the methods of the code it represents realize, then those methods' public
+operations that realize none; private members show only on the lower
+levels. Which level is shown is the viewer's choice, per element, and a
+viewer shows the highest one by default.
+
 An output renders a representing element only if it renders every element
 that it represents (see [Visibility](#visibility)), so a representing
 element never reveals code that the output hides.

@@ -356,6 +356,90 @@ defmodule SdmUml.BuildTest do
     assert names(docs.children) == ["index"]
   end
 
+  describe "components that represent code" do
+    # A controller bean that represents class Owners: list() exposes an
+    # endpoint, find() is public, check() is private; Owners$Row is nested.
+    # A gRPC service represents the bean.
+    setup do
+      a = element("artifact", "a.jar")
+      p = element("package", "p", parent: a.id, layers: ["java"])
+      owners = class(p, "Owners", layers: ["java", "spring"])
+      row = class(p, "Row", parent: owners, layers: ["java"])
+      list = method(owners, "list")
+      find_m = method(owners, "find")
+      check = method(owners, "check", attributes: %{"access" => ["private"]})
+      init = method(owners, "<init>")
+      endpoint = element("http_endpoint", "GET /owners", parent: a.id, name: "GET /owners")
+
+      bean =
+        element("component", "owners",
+          parent: a.id,
+          name: "owners",
+          layers: ["spring"],
+          attributes: %{"stereotypes" => ["controller"]}
+        )
+
+      service = element("component", "OwnerService", parent: a.id, layers: ["grpc"])
+
+      elements = [a, p, owners, row, list, find_m, check, init, endpoint, bean, service]
+
+      links = [
+        Link.new("represents", bean.id, owners.id),
+        Link.new("represents", service.id, bean.id),
+        Link.new("exposes", list.id, endpoint.id)
+      ]
+
+      [
+        elements: elements,
+        links: links,
+        ids: %{bean: bean, owners: owners, row: row, endpoint: endpoint, service: service}
+      ]
+    end
+
+    defp bean_node(elements, links, full) do
+      [root] = Build.build(elements, links, full)
+      find(root, "Web") |> find("owners")
+    end
+
+    test "show contracts and public operations, and the code as a level", ctx do
+      %{bean: bean, owners: owners, row: row, endpoint: endpoint} = ctx.ids
+      elements = ctx.elements -- [ctx.ids.service]
+      node = bean_node(elements, ctx.links, {elements, ctx.links})
+
+      assert node.element == bean.id
+      assert node.stereotypes == ["controller"]
+      assert [%{element: id, name: "GET /owners"}] = node.contracts
+      assert id == endpoint.id
+      assert names(node.operations) == ["find"]
+
+      assert [%{name: "java", children: classes, edges: []}] = node.levels
+      assert Enum.map(classes, & &1.element) == [owners.id, row.id]
+      [code | _] = classes
+      list = Enum.find(code.operations, &(&1.name == "list"))
+      assert list.properties == ["GET /owners"]
+      assert "check" in names(code.operations)
+    end
+
+    test "carry their levels down a chain of representers", ctx do
+      [root] = Build.build(ctx.elements, ctx.links, {ctx.elements, ctx.links})
+      service = root |> all_nodes_of() |> Enum.find(&(&1.element == ctx.ids.service.id))
+
+      assert [spring, java] = service.levels
+      assert spring.name == "spring"
+      assert [%{element: bean, levels: []}] = spring.children
+      assert bean == ctx.ids.bean.id
+      assert java.name == "java"
+      assert hd(java.children).element == ctx.ids.owners.id
+    end
+
+    test "show only their name without the full map", ctx do
+      node = bean_node(ctx.elements, ctx.links, nil)
+      assert node.contracts == [] and node.operations == [] and node.levels == []
+    end
+  end
+
+  defp all_nodes_of(node), do: all_nodes([node])
+
   test "names types simply" do
     assert Build.simple_type("int[][]") == "int[][]"
     assert Build.simple_type("Plain") == "Plain"

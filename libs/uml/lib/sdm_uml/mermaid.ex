@@ -68,7 +68,7 @@ defmodule SdmUml.Mermaid do
     end
   end
 
-  defp members?(node), do: node.attributes != [] or node.operations != []
+  defp members?(node), do: node.contracts != [] or node.attributes != [] or node.operations != []
 
   @doc """
   The type of diagram that shows the inside of a node, or `nil` for a node
@@ -120,6 +120,7 @@ defmodule SdmUml.Mermaid do
 
     body =
       stereotypes ++
+        Enum.map(node.contracts, &("    " <> attribute(&1))) ++
         Enum.map(node.attributes, &("    " <> attribute(&1))) ++
         Enum.map(node.operations, &("    " <> operation(&1)))
 

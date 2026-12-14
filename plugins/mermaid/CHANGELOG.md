@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In the view `augmented`, a bean lists the contracts its class realizes
+  (endpoints, jobs) and its public operations.
 - Packages and folders nest, as in `sdm_uml`: a package with sub-packages is a
   flowchart of them and its classes, each class with a class diagram of its
   own.

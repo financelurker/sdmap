@@ -282,9 +282,10 @@ test.describe("sample-app", () => {
       return { at, classes };
     });
     expect(bean.at).toBeGreaterThanOrEqual(0);
-    expect(bean.classes).toBe(0);
+    // The class is there too, on the java level of its bean.
+    expect(bean.classes).toBe(1);
     await page.fill("#uml-search", "OwnerService");
-    await page.locator("#uml-results li").first().click();
+    await page.locator("#uml-results li").filter({ hasText: "component" }).first().click();
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("OwnerService");
     await expect(page.locator("#uml-panel .type").first()).toContainText("component");
@@ -308,6 +309,57 @@ test.describe("sample-app", () => {
     await settle(page);
     await expectClean(page, "back from tiles");
 
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("sample-app levels", () => {
+  test.skip(!maps.includes("sample-app"), "no sample-app map");
+
+  test("switches a bean to its java level and back, and finds a class there", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    await page.fill("#uml-search", "OwnerService");
+    await page.locator("#uml-results li").filter({ hasText: "component" }).first().click();
+    await settle(page);
+    const box = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "OwnerService" }).first();
+    await expect(box.locator("text.levels")).toHaveText(["spring", "java"]);
+    await expect(box.locator("text.levels.shown")).toHaveText("spring");
+    // On its own level the bean lists its public operations.
+    await expect(box.locator("text.member").filter({ hasText: "welcome(long)" })).toHaveCount(1);
+    await shot(page, "sample-app", "7-level-spring");
+
+    // The java level: the class with all its members, drawn smaller in the
+    // same box.
+    const rect = await box.locator("rect.frame").first().boundingBox();
+    const h = await box.getAttribute("data-h");
+    await box.locator("text.levels", { hasText: "java" }).click();
+    await page.waitForFunction((h) => SDM_UML.level(h) === 1, h);
+    await settle(page);
+    const again = page.locator('#uml g.box[data-h="' + h + '"]');
+    expect(await again.locator("rect.frame").first().boundingBox()).toEqual(rect);
+    await expect(again.locator("text.levels.shown")).toHaveText("java");
+    await expect(again.locator("> .text text.member")).toHaveCount(0);
+    for (let i = 0; i < 2; i++) { await page.click("#uml-in"); await settle(page); }
+    await expect(again.locator("g.inner text").filter({ hasText: "OwnerService" }).first()).toBeAttached();
+    await expectClean(page, "java level");
+    await shot(page, "sample-app", "8-level-java");
+
+    // Zoomed out again, the header with the names of the levels is back.
+    for (let i = 0; i < 2; i++) { await page.click("#uml-out"); await settle(page); }
+    await again.locator("text.levels", { hasText: "spring" }).click();
+    await page.waitForFunction((h) => SDM_UML.level(h) === 0, h);
+    await settle(page);
+    await expect(again.locator("text.levels.shown")).toHaveText("spring");
+
+    // A search hit on the class switches its bean to the java level.
+    await page.fill("#uml-search", "OwnerService");
+    await page.locator("#uml-results li").filter({ hasText: "class" }).first().click();
+    await settle(page);
+    expect(await page.evaluate((h) => SDM_UML.level(h), h)).toBe(1);
+    await expect(page.locator("#uml-panel h2")).toHaveText("OwnerService");
+    await expect(page.locator("#uml-panel .type").first()).toContainText("class");
+    await expect(page.locator("#uml-panel")).toContainText("OwnerService (java)");
+    await expectClean(page, "class found on the java level");
     expect(errors).toEqual([]);
   });
 });

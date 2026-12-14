@@ -37,7 +37,8 @@ defmodule SdmUml.Layout.Box do
     children: [],
     paths: [],
     relations: [],
-    ports: []
+    ports: [],
+    levels: []
   ]
 
   @type inner :: %{
@@ -63,7 +64,24 @@ defmodule SdmUml.Layout.Box do
           children: [t()],
           paths: [SdmUml.Layout.Path.t()],
           relations: [SdmUml.Layout.Path.t()],
-          ports: [SdmUml.Layout.Port.t()]
+          ports: [SdmUml.Layout.Port.t()],
+          levels: [level()]
+        }
+
+  @typedoc """
+  A lower level of abstraction of a box (see `SdmUml.Node`), drawn in the
+  same rectangle in place of the box's own content: its `id` (the box's id,
+  `#level:` and the level's name), its header `lines`, and its diagram in
+  `inner`, `children`, `paths` and `relations` as for a box with children.
+  """
+  @type level :: %{
+          id: String.t(),
+          name: String.t(),
+          lines: [SdmUml.Layout.Line.t()],
+          inner: inner(),
+          children: [t()],
+          paths: [SdmUml.Layout.Path.t()],
+          relations: [SdmUml.Layout.Path.t()]
         }
 end
 
@@ -104,15 +122,17 @@ defmodule SdmUml.Layout.Line do
   units, the text as drawn and, if it was shortened, the `full` text.
 
   `style` is `:stereotype`, `:name`, `:abstract_name` (italic),
-  `:member`, `:static_member` (underlined) or `:label` (of an edge or a
-  port).
+  `:member`, `:static_member` (underlined), `:label` (of an edge or a
+  port) or `:levels` (the names of the levels of a box, its own first,
+  separated by `" | "`).
   `element` is the map element of a member line.
   """
 
   @enforce_keys [:x, :y, :width, :text, :style]
   defstruct [:x, :y, :width, :text, :style, full: nil, element: nil]
 
-  @type style :: :stereotype | :name | :abstract_name | :member | :static_member | :label
+  @type style ::
+          :stereotype | :name | :abstract_name | :member | :static_member | :label | :levels
 
   @type t :: %__MODULE__{
           x: integer(),

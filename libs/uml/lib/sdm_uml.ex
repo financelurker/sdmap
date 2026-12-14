@@ -22,9 +22,23 @@ defmodule SdmUml do
   not show.
   """
 
-  @doc "The nested UML diagrams of a map's elements and links. See `SdmUml.Build.build/2`."
+  @doc "The nested UML diagrams of a map's elements and links. See `SdmUml.Build.build/3`."
   @spec diagrams([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: [SdmUml.Node.t()]
   defdelegate diagrams(elements, links), to: SdmUml.Build, as: :build
+
+  @doc """
+  The nested UML diagrams of a view's elements and links, with the full
+  map they were projected from (see `SdmUml.view/3`), so that components
+  show their contracts, public operations and lower levels. See
+  `SdmUml.Build.build/3`.
+  """
+  @spec diagrams(
+          [SdmSdk.Element.t()],
+          [SdmSdk.Link.t()],
+          {[SdmSdk.Element.t()], [SdmSdk.Link.t()]}
+        ) ::
+          [SdmUml.Node.t()]
+  defdelegate diagrams(elements, links, full), to: SdmUml.Build, as: :build
 
   @doc "The elements and links a view shows. See `SdmUml.View.project/3`."
   @spec view([SdmSdk.Element.t()], [SdmSdk.Link.t()], SdmUml.View.t()) ::
