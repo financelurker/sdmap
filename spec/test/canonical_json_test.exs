@@ -1,6 +1,111 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
+defmodule SdmSpec.CanonicalJsonTest.Reference do
+  @moduledoc false
+  # The encoder as it was before it was made faster, to check that the
+  # faster one gives the same bytes and errors.
+
+  @max_int 9_007_199_254_740_991
+
+  def encode(value) do
+    {:ok, IO.iodata_to_binary(do_encode(value, ""))}
+  catch
+    {:canonical_json, reason} -> {:error, reason}
+  end
+
+  defp do_encode(nil, _), do: "null"
+  defp do_encode(true, _), do: "true"
+  defp do_encode(false, _), do: "false"
+
+  defp do_encode(int, path) when is_integer(int) do
+    if int in -@max_int..@max_int,
+      do: Integer.to_string(int),
+      else: fail({:integer_out_of_range, path})
+  end
+
+  defp do_encode(string, path) when is_binary(string), do: string(string, path)
+
+  defp do_encode(list, path) when is_list(list) do
+    items =
+      list
+      |> Enum.with_index()
+      |> Enum.map(fn {item, index} ->
+        do_encode(item, path <> "/" <> Integer.to_string(index))
+      end)
+      |> Enum.intersperse(",")
+
+    ["[", items, "]"]
+  end
+
+  defp do_encode(map, path) when is_map(map) and not is_struct(map) do
+    members =
+      map
+      |> Enum.map(fn {key, value} -> {key_string(key, path), value} end)
+      |> Enum.sort_by(&elem(&1, 0))
+      |> check_unique_keys(path)
+      |> Enum.map(fn {key, value} ->
+        [string(key, path), ":", do_encode(value, path <> "/" <> escape_pointer(key))]
+      end)
+      |> Enum.intersperse(",")
+
+    ["{", members, "}"]
+  end
+
+  defp do_encode(_other, path), do: fail({:unsupported_value, path})
+
+  defp key_string(key, _path) when is_binary(key), do: key
+
+  defp key_string(key, path) when is_atom(key) and key not in [nil, true, false],
+    do: key_string(Atom.to_string(key), path)
+
+  defp key_string(_key, path), do: fail({:unsupported_value, path})
+
+  defp check_unique_keys(members, path) do
+    members
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.each(fn [{a, _}, {b, _}] ->
+      if a == b, do: fail({:duplicate_key, path <> "/" <> escape_pointer(a)})
+    end)
+
+    members
+  end
+
+  defp string(string, path) do
+    if String.valid?(string),
+      do: [?", escape(string), ?"],
+      else: fail({:invalid_utf8, path})
+  end
+
+  @short_escapes %{
+    ?" => "\\\"",
+    ?\\ => "\\\\",
+    ?\b => "\\b",
+    ?\t => "\\t",
+    ?\n => "\\n",
+    ?\f => "\\f",
+    ?\r => "\\r"
+  }
+
+  defp escape(string) do
+    for <<byte <- string>>, into: "", do: escape_byte(byte)
+  end
+
+  for {byte, escaped} <- @short_escapes do
+    defp escape_byte(unquote(byte)), do: unquote(escaped)
+  end
+
+  defp escape_byte(byte) when byte < 0x20, do: "\\u00" <> hex2(byte)
+  defp escape_byte(byte), do: <<byte>>
+
+  defp hex2(byte),
+    do: byte |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(2, "0")
+
+  defp escape_pointer(key), do: key |> String.replace("~", "~0") |> String.replace("/", "~1")
+
+  defp fail(reason), do: throw({:canonical_json, reason})
+end
+
 defmodule SdmSpec.CanonicalJsonTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -55,6 +160,37 @@ defmodule SdmSpec.CanonicalJsonTest do
       backward = pairs |> Enum.reverse() |> Map.new()
       assert CanonicalJson.encode!(forward) == CanonicalJson.encode!(backward)
     end
+  end
+
+  property "gives the same bytes and errors as the reference encoder" do
+    check all(value <- any_value()) do
+      assert CanonicalJson.encode(value) == __MODULE__.Reference.encode(value)
+    end
+  end
+
+  # JSON values and values that cannot be encoded.
+  defp any_value do
+    leaf =
+      one_of([
+        constant(nil),
+        boolean(),
+        integer(),
+        integer(-(2 ** 53 - 1)..(2 ** 53 - 1)),
+        string(:printable),
+        string(0..0x7F),
+        binary(max_length: 3),
+        float(),
+        atom(:alphanumeric)
+      ])
+
+    key = one_of([string(:printable), string(0..0x7F), atom(:alphanumeric), integer()])
+
+    tree(leaf, fn child ->
+      one_of([
+        list_of(child, max_length: 4),
+        map(list_of(tuple({key, child}), max_length: 4), &Map.new/1)
+      ])
+    end)
   end
 
   defp json_value do

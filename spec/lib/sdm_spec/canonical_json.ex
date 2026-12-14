@@ -42,7 +42,7 @@ defmodule SdmSpec.CanonicalJson do
   """
   @spec encode(term()) :: {:ok, binary()} | {:error, reason()}
   def encode(value) do
-    {:ok, IO.iodata_to_binary(do_encode(value, ""))}
+    {:ok, IO.iodata_to_binary(do_encode(value, []))}
   catch
     {:canonical_json, reason} -> {:error, reason}
   end
@@ -56,6 +56,9 @@ defmodule SdmSpec.CanonicalJson do
     end
   end
 
+  # `path` is the way to the value, innermost first: array indexes and
+  # object keys. The JSON Pointer is only built for an error, since most
+  # values encode fine.
   defp do_encode(nil, _), do: "null"
   defp do_encode(true, _), do: "true"
   defp do_encode(false, _), do: "false"
@@ -63,22 +66,14 @@ defmodule SdmSpec.CanonicalJson do
   defp do_encode(int, path) when is_integer(int) do
     if int in -@max_int..@max_int,
       do: Integer.to_string(int),
-      else: fail({:integer_out_of_range, path})
+      else: fail(:integer_out_of_range, path)
   end
 
   defp do_encode(string, path) when is_binary(string), do: string(string, path)
+  defp do_encode([], _path), do: "[]"
 
-  defp do_encode(list, path) when is_list(list) do
-    items =
-      list
-      |> Enum.with_index()
-      |> Enum.map(fn {item, index} ->
-        do_encode(item, path <> "/" <> Integer.to_string(index))
-      end)
-      |> Enum.intersperse(",")
-
-    ["[", items, "]"]
-  end
+  defp do_encode([item | rest], path),
+    do: ["[", do_encode(item, [0 | path]) | items(rest, 1, path)]
 
   defp do_encode(map, path) when is_map(map) and not is_struct(map) do
     members =
@@ -86,37 +81,64 @@ defmodule SdmSpec.CanonicalJson do
       |> Enum.map(fn {key, value} -> {key_string(key, path), value} end)
       |> Enum.sort_by(&elem(&1, 0))
       |> check_unique_keys(path)
-      |> Enum.map(fn {key, value} ->
-        [string(key, path), ":", do_encode(value, path <> "/" <> escape_pointer(key))]
-      end)
-      |> Enum.intersperse(",")
 
-    ["{", members, "}"]
+    case members do
+      [] -> "{}"
+      [{key, value} | rest] -> ["{", member(key, value, path) | members(rest, path)]
+    end
   end
 
-  defp do_encode(_other, path), do: fail({:unsupported_value, path})
+  defp do_encode(_other, path), do: fail(:unsupported_value, path)
+
+  defp items([], _index, _path), do: ["]"]
+
+  defp items([item | rest], index, path),
+    do: [",", do_encode(item, [index | path]) | items(rest, index + 1, path)]
+
+  defp members([], _path), do: ["}"]
+
+  defp members([{key, value} | rest], path),
+    do: [",", member(key, value, path) | members(rest, path)]
+
+  defp member(key, value, path), do: [string(key, path), ":" | do_encode(value, [key | path])]
 
   defp key_string(key, _path) when is_binary(key), do: key
 
   defp key_string(key, path) when is_atom(key) and key not in [nil, true, false],
     do: key_string(Atom.to_string(key), path)
 
-  defp key_string(_key, path), do: fail({:unsupported_value, path})
+  defp key_string(_key, path), do: fail(:unsupported_value, path)
 
   defp check_unique_keys(members, path) do
     members
     |> Enum.chunk_every(2, 1, :discard)
     |> Enum.each(fn [{a, _}, {b, _}] ->
-      if a == b, do: fail({:duplicate_key, path <> "/" <> escape_pointer(a)})
+      if a == b, do: fail(:duplicate_key, [a | path])
     end)
 
     members
   end
 
   defp string(string, path) do
-    if String.valid?(string),
-      do: [?", escape(string), ?"],
-      else: fail({:invalid_utf8, path})
+    cond do
+      not String.valid?(string) -> fail(:invalid_utf8, path)
+      :binary.match(string, escapes()) == :nomatch -> [?", string, ?"]
+      true -> [?", escape(string), ?"]
+    end
+  end
+
+  # The bytes that need escaping, as a compiled pattern, which cannot be a
+  # module attribute; kept in a persistent term after the first use.
+  defp escapes do
+    case :persistent_term.get({__MODULE__, :escapes}, nil) do
+      nil ->
+        pattern = :binary.compile_pattern(["\"", "\\" | for(byte <- 0..0x1F, do: <<byte>>)])
+        :persistent_term.put({__MODULE__, :escapes}, pattern)
+        pattern
+
+      pattern ->
+        pattern
+    end
   end
 
   @short_escapes %{
@@ -145,5 +167,14 @@ defmodule SdmSpec.CanonicalJson do
 
   defp escape_pointer(key), do: key |> String.replace("~", "~0") |> String.replace("/", "~1")
 
-  defp fail(reason), do: throw({:canonical_json, reason})
+  defp fail(reason, path), do: throw({:canonical_json, {reason, pointer(path)}})
+
+  defp pointer(path) do
+    path
+    |> Enum.reverse()
+    |> Enum.map_join(fn
+      index when is_integer(index) -> "/" <> Integer.to_string(index)
+      key -> "/" <> escape_pointer(key)
+    end)
+  end
 end
