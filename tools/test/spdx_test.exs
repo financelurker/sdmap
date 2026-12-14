@@ -84,13 +84,15 @@ defmodule SdmTools.SpdxTest do
     property "the report does not depend on the order of the files" do
       check all(
               files <-
-                uniq_list_of(
-                  tuple({
-                    map(string(:alphanumeric, min_length: 1), &("core/lib/" <> &1 <> ".ex")),
-                    member_of(["", header("MIT"), header("AGPL-3.0-only")])
-                  }),
-                  uniq_fun: &elem(&1, 0),
-                  max_length: 20
+                map(
+                  list_of(
+                    tuple({
+                      map(string(:alphanumeric, min_length: 1), &("core/lib/" <> &1 <> ".ex")),
+                      member_of(["", header("MIT"), header("AGPL-3.0-only")])
+                    }),
+                    max_length: 20
+                  ),
+                  &Enum.uniq_by(&1, fn {path, _} -> path end)
                 ),
               seed <- integer()
             ) do
