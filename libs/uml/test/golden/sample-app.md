@@ -114,15 +114,12 @@ classDiagram
 classDiagram
   class n0["Owner"] {
     <<record>>
-    -id : long
-    -name : String
-    -status : Owner.Status
+    -id : long #123;get#125;
+    -name : String #123;get#125;
+    -status : Owner.Status #123;get#125;
     +«create» Owner(long, String, Owner.Status)
     +equals(Object) boolean
     +hashCode() int
-    +id() long
-    +name() String
-    +status() Owner.Status
     +toString() String
   }
   class n1["Owner.Status"] {
@@ -192,10 +189,8 @@ classDiagram
 classDiagram
   class n0["SampleProperties"] {
     <<configuration_properties>>
-    -pageSize : int
+    -pageSize : int #123;get#59; set#125;
     +«create» SampleProperties()
-    +getPageSize() int
-    +setPageSize(int)
   }
 ```
 

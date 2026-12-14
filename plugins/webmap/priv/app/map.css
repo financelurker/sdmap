@@ -86,6 +86,24 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .port .hit { fill: transparent; stroke: none; cursor: pointer; }
 #uml .port .port-label { fill: #1f2328; }
 #uml .port.selected .stub, #uml .port.selected .ball, #uml .port.selected .socket { stroke: #0969da; stroke-width: 3; }
+/* The state of a bean (its properties) and its behaviours, each with its flow. */
+#uml .state { fill: #ecfdf5; stroke: none; }
+#uml .behaviours-frame { fill: #fffbf5; stroke: #ea8a2e; stroke-width: 1.5; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; }
+#uml .behaviour-frame { fill: #fff7ed; stroke: #ea8a2e; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#uml .behaviour-frame.selected { stroke: #0969da; stroke-width: 3; }
+#uml text.behaviour { font-weight: 700; }
+#uml text.behaviours { fill: #9a3412; font-weight: 700; }
+#uml .flow-head { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .lifeline { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+#uml .flow-msg { stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .marker-flow { fill: #334155; }
+#uml .flow-ref { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .flow-ref-tag { fill: #f1f5f9; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml text.flow-ref-tag-text, #uml text.flow-ref-text, #uml text.flow-head-text { font-weight: 700; }
+#uml .flow-state { fill: #ecfdf5; stroke: #059669; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .flow-state-access { stroke: #059669; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+#uml text.flow-state-text { fill: #065f46; }
+#uml text.flow-section, #uml text.flow-more { fill: #59636e; }
 #uml .separator { stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml text { font-family: "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #1f2328; white-space: pre; }
 #uml text.stereotype { fill: #59636e; }

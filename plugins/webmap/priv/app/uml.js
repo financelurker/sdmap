@@ -330,6 +330,9 @@
     // Arrow of a selected box's edges, sized by the stroke.
     var rel = el("marker", { id: "m-rel", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 6, markerHeight: 6, orient: "auto", markerUnits: "strokeWidth" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-rel" }, rel);
+    // Arrow of a call in a flow.
+    var flow = el("marker", { id: "m-flow", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-flow" }, flow);
     var nest = el("marker", { id: "m-nest", viewBox: "0 0 14 14", refX: 14, refY: 7, markerWidth: 14, markerHeight: 14, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("circle", { cx: 7, cy: 7, r: 6, "class": "marker-hollow" }, nest);
     el("path", { d: "M1,7 H13 M7,1 V13", "class": "marker-open" }, nest);
@@ -489,6 +492,7 @@
     positions = {};
     drawnBoxes = 0;
     drawnEdges = 0;
+    flowNodes = 0;
     var s = size();
     var w = s.w / cam.k, h = s.h / cam.k;
     var view = { x: cam.x - w * OVERSCAN, y: cam.y - h * OVERSCAN, w: w * (1 + 2 * OVERSCAN), h: h * (1 + 2 * OVERSCAN) };
@@ -561,6 +565,9 @@
       "class": (isSelected ? "frame selected" : "frame") + (clipped ? " clipped" : ""),
       "data-rect": clipped ? r.join(",") : null
     }, g);
+    if (!level && b.state && r[1] + b.state[0] < fy2 && r[1] + b.state[0] + b.state[1] > fy) {
+      el("rect", { x: fx, y: Math.max(fy, r[1] + b.state[0]), width: fx2 - fx, height: Math.min(fy2, r[1] + b.state[0] + b.state[1]) - Math.max(fy, r[1] + b.state[0]), "class": "state" }, g);
+    }
     (level ? [] : b.separators).forEach(function (y) {
       if (r[1] + y >= fy && r[1] + y <= fy2) el("line", { x1: fx, y1: r[1] + y, x2: fx2, y2: r[1] + y, "class": "separator" }, g);
     });
@@ -579,6 +586,7 @@
     // The small name label goes only once the text is large enough to
     // read, so there is no zoom level without a readable name. For a
     // while both show; the label's background covers the header below it.
+    if (!level && b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
     if (fontPx < TEXT_FULL_PX) tinyLabel(b, g, s, textShown);
     if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX);
 
@@ -763,6 +771,323 @@
       t.__level = { box: box, n: k };
       x += name.length * metrics.char_width;
     });
+  }
+
+  // ---- Behaviours ----
+
+  // A bean shows a box for each of its behaviours (its entries and public
+  // operations, see SdmUml.Layout.Box), and in it the behaviour's flow as
+  // a sequence diagram, made here from the calls of the map. Its lifelines
+  // are beans: the caller, the bean itself, then the beans it calls. A
+  // call of another bean's method, or of one of the bean's own behaviours,
+  // is a "ref" frame with that method's flow drawn small inside; calls of
+  // the bean's other methods (its private helpers) are followed into, and
+  // calls of classes that are not beans are left to the java level. A
+  // plain getter or setter is a mark of the state it reads (◇) or writes
+  // (◆). A long flow goes on in sections side by side.
+  //
+  // A flow is drawn once its area is FLOW_PX wide on screen; its text, as
+  // all text, once it is readable.
+  var FLOW_PX = 60;
+  // A flow is drawn only once a step of it is FLOW_ROW_PX high on screen:
+  // a long flow in a small box would be hundreds of lines of a pixel. And
+  // a redraw makes at most FLOW_MAX_NODES elements of flows: zoomed into a
+  // long flow, each ref frame on screen draws the flow of its method.
+  var FLOW_ROW_PX = 8;
+  var FLOW_MAX_NODES = 6000;
+  var flowNodes = 0;
+  var FLOW_SECTION = 22;
+  var FLOW_MAX = 200;
+  // How deep calls of a bean's own helpers are followed, and refs are
+  // drawn inside refs.
+  var FLOW_INLINE_DEPTH = 4;
+  var FLOW_REF_DEPTH = 3;
+  // Columns of a lifeline's name at most, and of a lifeline at least.
+  var FLOW_NAME_COLS = 24;
+  var FLOW_MIN_COLS = 12;
+  // Names of elements from the files loaded, for the flows (by number).
+  var knownNames = {};
+  var flowCache = {};
+  var flowVersion = 0;
+
+  function nameFor(n) {
+    var e = elementOf(n);
+    if (e) return e.name;
+    if (has(knownNames[n])) return knownNames[n];
+    if (searchIndex && searchIndex.entries[n]) return searchIndex.entries[n][0];
+    return null;
+  }
+
+  // The calls of a method, if they are known yet.
+  function callsFor(n) {
+    var e = elementOf(n);
+    if (e) return e.calls || [];
+    if (callsOf.hasOwnProperty(n)) return callsOf[n];
+    return null;
+  }
+
+  function cut(text, cols) {
+    if (cols < 2) return "";
+    return text.length > cols ? text.slice(0, cols - 1) + "…" : text;
+  }
+
+  // A text of a flow, cut to `cols`, with the full text as its title if cut.
+  function flowText(attrs, parent, text, cols) {
+    var t = el("text", attrs, parent);
+    var shown = cut(text, cols);
+    setText(t, shown);
+    if (shown !== text) setText(el("title", {}, t), text);
+    return t;
+  }
+
+  // The flow of a method of `own` (a bean number), started by the calls in
+  // `starts` ([method, class, bean]): its lanes (lifeline numbers, after
+  // the caller) and steps. `behaviours` holds the bean's own behaviours.
+  function flowModel(starts, own, behaviours) {
+    var lanes = [own], steps = [], more = false, complete = true;
+    // Each helper is followed into once, and the walk stops once the flow
+    // is full: helpers that call each other must not make it exponential.
+    var followed = {}, known = {};
+    var lane = function (b) { if (lanes.indexOf(b) < 0) lanes.push(b); return b; };
+    var full = function () { return steps.length >= FLOW_MAX; };
+    var push = function (s) { if (full()) more = true; else steps.push(s); };
+    var calls = function (n) { if (!known.hasOwnProperty(n)) known[n] = callsFor(n); return known[n]; };
+    function follow(method, depth) {
+      var list = calls(method);
+      if (list === null) { complete = false; return; }
+      for (var i = 0; i < list.length && !more; i++) {
+        var c = list[i];
+        if (typeof c[0] === "string") {
+          if (has(c[3])) push({ kind: c[0], to: lane(c[3]), text: c[1] });
+          else push({ kind: c[0], to: own, text: (nameFor(c[2]) || "?") + "." + c[1] });
+          continue;
+        }
+        if (!has(c[2])) continue;
+        if (c[2] === own && !behaviours[c[0]]) {
+          if (depth < FLOW_INLINE_DEPTH && !followed[c[0]]) { followed[c[0]] = true; follow(c[0], depth + 1); }
+          continue;
+        }
+        push({ kind: "ref", to: lane(c[2]), method: c[0] });
+      }
+    }
+    starts.forEach(function (st) {
+      if (more) return;
+      push({ kind: "call", to: own, method: st[0] });
+      followed[st[0]] = true;
+      follow(st[0], 0);
+    });
+    return { lanes: lanes, steps: steps, more: more, complete: complete };
+  }
+
+  // The flow of a behaviour box, cached until more data arrives.
+  function behaviourFlow(b, n, kind) {
+    var key = b.h + ":" + n;
+    var c = flowCache[key];
+    if (c && c.version === flowVersion) return c.model;
+    var e = elementOf(n);
+    if (!e) return null;
+    var own = has(b.element) ? b.element : null;
+    var mine = {};
+    b.behaviours.items.forEach(function (it) { if (has(it[4][6])) mine[it[4][6]] = true; });
+    var starts = kind === "entry" ? (e.entry || []) : [[n, e["class"], own]];
+    var model = flowModel(starts, own, mine);
+    flowCache[key] = { version: flowVersion, model: model };
+    return model;
+  }
+
+  // Sizes of a flow, in units of the layout's text: lane width, rows,
+  // sections and the whole.
+  function flowSize(m) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
+    var cols = FLOW_MIN_COLS;
+    m.lanes.forEach(function (l) { cols = Math.max(cols, Math.min(FLOW_NAME_COLS, (nameFor(l) || "").length + 2)); });
+    var lw = cols * cw + 2 * p;
+    var sections = Math.max(1, Math.ceil(m.steps.length / FLOW_SECTION));
+    var rows = Math.min(m.steps.length, FLOW_SECTION) + (m.more ? 1 : 0);
+    var title = sections > 1 ? lh : 0;
+    var head = lh + 2 * p;
+    var laneW = (m.lanes.length + 1) * lw;
+    var gap = lw / 2;
+    return {
+      lw: lw, title: title, head: head, row: 2 * lh, sections: sections, laneW: laneW, gap: gap,
+      w: sections * laneW + (sections - 1) * gap,
+      h: title + head + lh + Math.max(rows, 1) * 2 * lh
+    };
+  }
+
+  // Draws a flow into the area [x, y, w, h] of `parent` (in its units),
+  // whose units are `unit` world units, as large as fits but no larger than
+  // its own units. `at` maps the parent's units to world units for culling.
+  function drawFlow(m, parent, area, unit, at, view, depth) {
+    var z = flowSize(m);
+    var fs = Math.min(area[2] / z.w, area[3] / z.h, 1);
+    if (!(fs > 0)) return;
+    var x0 = area[0] + (area[2] - z.w * fs) / 2, y0 = area[1];
+    var k = unit * fs;
+    var px = k * cam.k;
+    if (z.row * px < FLOW_ROW_PX || flowNodes >= FLOW_MAX_NODES) return;
+    var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "flow" }, parent);
+    var showText = metrics.font_size * px >= TEXT_PX;
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
+    var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
+    var visible = function (ux, uy, uw, uh) {
+      var X = wx + ux * k, Y = wy + uy * k;
+      return !(X > view.x + view.w || Y > view.y + view.h || X + uw * k < view.x || Y + uh * k < view.y);
+    };
+    var names = [null].concat(m.lanes);
+    var cx = function (i, ox) { return ox + (i + 0.5) * z.lw; };
+    var labelOf = function (n) { return nameFor(n) || "…"; };
+    for (var s = 0; s < z.sections; s++) {
+      var ox = s * (z.laneW + z.gap);
+      if (!visible(ox, 0, z.laneW, z.h)) continue;
+      var top = z.title;
+      if (z.sections > 1 && showText) {
+        setText(el("text", { x: ox, y: f, "class": "line flow-section" }, g), "Section " + (s + 1) + "/" + z.sections);
+      }
+      flowNodes += 3 * names.length;
+      names.forEach(function (l, i) {
+        var c = cx(i, ox);
+        el("rect", { x: c - z.lw / 2 + p, y: top, width: z.lw - 2 * p, height: z.head - p, "class": "flow-head" }, g);
+        el("line", { x1: c, y1: top + z.head - p, x2: c, y2: z.h, "class": "lifeline" }, g);
+        if (showText) {
+          flowText({ x: c, y: top + (z.head - p + f * 0.7) / 2, "class": "line flow-head-text", "text-anchor": "middle" }, g,
+            l === null ? "Caller" : labelOf(l), Math.floor((z.lw - 4 * p) / cw));
+        }
+      });
+      var part = m.steps.slice(s * FLOW_SECTION, (s + 1) * FLOW_SECTION);
+      part.forEach(function (st, i) {
+        var y = top + z.head + lh + i * z.row;
+        if (!visible(ox, y - z.row / 2, z.laneW, z.row) || flowNodes >= FLOW_MAX_NODES) return;
+        flowNodes += 3;
+        var from = st.kind === "call" ? 0 : 1;
+        var to = names.indexOf(st.to);
+        var xa = cx(from, ox), xb = cx(to, ox);
+        if (st.kind === "call") {
+          el("line", { x1: xa, y1: y, x2: xb - 2, y2: y, "class": "flow-msg", "marker-end": "url(#m-flow)" }, g);
+          if (showText) flowText({ x: (xa + xb) / 2, y: y - p / 2, "class": "line flow-text", "text-anchor": "middle" }, g,
+            labelOf(st.method), Math.floor((xb - xa - 2 * p) / cw));
+        } else if (st.kind === "get" || st.kind === "set") {
+          var cols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
+          var w = cols * cw + 2 * p;
+          if (to !== from) el("line", { x1: xa, y1: y, x2: xb - w / 2, y2: y, "class": "flow-state-access" }, g);
+          el("rect", { x: xb - w / 2, y: y - lh / 2, width: w, height: lh, rx: lh / 2, "class": "flow-state " + st.kind }, g);
+          if (showText) flowText({ x: xb, y: y + f / 2 - 3, "class": "line flow-state-text", "text-anchor": "middle" }, g,
+            (st.kind === "get" ? "◇ " : "◆ ") + st.text, cols);
+        } else {
+          refFrame(st, g, ox, y, z, names, unit * fs, { x: wx, y: wy }, view, depth, showText);
+        }
+      });
+      if (m.more && s === z.sections - 1 && showText) {
+        setText(el("text", { x: ox + p, y: top + z.head + lh + part.length * z.row, "class": "line flow-more" }, g),
+          "… more calls not shown");
+      }
+    }
+  }
+
+  // A call of a method with a flow of its own: a frame across the lanes
+  // from the bean to the right end, named "ref" and the method, with that
+  // method's flow drawn small in it.
+  function refFrame(st, g, ox, y, z, names, unit, at, view, depth, showText) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
+    var x = ox + z.lw + p / 2, w = z.laneW - z.lw - p, h = z.row - p, top = y - h / 2;
+    el("rect", { x: x, y: top, width: w, height: h, "class": "flow-ref" }, g);
+    var tag = 4 * cw;
+    el("path", { d: "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", "class": "flow-ref-tag" }, g);
+    var bean = st.to === names[1] ? "" : (nameFor(st.to) || "…") + ".";
+    var label = bean + (nameFor(st.method) || "…");
+    // The name takes up to two thirds of the frame, the nested flow the rest.
+    var cols = Math.min(label.length, Math.max(0, Math.floor((w - tag - 2 * p) * 2 / 3 / cw)));
+    if (showText) {
+      setText(el("text", { x: x + p / 2, y: top + f * 0.8, "class": "line flow-ref-tag-text" }, g), "ref");
+      flowText({ x: x + tag + p, y: top + f * 0.8, "class": "line flow-ref-text" }, g, label, cols);
+    }
+    // The nested flow, right of the name.
+    var nx = x + tag + p + cols * cw + p, area = [nx, top + 2, x + w - p - nx, h - 4];
+    if (depth >= FLOW_REF_DEPTH || area[2] * unit * cam.k < FLOW_PX) return;
+    var calls = callsFor(st.method);
+    if (calls === null) { fetchFlowCalls(st.method); return; }
+    var key = "ref:" + st.to + ":" + st.method, c = flowCache[key];
+    var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, null, st.to]], st.to, {});
+    flowCache[key] = { version: flowVersion, model: inner };
+    if (!inner.steps.length) return;
+    drawFlow(inner, g, area, unit, at, view, depth + 1);
+  }
+
+  // The world rect of a bean's behaviour box, and its scale, or null.
+  function behaviourRect(found, member) {
+    var bs = found.box.behaviours, sc = bs.inner[2];
+    for (var i = 0; i < bs.items.length; i++) {
+      var it = bs.items[i];
+      if (it[4][6] !== member) continue;
+      var is = found.s / sc;
+      return { x: found.x + bs.inner[0] * found.s + it[0] * is, y: found.y + bs.inner[1] * found.s + it[1] * is, w: it[2] * is, h: it[3] * is, s: is };
+    }
+    return null;
+  }
+
+  // Loads the file that holds a method, for its calls, without moving or
+  // switching anything: the search index says where it is.
+  function fetchFlowCalls(n) {
+    if (fetching[n] || callsFor(n) !== null) return;
+    if (!searchIndex) { loadSearch(); return; }
+    var path = place(n)[0];
+    if (!path || path.length < 2) { callsOf[n] = []; return; }
+    fetching[n] = true;
+    whenLoaded(path[path.length - 2], function () {
+      var e = elementOf(n);
+      callsOf[n] = e && e.calls ? e.calls : [];
+      delete fetching[n];
+      flowVersion++; flowCache = {};
+      dirty = true;
+      refresh();
+    });
+  }
+
+  // The behaviour boxes of a bean, at the box's offset (see drawBox).
+  function drawBehaviours(b, g, wx, wy, s, view, path) {
+    var bs = b.behaviours, r = b.rect, f = bs.frame;
+    var bg = el("g", { "class": "behaviours" }, g);
+    var fontPx = metrics.font_size * s * cam.k;
+    if (f) {
+      var fy = wy + f[1] * s;
+      if (fy > view.y + view.h || fy + f[3] * s < view.y) return;
+      el("rect", { x: r[0] + f[0], y: r[1] + f[1], width: f[2], height: f[3], rx: metrics.padding, "class": "behaviours-frame" }, bg);
+      if (fontPx >= TEXT_PX) setText(el("text", { x: r[0] + f[0] + f[4][0], y: r[1] + f[1] + f[4][1], "class": "line behaviours" }, bg), f[4][3]);
+    }
+    var sc = bs.inner[2], is = s / sc;
+    var ox = wx + bs.inner[0] * s, oy = wy + bs.inner[1] * s;
+    var unitPx = is * cam.k;
+    var ig = sc === 1 ? bg : null;
+    var lx = sc === 1 ? r[0] + bs.inner[0] : 0, ly = sc === 1 ? r[1] + bs.inner[1] : 0;
+    var outline = [];
+    var textShown = metrics.font_size * unitPx >= TEXT_PX;
+    var p = metrics.padding, lh = metrics.line_height;
+    bs.items.forEach(function (it, n) {
+      var X = ox + it[0] * is, Y = oy + it[1] * is, W = it[2] * is, H = it[3] * is;
+      if (W * cam.k < MIN_BOX_PX) return;
+      var line = it[4], member = line[6];
+      if (has(member) && !positions["e:" + member]) positions["e:" + member] = { x: X, y: Y, w: W, h: H };
+      if (X > view.x + view.w || Y > view.y + view.h || X + W < view.x || Y + H < view.y) return;
+      if (!ig) ig = el("g", { transform: "translate(" + (r[0] + bs.inner[0]) + "," + (r[1] + bs.inner[1]) + ") scale(" + (1 / sc) + ")" }, bg);
+      var isSel = has(member) && selected && selected.member === member;
+      if (W * cam.k < OUTLINE_PX && !isSel) { outline.push("M" + (lx + it[0]) + "," + (ly + it[1]) + "h" + it[2] + "v" + it[3] + "h" + (-it[2]) + "z"); return; }
+      var bx = lx + it[0], by = ly + it[1];
+      var ng = el("g", { "class": "behaviour kind-" + it[5] }, ig, "b" + n);
+      el("rect", { x: bx, y: by, width: it[2], height: it[3], rx: p, "class": "behaviour-frame" + (isSel ? " selected" : "") }, ng);
+      if (textShown) {
+        var t = el("text", { x: bx + line[0], y: by + line[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null }, ng);
+        setText(t, line[3]);
+        if (line[5]) setText(el("title", {}, t), line[5]);
+        t.__line = { member: member, box: b, path: path };
+      }
+      var top = p + lh + p / 2;
+      var area = [bx + p, by + top, it[2] - 2 * p, it[3] - top - p];
+      if (area[2] * unitPx < FLOW_PX || !has(member)) return;
+      var model = behaviourFlow(b, member, it[5]);
+      if (!model) return;
+      drawFlow(model, ng, area, is, { x: ox - lx * is, y: oy - ly * is }, view, 0);
+    });
+    if (outline.length) el("path", { d: outline.join(""), "class": "behaviour-frame" }, ig);
   }
 
   // How far the ports of a box reach past its left and right border, in
@@ -1002,6 +1327,8 @@
   function received(h, d) {
     if (!diagrams[h]) diagramCount++;
     diagrams[h] = { data: d, used: frame };
+    if (d.names) for (var k in d.names) knownNames[k] = d.names[k];
+    flowVersion++; flowCache = {};
     evict();
     if (keep()) renderPanel();
   }
@@ -1067,6 +1394,9 @@
   function flyTo(path, member, done) {
     locate(path, function (found) {
       if (!found) { if (done) done(false); return; }
+      // A behaviour of a bean is flown to itself, the box around it.
+      var beh = has(member) && found.box.behaviours && !levelOf(found.box) ? behaviourRect(found, member) : null;
+      if (beh) found = { box: found.box, x: beh.x, y: beh.y, w: beh.w, h: beh.h, s: beh.s };
       var target = fitRect(found.x, found.y, found.w, found.h, 40);
       // Zoom in far enough to read the box's text.
       var readable = TEXT_FULL_PX / (metrics.font_size * found.s);
@@ -1514,6 +1844,12 @@
       list.forEach(function (c, i) {
         if (count >= SEQ_MAX) { cut = true; return; }
         var callee = c[0], k = key + "." + i;
+        // A plain getter or setter: the field it reads (◇) or writes (◆).
+        if (typeof callee === "string") {
+          rows.push({ from: fromCls, to: c[2], method: null, label: (callee === "get" ? "◇ " : "◆ ") + c[1], key: k, depth: depth, state: "leaf" });
+          count++;
+          return;
+        }
         var row = { from: fromCls, to: c[1], method: callee, key: k, depth: depth, state: "closed" };
         rows.push(row);
         count++;
@@ -1544,13 +1880,16 @@
       var found = elementOf(n);
       callsOf[n] = found && found.calls ? found.calls : [];
       delete fetching[n];
+      flowVersion++; flowCache = {};
+      dirty = true;
+      refresh();
       if (seq) renderPanel();
     });
   }
 
   function nameOfNumber(n) { return searchIndex.entries[n] ? searchIndex.entries[n][0] : "?"; }
 
-  function seqLabel(r) { return nameOfNumber(r.method) + (r.state === "recursion" ? " (recursion)" : ""); }
+  function seqLabel(r) { return has(r.label) ? r.label : nameOfNumber(r.method) + (r.state === "recursion" ? " (recursion)" : ""); }
 
   function sequenceSvg(m) {
     var names = ["Caller"].concat(m.lifelines.map(nameOfNumber));
@@ -1594,12 +1933,12 @@
         out.push('<polyline class="' + cls + '" points="' + xa + "," + (y - 8) + " " + (xa + SEQ_LOOP) + "," + (y - 8) + " " +
           (xa + SEQ_LOOP) + "," + (y + 4) + " " + (xa + 2) + "," + (y + 4) + '" marker-end="url(#seq-arrow)"/>');
         tx = xa + SEQ_LOOP + 6;
-        out.push('<text class="msg-text seq-jump" data-seq-jump="' + g.row.method + '" x="' + tx + '" y="' + (y - 2) + '">' + escapeHtml(g.label) + "</text>");
+        out.push('<text class="msg-text' + (has(g.row.method) ? ' seq-jump" data-seq-jump="' + g.row.method : "") + '" x="' + tx + '" y="' + (y - 2) + '">' + escapeHtml(g.label) + "</text>");
       } else {
         out.push('<line class="' + cls + '" x1="' + xa + '" y1="' + y + '" x2="' + (xb + (xb > xa ? -2 : 2)) + '" y2="' + y + '" marker-end="url(#seq-arrow)"/>');
         tx = (xa + xb) / 2;
         var method = r ? r.method : seq.method;
-        out.push('<text class="msg-text seq-jump" data-seq-jump="' + method + '" x="' + tx + '" y="' + (y - 5) + '" text-anchor="middle">' + escapeHtml(g.label) + "</text>");
+        out.push('<text class="msg-text' + (has(method) ? ' seq-jump" data-seq-jump="' + method : "") + '" x="' + tx + '" y="' + (y - 5) + '" text-anchor="middle">' + escapeHtml(g.label) + "</text>");
       }
       if (r && (r.state === "closed" || r.state === "open" || r.state === "loading")) {
         var sign = r.state === "open" ? "−" : r.state === "loading" ? "…" : "+";
@@ -1624,7 +1963,7 @@
     m.lifelines.forEach(function (c) { lines.push("  participant " + id(c) + " as " + mmLabel(nameOfNumber(c))); });
     lines.push("  p0->>" + id(seq.cls) + ": " + mmLabel(nameOfNumber(seq.method)));
     m.rows.forEach(function (r) {
-      lines.push("  " + id(r.from) + "->>" + id(r.to) + ": " + mmLabel(nameOfNumber(r.method)));
+      lines.push("  " + id(r.from) + "->>" + id(r.to) + ": " + mmLabel(has(r.label) ? r.label : nameOfNumber(r.method)));
       if (r.state === "recursion") lines.push("  Note right of " + id(r.to) + ": recursion");
     });
     if (m.cut) lines.push("  Note over " + id(seq.cls) + ": more calls not shown");
@@ -1831,6 +2170,9 @@
     var waiters = searchWaiters;
     searchWaiters = [];
     waiters.forEach(function (f) { f(); });
+    flowVersion++; flowCache = {};
+    dirty = true;
+    refresh();
     runSearch();
     if (selected) renderPanel();
   }

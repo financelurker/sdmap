@@ -19,6 +19,12 @@ defmodule SdmUml.Layout do
   not fit are shortened with "…" and keep their full text. Every text has
   its position: `x` of its left end and `y` of its baseline.
 
+  A bean (a node with levels) shows its state compartment and a box for
+  each of its behaviours, its entries and public operations, in which
+  viewers draw the behaviour's flow (see `SdmUml.Layout.Box`). Up to six
+  lie in the bean, two side by side; more lie in a grid inside one box,
+  drawn at least `scale/0` times smaller.
+
   A root «component» shows its interfaces on its border (see
   `SdmUml.Layout.Port`): provided ones as balls on the left, required ones
   as sockets on the right, each labelled with its name and count.
@@ -51,6 +57,13 @@ defmodule SdmUml.Layout do
   @port_radius 16
   @port_gap 12
   @port_spacing 3 * @line_height
+  # A behaviour box (see `behaviours/2`): this many columns of text wide,
+  # with room for this many lines of its flow below its name. Up to
+  # @inline_behaviours lie in the bean, two side by side; more lie in one
+  # box of their own, as a grid drawn smaller.
+  @behaviour_columns 20
+  @flow_lines 4
+  @inline_behaviours 6
 
   @enforce_keys [:width, :height, :boxes]
   defstruct [:width, :height, :boxes]
@@ -130,6 +143,64 @@ defmodule SdmUml.Layout do
   end
 
   ## Boxes
+
+  # A bean (a box with levels) shows its state, then a box for each of its
+  # behaviours: its entries and its public operations.
+  defp box(%Node{children: [], levels: [_ | _]} = node) do
+    header = header(node)
+    state = Enum.map(node.attributes, &attribute/1)
+    items = behaviour_items(node)
+    beh_w = @behaviour_columns * @char_width + 2 * @pad
+
+    inline_w =
+      case length(items) do
+        0 -> 0
+        1 -> beh_w
+        _ -> 2 * beh_w + @pad
+      end
+
+    columns =
+      (header ++ state) |> Enum.map(&Text.columns(Text.clean(&1.text))) |> Enum.max(fn -> 0 end)
+
+    w = max(clamp(columns) * @char_width, inline_w) + 2 * @pad
+    {header_lines, y} = lines(header, @pad, w, :center)
+
+    {state_lines, separators, state_band, y} =
+      case state do
+        [] ->
+          {[], [], nil, y + @pad}
+
+        _ ->
+          top = y + @pad
+          {ls, bottom} = lines(state, top + div(@pad, 2), w, :left)
+          bottom = bottom + div(@pad, 2)
+          {ls, [top], %{y: top, h: bottom - top}, bottom}
+      end
+
+    {behaviours, separators, y} =
+      case items do
+        [] ->
+          {nil, separators, y}
+
+        _ ->
+          b = behaviours(items, %{x: @pad, y: y + @pad, w: w - 2 * @pad, item_w: beh_w})
+          {b, separators ++ [y], y + @pad + b.h + @pad}
+      end
+
+    %Box{
+      id: node.id,
+      element: node.element,
+      kind: node.kind,
+      layers: node.layers,
+      w: w,
+      h: y,
+      lines: header_lines ++ state_lines,
+      separators: separators,
+      state: state_band,
+      behaviours: behaviours
+    }
+    |> with_levels(node, header_lines)
+  end
 
   defp box(%Node{children: []} = node) do
     header = header(node)
@@ -278,6 +349,96 @@ defmodule SdmUml.Layout do
     %{w: diagram_w, h: diagram_h, children: children, paths: paths, relations: relations}
   end
 
+  ## Behaviours
+
+  # The behaviours of a bean, in order: its entries (contracts), then its
+  # public operations, each by name.
+  defp behaviour_items(%Node{} = node) do
+    Enum.map(node.contracts, &%{text: &1.name, element: &1.element, kind: :entry}) ++
+      (node.operations
+       |> Enum.map(&%{text: behaviour_name(&1), element: &1.element, kind: :operation})
+       |> Enum.sort_by(&{&1.text, &1.element}))
+  end
+
+  defp behaviour_name(%Member{} = m),
+    do: m.name <> "(" <> Enum.join(m.parameters || [], ", ") <> ")" <> type(m)
+
+  # The behaviour boxes of a bean in the area `at` (its left, top and width
+  # in the bean's units, and the width of one behaviour box). Up to
+  # @inline_behaviours lie in the bean itself, two side by side, centred.
+  # More lie in a grid inside one box, titled with their count, and drawn
+  # as many times smaller as the grid needs to fit, but at least `scale/0`
+  # times, as an inner diagram: zooming in shows them.
+  defp behaviours(items, at) do
+    item_h = @pad + @line_height + div(@pad, 2) + @flow_lines * @line_height + @pad
+    n = length(items)
+
+    if n <= @inline_behaviours do
+      cols = min(n, 2)
+      inline_w = cols * at.item_w + (cols - 1) * @pad
+      x0 = at.x + div(at.w - inline_w, 2)
+      rows = div(n + 1, 2)
+
+      %{
+        frame: nil,
+        inner: %{x: x0, y: at.y, scale: 1},
+        items: grid_items(items, cols, at.item_w, item_h, 0),
+        h: rows * item_h + (rows - 1) * @pad
+      }
+    else
+      # About twice as many columns as rows: the grid is as wide as a bean.
+      cols = Enum.find(1..n, &(&1 * &1 >= 2 * n))
+      rows = div(n + cols - 1, cols)
+      grid_w = cols * at.item_w + (cols + 1) * @gap
+      grid_h = rows * item_h + (rows + 1) * @gap
+      avail_w = at.w - 2 * @pad
+      scale = max(@scale, ceil_div(grid_w, avail_w))
+      {[title], top} = lines([behaviours_title(items)], @pad, at.w, :center)
+      inner_y = top + div(@pad, 2)
+      h = inner_y + ceil_div(grid_h, scale) + @pad
+
+      %{
+        frame: %{x: at.x, y: at.y, w: at.w, h: h, title: title},
+        inner: %{
+          x: at.x + div(at.w - ceil_div(grid_w, scale), 2),
+          y: at.y + inner_y,
+          scale: scale
+        },
+        items: grid_items(items, cols, at.item_w, item_h, @gap),
+        h: h
+      }
+    end
+  end
+
+  defp behaviours_title(items),
+    do: %{text: "Behaviour (#{length(items)})", style: :behaviours, element: nil}
+
+  # Places behaviour boxes in rows of `cols`, `gap` apart and from the
+  # border (the inline ones `@pad` apart).
+  defp grid_items(items, cols, w, h, gap) do
+    space = if gap == 0, do: @pad, else: gap
+
+    items
+    |> Enum.with_index()
+    |> Enum.map(fn {item, i} ->
+      x = gap + rem(i, cols) * (w + space)
+      y = gap + div(i, cols) * (h + space)
+
+      {[line], _} =
+        lines([%{text: item.text, style: :behaviour, element: item.element}], @pad, w, :center)
+
+      %{
+        element: item.element,
+        kind: item.kind,
+        x: x,
+        y: y,
+        w: w,
+        h: h,
+        line: line
+      }
+    end)
+  end
+
   ## Ports
 
   # The provided interfaces of a component on its left border, the
@@ -397,12 +558,16 @@ defmodule SdmUml.Layout do
   # Classes, interfaces and tables show their compartments even when empty,
   # as UML does; grouping nodes (such as the HTTP API) only those with
   # content.
-  # A node that represents code (such as a bean, with contracts or lower
-  # levels) shows its contracts first, then its operations, each only if
-  # there are any; it has no attributes of its own.
-  defp compartments(%Node{} = node) when node.contracts != [] or node.levels != [] do
+  # A node that represents code with contracts, but without levels of its
+  # own (such as a bean shown on a level of another one), shows its
+  # contracts first, then its state (the properties of its code, from
+  # plain getters and setters), then its operations, each only if there
+  # are any. A bean with levels shows behaviour boxes instead (see
+  # `behaviours/2`).
+  defp compartments(%Node{} = node) when node.contracts != [] do
     [
       Enum.map(node.contracts, &%{text: &1.name, style: :member, element: &1.element}),
+      Enum.map(node.attributes, &attribute/1),
       Enum.map(node.operations, &operation/1)
     ]
     |> Enum.reject(&(&1 == []))

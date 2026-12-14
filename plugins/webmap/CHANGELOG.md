@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Jobs hold `dataset` and `trigger` elements. Details show the
   attributes `contract` and the technology attributes (`http`, `sql`,
   `schedule`, `kafka`, `amqp`, `jms`) instead of the former flat ones.
+- The sequence in the side panel shows a call of a getter or setter as a
+  read (◇) or write (◆) of its field instead of a call of a method.
 
 - The UML view is crisp at every zoom level once the camera rests. Text,
   name labels, ports, headers and inner diagrams no longer fade in and out
@@ -45,6 +47,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Behaviours in the UML view: a Spring bean shows a box for each of its
+  entries and public operations (from seven on, in a grid inside one box
+  "Behaviour (n)"), and zooming into one shows its flow as a sequence
+  diagram, drawn in the page from the calls the map already has. The
+  lifelines are beans; a call of another bean's method or of one of the
+  bean's own behaviours is a `ref` frame with that method's flow drawn
+  small inside it; the bean's private helpers are followed into; a plain
+  getter or setter is a mark of the state it reads (◇) or writes (◆). A
+  flow longer than 22 steps goes on in sections side by side, and one of
+  more than 200 steps ends with a note that more calls are left out. A
+  flow is drawn once a step of it is 8 px high on screen, and a redraw
+  makes at most 6,000 elements of flows. Showing the
+  java level of a bean hides its behaviours. A search hit or link to a
+  behaviour flies to its box.
+- A bean's state compartment (its properties from getters and setters) is
+  shaded green.
+- Data files: a bean box lists its `state` and `behaviours`; each call of
+  a method names the bean of the callee's class, if there is one, and a
+  call of a getter or setter is `["get" or "set", field, class, bean]`;
+  each diagram file lists the methods that the flows of its beans need
+  (those that serve an entry and the beans' private helpers) and the
+  `names` of other elements they show. The calls of the spring view now
+  come from the whole map, so that bean operations have them.
 - Levels for all boxes of a kind: the tools offer, for each kind of box
   with levels (such as `spring`), the level all of them show; a box
   switched on its own is marked with a dot, and choosing a level for all

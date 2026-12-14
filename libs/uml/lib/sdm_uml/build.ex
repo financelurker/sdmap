@@ -302,6 +302,7 @@ defmodule SdmUml.Build do
         public =
           for m <- methods,
               not MapSet.member?(realizing_ids, m.id),
+              not accessor?(m),
               op = operation(m, full.by_id[m.parent], package_of(m, full)),
               op.visibility == "+" and "create" not in op.stereotypes,
               do: op
@@ -309,6 +310,7 @@ defmodule SdmUml.Build do
         %{
           node
           | contracts: contracts,
+            attributes: state_of(represented, methods),
             operations: Enum.sort_by(public, &operation_order/1),
             levels: levels(c, represented, full)
         }
@@ -493,12 +495,17 @@ defmodule SdmUml.Build do
     a = c.attributes
     kind = a["kind"]
 
-    methods =
+    all_methods =
       for m <- Map.get(children, c.id, []),
           m.type == "method",
           "synthetic" not in Map.get(m.attributes, "access", []),
           not String.contains?(m.key, "#<clinit>("),
           do: m
+
+    # Plain getters and setters are the state of the class, not its
+    # behaviour: they mark their field instead of being operations.
+    {accessors, methods} = Enum.split_with(all_methods, &accessor?/1)
+    access = accessed_fields(accessors)
 
     %Node{
       id: c.id,
@@ -517,12 +524,50 @@ defmodule SdmUml.Build do
             visibility: visibility(Map.get(f, "access", [])),
             type: simple_type(f["type"]),
             static: "static" in Map.get(f, "access", []),
-            annotations: f |> Map.get("annotations", []) |> Enum.map(&simple_type(&1["type"]))
+            annotations: f |> Map.get("annotations", []) |> Enum.map(&simple_type(&1["type"])),
+            properties: Map.get(access, f["name"], [])
           }
         end,
       operations:
         methods |> Enum.map(&operation(&1, c, package)) |> Enum.sort_by(&operation_order/1)
     }
+  end
+
+  # A plain getter or setter of a field of its own class (the method
+  # attribute `property`).
+  defp accessor?(m), do: match?(%{"name" => _, "access" => _}, m.attributes["property"])
+
+  # For each field with accessors: ["get"], ["set"] or ["get", "set"].
+  defp accessed_fields(accessors) do
+    accessors
+    |> Enum.map(&{&1.attributes["property"]["name"], &1.attributes["property"]["access"]})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {field, kinds} ->
+      {field,
+       Enum.filter([{"read", "get"}, {"write", "set"}], &(elem(&1, 0) in kinds))
+       |> Enum.map(&elem(&1, 1))}
+    end)
+  end
+
+  # The state of represented classes: their fields with public getters or
+  # setters, as properties, sorted by name.
+  defp state_of(represented, methods) do
+    public =
+      for m <- methods, accessor?(m), "public" in Map.get(m.attributes, "access", []), do: m
+
+    access = accessed_fields(public)
+
+    types =
+      for c <- represented,
+          f <- Map.get(c.attributes, "fields", []),
+          into: %{},
+          do: {f["name"], f["type"]}
+
+    access
+    |> Enum.sort()
+    |> Enum.map(fn {field, kinds} ->
+      %Member{name: field, type: types[field] && simple_type(types[field]), properties: kinds}
+    end)
   end
 
   defp class_name(key, package) do

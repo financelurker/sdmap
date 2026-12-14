@@ -71,6 +71,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Plain getters and setters (methods with the `property` attribute of the
+  data model) are no longer operations. The field they read or write shows
+  them instead, as `{get}`, `{set}` or `{get; set}`, in class diagrams and
+  in the new state compartment of a bean (`Node.attributes` of a
+  representer: its public properties, by name).
+- A bean (a box with levels) shows a box for each of its behaviours, its
+  entries and its public operations, in place of the lists of its
+  contracts and operations (`Box.behaviours`, with name lines of style
+  `:behaviour`): up to six in the bean, two side by side, more in a grid
+  inside one box titled "Behaviour (n)" (style `:behaviours`), drawn at
+  least `scale/0` times smaller; entries first, then operations by name.
+  Viewers draw each behaviour's flow in its box. `Box.state` is the band of
+  the bean's state compartment. Mermaid diagrams keep the lists.
+
 - Java packages nest by name, and folders of templates and files by path:
   a package holds its classes and the packages below it. A path that holds
   nothing but one path below it is merged with it (`com` → `example` →

@@ -363,6 +363,131 @@ defmodule SdmWebmap.UmlTest do
     assert elements["#{number.(endpoint)}"]["entry"] == [[number.(run), number.(a)]]
   end
 
+  test "writes the behaviours and state of beans, with what their flows need" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+
+    b = %{
+      Enum.find(base.elements, &(&1.key == "com.x.B"))
+      | attributes: %{"kind" => "class", "fields" => [%{"name" => "f", "type" => "int"}]}
+    }
+
+    method = fn class, key, name, attributes ->
+      public(
+        Element.new("method", "s", key,
+          name: name,
+          parent: class.id,
+          layers: ["java"],
+          attributes: Map.merge(%{"access" => ["public"]}, attributes)
+        )
+      )
+    end
+
+    serve = method.(a, "com.x.A#serve()V", "serve()", %{})
+    work = method.(a, "com.x.A#work()V", "work()", %{})
+    helper = method.(a, "com.x.A#helper()V", "helper()", %{"access" => ["private"]})
+    x = method.(b, "com.x.B#x()V", "x()", %{})
+
+    get_f =
+      method.(b, "com.x.B#getF()I", "getF()", %{
+        "property" => %{"name" => "f", "access" => "read"}
+      })
+
+    bean = fn class ->
+      public(
+        Element.new("component", "s", class.key,
+          name: class.name,
+          parent: artifact.id,
+          layers: ["spring"],
+          attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
+        )
+      )
+    end
+
+    bean_a = bean.(a)
+    bean_b = bean.(b)
+
+    endpoint =
+      public(Element.new("operation", "s", "http - GET /x", name: "GET /x", parent: artifact.id))
+
+    links = [
+      Link.new("represents", bean_a.id, a.id),
+      Link.new("represents", bean_b.id, b.id),
+      Link.new("exposes", serve.id, endpoint.id),
+      Link.new("calls", serve.id, work.id, %{"order" => 0}),
+      Link.new("calls", work.id, helper.id, %{"order" => 0}),
+      Link.new("calls", helper.id, x.id, %{"order" => 0}),
+      Link.new("calls", helper.id, get_f.id, %{"order" => 1})
+    ]
+
+    all = ["java", "libraries", "spring"]
+    others = Enum.reject(base.elements, &(&1.id == b.id))
+
+    files =
+      files(%{
+        base
+        | elements:
+            Enum.sort_by(
+              [b, serve, work, helper, x, get_f, bean_a, bean_b, endpoint | others],
+              & &1.id
+            ),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1),
+          views: [
+            %{name: "spring", layers: all, abstractions: ["spring"]},
+            %{name: "code", layers: all, abstractions: []}
+          ]
+      })
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+
+    number = fn e ->
+      Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key and Enum.at(&1, 1) == e.type))
+    end
+
+    diagrams =
+      for {"uml/d/" <> _, content} <- files, {"diagram", [_, d]} = call(content), do: d
+
+    boxes = for d <- diagrams, box <- d["boxes"], do: box
+    box_a = Enum.find(boxes, &(&1["element"] == number.(bean_a)))
+    box_b = Enum.find(boxes, &(&1["element"] == number.(bean_b)))
+
+    # The entry first, then the operations; the helper and the getter are
+    # no behaviours. B's getter is its state.
+    names =
+      for [_, _, _, _, line, kind] <- box_a["behaviours"]["items"], do: {Enum.at(line, 3), kind}
+
+    assert names == [{"GET /x", "entry"}, {"work()", "operation"}]
+    assert [_, _, _, _, line, "operation"] = hd(box_b["behaviours"]["items"])
+    assert Enum.at(line, 3) == "x()"
+    assert [_, _] = box_b["state"]
+    refute Map.has_key?(box_a, "state")
+
+    d = Enum.find(diagrams, fn d -> Enum.any?(d["boxes"], &(&1 == box_a)) end)
+    elements = d["elements"]
+
+    # The method that serves the entry and the bean's helper are in the
+    # file, for the flows; the helper's calls name B's bean, and its getter
+    # call is a read of B's field f.
+    assert elements["#{number.(endpoint)}"]["entry"] == [
+             [number.(serve), number.(a), number.(bean_a)]
+           ]
+
+    assert elements["#{number.(serve)}"]["calls"] == [
+             [number.(work), number.(a), number.(bean_a)]
+           ]
+
+    assert elements["#{number.(helper)}"]["calls"] == [
+             [number.(x), number.(b), number.(bean_b)],
+             ["get", "f", number.(b), number.(bean_b)]
+           ]
+
+    assert number.(get_f) == nil
+    # Names that the flows show are listed only if the file does not hold
+    # their elements.
+    assert Enum.all?(Map.keys(d["names"] || %{}), &(not Map.has_key?(elements, &1)))
+  end
+
   test "numbers elements by their place in the search index" do
     files = files(input())
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()

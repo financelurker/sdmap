@@ -21,7 +21,10 @@ defmodule SdmUml.Layout.Box do
   box's coordinates; the layout keeps room for them.
 
   A box with `levels` shows its own `level` (its name, such as `spring`)
-  by default, and may show one of its lower levels in its place.
+  by default, and may show one of its lower levels in its place. Such a
+  box (a bean) shows its `state` compartment (the band from `y` of height
+  `h`, if it has properties) and its `behaviours` (see `t:behaviours/0`)
+  in place of lists of its contracts and operations.
   """
 
   @enforce_keys [:id, :kind, :w, :h]
@@ -42,7 +45,9 @@ defmodule SdmUml.Layout.Box do
     relations: [],
     ports: [],
     level: nil,
-    levels: []
+    levels: [],
+    state: nil,
+    behaviours: nil
   ]
 
   @type inner :: %{
@@ -70,7 +75,46 @@ defmodule SdmUml.Layout.Box do
           relations: [SdmUml.Layout.Path.t()],
           ports: [SdmUml.Layout.Port.t()],
           level: String.t() | nil,
-          levels: [level()]
+          levels: [level()],
+          state: %{y: non_neg_integer(), h: non_neg_integer()} | nil,
+          behaviours: behaviours() | nil
+        }
+
+  @typedoc """
+  The behaviours of a bean: a box for each of its entries and public
+  operations, in which viewers draw its flow (its sequence of calls).
+
+  `items` are in the units of `inner`: they lie at `inner.x`, `inner.y` in
+  the box, drawn `inner.scale` times smaller. Each has its `element`, its
+  `kind` (`:entry` or `:operation`), its rectangle and its name `line`,
+  at the top of the rectangle; the flow goes below the name. Few
+  behaviours lie in the box at scale 1 and have no `frame`; many lie in a
+  grid inside a `frame` (in the box's units) with a `title` line, such as
+  "Behaviour (12)", in the frame's units.
+  """
+  @type behaviours :: %{
+          frame:
+            %{
+              x: non_neg_integer(),
+              y: non_neg_integer(),
+              w: pos_integer(),
+              h: pos_integer(),
+              title: SdmUml.Layout.Line.t()
+            }
+            | nil,
+          inner: %{x: non_neg_integer(), y: non_neg_integer(), scale: pos_integer()},
+          items: [behaviour()],
+          h: pos_integer()
+        }
+
+  @type behaviour :: %{
+          element: SdmSpec.Id.t(),
+          kind: :entry | :operation,
+          x: non_neg_integer(),
+          y: non_neg_integer(),
+          w: pos_integer(),
+          h: pos_integer(),
+          line: SdmUml.Layout.Line.t()
         }
 
   @typedoc """
@@ -128,8 +172,9 @@ defmodule SdmUml.Layout.Line do
 
   `style` is `:stereotype`, `:name`, `:abstract_name` (italic),
   `:member`, `:static_member` (underlined), `:label` (of an edge or a
-  port) or `:levels` (the names of the levels of a box, its own first,
-  separated by `" | "`).
+  port), `:levels` (the names of the levels of a box, its own first,
+  separated by `" | "`), `:behaviour` (the name of a behaviour box) or
+  `:behaviours` (the title of a grid of them).
   `element` is the map element of a member line.
   """
 
@@ -137,7 +182,15 @@ defmodule SdmUml.Layout.Line do
   defstruct [:x, :y, :width, :text, :style, full: nil, element: nil]
 
   @type style ::
-          :stereotype | :name | :abstract_name | :member | :static_member | :label | :levels
+          :stereotype
+          | :name
+          | :abstract_name
+          | :member
+          | :static_member
+          | :label
+          | :levels
+          | :behaviour
+          | :behaviours
 
   @type t :: %__MODULE__{
           x: integer(),
