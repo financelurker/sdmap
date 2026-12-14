@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SdmSpec.CanonicalJson` encodes about ten times faster, with the same
+  bytes and errors: it builds the JSON Pointer of a value only for an
+  error, and writes strings without special characters as they are.
+
 ### Added
 
 - The attribute `control_flow` of `method`: the control flow of the method
