@@ -5,36 +5,45 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Software Documentation Map
 
-Software Documentation Map (SDM) generates documentation of a software system
-from many sources: code and Git history, issues and pull requests, existing
-docs, tests and CI, and shippable artifacts. The result is a **map**: a graph
-of a release's elements and their links (requirement to code, code to test,
-ticket to release, source to artifact, dependencies, CVE findings, docs, and
-links to other maps), rendered into the outputs each project chooses.
+Software Documentation Map (SDM) is meant to generate documentation of a
+software system from many sources: code and Git history, issues and pull
+requests, existing docs, tests and CI, and shippable artifacts. The result is
+a **map**: a graph of a release's elements and their links (requirement to
+code, code to test, ticket to release, source to artifact, dependencies, CVE
+findings, docs, and links to other maps), rendered into the outputs each
+project chooses.
 
-The build is offline and deterministic: the same snapshot, configuration and
-SDM version always produce byte-identical output.
+> **Early development.** Most of the above is the goal, not the current
+> state. SDM has no release yet, and the configuration format, the map
+> schema and the CLI still change without notice. Try it, but do not build
+> on it yet.
 
-**Status:** early development. The first technical slice works end to end: a
-built Java JAR is analyzed statically and rendered as an offline web map of
-nested UML diagrams.
+## What works today
 
-## Features
+The first slice works end to end, for one kind of artifact:
 
-- **Web map:** zoom from the component diagram of an artifact over its
-  package diagram down to the classes of each package and their members,
-  with layers you can show and hide. Works offline in any browser.
-- **Spring aware:** finds the beans, HTTP endpoints, configuration keys and
-  database tables of a Spring (Boot) application, statically.
-- **Mermaid and JSON:** the same UML diagrams as Mermaid text next to your
-  code, or the whole map as one JSON document for other tools.
-- **Queries for coding agents:** `sdm query` answers questions about the
-  built map; [`agents/`](agents/) has a ready Agent Skill.
-- **Deterministic and offline:** the build never uses the network, and the
-  same inputs give byte-identical output.
-- **Visibility levels:** each output shows only elements up to the level you
-  allow (for example public, internal, confidential).
-- **Runs anywhere:** as a container image (Alpine or Debian) or an escript.
+- **Sources:** built Java archives (JAR, WAR, EAR), analyzed statically
+  from their bytecode, and the maps of bundled modules that are SDM projects
+  of their own. Nothing else is read yet: no source code, Git history,
+  tickets, tests or existing docs.
+- **Analysis:** packages, classes, members and their dependencies; for
+  Spring (Boot) applications also beans, HTTP endpoints, configuration keys
+  and database tables.
+- **Outputs:** an offline web map of nested UML diagrams that you zoom from
+  the artifact down to class members; the same diagrams as Mermaid text; the
+  map as one JSON document.
+- **Queries:** `sdm query` answers questions about the built map, for
+  example for coding agents ([`agents/`](agents/) has an Agent Skill).
+- **Principles in place:** the build is offline and deterministic (same
+  inputs, byte-identical output), and each output shows only elements up to
+  the visibility level you allow.
+- **Delivery:** a CLI, as a container image (Alpine or Debian) or an
+  escript.
+
+Not there yet, among others: other languages and artifact types, Git and
+ticket sources, requirements, tests, third-party licenses, CVE findings,
+secret detection, a static website or Markdown documentation output, a CI
+step, and the server with a web app.
 
 ## Quick start
 
