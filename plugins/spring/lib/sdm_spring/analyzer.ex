@@ -15,32 +15,38 @@ defmodule SdmSpring.Analyzer do
 
   New elements, each a child of the artifact:
 
-    * `http_endpoint` for each HTTP method and path that a controller or
-      a JAX-RS resource declares (see `SdmSpring.Web` and
-      `SdmSpring.JaxRs`), with `exposes` links from the handler
-      methods
+    * `operation` (technology `http`) for each HTTP method and path that
+      a controller or a JAX-RS resource declares (see `SdmSpring.Web` and
+      `SdmSpring.JaxRs`), with `exposes` links from the handler methods
     * `config_property` for each key defined in `application.properties`
       or `application-<profile>.properties`, or their YAML forms (`.yml`,
       `.yaml`, read by `SdmSpring.Yaml`), also under `config/`, or read
       by `@Value` or a `@ConfigurationProperties` class. Only keys are
       recorded, never values.
-    * `db_table` for each table created by a schema file (`schema.sql` or
-      `schema-<platform>.sql`, in any folder)
+    * `dataset` (technology `sql`) for each table created by a schema
+      file (`schema.sql` or `schema-<platform>.sql`, in any folder)
     * `template` for each file below `templates/` and, in a WAR, each JSP
       of the web application (`.jsp`, `.jspx`, `.jspf`), whose view name
       comes from the view resolvers declared in Spring XML
-    * `scheduled_job` for each `@Scheduled` annotation, with a `schedules`
-      link to its method
+    * `trigger` (technology `schedule`) for each schedule of a
+      `@Scheduled` annotation, with `handles` links from its methods
     * `resource_file` for every other file; in a WAR also the files of the
       web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and
       `META-INF/`, keyed by `/` and their path in the WAR
 
-    * `message_channel` for each Kafka topic, RabbitMQ queue or JMS
-      destination that a listener method names (see `SdmSpring.Messaging`),
-      with `listens` links from the listener methods
-    * `remote_endpoint` for each service, HTTP method and path that a
-      Feign client requests (see `SdmSpring.Clients`), with `requests`
-      links from the client's methods
+    * `channel` (technology `kafka`, `amqp` or `jms`) for each Kafka
+      topic, RabbitMQ queue or JMS destination that a listener method
+      names (see `SdmSpring.Messaging`), with `listens` links from the
+      listener methods
+    * `operation` (technology `http`) for each service, HTTP method and
+      path that a Feign client requests (see `SdmSpring.Clients`), with
+      `requests` links from the client's methods; its namespace is the
+      service if the client names it plainly
+
+  Contracts (`operation`, `channel`, `dataset`, `trigger`) carry the
+  attribute `contract` of the specification (`SdmSpec.Contract`); an
+  operation that the artifact both serves and requests under the same
+  namespace is one element.
     * `component` for each class with a stereotype (a bean), other than
       custom stereotype annotations, with a
       `represents` link to the class; attributes `framework` (`spring`)
@@ -76,6 +82,7 @@ defmodule SdmSpring.Analyzer do
 
   alias SdmJavaArchive.{ClassFile, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
+  alias SdmSpec.Contract
   alias SdmSpring.{Beans, Clients, Config, Java, JaxRs, Messaging, Routes, Sql, War, Web, Yaml}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
@@ -255,8 +262,8 @@ defmodule SdmSpring.Analyzer do
         templates ++
           resources ++
           tables ++
-          Enum.map(endpoints, &elem(&1, 0)) ++
-          jobs ++ properties ++ components ++ channels ++ remotes,
+          merge_contracts(Enum.map(endpoints, &elem(&1, 0)) ++ remotes) ++
+          jobs ++ properties ++ components ++ channels,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++ config_links ++ injects ++ renders ++ represents ++ listens ++ requests,
@@ -516,24 +523,38 @@ defmodule SdmSpring.Analyzer do
         })
       end
 
+    # One dataset per table: schema files for several platforms
+    # (`schema-h2.sql`, `schema-mysql.sql`) create the same table, and the
+    # first of them by path describes it.
     elements =
-      for {f, q, t} <- unique do
-        Element.new("db_table", java.artifact.source, f.path <> "#" <> q,
-          name: q,
-          parent: java.artifact.id,
-          layers: ["database"],
-          attributes:
-            compact(%{
-              "schema_file" => f.entry,
-              "schema" => t.schema,
-              "columns" => Enum.map(t.columns, &%{"name" => &1.name, "type" => &1.type}),
-              "primary_key" => t.primary_key,
-              "references" => t.references
-            })
-        )
-      end
+      unique
+      |> Enum.group_by(fn {_f, q, _t} -> String.downcase(q) end)
+      |> Enum.sort()
+      |> Enum.map(fn {address, defs} ->
+        table(java, address, Enum.sort_by(defs, &elem(&1, 0).path))
+      end)
 
     {elements, Enum.uniq(warnings)}
+  end
+
+  defp table(java, address, [{f, q, t} | _] = defs) do
+    Element.new("dataset", java.artifact.source, Contract.key("sql", nil, address),
+      name: q,
+      parent: java.artifact.id,
+      layers: ["database"],
+      attributes: %{
+        "contract" => Contract.attribute("data", "sql", nil, address),
+        "sql" =>
+          compact(%{
+            "schema_files" => defs |> Enum.map(&elem(&1, 0).entry) |> Enum.uniq() |> Enum.sort(),
+            "schema_file" => f.entry,
+            "schema" => t.schema,
+            "columns" => Enum.map(t.columns, &%{"name" => &1.name, "type" => &1.type}),
+            "primary_key" => t.primary_key,
+            "references" => t.references
+          })
+      }
+    )
   end
 
   ## Endpoints
@@ -564,20 +585,23 @@ defmodule SdmSpring.Analyzer do
   end
 
   defp endpoint(java, ep, handlers) do
-    key = ep.http_method <> " " <> ep.path
+    address = Contract.http_address(ep.http_method, ep.path)
 
     element =
-      Element.new("http_endpoint", java.artifact.source, key,
-        name: key,
+      Element.new("operation", java.artifact.source, Contract.key("http", nil, address),
+        name: ep.http_method <> " " <> ep.path,
         parent: java.artifact.id,
         layers: ["spring"],
-        attributes:
-          compact(%{
-            "http_method" => ep.http_method,
-            "path" => ep.path,
-            "produces" => ep.produces,
-            "consumes" => ep.consumes
-          })
+        attributes: %{
+          "contract" => Contract.attribute("call", "http", nil, address),
+          "http" =>
+            compact(%{
+              "method" => ep.http_method,
+              "path" => ep.path,
+              "produces" => ep.produces,
+              "consumes" => ep.consumes
+            })
+        }
       )
 
     links =
@@ -619,20 +643,31 @@ defmodule SdmSpring.Analyzer do
 
   ## Messaging
 
+  # The technology of each messaging system, and the member of its
+  # attribute that names the channel.
+  @channel_technologies %{
+    "kafka" => {"kafka", "topic"},
+    "rabbitmq" => {"amqp", "queue"},
+    "jms" => {"jms", "destination"}
+  }
+
   defp channels(java, classes) do
     listeners = Messaging.listeners(java, classes)
 
     channels =
       for {system, channel} <- listeners |> Enum.map(&{elem(&1, 0), elem(&1, 1)}) |> Enum.uniq(),
           into: %{} do
-        key = system <> " " <> channel
+        {technology, member} = Map.fetch!(@channel_technologies, system)
 
         {{system, channel},
-         Element.new("message_channel", java.artifact.source, key,
-           name: key,
+         Element.new("channel", java.artifact.source, Contract.key(technology, nil, channel),
+           name: technology <> " " <> channel,
            parent: java.artifact.id,
            layers: ["messaging"],
-           attributes: %{"system" => system, "name" => channel}
+           attributes: %{
+             "contract" => Contract.attribute("message", technology, nil, channel),
+             technology => %{member => channel}
+           }
          )}
       end
 
@@ -648,17 +683,17 @@ defmodule SdmSpring.Analyzer do
   defp remotes(java, classes) do
     found =
       for r <- Clients.remote_endpoints(java, classes) do
-        key = Enum.join([r.service, r.http_method, r.path], " ")
+        namespace = service_namespace(r.service)
+        address = Contract.http_address(r.http_method, r.path)
 
         element =
-          Element.new("remote_endpoint", java.artifact.source, key,
-            name: key,
+          Element.new("operation", java.artifact.source, Contract.key("http", namespace, address),
+            name: Enum.join([r.service, r.http_method, r.path], " "),
             parent: java.artifact.id,
             layers: ["clients"],
             attributes: %{
-              "service" => r.service,
-              "http_method" => r.http_method,
-              "path" => r.path
+              "contract" => Contract.attribute("call", "http", namespace, address),
+              "http" => %{"method" => r.http_method, "path" => r.path, "service" => r.service}
             }
           )
 
@@ -668,29 +703,87 @@ defmodule SdmSpring.Analyzer do
     {Enum.map(found, &elem(&1, 0)), Enum.flat_map(found, &elem(&1, 1))}
   end
 
+  # A Feign client's service is a namespace if it is a plain name, not a
+  # `${…}` placeholder or a URL.
+  defp service_namespace(service) do
+    if String.contains?(service, ["${", "/", ":"]), do: nil, else: Contract.namespace(service)
+  end
+
+  # Operations of the same address and namespace are one element, such as
+  # an endpoint that two mappings spell differently, or an endpoint that the
+  # artifact both serves and requests. The first by key and name gives the
+  # name; layers and technology attributes are joined.
+  defp merge_contracts(elements) do
+    elements
+    |> Enum.sort_by(&{&1.key, &1.name})
+    |> Enum.chunk_by(& &1.id)
+    |> Enum.map(fn [first | rest] ->
+      Enum.reduce(rest, first, fn e, acc ->
+        %{
+          acc
+          | layers: Enum.sort(Enum.uniq(acc.layers ++ e.layers)),
+            attributes:
+              Map.merge(acc.attributes, e.attributes, fn
+                "contract", c, _ -> c
+                _technology, a, b when is_map(a) and is_map(b) -> Map.merge(b, a)
+                _key, a, _ -> a
+              end)
+        }
+      end)
+    end)
+  end
+
   ## Jobs
 
   defp jobs(java, classes) do
     found =
       for class <- classes,
           method <- Java.methods(java, class),
-          schedules = Beans.schedules(java, method),
-          {attrs, i} <- Enum.with_index(schedules, 1) do
-        key = if length(schedules) == 1, do: method.key, else: "#{method.key}##{i}"
-        simple = class.key |> String.split(".") |> List.last()
+          attrs <- Beans.schedules(java, method),
+          do: {schedule_address(attrs), attrs, class, method}
 
-        job =
-          Element.new("scheduled_job", java.artifact.source, key,
-            name: "#{simple}.#{Java.method_name(method)}",
-            parent: java.artifact.id,
-            layers: ["jobs", "spring"],
-            attributes: attrs
-          )
+    # One trigger per schedule, named after the methods it starts (such as
+    # `CleanupJob.run`); its address is the schedule.
+    by_address =
+      found
+      |> Enum.group_by(&elem(&1, 0))
+      |> Map.new(fn {address, [{_, attrs, _, _} | _] = runs} ->
+        name =
+          runs
+          |> Enum.map(fn {_, _, class, method} ->
+            (class.key |> String.split(".") |> List.last()) <> "." <> Java.method_name(method)
+          end)
+          |> Enum.uniq()
+          |> Enum.sort()
+          |> Enum.join(", ")
 
-        {job, Link.new("schedules", job.id, method.id)}
-      end
+        {address,
+         Element.new("trigger", java.artifact.source, Contract.key("schedule", nil, address),
+           name: name,
+           parent: java.artifact.id,
+           layers: ["jobs", "spring"],
+           attributes: %{
+             "contract" => Contract.attribute("trigger", "schedule", nil, address),
+             "schedule" => attrs
+           }
+         )}
+      end)
 
-    Enum.unzip(found)
+    links =
+      for {address, _attrs, _class, method} <- found,
+          do: Link.new("handles", method.id, by_address[address].id)
+
+    {by_address |> Map.values() |> Enum.sort_by(& &1.key), Enum.uniq_by(links, &Link.sort_key/1)}
+  end
+
+  @schedule_parts ~w(cron zone fixed_rate fixed_delay initial_delay time_unit)
+
+  # The canonical address of a schedule (see the technology `schedule`).
+  defp schedule_address(attrs) do
+    case for(k <- @schedule_parts, v = attrs[k], v != nil, do: "#{k} #{v}") do
+      [] -> "unspecified"
+      parts -> Enum.join(parts, ", ")
+    end
   end
 
   ## Configuration

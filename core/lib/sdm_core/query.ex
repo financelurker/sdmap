@@ -21,14 +21,12 @@ defmodule SdmCore.Query do
 
   alias SdmSdk.{Element, Link}
 
-  @entry_links %{
-    "exposes" => :to,
-    "listens" => :to,
-    "requests" => :to,
-    "schedules" => :from
-  }
+  # Realization links lead from the code to the contract it realizes.
+  @entry_links SdmSpec.Contract.realization_links()
 
-  @entry_types ~w(http_endpoint message_channel remote_endpoint scheduled_job)
+  # Contracts through which behaviour is reached or reaches out: operations,
+  # channels and triggers. Datasets are state, not entries.
+  @entry_types ~w(operation channel trigger)
   @max_candidates 20
 
   @typedoc "A list cut to a limit, with the number of items before the cut."
@@ -203,9 +201,10 @@ defmodule SdmCore.Query do
   end
 
   @doc """
-  The contracts of the system: the HTTP endpoints it serves, its scheduled
-  jobs, the message channels it listens on, and the remote endpoints it
-  requests, each with the methods that realize it (sorted by key and id).
+  The contracts of the system that behaviour runs through: the operations
+  it serves or requests (such as HTTP endpoints), the channels it listens
+  on or sends to, and the triggers that start it (such as schedules), each
+  with the methods that realize it (sorted by key and id).
   Entries are sorted by type, key and id. `types` keeps only these types.
   """
   @spec entries([Element.t()], [Link.t()], [String.t()], pos_integer()) ::
@@ -215,9 +214,8 @@ defmodule SdmCore.Query do
 
     methods =
       for l <- links,
-          side = @entry_links[l.type],
-          side != nil,
-          {contract, method} = if(side == :to, do: {l.to, l.from}, else: {l.from, l.to}),
+          Map.has_key?(@entry_links, l.type),
+          {contract, method} = {l.to, l.from},
           by_id[method] != nil,
           reduce: %{} do
         acc -> Map.update(acc, contract, [by_id[method]], &[by_id[method] | &1])

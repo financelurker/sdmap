@@ -48,8 +48,17 @@ defmodule SdmSpring.AnalyzerTest do
 
   defp by_type(c, type), do: c.elements |> Enum.filter(&(&1.type == type)) |> Enum.map(& &1.key)
 
+  # Contracts by their names, which are easier to read than their keys.
+  defp names_of(c, type),
+    do: c.elements |> Enum.filter(&(&1.type == type)) |> Enum.map(& &1.name)
+
+  @contracts ~w(operation channel dataset trigger)
+
   defp names(c) do
-    Map.new(jar_elements() ++ c.elements, &{&1.id, &1.key})
+    Map.new(jar_elements() ++ c.elements, fn
+      %{type: type} = e when type in @contracts -> {e.id, e.name}
+      e -> {e.id, e.key}
+    end)
   end
 
   defp links(c, type) do
@@ -91,13 +100,20 @@ defmodule SdmSpring.AnalyzerTest do
   test "finds endpoints from class and method mappings, linked to their handlers" do
     c = analyze(input())
 
-    assert by_type(c, "http_endpoint") |> Enum.sort() == [
+    assert names_of(c, "operation") |> Enum.sort() == [
              "GET /api/owners",
-             "GET /api/owners/",
              "GET /api/ping",
              "GET /owners/{id}",
              "POST /api/owners/archive"
            ]
+
+    # The mapping {"", "/"} of OwnerApi gives "/api/owners" and "/api/owners/",
+    # one contract with one address and one exposes link.
+    owners = Enum.find(c.elements, &(&1.name == "GET /api/owners"))
+    assert owners.key == "http - GET /api/owners"
+    assert owners.attributes["contract"]["address"] == "GET /api/owners"
+    assert owners.attributes["contract"]["namespace"] == nil
+    assert [%{type: "exposes"}] = Enum.filter(c.links, &(&1.to == owners.id))
 
     assert {"org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;", "GET /owners/{id}"} in links(
              c,
@@ -122,9 +138,14 @@ defmodule SdmSpring.AnalyzerTest do
 
   test "finds tables, templates, jobs and other files" do
     c = analyze(input())
-    assert by_type(c, "db_table") == ["schema.sql#owners"]
+    assert names_of(c, "dataset") == ["owners"]
     assert by_type(c, "template") == ["templates/owners/details.html"]
-    assert by_type(c, "scheduled_job") == ["org.sdm.sample.jobs.CleanupJob#run()V"]
+    assert [trigger] = Enum.filter(c.elements, &(&1.type == "trigger"))
+    assert {trigger.key, trigger.name} == {"schedule - cron 0 0 3 * * *", "CleanupJob.run"}
+    assert links(c, "handles") == [{"org.sdm.sample.jobs.CleanupJob#run()V", "CleanupJob.run"}]
+
+    assert [%{attributes: %{"sql" => %{"schema_files" => ["BOOT-INF/classes/schema.sql"]}}}] =
+             Enum.filter(c.elements, &(&1.type == "dataset"))
 
     assert by_type(c, "resource_file") |> Enum.sort() ==
              ["application.properties", "schema.sql", "static/css/sample.css"]
@@ -314,7 +335,7 @@ defmodule SdmSpring.AnalyzerTest do
     ]
 
     c = analyze(input(fixture(), elements))
-    n = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+    n = Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
     exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
 
     assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
@@ -322,8 +343,8 @@ defmodule SdmSpring.AnalyzerTest do
     assert {"org.sdm.sample.BaseController#health()Ljava/lang/String;", "GET /status/health"} in exposes
 
     # The interface and the abstract base class serve nothing themselves.
-    refute "GET /{id}" in by_type(c, "http_endpoint")
-    refute "GET /health" in by_type(c, "http_endpoint")
+    refute "GET /{id}" in names_of(c, "operation")
+    refute "GET /health" in names_of(c, "operation")
   end
 
   test "inherits mappings from an interface bundled from a module's map" do
@@ -383,13 +404,13 @@ defmodule SdmSpring.AnalyzerTest do
 
     elements = [module_package, api, api_get, impl, impl_get | jar_elements()]
     c = analyze(input(fixture(), elements))
-    n = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+    n = Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
     exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
 
     assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
 
     # The bundled interface is not a controller of this artifact.
-    refute "GET /{id}" in by_type(c, "http_endpoint")
+    refute "GET /{id}" in names_of(c, "operation")
     refute Enum.any?(c.enrichments, &(&1.element == api.id))
   end
 

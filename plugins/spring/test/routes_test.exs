@@ -172,9 +172,9 @@ defmodule SdmSpring.RoutesTest do
     }
 
     {:ok, c} = Analyzer.analyze(input)
-    n = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+    n = Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
 
-    assert [%{key: "GET /owners"}] = Enum.filter(c.elements, &(&1.type == "http_endpoint"))
+    assert [%{name: "GET /owners"}] = Enum.filter(c.elements, &(&1.type == "operation"))
 
     assert [%{attributes: %{"heuristic" => true}} = link] =
              Enum.filter(c.links, &(&1.type == "exposes"))

@@ -31,20 +31,6 @@ sequenceDiagram
   p2->>p3: findAll#40;#41;
 ```
 
-## Sequences / GET /api/owners/
-
-```mermaid
-sequenceDiagram
-  %% Calls in the order of the code: branches and loops are not shown.
-  participant p0 as GET /api/owners/
-  participant p1 as OwnerApi
-  participant p2 as OwnerService
-  participant p3 as OwnerRepository
-  p0->>p1: list#40;#41;
-  p1->>p2: all#40;#41;
-  p2->>p3: findAll#40;#41;
-```
-
 ## Sequences / GET /api/ping
 
 ```mermaid

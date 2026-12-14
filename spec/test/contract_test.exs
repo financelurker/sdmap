@@ -1,0 +1,150 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule SdmSpec.ContractTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmSpec.Contract
+
+  doctest Contract
+
+  @examples Path.expand("../examples", __DIR__)
+
+  defp example, do: @examples |> Path.join("map.json") |> File.read!() |> JSON.decode!()
+
+  test "the contract id is the documented digest" do
+    assert Contract.id("call", "http", nil, "GET /owners/{}") ==
+             SdmSpec.Id.digest(~s(["call","http",null,"GET /owners/{}"]))
+
+    refute Contract.id("call", "http", nil, "GET /a") ==
+             Contract.id("call", "http", "svc", "GET /a")
+  end
+
+  test "canonical HTTP paths" do
+    for {path, canonical} <- [
+          {"", "/"},
+          {"/", "/"},
+          {"owners", "/owners"},
+          {"//owners///{id}/", "/owners/{}"},
+          {"/owners/{ownerId:\\d+}", "/owners/{}"},
+          {"/codes/{code:[a-z]{3}}/x", "/codes/{}/x"},
+          {"/owners/:id/pets/:petId", "/owners/{}/pets/{}"},
+          {"/files/{name}.{ext}", "/files/{}.{}"},
+          {"${api.prefix}/owners/{id}", "/${api.prefix}/owners/{}"},
+          {"/owners?page=1", "/owners"},
+          {"/owners#top", "/owners"},
+          {"/static/**", "/static/**"}
+        ] do
+      assert Contract.http_path(path) == canonical, inspect(path)
+    end
+
+    assert Contract.http_address("patch", "/a") == "PATCH /a"
+  end
+
+  property "spellings of one path have one address and one contract id" do
+    check all(
+            segments <-
+              list_of(
+                one_of([
+                  string(:alphanumeric, min_length: 1),
+                  map(string(:alphanumeric, min_length: 1), &{:var, &1})
+                ]),
+                max_length: 6
+              ),
+            style <- member_of([:spring, :pattern, :colon]),
+            trailing <- boolean(),
+            doubled <- boolean()
+          ) do
+      spell = fn
+        {:var, name}, :spring -> "{" <> name <> "}"
+        {:var, name}, :pattern -> "{" <> name <> ":[0-9]{1,3}}"
+        {:var, name}, :colon -> ":" <> name
+        literal, _ -> literal
+      end
+
+      sep = if doubled, do: "//", else: "/"
+
+      path =
+        sep <> Enum.map_join(segments, sep, &spell.(&1, style)) <> if(trailing, do: "/", else: "")
+
+      plain = "/" <> Enum.map_join(segments, "/", &spell.(&1, :spring))
+
+      assert Contract.http_address("get", path) == Contract.http_address("GET", plain)
+    end
+  end
+
+  test "keys and namespaces" do
+    assert Contract.key("http", "inventory", "GET /stock/{}") == "http inventory GET /stock/{}"
+    assert Contract.namespace("-") == nil
+    assert Contract.namespace("") == nil
+    assert Contract.namespace("inventory") == "inventory"
+  end
+
+  test "concepts, roles and returns" do
+    assert Contract.concept("operation") == "call"
+    assert Contract.concept("class") == nil
+    assert Contract.realization_links()["publishes"] == {"message", :out}
+    assert Contract.returns?("call")
+    refute Contract.returns?("message")
+  end
+
+  describe "map rules" do
+    test "the example's operation is valid" do
+      assert [%{"type" => "operation"}] =
+               Enum.filter(example()["elements"], &(&1["type"] == "operation"))
+
+      assert SdmSpec.validate(:map, example()) == :ok
+    end
+
+    test "report a contract without contract attribute" do
+      map = example()
+      i = Enum.find_index(map["elements"], &(&1["type"] == "operation"))
+      map = update_in(map, ["elements", Access.at(i), "attributes"], &Map.delete(&1, "contract"))
+
+      assert {:error, [{"/elements/#{i}/attributes", "is missing the member contract"}]} ==
+               SdmSpec.validate(:map, map)
+    end
+
+    test "report a wrong contract id, concept or namespace" do
+      map = example()
+      i = Enum.find_index(map["elements"], &(&1["type"] == "operation"))
+      at = ["elements", Access.at(i), "attributes", "contract"]
+      path = "/elements/#{i}/attributes/contract"
+
+      wrong_id = put_in(map, at ++ ["address"], "GET /other")
+      assert {:error, [{^path, "id must be the contract id"}]} = SdmSpec.validate(:map, wrong_id)
+
+      wrong_concept = put_in(map, at ++ ["concept"], "message")
+
+      assert {:error, [{^path, "concept must be call for this element type"}]} =
+               SdmSpec.validate(:map, wrong_concept)
+
+      dash = put_in(map, at ++ ["namespace"], "-")
+
+      assert {:error, [{^path, "namespace must be null when it is unknown, not -"}]} =
+               SdmSpec.validate(:map, dash)
+    end
+
+    test "report realization links of the wrong concept or direction" do
+      map = example()
+      j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
+
+      listens = put_in(map, ["links", Access.at(j), "type"], "listens")
+
+      assert SdmSpec.validate(:map, listens) ==
+               {:error, [{"/links/#{j}", "must lead to a contract of the concept message"}]}
+
+      %{"from" => from, "to" => to} = Enum.at(map["links"], j)
+      reversed = %{"type" => "exposes", "from" => to, "to" => from, "attributes" => %{}}
+
+      links =
+        Enum.sort_by([reversed | map["links"]], &{&1["from"], &1["type"], &1["to"]})
+
+      k = Enum.find_index(links, &(&1 == reversed))
+
+      assert {:error, errors} = SdmSpec.validate(:map, %{map | "links" => links})
+      assert {"/links/#{k}", "must lead from an element that is not a contract"} in errors
+    end
+  end
+end

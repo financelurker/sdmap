@@ -6,8 +6,8 @@ defmodule SdmUml.Sequence do
   Sequence diagrams from the `calls` links of a map.
 
   An **entry point** is a method that the outside world reaches: a method
-  that `exposes` an element (such as an HTTP endpoint) or that a
-  `schedules` link starts (such as a scheduled job). Its sequence starts
+  that `exposes` an element (such as an HTTP endpoint) or `handles` a
+  trigger (such as a schedule). Its sequence starts
   with a message from the entry element to the method's class, followed by
   the calls the method makes, each a message from the caller's class to
   the callee's class (a message to itself for a call within one class).
@@ -92,7 +92,7 @@ defmodule SdmUml.Sequence do
   end
 
   defp entry_ends(%{type: "exposes", from: method, to: element}), do: [{element, method}]
-  defp entry_ends(%{type: "schedules", from: element, to: method}), do: [{element, method}]
+  defp entry_ends(%{type: "handles", from: method, to: element}), do: [{element, method}]
   defp entry_ends(_link), do: []
 
   @doc """

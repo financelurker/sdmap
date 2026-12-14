@@ -43,7 +43,7 @@ content.
 - **Mermaid:** a selected diagram shows its Mermaid text, to copy into other
   documents.
 - **Sequence diagrams:** a selected HTTP endpoint or scheduled job (any
-  element an `exposes` or `schedules` link connects to a method), or a
+  element an `exposes` or `handles` link connects to a method), or a
   method that calls others, shows "Show sequence": the calls of its method
   from class to class, in the order of the code (branches and loops are not
   shown). It starts with one level of calls; **+** opens a call to show the

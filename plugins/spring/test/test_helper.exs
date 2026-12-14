@@ -14,6 +14,12 @@ defmodule SdmSpring.TestHelper do
 
   def fixture, do: File.read!(@fixture)
 
+  @contracts ~w(operation channel dataset trigger)
+
+  @doc "How tests name an element: a contract by its name, any other element by its key."
+  def label(%{type: type, name: name}) when type in @contracts, do: name
+  def label(element), do: element.key
+
   def jar_elements do
     for line <- String.split(File.read!(@jar_golden), "\n", trim: true),
         json = JSON.decode!(line),

@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `sdm query entries` lists the contracts of the specification's
+  interaction concepts (`operation`, `channel`, `trigger`) with the methods
+  that realize them, found through the realization links; the types
+  `http_endpoint`, `remote_endpoint`, `message_channel` and
+  `scheduled_job` are gone.
+
 ### Added
 
 - `SdmCore.Query`: `find`, `show`, `links` and `entries` on a filtered map,

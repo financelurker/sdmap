@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Diagrams follow the specification's contracts (see `sdm_uml`): the HTTP
+  API lists each operation once by its canonical address (`/api/owners`
+  and `/api/owners/` are one), and the edge to the Jobs class leads from
+  the code that handles a schedule (`handle`).
+
 ### Added
 
 - Diagrams per view of the map (by default, for a Spring application,

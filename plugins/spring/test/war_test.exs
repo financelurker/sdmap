@@ -155,13 +155,14 @@ defmodule SdmSpring.WarTest do
     c
   end
 
-  defp names(c, elements \\ elements()), do: Map.new(elements ++ c.elements, &{&1.id, &1.key})
+  defp names(c, elements \\ elements()),
+    do: Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
 
   test "prefixes endpoints with the dispatcher's path and finds URL handler beans" do
     c = analyze(war(files()))
     n = names(c)
 
-    endpoints = for e <- c.elements, e.type == "http_endpoint", do: e.key
+    endpoints = for e <- c.elements, e.type == "operation", do: e.name
     assert Enum.sort(endpoints) == ["ANY /app/orders", "GET /app/legacy"]
 
     exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
@@ -211,12 +212,12 @@ defmodule SdmSpring.WarTest do
            ] = Enum.sort_by(c.diagnostics, & &1.code)
 
     # The annotated controller still gets the servlet prefix.
-    assert "GET /app/legacy" in for(e <- c.elements, e.type == "http_endpoint", do: e.key)
+    assert "GET /app/legacy" in for(e <- c.elements, e.type == "operation", do: e.name)
   end
 
   test "without web.xml there is no prefix" do
     c = analyze(war(List.keydelete(files(), "WEB-INF/web.xml", 0)))
-    assert for(e <- c.elements, e.type == "http_endpoint", do: e.key) == ["GET /legacy"]
+    assert for(e <- c.elements, e.type == "operation", do: e.name) == ["GET /legacy"]
   end
 
   @views """

@@ -266,14 +266,24 @@ defmodule SdmWebmap.UmlTest do
 
     endpoint =
       public(
-        Element.new("http_endpoint", "s", "GET /x",
+        Element.new("operation", "s", "http - GET /x",
           name: "GET /x",
           parent: artifact.id,
           layers: ["spring"]
         )
       )
 
-    files = files(%{base | elements: Enum.sort_by([endpoint | base.elements], & &1.id)})
+    # The API holds the operations that the map serves.
+    run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
+    serves = Link.new("exposes", run.id, endpoint.id)
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([endpoint | base.elements], & &1.id),
+          links: Enum.sort_by([serves | base.links], &Link.sort_key/1)
+      })
+
     {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
     assert [root] = map["roots"]
 
@@ -314,7 +324,7 @@ defmodule SdmWebmap.UmlTest do
     lambda = method.(a, "com.x.A#lambda$run$0()V", "lambda$run$0()", ["private", "synthetic"])
 
     endpoint =
-      public(Element.new("http_endpoint", "s", "GET /x", name: "GET /x", parent: artifact.id))
+      public(Element.new("operation", "s", "http - GET /x", name: "GET /x", parent: artifact.id))
 
     links = [
       Link.new("calls", run.id, y.id, %{"order" => 1}),

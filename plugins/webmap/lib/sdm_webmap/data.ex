@@ -19,11 +19,11 @@ defmodule SdmWebmap.Data do
   alias SdmWebmap.Layout
 
   @areas [
-    {"api", "API", ["http_endpoint"]},
+    {"api", "API", ["operation"]},
     {"config", "Configuration", ["config_property"]},
-    {"database", "Database", ["db_table"]},
+    {"database", "Database", ["dataset"]},
     {"templates", "Templates", ["template"]},
-    {"jobs", "Jobs", ["scheduled_job"]},
+    {"jobs", "Jobs", ["trigger"]},
     {"files", "Files", ["resource_file"]},
     {"libraries", "Libraries", ["library"]},
     {"code", "Code", ["package", "class", "method"]}
@@ -31,9 +31,8 @@ defmodule SdmWebmap.Data do
 
   @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
                        returns layout purl group artifact version main_class start_class path size
-                       http_method produces consumes view_name media_type defined_in profiles
-                       schema_file schema columns primary_key references cron zone fixed_delay
-                       fixed_rate initial_delay time_unit spring)
+                       view_name media_type defined_in profiles contract http sql schedule kafka
+                       amqp jms spring)
 
   @doc "The element attributes that the page shows; it leaves out all others."
   @spec shown_attributes() :: [String.t()]
@@ -59,9 +58,13 @@ defmodule SdmWebmap.Data do
     by_id = Map.new(elements, &{&1.id, &1})
     children = Enum.group_by(elements, & &1.parent)
 
+    # The API area holds the operations the map serves; operations it only
+    # requests (such as those of an HTTP client) stay outside the areas.
+    served = for l <- input.links, l.type == "exposes", into: MapSet.new(), do: l.to
+
     roots =
       for root <- Map.get(children, nil, []) |> Enum.sort_by(& &1.id) do
-        tree(root, children, true)
+        tree(root, children, served, true)
       end
 
     rects = Layout.layout(roots)
@@ -99,29 +102,39 @@ defmodule SdmWebmap.Data do
       "snapshot" => s.snapshot
     }
 
-  defp tree(element, children, root?) do
+  defp tree(element, children, served, root?) do
     kids = Map.get(children, element.id, [])
 
     kid_trees =
       if root? do
         for {key, name, types} <- @areas,
-            members = Enum.filter(kids, &(&1.type in types)),
+            members = Enum.filter(kids, &in_area?(&1, types, served)),
             members != [] do
           %{
             id: "area:" <> element.id <> ":" <> key,
             name: name,
             area: key,
-            children: Enum.map(members, &tree(&1, children, false))
+            children: Enum.map(members, &tree(&1, children, served, false))
           }
-        end ++ Enum.map(Enum.reject(kids, &known_type?/1), &tree(&1, children, false))
+        end ++
+          Enum.map(
+            Enum.reject(kids, &in_any_area?(&1, served)),
+            &tree(&1, children, served, false)
+          )
       else
-        Enum.map(kids, &tree(&1, children, false))
+        Enum.map(kids, &tree(&1, children, served, false))
       end
 
     %{id: element.id, name: element.name, children: kid_trees}
   end
 
-  defp known_type?(e), do: Enum.any?(@areas, fn {_, _, types} -> e.type in types end)
+  defp in_area?(%{type: "operation"} = e, types, served),
+    do: "operation" in types and MapSet.member?(served, e.id)
+
+  defp in_area?(e, types, _served), do: e.type in types
+
+  defp in_any_area?(e, served),
+    do: Enum.any?(@areas, fn {_, _, types} -> in_area?(e, types, served) end)
 
   # Pre-order, so that parents come before their children.
   defp flatten(tree, parent, depth) do

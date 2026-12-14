@@ -31,9 +31,9 @@ flowchart TB
   end
   n1 -.->|"realizes"| n0
   n1 -.->|"read"| n3
+  n1 -.->|"handle"| n5
   n1 -.->|"render #40;heuristic#41;"| n4
-  n5 -.->|"schedule"| n1
-  i0(("provides HTTP API #40;5#41;")) --- n0
+  i0(("provides HTTP API #40;4#41;")) --- n0
   i1(("requires Database #40;1#41;")) --- n2
   i2(("requires Configuration #40;3#41;")) --- n3
 ```
@@ -47,7 +47,6 @@ classDiagram
   class n0["HTTP API"] {
     <<interface>>
     GET /api/owners()
-    GET /api/owners/()
     POST /api/owners/archive()
     GET /api/ping()
     GET /owners/#123;id#125;()
@@ -351,6 +350,7 @@ flowchart TB
   subgraph n12["Libraries"]
     n26["«library»<br/>greeting-lib 1.0.0"]
   end
+  n5 -.->|"handle"| n10
   n3 -.->|"call, use"| n6
   n2 -.->|"call, use"| n6
   n2 -.->|"call, inject, use"| n3
@@ -359,8 +359,7 @@ flowchart TB
   n1 -.->|"realizes"| n0
   n1 -.->|"call, inject, use"| n2
   n1 -.->|"render #40;heuristic#41;"| n9
-  n10 -.->|"schedule"| n5
-  i0(("provides HTTP API #40;5#41;")) --- n0
+  i0(("provides HTTP API #40;4#41;")) --- n0
   i1(("requires Database #40;1#41;")) --- n7
   i2(("requires Configuration #40;3#41;")) --- n8
 ```
@@ -374,7 +373,6 @@ classDiagram
   class n0["HTTP API"] {
     <<interface>>
     GET /api/owners()
-    GET /api/owners/()
     POST /api/owners/archive()
     GET /api/ping()
     GET /owners/#123;id#125;()
@@ -390,7 +388,6 @@ classDiagram
   class n0["OwnerApi"] {
     <<rest_controller>>
     GET /api/owners
-    GET /api/owners/
     GET /api/ping
     POST /api/owners/archive
   }
@@ -602,7 +599,7 @@ flowchart TB
 
 ## Sequences › CleanupJob.run
 
-[cleanupjob-run-18ebdaab2668.mmd](diagrams/cleanupjob-run-18ebdaab2668.mmd)
+[cleanupjob-run-568557f6ed56.mmd](diagrams/cleanupjob-run-568557f6ed56.mmd)
 
 ```mermaid
 sequenceDiagram
@@ -614,7 +611,7 @@ sequenceDiagram
 
 ## Sequences › GET /api/owners
 
-[get-api-owners-6a544377bce1.mmd](diagrams/get-api-owners-6a544377bce1.mmd)
+[get-api-owners-ba3b7316c4df.mmd](diagrams/get-api-owners-ba3b7316c4df.mmd)
 
 ```mermaid
 sequenceDiagram
@@ -626,23 +623,9 @@ sequenceDiagram
   p1->>p2: all#40;#41;
 ```
 
-## Sequences › GET /api/owners/
-
-[get-api-owners-7d3d1441fb43.mmd](diagrams/get-api-owners-7d3d1441fb43.mmd)
-
-```mermaid
-sequenceDiagram
-  %% Calls in the order of the code: branches and loops are not shown.
-  participant p0 as GET /api/owners/
-  participant p1 as OwnerApi
-  participant p2 as OwnerService
-  p0->>p1: list#40;#41;
-  p1->>p2: all#40;#41;
-```
-
 ## Sequences › GET /api/ping
 
-[get-api-ping-bf6756c792e0.mmd](diagrams/get-api-ping-bf6756c792e0.mmd)
+[get-api-ping-2a2d25b0c7c7.mmd](diagrams/get-api-ping-2a2d25b0c7c7.mmd)
 
 ```mermaid
 sequenceDiagram
@@ -654,7 +637,7 @@ sequenceDiagram
 
 ## Sequences › GET /owners/\{id\}
 
-[get-owners-id-e0eaf2d15630.mmd](diagrams/get-owners-id-e0eaf2d15630.mmd)
+[get-owners-id-f561174d0d2b.mmd](diagrams/get-owners-id-f561174d0d2b.mmd)
 
 ```mermaid
 sequenceDiagram
@@ -668,7 +651,7 @@ sequenceDiagram
 
 ## Sequences › POST /api/owners/archive
 
-[post-api-owners-archive-6e9740974a2c.mmd](diagrams/post-api-owners-archive-6e9740974a2c.mmd)
+[post-api-owners-archive-58358e04b1d6.mmd](diagrams/post-api-owners-archive-58358e04b1d6.mmd)
 
 ```mermaid
 sequenceDiagram

@@ -47,7 +47,7 @@ Sequence diagrams are written once.
 
 After the UML diagrams comes a `sequenceDiagram` for each entry point of the
 map: each method that serves an HTTP endpoint or runs a scheduled job (in
-general: the method of an `exposes` or `schedules` link). It shows the calls
+general: the method of an `exposes` or `handles` link). It shows the calls
 the method makes, from class to class, in the order of the code (the
 `order` attribute of `calls` links); branches and loops are not shown, and
 the text says so in a comment. The body of a lambda shows its calls in its

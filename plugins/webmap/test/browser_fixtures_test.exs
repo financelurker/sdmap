@@ -144,11 +144,12 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
   # The hostile elements, and a method with a hostile name in each class:
   # each calls the next, the last calls the first, and the first serves the
-  # first endpoint, so that its sequence shows every name.
+  # first endpoint, so that its sequence shows every name. The last method
+  # serves the other endpoints, so that all are in the API.
   defp hostile_map do
     elements = hostile_elements()
     classes = for e <- elements, e.type == "class", do: e
-    endpoint = Enum.find(elements, &(&1.type == "http_endpoint" and &1.key == "GET /0"))
+    endpoint = Enum.find(elements, &(&1.type == "operation" and &1.key == "http - GET /0"))
 
     methods =
       for {c, i} <- Enum.with_index(classes) do
@@ -160,7 +161,13 @@ defmodule SdmWebmap.BrowserFixturesTest do
         Link.new("calls", m.id, Enum.at(methods, rem(i + 1, length(methods))).id, %{"order" => 0})
       end
 
-    {elements ++ methods, [Link.new("exposes", hd(methods).id, endpoint.id) | calls]}
+    others =
+      for e <- elements,
+          e.type == "operation",
+          e.id != endpoint.id,
+          do: Link.new("exposes", List.last(methods).id, e.id)
+
+    {elements ++ methods, [Link.new("exposes", hd(methods).id, endpoint.id) | calls ++ others]}
   end
 
   defp hostile_elements do
@@ -185,7 +192,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
     others =
       for {text, i} <- Enum.with_index(@nasty) do
         [
-          Element.new("http_endpoint", "app", "GET /#{i}", name: text, parent: artifact.id),
+          Element.new("operation", "app", "http - GET /#{i}", name: text, parent: artifact.id),
           Element.new("config_property", "app", "#{i}.#{text}", parent: artifact.id),
           Element.new("resource_file", "app", "static/#{i}/#{text}", parent: artifact.id)
         ]
