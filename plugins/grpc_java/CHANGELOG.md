@@ -1,0 +1,21 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Changelog
+
+All notable changes to `sdm_grpc_java` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Analyzer `grpc_java`: reads the classes that protoc's grpc-java plugin
+  generates (also from bundled libraries), marks generated code,
+  implementations of services and calls of stubs with the gRPC methods
+  they stand for, and links services and clients that plain grpc-java
+  code sets up itself to `operation` contracts of the technology `grpc`.

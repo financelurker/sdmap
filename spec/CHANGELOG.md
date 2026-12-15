@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which place the use in the method's `control_flow`. The schema checks
   its items and the rules that it is sorted.
 
+- The technology `grpc`: gRPC methods, in any language, as `operation`
+  contracts with the address `package.Service/Method`, the namespace of
+  the serving service (a client takes the host of its channel target),
+  and the attribute `grpc` (`service`, `method`, `streaming`).
+  `SdmSpec.Contract.grpc_address/2` gives the address and
+  `SdmSpec.Contract.grpc_namespace/1` the host of a channel target.
 - The technology `java`: the public API of Java code, as `operation`
   contracts with the address `class#method(descriptor)`, the namespace
   `group:artifact`, and the attribute `java` (`class`, `method`,

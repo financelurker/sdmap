@@ -142,7 +142,10 @@
   var made = [];
   var cam = { x: 0, y: 0, k: 1 };
   var pending = false;
-  var lastMove = 0;
+  // performance.now() counts from the page's start: a 0 here made a
+  // diagram that arrived in the first IDLE_MS look like it came during a
+  // move, and refresh() then left it undrawn until the camera moved.
+  var lastMove = -Infinity;
   var moving = false;
   var lastRender = 0;
 
@@ -158,7 +161,9 @@
       return selected ? { h: selected.h, element: has(selected.element) ? selected.element : null, member: has(selected.member) ? selected.member : null, node: picked } : null;
     },
     stats: function () {
-      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length, queued: queue.length, flying: flying, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
+      // redraw: a redraw is still due, after the last move (idleTimer)
+      // or for what has arrived (pending).
+      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     // The path of the room the camera is in (see enterRoom), or null.
