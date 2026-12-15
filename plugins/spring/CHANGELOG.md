@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enrichments; a method that `grpc_java` already linked gets no second
   link, and services of grpc-spring and LogNet are left to their own
   analyzers. `@GrpcService` counts as `@Service`.
+- grpc-spring's `@GrpcService` (`net.devh`) counts as `@Service`, so its
+  services are beans; their gRPC links come from the `grpc_spring`
+  analyzer.
 
 ### Changed
 

@@ -106,6 +106,7 @@ defmodule SdmCliTest do
     assert for(a <- map["analyzers"], do: {a["type"], a["status"]}) == [
              {"flyway", "not_applicable"},
              {"grpc_java", "not_applicable"},
+             {"grpc_spring", "not_applicable"},
              {"jar", "ran"},
              {"jpa", "not_applicable"},
              {"sdm_map", "not_applicable"},

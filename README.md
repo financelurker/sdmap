@@ -109,6 +109,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/flyway/`](plugins/flyway/) | `sdm_flyway` | Analyzer for Flyway database migrations | AGPL-3.0-only |
 | [`plugins/jpa/`](plugins/jpa/) | `sdm_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
 | [`plugins/grpc_java/`](plugins/grpc_java/) | `sdm_grpc_java` | Analyzer for gRPC services and clients in Java code (grpc-java) | AGPL-3.0-only |
+| [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdm_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams as Mermaid text and Markdown | AGPL-3.0-only |
 | [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |

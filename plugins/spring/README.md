@@ -39,8 +39,9 @@ stereotypes) count as that annotation. Of Spring's own composed
 annotations, `@AutoConfiguration`, `@SpringBootConfiguration` and
 `@TestConfiguration` count as `@Configuration`; `@Named` (JSR-330, `jakarta`
 and `javax`), `@ManagedBean` (JSR-250), `@JsonComponent`,
-`@JacksonComponent` and `@TestComponent` count as `@Component`; Spring
-gRPC's `@GrpcService` counts as `@Service`.
+`@JacksonComponent` and `@TestComponent` count as `@Component`; the
+`@GrpcService` annotations of Spring gRPC and grpc-spring (`net.devh`)
+count as `@Service`.
 
 On the artifact, the attribute `spring` counts the bundled Spring
 libraries and the Spring classes. Only the artifact's own classes are

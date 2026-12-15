@@ -15,6 +15,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
   @golden Path.expand("golden/grpc-app.jsonl", __DIR__)
   @spring_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
+  @devh_golden Path.expand("golden/grpc-spring-app.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -78,6 +79,19 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
     assert actual == File.read!(@spring_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the grpc-spring app" do
+    actual = canonical(analyze(input(devh_app(), devh_elements())))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@devh_golden, actual)
+
+    assert actual == File.read!(@devh_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "links nothing in a grpc-spring app, whose framework sets up all services and stubs" do
+    c = analyze(input(devh_app(), devh_elements()))
+    assert c.links == []
   end
 
   test "links in a Spring gRPC app only what plain grpc-java code sets up" do

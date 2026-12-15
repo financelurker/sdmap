@@ -53,15 +53,24 @@ defmodule SdmSpring.TestHelper do
   elements and links, with the enrichments of `grpc_java` applied (from
   their golden files).
   """
-  def grpc_app do
+  def grpc_app, do: grpc_input(@grpc_app, @grpc_jar_golden, @grpc_java_golden)
+
+  @devh_app Path.expand("../../jar/test/fixtures/grpc-spring-app/grpc-spring-app.jar", __DIR__)
+  @devh_jar_golden Path.expand("../../jar/test/golden/grpc-spring-app.jsonl", __DIR__)
+  @devh_java_golden Path.expand("../../grpc_java/test/golden/grpc-spring-app.jsonl", __DIR__)
+
+  @doc "The grpc-spring (`net.devh`) app, as `grpc_app/0` gives the Spring gRPC app."
+  def devh_app, do: grpc_input(@devh_app, @devh_jar_golden, @devh_java_golden)
+
+  defp grpc_input(app, jar_golden, grpc_java_golden) do
     lines =
-      for line <- String.split(File.read!(@grpc_java_golden), "\n", trim: true),
+      for line <- String.split(File.read!(grpc_java_golden), "\n", trim: true),
           do: JSON.decode!(line)
 
     enrichments = for %{"enrich" => id} = e <- lines, into: %{}, do: {id, e}
 
     elements =
-      for e <- golden_elements(@grpc_jar_golden) ++ golden_elements(@grpc_java_golden) do
+      for e <- golden_elements(jar_golden) ++ golden_elements(grpc_java_golden) do
         case enrichments[e.id] do
           nil ->
             e
@@ -75,7 +84,7 @@ defmodule SdmSpring.TestHelper do
         end
       end
 
-    %{input(File.read!(@grpc_app), elements) | links: golden_links(@grpc_java_golden)}
+    %{input(File.read!(app), elements) | links: golden_links(grpc_java_golden)}
   end
 
   defp golden_links(path) do

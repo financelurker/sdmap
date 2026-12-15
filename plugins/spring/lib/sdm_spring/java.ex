@@ -21,8 +21,8 @@ defmodule SdmSpring.Java do
   fixed table (`spring_meta_annotations/0`): `@AutoConfiguration` and
   `@SpringBootConfiguration` are configurations; JSR-330 `@Named`,
   JSR-250 `@ManagedBean`, `@JsonComponent`, `@JacksonComponent` and
-  `@TestComponent` are components; Spring gRPC's `@GrpcService` is a
-  service.
+  `@TestComponent` are components; the `@GrpcService` annotations of Spring
+  gRPC and grpc-spring (`net.devh`) are services.
   """
 
   alias SdmSdk.Element
@@ -45,7 +45,8 @@ defmodule SdmSpring.Java do
     "org.springframework.boot.jackson.JsonComponent" => [@component],
     "org.springframework.boot.jackson.JacksonComponent" => [@component],
     "org.springframework.boot.test.context.TestComponent" => [@component],
-    "org.springframework.grpc.server.service.GrpcService" => [@service]
+    "org.springframework.grpc.server.service.GrpcService" => [@service],
+    "net.devh.boot.grpc.server.service.GrpcService" => [@service]
   }
 
   @enforce_keys [:artifact, :classes, :types, :methods_of, :by_id]

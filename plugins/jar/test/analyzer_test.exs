@@ -18,6 +18,8 @@ defmodule SdmJar.AnalyzerTest do
   @grpc Path.expand("fixtures/grpc-app/grpc-app.jar", __DIR__)
   @spring_grpc_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
   @spring_grpc Path.expand("fixtures/spring-grpc-app/spring-grpc-app.jar", __DIR__)
+  @grpc_spring_golden Path.expand("golden/grpc-spring-app.jsonl", __DIR__)
+  @grpc_spring Path.expand("fixtures/grpc-spring-app/grpc-spring-app.jar", __DIR__)
   @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
   @library Path.expand("fixtures/library/library.jar", __DIR__)
   @library_plain Path.expand("fixtures/library/library-plain.jar", __DIR__)
@@ -68,6 +70,16 @@ defmodule SdmJar.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@spring_grpc_golden, actual)
 
     assert actual == File.read!(@spring_grpc_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the grpc-spring app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@grpc_spring)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_spring_golden, actual)
+
+    assert actual == File.read!(@grpc_spring_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
