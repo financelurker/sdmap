@@ -6,8 +6,10 @@ defmodule SdmCore.Query do
   Small, precise questions to a built map, for people and coding agents
   that should not read the whole map.
 
-  Every function works on elements and links that are already filtered to
-  a visibility level (`SdmCore.Build.filter/4`) and knows no plugin. Results
+  Every function works on an `SdmCore.Query.Index` of a map at a visibility
+  level, or on elements and links already filtered to that level
+  (`SdmCore.Build.filter/4`), which it goes through without an index
+  (`SdmCore.Query.Scan`); both give the same results. It knows no plugin. Results
   are sorted by stable keys, so the same map and arguments always give the
   same result, whatever order the elements and links come in. Lists are cut
   to a limit; the result says how many there were in total.
@@ -19,15 +21,16 @@ defmodule SdmCore.Query do
   example); the candidates are returned.
   """
 
+  alias SdmCore.Query.{Index, Scan}
   alias SdmSdk.{Element, Link}
-
-  # Realization links lead from the code to the contract it realizes.
-  @entry_links SdmSpec.Contract.realization_links()
 
   # Contracts through which behaviour is reached or reaches out: operations,
   # channels and triggers. Datasets are state, not entries.
   @entry_types ~w(operation channel trigger)
   @max_candidates 20
+
+  @typedoc "The map to ask: an index, or elements (and links) filtered to a level."
+  @type map_data :: Index.t() | [Element.t()]
 
   @typedoc "A list cut to a limit, with the number of items before the cut."
   @type page(item) :: %{items: [item], total: non_neg_integer()}
@@ -61,47 +64,58 @@ defmodule SdmCore.Query do
   come first, then those that start with the term, then the rest; within
   each, by key and id. Option `types` keeps only elements of these types.
   """
-  @spec find([Element.t()], String.t(), [String.t()], pos_integer()) :: page(Element.t())
-  def find(elements, term, types, limit) do
+  @spec find(map_data(), String.t(), [String.t()], pos_integer()) :: page(Element.t())
+  def find(elements, term, types, limit) when is_list(elements),
+    do: Scan.find(elements, term, types, limit)
+
+  def find(%Index{} = index, term, types, limit) do
     needle = String.downcase(term)
 
-    elements
-    |> of_types(types)
-    |> Enum.flat_map(fn e ->
-      case rank(e, needle) do
-        nil -> []
-        rank -> [{{rank, e.key, e.id}, e}]
-      end
-    end)
-    |> Enum.sort_by(&elem(&1, 0))
-    |> Enum.map(&elem(&1, 1))
-    |> page(limit)
-  end
+    # Candidates come sorted by key and id, so each rank keeps that order
+    # and only the first `limit` of each are kept.
+    {counts, firsts} =
+      index
+      |> Index.candidates(needle, types)
+      |> Enum.reduce({{0, 0, 0}, {[], [], []}}, fn {id, _key, lk, ln}, {counts, firsts} ->
+        # Every candidate contains the needle.
+        rank =
+          cond do
+            lk == needle or ln == needle -> 0
+            :binary.part(lk, 0, min(byte_size(needle), byte_size(lk))) == needle -> 1
+            :binary.part(ln, 0, min(byte_size(needle), byte_size(ln))) == needle -> 1
+            true -> 2
+          end
 
-  defp rank(e, needle) do
-    texts = [String.downcase(e.key), String.downcase(e.name)]
+        n = elem(counts, rank)
+        counts = put_elem(counts, rank, n + 1)
 
-    cond do
-      needle in texts -> 0
-      Enum.any?(texts, &String.starts_with?(&1, needle)) -> 1
-      Enum.any?(texts, &String.contains?(&1, needle)) -> 2
-      true -> nil
-    end
+        if n < limit,
+          do: {counts, put_elem(firsts, rank, [id | elem(firsts, rank)])},
+          else: {counts, firsts}
+      end)
+
+    ids =
+      firsts |> Tuple.to_list() |> Enum.flat_map(&Enum.reverse/1) |> Enum.take(limit)
+
+    %{items: Index.elements(index, ids), total: counts |> Tuple.to_list() |> Enum.sum()}
   end
 
   @doc "Resolves a reference to one element."
-  @spec resolve([Element.t()], String.t()) :: {:ok, Element.t()} | {:error, ref_error()}
-  def resolve(elements, ref) do
-    matchers = [
-      &(&1.id == ref),
-      &(byte_size(ref) >= 8 and String.starts_with?(&1.id, ref)),
-      &(&1.type <> ":" <> &1.key == ref),
-      &(&1.key == ref),
-      &(&1.name == ref)
+  @spec resolve(map_data(), String.t()) :: {:ok, Element.t()} | {:error, ref_error()}
+  def resolve(elements, ref) when is_list(elements),
+    do: Scan.resolve(elements, ref)
+
+  def resolve(%Index{} = index, ref) do
+    lookups = [
+      fn -> index |> Index.element(ref) |> List.wrap() end,
+      fn -> if byte_size(ref) >= 8, do: Index.with_id_prefix(index, ref), else: [] end,
+      fn -> Index.refs(index, :type_key, ref) end,
+      fn -> Index.refs(index, :key, ref) end,
+      fn -> Index.refs(index, :name, ref) end
     ]
 
-    Enum.find_value(matchers, {:error, {:not_found, ref}}, fn match? ->
-      case elements |> Enum.filter(match?) |> sort() do
+    Enum.find_value(lookups, {:error, {:not_found, ref}}, fn lookup ->
+      case lookup.() |> sort() do
         [] -> nil
         [one] -> {:ok, one}
         many -> {:error, {:ambiguous, ref, Enum.take(many, @max_candidates)}}
@@ -113,28 +127,28 @@ defmodule SdmCore.Query do
   One element with its chain of parents (the outermost first) and the
   number of its outgoing and incoming links by type.
   """
-  @spec show([Element.t()], [Link.t()], String.t()) :: {:ok, detail()} | {:error, ref_error()}
-  def show(elements, links, ref) do
-    with {:ok, element} <- resolve(elements, ref) do
-      by_id = Map.new(elements, &{&1.id, &1})
+  @spec show(map_data(), [Link.t()], String.t()) :: {:ok, detail()} | {:error, ref_error()}
+  def show(elements, links, ref) when is_list(elements),
+    do: Scan.show(elements, links, ref)
 
+  def show(%Index{} = index, _links, ref) do
+    with {:ok, element} <- resolve(index, ref) do
       {:ok,
        %{
          element: element,
-         ancestors: ancestors(element, by_id, []),
-         links_out:
-           links |> Enum.filter(&(&1.from == element.id)) |> Enum.frequencies_by(& &1.type),
-         links_in: links |> Enum.filter(&(&1.to == element.id)) |> Enum.frequencies_by(& &1.type)
+         ancestors: ancestors(element, index, []),
+         links_out: index |> Index.links(:out, element.id) |> Enum.frequencies_by(& &1.type),
+         links_in: index |> Index.links(:in, element.id) |> Enum.frequencies_by(& &1.type)
        }}
     end
   end
 
-  defp ancestors(%{parent: nil}, _by_id, acc), do: acc
+  defp ancestors(%{parent: nil}, _index, acc), do: acc
 
-  defp ancestors(%{parent: parent}, by_id, acc) do
-    case by_id[parent] do
+  defp ancestors(%{parent: parent}, index, acc) do
+    case Index.element(index, parent) do
       nil -> acc
-      p -> ancestors(p, by_id, [p | acc])
+      p -> ancestors(p, index, [p | acc])
     end
   end
 
@@ -145,16 +159,15 @@ defmodule SdmCore.Query do
   empty). Each element is reached once, at its smallest depth; per depth,
   hops are sorted by direction, link type, key and id.
   """
-  @spec links([Element.t()], [Link.t()], String.t(), keyword()) ::
+  @spec links(map_data(), [Link.t()], String.t(), keyword()) ::
           {:ok, Element.t(), page(hop())} | {:error, ref_error()}
-  def links(elements, links, ref, opts) do
-    with {:ok, start} <- resolve(elements, ref) do
-      by_id = Map.new(elements, &{&1.id, &1})
-      links = Enum.filter(links, &(opts[:types] in [nil, []] or &1.type in opts[:types]))
+  def links(elements, links, ref, opts) when is_list(elements),
+    do: Scan.links(elements, links, ref, opts)
+
+  def links(%Index{} = index, _links, ref, opts) do
+    with {:ok, start} <- resolve(index, ref) do
       directions = directions(Keyword.get(opts, :direction, :out))
-      out = Enum.group_by(links, & &1.from)
-      inc = Enum.group_by(links, & &1.to)
-      index = %{out: out, in: inc}
+      step = &links_of(index, &1, &2, opts[:types])
 
       hops =
         walk(
@@ -162,8 +175,8 @@ defmodule SdmCore.Query do
           1,
           Keyword.get(opts, :depth, 1),
           directions,
+          step,
           index,
-          by_id,
           %{start.id => true},
           []
         )
@@ -172,18 +185,23 @@ defmodule SdmCore.Query do
     end
   end
 
+  defp links_of(index, direction, id, types),
+    do: for(l <- Index.links(index, direction, id), types in [nil, []] or l.type in types, do: l)
+
   defp directions(:both), do: [:in, :out]
   defp directions(direction), do: [direction]
 
-  defp walk([], _depth, _max, _dirs, _index, _by_id, _seen, acc), do: acc
-  defp walk(_frontier, depth, max, _dirs, _index, _by_id, _seen, acc) when depth > max, do: acc
+  defp walk([], _depth, _max, _dirs, _step, _index, _seen, acc), do: acc
 
-  defp walk(frontier, depth, max, dirs, index, by_id, seen, acc) do
+  defp walk(_frontier, depth, max, _dirs, _step, _index, _seen, acc) when depth > max,
+    do: acc
+
+  defp walk(frontier, depth, max, dirs, step, index, seen, acc) do
     candidates =
       for via <- frontier,
           dir <- dirs,
-          link <- Map.get(index[dir], via.id, []),
-          other = by_id[if(dir == :out, do: link.to, else: link.from)],
+          link <- step.(dir, via.id),
+          other = Index.element(index, if(dir == :out, do: link.to, else: link.from)),
           other != nil,
           do: %{depth: depth, direction: dir, link: link, via: via, element: other}
 
@@ -197,7 +215,7 @@ defmodule SdmCore.Query do
       end)
 
     hops = Enum.reverse(hops)
-    walk(Enum.map(hops, & &1.element), depth + 1, max, dirs, index, by_id, seen, acc ++ hops)
+    walk(Enum.map(hops, & &1.element), depth + 1, max, dirs, step, index, seen, acc ++ hops)
   end
 
   @typedoc """
@@ -231,65 +249,24 @@ defmodule SdmCore.Query do
   the chain. Each element is expanded once; a later step to it is marked
   `seen`. Steps deeper than `depth` (default 8) are left out.
   """
-  @spec chain([Element.t()], [Link.t()], String.t(), keyword()) ::
+  @spec chain(map_data(), [Link.t()], String.t(), keyword()) ::
           {:ok, Element.t(), page(step())} | {:error, ref_error()}
-  def chain(elements, links, ref, opts) do
-    with {:ok, start} <- resolve(elements, ref) do
-      graph = chain_graph(elements, links)
+  def chain(elements, links, ref, opts) when is_list(elements),
+    do: Scan.chain(elements, links, ref, opts)
+
+  def chain(%Index{} = index, _links, ref, opts) do
+    with {:ok, start} <- resolve(index, ref) do
       max = Keyword.get(opts, :depth, 8)
-      {steps, _expanded} = expand(start, 1, max, graph, MapSet.new([start.id]))
+      {steps, _expanded} = expand(start, 1, max, index, MapSet.new([start.id]))
       {:ok, start, page(steps, Keyword.get(opts, :limit, 50))}
     end
   end
 
-  defp chain_graph(elements, links) do
-    by_id = Map.new(elements, &{&1.id, &1})
-    present = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
-    role = fn l -> @entry_links |> Map.get(l.type, {nil, nil}) |> elem(1) end
-
-    contracts =
-      Enum.group_by(
-        for(e <- elements, SdmSpec.Contract.concept(e.type) != nil, do: e),
-        &contract_id/1
-      )
-
-    %{
-      by_id: by_id,
-      calls:
-        present
-        |> Enum.filter(&(&1.type == "calls"))
-        |> Enum.group_by(& &1.from)
-        |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, &call_rank(&1, by_id))} end),
-      out:
-        present
-        |> Enum.filter(&(role.(&1) == :out))
-        |> Enum.group_by(& &1.from)
-        |> Map.new(fn {from, ls} ->
-          {from, Enum.sort_by(ls, &{&1.type, by_id[&1.to].key, &1.to})}
-        end),
-      in: present |> Enum.filter(&(role.(&1) == :in)) |> Enum.group_by(& &1.to),
-      overriders:
-        present
-        |> Enum.filter(&(&1.type == "overrides"))
-        |> Enum.group_by(& &1.to, & &1.from),
-      contracts: contracts
-    }
-  end
-
-  defp contract_id(element), do: get_in(element.attributes, ["contract", "id"]) || element.id
-
-  defp call_rank(link, by_id) do
-    case Map.get(link.attributes, "order") do
-      n when is_integer(n) -> {0, n, "", link.to}
-      _ -> {1, 0, by_id[link.to].key, link.to}
-    end
-  end
-
   # The steps below an element, and the elements expanded so far.
-  defp expand(_element, depth, max, _graph, expanded) when depth > max, do: {[], expanded}
+  defp expand(_element, depth, max, _index, expanded) when depth > max, do: {[], expanded}
 
-  defp expand(element, depth, max, graph, expanded) do
-    next(element, graph)
+  defp expand(element, depth, max, index, expanded) do
+    next(element, index)
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
       ends = SdmSpec.Contract.concept(target.type) in ["data", "configuration"]
       seen = MapSet.member?(expanded, target.id)
@@ -307,7 +284,7 @@ defmodule SdmCore.Query do
       if seen or ends do
         {[step | acc], expanded}
       else
-        {below, expanded} = expand(target, depth + 1, max, graph, MapSet.put(expanded, target.id))
+        {below, expanded} = expand(target, depth + 1, max, index, MapSet.put(expanded, target.id))
         {Enum.reverse(below, [step | acc]), expanded}
       end
     end)
@@ -318,15 +295,15 @@ defmodule SdmCore.Query do
   # by dispatch: for code, its calls (each followed by the methods it may be
   # dispatched to) and the contracts it uses; for a contract, the code that
   # offers a contract of the same id.
-  defp next(element, graph) do
+  defp next(element, index) do
     if SdmSpec.Contract.concept(element.type) == nil do
-      for l <- Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []),
-          step <- [{l, graph.by_id[l.to], false} | dispatched(l, graph)],
+      for l <- Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id),
+          step <- [{l, Index.element(index, l.to), false} | dispatched(l, index)],
           do: step
     else
-      for c <- Map.get(graph.contracts, contract_id(element), []),
-          l <- Map.get(graph.in, c.id, []),
-          m = graph.by_id[l.from],
+      for c <- Index.contracts(index, Index.contract_id(element)),
+          l <- Index.links(index, :offered, c.id),
+          m = Index.element(index, l.from),
           SdmSpec.Contract.concept(m.type) == nil do
         {l, m, false}
       end
@@ -337,24 +314,24 @@ defmodule SdmCore.Query do
 
   # The methods a call marked `dispatch: true` may reach instead of the one
   # it leads to: those overriding it, directly or further down.
-  defp dispatched(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, graph) do
+  defp dispatched(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
     link.to
-    |> overriders(graph.overriders, MapSet.new([link.to]))
+    |> overriders(index, MapSet.new([link.to]))
     |> MapSet.delete(link.to)
-    |> Enum.map(&graph.by_id[&1])
+    |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
     |> Enum.sort_by(&{&1.key, &1.id})
     |> Enum.map(&{link, &1, true})
   end
 
-  defp dispatched(_link, _graph), do: []
+  defp dispatched(_link, _index), do: []
 
-  defp overriders(id, by_target, seen) do
-    by_target
-    |> Map.get(id, [])
+  defp overriders(id, index, seen) do
+    index
+    |> Index.overriders(id)
     |> Enum.reduce(seen, fn from, seen ->
       if MapSet.member?(seen, from),
         do: seen,
-        else: overriders(from, by_target, MapSet.put(seen, from))
+        else: overriders(from, index, MapSet.put(seen, from))
     end)
   end
 
@@ -365,30 +342,17 @@ defmodule SdmCore.Query do
   with the methods that realize it (sorted by key and id).
   Entries are sorted by type, key and id. `types` keeps only these types.
   """
-  @spec entries([Element.t()], [Link.t()], [String.t()], pos_integer()) ::
+  @spec entries(map_data(), [Link.t()], [String.t()], pos_integer()) ::
           page(%{element: Element.t(), methods: [Element.t()]})
-  def entries(elements, links, types, limit) do
-    by_id = Map.new(elements, &{&1.id, &1})
+  def entries(elements, links, types, limit) when is_list(elements),
+    do: Scan.entries(elements, links, types, limit)
 
-    methods =
-      for l <- links,
-          Map.has_key?(@entry_links, l.type),
-          {contract, method} = {l.to, l.from},
-          by_id[method] != nil,
-          reduce: %{} do
-        acc -> Map.update(acc, contract, [by_id[method]], &[by_id[method] | &1])
-      end
-
-    elements
-    |> Enum.filter(&(&1.type in @entry_types))
-    |> of_types(types)
-    |> Enum.sort_by(&{&1.type, &1.key, &1.id})
-    |> Enum.map(&%{element: &1, methods: methods |> Map.get(&1.id, []) |> sort() |> Enum.uniq()})
+  def entries(%Index{} = index, _links, types, limit) do
+    index
+    |> Index.entries()
+    |> Enum.filter(&(types == [] or &1.element.type in types))
     |> page(limit)
   end
-
-  defp of_types(elements, []), do: elements
-  defp of_types(elements, types), do: Enum.filter(elements, &(&1.type in types))
 
   defp sort(elements), do: Enum.sort_by(elements, &{&1.key, &1.id})
 

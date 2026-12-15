@@ -138,4 +138,72 @@ defmodule SdmCore.BuildFilterTest do
       assert Enum.sort_by(visible, & &1.id) == Enum.sort_by(expected, & &1.id)
     end
   end
+
+  # A random map: a tree of elements with random levels (some unknown), and
+  # represents links from later to earlier elements, so without circles.
+  defp random_map do
+    gen all(
+          levels <- list_of(member_of(@levels ++ ["unknown"]), min_length: 2, max_length: 25),
+          parents <- list_of(integer(0..30), length: length(levels)),
+          represents <- list_of({integer(0..30), integer(0..30)}, max_length: 12)
+        ) do
+      elements =
+        levels
+        |> Enum.with_index()
+        |> Enum.reduce([], fn {level, i}, acc ->
+          parent =
+            if i == 0, do: nil, else: Enum.at(Enum.reverse(acc), rem(Enum.at(parents, i), i))
+
+          acc ++ [el("e#{i}", level, parent)]
+        end)
+
+      n = length(elements)
+
+      links =
+        for {a, b} <- represents,
+            from = rem(a, n),
+            to = rem(b, n),
+            from > to,
+            uniq: true,
+            do: Link.new("represents", Enum.at(elements, from).id, Enum.at(elements, to).id)
+
+      {elements, links}
+    end
+  end
+
+  property "ranks give what the filter gives at every level" do
+    check all({elements, links} <- random_map()) do
+      built = %{elements: elements, links: links, ranks: Build.ranks(elements, links, @levels)}
+
+      for level <- @levels do
+        {shown, shown_links} = Build.filter(elements, links, @levels, level)
+        assert Build.visible(built, @levels, level) == {shown, shown_links}
+      end
+    end
+  end
+
+  property "an index of the whole map at a rank answers like the filtered map" do
+    alias SdmCore.Query
+    alias SdmCore.Query.Index
+
+    check all({elements, links} <- random_map(), term <- member_of(["e", "e1", "E2", "x"])) do
+      ranks = Build.ranks(elements, links, @levels)
+      index = Index.new(elements, links, &Map.fetch!(ranks, &1))
+
+      for {level, rank} <- Enum.with_index(@levels) do
+        {shown, shown_links} = Build.filter(elements, links, @levels, level)
+        at = Index.at(index, rank)
+        assert Query.find(at, term, [], 100) == Query.find(shown, term, [], 100)
+
+        for e <- elements do
+          assert Query.show(at, [], e.id) == Query.show(shown, shown_links, e.id)
+
+          assert Query.links(at, [], e.key, direction: :both, depth: 3) ==
+                   Query.links(shown, shown_links, e.key, direction: :both, depth: 3)
+        end
+      end
+
+      Index.delete(index)
+    end
+  end
 end

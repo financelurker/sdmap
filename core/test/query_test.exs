@@ -164,7 +164,9 @@ defmodule SdmCore.QueryTest do
            ]
   end
 
-  test "chain follows a call marked dispatch to the methods that override the called one" do
+  # A call marked dispatch to an abstract method, overridden twice, and
+  # once more further down.
+  defp dispatching do
     api = el("method", "a.Api#run()V", name: "run()", attributes: %{"access" => ["abstract"]})
     impl = el("method", "a.Impl#run()V", name: "run()")
     sub = el("method", "a.Sub#run()V", name: "run()")
@@ -183,7 +185,12 @@ defmodule SdmCore.QueryTest do
       Link.new("calls", impl.id, work.id, %{"order" => 0})
     ]
 
-    {:ok, _, page} = Query.chain([api, impl, sub, other, caller, direct, work], links, "go()", [])
+    {[api, impl, sub, other, caller, direct, work], links}
+  end
+
+  test "chain follows a call marked dispatch to the methods that override the called one" do
+    {elements, links} = dispatching()
+    {:ok, _, page} = Query.chain(elements, links, "go()", [])
 
     assert Enum.map(page.items, &{&1.depth, &1.element.key, &1.dispatch, &1.seen}) == [
              {1, "a.Api#run()V", false, false},
@@ -258,6 +265,50 @@ defmodule SdmCore.QueryTest do
       end
 
       assert Query.show(elements2, links2, "helper()") == Query.show(elements, links, "helper()")
+    end
+  end
+
+  property "an index answers every command like the lists, in any order" do
+    alias SdmCore.Query.Index
+
+    for {elements, links} <- [map(), services(), dispatching()] do
+      refs = Enum.map(elements, & &1.id) ++ ["run()", "go()", "com.x.Foo", "nope", "GET /stock"]
+      types = [[], ["operation"], ["method", "class"]]
+
+      check all(
+              e <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
+              l <- StreamData.constant(links) |> StreamData.map(&Enum.shuffle/1),
+              limit <- StreamData.integer(1..12),
+              max_runs: 20
+            ) do
+        index = Index.new(e, l, fn _ -> 0 end)
+
+        for term <- ["o", "fo", "foo", "x.", "GET /", ""], t <- types do
+          assert Query.find(index, term, t, limit) == Query.find(elements, term, t, limit)
+        end
+
+        for t <- types do
+          assert Query.entries(index, [], t, limit) == Query.entries(elements, links, t, limit)
+        end
+
+        for ref <- refs do
+          assert Query.resolve(index, ref) == Query.resolve(elements, ref)
+          assert Query.show(index, [], ref) == Query.show(elements, links, ref)
+
+          for depth <- [1, 3, 8] do
+            opts = [depth: depth, limit: limit]
+
+            assert Query.chain(index, [], ref, opts) == Query.chain(elements, links, ref, opts)
+
+            for dir <- [:in, :out, :both], t <- [[], ["calls"]] do
+              opts = [direction: dir, depth: depth, types: t, limit: limit]
+              assert Query.links(index, [], ref, opts) == Query.links(elements, links, ref, opts)
+            end
+          end
+        end
+
+        Index.delete(index)
+      end
     end
   end
 end

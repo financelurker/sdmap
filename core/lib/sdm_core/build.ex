@@ -59,14 +59,22 @@ defmodule SdmCore.Build do
 
   @typedoc """
   The map without outputs: the map document, its elements and links (with
-  their visibility), and the diagnostics of the analyzers.
+  their visibility), the rank of each element (see `ranks/3`) and the
+  diagnostics of the analyzers.
   """
   @type built :: %{
           map: map(),
           elements: [Element.t()],
           links: [Link.t()],
+          ranks: ranks(),
           diagnostics: [Diagnostic.t()]
         }
+
+  @typedoc """
+  For each element id, the position in the configured levels of the least
+  restrictive level at which `filter/4` shows the element.
+  """
+  @type ranks :: %{String.t() => non_neg_integer()}
 
   @doc """
   Runs the build. Option `cache: false` analyzes the snapshot even if the
@@ -77,7 +85,7 @@ defmodule SdmCore.Build do
     with :ok <- Plugins.check(plugins, config, [:outputs]),
          {:ok, built} <- map(config, plugins, opts) do
       {written, output_diagnostics} =
-        render_outputs(config, plugins, built.map, built.elements, built.links)
+        render_outputs(config, plugins, built)
 
       Logger.info(
         "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
@@ -94,7 +102,8 @@ defmodule SdmCore.Build do
   callers that need the map itself, such as a command that writes a single
   diagram; the result is the same as in `run/3`. Takes the option `cache`
   as `run/3` does, and also `cache: :only`: then the map comes only from
-  the cache, and a miss is the error `no_map`; nothing is analyzed.
+  the cache, and a miss is the error `no_map`; nothing is analyzed. Option
+  `code` is passed on to `SdmCore.MapCache.key/4`.
   """
   @spec map(Config.t(), Plugins.t(), keyword()) :: {:ok, built()} | {:error, [Diagnostic.t()]}
   def map(config, plugins, opts \\ []) do
@@ -117,7 +126,14 @@ defmodule SdmCore.Build do
         cache_diagnostics ++
           put_warnings ++ analysis.diagnostics ++ view_warnings(config, elements, links)
 
-      {:ok, %{map: map, elements: elements, links: links, diagnostics: diagnostics}}
+      {:ok,
+       %{
+         map: map,
+         elements: elements,
+         links: links,
+         ranks: analysis.ranks,
+         diagnostics: diagnostics
+       }}
     end
   end
 
@@ -152,7 +168,7 @@ defmodule SdmCore.Build do
   defp analysis(config, plugins, manifest, sources, opts) do
     cond do
       Keyword.get(opts, :cache) == :only ->
-        only_cached(config, plugins, manifest)
+        only_cached(config, plugins, manifest, opts)
 
       is_nil(config.cache_dir) ->
         {:ok, analyze_snapshot(config, plugins, manifest, sources), :analyzed, []}
@@ -162,8 +178,8 @@ defmodule SdmCore.Build do
     end
   end
 
-  defp only_cached(config, plugins, manifest) do
-    key = if config.cache_dir, do: cache_key(config, manifest, plugins)
+  defp only_cached(config, plugins, manifest, opts) do
+    key = if config.cache_dir, do: cache_key(config, manifest, plugins, opts)
 
     case if(key, do: fetch_cached(config.cache_dir, key), else: {:miss, []}) do
       {{:ok, analysis}, []} ->
@@ -183,7 +199,7 @@ defmodule SdmCore.Build do
   end
 
   defp cached_analysis(config, plugins, manifest, sources, opts) do
-    key = cache_key(config, manifest, plugins)
+    key = cache_key(config, manifest, plugins, opts)
 
     {fetched, warnings} =
       if Keyword.get(opts, :cache, true),
@@ -200,8 +216,11 @@ defmodule SdmCore.Build do
     end
   end
 
-  defp cache_key(config, manifest, plugins),
-    do: timed("cache key", fn -> MapCache.key(config, manifest, plugins) end)
+  defp cache_key(config, manifest, plugins, opts),
+    do:
+      timed("cache key", fn ->
+        MapCache.key(config, manifest, plugins, Keyword.take(opts, [:code]))
+      end)
 
   defp fetch_cached(dir, key) do
     case timed("cache read", fn -> MapCache.fetch(dir, key) end) do
@@ -217,9 +236,12 @@ defmodule SdmCore.Build do
     {elements, links, analyzers, diagnostics} = analyze(config, plugins, sources, read)
     Logger.info("analyzed the snapshot in #{System.monotonic_time(:millisecond) - started} ms")
 
+    elements = assign_visibility(elements, config)
+
     %{
-      elements: assign_visibility(elements, config),
+      elements: elements,
       links: links,
+      ranks: timed("ranks", fn -> ranks(elements, links, config.levels) end),
       analyzers: analyzers,
       diagnostics: diagnostics
     }
@@ -665,6 +687,26 @@ defmodule SdmCore.Build do
   end
 
   defp map_document(config, manifest, analyzers, elements, links) do
+    config
+    |> head(manifest)
+    |> Map.merge(%{
+      "analyzers" =>
+        for a <- analyzers do
+          %{"type" => a.type, "version" => a.version, "status" => Atom.to_string(a.status)}
+        end,
+      "elements" => Enum.map(elements, &Element.to_json/1),
+      "links" => Enum.map(links, &Link.to_json/1)
+    })
+  end
+
+  @doc """
+  The part of the map document that comes from the configuration and the
+  snapshot manifest alone: `spec_version`, `name` and `sources`. It can
+  change while the analysis (and so the map cache key) stays the same, for
+  example when a source is acquired again without changes.
+  """
+  @spec head(Config.t(), map()) :: map()
+  def head(config, manifest) do
     entries = Map.new(manifest["sources"], &{&1["id"], &1})
 
     %{
@@ -680,13 +722,7 @@ defmodule SdmCore.Build do
             "mode" => entry["mode"],
             "snapshot" => SdmSpec.Id.value_id(entry)
           }
-        end,
-      "analyzers" =>
-        for a <- analyzers do
-          %{"type" => a.type, "version" => a.version, "status" => Atom.to_string(a.status)}
-        end,
-      "elements" => Enum.map(elements, &Element.to_json/1),
-      "links" => Enum.map(links, &Link.to_json/1)
+        end
     }
   end
 
@@ -703,12 +739,14 @@ defmodule SdmCore.Build do
 
   ## Outputs
 
-  defp render_outputs(config, plugins, map, elements, links) do
+  defp render_outputs(config, plugins, built) do
+    %{map: map} = built
+
     results =
       for output <- config.outputs do
         module = Map.fetch!(plugins.outputs, output.type)
         loc = %{"output" => output.type, "pointer" => output.pointer}
-        {visible, visible_links} = filter(elements, links, config.levels, output.max_visibility)
+        {visible, visible_links} = visible(built, config.levels, output.max_visibility)
 
         input = %SdmSdk.Output.Input{
           name: config.name,
@@ -824,6 +862,50 @@ defmodule SdmCore.Build do
       end
 
     empty ++ unknown
+  end
+
+  @doc """
+  The rank of each element: the position, in `levels`, of the least
+  restrictive level at which `filter/4` shows it. Filtering is monotonic (a
+  less restrictive level shows a superset), so an element is shown at
+  every level from its rank on; this raises if that does not hold, which
+  would be a bug.
+  """
+  @spec ranks([Element.t()], [Link.t()], [String.t()]) :: ranks()
+  def ranks(elements, links, levels) do
+    {ranks, _previous} =
+      levels
+      |> Enum.with_index()
+      |> Enum.reduce({%{}, MapSet.new()}, fn {level, rank}, {ranks, previous} ->
+        {shown, _} = filter(elements, links, levels, level)
+        ids = MapSet.new(shown, & &1.id)
+
+        unless MapSet.subset?(previous, ids),
+          do:
+            raise("internal error: level #{level} hides elements a less restrictive level shows")
+
+        {Enum.reduce(shown, ranks, &Map.put_new(&2, &1.id, rank)), ids}
+      end)
+
+    # Shown at no level: never visible.
+    Enum.reduce(elements, ranks, &Map.put_new(&2, &1.id, length(levels)))
+  end
+
+  @doc """
+  What `filter/4` gives for level `max`, from the ranks of the built map
+  instead of walking it again.
+  """
+  @spec visible(
+          built() | %{elements: [Element.t()], links: [Link.t()], ranks: ranks()},
+          [String.t()],
+          String.t()
+        ) ::
+          {[Element.t()], [Link.t()]}
+  def visible(%{elements: elements, links: links, ranks: ranks}, levels, max) do
+    limit = Enum.find_index(levels, &(&1 == max)) || raise ArgumentError, "unknown level #{max}"
+    shown = Enum.filter(elements, &(Map.fetch!(ranks, &1.id) <= limit))
+    ids = MapSet.new(shown, & &1.id)
+    {shown, Enum.filter(links, &(MapSet.member?(ids, &1.from) and MapSet.member?(ids, &1.to)))}
   end
 
   @doc """
