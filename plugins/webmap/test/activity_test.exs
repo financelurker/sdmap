@@ -755,6 +755,48 @@ defmodule SdmWebmap.ActivityTest do
     assert effects.by_method == %{"m" => {0b111, 0b111}}
   end
 
+  test "a method that offers a contract has the messages it carries on its frame, the other way round" do
+    op =
+      Element.new("operation", "s", "grpc op",
+        name: "pkg.Svc/Call",
+        attributes: %{"contract" => %{"technology" => "grpc"}}
+      )
+
+    req = Element.new("data_type", "s", "grpc pkg.Req", name: "Req")
+    rep = Element.new("data_type", "s", "grpc pkg.Rep", name: "Rep")
+    serve = method(straight([call("java.util.Objects#hash()I", 1)]))
+    by_id = Map.new([op, req, rep, serve], &{&1.id, &1})
+
+    links = [
+      SdmSdk.Link.new("exposes", serve.id, op.id),
+      SdmSdk.Link.new("requests", "client", op.id),
+      SdmSdk.Link.new("carries", op.id, req.id, %{"role" => "request"}),
+      SdmSdk.Link.new("carries", op.id, rep.id, %{"role" => "response"})
+    ]
+
+    offered = Activity.offered(links, by_id)
+
+    assert offered == %{
+             serve.id => [{"Rep", "grpc", "message", "out"}, {"Req", "grpc", "message", "in"}]
+           }
+
+    e =
+      env()
+      |> Map.put(:offered, offered)
+      |> Map.put(:effects, Activity.effects(links, by_id, %{}))
+
+    a = Activity.build(serve, e, 10)
+
+    assert a["messages"] == [
+             ["Rep", "grpc", "message", "out", 0],
+             ["Req", "grpc", "message", "in", 0]
+           ]
+
+    # Offering leaves nothing: no effects of the method's own, and it opens.
+    refute Map.has_key?(a, "effects")
+    refute Map.has_key?(Activity.build(serve, env(), 10), "messages")
+  end
+
   # A class Util that is no bean, in file "c-util", with norm() calling
   # deep(), which sends to Kafka and calls the behaviour run() of bean Svc.
   defp with_util(e) do

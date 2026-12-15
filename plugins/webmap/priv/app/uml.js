@@ -1722,10 +1722,11 @@
     for (i = 0; i < total; i++) { minX = Math.min(minX, xs[i] - info[i].L); maxX = Math.max(maxX, xs[i] + info[i].R); }
     if (!(minX < Infinity)) { minX = 0; maxX = 0; }
 
-    // The frame, its title and on its borders the parameters and the
-    // method's own effects that it takes in (left), its result and the own
-    // effects it gives out (right).
+    // The frame, its title and on its borders the parameters, the
+    // messages of the contracts the method offers and its own effects that
+    // it takes in (left), its result and those it gives out (right).
     var own = { ins: [], outs: [] };
+    effectSides(a.messages, own.ins, own.outs);
     effectSides(a.effects, own.ins, own.outs);
     var params = a.params.map(function (t) { return { text: t, s: objectSize(t) }; })
       .concat(own.ins.map(function (t) { return { text: t, s: sideSize(t) }; }));
