@@ -92,4 +92,34 @@ defmodule SdmCore.MapServerTest do
     assert new.elements > old.elements
     assert %{stale: false, state: :ready} = MapServer.status(server)
   end
+
+  test "with a projection, it keeps an index per view and reloads when the views change", %{
+    tmp_dir: dir
+  } do
+    path = acquired(dir)
+    {:ok, _} = SdmCore.build(path, plugins())
+    test = self()
+
+    project = fn elements, links, view ->
+      send(test, {:projected, view.name})
+      {elements, links}
+    end
+
+    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
+    assert {:ok, %{stale: false, map: loaded}} = MapServer.current(server)
+    assert [%{view: %{name: "code"}, index: index}] = loaded.views
+    assert_received {:projected, "code"}
+    {:ok, _config, built} = SdmCore.build_map(path, plugins(), cache: :only)
+    assert Query.find(index, "", [], 50) == Query.find(built.elements, "", [], 50)
+
+    # Other views: the same map, loaded again with them.
+    config = path |> File.read!() |> JSON.decode!()
+    views = [%{"name" => "first"}, %{"name" => "second"}]
+    File.write!(path, JSON.encode!(Map.put(config, "views", views)))
+    reloaded = await_fresh(server).map
+    assert reloaded.key == loaded.key
+    assert Enum.map(reloaded.views, & &1.view.name) == ["first", "second"]
+    assert_received {:projected, "first"}
+    assert %{stale: false, state: :ready} = MapServer.status(server)
+  end
 end
