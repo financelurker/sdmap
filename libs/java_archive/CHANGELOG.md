@@ -77,3 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   script of a fully executable Spring Boot JAR, whether their offsets count
   from the start of the file or of the archive. Such JARs were rejected as
   `corrupt_central_directory` before.
+
+### Fixed
+
+- `SdmJavaArchive.ClassFile.parse/1` rejects a class whose own name,
+  superclass or interface is an array type
+  (`:invalid_constant_reference`) instead of returning a class without a
+  name.
