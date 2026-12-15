@@ -152,6 +152,23 @@ defmodule SdmSpecTest do
                SdmSpec.validate(:map, with_attributes.(%{"order" => -1}))
     end
 
+    test "check the lines of requests and publishes links" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      with_lines = fn lines ->
+        link = %{calls | "type" => "requests", "attributes" => %{"lines" => lines}}
+        {:error, errors} = SdmSpec.validate(:map, %{map | "links" => [link | rest]})
+        for {"/links/0/attributes/lines" <> _ = path, message} <- errors, do: {path, message}
+      end
+
+      assert with_lines.([12, 30]) == []
+      assert [{"/links/0/attributes/lines", "must be sorted"}] = with_lines.([30, 12])
+      assert [{"/links/0/attributes/lines", _} | _] = with_lines.([12, 12])
+      assert [{"/links/0/attributes/lines" <> _, _} | _] = with_lines.([0])
+      assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
+    end
+
     test "check overrides links" do
       map = example(:map)
       [calls | rest] = map["links"]

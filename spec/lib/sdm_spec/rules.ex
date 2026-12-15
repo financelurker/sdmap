@@ -93,7 +93,8 @@ defmodule SdmSpec.Rules do
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
       typed_errors(elements, links, "maps", "class", "dataset") ++
       typed_errors(elements, links, "overrides", "method", "method") ++
-      overrides_errors(links)
+      overrides_errors(links) ++
+      lines_errors(links)
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -189,6 +190,15 @@ defmodule SdmSpec.Rules do
   end
 
   defp overrides_error(_link, _path), do: []
+
+  # The source lines of a contract use, in the order of the code.
+  defp lines_errors(links) do
+    for {%{"attributes" => %{"lines" => lines}} = link, index} <- Enum.with_index(links),
+        link["type"] in ["requests", "publishes"],
+        is_list(lines),
+        lines != Enum.sort(lines),
+        do: {"/links/#{index}/attributes/lines", "must be sorted"}
+  end
 
   defp typed_errors(elements, links, type, from_type, to_type) do
     types = Map.new(elements, &{&1["id"], &1["type"]})

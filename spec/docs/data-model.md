@@ -323,6 +323,17 @@ name appears as a string constant in the method. So are its `exposes`
 links of functional routes, read from the bytecode of the methods that
 declare them.
 
+A `requests` or `publishes` link may carry the attribute `lines`: the
+source lines of the calls in the method's code that make the request or
+send the message, sorted, without repeats, each from 1 to 65535. With the
+method's [`control_flow`](#control-flow), they place the use among the
+method's steps, so that a reader can tell under which conditions it
+happens. The `spring` analyzer sets it for the requests and messages it
+finds at calls in the bytecode (`RestTemplate`, `RestClient`, `WebClient`,
+`KafkaTemplate`), from the `call` node of the control flow; a use that is
+not made at a call of the method (an HTTP interface method, a reply by
+`@SendTo`) or whose method has no control flow has none.
+
 A `calls` link may carry the attribute `order`, an integer: the rank of the
 call among the `calls` links from the same method, by the first place in
 the method's code where the called method is called. The ranks of one

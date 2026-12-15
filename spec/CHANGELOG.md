@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The attribute `lines` of `requests` and `publishes` links: the sorted
+  source lines of the calls that make the request or send the message,
+  which place the use in the method's `control_flow`. The schema checks
+  its items and the rules that it is sorted.
+
 - The technology `java`: the public API of Java code, as `operation`
   contracts with the address `class#method(descriptor)`, the namespace
   `group:artifact`, and the attribute `java` (`class`, `method`,
