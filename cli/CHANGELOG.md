@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sdm diagram sequence --view NAME`, by default the first view: in a view
   with abstractions, the diagram draws the abstract chain (beans,
   channels, tables and outside services as lifelines; uses of contracts as
-  messages, with the tables that are read on the left; `opt` and `alt`
-  for their conditions; notes for the calls that reach no contract). `--view code` draws every call, as before. The
+  messages, reads of tables included; `opt` and `alt` for their
+  conditions; notes for the calls that reach no contract). `--view code` draws every call, as before. The
   JSON answer of `sdm query chain` has `calls` on methods that offer a
   contract: their calls that reach no contract.
 

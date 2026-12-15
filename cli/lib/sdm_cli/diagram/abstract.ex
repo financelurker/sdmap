@@ -7,7 +7,7 @@ defmodule SdmCli.Diagram.Abstract do
   `sdm query chain` in that view (`SdmCore.Query.Abstract`) drawn as a
   Mermaid `sequenceDiagram`.
 
-  Lifelines are what the view shows: the beans whose methods offer and use
+  Lifelines are what the view shows, in the order they first take part: the beans whose methods offer and use
   contracts, the channels messages go through, the tables and other stored
   contracts that are read and written, and for a request that no source of
   the map serves, the service it goes to, "outside the map". Messages are
@@ -16,10 +16,8 @@ defmodule SdmCli.Diagram.Abstract do
     * a request goes from the bean to the bean that serves it, which
       answers after its own uses (a dashed arrow back);
     * a message goes to its channel, and from there to each listener;
-    * writing or requiring a stored contract goes to it;
-    * what is read comes from the left: tables that are read stand left of
-      the beans, next to the caller, with a dashed arrow to the bean that
-      reads them, also where a method further in reads them.
+    * reading, writing or requiring a stored contract goes to it, also
+      where a method further in does it.
 
   A use that does not always happen stands in an `opt` block with its
   conditions, or in an `alt` block with the use after it when that one
@@ -47,7 +45,7 @@ defmodule SdmCli.Diagram.Abstract do
   @spec mermaid(Element.t(), Element.t(), [step()], non_neg_integer()) :: String.t()
   def mermaid(start, shown, steps, total) do
     tree = tree(steps, 1)
-    state = %{lifelines: [], ids: %{}, inputs: MapSet.new()}
+    state = %{lifelines: [], ids: %{}}
     {caller, state} = lifeline(state, :caller, "Caller")
 
     {lines, state} =
@@ -217,13 +215,6 @@ defmodule SdmCli.Diagram.Abstract do
 
   @verbs %{"reads" => "read", "writes" => "write", "requires" => "require"}
 
-  # What a bean reads comes in from the left: the table stands left of the
-  # beans, and the arrow leads from it.
-  defp stored(use, "reads", from, state) do
-    {table, state} = contract_lifeline(state, use)
-    {[message(table, from, "-->>", "read")], %{state | inputs: MapSet.put(state.inputs, table)}}
-  end
-
   defp stored(use, type, from, state) do
     {to, state} = contract_lifeline(state, use)
     {[message(from, to, "->>", Map.get(@verbs, type, type))], state}
@@ -291,17 +282,8 @@ defmodule SdmCli.Diagram.Abstract do
     end
   end
 
-  # The caller first, then what is read, then the rest, each in the order
-  # they appear.
   defp participants(state) do
-    {inputs, rest} =
-      state.lifelines
-      |> Enum.reverse()
-      |> Enum.split_with(fn {id, _, _} -> MapSet.member?(state.inputs, id) end)
-
-    {callers, rest} = Enum.split_with(rest, fn {_, key, _} -> key == :caller end)
-
-    for {id, key, name} <- callers ++ inputs ++ rest do
+    for {id, key, name} <- Enum.reverse(state.lifelines) do
       kind = if key == :caller, do: "actor", else: "participant"
       "  #{kind} #{id} as #{label(name)}"
     end

@@ -43,7 +43,7 @@ defmodule SdmCli.Diagram.AbstractTest do
   # publishes the order if it is in stock and answers with a conflict if
   # not; the inventory's listener writes the order and requests shipping
   # under a condition it cannot name. The inventory reads its table to
-  # answer, so the table stands left, as an input.
+  # answer.
   defp shop do
     controller = Element.new("class", "shop", "shop.OrderController", name: "OrderController")
     bean = Element.new("component", "shop", "shop.OrderController", name: "OrderController")
@@ -191,16 +191,16 @@ defmodule SdmCli.Diagram.AbstractTest do
     assert diagram(elements, links, owner) == """
            sequenceDiagram
              actor p0 as Caller
-             participant p3 as stock #40;sql#41;
              participant p1 as OrderController
              participant p2 as StockController
+             participant p3 as stock #40;sql#41;
              participant p4 as orders #40;kafka#41;
              participant p5 as OrderListener
              participant p6 as shipping #40;outside the map#41;
              p0->>p1: POST /orders
              Note over p1: OrderController.validate#40;#41;
              p1->>p2: GET /stock
-             p3-->>p2: read
+             p2->>p3: read
              p2-->>p1: \s
              opt if inStock#40;#41;
                p1-)p4: publish
