@@ -296,28 +296,29 @@ defmodule SdmUml.Build do
         tech.type == "component",
         things = Enum.filter(Map.get(children, tech.id, []), &(&1.type == "component")),
         things != [] do
-      nodes =
-        for c <- Enum.sort_by(things, &{&1.name, &1.id}) do
-          node = representer(c, full)
-          {kind, members} = Map.pop(setup_of(c), "kind")
-
-          configured =
-            for {k, v} <- Enum.sort(members),
-                is_binary(v) or is_number(v),
-                do: %Member{name: "#{k} #{v}"}
-
-          %{
-            node
-            | stereotypes: if(is_binary(kind), do: [kind], else: []),
-              attributes: configured ++ node.attributes
-          }
-        end
+      nodes = for c <- Enum.sort_by(things, &{&1.name, &1.id}), do: setup_node(c, full)
 
       group(base <> "/components/setup/" <> tech.id, tech.name, :package, nodes,
         element: tech.id,
         layers: tech.layers
       )
     end
+  end
+
+  defp setup_node(c, full) do
+    node = representer(c, full)
+    {kind, members} = Map.pop(setup_of(c), "kind")
+
+    configured =
+      for {k, v} <- Enum.sort(members),
+          is_binary(v) or is_number(v),
+          do: %Member{name: "#{k} #{v}"}
+
+    %{
+      node
+      | stereotypes: if(is_binary(kind), do: [kind], else: []),
+        attributes: configured ++ node.attributes
+    }
   end
 
   defp setup_of(c) do
