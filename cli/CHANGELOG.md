@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementations a call may reach as an `alt` fragment.
 - `build`, `run`, `query` and `diagram sequence` read a cached map much
   faster: a cache hit checks the SHA-256 of the cache file instead of
-  checking every element against the specification again (on a map of
-  253,539 elements, `sdm query` took 295.5 s and now 21.3 s). The first
+  checking every element against the specification again, and the map is
+  stored in Erlang's external term format instead of JSON (on a map of
+  253,539 elements, `sdm query` took 295.5 s and now 13.0 s). The first
   build after the update analyzes again, because the cache format changed.
 
 - `sdm query` and `sdm diagram sequence` use the specification's contract

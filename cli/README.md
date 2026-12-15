@@ -97,7 +97,8 @@ retrieval time changes. `--no-cache` analyzes in any case and replaces the
 cached map. With `--verbose`, the log says whether the cache was used and
 how long each analyzer and each step of a cache hit took. A map is checked
 against the specification before it is cached; a cache hit checks only the
-SHA-256 the cache file carries, not every element again. A cache file that
+SHA-256 the cache file carries, not every element again; the file is in
+Erlang's external term format and is never loaded as code. A cache file that
 cannot be used (damaged, truncated, from another SDM version) is reported
 as warning `[invalid_cache]` and the JARs are analyzed again.
 
