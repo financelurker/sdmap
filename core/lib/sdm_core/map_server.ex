@@ -39,8 +39,10 @@ defmodule SdmCore.MapServer do
 
   @typedoc """
   The loaded map: its cache key, the configuration it was loaded with, the
-  head of the map document, the diagnostics of the analysis, the index
-  and the number of elements and links.
+  head of the map document, the diagnostics of the analysis, the index,
+  an index per view (see `start_link/1`, option `project`), the
+  configured views they were computed for and the number of elements and
+  links.
   """
   @type loaded :: %{
           key: String.t(),
@@ -48,6 +50,8 @@ defmodule SdmCore.MapServer do
           map: map(),
           diagnostics: [SdmSdk.Diagnostic.t()],
           index: Index.t(),
+          views: [%{view: SdmSdk.Output.Input.view(), index: Index.t()}],
+          view_config: [Config.view()] | nil,
           elements: non_neg_integer(),
           links: non_neg_integer()
         }
@@ -59,7 +63,11 @@ defmodule SdmCore.MapServer do
 
   @doc """
   Starts the server for the configuration at `config_path`. Options:
-  `plugins` (the plugin modules, required), `name`.
+  `plugins` (the plugin modules, required), `name`, and `project`: a
+  function that gives the elements and links of the map in one view (see
+  `SdmCore.Build.views/3`). With it, the server keeps an index per view of
+  the map, computed once per load; the views come from the configuration,
+  so a change of `views` loads the map again. Without it, `views` is empty.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) do
@@ -110,6 +118,7 @@ defmodule SdmCore.MapServer do
       config_path: config_path,
       plugins: plugins,
       code: MapCache.code(plugins),
+      project: Keyword.get(opts, :project),
       loaded: nil,
       state: :loading,
       errors: [],
@@ -117,6 +126,7 @@ defmodule SdmCore.MapServer do
       loader: nil,
       stamps: nil,
       wanted_key: nil,
+      wanted_views: nil,
       wanted_config: nil,
       fresh: nil,
       load_started: now,
@@ -145,7 +155,7 @@ defmodule SdmCore.MapServer do
 
     status = %{
       state: state.state,
-      stale: state.loaded != nil and state.wanted_key != nil and state.wanted_key != loaded.key,
+      stale: state.loaded != nil and state.wanted_key != nil and outdated?(state),
       reloading: state.loader != nil and state.loaded != nil,
       key: loaded && loaded.key,
       name: loaded && loaded.map["name"],
@@ -183,12 +193,13 @@ defmodule SdmCore.MapServer do
             errors: [],
             stamps: stamps,
             wanted_key: loaded.key,
+            wanted_views: loaded.view_config,
             fresh: nil
         }
 
         :persistent_term.put({__MODULE__, self()}, loaded)
         # Questions that started with the old map may still read it.
-        if old, do: Process.send_after(self(), {:drop, old.index}, 60_000)
+        if old, do: Process.send_after(self(), {:drop, indexes(old)}, 60_000)
         reply_waiting(state)
 
       {:error, errors} when state.loaded == nil ->
@@ -211,8 +222,8 @@ defmodule SdmCore.MapServer do
     handle_info({ref, {:error, [error]}}, state)
   end
 
-  def handle_info({:drop, index}, state) do
-    Index.delete(index)
+  def handle_info({:drop, indexes}, state) do
+    Enum.each(indexes, &Index.delete/1)
     {:noreply, state}
   end
 
@@ -251,8 +262,16 @@ defmodule SdmCore.MapServer do
 
   defp reply_current(state) do
     state = check(state)
-    {:reply, {:ok, state.wanted_key != state.loaded.key, self(), state.fresh}, state}
+    {:reply, {:ok, outdated?(state), self(), state.fresh}, state}
   end
+
+  # Whether the loaded map is not the wanted one: another map, or the same
+  # map with other views.
+  defp outdated?(state) do
+    state.wanted_key != state.loaded.key or state.wanted_views != state.loaded.view_config
+  end
+
+  defp indexes(loaded), do: [loaded.index | Enum.map(loaded.views, & &1.index)]
 
   # Compares the files the map depends on with what was seen last; on a
   # change, computes the key again. While the wanted map is not the loaded
@@ -267,7 +286,13 @@ defmodule SdmCore.MapServer do
       else
         case wanted(%{state | stamps: stamps}) do
           {:ok, key, config, manifest} ->
-            %{state | stamps: stamps, wanted_key: key, wanted_config: config}
+            %{
+              state
+              | stamps: stamps,
+                wanted_key: key,
+                wanted_views: config.views,
+                wanted_config: config
+            }
             |> refresh_head(key, config, manifest)
 
           :error ->
@@ -275,7 +300,7 @@ defmodule SdmCore.MapServer do
         end
       end
 
-    if state.wanted_key != state.loaded.key and state.loader == nil and
+    if outdated?(state) and state.loader == nil and
          cached?(state.wanted_config, state.wanted_key),
        do: start_load(state),
        else: state
@@ -302,15 +327,15 @@ defmodule SdmCore.MapServer do
   defp cached?(%Config{cache_dir: dir}, key), do: MapCache.has?(dir, key)
 
   defp start_load(state) do
-    %{config_path: path, plugins: plugins, code: code} = state
+    %{config_path: path, plugins: plugins, code: code, project: project} = state
     server = self()
-    task = Task.async(fn -> load(path, plugins, code, server) end)
+    task = Task.async(fn -> load(path, plugins, code, project, server) end)
     %{state | loader: task, load_started: now()}
   end
 
   # Runs in the loader task; the index's table is given to the server.
-  defp load(path, plugins, code, server) do
-    do_load(path, plugins, code, server)
+  defp load(path, plugins, code, project, server) do
+    do_load(path, plugins, code, project, server)
   rescue
     e ->
       {:error,
@@ -323,7 +348,7 @@ defmodule SdmCore.MapServer do
        ]}
   end
 
-  defp do_load(path, plugins, code, server) do
+  defp do_load(path, plugins, code, project, server) do
     stamps = stamps(path)
 
     with {:ok, config} <- Config.load(path),
@@ -331,6 +356,7 @@ defmodule SdmCore.MapServer do
       %{elements: elements, links: links} = built
       index = Index.new(elements, links)
       :ets.give_away(index.table, server, :index)
+      views = view_indexes(project, config, elements, links, server)
 
       loaded = %{
         key:
@@ -341,11 +367,24 @@ defmodule SdmCore.MapServer do
         map: Map.take(built.map, ["spec_version", "name", "sources", "analyzers"]),
         diagnostics: built.diagnostics,
         index: index,
+        views: views,
+        view_config: config.views,
         elements: length(elements),
         links: length(links)
       }
 
       {:ok, loaded, stamps}
+    end
+  end
+
+  defp view_indexes(nil, _config, _elements, _links, _server), do: []
+
+  defp view_indexes(project, config, elements, links, server) do
+    for view <- Build.views(config.views, elements, links) do
+      {in_view, view_links} = project.(elements, links, view)
+      index = Index.new(in_view, view_links)
+      :ets.give_away(index.table, server, :index)
+      %{view: view, index: index}
     end
   end
 

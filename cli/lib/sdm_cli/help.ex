@@ -139,6 +139,9 @@ defmodule SdmCli.Help do
         {"--depth N",
          "`links`: how many steps to follow, 1 to 5 (default: 1); `chain`: 1 to 20 " <>
            "(default: 8)"},
+        {"--view NAME",
+         "The view of the map, as in the web map, such as `augmented` or `code` " <>
+           "(default: the first view); only public and protected code is shown"},
         {"--format text|json",
          "`text`: one line per element, tab-separated; `json`: one canonical JSON " <>
            "document (default: text)"},
@@ -147,6 +150,7 @@ defmodule SdmCli.Help do
       ],
       examples: [
         "sdm query find Owner --type class",
+        "sdm query find welcome --view code",
         "sdm query links 'GET /owners/{id}' --direction out --depth 2",
         "sdm query entries --format json",
         "sdm query entries --technology java --exported",

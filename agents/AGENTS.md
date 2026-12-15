@@ -15,9 +15,12 @@ involved.
 
 - `sdm query entries`: HTTP endpoints, jobs, message listeners, remote endpoints; for a library, its public Java API
 - `sdm query entries --technology java [--exported]`: the public Java API (public and protected methods)
-- `sdm query find <name>`: elements by name or key (`--type method`, `--type class`, …)
+- `sdm query find <name>`: elements by name or key (`--type component`, `--type operation`, …)
 - `sdm query show <element>`: one element and its attributes
 - `sdm query links <element> --direction in --depth 2`: callers
+- Queries see the `augmented` view by default, as the web map: Spring beans
+  stand in for their classes and methods. Add `--view code` for classes,
+  methods and the calls between them. Both show only public and protected code.
 - `sdm query chain <element>`: what happens from there on, across HTTP and messaging contracts
 - `sdm diagram sequence "<endpoint>" --depth 3`: call flow as Mermaid
 - Add `--format json` when you need ids or attributes.

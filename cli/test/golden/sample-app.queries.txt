@@ -1,19 +1,59 @@
 $ sdm query entries
+operation	http - GET /api/owners	GET /api/owners	d3cd93307697	org.sdm.sample.owner.OwnerApi
+operation	http - GET /api/ping	GET /api/ping	a32a8c0f0674	org.sdm.sample.owner.OwnerApi
+operation	http - GET /owners/{}	GET /owners/{id}	fdeec87dedad	org.sdm.sample.owner.OwnerController
+operation	http - POST /api/owners/archive	POST /api/owners/archive	b1818b9f31cc	org.sdm.sample.owner.OwnerApi
+trigger	schedule - cron 0 0 3 * * *	CleanupJob.run	ad0079873aeb	org.sdm.sample.jobs.CleanupJob
+
+$ sdm query entries --view code
 operation	http - GET /api/owners	GET /api/owners	d3cd93307697	org.sdm.sample.owner.OwnerApi#list()Ljava/util/List;
 operation	http - GET /api/ping	GET /api/ping	a32a8c0f0674	org.sdm.sample.owner.OwnerApi#ping()Ljava/lang/String;
 operation	http - GET /owners/{}	GET /owners/{id}	fdeec87dedad	org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;
 operation	http - POST /api/owners/archive	POST /api/owners/archive	b1818b9f31cc	org.sdm.sample.owner.OwnerApi#archive()I
+operation	java org.sdm:sample-app org.sdm.sample.SampleApplication#<init>()V	new SampleApplication()	4cd2705900b1	org.sdm.sample.SampleApplication#<init>()V
+operation	java org.sdm:sample-app org.sdm.sample.SampleApplication#main([Ljava/lang/String;)V	SampleApplication.main(String[])	4fd86fa498e3	org.sdm.sample.SampleApplication#main([Ljava/lang/String;)V
+operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#<init>()V	new SampleProperties()	f67b875fdd15	org.sdm.sample.SampleProperties#<init>()V
+operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#getPageSize()I	SampleProperties.getPageSize()	9e3ac9b0c8b9	org.sdm.sample.SampleProperties#getPageSize()I
+operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#setPageSize(I)V	SampleProperties.setPageSize(int)	961917acbaa0	org.sdm.sample.SampleProperties#setPageSize(I)V
+operation	java org.sdm:sample-app org.sdm.sample.jobs.CleanupJob#<init>()V	new CleanupJob()	01425affb2e6	org.sdm.sample.jobs.CleanupJob#<init>()V
+operation	java org.sdm:sample-app org.sdm.sample.jobs.CleanupJob#run()V	CleanupJob.run()	c82258816425	org.sdm.sample.jobs.CleanupJob#run()V
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner#<init>(JLjava/lang/String;Lorg/sdm/sample/owner/Owner$Status;)V	new Owner(long, String, Owner$Status)	cda5fd317814	org.sdm.sample.owner.Owner#<init>(JLjava/lang/String;Lorg/sdm/sample/owner/Owner$Status;)V
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner#equals(Ljava/lang/Object;)Z	Owner.equals(Object)	dff0c7142ce7	org.sdm.sample.owner.Owner#equals(Ljava/lang/Object;)Z
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner#hashCode()I	Owner.hashCode()	347a7d0c61b1	org.sdm.sample.owner.Owner#hashCode()I
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner#id()J	Owner.id()	cf5b8f702ea9	org.sdm.sample.owner.Owner#id()J
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner#name()Ljava/lang/String;	Owner.name()	a960ea76e24c	org.sdm.sample.owner.Owner#name()Ljava/lang/String;
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner#status()Lorg/sdm/sample/owner/Owner$Status;	Owner.status()	036a1ff0e12b	org.sdm.sample.owner.Owner#status()Lorg/sdm/sample/owner/Owner$Status;
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner#toString()Ljava/lang/String;	Owner.toString()	6a298363d287	org.sdm.sample.owner.Owner#toString()Ljava/lang/String;
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner$Status#valueOf(Ljava/lang/String;)Lorg/sdm/sample/owner/Owner$Status;	Owner.Status.valueOf(String)	2055e5b254c2	org.sdm.sample.owner.Owner$Status#valueOf(Ljava/lang/String;)Lorg/sdm/sample/owner/Owner$Status;
+operation	java org.sdm:sample-app org.sdm.sample.owner.Owner$Status#values()[Lorg/sdm/sample/owner/Owner$Status;	Owner.Status.values()	69379993772f	org.sdm.sample.owner.Owner$Status#values()[Lorg/sdm/sample/owner/Owner$Status;
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerApi#<init>(Lorg/sdm/sample/owner/OwnerService;)V	new OwnerApi(OwnerService)	bdd5a74e4ce4	org.sdm.sample.owner.OwnerApi#<init>(Lorg/sdm/sample/owner/OwnerService;)V
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerApi#archive()I	OwnerApi.archive()	8199e53bd212	org.sdm.sample.owner.OwnerApi#archive()I
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerApi#list()Ljava/util/List;	OwnerApi.list()	9235daff823d	org.sdm.sample.owner.OwnerApi#list()Ljava/util/List;
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerApi#ping()Ljava/lang/String;	OwnerApi.ping()	371cf4a0591c	org.sdm.sample.owner.OwnerApi#ping()Ljava/lang/String;
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerController#<init>(Lorg/sdm/sample/owner/OwnerService;)V	new OwnerController(OwnerService)	cb191ac20894	org.sdm.sample.owner.OwnerController#<init>(Lorg/sdm/sample/owner/OwnerService;)V
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;	OwnerController.show(long)	3965a2595a3b	org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerRepository#<init>()V	new OwnerRepository()	4ebbd63ad4ae	org.sdm.sample.owner.OwnerRepository#<init>()V
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerRepository#archiveInactive()I	OwnerRepository.archiveInactive()	17f4f7eca5a0	org.sdm.sample.owner.OwnerRepository#archiveInactive()I
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerRepository#findAll()Ljava/util/List;	OwnerRepository.findAll()	203fb5df8c06	org.sdm.sample.owner.OwnerRepository#findAll()Ljava/util/List;
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;	OwnerRepository.findById(long)	ccc6af63284d	org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerService#<init>(Lorg/sdm/sample/owner/OwnerRepository;)V	new OwnerService(OwnerRepository)	c69c4e529139	org.sdm.sample.owner.OwnerService#<init>(Lorg/sdm/sample/owner/OwnerRepository;)V
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerService#all()Ljava/util/List;	OwnerService.all()	d135e2d4d5bb	org.sdm.sample.owner.OwnerService#all()Ljava/util/List;
+operation	java org.sdm:sample-app org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;	OwnerService.welcome(long)	fe592856a99b	org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;
 trigger	schedule - cron 0 0 3 * * *	CleanupJob.run	ad0079873aeb	org.sdm.sample.jobs.CleanupJob#run()V
 
 $ sdm query find owner --type class --type component
 class	org.sdm.sample.owner.Owner	Owner	aaaad66b7272
 component	org.sdm.sample.owner.OwnerApi	OwnerApi	7029d964a22e
-class	org.sdm.sample.owner.OwnerApi	OwnerApi	ae015cea9687
 component	org.sdm.sample.owner.OwnerController	OwnerController	05afaedbc14c
-class	org.sdm.sample.owner.OwnerController	OwnerController	4e3c8ac823a6
-class	org.sdm.sample.owner.OwnerRepository	OwnerRepository	2ef28d7aef29
 component	org.sdm.sample.owner.OwnerRepository	OwnerRepository	8785289a5a08
 component	org.sdm.sample.owner.OwnerService	OwnerService	7590934a201c
+class	org.sdm.sample.owner.Owner$Status	Status	99d0c30b750f
+
+$ sdm query find owner --type class --type component --view code
+class	org.sdm.sample.owner.Owner	Owner	aaaad66b7272
+class	org.sdm.sample.owner.OwnerApi	OwnerApi	ae015cea9687
+class	org.sdm.sample.owner.OwnerController	OwnerController	4e3c8ac823a6
+class	org.sdm.sample.owner.OwnerRepository	OwnerRepository	2ef28d7aef29
 class	org.sdm.sample.owner.OwnerService	OwnerService	fb0723918366
 class	org.sdm.sample.owner.Owner$Status	Status	99d0c30b750f
 
@@ -21,7 +61,7 @@ $ sdm query find api --limit 3
 operation	http - GET /api/owners	GET /api/owners	d3cd93307697
 operation	http - GET /api/ping	GET /api/ping	a32a8c0f0674
 operation	http - POST /api/owners/archive	POST /api/owners/archive	b1818b9f31cc
-# 13 results, showing 3; raise --limit for more
+# 8 results, showing 3; raise --limit for more
 
 $ sdm query show GET /api/ping
 id	a32a8c0f0674bd3c69492bb87d4dfcf5b4d0896e2390c9275131925c4eb61029
@@ -46,52 +86,78 @@ layers	spring
 parents	artifact sample-app 0.1.0
 attribute	framework = "spring"
 attribute	stereotypes = ["service"]
-links out	represents 1
+links out	calls 2, exposes 3, injects 1, reads_config 1, references 2
+links in	calls 2, injects 2, references 2
+
+$ sdm query show org.sdm.sample.owner.OwnerApi --view code
+id	ae015cea968722260f4aa8ef1e53025b74bd0f3b5d047b814959ae14d5c38891
+type	class
+key	org.sdm.sample.owner.OwnerApi
+name	OwnerApi
+source	app
+layers	java, spring
+parents	artifact sample-app 0.1.0 > package org.sdm.sample.owner
+attribute	access = ["public"]
+attribute	annotations = [{"type":"org.springframework.web.bind.annotation.RestController","values":{}}]
+attribute	fields = [{"access":["final","private"],"annotations":[],"name":"service","type":"org.sdm.sample.owner.OwnerService"}]
+attribute	interfaces = []
+attribute	kind = "class"
+attribute	major_version = 61
+attribute	source_file = "OwnerApi.java"
+attribute	spring = {"stereotypes":["rest_controller"]}
+attribute	super = "java.lang.Object"
+links out	injects 1, references 1
 links in	none
 
 $ sdm query links GET /api/ping --direction in --depth 3
-1	in	exposes	method	org.sdm.sample.owner.OwnerApi#ping()Ljava/lang/String;	ping()	c658b5119f05	via a32a8c0f0674
+1	in	exposes	component	org.sdm.sample.owner.OwnerApi	OwnerApi	7029d964a22e	via a32a8c0f0674
 
-$ sdm query links class:org.sdm.sample.owner.OwnerService --direction both --depth 2
+$ sdm query links class:org.sdm.sample.owner.OwnerService --direction both --depth 2 --view code
 1	in	injects	class	org.sdm.sample.owner.OwnerApi	OwnerApi	ae015cea9687	via fb0723918366
 1	in	injects	class	org.sdm.sample.owner.OwnerController	OwnerController	4e3c8ac823a6	via fb0723918366
-1	in	represents	component	org.sdm.sample.owner.OwnerService	OwnerService	7590934a201c	via fb0723918366
 1	out	injects	class	org.sdm.sample.owner.OwnerRepository	OwnerRepository	2ef28d7aef29	via fb0723918366
 1	out	reads_config	config_property	sample.greeting	sample.greeting	fd2e9964bdc1	via fb0723918366
 1	out	references	class	org.sdm.sample.owner.Owner	Owner	aaaad66b7272	via fb0723918366
 2	in	references	class	org.sdm.sample.owner.Owner$Status	Status	99d0c30b750f	via aaaad66b7272
-2	in	represents	component	org.sdm.sample.owner.OwnerApi	OwnerApi	7029d964a22e	via ae015cea9687
-2	in	represents	component	org.sdm.sample.owner.OwnerController	OwnerController	05afaedbc14c	via 4e3c8ac823a6
-2	in	represents	component	org.sdm.sample.owner.OwnerRepository	OwnerRepository	8785289a5a08	via 2ef28d7aef29
 
-$ sdm query links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3
+$ sdm query links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3 --view code
 1	in	calls	method	org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;	show(long)	5661eb568ccd	via 9f39f10e2288
 
+$ sdm query find welcome --type method --format json --view code
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"find","limit":50,"term":"welcome","types":["method"],"view":"code"},"results":[{"attributes":{"access":["public"],"annotations":[],"control_flow":{"edges":[{"from":0,"to":1},{"from":1,"to":2},{"from":2,"to":3},{"from":3,"to":4},{"from":4,"to":5},{"from":5,"to":6},{"from":6,"to":7}],"nodes":[{"kind":"initial"},{"class":"org.sdm.sample.owner.OwnerService","field":"repository","kind":"read","line":24},{"dispatch":true,"kind":"call","line":24,"method":"org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"},{"kind":"call","lambda":true,"line":24,"method":"org.sdm.sample.owner.OwnerService#lambda$welcome$0(Lorg/sdm/sample/owner/Owner;)Ljava/lang/String;"},{"kind":"call","line":24,"method":"java.util.Optional#map(Ljava/util/function/Function;)Ljava/util/Optional;"},{"kind":"call","line":24,"method":"java.util.Optional#orElse(Ljava/lang/Object;)Ljava/lang/Object;"},{"kind":"return","line":24},{"kind":"final"}],"regions":[],"truncated":false},"descriptor":"(J)Ljava/lang/String;","parameters":["long"],"returns":"java.lang.String"},"id":"9f39f10e22888eb2dc7cacc696c2acbe56de3a918eaeec3b1c4e21d7dab310b1","key":"org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;","layers":["java"],"name":"welcome(long)","parent":"fb072391836640079dd6f767deeffbbdc6d5061991658dc5245c4fe9726f992a","source":"app","type":"method"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":1,"truncated":false}
+
 $ sdm query find welcome --type method --format json
-{"format":"sdm-query/1","map":"Sample app","query":{"command":"find","limit":50,"term":"welcome","types":["method"]},"results":[{"attributes":{"access":["public"],"annotations":[],"control_flow":{"edges":[{"from":0,"to":1},{"from":1,"to":2},{"from":2,"to":3},{"from":3,"to":4},{"from":4,"to":5},{"from":5,"to":6},{"from":6,"to":7}],"nodes":[{"kind":"initial"},{"class":"org.sdm.sample.owner.OwnerService","field":"repository","kind":"read","line":24},{"dispatch":true,"kind":"call","line":24,"method":"org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"},{"kind":"call","lambda":true,"line":24,"method":"org.sdm.sample.owner.OwnerService#lambda$welcome$0(Lorg/sdm/sample/owner/Owner;)Ljava/lang/String;"},{"kind":"call","line":24,"method":"java.util.Optional#map(Ljava/util/function/Function;)Ljava/util/Optional;"},{"kind":"call","line":24,"method":"java.util.Optional#orElse(Ljava/lang/Object;)Ljava/lang/Object;"},{"kind":"return","line":24},{"kind":"final"}],"regions":[],"truncated":false},"descriptor":"(J)Ljava/lang/String;","parameters":["long"],"returns":"java.lang.String"},"id":"9f39f10e22888eb2dc7cacc696c2acbe56de3a918eaeec3b1c4e21d7dab310b1","key":"org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;","layers":["java"],"name":"welcome(long)","parent":"fb072391836640079dd6f767deeffbbdc6d5061991658dc5245c4fe9726f992a","source":"app","type":"method"},{"attributes":{"access":["private","synthetic"],"annotations":[],"control_flow":{"edges":[{"from":0,"to":1},{"from":1,"to":2},{"from":2,"to":3},{"from":3,"to":4},{"from":4,"to":5}],"nodes":[{"kind":"initial"},{"class":"org.sdm.sample.owner.OwnerService","field":"greeting","kind":"read","line":24},{"kind":"call","line":24,"method":"org.sdm.sample.owner.Owner#name()Ljava/lang/String;"},{"kind":"call","line":24,"method":"org.sdm.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},{"kind":"return","line":24},{"kind":"final"}],"regions":[],"truncated":false},"descriptor":"(Lorg/sdm/sample/owner/Owner;)Ljava/lang/String;","parameters":["org.sdm.sample.owner.Owner"],"returns":"java.lang.String"},"id":"a18c0475500ec048895c06f2af4a2350a68bf13b784cbe524d46b681199db569","key":"org.sdm.sample.owner.OwnerService#lambda$welcome$0(Lorg/sdm/sample/owner/Owner;)Ljava/lang/String;","layers":["java"],"name":"lambda$welcome$0(Owner)","parent":"fb072391836640079dd6f767deeffbbdc6d5061991658dc5245c4fe9726f992a","source":"app","type":"method"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":2,"truncated":false}
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"find","limit":50,"term":"welcome","types":["method"],"view":"augmented"},"results":[],"sources":[{"id":"app","snapshot":"(masked)"}],"total":0,"truncated":false}
 
 $ sdm query entries --type scheduled_job --format json
-{"format":"sdm-query/1","map":"Sample app","query":{"command":"entries","exported":false,"limit":50,"technologies":[],"types":["scheduled_job"]},"results":[],"sources":[{"id":"app","snapshot":"(masked)"}],"total":0,"truncated":false}
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"entries","exported":false,"limit":50,"technologies":[],"types":["scheduled_job"],"view":"augmented"},"results":[],"sources":[{"id":"app","snapshot":"(masked)"}],"total":0,"truncated":false}
 
 $ sdm query entries --technology java --limit 5
-operation	java org.sdm:sample-app org.sdm.sample.SampleApplication#<init>()V	new SampleApplication()	4cd2705900b1	org.sdm.sample.SampleApplication#<init>()V
-operation	java org.sdm:sample-app org.sdm.sample.SampleApplication#main([Ljava/lang/String;)V	SampleApplication.main(String[])	4fd86fa498e3	org.sdm.sample.SampleApplication#main([Ljava/lang/String;)V
-operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#<init>()V	new SampleProperties()	f67b875fdd15	org.sdm.sample.SampleProperties#<init>()V
-operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#getPageSize()I	SampleProperties.getPageSize()	9e3ac9b0c8b9	org.sdm.sample.SampleProperties#getPageSize()I
-operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#setPageSize(I)V	SampleProperties.setPageSize(int)	961917acbaa0	org.sdm.sample.SampleProperties#setPageSize(I)V
+operation	java org.sdm:sample-app org.sdm.sample.SampleApplication#<init>()V	new SampleApplication()	4cd2705900b1	org.sdm.sample.SampleApplication
+operation	java org.sdm:sample-app org.sdm.sample.SampleApplication#main([Ljava/lang/String;)V	SampleApplication.main(String[])	4fd86fa498e3	org.sdm.sample.SampleApplication
+operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#<init>()V	new SampleProperties()	f67b875fdd15	org.sdm.sample.SampleProperties
+operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#getPageSize()I	SampleProperties.getPageSize()	9e3ac9b0c8b9	org.sdm.sample.SampleProperties
+operation	java org.sdm:sample-app org.sdm.sample.SampleProperties#setPageSize(I)V	SampleProperties.setPageSize(int)	961917acbaa0	org.sdm.sample.SampleProperties
 # 29 results, showing 5; raise --limit for more
 
 $ sdm query entries --technology java --exported --format json --limit 2
-{"format":"sdm-query/1","map":"Sample app","query":{"command":"entries","exported":true,"limit":2,"technologies":["java"],"types":[]},"results":[],"sources":[{"id":"app","snapshot":"(masked)"}],"total":0,"truncated":false}
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"entries","exported":true,"limit":2,"technologies":["java"],"types":[],"view":"augmented"},"results":[],"sources":[{"id":"app","snapshot":"(masked)"}],"total":0,"truncated":false}
 
 $ sdm query chain GET /owners/{id}
+exposes	component	org.sdm.sample.owner.OwnerController	OwnerController	05afaedbc14c
+  calls	component	org.sdm.sample.owner.OwnerService	OwnerService	7590934a201c
+    calls	method	org.sdm.sample.owner.Owner#name()Ljava/lang/String;	name()	7fea9cea53bd
+    calls	component	org.sdm.sample.owner.OwnerRepository	OwnerRepository	8785289a5a08
+      calls	method	org.sdm.sample.owner.Owner#id()J	id()	dbc8a4d57072
+      calls	method	org.sdm.sample.owner.Owner#name()Ljava/lang/String;	name()	7fea9cea53bd	(shown above)
+      calls	method	org.sdm.sample.owner.Owner#<init>(JLjava/lang/String;Lorg/sdm/sample/owner/Owner$Status;)V	Owner(long, String, Owner$Status)	fb912db052f0
+
+$ sdm query chain GET /owners/{id} --view code
 exposes	method	org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;	show(long)	5661eb568ccd
   calls	method	org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;	welcome(long)	9f39f10e2288
     calls	method	org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;	findById(long)	e4ad4355db60
-      calls	method	org.sdm.sample.owner.OwnerRepository#lambda$findById$0(JLorg/sdm/sample/owner/Owner;)Z	lambda$findById$0(long, Owner)	565830373577
-        calls	method	org.sdm.sample.owner.Owner#id()J	id()	dbc8a4d57072
-    calls	method	org.sdm.sample.owner.OwnerService#lambda$welcome$0(Lorg/sdm/sample/owner/Owner;)Ljava/lang/String;	lambda$welcome$0(Owner)	a18c0475500e
-      calls	method	org.sdm.sample.owner.Owner#name()Ljava/lang/String;	name()	7fea9cea53bd
+      calls	method	org.sdm.sample.owner.Owner#id()J	id()	dbc8a4d57072
+    calls	method	org.sdm.sample.owner.Owner#name()Ljava/lang/String;	name()	7fea9cea53bd
 
 $ sdm query chain GET /api/owners --depth 2 --format json
-{"format":"sdm-query/1","map":"Sample app","query":{"command":"chain","depth":2,"element":"GET /api/owners","limit":50},"results":[{"depth":1,"dispatch":false,"element":{"attributes":{"access":["public"],"annotations":[{"type":"org.springframework.web.bind.annotation.GetMapping","values":{"value":["/api/owners","/api/owners/"]}}],"control_flow":{"edges":[{"from":0,"to":1},{"from":1,"to":2},{"from":2,"to":3},{"from":3,"to":4}],"nodes":[{"kind":"initial"},{"class":"org.sdm.sample.owner.OwnerApi","field":"service","kind":"read","line":24},{"dispatch":true,"kind":"call","line":24,"method":"org.sdm.sample.owner.OwnerService#all()Ljava/util/List;"},{"kind":"return","line":24},{"kind":"final"}],"regions":[],"truncated":false},"descriptor":"()Ljava/util/List;","parameters":[],"returns":"java.util.List","spring":{"roles":["handler"]}},"id":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02","key":"org.sdm.sample.owner.OwnerApi#list()Ljava/util/List;","layers":["java","spring"],"name":"list()","parent":"ae015cea968722260f4aa8ef1e53025b74bd0f3b5d047b814959ae14d5c38891","source":"app","type":"method"},"ends":false,"link":{"attributes":{},"from":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02","to":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85","type":"exposes"},"seen":false,"via":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85"},{"depth":2,"dispatch":false,"element":{"attributes":{"access":["public"],"annotations":[],"control_flow":{"edges":[{"from":0,"to":1},{"from":1,"to":2},{"from":2,"to":3},{"from":3,"to":4}],"nodes":[{"kind":"initial"},{"class":"org.sdm.sample.owner.OwnerService","field":"repository","kind":"read","line":28},{"dispatch":true,"kind":"call","line":28,"method":"org.sdm.sample.owner.OwnerRepository#findAll()Ljava/util/List;"},{"kind":"return","line":28},{"kind":"final"}],"regions":[],"truncated":false},"descriptor":"()Ljava/util/List;","parameters":[],"returns":"java.util.List"},"id":"b83a7e8b057ae07ab8bd03dc7ceb6b0683bdbbe9962a5fae32dce8d1807179a0","key":"org.sdm.sample.owner.OwnerService#all()Ljava/util/List;","layers":["java"],"name":"all()","parent":"fb072391836640079dd6f767deeffbbdc6d5061991658dc5245c4fe9726f992a","source":"app","type":"method"},"ends":false,"link":{"attributes":{"dispatch":true,"order":0},"from":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02","to":"b83a7e8b057ae07ab8bd03dc7ceb6b0683bdbbe9962a5fae32dce8d1807179a0","type":"calls"},"seen":false,"via":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":2,"truncated":false}
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"chain","depth":2,"element":"GET /api/owners","limit":50,"view":"augmented"},"results":[{"depth":1,"dispatch":false,"element":{"attributes":{"framework":"spring","stereotypes":["rest_controller"]},"id":"7029d964a22edfa289cb562f7758bde8d97ba724af985de629d59c7d271a3e4e","key":"org.sdm.sample.owner.OwnerApi","layers":["spring"],"name":"OwnerApi","parent":"38f4c0102ed90b487e9d4bf89abc664fbe1c26ca42bfabc1d6c413439a2e4cbe","source":"app","type":"component"},"ends":false,"link":{"attributes":{},"from":"7029d964a22edfa289cb562f7758bde8d97ba724af985de629d59c7d271a3e4e","to":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85","type":"exposes"},"seen":false,"via":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85"},{"depth":2,"dispatch":false,"element":{"attributes":{"framework":"spring","stereotypes":["service"]},"id":"7590934a201c1b9e2d59be35bfda9c5c1134edf62e0d5b717fb037df04c00076","key":"org.sdm.sample.owner.OwnerService","layers":["spring"],"name":"OwnerService","parent":"38f4c0102ed90b487e9d4bf89abc664fbe1c26ca42bfabc1d6c413439a2e4cbe","source":"app","type":"component"},"ends":false,"link":{"attributes":{"dispatch":true,"order":0},"from":"7029d964a22edfa289cb562f7758bde8d97ba724af985de629d59c7d271a3e4e","to":"7590934a201c1b9e2d59be35bfda9c5c1134edf62e0d5b717fb037df04c00076","type":"calls"},"seen":false,"via":"7029d964a22edfa289cb562f7758bde8d97ba724af985de629d59c7d271a3e4e"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":2,"truncated":false}

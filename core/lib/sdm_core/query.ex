@@ -350,6 +350,8 @@ defmodule SdmCore.Query do
       included if named; no fallback then
     * `exported`: only `java` contracts whose package the module exports
       (attribute `exported`); other technologies are kept
+    * `all`: all contracts, the public Java API included, as a view of the
+      code without abstractions shows them; no fallback then
   """
   @spec entries(map_data(), [Link.t()], [String.t()], pos_integer(), keyword()) ::
           %{
@@ -365,14 +367,7 @@ defmodule SdmCore.Query do
       end
 
     {chosen, fallback} =
-      case Keyword.get(opts, :technologies, []) do
-        [] ->
-          exposed = SdmSpec.Contract.exposed(all, &technology(&1.element))
-          {exposed, exposed != [] and Enum.all?(exposed, &(technology(&1.element) == "java"))}
-
-        techs ->
-          {Enum.filter(all, &(technology(&1.element) in techs)), false}
-      end
+      chosen(all, Keyword.get(opts, :technologies, []), Keyword.get(opts, :all, false))
 
     exported_only? = Keyword.get(opts, :exported, false)
 
@@ -384,6 +379,17 @@ defmodule SdmCore.Query do
     |> page(limit)
     |> Map.put(:fallback, fallback)
   end
+
+  # The contracts to list and whether that is the fallback to the Java API.
+  defp chosen(all, [], true), do: {all, false}
+
+  defp chosen(all, [], false) do
+    exposed = SdmSpec.Contract.exposed(all, &technology(&1.element))
+    {exposed, exposed != [] and Enum.all?(exposed, &(technology(&1.element) == "java"))}
+  end
+
+  defp chosen(all, techs, _all?),
+    do: {Enum.filter(all, &(technology(&1.element) in techs)), false}
 
   defp technology(element), do: get_in(element.attributes, ["contract", "technology"])
 

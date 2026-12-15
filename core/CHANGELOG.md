@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmCore.MapServer.start_link/1` takes the option `project`, a function
+  that projects the map onto a view. With it, the server keeps an index per
+  view (`views` in the loaded map) and loads the map again when the
+  configured views change.
+- `SdmCore.Query.entries/5` takes the option `all`: every contract, the
+  public Java API included, without the fallback.
+
 ### Removed
 
 - Visibility levels. The build no longer gives elements a level, filters

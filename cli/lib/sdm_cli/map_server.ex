@@ -211,7 +211,9 @@ defmodule SdmCli.MapServer do
 
   defp serve(config, config_path, opts, plugins) do
     Logger.configure(level: :info)
-    {:ok, server} = MapServer.start_link(config: config_path, plugins: plugins)
+
+    {:ok, server} =
+      MapServer.start_link(config: config_path, plugins: plugins, project: &SdmCli.View.project/3)
 
     {:ok, listen} =
       :gen_tcp.listen(0, [
@@ -417,7 +419,7 @@ defmodule SdmCli.MapServer do
     case SdmCli.parse_for_server(argv) do
       {:query, query} ->
         query = %{query | config: context.config_path}
-        SdmCli.Query.execute(query, fn _path -> served(context.server) end)
+        SdmCli.Query.execute(query, fn _path, view -> served(context.server, view) end)
 
       {:diagram, entry, opts} ->
         case MapServer.current(context.server) do
@@ -433,12 +435,16 @@ defmodule SdmCli.MapServer do
     end
   end
 
-  defp served(server) do
-    with {:ok, %{map: loaded, stale: stale}} <- MapServer.current(server) do
+  defp served(server, view_name) do
+    with {:ok, %{map: loaded, stale: stale}} <- MapServer.current(server),
+         {:ok, view} <- SdmCli.View.select(Enum.map(loaded.views, & &1.view), view_name) do
+      %{index: index} = Enum.find(loaded.views, &(&1.view == view))
+
       {:ok,
        %{
          map: loaded.map,
-         elements: loaded.index,
+         view: view,
+         elements: index,
          links: [],
          stale: stale,
          done: fn -> :ok end

@@ -28,6 +28,12 @@ deterministically and offline.
 - The map describes the **last built artifact**, not your uncommitted
   edits. After changing code, the user's build must produce a new JAR and
   `sdm run` must run again before the map shows the change.
+- Queries see the map's first view, `augmented` (as the web map): a
+  Spring bean (`component`) stands in for its class, and the class's
+  methods are not listed. For classes, methods and calls between methods,
+  add `--view code` (there, `entries` also lists the public Java API).
+  Both views show only public and protected code;
+  calls through lambdas are followed to what the lambda calls.
 
 ## Commands
 
@@ -43,12 +49,14 @@ sdm diagram sequence "GET /owners/{id}" --depth 3   # call flow as Mermaid
 
 Common options: `--format json` (ids, all attributes), `--limit N`
 (default 50; a last line starting with `#` says the list was cut),
-`--config FILE`.
+`--view augmented|code`, `--config FILE`.
 
 `ELEMENT` is an id, an id prefix of at least 8 digits (the 12-digit id in
 text output works), `TYPE:KEY` such as `class:com.example.OwnerService`,
 a key, or a name. A Spring bean (`component`) and its class share their
-key: use `TYPE:KEY` or the id when SDM reports `[ambiguous_element]`.
+key, but each view has only one of them: the bean in `augmented`, the
+class in `code`. Use `TYPE:KEY` or the id when SDM reports
+`[ambiguous_element]`.
 
 Text output has one line per element, tab-separated:
 `type  key  name  id12` (links: `depth  direction  link  type  key  name
@@ -61,13 +69,13 @@ id12  via id12`; entries add the realizing methods).
   instead and says so on standard error (`[java_api]`).
 - **What can other code call in this library?** `sdm query entries
   --technology java --exported`
-- **Who calls this method?** `sdm query find methodName --type method`, then
-  `sdm query links <id12> --direction in --depth 2`
-- **Which endpoint ends up in this method?** links `--direction in` up to
-  the handler method, then `sdm query links <handler id12> --type exposes`.
+- **Who calls this method?** `sdm query find methodName --type method --view code`,
+  then `sdm query links <id12> --direction in --depth 2 --view code`
+- **Which endpoint ends up in this method?** links `--direction in
+  --view code` up to the handler method, then `sdm query links <handler id12> --type exposes`.
   Every contract is linked from the method that realizes it: an endpoint
   from its handler (`exposes`), a schedule from the job method (`handles`).
-- **What does a bean depend on?** `sdm query links class:com.x.FooService
+- **What does a bean depend on?** `sdm query links component:com.x.FooService
   --type injects --type references`
 - **What happens behind an endpoint?** `sdm diagram sequence "GET /path"
   --depth 3`, or as a list `sdm query chain "GET /path"`, which also
