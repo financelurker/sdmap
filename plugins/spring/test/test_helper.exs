@@ -44,6 +44,40 @@ defmodule SdmSpring.TestHelper do
     %{input(shop(), elements) | links: links}
   end
 
+  @grpc_app Path.expand("../../jar/test/fixtures/spring-grpc-app/spring-grpc-app.jar", __DIR__)
+  @grpc_jar_golden Path.expand("../../jar/test/golden/spring-grpc-app.jsonl", __DIR__)
+  @grpc_java_golden Path.expand("../../grpc_java/test/golden/spring-grpc-app.jsonl", __DIR__)
+
+  @doc """
+  The Spring gRPC app as the `jar` and `grpc_java` analyzers leave it: their
+  elements and links, with the enrichments of `grpc_java` applied (from
+  their golden files).
+  """
+  def grpc_app do
+    lines =
+      for line <- String.split(File.read!(@grpc_java_golden), "\n", trim: true),
+          do: JSON.decode!(line)
+
+    enrichments = for %{"enrich" => id} = e <- lines, into: %{}, do: {id, e}
+
+    elements =
+      for e <- golden_elements(@grpc_jar_golden) ++ golden_elements(@grpc_java_golden) do
+        case enrichments[e.id] do
+          nil ->
+            e
+
+          en ->
+            %{
+              e
+              | layers: Enum.sort(Enum.uniq(e.layers ++ en["layers"])),
+                attributes: Map.merge(e.attributes, en["attributes"])
+            }
+        end
+      end
+
+    %{input(File.read!(@grpc_app), elements) | links: golden_links(@grpc_java_golden)}
+  end
+
   defp golden_links(path) do
     for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),

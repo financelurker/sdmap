@@ -16,6 +16,7 @@ defmodule SdmSpring.AnalyzerTest do
 
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
+  @grpc_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -81,6 +82,128 @@ defmodule SdmSpring.AnalyzerTest do
 
     assert actual == File.read!(@shop_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the Spring gRPC app, after the grpc_java analyzer" do
+    actual = canonical(analyze(grpc_app()))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_golden, actual)
+
+    assert actual == File.read!(@grpc_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  describe "Spring gRPC" do
+    setup do
+      input = grpc_app()
+      c = analyze(input)
+      by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
+
+      label = fn
+        %{type: "operation"} = e -> e.key
+        e -> e.key |> String.split("#") |> hd() |> String.split(".") |> List.last()
+      end
+
+      method = fn e -> e.key |> String.split("#") |> List.last() |> String.split("(") |> hd() end
+
+      uses =
+        for l <- c.links,
+            %{type: "operation"} = to <- [by_id[l.to]],
+            from = by_id[l.from],
+            do: {"#{label.(from)}.#{method.(from)}", l.type, to.key, l.attributes}
+
+      %{input: input, c: c, by_id: by_id, uses: Enum.sort(uses)}
+    end
+
+    test "services expose and clients request in the namespaces of their configuration", ctx do
+      assert ctx.uses == [
+               {"GreeterEndpoint.sayHello", "exposes",
+                "grpc greeter sdm.greeter.v1.Greeter/SayHello", %{}},
+               {"NameCollector.collectNames", "exposes",
+                "grpc greeter sdm.greeter.v1.Greeter/CollectNames", %{}},
+               {"OrderGateway.place", "requests",
+                "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder", %{}},
+               {"PricingClient.quote", "requests", "grpc pricing sdm.greeter.v1.Greeter/SayHello",
+                %{"heuristic" => true}},
+               {"PricingClient.quote", "requests",
+                "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello", %{"heuristic" => true}}
+             ]
+    end
+
+    test "an operation records where its namespace came from", ctx do
+      [prod] =
+        for e <- ctx.c.elements,
+            e.key == "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello",
+            do: e
+
+      assert prod.layers == ["grpc"]
+
+      assert prod.attributes["grpc"] == %{
+               "service" => "sdm.greeter.v1.Greeter",
+               "method" => "SayHello",
+               "streaming" => "unary"
+             }
+
+      assert prod.attributes["resolved_from"] == [
+               %{
+                 "part" => "namespace",
+                 "key" => "spring.grpc.client.channel.pricing.target",
+                 "file" => "BOOT-INF/classes/application-prod.yml",
+                 "profile" => "prod"
+               }
+             ]
+    end
+
+    test "with grpc_java, each method has at most one link to each gRPC method", ctx do
+      all =
+        for l <- ctx.input.links ++ ctx.c.links,
+            %{attributes: %{"contract" => %{"technology" => "grpc"} = contract}} <-
+              [ctx.by_id[l.to]],
+            do: {l.from, contract["address"], contract["namespace"]}
+
+      per_method = Enum.group_by(all, &{elem(&1, 0), elem(&1, 1)}, &elem(&1, 2))
+
+      # Only the clients that reach several namespaces over the profiles
+      # have more than one link to the same gRPC method.
+      for {{from, _}, namespaces} <- per_method, length(namespaces) > 1 do
+        assert ctx.by_id[from].key =~ "PricingClient#quote"
+        assert Enum.uniq(namespaces) == namespaces
+      end
+
+      # The classes that grpc-spring or plain grpc-java register are left
+      # to their analyzers.
+      refute Enum.any?(ctx.uses, fn {m, _, _, _} -> m =~ ~r/DevhGreeter|LegacyGreeter/ end)
+    end
+
+    test "a method that an earlier analyzer linked gets no second link", ctx do
+      [operation] =
+        for e <- ctx.c.elements, e.key == "grpc greeter sdm.greeter.v1.Greeter/SayHello", do: e
+
+      [endpoint] =
+        for {_, e} <- ctx.by_id,
+            e.type == "method",
+            String.starts_with?(e.key, "org.sdm.sgrpc.GreeterEndpoint#sayHello"),
+            do: e
+
+      other = %{operation | id: SdmSpec.Id.digest("elsewhere"), key: "grpc - x"}
+      earlier = SdmSdk.Link.new("exposes", endpoint.id, other.id, %{})
+      input = %{ctx.input | elements: [other | ctx.input.elements], links: [earlier]}
+      c = analyze(input)
+
+      refute Enum.any?(c.links, &(&1.from == endpoint.id))
+      assert Enum.any?(c.links, &(&1.type == "exposes"))
+    end
+
+    test "no secret of the configuration reaches the result", ctx do
+      refute canonical(ctx.c) =~ "fake-grpc-secret"
+    end
+
+    test "the result does not depend on the order of the input elements", ctx do
+      expected = canonical(ctx.c)
+
+      check all(elements <- constant(ctx.input.elements) |> map(&Enum.shuffle/1), max_runs: 5) do
+        assert canonical(analyze(%{ctx.input | elements: elements})) == expected
+      end
+    end
   end
 
   describe "Kafka in the shop app" do
