@@ -47,6 +47,9 @@ defmodule SdmGrpcJava.Analyzer do
       target (`SdmSpec.Contract.grpc_namespace/1`), and `lines` holds the
       source lines of the stub calls. Several hosts give several links.
 
+  For each class with exposing methods, a gRPC service `component`
+  (`SdmSdk.Grpc.services/4`) that represents those methods.
+
   ## One source for each statement
 
   Several analyzers describe gRPC in the same artifact: this one and the
@@ -184,7 +187,7 @@ defmodule SdmGrpcJava.Analyzer do
          {:ok, entries, _problems} <- Zip.entries(bytes, limits) do
       archive = %{bytes: bytes, entries: entries, prefix: prefix, limits: limits, loc: loc}
       elements = Enum.filter(input.elements, &(&1.source == source))
-      build(artifact, elements, archive)
+      build(artifact, elements, archive, input.links)
     else
       nil ->
         @empty
@@ -209,7 +212,7 @@ defmodule SdmGrpcJava.Analyzer do
 
   ## Building
 
-  defp build(artifact, elements, archive) do
+  defp build(artifact, elements, archive, existing) do
     by_key = Map.new(elements, &{&1.key, &1})
 
     own_classes =
@@ -265,9 +268,12 @@ defmodule SdmGrpcJava.Analyzer do
 
     still_missing = Enum.reject(missing, &Map.has_key?(table.services, &1))
 
+    by_id = Map.new(elements ++ operations, &{&1.id, &1})
+    {services, represents} = SdmSdk.Grpc.services(artifact, links, by_id, existing)
+
     %{
-      elements: operations,
-      links: links,
+      elements: operations ++ services,
+      links: links ++ represents,
       enrichments: enrichments,
       diagnostics: lib_problems ++ missing_warnings(still_missing, archive.loc)
     }

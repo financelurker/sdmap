@@ -197,6 +197,26 @@ defmodule SdmSpring.AnalyzerTest do
       refute canonical(ctx.c) =~ "fake-grpc-secret"
     end
 
+    test "each service class gets a gRPC service component for its exposing methods", ctx do
+      services =
+        for e <- ctx.c.elements, e.type == "component", e.attributes["framework"] == "grpc" do
+          represented =
+            for l <- ctx.c.links,
+                l.type == "represents",
+                l.from == e.id,
+                do: ctx.by_id[l.to].key |> String.split("(") |> hd()
+
+          {e.key, e.attributes["grpc"]["services"], represented}
+        end
+
+      assert Enum.sort(services) == [
+               {"grpc org.sdm.sgrpc.GreeterEndpoint", ["sdm.greeter.v1.Greeter"],
+                ["org.sdm.sgrpc.GreeterEndpoint#sayHello"]},
+               {"grpc org.sdm.sgrpc.NameCollector", ["sdm.greeter.v1.Greeter"],
+                ["org.sdm.sgrpc.NameCollector#collectNames"]}
+             ]
+    end
+
     test "in a LogNet app, links no gRPC method; LogNet's services are beans" do
       input = lognet_app()
       c = analyze(input)

@@ -24,6 +24,10 @@ Nothing in the JAR is executed or loaded.
 |---|---|
 | `exposes` to an `operation` (technology `grpc`) | The implementing methods (as `grpc_java` marks them) of classes annotated `@GRpcService` (`org.lognet.springboot.grpc`). Namespace: `spring.application.name`, per profile, with `resolved_from` |
 
+Each such class also gets a gRPC service `component` (`framework:
+"grpc"`, stereotype `grpc_service`) that represents its exposing methods
+(see the spec's [gRPC abstractions](../../spec/docs/technologies/grpc.md#abstractions)).
+
 LogNet sets up no clients: its users build channels with plain grpc-java
 (`ManagedChannelBuilder.forAddress(…)`), which the `grpc_java` analyzer
 links when the target is a constant.

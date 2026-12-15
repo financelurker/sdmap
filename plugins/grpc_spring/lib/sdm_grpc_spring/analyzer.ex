@@ -26,6 +26,9 @@ defmodule SdmGrpcSpring.Analyzer do
       the stub's type in one class) gets a link for each, with
       `heuristic: true`.
 
+  For each class with exposing methods, it adds a gRPC service
+  `component` that represents those methods (`SdmSdk.Grpc.services/4`).
+
   Configuration values come from the artifact's Spring configuration
   files (`application.properties`, `application.yml` and their profile
   variants), read with `SdmSpringConfig.Values`; placeholders are
@@ -156,7 +159,7 @@ defmodule SdmGrpcSpring.Analyzer do
       uses ->
         case config(artifact, input.read, limits) do
           {:ok, values} ->
-            build(artifact, uses, values, by_id)
+            build(artifact, uses, values, by_id, input.links)
 
           {:error, reason} ->
             loc = %{"source" => artifact.source, "item" => "artifact"}
@@ -207,7 +210,7 @@ defmodule SdmGrpcSpring.Analyzer do
 
   ## Building
 
-  defp build(artifact, uses, values, by_id) do
+  defp build(artifact, uses, values, by_id, existing) do
     profiles = Values.profiles(values)
     servers = server_namespaces(values, profiles)
 
@@ -241,7 +244,10 @@ defmodule SdmGrpcSpring.Analyzer do
           not Map.has_key?(by_id, e.id),
           do: e
 
-    %{elements: elements, links: links, diagnostics: []}
+    all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
+    {services, represents} = SdmSdk.Grpc.services(artifact, links, all, existing)
+
+    %{elements: elements ++ services, links: links ++ represents, diagnostics: []}
   end
 
   # The namespaces of the application's own services, one per distinct

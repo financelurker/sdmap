@@ -40,6 +40,7 @@ defmodule SdmLognetGrpc.AnalyzerTest do
     by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
 
     c.links
+    |> Enum.reject(&(&1.type == "represents"))
     |> Enum.map(fn l ->
       [class, method] = String.split(by_id[l.from].key, "#")
       short = class |> String.split(".") |> List.last()
@@ -123,11 +124,32 @@ defmodule SdmLognetGrpc.AnalyzerTest do
 
   test "an operation that an earlier analyzer created is linked, not created again" do
     input = input()
-    [operation | _] = analyze(input).elements
+    [operation | _] = for e <- analyze(input).elements, e.type == "operation", do: e
     c = analyze(%{input | elements: [operation | input.elements]})
 
     refute Enum.any?(c.elements, &(&1.id == operation.id))
     assert Enum.any?(c.links, &(&1.to == operation.id))
+  end
+
+  test "each service class gets a gRPC service component for its exposing methods" do
+    input = input()
+    c = analyze(input)
+    by_id = Map.new(input.elements, &{&1.id, &1})
+
+    services =
+      for e <- c.elements, e.type == "component" do
+        assert e.attributes["framework"] == "grpc"
+        assert e.attributes["grpc"]["services"] == ["sdm.greeter.v1.Greeter"]
+
+        methods =
+          for l <- c.links, l.type == "represents", l.from == e.id do
+            by_id[l.to].key |> String.split("#") |> List.last() |> String.split("(") |> hd()
+          end
+
+        {e.key, Enum.sort(methods)}
+      end
+
+    assert Enum.sort(services) == [{"grpc org.sdm.lgrpc.GreeterService", ["chat", "sayHello"]}]
   end
 
   test "no secret of the configuration reaches the result" do

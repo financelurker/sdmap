@@ -71,7 +71,9 @@ defmodule SdmSpring.Analyzer do
     * `operation` (technology `grpc`) for each gRPC method that a Spring
       gRPC service exposes or a Spring gRPC client requests (see
       `SdmSpring.Grpc`), with `exposes` and `requests` links, unless the
-      `grpc_java` analyzer already linked the method to it
+      `grpc_java` analyzer already linked the method to it; and a gRPC
+      service `component` per class with exposing methods, which
+      represents those methods (`SdmSdk.Grpc.services/4`)
 
   Contracts (`operation`, `channel`, `dataset`, `trigger`) carry the
   attribute `contract` of the specification (`SdmSpec.Contract`); an
@@ -982,7 +984,10 @@ defmodule SdmSpring.Analyzer do
           not Map.has_key?(java.by_id, e.id),
           do: e
 
-    {new, links}
+    by_id = Map.merge(java.by_id, Map.new(new, &{&1.id, &1}))
+    {services, represents} = SdmSdk.Grpc.services(java.artifact, links, by_id, archive.links)
+
+    {new ++ services, links ++ represents}
   end
 
   # The namespaces of the application's own services, one per distinct

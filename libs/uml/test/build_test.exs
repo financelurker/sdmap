@@ -483,6 +483,32 @@ defmodule SdmUml.BuildTest do
       assert hd(java.children).element == ctx.ids.owners.id
     end
 
+    test "a gRPC service that represents methods shows their contracts in Services", ctx do
+      %{owners: owners, endpoint: endpoint} = ctx.ids
+      list = Enum.find(ctx.elements, &(&1.key == owners.key <> "#list()"))
+
+      service =
+        element("component", "grpc p.Owners",
+          parent: ctx.ids.bean.parent,
+          name: "Owners",
+          layers: ["grpc"],
+          attributes: %{"stereotypes" => ["grpc_service"]}
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [service]
+      links = [Link.new("represents", service.id, list.id) | ctx.links -- [hd(tl(ctx.links))]]
+
+      [root] = Build.build(elements, links, {elements, links})
+      node = find(root, "Services") |> find("Owners")
+
+      assert node.element == service.id
+      assert [%{element: id, name: "GET /owners"}] = node.contracts
+      assert id == endpoint.id
+      assert node.operations == []
+      assert [%{children: [code]}] = node.levels
+      assert code.element == owners.id
+    end
+
     test "show only their name without the full map", ctx do
       node = bean_node(ctx.elements, ctx.links, nil)
       assert node.contracts == [] and node.operations == [] and node.levels == []
