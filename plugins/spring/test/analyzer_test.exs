@@ -134,6 +134,7 @@ defmodule SdmSpring.AnalyzerTest do
         for e <- ctx.c.elements,
             e.attributes["framework"] == "spring",
             "setup" in e.layers,
+            e.attributes["setup"]["kind"] != "interceptor",
             into: %{},
             do: {e.key, e.attributes}
 
@@ -184,6 +185,59 @@ defmodule SdmSpring.AnalyzerTest do
       for e <- ctx.c.elements, Map.has_key?(setup, e.key) do
         assert e.parent == frame.id
       end
+    end
+
+    test "interceptors apply globally by annotation or to the services that name them", ctx do
+      by_id = Map.new(ctx.input.elements ++ ctx.c.elements, &{&1.id, &1})
+      name = fn id -> by_id[id].key end
+
+      interceptors =
+        for e <- ctx.c.elements,
+            e.attributes["setup"]["kind"] == "interceptor",
+            into: %{},
+            do: {e.key, {e.name, e.attributes["setup"]["side"]}}
+
+      assert interceptors == %{
+               "spring interceptor org.sdm.sgrpc.AuditInterceptor" =>
+                 {"AuditInterceptor", "server"},
+               "spring interceptor org.sdm.sgrpc.AuthInterceptor" =>
+                 {"AuthInterceptor", "server"},
+               "spring interceptor org.sdm.sgrpc.GrpcConfig#tracing()Lio/grpc/ClientInterceptor;" =>
+                 {"tracing", "client"}
+             }
+
+      intercepts =
+        for l <- ctx.c.links,
+            l.type == "intercepts",
+            do: {name.(l.from) |> String.split(".") |> List.last(), name.(l.to), l.attributes}
+
+      assert Enum.sort(intercepts) == [
+               {"AuditInterceptor", "grpc org.sdm.sgrpc.GreeterEndpoint", %{}},
+               {"AuthInterceptor", "grpc org.sdm.sgrpc.GreeterEndpoint",
+                %{"global" => true, "order" => 10}},
+               {"AuthInterceptor", "grpc org.sdm.sgrpc.NameCollector",
+                %{"global" => true, "order" => 10}},
+               {"GrpcConfig#tracing()Lio/grpc/ClientInterceptor;", "spring channel orders",
+                %{"global" => true, "order" => 5}},
+               {"GrpcConfig#tracing()Lio/grpc/ClientInterceptor;", "spring channel pricing",
+                %{"global" => true, "order" => 5}}
+             ]
+
+      # The interceptor with a bean stands for the bean, the others for
+      # their class or @Bean method.
+      represented =
+        for l <- ctx.c.links,
+            l.type == "represents",
+            by_id[l.from].attributes["setup"]["kind"] == "interceptor",
+            into: %{},
+            do: {by_id[l.from].name, {by_id[l.to].type, by_id[l.to].key}}
+
+      assert represented == %{
+               "AuditInterceptor" => {"class", "org.sdm.sgrpc.AuditInterceptor"},
+               "AuthInterceptor" => {"component", "org.sdm.sgrpc.AuthInterceptor"},
+               "tracing" =>
+                 {"method", "org.sdm.sgrpc.GrpcConfig#tracing()Lio/grpc/ClientInterceptor;"}
+             }
     end
 
     test "an operation records where its namespace came from", ctx do
