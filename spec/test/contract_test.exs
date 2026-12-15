@@ -51,10 +51,12 @@ defmodule SdmSpec.ContractTest do
   property "a gRPC namespace does not depend on case, port or user info" do
     host = StreamData.string([?a..?z, ?0..?9, ?.], min_length: 1, max_length: 20)
 
-    check all h <- host,
-              port <- StreamData.integer(1..65_535),
-              scheme <- StreamData.member_of(["dns:///", "static://", "", "xds:///"]),
-              user <- StreamData.member_of(["", "user@", "user:secret@"]) do
+    check all(
+            h <- host,
+            port <- StreamData.integer(1..65_535),
+            scheme <- StreamData.member_of(["dns:///", "static://", "", "xds:///"]),
+            user <- StreamData.member_of(["", "user@", "user:secret@"])
+          ) do
       target = scheme <> user <> String.upcase(h) <> ":#{port}"
       assert Contract.grpc_namespace(target) == h, inspect(target)
     end
