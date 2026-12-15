@@ -279,29 +279,39 @@ defmodule SdmGrpcJava.Code do
           do: %{interceptor: class, side: side.(class), order: n - 1 - i}
 
     new =
-      cond do
-        owner == "io.grpc.ServerInterceptors" ->
-          for f <- ordered, f.side == "server", do: Map.put(f, :scope, {:services, others})
-
-        owner == "io.grpc.ClientInterceptors" ->
-          for f <- ordered, f.side == "client", do: Map.put(f, :scope, :channels)
-
-        String.ends_with?(owner, "ServerBuilder") ->
-          for f <- ordered, f.side == "server", do: %{f | order: nil} |> Map.put(:scope, :server)
-
-        Enum.any?(@channel_builders, &(&1 == owner)) or String.ends_with?(owner, "ChannelBuilder") ->
-          for f <- ordered,
-              f.side == "client",
-              do: %{f | order: nil} |> Map.put(:scope, :channels)
-
-        true ->
+      case scope(owner, others) do
+        nil ->
           []
+
+        {wanted, scope, keep_order} ->
+          for f <- ordered, f.side == wanted, do: scoped(f, scope, keep_order)
       end
 
     intercepted(rest, if(new == [], do: pending, else: others), Enum.reverse(new) ++ found, side)
   end
 
   defp intercepted([_ | rest], pending, found, side), do: intercepted(rest, pending, found, side)
+
+  defp scoped(found, scope, true), do: Map.put(found, :scope, scope)
+  defp scoped(found, scope, false), do: Map.put(%{found | order: nil}, :scope, scope)
+
+  # What an `intercept` call of `owner` applies to: the side of the
+  # interceptors it takes, their scope, and whether their place is fixed.
+  defp scope("io.grpc.ServerInterceptors", others), do: {"server", {:services, others}, true}
+  defp scope("io.grpc.ClientInterceptors", _others), do: {"client", :channels, true}
+
+  defp scope(owner, _others) do
+    cond do
+      String.ends_with?(owner, "ServerBuilder") ->
+        {"server", :server, false}
+
+      owner in @channel_builders or String.ends_with?(owner, "ChannelBuilder") ->
+        {"client", :channels, false}
+
+      true ->
+        nil
+    end
+  end
 
   @doc """
   The ancestors of a class (its super classes and interfaces, at any

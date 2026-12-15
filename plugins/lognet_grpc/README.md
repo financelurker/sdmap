@@ -30,7 +30,12 @@ the class if it has none (see the spec's [gRPC abstractions](../../spec/docs/tec
 
 The [setup](../../spec/docs/data-model.md#setup) of gRPC holds the
 `server` that LogNet builds, with the `port` of `grpc.port` (default 6565)
-in the configuration without a profile.
+in the configuration without a profile, and an `interceptor` for each
+class or bean method annotated `@GRpcGlobalInterceptor`, linked with
+`intercepts` (`global: true`) to every service that keeps
+`applyGlobalInterceptors`, and for each class that
+`@GRpcService(interceptors = …)` names, linked to that service; `order`
+comes from `@Order`.
 
 LogNet sets up no clients: its users build channels with plain grpc-java
 (`ManagedChannelBuilder.forAddress(…)`), which the `grpc_java` analyzer

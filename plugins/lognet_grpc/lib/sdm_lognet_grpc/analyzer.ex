@@ -26,7 +26,12 @@ defmodule SdmLognetGrpc.Analyzer do
   The setup of gRPC (`SdmSdk.Grpc.setup/4`) holds the `server` that LogNet
   builds (key `lognet_grpc server`), with the `port` of `grpc.port`
   (default 6565) in the configuration without a profile. LogNet builds it
-  itself, so it represents no methods.
+  itself, so it represents no methods. Interceptors are setup things too
+  (key `lognet_grpc interceptor <class or method>`), representing their
+  bean, class or bean method: those annotated `@GRpcGlobalInterceptor`
+  link with `intercepts` (`global: true`, `order` from `@Order`) to every
+  service whose `@GRpcService` keeps `applyGlobalInterceptors`, and those
+  that `@GRpcService(interceptors = …)` names to that service.
 
   LogNet sets up no clients: its users build channels with plain
   grpc-java, which the `grpc_java` analyzer links.

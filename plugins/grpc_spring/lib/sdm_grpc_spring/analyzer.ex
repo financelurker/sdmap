@@ -37,7 +37,10 @@ defmodule SdmGrpcSpring.Analyzer do
   that the code uses or `grpc.client.<name>.…` configures (key
   `grpc_spring channel <name>`), with its address as `target` and its
   `namespace`. grpc-spring builds them itself, so they represent no
-  methods.
+  methods. It also holds the interceptors that grpc-spring applies
+  (`SdmGrpcSpring.Interceptors`, key `grpc_spring interceptor <class or
+  method>`), each representing its bean, class or bean method, with
+  `intercepts` links to the services and channels they apply to.
 
   Configuration values come from the artifact's Spring configuration
   files (`application.properties`, `application.yml` and their profile

@@ -36,6 +36,8 @@ defmodule SdmSpring.Grpc do
   with its `target` (`channel_target/3`) and `namespace`. Spring gRPC
   builds them itself, so they represent no methods; stubs and channels
   that the code builds with grpc-java are the `grpc_java` analyzer's.
+  Interceptors that Spring gRPC applies (`interceptors/3`) are setup
+  things too (key `spring interceptor <class or method>`).
 
   The `grpc_java` analyzer links what plain grpc-java code sets up itself.
   A method that it already linked to a gRPC method gets no second link
