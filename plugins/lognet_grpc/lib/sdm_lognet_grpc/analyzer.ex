@@ -23,6 +23,11 @@ defmodule SdmLognetGrpc.Analyzer do
   each distinct namespace gets its own operation, whose `resolved_from`
   names the keys it came from. Secrets never reach the result.
 
+  The setup of gRPC (`SdmSdk.Grpc.setup/4`) holds the `server` that LogNet
+  builds (key `lognet_grpc server`), with the `port` of `grpc.port`
+  (default 6565) in the configuration without a profile. LogNet builds it
+  itself, so it represents no methods.
+
   LogNet sets up no clients: its users build channels with plain
   grpc-java, which the `grpc_java` analyzer links.
 
@@ -250,7 +255,29 @@ defmodule SdmLognetGrpc.Analyzer do
     all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
     {services, represents} = SdmSdk.Grpc.services(artifact, links, all, existing)
 
-    %{elements: elements ++ services, links: links ++ represents, diagnostics: []}
+    {setup, builds} =
+      SdmSdk.Grpc.setup(
+        artifact,
+        [server(values)],
+        Map.merge(all, Map.new(services, &{&1.id, &1})),
+        existing ++ represents
+      )
+
+    %{
+      elements: elements ++ services ++ setup,
+      links: links ++ represents ++ builds,
+      diagnostics: []
+    }
+  end
+
+  defp server(values) do
+    case Values.resolve_profile(values, "default", "${grpc.port:6565}") do
+      {:ok, port, sources} ->
+        SdmSdk.Grpc.server("lognet_grpc", port, resolved_from("port", sources))
+
+      {:error, _} ->
+        SdmSdk.Grpc.server("lognet_grpc", nil, [])
+    end
   end
 
   # The namespaces of the application's own services, one per distinct
@@ -260,7 +287,7 @@ defmodule SdmLognetGrpc.Analyzer do
     |> Enum.map(fn profile ->
       case Values.resolve_profile(values, profile, "${spring.application.name}") do
         {:ok, name, sources} ->
-          {Contract.namespace(String.trim(name)), resolved_from(sources)}
+          {Contract.namespace(String.trim(name)), resolved_from("namespace", sources)}
 
         {:error, _} ->
           {nil, []}
@@ -271,9 +298,9 @@ defmodule SdmLognetGrpc.Analyzer do
     |> Enum.sort_by(&(elem(&1, 0) || ""))
   end
 
-  defp resolved_from(sources) do
+  defp resolved_from(part, sources) do
     for s <- sources,
-        do: %{"part" => "namespace", "key" => s.key, "file" => s.file, "profile" => s.profile}
+        do: %{"part" => part, "key" => s.key, "file" => s.file, "profile" => s.profile}
   end
 
   defp operation(artifact, namespace, address, use, group) do

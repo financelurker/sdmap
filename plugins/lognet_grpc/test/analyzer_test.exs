@@ -131,13 +131,40 @@ defmodule SdmLognetGrpc.AnalyzerTest do
     assert Enum.any?(c.links, &(&1.to == operation.id))
   end
 
+  test "the setup of gRPC holds the server that LogNet builds" do
+    input = input()
+    c = analyze(input)
+    by_key = Map.new(input.elements ++ c.elements, &{&1.key, &1})
+    server = by_key["lognet_grpc server"]
+
+    # grpc_java, which ran before, made the setup for the plain client's
+    # channel; this analyzer links to it.
+    refute Enum.any?(c.elements, &(&1.key in ["setup", "setup grpc"]))
+    assert server.parent == by_key["setup grpc"].id
+
+    assert server.attributes == %{
+             "framework" => "lognet_grpc",
+             "setup" => %{"kind" => "server", "side" => "server", "port" => 6565},
+             "resolved_from" => [
+               %{
+                 "part" => "port",
+                 "key" => "grpc.port",
+                 "file" => "BOOT-INF/classes/application.yml",
+                 "profile" => "default"
+               }
+             ]
+           }
+
+    refute Enum.any?(c.links, &(&1.type == "represents" and &1.from == server.id))
+  end
+
   test "each service class gets a gRPC service component that represents the class" do
     input = input()
     c = analyze(input)
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     services =
-      for e <- c.elements, e.type == "component" do
+      for e <- c.elements, e.type == "component", "grpc" in e.layers do
         assert e.attributes["framework"] == "grpc"
         assert e.attributes["grpc"]["services"] == ["sdm.greeter.v1.Greeter"]
 

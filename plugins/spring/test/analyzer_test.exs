@@ -129,6 +129,63 @@ defmodule SdmSpring.AnalyzerTest do
              ]
     end
 
+    test "the setup of gRPC holds the server and the channels that Spring gRPC builds", ctx do
+      setup =
+        for e <- ctx.c.elements,
+            e.attributes["framework"] == "spring",
+            "setup" in e.layers,
+            into: %{},
+            do: {e.key, e.attributes}
+
+      from = fn key, part ->
+        [
+          %{
+            "part" => part,
+            "key" => key,
+            "file" => "BOOT-INF/classes/application.yml",
+            "profile" => "default"
+          }
+        ]
+      end
+
+      assert setup == %{
+               "spring server" => %{
+                 "framework" => "spring",
+                 "setup" => %{"kind" => "server", "side" => "server", "port" => 9090},
+                 "resolved_from" => from.("spring.grpc.server.port", "port")
+               },
+               "spring channel orders" => %{
+                 "framework" => "spring",
+                 "setup" => %{
+                   "kind" => "channel",
+                   "name" => "orders",
+                   "target" => "static://Orders.Shop.svc:9090",
+                   "namespace" => "orders.shop.svc"
+                 },
+                 "resolved_from" => from.("spring.grpc.client.channel.orders.target", "target")
+               },
+               "spring channel pricing" => %{
+                 "framework" => "spring",
+                 "setup" => %{
+                   "kind" => "channel",
+                   "name" => "pricing",
+                   "target" => "dns:///pricing:443",
+                   "namespace" => "pricing"
+                 },
+                 "resolved_from" => from.("spring.grpc.client.channel.pricing.target", "target")
+               }
+             }
+
+      # The setup of the artifact and of gRPC come from grpc_java, which
+      # ran before; this analyzer links to them.
+      frame = Enum.find(ctx.input.elements, &(&1.key == "setup grpc"))
+      refute Enum.any?(ctx.c.elements, &(&1.key in ["setup", "setup grpc"]))
+
+      for e <- ctx.c.elements, Map.has_key?(setup, e.key) do
+        assert e.parent == frame.id
+      end
+    end
+
     test "an operation records where its namespace came from", ctx do
       [prod] =
         for e <- ctx.c.elements,

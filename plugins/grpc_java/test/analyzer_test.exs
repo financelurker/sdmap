@@ -107,7 +107,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
     c = analyze(input(lognet_app(), lognet_elements()))
     keys = Map.new(lognet_elements() ++ c.elements, &{&1.id, &1.key})
 
-    assert for(l <- c.links, do: {keys[l.from], l.type, keys[l.to]}) == [
+    assert for(l <- c.links, l.type != "represents", do: {keys[l.from], l.type, keys[l.to]}) == [
              {"org.sdm.lgrpc.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;", "requests",
               "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"}
            ]
@@ -188,7 +188,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
   test "a gRPC service component represents each class with exposing methods" do
     c = analyze(input())
     keys = Map.new(app_elements() ++ c.elements, &{&1.id, &1.key})
-    [service] = for e <- c.elements, e.type == "component", do: e
+    [service] = for e <- c.elements, e.type == "component", "grpc" in e.layers, do: e
 
     assert service.key == "grpc org.sdm.grpc.app.GreeterService"
     assert service.layers == ["grpc"]
@@ -199,9 +199,67 @@ defmodule SdmGrpcJava.AnalyzerTest do
              "grpc" => %{"services" => ["sdm.greeter.v1.Greeter"]}
            }
 
-    assert for(l <- c.links, l.type == "represents", do: {l.from, keys[l.to]}) == [
+    assert for(
+             l <- c.links,
+             l.type == "represents",
+             l.from == service.id,
+             do: {l.from, keys[l.to]}
+           ) == [
              {service.id, "org.sdm.grpc.app.GreeterService"}
            ]
+  end
+
+  test "the setup of gRPC holds what plain grpc-java code builds" do
+    c = analyze(input())
+    by_id = Map.new(app_elements() ++ c.elements, &{&1.id, &1})
+    setup = for e <- c.elements, "setup" in e.layers, into: %{}, do: {e.key, e}
+
+    assert Map.keys(setup) == [
+             "grpc_java channel dns:///Orders.Shop.svc:8443",
+             "grpc_java server",
+             "grpc_java stub com.example.orders.api.OrderServiceGrpc$OrderServiceBlockingStub",
+             "grpc_java stub org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub",
+             "setup",
+             "setup grpc"
+           ]
+
+    root = setup["setup"]
+    frame = setup["setup grpc"]
+    assert frame.parent == root.id and by_id[root.parent].type == "artifact"
+    assert frame.attributes == %{"framework" => "sdm", "setup" => %{"technology" => "grpc"}}
+
+    assert setup["grpc_java channel dns:///Orders.Shop.svc:8443"].attributes == %{
+             "framework" => "grpc_java",
+             "setup" => %{
+               "kind" => "channel",
+               "target" => "dns:///Orders.Shop.svc:8443",
+               "namespace" => "orders.shop.svc"
+             }
+           }
+
+    represents =
+      for l <- c.links,
+          l.type == "represents",
+          from = by_id[l.from],
+          "setup" in from.layers,
+          do: {from.key, by_id[l.to].key}
+
+    # The constructor of OrderClient builds the channel and the stub on
+    # it; the channel represents it.
+    assert Enum.sort(represents) == [
+             {"grpc_java channel dns:///Orders.Shop.svc:8443",
+              "org.sdm.grpc.app.OrderClient#<init>()V"},
+             {"grpc_java server", "org.sdm.grpc.app.GrpcServer#main([Ljava/lang/String;)V"},
+             {"grpc_java stub org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub",
+              "org.sdm.grpc.app.FactoryClient#<init>(Lio/grpc/Channel;)V"}
+           ]
+
+    for e <- Map.values(setup), e.key not in ["setup", "setup grpc"] do
+      assert e.parent == frame.id
+    end
+
+    represented = for l <- c.links, l.type == "represents", do: l.to
+    assert represented == Enum.uniq(represented)
   end
 
   test "every realization link is heuristic and every operation is a grpc call" do

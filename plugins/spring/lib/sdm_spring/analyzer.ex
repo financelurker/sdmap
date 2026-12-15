@@ -73,7 +73,9 @@ defmodule SdmSpring.Analyzer do
       `SdmSpring.Grpc`), with `exposes` and `requests` links, unless the
       `grpc_java` analyzer already linked the method to it; and a gRPC
       service `component` per class with exposing methods, which
-      represents the class's bean, or the class (`SdmSdk.Grpc.services/4`)
+      represents the class's bean, or the class (`SdmSdk.Grpc.services/4`);
+      and the setup of gRPC that Spring gRPC builds (its server and
+      channels, `SdmSdk.Grpc.setup/4`)
 
   Contracts (`operation`, `channel`, `dataset`, `trigger`) carry the
   attribute `contract` of the specification (`SdmSpec.Contract`); an
@@ -991,7 +993,47 @@ defmodule SdmSpring.Analyzer do
     {services, represents} =
       SdmSdk.Grpc.services(java.artifact, links, by_id, archive.links ++ bean_links)
 
-    {new ++ services, links ++ represents}
+    {setup, builds} =
+      SdmSdk.Grpc.setup(
+        java.artifact,
+        grpc_setup(java, classes, uses, values),
+        Map.merge(by_id, Map.new(services, &{&1.id, &1})),
+        archive.links ++ represents
+      )
+
+    {new ++ services ++ setup, links ++ represents ++ builds}
+  end
+
+  # What Spring gRPC builds: the server, if it registers services, and a
+  # channel for each channel name that the code uses or the configuration
+  # names, with the values of the configuration without a profile.
+  defp grpc_setup(java, classes, uses, values) do
+    if Grpc.spring_grpc?(java, classes) do
+      server =
+        if Enum.any?(uses, &(&1.link == "exposes")) do
+          {port, from} = configured(values, "${spring.grpc.server.port:9090}", "port")
+          [SdmSdk.Grpc.server("spring", port, from)]
+        else
+          []
+        end
+
+      channels =
+        for name <- Grpc.channel_names(values, uses) do
+          {target, from} = Grpc.channel_target(values, "default", name)
+          SdmSdk.Grpc.channel("spring", name, target, resolved_from("target", from))
+        end
+
+      server ++ channels
+    else
+      []
+    end
+  end
+
+  defp configured(values, text, part) do
+    case ConfigValues.resolve_profile(values, "default", text) do
+      {:ok, value, sources} -> {value, resolved_from(part, sources)}
+      {:error, _} -> {nil, []}
+    end
   end
 
   # The namespaces of the application's own services, one per distinct

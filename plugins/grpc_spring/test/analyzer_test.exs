@@ -81,7 +81,7 @@ defmodule SdmGrpcSpring.AnalyzerTest do
 
   test "an operation records where its namespace came from" do
     c = analyze(input())
-    [prod] = for e <- c.elements, e.key =~ "pricing.prod.svc", do: e
+    [prod] = for e <- c.elements, e.type == "operation", e.key =~ "pricing.prod.svc", do: e
 
     assert prod.layers == ["grpc"]
 
@@ -101,7 +101,7 @@ defmodule SdmGrpcSpring.AnalyzerTest do
            ]
 
     # An unconfigured client is named by its name, as grpc-spring does.
-    [mirror] = for e <- c.elements, e.key =~ "mirror-a", do: e
+    [mirror] = for e <- c.elements, e.type == "operation", e.key =~ "mirror-a", do: e
     refute Map.has_key?(mirror.attributes, "resolved_from")
   end
 
@@ -133,11 +133,54 @@ defmodule SdmGrpcSpring.AnalyzerTest do
   test "an operation that an earlier analyzer created is linked, not created again" do
     input = input()
     c = analyze(input)
-    [operation] = for e <- c.elements, e.key =~ "orders.shop.svc", do: e
+    [operation] = for e <- c.elements, e.type == "operation", e.key =~ "orders.shop.svc", do: e
     c2 = analyze(%{input | elements: [operation | input.elements]})
 
     refute Enum.any?(c2.elements, &(&1.id == operation.id))
     assert Enum.any?(c2.links, &(&1.to == operation.id))
+  end
+
+  test "the setup of gRPC holds the server and the clients' channels" do
+    c = analyze(input())
+
+    setup =
+      for e <- c.elements,
+          e.attributes["framework"] == "grpc_spring",
+          into: %{},
+          do: {e.key, {e.attributes["setup"], e.attributes["resolved_from"]}}
+
+    from = fn key, part ->
+      [
+        %{
+          "part" => part,
+          "key" => key,
+          "file" => "BOOT-INF/classes/application.yml",
+          "profile" => "default"
+        }
+      ]
+    end
+
+    channel = fn name, extra -> Map.merge(%{"kind" => "channel", "name" => name}, extra) end
+
+    assert setup == %{
+             "grpc_spring server" =>
+               {%{"kind" => "server", "side" => "server", "port" => 9090},
+                from.("grpc.server.port", "port")},
+             "grpc_spring channel mirror-a" =>
+               {channel.("mirror-a", %{"namespace" => "mirror-a"}), nil},
+             "grpc_spring channel mirror-b" =>
+               {channel.("mirror-b", %{"namespace" => "mirror-b"}), nil},
+             "grpc_spring channel orders" =>
+               {channel.("orders", %{
+                  "target" => "static://Orders.Shop.svc:9090",
+                  "namespace" => "orders.shop.svc"
+                }), from.("grpc.client.orders.address", "target")},
+             "grpc_spring channel pricing" =>
+               {channel.("pricing", %{"target" => "dns:///pricing:443", "namespace" => "pricing"}),
+                from.("grpc.client.pricing.address", "target")}
+           }
+
+    assert Enum.count(c.elements, &(&1.key in ["setup", "setup grpc"])) == 2
   end
 
   test "each service class gets a gRPC service component that represents the class" do
@@ -146,7 +189,7 @@ defmodule SdmGrpcSpring.AnalyzerTest do
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     services =
-      for e <- c.elements, e.type == "component" do
+      for e <- c.elements, e.type == "component", "grpc" in e.layers do
         assert e.attributes["framework"] == "grpc"
         assert e.attributes["grpc"]["services"] == ["sdm.greeter.v1.Greeter"]
 

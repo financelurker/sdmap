@@ -28,6 +28,15 @@ defmodule SdmSpring.Grpc do
       Placeholders are resolved per profile, one request per distinct
       namespace.
 
+  The setup of gRPC holds what Spring gRPC builds, with the configuration
+  without a profile: the `server` (key `spring server`) if it registers
+  services, with the `port` of `spring.grpc.server.port` (default 9090),
+  and a `channel` for each channel name that the code uses or the
+  configuration names (key `spring channel <name>`, `channel_names/2`),
+  with its `target` (`channel_target/3`) and `namespace`. Spring gRPC
+  builds them itself, so they represent no methods; stubs and channels
+  that the code builds with grpc-java are the `grpc_java` analyzer's.
+
   The `grpc_java` analyzer links what plain grpc-java code sets up itself.
   A method that it already linked to a gRPC method gets no second link
   here, and classes of other frameworks (such as grpc-spring's
@@ -260,6 +269,54 @@ defmodule SdmSpring.Grpc do
   ## Namespaces
 
   @doc """
+  The names of the channels that Spring gRPC builds, sorted: those that
+  `uses` go through and those that the configuration names
+  (`spring.grpc.client.channel.<name>.…`, `spring.grpc.client.channels.<name>.…`)
+  in any profile.
+  """
+  @spec channel_names(ConfigValues.t(), [use()]) :: [String.t()]
+  def channel_names(values, uses) do
+    configured =
+      for profile <- ConfigValues.profiles(values),
+          {key, _} <- ConfigValues.effective(values, profile),
+          [_, name] <- [Regex.run(~r/\Aspring\.grpc\.client\.channels?\.([^.]+)\./, key)],
+          do: name
+
+    (configured ++ for(u <- uses, u.channel != nil, do: u.channel))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  @doc """
+  The target of a channel in one profile, as configured
+  (`spring.grpc.client.channel.<name>.target`, else
+  `spring.grpc.client.channels.<name>.address`, else the name itself if it
+  is an address), with the configuration keys it was resolved from.
+  """
+  @spec channel_target(ConfigValues.t(), String.t(), String.t()) ::
+          {String.t() | nil, [ConfigValues.source()]}
+  def channel_target(values, profile, name) do
+    # A name that is an address is the target itself; it is no key either,
+    # since its `:` would read as the default of a placeholder.
+    keys = if address(name), do: [], else: channel_keys(name)
+
+    Enum.find_value(keys, {address(name), []}, fn key ->
+      case ConfigValues.resolve_profile(values, profile, "${#{key}}") do
+        {:ok, value, sources} -> {value, sources}
+        {:error, _} -> nil
+      end
+    end)
+  end
+
+  defp channel_keys(name),
+    do: [
+      "spring.grpc.client.channel.#{name}.target",
+      "spring.grpc.client.channels.#{name}.address"
+    ]
+
+  defp address(name), do: if(String.contains?(name, [":", "/"]), do: name, else: nil)
+
+  @doc """
   The namespace of a channel in one profile, with the configuration keys
   it was resolved from: the host of the channel's configured target, or of
   its name if that is an address.
@@ -267,30 +324,7 @@ defmodule SdmSpring.Grpc do
   @spec channel_namespace(ConfigValues.t(), String.t(), String.t()) ::
           {String.t() | nil, [ConfigValues.source()]}
   def channel_namespace(values, profile, name) do
-    # A name that is an address is the target itself; it is no key either,
-    # since its `:` would read as the default of a placeholder.
-    if address?(name),
-      do: {fallback(name), []},
-      else: configured_namespace(values, profile, name)
+    {target, sources} = channel_target(values, profile, name)
+    {target && SdmSpec.Contract.grpc_namespace(target), sources}
   end
-
-  defp configured_namespace(values, profile, name) do
-    keys = [
-      "spring.grpc.client.channel.#{name}.target",
-      "spring.grpc.client.channels.#{name}.address"
-    ]
-
-    Enum.find_value(keys, {fallback(name), []}, fn key ->
-      case ConfigValues.resolve_profile(values, profile, "${#{key}}") do
-        {:ok, value, sources} -> {SdmSpec.Contract.grpc_namespace(value), sources}
-        {:error, _} -> nil
-      end
-    end)
-  end
-
-  defp fallback(name) do
-    if address?(name), do: SdmSpec.Contract.grpc_namespace(name), else: nil
-  end
-
-  defp address?(name), do: String.contains?(name, [":", "/"])
 end
