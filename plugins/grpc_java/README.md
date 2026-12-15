@@ -45,7 +45,7 @@ grpc-java 1.14 (without `@RpcMethod`) is not recognized.
 | Attribute `grpc` (`requests`) | Methods that call stub methods |
 | Attribute `grpc` (`services`) | Bundled libraries that hold generated classes |
 | `operation` (technology `grpc`, namespace `null`), `exposes` (heuristic) | Implementations in a class whose constructor is called before `addService` on a server builder in the same method, or in a super class of one |
-| `operation` (technology `grpc`), `requests` (heuristic) | Calls of stubs that a class builds with `newStub`/`newBlockingStub`/`newBlockingV2Stub`/`newFutureStub`, if that class also passes a constant target to a channel builder (`ManagedChannelBuilder`, `NettyChannelBuilder`, `OkHttpChannelBuilder`: `forTarget`, `forAddress`; `Grpc.newChannelBuilder…`); the namespace is the target's host |
+| `operation` (technology `grpc`), `requests` (heuristic) | Calls of stubs that a class builds with `newStub`/`newBlockingStub`/`newBlockingV2Stub`/`newFutureStub`, if that class also passes a constant target to a channel builder (`ManagedChannelBuilder`, `NettyChannelBuilder`, `OkHttpChannelBuilder`: `forTarget`, `forAddress`; `Grpc.newChannelBuilder…`); the namespace is the target's host, `lines` the source lines of the stub calls |
 
 ## One source for each statement
 

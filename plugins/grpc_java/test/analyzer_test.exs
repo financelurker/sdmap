@@ -131,7 +131,11 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
   test "every link is heuristic and every operation is a grpc call" do
     c = analyze(input())
-    assert Enum.all?(c.links, &(&1.attributes == %{"heuristic" => true}))
+    assert Enum.all?(c.links, &(&1.attributes["heuristic"] == true))
+
+    # A request names the source lines of its stub calls.
+    assert for(l <- c.links, l.type == "requests", do: l.attributes["lines"]) |> Enum.sort() ==
+             [[23], [27]]
 
     for op <- c.elements do
       assert op.type == "operation"

@@ -79,17 +79,19 @@ defmodule SdmGrpcJava.Code do
   end
 
   @doc """
-  The calls of stub methods in `classes`, once per calling method, gRPC
-  method and generated outer class of the stub.
+  The calls of stub methods in `classes`, once per calling method and
+  called stub method, with the gRPC method and the generated outer class
+  of the stub.
   """
-  @spec calls([ClassFile.t()], Generated.t()) :: [{located(), Generated.rpc(), String.t()}]
+  @spec calls([ClassFile.t()], Generated.t()) ::
+          [{located(), Generated.rpc(), String.t(), Generated.method_ref()}]
   def calls(classes, table) do
     for c <- classes,
         m <- c.methods,
         {owner, _, _} = call <- m.calls,
         {:stub, rpc} <- [Map.get(table.methods, call)],
         uniq: true,
-        do: {{c.name, m}, rpc, Generated.outer(owner)}
+        do: {{c.name, m}, rpc, Generated.outer(owner), call}
   end
 
   @doc """

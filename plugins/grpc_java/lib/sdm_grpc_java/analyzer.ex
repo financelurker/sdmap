@@ -42,8 +42,8 @@ defmodule SdmGrpcJava.Analyzer do
       stubs the code builds with a stub factory (`newBlockingStub(channel)`)
       in a class that also builds the channel with a constant target
       (`forTarget("dns:///orders:443")`); the namespace is the host of the
-      target (`SdmSpec.Contract.grpc_namespace/1`). Several hosts give
-      several links.
+      target (`SdmSpec.Contract.grpc_namespace/1`), and `lines` holds the
+      source lines of the stub calls. Several hosts give several links.
 
   ## One source for each statement
 
@@ -388,14 +388,38 @@ defmodule SdmGrpcJava.Analyzer do
     links =
       for {type, method, ns, rpc} <- exposed ++ requested,
           element = facts.by_key[method_key(method)],
-          element != nil do
-        Link.new(type, element.id, operations[{ns, rpc.address}].id, %{"heuristic" => true})
+          element != nil,
+          uniq: true do
+        attributes = Map.merge(%{"heuristic" => true}, lines(type, element, rpc, facts.calls))
+        Link.new(type, element.id, operations[{ns, rpc.address}].id, attributes)
       end
 
     used = MapSet.new(links, & &1.to)
 
     {operations |> Map.values() |> Enum.filter(&MapSet.member?(used, &1.id)), links}
   end
+
+  # The source lines of the stub calls behind a request, from the calling
+  # method's control flow (left out if it has none).
+  defp lines("requests", element, rpc, calls) do
+    refs =
+      for {method, %{address: address}, _, {owner, name, descriptor}} <- calls,
+          method_key(method) == element.key and address == rpc.address,
+          into: MapSet.new(),
+          do: owner <> "#" <> name <> descriptor
+
+    nodes = get_in(element.attributes, ["control_flow", "nodes"]) || []
+
+    lines =
+      for %{"kind" => "call", "method" => m, "line" => line} <- nodes,
+          MapSet.member?(refs, m),
+          uniq: true,
+          do: line
+
+    if lines == [], do: %{}, else: %{"lines" => Enum.sort(lines)}
+  end
+
+  defp lines(_type, _element, _rpc, _calls), do: %{}
 
   # Implementations in classes that the code registers, or that a
   # registered class extends.
@@ -415,7 +439,7 @@ defmodule SdmGrpcJava.Analyzer do
   # parameter, a framework's channel factory) gets no link here, so that
   # the framework's analyzer is the only one to say where it goes.
   defp requested(facts) do
-    for {method, rpc, outer} <- facts.calls,
+    for {method, rpc, outer, _call} <- facts.calls,
         builders = Map.get(facts.factories, outer, []),
         ns <- namespaces(builders, facts.targets),
         do: {"requests", method, ns, rpc}
@@ -512,7 +536,7 @@ defmodule SdmGrpcJava.Analyzer do
 
   defp calling(facts) do
     facts.calls
-    |> Enum.group_by(fn {method, _, _} -> method_key(method) end, fn {_, rpc, _} ->
+    |> Enum.group_by(fn {method, _, _, _} -> method_key(method) end, fn {_, rpc, _, _} ->
       rpc_attribute(rpc, [:address, :streaming])
     end)
     |> Enum.flat_map(fn {key, requests} ->
