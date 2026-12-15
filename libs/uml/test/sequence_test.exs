@@ -231,6 +231,57 @@ defmodule SdmUml.SequenceTest do
     assert Enum.map(methods, & &1.key) == ["p.Api#run()", "p.One#run()", "p.Two#run()"]
   end
 
+  # Handler.handle(Object) of a generic interface, implemented by the bridge
+  # Text.handle(Object), which calls Text.handle(String), which Sub
+  # overrides; and by Odd.handle(Object), a bridge that calls nothing.
+  defp bridged do
+    pkg = element("package", "p")
+
+    [handler, text, sub, odd] =
+      for name <- ~w(Handler Text Sub Odd),
+          do: element("class", "p." <> name, name: name, parent: pkg.id)
+
+    m = fn class, key, access ->
+      element("method", key, name: key, parent: class.id, attributes: %{"access" => access})
+    end
+
+    handle = m.(handler, "p.Handler#handle(Object)", ["public", "abstract"])
+    bridge = m.(text, "p.Text#handle(Object)", ["public", "synthetic", "bridge"])
+    real = m.(text, "p.Text#handle(String)", ["public"])
+    sub_real = m.(sub, "p.Sub#handle(String)", ["public"])
+    odd_bridge = m.(odd, "p.Odd#handle(Object)", ["public", "synthetic", "bridge"])
+
+    links = [
+      Link.new("overrides", bridge.id, handle.id),
+      Link.new("overrides", odd_bridge.id, handle.id),
+      Link.new("overrides", sub_real.id, real.id),
+      Link.new("calls", bridge.id, real.id, %{"order" => 0, "dispatch" => true})
+    ]
+
+    {[pkg, handler, text, sub, odd, handle, bridge, real, sub_real, odd_bridge], links, handle}
+  end
+
+  test "a bridge stands for the method it calls and those that override it" do
+    {elements, links, handle} = bridged()
+    keys = fn methods -> Enum.map(methods, & &1.key) end
+
+    assert keys.(Sequence.implementations(elements, links)[handle.id]) == [
+             "p.Odd#handle(Object)",
+             "p.Text#handle(String)",
+             "p.Sub#handle(String)"
+           ]
+  end
+
+  property "the implementations do not depend on the order of elements and links" do
+    {elements, links, _handle} = bridged()
+    expected = Sequence.implementations(elements, links)
+
+    check all(seed <- StreamData.integer(), max_runs: 50) do
+      :rand.seed(:exsss, seed)
+      assert Sequence.implementations(Enum.shuffle(elements), Enum.shuffle(links)) == expected
+    end
+  end
+
   test "puts calls without order after those with it, by id" do
     {elements, links} = small()
     unordered = Enum.map(links, &%{&1 | attributes: %{}})

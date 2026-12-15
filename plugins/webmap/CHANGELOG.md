@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Activities follow a dispatched call through a generic interface to the
+  method that implements it, also in a bean (it ended at the bridge
+  method, which the page does not show), and a method reference of an
+  interface method to its implementations, as a call.
 - Zooming into an activity no longer stops at a call that shows an
   effect further in (such as a table, "deeper") but opened nothing:
   - a call of another bean's method that is no behaviour, such as a

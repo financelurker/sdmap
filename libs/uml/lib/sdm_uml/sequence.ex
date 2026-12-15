@@ -164,6 +164,13 @@ defmodule SdmUml.Sequence do
   For each method that other methods override: the methods with code that
   a call of it marked `dispatch: true` may reach, as in `dispatches/2`, by
   the method's id.
+
+  A bridge method (`access` has `bridge`, such as the `handle(Object)`
+  that javac adds to a class implementing `Handler<String>`) stands for
+  the method of its class that it calls: it is replaced by that method,
+  if it has code, and every method with code that overrides it, directly
+  or further down. A bridge that calls no method of its class, or several,
+  which javac never produces, stays.
   """
   @spec implementations([SdmSdk.Element.t()], [SdmSdk.Link.t()]) ::
           %{String.t() => [SdmSdk.Element.t()]}
@@ -178,6 +185,8 @@ defmodule SdmUml.Sequence do
         acc -> Map.update(acc, l.to, [l.from], &[l.from | &1])
       end
 
+    delegates = delegates(links, by_id)
+
     for {id, _} <- overriders, into: %{} do
       called = by_id[id]
 
@@ -190,9 +199,58 @@ defmodule SdmUml.Sequence do
         |> Enum.reject(&abstract?/1)
         |> Enum.sort_by(&{&1.key, &1.id})
 
-      {id, if(abstract?(called), do: others, else: [called | others])}
+      first = if abstract?(called), do: [], else: [called]
+
+      methods =
+        (first ++ others)
+        |> Enum.flat_map(&unbridge(&1, delegates, overriders, by_id))
+        |> Enum.uniq_by(& &1.id)
+
+      {id, methods}
     end
   end
+
+  # The method of its own class that each bridge method calls, by the
+  # bridge's id, where there is exactly one.
+  defp delegates(links, by_id) do
+    for l <- links,
+        l.type == "calls",
+        from = by_id[l.from],
+        to = by_id[l.to],
+        from != nil and to != nil and bridge?(from),
+        to.type == "method" and to.parent == from.parent and not bridge?(to),
+        reduce: %{} do
+      acc -> Map.update(acc, from.id, [to], &[to | &1])
+    end
+    |> Enum.flat_map(fn
+      {id, [to]} -> [{id, to}]
+      _several -> []
+    end)
+    |> Map.new()
+  end
+
+  # A bridge as the method it calls, if it has code, and the methods with
+  # code that override that one, sorted; any other method as itself.
+  defp unbridge(method, delegates, overriders, by_id) do
+    case delegates[method.id] do
+      nil ->
+        [method]
+
+      to ->
+        others =
+          to.id
+          |> overriding(overriders, %{to.id => true})
+          |> Map.delete(to.id)
+          |> Map.keys()
+          |> Enum.map(&by_id[&1])
+          |> Enum.reject(&abstract?/1)
+          |> Enum.sort_by(&{&1.key, &1.id})
+
+        if abstract?(to), do: others, else: [to | others]
+    end
+  end
+
+  defp bridge?(element), do: "bridge" in Map.get(element.attributes, "access", [])
 
   defp overriding(id, overriders, seen) do
     overriders
