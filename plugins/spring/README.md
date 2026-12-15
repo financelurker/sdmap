@@ -41,7 +41,7 @@ annotations, `@AutoConfiguration`, `@SpringBootConfiguration` and
 and `javax`), `@ManagedBean` (JSR-250), `@JsonComponent`,
 `@JacksonComponent` and `@TestComponent` count as `@Component`; the
 `@GrpcService` annotations of Spring gRPC and grpc-spring (`net.devh`)
-count as `@Service`.
+and LogNet's `@GRpcService` count as `@Service`.
 
 On the artifact, the attribute `spring` counts the bundled Spring
 libraries and the Spring classes. Only the artifact's own classes are

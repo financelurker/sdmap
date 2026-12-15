@@ -197,6 +197,19 @@ defmodule SdmSpring.AnalyzerTest do
       refute canonical(ctx.c) =~ "fake-grpc-secret"
     end
 
+    test "in a LogNet app, links no gRPC method; LogNet's services are beans" do
+      input = lognet_app()
+      c = analyze(input)
+      by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
+
+      refute Enum.any?(c.links, fn l ->
+               match?(%{attributes: %{"contract" => %{"technology" => "grpc"}}}, by_id[l.to])
+             end)
+
+      [service] = for e <- input.elements, e.key == "org.sdm.lgrpc.GreeterService", do: e
+      assert Enum.any?(c.links, &(&1.type == "represents" and &1.to == service.id))
+    end
+
     test "in a grpc-spring app, links only the Spring gRPC service" do
       input = devh_app()
       c = analyze(input)

@@ -22,7 +22,8 @@ defmodule SdmSpring.Java do
   `@SpringBootConfiguration` are configurations; JSR-330 `@Named`,
   JSR-250 `@ManagedBean`, `@JsonComponent`, `@JacksonComponent` and
   `@TestComponent` are components; the `@GrpcService` annotations of Spring
-  gRPC and grpc-spring (`net.devh`) are services.
+  gRPC and grpc-spring (`net.devh`) and LogNet's `@GRpcService` are
+  services.
   """
 
   alias SdmSdk.Element
@@ -46,7 +47,8 @@ defmodule SdmSpring.Java do
     "org.springframework.boot.jackson.JacksonComponent" => [@component],
     "org.springframework.boot.test.context.TestComponent" => [@component],
     "org.springframework.grpc.server.service.GrpcService" => [@service],
-    "net.devh.boot.grpc.server.service.GrpcService" => [@service]
+    "net.devh.boot.grpc.server.service.GrpcService" => [@service],
+    "org.lognet.springboot.grpc.GRpcService" => [@service]
   }
 
   @enforce_keys [:artifact, :classes, :types, :methods_of, :by_id]

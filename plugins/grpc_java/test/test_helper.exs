@@ -24,6 +24,15 @@ defmodule SdmGrpcJava.TestHelper do
   @doc "What the jar analyzer finds in the grpc-spring app."
   def devh_elements, do: golden_elements(@devh_golden)
 
+  @lognet Path.expand("../../jar/test/fixtures/lognet-app/lognet-app.jar", __DIR__)
+  @lognet_golden Path.expand("../../jar/test/golden/lognet-app.jsonl", __DIR__)
+
+  @doc "The LogNet app: services registered by LogNet, a plain grpc-java client."
+  def lognet_app, do: File.read!(@lognet)
+
+  @doc "What the jar analyzer finds in the LogNet app."
+  def lognet_elements, do: golden_elements(@lognet_golden)
+
   @doc "The gRPC app: plain grpc-java services and clients."
   def app, do: File.read!(@app)
 

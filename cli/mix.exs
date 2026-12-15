@@ -36,6 +36,7 @@ defmodule SdmCli.MixProject do
       {:sdm_jpa, sdm_dep("plugins/jpa", "~> 0.0.0-dev")},
       {:sdm_grpc_java, sdm_dep("plugins/grpc_java", "~> 0.0.0-dev")},
       {:sdm_grpc_spring, sdm_dep("plugins/grpc_spring", "~> 0.0.0-dev")},
+      {:sdm_lognet_grpc, sdm_dep("plugins/lognet_grpc", "~> 0.0.0-dev")},
       {:sdm_webmap, sdm_dep("plugins/webmap", "~> 0.0.0-dev")},
       {:sdm_mermaid, sdm_dep("plugins/mermaid", "~> 0.0.0-dev")},
       {:sdm_json, sdm_dep("plugins/json", "~> 0.0.0-dev")},

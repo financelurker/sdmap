@@ -16,6 +16,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
   @golden Path.expand("golden/grpc-app.jsonl", __DIR__)
   @spring_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
   @devh_golden Path.expand("golden/grpc-spring-app.jsonl", __DIR__)
+  @lognet_golden Path.expand("golden/lognet-app.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -92,6 +93,24 @@ defmodule SdmGrpcJava.AnalyzerTest do
   test "links nothing in a grpc-spring app, whose framework sets up all services and stubs" do
     c = analyze(input(devh_app(), devh_elements()))
     assert c.links == []
+  end
+
+  test "matches the golden file for the LogNet app" do
+    actual = canonical(analyze(input(lognet_app(), lognet_elements())))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@lognet_golden, actual)
+
+    assert actual == File.read!(@lognet_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "links in a LogNet app only the plain grpc-java client" do
+    c = analyze(input(lognet_app(), lognet_elements()))
+    keys = Map.new(lognet_elements() ++ c.elements, &{&1.id, &1.key})
+
+    assert for(l <- c.links, do: {keys[l.from], l.type, keys[l.to]}) == [
+             {"org.sdm.lgrpc.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;", "requests",
+              "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"}
+           ]
   end
 
   test "links in a Spring gRPC app only what plain grpc-java code sets up" do

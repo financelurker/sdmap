@@ -1,0 +1,67 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# LogNet plugin (`sdm_lognet_grpc`)
+
+Adds the gRPC services that LogNet's
+[grpc-spring-boot-starter](https://github.com/LogNet/grpc-spring-boot-starter)
+(`org.lognet`, Maven group `io.github.lognet`) registers to the map, as
+contracts of the technology [`grpc`](../../spec/docs/technologies/grpc.md).
+It builds on the `jar` analyzer and on the enrichments of the
+[`grpc_java`](../grpc_java/) analyzer, and reads the application's Spring
+configuration files through [`sdm_spring_config`](../../libs/spring_config/).
+Nothing in the JAR is executed or loaded.
+
+| Plugin | Type | Does |
+|---|---|---|
+| `SdmLognetGrpc.Analyzer` | analyzer `lognet_grpc` (requires `jar`, `grpc_java`) | Links the services that LogNet registers |
+
+## What it finds
+
+| Link | From |
+|---|---|
+| `exposes` to an `operation` (technology `grpc`) | The implementing methods (as `grpc_java` marks them) of classes annotated `@GRpcService` (`org.lognet.springboot.grpc`). Namespace: `spring.application.name`, per profile, with `resolved_from` |
+
+LogNet sets up no clients: its users build channels with plain grpc-java
+(`ManagedChannelBuilder.forAddress(…)`), which the `grpc_java` analyzer
+links when the target is a constant.
+
+## One source for each statement
+
+This analyzer links only what LogNet registers. It never links a method
+that an earlier analyzer already linked to the same gRPC method, and never
+a bean without `@GRpcService`, which LogNet does not register (Spring
+gRPC's beans are the `spring` analyzer's). An operation that an earlier
+analyzer created is linked, not created again.
+
+## Options
+
+The analyzer starts on its own after `grpc_java` when the JAR bundles a
+library of the Maven group `io.github.lognet` or has classes annotated
+`@GRpcService`. It accepts the options `max_entries`, `max_entry_size`,
+`max_total_size` and `max_ratio`, as the `jar` analyzer does; they limit
+the reading of the configuration files.
+
+```json
+{"analyzers": [{"type": "lognet_grpc", "enabled": false}]}
+```
+
+## Test fixture
+
+`../jar/test/fixtures/lognet-app/` holds a small Spring Boot app with
+LogNet services and a plain grpc-java client, built on the generated code
+of `../jar/test/fixtures/grpc-app/`. Rebuild or verify the JAR with JDK 21:
+
+```sh
+../jar/test/fixtures/lognet-app/build.sh          # rebuild
+../jar/test/fixtures/lognet-app/build.sh --check  # compare with a fresh build
+```
+
+After a change to the analyzer, update the golden file with
+`SDM_UPDATE_GOLDEN=1 mix test` and review its diff.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)
