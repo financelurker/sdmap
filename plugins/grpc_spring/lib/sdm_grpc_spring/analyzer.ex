@@ -284,7 +284,11 @@ defmodule SdmGrpcSpring.Analyzer do
   @spec client_namespace(Values.t(), String.t(), String.t()) ::
           {String.t() | nil, [%{String.t() => String.t()}]}
   def client_namespace(values, profile, name) do
-    keys = ["grpc.client.#{name}.address", "grpc.client.GLOBAL.address"]
+    # A name with `:` is no key: it would read as the default of a placeholder.
+    keys =
+      if String.contains?(name, ":"),
+        do: ["grpc.client.GLOBAL.address"],
+        else: ["grpc.client.#{name}.address", "grpc.client.GLOBAL.address"]
 
     Enum.find_value(keys, {Contract.grpc_namespace(name), []}, fn key ->
       case Values.resolve_profile(values, profile, "${#{key}}") do

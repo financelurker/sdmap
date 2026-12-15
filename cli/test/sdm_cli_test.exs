@@ -389,6 +389,65 @@ defmodule SdmCliTest do
     assert err =~ "has no option --technology"
   end
 
+  @grpc_fixtures Path.expand("../../plugins/jar/test/fixtures", __DIR__)
+
+  test "query chain goes from gRPC clients of each framework to the service they call", %{
+    tmp_dir: dir
+  } do
+    jars = [
+      {"server", "spring-grpc-app/spring-grpc-app.jar"},
+      {"plain", "grpc-clients/plain-client.jar"},
+      {"spring", "grpc-clients/spring-client.jar"},
+      {"devh", "grpc-clients/devh-client.jar"}
+    ]
+
+    sources =
+      for {id, path} <- jars do
+        File.cp!(Path.join(@grpc_fixtures, path), Path.join(dir, id <> ".jar"))
+
+        %{
+          "id" => id,
+          "type" => "jar",
+          "mode" => "refreshed",
+          "options" => %{"path" => id <> ".jar"}
+        }
+      end
+
+    config = Path.join(dir, "sdm.json")
+
+    File.write!(
+      config,
+      JSON.encode!(project_config("gRPC chain", sources, nil) |> Map.delete("analyzers"))
+    )
+
+    {0, _, _} = run(["run", "--config", config])
+
+    # Plain grpc-java (forTarget, forAddress), Spring gRPC (Spring Boot's
+    # channel target, Spring gRPC 1.0's channel address, a channel named by
+    # its address) and grpc-spring (a client's address, the GLOBAL address).
+    clients = ~w(
+      org.sdm.clients.plain.TargetClient org.sdm.clients.plain.AddressClient
+      org.sdm.clients.spring.ImportedClient org.sdm.clients.spring.FactoryClient
+      org.sdm.clients.spring.DirectClient
+      org.sdm.clients.devh.NamedClient org.sdm.clients.devh.GlobalClient
+    )
+
+    for client <- clients do
+      returns = if client =~ "ImportedClient", do: "Object", else: "String"
+      method = "#{client}#greet(Ljava/lang/String;)Ljava/lang/#{returns};"
+      assert {0, out, _} = run(["query", "chain", method, "--depth", "2", "--config", config])
+
+      assert out =~ "requests\toperation\tgrpc greeter sdm.greeter.v1.Greeter/SayHello",
+             "#{client} requests no SayHello of the greeter:\n#{out}"
+
+      # A channel named by its address is not read as a placeholder's key.
+      refute out =~ "grpc ///"
+
+      assert out =~ "exposes\tcomponent\tgrpc org.sdm.sgrpc.GreeterEndpoint",
+             "#{client} does not reach the greeter's service:\n#{out}"
+    end
+  end
+
   # The snapshot id depends on the time of acquire.
   defp mask_snapshots(out),
     do: Regex.replace(~r/"snapshot":"[0-9a-f]{64}"/, out, ~s|"snapshot":"(masked)"|)

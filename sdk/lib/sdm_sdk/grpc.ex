@@ -57,34 +57,40 @@ defmodule SdmSdk.Grpc do
       |> Enum.sort_by(fn {class, _} -> class.key end)
 
     results =
-      for {class, services} <- groups do
-        component =
-          Element.new("component", artifact.source, service_key(class.key),
-            name: class.name,
-            parent: artifact.id,
-            layers: ["grpc"],
-            attributes: %{
-              "framework" => "grpc",
-              "stereotypes" => ["grpc_service"],
-              "grpc" => %{"services" => services |> Enum.uniq() |> Enum.sort()}
-            }
-          )
-
-        # The bean of the class, if a component represents it, else the class.
-        target =
-          case representers[class.id] do
-            nil -> class.id
-            from -> if by_id[from] && by_id[from].type == "component", do: from, else: nil
-          end
-
-        represents =
-          if target == nil or target == component.id or Map.has_key?(representers, target),
-            do: [],
-            else: [Link.new("represents", component.id, target)]
-
-        {if(Map.has_key?(by_id, component.id), do: [], else: [component]), represents}
-      end
+      for {class, services} <- groups, do: service(artifact, class, services, by_id, representers)
 
     {Enum.flat_map(results, &elem(&1, 0)), Enum.flat_map(results, &elem(&1, 1))}
+  end
+
+  defp service(artifact, class, services, by_id, representers) do
+    component =
+      Element.new("component", artifact.source, service_key(class.key),
+        name: class.name,
+        parent: artifact.id,
+        layers: ["grpc"],
+        attributes: %{
+          "framework" => "grpc",
+          "stereotypes" => ["grpc_service"],
+          "grpc" => %{"services" => services |> Enum.uniq() |> Enum.sort()}
+        }
+      )
+
+    target = represented_target(class, by_id, representers)
+
+    represents =
+      if target == nil or target == component.id or Map.has_key?(representers, target),
+        do: [],
+        else: [Link.new("represents", component.id, target)]
+
+    {if(Map.has_key?(by_id, component.id), do: [], else: [component]), represents}
+  end
+
+  # The bean of the class, if a component represents it, else the class;
+  # nil if something else represents the class.
+  defp represented_target(class, by_id, representers) do
+    case representers[class.id] do
+      nil -> class.id
+      from -> if match?(%{type: "component"}, by_id[from]), do: from, else: nil
+    end
   end
 end

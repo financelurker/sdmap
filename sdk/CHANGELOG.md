@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmSdk.Grpc`: the gRPC service components that the specification
   defines (`services/4`, `service_key/1`), so that every analyzer that
-  links gRPC services builds them the same way.
+  links gRPC services builds them the same way. A service component
+  represents the bean of its class (the component that represents the
+  class), else the class.
 - Optional analyzer callback `runs_after/0`: analyzers that should run
   before this one if they run at all, without being required.
 

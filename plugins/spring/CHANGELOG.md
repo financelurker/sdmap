@@ -16,7 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A gRPC service `component` (`framework: "grpc"`, stereotype
   `grpc_service`) for each class with methods that Spring gRPC registers; it represents
-  the exposing methods, so it shows above the code on the gRPC level.
+  the class's bean (or the class), so the gRPC level shows one box per
+  service.
+- Spring gRPC: a channel named by its address
+  (`createChannel("dns:///greeter:443")`) is the target itself; it was
+  read as a placeholder's key and gave the namespace `///greeter`.
 - Spring gRPC (`SdmSpring.Grpc`): `@GrpcService` classes and other beans
   that implement a gRPC service `expose` its methods (`operation`,
   technology `grpc`) in the namespace of `spring.application.name`;

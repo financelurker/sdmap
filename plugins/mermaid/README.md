@@ -28,7 +28,7 @@ Class diagrams are Mermaid `classDiagram`s. Mermaid has no component or
 package diagrams, so the component diagram of an artifact and the package
 diagram of its code are `flowchart`s with subgraphs, and the text says so in
 a comment. The interfaces of a component are circles linked to the node that
-holds their content, labelled "provides …" (the HTTP API) or "requires …"
+holds their content, labelled "provides …" (the HTTP API, the gRPC API) or "requires …"
 (the database and the configuration).
 
 ## Views
@@ -37,7 +37,7 @@ The diagrams are drawn once per view of the map (see the spec's
 [configuration](../../spec/docs/configuration.md#views)). By default a
 Spring application has two: `code`, the classes as they are, and `spring`,
 where each bean stands in place of its class, framed by its stereotype
-(Web, Services, Persistence, Setup, Components), with the calls,
+(Web, gRPC, Services, Persistence, Setup, Components), with the calls,
 injections and other links of its class drawn between the beans. With a
 single view the files are as above; with several, each heading starts with
 the view's name, and the files are `diagrams/<view>/<name>-<id>.mmd`.
