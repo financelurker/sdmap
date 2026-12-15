@@ -22,6 +22,11 @@ defmodule SdmCore.MapCacheTest do
     MapCache.key(config, manifest, Plugins.new(plugins()))
   end
 
+  defp built_ranks(path) do
+    {:ok, _config, built} = SdmCore.build_map(path, plugins(), cache: :only)
+    built.ranks
+  end
+
   defp cache_files(dir), do: dir |> Path.join("sdm/cache") |> File.ls!() |> Enum.sort()
 
   test "a second build takes the analysis from the cache and gives the same output", %{
@@ -55,18 +60,32 @@ defmodule SdmCore.MapCacheTest do
     assert cached.map == built.map
   end
 
-  test "the cache file has a header with the digest of its canonical entry", %{tmp_dir: dir} do
+  test "the cache file has a header with the digest of its entry", %{tmp_dir: dir} do
     path = acquired(dir)
-    {:ok, _} = SdmCore.build(path, plugins())
+    {:ok, built} = SdmCore.build(path, plugins())
     [_, name] = cache_files(dir)
 
     [header, body] =
       dir |> Path.join("sdm/cache/" <> name) |> File.read!() |> String.split("\n", parts: 2)
 
-    assert %{"format" => 2, "key" => key, "sha256" => digest} = JSON.decode!(header)
-    assert name == "map-#{key}.json"
+    assert %{"format" => 3, "key" => key, "sha256" => digest} = JSON.decode!(header)
+    assert header == SdmSpec.CanonicalJson.encode!(JSON.decode!(header))
+    assert name == "map-#{key}.bin"
     assert digest == :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
-    assert body == SdmSpec.CanonicalJson.encode!(JSON.decode!(body)) <> "\n"
+    {elements, links, ranks, _analyzers, _diagnostics} = :erlang.binary_to_term(body, [:safe])
+    assert ranks == built_ranks(path)
+    assert Enum.map(elements, &SdmSdk.Element.to_json/1) == built.map["elements"]
+    assert Enum.map(links, &SdmSdk.Link.to_json/1) == built.map["links"]
+  end
+
+  test "an entry of an earlier format is replaced", %{tmp_dir: dir} do
+    path = acquired(dir)
+    File.mkdir_p!(Path.join(dir, "sdm/cache"))
+    old = Path.join(dir, "sdm/cache/map-#{key(path)}.json")
+    File.write!(old, "{}")
+    {:ok, _} = SdmCore.build(path, plugins())
+    refute File.exists?(old)
+    assert [".gitignore", "map-" <> _] = cache_files(dir)
   end
 
   test "the cache file is canonical and the same for the same input", %{tmp_dir: dir} do
@@ -158,39 +177,51 @@ defmodule SdmCore.MapCacheTest do
     valid = File.read!(file)
     [header, body] = String.split(valid, "\n", parts: 2)
     header = JSON.decode!(header)
-    doc = JSON.decode!(body)
+    {elements, links, ranks, analyzers, diagnostics} = :erlang.binary_to_term(body)
 
     # A file with this header and body; with the body's own digest unless
     # the header names another.
-    file_with = fn header_changes, doc ->
-      body = JSON.encode!(doc) <> "\n"
+    file_with = fn header_changes, term ->
+      body = :erlang.term_to_binary(term)
       digest = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
       JSON.encode!(Map.merge(%{header | "sha256" => digest}, header_changes)) <> "\n" <> body
     end
 
+    entry = {elements, links, ranks, analyzers, diagnostics}
+    [element | _] = elements
+
     broken = [
-      "not json",
-      "no header",
+      "not a cache file",
+      "{}\nno header",
       String.slice(valid, 0, div(byte_size(valid), 2)),
-      file_with.(%{"format" => 1}, doc),
-      file_with.(%{"key" => String.duplicate("0", 64)}, doc),
-      file_with.(%{"sha256" => header["sha256"]}, %{doc | "elements" => []}),
-      file_with.(%{}, %{doc | "elements" => ["x"]}),
-      file_with.(%{}, %{doc | "analyzers" => [%{"type" => "fake"}]}),
-      file_with.(%{}, %{
-        doc
-        | "diagnostics" => [
-            %{
-              "severity" => "error",
-              "code" => "no_such_code_#{System.unique_integer([:positive])}",
-              "message" => "m",
-              "location" => %{}
-            }
-          ]
-      })
+      file_with.(%{"format" => 2}, entry),
+      file_with.(%{"key" => String.duplicate("0", 64)}, entry),
+      file_with.(%{"sha256" => header["sha256"]}, {[], links, ranks, analyzers, diagnostics}),
+      JSON.encode!(%{
+        header
+        | "sha256" => :crypto.hash(:sha256, "x") |> Base.encode16(case: :lower)
+      }) <>
+        "\nx",
+      file_with.(%{}, {[Map.from_struct(element)], links, ranks, analyzers, diagnostics}),
+      file_with.(%{}, {elements, links, ranks, [%{type: "fake"}], diagnostics}),
+      file_with.(%{}, {elements, links, %{}, analyzers, diagnostics}),
+      file_with.(%{}, [elements, links])
     ]
 
-    for content <- broken do
+    # A term with an atom that does not exist is refused by :safe.
+    unknown_atom =
+      header
+      |> Map.put("sha256", "")
+      |> then(fn _ ->
+        body =
+          :erlang.term_to_binary({elements, links, ranks, analyzers, diagnostics})
+          |> :binary.replace(<<"ran">>, <<"zzq">>)
+
+        digest = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
+        JSON.encode!(%{header | "sha256" => digest}) <> "\n" <> body
+      end)
+
+    for content <- [unknown_atom | broken] do
       File.write!(file, content)
       assert {:ok, report} = SdmCore.build(path, plugins())
       assert [%{code: :invalid_cache, severity: :warning} | rest] = report.diagnostics

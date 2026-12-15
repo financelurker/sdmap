@@ -608,4 +608,144 @@ defmodule SdmCliTest do
       assert err =~ "cli/shell/sdm.sh"
     end
   end
+
+  # Waits until the map server of the configuration has loaded its map.
+  defp await_server(config, tries \\ 200) do
+    case run(["map-server", "status", "--config", config]) do
+      {0, out, ""} when tries > 0 ->
+        if out =~ "state     loading", do: await_later(config, tries), else: out
+
+      {_, _, _} when tries > 0 ->
+        await_later(config, tries)
+    end
+  end
+
+  defp await_later(config, tries) do
+    Process.sleep(50)
+    await_server(config, tries - 1)
+  end
+
+  test "the map server answers queries and diagrams like sdm without it", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    {0, _, _} = run(["acquire", "--config", config])
+    {0, _, _} = run(["build", "--config", config])
+
+    asked =
+      for(args <- @queries, do: ["query" | args] ++ ["--max-visibility", "internal"]) ++
+        [
+          ["query", "entries"],
+          ["query", "show", "nope", "--max-visibility", "internal"],
+          ["diagram", "sequence", "GET /owners/{id}", "--max-visibility", "internal"],
+          ["diagram", "sequence", "nope", "--max-visibility", "internal", "--depth", "3"]
+        ]
+
+    answers = fn -> for args <- asked, do: run(args ++ ["--config", config]) end
+    without = answers.()
+
+    assert {3, "map server: not running\n", ""} =
+             run(["map-server", "status", "--config", config])
+
+    level = Logger.level()
+
+    server =
+      Task.async(fn ->
+        ExUnit.CaptureLog.capture_log(fn ->
+          send(self(), {:code, SdmCli.run(["map-server", "serve", "--config", config])})
+        end)
+
+        receive do: ({:code, code} -> code)
+      end)
+
+    try do
+      assert await_server(config) =~
+               ~r/state     ready\nstale     no\nmap       "Sample app": \d+ elements/
+
+      assert answers.() == without
+
+      # So does the shell function's client, which needs no BEAM.
+      for {args, answer} <- Enum.zip(asked, without) do
+        assert shell_served(dir, args) == answer, inspect(args)
+      end
+
+      # Commands the server does not answer are left to the container.
+      assert shell_served(dir, ["version"]) == {125, "", ""}
+
+      # The server answered them all.
+      status = await_server(config)
+      [_, requests] = Regex.run(~r/requests  (\d+)/, status)
+      assert String.to_integer(requests) >= length(asked)
+
+      # A second server for the same configuration is refused.
+      assert {2, "", err} = run(["map-server", "serve", "--config", config])
+      assert err =~ "already running"
+
+      # A new name does not change the map, only its head: no stale answer.
+      json = config |> File.read!() |> JSON.decode!() |> Map.put("name", "Renamed")
+      File.write!(config, JSON.encode!(json))
+      entries = ["query", "entries", "--max-visibility", "internal", "--format", "json"]
+      assert {0, out, ""} = run(entries ++ ["--config", config])
+      assert out =~ ~s("map":"Renamed")
+      assert out =~ ~s("results":[{)
+
+      # After a change of the analysis, answers come from the loaded map,
+      # marked stale, until the new map is built.
+      json = put_in(json, ["sources", Access.at(0), "visibility"], "confidential")
+      File.write!(config, JSON.encode!(json))
+
+      assert {0, out, err} = run(entries ++ ["--config", config])
+      assert err =~ "[stale_map]"
+      assert out =~ ~s("stale":true)
+      assert out =~ ~s("results":[{)
+
+      {0, _, _} = run(["build", "--config", config])
+      assert {0, out, ""} = wait_for_fresh(entries ++ ["--config", config])
+      assert out =~ ~s("results":[])
+      refute out =~ "stale"
+    after
+      assert {0, "map server: stopping\n", ""} = run(["map-server", "stop", "--config", config])
+      assert Task.await(server) == 0
+      Logger.configure(level: level)
+    end
+
+    assert {3, _, _} = run(["map-server", "status", "--config", config])
+    refute File.exists?(Path.join(dir, "sdm/cache/map-server.state"))
+  end
+
+  # Asks the map server of the project in `dir` with _sdm_served of the
+  # shell function; standard error goes through a file.
+  defp shell_served(dir, args) do
+    err = Path.join(dir, "shell.err")
+    script = ~S(. "$1"; dir="$2"; err="$3"; shift 3; _sdm_served "$dir" "$@" 2>"$err")
+    sh = Path.expand("../shell/sdm.sh", __DIR__)
+    {out, code} = System.cmd("bash", ["-c", script, "bash", sh, dir, err | args])
+    {code, out, File.read!(err)}
+  end
+
+  defp wait_for_fresh(args, tries \\ 200) do
+    {code, out, err} = run(args)
+
+    if err =~ "[stale_map]" and tries > 0 do
+      Process.sleep(50)
+      wait_for_fresh(args, tries - 1)
+    else
+      {code, out, err}
+    end
+  end
+
+  test "the map server protocol takes complete requests only" do
+    alias SdmCli.MapServer
+
+    request = "SDM1\0tok\0/x/sdm.json\x002\0query\0entries\0"
+    assert MapServer.parse_request(request) == {:ok, "tok", "/x/sdm.json", ["query", "entries"]}
+
+    for cut <- 0..(byte_size(request) - 1) do
+      assert MapServer.parse_request(binary_part(request, 0, cut)) == :more
+    end
+
+    assert {:error, "unknown protocol"} = MapServer.parse_request("HTTP/1.1 GET /\r\n")
+    assert {:error, _} = MapServer.parse_request(request <> "more")
+    assert {:error, _} = MapServer.parse_request("SDM1\0t\0c\0x\0")
+    assert {:error, _} = MapServer.parse_request("SDM1\0t\0c\x00999\0")
+    assert {:error, "not UTF-8"} = MapServer.parse_request("SDM1\0t\0c\x001\0\xFF\0")
+  end
 end

@@ -43,7 +43,7 @@ defmodule SdmCli.Help do
 
   @groups [
     {"Build the map", ~w(acquire build run clean)},
-    {"Use the map", ~w(query diagram)},
+    {"Use the map", ~w(query diagram map-server)},
     {"Check and maintain", ~w(diagnose update version help)}
   ]
 
@@ -173,6 +173,40 @@ defmodule SdmCli.Help do
         "sdm diagram sequence CleanupJob.run > cleanup.mmd"
       ]
     },
+    "map-server" => %{
+      summary: "Keep the map in memory, so that query and diagram answer at once",
+      usage: [
+        "sdm map-server start [options]",
+        "sdm map-server stop [options]",
+        "sdm map-server restart [options]",
+        "sdm map-server status [options]"
+      ],
+      about: [
+        "Starts, stops or shows a background process that keeps the map of the project " <>
+          "in memory, read from the map cache. While it runs, `query` and `diagram " <>
+          "sequence` are answered by it in milliseconds instead of reading the cache; " <>
+          "the answers are the same. It never starts by itself.",
+        "It listens on 127.0.0.1 only, with a token in `map-server.state` in the cache " <>
+          "directory that only you can read. After a new `build` it loads the new map in " <>
+          "the background and meanwhile answers from the old one, with a `[stale_map]` " <>
+          "warning. `clean` stops it. `status` exits with code 3 if it does not run."
+      ],
+      options: [
+        {"--idle-timeout MIN",
+         "`start`, `restart`: stop after `MIN` minutes without a request; 0 never " <>
+           "(default: 0)"},
+        {"--max-memory MB",
+         "`start`, `restart`: stop with an error if the loaded map takes more than `MB` " <>
+           "megabytes"},
+        @config,
+        @help
+      ],
+      examples: [
+        "sdm map-server start",
+        "sdm map-server status",
+        "sdm map-server start --idle-timeout 60"
+      ]
+    },
     "diagnose" => %{
       summary: "Measure how smoothly the UML view of the web map runs",
       usage: ["sdm diagnose map [options]"],
@@ -234,7 +268,8 @@ defmodule SdmCli.Help do
   @exit_codes [
     {"0", "Done; warnings may have been printed"},
     {"1", "Done, but with errors; the rest was still processed"},
-    {"2", "Nothing was done: wrong usage, invalid configuration, missing snapshot"}
+    {"2", "Nothing was done: wrong usage, invalid configuration, missing snapshot"},
+    {"3", "`map-server status`: the map server does not run"}
   ]
 
   @doc "The commands of the CLI, in the order of the overview."

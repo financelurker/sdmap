@@ -15,18 +15,19 @@ defmodule SdmCore.MapCache do
 
       cache/
         .gitignore        ignores everything, so that the cache is not committed
-        map-<key>.json    only the latest one is kept
+        map-<key>.bin     only the latest one is kept
 
-  A cache file has two lines of canonical JSON: a header with the cache
-  format, the key and the SHA-256 of the second line, and the entry. An
-  entry is written only after its map was checked against the
-  specification, so reading it checks the digest instead of every element
-  (see `fetch/2`); on large maps that is the difference between seconds and
-  minutes.
+  A cache file starts with a header, one line of canonical JSON with the
+  cache format, the key and the SHA-256 of the rest; the rest is the entry
+  in Erlang's external term format, which decodes several times faster
+  than JSON. An entry is written only after its map was checked against
+  the specification, so reading it checks the digest instead of every
+  element (see `fetch/2`); on large maps that is the difference between
+  seconds and minutes.
 
   The cache is not an output and is not filtered by visibility: it is as
-  confidential as the snapshot. A cache file is only parsed as JSON, never
-  loaded as code, and creates no atoms; a file that is unreadable, from
+  confidential as the snapshot. A cache file is never loaded as code, and
+  decoding it creates no atoms and no functions; a file that is unreadable, from
   another version or does not match its digest counts as a miss.
   """
 
@@ -34,13 +35,14 @@ defmodule SdmCore.MapCache do
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.{CanonicalJson, Id}
 
-  @format 2
-  @file_name ~r/\Amap-[0-9a-f]{64}\.json\z/
+  @format 3
+  @file_name ~r/\Amap-[0-9a-f]{64}\.(json|bin)\z/
 
-  @typedoc "What the analyzers found, as `SdmCore.Build` records it."
+  @typedoc "What the analyzers found, as `SdmCore.Build` records it, with the rank of each element."
   @type entry :: %{
           elements: [Element.t()],
           links: [Link.t()],
+          ranks: SdmCore.Build.ranks(),
           analyzers: [%{type: String.t(), version: String.t(), status: atom()}],
           diagnostics: [Diagnostic.t()]
         }
@@ -61,12 +63,16 @@ defmodule SdmCore.MapCache do
 
   The name, the outputs and the views of the configuration are not part of
   it, nor are paths outside the snapshot.
+
+  Option `code` takes the result of `code/1` for these plugins, for a
+  long-running caller that asks often: the code of a running SDM does not
+  change.
   """
-  @spec key(Config.t(), Snapshot.manifest(), Plugins.t()) :: Id.t()
-  def key(config, manifest, plugins) do
+  @spec key(Config.t(), Snapshot.manifest(), Plugins.t(), keyword()) :: Id.t()
+  def key(config, manifest, plugins, opts \\ []) do
     Id.value_id(%{
       "format" => @format,
-      "code" => code(plugins),
+      "code" => Keyword.get_lazy(opts, :code, fn -> code(plugins) end),
       "analyzers" =>
         for({type, module} <- Enum.sort(plugins.analyzers), do: [type, inspect(module)]),
       "config" => %{
@@ -100,7 +106,9 @@ defmodule SdmCore.MapCache do
 
   defp without_time(item), do: Map.delete(item, "retrieved_at")
 
-  defp code(plugins) do
+  @doc "The part of the key that stands for the code of SDM and the plugins."
+  @spec code(Plugins.t()) :: [[String.t()]]
+  def code(plugins) do
     plugin_modules = Map.values(plugins.analyzers)
 
     apps =
@@ -152,18 +160,19 @@ defmodule SdmCore.MapCache do
   The entry was checked against the specification before it was written
   (see `put/3`), so reading it checks only that it is the file `put/3`
   wrote: its header names this format and key, and the SHA-256 of the rest
-  matches the header. That guards against truncated or damaged files at a
-  small fraction of the cost of validating every element again.
+  matches the header. Only then is the rest decoded, with
+  `:erlang.binary_to_term/2` and the option `:safe`, which creates no atoms
+  and no function references; the result must be a list of elements, a
+  list of links, a rank for each element, analyzers and diagnostics.
   """
   @spec fetch(Path.t(), Id.t()) :: {:ok, entry()} | :miss | {:error, Diagnostic.t()}
   def fetch(dir, key) do
-    path = Path.join(dir, "map-#{key}.json")
+    path = Path.join(dir, file_name(key))
 
     case File.read(path) do
       {:ok, data} ->
         with {:ok, body} <- verified_body(data, key),
-             {:ok, doc} <- decode(body),
-             {:ok, entry} <- from_doc(doc) do
+             {:ok, entry} <- decode(body) do
           {:ok, entry}
         else
           {:error, why} ->
@@ -188,133 +197,76 @@ defmodule SdmCore.MapCache do
     end
   end
 
-  # The header is the first line; the body, everything after it, must have
-  # the digest the header names.
+  @doc "Whether the cache in `dir` has an entry for `key` (without reading it)."
+  @spec has?(Path.t(), Id.t()) :: boolean()
+  def has?(dir, key), do: File.exists?(Path.join(dir, file_name(key)))
+
+  defp file_name(key), do: "map-#{key}.bin"
+
+  # The header is the first line, canonical JSON; the body, everything
+  # after it, must have the digest the header names.
   defp verified_body(data, key) do
     with [header, body] <- :binary.split(data, "\n"),
-         {:ok, %{"format" => @format, "key" => ^key, "sha256" => digest}} <- decode(header) do
+         {:ok, %{"format" => @format, "key" => ^key, "sha256" => digest}} <- JSON.decode(header) do
       if digest == sha256(body), do: {:ok, body}, else: {:error, "the digest does not match"}
     else
       {:ok, _} -> {:error, "another format or key"}
-      {:error, why} -> {:error, why}
-      _ -> {:error, "no header"}
+      _ -> {:error, "no valid header"}
     end
   end
 
   defp sha256(data), do: :crypto.hash(:sha256, data) |> Base.encode16(case: :lower)
 
-  defp decode(data) do
-    case JSON.decode(data) do
-      {:ok, doc} -> {:ok, doc}
-      {:error, _} -> {:error, "not valid JSON"}
-    end
-  end
+  defp decode(body) do
+    case :erlang.binary_to_term(body, [:safe]) do
+      {elements, links, ranks, analyzers, diagnostics} = term
+      when is_list(elements) and is_list(links) and is_map(ranks) ->
+        if valid?(term),
+          do:
+            {:ok,
+             %{
+               elements: elements,
+               links: links,
+               ranks: ranks,
+               analyzers: analyzers,
+               diagnostics: diagnostics
+             }},
+          else: {:error, "invalid entry"}
 
-  defp from_doc(%{"elements" => elements, "links" => links} = doc)
-       when is_list(elements) and is_list(links) do
-    with {:ok, analyzers} <- analyzers(doc["analyzers"]),
-         {:ok, diagnostics} <- diagnostics(doc["diagnostics"]),
-         true <- Enum.all?(elements, &is_map/1) and Enum.all?(links, &is_map/1) do
-      {:ok,
-       %{
-         elements: Enum.map(elements, &element/1),
-         links: Enum.map(links, &link/1),
-         analyzers: analyzers,
-         diagnostics: diagnostics
-       }}
-    else
-      false -> {:error, "invalid elements or links"}
-      error -> error
-    end
-  end
-
-  defp from_doc(_doc), do: {:error, "invalid entry"}
-
-  @statuses ~w(ran failed skipped excluded not_applicable)
-
-  defp analyzers(list) when is_list(list) do
-    if Enum.all?(
-         list,
-         &match?(%{"type" => _, "version" => _, "status" => s} when s in @statuses, &1)
-       ),
-       do:
-         {:ok,
-          for(
-            a <- list,
-            do: %{
-              type: a["type"],
-              version: a["version"],
-              status: String.to_existing_atom(a["status"])
-            }
-          )},
-       else: {:error, "invalid analyzers"}
-  end
-
-  defp analyzers(_), do: {:error, "invalid analyzers"}
-
-  defp element(e) do
-    %Element{
-      id: e["id"],
-      type: e["type"],
-      key: e["key"],
-      name: e["name"],
-      source: e["source"],
-      parent: e["parent"],
-      layers: e["layers"],
-      visibility: e["visibility"],
-      attributes: e["attributes"]
-    }
-  end
-
-  defp link(l),
-    do: %Link{type: l["type"], from: l["from"], to: l["to"], attributes: l["attributes"]}
-
-  # Codes are atoms in SDM's own code; a code that is no existing atom
-  # cannot come from SDM, and is never created from the file.
-  defp diagnostics(list) when is_list(list) do
-    Enum.reduce_while(list, {:ok, []}, fn d, {:ok, acc} ->
-      case diagnostic(d) do
-        {:ok, diagnostic} -> {:cont, {:ok, [diagnostic | acc]}}
-        :error -> {:halt, {:error, "invalid diagnostics"}}
-      end
-    end)
-    |> case do
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      error -> error
-    end
-  end
-
-  defp diagnostics(_), do: {:error, "invalid diagnostics"}
-
-  defp diagnostic(%{"severity" => s, "code" => c, "message" => m, "location" => l})
-       when s in ["error", "warning"] and is_binary(c) and is_binary(m) and is_map(l) do
-    if Enum.all?(l, fn {k, v} -> is_binary(k) and (is_binary(v) or is_integer(v)) end) do
-      {:ok,
-       %Diagnostic{
-         severity: String.to_existing_atom(s),
-         code: String.to_existing_atom(c),
-         message: m,
-         location: l
-       }}
-    else
-      :error
+      _ ->
+        {:error, "invalid entry"}
     end
   rescue
-    ArgumentError -> :error
+    ArgumentError -> {:error, "not a valid entry"}
   end
 
-  defp diagnostic(_), do: :error
+  @statuses [:ran, :failed, :skipped, :excluded, :not_applicable]
+
+  defp valid?({elements, links, ranks, analyzers, diagnostics}) do
+    Enum.all?(elements, &(match?(%Element{}, &1) and is_integer(Map.get(ranks, &1.id)))) and
+      Enum.all?(links, &match?(%Link{}, &1)) and
+      is_list(analyzers) and
+      Enum.all?(
+        analyzers,
+        &match?(
+          %{type: t, version: v, status: s} when is_binary(t) and is_binary(v) and s in @statuses,
+          &1
+        )
+      ) and
+      is_list(diagnostics) and Enum.all?(diagnostics, &match?(%Diagnostic{}, &1))
+  end
 
   @doc """
   Writes the entry for `key` into the cache in `dir`, replacing older
   entries. The caller has checked that its elements and links form a
-  valid map; `fetch/2` relies on it. The file is written under a temporary name and then renamed, so
-  that a concurrent reader never sees a partial file. Returns a warning if
-  it cannot be written; the build goes on without it.
+  valid map; `fetch/2` relies on it. The file is written under a temporary
+  name and then renamed, so that a concurrent reader never sees a partial
+  file. Returns a warning if it cannot be written; the build goes on
+  without it.
   """
   @spec put(Path.t(), Id.t(), entry()) :: :ok | {:error, Diagnostic.t()}
   def put(dir, key, entry) do
-    name = "map-#{key}.json"
+    name = file_name(key)
     tmp = Path.join(dir, ".#{name}.#{System.unique_integer([:positive])}.tmp")
 
     with :ok <- File.mkdir_p(dir),
@@ -340,6 +292,7 @@ defmodule SdmCore.MapCache do
     if File.exists?(path), do: :ok, else: File.write(path, "*\n")
   end
 
+  # Removes every other entry, also those of earlier cache formats.
   defp prune(dir, keep) do
     for name <- ls(dir), name != keep, Regex.match?(@file_name, name) do
       _ = File.rm(Path.join(dir, name))
@@ -355,33 +308,17 @@ defmodule SdmCore.MapCache do
     end
   end
 
-  # A header line with the format, the key and the SHA-256 of the body, then
-  # the body: the canonical JSON of the entry.
+  # A header line, canonical JSON with the format, the key and the SHA-256
+  # of the body; then the body, the entry in the external term format.
+  # `:deterministic` makes the same entry give the same bytes.
   defp encode(key, entry) do
-    body = [CanonicalJson.encode!(to_doc(entry)), "\n"] |> IO.iodata_to_binary()
+    body =
+      :erlang.term_to_binary(
+        {entry.elements, entry.links, entry.ranks, entry.analyzers, entry.diagnostics},
+        [:deterministic]
+      )
+
     header = %{"format" => @format, "key" => key, "sha256" => sha256(body)}
     [CanonicalJson.encode!(header), "\n", body]
-  end
-
-  defp to_doc(entry) do
-    %{
-      "analyzers" =>
-        for(
-          a <- entry.analyzers,
-          do: %{"type" => a.type, "version" => a.version, "status" => Atom.to_string(a.status)}
-        ),
-      "elements" => Enum.map(entry.elements, &Element.to_json/1),
-      "links" => Enum.map(entry.links, &Link.to_json/1),
-      "diagnostics" =>
-        for(
-          d <- entry.diagnostics,
-          do: %{
-            "severity" => Atom.to_string(d.severity),
-            "code" => Atom.to_string(d.code),
-            "message" => d.message,
-            "location" => d.location
-          }
-        )
-    }
   end
 end

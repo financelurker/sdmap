@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementations a call may reach as an `alt` fragment.
 - `build`, `run`, `query` and `diagram sequence` read a cached map much
   faster: a cache hit checks the SHA-256 of the cache file instead of
-  checking every element against the specification again (on a map of
-  253,539 elements, `sdm query` took 295.5 s and now 21.3 s). The first
+  checking every element against the specification again, and the map is
+  stored in Erlang's external term format instead of JSON (on a map of
+  253,539 elements, `sdm query` took 295.5 s and now 13.0 s). The first
   build after the update analyzes again, because the cache format changed.
 
 - `sdm query` and `sdm diagram sequence` use the specification's contract
@@ -30,6 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scheduled_job`. Jobs are sequence entries through `handles` links.
 
 ### Added
+
+- `sdm map-server start|stop|restart|status`: keeps the map in memory, so
+  that `sdm query` and `sdm diagram sequence` for the same configuration
+  answer in milliseconds; on a map of 253,539 elements, 7 to 60 ms for
+  most questions and up to about 220 ms for `find` with a one-letter term,
+  against about 13 s without the server. The answers are the same bytes as
+  without it; after a change of the configuration or snapshot they are
+  marked stale until the new map is built. The server listens on
+  127.0.0.1 with a token, `--idle-timeout` and `--max-memory` stop it, and
+  `sdm clean` stops it. The shell function talks to it directly, without
+  a container or a BEAM, and starts it as a detached container. With Bash
+  completion.
 
 - The CLI bundles the analyzer `flyway` (`sdm_flyway`), which adds the
   tables and stored routines of an application's Flyway migrations.

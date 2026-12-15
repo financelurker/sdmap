@@ -11,9 +11,9 @@ defmodule SdmCore.Clean do
 
     * an output directory only if it has SDM's marker file (see
       `SdmCore.Writer`); a directory without it is reported and kept,
-    * from the cache directory only the cache's own files (`map-*.json`,
-      its `.gitignore` and temporary files); the directory goes if it is
-      empty then,
+    * from the cache directory only the cache's own files (`map-*.bin`,
+      `map-*.json` of earlier versions, its `.gitignore` and temporary
+      files); the directory goes if it is empty then,
     * from the snapshot directory only `manifest.json` and `blobs/`; the
       directory goes if it is empty then.
 
@@ -29,7 +29,7 @@ defmodule SdmCore.Clean do
   alias SdmSdk.Diagnostic
 
   @marker ".sdm-output"
-  @cache_file ~r/\A(map-[0-9a-f]{64}\.json|\.map-[0-9a-f]{64}\.json\.\d+\.tmp)\z/
+  @cache_file ~r/\A(map-[0-9a-f]{64}\.(json|bin)|\.map-[0-9a-f]{64}\.(json|bin)\.\d+\.tmp)\z/
 
   @typedoc "What was removed (paths relative to the configuration's folder) and what was kept."
   @type report :: %{removed: [Path.t()], diagnostics: [Diagnostic.t()]}

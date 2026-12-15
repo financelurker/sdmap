@@ -20,11 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dispatch`, `true` for such a method.
 - A map cache hit no longer checks the whole cached map against the
   specification, twice: the map is checked before it is cached, and the
-  cache file (format 2) carries the SHA-256 of its entry, which a hit
-  checks instead. On a map of 253,539 elements and 485,577 links,
-  `sdm query` with a cached map took 295.5 s and now takes 21.3 s. Cache
-  files of format 1 count as a miss and are replaced by the next build.
-  With `--verbose`, the log has the time of each step of a cache hit.
+  cache file (format 3, `map-<key>.bin`) starts with a header holding the
+  SHA-256 of the entry, which a hit checks instead. The entry is stored in
+  Erlang's external term format and decoded with `binary_to_term` and the
+  option `:safe` (no new atoms, no functions), after the digest check. On
+  a map of 253,539 elements and 485,577 links, reading the cache took
+  about 260 s and now takes 3.7 s; `sdm query` with a cached map took
+  295.5 s and now takes 13.0 s. Cache files of earlier formats count as a
+  miss and are removed by the next build. With `--verbose`, the log has
+  the time of each step of a cache hit. The entry also holds the rank of
+  each element: the position of the least restrictive visibility level at
+  which `SdmCore.Build.filter/4` shows it.
 
 - `sdm query entries` lists the contracts of the specification's
   interaction concepts (`operation`, `channel`, `trigger`) with the methods
@@ -33,6 +39,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scheduled_job` are gone.
 
 ### Added
+
+- `SdmCore.MapServer`: keeps the map of one configuration in memory, loaded
+  only from the map cache, as one `SdmCore.Query.Index` for all visibility
+  levels. Before each question it compares the configuration file and the
+  snapshot manifest with what it saw last; when the map's cache key
+  changed, it answers from the loaded map marked stale and loads the new
+  map in the background once the cache has it.
+- `SdmCore.Query.Index`: the elements and links of a map indexed in an ETS
+  table, so that `find`, `show`, `links`, `entries` and `chain` cost about
+  as much as their answer. `SdmCore.Query` answers from an index or from
+  lists alike, with the same results.
+- `SdmCore.Build.ranks/3` and `SdmCore.Build.visible/3`: the rank of each
+  element, and the elements and links of a level from the ranks, the same
+  as `SdmCore.Build.filter/4`. `SdmCore.Build.head/2`: the part of the map
+  document that comes from the configuration and the manifest.
 
 - `SdmCore.Query.chain/4`: the chain of interactions from a method or a
   contract, depth first: calls in the order of the code, the contracts the
