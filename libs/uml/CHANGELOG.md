@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Prepare`: the calls that only prepare a message (those of the
+  builder of a data type with a Java class). Sequence diagrams show a
+  run of them as one note "Prepare <message>" on the caller;
+  `SdmUml.Sequence.tree/7` and `SdmUml.Sequence.mermaid/7` take the
+  builders as a new, optional argument.
 - `data_type` elements: a package per technology ("gRPC messages" for
   `grpc`) with a class per message or enum, its kind as stereotype and
   its fields (type, `repeated`, `map<key, value>`, `= number`) or values
