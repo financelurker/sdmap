@@ -39,7 +39,7 @@ defmodule SdmCli.Query do
   """
 
   alias SdmCore.Query
-  alias SdmCore.Query.Flow
+  alias SdmCore.Query.{Flow, Index}
   alias SdmSdk.{Element, Link}
   alias SdmSpec.CanonicalJson
 
@@ -183,10 +183,43 @@ defmodule SdmCli.Query do
   """
   @spec run(map(), [module()], (SdmSdk.Diagnostic.t() -> :ok)) :: non_neg_integer()
   def run(query, plugins, _print) do
-    {code, out, err} = execute(query, direct(plugins))
+    {code, out, err} =
+      SdmCli.Store.answer(query.config, plugins, &execute(query, stored(&1)), fn ->
+        execute(query, direct(plugins))
+      end)
+
     IO.write(out)
     IO.write(:stderr, err)
     code
+  end
+
+  @doc """
+  The map from the query index in the cache (see `SdmCore.QueryStore`),
+  which `sdm build` writes: each question reads only the rows it needs.
+  """
+  @spec stored(SdmCore.QueryStore.t()) :: source()
+  def stored(store) do
+    fn _path, view_name ->
+      with {:ok, view} <- SdmCli.View.select(Enum.map(store.views, & &1.view), view_name) do
+        %{index: index} = Enum.find(store.views, &(&1.view == view))
+
+        {:ok,
+         %{
+           map: store.map,
+           view: view,
+           views: Enum.map(store.views, & &1.view),
+           elements: index,
+           links: [],
+           whole: %{
+             elements: store.index,
+             links: [],
+             owner: &Index.element(index, Index.shadow(index, &1))
+           },
+           stale: false,
+           done: fn -> :ok end
+         }}
+      end
+    end
   end
 
   @doc """

@@ -364,6 +364,29 @@ defmodule SdmCliTest do
 
     assert actual == File.read!(@queries_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+
+    # The build wrote the query index, which answered; without it, or with
+    # it damaged, the queries read the map cache and answer the same.
+    [store] = Path.wildcard(Path.join(dir, "sdm/cache/index-*"))
+    values = Path.join(store, "0/values.bin")
+    File.write!(values, :binary.copy(<<0>>, byte_size(File.read!(values))))
+
+    for args <- [~w(entries), ["show", "GET /api/ping"]] do
+      assert {0, out, err} = run(["query" | args] ++ ["--config", config])
+      assert err =~ "[invalid_cache]"
+      block = "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
+      assert String.contains?(actual <> "\n", block)
+    end
+
+    File.rm_rf!(store)
+
+    without =
+      Enum.map_join(@queries, "\n", fn args ->
+        assert {0, out, ""} = run(["query" | args] ++ ["--config", config])
+        "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
+      end)
+
+    assert without == actual
   end
 
   @library Path.expand("../../plugins/jar/test/fixtures/library/library.jar", __DIR__)
@@ -387,6 +410,18 @@ defmodule SdmCliTest do
     assert {0, "", ""} = run(["query", "entries", "--technology", "http" | args])
     assert {2, _, err} = run(["query", "find", "x", "--technology", "java" | args])
     assert err =~ "has no option --technology"
+
+    # The diagrams of the Java API from the query index are those from the map.
+    diagrams = fn ->
+      for entry <- ["Greeter.greet(String)", "nope"], view <- [[], ["--view", "code"]] do
+        run(["diagram", "sequence", entry] ++ view ++ args)
+      end
+    end
+
+    from_index = diagrams.()
+    assert {0, "sequenceDiagram" <> _, _} = hd(from_index)
+    dir |> Path.join("sdm/cache/index-*") |> Path.wildcard() |> Enum.each(&File.rm_rf!/1)
+    assert diagrams.() == from_index
   end
 
   @grpc_fixtures Path.expand("../../plugins/jar/test/fixtures", __DIR__)

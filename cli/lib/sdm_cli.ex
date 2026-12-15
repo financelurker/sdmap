@@ -389,7 +389,9 @@ defmodule SdmCli do
   end
 
   defp build(config, opts) do
-    finish(SdmCore.build(config, plugins(), cache_option(opts)), fn report ->
+    build_opts = cache_option(opts) ++ [project: &SdmCli.View.project_with_shadows/3]
+
+    finish(SdmCore.build(config, plugins(), build_opts), fn report ->
       names = &Enum.map_join(&1, ", ", fn dir -> Path.relative_to_cwd(dir) end)
       written = report.outputs -- report.kept
 
@@ -408,7 +410,7 @@ defmodule SdmCli do
 
   # The diagram goes to standard output, everything else to standard error.
   defp diagram("sequence", entry, opts) do
-    {code, out, err} = SdmCli.Diagram.execute(entry, opts, SdmCli.Diagram.direct(plugins(), opts))
+    {code, out, err} = SdmCli.Diagram.run(entry, opts, plugins())
     IO.write(out)
     IO.write(:stderr, err)
     code

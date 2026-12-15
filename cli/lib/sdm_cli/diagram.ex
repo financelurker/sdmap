@@ -55,6 +55,27 @@ defmodule SdmCli.Diagram do
   @uses ~w(requests publishes)
   @offers ~w(exposes listens)
 
+  @doc """
+  Writes the diagram of `entry`, from the query index in the cache if
+  there is one (see `SdmCli.Store`), otherwise as `direct/2` reads the map.
+  Returns the exit code, standard output and standard error.
+  """
+  @spec run(String.t(), keyword(), [module()]) :: {non_neg_integer(), iodata(), iodata()}
+  def run(entry, opts, plugins) do
+    direct = fn -> execute(entry, opts, direct(plugins, opts)) end
+
+    if Keyword.get(opts, :no_cache, false) do
+      direct.()
+    else
+      SdmCli.Store.answer(
+        Keyword.get(opts, :config, "sdm.json"),
+        plugins,
+        fn store -> execute(entry, opts, served(%{map: store, stale: false})) end,
+        direct
+      )
+    end
+  end
+
   @doc "The map from the cache, or built, for this one diagram."
   @spec direct([module()], keyword()) :: source()
   def direct(plugins, opts) do
@@ -70,9 +91,12 @@ defmodule SdmCli.Diagram do
            diagnostics: built.diagnostics,
            stale: false,
            starts: fn entry ->
+             entries = Sequence.entry_points(elements, links)
+
              sequence_starts(
                entry,
-               Sequence.entry_points(elements, links),
+               named(entries, entry),
+               fn -> entries end,
                &methods(elements, &1)
              )
            end,
@@ -107,7 +131,8 @@ defmodule SdmCli.Diagram do
   end
 
   @doc """
-  The map of a map server (see `SdmCore.MapServer`). The starts come from
+  The map of a map server (see `SdmCore.MapServer`), or of the query index
+  in the cache (see `SdmCore.QueryStore`). The starts come from
   the entry links; the graph holds what the diagram can reach from them:
   the methods within the depth (synthetic methods, which are inlined, do
   not count), with all their calls, the contracts they use and every
@@ -115,19 +140,25 @@ defmodule SdmCli.Diagram do
   of these methods. `SdmUml.Sequence` reads nothing else, so the diagram
   is the same as from the whole map.
   """
-  @spec served(SdmCore.MapServer.answer()) :: source()
+  @spec served(SdmCore.MapServer.answer() | %{map: SdmCore.QueryStore.t(), stale: false}) ::
+          source()
   def served(%{map: loaded, stale: stale}) do
     fn ->
       index = loaded.index
-      entry_links = Index.entry_links(index)
-      ends = Index.elements(index, Enum.uniq(Enum.flat_map(entry_links, &[&1.from, &1.to])))
+
+      # All entry points are read only when the entry is none of them.
+      all_entries = fn ->
+        entry_links = Index.entry_links(index)
+        ends = Index.elements(index, Enum.uniq(Enum.flat_map(entry_links, &[&1.from, &1.to])))
+        Sequence.entry_points(ends, entry_links)
+      end
 
       {:ok,
        %{
          diagnostics: loaded.diagnostics,
          stale: stale,
          starts: fn entry ->
-           sequence_starts(entry, Sequence.entry_points(ends, entry_links), fn query ->
+           sequence_starts(entry, indexed_entry_points(index, entry), all_entries, fn query ->
              ([Index.element(index, query)] ++ Index.refs(index, :key, query))
              |> Enum.reject(&is_nil/1)
              |> methods(query)
@@ -141,9 +172,70 @@ defmodule SdmCli.Diagram do
     end
   end
 
+  @entry_types ~w(operation channel trigger)
+  @entry_links ~w(exposes listens handles)
+
+  # The entry points that `query` names (by name, key or id), as
+  # `SdmUml.Sequence.entry_points/2` gives them from the whole map, read
+  # from the index: only the named elements and their links.
+  defp indexed_entry_points(index, query) do
+    named =
+      ([Index.element(index, query)] ++
+         Index.refs(index, :key, query) ++ Index.refs(index, :name, query))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.filter(&(&1.type in @entry_types))
+      |> Enum.uniq_by(& &1.id)
+
+    exposed? = exposed(index, named)
+
+    for element <- named,
+        exposed?.(element),
+        link <- Index.links(index, :in, element.id),
+        link.type in @entry_links,
+        method = Index.element(index, link.from),
+        method != nil and method.type == "method" do
+      %{element: element, method: method}
+    end
+    |> Enum.uniq_by(&{&1.element.id, &1.method.id})
+    |> Enum.sort_by(&{&1.element.name, &1.element.id, &1.method.id})
+  end
+
+  # Whether an entry element is exposed (SdmSpec.Contract.exposed/2 over the
+  # elements at entry links): a `java` one only if no element of another
+  # technology is at an entry link.
+  defp exposed(_index, []), do: fn _ -> false end
+
+  defp exposed(index, named) do
+    java? = &(get_in(&1.attributes, ["contract", "technology"]) == "java")
+
+    if Enum.any?(named, java?) do
+      others? =
+        index
+        |> Index.entry_heads()
+        |> Enum.any?(fn head ->
+          head.technology != "java" and
+            Enum.any?(
+              Index.links(index, :in, head.id) ++ Index.links(index, :out, head.id),
+              &(&1.type in @entry_links)
+            )
+        end)
+
+      &(not (others? and java?.(&1)))
+    else
+      fn _ -> true end
+    end
+  end
+
   defp served_abstract(loaded, view_name) do
     with {:ok, view} <- SdmCli.View.select(Enum.map(loaded.views, & &1.view), view_name) do
-      %{index: index, shadows: shadows} = Enum.find(loaded.views, &(&1.view == view))
+      %{index: index} = entry = Enum.find(loaded.views, &(&1.view == view))
+
+      # The map server keeps the shadows in memory, the query index in files.
+      shadow =
+        case entry do
+          %{shadows: shadows} -> &Map.get(shadows, &1, &1)
+          _ -> &Index.shadow(index, &1)
+        end
 
       if view.abstractions == [],
         do: {:ok, nil},
@@ -152,7 +244,7 @@ defmodule SdmCli.Diagram do
            %{
              elements: loaded.index,
              links: [],
-             owner: &Index.element(index, Map.get(shadows, &1, &1))
+             owner: &Index.element(index, shadow.(&1))
            }}
     end
   end
@@ -321,11 +413,13 @@ defmodule SdmCli.Diagram do
 
   # The entry points whose element has the given name, key or id; else the
   # methods with that key or id (`methods`), called by "Caller".
-  defp sequence_starts(query, entries, methods) do
-    case Enum.filter(entries, &(query in [&1.element.name, &1.element.key, &1.element.id])) do
+  # `named` are the entry points that `query` names; `entries` gives all
+  # of them, needed only when there are none.
+  defp sequence_starts(query, named, entries, methods) do
+    case named do
       [] ->
         case methods.(query) do
-          [] -> {:error, not_found(query, entries)}
+          [] -> {:error, not_found(query, entries.())}
           found -> {:ok, for(m <- found, do: %{element: %{m | name: "Caller"}, method: m})}
         end
 
@@ -333,6 +427,9 @@ defmodule SdmCli.Diagram do
         {:ok, found}
     end
   end
+
+  defp named(entries, query),
+    do: Enum.filter(entries, &(query in [&1.element.name, &1.element.key, &1.element.id]))
 
   defp not_found(query, entries) do
     names = entries |> Enum.map(& &1.element.name) |> Enum.uniq()

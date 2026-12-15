@@ -8,12 +8,16 @@ defmodule SdmCore.Query.Index do
 
   The rows live in a protected ETS table owned by the process that built
   the index; lookups from other processes copy only the rows they read, so
-  many questions can be answered at once. The table is only ever read by
-  key, never listed, so its internal order cannot reach a result. Lists in
+  many questions can be answered at once. Or they live in files
+  (`SdmCore.Query.Index.Files`, see `open/2`), which `sdm build` writes
+  once so that a question without a map server reads only its rows. The
+  rows are only ever read by key, never listed, so their internal order
+  cannot reach a result. Lists in
   rows are in a fixed order (see `t:t/0`), so the same elements and links
   give the same answers, in whatever order they come.
   """
 
+  alias SdmCore.Query.Index.Files
   alias SdmSdk.{Element, Link}
 
   @enforce_keys [:table, :ids, :search]
@@ -37,17 +41,20 @@ defmodule SdmCore.Query.Index do
       * `{{:contract, contract_id}, ids}`: contracts of the contract id,
         sorted by id,
       * `{:entries, entries}`: every entry of `SdmCore.Query.entries/5`
-        with the ids of its methods, sorted;
+        as `{id, method ids, type, technology, exported}`, sorted, so that
+        entries can be chosen without reading their elements;
     * `ids`: all ids, sorted, for prefix lookups;
     * `search`: the lowercase keys and names of all elements in one binary,
       the offset where each element's part starts, and for each element
       `{id, key, type, lowercase key, lowercase name}`, all sorted by
       key and id, for `find`.
+
+  In an index in files, all three are the open `SdmCore.Query.Index.Files`.
   """
   @type t :: %__MODULE__{
-          table: :ets.tid(),
-          ids: tuple(),
-          search: {binary(), tuple(), tuple()}
+          table: :ets.tid() | Files.t(),
+          ids: tuple() | Files.t(),
+          search: {binary(), tuple(), tuple()} | Files.t()
         }
 
   @realization SdmSpec.Contract.realization_links()
@@ -63,6 +70,41 @@ defmodule SdmCore.Query.Index do
   """
   @spec new([Element.t()], [Link.t()]) :: t()
   def new(elements, links) do
+    {rows, ids, search} = rows(elements, links)
+    table = :ets.new(__MODULE__, [:set, :protected, read_concurrency: true])
+    :ets.insert(table, rows)
+    %__MODULE__{table: table, ids: ids, search: search}
+  end
+
+  @doc """
+  Writes the index of `elements` and `links` into the folder `dir` (see
+  `SdmCore.Query.Index.Files`); `extra` are more rows, such as the
+  shadows of a view (`{{:shadow, id}, id}`).
+  """
+  @spec write(Path.t(), [Element.t()], [Link.t()], [{term(), term()}]) ::
+          :ok | {:error, File.posix()}
+  def write(dir, elements, links, extra \\ []) do
+    {rows, ids, search} = rows(elements, links)
+    Files.write(dir, extra ++ rows, ids, search)
+  end
+
+  @doc """
+  Opens the index that `write/4` wrote into `dir`; `sizes` are the sizes
+  its files must have, by file name. Read the index like one in memory and
+  `delete/1` it when done, which closes its files.
+  """
+  @spec open(Path.t(), %{String.t() => non_neg_integer()}) :: {:ok, t()} | {:error, String.t()}
+  def open(dir, sizes) do
+    with {:ok, files} <- Files.open(dir, sizes),
+         do: {:ok, %__MODULE__{table: files, ids: files, search: files}}
+  end
+
+  @doc "The element a view shows in place of the element `id` (see `write/4`), or `id`."
+  @spec shadow(t(), String.t()) :: String.t()
+  def shadow(index, id), do: lookup(index, {:shadow, id}, id)
+
+  # The rows, the sorted ids and the search of an index.
+  defp rows(elements, links) do
     elements = sorted(elements, & &1.id)
     links = sorted(links, &{&1.from, &1.type, &1.to})
     by_id = Map.new(elements, &{&1.id, &1})
@@ -78,14 +120,8 @@ defmodule SdmCore.Query.Index do
       {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
     ]
 
-    table = :ets.new(__MODULE__, [:set, :protected, read_concurrency: true])
-    :ets.insert(table, List.flatten(rows))
-
-    %__MODULE__{
-      table: table,
-      ids: elements |> Enum.map(& &1.id) |> List.to_tuple(),
-      search: elements |> Enum.sort_by(&{&1.key, &1.id}) |> search()
-    }
+    {List.flatten(rows), elements |> Enum.map(& &1.id) |> List.to_tuple(),
+     elements |> Enum.sort_by(&{&1.key, &1.id}) |> search()}
   end
 
   # The list itself if it is already sorted by `key`, as a map's elements
@@ -174,7 +210,8 @@ defmodule SdmCore.Query.Index do
         |> Enum.uniq()
         |> Enum.sort_by(&{by_id[&1].key, &1})
 
-      {e.id, ids}
+      {e.id, ids, e.type, get_in(e.attributes, ["contract", "technology"]),
+       get_in(e.attributes, ["java", "exported"]) == true}
     end)
   end
 
@@ -195,6 +232,8 @@ defmodule SdmCore.Query.Index do
   @doc "Removes the index's table. The index cannot be used afterwards."
   @spec delete(t()) :: :ok
 
+  def delete(%__MODULE__{table: %Files{} = files}), do: Files.close(files)
+
   def delete(%__MODULE__{table: table}) do
     :ets.delete(table)
     :ok
@@ -212,13 +251,16 @@ defmodule SdmCore.Query.Index do
 
   @doc "All elements, sorted by id."
   @spec all(t()) :: [Element.t()]
-  def all(%__MODULE__{ids: ids} = index), do: elements(index, Tuple.to_list(ids))
+  def all(index), do: elements(index, all_ids(index))
 
   @doc "All links, sorted by `from`, `type` and `to`."
   @spec all_links(t()) :: [Link.t()]
-  def all_links(%__MODULE__{ids: ids} = index) do
-    for id <- Tuple.to_list(ids), l <- links(index, :out, id), do: l
+  def all_links(index) do
+    for id <- all_ids(index), l <- links(index, :out, id), do: l
   end
+
+  defp all_ids(%__MODULE__{ids: %Files{} = files}), do: Files.ids(files)
+  defp all_ids(%__MODULE__{ids: ids}), do: Tuple.to_list(ids)
 
   @doc """
   The links of a kind of row (`:out`, `:in`, `:calls`, `:uses`,
@@ -252,10 +294,35 @@ defmodule SdmCore.Query.Index do
   """
   @spec entries(t()) :: [%{element: Element.t(), methods: [Element.t()]}]
   def entries(index) do
-    for {id, methods} <- lookup(index, :entries, []),
-        e = element(index, id),
-        e != nil,
-        do: %{element: e, methods: elements(index, methods)}
+    for head <- entry_heads(index), entry = entry(index, head), entry != nil, do: entry
+  end
+
+  @doc """
+  The entries without their elements, in the order of `entries/1`: id,
+  method ids, type, contract technology and whether the module exports
+  the package (attribute `java.exported`). `entry/2` reads one.
+  """
+  @spec entry_heads(t()) :: [
+          %{
+            id: String.t(),
+            methods: [String.t()],
+            type: String.t(),
+            technology: String.t() | nil,
+            exported: boolean()
+          }
+        ]
+  def entry_heads(index) do
+    for {id, methods, type, technology, exported} <- lookup(index, :entries, []),
+        do: %{id: id, methods: methods, type: type, technology: technology, exported: exported}
+  end
+
+  @doc "The entry of a head of `entry_heads/1`, with its element and methods, or `nil`."
+  @spec entry(t(), map()) :: %{element: Element.t(), methods: [Element.t()]} | nil
+  def entry(index, head) do
+    case element(index, head.id) do
+      nil -> nil
+      e -> %{element: e, methods: elements(index, head.methods)}
+    end
   end
 
   @doc """
@@ -264,6 +331,9 @@ defmodule SdmCore.Query.Index do
   """
   @spec entry_links(t()) :: [Link.t()]
   def entry_links(index), do: lookup(index, :entry_links, [])
+
+  defp lookup(%__MODULE__{table: %Files{} = files}, key, default),
+    do: Files.lookup(files, key, default)
 
   defp lookup(%__MODULE__{table: table}, key, default) do
     case :ets.lookup(table, key) do
@@ -281,7 +351,35 @@ defmodule SdmCore.Query.Index do
   """
   @spec candidates(t(), String.t(), [String.t()]) ::
           [{String.t(), String.t(), String.t(), String.t()}]
+  def candidates(%__MODULE__{search: %Files{} = files}, needle, types) do
+    {blob, starts} = Files.search(files)
+    candidates(blob, starts, {Files.info_count(files), &Files.info(files, &1)}, needle, types)
+  end
+
   def candidates(%__MODULE__{search: {blob, starts, infos}}, needle, types) do
+    # A short term matches nearly everywhere; testing each element in
+    # memory is cheaper than listing every match.
+    if byte_size(needle) in 1..2 and not String.contains?(needle, @separator) do
+      for i <- scan(infos, :binary.compile_pattern(needle)),
+          found = info(elem(infos, i), types),
+          found != nil,
+          do: found
+    else
+      candidates(blob, starts, {tuple_size(infos), &elem(infos, &1)}, needle, types)
+    end
+  end
+
+  defp info({id, key, type, lk, ln}, types),
+    do: if(types == [] or type in types, do: {id, key, lk, ln})
+
+  defp scan(infos, pattern) do
+    for i <- 0..(tuple_size(infos) - 1)//1,
+        {_, _, _, lk, ln} = elem(infos, i),
+        :binary.match(lk, pattern) != :nomatch or :binary.match(ln, pattern) != :nomatch,
+        do: i
+  end
+
+  defp candidates(blob, starts, {count, info}, needle, types) do
     keep? = fn {_id, _key, type, _lk, _ln} -> types == [] or type in types end
 
     positions =
@@ -290,12 +388,7 @@ defmodule SdmCore.Query.Index do
           []
 
         needle == "" ->
-          Enum.to_list(0..(tuple_size(infos) - 1)//1)
-
-        # A short term matches nearly everywhere; testing each element
-        # is cheaper than listing every match.
-        byte_size(needle) < 3 ->
-          scan(infos, :binary.compile_pattern(needle))
+          Enum.to_list(0..(count - 1)//1)
 
         true ->
           blob
@@ -305,16 +398,9 @@ defmodule SdmCore.Query.Index do
       end
 
     for i <- positions,
-        {id, key, _, lk, ln} = info = elem(infos, i),
+        {id, key, _, lk, ln} = info = info.(i),
         keep?.(info),
         do: {id, key, lk, ln}
-  end
-
-  defp scan(infos, pattern) do
-    for i <- 0..(tuple_size(infos) - 1)//1,
-        {_, _, _, lk, ln} = elem(infos, i),
-        :binary.match(lk, pattern) != :nomatch or :binary.match(ln, pattern) != :nomatch,
-        do: i
   end
 
   # The index of the last start at or before pos (binary search).
@@ -331,24 +417,30 @@ defmodule SdmCore.Query.Index do
   @doc "The elements whose id starts with `prefix`, sorted by id."
   @spec with_id_prefix(t(), String.t()) :: [Element.t()]
   def with_id_prefix(%__MODULE__{ids: ids} = index, prefix) do
-    first = lower_bound(ids, prefix, 0, tuple_size(ids))
+    {count, at} =
+      case ids do
+        %Files{} = files -> {Files.id_count(files), &Files.id_at(files, &1)}
+        ids -> {tuple_size(ids), &elem(ids, &1)}
+      end
+
+    first = lower_bound(at, prefix, 0, count)
 
     matching =
       first
       |> Stream.iterate(&(&1 + 1))
-      |> Stream.take_while(&(&1 < tuple_size(ids) and String.starts_with?(elem(ids, &1), prefix)))
-      |> Enum.map(&elem(ids, &1))
+      |> Stream.take_while(&(&1 < count and String.starts_with?(at.(&1), prefix)))
+      |> Enum.map(at)
 
     elements(index, matching)
   end
 
-  defp lower_bound(_ids, _value, low, high) when low >= high, do: low
+  defp lower_bound(_at, _value, low, high) when low >= high, do: low
 
-  defp lower_bound(ids, value, low, high) do
+  defp lower_bound(at, value, low, high) do
     mid = div(low + high, 2)
 
-    if elem(ids, mid) < value,
-      do: lower_bound(ids, value, mid + 1, high),
-      else: lower_bound(ids, value, low, mid)
+    if at.(mid) < value,
+      do: lower_bound(at, value, mid + 1, high),
+      else: lower_bound(at, value, low, mid)
   end
 end
