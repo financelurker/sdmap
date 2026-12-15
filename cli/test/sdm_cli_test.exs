@@ -335,8 +335,40 @@ defmodule SdmCliTest do
     assert err =~ "[no_map]"
     {0, _, _} = run(["build", "--config", config])
 
-    # The source is internal; by default only public elements are shown.
-    assert {0, "", ""} = run(["query", "entries", "--config", config])
+    # The source is internal; by default only public elements are shown,
+    # and a note says where there are results, with their number only.
+    assert {0, "", note} = run(["query", "entries", "--config", config])
+
+    assert note ==
+             "note: no results at visibility public; 5 at internal (--max-visibility internal)\n"
+
+    assert {2, "", err} =
+             run([
+               "query",
+               "show",
+               "component:org.sdm.sample.owner.OwnerService",
+               "--config",
+               config
+             ])
+
+    assert err =~
+             "[unknown_element]\n" <>
+               "note: the element is not visible at public, but at internal (--max-visibility internal)\n"
+
+    # No note where no level has more.
+    assert {0, "", ""} =
+             run([
+               "query",
+               "find",
+               "nothing-like-this",
+               "--max-visibility",
+               "public",
+               "--config",
+               config
+             ])
+
+    assert {2, "", err} = run(["query", "show", "nope", "--config", config])
+    refute err =~ "note:"
 
     # Queries never read the snapshot.
     File.rm_rf!(Path.join(dir, "sdm/snapshot/blobs"))
@@ -698,8 +730,9 @@ defmodule SdmCliTest do
       assert out =~ ~s("results":[{)
 
       {0, _, _} = run(["build", "--config", config])
-      assert {0, out, ""} = wait_for_fresh(entries ++ ["--config", config])
+      assert {0, out, note} = wait_for_fresh(entries ++ ["--config", config])
       assert out =~ ~s("results":[])
+      assert note =~ "note: no results at visibility internal; 5 at confidential"
       refute out =~ "stale"
     after
       assert {0, "map server: stopping\n", ""} = run(["map-server", "stop", "--config", config])

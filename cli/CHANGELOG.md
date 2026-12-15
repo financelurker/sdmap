@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm query`: an empty answer, or a reference to no element, at the
+  visibility level shown gets a note on standard error with the first
+  less restrictive level that has results and their number, such as
+  `note: no results at visibility public; 5 at internal
+  (--max-visibility internal)`. It names nothing the level hides.
+
 - `sdm map-server start|stop|restart|status`: keeps the map in memory, so
   that `sdm query` and `sdm diagram sequence` for the same configuration
   answer in milliseconds; on a map of 253,539 elements, 7 to 60 ms for

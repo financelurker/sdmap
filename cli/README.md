@@ -143,6 +143,10 @@ listed (`[ambiguous_element]`, exit code 2). `--type` (repeatable) keeps
 element types for `find` and `entries` and link types for `links`.
 `--limit` (1 to 1000, default 50) cuts the list. `--max-visibility` works
 as for `diagram sequence`: by default only the least restrictive level.
+If the answer is empty, or names no element, at that level, standard
+error says at which less restrictive level it is not, with the number of
+results only, for example
+`note: no results at visibility public; 5 at internal (--max-visibility internal)`.
 
 `--format text` (default) prints one line per element with tab-separated
 columns (type, key, name, the first 12 digits of the id) and, if the list

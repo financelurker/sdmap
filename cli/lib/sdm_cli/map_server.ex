@@ -437,7 +437,8 @@ defmodule SdmCli.MapServer do
   defp served(server, max) do
     with {:ok, %{map: loaded, stale: stale}} <- MapServer.current(server),
          {:ok, level} <- SdmCli.Query.max_visibility(max, loaded.config.levels) do
-      rank = Enum.find_index(loaded.config.levels, &(&1 == level))
+      levels = loaded.config.levels
+      rank = Enum.find_index(levels, &(&1 == level))
 
       {:ok,
        %{
@@ -445,6 +446,8 @@ defmodule SdmCli.MapServer do
          elements: Index.at(loaded.index, rank),
          links: [],
          level: level,
+         levels: levels,
+         at: fn other -> {Index.at(loaded.index, Enum.find_index(levels, &(&1 == other))), []} end,
          stale: stale,
          done: fn -> :ok end
        }}

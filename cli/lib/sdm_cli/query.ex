@@ -137,8 +137,9 @@ defmodule SdmCli.Query do
   `--max-visibility` option (or `nil`), the head of the map document
   (name, sources), the elements and links at that level (either the
   lists, or an index of the map as `elements` with `links` empty), the
-  level, whether the map is stale, and a function to call when the query
-  is done; or why there is none.
+  level, all configured levels, the elements and links at another level
+  (`at`, for the note on an empty answer), whether the map is stale, and a
+  function to call when the query is done; or why there is none.
   """
   @type source ::
           (Path.t(), String.t() | nil ->
@@ -148,6 +149,8 @@ defmodule SdmCli.Query do
                 elements: SdmCore.Query.map_data(),
                 links: [SdmSdk.Link.t()],
                 level: String.t(),
+                levels: [String.t()],
+                at: (String.t() -> {SdmCore.Query.map_data(), [SdmSdk.Link.t()]}),
                 stale: boolean(),
                 done: (-> :ok)
               }}
@@ -184,6 +187,8 @@ defmodule SdmCli.Query do
            elements: elements,
            links: links,
            level: max,
+           levels: config.levels,
+           at: &SdmCore.Build.visible(built, config.levels, &1),
            stale: false,
            done: fn -> :ok end
          }}
@@ -221,11 +226,14 @@ defmodule SdmCli.Query do
     case answer(query, found.elements, found.links) do
       {:ok, results, total} ->
         {0, render(query.format, query, found.map, results, total, found.stale),
-         stale_warning(found.stale)}
+         [stale_warning(found.stale), if(total == 0, do: wider(query, found, :empty), else: [])]}
 
       {:error, {:not_found, ref}} ->
         {2, [],
-         "error: no element #{text(ref)} in the map (within the visibility shown) [unknown_element]\n"}
+         [
+           "error: no element #{text(ref)} in the map (within the visibility shown) [unknown_element]\n",
+           wider(query, found, :unknown)
+         ]}
 
       {:error, {:ambiguous, ref, candidates}} ->
         {2, [],
@@ -233,6 +241,33 @@ defmodule SdmCli.Query do
            Enum.map_join(candidates, "", &("  " <> element_line(&1) <> "\n"))}
     end
   end
+
+  # For an answer that is empty, or names no element, at the level asked
+  # for: a note with the first less restrictive level at which it is not.
+  # Only a count is given, never what that level shows.
+  defp wider(query, found, why) do
+    found.levels
+    |> Enum.drop_while(&(&1 != found.level))
+    |> Enum.drop(1)
+    |> Enum.find_value([], fn level ->
+      {elements, links} = found.at.(level)
+      note(why, answer(%{query | max_visibility: level}, elements, links), found.level, level)
+    end)
+  end
+
+  defp note(:empty, {:ok, _results, total}, asked, level) when total > 0,
+    do:
+      "note: no results at visibility #{asked}; #{total} at #{level} " <>
+        "(--max-visibility #{level})\n"
+
+  defp note(:unknown, {:ok, _results, _total}, asked, level), do: visible_at(asked, level)
+  defp note(:unknown, {:error, {:ambiguous, _, _}}, asked, level), do: visible_at(asked, level)
+  defp note(_why, _answer, _asked, _level), do: nil
+
+  defp visible_at(asked, level),
+    do:
+      "note: the element is not visible at #{asked}, but at #{level} " <>
+        "(--max-visibility #{level})\n"
 
   @doc """
   The level of `--max-visibility`: the option's level if it is configured,
