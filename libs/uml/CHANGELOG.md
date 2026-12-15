@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A component that represents methods (such as a gRPC service) shows the
+  contracts of those methods and their classes as its level; the frame
+  "Services" also holds components with the stereotype `grpc_service`.
 - `SdmUml.View.project_with_shadows/3`: the projection and, for each
   element hidden by a representing element, the element that shows it.
 

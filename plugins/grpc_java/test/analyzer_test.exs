@@ -117,7 +117,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
     c = analyze(input(spring_app(), spring_elements()))
     keys = Map.new(spring_elements() ++ c.elements, &{&1.id, &1.key})
 
-    assert for(l <- c.links, do: {keys[l.from], l.type, keys[l.to]}) == [
+    assert for(l <- c.links, l.type != "represents", do: {keys[l.from], l.type, keys[l.to]}) == [
              {"org.sdm.sgrpc.LegacyServer$LegacyGreeter#streamGreetings(Lorg/sdm/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
               "exposes", "grpc - sdm.greeter.v1.Greeter/StreamGreetings"}
            ]
@@ -185,15 +185,43 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert pairs == Enum.uniq(pairs)
   end
 
-  test "every link is heuristic and every operation is a grpc call" do
+  test "a gRPC service component represents the exposing methods of each class" do
     c = analyze(input())
-    assert Enum.all?(c.links, &(&1.attributes["heuristic"] == true))
+    keys = Map.new(app_elements() ++ c.elements, &{&1.id, &1.key})
+    [service] = for e <- c.elements, e.type == "component", do: e
+
+    assert service.key == "grpc org.sdm.grpc.app.GreeterService"
+    assert service.layers == ["grpc"]
+
+    assert service.attributes == %{
+             "framework" => "grpc",
+             "stereotypes" => ["grpc_service"],
+             "grpc" => %{"services" => ["sdm.greeter.v1.Greeter"]}
+           }
+
+    represented = for l <- c.links, l.type == "represents", do: {l.from, keys[l.to]}
+    assert Enum.all?(represented, &(elem(&1, 0) == service.id))
+
+    exposing =
+      for l <- c.links,
+          l.type == "exposes",
+          String.starts_with?(keys[l.from], "org.sdm.grpc.app.GreeterService#"),
+          uniq: true,
+          do: keys[l.from]
+
+    assert represented |> Enum.map(&elem(&1, 1)) |> Enum.sort() == Enum.sort(exposing)
+  end
+
+  test "every realization link is heuristic and every operation is a grpc call" do
+    c = analyze(input())
+
+    assert Enum.all?(c.links, &(&1.type == "represents" or &1.attributes["heuristic"] == true))
 
     # A request names the source lines of its stub calls.
     assert for(l <- c.links, l.type == "requests", do: l.attributes["lines"]) |> Enum.sort() ==
              [[23], [27]]
 
-    for op <- c.elements do
+    for op <- c.elements, op.type != "component" do
       assert op.type == "operation"
       assert op.layers == ["grpc"]
       assert %{"concept" => "call", "technology" => "grpc"} = op.attributes["contract"]

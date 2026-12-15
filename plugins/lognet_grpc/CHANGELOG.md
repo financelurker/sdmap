@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A gRPC service `component` (`framework: "grpc"`, stereotype
+  `grpc_service`) for each class with methods that LogNet registers; it represents
+  the exposing methods, so it shows above the code on the gRPC level.
 - Analyzer `lognet_grpc`: links the implementing methods of
   `@GRpcService` classes, which LogNet's grpc-spring-boot-starter
   registers, to `operation` contracts of the technology `grpc` in the

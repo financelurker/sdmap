@@ -214,7 +214,7 @@ defmodule SdmUml.Build do
   # are those frameworks commonly use; no framework is named.
   @frames [
     {"web", "Web", ~w(controller rest_controller controller_advice)},
-    {"services", "Services", ~w(service)},
+    {"services", "Services", ~w(service grpc_service)},
     {"persistence", "Persistence", ~w(repository)},
     {"setup", "Setup", ~w(application configuration configuration_properties)},
     {"components", "Components", nil}
@@ -342,9 +342,16 @@ defmodule SdmUml.Build do
       |> Enum.flat_map(fn e ->
         case e.type do
           "class" -> Enum.map([e | nested_classes(e, full)], &level_class(&1, full))
+          "method" -> [e.parent && full.by_id[e.parent]]
           _ -> [representer(e, full) |> Map.put(:levels, [])]
         end
       end)
+      |> Enum.flat_map(fn
+        %Node{} = node -> [node]
+        %{type: "class"} = class -> [level_class(class, full)]
+        _ -> []
+      end)
+      |> Enum.uniq_by(& &1.id)
 
     below =
       represented
@@ -407,6 +414,7 @@ defmodule SdmUml.Build do
         do: m
   end
 
+  defp methods_of(%{type: "method"} = m, _full), do: [m]
   defp methods_of(_element, _full), do: []
 
   # The package of an element, or a stand-in for the default package.

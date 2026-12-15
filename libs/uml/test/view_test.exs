@@ -89,6 +89,27 @@ defmodule SdmUml.ViewTest do
     assert elem(View.project_with_shadows(m.elements, m.links, code), 2) == %{}
   end
 
+  test "a method's own representer comes before its class's" do
+    m = small()
+    %{bean: bean, a1: a1, a2: a2, b1: b1} = m.ids
+
+    service =
+      Element.new("component", "s", "grpc p.A", parent: m.ids.artifact.id, layers: ["grpc"])
+
+    links = [Link.new("represents", service.id, a1.id) | m.links]
+    view = %{name: "grpc", layers: @all ++ ["grpc"], abstractions: ["spring", "grpc"]}
+
+    {elements, links, shadows} = View.project_with_shadows([service | m.elements], links, view)
+
+    assert shadows[a1.id] == service.id
+    assert shadows[a2.id] == bean.id
+    assert {"component", "grpc p.A"} in keys(elements)
+    assert {"component", "p.A"} in keys(elements)
+    assert Link.new("calls", b1.id, service.id) in links
+    assert Link.new("calls", b1.id, bean.id) in links
+    assert Link.new("calls", service.id, bean.id) in links
+  end
+
   test "a package whose classes are all hidden is hidden too" do
     m = small()
     other = Element.new("component", "s", "p.B", parent: m.ids.artifact.id, layers: ["spring"])

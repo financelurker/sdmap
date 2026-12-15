@@ -13,7 +13,9 @@ defmodule SdmLognetGrpc.Analyzer do
   registers the beans annotated `@GRpcService`
   (`org.lognet.springboot.grpc`); their implementing methods get an
   `exposes` link to an `operation` with technology `grpc`, in the
-  namespace of the application's name (`spring.application.name`).
+  namespace of the application's name (`spring.application.name`). Each
+  such class gets a gRPC service `component` that represents its exposing
+  methods (`SdmSdk.Grpc.services/4`).
 
   The name comes from the artifact's Spring configuration files
   (`application.properties`, `application.yml` and their profile
@@ -135,7 +137,7 @@ defmodule SdmLognetGrpc.Analyzer do
       uses ->
         case config(artifact, input.read, limits) do
           {:ok, values} ->
-            build(artifact, uses, values, by_id)
+            build(artifact, uses, values, by_id, input.links)
 
           {:error, reason} ->
             loc = %{"source" => artifact.source, "item" => "artifact"}
@@ -219,7 +221,7 @@ defmodule SdmLognetGrpc.Analyzer do
 
   ## Building
 
-  defp build(artifact, uses, values, by_id) do
+  defp build(artifact, uses, values, by_id, existing) do
     namespaces = server_namespaces(values, Values.profiles(values))
 
     found =
@@ -244,7 +246,10 @@ defmodule SdmLognetGrpc.Analyzer do
           not Map.has_key?(by_id, e.id),
           do: e
 
-    %{elements: elements, links: links, diagnostics: []}
+    all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
+    {services, represents} = SdmSdk.Grpc.services(artifact, links, all, existing)
+
+    %{elements: elements ++ services, links: links ++ represents, diagnostics: []}
   end
 
   # The namespaces of the application's own services, one per distinct

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A gRPC service `component` (`framework: "grpc"`, stereotype
+  `grpc_service`) for each class with methods registered with a server builder; it represents
+  the exposing methods, so it shows above the code on the gRPC level.
 - Analyzer `grpc_java`: reads the classes that protoc's grpc-java plugin
   generates (also from bundled libraries), marks generated code,
   implementations of services and calls of stubs with the gRPC methods
