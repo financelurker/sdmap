@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `call` node of a `control_flow` names the method the call resolves to,
+  as the `calls` link does, and may carry `dispatch: true` like that link.
 - "Following a chain" goes on from a `calls` link with `dispatch: true` to
   every method that overrides the called method.
 - The link type `overrides`: a method overrides or implements another

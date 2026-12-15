@@ -18,6 +18,12 @@ defmodule SdmWebmap.Activity do
       or setter, is data flow: an object node that is an input of the
       action after it (a read) or an output of the action before it (a
       write). Where there is no such action, it stays an `object` node.
+    * A call that may be dispatched (`dispatch: true`, see the
+      specification) to several methods with code (see
+      `SdmUml.Sequence.implementations/2`) is a `decision` on the call,
+      with one branch per method, guarded by the simple name of its class,
+      each a call of that method as above, joined by a `merge`. A call
+      that may reach only one method with code is a call of that method.
     * A `return` is no node: its path leads to the final node.
     * A lambda is a `lambda` action, with the key of its body's activity
       if that is a method of the bean.
@@ -63,6 +69,7 @@ defmodule SdmWebmap.Activity do
   @type env :: %{
           optional(:files) => %{String.t() => String.t()},
           optional(:contracts) => %{String.t() => [String.t()]},
+          optional(:implementations) => %{String.t() => [SdmSdk.Element.t()]},
           by_key: %{String.t() => SdmSdk.Element.t()},
           by_id: %{String.t() => SdmSdk.Element.t()},
           numbers: %{String.t() => non_neg_integer()},
@@ -207,6 +214,7 @@ defmodule SdmWebmap.Activity do
           uniq: true,
           do: {f, t, guard(e)}
 
+    {nodes, edges, flow} = branch(nodes, edges, flow)
     graph = %{nodes: nodes, edges: edges, ins: %{}, outs: %{}, attached: %{}}
     original = graph
     graph = detach(graph)
@@ -295,7 +303,7 @@ defmodule SdmWebmap.Activity do
 
     case target && accessor(target, env) do
       {dir, field} -> {:object, dir, field}
-      _ -> call(target, key, line(n), env, own)
+      _ -> dispatch(n["dispatch"] == true, target, key, line(n), env, own)
     end
   end
 
@@ -375,6 +383,26 @@ defmodule SdmWebmap.Activity do
         shown_call(target, n, line, env, own)
     end
   end
+
+  # A call that may be dispatched to several methods with code: a
+  # decision with a call of each (see `branch/3`).
+  defp dispatch(true, %SdmSdk.Element{} = target, key, line, env, own) do
+    case env |> Map.get(:implementations, %{}) |> Map.get(target.id) do
+      [method] ->
+        call(method, method.key, line, env, own)
+
+      [_, _ | _] = methods ->
+        branches = for m <- methods, do: {class_label(m, env), call(m, m.key, line, env, own)}
+        {:dispatch, line, call_label(key, target, env), branches}
+
+      _ ->
+        call(target, key, line, env, own)
+    end
+  end
+
+  defp dispatch(_dispatch?, target, key, line, env, own), do: call(target, key, line, env, own)
+
+  defp class_label(method, env), do: simple(owner_key(method, env) || method.key)
 
   defp shown_call(target, n, line, env, own) do
     bean = bean_of(target, env)
@@ -504,6 +532,50 @@ defmodule SdmWebmap.Activity do
     names = for({:name, name} <- found, do: name) ++ resources
     walk(next, env, own, depth - 1, MapSet.union(seen, MapSet.new(next)), acc ++ names)
   end
+
+  # ---- Dispatch ----
+
+  # Turns each dispatched call into a decision with one branch per method
+  # it may reach, joined by a merge after them: new nodes after the last
+  # one, the edges out of the call leaving the merge, and the new nodes in
+  # every region the call is in.
+  defp branch(nodes, edges, flow) do
+    nodes
+    |> Enum.filter(fn {_i, n} -> elem(n, 0) == :dispatch end)
+    |> Enum.sort()
+    |> Enum.reduce({nodes, edges, flow}, fn {i, {:dispatch, line, label, branches}},
+                                            {nodes, edges, flow} ->
+      first = (nodes |> Map.keys() |> Enum.max()) + 1
+      merge = first + length(branches)
+      numbered = Enum.with_index(branches, first)
+
+      nodes =
+        Enum.reduce(numbered, Map.put(nodes, i, {:decision, line, label}), fn {{_, n}, j}, acc ->
+          Map.put(acc, j, n)
+        end)
+        |> Map.put(merge, {:merge})
+
+      edges =
+        Enum.map(edges, fn
+          {^i, t, g} -> {merge, t, g}
+          edge -> edge
+        end) ++
+          Enum.flat_map(numbered, fn {{guard, _}, j} -> [{i, j, guard}, {j, merge, nil}] end)
+
+      added = Enum.map(numbered, &elem(&1, 1)) ++ [merge]
+      {nodes, edges, Map.update(flow, "regions", [], &add_to_regions(&1, i, added))}
+    end)
+  end
+
+  defp add_to_regions(regions, i, added) when is_list(regions),
+    do: Enum.map(regions, &add_to_region(&1, i, added))
+
+  defp add_to_regions(regions, _i, _added), do: regions
+
+  defp add_to_region(%{"nodes" => nodes} = region, i, added) when is_list(nodes),
+    do: if(i in nodes, do: %{region | "nodes" => nodes ++ added}, else: region)
+
+  defp add_to_region(region, _i, _added), do: region
 
   # ---- Object nodes and returns ----
 

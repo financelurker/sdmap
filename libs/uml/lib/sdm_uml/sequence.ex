@@ -128,6 +128,24 @@ defmodule SdmUml.Sequence do
   """
   @spec dispatches([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: dispatches()
   def dispatches(elements, links) do
+    implementations = implementations(elements, links)
+
+    for l <- links,
+        l.type == "calls" and Map.get(l.attributes, "dispatch") == true,
+        methods = implementations[l.to],
+        methods != nil,
+        into: %{},
+        do: {{l.from, l.to}, methods}
+  end
+
+  @doc """
+  For each method that other methods override: the methods with code that
+  a call of it marked `dispatch: true` may reach, as in `dispatches/2`, by
+  the method's id.
+  """
+  @spec implementations([SdmSdk.Element.t()], [SdmSdk.Link.t()]) ::
+          %{String.t() => [SdmSdk.Element.t()]}
+  def implementations(elements, links) do
     by_id = Map.new(elements, &{&1.id, &1})
 
     overriders =
@@ -138,21 +156,19 @@ defmodule SdmUml.Sequence do
         acc -> Map.update(acc, l.to, [l.from], &[l.from | &1])
       end
 
-    for l <- links,
-        l.type == "calls" and Map.get(l.attributes, "dispatch") == true,
-        called = by_id[l.to],
-        called != nil,
-        below = l.to |> overriding(overriders, %{l.to => true}) |> Map.delete(l.to),
-        below != %{},
-        into: %{} do
+    for {id, _} <- overriders, into: %{} do
+      called = by_id[id]
+
       others =
-        below
+        id
+        |> overriding(overriders, %{id => true})
+        |> Map.delete(id)
         |> Map.keys()
         |> Enum.map(&by_id[&1])
         |> Enum.reject(&abstract?/1)
         |> Enum.sort_by(&{&1.key, &1.id})
 
-      {{l.from, l.to}, if(abstract?(called), do: others, else: [called | others])}
+      {id, if(abstract?(called), do: others, else: [called | others])}
     end
   end
 

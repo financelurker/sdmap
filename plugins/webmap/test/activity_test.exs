@@ -122,6 +122,90 @@ defmodule SdmWebmap.ActivityTest do
     assert a["edges"] == [[0, 1, nil], [1, 2, nil], [2, 3, nil], [3, 4, nil], [4, 5, nil]]
   end
 
+  # env() with an interface Api (20) whose run() (21) Repo (22, a bean's)
+  # and Item (23, no bean) implement.
+  defp dispatch_env do
+    env = env()
+    repo = env.by_key["com.x.Repo"]
+    item = env.by_key["com.x.Item"]
+
+    api =
+      Element.new("class", "s", "com.x.Api", name: "Api", attributes: %{"kind" => "interface"})
+
+    m = fn class, name, attributes ->
+      Element.new("method", "s", class.key <> "#" <> name <> "()V",
+        name: name <> "()",
+        parent: class.id,
+        attributes: attributes
+      )
+    end
+
+    api_run = m.(api, "run", %{"access" => ["public", "abstract"]})
+    repo_run = m.(repo, "run", %{})
+    item_run = m.(item, "run", %{})
+    added = [{api, 20}, {api_run, 21}, {repo_run, 22}, {item_run, 23}]
+
+    %{
+      env
+      | by_key: Map.merge(env.by_key, Map.new(added, fn {e, _} -> {e.key, e} end)),
+        by_id: Map.merge(env.by_id, Map.new(added, fn {e, _} -> {e.id, e} end)),
+        numbers: Map.merge(env.numbers, Map.new(added, fn {e, n} -> {e.id, n} end)),
+        ids: Map.merge(env.ids, Map.new(added, fn {e, n} -> {n, e.id} end))
+    }
+    |> Map.put(:implementations, %{api_run.id => [item_run, repo_run]})
+  end
+
+  test "a dispatched call is a decision with a branch per implementation" do
+    dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
+    flow = straight([dispatched, call("java.util.List#clear()V", 8)])
+    flow = %{flow | "regions" => [%{"nodes" => [1], "handler" => 2, "exception" => "any"}]}
+    a = Activity.build(method(flow), dispatch_env(), 10)
+
+    assert a["nodes"] == [
+             ["initial", nil, nil, nil, [], [], nil],
+             ["decision", 7, "Api.run()", nil, [], [], false],
+             [
+               "internal",
+               8,
+               nil,
+               nil,
+               [],
+               [],
+               [["List.clear()"], [], [["List.clear()", nil, []]]]
+             ],
+             ["final", nil, nil, nil, [], [], nil],
+             ["internal", 7, nil, nil, [], [], [["Item.run()"], [], [["Item.run()", nil, []]]]],
+             ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]],
+             ["merge", nil, nil, nil, [], [], nil]
+           ]
+
+    assert a["edges"] == [
+             [0, 1, nil],
+             [1, 4, "Item"],
+             [1, 5, "Repo"],
+             [2, 3, nil],
+             [4, 6, nil],
+             [5, 6, nil],
+             [6, 2, nil]
+           ]
+
+    # The branches stay in the region of the call.
+    assert [[[1, 4, 5, 6], 2, "any"]] = a["regions"]
+
+    # Without dispatch, the call stays a call of the interface method.
+    plain = Activity.build(method(straight([call("com.x.Api#run()V", 7)])), dispatch_env(), 10)
+    assert ["internal", 7, nil, nil, [], [], [["Api.run()"], [], _]] = Enum.at(plain["nodes"], 1)
+  end
+
+  test "a dispatched call with one implementation calls it" do
+    env = dispatch_env()
+    [_item, repo_run] = env.implementations |> Map.values() |> hd()
+    env = %{env | implementations: Map.new(env.implementations, fn {k, _} -> {k, [repo_run]} end)}
+    dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
+    a = Activity.build(method(straight([dispatched])), env, 10)
+    assert Enum.at(a["nodes"], 1) == ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]]
+  end
+
   test "a branch keeps internal steps apart" do
     flow = %{
       "nodes" => [
