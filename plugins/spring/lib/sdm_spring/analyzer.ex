@@ -68,6 +68,10 @@ defmodule SdmSpring.Analyzer do
       and Spring JDBC to the tables (`dataset`) and stored routines
       (`operation`, technology `sql`) of the map, with an `operation` for a
       routine the map does not know (see `SdmSpring.Data`)
+    * `operation` (technology `grpc`) for each gRPC method that a Spring
+      gRPC service exposes or a Spring gRPC client requests (see
+      `SdmSpring.Grpc`), with `exposes` and `requests` links, unless the
+      `grpc_java` analyzer already linked the method to it
 
   Contracts (`operation`, `channel`, `dataset`, `trigger`) carry the
   attribute `contract` of the specification (`SdmSpec.Contract`); an
@@ -123,6 +127,7 @@ defmodule SdmSpring.Analyzer do
     Clients,
     Data,
     Environment,
+    Grpc,
     HttpClients,
     Java,
     JaxRs,
@@ -172,11 +177,12 @@ defmodule SdmSpring.Analyzer do
   def requires, do: ["jar"]
 
   @doc """
-  Runs after `flyway` and `jpa`, if they run: a table that they found is
-  enriched, not created again.
+  Runs after `flyway`, `jpa` and `grpc_java`, if they run: a table that
+  they found is enriched, not created again, and gRPC services and
+  clients build on what `grpc_java` recorded.
   """
   @impl true
-  def runs_after, do: ["flyway", "jpa"]
+  def runs_after, do: ["flyway", "jpa", "grpc_java"]
 
   @doc """
   Applies if the `jar` analyzer found Spring: an artifact with a Spring Boot
@@ -334,6 +340,7 @@ defmodule SdmSpring.Analyzer do
       Environment.contracts(java, environment, values, Map.new(properties, &{&1.key, &1}))
 
     data = Data.analyze(java, classes, tables, archive.links, &class_bytes(archive, &1))
+    {grpc_elements, grpc_links} = grpc(java, classes, values, archive)
 
     %{
       elements:
@@ -341,12 +348,19 @@ defmodule SdmSpring.Analyzer do
           resources ++
           tables ++
           merge_contracts(Enum.map(endpoints, &elem(&1, 0)) ++ remotes) ++
-          jobs ++ properties ++ components ++ channels ++ sources ++ data.elements,
+          jobs ++
+          properties ++
+          components ++
+          channels ++
+          sources ++
+          data.elements ++
+          grpc_elements,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++
           config_links ++
-          injects ++ renders ++ represents ++ listens ++ requests ++ source_links ++ data.links,
+          injects ++
+          renders ++ represents ++ listens ++ requests ++ source_links ++ data.links ++ grpc_links,
       enrichments:
         enrichments(java, classes, endpoints, requests) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),
@@ -926,6 +940,91 @@ defmodule SdmSpring.Analyzer do
       [_, ipv6] -> String.downcase(ipv6)
       nil -> hostport |> String.split(":") |> hd() |> String.downcase()
     end
+  end
+
+  ## gRPC
+
+  # The gRPC operations that Spring gRPC services expose and its clients
+  # request (see `SdmSpring.Grpc`): one per distinct namespace and gRPC
+  # method over the profiles. An operation that an earlier analyzer
+  # already created is linked, not created again.
+  defp grpc(java, classes, values, archive) do
+    uses = Grpc.uses(java, classes, &class_bytes(archive, &1), archive.links)
+    servers = if uses == [], do: [], else: grpc_servers(values)
+
+    found =
+      for use <- uses,
+          {namespace, from} <- grpc_namespaces(use, values, servers),
+          uniq: true,
+          do: %{key: {namespace, use.rpc["address"]}, use: use, from: from}
+
+    groups = found |> Enum.group_by(& &1.key) |> Enum.sort()
+
+    elements =
+      for {{namespace, address}, [first | _] = group} <- groups,
+          into: %{},
+          do: {{namespace, address}, grpc_operation(java, namespace, address, first.use, group)}
+
+    links =
+      for {key, group} <- groups,
+          {_, [u | _] = same} <-
+            group |> Enum.group_by(&{&1.use.link, &1.use.method.id}) |> Enum.sort(),
+          do:
+            Link.new(
+              u.use.link,
+              u.use.method.id,
+              elements[key].id,
+              use_attributes(Enum.all?(same, & &1.use.heuristic), [])
+            )
+
+    new =
+      for {_, e} <- Enum.sort_by(elements, &elem(&1, 0)),
+          not Map.has_key?(java.by_id, e.id),
+          do: e
+
+    {new, links}
+  end
+
+  # The namespaces of the application's own services, one per distinct
+  # namespace over the profiles, with where they came from.
+  defp grpc_servers(values) do
+    values
+    |> deployments()
+    |> Enum.group_by(& &1.namespace, & &1.resolved_from)
+    |> Enum.map(fn {namespace, froms} ->
+      {namespace, froms |> List.flatten() |> Enum.filter(&(&1["part"] == "namespace"))}
+    end)
+    |> Enum.sort_by(&(elem(&1, 0) || ""))
+  end
+
+  defp grpc_namespaces(%{channel: nil}, _values, servers), do: servers
+
+  defp grpc_namespaces(%{channel: channel}, values, _servers) do
+    for profile <- ConfigValues.profiles(values), uniq: true do
+      {namespace, sources} = Grpc.channel_namespace(values, profile, channel)
+      {namespace, resolved_from("namespace", sources)}
+    end
+  end
+
+  defp grpc_operation(java, namespace, address, use, group) do
+    [service, method] = String.split(address, "/", parts: 2)
+
+    Element.new("operation", java.artifact.source, Contract.key("grpc", namespace, address),
+      name: address,
+      parent: java.artifact.id,
+      layers: ["grpc"],
+      attributes:
+        compact(%{
+          "contract" => Contract.attribute("call", "grpc", namespace, address),
+          "resolved_from" => group |> Enum.flat_map(& &1.from) |> sorted_resolved_from(),
+          "grpc" =>
+            compact(%{
+              "service" => service,
+              "method" => method,
+              "streaming" => use.rpc["streaming"]
+            })
+        })
+    )
   end
 
   ## Remote endpoints

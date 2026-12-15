@@ -14,6 +14,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
   doctest SdmGrpcJava
 
   @golden Path.expand("golden/grpc-app.jsonl", __DIR__)
+  @spring_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -71,6 +72,24 @@ defmodule SdmGrpcJava.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  test "matches the golden file for the Spring gRPC app" do
+    actual = canonical(analyze(input(spring_app(), spring_elements())))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@spring_golden, actual)
+
+    assert actual == File.read!(@spring_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "links in a Spring gRPC app only what plain grpc-java code sets up" do
+    c = analyze(input(spring_app(), spring_elements()))
+    keys = Map.new(spring_elements() ++ c.elements, &{&1.id, &1.key})
+
+    assert for(l <- c.links, do: {keys[l.from], l.type, keys[l.to]}) == [
+             {"org.sdm.sgrpc.LegacyServer$LegacyGreeter#streamGreetings(Lorg/sdm/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
+              "exposes", "grpc - sdm.greeter.v1.Greeter/StreamGreetings"}
+           ]
+  end
+
   test "applies to an artifact with grpc-java or generated gRPC classes" do
     assert Analyzer.applies?(input())
 
@@ -117,7 +136,11 @@ defmodule SdmGrpcJava.AnalyzerTest do
     key = "org.sdm.grpc.app.FactoryClient#greet(Ljava/lang/String;)Ljava/lang/Object;"
 
     assert enrichment(c, key).attributes["grpc"]["requests"] == [
-             %{"address" => "sdm.greeter.v1.Greeter/SayHello", "streaming" => "unary"}
+             %{
+               "address" => "sdm.greeter.v1.Greeter/SayHello",
+               "streaming" => "unary",
+               "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub"
+             }
            ]
 
     refute Enum.any?(keys(c), fn {from, _, _} -> from == key end)
@@ -169,8 +192,16 @@ defmodule SdmGrpcJava.AnalyzerTest do
     key = "org.sdm.grpc.app.GreeterClient#greet(Ljava/lang/String;)Ljava/lang/String;"
 
     assert enrichment(c, key).attributes["grpc"]["requests"] == [
-             %{"address" => "sdm.greeter.v1.Greeter/SayHello", "streaming" => "unary"},
-             %{"address" => "sdm.greeter.v1.Greeter/StreamGreetings", "streaming" => "server"}
+             %{
+               "address" => "sdm.greeter.v1.Greeter/SayHello",
+               "streaming" => "unary",
+               "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterBlockingStub"
+             },
+             %{
+               "address" => "sdm.greeter.v1.Greeter/StreamGreetings",
+               "streaming" => "server",
+               "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterBlockingStub"
+             }
            ]
 
     refute Enum.any?(keys(c), fn {from, _, _} -> from == key end)

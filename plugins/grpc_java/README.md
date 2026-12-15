@@ -42,7 +42,7 @@ grpc-java 1.14 (without `@RpcMethod`) is not recognized.
 | Attribute `grpc` (`role`: `descriptor`, `stub`, `service`; `address`, `streaming`) | Their methods that stand for a gRPC method |
 | Layer `grpc`, attribute `grpc` (`implements`) | Classes that extend `…ImplBase` or implement `AsyncService`, directly or through other classes |
 | Layer `grpc`, attribute `grpc` (`role: "implementation"`, `address`, `streaming`) | Their methods that override a method of the service base |
-| Attribute `grpc` (`requests`) | Methods that call stub methods |
+| Attribute `grpc` (`requests`: `address`, `streaming`, `stub`) | Methods that call stub methods |
 | Attribute `grpc` (`services`) | Bundled libraries that hold generated classes |
 | `operation` (technology `grpc`, namespace `null`), `exposes` (heuristic) | Implementations in a class whose constructor is called before `addService` on a server builder in the same method, or in a super class of one |
 | `operation` (technology `grpc`), `requests` (heuristic) | Calls of stubs that a class builds with `newStub`/`newBlockingStub`/`newBlockingV2Stub`/`newFutureStub`, if that class also passes a constant target to a channel builder (`ManagedChannelBuilder`, `NettyChannelBuilder`, `OkHttpChannelBuilder`: `forTarget`, `forAddress`; `Grpc.newChannelBuilder…`); the namespace is the target's host, `lines` the source lines of the stub calls |
