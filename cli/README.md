@@ -210,6 +210,18 @@ that serve it or listen on it (asynchronous for messages), also in another
 source of the map. An unknown entry lists the entry points there are. The
 same snapshot, configuration, entry and options give the same text.
 
+`--view NAME` picks the view, as for `query`; without it, the first view.
+In a view with abstractions (the default `augmented` of a map with Spring
+beans), the diagram draws the chain of `query chain` in that view: the
+beans and the channels, tables and outside services they use are the
+lifelines, the uses of contracts are the messages (a request answered by
+the bean that serves it, a message through its channel to each listener),
+a use under a condition stands in `opt` (or with its opposite in `alt`),
+and the calls that reach no contract are notes over the bean. There,
+`--depth` is how many contracts the diagram follows further. In a view
+without abstractions (`--view code`), the diagram shows every call as
+above.
+
 `map-server` keeps the map of one configuration in memory, so that `query`
 and `diagram sequence` answer in milliseconds instead of reading the map
 cache for each call (on a map of 253,539 elements: 7 to 60 ms for most

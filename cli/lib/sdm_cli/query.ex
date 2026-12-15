@@ -438,7 +438,8 @@ defmodule SdmCli.Query do
       "condition" => condition_json(step.condition),
       "after" => step.after,
       "then" => step.then && step.then.id,
-      "end" => step.end
+      "end" => step.end,
+      "calls" => step.calls
     }
   end
 

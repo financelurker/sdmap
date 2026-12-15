@@ -6,6 +6,12 @@ defmodule SdmCli.Diagram do
   `sdm diagram sequence ENTRY`: the Mermaid sequence diagram of an entry
   point or a method, from the built map.
 
+  `--view NAME` picks the view, as for `sdm query`; without it, the first
+  one. In a view with abstractions (the default `augmented` of a map with
+  Spring beans), the diagram shows the chain from contract to contract
+  (`SdmCli.Diagram.Abstract`); in a view without (`code`), every call
+  (`SdmUml.Sequence`).
+
   Without the map server, the map comes from the map cache, or is built if
   the cache does not have it (as `sdm build` would, without outputs). With
   a running map server, it comes from the server's index, and only the
@@ -13,6 +19,8 @@ defmodule SdmCli.Diagram do
   diagram is the same.
   """
 
+  alias SdmCli.Diagram.Abstract
+  alias SdmCore.Query
   alias SdmCore.Query.Index
   alias SdmUml.Sequence
 
@@ -21,7 +29,10 @@ defmodule SdmCli.Diagram do
   diagnostics of the analysis, whether the map is stale, the starts of an
   entry (`{:ok, starts}`, or an error message) and, for these starts and a
   depth, `{by_id, calls, crossings}` as `SdmUml.Sequence.mermaid/5` takes
-  them; or why there is no map.
+  them, and for a view name (or `nil`) what the abstract diagram needs:
+  `nil` for a view without abstractions, else the whole map (as for
+  `SdmCore.Query.chain/4`) and the element that shows an element in the
+  view; or why there is no map.
   """
   @type source ::
           (-> {:ok,
@@ -29,9 +40,17 @@ defmodule SdmCli.Diagram do
                  diagnostics: [SdmSdk.Diagnostic.t()],
                  stale: boolean(),
                  starts: (String.t() -> {:ok, [Sequence.entry()]} | {:error, String.t()}),
-                 graph: ([Sequence.entry()], pos_integer() -> {map(), map(), map(), map()})
+                 graph: ([Sequence.entry()], pos_integer() -> {map(), map(), map(), map()}),
+                 abstract: (String.t() | nil -> {:ok, abstract() | nil} | {:error, String.t()})
                }}
               | {:error, [SdmSdk.Diagnostic.t()]})
+
+  @typedoc "The whole map and the element that shows an element in the view."
+  @type abstract :: %{
+          elements: SdmCore.Query.map_data(),
+          links: [SdmSdk.Link.t()],
+          owner: (String.t() -> SdmSdk.Element.t() | nil)
+        }
 
   @uses ~w(requests publishes)
   @offers ~w(exposes listens)
@@ -43,7 +62,7 @@ defmodule SdmCli.Diagram do
     cache = [cache: not Keyword.get(opts, :no_cache, false)]
 
     fn ->
-      with {:ok, _config, built} <- SdmCore.build_map(config_path, plugins, cache) do
+      with {:ok, config, built} <- SdmCore.build_map(config_path, plugins, cache) do
         %{elements: elements, links: links} = built
 
         {:ok,
@@ -60,7 +79,28 @@ defmodule SdmCli.Diagram do
            graph: fn _starts, _depth ->
              {Map.new(elements, &{&1.id, &1}), Sequence.calls(links),
               Sequence.crossings(elements, links), Sequence.dispatches(elements, links)}
-           end
+           end,
+           abstract: &direct_abstract(config, elements, links, &1)
+         }}
+      end
+    end
+  end
+
+  defp direct_abstract(config, elements, links, view_name) do
+    views = SdmCore.Build.views(config.views, elements, links)
+
+    with {:ok, view} <- SdmCli.View.select(views, view_name) do
+      if view.abstractions == [] do
+        {:ok, nil}
+      else
+        {shown, _links, shadows} = SdmCli.View.project_with_shadows(elements, links, view)
+        by_id = Map.new(shown, &{&1.id, &1})
+
+        {:ok,
+         %{
+           elements: elements,
+           links: links,
+           owner: &Map.get(by_id, Map.get(shadows, &1, &1))
          }}
       end
     end
@@ -95,8 +135,25 @@ defmodule SdmCli.Diagram do
              |> Enum.sort_by(& &1.id)
            end)
          end,
-         graph: &reachable(index, &1, &2)
+         graph: &reachable(index, &1, &2),
+         abstract: &served_abstract(loaded, &1)
        }}
+    end
+  end
+
+  defp served_abstract(loaded, view_name) do
+    with {:ok, view} <- SdmCli.View.select(Enum.map(loaded.views, & &1.view), view_name) do
+      %{index: index, shadows: shadows} = Enum.find(loaded.views, &(&1.view == view))
+
+      if view.abstractions == [],
+        do: {:ok, nil},
+        else:
+          {:ok,
+           %{
+             elements: loaded.index,
+             links: [],
+             owner: &Index.element(index, Map.get(shadows, &1, &1))
+           }}
     end
   end
 
@@ -199,7 +256,11 @@ defmodule SdmCli.Diagram do
   def execute(entry, opts, source) do
     case source.() do
       {:ok, found} ->
-        draw(found, entry, Keyword.get(opts, :depth, 1))
+        case found.abstract.(Keyword.get(opts, :view)) do
+          {:ok, nil} -> draw(found, entry, Keyword.get(opts, :depth, 1))
+          {:ok, abstract} -> draw_abstract(found, abstract, entry, Keyword.get(opts, :depth, 1))
+          {:error, message} -> {2, [], ["error: ", message, "\n"]}
+        end
 
       {:error, diagnostics} when is_list(diagnostics) ->
         {2, [], Enum.map(diagnostics, &[SdmCli.format(&1), "\n"])}
@@ -224,6 +285,37 @@ defmodule SdmCli.Diagram do
 
       {:error, message} ->
         {2, [], [diagnostics, stale, "error: ", message, "\n"]}
+    end
+  end
+
+  # The chain of `sdm query chain` in the view, drawn: `depth` counts the
+  # contracts crossed, so the chain goes two steps (a use and what offers
+  # it) further for each.
+  defp draw_abstract(found, abstract, entry, depth) do
+    diagnostics = Enum.map(found.diagnostics, &[SdmCli.format(&1), "\n"])
+    stale = SdmCli.Query.stale_warning(found.stale)
+    opts = [depth: 2 * depth + 2, limit: Sequence.max_messages(), abstract: abstract.owner]
+
+    case Query.chain(abstract.elements, abstract.links, entry, opts) do
+      {:ok, start, page} ->
+        shown = abstract.owner.(start.id) || start
+        out = Abstract.mermaid(start, shown, page.items, page.total)
+        code = if Enum.any?(found.diagnostics, &(&1.severity == :error)), do: 1, else: 0
+        {code, out, [diagnostics, stale]}
+
+      {:error, {:not_found, ref}} ->
+        message =
+          case found.starts.(entry) do
+            {:error, message} -> message
+            {:ok, _} -> "no element #{inspect(ref)} in the map"
+          end
+
+        {2, [], [diagnostics, stale, "error: ", message, "\n"]}
+
+      {:error, {:ambiguous, ref, candidates}} ->
+        names = Enum.map_join(candidates, "", &"  #{&1.type} #{SdmCli.Query.text(&1.key)}\n")
+
+        {2, [], [diagnostics, stale, "error: #{inspect(ref)} names several elements:\n", names]}
     end
   end
 

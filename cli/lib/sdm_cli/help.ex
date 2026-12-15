@@ -166,10 +166,17 @@ defmodule SdmCli.Help do
           "it prints the Mermaid sequence diagram of one entry point to standard output.",
         "`ENTRY` is the name, key or id of an entry element (such as an endpoint or a " <>
           "scheduled job) or the key or id of a method. If an entry element is served by " <>
-          "several methods, their diagrams follow each other, separated by an empty line."
+          "several methods, their diagrams follow each other, separated by an empty line.",
+        "In a view with abstractions (the default `augmented` of a map with Spring beans), " <>
+          "the diagram shows the beans and the contracts they use, from contract to " <>
+          "contract, with `opt` and `alt` for the conditions of each use and notes for the " <>
+          "calls in between. In a view without (`code`), it shows every call."
       ],
       options: [
-        {"--depth N", "How many levels of calls to show, 1 to 20 (default: 1)"},
+        {"--depth N",
+         "How many levels of calls to show, 1 to 20 (default: 1); in a view with " <>
+           "abstractions, how many contracts to follow further"},
+        {"--view NAME", "The view of the map, as in the web map (default: the first view)"},
         @config,
         @verbose,
         @no_cache,

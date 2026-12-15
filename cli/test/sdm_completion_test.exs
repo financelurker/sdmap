@@ -81,7 +81,8 @@ defmodule SdmCompletionTest do
              "--depth",
              "--help",
              "--no-cache",
-             "--verbose"
+             "--verbose",
+             "--view"
            ]
   end
 

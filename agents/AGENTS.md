@@ -22,7 +22,7 @@ involved.
   stand in for their classes and methods. Add `--view code` for classes,
   methods and the calls between them. Both show only public and protected code.
 - `sdm query chain <element>`: what happens from there on, across HTTP and messaging contracts
-- `sdm diagram sequence "<endpoint>" --depth 3`: call flow as Mermaid
+- `sdm diagram sequence "<endpoint>" --depth 3`: beans and the contracts they use as Mermaid (`--view code`: every call)
 - Add `--format json` when you need ids or attributes.
 
 The map describes the last built artifact, not uncommitted edits. If a

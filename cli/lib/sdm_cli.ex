@@ -192,7 +192,8 @@ defmodule SdmCli do
       config: :string,
       verbose: :boolean,
       depth: :integer,
-      no_cache: :boolean
+      no_cache: :boolean,
+      view: :string
     ]
 
   def strict("diagnose"),

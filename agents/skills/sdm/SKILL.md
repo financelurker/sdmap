@@ -44,7 +44,7 @@ sdm query find TERM [--type T]...         # elements whose key or name contains 
 sdm query show ELEMENT                    # attributes, parents, link counts
 sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth 1-5]
 sdm query chain ELEMENT [--depth 1-20]     # calls, then across HTTP/Kafka contracts to the other side
-sdm diagram sequence "GET /owners/{id}" --depth 3   # call flow as Mermaid
+sdm diagram sequence "GET /owners/{id}" --depth 3   # beans and contracts as Mermaid; --view code: every call
 ```
 
 Common options: `--format json` (ids, all attributes), `--limit N`

@@ -1,0 +1,225 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCli.Diagram.AbstractTest do
+  use ExUnit.Case, async: true
+
+  alias SdmCli.Diagram.Abstract
+  alias SdmCore.Query
+  alias SdmSdk.{Element, Link}
+
+  defp contract(type, concept, technology, namespace, address, source) do
+    Element.new(type, source, SdmSpec.Contract.key(technology, namespace, address),
+      name: address,
+      attributes: %{
+        "contract" => SdmSpec.Contract.attribute(concept, technology, namespace, address)
+      }
+    )
+  end
+
+  defp edge(from, to, guard \\ nil),
+    do:
+      if(guard,
+        do: %{"from" => from, "to" => to, "guard" => guard},
+        else: %{"from" => from, "to" => to}
+      )
+
+  defp call(method, line), do: %{"kind" => "call", "method" => method, "line" => line}
+
+  defp straight(calls) do
+    nodes = [%{"kind" => "initial"}] ++ calls ++ [%{"kind" => "final"}]
+    %{"nodes" => nodes, "edges" => for(i <- 0..(length(nodes) - 2), do: edge(i, i + 1))}
+  end
+
+  defp method(source, key, name, flow, parent \\ nil),
+    do:
+      Element.new("method", source, key,
+        name: name,
+        parent: parent,
+        attributes: %{"control_flow" => flow}
+      )
+
+  # The shop's controller validates, asks the inventory for stock, then
+  # publishes the order if it is in stock and answers with a conflict if
+  # not; the inventory's listener writes the order and requests shipping
+  # under a condition it cannot name. The inventory reads its table to
+  # answer, which the chain does not follow (`reads` has the role `in`).
+  defp shop do
+    controller = Element.new("class", "shop", "shop.OrderController", name: "OrderController")
+    bean = Element.new("component", "shop", "shop.OrderController", name: "OrderController")
+
+    place_flow = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        call("shop.OrderController#validate()V", 10),
+        call("shop.Stock#get()I", 11),
+        %{"kind" => "decision", "condition" => "inStock()", "line" => 12},
+        call("kafka.Template#send()V", 13),
+        call("shop.OrderController#conflict()V", 15),
+        %{"kind" => "merge"},
+        %{"kind" => "final"}
+      ],
+      "edges" => [
+        edge(0, 1),
+        edge(1, 2),
+        edge(2, 3),
+        edge(3, 4, "true"),
+        edge(3, 5, "false"),
+        edge(4, 6),
+        edge(5, 6),
+        edge(6, 7)
+      ]
+    }
+
+    place = method("shop", "shop.OrderController#place()V", "place()", place_flow, controller.id)
+
+    validate =
+      method(
+        "shop",
+        "shop.OrderController#validate()V",
+        "validate()",
+        straight([]),
+        controller.id
+      )
+
+    conflict =
+      method(
+        "shop",
+        "shop.OrderController#conflict()V",
+        "conflict()",
+        straight([]),
+        controller.id
+      )
+
+    stock = method("shop", "shop.Stock#get()I", "get()", straight([call("http.Rest#get()V", 30)]))
+
+    orders = contract("operation", "call", "http", "shop", "POST /orders", "shop")
+    get_stock = contract("operation", "call", "http", "inventory", "GET /stock", "shop")
+    topic = contract("channel", "message", "kafka", nil, "orders", "shop")
+
+    inventory =
+      Element.new("component", "inventory", "inv.StockController", name: "StockController")
+
+    serve = method("inventory", "inv.StockController#get()I", "get()", straight([]))
+    served = contract("operation", "call", "http", "inventory", "GET /stock", "inventory")
+    table = contract("dataset", "data", "sql", nil, "stock", "inventory")
+
+    listener_bean =
+      Element.new("component", "inventory", "inv.OrderListener", name: "OrderListener")
+
+    on_flow = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        call("inv.Repo#save()V", 20),
+        %{"kind" => "decision", "computed" => true, "line" => 21},
+        call("http.Rest#post()V", 22),
+        %{"kind" => "merge"},
+        %{"kind" => "final"}
+      ],
+      "edges" => [
+        edge(0, 1),
+        edge(1, 2),
+        edge(2, 3, "true"),
+        edge(2, 4, "false"),
+        edge(3, 4),
+        edge(4, 5)
+      ]
+    }
+
+    on = method("inventory", "inv.OrderListener#on()V", "on()", on_flow)
+    save = method("inventory", "inv.Repo#save()V", "save()", straight([]))
+    heard = contract("channel", "message", "kafka", nil, "orders", "inventory")
+    shipping = contract("operation", "call", "http", "shipping", "POST /shipments", "inventory")
+
+    links = [
+      Link.new("represents", bean.id, controller.id),
+      Link.new("exposes", place.id, orders.id),
+      Link.new("calls", place.id, validate.id, %{"order" => 0}),
+      Link.new("calls", place.id, stock.id, %{"order" => 1}),
+      Link.new("calls", place.id, conflict.id, %{"order" => 2}),
+      Link.new("publishes", place.id, topic.id, %{"lines" => [13]}),
+      Link.new("requests", stock.id, get_stock.id, %{"lines" => [30]}),
+      Link.new("exposes", serve.id, served.id),
+      Link.new("reads", serve.id, table.id),
+      Link.new("listens", on.id, heard.id),
+      Link.new("calls", on.id, save.id, %{"order" => 0}),
+      Link.new("writes", save.id, table.id),
+      Link.new("requests", on.id, shipping.id, %{"lines" => [22]})
+    ]
+
+    elements = [
+      controller,
+      bean,
+      place,
+      validate,
+      conflict,
+      stock,
+      orders,
+      get_stock,
+      topic,
+      inventory,
+      serve,
+      served,
+      table,
+      listener_bean,
+      on,
+      save,
+      heard,
+      shipping
+    ]
+
+    shown = %{
+      controller.id => bean,
+      place.id => bean,
+      validate.id => bean,
+      conflict.id => bean,
+      serve.id => inventory,
+      on.id => listener_bean
+    }
+
+    {elements, links, &Map.get(shown, &1)}
+  end
+
+  defp diagram(elements, links, owner) do
+    {:ok, start, page} = Query.chain(elements, links, "http shop POST /orders", abstract: owner)
+    Abstract.mermaid(start, owner.(start.id) || start, page.items, page.total)
+  end
+
+  test "draws the chain from contract to contract, with conditions and notes" do
+    {elements, links, owner} = shop()
+
+    assert diagram(elements, links, owner) == """
+           sequenceDiagram
+             actor p0 as Caller
+             participant p1 as OrderController
+             participant p2 as StockController
+             participant p3 as orders #40;kafka#41;
+             participant p4 as OrderListener
+             participant p5 as stock #40;sql#41;
+             participant p6 as shipping #40;outside the map#41;
+             p0->>p1: POST /orders
+             Note over p1: OrderController.validate#40;#41;
+             p1->>p2: GET /stock
+             p2-->>p1: \s
+             opt if inStock#40;#41;
+               p1-)p3: publish
+               p3-)p4: message
+               p4->>p5: write
+               opt if the condition on line 21 holds
+                 p4->>p6: POST /shipments
+               end
+             end
+             Note over p1: OrderController.conflict#40;#41;
+           """
+  end
+
+  test "the diagram does not depend on the order of elements and links" do
+    {elements, links, owner} = shop()
+    expected = diagram(elements, links, owner)
+
+    for seed <- 1..20 do
+      :rand.seed(:exsss, {seed, 7, 11})
+      assert diagram(Enum.shuffle(elements), Enum.shuffle(links), owner) == expected
+    end
+  end
+end
