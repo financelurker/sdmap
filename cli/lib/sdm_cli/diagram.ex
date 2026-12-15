@@ -228,14 +228,7 @@ defmodule SdmCli.Diagram do
 
   defp served_abstract(loaded, view_name) do
     with {:ok, view} <- SdmCli.View.select(Enum.map(loaded.views, & &1.view), view_name) do
-      %{index: index} = entry = Enum.find(loaded.views, &(&1.view == view))
-
-      # The map server keeps the shadows in memory, the query index in files.
-      shadow =
-        case entry do
-          %{shadows: shadows} -> &Map.get(shadows, &1, &1)
-          _ -> &Index.shadow(index, &1)
-        end
+      %{index: index} = Enum.find(loaded.views, &(&1.view == view))
 
       if view.abstractions == [],
         do: {:ok, nil},
@@ -244,7 +237,7 @@ defmodule SdmCli.Diagram do
            %{
              elements: loaded.index,
              links: [],
-             owner: &Index.element(index, shadow.(&1))
+             owner: &Index.element(index, Index.shadow(index, &1))
            }}
     end
   end

@@ -245,8 +245,11 @@ above.
 `map-server` keeps the map of one configuration in memory, so that `query`
 and `diagram sequence` answer in milliseconds instead of reading the map
 cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
-questions, against about 13 s without the server). It keeps an index of
-the whole map and one per view, computed once when it loads the map:
+questions, against about 13 s without the server). It opens the query
+index that `build` wrote, which takes milliseconds, and reads only the
+rows a question needs. Without a usable query index, it reads the map
+cache instead and computes an index of the whole map and one per view in
+memory, once per load; `status` says where the map came from:
 
 ```sh
 sdm map-server start      # loads the map from the cache, waits until it is ready
@@ -258,8 +261,9 @@ sdm map-server stop       # also: restart
 While it runs, `query` and `diagram sequence` for the same `sdm.json` go
 to the server; the answers are the same bytes as without it. Without a
 server, with `--no-cache` or `--verbose`, or for another configuration,
-the command runs as before. The server reads the map only from the map
-cache. When `sdm.json` or the snapshot changes, it keeps answering from
+the command runs as before. The server reads the map only from the cache.
+If it finds the query index damaged while answering, the command answers
+without it and warns. When `sdm.json` or the snapshot changes, it keeps answering from
 the loaded map and marks each answer stale (a `[stale_map]` warning, and
 `"stale": true` in JSON) until `build` or `run` has cached the new map,
 which it then loads in the background. A new name alone, or a source

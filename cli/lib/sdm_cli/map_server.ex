@@ -418,6 +418,10 @@ defmodule SdmCli.MapServer do
     if config in ["-", context.config_path],
       do: answer(argv, context),
       else: {@unsupported, [], []}
+  rescue
+    # A damaged query index: the client answers without the server, and
+    # says why.
+    SdmCore.Query.Index.Files.Invalid -> {@unsupported, [], []}
   end
 
   defp answer(argv, context) do
@@ -443,7 +447,7 @@ defmodule SdmCli.MapServer do
   defp served(server, view_name) do
     with {:ok, %{map: loaded, stale: stale}} <- MapServer.current(server),
          {:ok, view} <- SdmCli.View.select(Enum.map(loaded.views, & &1.view), view_name) do
-      %{index: index, shadows: shadows} = Enum.find(loaded.views, &(&1.view == view))
+      %{index: index} = Enum.find(loaded.views, &(&1.view == view))
 
       {:ok,
        %{
@@ -455,7 +459,7 @@ defmodule SdmCli.MapServer do
          whole: %{
            elements: loaded.index,
            links: [],
-           owner: &Index.element(index, Map.get(shadows, &1, &1))
+           owner: &Index.element(index, Index.shadow(index, &1))
          },
          stale: stale,
          done: fn -> :ok end
@@ -477,7 +481,7 @@ defmodule SdmCli.MapServer do
       {"key", status.key || "none"},
       {"config", status.config},
       {"memory", "#{div(status.memory, 1_048_576)} MB"},
-      {"loaded in", if(status.load_ms, do: "#{status.load_ms} ms", else: "not yet")},
+      {"loaded in", loaded_in(status)},
       {"uptime", "#{status.uptime_s} s"},
       {"requests", "#{status.requests} (last #{status.idle_s} s ago)"},
       {"listening", "127.0.0.1:#{context.port}, pid #{System.pid()}"}
@@ -487,6 +491,13 @@ defmodule SdmCli.MapServer do
 
     Enum.map(lines ++ errors, fn {k, v} -> String.pad_trailing(k, 10) <> v <> "\n" end)
   end
+
+  defp loaded_in(%{load_ms: nil}), do: "not yet"
+  defp loaded_in(%{load_ms: ms, from: nil}), do: "#{ms} ms"
+  defp loaded_in(%{load_ms: ms, from: from}), do: "#{ms} ms from the #{from(from)}"
+
+  defp from(:query_index), do: "query index"
+  defp from(:map_cache), do: "map cache"
 
   defp yes_no(true), do: "yes"
   defp yes_no(false), do: "no"

@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   25 to 50 seconds. Without the index, or with a damaged one, they read
   the map cache as before.
 
+- `sdm map-server` opens the query index instead of loading the map, which
+  takes milliseconds instead of minutes on a large map; `status` says
+  whether the map came from the query index or the map cache.
+
 - `sdm query views` lists the views of the map, the default first, with
   their layers and abstractions. Bash completion offers the view names
   after `--view`, read from `views.txt` in the cache, or from `sdm query

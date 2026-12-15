@@ -7,6 +7,7 @@ defmodule SdmCore.MapServerTest do
   import SdmCore.TestHelper
 
   alias SdmCore.{MapServer, Query}
+  alias SdmCore.Query.Index
 
   @moduletag :tmp_dir
 
@@ -121,5 +122,57 @@ defmodule SdmCore.MapServerTest do
     assert Enum.map(reloaded.views, & &1.view.name) == ["first", "second"]
     assert_received {:projected, "first"}
     assert %{stale: false, state: :ready} = MapServer.status(server)
+  end
+
+  test "with the query index of a build, it reads the index and keeps the shadows", %{
+    tmp_dir: dir
+  } do
+    path = acquired(dir)
+    {:ok, _config, built} = SdmCore.build_map(path, plugins(), cache: :off)
+    [first, second | _] = Enum.map(built.elements, & &1.id)
+    test = self()
+
+    # Shows the first element in place of the second.
+    project = fn elements, links, view ->
+      send(test, {:projected, view.name})
+      {elements, links, %{second => first}}
+    end
+
+    {:ok, _} = SdmCore.build(path, plugins(), project: project)
+    assert_received {:projected, "code"}
+
+    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
+    assert {:ok, %{stale: false, map: loaded}} = MapServer.current(server)
+    refute_received {:projected, _}
+    assert %Index.Files{} = loaded.index.table
+    assert loaded.map["name"] == built.map["name"]
+    assert {loaded.elements, loaded.links} == {length(built.elements), length(built.links)}
+    assert %{state: :ready, elements: elements, from: :query_index} = MapServer.status(server)
+    assert elements == length(built.elements)
+
+    # Any process reads the files the server opened.
+    [%{view: %{name: "code"}, index: index}] = loaded.views
+
+    answer =
+      fn -> {Query.find(index, "", [], 50), Index.shadow(index, second)} end
+      |> Task.async()
+      |> Task.await()
+
+    assert answer == {Query.find(built.elements, "", [], 50), first}
+
+    # Without the index, the server keeps the shadows in memory.
+    stop_supervised!(MapServer)
+
+    for name <- File.ls!(Path.join(dir, "sdm/cache")),
+        String.starts_with?(name, "index-"),
+        do: File.rm_rf!(Path.join([dir, "sdm/cache", name]))
+
+    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
+    assert {:ok, %{map: loaded}} = MapServer.current(server)
+    assert_received {:projected, "code"}
+    [%{index: index}] = loaded.views
+    refute match?(%Index.Files{}, index.table)
+    assert %{from: :map_cache} = MapServer.status(server)
+    assert Index.shadow(index, second) == first
   end
 end

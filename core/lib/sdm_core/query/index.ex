@@ -66,13 +66,13 @@ defmodule SdmCore.Query.Index do
 
   @doc """
   Indexes elements and links. Links to or from an element that is not
-  among `elements` are left out.
+  among `elements` are left out. `extra` are more rows, as for `write/4`.
   """
-  @spec new([Element.t()], [Link.t()]) :: t()
-  def new(elements, links) do
+  @spec new([Element.t()], [Link.t()], [{term(), term()}]) :: t()
+  def new(elements, links, extra \\ []) do
     {rows, ids, search} = rows(elements, links)
     table = :ets.new(__MODULE__, [:set, :protected, read_concurrency: true])
-    :ets.insert(table, rows)
+    :ets.insert(table, extra ++ rows)
     %__MODULE__{table: table, ids: ids, search: search}
   end
 
@@ -91,11 +91,13 @@ defmodule SdmCore.Query.Index do
   @doc """
   Opens the index that `write/4` wrote into `dir`; `sizes` are the sizes
   its files must have, by file name. Read the index like one in memory and
-  `delete/1` it when done, which closes its files.
+  `delete/1` it when done, which closes its files. Option `shared`: see
+  `SdmCore.Query.Index.Files.open/3`.
   """
-  @spec open(Path.t(), %{String.t() => non_neg_integer()}) :: {:ok, t()} | {:error, String.t()}
-  def open(dir, sizes) do
-    with {:ok, files} <- Files.open(dir, sizes),
+  @spec open(Path.t(), %{String.t() => non_neg_integer()}, keyword()) ::
+          {:ok, t()} | {:error, String.t()}
+  def open(dir, sizes, opts \\ []) do
+    with {:ok, files} <- Files.open(dir, sizes, opts),
          do: {:ok, %__MODULE__{table: files, ids: files, search: files}}
   end
 
