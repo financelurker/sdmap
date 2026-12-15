@@ -98,13 +98,14 @@ defmodule SdmCli.Help do
       examples: ["sdm clean"]
     },
     "query" => %{
-      summary: "Query the built map: find, show, links, entries, chain",
+      summary: "Query the built map: find, show, links, entries, chain, views",
       usage: [
         "sdm query find TERM [options]",
         "sdm query show ELEMENT [options]",
         "sdm query links ELEMENT [options]",
         "sdm query entries [options]",
-        "sdm query chain ELEMENT [options]"
+        "sdm query chain ELEMENT [options]",
+        "sdm query views [options]"
       ],
       about: [
         "Answers small questions about the built map, read only from the map cache " <>
@@ -125,7 +126,9 @@ defmodule SdmCli.Help do
            {"chain ELEMENT",
             "What happens from `ELEMENT` on: calls, and across contracts to the code on " <>
               "the other side; in a view with abstractions, from contract to contract, with " <>
-              "the conditions under which each is used"}
+              "the conditions under which each is used"},
+           {"views",
+            "The views of the map, the default first, with their layers and abstractions"}
          ]},
       options: [
         {"--type T",
@@ -142,7 +145,7 @@ defmodule SdmCli.Help do
            "(default: 8)"},
         {"--view NAME",
          "The view of the map, as in the web map, such as `augmented` or `code` " <>
-           "(default: the first view); only public and protected code is shown"},
+           "(default: the first view); only public and protected code is shown; not for `views`"},
         {"--format text|json",
          "`text`: one line per element, tab-separated; `json`: one canonical JSON " <>
            "document (default: text)"},
@@ -155,7 +158,8 @@ defmodule SdmCli.Help do
         "sdm query links 'GET /owners/{id}' --direction out --depth 2",
         "sdm query entries --format json",
         "sdm query entries --technology java --exported",
-        "sdm query chain 'GET /owners/{id}'"
+        "sdm query chain 'GET /owners/{id}'",
+        "sdm query views"
       ]
     },
     "diagram" => %{

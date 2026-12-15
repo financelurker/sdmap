@@ -9,7 +9,8 @@
 #
 # Completes the commands, their options, and files after --config; after
 # diagram, the kind of diagram (sequence) and its options; after query, its
-# subcommands, its options and the values of --format and --direction; after diagnose,
+# subcommands, its options and the values of --format and --direction; the
+# names of the views after --view (see _sdm_views); after diagnose,
 # what to diagnose (map) and its options, and executables after --browser. After
 # update, the command of the shell function in sdm.sh, it completes --verbose
 # until the first argument for the image build. After help, the command to
@@ -38,6 +39,28 @@ _SDM_MAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
 
 _SDM_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser --help"
 
+# The names of the views of the map, for --view: from views.txt, which sdm
+# build and run put into the cache, so that a Tab needs no start of sdm. The
+# configuration is the one after --config on the command line, else
+# ./sdm.json; its cache is sdm/cache next to it. Without that file (no build
+# yet, or another "cache" in the configuration), sdm query views gives them.
+# Only lines that are view names count.
+_sdm_views() {
+  local config=sdm.json k names
+  for ((k = 1; k < COMP_CWORD; k++)); do
+    if [ "${COMP_WORDS[k]}" = --config ]; then config="${COMP_WORDS[k + 1]}"; fi
+  done
+  config="${config/#\~/$HOME}"
+  local file
+  file="$(dirname -- "$config")/sdm/cache/views.txt"
+  if [ -f "$file" ]; then
+    names="$(head -c 65536 -- "$file")"
+  else
+    names="$(sdm query views --config "$config" </dev/null 2>/dev/null | cut -f1)"
+  fi
+  printf '%s\n' "$names" | grep -E '^[a-z][a-z0-9_-]{0,63}$'
+}
+
 _sdm_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}" prev="" command="" i j
   if [ "$COMP_CWORD" -gt 0 ]; then prev="${COMP_WORDS[COMP_CWORD - 1]}"; fi
@@ -62,6 +85,8 @@ _sdm_complete() {
     mapfile -t COMPREPLY < <(compgen -f -- "$cur")
   elif [ "$prev" = --format ]; then
     mapfile -t COMPREPLY < <(compgen -W "text json" -- "$cur")
+  elif [ "$prev" = --view ]; then
+    mapfile -t COMPREPLY < <(compgen -W "$(_sdm_views)" -- "$cur")
   elif [ "$prev" = --direction ]; then
     mapfile -t COMPREPLY < <(compgen -W "in out both" -- "$cur")
   elif [[ "$prev" == --idle-timeout || "$prev" == --max-memory || "$prev" == --output || "$prev" == --seed || "$prev" == --steps || "$prev" == --slowdown || "$prev" == --limit || "$prev" == --type || "$prev" == --technology ]]; then
@@ -112,7 +137,7 @@ _sdm_complete() {
         *) return ;;
       esac
     done
-    mapfile -t COMPREPLY < <(compgen -W "find show links entries chain" -- "$cur")
+    mapfile -t COMPREPLY < <(compgen -W "find show links entries chain views" -- "$cur")
   elif [ "$command" = map-server ]; then
     # The subcommand, once.
     for ((j = i + 1; j < COMP_CWORD; j++)); do

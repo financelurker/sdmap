@@ -11,7 +11,7 @@ defmodule SdmCompletionTest do
 
   # Sources the completion in a fresh Bash, completes `line` (the cursor at
   # its end) in `dir` and returns the candidates, sorted.
-  defp complete(line, dir) do
+  defp complete(line, dir, path \\ nil) do
     words =
       if String.ends_with?(line, " "), do: String.split(line) ++ [""], else: String.split(line)
 
@@ -25,7 +25,8 @@ defmodule SdmCompletionTest do
     printf '%s\\n' "${COMPREPLY[@]}"
     """
 
-    {out, 0} = System.cmd("bash", ["--norc", "--noprofile", "-c", script], cd: dir)
+    env = if path, do: [{"PATH", path <> ":" <> System.get_env("PATH")}], else: []
+    {out, 0} = System.cmd("bash", ["--norc", "--noprofile", "-c", script], cd: dir, env: env)
     out |> String.split("\n", trim: true) |> Enum.sort()
   end
 
@@ -44,7 +45,7 @@ defmodule SdmCompletionTest do
     assert complete("sdm acquire -", dir) == ["--config", "--help", "--verbose"]
     assert complete("sdm clean -", dir) == ["--config", "--help"]
     assert complete("sdm cl", dir) == ["clean"]
-    assert complete("sdm query ", dir) == ["chain", "entries", "find", "links", "show"]
+    assert complete("sdm query ", dir) == ["chain", "entries", "find", "links", "show", "views"]
     assert complete("sdm query --format json l", dir) == ["links"]
     assert complete("sdm query links x ", dir) == []
     assert complete("sdm query links x --format ", dir) == ["json", "text"]
@@ -84,6 +85,45 @@ defmodule SdmCompletionTest do
              "--verbose",
              "--view"
            ]
+  end
+
+  test "--view completes the names of the views from the cache", %{tmp_dir: dir} do
+    File.mkdir_p!(Path.join(dir, "sdm/cache"))
+    File.write!(Path.join(dir, "sdm/cache/views.txt"), "augmented\ncode\n")
+    File.mkdir_p!(Path.join(dir, "other/sdm/cache"))
+    # Lines that are no view names are left out.
+    File.write!(Path.join(dir, "other/sdm/cache/views.txt"), "spring\nBad Name\n$(x)\n\nweb\n")
+
+    assert complete("sdm query entries --view ", dir) == ["augmented", "code"]
+    assert complete("sdm query entries --view c", dir) == ["code"]
+    assert complete("sdm diagram sequence x --view a", dir) == ["augmented"]
+
+    assert complete("sdm query --config other/sdm.json find x --view ", dir) == ["spring", "web"]
+    assert complete("sdm query find x --view w --config other/sdm.json", dir) == []
+    assert complete("sdm query find x --config other/sdm.json --view w", dir) == ["web"]
+    assert complete("sdm query --view code ", dir) |> Enum.member?("views")
+  end
+
+  test "--view asks sdm query views without the file in the cache", %{tmp_dir: dir} do
+    bin = Path.join(dir, "bin")
+    File.mkdir_p!(bin)
+    fake = Path.join(bin, "sdm")
+
+    File.write!(fake, """
+    #!/bin/sh
+    [ "$1 $2 $3 $4" = "query views --config conf/sdm.json" ] || exit 2
+    printf 'main\\tlayers none\\tabstractions none\\nextra\\tlayers a\\tabstractions none\\n'
+    """)
+
+    File.chmod!(fake, 0o755)
+
+    assert complete("sdm query entries --config conf/sdm.json --view ", dir, bin) == [
+             "extra",
+             "main"
+           ]
+
+    # Without sdm, nothing.
+    assert complete("sdm query entries --view ", dir) == []
   end
 
   test "help completes the command to explain, once", %{tmp_dir: dir} do
