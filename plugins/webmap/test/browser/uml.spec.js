@@ -995,6 +995,29 @@ test.describe("messages", () => {
     expect(await page.locator(box + " > rect.act-object").count()).toBe(1);
     expect(errors).toEqual([]);
   });
+
+  test("shows the messages of a served gRPC method on the frame of its activity", async ({ page }) => {
+    const errors = await open(page, "messages");
+    expect(await flyTo(page, await numberOf(page, "BillingServer", "component"))).toBe(true);
+    // The behaviour box of an entry is named after what it serves.
+    const box = "#uml g.behaviour:has(> g.activity > text.act-title:text-is(\"act handle()\")) > g.activity";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.act-frame");
+    await shot(page, "messages", "served");
+    await expectClean(page, "activity of handle()");
+    // The request comes in on the left border, the response goes out on
+    // the right one, each an envelope.
+    const borders = await page.evaluate(() => {
+      const files = SDM_UML.activityFiles(), out = [];
+      Object.keys(files).sort().forEach((f) => files[f].forEach((m) => {
+        SDM_UML.activityLayout(f, m).borders.forEach((b) => { if (b.text.effect) out.push([b.text.effect[0], b.text.effect[2], b.input]); });
+      }));
+      return out;
+    });
+    expect(borders).toEqual(expect.arrayContaining([["Invoice", "message", true], ["Receipt", "message", false]]));
+    expect(await texts(page, box + " > text.act-effect-text")).toEqual(expect.arrayContaining(["Invoice", "Receipt"]));
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("behaviours zoom", () => {

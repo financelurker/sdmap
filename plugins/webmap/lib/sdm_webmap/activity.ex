@@ -98,6 +98,9 @@ defmodule SdmWebmap.Activity do
     * `result`: the simple name of the return type, `nil` for `void`
     * `truncated`: whether the analysis cut the method's flow
     * `effects`: the effects of the method's own code (as above), if any
+    * `messages`: the messages that the contracts the method offers
+      (`exposes` or `listens` on) carry, as effects (see `offered/2`), if
+      any: the request coming in, the response going out
   """
 
   alias SdmWebmap.Activity.Closure
@@ -110,6 +113,7 @@ defmodule SdmWebmap.Activity do
           optional(:implementations) => %{String.t() => [SdmSdk.Element.t()]},
           optional(:calling) => MapSet.t(String.t()),
           optional(:builders) => SdmUml.Prepare.builders(),
+          optional(:offered) => %{String.t() => [effect()]},
           by_key: %{String.t() => SdmSdk.Element.t()},
           by_id: %{String.t() => SdmSdk.Element.t()},
           numbers: %{String.t() => non_neg_integer()},
@@ -342,6 +346,31 @@ defmodule SdmWebmap.Activity do
     end
   end
 
+  @doc """
+  The messages that the contracts each method offers carry, by the
+  method's id: for each contract it `exposes` or `listens` on, the
+  messages of the contract's `carries` links, as effects of shape
+  `message`, with the contract's technology. The request comes in
+  (`in`), the response goes out (`out`): the other way round than for
+  the side that requests. They are no effects of the method (see
+  `effects/3`): offering a contract does not leave the application.
+  """
+  @spec offered([SdmSdk.Link.t()], %{String.t() => SdmSdk.Element.t()}) ::
+          %{String.t() => [effect()]}
+  def offered(links, by_id) do
+    carried = carried(links, by_id)
+
+    links
+    |> Enum.filter(&(&1.type in ["exposes", "listens"] and Map.has_key?(carried, &1.to)))
+    |> Enum.group_by(& &1.from, fn l ->
+      for {name, tech, shape, dir} <- carried[l.to], do: {name, tech, shape, opposite(dir)}
+    end)
+    |> Map.new(fn {id, lists} -> {id, lists |> Enum.concat() |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  defp opposite("in"), do: "out"
+  defp opposite("out"), do: "in"
+
   # The messages each contract carries, as effects with the contract's
   # technology: for each element id, those of its `carries` links, sorted.
   defp carried(links, by_id) do
@@ -470,9 +499,15 @@ defmodule SdmWebmap.Activity do
         {activity, helpers} = activity(nodes, flow, attributes, env, own)
         {direct, _all} = leaving(method, env)
 
-        if direct == 0,
-          do: {activity, helpers},
-          else: {Map.put(activity, "effects", effects_json({direct, direct}, env)), helpers}
+        activity =
+          if direct == 0,
+            do: activity,
+            else: Map.put(activity, "effects", effects_json({direct, direct}, env))
+
+        case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
+          [] -> {activity, helpers}
+          list -> {Map.put(activity, "messages", Enum.map(list, &effect_json(&1, 0))), helpers}
+        end
 
       _ ->
         nil

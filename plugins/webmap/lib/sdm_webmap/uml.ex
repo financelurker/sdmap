@@ -285,7 +285,8 @@ defmodule SdmWebmap.Uml do
       classes: class_files(ctx.by_id, full_links),
       calling: calling(full_links, ctx.by_id),
       implementations: implementations,
-      effects: Activity.effects(full_links, ctx.by_id, implementations)
+      effects: Activity.effects(full_links, ctx.by_id, implementations),
+      offered: Activity.offered(full_links, ctx.by_id)
     }
 
     found =

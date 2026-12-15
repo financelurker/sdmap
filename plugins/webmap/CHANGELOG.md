@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A call that requests a gRPC method shows the messages it carries as
   effects in the shape of an envelope: the request going out, the
   response coming in.
+- The activity of a method that serves a gRPC method shows the messages
+  on its frame: the request coming in, the response going out.
 
 ### Changed
 
