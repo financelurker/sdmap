@@ -357,6 +357,15 @@ defmodule SdmJavaArchive.ClassFile do
     end
   end
 
+  # The class itself, its superclass or an interface: a class, never an
+  # array, so that the class always has a name.
+  defp declared_class(pool, i) do
+    case class_ref(pool, i) do
+      "[" <> _ -> fail(:invalid_constant_reference)
+      internal -> Descriptor.class_name(internal)
+    end
+  end
+
   # A field or method reference: {class, name, descriptor}.
   defp member_ref(pool, i) do
     with {:ok, {:member, c, nt}} <- Map.fetch(pool, i),
@@ -379,9 +388,9 @@ defmodule SdmJavaArchive.ClassFile do
     {attrs, <<>>} = attributes(rest, acount, pool, [])
     bootstrap = bootstrap_targets(Map.get(attrs, "BootstrapMethods"), pool)
 
-    name = Descriptor.class_name(class_ref(pool, this))
-    super = if super == 0, do: nil, else: Descriptor.class_name(class_ref(pool, super))
-    interfaces = for <<i::16 <- ifaces>>, do: Descriptor.class_name(class_ref(pool, i))
+    name = declared_class(pool, this)
+    super = if super == 0, do: nil, else: declared_class(pool, super)
+    interfaces = for <<i::16 <- ifaces>>, do: declared_class(pool, i)
 
     fields = Enum.map(fields, &field(&1, pool))
     methods = Enum.map(methods, &method(&1, pool, bootstrap, name, control_flow?))
