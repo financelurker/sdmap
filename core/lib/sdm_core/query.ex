@@ -393,41 +393,53 @@ defmodule SdmCore.Query do
             fallback: boolean()
           }
   def entries(data, links, types, limit, opts \\ []) do
-    all =
+    # Entries are chosen by their heads; only the page is read from an index.
+    {heads, read} =
       case data do
-        elements when is_list(elements) -> Scan.entries(elements, links)
-        %Index{} = index -> Index.entries(index)
+        elements when is_list(elements) ->
+          {elements |> Scan.entries(links) |> Enum.map(&head/1), & &1.entry}
+
+        %Index{} = index ->
+          {Index.entry_heads(index), &Index.entry(index, &1)}
       end
 
     {chosen, fallback} =
-      chosen(all, Keyword.get(opts, :technologies, []), Keyword.get(opts, :all, false))
+      chosen(heads, Keyword.get(opts, :technologies, []), Keyword.get(opts, :all, false))
 
     exported_only? = Keyword.get(opts, :exported, false)
 
-    chosen
-    |> Enum.filter(
-      &((types == [] or &1.element.type in types) and
-          (not exported_only? or exported?(&1.element)))
-    )
-    |> page(limit)
+    page =
+      chosen
+      |> Enum.filter(
+        &((types == [] or &1.type in types) and (not exported_only? or exported?(&1)))
+      )
+      |> page(limit)
+
+    page
+    |> Map.put(:items, page.items |> Enum.map(read) |> Enum.reject(&is_nil/1))
     |> Map.put(:fallback, fallback)
+  end
+
+  defp head(entry) do
+    %{
+      type: entry.element.type,
+      technology: get_in(entry.element.attributes, ["contract", "technology"]),
+      exported: get_in(entry.element.attributes, ["java", "exported"]) == true,
+      entry: entry
+    }
   end
 
   # The contracts to list and whether that is the fallback to the Java API.
   defp chosen(all, [], true), do: {all, false}
 
   defp chosen(all, [], false) do
-    exposed = SdmSpec.Contract.exposed(all, &technology(&1.element))
-    {exposed, exposed != [] and Enum.all?(exposed, &(technology(&1.element) == "java"))}
+    exposed = SdmSpec.Contract.exposed(all, & &1.technology)
+    {exposed, exposed != [] and Enum.all?(exposed, &(&1.technology == "java"))}
   end
 
-  defp chosen(all, techs, _all?),
-    do: {Enum.filter(all, &(technology(&1.element) in techs)), false}
+  defp chosen(all, techs, _all?), do: {Enum.filter(all, &(&1.technology in techs)), false}
 
-  defp technology(element), do: get_in(element.attributes, ["contract", "technology"])
-
-  defp exported?(element),
-    do: technology(element) != "java" or get_in(element.attributes, ["java", "exported"]) == true
+  defp exported?(head), do: head.technology != "java" or head.exported
 
   defp sort(elements), do: Enum.sort_by(elements, &{&1.key, &1.id})
 

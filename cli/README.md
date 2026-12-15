@@ -104,6 +104,16 @@ Erlang's external term format and is never loaded as code. A cache file that
 cannot be used (damaged, truncated, from another SDM version) is reported
 as warning `[invalid_cache]` and the JARs are analyzed again.
 
+`build` and `run` also write the **query index** into the cache
+(`index-<id>/`): the map and each of its views, projected and indexed
+once, in files from which `query` and `diagram sequence` read only the
+rows a question needs. On a map of 400,846 elements, a query or diagram
+then takes about half a second, most of it the start of `sdm`, instead of
+25 to 50 seconds; writing the index adds about three minutes to a build
+of that map and takes about 1.5 GB of disk per view. The index is written
+once per map and views; a query without it, or with a damaged one
+(`[invalid_cache]`), reads the map cache as before.
+
 `build` and `run` also remember in the cache which files each output wrote,
 with their SHA-256. If an output would get the same map, configuration,
 views and SDM code again, and its directory still holds exactly those

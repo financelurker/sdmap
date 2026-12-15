@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.QueryStore`: the query index in files. `SdmCore.Build.run/3`
+  with option `project` writes the index of the whole map and of each view
+  into the cache directory (`index-<id>/`), once per map and views;
+  `SdmCore.Query.Index.open/2` reads it like an index in memory, row by
+  row (`SdmCore.Query.Index.Files`), checking each row it reads. `clean`
+  removes it. `SdmCore.Query.Index.entry_heads/1` and `entry/2` choose
+  entries without reading their elements.
+
 - `SdmCore.ViewNames`: a build writes the names of the map's views to
   `views.txt` in the cache directory, the default first, for the shell
   completion of `--view`; `clean` removes it.

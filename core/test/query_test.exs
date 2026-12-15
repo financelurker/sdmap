@@ -568,7 +568,8 @@ defmodule SdmCore.QueryTest do
     end
   end
 
-  property "an index answers every command like the lists, in any order" do
+  @tag :tmp_dir
+  property "an index answers every command like the lists, in any order", %{tmp_dir: tmp} do
     for {elements, links} <- [map(), services(), dispatching(), with_api(true), with_api(false)] do
       refs = Enum.map(elements, & &1.id) ++ ["run()", "go()", "com.x.Foo", "nope", "GET /stock"]
       types = [[], ["operation"], ["method", "class"]]
@@ -579,34 +580,64 @@ defmodule SdmCore.QueryTest do
               limit <- StreamData.integer(1..12),
               max_runs: 20
             ) do
-        index = Index.new(e, l)
+        # In memory, and in files: written from shuffled input, the files
+        # are the same.
+        dir = Path.join(tmp, "index")
+        File.rm_rf!(dir)
+        File.mkdir_p!(dir)
+        :ok = Index.write(dir, e, l)
+        files = Map.new(File.ls!(dir), &{&1, File.read!(Path.join(dir, &1))})
+        assert files == written_once(tmp, elements, links)
+        sizes = Map.new(files, fn {name, data} -> {name, byte_size(data)} end)
+        {:ok, on_disk} = Index.open(dir, sizes)
 
-        for term <- ["o", "fo", "foo", "x.", "GET /", ""], t <- types do
-          assert Query.find(index, term, t, limit) == Query.find(elements, term, t, limit)
+        for index <- [Index.new(e, l), on_disk] do
+          answers_like_the_lists(index, elements, links, refs, types, limit)
+          Index.delete(index)
         end
+      end
+    end
+  end
 
-        for t <- types, opts <- [[], [technologies: ["java"]], [exported: true]] do
-          assert Query.entries(index, [], t, limit, opts) ==
-                   Query.entries(elements, links, t, limit, opts)
-        end
+  defp written_once(tmp, elements, links) do
+    dir = Path.join(tmp, "first")
 
-        for ref <- refs do
-          assert Query.resolve(index, ref) == Query.resolve(elements, ref)
-          assert Query.show(index, [], ref) == Query.show(elements, links, ref)
+    unless File.exists?(dir) and
+             File.read!(Path.join(dir, ".of")) == :erlang.term_to_binary(elements) do
+      File.rm_rf!(dir)
+      File.mkdir_p!(dir)
+      :ok = Index.write(dir, elements, links)
+      File.write!(Path.join(dir, ".of"), :erlang.term_to_binary(elements))
+    end
 
-          for depth <- [1, 3, 8] do
-            opts = [depth: depth, limit: limit]
+    dir
+    |> File.ls!()
+    |> Enum.reject(&(&1 == ".of"))
+    |> Map.new(&{&1, File.read!(Path.join(dir, &1))})
+  end
 
-            assert Query.chain(index, [], ref, opts) == Query.chain(elements, links, ref, opts)
+  defp answers_like_the_lists(index, elements, links, refs, types, limit) do
+    for term <- ["o", "fo", "foo", "x.", "GET /", ""], t <- types do
+      assert Query.find(index, term, t, limit) == Query.find(elements, term, t, limit)
+    end
 
-            for dir <- [:in, :out, :both], t <- [[], ["calls"]] do
-              opts = [direction: dir, depth: depth, types: t, limit: limit]
-              assert Query.links(index, [], ref, opts) == Query.links(elements, links, ref, opts)
-            end
-          end
-        end
+    for t <- types, opts <- [[], [technologies: ["java"]], [exported: true]] do
+      assert Query.entries(index, [], t, limit, opts) ==
+               Query.entries(elements, links, t, limit, opts)
+    end
 
-        Index.delete(index)
+    for ref <- refs do
+      assert Query.resolve(index, ref) == Query.resolve(elements, ref)
+      assert Query.show(index, [], ref) == Query.show(elements, links, ref)
+
+      for depth <- [1, 3, 8] do
+        opts = [depth: depth, limit: limit]
+        assert Query.chain(index, [], ref, opts) == Query.chain(elements, links, ref, opts)
+      end
+
+      for depth <- [1, 3, 8], dir <- [:in, :out, :both], t <- [[], ["calls"]] do
+        opts = [direction: dir, depth: depth, types: t, limit: limit]
+        assert Query.links(index, [], ref, opts) == Query.links(elements, links, ref, opts)
       end
     end
   end

@@ -47,7 +47,7 @@ defmodule SdmCore.Build do
 
   @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
-  alias SdmCore.{Config, MapCache, OutputCache, Plugins, Snapshot, ViewNames, Writer}
+  alias SdmCore.{Config, MapCache, OutputCache, Plugins, QueryStore, Snapshot, ViewNames, Writer}
   alias SdmSdk.Analyzer.{Contribution, Input, SnapshotSource}
   alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
 
@@ -79,7 +79,9 @@ defmodule SdmCore.Build do
   @doc """
   Runs the build. Option `cache: false` analyzes the snapshot even if the
   map cache has it, and replaces the cached entry; it also renders every
-  output, even one that `SdmCore.OutputCache` would keep.
+  output, even one that `SdmCore.OutputCache` would keep. Option `project`
+  (see `t:SdmCore.QueryStore.project/0`) also writes the query index of the
+  map and its views into the cache, unless it is there already.
   """
   @spec run(Config.t(), Plugins.t(), keyword()) :: {:ok, report()} | {:error, [Diagnostic.t()]}
   def run(config, plugins, opts \\ []) do
@@ -88,6 +90,7 @@ defmodule SdmCore.Build do
       use_cache = Keyword.get(opts, :cache, true) != false
       {written, kept, output_diagnostics} = render_outputs(config, plugins, built, use_cache)
       put_view_names(config, built)
+      store_diagnostics = put_store(config, built, opts)
 
       Logger.info(
         "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
@@ -97,7 +100,7 @@ defmodule SdmCore.Build do
       {:ok,
        %{
          map: built.map,
-         diagnostics: built.diagnostics ++ output_diagnostics,
+         diagnostics: built.diagnostics ++ output_diagnostics ++ store_diagnostics,
          outputs: written,
          kept: kept
        }}
@@ -743,6 +746,21 @@ defmodule SdmCore.Build do
 
     {for({status, dir} <- results, status in [:ok, :kept], do: dir),
      for({:kept, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
+  end
+
+  # The query index, if the caller says how views project the map.
+  defp put_store(config, built, opts) do
+    case Keyword.fetch(opts, :project) do
+      {:ok, project} -> timed("query index", fn -> write_store(config, built, project) end)
+      :error -> []
+    end
+  end
+
+  defp write_store(config, built, project) do
+    case QueryStore.put(config, built, project) do
+      :ok -> []
+      {:error, warning} -> [warning]
+    end
   end
 
   # The names of the views, for the shell completion of --view.

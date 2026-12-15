@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm build` and `sdm run` write the query index into the cache, and
+  `sdm query` and `sdm diagram sequence` answer from it without loading
+  the map: on a map of 400,846 elements in about half a second instead of
+  25 to 50 seconds. Without the index, or with a damaged one, they read
+  the map cache as before.
+
 - `sdm query views` lists the views of the map, the default first, with
   their layers and abstractions. Bash completion offers the view names
   after `--view`, read from `views.txt` in the cache, or from `sdm query
