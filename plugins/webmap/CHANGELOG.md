@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A call of a method inherited from a library type ends the activity as
+  "not in the map" where nothing in the map implements it, and is a
+  decision between the implementations in the map where something does.
+
 - The shapes of effects in activities are filled with a solid colour per
   kind (data petrol, messages amber, calls green, channels violet)
   instead of a pale, almost white one; effects further in are a lighter

@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `method` attribute `inherited`: a method that a class of the map
+  inherits from a type outside it, with the types it may come from, so
+  that calls of it and the methods that override or implement it can be
+  linked. See "Overriding and implementing" in the data model.
+
 - Element type `data_type`: a data structure that an interface
   description defines, such as a Protocol Buffers message or enum; it
   represents the code generated for it.

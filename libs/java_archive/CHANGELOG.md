@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Hierarchy.resolve/2` returns `{:inherited, ref}` for a
+  method that a known class inherits from a type that is not known (a
+  library or the JDK). `library_types/2` names the types it may come from,
+  `inherit/2` adds such methods to the hierarchy, so that known methods
+  override or implement them, and `inherited/2` tells them apart.
+
 - A call site of `SdmJavaArchive.ClassFile.call_sites/2` has its
   `occurrence`: how many calls of the same method come before it in the
   method, to find it among the `call` nodes of the control flow.
@@ -85,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `corrupt_central_directory` before.
 
 ### Fixed
+
+- `SdmJavaArchive.ClassFile`: a call of a method of an array, such as
+  `clone()`, names `java.lang.Object` instead of the element type.
 
 - `SdmJavaArchive.ClassFile.parse/1` rejects a class whose own name,
   superclass or interface is an array type

@@ -70,8 +70,9 @@ defmodule SdmWebmap.Activity do
 
   Where a call of code of the application (a class in one of the map's
   own packages) opens nothing and is no boundary, the map ends there, and
-  the call says why: `unresolved` (the method is not in the map, such as
-  one declared in a library type), `no code` (it has no control flow,
+  the call says why: `unresolved` (the method's code is not in the map,
+  such as one declared in a library type, also where the map has it as
+  inherited, attribute `inherited`), `no code` (it has no control flow,
   such as an abstract or native method) or `not opened` (the page has no
   activity for it). So does a lambda whose body does not open, and the
   branch of a dispatched call that nothing in the map implements. Calls
@@ -729,8 +730,8 @@ defmodule SdmWebmap.Activity do
 
   # Why the map ends at a call of code of the application (a class in one
   # of the map's own packages, see `root/1`) that opens nothing and is no
-  # boundary: `unresolved` if the method is not in the map (such as one
-  # declared in a library type), `no code` if it has no control flow (an
+  # boundary: `unresolved` if the method's code is not in the map (such as
+  # one declared in a library type, also an inherited one), `no code` if it has no control flow (an
   # abstract or native method), `not opened` if the page has no activity
   # for it. Nil where the call opens, where it is a boundary, and for
   # calls of libraries and the JDK, where the map ends as expected.
@@ -739,7 +740,7 @@ defmodule SdmWebmap.Activity do
 
     cond do
       helper != nil or not own_code?(class, env) -> nil
-      target == nil -> "unresolved"
+      target == nil or Map.has_key?(target.attributes, "inherited") -> "unresolved"
       boundary?(target, env) -> nil
       not is_map(Map.get(target.attributes, "control_flow")) -> "no code"
       true -> "not opened"

@@ -251,6 +251,22 @@ defmodule SdmWebmap.ActivityTest do
 
     assert [["Item.run()", nil, _effects]] = steps.(boundary, [call("com.x.Item#run()V", 1)])
 
+    # A method inherited from a library type: its code is not in the map,
+    # also where the call is dispatched and nothing in the map implements it.
+    inherited = %{item_run | attributes: %{"inherited" => ["java.util.AbstractList"]}}
+
+    lib_env = %{
+      env
+      | by_key: Map.put(env.by_key, inherited.key, inherited),
+        by_id: Map.put(env.by_id, inherited.id, inherited)
+    }
+
+    dispatched = Map.put(call("com.x.Item#run()V", 1), "dispatch", true)
+
+    for node <- [call("com.x.Item#run()V", 1), dispatched] do
+      assert [["Item.run()", nil, [], "unresolved"]] = steps.(lib_env, [node])
+    end
+
     # A library or the JDK is where the map ends as expected.
     assert [["Map.clear()", nil, []]] = steps.(env, [call("java.util.Map#clear()V", 1)])
 

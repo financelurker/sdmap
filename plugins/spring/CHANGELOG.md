@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An inherited repository method that the code calls (`save`, `findById`
+  …) is now a method of the repository in the map (see the `jar`
+  analyzer): it reads or writes the entity's table itself, and the calling
+  method reaches it by its `calls` link, instead of reading or writing the
+  table directly.
+
 - Spring Data and Spring JDBC (`SdmSpring.Data`): repository methods
   (derived queries, `@Query`, `@Modifying`), calls of inherited repository
   methods, and SQL constants of `JdbcTemplate` (heuristic) `read` and

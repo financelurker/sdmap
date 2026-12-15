@@ -4,7 +4,8 @@
 #
 # Builds dispatch.jar, a small plain JAR whose classes call methods in the
 # ways that method resolution and dispatch tell apart: through interfaces,
-# default methods, super classes, super calls and final classes.
+# default methods, super classes, super calls, final classes, and types
+# of libraries that classes of the JAR extend.
 #
 #   ./build.sh          rebuild dispatch.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

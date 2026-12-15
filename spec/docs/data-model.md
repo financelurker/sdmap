@@ -114,10 +114,17 @@ strings, as are integers beyond the range of attribute values.
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
-| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow` |
+| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
 
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class.
+
+`inherited` marks a method that a class of the map inherits from a type
+outside the map, such as a library or the JDK, and that the map holds
+because code calls it through that class (see [Overriding and
+implementing](#overriding-and-implementing)). It lists the outside types
+that may declare it, sorted as described there. Such a method has no
+`access`, `annotations` or `control_flow`: its code is not in the map.
 
 `generic_super` and `generic_interfaces` are the super class and the
 interfaces with their type arguments, from the class's generic signature,
@@ -376,7 +383,9 @@ resolution: the class, then its super classes, nearest first, then the
 most specific default method of its super interfaces (or, if none has
 code, an abstract one, the first by class name). Analyzers resolve only
 among the classes they know; a call that resolves to a method outside the
-map has no link.
+map has no link, unless it is virtual and names a class of the map that
+inherits the method from outside: then it leads to an inherited method of
+that class (see [Overriding and implementing](#overriding-and-implementing)).
 
 A `calls` link may carry the attribute `dispatch: true`: the call is
 virtual and the method it resolves to can be overridden, so at run time it
@@ -415,6 +424,27 @@ the inherited method (`LabelBase.label()`) to the interface method
 classes through which it implements it (here `Product`), sorted. A call
 of the interface method reaches the inherited one only on objects of
 these classes and their subclasses.
+
+A class of the map may inherit a method from a type outside the map, as
+`interface MyConsumer extends Consumer<String>` inherits `accept(Object)`
+from `java.util.function.Consumer`. Where code calls such a method
+virtually through the class (`consumer.accept(x)` with a `MyConsumer`),
+the map holds it as a `method` of that class with the attribute
+`inherited`, so that the call has a `calls` link (with `dispatch: true`,
+unless the class is `final`) and the methods of the map that override or
+implement it can link to it. For Java, `inherited` lists the first super
+class outside the map, unless it is `java.lang.Object`, then the
+interfaces outside the map that the class and its super types in the map
+implement, sorted; for a method of `java.lang.Object` that a class may
+override (`equals`, `hashCode`, `toString`, `clone`, `finalize`), it is
+`["java.lang.Object"]`. Since the code of these types is not in the map,
+the link to an inherited method is `overrides` if `inherited` starts with
+a super class (it may have code), and `implements` if it lists only
+interfaces. An inherited method is no target of dispatch itself: a call of
+it reaches the methods of the map that override or implement it, or code
+outside the map. A class's inherited method overrides or implements the
+nearest inherited method of its super types, if any, like any other
+method.
 
 ## Interaction concepts and contracts
 

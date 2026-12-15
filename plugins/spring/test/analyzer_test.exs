@@ -803,21 +803,23 @@ defmodule SdmSpring.AnalyzerTest do
       refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ "archive" end)
     end
 
-    test "calls of inherited repository methods read and write the entity's table" do
+    test "inherited repository methods that the code calls read and write the entity's table" do
       input = shop_with_tables()
       c = analyze(input)
 
-      service = "OrderService#"
+      repo = "OrderRepository#"
       writes = data_links(c, input, "writes")
       reads = data_links(c, input, "reads")
 
-      assert {service <>
-                "place(Lorg/sdm/shop/order/PurchaseOrder;)Lorg/sdm/shop/order/PurchaseOrder;",
-              "shop.orders", %{}} in writes
+      # The map holds the inherited methods that the code calls (see the
+      # jar analyzer), like the repository's own: the calls are calls links.
+      assert {repo <> "save(Ljava/lang/Object;)Ljava/lang/Object;", "shop.orders", %{}} in writes
 
-      assert {service <> "known(J)Z", "shop.orders", %{}} in reads
-      # findByStatus is the repository's own method: the call is a calls link.
-      refute Enum.any?(reads, fn {from, _, _} -> from =~ "open()" end)
+      assert {repo <> "findById(Ljava/lang/Object;)Ljava/util/Optional;", "shop.orders", %{}} in reads
+
+      # The service itself reads and writes only by its own SQL (heuristic).
+      assert for({"OrderService#" <> _, _, attributes} <- reads ++ writes, do: attributes)
+             |> Enum.all?(&(&1 == %{"heuristic" => true}))
     end
 
     test "JdbcTemplate SQL is a heuristic, procedures and functions are requested" do

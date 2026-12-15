@@ -357,6 +357,9 @@ defmodule SdmJavaArchive.ClassFile do
     end
   end
 
+  defp member_class("[" <> _), do: "java.lang.Object"
+  defp member_class(internal), do: Descriptor.class_name(internal)
+
   # The class itself, its superclass or an interface: a class, never an
   # array, so that the class always has a name.
   defp declared_class(pool, i) do
@@ -366,11 +369,13 @@ defmodule SdmJavaArchive.ClassFile do
     end
   end
 
-  # A field or method reference: {class, name, descriptor}.
+  # A field or method reference: {class, name, descriptor}. A method of an
+  # array (such as `clone()`) is one of java.lang.Object, as the JVM
+  # resolves it.
   defp member_ref(pool, i) do
     with {:ok, {:member, c, nt}} <- Map.fetch(pool, i),
          {:ok, {:name_and_type, n, d}} <- Map.fetch(pool, nt) do
-      {Descriptor.class_name(class_ref(pool, c)), utf8(pool, n), utf8(pool, d)}
+      {member_class(class_ref(pool, c)), utf8(pool, n), utf8(pool, d)}
     else
       _ -> fail(:invalid_constant_reference)
     end

@@ -240,18 +240,98 @@ defmodule SdmJavaArchive.HierarchyTest do
            ]
   end
 
+  test "a method that a library type may declare is inherited" do
+    classes = [
+      interface("a.MyConsumer", interfaces: ["java.util.function.Consumer"]),
+      class("a.Impl", interfaces: ["a.MyConsumer"], methods: [method("accept")]),
+      class("a.Words", super: "java.util.AbstractList", interfaces: ["a.Sized", "x.Lib"]),
+      interface("a.Sized", interfaces: ["x.Other"]),
+      class("a.Letters", super: "a.Words", methods: [method("get")]),
+      class("a.Plain", [])
+    ]
+
+    hierarchy = Hierarchy.new(classes)
+
+    # Through an interface of a library: implemented.
+    accept = {"a.MyConsumer", "accept", "()V"}
+    assert Hierarchy.resolve(hierarchy, accept) == {:inherited, accept}
+
+    assert Hierarchy.library_types(hierarchy, accept) ==
+             {:implements, ["java.util.function.Consumer"]}
+
+    assert Hierarchy.resolve(hierarchy, {"a.Impl", "accept", "()V"}) ==
+             {:ok, {"a.Impl", "accept", "()V"}}
+
+    # Through a super class of a library first, then its interfaces, also
+    # those of known interfaces: overridden.
+    get = {"a.Letters", "size", "()V"}
+    assert Hierarchy.resolve(hierarchy, get) == {:inherited, get}
+
+    assert Hierarchy.library_types(hierarchy, get) ==
+             {:overrides, ["java.util.AbstractList", "x.Lib", "x.Other"]}
+
+    # Methods of java.lang.Object that may be overridden, but not final ones.
+    to_string = {"a.Plain", "toString", "()Ljava/lang/String;"}
+    assert Hierarchy.resolve(hierarchy, to_string) == {:inherited, to_string}
+    assert Hierarchy.library_types(hierarchy, to_string) == {:overrides, ["java.lang.Object"]}
+
+    assert Hierarchy.resolve(hierarchy, {"a.Plain", "getClass", "()Ljava/lang/Class;"}) ==
+             :unresolved
+
+    assert Hierarchy.resolve(hierarchy, {"a.Plain", "other", "()V"}) == :unresolved
+
+    # A JDK type itself, and a known method, are not inherited.
+    assert Hierarchy.resolve(hierarchy, {"java.lang.Runnable", "run", "()V"}) == :unresolved
+    assert Hierarchy.library_types(hierarchy, {"a.Impl", "accept", "()V"}) == nil
+  end
+
+  test "inherited methods are overridden and implemented like known ones" do
+    classes = [
+      interface("a.MyConsumer", interfaces: ["java.util.function.Consumer"]),
+      class("a.Impl", interfaces: ["a.MyConsumer"], methods: [method("accept")]),
+      class("a.Words", access: ["public", "abstract"], super: "java.util.AbstractList"),
+      class("a.Letters", super: "a.Words", methods: [method("get")]),
+      class("a.More", super: "a.Letters", methods: [method("get")]),
+      class("a.Final", access: ["public", "final"], super: "java.util.AbstractList")
+    ]
+
+    refs = [
+      {"a.MyConsumer", "accept", "()V"},
+      {"a.Words", "get", "()V"},
+      {"a.Letters", "size", "()V"},
+      {"a.Final", "get", "()V"},
+      {"a.Impl", "accept", "()V"}
+    ]
+
+    hierarchy = Hierarchy.new(classes) |> Hierarchy.inherit(refs)
+
+    assert Hierarchy.inherited(hierarchy, {"a.Words", "get", "()V"}) == ["java.util.AbstractList"]
+    assert Hierarchy.inherited(hierarchy, {"a.Impl", "accept", "()V"}) == nil
+    assert Hierarchy.overridable?(hierarchy, {"a.MyConsumer", "accept", "()V"})
+    refute Hierarchy.overridable?(hierarchy, {"a.Final", "get", "()V"})
+
+    assert Hierarchy.overrides(hierarchy) == [
+             {{"a.Impl", "accept", "()V"}, {"a.MyConsumer", "accept", "()V"}, [], :implements},
+             {{"a.Letters", "get", "()V"}, {"a.Words", "get", "()V"}, [], :overrides},
+             # The nearest: a known method rather than the inherited one.
+             {{"a.More", "get", "()V"}, {"a.Letters", "get", "()V"}, [], :overrides}
+           ]
+  end
+
   property "the result does not depend on the order of the classes" do
     classes = [
       interface("a.Hello", methods: [method("hi")]),
       interface("a.Warm", interfaces: ["a.Hello"], methods: [method("hi")]),
       interface("a.Z", methods: [method("m", ["public", "abstract"])]),
       interface("a.Y", methods: [method("m", ["public", "abstract"])]),
-      class("a.Base", interfaces: ["a.Warm", "a.Z"], methods: [method("b")]),
-      class("a.Impl", super: "a.Base", interfaces: ["a.Hello", "a.Y"])
+      class("a.Base", interfaces: ["a.Warm", "a.Z", "x.Lib"], methods: [method("b")]),
+      class("a.Impl", super: "a.Base", interfaces: ["a.Hello", "a.Y", "x.Api"])
     ]
 
     refs = for c <- ["a.Impl", "a.Base", "a.Warm"], n <- ~w(hi m b x), do: {c, n, "()V"}
     expected = Enum.map(refs, &Hierarchy.resolve(Hierarchy.new(classes), &1))
+    inherited = for {:inherited, ref} <- expected, do: ref
+    assert {"a.Impl", "x", "()V"} in inherited
 
     check all(keys <- StreamData.list_of(StreamData.integer(), length: length(classes))) do
       shuffled = classes |> Enum.zip(keys) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
@@ -259,6 +339,11 @@ defmodule SdmJavaArchive.HierarchyTest do
 
       assert Hierarchy.overrides(Hierarchy.new(shuffled)) ==
                Hierarchy.overrides(Hierarchy.new(classes))
+
+      assert Hierarchy.overrides(
+               Hierarchy.inherit(Hierarchy.new(shuffled), Enum.reverse(inherited))
+             ) ==
+               Hierarchy.overrides(Hierarchy.inherit(Hierarchy.new(classes), inherited))
     end
   end
 end

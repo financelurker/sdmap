@@ -30,20 +30,22 @@ defmodule SdmUml.Sequence do
   method: 1 shows its own calls, 2 also the calls these make, and so on.
 
   **Dispatch.** A call marked `dispatch: true` (see the specification of
-  `calls` links) may reach a method that overrides or implements the called one,
-  directly or further down (`overrides` and `implements` links, see
-  `dispatches/2`). The
-  methods it may reach are the called method, if it has code (is not
-  `abstract`), and every overriding method with code. A call is shown
-  as an `alt` fragment whenever the called method is an extension point:
-  it is `abstract` (such as an interface method) or other methods of the
-  map override it. The fragment names the called method and has one
+  `calls` links) may reach a method that overrides or implements the
+  called one, directly or further down (`overrides` and `implements`
+  links, see `dispatches/2`). The methods it may reach are the called
+  method, if it has code in the map (is neither `abstract` nor inherited
+  from a library type, attribute `inherited`), and every overriding or
+  implementing method with code. A call is shown as an `alt` fragment
+  whenever the called method is an extension point: it is `abstract`
+  (such as an interface method) or other methods of the map override or
+  implement it. The fragment names the called method and has one
   alternative per method, labelled with its class, in the order of their
   keys, also if there is only one: more may come at run time. An
   abstract method without implementations in the map gets a fragment
-  that says so. A call of an overridable method that nothing overrides
-  is a plain message. There is no limit on the number of alternatives
-  besides the limit on messages.
+  that says so. A call of an overridable method that nothing overrides,
+  and of an inherited one that nothing in the map overrides or
+  implements, is a plain message. There is no limit on the number of
+  alternatives besides the limit on messages.
 
   **Lambda bodies.** A call to a synthetic method (such as the body of a
   lambda, `lambda$welcome$0`) is not shown as a message: the calls it makes
@@ -156,8 +158,11 @@ defmodule SdmUml.Sequence do
   # point; nil otherwise.
   defp dispatch_targets(id, implementations, by_id) do
     case {implementations[id], by_id[id]} do
-      {nil, %SdmSdk.Element{} = called} -> if abstract?(called), do: [], else: nil
-      {methods, _called} -> methods
+      {nil, %SdmSdk.Element{} = called} ->
+        if abstract?(called) and not inherited?(called), do: [], else: nil
+
+      {methods, _called} ->
+        methods
     end
   end
 
@@ -263,7 +268,12 @@ defmodule SdmUml.Sequence do
     end)
   end
 
-  defp abstract?(element), do: "abstract" in Map.get(element.attributes, "access", [])
+  # A method without code in the map: abstract, or inherited from a
+  # library type (attribute `inherited`), whose code is not in the map.
+  defp abstract?(element),
+    do: "abstract" in Map.get(element.attributes, "access", []) or inherited?(element)
+
+  defp inherited?(element), do: Map.has_key?(element.attributes, "inherited")
 
   @doc """
   The entry points of the map, sorted by the name and id of the entry

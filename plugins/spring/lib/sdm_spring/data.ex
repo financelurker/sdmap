@@ -19,9 +19,12 @@ defmodule SdmSpring.Data do
       none; a derived query reads (`find…`, `read…`, `get…`, `query…`,
       `search…`, `stream…`, `exists…`, `count…`) or writes (`delete…`,
       `remove…`, `save…`) the entity's table.
-    * Calls of the inherited methods (`save`, `findById`, `deleteById` …,
-      which are not in the artifact's bytecode) from the artifact's methods:
-      the calling method reads or writes the entity's table.
+    * Inherited methods (`save`, `findById`, `deleteById` …, which are not
+      in the artifact's bytecode): those that the map holds, because the
+      code calls them (see the `jar` analyzer, attribute `inherited`), read
+      or write the entity's table by their name, like derived queries. A
+      call of one that the map does not hold makes the calling method read
+      or write it.
     * `SimpleJdbcCall` with `withFunctionName` or `withProcedureName`
       (schema from `withSchemaName`) `requests` the routine.
     * `JdbcTemplate`, `NamedParameterJdbcTemplate` and `JdbcClient` with a

@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A method inherited from a library type (attribute `inherited`) is no
+  alternative of a dispatched call; without implementations in the map, a
+  call of it is a plain message.
+
 - Sequence diagrams and `SdmUml.Sequence.implementations/2` follow
   `implements` links like `overrides` links: a dispatched call may reach
   the methods that implement the called method, too. Class diagrams leave
