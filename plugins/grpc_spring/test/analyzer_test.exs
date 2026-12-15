@@ -1,0 +1,198 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmGrpcSpring.AnalyzerTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmGrpcSpring.TestHelper
+
+  alias SdmGrpcSpring.Analyzer
+  alias SdmSdk.{Element, Link}
+  alias SdmSpec.CanonicalJson
+
+  @golden Path.expand("golden/grpc-spring-app.jsonl", __DIR__)
+
+  # The contribution in a canonical, diff-friendly form: one JSON value per
+  # line, elements by id, links by from, type and to, then diagnostics.
+  defp canonical(c) do
+    elements = c.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
+    links = c.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+
+    diagnostics =
+      for d <- c.diagnostics,
+          do: %{
+            "code" => Atom.to_string(d.code),
+            "message" => d.message,
+            "location" => d.location
+          }
+
+    Enum.map_join(elements ++ links ++ diagnostics, &(CanonicalJson.encode!(&1) <> "\n"))
+  end
+
+  defp analyze(input) do
+    {:ok, c} = Analyzer.analyze(input)
+    c
+  end
+
+  # Links as {class.method, type, operation key, attributes}.
+  defp uses(input, c) do
+    by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
+
+    c.links
+    |> Enum.map(fn l ->
+      [class, method] = String.split(by_id[l.from].key, "#")
+      short = class |> String.split(".") |> List.last()
+      name = method |> String.split("(") |> hd()
+      {"#{short}.#{name}", l.type, by_id[l.to].key, l.attributes}
+    end)
+    |> Enum.sort()
+  end
+
+  test "matches the golden file for the grpc-spring app" do
+    actual = canonical(analyze(input()))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "links services and injected stubs in the namespaces of their configuration" do
+    input = input()
+
+    assert uses(input, analyze(input)) == [
+             {"CollectorService.collectNames", "exposes",
+              "grpc greeter-devh sdm.greeter.v1.Greeter/CollectNames", %{}},
+             {"GreeterService.sayHello", "exposes",
+              "grpc greeter-devh sdm.greeter.v1.Greeter/SayHello", %{}},
+             {"MirrorClient.mirror", "requests", "grpc mirror-a sdm.greeter.v1.Greeter/SayHello",
+              %{"heuristic" => true}},
+             {"MirrorClient.mirror", "requests", "grpc mirror-b sdm.greeter.v1.Greeter/SayHello",
+              %{"heuristic" => true}},
+             {"OrderGateway.place", "requests",
+              "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder", %{}},
+             {"PricingClient.quote", "requests", "grpc pricing sdm.greeter.v1.Greeter/SayHello",
+              %{}},
+             {"PricingClient.quote", "requests",
+              "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello", %{}}
+           ]
+  end
+
+  test "an operation records where its namespace came from" do
+    c = analyze(input())
+    [prod] = for e <- c.elements, e.key =~ "pricing.prod.svc", do: e
+
+    assert prod.layers == ["grpc"]
+
+    assert prod.attributes["grpc"] == %{
+             "service" => "sdm.greeter.v1.Greeter",
+             "method" => "SayHello",
+             "streaming" => "unary"
+           }
+
+    assert prod.attributes["resolved_from"] == [
+             %{
+               "part" => "namespace",
+               "key" => "grpc.client.pricing.address",
+               "file" => "BOOT-INF/classes/application-prod.yml",
+               "profile" => "prod"
+             }
+           ]
+
+    # An unconfigured client is named by its name, as grpc-spring does.
+    [mirror] = for e <- c.elements, e.key =~ "mirror-a", do: e
+    refute Map.has_key?(mirror.attributes, "resolved_from")
+  end
+
+  test "leaves services of other frameworks alone" do
+    input = input()
+    refute Enum.any?(uses(input, analyze(input)), fn {m, _, _, _} -> m =~ "SpringGreeter" end)
+  end
+
+  test "a method that an earlier analyzer linked gets no second link" do
+    input = input()
+    c = analyze(input)
+
+    [operation] =
+      for e <- c.elements, e.key =~ "greeter-devh sdm.greeter.v1.Greeter/SayHello", do: e
+
+    [method] =
+      for e <- input.elements,
+          String.starts_with?(e.key, "org.sdm.dgrpc.GreeterService#sayHello"),
+          do: e
+
+    other = %{operation | id: SdmSpec.Id.digest("elsewhere"), key: "grpc - x"}
+    earlier = Link.new("exposes", method.id, other.id, %{})
+    c = analyze(%{input | elements: [other | input.elements], links: [earlier]})
+
+    refute Enum.any?(c.links, &(&1.from == method.id))
+    assert Enum.any?(c.links, &(&1.type == "exposes"))
+  end
+
+  test "an operation that an earlier analyzer created is linked, not created again" do
+    input = input()
+    c = analyze(input)
+    [operation] = for e <- c.elements, e.key =~ "orders.shop.svc", do: e
+    c2 = analyze(%{input | elements: [operation | input.elements]})
+
+    refute Enum.any?(c2.elements, &(&1.id == operation.id))
+    assert Enum.any?(c2.links, &(&1.to == operation.id))
+  end
+
+  test "no secret of the configuration reaches the result" do
+    refute canonical(analyze(input())) =~ "fake-devh-secret"
+  end
+
+  test "applies only to artifacts with grpc-spring" do
+    assert Analyzer.applies?(input())
+
+    plain =
+      for e <- app_elements(),
+          e.type != "library" or e.attributes["group"] != "net.devh",
+          do: strip_devh(e)
+
+    refute Analyzer.applies?(input(app(), plain))
+  end
+
+  defp strip_devh(%{attributes: attrs} = e) do
+    keep = fn annotations ->
+      Enum.reject(annotations || [], &String.starts_with?(&1["type"], "net.devh."))
+    end
+
+    attrs =
+      attrs
+      |> Map.update("annotations", [], keep)
+      |> Map.update("fields", [], fn fields ->
+        Enum.map(fields, &Map.update(&1, "annotations", [], keep))
+      end)
+
+    %{e | attributes: attrs}
+  end
+
+  test "reports an unreadable JAR" do
+    c = analyze(input("not a jar"))
+    assert [%{code: :invalid_jar, severity: :warning}] = c.diagnostics
+    assert c.elements == [] and c.links == []
+  end
+
+  test "validates its options" do
+    assert Analyzer.validate_options(%{}) == :ok
+    assert Analyzer.validate_options(%{"max_entries" => 10}) == :ok
+
+    assert {:error, [{"/max_entries", _}, {"/other", _}]} =
+             Analyzer.validate_options(%{"max_entries" => 0, "other" => 1})
+  end
+
+  test "the result does not depend on the order of the input" do
+    input = input()
+    expected = canonical(analyze(input))
+
+    check all(
+            elements <- constant(input.elements) |> map(&Enum.shuffle/1),
+            links <- constant(input.links) |> map(&Enum.shuffle/1),
+            max_runs: 10
+          ) do
+      assert canonical(analyze(%{input | elements: elements, links: links})) == expected
+    end
+  end
+end

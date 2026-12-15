@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+# Test data: the token is fake and must never reach any output.
+spring:
+  application:
+    name: greeter-devh
+grpc:
+  server:
+    port: 9090
+  client:
+    orders:
+      address: static://Orders.Shop.svc:9090
+      negotiation-type: plaintext
+    pricing:
+      address: ${PRICING_ADDRESS:dns:///pricing:443}
+greeter:
+  token: fake-devh-secret-4711

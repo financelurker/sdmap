@@ -346,6 +346,7 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 | Analyzer | `flyway` | [`sdm_flyway`](../plugins/flyway/) |
 | Analyzer | `jpa` | [`sdm_jpa`](../plugins/jpa/) |
 | Analyzer | `grpc_java` | [`sdm_grpc_java`](../plugins/grpc_java/) |
+| Analyzer | `grpc_spring` | [`sdm_grpc_spring`](../plugins/grpc_spring/) |
 | Connector | `sdm_map` | [`sdm_map`](../plugins/sdm_map/) |
 | Analyzer | `sdm_map` | [`sdm_map`](../plugins/sdm_map/) |
 | Output | `webmap` | [`sdm_webmap`](../plugins/webmap/) |

@@ -15,6 +15,15 @@ defmodule SdmGrpcJava.TestHelper do
   @spring Path.expand("../../jar/test/fixtures/spring-grpc-app/spring-grpc-app.jar", __DIR__)
   @spring_golden Path.expand("../../jar/test/golden/spring-grpc-app.jsonl", __DIR__)
 
+  @devh Path.expand("../../jar/test/fixtures/grpc-spring-app/grpc-spring-app.jar", __DIR__)
+  @devh_golden Path.expand("../../jar/test/golden/grpc-spring-app.jsonl", __DIR__)
+
+  @doc "The grpc-spring app: services and clients set up by grpc-spring (`net.devh`)."
+  def devh_app, do: File.read!(@devh)
+
+  @doc "What the jar analyzer finds in the grpc-spring app."
+  def devh_elements, do: golden_elements(@devh_golden)
+
   @doc "The gRPC app: plain grpc-java services and clients."
   def app, do: File.read!(@app)
 

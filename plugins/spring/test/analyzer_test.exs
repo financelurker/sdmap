@@ -197,6 +197,26 @@ defmodule SdmSpring.AnalyzerTest do
       refute canonical(ctx.c) =~ "fake-grpc-secret"
     end
 
+    test "in a grpc-spring app, links only the Spring gRPC service" do
+      input = devh_app()
+      c = analyze(input)
+      by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
+
+      grpc =
+        for l <- c.links,
+            %{attributes: %{"contract" => %{"technology" => "grpc"}}} = to <- [by_id[l.to]],
+            do: {by_id[l.from].key |> String.split("(") |> hd(), l.type, to.key}
+
+      assert grpc == [
+               {"org.sdm.dgrpc.SpringGreeter#streamGreetings", "exposes",
+                "grpc greeter-devh sdm.greeter.v1.Greeter/StreamGreetings"}
+             ]
+
+      # grpc-spring's services are beans all the same.
+      [service] = for e <- input.elements, e.key == "org.sdm.dgrpc.GreeterService", do: e
+      assert Enum.any?(c.links, &(&1.type == "represents" and &1.to == service.id))
+    end
+
     test "the result does not depend on the order of the input elements", ctx do
       expected = canonical(ctx.c)
 

@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chain ends ("no provider in the map"). The JSON answer has the new fields `shown`, `condition`,
   `after`, `then` and `end`. `--view code` keeps the chain of all calls.
 
+- The CLI bundles the analyzer `grpc_spring` (`sdm_grpc_spring`), which
+  links the gRPC services and stubs that grpc-spring (`net.devh`) sets up
+  to `grpc` contracts.
 - The CLI bundles the analyzer `grpc_java` (`sdm_grpc_java`), which maps
   generated grpc-java code to gRPC methods and links plain grpc-java
   services and clients to `grpc` contracts.

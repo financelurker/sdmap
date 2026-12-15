@@ -42,7 +42,8 @@ defmodule SdmCli do
 
   The CLI bundles the built-in plugins: connector and analyzer `jar`
   (`SdmJar`), analyzers `spring` (`SdmSpring`), `flyway` (`SdmFlyway`) and
-  `jpa` (`SdmJpa`), `grpc_java` (`SdmGrpcJava`),
+  `jpa` (`SdmJpa`), `grpc_java` (`SdmGrpcJava`), `grpc_spring`
+  (`SdmGrpcSpring`),
   connector and analyzer
   `sdm_map` (`SdmMap`) and outputs `webmap`
   (`SdmWebmap`), `mermaid` (`SdmMermaid`) and `json` (`SdmJson`).
@@ -71,7 +72,8 @@ defmodule SdmCli do
         SdmSpring.plugins() ++
         SdmFlyway.plugins() ++
         SdmJpa.plugins() ++
-        SdmGrpcJava.plugins() ++ SdmMap.plugins() ++ [SdmWebmap, SdmMermaid, SdmJson]
+        SdmGrpcJava.plugins() ++
+        SdmGrpcSpring.plugins() ++ SdmMap.plugins() ++ [SdmWebmap, SdmMermaid, SdmJson]
 
   @doc "Entry point of the escript."
   @spec main([String.t()]) :: no_return()
