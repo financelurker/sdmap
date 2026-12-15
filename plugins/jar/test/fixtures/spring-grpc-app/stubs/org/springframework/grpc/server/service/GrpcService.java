@@ -3,6 +3,7 @@
 
 package org.springframework.grpc.server.service;
 
+import io.grpc.ServerInterceptor;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -14,6 +15,8 @@ import org.springframework.stereotype.Service;
 @Retention(RetentionPolicy.RUNTIME)
 @Service
 public @interface GrpcService {
+    Class<? extends ServerInterceptor>[] interceptors() default {};
+
     String[] interceptorNames() default {};
 
     boolean blendWithGlobalInterceptors() default false;

@@ -23,6 +23,7 @@
 {"attributes":{"grpc":{"generated":true}},"enrich":"55b13b709d83b29c95b00e0609901567cb62dd98f55dafca73bf9ade24ebd214","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/SayHello","role":"stub","streaming":"unary"}},"enrich":"56a5f4b8c4ebfaac379987012d1d623ba57b2e7195ae2e34ac3637abb4f4cf11","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/CollectNames","role":"implementation","streaming":"client"}},"enrich":"5869f6474193950e7ac879e6c76a18b1ae51a431e904b985f394f34b0cdd7a55","layers":["grpc"]}
+{"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/StreamGreetings","role":"implementation","streaming":"server"}},"enrich":"5a16713f0329a388c7b4e9cc74f89a69f7fb4788dde5f47577c8c1d3a5b68135","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/CollectNames","role":"service","streaming":"client"}},"enrich":"62531603f8f8fba756104ca9c4914c268defdddd3f03cf74e9165ffc94e97da4","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/Chat","role":"descriptor","streaming":"bidi"}},"enrich":"6bf921319b0f4b29aa94929215bfbcb0c3f5c2afa6db1ad77dc15dee57ad470f","layers":["grpc"]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"6f3e07de9c5434f6bbf7a3f1500034787e9a2631031e38f8261d268304638d81","layers":["grpc"]}
@@ -37,6 +38,7 @@
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/SayHello","role":"service","streaming":"unary"}},"enrich":"97c48a29e4f38dc8cc536bb192a086438482ba7c4c48d01bb6e4ce5342042d09","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/StreamGreetings","role":"stub","streaming":"server"}},"enrich":"ab55528d3e573f5c3ff29df0650f5ea34b84dd68454ae7f2033c6832f8789a6f","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/SayHello","role":"implementation","streaming":"unary"}},"enrich":"abe3469a88bd6744b8f8bfab9c719f4ba1196e088a9db4a9471405d2f418b80c","layers":["grpc"]}
+{"attributes":{"grpc":{"implements":["sdm.greeter.v1.Greeter"]}},"enrich":"ad533f82c11b55cdc886e2b3fc6242d5ca6adfde027997a0587348e9c5e97f3c","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/Chat","role":"stub","streaming":"bidi"}},"enrich":"b873b92ea48d07b22073d0d94fe48bb298a13cb2f76876781e70fc8ffaee7f0a","layers":["grpc"]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"c41e9f2dadcaa0dcb5f01d1f0b51f0f4b205dd06a288e8ef1ae3a80549bce294","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"sdm.greeter.v1.Greeter/StreamGreetings","role":"stub","streaming":"server"}},"enrich":"c4bee113c30ff223ee3c3892f77ff90e4a5ce3fc796578a74b67413bef07d2cc","layers":["grpc"]}

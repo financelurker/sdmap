@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Interceptors that plain grpc-java code applies: an `interceptor` in the
+  setup of gRPC for each class passed to `ServerInterceptors.intercept`,
+  `ClientInterceptors.intercept` or a builder's `intercept`, with
+  `intercepts` links to the services or channels it applies to (`global`
+  for a server builder's, `order` where the call fixes it), marked
+  heuristic.
 - A gRPC service `component` (`framework: "grpc"`, stereotype
   `grpc_service`) for each class with methods registered with a server builder; it represents
   the class's bean (or the class), so the gRPC level shows one box per

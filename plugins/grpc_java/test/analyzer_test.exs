@@ -216,6 +216,9 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
     assert Map.keys(setup) == [
              "grpc_java channel dns:///Orders.Shop.svc:8443",
+             "grpc_java interceptor org.sdm.grpc.app.AuditInterceptor",
+             "grpc_java interceptor org.sdm.grpc.app.LoggingInterceptor",
+             "grpc_java interceptor org.sdm.grpc.app.TracingInterceptor",
              "grpc_java server",
              "grpc_java stub com.example.orders.api.OrderServiceGrpc$OrderServiceBlockingStub",
              "grpc_java stub org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub",
@@ -249,6 +252,12 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert Enum.sort(represents) == [
              {"grpc_java channel dns:///Orders.Shop.svc:8443",
               "org.sdm.grpc.app.OrderClient#<init>()V"},
+             {"grpc_java interceptor org.sdm.grpc.app.AuditInterceptor",
+              "org.sdm.grpc.app.AuditInterceptor"},
+             {"grpc_java interceptor org.sdm.grpc.app.LoggingInterceptor",
+              "org.sdm.grpc.app.LoggingInterceptor"},
+             {"grpc_java interceptor org.sdm.grpc.app.TracingInterceptor",
+              "org.sdm.grpc.app.TracingInterceptor"},
              {"grpc_java server", "org.sdm.grpc.app.GrpcServer#main([Ljava/lang/String;)V"},
              {"grpc_java stub org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub",
               "org.sdm.grpc.app.FactoryClient#<init>(Lio/grpc/Channel;)V"}
@@ -262,6 +271,44 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert represented == Enum.uniq(represented)
   end
 
+  test "interceptors that plain code applies intercept services and channels" do
+    c = analyze(input())
+    by_id = Map.new(app_elements() ++ c.elements, &{&1.id, &1})
+
+    intercepts =
+      for l <- c.links,
+          l.type == "intercepts",
+          do: {by_id[l.from].name, by_id[l.to].key, l.attributes}
+
+    assert Enum.sort(intercepts) == [
+             {"AuditInterceptor", "grpc org.sdm.grpc.app.GreeterService",
+              %{"order" => 0, "heuristic" => true}},
+             {"LoggingInterceptor", "grpc org.sdm.grpc.app.GreeterService",
+              %{"global" => true, "heuristic" => true}},
+             {"TracingInterceptor", "grpc_java channel dns:///Orders.Shop.svc:8443",
+              %{"order" => 0, "heuristic" => true}}
+           ]
+
+    sides =
+      for e <- c.elements,
+          get_in(e.attributes, ["setup", "kind"]) == "interceptor",
+          do: {e.name, e.attributes["setup"]["side"]}
+
+    assert Enum.sort(sides) == [
+             {"AuditInterceptor", "server"},
+             {"LoggingInterceptor", "server"},
+             {"TracingInterceptor", "client"}
+           ]
+
+    represented =
+      for l <- c.links,
+          l.type == "represents",
+          by_id[l.from].name == "AuditInterceptor",
+          do: by_id[l.to].key
+
+    assert represented == ["org.sdm.grpc.app.AuditInterceptor"]
+  end
+
   test "every realization link is heuristic and every operation is a grpc call" do
     c = analyze(input())
 
@@ -269,7 +316,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
     # A request names the source lines of its stub calls.
     assert for(l <- c.links, l.type == "requests", do: l.attributes["lines"]) |> Enum.sort() ==
-             [[23], [27]]
+             [[24], [28]]
 
     for op <- c.elements, op.type != "component" do
       assert op.type == "operation"

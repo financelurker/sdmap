@@ -10,7 +10,7 @@ import org.sdm.grpc.greeter.HelloReply;
 import org.sdm.grpc.greeter.HelloRequest;
 
 /** A service that LogNet registers through its annotation. */
-@GRpcService
+@GRpcService(interceptors = AuthInterceptor.class)
 public class GreeterService extends GreeterGrpc.GreeterImplBase {
     private final OrderClient orders;
 

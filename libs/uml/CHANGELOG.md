@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `intercepts` links are drawn as dependencies labelled `intercept`.
 - A component that represents methods shows the contracts of those
   methods and their classes as its level; one that represents another
   component (a gRPC service its bean) shows the contracts of that one's
