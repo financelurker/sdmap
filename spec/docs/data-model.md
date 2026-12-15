@@ -56,7 +56,6 @@ Entries are sorted by `type`.
 | `source` | The id of the source the element comes from |
 | `parent` | The id of the element that contains it, or `null` |
 | `layers` | The [layers](#layers) the element belongs to, sorted |
-| `visibility` | Its [visibility level](#visibility) |
 | `attributes` | Further facts, as a JSON object (see below) |
 
 ### Containment and zoom levels
@@ -275,15 +274,7 @@ show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
 `resources`, `libraries`, `messaging`, `clients` and `jpa`. Other names MAY be used by plugins.
 
-### Visibility
-
-Every element has a visibility level. The levels are defined by the project
-configuration, ordered from least to most restrictive, for example `public`,
-`internal`, `confidential`. An element whose level is not known gets the
-most restrictive level. Each output renders only elements up to its
-`max_visibility`, whose parent it renders, and, for an element that
-[represents](#representation-and-views) others, whose represented elements
-it all renders; and only links whose both ends it renders.
+### Bundled elements
 
 Elements bundled from a referenced map carry the attribute `origin`, see
 [References between maps](map-references.md#reference-or-bundle).
@@ -579,10 +570,6 @@ the methods of the code it represents realize, then those methods' public
 operations that realize none; private members show only on the lower
 levels. Which level is shown is the viewer's choice, per element, and a
 viewer shows the highest one by default.
-
-An output renders a representing element only if it renders every element
-that it represents (see [Visibility](#visibility)), so a representing
-element never reveals code that the output hides.
 
 ## Order
 

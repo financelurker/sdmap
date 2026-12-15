@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Visibility levels: the configuration has no `visibility` (levels and
+  default), no `visibility` per source and no `max_visibility` per output,
+  and an element of a map has no `visibility`. Every output shows every
+  element. What a reader wants to see is chosen with views. Bundled
+  elements of a referenced map keep no level either.
+
 ### Changed
 
 - `SdmSpec.CanonicalJson` encodes about ten times faster, with the same

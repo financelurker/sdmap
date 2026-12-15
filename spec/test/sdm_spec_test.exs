@@ -317,10 +317,10 @@ defmodule SdmSpecTest do
 
       broken = %{
         config
-        | "sources" => [source, %{source | "visibility" => "secret"}],
+        | "sources" => [source, source],
           "outputs" => [
             output,
-            %{output | "max_visibility" => "top"},
+            output,
             %{output | "path" => "sdm/snapshot/x"}
           ],
           "analyzers" => [%{"type" => "jar"}, %{"type" => "jar"}],
@@ -331,11 +331,9 @@ defmodule SdmSpecTest do
                {:error,
                 [
                   {"/analyzers/1/type", "must be unique"},
-                  {"/outputs/1/max_visibility", "must be one of the visibility levels"},
                   {"/outputs/1/path", "must be unique"},
                   {"/outputs/2/path", "must not overlap the snapshot path"},
                   {"/sources/1/id", "must be unique"},
-                  {"/sources/1/visibility", "must be one of the visibility levels"},
                   {"/views/1/name", "must be unique"}
                 ]}
     end

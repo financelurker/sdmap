@@ -53,7 +53,7 @@
     },
     "element": {
       "type": "object",
-      "required": ["id", "type", "key", "name", "source", "parent", "layers", "visibility", "attributes"],
+      "required": ["id", "type", "key", "name", "source", "parent", "layers", "attributes"],
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "#/$defs/id"},
@@ -87,7 +87,6 @@
           "uniqueItems": true,
           "items": {"$ref": "#/$defs/name"}
         },
-        "visibility": {"$ref": "#/$defs/name"},
         "attributes": {"$ref": "#/$defs/element_attributes"}
       },
       "if": {
