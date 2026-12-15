@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The shapes of effects in activities are filled with a solid colour per
+  kind (data petrol, messages amber, calls green, channels violet)
+  instead of a pale, almost white one; effects further in are a lighter
+  tint of the same colour.
+
 - A call where the application leaves itself by a contract no longer
   names the contract in a line of its node ("→ owners (sql)"): the
   contract stands beside the node as an effect.

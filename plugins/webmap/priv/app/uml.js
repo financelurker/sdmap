@@ -1434,7 +1434,7 @@
   // An effect beside its node, in the shape of its kind.
   function drawEffect(o, g, showText) {
     var e = o.text.effect, lh = metrics.line_height, f = metrics.font_size;
-    var x = o.x, y = o.y, w = o.w, h = 1.9 * lh, cls = "act-effect" + (e[4] ? " deep" : "");
+    var x = o.x, y = o.y, w = o.w, h = 1.9 * lh, cls = "act-effect shape-" + e[2] + (e[4] ? " deep" : "");
     var d;
     switch (e[2]) {
       case "table":

@@ -110,16 +110,18 @@ content.
   further code of the application; a recursive call shows "↻".
 - **Effects outside the application:** what a call takes from outside
   (a table it reads) stands left of its node, what it gives out (a table
-  it writes, a message, a request) right of it, in petrol, in the shape of
-  its kind: a table a standing cylinder, other datasets a stack of
-  records, a topic, queue or channel a lying cylinder, an HTTP operation
-  a box with a port, a file a sheet. A gRPC call also shows the messages
-  it carries as envelopes: the request it sends right of it, the
-  response it takes left of it. A method that serves a gRPC method has
-  them on the frame of its activity the other way round: the request
-  coming in on the left, the response going out on the right. A call's own effects are filled; the
-  effects of what it calls further in, down to where the application
-  leaves itself, are light and dashed and say "deeper". A method's own
+  it writes, a message, a request) right of it, in the shape of its
+  kind: a table a standing cylinder, other datasets a stack of records, a
+  topic, queue or channel a lying cylinder, an HTTP operation a box with
+  a port, a file a sheet. A gRPC call also shows the messages it carries
+  as envelopes: the request it sends right of it, the response it takes
+  left of it. A method that serves a gRPC method has them on the frame of
+  its activity the other way round: the request coming in on the left,
+  the response going out on the right. Each kind has a solid colour of
+  its own: data petrol, messages amber, calls green, channels violet. A
+  call's own effects are filled in that colour; the effects of what it
+  calls further in, down to where the application leaves itself, are a
+  lighter tint, dashed, and say "deeper". A method's own
   code with effects that no call accounts for (such as a repository
   method it inherits) shows them on the borders of its activity.
 
