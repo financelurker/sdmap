@@ -157,10 +157,10 @@ defmodule SdmUml.SequenceTest do
     [d] = SdmUml.sequences(elements, links, 3)
 
     lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
-    from = Enum.find_index(lines, &(&1 == "alt One"))
+    from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;: One"))
 
     assert Enum.drop(lines, from) == [
-             "alt One",
+             "alt Api.run#40;#41;: One",
              "p1->>p2: run#40;#41;",
              "else Two",
              "p1->>p3: run#40;#41;",
@@ -172,23 +172,49 @@ defmodule SdmUml.SequenceTest do
     refute d.text =~ "as Api"
   end
 
-  test "a dispatched call with one implementation goes to it; without dispatch to the method" do
+  test "a dispatched call with one implementation is an alt of one; without dispatch a call" do
     {elements, links} = dispatching()
     one = Enum.find(elements, &(&1.key == "p.One#run()"))
     links = Enum.reject(links, &(&1.from == one.id))
     [d] = SdmUml.sequences(elements, links, 3)
+    lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+    from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;: Two"))
 
-    assert messages(d.text) == [
-             "p0->>p1: go#40;#41;",
+    # More implementations may come at run time: the extension point shows.
+    assert Enum.drop(lines, from) == [
+             "alt Api.run#40;#41;: Two",
              "p1->>p2: run#40;#41;",
-             "p2->>p2: help#40;#41;"
+             "p2->>p2: help#40;#41;",
+             "end"
            ]
-
-    assert d.text =~ "participant p2 as Two"
 
     plain = Enum.map(links, &if(&1.type == "calls", do: %{&1 | attributes: %{}}, else: &1))
     [d] = SdmUml.sequences(elements, plain, 3)
     assert d.text =~ "participant p2 as Api"
+    refute d.text =~ "alt "
+  end
+
+  test "an abstract method that nothing in the map implements says so" do
+    {elements, links} = dispatching()
+    links = Enum.reject(links, &(&1.type == "overrides"))
+    [d] = SdmUml.sequences(elements, links, 3)
+    lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+    from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;"))
+
+    assert Enum.drop(lines, from) == [
+             "alt Api.run#40;#41;",
+             "Note over p1: no implementation in the map",
+             "end"
+           ]
+
+    # A concrete method that nothing overrides is a plain call.
+    concrete =
+      Enum.map(elements, fn
+        %{key: "p.Api#run()"} = e -> %{e | attributes: %{}}
+        e -> e
+      end)
+
+    assert Sequence.dispatches(concrete, links) == %{}
   end
 
   test "a concrete called method is one of the alternatives" do

@@ -197,13 +197,29 @@ defmodule SdmWebmap.ActivityTest do
     assert ["internal", 7, nil, nil, [], [], [["Api.run()"], [], _]] = Enum.at(plain["nodes"], 1)
   end
 
-  test "a dispatched call with one implementation calls it" do
+  test "a dispatched call with one implementation is a decision of one branch" do
     env = dispatch_env()
     [_item, repo_run] = env.implementations |> Map.values() |> hd()
     env = %{env | implementations: Map.new(env.implementations, fn {k, _} -> {k, [repo_run]} end)}
     dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
     a = Activity.build(method(straight([dispatched])), env, 10)
-    assert Enum.at(a["nodes"], 1) == ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]]
+    assert Enum.at(a["nodes"], 1) == ["decision", 7, "Api.run()", nil, [], [], false]
+    assert ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]] in a["nodes"]
+    assert [1, _, "Repo"] = Enum.find(a["edges"], &match?([1, _, _], &1))
+  end
+
+  test "an abstract method that nothing in the map implements says so" do
+    env = %{dispatch_env() | implementations: %{}}
+    dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
+    a = Activity.build(method(straight([dispatched])), env, 10)
+    assert Enum.at(a["nodes"], 1) == ["decision", 7, "Api.run()", nil, [], [], false]
+
+    # One edge straight to the merge, with no node for the abstract method.
+    assert [[1, merge, "no implementation in the map"]] =
+             Enum.filter(a["edges"], &match?([1, _, _], &1))
+
+    assert ["merge" | _] = Enum.at(a["nodes"], merge)
+    refute Enum.any?(a["nodes"], &match?(["internal" | _], &1))
   end
 
   test "a branch keeps internal steps apart" do

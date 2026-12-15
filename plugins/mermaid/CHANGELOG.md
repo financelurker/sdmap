@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A sequence diagram shows a call of an extension point (an interface
+  method, or a method that other methods in the map override) as an
+  `alt` fragment named after the called method, also with only one
+  implementation, and says so when the map has none (see `sdm_uml`).
 - Diagrams follow the specification's contracts (see `sdm_uml`): the HTTP
   API lists each operation once by its canonical address (`/api/owners`
   and `/api/owners/` are one), and the edge to the Jobs class leads from

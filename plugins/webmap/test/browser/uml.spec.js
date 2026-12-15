@@ -835,6 +835,59 @@ test.describe("behaviours", () => {
   });
 });
 
+test.describe("behaviours dispatch", () => {
+  test.skip(!maps.includes("behaviours"), "no behaviours map");
+
+  const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"POST /import\"))";
+
+  // importAll() calls Notifier.notify(), which MailNotifier and
+  // LogNotifier implement, and Auditor.audit(), which nothing in the map
+  // implements. Both are extension points: each call is an alt frame
+  // named after the called method, one alternative per implementation.
+  test("shows a call of an extension point as alternatives in the sequence", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    await shot(page, "behaviours", "dispatch-sequence");
+    await expectClean(page, "sequence of POST /import");
+    const flow = box + " > g.flow";
+    expect(await texts(page, flow + " > text.flow-alt-text")).toEqual(["alt Notifier.notify()", "alt Auditor.audit()"]);
+    expect(await texts(page, flow + " > text.flow-alt-guard")).toEqual(["[LogNotifier]", "[MailNotifier]", "no implementation in the map"]);
+    // Each alt is a frame of a row that names the called method and a row
+    // per alternative, with a dashed line between two alternatives.
+    expect(await page.locator(flow + " > path.flow-alt").count()).toBe(4);
+    expect(await page.locator(flow + " > line.flow-alt-sep").count()).toBe(1);
+    // Each implementation is a ref to its own method on its bean.
+    const refs = await texts(page, flow + " > text.flow-ref-text");
+    expect(refs).toContain("MailNotifier.notify()");
+    expect(refs).toContain("LogNotifier.notify()");
+    expect(refs.join(" ")).not.toContain("audit()");
+
+    // A click on an alternative selects the implementation.
+    await page.locator(flow + " > text.flow-ref-text", { hasText: "LogNotifier.notify()" }).click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("notify()");
+    expect(decodeURIComponent(page.url())).toContain("LogNotifier#notify");
+    expect(errors).toEqual([]);
+  });
+
+  test("shows a call of an extension point as a decision in the activity", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box + " > g.activity > rect.act-frame");
+    await shot(page, "behaviours", "dispatch-activity");
+    await expectClean(page, "activity of POST /import");
+    const words = await texts(page, box + " > g.activity > text");
+    expect(words).toContain("Notifier.notify()");
+    expect(words).toContain("[MailNotifier]");
+    expect(words).toContain("[LogNotifier]");
+    expect(words).toContain("Auditor.audit()");
+    expect(words).toContain("[no implementation in the map]");
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("behaviours activities", () => {
   test.skip(!maps.includes("behaviours"), "no behaviours map");
 
@@ -885,8 +938,9 @@ test.describe("behaviours activities", () => {
       Object.keys(files).sort().forEach((f) => files[f].forEach((m) => { out[f + ":" + m] = SDM_UML.activityLayout(f, m); }));
       return out;
     });
-    // importOwners(), operation01(), the helper check() and its lambda.
-    expect(Object.keys(layouts).length).toBe(4);
+    // importOwners(), operation01(), the helper check() and its lambda,
+    // and importAll() of the controller.
+    expect(Object.keys(layouts).length).toBe(5);
     for (const [key, lay] of Object.entries(layouts)) {
       const all = rects(lay);
       for (let i = 0; i < all.length; i++) {

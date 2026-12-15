@@ -106,6 +106,10 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .flow-state, #uml-deep .flow-state { fill: #ecfdf5; stroke: #059669; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .flow-state-access, #uml-deep .flow-state-access { stroke: #059669; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 #uml text.flow-state-text, #uml-deep text.flow-state-text { fill: #065f46; }
+#uml .flow-alt, #uml-deep .flow-alt { fill: none; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .flow-alt-sep, #uml-deep .flow-alt-sep { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+#uml text.flow-alt-text, #uml-deep text.flow-alt-text { font-weight: 700; }
+#uml text.flow-alt-guard, #uml-deep text.flow-alt-guard { fill: #59636e; }
 #uml text.flow-section, #uml-deep text.flow-section, #uml text.flow-more, #uml-deep text.flow-more { fill: #59636e; }
 /* The activity of a behaviour (UML activity diagram). */
 #uml .act-frame, #uml-deep .act-frame { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }

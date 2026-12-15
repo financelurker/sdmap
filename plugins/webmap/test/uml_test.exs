@@ -344,6 +344,60 @@ defmodule SdmWebmap.UmlTest do
     assert elements["#{number.(endpoint)}"]["entry"] == [[number.(run), number.(a)]]
   end
 
+  test "a dispatched call of an extension point lists the methods it may reach" do
+    base = input()
+    b = Enum.find(base.elements, &(&1.key == "com.x.B"))
+    c = Enum.find(base.elements, &(&1.key == "com.x.C"))
+    run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
+
+    method = fn class, name, access ->
+      Element.new("method", "s", class.key <> "#" <> name <> "()V",
+        name: name <> "()",
+        parent: class.id,
+        layers: ["java"],
+        attributes: %{"access" => access}
+      )
+    end
+
+    # B.go is abstract: C.go implements it. B.stop is abstract and has no
+    # implementation; C.plain is overridable, but nothing overrides it.
+    go = method.(b, "go", ["public", "abstract"])
+    c_go = method.(c, "go", ["public"])
+    stop = method.(b, "stop", ["public", "abstract"])
+    plain = method.(c, "plain", ["public"])
+
+    links = [
+      Link.new("calls", run.id, go.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("calls", run.id, stop.id, %{"order" => 1, "dispatch" => true}),
+      Link.new("calls", run.id, plain.id, %{"order" => 2, "dispatch" => true}),
+      Link.new("overrides", c_go.id, go.id)
+    ]
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([go, c_go, stop, plain | base.elements], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+      })
+
+    elements =
+      for {"uml/" <> _, content} <- files,
+          {f, [_ | _] = args} = call(content),
+          f in ["map", "diagram"],
+          reduce: %{} do
+        acc -> Map.merge(acc, List.last(args)["elements"] || %{})
+      end
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+
+    assert elements["#{number.(run)}"]["calls"] == [
+             ["alt", "B.go()", [[number.(c_go), number.(c)]]],
+             ["alt", "B.stop()", []],
+             [number.(plain), number.(c)]
+           ]
+  end
+
   test "writes the behaviours and state of beans, with what their flows need" do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))

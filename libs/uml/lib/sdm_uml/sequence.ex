@@ -33,11 +33,16 @@ defmodule SdmUml.Sequence do
   `calls` links) may reach a method that overrides the called one,
   directly or further down (`overrides` links, see `dispatches/2`). The
   methods it may reach are the called method, if it has code (is not
-  `abstract`), and every overriding method with code. If that is one
-  method, the message goes to it. If there are several, the diagram
-  shows an `alt` fragment with one alternative per method, labelled with
-  its class, in the order of their keys. There is no limit on the number
-  of alternatives besides the limit on messages.
+  `abstract`), and every overriding method with code. A call is shown
+  as an `alt` fragment whenever the called method is an extension point:
+  it is `abstract` (such as an interface method) or other methods of the
+  map override it. The fragment names the called method and has one
+  alternative per method, labelled with its class, in the order of their
+  keys, also if there is only one: more may come at run time. An
+  abstract method without implementations in the map gets a fragment
+  that says so. A call of an overridable method that nothing overrides
+  is a plain message. There is no limit on the number of alternatives
+  besides the limit on messages.
 
   **Lambda bodies.** A call to a synthetic method (such as the body of a
   lambda, `lambda$welcome$0`) is not shown as a message: the calls it makes
@@ -68,13 +73,14 @@ defmodule SdmUml.Sequence do
   @type call ::
           %{method: SdmSdk.Element.t(), recursion: boolean(), calls: [call()]}
           | %{contract: SdmSdk.Element.t(), async: boolean(), calls: [call()]}
-          | %{alternatives: [call()]}
+          | %{alternatives: [call()], called: SdmSdk.Element.t()}
 
   @typedoc """
   The methods that calls may be dispatched to: a map from `{caller id,
   called id}` to the methods with code that the call may reach, for each
-  `calls` link marked `dispatch: true` whose methods differ from the
-  called method alone.
+  `calls` link marked `dispatch: true` to an extension point (an
+  abstract method, or one that other methods override); empty for an
+  abstract method that nothing in the map implements.
   """
   @type dispatches :: %{{String.t(), String.t()} => [SdmSdk.Element.t()]}
 
@@ -128,13 +134,23 @@ defmodule SdmUml.Sequence do
   @spec dispatches([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: dispatches()
   def dispatches(elements, links) do
     implementations = implementations(elements, links)
+    by_id = Map.new(elements, &{&1.id, &1})
 
     for l <- links,
         l.type == "calls" and Map.get(l.attributes, "dispatch") == true,
-        methods = implementations[l.to],
+        methods = dispatch_targets(l.to, implementations, by_id),
         methods != nil,
         into: %{},
         do: {{l.from, l.to}, methods}
+  end
+
+  # The methods a dispatched call of `id` may reach, if it is an extension
+  # point; nil otherwise.
+  defp dispatch_targets(id, implementations, by_id) do
+    case {implementations[id], by_id[id]} do
+      {nil, %SdmSdk.Element{} = called} -> if abstract?(called), do: [], else: nil
+      {methods, _called} -> methods
+    end
   end
 
   @doc """
@@ -324,13 +340,10 @@ defmodule SdmUml.Sequence do
     calls
     |> Map.get(id, [])
     |> Enum.reduce({[], count}, fn to, {acc, count} ->
-      case Map.get(dispatches, {id, to}) do
-        [_, _ | _] = methods when count < @max_messages ->
-          {alternatives, count} = alternatives(methods, depth, path, by_id, graph, count)
-          {[%{alternatives: alternatives} | acc], count}
-
-        [method] ->
-          call(method.id, depth, path, by_id, graph, acc, count)
+      case {Map.get(dispatches, {id, to}), by_id[to]} do
+        {methods, %SdmSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
+          {alternatives, count} = alternatives(methods, depth, path, by_id, graph, count + 1)
+          {[%{alternatives: alternatives, called: called} | acc], count}
 
         _ ->
           call(to, depth, path, by_id, graph, acc, count)
@@ -384,7 +397,7 @@ defmodule SdmUml.Sequence do
   @spec size([call()]) :: non_neg_integer()
   def size(tree) do
     Enum.reduce(tree, 0, fn
-      %{alternatives: calls}, acc -> acc + size(calls)
+      %{alternatives: calls}, acc -> acc + 1 + size(calls)
       call, acc -> acc + 1 + size(call.calls)
     end)
   end
@@ -426,8 +439,8 @@ defmodule SdmUml.Sequence do
 
   defp messages(tree, from, ids, by_id, arrow \\ "->>") do
     Enum.flat_map(tree, fn
-      %{alternatives: calls} ->
-        alternatives_messages(calls, from, ids, by_id, arrow)
+      %{alternatives: calls, called: called} ->
+        alternatives_messages(calls, called, from, ids, by_id, arrow)
 
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
@@ -444,16 +457,39 @@ defmodule SdmUml.Sequence do
     end)
   end
 
-  # An alt fragment, one alternative per call, labelled with its class.
-  defp alternatives_messages(calls, from, ids, by_id, arrow) do
+  # An alt fragment that names the called method, one alternative per
+  # call, labelled with its class; a note if there is none.
+  defp alternatives_messages([], called, from, ids, by_id, _arrow) do
+    [
+      "  alt #{label(called_name(called, by_id))}",
+      "  Note over #{ids[from]}: no implementation in the map",
+      "  end"
+    ]
+  end
+
+  defp alternatives_messages(calls, called, from, ids, by_id, arrow) do
     calls
     |> Enum.with_index()
     |> Enum.flat_map(fn {call, i} ->
-      keyword = if i == 0, do: "alt", else: "else"
       class = name_of(class_of(call.method, by_id), by_id)
-      ["  #{keyword} #{label(class)}" | messages([call], from, ids, by_id, arrow)]
+
+      head =
+        if i == 0,
+          do: "  alt #{label(called_name(called, by_id) <> ": " <> class)}",
+          else: "  else #{label(class)}"
+
+      [head | messages([call], from, ids, by_id, arrow)]
     end)
     |> Kernel.++(["  end"])
+  end
+
+  # The called method of a dispatched call with its class, such as
+  # `Greeting.greet()`.
+  defp called_name(called, by_id) do
+    case by_id[called.parent] do
+      %{type: "class"} = class -> class.name <> "." <> called.name
+      _ -> called.name
+    end
   end
 
   defp classes(tree, by_id) do

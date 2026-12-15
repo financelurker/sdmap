@@ -860,7 +860,10 @@
   // the bean's other methods (its private helpers) are followed into, and
   // calls of classes that are not beans are left to the java level. A
   // plain getter or setter is a mark of the state it reads (◇) or writes
-  // (◆). A long flow goes on in sections side by side.
+  // (◆). A dispatched call of an extension point (an interface or
+  // overridden method) is an alt fragment that names the called method,
+  // with a row per method it may reach (a ref, guarded by its class),
+  // also of only one. A long flow goes on in sections side by side.
   //
   // A flow is drawn once its area is FLOW_PX wide on screen; its text, as
   // all text, once it is readable.
@@ -937,6 +940,20 @@
       if (list === null) { complete = false; return; }
       for (var i = 0; i < list.length && !more; i++) {
         var c = list[i];
+        // A dispatched call of an extension point: an alt fragment, a row
+        // that names the called method (and says so if the map has no
+        // method it may reach), then a ref per method it may reach, on
+        // the lane of its bean (or class), also of only one.
+        if (c[0] === "alt") {
+          var alts = c[2];
+          push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length, last: !alts.length } });
+          for (var j = 0; j < alts.length && !more; j++) {
+            var a = alts[j];
+            push({ kind: "ref", to: lane(has(a[2]) ? a[2] : a[1]), method: a[0],
+              alt: { guard: a[1], first: j === 0, last: j === alts.length - 1 } });
+          }
+          continue;
+        }
         if (typeof c[0] === "string") {
           if (has(c[3])) push({ kind: c[0], to: lane(c[3]), text: c[1] });
           else push({ kind: c[0], to: own, text: (nameFor(c[2]) || "?") + "." + c[1] });
@@ -1062,7 +1079,8 @@
           if (showText) flowText({ x: xb, y: y + f / 2 - 3, "class": "line flow-state-text", "text-anchor": "middle" }, g,
             (st.kind === "get" ? "◇ " : "◆ ") + st.text, cols);
         } else {
-          refFrame(st, g, ox, y, z, names, unit * fs, { x: wx, y: wy }, view, depth, showText, here);
+          if (st.alt) altRow(st, g, ox, y, z, showText, here);
+          if (st.kind === "ref") refFrame(st, g, ox, y, z, names, unit * fs, { x: wx, y: wy }, view, depth, showText, here);
         }
       });
       if (m.more && s === z.sections - 1 && showText) {
@@ -1070,6 +1088,32 @@
           "… more calls not shown");
       }
     }
+  }
+
+  // A row of an alt fragment (a dispatched call, see flowModel): the
+  // fragment's frame round all its rows, solid, with a dashed line between
+  // two alternatives. Its first row names the called method across the
+  // whole width, or says that the map has no method it may reach; each
+  // other row has the class of its method as the guard, in the caller's
+  // column.
+  function altRow(st, g, ox, y, z, showText, key) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
+    var a = st.alt;
+    var x = ox + p / 4, w = z.laneW - p / 2, top = y - z.row / 2, bottom = y + z.row / 2 - (a.last ? p / 4 : 0);
+    if (a.head) top += p / 4;
+    var pick = st.kind === "ref" ? pickOf(key + "a", st.method, "jump") : null;
+    var d = "M" + x + "," + top + "V" + bottom + (a.last ? "H" + (x + w) : "M" + (x + w) + "," + bottom) + "V" + top + (a.head ? "H" + x : "");
+    var frame = el("path", { d: d, "class": "flow-alt" }, g);
+    if (pick) frame.__pick = pick;
+    if (!a.head && !a.first) el("line", { x1: x, y1: top, x2: x + w, y2: top, "class": "flow-alt-sep" }, g);
+    if (!showText) return;
+    if (a.head) {
+      flowText({ x: x + p / 2, y: top + f, "class": "line flow-alt-text" }, g, "alt " + a.text, Math.floor((w - p) / cw));
+      if (a.none) flowText({ x: x + p / 2, y: top + f + lh, "class": "line flow-alt-guard" }, g, "no implementation in the map", Math.floor((w - p) / cw));
+      return;
+    }
+    flowText({ x: x + p / 2, y: y + f / 2 - 3, "class": "line flow-alt-guard" }, g,
+      "[" + (nameFor(a.guard) || "…") + "]", Math.floor((z.lw - 2 * p) / cw)).__pick = pick;
   }
 
   // A call of a method with a flow of its own: a frame across the lanes
@@ -1225,6 +1269,9 @@
   var ACTIVITY_LAYOUTS = 400;
   // Columns of a node's text at most, and of a field's.
   var ACTIVITY_COLS = 36;
+  // A guard is cut after this many characters; "[no implementation in the
+  // map]" fits.
+  var ACTIVITY_GUARD_COLS = 32;
   var OBJECT_COLS = 28;
 
   function flowKey(b, member) { return b.h + ":" + member; }
@@ -1896,7 +1943,7 @@
         // Beside the last piece, just above the node it leads to.
         flowNodes++;
         var end = e.pts[e.pts.length - 1];
-        flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", 24);
+        flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
       }
     });
     lay.nodes.forEach(function (nn, i) {
