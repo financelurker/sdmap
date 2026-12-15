@@ -248,8 +248,17 @@ defmodule SdmWebmap.BrowserFixturesTest do
         "control_flow" => import_flow()
       })
 
-    helper = fixture_method(clinic, "check()", "private")
-    owner_methods = for i <- 1..30, do: fixture_method(owners, "query#{i}()", "public")
+    helper = fixture_method(clinic, "check()", "private", %{"control_flow" => check_flow()})
+
+    lambda =
+      fixture_method(clinic, "lambda$check$0()", "private", %{"control_flow" => lambda_flow()})
+
+    owner_methods =
+      for i <- 1..30 do
+        extra = if i == 1, do: %{"control_flow" => query_flow()}, else: %{}
+        fixture_method(owners, "query#{i}()", "public", extra)
+      end
+
     pet_methods = for i <- 1..5, do: fixture_method(pets, "save#{i}()", "public")
     accessors = fixture_accessors(settings, ["pageSize", "defaultCity"])
     owner_accessors = fixture_accessors(owner, ["name", "city"])
@@ -261,6 +270,16 @@ defmodule SdmWebmap.BrowserFixturesTest do
         parent: artifact.id
       )
 
+    # query2() reads the table owners: the application leaves itself there.
+    table =
+      Element.new("dataset", "app", "sql - owners",
+        name: "owners",
+        parent: artifact.id,
+        attributes: %{
+          "contract" => SdmSpec.Contract.attribute("data", "sql", nil, "owners")
+        }
+      )
+
     targets = import_targets(helper, ops, accessors ++ owner_accessors, owner_methods)
 
     links =
@@ -268,11 +287,14 @@ defmodule SdmWebmap.BrowserFixturesTest do
         fixture_calls(helper, [hd(pet_methods), hd(owner_accessors)]) ++
         Enum.flat_map(ops, &fixture_calls(&1, [hd(owner_methods), Enum.at(pet_methods, 1)])) ++
         fixture_calls(handler, [import]) ++
-        [Link.new("exposes", handler.id, endpoint.id)] ++
+        [
+          Link.new("exposes", handler.id, endpoint.id),
+          Link.new("reads", Enum.at(owner_methods, 1).id, table.id)
+        ] ++
         for({b, c} <- beans_of, do: Link.new("represents", b.id, c.id))
 
     elements =
-      [artifact, package, endpoint, import, helper, handler] ++
+      [artifact, package, endpoint, table, import, helper, lambda, handler] ++
         [clinic, owners, pets, settings, owner, controller] ++
         Enum.map(beans_of, &elem(&1, 0)) ++
         ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
@@ -324,6 +346,67 @@ defmodule SdmWebmap.BrowserFixturesTest do
           "exception" => "java.lang.IllegalStateException"
         }
       ],
+      "truncated" => false
+    }
+  end
+
+  # The flow of the helper check(): a branch that queries the owners or
+  # calls a lambda, then check() again.
+  defp check_flow do
+    flow([
+      %{"kind" => "decision", "condition" => "valid()", "line" => 30},
+      %{"kind" => "call", "method" => "com.clinic.OwnerRepository#query2()", "line" => 31},
+      %{
+        "kind" => "call",
+        "method" => "com.clinic.ClinicService#lambda$check$0()",
+        "lambda" => true,
+        "line" => 32
+      },
+      %{"kind" => "call", "method" => "com.clinic.ClinicService#check()", "line" => 33}
+    ])
+  end
+
+  defp lambda_flow do
+    flow([
+      %{"kind" => "call", "method" => "java.util.List#add(Ljava/lang/Object;)Z", "line" => 34},
+      %{"kind" => "call", "method" => "java.util.Map#clear()V", "line" => 35}
+    ])
+  end
+
+  # The flow of query1(): the JDK, then a branch.
+  defp query_flow do
+    flow([
+      %{
+        "kind" => "call",
+        "method" => "java.util.Map#get(Ljava/lang/Object;)Ljava/lang/Object;",
+        "line" => 40
+      },
+      %{"kind" => "decision", "condition" => "found()", "line" => 41}
+    ])
+  end
+
+  # A flow from an initial node through `nodes` to a final node; a
+  # decision's "false" path leads past the node after it.
+  defp flow(nodes) do
+    all = [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "final"}]
+    last = length(all) - 1
+
+    edges =
+      for {n, i} <- Enum.with_index(all), i < last, reduce: [] do
+        acc ->
+          if n["kind"] == "decision",
+            do: acc ++ [{i, i + 1, "true"}, {i, min(i + 2, last), "false"}],
+            else: acc ++ [{i, i + 1}]
+      end
+
+    %{
+      "nodes" => all,
+      "edges" =>
+        Enum.map(edges, fn
+          {f, t} -> %{"from" => f, "to" => t}
+          {f, t, g} -> %{"from" => f, "to" => t, "guard" => g}
+        end),
+      "regions" => [],
       "truncated" => false
     }
   end

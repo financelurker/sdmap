@@ -77,8 +77,18 @@ content.
   outlines and a zigzag edge to their handler; loops return in lanes
   right of the whole. The page lays each activity out once, in layers, and
   keeps the layout; the same activity has the same layout in every
-  browser. A lambda is an action of its own; zooming into calls follows
-  later.
+  browser. A lambda is an action of its own.
+- **Zooming into calls:** once a node of an activity is large enough on
+  screen, its text becomes a small tag at its top and the node shows,
+  small, what it calls: an action the activity of the other bean's
+  method, a lambda the activity of its body, an internal step its calls
+  one after the other, where each helper shows its activity again. So on
+  as deep as the calls go, without a limit: once what a node holds fills
+  the screen, the camera works in its units, and the link (`in=`) and the
+  Back button keep where it is. A call where the application leaves
+  itself by a contract (it `requests` an operation, `publishes` to a
+  channel, `writes` or `reads` a dataset) names the contract ("→ owners
+  (sql)") and opens nothing further; a recursive call shows "↻".
 
 Large maps stay fast: the build computes the layout once; the page starts
 with the outer boxes only and loads each inner diagram from its own file
@@ -109,7 +119,7 @@ every element stays in the same place from build to build.
 | `index.html` | The page |
 | `uml/map.js` | Start of the UML view (of the first view of the map): the outer boxes, the views and the sources |
 | `uml/d/<id>.js` | One inner diagram each, loaded when zoomed into |
-| `uml/f/<id>.js` | The activities of the behaviours of one bean, loaded when one of them is drawn |
+| `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
 | `uml/v/<view>/` | `map.js`, `d/`, `f/` and `search.js` of each further view, loaded when it is chosen |
 | `data.js` | The data of the tile view |

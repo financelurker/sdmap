@@ -14,8 +14,9 @@ defmodule SdmWebmap.Uml do
       links of the elements shown in it, and its Mermaid text
     * `uml/search.js`: the name, type, key and location of every element
       shown, loaded when the search or a link is first used
-    * `uml/f/<box>.js`: the activities of the behaviours of a bean (see
-      `SdmWebmap.Activity`), loaded when the page draws one of them
+    * `uml/f/<box>.js`: the activities of the behaviours of a bean and of
+      the helpers they reach (see `SdmWebmap.Activity`), loaded when the
+      page draws one of them
 
   A box with levels (such as a Spring bean, see `SdmUml.Layout.Box`)
   lists them under `levels`, and each level has a `d/<level>.js` of its
@@ -183,7 +184,7 @@ defmodule SdmWebmap.Uml do
       flow_boxes: MapSet.new()
     }
 
-    flows = flows(boxes, ctx, beans)
+    flows = flows(boxes, ctx, beans, full_links)
     ctx = %{ctx | flow_boxes: flows |> Enum.map(&elem(&1, 0)) |> MapSet.new()}
 
     map = %{
@@ -229,7 +230,7 @@ defmodule SdmWebmap.Uml do
   # by the bean's box: for an operation its method's, for an entry those of
   # the methods that serve it, by element number. Beans without any are
   # left out.
-  defp flows(boxes, ctx, beans) do
+  defp flows(boxes, ctx, beans, full_links) do
     behaviours =
       for {%Box{behaviours: %{items: items}}, _} <- boxes,
           item <- items,
@@ -258,7 +259,9 @@ defmodule SdmWebmap.Uml do
           do: Activity.root(k)
         ),
       calls: ctx.calls,
-      links: ctx.links
+      links: ctx.links,
+      files: activity_files(boxes, ctx),
+      contracts: Activity.contracts(full_links, ctx.by_id)
     }
 
     for {%Box{behaviours: %{items: items}} = box, _} <- boxes,
@@ -270,14 +273,31 @@ defmodule SdmWebmap.Uml do
   end
 
   defp activities(items, own, env, ctx) do
-    for item <- items,
-        id <- if(item.kind == :entry, do: served(item, ctx), else: [item.element]),
-        n = ctx.numbers[id],
-        n != nil,
-        activity = Activity.build(ctx.by_id[id], env, own),
-        activity != nil,
+    items
+    |> Enum.flat_map(&shown_methods(&1, ctx))
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.sort_by(& &1.id)
+    |> then(&Activity.bean(&1, env, own))
+  end
+
+  # The methods whose activities a behaviour box shows.
+  defp shown_methods(item, ctx) do
+    for id <- if(item.kind == :entry, do: served(item, ctx), else: [item.element]),
+        Map.has_key?(ctx.numbers, id),
+        e = ctx.by_id[id],
+        e != nil,
+        do: e
+  end
+
+  # The file (the hash of the bean's box) that holds the activity of each
+  # behaviour with a control flow, by element id.
+  defp activity_files(boxes, ctx) do
+    for {%Box{behaviours: %{items: items}} = box, _} <- boxes,
+        item <- items,
+        e <- shown_methods(item, ctx),
+        is_map(Map.get(e.attributes, "control_flow")),
         into: %{},
-        do: {Integer.to_string(n), activity}
+        do: {e.id, ctx.hashes[box.id]}
   end
 
   # The methods that serve an entry among the behaviours.

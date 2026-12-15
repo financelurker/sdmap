@@ -518,6 +518,13 @@ async function zoomToNode(page, selector) {
 
 const texts = (page, selector) => page.locator(selector).allTextContents();
 
+// Zooms to the first node matching `node`, then further into the middle
+// of the screen until `selector` matches (at most `times` doublings).
+async function zoomUntil(page, node, selector, times) {
+  await zoomToNode(page, node);
+  for (let i = 0; i < times && (await page.locator(selector).count()) === 0; i++) await zoomIn(page, 2);
+}
+
 test.describe("sample-app behaviours", () => {
   test.skip(!maps.includes("sample-app"), "no sample-app map");
 
@@ -730,7 +737,8 @@ test.describe("behaviours activities", () => {
       Object.keys(files).sort().forEach((f) => files[f].forEach((m) => { out[f + ":" + m] = SDM_UML.activityLayout(f, m); }));
       return out;
     });
-    expect(Object.keys(layouts).length).toBe(2);
+    // importOwners(), operation01(), the helper check() and its lambda.
+    expect(Object.keys(layouts).length).toBe(4);
     for (const [key, lay] of Object.entries(layouts)) {
       const all = rects(lay);
       for (let i = 0; i < all.length; i++) {
@@ -745,6 +753,109 @@ test.describe("behaviours activities", () => {
       fs.writeFileSync(golden, JSON.stringify(layouts, null, 1) + "\n");
     }
     expect(layouts).toEqual(JSON.parse(fs.readFileSync(golden, "utf8")));
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("behaviours zoom", () => {
+  test.skip(!maps.includes("behaviours"), "no behaviours map");
+
+  const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+  // An activity drawn inside a node, by its title (or the start of it, as
+  // a narrow activity cuts it).
+  const act = (title) => "#uml-deep g.activity:has(> text.act-title:has-text(\"act " + title + "\"))";
+
+  async function openImport(page) {
+    expect(await flyTo(page, await numberOf(page, "importOwners()"))).toBe(true);
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+  }
+
+  // Into the internal step check() of importOwners(), then into the
+  // helper's activity.
+  async function openCheck(page) {
+    await openImport(page);
+    const steps = "#uml-deep g.act-steps";
+    await zoomUntil(page, box + " > rect.act-node.kind-internal", steps + " > rect.kind-step.helper", 8);
+    expect(await texts(page, steps + " text.act-text")).toContain("check()");
+    await zoomUntil(page, steps + " > rect.kind-step.helper", act("check()"), 8);
+  }
+
+  test("zooms into an internal step, a helper and its recursion", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await openCheck(page);
+    const check = act("check()");
+    expect(await texts(page, check + " > text.act-text")).toContain("OwnerRepository.query2()");
+    expect(await texts(page, check + " > text.act-text")).toContain("λ");
+    await shot(page, "behaviours", "zoom-helper");
+    await expectClean(page, "helper check() inside importOwners()");
+
+    // query2() reads the table owners: it names it and opens nothing. A
+    // click on it jumps to it, and Back returns into the room.
+    expect(await texts(page, check + " > text.act-leaves")).toEqual(["→ owners (sql)"]);
+    await zoomToNode(page, check + " > rect.act-node.kind-action");
+    const inCheck = await page.evaluate(() => SDM_UML.room());
+    expect(inCheck).not.toBe(null);
+    const before = await page.evaluate(() => SDM_UML.stats().camera);
+    const q2 = page.locator(check + " > text.act-text", { hasText: "OwnerRepository.query2()" });
+    // The layer lets events through to the map; the page finds the node
+    // under a click itself.
+    const qb = await q2.boundingBox();
+    await page.mouse.click(qb.x + qb.width / 2, qb.y + qb.height / 2);
+    await page.waitForFunction(() => !SDM_UML.stats().flying && SDM_UML.room() === null);
+    await settle(page);
+    await page.goBack();
+    await page.waitForFunction((r) => SDM_UML.room() === r, inCheck);
+    await settle(page);
+    const after = await page.evaluate(() => SDM_UML.stats().camera);
+    expect(after.k).toBeCloseTo(before.k, 6);
+    await expect(page.locator(check + " > text.act-title")).toHaveCount(1);
+
+    // check() calls itself: its step shows "↻". This is far past the
+    // map's own zoom limit: only the layer of inner activities shows.
+    await zoomUntil(page, check + " > rect.act-node.kind-internal", "#uml-deep g.act-steps >> nth=-1 >> rect.kind-step.helper", 8);
+    await zoomUntil(page, "#uml-deep g.act-steps >> nth=-1 >> rect.kind-step.helper", "#uml-deep text.act-recursive", 8);
+    await expect(page.locator("#uml-deep text.act-recursive").first()).toHaveText("↻");
+    // The camera is in rooms: only the layer of inner activities shows.
+    expect(await page.evaluate(() => SDM_UML.room())).toMatch(/^[0-9a-f]+:\d+(\/s?\d+)+$/);
+    await expect(page.locator("#uml.deep-only")).toHaveCount(1);
+    await shot(page, "behaviours", "zoom-recursion");
+    await expectClean(page, "recursive call of check()");
+
+    // The link names the room; opened anew, the page goes back into it.
+    const room = await page.evaluate(() => SDM_UML.room());
+    expect(decodeURIComponent(page.url())).toContain("in=" + room);
+    const url = page.url();
+    await page.goto("about:blank");
+    await page.goto(url);
+    await page.waitForFunction((r) => window.SDM_UML && SDM_UML.room() === r, room, { timeout: 15000 });
+    await settle(page);
+    await expect(page.locator("#uml-deep text.act-recursive").first()).toHaveText("↻");
+
+    // Zoomed out, the camera leaves the rooms again, back to the map.
+    for (let i = 0; i < 40 && (await page.evaluate(() => SDM_UML.room())) !== null; i++) await zoomIn(page, 0.25);
+    expect(await page.evaluate(() => SDM_UML.room())).toBe(null);
+    await expect(page.locator("#uml.deep-only")).toHaveCount(0);
+    expect(page.url()).not.toContain("in=");
+    expect(errors).toEqual([]);
+  });
+
+  test("zooms into a lambda and into an action of another bean", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await openCheck(page);
+    await zoomUntil(page, act("check()") + " > rect.act-node.kind-lambda", act("λ"), 8);
+    expect((await texts(page, act("λ") + " text.act-text")).join(" ")).toMatch(/List\.add\(\)/);
+    await shot(page, "behaviours", "zoom-lambda");
+    await expectClean(page, "lambda inside check()");
+
+    // An action draws the activity of another bean's behaviour, from that
+    // bean's file; a click on it still jumps there.
+    await openImport(page);
+    expect(await texts(page, box + " > text.act-text")).toContain("OwnerRepository.query1()");
+    const query = act("OwnerRepos");
+    await zoomUntil(page, box + " > rect.act-node.kind-action >> nth=0", query, 8);
+    expect(await texts(page, query + " > text.act-guard")).toContain("found()");
+    await shot(page, "behaviours", "zoom-action");
+    await expectClean(page, "action query1() inside importOwners()");
     expect(errors).toEqual([]);
   });
 });
