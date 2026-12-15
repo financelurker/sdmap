@@ -359,6 +359,61 @@ defmodule SdmWebmap.ActivityTest do
     assert Map.keys(Activity.bean([run], e, nil)) == ["5"]
   end
 
+  test "method references are calls of the methods they name; lambda bodies always open" do
+    e = env()
+    svc = e.by_key["com.x.Svc"]
+    save = e.by_key["com.x.Repo#save()V"]
+
+    body =
+      Element.new("method", "s", "com.x.Svc#lambda$run$0()V",
+        name: "lambda$run$0()",
+        parent: svc.id,
+        attributes: %{
+          "access" => ["private", "static", "synthetic"],
+          "control_flow" => straight([call("org.lib.Kafka#send()V", 9)])
+        }
+      )
+
+    e =
+      %{
+        e
+        | by_key: Map.put(e.by_key, body.key, body),
+          by_id: Map.put(e.by_id, body.id, body)
+      }
+      |> Map.put(:contracts, %{body.id => ["orders (kafka)"]})
+      |> Map.put(:files, %{save.id => "repofile"})
+
+    ref = fn key, line ->
+      %{"kind" => "call", "method" => key, "lambda" => true, "line" => line}
+    end
+
+    flow =
+      straight([
+        # this::helper, repo::save, this::run (a behaviour), String::trim
+        ref.("com.x.Svc#helper()V", 1),
+        ref.("com.x.Repo#save()V", 2),
+        ref.("com.x.Svc#run()V", 3),
+        ref.("java.lang.String#trim()Ljava/lang/String;", 4),
+        # A lambda whose body sends a message still opens.
+        ref.(body.key, 5)
+      ])
+
+    run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
+    all = Activity.bean([run], e, 10)
+    body_key = Activity.key(body, e)
+    assert Map.has_key?(all, body_key)
+
+    assert [
+             _,
+             ["internal", 1, nil, nil, [], [], [["helper()"], ["RepoBean", "owners"], _]],
+             ["action", 2, "RepoBean.save()", 3, [], [], ["repofile", []]],
+             ["action", 3, "run()", 5, [], [], [nil, []]],
+             ["internal", 4, nil, nil, [], [], [["String.trim()"], [], _]],
+             ["lambda", 5, nil, nil, [], [], [^body_key, ["orders (kafka)"]]],
+             _
+           ] = all["5"]["nodes"]
+  end
+
   test "a call of a method that leaves the application by a contract names it and opens nothing" do
     e = env()
     svc = e.by_key["com.x.Svc"]

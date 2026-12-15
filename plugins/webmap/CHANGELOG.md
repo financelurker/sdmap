@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Every lambda body of a bean's behaviour gets its activity, also when it
+  leaves the application by a contract (such as a lambda that sends a
+  Kafka message); the lambda node names the contracts.
+- A method reference (`this::check`, `repo::save`, `String::trim`) is
+  shown as a call of the method it names, an action that opens or a
+  step, instead of a lambda without an activity.
+
 ### Changed
 
 - `sdm diagnose map` starts the browser without background throttling and
