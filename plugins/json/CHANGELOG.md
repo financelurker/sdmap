@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Elements in `map.json` no longer have `visibility`, and the document
+  holds the whole map: SDM has no visibility levels any more.
+
 ### Added
 
 - Output `json`: the map as one canonical JSON document, `map.json`, in the

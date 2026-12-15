@@ -19,7 +19,7 @@ names that map as a source; the analyzer `sdm_map` then starts on its own:
 {
   "sources": [
     {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/app.jar"}},
-    {"id": "orders", "type": "sdm_map", "mode": "refreshed", "visibility": "internal",
+    {"id": "orders", "type": "sdm_map", "mode": "refreshed",
      "options": {"path": "../orders/sdm/json", "include": "reference"}}
   ]
 }
@@ -49,9 +49,7 @@ A matched library gets the attribute `map` with the referenced map's name,
 specification version, purl and SHA-256, the `include` option and the
 `path` as configured. With `bundle`, the elements below the module's
 artifact become children of the library, with the source's id, the
-attribute `origin` (the referenced map's name and the element's id there)
-and the more restrictive of their level in the referenced map and the
-source's `visibility`.
+attribute `origin` (the referenced map's name and the element's id there).
 
 A referenced map is untrusted input: it is validated against the map schema
 and only read. A map that is missing, too large (over 256 MiB), invalid or

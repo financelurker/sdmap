@@ -28,7 +28,6 @@ defmodule SdmFlyway.TestHelper do
         source: json["source"],
         parent: json["parent"],
         layers: json["layers"],
-        visibility: json["visibility"],
         attributes: json["attributes"]
       }
     end

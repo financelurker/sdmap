@@ -50,9 +50,8 @@ defmodule SdmUml.Sequence do
   left out.
 
   Lifelines are the classes in the order they first appear. Everything is a
-  pure function of the elements and links given, which callers pass already
-  filtered by visibility: a call into a method the map does not contain is
-  not shown.
+  pure function of the elements and links given: a call into a method the
+  map does not contain is not shown.
   """
 
   alias SdmUml.Mermaid

@@ -499,7 +499,7 @@ defmodule SdmWebmap.Activity do
 
   # A class that the output does not show, although it lies in a package
   # of the map's own code (under the same first two names as one of its
-  # packages), may be hidden for its visibility: its name stays out. Other
+  # packages), was not analyzed into the map: its name stays out. Other
   # classes the map does not show are those of libraries and the JDK.
   defp hidden?(class, env) do
     class != "" and not Map.has_key?(env.by_key, class) and

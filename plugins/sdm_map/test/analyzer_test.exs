@@ -27,7 +27,7 @@ defmodule SdmMap.AnalyzerTest do
   end
 
   # The module's own map, as its json output writes it.
-  defp module_map(opts \\ []) do
+  defp module_map do
     artifact =
       Element.new("artifact", "jar", "module.jar",
         attributes: %{"purl" => @purl, "sha256" => @sha}
@@ -45,11 +45,7 @@ defmodule SdmMap.AnalyzerTest do
     impl = Element.new("class", "jar", "org.example.api.Impl", parent: package.id)
     lib = Element.new("library", "jar", "pkg:maven/x/y@1", parent: artifact.id)
 
-    levels = Keyword.get(opts, :levels, %{})
-
-    elements =
-      for e <- [artifact, package, api, impl, lib],
-          do: %{e | visibility: levels[e.key] || "public"}
+    elements = [artifact, package, api, impl, lib]
 
     links = [Link.new("references", impl.id, api.id), Link.new("references", impl.id, lib.id)]
 
@@ -129,7 +125,7 @@ defmodule SdmMap.AnalyzerTest do
 
   test "bundles the elements below the artifact, with their origin and level" do
     [_, library] = product()
-    map = module_map(levels: %{"org.example.api.Impl" => "confidential"})
+    map = module_map()
     c = analyze(product(), [source("module", map, "bundle")])
 
     assert c.diagnostics == []
@@ -158,8 +154,6 @@ defmodule SdmMap.AnalyzerTest do
     assert by_key["org.example.api.OwnerApi"].parent == by_key["org.example.api"].id
     assert by_key["org.example.api.OwnerApi"].layers == ["java", "spring"]
     assert by_key["org.example.api.OwnerApi"].attributes["kind"] == "interface"
-    assert by_key["org.example.api.Impl"].visibility == "confidential"
-    assert by_key["org.example.api"].visibility == "public"
 
     impl = by_key["org.example.api.Impl"].id
 
@@ -177,7 +171,6 @@ defmodule SdmMap.AnalyzerTest do
     map = module_map()
     [artifact | _] = for e <- map["elements"], e["type"] == "artifact", do: e
     twin = Element.new("package", "other", "org.example.api", parent: artifact["id"])
-    twin = %{twin | visibility: "public"}
 
     map = %{
       map

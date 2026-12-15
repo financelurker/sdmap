@@ -24,7 +24,7 @@ defmodule SdmJsonTest do
         attributes: %{"kind" => "class"}
       )
 
-    elements = Enum.map([artifact, package, class], &%{&1 | visibility: "internal"})
+    elements = [artifact, package, class]
 
     %SdmSdk.Output.Input{
       name: "Sample \"app\" </script>",
@@ -34,8 +34,7 @@ defmodule SdmJsonTest do
         %{type: "jar", version: "1.0.0", status: :ran}
       ],
       elements: elements,
-      links: [Link.new("references", class.id, package.id)],
-      visibility_levels: ["public", "internal"]
+      links: [Link.new("references", class.id, package.id)]
     }
   end
 

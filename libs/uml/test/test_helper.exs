@@ -45,7 +45,6 @@ defmodule SdmUml.TestHelper do
           source: l["source"],
           parent: l["parent"],
           layers: l["layers"],
-          visibility: l["visibility"],
           attributes: l["attributes"]
         }
 

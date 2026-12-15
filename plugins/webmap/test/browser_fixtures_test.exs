@@ -75,7 +75,6 @@ defmodule SdmWebmap.BrowserFixturesTest do
       sources: [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}],
       elements: Enum.sort_by(elements, & &1.id),
       links: Enum.sort_by(links, &Link.sort_key/1),
-      visibility_levels: ["public"],
       views:
         if(abstractions == [],
           do: [],
