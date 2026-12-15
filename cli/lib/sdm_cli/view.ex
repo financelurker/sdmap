@@ -56,7 +56,19 @@ defmodule SdmCli.View do
   @doc "The elements and links that a query sees in `view`."
   @spec project([Element.t()], [Link.t()], t()) :: {[Element.t()], [Link.t()]}
   def project(elements, links, view) do
-    {elements, links} = SdmUml.View.project(elements, links, view)
+    {elements, links, _shadows} = project_with_shadows(elements, links, view)
+    {elements, links}
+  end
+
+  @doc """
+  As `project/3`, and in addition the elements that the view shadows (see
+  `SdmUml.View.project_with_shadows/3`): what shows a method of a bean's
+  class in `chain`.
+  """
+  @spec project_with_shadows([Element.t()], [Link.t()], t()) ::
+          {[Element.t()], [Link.t()], %{String.t() => String.t()}}
+  def project_with_shadows(elements, links, view) do
+    {elements, links, shadows} = SdmUml.View.project_with_shadows(elements, links, view)
     by_id = Map.new(elements, &{&1.id, &1})
     {shown, _memo} = Enum.reduce(elements, {MapSet.new(), %{}}, &mark(&1, by_id, &2))
 
@@ -83,7 +95,7 @@ defmodule SdmCli.View do
       |> Enum.sort_by(&Link.sort_key/1)
       |> Enum.dedup_by(&Link.sort_key/1)
 
-    {Enum.filter(elements, &kept?.(&1.id)), links}
+    {Enum.filter(elements, &kept?.(&1.id)), links, shadows}
   end
 
   # The shown methods that hidden synthetic methods lead to by calls.

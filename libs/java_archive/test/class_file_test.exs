@@ -266,6 +266,7 @@ defmodule SdmJavaArchive.ClassFileTest do
     assert ClassFile.call_sites(method, targets) == [
              %{
                call: send,
+               occurrence: 0,
                strings: ["a"],
                fields: [],
                statement: [{:string, "a"}],
@@ -273,14 +274,23 @@ defmodule SdmJavaArchive.ClassFileTest do
              },
              %{
                call: send,
+               occurrence: 1,
                strings: ["b", "c"],
                fields: [],
                statement: [{:string, "log"}, {:string, "b"}, {:string, "c"}],
                heuristic: false
              },
-             %{call: send, strings: [], fields: [], statement: [], heuristic: false},
              %{
                call: send,
+               occurrence: 2,
+               strings: [],
+               fields: [],
+               statement: [],
+               heuristic: false
+             },
+             %{
+               call: send,
+               occurrence: 3,
                strings: ["d"],
                fields: [],
                statement: [{:string, "d"}],
@@ -288,6 +298,7 @@ defmodule SdmJavaArchive.ClassFileTest do
              },
              %{
                call: send,
+               occurrence: 4,
                strings: ["e"],
                fields: [get],
                statement: [{:field, get}, {:string, "e"}],

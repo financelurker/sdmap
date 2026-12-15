@@ -40,7 +40,8 @@ defmodule SdmCore.MapServer do
   @typedoc """
   The loaded map: its cache key, the configuration it was loaded with, the
   head of the map document, the diagnostics of the analysis, the index,
-  an index per view (see `start_link/1`, option `project`), the
+  an index per view with the elements it shadows (see `start_link/1`,
+  option `project`), the
   configured views they were computed for and the number of elements and
   links.
   """
@@ -50,7 +51,13 @@ defmodule SdmCore.MapServer do
           map: map(),
           diagnostics: [SdmSdk.Diagnostic.t()],
           index: Index.t(),
-          views: [%{view: SdmSdk.Output.Input.view(), index: Index.t()}],
+          views: [
+            %{
+              view: SdmSdk.Output.Input.view(),
+              index: Index.t(),
+              shadows: %{String.t() => String.t()}
+            }
+          ],
           view_config: [Config.view()] | nil,
           elements: non_neg_integer(),
           links: non_neg_integer()
@@ -65,7 +72,9 @@ defmodule SdmCore.MapServer do
   Starts the server for the configuration at `config_path`. Options:
   `plugins` (the plugin modules, required), `name`, and `project`: a
   function that gives the elements and links of the map in one view (see
-  `SdmCore.Build.views/3`). With it, the server keeps an index per view of
+  `SdmCore.Build.views/3`), and optionally, as a third element, the
+  elements the view shadows (id to the id of the element that shows it).
+  With it, the server keeps an index per view of
   the map, computed once per load; the views come from the configuration,
   so a change of `views` loads the map again. Without it, `views` is empty.
   """
@@ -381,10 +390,15 @@ defmodule SdmCore.MapServer do
 
   defp view_indexes(project, config, elements, links, server) do
     for view <- Build.views(config.views, elements, links) do
-      {in_view, view_links} = project.(elements, links, view)
+      {in_view, view_links, shadows} =
+        case project.(elements, links, view) do
+          {in_view, view_links} -> {in_view, view_links, %{}}
+          {_, _, _} = projected -> projected
+        end
+
       index = Index.new(in_view, view_links)
       :ets.give_away(index.table, server, :index)
-      %{view: view, index: index}
+      %{view: view, index: index, shadows: shadows}
     end
   end
 

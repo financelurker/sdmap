@@ -162,9 +162,11 @@ defmodule SdmSpring.HttpClients do
     for m <- parsed.methods,
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
-        {http, url} <- template_calls(m) ++ fluent_calls(m),
+        {http, url, site} <- template_calls(m) ++ fluent_calls(m),
         result <- resolve(http, url, base_texts, values, class) do
-      with %{} = r <- result, do: Map.merge(r, %{method: element, heuristic: true})
+      with %{} = r <- result,
+           do:
+             Map.merge(r, %{method: element, heuristic: true, line: Java.call_line(element, site)})
     end
   end
 
@@ -175,7 +177,7 @@ defmodule SdmSpring.HttpClients do
           do: {owner, name}
 
     for %{call: {_, name, _}, strings: [url | _]} = site <- ClassFile.call_sites(m, targets),
-        do: {Map.fetch!(@template_methods, name) || field_method(site.fields), url}
+        do: {Map.fetch!(@template_methods, name) || field_method(site.fields), url, site}
   end
 
   # `client.get().uri("…")`: each `uri` call with the HTTP method of the
@@ -191,8 +193,8 @@ defmodule SdmSpring.HttpClients do
     m
     |> ClassFile.call_sites(verbs ++ uris)
     |> Enum.reduce({nil, []}, fn
-      %{call: {_, "uri", _}, strings: [url | _]}, {http, acc} when http != nil ->
-        {nil, [{http, url} | acc]}
+      %{call: {_, "uri", _}, strings: [url | _]} = site, {http, acc} when http != nil ->
+        {nil, [{http, url, site} | acc]}
 
       %{call: {_, "uri", _}}, {_http, acc} ->
         {nil, acc}

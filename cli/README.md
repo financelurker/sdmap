@@ -141,6 +141,19 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   the chain. Each element is followed once; a later step to it is marked
   `(shown above)`. Text output indents each step by its depth.
 
+  In a view with abstractions (the default `augmented`), the chain goes
+  from contract to contract instead, as the web map shows it: a method
+  that offers a contract appears as its bean (with the method's name in
+  parentheses), and its steps are the contracts its code uses, through
+  helpers, lambdas and other beans, in the order of the code. Each says
+  when it happens, read from the methods' control flow: `always`, the
+  conditions before it (`if express()`, `if not (stock())`, `if the
+  condition on line 24 holds` where the analyzer could not name it), or
+  `(condition unknown)`; `after …` the calls before it that reach no
+  contract; `then, after …` an earlier use it always follows; and `(no
+  provider in the map)` for a request or message that no source of the map
+  serves. `--view code` keeps the chain of every call.
+
 `--view NAME` picks the view of the map a query sees, as in the web map:
 the configuration's `views`, or without them `augmented` (all
 abstractions: a Spring bean stands in for its class and the class's

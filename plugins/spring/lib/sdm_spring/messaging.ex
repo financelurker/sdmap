@@ -110,10 +110,12 @@ defmodule SdmSpring.Messaging do
 
   @typedoc """
   A sender: messaging system, channel name as written (a `${…}`
-  placeholder for the default topic), the sending method, and whether it
-  was found by a heuristic.
+  placeholder for the default topic), the sending method, whether it was
+  found by a heuristic, and the source line of the call that sends (`nil`
+  for a reply by `@SendTo`, or where the line is not known).
   """
-  @type sender :: {String.t(), String.t(), SdmSdk.Element.t(), boolean()}
+  @type sender ::
+          {String.t(), String.t(), SdmSdk.Element.t(), boolean(), pos_integer() | nil}
 
   @doc """
   The Kafka senders among `classes`, sorted; `read` gives a class's class
@@ -128,7 +130,7 @@ defmodule SdmSpring.Messaging do
           a <- Java.find(java, Java.annotations(method), @send_to),
           topic <- Java.values(a, "value"),
           is_binary(topic) and topic != "",
-          do: {"kafka", topic, method, false}
+          do: {"kafka", topic, method, false, nil}
 
     calls =
       for class <- classes,
@@ -139,8 +141,8 @@ defmodule SdmSpring.Messaging do
           do: send
 
     (replies ++ calls)
-    |> Enum.uniq_by(fn {s, c, m, h} -> {s, c, m.id, h} end)
-    |> Enum.sort_by(fn {s, c, m, h} -> {s, c, m.key, h} end)
+    |> Enum.uniq_by(fn {s, c, m, h, l} -> {s, c, m.id, h, l} end)
+    |> Enum.sort_by(fn {s, c, m, h, l} -> {s, c, m.key, h, l || 0} end)
   end
 
   defp template_sends(java, class, parsed) do
@@ -159,7 +161,7 @@ defmodule SdmSpring.Messaging do
         site <- ClassFile.call_sites(m, targets),
         topic = send_topic(java, class, site, fallback),
         topic != nil,
-        do: {"kafka", topic, element, true}
+        do: {"kafka", topic, element, true, Java.call_line(element, site)}
   end
 
   defp send_topic(_java, _class, %{call: {_, "sendDefault", _}}, _fallback),

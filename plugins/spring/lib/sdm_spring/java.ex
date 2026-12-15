@@ -187,6 +187,31 @@ defmodule SdmSpring.Java do
     rest |> String.split("(", parts: 2) |> hd()
   end
 
+  @doc """
+  The source line of a call site (`SdmJavaArchive.ClassFile.call_sites/2`)
+  in the method: the line of the matching `call` node of the method's
+  `control_flow`, as recorded by the `jar` analyzer, or `nil` if the
+  method has no control flow, it was cut short, or it holds no line.
+  """
+  @spec call_line(Element.t(), SdmJavaArchive.ClassFile.call_site()) :: pos_integer() | nil
+  def call_line(method, %{call: {class, name, descriptor}, occurrence: occurrence}) do
+    key = "#{class}##{name}#{descriptor}"
+
+    case method.attributes["control_flow"] do
+      %{"nodes" => nodes} when is_list(nodes) ->
+        nodes
+        |> Enum.filter(&match?(%{"kind" => "call", "method" => ^key}, &1))
+        |> Enum.at(occurrence)
+        |> case do
+          %{"line" => line} when is_integer(line) and line > 0 -> line
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
   @doc "The annotations of an element (class, method), as recorded by the `jar` analyzer."
   @spec annotations(Element.t()) :: [map()]
   def annotations(element), do: Map.get(element.attributes, "annotations", [])

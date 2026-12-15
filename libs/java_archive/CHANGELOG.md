@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call site of `SdmJavaArchive.ClassFile.call_sites/2` has its
+  `occurrence`: how many calls of the same method come before it in the
+  method, to find it among the `call` nodes of the control flow.
+
 - `SdmJavaArchive.ClassFile` reads the module descriptor of a
   `module-info.class` (`module`: name, exports with their target modules,
   requires).

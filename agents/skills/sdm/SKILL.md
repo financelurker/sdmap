@@ -81,7 +81,10 @@ id12  via id12`; entries add the realizing methods).
   --depth 3`, or as a list `sdm query chain "GET /path"`, which also
   follows requests and messages to the service that handles them, and
   calls through interfaces to every implementation in the artifact
-  (marked `(by dispatch)`: one of them runs, which one the map cannot tell)
+  (marked `(by dispatch)`: one of them runs, which one the map cannot tell).
+  In the default view it lists only the contracts used, each with its
+  condition (`if …`, `always`, `(condition unknown)`) and the calls before
+  it (`after …`); `--view code` lists every call
 - **Impact of changing a method:** callers with `--direction in --depth 3`,
   then the entries reached; report what you found and what the map cannot
   know (reflection, which implementation runs, code outside the artifact).

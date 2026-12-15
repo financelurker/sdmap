@@ -1,0 +1,294 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCore.Query.Abstract do
+  @moduledoc """
+  The chain of a view with abstractions: from contract to contract, as
+  `SdmCore.Query.chain/4` describes with the option `abstract`.
+
+  From a contract, the chain goes to the methods that offer it in the map;
+  from a method, through all the code it calls (helpers, lambdas, other
+  beans, by dispatch) to the contracts that code uses. Those uses are the
+  next steps, in the order of the code; the methods in between are not
+  steps. Each use carries:
+
+    * `condition`: when it happens, from the `control_flow` of the methods
+      on the way (`SdmCore.Query.Flow`): `:always`, the conditions, or
+      `nil` where the map cannot tell;
+    * `after`: the calls of the method that come before it in the code and
+      reach no contract themselves (at most five, then `"…"`);
+    * `then`: the contract of an earlier use of the same method that runs
+      before it on every path, if there is one.
+
+  A stored contract (`data`, `configuration`) ends the chain; a contract
+  that no method of the map offers ends it with `end: "no_provider"`.
+
+  The functions passed in give the map: `next` the next steps of an
+  element as the plain chain follows them, `element` an element by id, and
+  `owner` the element that shows an element in the view (a bean for the
+  methods of its class). Everything is sorted by the order of the code,
+  then by key and id, so the result does not depend on the order of the
+  map.
+  """
+
+  alias SdmCore.Query.Flow
+  alias SdmSdk.{Element, Link}
+
+  @max_after 5
+  @max_methods 400
+  @whole_method ["reads", "writes", "requires"]
+
+  @typedoc "What the chain needs of the map; see the module documentation."
+  @type map_access :: %{
+          next: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
+          element: (String.t() -> Element.t() | nil),
+          owner: (String.t() -> Element.t() | nil)
+        }
+
+  @doc """
+  The steps of the chain from `start`, depth first, at most `max` deep.
+  Each step is a `t:SdmCore.Query.step/0` with the fields `shown` (the
+  element that shows the step's element in the view), `condition`,
+  `after`, `then` and `end` in addition.
+  """
+  @spec chain(Element.t(), map_access(), pos_integer()) :: [map()]
+  def chain(start, access, max) do
+    expanded = MapSet.new([start.id])
+
+    {steps, _} =
+      if contract?(start),
+        do: offerers(start, 1, max, access, expanded),
+        else: uses(start, 1, max, access, expanded)
+
+    steps
+  end
+
+  # The methods that offer a contract, each followed by its uses.
+  defp offerers(_contract, depth, max, _access, expanded) when depth > max, do: {[], expanded}
+
+  defp offerers(contract, depth, max, access, expanded) do
+    access.next.(contract)
+    |> Enum.reduce({[], expanded}, fn {link, method, _dispatch}, {acc, expanded} ->
+      seen = MapSet.member?(expanded, method.id)
+      step = step(depth, link, contract, method, access, %{seen: seen})
+
+      if seen do
+        {[step | acc], expanded}
+      else
+        {below, expanded} = uses(method, depth + 1, max, access, MapSet.put(expanded, method.id))
+        {Enum.reverse(below, [step | acc]), expanded}
+      end
+    end)
+    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
+  end
+
+  # The contracts a method's code uses, each followed by what offers it.
+  defp uses(_method, depth, max, _access, expanded) when depth > max, do: {[], expanded}
+
+  defp uses(method, depth, max, access, expanded) do
+    method
+    |> collect(access)
+    |> Enum.reduce({[], expanded}, fn use, {acc, expanded} ->
+      contract = use.contract
+      seen = MapSet.member?(expanded, contract.id)
+      data = SdmSpec.Contract.concept(contract.type) in ["data", "configuration"]
+      ends = ending(use, seen, data, access)
+
+      step =
+        step(depth, use.link, use.via, contract, access, %{
+          seen: seen,
+          ends: data,
+          end: ends,
+          condition: use.condition,
+          after: use.after,
+          then: use.then
+        })
+
+      if seen or ends != nil do
+        {[step | acc], expanded}
+      else
+        expanded = MapSet.put(expanded, contract.id)
+        {below, expanded} = offerers(contract, depth + 1, max, access, expanded)
+        {Enum.reverse(below, [step | acc]), expanded}
+      end
+    end)
+    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
+  end
+
+  # How the chain ends at a use: at stored data, or at a request or
+  # message that no method of the map serves.
+  defp ending(_use, _seen, true, _access), do: "data"
+  defp ending(_use, true, _data, _access), do: nil
+
+  defp ending(%{link: %Link{type: type}} = use, false, false, access)
+       when type in ["requests", "publishes"],
+       do: if(access.next.(use.contract) == [], do: "no_provider")
+
+  defp ending(_use, _seen, _data, _access), do: nil
+
+  defp step(depth, link, via, element, access, extra) do
+    Map.merge(
+      %{
+        depth: depth,
+        link: link,
+        via: via,
+        element: element,
+        shown: access.owner.(element.id) || element,
+        seen: false,
+        ends: false,
+        dispatch: false,
+        condition: nil,
+        after: [],
+        then: nil,
+        end: nil
+      },
+      extra
+    )
+  end
+
+  ## The uses of one method
+
+  # The contract uses reached from `method`, in the order of its code, with
+  # their conditions, the internal calls before them and the use they
+  # follow.
+  defp collect(method, access) do
+    flow = method.attributes["control_flow"]
+    {items, internal} = top(method, flow, access)
+
+    items
+    |> Enum.sort_by(&{&1.pos, &1.rank})
+    |> Enum.reduce({[], []}, fn item, {done, prior} ->
+      {[use_of(item, internal, prior, flow) | done], [item | prior]}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  defp use_of(item, internal, prior, flow) do
+    after_names = for {pos, name} <- internal, before?(pos, item.pos), do: name
+
+    %{
+      link: item.link,
+      via: item.via,
+      contract: item.contract,
+      condition: item.condition,
+      after: cut(after_names),
+      then: Enum.find_value(prior, &if(follows?(flow, &1.pos, item.pos), do: &1.contract))
+    }
+  end
+
+  defp follows?(flow, a, b) when is_integer(a) and is_integer(b), do: Flow.before?(flow, a, b)
+  defp follows?(_flow, _a, _b), do: false
+
+  # The uses reached from the top method, and its calls that reach none
+  # (position and name), the internal steps.
+  defp top(method, flow, access) do
+    {uses, internal, _visited} =
+      access.next.(method)
+      |> Enum.with_index()
+      |> Enum.reduce({[], [], MapSet.new([method.id])}, &top_step(&1, &2, method, flow, access))
+
+    {Enum.reverse(uses), internal |> Enum.reverse() |> Enum.uniq()}
+  end
+
+  defp top_step({{link, target, _}, rank}, {uses, internal, visited}, method, flow, access) do
+    if contract?(target) do
+      {[direct_use(method, flow, link, target, :always, rank) | uses], internal, visited}
+    else
+      nodes = Flow.calls_to(flow, key_of(link.to, target, access))
+      pos = first(nodes)
+      visited = MapSet.put(visited, target.id)
+      {below, visited} = walk(target, Flow.condition(flow, nodes), access, visited)
+      below = Enum.map(below, &%{&1 | pos: pos, rank: rank})
+      internal = if below == [], do: [{pos, name(target, access)} | internal], else: internal
+      {Enum.reverse(below, uses), internal, visited}
+    end
+  end
+
+  defp direct_use(method, flow, link, contract, prefix, rank) do
+    nodes =
+      case link.attributes["lines"] do
+        lines when is_list(lines) ->
+          lines |> Enum.flat_map(&Flow.calls_at(flow, &1)) |> Enum.sort()
+
+        _ ->
+          []
+      end
+
+    %{
+      link: link,
+      via: method,
+      contract: contract,
+      condition: combine(prefix, use_condition(link, flow, nodes)),
+      pos: first(nodes),
+      rank: rank
+    }
+  end
+
+  # A use found at calls has their condition. Reading, writing or requiring
+  # a contract without lines belongs to the method as a whole (a
+  # repository method and its table), so it happens when the method runs;
+  # a request or message without lines may happen anywhere in it.
+  defp use_condition(link, _flow, []) when link.type in @whole_method, do: :always
+  defp use_condition(_link, flow, nodes), do: Flow.condition(flow, nodes)
+
+  defp before?(a, b) when is_integer(a) and is_integer(b), do: a < b
+  defp before?(_a, _b), do: false
+
+  defp cut(names) do
+    names = Enum.uniq(names)
+    if length(names) > @max_after, do: Enum.take(names, @max_after) ++ ["…"], else: names
+  end
+
+  # The uses reached from `method` under `prefix`, each with the position
+  # of the call in the top method that leads to it (`pos`), and the order
+  # in which they were found (`rank`).
+  defp walk(method, prefix, access, visited) do
+    flow = method.attributes["control_flow"]
+
+    access.next.(method)
+    |> Enum.with_index()
+    |> Enum.reduce({[], visited}, fn {{link, target, _dispatch}, rank}, {acc, visited} ->
+      cond do
+        contract?(target) ->
+          {[direct_use(method, flow, link, target, prefix, rank) | acc], visited}
+
+        MapSet.member?(visited, target.id) or MapSet.size(visited) > @max_methods ->
+          {acc, visited}
+
+        true ->
+          nodes = Flow.calls_to(flow, key_of(link.to, target, access))
+          inner = combine(prefix, Flow.condition(flow, nodes))
+          {below, visited} = walk(target, inner, access, MapSet.put(visited, target.id))
+          pos = first(nodes)
+          {Enum.map(below, &%{&1 | pos: pos, rank: rank}) ++ acc, visited}
+      end
+    end)
+    |> then(fn {acc, visited} -> {Enum.reverse(acc), visited} end)
+  end
+
+  # The key of the method a call node names: the called method, also when
+  # the step is a method it may be dispatched to.
+  defp key_of(id, target, access) do
+    if id == target.id, do: target.key, else: (access.element.(id) || target).key
+  end
+
+  defp first([]), do: :none
+  defp first([n | _]), do: n
+
+  defp combine(nil, _), do: nil
+  defp combine(_, nil), do: nil
+  defp combine(:always, c), do: c
+  defp combine(p, :always), do: p
+  defp combine(p, c), do: p ++ c
+
+  defp name(method, access) do
+    case access.owner.(method.id) do
+      nil -> method.name
+      %Element{id: id} when id == method.id -> method.name
+      owner -> "#{owner.name}.#{method.name}"
+    end
+  end
+
+  defp contract?(element), do: SdmSpec.Contract.concept(element.type) != nil
+end

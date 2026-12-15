@@ -20,7 +20,7 @@ defmodule SdmCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmCore.Query.{Index, Scan}
+  alias SdmCore.Query.{Abstract, Index, Scan}
   alias SdmSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -247,6 +247,12 @@ defmodule SdmCore.Query do
   map (by link type and key). A `data` or `configuration` contract ends
   the chain. Each element is expanded once; a later step to it is marked
   `seen`. Steps deeper than `depth` (default 8) are left out.
+
+  With the option `abstract`, a function that gives the element showing an
+  element in a view with abstractions (or `nil`), the chain goes from
+  contract to contract instead, with conditions, as
+  `SdmCore.Query.Abstract` describes; it reads the whole map, since only
+  the methods hold the control flow.
   """
   @spec chain(map_data(), [Link.t()], String.t(), keyword()) ::
           {:ok, Element.t(), page(step())} | {:error, ref_error()}
@@ -256,7 +262,22 @@ defmodule SdmCore.Query do
   def chain(%Index{} = index, _links, ref, opts) do
     with {:ok, start} <- resolve(index, ref) do
       max = Keyword.get(opts, :depth, 8)
-      {steps, _expanded} = expand(start, 1, max, index, MapSet.new([start.id]))
+
+      steps =
+        case Keyword.get(opts, :abstract) do
+          nil ->
+            index |> then(&expand(start, 1, max, &1, MapSet.new([start.id]))) |> elem(0)
+
+          owner ->
+            access = %{
+              next: &next(&1, index),
+              element: &Index.element(index, &1),
+              owner: owner
+            }
+
+            Abstract.chain(start, access, max)
+        end
+
       {:ok, start, page(steps, Keyword.get(opts, :limit, 50))}
     end
   end

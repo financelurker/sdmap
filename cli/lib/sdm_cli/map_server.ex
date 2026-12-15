@@ -37,6 +37,7 @@ defmodule SdmCli.MapServer do
   require Logger
 
   alias SdmCore.{Config, MapServer}
+  alias SdmCore.Query.Index
 
   @protocol "SDM1"
   @unsupported 125
@@ -213,7 +214,11 @@ defmodule SdmCli.MapServer do
     Logger.configure(level: :info)
 
     {:ok, server} =
-      MapServer.start_link(config: config_path, plugins: plugins, project: &SdmCli.View.project/3)
+      MapServer.start_link(
+        config: config_path,
+        plugins: plugins,
+        project: &SdmCli.View.project_with_shadows/3
+      )
 
     {:ok, listen} =
       :gen_tcp.listen(0, [
@@ -438,7 +443,7 @@ defmodule SdmCli.MapServer do
   defp served(server, view_name) do
     with {:ok, %{map: loaded, stale: stale}} <- MapServer.current(server),
          {:ok, view} <- SdmCli.View.select(Enum.map(loaded.views, & &1.view), view_name) do
-      %{index: index} = Enum.find(loaded.views, &(&1.view == view))
+      %{index: index, shadows: shadows} = Enum.find(loaded.views, &(&1.view == view))
 
       {:ok,
        %{
@@ -446,6 +451,11 @@ defmodule SdmCli.MapServer do
          view: view,
          elements: index,
          links: [],
+         whole: %{
+           elements: loaded.index,
+           links: [],
+           owner: &Index.element(index, Map.get(shadows, &1, &1))
+         },
          stale: stale,
          done: fn -> :ok end
        }}

@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.View.project_with_shadows/3`: the projection and, for each
+  element hidden by a representing element, the element that shows it.
+
 - `SdmUml.Sequence.entry_points/2` takes only the map's exposed contracts
   (see `SdmSpec.Contract.exposed/2`): the public Java API only if the map
   has no other contracts. The HTTP API interface leaves out `java`
