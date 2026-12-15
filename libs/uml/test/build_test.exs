@@ -614,6 +614,59 @@ defmodule SdmUml.BuildTest do
 
   defp all_nodes_of(node), do: all_nodes([node])
 
+  test "data types are classes in a package per technology, with fields or values" do
+    a = element("artifact", "a.jar")
+
+    request =
+      element("data_type", "grpc p.Request",
+        parent: a.id,
+        name: "Request",
+        layers: ["grpc"],
+        attributes: %{
+          "grpc" => %{
+            "kind" => "message",
+            "name" => "p.Request",
+            "fields" => [
+              %{"name" => "id", "number" => 1, "type" => "string", "label" => "optional"},
+              %{"name" => "tags", "number" => 2, "type" => "string", "label" => "repeated"},
+              %{
+                "name" => "counts",
+                "number" => 3,
+                "type" => "int32",
+                "label" => "map",
+                "key_type" => "string"
+              }
+            ]
+          }
+        }
+      )
+
+    status =
+      element("data_type", "grpc p.Status",
+        parent: a.id,
+        name: "Status",
+        layers: ["grpc"],
+        attributes: %{
+          "grpc" => %{"kind" => "enum", "values" => [%{"name" => "OPEN", "number" => 0}]}
+        }
+      )
+
+    [root] = Build.build([a, request, status], [])
+    messages = find(root, "gRPC messages")
+    assert names(messages.children) == ["Request", "Status"]
+
+    [req, st] = messages.children
+    assert req.stereotypes == ["message"] and st.stereotypes == ["enum"]
+
+    assert for(m <- req.attributes, do: {m.name, m.type, m.properties}) == [
+             {"id", "string", ["= 1"]},
+             {"tags", "repeated string", ["= 2"]},
+             {"counts", "map<string, int32>", ["= 3"]}
+           ]
+
+    assert [%{name: "OPEN", properties: ["= 0"]}] = st.attributes
+  end
+
   test "names types simply" do
     assert Build.simple_type("int[][]") == "int[][]"
     assert Build.simple_type("Plain") == "Plain"

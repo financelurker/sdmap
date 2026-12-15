@@ -40,7 +40,7 @@ defmodule SdmLognetGrpc.AnalyzerTest do
     by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
 
     c.links
-    |> Enum.reject(&(&1.type in ["represents", "intercepts"]))
+    |> Enum.reject(&(&1.type in ["represents", "intercepts", "carries"]))
     |> Enum.map(fn l ->
       [class, method] = String.split(by_id[l.from].key, "#")
       short = class |> String.split(".") |> List.last()
@@ -285,5 +285,21 @@ defmodule SdmLognetGrpc.AnalyzerTest do
              {"MetricsInterceptor", "grpc org.sdm.lgrpc.GreeterService",
               %{"global" => true, "order" => 1}}
            ]
+  end
+
+  test "each operation it creates carries the messages that grpc_java read" do
+    input = input()
+    c = analyze(input)
+    by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
+    operations = for e <- c.elements, e.type == "operation", do: e.id
+
+    carried =
+      for l <- c.links, l.type == "carries", do: {l.from, l.attributes["role"], by_id[l.to].type}
+
+    assert operations != []
+
+    for op <- operations, role <- ["request", "response"] do
+      assert {op, role, "data_type"} in carried
+    end
   end
 end

@@ -122,7 +122,7 @@ defmodule SdmGrpcSpring.Uses do
         do: %{
           method: method,
           link: "exposes",
-          rpc: Map.take(grpc, ["address", "streaming"]),
+          rpc: Map.take(grpc, ["address", "streaming", "request", "response"]),
           client: nil,
           heuristic: false
         }
@@ -146,7 +146,7 @@ defmodule SdmGrpcSpring.Uses do
         do: %{
           method: method,
           link: "requests",
-          rpc: Map.take(request, ["address", "streaming"]),
+          rpc: Map.take(request, ["address", "streaming", "request", "response"]),
           client: name,
           heuristic: length(names) > 1
         }

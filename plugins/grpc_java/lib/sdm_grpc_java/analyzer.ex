@@ -74,6 +74,20 @@ defmodule SdmGrpcJava.Analyzer do
       `order` where the call fixes it (the interceptor that runs first
       gets 0); found by pairing calls, so `heuristic: true`
 
+    * a `descriptors` thing (key `grpc_java descriptors`) representing
+      the outer classes (`…Proto`) that embed the descriptors of the
+      artifact's `.proto` files
+
+  Messages: the descriptor that each generated outer class embeds
+  (`SdmGrpcJava.Descriptors`, also from bundled libraries) gives a
+  `data_type` for each message and enum (`SdmSdk.Grpc.data_type_key/1`),
+  with its fields or values and its generated Java class, representing
+  the classes generated for it that the artifact holds. Each operation
+  this analyzer creates `carries` its request and response message, and
+  the gRPC methods in the enrichments name them (`request`, `response`),
+  so that framework analyzers can do the same. A descriptor that cannot
+  be read is a warning (`invalid_descriptor`).
+
   A method that builds more than one of them is represented by the first,
   in this order (a constructor that builds a channel and a stub on it by
   the channel), since an element has at most one representer. Channels
@@ -477,9 +491,16 @@ defmodule SdmGrpcJava.Analyzer do
     elements =
       for t <- types do
         grpc =
-          %{"kind" => t.kind, "name" => t.name, "file" => t.file}
-          |> then(fn g -> if t.fields, do: Map.put(g, "fields", t.fields), else: g end)
-          |> then(fn g -> if t.values, do: Map.put(g, "values", t.values), else: g end)
+          for {k, v} <- [
+                {"kind", t.kind},
+                {"name", t.name},
+                {"file", t.file},
+                {"fields", t.fields},
+                {"values", t.values}
+              ],
+              v != nil,
+              into: %{},
+              do: {k, v}
 
         Element.new("data_type", artifact.source, SdmSdk.Grpc.data_type_key(t.name),
           name: t.java_class |> String.split(".") |> List.last() |> String.replace("$", "."),

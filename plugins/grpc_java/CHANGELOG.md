@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- gRPC messages: the analyzer reads the `FileDescriptorProto` that each
+  generated outer class (`…Proto`) embeds, with `sdm_protobuf_wire`, and
+  adds a `data_type` for each message and enum (key `grpc <full name>`,
+  attribute `grpc` with `kind`, `name`, `file` and `fields` or `values`,
+  attribute `java` with the generated `class`), representing the message
+  class, its builder, its anonymous nested classes and its `…OrBuilder`
+  interface. Each operation it creates `carries` its request and response
+  message. The outer classes are a `descriptors` thing of the gRPC setup.
+  The gRPC methods it records (`grpc` of implementing, stub and calling
+  methods) name their `request` and `response` message. A descriptor that
+  cannot be read is a warning (`invalid_descriptor`).
 - Interceptors that plain grpc-java code applies: an `interceptor` in the
   setup of gRPC for each class passed to `ServerInterceptors.intercept`,
   `ClientInterceptors.intercept` or a builder's `intercept`, with

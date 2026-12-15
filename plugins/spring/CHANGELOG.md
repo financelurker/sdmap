@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Each gRPC operation that the analyzer creates for Spring gRPC `carries`
+  its request and response message, as the `grpc_java` analyzer recorded
+  them.
 - Interceptors that Spring gRPC applies: an `interceptor` in the setup of
   gRPC for each class or `@Bean` method annotated `@GlobalServerInterceptor`
   or `@GlobalClientInterceptor` (linked with `intercepts`, `global: true`,

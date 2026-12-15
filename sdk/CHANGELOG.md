@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Grpc.data_type_key/1` and `carries/4`: the key of a message's
+  `data_type` and the `carries` links of a new operation to its request
+  and response messages.
 - `SdmSdk.Grpc.interceptor/5` and `interceptor_key/2`: an interceptor as a
   setup thing (kind `interceptor`, `side`), and `intercepts/5`: its
   `intercepts` link to a service or channel, with `global`, `order` and
