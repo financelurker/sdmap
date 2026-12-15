@@ -51,6 +51,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
     write(Path.join(dir, "behaviours"), "Behaviours", elements, links)
   end
 
+  test "writes a map of a bean that prepares and sends a gRPC message", %{dir: dir} do
+    {elements, links} = messages_map()
+    write(Path.join(dir, "messages"), "Messages", elements, links)
+  end
+
   @tag timeout: :infinity
   test "writes a large map", %{dir: dir} do
     {elements, links} = large(400, 50)
@@ -345,6 +350,64 @@ defmodule SdmWebmap.BrowserFixturesTest do
         ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
 
     {elements, Enum.uniq_by(links, &Link.sort_key/1)}
+  end
+
+  # BillingService.charge() prepares an Invoice with its builder, then
+  # the bean BillingClient's send() requests the gRPC method
+  # Billing/Charge, which carries the Invoice out and a Receipt back.
+  defp messages_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "billing 1.0")
+    package = Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+    billing = fixture_class(package, "BillingService", [])
+    client = fixture_class(package, "BillingClient", [])
+
+    beans =
+      for {c, s} <- [{billing, "service"}, {client, "component"}],
+          do: fixture_bean(artifact, c, s)
+
+    charge =
+      fixture_method(billing, "charge()", "public", %{
+        "control_flow" =>
+          flow([
+            call_node("com.clinic.Invoice#newBuilder()", 60),
+            call_node("com.clinic.Invoice$Builder#setAmount()", 61),
+            call_node("com.clinic.Invoice$Builder#build()", 62),
+            call_node("com.clinic.BillingClient#send()", 63)
+          ])
+      })
+
+    send = fixture_method(client, "send()", "public")
+
+    op =
+      Element.new("operation", "app", "grpc - billing.v1.Billing/Charge",
+        name: "billing.v1.Billing/Charge",
+        parent: artifact.id,
+        attributes: %{
+          "contract" =>
+            SdmSpec.Contract.attribute("call", "grpc", nil, "billing.v1.Billing/Charge")
+        }
+      )
+
+    [invoice, receipt] =
+      for name <- ["Invoice", "Receipt"] do
+        Element.new("data_type", "app", "grpc billing.v1." <> name,
+          name: name,
+          parent: artifact.id,
+          layers: ["grpc"],
+          attributes: %{"java" => %{"class" => "com.clinic." <> name}}
+        )
+      end
+
+    links =
+      [
+        Link.new("calls", charge.id, send.id, %{"order" => 0}),
+        Link.new("requests", send.id, op.id),
+        Link.new("carries", op.id, invoice.id, %{"role" => "request"}),
+        Link.new("carries", op.id, receipt.id, %{"role" => "response"})
+      ] ++
+        for {b, c} <- Enum.zip(beans, [billing, client]), do: Link.new("represents", b.id, c.id)
+
+    {[artifact, package, billing, client, charge, send, op, invoice, receipt] ++ beans, links}
   end
 
   # operation01() has a long control flow, operation02() calls Audit#log().

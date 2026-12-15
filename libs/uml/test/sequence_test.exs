@@ -374,6 +374,57 @@ defmodule SdmUml.SequenceTest do
     refute d.text =~ "more calls not shown"
   end
 
+  test "calls that prepare a message are one note on the caller" do
+    artifact = element("artifact", "app.jar", name: "app")
+    pkg = element("package", "p", parent: artifact.id)
+    class = fn key, name -> element("class", key, name: name, parent: pkg.id) end
+
+    [a, b, hello, builder] = [
+      class.("p.A", "A"),
+      class.("p.B", "B"),
+      class.("p.Hello", "Hello"),
+      class.("p.Hello$Builder", "Hello.Builder")
+    ]
+
+    m = fn class, key, name -> element("method", key, name: name, parent: class.id) end
+    go = m.(a, "p.A#go()V", "go()")
+    new = m.(hello, "p.Hello#newBuilder()Lp/Hello$Builder;", "newBuilder()")
+    set = m.(builder, "p.Hello$Builder#setName(Ljava/lang/String;)Lp/Hello$Builder;", "setName()")
+    build = m.(builder, "p.Hello$Builder#build()Lp/Hello;", "build()")
+    get = m.(hello, "p.Hello#getName()Ljava/lang/String;", "getName()")
+    send = m.(b, "p.B#send(Lp/Hello;)V", "send()")
+    endpoint = element("operation", "http - GET /go", name: "GET /go", parent: artifact.id)
+
+    data_type =
+      element("data_type", "grpc x.Hello",
+        name: "Hello",
+        parent: artifact.id,
+        attributes: %{"java" => %{"class" => "p.Hello"}}
+      )
+
+    calls =
+      [new, set, build, send, get]
+      |> Enum.with_index()
+      |> Enum.map(fn {to, i} -> Link.new("calls", go.id, to.id, %{"order" => i}) end)
+
+    elements = [artifact, pkg, a, b, hello, builder, go, new, set, build, get, send, endpoint]
+    links = [Link.new("exposes", go.id, endpoint.id) | calls]
+
+    [d] = SdmUml.sequences([data_type | elements], links, 2)
+
+    assert messages(d.text) == [
+             "p0->>p1: go#40;#41;",
+             "Note over p1: Prepare Hello",
+             "p1->>p2: send#40;#41;",
+             "p1->>p3: getName#40;#41;"
+           ]
+
+    # The builder is no lifeline; without the data type, each call is a message.
+    refute d.text =~ "Hello.Builder"
+    [d] = SdmUml.sequences(elements, links, 2)
+    assert length(messages(d.text)) == 6
+  end
+
   # Every line a sequence diagram can have.
   @text "(?:[A-Za-z0-9 _.,:=/@'\\-«»]|#\\d+;)"
   @lines [
@@ -382,7 +433,8 @@ defmodule SdmUml.SequenceTest do
     ~r/\A  participant p\d+ as #{@text}+\z/u,
     ~r/\A  p\d+->>p\d+: #{@text}+\z/u,
     ~r/\A  Note right of p\d+: recursion\z/u,
-    ~r/\A  Note over p\d+: more calls not shown\z/u
+    ~r/\A  Note over p\d+: more calls not shown\z/u,
+    ~r/\A  Note over p\d+: Prepare #{@text}+\z/u
   ]
 
   property "writes only well-formed lines and does not depend on input order" do

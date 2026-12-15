@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm diagram sequence` shows calls that only prepare a message (with
+  the builder of a gRPC message) as one note "Prepare <message>".
+
 - `sdm build` and `sdm run` write the query index into the cache, and
   `sdm query` and `sdm diagram sequence` answer from it without loading
   the map: on a map of 400,846 elements in about half a second instead of

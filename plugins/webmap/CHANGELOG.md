@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and outputs beside their nodes, in the shape of their kind (table,
   dataset, topic or queue, HTTP operation, file), also the effects that
   the call reaches further in, drawn light and marked "deeper".
+- Calls that only prepare a message with its generated builder are one
+  step "Prepare <message>" in activities, with the message (or, if no
+  call builds it, its builder) as output, and in the sequences of
+  behaviours.
+- A call that requests a gRPC method shows the messages it carries as
+  effects in the shape of an envelope: the request going out, the
+  response coming in.
 
 ### Changed
 

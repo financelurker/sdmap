@@ -48,6 +48,12 @@ defmodule SdmUml.Sequence do
   lambda, `lambda$welcome$0`) is not shown as a message: the calls it makes
   appear in its place, as if the caller made them.
 
+  **Preparing messages.** A run of consecutive calls that only prepare
+  a message (the calls of its builder, see `SdmUml.Prepare`) is one step
+  "Prepare <message>", a note on the caller, instead of a message for
+  each call. `builders` (see `SdmUml.Prepare.builders/1`) names the
+  classes whose calls do so; without it, every call is a message.
+
   **Cycles.** A call of a method that is already being expanded on the way
   down is shown once more, marked as recursion, and not expanded again.
 
@@ -74,6 +80,7 @@ defmodule SdmUml.Sequence do
           %{method: SdmSdk.Element.t(), recursion: boolean(), calls: [call()]}
           | %{contract: SdmSdk.Element.t(), async: boolean(), calls: [call()]}
           | %{alternatives: [call()], called: SdmSdk.Element.t()}
+          | %{prepare: [SdmUml.Prepare.prepared()]}
 
   @typedoc """
   The methods that calls may be dispatched to: a map from `{caller id,
@@ -282,12 +289,20 @@ defmodule SdmUml.Sequence do
   The calls below a method, `depth` levels deep, with lambda bodies
   inlined and recursion cut. `by_id` maps element ids to elements, `calls`
   is the result of `calls/1`, `crossings` of `crossings/2` and
-  `dispatches` of `dispatches/2`.
+  `dispatches` of `dispatches/2` and `builders` of
+  `SdmUml.Prepare.builders/1`.
   """
-  @spec tree(SdmSdk.Element.t(), non_neg_integer(), map(), map(), crossings(), dispatches()) ::
-          [call()]
-  def tree(method, depth, by_id, calls, crossings \\ %{}, dispatches \\ %{}),
-    do: method |> cut_tree(depth, by_id, {calls, crossings, dispatches}) |> elem(0)
+  @spec tree(
+          SdmSdk.Element.t(),
+          non_neg_integer(),
+          map(),
+          map(),
+          crossings(),
+          dispatches(),
+          SdmUml.Prepare.builders()
+        ) :: [call()]
+  def tree(method, depth, by_id, calls, crossings \\ %{}, dispatches \\ %{}, builders \\ %{}),
+    do: method |> cut_tree(depth, by_id, {calls, crossings, dispatches, builders}) |> elem(0)
 
   # The tree and whether calls were left out to stay within the maximum.
   defp cut_tree(method, depth, by_id, graph) do
@@ -297,7 +312,7 @@ defmodule SdmUml.Sequence do
 
   defp expand(_id, 0, _path, _by_id, _graph, count), do: {[], count}
 
-  defp expand(id, depth, path, by_id, {_calls, crossings, _dispatches} = graph, count) do
+  defp expand(id, depth, path, by_id, {_calls, crossings, _dispatches, _builders} = graph, count) do
     {own, count} = expand_calls(id, depth, path, by_id, graph, count)
 
     {crossed, count} =
@@ -336,11 +351,17 @@ defmodule SdmUml.Sequence do
     |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
   end
 
-  defp expand_calls(id, depth, path, by_id, {calls, _, dispatches} = graph, count) do
+  defp expand_calls(id, depth, path, by_id, {calls, _, dispatches, builders} = graph, count) do
     calls
     |> Map.get(id, [])
     |> Enum.reduce({[], count}, fn to, {acc, count} ->
-      case {Map.get(dispatches, {id, to}), by_id[to]} do
+      called = by_id[to]
+      prepared = called && SdmUml.Prepare.step(called.key, builders)
+
+      case {Map.get(dispatches, {id, to}), called} do
+        _ when prepared != nil ->
+          prepare(prepared, acc, count)
+
         {methods, %SdmSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
           {alternatives, count} = alternatives(methods, depth, path, by_id, graph, count + 1)
           {[%{alternatives: alternatives, called: called} | acc], count}
@@ -351,6 +372,16 @@ defmodule SdmUml.Sequence do
     end)
     |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
   end
+
+  # A call that prepares a message joins the step of the call before it,
+  # if that prepares one too.
+  defp prepare(prepared, [%{prepare: before} | acc], count),
+    do: {[%{prepare: SdmUml.Prepare.join(before, [prepared])} | acc], count}
+
+  defp prepare(_prepared, acc, count) when count >= @max_messages,
+    do: {acc, @max_messages + 1}
+
+  defp prepare(prepared, acc, count), do: {[%{prepare: [prepared]} | acc], count + 1}
 
   # One call each to the methods a dispatched call may reach.
   defp alternatives(methods, depth, path, by_id, graph, count) do
@@ -398,6 +429,7 @@ defmodule SdmUml.Sequence do
   def size(tree) do
     Enum.reduce(tree, 0, fn
       %{alternatives: calls}, acc -> acc + 1 + size(calls)
+      %{prepare: _}, acc -> acc + 1
       call, acc -> acc + 1 + size(call.calls)
     end)
   end
@@ -406,16 +438,25 @@ defmodule SdmUml.Sequence do
   The Mermaid `sequenceDiagram` of an entry point, `depth` levels deep.
   Names are written as entity codes (see `SdmUml.Mermaid.escape/1`).
   """
-  @spec mermaid(entry(), pos_integer(), map(), map(), crossings(), dispatches()) :: String.t()
+  @spec mermaid(
+          entry(),
+          pos_integer(),
+          map(),
+          map(),
+          crossings(),
+          dispatches(),
+          SdmUml.Prepare.builders()
+        ) :: String.t()
   def mermaid(
         %{element: element, method: method},
         depth,
         by_id,
         calls,
         crossings \\ %{},
-        dispatches \\ %{}
+        dispatches \\ %{},
+        builders \\ %{}
       ) do
-    {tree, cut?} = cut_tree(method, depth, by_id, {calls, crossings, dispatches})
+    {tree, cut?} = cut_tree(method, depth, by_id, {calls, crossings, dispatches, builders})
     first = class_of(method, by_id)
     lifelines = lifelines([first | classes(tree, by_id)])
     ids = lifelines |> Enum.with_index() |> Map.new(fn {c, i} -> {c, "p#{i + 1}"} end)
@@ -441,6 +482,9 @@ defmodule SdmUml.Sequence do
     Enum.flat_map(tree, fn
       %{alternatives: calls, called: called} ->
         alternatives_messages(calls, called, from, ids, by_id, arrow)
+
+      %{prepare: prepared} ->
+        ["  Note over #{ids[from]}: #{label(SdmUml.Prepare.label(prepared))}"]
 
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
@@ -495,6 +539,7 @@ defmodule SdmUml.Sequence do
   defp classes(tree, by_id) do
     Enum.flat_map(tree, fn
       %{alternatives: calls} -> classes(calls, by_id)
+      %{prepare: _} -> []
       %{contract: contract} = use -> [contract.id | classes(use.calls, by_id)]
       call -> [class_of(call.method, by_id) | classes(call.calls, by_id)]
     end)
