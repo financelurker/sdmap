@@ -26,9 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows the chain from contract to contract: a method offering a contract
   as its bean, then the contracts that its code uses, through helpers,
   lambdas and other beans (tables it reads included), each with when it
-  happens ("if express()", "if not (…)", "always"), the calls before it ("after validate()"), the
-  use it follows ("then, after …") and how the chain ends ("no provider in
-  the map"). The JSON answer has the new fields `shown`, `condition`,
+  happens ("if express()", "if not (…)", "always"), the calls before it
+  ("after validate()"), the use it follows ("then, after …") and how the
+  chain ends ("no provider in the map"). The JSON answer has the new fields `shown`, `condition`,
   `after`, `then` and `end`. `--view code` keeps the chain of all calls.
 
 - `sdm query --view NAME`: a query sees the map in one of its views, as
