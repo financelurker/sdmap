@@ -355,15 +355,24 @@ defmodule SdmWebmap.BrowserFixturesTest do
   # BillingService.charge() prepares an Invoice with its builder, then
   # the bean BillingClient's send() requests the gRPC method
   # Billing/Charge, which carries the Invoice out and a Receipt back.
+  # BillingServer.handle() serves Billing/Charge: the Invoice comes in, the
+  # Receipt goes out.
   defp messages_map do
     artifact = Element.new("artifact", "app", "artifact", name: "billing 1.0")
     package = Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
     billing = fixture_class(package, "BillingService", [])
     client = fixture_class(package, "BillingClient", [])
+    server = fixture_class(package, "BillingServer", [])
+    classes = [billing, client, server]
 
     beans =
-      for {c, s} <- [{billing, "service"}, {client, "component"}],
+      for {c, s} <- Enum.zip(classes, ~w(service component service)),
           do: fixture_bean(artifact, c, s)
+
+    handle =
+      fixture_method(server, "handle()", "public", %{
+        "control_flow" => flow([call_node("java.util.Objects#requireNonNull()", 70)])
+      })
 
     charge =
       fixture_method(billing, "charge()", "public", %{
@@ -403,11 +412,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
         Link.new("calls", charge.id, send.id, %{"order" => 0}),
         Link.new("requests", send.id, op.id),
         Link.new("carries", op.id, invoice.id, %{"role" => "request"}),
-        Link.new("carries", op.id, receipt.id, %{"role" => "response"})
-      ] ++
-        for {b, c} <- Enum.zip(beans, [billing, client]), do: Link.new("represents", b.id, c.id)
+        Link.new("carries", op.id, receipt.id, %{"role" => "response"}),
+        Link.new("exposes", handle.id, op.id)
+      ] ++ for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
-    {[artifact, package, billing, client, charge, send, op, invoice, receipt] ++ beans, links}
+    {[artifact, package, charge, send, handle, op, invoice, receipt] ++ classes ++ beans, links}
   end
 
   # operation01() has a long control flow, operation02() calls Audit#log().

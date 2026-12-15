@@ -286,7 +286,8 @@ defmodule SdmWebmap.Uml do
     env =
       Map.merge(env, %{
         implementations: implementations,
-        effects: Activity.effects(full_links, ctx.by_id, implementations)
+        effects: Activity.effects(full_links, ctx.by_id, implementations),
+        offered: Activity.offered(full_links, ctx.by_id)
       })
 
     found =

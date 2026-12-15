@@ -112,7 +112,9 @@ content.
   records, a topic, queue or channel a lying cylinder, an HTTP operation
   a box with a port, a file a sheet. A gRPC call also shows the messages
   it carries as envelopes: the request it sends right of it, the
-  response it takes left of it. A call's own effects are filled; the
+  response it takes left of it. A method that serves a gRPC method has
+  them on the frame of its activity the other way round: the request
+  coming in on the left, the response going out on the right. A call's own effects are filled; the
   effects of what it calls further in, down to where the application
   leaves itself, are light and dashed and say "deeper". A method's own
   code with effects that no call accounts for (such as a repository
