@@ -1,0 +1,177 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmGrpcJava.Code do
+  @moduledoc """
+  How an artifact's own code uses the generated gRPC classes
+  (`SdmGrpcJava.Generated`), read from parsed class files.
+
+    * **Implementations**: methods of classes that extend a service base
+      (`…ImplBase`, `AsyncService`, directly or through other classes)
+      and override one of its methods.
+    * **Calls**: calls of stub methods.
+    * **Registrations** (plain grpc-java): a class whose constructor is
+      called in a method that later calls `addService` on a server builder
+      (`ServerBuilder`, `NettyServerBuilder`, `InProcessServerBuilder` …).
+    * **Stub factories** (plain grpc-java): calls of the generated
+      `newStub`, `newBlockingStub`, `newBlockingV2Stub` and
+      `newFutureStub`, which build a stub on a channel of the code's own.
+    * **Channel targets** (plain grpc-java): the string constant passed to
+      `forTarget(…)` or `forAddress(…)` of `ManagedChannelBuilder`, of the
+      Netty and OkHttp channel builders, or to `Grpc.newChannelBuilder(…)`
+      and `Grpc.newChannelBuilderForAddress(…)`.
+
+  Registrations, stub factories and targets are found by pairing calls
+  with what comes before them in the bytecode; they are heuristic.
+  """
+
+  alias SdmGrpcJava.Generated
+  alias SdmJavaArchive.ClassFile
+
+  @stub_factories ~w(newStub newBlockingStub newBlockingV2Stub newFutureStub)
+  @channel_builders [
+    "io.grpc.ManagedChannelBuilder",
+    "io.grpc.ForwardingChannelBuilder",
+    "io.grpc.ForwardingChannelBuilder2",
+    "io.grpc.netty.NettyChannelBuilder",
+    "io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder",
+    "io.grpc.okhttp.OkHttpChannelBuilder"
+  ]
+  @channel_targets for(b <- @channel_builders, m <- ["forTarget", "forAddress"], do: {b, m}) ++
+                     [
+                       {"io.grpc.Grpc", "newChannelBuilder"},
+                       {"io.grpc.Grpc", "newChannelBuilderForAddress"}
+                     ]
+
+  @typedoc "A method of a parsed class, with the class's name."
+  @type located :: {String.t(), ClassFile.method()}
+
+  @doc """
+  The implementations among `classes`: each overriding method with the
+  gRPC method it implements. `types` gives the super class and interfaces
+  of every class that is known, own or generated, by name.
+  """
+  @spec implementations(
+          [ClassFile.t()],
+          %{String.t() => {String.t() | nil, [String.t()]}},
+          Generated.t()
+        ) :: [{located(), Generated.rpc()}]
+  def implementations(classes, types, table) do
+    by_class =
+      Enum.group_by(
+        for(
+          {{class, name, descriptor}, {:service, rpc}} <- table.methods,
+          do: {class, {name, descriptor}, rpc}
+        ),
+        &elem(&1, 0),
+        &{elem(&1, 1), elem(&1, 2)}
+      )
+
+    for c <- classes,
+        bases = c.name |> ancestors(types) |> Enum.filter(&Map.has_key?(by_class, &1)),
+        bases != [],
+        served = Map.new(Enum.flat_map(bases, &by_class[&1])),
+        m <- c.methods,
+        "static" not in m.access and "abstract" not in m.access,
+        rpc = served[{m.name, m.descriptor}],
+        rpc != nil,
+        do: {{c.name, m}, rpc}
+  end
+
+  @doc """
+  The calls of stub methods in `classes`, once per calling method, gRPC
+  method and generated outer class of the stub.
+  """
+  @spec calls([ClassFile.t()], Generated.t()) :: [{located(), Generated.rpc(), String.t()}]
+  def calls(classes, table) do
+    for c <- classes,
+        m <- c.methods,
+        {owner, _, _} = call <- m.calls,
+        {:stub, rpc} <- [Map.get(table.methods, call)],
+        uniq: true,
+        do: {{c.name, m}, rpc, Generated.outer(owner)}
+  end
+
+  @doc """
+  The classes that `classes` register with a server builder: those whose
+  constructor is called before a call of `addService` on a class whose
+  name ends with `ServerBuilder`, in the same method.
+  """
+  @spec registered([ClassFile.t()]) :: MapSet.t(String.t())
+  def registered(classes) do
+    for c <- classes,
+        m <- c.methods,
+        class <- registered_in(m.sequence, [], []),
+        into: MapSet.new(),
+        do: class
+  end
+
+  defp registered_in([], _pending, found), do: found
+
+  defp registered_in([{:call, {class, "<init>", _}} | rest], pending, found),
+    do: registered_in(rest, [class | pending], found)
+
+  defp registered_in([{:call, {owner, "addService", _}} | rest], pending, found) do
+    if String.ends_with?(owner, "ServerBuilder"),
+      do: registered_in(rest, pending, pending ++ found),
+      else: registered_in(rest, pending, found)
+  end
+
+  defp registered_in([_ | rest], pending, found), do: registered_in(rest, pending, found)
+
+  @doc """
+  The generated outer classes whose stubs `classes` build with a stub
+  factory, each with the classes that do so, sorted.
+  """
+  @spec stub_factories([ClassFile.t()], Generated.t()) :: %{String.t() => [String.t()]}
+  def stub_factories(classes, table) do
+    for(
+      c <- classes,
+      m <- c.methods,
+      {outer, name, _} <- m.calls,
+      name in @stub_factories,
+      Map.has_key?(table.services, outer),
+      uniq: true,
+      do: {outer, c.name}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {outer, users} -> {outer, Enum.sort(users)} end)
+  end
+
+  @doc """
+  The channel targets that each of `classes` passes to a channel builder
+  as a string constant, sorted, for the classes that pass any.
+  """
+  @spec targets([ClassFile.t()]) :: %{String.t() => [String.t()]}
+  def targets(classes) do
+    for c <- classes,
+        found =
+          for(
+            m <- c.methods,
+            site <- ClassFile.call_sites(m, @channel_targets),
+            {:string, target} <- Enum.take(site.statement, 1),
+            uniq: true,
+            do: target
+          ),
+        found != [],
+        into: %{},
+        do: {c.name, Enum.sort(found)}
+  end
+
+  @doc """
+  The ancestors of a class (its super classes and interfaces, at any
+  depth, not the class itself), as far as `types` knows them, sorted.
+  """
+  @spec ancestors(String.t(), %{String.t() => {String.t() | nil, [String.t()]}}) :: [String.t()]
+  def ancestors(class, types) do
+    [class] |> walk(types, MapSet.new([class])) |> MapSet.delete(class) |> Enum.sort()
+  end
+
+  defp walk([], _types, seen), do: seen
+
+  defp walk([class | rest], types, seen) do
+    {super, interfaces} = Map.get(types, class, {nil, []})
+    next = Enum.reject(List.wrap(super) ++ interfaces, &MapSet.member?(seen, &1))
+    walk(rest ++ next, types, Enum.into(next, seen))
+  end
+end

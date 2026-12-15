@@ -38,7 +38,7 @@ defmodule SdmWebmap.Data do
   @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
                        returns layout purl group artifact version main_class start_class path size
                        view_name media_type defined_in profiles contract http java sql schedule kafka
-                       amqp jms spring flyway jpa required secret env jvm_property
+                       amqp jms grpc spring flyway jpa required secret env jvm_property
                        argument file)
 
   @doc "The element attributes that the page shows; it leaves out all others."

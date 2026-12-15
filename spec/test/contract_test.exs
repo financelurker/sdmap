@@ -21,6 +21,45 @@ defmodule SdmSpec.ContractTest do
              Contract.id("call", "http", "svc", "GET /a")
   end
 
+  test "gRPC namespaces name the host of a channel target" do
+    for {target, namespace} <- [
+          {"dns:///orders.shop.svc:443", "orders.shop.svc"},
+          {"dns://8.8.8.8/Orders:443", "orders"},
+          {"dns:orders", "orders"},
+          {"static://inventory:9090", "inventory"},
+          {"static://user:pw@inventory:9090", "inventory"},
+          {"discovery:///billing", "billing"},
+          {"xds:///Billing.Prod", "billing.prod"},
+          {"ipv4:10.0.0.2:50051,10.0.0.1", "10.0.0.1,10.0.0.2"},
+          {"ipv6:[::1]:50051", "::1"},
+          {"[2001:db8::1]:443", "2001:db8::1"},
+          {"Localhost:50051", "localhost"},
+          {"orders", "orders"},
+          {"orders?lb=round_robin", "orders"},
+          {"unix:/tmp/grpc.sock", nil},
+          {"unix:///tmp/grpc.sock", nil},
+          {"in-process:test", nil},
+          {"${orders.target}", nil},
+          {"static://${orders.host}:9090", nil},
+          {"", nil},
+          {"   ", nil}
+        ] do
+      assert Contract.grpc_namespace(target) == namespace, inspect(target)
+    end
+  end
+
+  property "a gRPC namespace does not depend on case, port or user info" do
+    host = StreamData.string([?a..?z, ?0..?9, ?.], min_length: 1, max_length: 20)
+
+    check all h <- host,
+              port <- StreamData.integer(1..65_535),
+              scheme <- StreamData.member_of(["dns:///", "static://", "", "xds:///"]),
+              user <- StreamData.member_of(["", "user@", "user:secret@"]) do
+      target = scheme <> user <> String.upcase(h) <> ":#{port}"
+      assert Contract.grpc_namespace(target) == h, inspect(target)
+    end
+  end
+
   test "canonical HTTP paths" do
     for {path, canonical} <- [
           {"", "/"},

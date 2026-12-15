@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chain ends ("no provider in the map"). The JSON answer has the new fields `shown`, `condition`,
   `after`, `then` and `end`. `--view code` keeps the chain of all calls.
 
+- The CLI bundles the analyzer `grpc_java` (`sdm_grpc_java`), which maps
+  generated grpc-java code to gRPC methods and links plain grpc-java
+  services and clients to `grpc` contracts.
 - `sdm query --view NAME`: a query sees the map in one of its views, as
   the web map shows it (`augmented`, `code` or the configured `views`);
   without `--view`, the first view. In every view only public and

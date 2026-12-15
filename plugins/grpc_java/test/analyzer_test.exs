@@ -1,0 +1,270 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmGrpcJava.AnalyzerTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmGrpcJava.TestHelper
+
+  alias SdmGrpcJava.Analyzer
+  alias SdmSdk.{Element, Link}
+  alias SdmSpec.CanonicalJson
+
+  doctest SdmGrpcJava
+
+  @golden Path.expand("golden/grpc-app.jsonl", __DIR__)
+
+  # The contribution in a canonical, diff-friendly form: one JSON value per
+  # line, elements by id, links by from, type and to, then enrichments by
+  # element, then diagnostics.
+  defp canonical(c) do
+    elements = c.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
+    links = c.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+
+    enrichments =
+      for e <- Enum.sort_by(c.enrichments, & &1.element),
+          do: %{"enrich" => e.element, "layers" => e.layers, "attributes" => e.attributes}
+
+    diagnostics =
+      for d <- c.diagnostics,
+          do: %{
+            "code" => Atom.to_string(d.code),
+            "message" => d.message,
+            "location" => d.location
+          }
+
+    Enum.map_join(
+      elements ++ links ++ enrichments ++ diagnostics,
+      &(CanonicalJson.encode!(&1) <> "\n")
+    )
+  end
+
+  defp analyze(input) do
+    {:ok, c} = Analyzer.analyze(input)
+    c
+  end
+
+  defp keys(c) do
+    keys = Map.new(app_elements() ++ c.elements, &{&1.id, &1.key})
+    for l <- c.links, do: {keys[l.from], l.type, keys[l.to]}
+  end
+
+  defp enrichment(c, key) do
+    id = Enum.find(app_elements(), &(&1.key == key)).id
+    Enum.find(c.enrichments, &(&1.element == id))
+  end
+
+  # The app's JAR rebuilt with its entries changed by `fun`, in the same order.
+  defp rebuild(fun) do
+    {:ok, files} = :zip.extract(app(), [:memory])
+    files = files |> fun.() |> Enum.map(fn {name, bytes} -> {to_charlist(name), bytes} end)
+    {:ok, {_, bytes}} = :zip.create(~c"app.jar", files, [:memory])
+    bytes
+  end
+
+  test "matches the golden file for the gRPC app" do
+    actual = canonical(analyze(input()))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "applies to an artifact with grpc-java or generated gRPC classes" do
+    assert Analyzer.applies?(input())
+
+    without_library = Enum.reject(app_elements(), &(&1.type == "library"))
+    assert Analyzer.applies?(%{elements: without_library})
+
+    refute Analyzer.applies?(%{
+             elements: Enum.reject(app_elements(), &(&1.type in ["library", "class"]))
+           })
+  end
+
+  test "validates options" do
+    assert Analyzer.validate_options(%{"max_entries" => 10}) == :ok
+    assert {:error, [{"/max_entries", _}]} = Analyzer.validate_options(%{"max_entries" => 0})
+    assert {:error, [{"/naming", _}]} = Analyzer.validate_options(%{"naming" => "x"})
+  end
+
+  test "links a registered service to the methods it implements" do
+    exposed = for {from, "exposes", to} <- keys(analyze(input())), do: {from, to}
+
+    assert Enum.sort(exposed) == [
+             {"org.sdm.grpc.app.GreeterService#chat(Lio/grpc/stub/StreamObserver;)Lio/grpc/stub/StreamObserver;",
+              "grpc - sdm.greeter.v1.Greeter/Chat"},
+             {"org.sdm.grpc.app.GreeterService#sayHello(Lorg/sdm/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
+              "grpc - sdm.greeter.v1.Greeter/SayHello"},
+             {"org.sdm.grpc.app.GreeterService#streamGreetings(Lorg/sdm/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
+              "grpc - sdm.greeter.v1.Greeter/StreamGreetings"}
+           ]
+  end
+
+  test "links the calls of stubs that the code builds, to the host of its channel" do
+    requested = for {from, "requests", to} <- keys(analyze(input())), do: {from, to}
+
+    assert Enum.sort(requested) == [
+             {"org.sdm.grpc.app.OrderClient#find(Ljava/lang/String;)Ljava/lang/String;",
+              "grpc orders.shop.svc shop.orders.v1.OrderService/GetOrder"},
+             {"org.sdm.grpc.app.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;",
+              "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"}
+           ]
+  end
+
+  test "a stub on a channel from elsewhere gets no link, only the mark of its call" do
+    c = analyze(input())
+    key = "org.sdm.grpc.app.FactoryClient#greet(Ljava/lang/String;)Ljava/lang/Object;"
+
+    assert enrichment(c, key).attributes["grpc"]["requests"] == [
+             %{"address" => "sdm.greeter.v1.Greeter/SayHello", "streaming" => "unary"}
+           ]
+
+    refute Enum.any?(keys(c), fn {from, _, _} -> from == key end)
+  end
+
+  test "each method has at most one link to each gRPC method" do
+    c = analyze(input())
+    pairs = for l <- c.links, op = Enum.find(c.elements, &(&1.id == l.to)), do: {l.from, op.name}
+    assert pairs == Enum.uniq(pairs)
+  end
+
+  test "every link is heuristic and every operation is a grpc call" do
+    c = analyze(input())
+    assert Enum.all?(c.links, &(&1.attributes == %{"heuristic" => true}))
+
+    for op <- c.elements do
+      assert op.type == "operation"
+      assert op.layers == ["grpc"]
+      assert %{"concept" => "call", "technology" => "grpc"} = op.attributes["contract"]
+      assert op.attributes["contract"]["address"] == op.name
+    end
+  end
+
+  test "marks implementations of services that nothing registers, without links" do
+    c = analyze(input())
+
+    assert enrichment(c, "org.sdm.grpc.app.AuditedGreeter").attributes == %{
+             "grpc" => %{"implements" => ["sdm.greeter.v1.Greeter"]}
+           }
+
+    method =
+      "org.sdm.grpc.app.AuditedGreeter#collectNames(Lio/grpc/stub/StreamObserver;)Lio/grpc/stub/StreamObserver;"
+
+    assert enrichment(c, method).attributes["grpc"] == %{
+             "role" => "implementation",
+             "address" => "sdm.greeter.v1.Greeter/CollectNames",
+             "streaming" => "client"
+           }
+
+    refute Enum.any?(keys(c), fn {from, _, _} -> from == method end)
+  end
+
+  test "marks calls of injected stubs, without links" do
+    c = analyze(input())
+    key = "org.sdm.grpc.app.GreeterClient#greet(Ljava/lang/String;)Ljava/lang/String;"
+
+    assert enrichment(c, key).attributes["grpc"]["requests"] == [
+             %{"address" => "sdm.greeter.v1.Greeter/SayHello", "streaming" => "unary"},
+             %{"address" => "sdm.greeter.v1.Greeter/StreamGreetings", "streaming" => "server"}
+           ]
+
+    refute Enum.any?(keys(c), fn {from, _, _} -> from == key end)
+  end
+
+  test "a method with the name of a gRPC method but other parameters is no implementation" do
+    c = analyze(input())
+    assert enrichment(c, "org.sdm.grpc.app.GreeterService#sayHello(Ljava/lang/String;)V") == nil
+  end
+
+  test "marks generated classes and the methods that stand for gRPC methods" do
+    c = analyze(input())
+
+    assert enrichment(c, "org.sdm.grpc.greeter.GreeterGrpc").attributes == %{
+             "grpc" => %{"generated" => true, "service" => "sdm.greeter.v1.Greeter"}
+           }
+
+    assert enrichment(
+             c,
+             "org.sdm.grpc.greeter.GreeterGrpc$GreeterBlockingStub#sayHello(Lorg/sdm/grpc/greeter/HelloRequest;)Lorg/sdm/grpc/greeter/HelloReply;"
+           ).attributes["grpc"] == %{
+             "role" => "stub",
+             "address" => "sdm.greeter.v1.Greeter/SayHello",
+             "streaming" => "unary"
+           }
+
+    # bindService calls every descriptor, so it stands for none.
+    assert enrichment(
+             c,
+             "org.sdm.grpc.greeter.GreeterGrpc#bindService(Lorg/sdm/grpc/greeter/GreeterGrpc$AsyncService;)Lio/grpc/ServerServiceDefinition;"
+           ) == nil
+  end
+
+  test "reads generated classes from a bundled library and marks the library" do
+    c = analyze(input())
+
+    assert enrichment(c, "pkg:maven/com.example/orders-api@1.0.0").attributes == %{
+             "grpc" => %{"services" => ["shop.orders.v1.OrderService"]}
+           }
+
+    assert c.diagnostics == []
+  end
+
+  test "warns about generated classes that neither the artifact nor a library holds" do
+    bytes =
+      rebuild(fn files ->
+        Enum.reject(files, fn {name, _} -> name == ~c"BOOT-INF/lib/orders-api-1.0.0.jar" end)
+      end)
+
+    c = analyze(input(bytes))
+    assert [d] = c.diagnostics
+    assert d.code == :generated_class_missing
+    assert d.message =~ "com.example.orders.api.OrderServiceGrpc"
+    refute Enum.any?(keys(c), fn {_, type, _} -> type == "requests" end)
+    assert Enum.any?(keys(c), fn {_, type, _} -> type == "exposes" end)
+  end
+
+  test "a broken bundled library is a warning, not a failure" do
+    bytes =
+      rebuild(fn files ->
+        Enum.map(files, fn
+          {~c"BOOT-INF/lib/orders-api-1.0.0.jar", _} ->
+            {~c"BOOT-INF/lib/orders-api-1.0.0.jar", "not a zip"}
+
+          other ->
+            other
+        end)
+      end)
+
+    codes = analyze(input(bytes)).diagnostics |> Enum.map(& &1.code) |> Enum.sort()
+    assert codes == [:generated_class_missing, :invalid_library]
+  end
+
+  test "an artifact that cannot be read is a warning" do
+    c = analyze(input("not a jar"))
+    assert [%{code: :invalid_jar}] = c.diagnostics
+    assert c.elements == [] and c.links == [] and c.enrichments == []
+  end
+
+  test "the same result twice" do
+    assert canonical(analyze(input())) == canonical(analyze(input()))
+  end
+
+  property "the result does not depend on the order of the input elements" do
+    expected = canonical(analyze(input()))
+
+    check all(seed <- StreamData.integer(), max_runs: 10) do
+      :rand.seed(:exsss, {seed, seed, seed})
+      assert canonical(analyze(input(app(), Enum.shuffle(app_elements())))) == expected
+    end
+  end
+
+  property "the result does not depend on the order of the JAR's entries" do
+    expected = canonical(analyze(input()))
+
+    check all(seed <- StreamData.integer(), max_runs: 5) do
+      :rand.seed(:exsss, {seed, seed, seed})
+      assert canonical(analyze(input(rebuild(&Enum.shuffle/1)))) == expected
+    end
+  end
+end
