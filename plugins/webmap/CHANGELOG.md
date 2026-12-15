@@ -47,6 +47,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Zooming into an activity no longer stops at a call that shows an
+  effect further in (such as a table, "deeper") but opened nothing:
+  - a call of another bean's method that is no behaviour, such as a
+    package-private or protected one, also from a class that is no bean,
+    opens its activity, which is now in that bean's file;
+  - a call of a method that leaves the application by a contract of its
+    own and also calls further code of the application opens its
+    activity; its own effects stay beside the node.
 - A flight that starts deep inside an opened node (a double click, a
   search result or a link) lands where it flies to. When the browser
   skipped frames, it could end zoomed far into empty space.
