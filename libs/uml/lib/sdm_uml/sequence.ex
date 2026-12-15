@@ -30,8 +30,9 @@ defmodule SdmUml.Sequence do
   method: 1 shows its own calls, 2 also the calls these make, and so on.
 
   **Dispatch.** A call marked `dispatch: true` (see the specification of
-  `calls` links) may reach a method that overrides the called one,
-  directly or further down (`overrides` links, see `dispatches/2`). The
+  `calls` links) may reach a method that overrides or implements the called one,
+  directly or further down (`overrides` and `implements` links, see
+  `dispatches/2`). The
   methods it may reach are the called method, if it has code (is not
   `abstract`), and every overriding method with code. A call is shown
   as an `alt` fragment whenever the called method is an extension point:
@@ -135,8 +136,8 @@ defmodule SdmUml.Sequence do
 
   @doc """
   The methods that calls marked `dispatch: true` may reach: the called
-  method if it has code, then every method with code that overrides it,
-  directly or further down, by key and id.
+  method if it has code, then every method with code that overrides or
+  implements it, directly or further down, by key and id.
   """
   @spec dispatches([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: dispatches()
   def dispatches(elements, links) do
@@ -168,8 +169,8 @@ defmodule SdmUml.Sequence do
   A bridge method (`access` has `bridge`, such as the `handle(Object)`
   that javac adds to a class implementing `Handler<String>`) stands for
   the method of its class that it calls: it is replaced by that method,
-  if it has code, and every method with code that overrides it, directly
-  or further down. A bridge that calls no method of its class, or several,
+  if it has code, and every method with code that overrides or implements
+  it, directly or further down. A bridge that calls no method of its class, or several,
   which javac never produces, stays.
   """
   @spec implementations([SdmSdk.Element.t()], [SdmSdk.Link.t()]) ::
@@ -179,7 +180,7 @@ defmodule SdmUml.Sequence do
 
     overriders =
       for l <- links,
-          l.type == "overrides",
+          l.type in ["overrides", "implements"],
           Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
           reduce: %{} do
         acc -> Map.update(acc, l.to, [l.from], &[l.from | &1])

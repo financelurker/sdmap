@@ -142,9 +142,9 @@ defmodule SdmUml.SequenceTest do
       [
         Link.new("exposes", go.id, endpoint.id),
         Link.new("calls", go.id, run.id, %{"order" => 0, "dispatch" => true}),
-        Link.new("overrides", one_run.id, run.id),
-        Link.new("overrides", base_run.id, run.id),
-        Link.new("overrides", two_run.id, base_run.id),
+        Link.new("implements", one_run.id, run.id),
+        Link.new("implements", base_run.id, run.id),
+        Link.new("implements", two_run.id, base_run.id),
         Link.new("calls", two_run.id, help.id, %{"order" => 0})
       ] ++ extra
 
@@ -196,7 +196,7 @@ defmodule SdmUml.SequenceTest do
 
   test "an abstract method that nothing in the map implements says so" do
     {elements, links} = dispatching()
-    links = Enum.reject(links, &(&1.type == "overrides"))
+    links = Enum.reject(links, &(&1.type == "implements"))
     [d] = SdmUml.sequences(elements, links, 3)
     lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
     from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;"))
@@ -252,8 +252,8 @@ defmodule SdmUml.SequenceTest do
     odd_bridge = m.(odd, "p.Odd#handle(Object)", ["public", "synthetic", "bridge"])
 
     links = [
-      Link.new("overrides", bridge.id, handle.id),
-      Link.new("overrides", odd_bridge.id, handle.id),
+      Link.new("implements", bridge.id, handle.id),
+      Link.new("implements", odd_bridge.id, handle.id),
       Link.new("overrides", sub_real.id, real.id),
       Link.new("calls", bridge.id, real.id, %{"order" => 0, "dispatch" => true})
     ]

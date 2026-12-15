@@ -165,8 +165,8 @@ defmodule SdmCore.QueryTest do
            ]
   end
 
-  # A call marked dispatch to an abstract method, overridden twice, and
-  # once more further down.
+  # A call marked dispatch to an abstract method, implemented twice, and
+  # overridden once more further down.
   defp dispatching do
     api = el("method", "a.Api#run()V", name: "run()", attributes: %{"access" => ["abstract"]})
     impl = el("method", "a.Impl#run()V", name: "run()")
@@ -180,8 +180,8 @@ defmodule SdmCore.QueryTest do
       Link.new("calls", caller.id, api.id, %{"order" => 0, "dispatch" => true}),
       Link.new("calls", caller.id, direct.id, %{"order" => 1}),
       Link.new("calls", direct.id, impl.id, %{"order" => 0}),
-      Link.new("overrides", impl.id, api.id),
-      Link.new("overrides", other.id, api.id),
+      Link.new("implements", impl.id, api.id),
+      Link.new("implements", other.id, api.id),
       Link.new("overrides", sub.id, impl.id),
       Link.new("calls", impl.id, work.id, %{"order" => 0})
     ]

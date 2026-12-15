@@ -36,8 +36,8 @@ defmodule SdmCore.Query.Index do
         element, by type, key of the contract and its id,
       * `{{:offered, id}, links}`: realization links with role `in` to the
         contract, sorted as `out`,
-      * `{{:overriders, id}, ids}`: the methods with an `overrides` link to
-        the method,
+      * `{{:overriders, id}, ids}`: the methods with an `overrides` or
+        `implements` link to the method,
       * `{{:contract, contract_id}, ids}`: contracts of the contract id,
         sorted by id,
       * `{:entries, entries}`: every entry of `SdmCore.Query.entries/5`
@@ -157,7 +157,9 @@ defmodule SdmCore.Query.Index do
       ),
       groups(
         :overriders,
-        known |> Enum.filter(&(&1.type == "overrides")) |> Enum.group_by(& &1.to, & &1.from)
+        known
+        |> Enum.filter(&(&1.type in ["overrides", "implements"]))
+        |> Enum.group_by(& &1.to, & &1.from)
       ),
       groups(
         :contract,
@@ -272,8 +274,8 @@ defmodule SdmCore.Query.Index do
   def links(index, kind, id), do: lookup(index, {kind, id}, [])
 
   @doc """
-  The ids of the methods that override the method `id` directly
-  (`overrides` links to it), in no particular order.
+  The ids of the methods that override or implement the method `id`
+  directly (`overrides` and `implements` links to it), in no particular order.
   """
   @spec overriders(t(), String.t()) :: [String.t()]
   def overriders(index, id), do: lookup(index, {:overriders, id}, [])

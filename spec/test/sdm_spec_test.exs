@@ -169,7 +169,7 @@ defmodule SdmSpecTest do
       assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
     end
 
-    test "check overrides links" do
+    test "check overrides and implements links" do
       map = example(:map)
       [calls | rest] = map["links"]
       %{"from" => method, "to" => other} = calls
@@ -179,7 +179,13 @@ defmodule SdmSpecTest do
         %{map | "links" => Enum.sort_by([link | rest], &{&1["from"], &1["type"], &1["to"]})}
       end
 
-      overrides = %{"type" => "overrides", "from" => method, "to" => other, "attributes" => %{}}
+      for type <- ["overrides", "implements"] do
+        check_overriding(with_link, type, method, other, class)
+      end
+    end
+
+    defp check_overriding(with_link, type, method, other, class) do
+      overrides = %{"type" => type, "from" => method, "to" => other, "attributes" => %{}}
 
       assert SdmSpec.validate(:map, with_link.(overrides)) == :ok
 
@@ -194,7 +200,7 @@ defmodule SdmSpecTest do
                  with_link.(put_in(overrides, ["attributes", "via"], ["a.C", "a.B"]))
                )
 
-      assert {:error, [{_, "must not be the method that overrides it"}]} =
+      assert {:error, [{_, "must not be the method that links to it"}]} =
                SdmSpec.validate(:map, with_link.(%{overrides | "to" => method}))
 
       assert {:error, [{_, "must lead from a method to a method"}]} =

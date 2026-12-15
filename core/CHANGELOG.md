@@ -73,6 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Queries follow `implements` links like `overrides` links: a dispatched
+  call leads to the methods that implement the called method, too.
+
 - The map cache file has format 4: its entry has no ranks any more, and
   its key no longer depends on visibility. Caches of format 3 are replaced
   on the next build.

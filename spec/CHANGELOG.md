@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `overrides` is split in two: a method `implements` a method without code
+  (an abstract method, or an interface method without a default) and
+  `overrides` a method with code (a concrete or default method). Both
+  lead to the nearest methods, may carry `via`, and are followed
+  backwards from a call marked `dispatch: true`. A map that still
+  describes implementations as `overrides` stays valid.
 - gRPC messages: a field's `label` is `required` for a required proto2
   field, and in Java a message's or enum's `data_type` names the
   generated class in its attribute `java` (`class`).

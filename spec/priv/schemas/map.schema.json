@@ -200,7 +200,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "overrides", "carries", "intercepts"]
+          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "overrides", "implements", "carries", "intercepts"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},
@@ -259,7 +259,7 @@
           }
         },
         {
-          "if": {"properties": {"type": {"const": "overrides"}}},
+          "if": {"properties": {"type": {"enum": ["overrides", "implements"]}}},
           "then": {
             "properties": {
               "attributes": {

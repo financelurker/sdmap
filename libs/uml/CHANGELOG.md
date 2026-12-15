@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequence diagrams and `SdmUml.Sequence.implementations/2` follow
+  `implements` links like `overrides` links: a dispatched call may reach
+  the methods that implement the called method, too. Class diagrams leave
+  both out.
+
 - Sequence diagrams follow a call marked `dispatch: true` of an extension
   point (an abstract method, or one that other methods in the map
   override) to the methods with code that it may reach, in an `alt`

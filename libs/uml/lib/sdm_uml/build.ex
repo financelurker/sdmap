@@ -46,7 +46,7 @@ defmodule SdmUml.Build do
       `setup` members as attributes.
 
   Only groups that have content appear. Relationships come from the map's
-  links (except `overrides`, which the classes' relationships already
+  links (except `overrides` and `implements`, which the classes' relationships already
   show) and from classes' super classes and interfaces. A link is drawn in
   the innermost diagram that contains both of its ends, between the two
   nodes there that contain them; links of the same kind between the same
@@ -1061,10 +1061,10 @@ defmodule SdmUml.Build do
   defp relations(elements, by_id, links) do
     class_ids = for e <- elements, e.type == "class", into: %{}, do: {e.key, e.id}
 
-    # `overrides` links between methods add nothing to a diagram: the
+    # `overrides` and `implements` links between methods add nothing to a diagram: the
     # generalizations and realizations of their classes already show them.
     from_links =
-      for l <- links, l.type != "overrides" do
+      for l <- links, l.type not in ["overrides", "implements"] do
         {kind, label} =
           case l.type do
             "exposes" -> {:realization, nil}

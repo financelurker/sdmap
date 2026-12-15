@@ -25,9 +25,11 @@ defmodule SdmJar.Analyzer do
       lambda bodies, with the attribute `order`: the rank of the call among
       the caller's calls, by first occurrence in its bytecode, and
       `dispatch: true` where the call may reach an overriding method;
-      `overrides` links from each method to the nearest methods it
-      overrides or implements, with `via` where a class implements an
-      interface method with a method it inherits (see
+      `implements` links from each method to the nearest methods without
+      code it implements (abstract methods, interface methods without a
+      default) and `overrides` links to the nearest methods with code it
+      overrides, each with `via` where a class implements an interface
+      method with a method it inherits (see
       `SdmJavaArchive.Hierarchy.overrides/1`); and `references` links
       between its own classes
     * its public API, as the technology `java` of the specification defines
@@ -574,11 +576,11 @@ defmodule SdmJar.Analyzer do
           do: ambiguous_call(ref, candidates, loc)
 
     overrides =
-      for {from, to, via} <- Hierarchy.overrides(hierarchy),
+      for {from, to, via, kind} <- Hierarchy.overrides(hierarchy),
           from_element = method_elements[from],
           to_element = method_elements[to],
           from_element != nil and to_element != nil,
-          do: Link.new("overrides", from_element.id, to_element.id, via_attributes(via))
+          do: Link.new(Atom.to_string(kind), from_element.id, to_element.id, via_attributes(via))
 
     references =
       for class <- classes,

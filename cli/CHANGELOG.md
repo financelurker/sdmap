@@ -79,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdm diagram` follows `implements` links like `overrides` links from
+  dispatched calls.
+
 - `sdm query` without `--view` now uses the first view of the map
   (`augmented` for a map with Spring beans) instead of the whole map:
   beans stand in for their classes and methods. Add `--view code` for

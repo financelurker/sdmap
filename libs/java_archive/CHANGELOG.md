@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SdmJavaArchive.Hierarchy.overrides/1` gives each pair its kind as a
+  fourth element: `:implements` for a method without code, `:overrides`
+  for one with code.
+
 ### Added
 
 - A call site of `SdmJavaArchive.ClassFile.call_sites/2` has its
