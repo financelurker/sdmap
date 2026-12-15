@@ -10,7 +10,9 @@ defmodule SdmCore.Query.Abstract do
   from a method, through all the code it calls (helpers, lambdas, other
   beans, by dispatch) to the contracts that code uses. Those uses are the
   next steps, in the order of the code; the methods in between are not
-  steps. Each use carries:
+  steps. A method that offers a contract carries the calls of its code
+  that reach no contract as `calls` (at most five, then `"…"`). Each use
+  carries:
 
     * `condition`: when it happens, from the `control_flow` of the methods
       on the way (`SdmCore.Query.Flow`): `:always`, the conditions, or
@@ -54,18 +56,17 @@ defmodule SdmCore.Query.Abstract do
   The steps of the chain from `start`, depth first, at most `max` deep.
   Each step is a `t:SdmCore.Query.step/0` with the fields `shown` (the
   element that shows the step's element in the view), `condition`,
-  `after`, `then` and `end` in addition.
+  `after`, `then`, `end` and `calls` in addition.
   """
   @spec chain(Element.t(), map_access(), pos_integer()) :: [map()]
   def chain(start, access, max) do
     expanded = MapSet.new([start.id])
 
-    {steps, _} =
-      if contract?(start),
-        do: offerers(start, 1, max, access, expanded),
-        else: uses(start, 1, max, access, expanded)
-
-    steps
+    if contract?(start) do
+      offerers(start, 1, max, access, expanded) |> elem(0)
+    else
+      uses(start, 1, max, access, expanded) |> elem(0)
+    end
   end
 
   # The methods that offer a contract, each followed by its uses.
@@ -74,13 +75,13 @@ defmodule SdmCore.Query.Abstract do
   defp offerers(contract, depth, max, access, expanded) do
     access.next.(contract)
     |> Enum.reduce({[], expanded}, fn {link, method, _dispatch}, {acc, expanded} ->
-      seen = MapSet.member?(expanded, method.id)
-      step = step(depth, link, contract, method, access, %{seen: seen})
-
-      if seen do
-        {[step | acc], expanded}
+      if MapSet.member?(expanded, method.id) do
+        {[step(depth, link, contract, method, access, %{seen: true}) | acc], expanded}
       else
-        {below, expanded} = uses(method, depth + 1, max, access, MapSet.put(expanded, method.id))
+        {below, expanded, calls} =
+          uses(method, depth + 1, max, access, MapSet.put(expanded, method.id))
+
+        step = step(depth, link, contract, method, access, %{calls: calls})
         {Enum.reverse(below, [step | acc]), expanded}
       end
     end)
@@ -88,11 +89,13 @@ defmodule SdmCore.Query.Abstract do
   end
 
   # The contracts a method's code uses, each followed by what offers it.
-  defp uses(_method, depth, max, _access, expanded) when depth > max, do: {[], expanded}
+  # Also the method's calls that reach no contract.
+  defp uses(_method, depth, max, _access, expanded) when depth > max, do: {[], expanded, []}
 
   defp uses(method, depth, max, access, expanded) do
-    method
-    |> collect(access)
+    {collected, calls} = collect(method, access)
+
+    collected
     |> Enum.reduce({[], expanded}, fn use, {acc, expanded} ->
       contract = use.contract
       seen = MapSet.member?(expanded, contract.id)
@@ -117,7 +120,7 @@ defmodule SdmCore.Query.Abstract do
         {Enum.reverse(below, [step | acc]), expanded}
       end
     end)
-    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
+    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded, calls} end)
   end
 
   # How the chain ends at a use: at stored data, or at a request or
@@ -145,7 +148,8 @@ defmodule SdmCore.Query.Abstract do
         condition: nil,
         after: [],
         then: nil,
-        end: nil
+        end: nil,
+        calls: []
       },
       extra
     )
@@ -160,13 +164,17 @@ defmodule SdmCore.Query.Abstract do
     flow = method.attributes["control_flow"]
     {items, internal} = top(method, flow, access)
 
-    items
-    |> Enum.sort_by(&{&1.pos, &1.rank})
-    |> Enum.reduce({[], []}, fn item, {done, prior} ->
-      {[use_of(item, internal, prior, flow) | done], [item | prior]}
-    end)
-    |> elem(0)
-    |> Enum.reverse()
+    uses =
+      items
+      |> Enum.sort_by(&{&1.pos, &1.rank})
+      |> Enum.reduce({[], []}, fn item, {done, prior} ->
+        {[use_of(item, internal, prior, flow) | done], [item | prior]}
+      end)
+      |> elem(0)
+      |> Enum.reverse()
+
+    calls = internal |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)) |> cut()
+    {uses, calls}
   end
 
   defp use_of(item, internal, prior, flow) do
