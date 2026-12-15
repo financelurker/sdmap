@@ -993,16 +993,60 @@ defmodule SdmSpring.Analyzer do
     {services, represents} =
       SdmSdk.Grpc.services(java.artifact, links, by_id, archive.links ++ bean_links)
 
+    interceptors = Grpc.interceptors(java, classes, uses)
+    existing = archive.links ++ bean_links ++ represents
+
     {setup, builds} =
       SdmSdk.Grpc.setup(
         java.artifact,
-        grpc_setup(java, classes, uses, values),
+        grpc_setup(java, classes, uses, values) ++
+          for(i <- interceptors, do: interceptor_thing(i, by_id, existing)),
         Map.merge(by_id, Map.new(services, &{&1.id, &1})),
         archive.links ++ represents
       )
 
-    {new ++ services ++ setup, links ++ represents ++ builds}
+    intercepts = grpc_intercepts(java.artifact, interceptors, uses, values)
+    {new ++ services ++ setup, links ++ represents ++ builds ++ intercepts}
   end
+
+  # An interceptor stands for its bean (or class), or the @Bean method
+  # that builds it.
+  defp interceptor_thing(i, by_id, existing) do
+    represented =
+      if i.element.type == "class",
+        do: SdmSdk.Grpc.representative(i.element, by_id, existing),
+        else: i.element
+
+    SdmSdk.Grpc.interceptor("spring", i.id, i.name, i.side, [represented])
+  end
+
+  # Global server interceptors apply to every Spring gRPC service, global
+  # client interceptors to every channel of Spring gRPC, the others to the
+  # services that name them.
+  defp grpc_intercepts(artifact, interceptors, uses, values) do
+    services =
+      for u <- uses, u.link == "exposes", uniq: true, do: class_key(u.method)
+
+    channels =
+      for name <- Grpc.channel_names(values, uses), do: SdmSdk.Grpc.channel_key("spring", name)
+
+    for i <- interceptors,
+        {to_key, global} <- intercepted(i, services, channels),
+        uniq: true,
+        do:
+          SdmSdk.Grpc.intercepts(artifact, "spring", i.id, to_key, global: global, order: i.order)
+  end
+
+  defp intercepted(%{applies: :all, side: "server"}, services, _channels),
+    do: for(c <- Enum.sort(services), do: {SdmSdk.Grpc.service_key(c), true})
+
+  defp intercepted(%{applies: :all, side: "client"}, _services, channels),
+    do: for(c <- channels, do: {c, true})
+
+  defp intercepted(%{applies: classes}, services, _channels),
+    do: for(c <- classes, c in services, do: {SdmSdk.Grpc.service_key(c), false})
+
+  defp class_key(method), do: method.key |> String.split("#", parts: 2) |> hd()
 
   # What Spring gRPC builds: the server, if it registers services, and a
   # channel for each channel name that the code uses or the configuration

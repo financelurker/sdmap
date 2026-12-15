@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Interceptors that LogNet applies: an `interceptor` in the setup of gRPC
+  for each class or bean method annotated `@GRpcGlobalInterceptor`
+  (linked with `intercepts`, `global: true`, to every service that keeps
+  `applyGlobalInterceptors`) and for each class that
+  `@GRpcService(interceptors = …)` names (linked to that service), with
+  the `order` of its `@Order`.
 - A gRPC service `component` (`framework: "grpc"`, stereotype
   `grpc_service`) for each class with methods that LogNet registers; it represents
   the class's bean (or the class), so the gRPC level shows one box per

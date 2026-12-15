@@ -36,6 +36,8 @@ defmodule SdmSpring.Grpc do
   with its `target` (`channel_target/3`) and `namespace`. Spring gRPC
   builds them itself, so they represent no methods; stubs and channels
   that the code builds with grpc-java are the `grpc_java` analyzer's.
+  Interceptors that Spring gRPC applies (`interceptors/3`) are setup
+  things too (key `spring interceptor <class or method>`).
 
   The `grpc_java` analyzer links what plain grpc-java code sets up itself.
   A method that it already linked to a gRPC method gets no second link
@@ -53,6 +55,11 @@ defmodule SdmSpring.Grpc do
   @import_container "org.springframework.grpc.client.ImportGrpcClients$Container"
   @channel_factory "org.springframework.grpc.client.GrpcChannelFactory"
   @stub_factories ~w(newStub newBlockingStub newBlockingV2Stub newFutureStub)
+  @global_interceptors [
+    {"org.springframework.grpc.server.GlobalServerInterceptor", "server"},
+    {"org.springframework.grpc.client.GlobalClientInterceptor", "client"}
+  ]
+  @order "org.springframework.core.annotation.Order"
   # Services of other frameworks built on grpc-java, which their own
   # analyzers describe.
   @other_services [
@@ -264,6 +271,98 @@ defmodule SdmSpring.Grpc do
         {:string, name} <- Enum.take(site.statement, 1),
         uniq: true,
         do: name
+  end
+
+  ## Interceptors
+
+  @typedoc """
+  An interceptor that Spring gRPC applies: `id` names it (the class, or
+  the key of the `@Bean` method that builds it), `element` is that class
+  or method, `side` is `server` or `client`, `order` the value of its
+  `@Order` (if any), and `applies` says to what: `:all` (a global
+  interceptor) or the classes of the services that name it.
+  """
+  @type interceptor :: %{
+          id: String.t(),
+          name: String.t(),
+          element: SdmSdk.Element.t(),
+          side: String.t(),
+          order: integer() | nil,
+          applies: :all | [String.t()]
+        }
+
+  @doc """
+  The interceptors that Spring gRPC applies among `classes`, sorted by
+  `id`: classes and `@Bean` methods annotated `@GlobalServerInterceptor`
+  or `@GlobalClientInterceptor` (global), and the own classes that a
+  service's `@GrpcService(interceptors = …)` names. `uses` are the
+  results of `uses/4`, whose services those are.
+  """
+  @spec interceptors(Java.t(), [SdmSdk.Element.t()], [use()]) :: [interceptor()]
+  def interceptors(java, classes, uses) do
+    if spring_grpc?(java, classes) do
+      services =
+        for u <- uses,
+            u.link == "exposes",
+            %{type: "class"} = class <- [java.by_id[u.method.parent]],
+            uniq: true,
+            do: class
+
+      (global_classes(java, classes) ++
+         global_beans(java, classes) ++ named(java, services))
+      |> Enum.group_by(& &1.id)
+      |> Enum.map(fn {_, [first | _] = same} -> merge_applies(first, same) end)
+      |> Enum.sort_by(& &1.id)
+    else
+      []
+    end
+  end
+
+  defp merge_applies(first, same) do
+    applies =
+      if Enum.any?(same, &(&1.applies == :all)),
+        do: :all,
+        else: same |> Enum.flat_map(& &1.applies) |> Enum.uniq() |> Enum.sort()
+
+    %{first | applies: applies}
+  end
+
+  defp global_classes(java, classes) do
+    for class <- classes,
+        side <- global_sides(java, class),
+        do: interceptor(java, class.key, class.name, class, side, :all)
+  end
+
+  defp global_beans(java, classes) do
+    for class <- classes,
+        method <- Java.methods(java, class),
+        Beans.bean_method?(java, method),
+        side <- global_sides(java, method),
+        do: interceptor(java, method.key, Java.method_name(method), method, side, :all)
+  end
+
+  defp global_sides(java, element) do
+    annotations = Java.annotations(element)
+    for {type, side} <- @global_interceptors, Java.has?(java, annotations, type), do: side
+  end
+
+  # Own classes that services name in `@GrpcService(interceptors = …)`.
+  defp named(java, services) do
+    for service <- services,
+        a <- Java.find(java, Java.annotations(service), @grpc_service),
+        %{"class" => name} <- Java.values(a, "interceptors"),
+        %{} = class <- [java.classes[name]],
+        do: interceptor(java, name, class.name, class, "server", [service.key])
+  end
+
+  defp interceptor(java, id, name, element, side, applies) do
+    order =
+      java
+      |> Java.find(Java.annotations(element), @order)
+      |> Enum.flat_map(&Java.values(&1, "value"))
+      |> Enum.find(&is_integer/1)
+
+    %{id: id, name: name, element: element, side: side, order: order, applies: applies}
   end
 
   ## Namespaces

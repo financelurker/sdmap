@@ -15,5 +15,7 @@ public abstract class ManagedChannelBuilder<T extends ManagedChannelBuilder<T>> 
 
     public abstract T usePlaintext();
 
+    public abstract T intercept(ClientInterceptor... interceptors);
+
     public abstract ManagedChannel build();
 }

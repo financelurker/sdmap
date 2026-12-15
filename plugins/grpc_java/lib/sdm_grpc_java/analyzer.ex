@@ -63,6 +63,17 @@ defmodule SdmGrpcJava.Analyzer do
     * a `stub` for each stub class built with a stub factory
       (key `grpc_java stub <stub class>`), with `stub`
 
+    * an `interceptor` for each class implementing `io.grpc.ServerInterceptor`
+      or `io.grpc.ClientInterceptor` that the code applies (key
+      `grpc_java interceptor <class>`, with `side`), representing the
+      class, with `intercepts` links: to the services passed to
+      `ServerInterceptors.intercept` with it, to every service registered
+      by plain code if it is applied on a server builder (`global: true`),
+      and to the channels that the applying method builds for
+      `ClientInterceptors.intercept` or `intercept` on a channel builder;
+      `order` where the call fixes it (the interceptor that runs first
+      gets 0); found by pairing calls, so `heuristic: true`
+
   A method that builds more than one of them is represented by the first,
   in this order (a constructor that builds a channel and a stub on it by
   the channel), since an element has at most one representer. Channels
@@ -289,17 +300,22 @@ defmodule SdmGrpcJava.Analyzer do
     by_id = Map.new(elements ++ operations, &{&1.id, &1})
     {services, represents} = SdmSdk.Grpc.services(artifact, links, by_id, existing)
 
+    interceptions =
+      code |> Code.interceptions(types) |> Enum.filter(&Map.has_key?(by_key, &1.interceptor))
+
     {setup, builds} =
       SdmSdk.Grpc.setup(
         artifact,
-        setup_things(code, table, by_key),
+        setup_things(code, table, by_key) ++ interceptor_things(interceptions, by_key),
         Map.merge(by_id, Map.new(services, &{&1.id, &1})),
         existing ++ represents
       )
 
+    intercepts = intercepts(artifact, interceptions, code, services, by_key)
+
     %{
       elements: operations ++ services ++ setup,
-      links: links ++ represents ++ builds,
+      links: links ++ represents ++ builds ++ intercepts,
       enrichments: enrichments,
       diagnostics: lib_problems ++ missing_warnings(still_missing, archive.loc)
     }
@@ -543,6 +559,51 @@ defmodule SdmGrpcJava.Analyzer do
       end
 
     servers ++ channels ++ stubs
+  end
+
+  # A setup component for each interceptor class that the code applies,
+  # representing the class.
+  defp interceptor_things(interceptions, by_key) do
+    for {class, [first | _]} <- interceptions |> Enum.group_by(& &1.interceptor) |> Enum.sort() do
+      element = by_key[class]
+      SdmSdk.Grpc.interceptor("grpc_java", class, element.name, first.side, [element])
+    end
+  end
+
+  # The intercepts links: to the services constructed with the interceptor,
+  # to every service of the code's server, or to the channels that the
+  # applying method builds.
+  defp intercepts(artifact, interceptions, code, services, by_key) do
+    service_keys = MapSet.new(services, & &1.key)
+    targets = Enum.group_by(Code.channels(code), &method_key(elem(&1, 0)), &elem(&1, 1))
+
+    for i <- interceptions,
+        {to_key, global} <- intercepted_keys(i, service_keys, targets),
+        Map.has_key?(by_key, i.interceptor),
+        uniq: true,
+        do:
+          SdmSdk.Grpc.intercepts(artifact, "grpc_java", i.interceptor, to_key,
+            global: global,
+            order: i.order,
+            heuristic: true
+          )
+  end
+
+  defp intercepted_keys(%{scope: {:services, classes}}, service_keys, _targets) do
+    for c <- classes,
+        key = SdmSdk.Grpc.service_key(c),
+        MapSet.member?(service_keys, key),
+        do: {key, false}
+  end
+
+  defp intercepted_keys(%{scope: :server}, service_keys, _targets),
+    do: for(key <- Enum.sort(service_keys), do: {key, true})
+
+  defp intercepted_keys(%{scope: :channels, method: method}, _service_keys, targets) do
+    for target <- Map.get(targets, method_key(method), []) do
+      members = SdmSdk.Grpc.channel_members(nil, target)
+      {"grpc_java channel " <> (members["target"] || target), false}
+    end
   end
 
   defp group(pairs) do

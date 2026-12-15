@@ -55,7 +55,7 @@ DEVH=../grpc-spring-app
 mkdir -p "$WORK/stubs"
 # shellcheck disable=SC2046
 $JAVAC -d "$WORK/stubs" $(sources $GRPC/stubs) $(sources $SPRING/stubs) \
-  $(sources $DEVH/stubs/net/devh/boot/grpc/client) $(sources $DEVH/stubs/org)
+  $(sources $DEVH/stubs/net/devh/boot/grpc/client)
 
 # Stand-ins for the bundled libraries: only their coordinates.
 for lib in grpc:$GRPC/lib:grpc-stub-1.86.0 spring:$SPRING/lib:spring-grpc-core-1.1.2 \

@@ -141,13 +141,93 @@ defmodule SdmSdk.Grpc do
   def channel(framework, name, target, resolved_from, methods \\ []) do
     %{
       framework: framework,
-      key: framework <> " channel " <> name,
+      key: channel_key(framework, name),
       name: name,
       kind: "channel",
       members: channel_members(name, target),
       resolved_from: resolved_from,
       methods: methods
     }
+  end
+
+  @doc """
+  An interceptor that a framework (`framework`, the analyzer's type) sets
+  up, as a setup thing with key `<framework> interceptor <class>`, kind
+  `interceptor` and `side` (`server` or `client`). `represented` is what
+  it stands for: the interceptor's bean, its class, or the `@Bean` method
+  that builds it.
+  """
+  @spec interceptor(String.t(), String.t(), String.t(), String.t(), [Element.t()]) ::
+          SdmSdk.Setup.thing()
+  def interceptor(framework, class, name, side, represented) do
+    %{
+      framework: framework,
+      key: interceptor_key(framework, class),
+      name: name,
+      kind: "interceptor",
+      members: %{"side" => side},
+      resolved_from: [],
+      methods: represented
+    }
+  end
+
+  @doc """
+  The key of an interceptor's setup component.
+
+      iex> SdmSdk.Grpc.interceptor_key("spring", "p.AuthInterceptor")
+      "spring interceptor p.AuthInterceptor"
+  """
+  @spec interceptor_key(String.t(), String.t()) :: String.t()
+  def interceptor_key(framework, class), do: framework <> " interceptor " <> class
+
+  @doc """
+  An `intercepts` link from the interceptor's component (by framework and
+  class) to a component of `artifact` with type `component` and key
+  `to_key` (a service's, `service_key/1`, or a channel's), with
+  `global: true` if the interceptor applies to all of them, `order` if one
+  is known, and `heuristic: true` if it was found by a heuristic.
+  """
+  @spec intercepts(Element.t(), String.t(), String.t(), String.t(), keyword()) :: Link.t()
+  def intercepts(artifact, framework, class, to_key, opts \\ []) do
+    attributes =
+      for {k, v} <- [
+            {"global", Keyword.get(opts, :global) && true},
+            {"order", opts[:order]},
+            {"heuristic", Keyword.get(opts, :heuristic) && true}
+          ],
+          v != nil and v != false,
+          into: %{},
+          do: {k, v}
+
+    Link.new(
+      "intercepts",
+      SdmSpec.Id.element_id("component", artifact.source, interceptor_key(framework, class)),
+      SdmSpec.Id.element_id("component", artifact.source, to_key),
+      attributes
+    )
+  end
+
+  @doc "The key of a channel's setup component, as `channel/5` makes it."
+  @spec channel_key(String.t(), String.t()) :: String.t()
+  def channel_key(framework, name), do: framework <> " channel " <> name
+
+  @doc """
+  What stands for a class among the elements `by_id` and the `represents`
+  links `existing`: the component that represents it (such as its bean),
+  if there is one, else the class itself.
+  """
+  @spec representative(Element.t(), %{String.t() => Element.t()}, [Link.t()]) :: Element.t()
+  def representative(class, by_id, existing) do
+    Enum.find_value(existing, class, fn
+      %{type: "represents", to: to, from: from} when to == class.id ->
+        case by_id[from] do
+          %{type: "component"} = bean -> bean
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end)
   end
 
   @doc """

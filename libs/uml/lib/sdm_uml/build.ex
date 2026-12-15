@@ -64,7 +64,8 @@ defmodule SdmUml.Build do
     "injects" => "inject",
     "reads_config" => "read",
     "renders" => "render",
-    "handles" => "handle"
+    "handles" => "handle",
+    "intercepts" => "intercept"
   }
 
   @doc """

@@ -572,6 +572,40 @@ defmodule SdmUml.BuildTest do
       refute Enum.any?(all_nodes_of(root), &(&1.element == root_setup.id))
     end
 
+    test "an interceptor in the setup draws an intercept edge to what it intercepts", ctx do
+      artifact = ctx.ids.bean.parent
+      service = Enum.find(ctx.elements, &(&1.key == "OwnerService"))
+
+      root_setup =
+        element("component", "setup", parent: artifact, name: "Setup", layers: ["setup"])
+
+      grpc =
+        element("component", "setup grpc", parent: root_setup.id, name: "gRPC", layers: ["setup"])
+
+      interceptor =
+        element("component", "x interceptor p.Audit",
+          parent: grpc.id,
+          name: "Audit",
+          layers: ["setup"],
+          attributes: %{"setup" => %{"kind" => "interceptor", "side" => "server"}}
+        )
+
+      elements = ctx.elements ++ [root_setup, grpc, interceptor]
+
+      links = [
+        Link.new("intercepts", interceptor.id, service.id, %{"global" => true, "order" => 1})
+        | ctx.links
+      ]
+
+      [root] = Build.build(elements, links, {elements, links})
+      node = find(root, "Setup") |> find("gRPC") |> find("Audit")
+      assert node.stereotypes == ["interceptor"]
+      assert Enum.map(node.attributes, & &1.name) == ["side server"]
+
+      assert [%Edge{labels: ["intercept"], kind: :dependency}] =
+               for(e <- edges([root]), e.labels == ["intercept"], do: e)
+    end
+
     test "show only their name without the full map", ctx do
       node = bean_node(ctx.elements, ctx.links, nil)
       assert node.contracts == [] and node.operations == [] and node.levels == []

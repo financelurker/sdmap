@@ -220,6 +220,100 @@ defmodule SdmGrpcJava.Code do
   end
 
   @doc """
+  The interceptors that methods among `classes` apply, from the
+  constructors called before the call that applies them in the same
+  method (heuristic, like `registered/1`):
+
+    * `ServerInterceptors.intercept(service, interceptors…)`: server
+      interceptors of the service classes constructed there (`{:services,
+      classes}`), with `order` (the last one runs first, so it gets 0)
+    * `intercept(…)` on a server builder: server interceptors of every
+      service of the server (`:server`)
+    * `ClientInterceptors.intercept(channel, interceptors…)` and
+      `intercept(…)` on a channel builder: client interceptors of the
+      channels that the method builds (`:channels`), with `order` for the
+      former
+
+  An interceptor is a class whose ancestors (`types`, see `ancestors/2`)
+  include `io.grpc.ServerInterceptor` or `io.grpc.ClientInterceptor`.
+  """
+  @spec interceptions([ClassFile.t()], %{String.t() => {String.t() | nil, [String.t()]}}) :: [
+          %{
+            method: located(),
+            interceptor: String.t(),
+            side: String.t(),
+            scope: :server | :channels | {:services, [String.t()]},
+            order: non_neg_integer() | nil
+          }
+        ]
+  def interceptions(classes, types) do
+    side = fn class ->
+      ancestors = ancestors(class, types)
+
+      cond do
+        "io.grpc.ServerInterceptor" in ancestors -> "server"
+        "io.grpc.ClientInterceptor" in ancestors -> "client"
+        true -> nil
+      end
+    end
+
+    for c <- classes,
+        m <- c.methods,
+        found <- intercepted(m.sequence, [], [], side),
+        uniq: true,
+        do: Map.put(found, :method, {c.name, m})
+  end
+
+  defp intercepted([], _pending, found, _side), do: Enum.reverse(found)
+
+  defp intercepted([{:call, {class, "<init>", _}} | rest], pending, found, side),
+    do: intercepted(rest, pending ++ [class], found, side)
+
+  defp intercepted([{:call, {owner, "intercept", _}} | rest], pending, found, side) do
+    interceptors = Enum.filter(pending, &(side.(&1) != nil))
+    others = Enum.reject(pending, &(side.(&1) != nil))
+    n = length(interceptors)
+
+    ordered =
+      for {class, i} <- Enum.with_index(interceptors),
+          do: %{interceptor: class, side: side.(class), order: n - 1 - i}
+
+    new =
+      case scope(owner, others) do
+        nil ->
+          []
+
+        {wanted, scope, keep_order} ->
+          for f <- ordered, f.side == wanted, do: scoped(f, scope, keep_order)
+      end
+
+    intercepted(rest, if(new == [], do: pending, else: others), Enum.reverse(new) ++ found, side)
+  end
+
+  defp intercepted([_ | rest], pending, found, side), do: intercepted(rest, pending, found, side)
+
+  defp scoped(found, scope, true), do: Map.put(found, :scope, scope)
+  defp scoped(found, scope, false), do: Map.put(%{found | order: nil}, :scope, scope)
+
+  # What an `intercept` call of `owner` applies to: the side of the
+  # interceptors it takes, their scope, and whether their place is fixed.
+  defp scope("io.grpc.ServerInterceptors", others), do: {"server", {:services, others}, true}
+  defp scope("io.grpc.ClientInterceptors", _others), do: {"client", :channels, true}
+
+  defp scope(owner, _others) do
+    cond do
+      String.ends_with?(owner, "ServerBuilder") ->
+        {"server", :server, false}
+
+      owner in @channel_builders or String.ends_with?(owner, "ChannelBuilder") ->
+        {"client", :channels, false}
+
+      true ->
+        nil
+    end
+  end
+
+  @doc """
   The ancestors of a class (its super classes and interfaces, at any
   depth, not the class itself), as far as `types` knows them, sorted.
   """

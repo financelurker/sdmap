@@ -10,7 +10,7 @@ import org.sdm.grpc.greeter.HelloRequest;
 import org.springframework.grpc.server.service.GrpcService;
 
 /** A service that Spring gRPC registers through its annotation. */
-@GrpcService
+@GrpcService(interceptors = AuditInterceptor.class)
 public class GreeterEndpoint extends GreeterGrpc.GreeterImplBase {
     private final OrderGateway orders;
     private final PricingClient pricing;
