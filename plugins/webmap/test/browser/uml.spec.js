@@ -221,14 +221,17 @@ function selectableTargets(perKind) {
   return Object.values(out).flatMap((all) => all.filter((_, i) => i % Math.max(1, Math.floor(all.length / perKind)) === 0).slice(0, perKind));
 }
 
-// Clicks each target of selectableTargets and expects its selection.
+// Clicks the targets of selectableTargets one by one and expects each one's
+// selection. A click redraws the picture (the selection is marked, its
+// links drawn), so the targets are found anew before each click.
 async function expectSelectable(page, where) {
-  const targets = await page.evaluate(selectableTargets, 4);
-  for (const t of targets) {
+  const clicked = [];
+  for (let i = 0; ; i++) {
+    const targets = await page.evaluate(selectableTargets, 4);
+    if (i >= targets.length) break;
+    const t = targets[i];
+    clicked.push(t.kind);
     await page.mouse.click(t.x, t.y);
-    // The redraw of a click is painted before the next, as a person would
-    // see it before clicking again.
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const what = where + ": " + t.kind + " at " + Math.round(t.x) + "," + Math.round(t.y);
     if (t.expected.any) {
       expect(await page.evaluate(() => SDM_UML.selection()), what).not.toBe(null);
@@ -247,7 +250,7 @@ async function expectSelectable(page, where) {
   }
   // A click never moves the camera; the tests wait for nothing to fly.
   expect(await page.evaluate(() => SDM_UML.stats().flying), where + ": flying after clicks").toBe(false);
-  return targets.map((t) => t.kind);
+  return clicked;
 }
 
 for (const name of maps) {
