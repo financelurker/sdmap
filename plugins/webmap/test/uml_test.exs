@@ -577,7 +577,15 @@ defmodule SdmWebmap.UmlTest do
 
     assert w["nodes"] == [
              ["initial", nil, nil, nil, [], [], nil],
-             ["internal", 5, nil, nil, [], [], [["helper()"], ["B"], [["helper()", nil, []]]]],
+             [
+               "internal",
+               5,
+               nil,
+               nil,
+               [],
+               [],
+               [["helper()"], ["B"], [["helper()", nil, []]], []]
+             ],
              ["action", 6, "B.x()", number.(x), [], [], [nil, []]],
              ["object", nil, "f : int", nil, [], [], "in"],
              ["final", nil, nil, nil, [], [], nil]

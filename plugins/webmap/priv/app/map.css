@@ -133,7 +133,17 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.act-guard, #uml-deep text.act-guard { fill: #59636e; }
 #uml text.act-guard.computed, #uml-deep text.act-guard.computed { fill: #9a3412; font-style: italic; }
 #uml text.act-reaches, #uml-deep text.act-reaches { fill: #59636e; }
-#uml text.act-leaves, #uml-deep text.act-leaves { fill: #1a7f37; }
+#uml text.act-leaves, #uml-deep text.act-leaves { fill: #0e7490; }
+/* Effects outside the application (petrol): direct ones filled, deeper ones light and dashed. */
+#uml .act-effect, #uml-deep .act-effect { fill: #e6f6fa; stroke: #0e7490; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-effect.deep, #uml-deep .act-effect.deep { fill: #fff; stroke-dasharray: 3 2.5; }
+#uml .act-effect.port, #uml-deep .act-effect.port { fill: #fff; stroke-dasharray: none; }
+#uml .act-ext, #uml-deep .act-ext { stroke: #0e7490; stroke-width: 1.2; stroke-dasharray: 5 3; vector-effect: non-scaling-stroke; }
+#uml .act-ext.deep, #uml-deep .act-ext.deep { stroke-dasharray: 1.5 3.5; }
+#uml .marker-ext { fill: #0e7490; }
+#uml text.act-effect-text, #uml-deep text.act-effect-text { fill: #0b4f63; font-weight: 700; }
+#uml text.act-effect-text.deep, #uml-deep text.act-effect-text.deep { fill: #0e7490; font-weight: 400; font-style: italic; }
+#uml text.act-effect-tech, #uml-deep text.act-effect-tech { fill: #0e7490; }
 /* Inside a node: the calls of an internal step, and a recursive call. */
 #uml .act-node.kind-step, #uml-deep .act-node.kind-step { fill: #fff; stroke: #8c959f; }
 #uml .act-node.kind-step.helper, #uml-deep .act-node.kind-step.helper { stroke: #57606a; }

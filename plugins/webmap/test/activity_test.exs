@@ -111,11 +111,20 @@ defmodule SdmWebmap.ActivityTest do
                [
                  ["helper()", "List.add()", "new HashMap()"],
                  ["RepoBean", "owners"],
-                 [["helper()", nil, []], ["List.add()", nil, []], ["new HashMap()", nil, []]]
+                 [["helper()", nil, []], ["List.add()", nil, []], ["new HashMap()", nil, []]],
+                 []
                ]
              ],
              ["action", 5, "run()", 5, [], [], [nil, []]],
-             ["internal", 6, nil, nil, [], [], [["Item.size()"], [], [["Item.size()", nil, []]]]],
+             [
+               "internal",
+               6,
+               nil,
+               nil,
+               [],
+               [],
+               [["Item.size()"], [], [["Item.size()", nil, []]], []]
+             ],
              ["final", nil, nil, nil, [], [], nil]
            ]
 
@@ -171,10 +180,18 @@ defmodule SdmWebmap.ActivityTest do
                nil,
                [],
                [],
-               [["List.clear()"], [], [["List.clear()", nil, []]]]
+               [["List.clear()"], [], [["List.clear()", nil, []]], []]
              ],
              ["final", nil, nil, nil, [], [], nil],
-             ["internal", 7, nil, nil, [], [], [["Item.run()"], [], [["Item.run()", nil, []]]]],
+             [
+               "internal",
+               7,
+               nil,
+               nil,
+               [],
+               [],
+               [["Item.run()"], [], [["Item.run()", nil, []]], []]
+             ],
              ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]],
              ["merge", nil, nil, nil, [], [], nil]
            ]
@@ -194,7 +211,9 @@ defmodule SdmWebmap.ActivityTest do
 
     # Without dispatch, the call stays a call of the interface method.
     plain = Activity.build(method(straight([call("com.x.Api#run()V", 7)])), dispatch_env(), 10)
-    assert ["internal", 7, nil, nil, [], [], [["Api.run()"], [], _]] = Enum.at(plain["nodes"], 1)
+
+    assert ["internal", 7, nil, nil, [], [], [["Api.run()"], [], _, []]] =
+             Enum.at(plain["nodes"], 1)
   end
 
   test "a dispatched call with one implementation is a decision of one branch" do
@@ -250,9 +269,9 @@ defmodule SdmWebmap.ActivityTest do
 
     assert kinds == [
              {"initial", nil, nil},
-             {"internal", nil, [["List.size()"], [], [["List.size()", nil, []]]]},
+             {"internal", nil, [["List.size()"], [], [["List.size()", nil, []]], []]},
              {"decision", "isEmpty()", false},
-             {"internal", nil, [["List.clear()"], [], [["List.clear()", nil, []]]]},
+             {"internal", nil, [["List.clear()"], [], [["List.clear()", nil, []]], []]},
              {"decision", nil, true},
              {"final", nil, nil}
            ]
@@ -401,9 +420,9 @@ defmodule SdmWebmap.ActivityTest do
 
     a = Activity.build(method(flow), env(), 10)
     texts = for [_, _, text, _, ins, outs, extra] <- a["nodes"], do: {text, ins, outs, extra}
-    assert {nil, [], [], [["…"], [], [["…", nil, []]]]} in texts
+    assert {nil, [], [], [["…"], [], [["…", nil, []]], []]} in texts
 
-    assert {nil, [], [], [["…", "Tool.use()"], [], [["…", nil, []], ["Tool.use()", nil, []]]]} in texts
+    assert {nil, [], [], [["…", "Tool.use()"], [], [["…", nil, []], ["Tool.use()", nil, []]], []]} in texts
 
     refute inspect(a) =~ "Vault"
     refute inspect(a) =~ "Key"
@@ -456,7 +475,7 @@ defmodule SdmWebmap.ActivityTest do
       end)
       |> Map.put(:files, %{e.ids[3] => "repofile"})
 
-    all = Activity.bean([run], e, 10)
+    {all, _} = Activity.bean([run], e, 10)
     deep_key = Activity.key(deep, e)
     lambda_key = Activity.key(lambda, e)
     assert deep_key =~ ~r/^~[0-9a-f]{12}$/
@@ -464,7 +483,7 @@ defmodule SdmWebmap.ActivityTest do
 
     assert [
              _,
-             ["internal", 1, _, _, _, _, [["helper()"], _, [["helper()", "4", []]]]],
+             ["internal", 1, _, _, _, _, [["helper()"], _, [["helper()", "4", []]], []]],
              lambda_node,
              save,
              _
@@ -474,18 +493,18 @@ defmodule SdmWebmap.ActivityTest do
     assert lambda_node == ["lambda", 2, nil, nil, [], [], [lambda_key, []]]
     assert save == ["action", 3, "RepoBean.save()", 3, [], [], ["repofile", []]]
 
-    assert [_, ["internal", 10, _, _, _, _, [_, _, [["Svc.deep()", ^deep_key, []]]]], _] =
+    assert [_, ["internal", 10, _, _, _, _, [_, _, [["Svc.deep()", ^deep_key, []]], []]], _] =
              all["4"]["nodes"]
 
-    assert [_, ["internal", 20, _, _, _, _, [_, _, [["helper()", "4", []]]]], _] =
+    assert [_, ["internal", 20, _, _, _, _, [_, _, [["helper()", "4", []]], []]], _] =
              all[deep_key]["nodes"]
 
     assert [_, ["action", 30, "RepoBean.save()", 3, [], [], ["repofile", []]], _] =
              all[lambda_key]["nodes"]
 
     # The same in any order, and without a bean no helpers.
-    assert Activity.bean([run, run], e, 10) == all
-    assert Map.keys(Activity.bean([run], e, nil)) == ["5"]
+    assert elem(Activity.bean([run, run], e, 10), 0) == all
+    assert Map.keys(elem(Activity.bean([run], e, nil), 0)) == ["5"]
   end
 
   test "method references are calls of the methods they name; lambda bodies always open" do
@@ -509,7 +528,10 @@ defmodule SdmWebmap.ActivityTest do
         | by_key: Map.put(e.by_key, body.key, body),
           by_id: Map.put(e.by_id, body.id, body)
       }
-      |> Map.put(:contracts, %{body.id => ["orders (kafka)"]})
+      |> Map.put(:effects, %{
+        all: {{"orders", "kafka", "channel", "out"}},
+        by_method: %{body.id => {1, 1}}
+      })
       |> Map.put(:files, %{save.id => "repofile"})
 
     ref = fn key, line ->
@@ -528,17 +550,25 @@ defmodule SdmWebmap.ActivityTest do
       ])
 
     run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
-    all = Activity.bean([run], e, 10)
+    {all, _} = Activity.bean([run], e, 10)
     body_key = Activity.key(body, e)
     assert Map.has_key?(all, body_key)
 
     assert [
              _,
-             ["internal", 1, nil, nil, [], [], [["helper()"], ["RepoBean", "owners"], _]],
+             ["internal", 1, nil, nil, [], [], [["helper()"], ["RepoBean", "owners"], _, []]],
              ["action", 2, "RepoBean.save()", 3, [], [], ["repofile", []]],
              ["action", 3, "run()", 5, [], [], [nil, []]],
-             ["internal", 4, nil, nil, [], [], [["String.trim()"], [], _]],
-             ["lambda", 5, nil, nil, [], [], [^body_key, ["orders (kafka)"]]],
+             ["internal", 4, nil, nil, [], [], [["String.trim()"], [], _, []]],
+             [
+               "lambda",
+               5,
+               nil,
+               nil,
+               [],
+               [],
+               [^body_key, [["orders", "kafka", "channel", "out", 0]]]
+             ],
              _
            ] = all["5"]["nodes"]
   end
@@ -579,12 +609,16 @@ defmodule SdmWebmap.ActivityTest do
       SdmSdk.Link.new("exposes", remote.id, op.id)
     ]
 
-    contracts = Activity.contracts(links, by_id)
-    assert contracts == %{remote.id => ["GET /owners (http)"], save.id => ["owners (sql)", "…"]}
+    effects = Activity.effects(links, by_id, %{})
+    owners = {"owners", "sql", "table", "in"}
+    hidden = {"…", nil, "other", "out"}
+    get = {"GET /owners", "http", "call", "out"}
+    assert effects.all == {get, owners, hidden}
+    assert effects.by_method == %{remote.id => {0b001, 0b001}, save.id => {0b110, 0b110}}
 
     e =
       %{e | by_key: Map.put(e.by_key, remote.key, remote), by_id: by_id}
-      |> Map.put(:contracts, contracts)
+      |> Map.put(:effects, effects)
       |> Map.put(:files, %{save.id => "repofile"})
 
     flow =
@@ -596,16 +630,206 @@ defmodule SdmWebmap.ActivityTest do
 
     # remote() is a helper, but a boundary: no activity of its own.
     run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
-    all = Activity.bean([run], e, 10)
+    {all, _} = Activity.bean([run], e, 10)
     assert Map.keys(all) == ["5"]
+
+    get = ["GET /owners", "http", "call", "out", 0]
 
     assert [
              _,
-             ["action", 1, "RepoBean.save()", 3, [], [], [nil, ["owners (sql)", "…"]]],
+             [
+               "action",
+               1,
+               "RepoBean.save()",
+               3,
+               [],
+               [],
+               [nil, [["owners", "sql", "table", "in", 0], ["…", nil, "other", "out", 0]]]
+             ],
              _,
-             ["internal", 3, _, _, _, _, [_, _, [["Svc.remote()", nil, ["GET /owners (http)"]]]]],
+             [
+               "internal",
+               3,
+               _,
+               _,
+               _,
+               _,
+               [_, _, [["Svc.remote()", nil, [^get]]], [^get]]
+             ],
              _
            ] = all["5"]["nodes"]
+  end
+
+  # A class Util that is no bean, in file "c-util", with norm() calling
+  # deep(), which sends to Kafka and calls the behaviour run() of bean Svc.
+  defp with_util(e) do
+    util = Element.new("class", "s", "com.x.Util", name: "Util")
+
+    channel =
+      Element.new("channel", "s", "orders",
+        name: "orders",
+        attributes: %{"contract" => %{"technology" => "kafka"}}
+      )
+
+    norm =
+      Element.new("method", "s", "com.x.Util#norm()V",
+        name: "norm()",
+        parent: util.id,
+        attributes: %{"control_flow" => straight([call("com.x.Util#deep()V", 21)])}
+      )
+
+    deep =
+      Element.new("method", "s", "com.x.Util#deep()V",
+        name: "deep()",
+        parent: util.id,
+        attributes: %{
+          "control_flow" =>
+            straight([call("org.lib.Kafka#send()V", 31), call("com.x.Svc#run()V", 32)])
+        }
+      )
+
+    send = Element.new("method", "s", "org.lib.Kafka#send()V", name: "send()")
+    added = [util, channel, norm, deep]
+    by_id = Map.merge(e.by_id, Map.new(added, &{&1.id, &1}))
+
+    links = [
+      SdmSdk.Link.new("calls", norm.id, deep.id),
+      SdmSdk.Link.new("calls", deep.id, e.by_key["com.x.Svc#run()V"].id),
+      SdmSdk.Link.new("publishes", deep.id, channel.id)
+    ]
+
+    e =
+      %{
+        e
+        | by_key: Map.merge(e.by_key, %{util.key => util, norm.key => norm, deep.key => deep}),
+          by_id: by_id
+      }
+      |> Map.put(:classes, %{util.id => "c-util"})
+      |> Map.put(:effects, Activity.effects(links, by_id, %{}))
+
+    {e, norm, deep, send}
+  end
+
+  test "calls into classes that are no beans open from the class's own file, down to the code" do
+    {e, norm, deep, _send} = with_util(env())
+    flow = straight([call("com.x.Util#norm()V", 1)])
+    run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
+
+    # The bean's file keeps its own activities; norm() is in Util's file.
+    {all, outside} = Activity.bean([run], e, 10)
+    assert Map.keys(all) == ["5"]
+    assert outside == [norm]
+    norm_key = Activity.key(norm, e)
+    deep_key = Activity.key(deep, e)
+
+    # The step names its activity in Util's file, and the effect it
+    # reaches further in.
+    kafka = ["orders", "kafka", "channel", "out", 1]
+
+    assert [
+             _,
+             [
+               "internal",
+               1,
+               _,
+               _,
+               _,
+               _,
+               [_, _, [["Util.norm()", ["c-util", ^norm_key], [^kafka]]], [^kafka]]
+             ],
+             _
+           ] = all["5"]["nodes"]
+
+    # Util's file holds norm() and deep(), which it reaches; deep() leaves
+    # by Kafka itself, so norm() names that as deep() does: no activity to
+    # open, but its own effect.
+    files = Activity.classes(outside, e)
+    assert Map.keys(files) == ["c-util"]
+    assert Map.keys(files["c-util"]) |> Enum.sort() == Enum.sort([norm_key])
+
+    assert [
+             _,
+             ["internal", 21, _, _, _, _, [_, _, [["Util.deep()", nil, [direct]]], [direct]]],
+             _
+           ] = files["c-util"][norm_key]["nodes"]
+
+    assert direct == ["orders", "kafka", "channel", "out", 0]
+    refute Map.has_key?(files["c-util"], deep_key)
+  end
+
+  test "code of a class that is no bean calls back into beans" do
+    {e, norm, deep, _send} = with_util(env())
+    # Without its own effect, deep() opens, and its call of run() is an
+    # action of bean Svc again.
+    e = Map.put(e, :effects, Activity.effects([], e.by_id, %{}))
+    files = Activity.classes([norm], e)
+    deep_key = Activity.key(deep, e)
+    assert Map.has_key?(files["c-util"], deep_key)
+
+    assert Enum.any?(
+             files["c-util"][deep_key]["nodes"],
+             &match?(["action", 32, "SvcBean.run()", 5, _, _, _], &1)
+           )
+  end
+
+  test "effects reach through calls, cycles and dispatch, each component once" do
+    ids = for i <- 0..5, do: "m#{i}"
+    [m0, m1, m2, m3, m4, m5] = ids
+
+    t =
+      Element.new("dataset", "s", "t",
+        name: "t",
+        attributes: %{"contract" => %{"technology" => "sql"}}
+      )
+
+    impl = Element.new("method", "s", "Impl#x()V", name: "x()")
+    by_id = %{t.id => t, impl.id => impl}
+
+    links = [
+      # m0 -> m1 <-> m2 -> m3 (writes t); m4 alone; m5 calls m4.
+      SdmSdk.Link.new("calls", m0, m1),
+      SdmSdk.Link.new("calls", m1, m2),
+      SdmSdk.Link.new("calls", m2, m1),
+      SdmSdk.Link.new("calls", m2, m3),
+      SdmSdk.Link.new("writes", m3, t.id),
+      SdmSdk.Link.new("calls", m5, m4),
+      # m4 calls an interface method that Impl#x() implements, which reads t.
+      SdmSdk.Link.new("calls", m4, "iface"),
+      SdmSdk.Link.new("reads", impl.id, t.id)
+    ]
+
+    effects = Activity.effects(links, by_id, %{"iface" => [impl]})
+    assert effects.all == {{"t", "sql", "table", "in"}, {"t", "sql", "table", "out"}}
+
+    assert effects.by_method == %{
+             m0 => {0, 0b10},
+             m1 => {0, 0b10},
+             m2 => {0, 0b10},
+             m3 => {0b10, 0b10},
+             m4 => {0, 0b01},
+             m5 => {0, 0b01},
+             impl.id => {0b01, 0b01}
+           }
+  end
+
+  property "the effects do not depend on the order of the links" do
+    links =
+      for {f, t} <- [{"a", "b"}, {"b", "c"}, {"c", "a"}, {"c", "d"}, {"e", "d"}],
+          do: SdmSdk.Link.new("calls", f, t)
+
+    links = links ++ [SdmSdk.Link.new("requests", "d", "op"), SdmSdk.Link.new("reads", "a", "ds")]
+
+    by_id = %{
+      "op" => Element.new("operation", "s", "op", name: "GET /x"),
+      "ds" => Element.new("dataset", "s", "ds", name: "x")
+    }
+
+    expected = Activity.effects(links, by_id, %{})
+
+    check all(order <- StreamData.list_of(StreamData.integer(), length: length(links))) do
+      shuffled = links |> Enum.zip(order) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
+      assert Activity.effects(shuffled, by_id, %{}) == expected
+    end
   end
 
   property "the activity depends on the flow alone, not on the order of its edges" do

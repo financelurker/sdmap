@@ -379,6 +379,9 @@
     // Arrow of data flow in an activity.
     var dataFlow = el("marker", { id: "m-data", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 10, markerHeight: 10, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-data" }, dataFlow);
+    // Arrow of an effect outside the application.
+    var ext = el("marker", { id: "m-ext", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 10, markerHeight: 10, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-ext" }, ext);
     var nest = el("marker", { id: "m-nest", viewBox: "0 0 14 14", refX: 14, refY: 7, markerWidth: 14, markerHeight: 14, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("circle", { cx: 7, cy: 7, r: 6, "class": "marker-hollow" }, nest);
     el("path", { d: "M1,7 H13 M7,1 V13", "class": "marker-open" }, nest);
@@ -1284,7 +1287,8 @@
     if (activities[h] || activityLoading[h] || activityFailed[h]) return;
     activityLoading[h] = true;
     var script = document.createElement("script");
-    script.src = base + "f/" + h + ".js";
+    // A class that is no bean has a file of its own ("c-…", in c/).
+    script.src = base + (h.slice(0, 2) === "c-" ? "c/" + h.slice(2) : "f/" + h) + ".js";
     var finish = function () { script.remove(); delete activityLoading[h]; dirty = true; refresh(); };
     script.onload = finish;
     script.onerror = function () { activityFailed[h] = true; finish(); };
@@ -1344,8 +1348,8 @@
   function nodeLines(nd) {
     switch (nd[0]) {
       case "create": case "object": case "step": return [nd[2] || ""];
-      case "action": return leaves([nd[2] || ""], nd[6]);
-      case "lambda": return leaves(["λ"], nd[6]);
+      case "action": return [nd[2] || ""];
+      case "lambda": return ["λ"];
       case "throw": return ["throw"];
       case "internal":
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
@@ -1355,11 +1359,102 @@
     }
   }
 
-  // The lines of a node that calls a method, and where the application
-  // leaves itself by contracts there, a line that names them.
-  function leaves(lines, extra) {
-    var contracts = extra && extra[1];
-    return contracts && contracts.length ? lines.concat(["→ " + contracts.join(", ")]) : lines;
+  // ---- Effects outside the application ----
+
+  // What a call reads from outside the application (a table it reads)
+  // stands left of its node as an input, what it gives to the outside (a
+  // table it writes, a message, a request) right of it as a result, each
+  // drawn in the shape of its kind: `[name, technology, shape, direction,
+  // deep]`. A direct effect is the call's own; a deep one (deep 1) that of
+  // something it calls, further in, drawn lighter. At most
+  // EFFECTS_PER_SIDE on each side, then "+ n more".
+  var EFFECTS_PER_SIDE = 4;
+
+  // The effects of a node (as JSON, see effectSides).
+  function effectsOf(nd) {
+    var x = nd[6];
+    if (nd[0] === "action" || nd[0] === "lambda") return x && x[1];
+    if (nd[0] === "internal") return x && x[3];
+    return null;
+  }
+
+  // Effects as JSON (each, then the number of all if there are more) to
+  // their sides: what is taken in (ins) and given out (outs), at most
+  // EFFECTS_PER_SIDE each, then "+ n more" on the right.
+  function effectSides(list, ins, outs) {
+    if (!list || !list.length) return;
+    var nIn = 0, nOut = 0, total = 0, items = 0;
+    list.forEach(function (e) {
+      if (typeof e === "number") { total = e; return; }
+      items++;
+      if (e[3] === "in") { if (nIn < EFFECTS_PER_SIDE) { ins.push({ effect: e }); nIn++; } }
+      else if (nOut < EFFECTS_PER_SIDE) { outs.push({ effect: e }); nOut++; }
+    });
+    var shown = nIn + nOut;
+    if (Math.max(total, items) > shown) outs.push({ more: Math.max(total, items) - shown });
+  }
+
+  // What stands left (ins) and right (outs) of a node: its object nodes,
+  // then its effects.
+  function sides(nd) {
+    var ins = nd[4].slice(), outs = nd[5].slice();
+    effectSides(effectsOf(nd), ins, outs);
+    return { ins: ins, outs: outs };
+  }
+
+  function effectTech(e) { return (e[1] || "") + (e[4] ? (e[1] ? " · " : "") + "deeper" : ""); }
+
+  // The size of what stands beside a node.
+  function sideSize(t) {
+    if (typeof t === "string") return objectSize(t);
+    if (t.more) return objectSize("+ " + t.more + " more");
+    var cw = metrics.char_width, lh = metrics.line_height;
+    var cols = Math.max(Math.min(OBJECT_COLS, t.effect[0].length), Math.ceil(effectTech(t.effect).length * 0.8));
+    return [(cols + 4) * cw, 2.9 * lh];
+  }
+
+  // An effect beside its node, in the shape of its kind.
+  function drawEffect(o, g, showText) {
+    var e = o.text.effect, lh = metrics.line_height, f = metrics.font_size;
+    var x = o.x, y = o.y, w = o.w, h = 1.9 * lh, cls = "act-effect" + (e[4] ? " deep" : "");
+    var d;
+    switch (e[2]) {
+      case "table":
+        var ry = h * 0.14;
+        d = "M" + x + "," + (y + ry) + "v" + (h - 2 * ry) + "a" + w / 2 + "," + ry + " 0 0 0 " + w + ",0v" + (-(h - 2 * ry)) +
+          "a" + w / 2 + "," + ry + " 0 0 0 " + (-w) + ",0a" + w / 2 + "," + ry + " 0 0 0 " + w + ",0";
+        break;
+      case "channel":
+        var rx = h * 0.22;
+        d = "M" + (x + rx) + "," + y + "h" + (w - 2 * rx) + "a" + rx + "," + h / 2 + " 0 0 1 0," + h + "h" + (-(w - 2 * rx)) +
+          "a" + rx + "," + h / 2 + " 0 0 1 0," + (-h) + "a" + rx + "," + h / 2 + " 0 0 1 0," + h;
+        break;
+      case "file":
+        var c = h * 0.3;
+        d = "M" + x + "," + y + "h" + (w - c) + "l" + c + "," + c + "v" + (h - c) + "h" + (-w) + "zM" + (x + w - c) + "," + y + "v" + c + "h" + c;
+        break;
+      case "folder":
+        var t = h * 0.2;
+        d = "M" + x + "," + (y + t) + "h" + w * 0.35 + "l" + t + "," + (-t) + "h" + (w * 0.65 - t) + "v" + h + "h" + (-w) + "z";
+        break;
+      case "records":
+        var s = h * 0.12;
+        d = "M" + (x + 2 * s) + "," + (y + s) + "v" + (-s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-s) +
+          "M" + (x + s) + "," + (y + 2 * s) + "v" + (-s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-s) +
+          "M" + x + "," + (y + 2 * s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-(w - 2 * s)) + "z";
+        break;
+      default:
+        d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "z";
+    }
+    el("path", { d: d, "class": cls }, g);
+    // A call has a port on the side of the node that makes it.
+    if (e[2] === "call") el("circle", { cx: o.input ? x + w : x, cy: y + h / 2, r: lh * 0.22, "class": cls + " port" }, g);
+    if (!showText) return;
+    var tx = x + (e[2] === "records" ? w / 2 - h * 0.12 : e[2] === "channel" ? w / 2 + h * 0.11 : w / 2);
+    var ty = y + (e[2] === "table" || e[2] === "folder" ? h * 0.6 : h / 2) + f / 2 - 2;
+    flowText({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS);
+    var tech = effectTech(e);
+    if (tech) flowText({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS);
   }
 
   // The size of a node alone ([w, h]) in units of the layout's text.
@@ -1394,16 +1489,17 @@
       var s = nodeSize(nd);
       var stack = function (list) {
         var w = 0, h = 0;
-        list.forEach(function (t, q) { var o = objectSize(t); w = Math.max(w, o[0]); h += o[1] + (q ? p : 0); });
+        list.forEach(function (t, q) { var o = sideSize(t); w = Math.max(w, o[0]); h += o[1] + (q ? p : 0); });
         return [w, h];
       };
-      var ins = stack(nd[4]), outs = stack(nd[5]);
+      var sd = sides(nd), ins = stack(sd.ins), outs = stack(sd.outs);
       var cond = nd[0] === "decision" ? Math.min(ACTIVITY_COLS, (nd[2] || "computed").length + 2) * cw + p : 0;
       return {
         w: s[0], h: s[1],
-        L: s[0] / 2 + (nd[4].length ? ins[0] + OBJ_GAP : 0),
-        R: s[0] / 2 + Math.max(cond, nd[5].length ? outs[0] + OBJ_GAP : 0),
-        H: Math.max(s[1], ins[1], outs[1])
+        L: s[0] / 2 + (sd.ins.length ? ins[0] + OBJ_GAP : 0),
+        R: s[0] / 2 + Math.max(cond, sd.outs.length ? outs[0] + OBJ_GAP : 0),
+        H: Math.max(s[1], ins[1], outs[1]),
+        sides: sd
       };
     });
     var edges = a.edges;
@@ -1604,11 +1700,19 @@
     for (i = 0; i < total; i++) { minX = Math.min(minX, xs[i] - info[i].L); maxX = Math.max(maxX, xs[i] + info[i].R); }
     if (!(minX < Infinity)) { minX = 0; maxX = 0; }
 
-    // The frame, its title and the parameters and result on its borders.
-    var params = a.params.map(function (t) { return { text: t, s: objectSize(t) }; });
-    var result = a.result ? { text: a.result, s: objectSize(a.result) } : null;
-    var pw = 0;
+    // The frame, its title and on its borders the parameters and the
+    // method's own effects that it takes in (left), its result and the own
+    // effects it gives out (right).
+    var own = { ins: [], outs: [] };
+    effectSides(a.effects, own.ins, own.outs);
+    var params = a.params.map(function (t) { return { text: t, s: objectSize(t) }; })
+      .concat(own.ins.map(function (t) { return { text: t, s: sideSize(t) }; }));
+    var results = (a.result ? [{ text: a.result, s: objectSize(a.result) }] : [])
+      .concat(own.outs.map(function (t) { return { text: t, s: sideSize(t) }; }));
+    var pw = 0, rw = 0;
     params.forEach(function (q) { pw = Math.max(pw, q.s[0]); });
+    results.forEach(function (q) { rw = Math.max(rw, q.s[0]); });
+    var result = results.length ? { s: [rw, 0] } : null;
     var fx = pw / 2, fy = 0;
     // Back edges and the edges of exceptions to a handler above go round
     // the whole, each in a lane of its own: on the side of their source.
@@ -1627,6 +1731,8 @@
     var leftLanes = leftAsks.length ? (leftAsks.length + 1) * LANE : 0;
     var cx0 = fx + M + pw / 2 + leftLanes - minX, cy0 = fy + 2 * lh + M;
     var contentH = Math.max(0, y0 - GAP_Y);
+    var stackH = function (list) { var t = 0; list.forEach(function (q, r) { t += q.s[1] + (r ? p : 0); }); return t; };
+    contentH = Math.max(contentH, stackH(params), stackH(results));
     if (backs) contentH += GAP_Y;
     var fw = M + pw / 2 + leftLanes + (maxX - minX) + lanes + M + (result ? result.s[0] / 2 : 0);
     var fh = 2 * lh + M + contentH + M;
@@ -1638,24 +1744,30 @@
     for (i = 0; i < n; i++) {
       var f = info[i], nd = nodes[i], X = cx0 + xs[i], Y = cy0 + ys[i];
       lay.nodes.push({ x: X, y: Y, w: f.w, h: f.h });
-      var side = function (list, left, cls) {
+      var side = function (list, left) {
         var hh = 0;
-        list.forEach(function (t, q) { hh += objectSize(t)[1] + (q ? p : 0); });
+        list.forEach(function (t, q) { hh += sideSize(t)[1] + (q ? p : 0); });
         var oy = Y - hh / 2;
         list.forEach(function (t) {
-          var o = objectSize(t);
+          var o = sideSize(t);
           var ox = left ? X - f.w / 2 - OBJ_GAP - o[0] : X + f.w / 2 + OBJ_GAP;
           lay.objects.push({ x: ox, y: oy, w: o[0], h: o[1], text: t, node: i, input: left });
           oy += o[1] + p;
         });
       };
-      side(nd[4], true);
-      side(nd[5], false);
+      side(f.sides.ins, true);
+      side(f.sides.outs, false);
     }
-    params.forEach(function (q, r) {
-      lay.borders.push({ x: fx - q.s[0] / 2, y: cy0 + r * (q.s[1] + p), w: q.s[0], h: q.s[1], text: q.text, input: true });
+    var py0 = cy0;
+    params.forEach(function (q) {
+      lay.borders.push({ x: fx - q.s[0] / 2, y: py0, w: q.s[0], h: q.s[1], text: q.text, input: true });
+      py0 += q.s[1] + p;
     });
-    if (result) lay.borders.push({ x: fx + fw - result.s[0] / 2, y: cy0, w: result.s[0], h: result.s[1], text: result.text, input: false });
+    var ry0 = cy0;
+    results.forEach(function (q) {
+      lay.borders.push({ x: fx + fw - q.s[0] / 2, y: ry0, w: q.s[0], h: q.s[1], text: q.text, input: false });
+      ry0 += q.s[1] + p;
+    });
 
     // Edges run vertically through the layers and horizontally only in the
     // gaps between them, where no node is.
@@ -1963,15 +2075,27 @@
     lay.objects.forEach(function (o) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(o.x, o.y, o.w, o.h)) return;
       flowNodes += 3;
-      var nn = lay.nodes[o.node], cy = o.y + o.h / 2;
+      var nn = lay.nodes[o.node], ef = o.text.effect, cy = o.y + (ef ? 0.95 * metrics.line_height : o.h / 2);
       var line = o.input ? [o.x + o.w, cy, nn.x - nn.w / 2, cy] : [nn.x + nn.w / 2, cy, o.x, cy];
-      el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-data", "marker-end": "url(#m-data)" }, g);
-      el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-object" }, g);
-      if (showText) flowText({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o.text, OBJECT_COLS);
+      if (ef) {
+        el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" }, g);
+        drawEffect(o, g, showText);
+      } else if (o.text.more) {
+        if (showText) flowText({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
+      } else {
+        el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-data", "marker-end": "url(#m-data)" }, g);
+        el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-object" }, g);
+        if (showText) flowText({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o.text, OBJECT_COLS);
+      }
     });
     lay.borders.forEach(function (o) {
       if (!visible(o.x, o.y, o.w, o.h)) return;
       flowNodes += 2;
+      if (o.text.effect) { drawEffect(o, g, showText); return; }
+      if (o.text.more) {
+        if (showText) flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
+        return;
+      }
       el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-param" }, g);
       if (showText) flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o.text, OBJECT_COLS);
     });
@@ -2067,7 +2191,7 @@
     var kind = nd[0], area = openArea(nn);
     if (!bigEnough(area, inner.unit)) return null;
     if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(nd[6][0], String(nd[3]), nd[2] || "", area, inner);
-    if (kind === "lambda" && has(nd[6][0])) return activityOpening(inner.h, nd[6][0], "λ", area, inner);
+    if (kind === "lambda" && has(nd[6][0])) return activityOpening(refFile(inner.h, nd[6][0]), refKey(nd[6][0]), "λ", area, inner);
     if (kind === "internal" && nd[6][2] && nd[6][2].length) {
       var steps = nd[6][2];
       if (!rowsShown(stepsSize(steps).size, area, inner.unit)) return null;
@@ -2205,7 +2329,15 @@
   }
 
   // The contracts by which a call of an internal step leaves, as a line.
-  function stepLeaves(st) { return st[2] && st[2].length ? "→ " + st[2].join(", ") : ""; }
+  // "→" for its own effects, "⇣" for those further in, and how many more.
+  function stepLeaves(st) {
+    var list = st[2];
+    if (!list || !list.length) return "";
+    var items = list.filter(function (e) { return typeof e !== "number"; });
+    var total = list.length > items.length ? list[list.length - 1] : items.length;
+    var first = items[0], text = (first[4] ? "⇣ " : "→ ") + first[0] + (first[1] ? " (" + first[1] + ")" : "");
+    return total > 1 ? text + " +" + (total - 1) : text;
+  }
 
   // The calls of an internal step, left to right, as large as fits.
   function drawSteps(steps, g, area, inner) {
@@ -2227,12 +2359,12 @@
         var sub = { h: inner.h, chain: inner.chain, path: inner.path + "/s" + q, unit: k, at: { x: wx, y: wy }, view: view };
         // A call of a helper picks the helper, any other the method that
         // makes it.
-        var helper = has(st[1]) ? keyElement(st[1]) : null;
+        var helper = has(st[1]) ? keyElement(refKey(st[1])) : null;
         sub.pick = pickOf(sub.path, has(helper) ? helper : ownerOf(inner.chain), has(st[1]) ? "zoom" : null);
         var sa = openArea(nn);
         nodeRects[sub.path] = [wx + sa[0] * k, wy + sa[1] * k, sa[2] * k, sa[3] * k];
         var area = openArea(nn);
-        var open = showText && has(st[1]) && bigEnough(area, k) ? activityOpening(inner.h, st[1], st[0], area, sub) : null;
+        var open = showText && has(st[1]) && bigEnough(area, k) ? activityOpening(refFile(inner.h, st[1]), refKey(st[1]), st[0], area, sub) : null;
         var big = X <= view.x && wy <= view.y && X + sw * k >= view.x + view.w && wy + h * k >= view.y + view.h;
         if (!big) el("rect", { x: x, y: 0, width: sw, height: h, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + mark(sub.pick) }, sg).__pick = sub.pick;
         if (q > 0) el("line", { x1: x - gap + 2, y1: h / 2, x2: x - 2, y2: h / 2, "class": "act-edge", "marker-end": "url(#m-flow)" }, sg);
@@ -2278,6 +2410,11 @@
   // a number ("~…").
   function keyElement(k) { return /^\d+$/.test(String(k)) ? Number(k) : null; }
 
+  // Where the activity that a node opens is: a key in the file `h` of the
+  // node's own activity, or [file, key] in the file of a class.
+  function refFile(h, r) { return Array.isArray(r) ? r[0] : h; }
+  function refKey(r) { return Array.isArray(r) ? r[1] : r; }
+
   // The method of the innermost activity of a chain ("file:key", …).
   function ownerOf(chain) {
     var last = chain && chain.length ? chain[chain.length - 1] : "";
@@ -2294,7 +2431,7 @@
     var kind = nd[0], extra = nd[6];
     if (kind === "action" && has(nd[3])) return pickOf(node, nd[3], "jump");
     if (kind === "lambda") {
-      var body = extra && has(extra[0]) ? keyElement(extra[0]) : null;
+      var body = extra && has(extra[0]) ? keyElement(refKey(extra[0])) : null;
       return pickOf(node, has(body) ? body : owner, "zoom");
     }
     if (kind === "internal") return pickOf(node, owner, extra && extra[2] && extra[2].length ? "zoom" : null);

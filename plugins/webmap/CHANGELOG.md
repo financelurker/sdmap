@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Zooming into the activities of the UML view goes on into the code of
+  classes that are no beans (such as static utilities), down to where the
+  application leaves itself by a contract. Their activities are in files
+  of their own (`uml/c/`), one per class, loaded when needed; code there
+  that calls a bean again shows an action of that bean.
+- Activities show the effects of calls outside the application as inputs
+  and outputs beside their nodes, in the shape of their kind (table,
+  dataset, topic or queue, HTTP operation, file), also the effects that
+  the call reaches further in, drawn light and marked "deeper".
+
+### Changed
+
+- A call where the application leaves itself by a contract no longer
+  names the contract in a line of its node ("→ owners (sql)"): the
+  contract stands beside the node as an effect.
+
 ### Fixed
 
 - A flight that starts deep inside an opened node (a double click, a

@@ -931,16 +931,20 @@ test.describe("behaviours activities", () => {
     expect(await page.locator(box + " > polyline.act-exception").count()).toBe(1);
 
     // The layouts of both activities of the bean: nothing overlaps, and
-    // they are the same in every browser and every run.
+    // they are the same in every browser and every run. The controller's
+    // file loads only once its behaviour is drawn, so go there first.
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, "#uml g.behaviour:has(> text.behaviour:text-is(\"POST /import\"))");
+    await page.waitForFunction(() => Object.keys(SDM_UML.activityFiles()).length === 2);
     const layouts = await page.evaluate(() => {
       const out = {};
       const files = SDM_UML.activityFiles();
       Object.keys(files).sort().forEach((f) => files[f].forEach((m) => { out[f + ":" + m] = SDM_UML.activityLayout(f, m); }));
       return out;
     });
-    // importOwners(), operation01(), the helper check() and its lambda,
-    // and importAll() of the controller.
-    expect(Object.keys(layouts).length).toBe(5);
+    // importOwners(), operation01(), operation02(), the helper check() and
+    // its lambda, and importAll() of the controller.
+    expect(Object.keys(layouts).length).toBe(6);
     for (const [key, lay] of Object.entries(layouts)) {
       const all = rects(lay);
       for (let i = 0; i < all.length; i++) {
@@ -998,10 +1002,12 @@ test.describe("behaviours zoom", () => {
     await shot(page, "behaviours", "zoom-helper");
     await expectClean(page, "helper check() inside importOwners()");
 
-    // query2() reads the table owners: it names it and opens nothing. A
-    // click on it selects it, a double click jumps to it, and Back returns
-    // into the room.
-    expect(await texts(page, check + " > text.act-leaves")).toEqual(["→ owners (sql)"]);
+    // query2() reads the table owners: the table stands left of it as an
+    // input, and query2() opens nothing. A click on it selects it, a double
+    // click jumps to it, and Back returns into the room.
+    expect(await texts(page, check + " > text.act-effect-text")).toEqual(["owners"]);
+    expect(await texts(page, check + " > text.act-effect-tech")).toEqual(["sql"]);
+    await expect(page.locator(check + " > path.act-effect:not(.deep)")).toHaveCount(1);
     // Near enough to the action that it fills half the screen, so that
     // the frame of check() and its title stay drawn.
     await zoomToNode(page, check + " > rect.act-node.kind-action");
@@ -1054,6 +1060,34 @@ test.describe("behaviours zoom", () => {
     expect(await page.evaluate(() => SDM_UML.room())).toBe(null);
     await expect(page.locator("#uml.deep-only")).toHaveCount(0);
     expect(page.url()).not.toContain("in=");
+    expect(errors).toEqual([]);
+  });
+
+  test("shows effects further in and opens calls of classes that are no beans", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    expect(await flyTo(page, await numberOf(page, "operation02()"))).toBe(true);
+    for (let i = 0; i < 4 && (await page.locator(box + " text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    // operation02() calls Audit.log() of a class that is no bean, which
+    // sends to Kafka only through send(): the topic stands right of the
+    // step, light, as an effect further in.
+    expect(await texts(page, box + " > text.act-effect-text.deep")).toEqual(["audit"]);
+    expect(await texts(page, box + " > text.act-effect-tech")).toEqual(["kafka · deeper"]);
+    await expect(page.locator(box + " > line.act-ext.deep")).toHaveCount(1);
+    await shot(page, "behaviours", "effect-deeper");
+    await expectClean(page, "deep effect of operation02()");
+
+    // The step opens Audit.log() from Audit's own file; there send() leaves
+    // by the topic itself.
+    const steps = "#uml-deep g.act-steps";
+    await zoomUntil(page, box + " > rect.act-node.kind-internal", steps + " > rect.kind-step.helper", 8);
+    // The only step fills the node, so it opens as soon as it is shown.
+    expect(await texts(page, steps + " text.act-tag")).toEqual(["Audit.log()"]);
+    await zoomUntil(page, steps + " > rect.kind-step.helper", act("Audit.log()"), 8);
+    const log = act("Audit.log()");
+    expect(await texts(page, log + " > text.act-effect-text:not(.deep)")).toEqual(["audit"]);
+    expect(await texts(page, log + " > text.act-effect-tech")).toEqual(["kafka"]);
+    await shot(page, "behaviours", "effect-direct");
+    await expectClean(page, "Audit.log() inside operation02()");
     expect(errors).toEqual([]);
   });
 

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule SdmWebmap.Activity do
+  import Bitwise
+
   @moduledoc """
   The activity of a bean's behaviour, as the page draws it: the method's
   `control_flow` (see the specification's data model) brought to the terms
@@ -13,7 +15,8 @@ defmodule SdmWebmap.Activity do
       libraries and of the JDK are folded into `internal` steps: a chain of
       them without a branch is one step. A step names what it calls and the
       beans and resources that the helpers among them reach, and lists its
-      calls in order, each with the key of its activity if it is a helper.
+      calls in order, each with where its activity is if it opens (see
+      below).
     * A read or write of a field of an instance, also through a plain getter
       or setter, is data flow: an object node that is an input of the
       action after it (a read) or an output of the action before it (a
@@ -36,14 +39,20 @@ defmodule SdmWebmap.Activity do
       stands for a call of the method it names, so it is a node like
       that call.
 
-  A helper is a method of the bean's class that is no behaviour and has a
-  control flow; `bean/3` adds the activities of the helpers that the
-  behaviours reach, under their keys (see `key/2`), so that the page can
-  draw them inside the steps that call them.
+  A call opens, down to the code, wherever the method it calls has a
+  control flow and is no boundary: a helper (a method of the bean's class
+  that is no behaviour) from the bean's own file, a method of a class that
+  no bean represents from that class's file (see `class_file/2`).
+  `bean/3` adds the activities of the helpers that the behaviours reach,
+  under their keys (see `key/2`), and names the methods of such classes
+  they reach; `classes/2` makes the files of those classes, with what they
+  reach in turn. So code of a class that is no bean opens, and its calls
+  of beans are actions again, as in a bean's activity.
 
-  A method through which the application leaves itself by a contract (see
-  `contracts/2`) is a boundary: a node that calls it names the contracts
-  and has no activity to open.
+  A method through which the application leaves itself by a contract is a
+  boundary: it has effects of its own (see `effects/3`) and no activity
+  to open. A node that calls something names its effects: those of the
+  method it calls itself, and those that method reaches further in.
 
   Names of classes that the output hides (see `root/1`) stay out: such a
   call or creation is an internal step named "…", such a field no node.
@@ -57,14 +66,17 @@ defmodule SdmWebmap.Activity do
       computed), the label of an action, `create` or `object`; `target` the
       element number of an action's method; `inputs` and `outputs` the
       object nodes of the node; `extra` for an `internal` step
-      `[calls, reaches, steps]` with `steps` its calls in order as
-      `[label, key, contracts]` (`key` `nil` unless a helper), for an
-      `action` `[file, contracts]` with the file (`uml/f/<file>.js`) that
+      `[calls, reaches, steps, effects]` with `steps` its calls in order
+      as `[label, ref, effects]` and `effects` those of all of them, for
+      an `action` `[file, effects]` with the file (`uml/f/<file>.js`) that
       holds the activity of its method or `nil`, for a `lambda`
-      `[key, contracts]` with the key of its body's activity or `nil`,
-      for a decision whether its condition is computed, for an `object`
-      node `"in"` or `"out"`, otherwise `nil`; `contracts` are those a
-      boundary leaves by, otherwise `[]`
+      `[ref, effects]`, for a decision whether its condition is computed,
+      for an `object` node `"in"` or `"out"`, otherwise `nil`; a `ref`
+      names the activity a call opens: its key in the same file, `[file,
+      key]` in the file of a class (`uml/c/…`), or `nil`; `effects` are
+      `[name, technology, shape, direction, deep]` each (see `effect()`),
+      `deep` 1 for those further in, the direct ones first, then each
+      sorted; at most six, then the number of all if there are more
     * `edges`: `[from, to, guard]`, sorted
     * `regions`: `[nodes, handler, exception]`: the protected nodes, the
       node where the handler starts and the simple names of the exceptions
@@ -73,11 +85,16 @@ defmodule SdmWebmap.Activity do
     * `params`: the simple names of the parameter types
     * `result`: the simple name of the return type, `nil` for `void`
     * `truncated`: whether the analysis cut the method's flow
+    * `effects`: the effects of the method's own code (as above), if any
   """
+
+  alias SdmWebmap.Activity.Closure
 
   @type env :: %{
           optional(:files) => %{String.t() => String.t()},
-          optional(:contracts) => %{String.t() => [String.t()]},
+          optional(:effects) => effects(),
+          optional(:classes) => %{String.t() => String.t()},
+          optional(:in_classes) => boolean(),
           optional(:implementations) => %{String.t() => [SdmSdk.Element.t()]},
           by_key: %{String.t() => SdmSdk.Element.t()},
           by_id: %{String.t() => SdmSdk.Element.t()},
@@ -90,6 +107,24 @@ defmodule SdmWebmap.Activity do
           links: %{non_neg_integer() => list()}
         }
 
+  @typedoc """
+  An effect outside the application: the contract's name, its technology
+  (or `nil`), the shape that draws it (`table`, `records`, `file`,
+  `folder`, `call`, `channel` or `other`) and whether the code takes
+  from it (`in`) or gives to it (`out`).
+  """
+  @type effect :: {String.t(), String.t() | nil, String.t(), String.t()}
+
+  @typedoc """
+  The effects of the methods (see `effects/3`): all effects, sorted, as
+  a tuple, and for each method with any, its direct ones and all it
+  reaches as bit sets over that tuple.
+  """
+  @type effects :: %{
+          all: tuple(),
+          by_method: %{String.t() => {non_neg_integer(), pos_integer()}}
+        }
+
   # How deep the helpers of a bean are followed for what an internal step
   # reaches, as for the flows of its behaviours (FLOW_INLINE_DEPTH).
   @reach_depth 4
@@ -97,6 +132,10 @@ defmodule SdmWebmap.Activity do
   @hidden "…"
   # At most this many names of what an internal step calls and reaches.
   @max_names 8
+  # At most this many effects of a call, then their number.
+  @max_effects 6
+  # The number of bits set in each byte.
+  @bits List.to_tuple(for b <- 0..255, do: Enum.sum(for <<(x::1 <- <<b>>)>>, do: x))
   # Elements a helper reaches by a link: those of the map's areas.
   @resource_types ~w(operation config_property config_source dataset template trigger resource_file)
 
@@ -117,19 +156,44 @@ defmodule SdmWebmap.Activity do
   number `own` and of the helpers they reach, directly or through other
   helpers, by `key/2`.
   """
-  @spec bean([SdmSdk.Element.t()], env(), non_neg_integer() | nil) :: %{String.t() => map()}
-  def bean(methods, env, own), do: reach(methods, env, own, %{}, %{})
+  @spec bean([SdmSdk.Element.t()], env(), non_neg_integer() | nil) ::
+          {%{String.t() => map()}, [SdmSdk.Element.t()]}
+  def bean(methods, env, own) do
+    {acc, outside} = reach(methods, env, own, {%{}, []}, %{})
+    {acc, outside |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)}
+  end
+
+  @doc """
+  The activities of the methods `methods` of classes that are no beans
+  (see `class_file/2`) and of those that they reach in such classes,
+  directly or through others: by the file of each class, by `key/2`.
+  """
+  @spec classes([SdmSdk.Element.t()], env()) :: %{String.t() => %{String.t() => map()}}
+  def classes(methods, env) do
+    {acc, []} = reach(methods, Map.put(env, :in_classes, true), nil, {%{}, []}, %{})
+
+    Enum.reduce(acc, %{}, fn {{file, key}, activity}, files ->
+      Map.update(files, file, %{key => activity}, &Map.put(&1, key, activity))
+    end)
+  end
 
   defp reach([], _env, _own, acc, _seen), do: acc
 
-  defp reach(methods, env, own, acc, seen) do
+  defp reach(methods, env, own, {acc, outside}, seen) do
     seen = Enum.reduce(methods, seen, &Map.put(&2, &1.id, true))
 
-    {acc, next} =
-      Enum.reduce(methods, {acc, []}, fn m, {acc, next} ->
+    {acc, next, outside} =
+      Enum.reduce(methods, {acc, [], outside}, fn m, {acc, next, outside} ->
         case with_helpers(m, env, own) do
-          nil -> {acc, next}
-          {activity, helpers} -> {Map.put(acc, key(m, env), activity), next ++ helpers}
+          nil ->
+            {acc, next, outside}
+
+          {activity, refs} ->
+            {inside, more} =
+              Enum.split_with(refs, &(env[:in_classes] == true or not match?({:class, _, _}, &1)))
+
+            {Map.put(acc, place(m, env), activity), next ++ Enum.map(inside, &target/1),
+             outside ++ Enum.map(more, &target/1)}
         end
       end)
 
@@ -139,27 +203,128 @@ defmodule SdmWebmap.Activity do
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(& &1.id)
 
-    reach(next, env, own, acc, seen)
+    reach(next, env, own, {acc, outside}, seen)
   end
+
+  # Where an activity goes: under its key in the bean's file, or in the
+  # file of its class.
+  defp place(m, env),
+    do: if(env[:in_classes] == true, do: {class_file(m, env), key(m, env)}, else: key(m, env))
+
+  defp target({:class, _file, element}), do: element
+  defp target(%SdmSdk.Element{} = element), do: element
+
+  @doc """
+  The file (`c-` and a digest) that holds the activities of the methods
+  of the class of `method`, if that class is no bean, otherwise `nil`.
+  """
+  @spec class_file(SdmSdk.Element.t(), env()) :: String.t() | nil
+  def class_file(%SdmSdk.Element{parent: parent}, env) when is_binary(parent),
+    do: env |> Map.get(:classes, %{}) |> Map.get(parent)
+
+  def class_file(_method, _env), do: nil
 
   # Realization links by which code leaves the application: it calls,
   # sends, writes, or reads a dataset.
   @leaving ~w(requests publishes writes)
 
   @doc """
-  The contracts by which each method leaves the application, by its id:
-  those it `requests`, `publishes` to or `writes`, and datasets it
-  `reads`, as "name (technology)", sorted. Contracts that the output
-  does not show are "…".
+  The effects outside the application of each method, by its id: those
+  of the contracts it `requests`, `publishes` to or `writes`, and of the
+  datasets it `reads` (`direct`), and those of all the methods it calls,
+  directly or through others, also through dispatch to the methods in
+  `implementations` (see `SdmUml.Sequence.implementations/2`), with its
+  direct ones (`all`); each sorted. Contracts that the output does not
+  show are named "…". Methods without any are left out.
+
+  The calls form a graph that may have cycles: the effects are those of
+  its strongly connected components, each computed once, in the order
+  in which Tarjan's algorithm finds them, so that a component comes after
+  the components it calls. That is linear in the calls.
   """
-  @spec contracts([SdmSdk.Link.t()], %{String.t() => SdmSdk.Element.t()}) ::
-          %{String.t() => [String.t()]}
-  def contracts(links, by_id) do
-    links
-    |> Enum.filter(&leaves?(&1, by_id))
-    |> Enum.group_by(& &1.from, &contract_label(by_id[&1.to]))
-    |> Map.new(fn {id, labels} -> {id, labels |> Enum.uniq() |> Enum.sort()} end)
+  @spec effects([SdmSdk.Link.t()], %{String.t() => SdmSdk.Element.t()}, %{
+          String.t() => [SdmSdk.Element.t()]
+        }) :: effects()
+  def effects(links, by_id, implementations) do
+    found = for l <- links, leaves?(l, by_id), do: {l.from, effect(l, by_id)}
+    all = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
+    bit = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, 1 <<< i} end)
+
+    direct =
+      Enum.reduce(found, %{}, fn {from, e}, acc ->
+        Map.update(acc, from, bit[e], &(&1 ||| bit[e]))
+      end)
+
+    reached =
+      if direct == %{} do
+        %{}
+      else
+        edges =
+          for %{type: "calls", from: f, to: t} <- links,
+              to <- [t | Enum.map(Map.get(implementations, t, []), & &1.id)],
+              do: {f, to}
+
+        # Only the methods that reach one with effects matter.
+        callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
+        relevant = upward(Map.keys(direct), callers, MapSet.new(Map.keys(direct)))
+
+        succ =
+          for {f, t} <- edges,
+              MapSet.member?(relevant, f) and MapSet.member?(relevant, t),
+              reduce: %{} do
+            acc -> Map.update(acc, f, [t], &[t | &1])
+          end
+          |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
+
+        Closure.closure(succ, direct)
+      end
+
+    %{
+      all: List.to_tuple(all),
+      by_method: Map.new(reached, fn {id, mask} -> {id, {Map.get(direct, id, 0), mask}} end)
+    }
   end
+
+  # The methods that call those in `ids`, directly or through others,
+  # with `seen`.
+  defp upward([], _callers, seen), do: seen
+
+  defp upward(ids, callers, seen) do
+    next =
+      for id <- ids,
+          c <- Map.get(callers, id, []),
+          not MapSet.member?(seen, c),
+          uniq: true,
+          do: c
+
+    upward(next, callers, Enum.reduce(next, seen, &MapSet.put(&2, &1)))
+  end
+
+  defp effect(%{type: type, to: to}, by_id) do
+    dir = if type == "reads", do: "in", else: "out"
+
+    case by_id[to] do
+      nil ->
+        {@hidden, nil, "other", dir}
+
+      %SdmSdk.Element{name: name, type: t, attributes: attributes} ->
+        tech =
+          case Map.get(attributes, "contract") do
+            %{"technology" => tech} when is_binary(tech) -> tech
+            _ -> nil
+          end
+
+        {name, tech, shape(t, tech), dir}
+    end
+  end
+
+  defp shape("dataset", "sql"), do: "table"
+  defp shape("dataset", "file"), do: "file"
+  defp shape("dataset", tech) when tech in ["folder", "directory"], do: "folder"
+  defp shape("dataset", _tech), do: "records"
+  defp shape("operation", _tech), do: "call"
+  defp shape("channel", _tech), do: "channel"
+  defp shape(_type, _tech), do: "other"
 
   defp leaves?(%{type: type}, _by_id) when type in @leaving, do: true
 
@@ -173,20 +338,61 @@ defmodule SdmWebmap.Activity do
 
   defp leaves?(_link, _by_id), do: false
 
-  defp contract_label(nil), do: @hidden
-
-  defp contract_label(%SdmSdk.Element{name: name, attributes: attributes}) do
-    case Map.get(attributes, "contract") do
-      %{"technology" => t} when is_binary(t) -> "#{name} (#{t})"
-      _ -> name
+  # Whether a method has effects of its own: whether it is a boundary.
+  defp direct?(%SdmSdk.Element{id: id}, env) do
+    case env |> Map.get(:effects, %{by_method: %{}}) |> Map.fetch!(:by_method) |> Map.get(id) do
+      {direct, _all} -> direct != 0
+      nil -> false
     end
   end
 
-  # The contracts of a boundary, or [].
-  defp leaving(nil, _env), do: []
+  # The effects of a call of `target`: its direct ones and all it
+  # reaches, as bit sets (see `effects/3`).
+  defp leaving(nil, _env), do: {0, 0}
 
-  defp leaving(%SdmSdk.Element{id: id}, env),
-    do: env |> Map.get(:contracts, %{}) |> Map.get(id, [])
+  defp leaving(%SdmSdk.Element{id: id}, env) do
+    case env |> Map.get(:effects, %{by_method: %{}}) |> Map.fetch!(:by_method) |> Map.get(id) do
+      nil -> {0, 0}
+      masks -> masks
+    end
+  end
+
+  # Effects as JSON: `[name, technology, shape, direction, deep]` each,
+  # the direct ones first (`deep` 0), then the others (`deep` 1); at most
+  # @max_effects, then the number of all of them if there are more.
+  defp effects_json({0, 0}, _env), do: []
+
+  defp effects_json({direct, all}, env) do
+    table = env.effects.all
+    own = lowest(direct, @max_effects, table, 0)
+    more = lowest(all &&& bnot(direct), @max_effects - length(own), table, 1)
+    items = own ++ more
+    n = count(all)
+    if n > length(items), do: items ++ [n], else: items
+  end
+
+  # The effects of the `n` lowest bits of a bit set, as JSON.
+  defp lowest(0, _n, _all, _deep), do: []
+  defp lowest(_set, 0, _all, _deep), do: []
+
+  defp lowest(set, n, all, deep) do
+    low = set &&& -set
+    i = bit_index(low, 0)
+    [effect_json(elem(all, i), deep) | lowest(bxor(set, low), n - 1, all, deep)]
+  end
+
+  defp bit_index(1, i), do: i
+  defp bit_index(b, i) when (b &&& 0xFFFFFFFF) == 0, do: bit_index(b >>> 32, i + 32)
+  defp bit_index(b, i), do: bit_index(b >>> 1, i + 1)
+
+  # The number of bits set.
+  defp count(set) do
+    for <<byte <- :binary.encode_unsigned(set)>>, reduce: 0 do
+      acc -> acc + elem(@bits, byte)
+    end
+  end
+
+  defp effect_json({name, tech, shape, dir}, deep), do: [name, tech, shape, dir, deep]
 
   @doc """
   The key of a method's activity in the file of its bean: its element
@@ -201,10 +407,15 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  defp with_helpers(%SdmSdk.Element{attributes: attributes}, env, own) do
+  defp with_helpers(%SdmSdk.Element{attributes: attributes} = method, env, own) do
     case Map.get(attributes, "control_flow") do
       %{"nodes" => [_ | _] = nodes, "edges" => edges} = flow when is_list(edges) ->
-        activity(nodes, flow, attributes, env, own)
+        {activity, helpers} = activity(nodes, flow, attributes, env, own)
+        {direct, _all} = leaving(method, env)
+
+        if direct == 0,
+          do: {activity, helpers},
+          else: {Map.put(activity, "effects", effects_json({direct, direct}, env)), helpers}
 
       _ ->
         nil
@@ -247,18 +458,19 @@ defmodule SdmWebmap.Activity do
     {activity, helpers(kept, graph)}
   end
 
-  # The helpers that the kept nodes call, sorted.
+  # The helpers and methods of classes that are no beans that the kept
+  # nodes call, sorted.
   defp helpers(kept, graph) do
     kept
     |> Enum.flat_map(&called(graph.nodes[&1]))
-    |> Enum.uniq_by(& &1.id)
-    |> Enum.sort_by(& &1.id)
+    |> Enum.uniq_by(&target(&1).id)
+    |> Enum.sort_by(&target(&1).id)
   end
 
   defp called({:fold, _, _, _, steps}),
-    do: for({_label, %SdmSdk.Element{} = h, _contracts} <- steps, do: h)
+    do: for({_label, h, _effects} <- steps, h != nil, do: h)
 
-  defp called({:lambda, _, %SdmSdk.Element{} = h, _contracts}), do: [h]
+  defp called({:lambda, _, h, _effects}) when h != nil, do: [h]
   defp called(_node), do: []
 
   defp guard(%{"guard" => g}) when is_binary(g), do: g
@@ -333,10 +545,16 @@ defmodule SdmWebmap.Activity do
   defp lambda(line, body, env, own),
     do: {:lambda, line, lambda_body(body, env, own), leaving(body, env)}
 
-  # The body of a lambda in a class of bean `own`, if it has a control
-  # flow: it opens even where it leaves the application by a contract.
-  defp lambda_body(%SdmSdk.Element{attributes: attributes} = body, env, own) when own != nil do
-    if bean_of(body, env) == own and is_map(Map.get(attributes, "control_flow")), do: body
+  # The body of a lambda in a class of bean `own` or in a class that is
+  # no bean, if it has a control flow: it opens even where it leaves the
+  # application by a contract.
+  defp lambda_body(%SdmSdk.Element{attributes: attributes} = body, env, own) do
+    cond do
+      not is_map(Map.get(attributes, "control_flow")) -> nil
+      own != nil and bean_of(body, env) == own -> body
+      file = class_file(body, env) -> {:class, file, body}
+      true -> nil
+    end
   end
 
   defp lambda_body(_body, _env, _own), do: nil
@@ -345,19 +563,27 @@ defmodule SdmWebmap.Activity do
     do: "synthetic" in Map.get(attributes, "access", [])
 
   # An internal step of one call.
-  defp fold(line, label, reaches \\ [], helper \\ nil, contracts \\ []),
-    do: {:fold, line, [label], reaches, [{label, helper, contracts}]}
+  defp fold(line, label, reaches \\ [], helper \\ nil, effects \\ {0, 0}),
+    do: {:fold, line, [label], reaches, [{label, helper, effects}]}
 
-  # The method `target` if it is a helper of bean `own`: a method of its
-  # class that is no behaviour and has a control flow.
-  defp helper(%SdmSdk.Element{type: "method", attributes: attributes} = target, env, own)
-       when own != nil do
-    if bean_of(target, env) == own and not MapSet.member?(env.behaviours, target.id) and
-         is_map(Map.get(attributes, "control_flow")) and leaving(target, env) == [],
-       do: target
+  # What a call of `target` opens, if it has a control flow and is no
+  # boundary: a helper of bean `own` (a method of its class that is no
+  # behaviour) as itself, a method of a class that is no bean as
+  # `{:class, file, method}` (see `class_file/2`). Any code of the
+  # application opens this way, down to where it leaves by a contract.
+  defp helper(%SdmSdk.Element{type: "method", attributes: attributes} = target, env, own) do
+    cond do
+      not is_map(Map.get(attributes, "control_flow")) or direct?(target, env) -> nil
+      own != nil and bean_of(target, env) == own -> helper_of_bean(target, env)
+      file = class_file(target, env) -> {:class, file, target}
+      true -> nil
+    end
   end
 
   defp helper(_target, _env, _own), do: nil
+
+  defp helper_of_bean(target, env),
+    do: if(not MapSet.member?(env.behaviours, target.id), do: target)
 
   defp line(%{"line" => l}) when is_integer(l), do: l
   defp line(_node), do: nil
@@ -460,7 +686,13 @@ defmodule SdmWebmap.Activity do
         )
 
       true ->
-        fold(line, call_label(target.key, target, env), [], nil, leaving(target, env))
+        fold(
+          line,
+          call_label(target.key, target, env),
+          [],
+          helper(target, env, own),
+          leaving(target, env)
+        )
     end
   end
 
@@ -851,9 +1083,9 @@ defmodule SdmWebmap.Activity do
       {:create, line, label} ->
         ["create", line, label, nil, ins, outs, nil]
 
-      {:action, line, label, n, contracts} ->
-        file = if contracts == [], do: file(n, env)
-        ["action", line, label, n, ins, outs, [file, contracts]]
+      {:action, line, label, n, {direct, _} = effects} ->
+        file = if direct == 0, do: file(n, env)
+        ["action", line, label, n, ins, outs, [file, effects_json(effects, env)]]
 
       {:object, dir, text} ->
         ["object", nil, text, nil, ins, outs, Atom.to_string(dir)]
@@ -863,8 +1095,8 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  defp calling_json({:lambda, line, helper, contracts}, ins, outs, env),
-    do: ["lambda", line, nil, nil, ins, outs, [helper && key(helper, env), contracts]]
+  defp calling_json({:lambda, line, helper, effects}, ins, outs, env),
+    do: ["lambda", line, nil, nil, ins, outs, [ref(helper, env), effects_json(effects, env)]]
 
   defp calling_json({:fold, line, calls, reaches, steps}, ins, outs, env),
     do: ["internal", line, nil, nil, ins, outs, internal(calls, reaches, steps, env)]
@@ -873,9 +1105,21 @@ defmodule SdmWebmap.Activity do
     [
       calls |> Enum.uniq() |> Enum.take(@max_names),
       reaches |> Enum.uniq() |> Enum.sort() |> Enum.take(@max_names),
-      for({label, helper, contracts} <- steps, do: [label, helper && key(helper, env), contracts])
+      for(
+        {label, helper, effects} <- steps,
+        do: [label, ref(helper, env), effects_json(effects, env)]
+      ),
+      steps
+      |> Enum.reduce({0, 0}, fn {_, _, {d, a}}, {ds, as} -> {ds ||| d, as ||| a} end)
+      |> effects_json(env)
     ]
   end
+
+  # How a node names the activity it opens: by its key in the same file,
+  # or as `[file, key]` in the file of a class.
+  defp ref(nil, _env), do: nil
+  defp ref({:class, file, element}, env), do: [file, key(element, env)]
+  defp ref(%SdmSdk.Element{} = element, env), do: key(element, env)
 
   # The file with the activity of method number `n`, if any.
   defp file(n, env), do: env |> Map.get(:files, %{}) |> Map.get(env.ids[n])
