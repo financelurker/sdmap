@@ -62,6 +62,13 @@ defmodule SdmSpring.TestHelper do
   @doc "The grpc-spring (`net.devh`) app, as `grpc_app/0` gives the Spring gRPC app."
   def devh_app, do: grpc_input(@devh_app, @devh_jar_golden, @devh_java_golden)
 
+  @lognet_app Path.expand("../../jar/test/fixtures/lognet-app/lognet-app.jar", __DIR__)
+  @lognet_jar_golden Path.expand("../../jar/test/golden/lognet-app.jsonl", __DIR__)
+  @lognet_java_golden Path.expand("../../grpc_java/test/golden/lognet-app.jsonl", __DIR__)
+
+  @doc "The LogNet app, as `grpc_app/0` gives the Spring gRPC app."
+  def lognet_app, do: grpc_input(@lognet_app, @lognet_jar_golden, @lognet_java_golden)
+
   defp grpc_input(app, jar_golden, grpc_java_golden) do
     lines =
       for line <- String.split(File.read!(grpc_java_golden), "\n", trim: true),

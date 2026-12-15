@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+# Test data: the token is fake and must never reach any output.
+spring:
+  application:
+    name: greeter-lognet
+grpc:
+  port: 6565
+greeter:
+  token: fake-lognet-secret-1234

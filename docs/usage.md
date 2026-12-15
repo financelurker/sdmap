@@ -76,7 +76,7 @@ To give other tools the whole map:
 Analyzers start on their own when they apply: `jar` for a JAR source, then
 `spring` if the JAR contains Spring, `flyway` if it bundles Flyway, `jpa` if it has JPA entities,
 `grpc_java` if it uses grpc-java, `grpc_spring` if it uses grpc-spring
-(`net.devh`), and so on. The map lists every analyzer
+(`net.devh`), `lognet_grpc` if it uses LogNet's starter, and so on. The map lists every analyzer
 with its version and whether it ran. To keep one from running, or to give it
 options, add it to `analyzers`:
 
