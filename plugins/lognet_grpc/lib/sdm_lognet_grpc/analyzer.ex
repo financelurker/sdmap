@@ -192,7 +192,7 @@ defmodule SdmLognetGrpc.Analyzer do
         MapSet.member?(classes, m.parent),
         %{"role" => "implementation", "address" => address} = grpc <- [m.attributes["grpc"]],
         not MapSet.member?(linked, {m.id, address}),
-        do: %{method: m, rpc: Map.take(grpc, ["address", "streaming"])}
+        do: %{method: m, rpc: Map.take(grpc, ["address", "streaming", "request", "response"])}
   end
 
   defp annotated?(element, type),
@@ -260,6 +260,16 @@ defmodule SdmLognetGrpc.Analyzer do
           do: e
 
     all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
+    created = MapSet.new(elements, & &1.id)
+
+    carries =
+      for {key, [first | _]} <- groups,
+          op = operations[key],
+          MapSet.member?(created, op.id),
+          rpc = first.use.rpc,
+          link <- SdmSdk.Grpc.carries(op, rpc["request"], rpc["response"], all),
+          do: link
+
     {services, represents} = SdmSdk.Grpc.services(artifact, links, all, existing)
 
     interceptors = interceptors(Map.values(by_id), artifact, uses, by_id)
@@ -283,7 +293,8 @@ defmodule SdmLognetGrpc.Analyzer do
 
     %{
       elements: elements ++ services ++ setup,
-      links: links ++ represents ++ builds ++ Enum.uniq_by(intercepts, &Link.sort_key/1),
+      links:
+        links ++ carries ++ represents ++ builds ++ Enum.uniq_by(intercepts, &Link.sort_key/1),
       diagnostics: []
     }
   end

@@ -12,6 +12,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
   alias SdmSpec.CanonicalJson
 
   doctest SdmGrpcJava
+  doctest SdmGrpcJava.Descriptors
 
   @golden Path.expand("golden/grpc-app.jsonl", __DIR__)
   @spring_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
@@ -92,7 +93,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
   test "links nothing in a grpc-spring app, whose framework sets up all services and stubs" do
     c = analyze(input(devh_app(), devh_elements()))
-    assert c.links == []
+    assert for(l <- c.links, l.type not in ["represents"], do: l) == []
   end
 
   test "matches the golden file for the LogNet app" do
@@ -107,7 +108,11 @@ defmodule SdmGrpcJava.AnalyzerTest do
     c = analyze(input(lognet_app(), lognet_elements()))
     keys = Map.new(lognet_elements() ++ c.elements, &{&1.id, &1.key})
 
-    assert for(l <- c.links, l.type != "represents", do: {keys[l.from], l.type, keys[l.to]}) == [
+    assert for(
+             l <- c.links,
+             l.type not in ["represents", "carries"],
+             do: {keys[l.from], l.type, keys[l.to]}
+           ) == [
              {"org.sdm.lgrpc.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;", "requests",
               "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"}
            ]
@@ -117,7 +122,11 @@ defmodule SdmGrpcJava.AnalyzerTest do
     c = analyze(input(spring_app(), spring_elements()))
     keys = Map.new(spring_elements() ++ c.elements, &{&1.id, &1.key})
 
-    assert for(l <- c.links, l.type != "represents", do: {keys[l.from], l.type, keys[l.to]}) == [
+    assert for(
+             l <- c.links,
+             l.type not in ["represents", "carries"],
+             do: {keys[l.from], l.type, keys[l.to]}
+           ) == [
              {"org.sdm.sgrpc.LegacyServer$LegacyGreeter#streamGreetings(Lorg/sdm/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
               "exposes", "grpc - sdm.greeter.v1.Greeter/StreamGreetings"}
            ]
@@ -171,7 +180,9 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert enrichment(c, key).attributes["grpc"]["requests"] == [
              %{
                "address" => "sdm.greeter.v1.Greeter/SayHello",
+               "request" => "sdm.greeter.v1.HelloRequest",
                "streaming" => "unary",
+               "response" => "sdm.greeter.v1.HelloReply",
                "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub"
              }
            ]
@@ -216,6 +227,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
     assert Map.keys(setup) == [
              "grpc_java channel dns:///Orders.Shop.svc:8443",
+             "grpc_java descriptors",
              "grpc_java interceptor org.sdm.grpc.app.AuditInterceptor",
              "grpc_java interceptor org.sdm.grpc.app.LoggingInterceptor",
              "grpc_java interceptor org.sdm.grpc.app.TracingInterceptor",
@@ -252,6 +264,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert Enum.sort(represents) == [
              {"grpc_java channel dns:///Orders.Shop.svc:8443",
               "org.sdm.grpc.app.OrderClient#<init>()V"},
+             {"grpc_java descriptors", "org.sdm.grpc.greeter.GreeterProto"},
              {"grpc_java interceptor org.sdm.grpc.app.AuditInterceptor",
               "org.sdm.grpc.app.AuditInterceptor"},
              {"grpc_java interceptor org.sdm.grpc.app.LoggingInterceptor",
@@ -312,13 +325,16 @@ defmodule SdmGrpcJava.AnalyzerTest do
   test "every realization link is heuristic and every operation is a grpc call" do
     c = analyze(input())
 
-    assert Enum.all?(c.links, &(&1.type == "represents" or &1.attributes["heuristic"] == true))
+    assert Enum.all?(
+             c.links,
+             &(&1.type in ["represents", "carries"] or &1.attributes["heuristic"] == true)
+           )
 
     # A request names the source lines of its stub calls.
     assert for(l <- c.links, l.type == "requests", do: l.attributes["lines"]) |> Enum.sort() ==
-             [[24], [28]]
+             [[26], [30]]
 
-    for op <- c.elements, op.type != "component" do
+    for op <- c.elements, op.type == "operation" do
       assert op.type == "operation"
       assert op.layers == ["grpc"]
       assert %{"concept" => "call", "technology" => "grpc"} = op.attributes["contract"]
@@ -339,6 +355,8 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert enrichment(c, method).attributes["grpc"] == %{
              "role" => "implementation",
              "address" => "sdm.greeter.v1.Greeter/CollectNames",
+             "request" => "sdm.greeter.v1.HelloRequest",
+             "response" => "sdm.greeter.v1.HelloReply",
              "streaming" => "client"
            }
 
@@ -352,11 +370,15 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert enrichment(c, key).attributes["grpc"]["requests"] == [
              %{
                "address" => "sdm.greeter.v1.Greeter/SayHello",
+               "request" => "sdm.greeter.v1.HelloRequest",
+               "response" => "sdm.greeter.v1.HelloReply",
                "streaming" => "unary",
                "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterBlockingStub"
              },
              %{
                "address" => "sdm.greeter.v1.Greeter/StreamGreetings",
+               "request" => "sdm.greeter.v1.HelloRequest",
+               "response" => "sdm.greeter.v1.HelloReply",
                "streaming" => "server",
                "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterBlockingStub"
              }
@@ -383,6 +405,8 @@ defmodule SdmGrpcJava.AnalyzerTest do
            ).attributes["grpc"] == %{
              "role" => "stub",
              "address" => "sdm.greeter.v1.Greeter/SayHello",
+             "request" => "sdm.greeter.v1.HelloRequest",
+             "response" => "sdm.greeter.v1.HelloReply",
              "streaming" => "unary"
            }
 
@@ -459,5 +483,117 @@ defmodule SdmGrpcJava.AnalyzerTest do
       :rand.seed(:exsss, {seed, seed, seed})
       assert canonical(analyze(input(rebuild(&Enum.shuffle/1)))) == expected
     end
+  end
+
+  describe "messages" do
+    test "each message and enum of a descriptor is a data_type with its fields or values" do
+      c = analyze(input())
+      types = for e <- c.elements, e.type == "data_type", into: %{}, do: {e.key, e}
+
+      assert Map.keys(types) == [
+               "grpc sdm.greeter.v1.HelloReply",
+               "grpc sdm.greeter.v1.HelloRequest",
+               "grpc shop.orders.v1.GetOrderRequest",
+               "grpc shop.orders.v1.OrderStatus",
+               "grpc shop.orders.v1.PlaceOrderReply",
+               "grpc shop.orders.v1.PlaceOrderRequest"
+             ]
+
+      request = types["grpc shop.orders.v1.PlaceOrderRequest"]
+      assert request.name == "PlaceOrderRequest" and request.layers == ["grpc"]
+
+      assert request.attributes == %{
+               "grpc" => %{
+                 "kind" => "message",
+                 "name" => "shop.orders.v1.PlaceOrderRequest",
+                 "file" => "orders.proto",
+                 "fields" => [
+                   %{"name" => "item", "number" => 1, "type" => "string", "label" => "optional"},
+                   %{"name" => "tags", "number" => 2, "type" => "string", "label" => "repeated"},
+                   %{
+                     "name" => "quantities",
+                     "number" => 3,
+                     "type" => "int32",
+                     "label" => "map",
+                     "key_type" => "string"
+                   }
+                 ]
+               },
+               "java" => %{"class" => "com.example.orders.api.PlaceOrderRequest"}
+             }
+
+      assert types["grpc shop.orders.v1.OrderStatus"].attributes["grpc"]["values"] == [
+               %{"name" => "ORDER_STATUS_UNSPECIFIED", "number" => 0},
+               %{"name" => "ORDER_STATUS_OPEN", "number" => 1}
+             ]
+
+      assert types["grpc shop.orders.v1.PlaceOrderReply"].attributes["grpc"]["fields"]
+             |> Enum.map(& &1["type"]) == ["string", "shop.orders.v1.OrderStatus"]
+    end
+
+    test "a data_type represents the message class, its builder and its OrBuilder" do
+      c = analyze(input())
+      by_id = Map.new(app_elements() ++ c.elements, &{&1.id, &1})
+
+      represented =
+        for l <- c.links,
+            l.type == "represents",
+            by_id[l.from].type == "data_type",
+            do: {by_id[l.from].key, by_id[l.to].key}
+
+      # The order messages are in a bundled library, whose classes the map
+      # does not hold.
+      assert Enum.sort(represented) == [
+               {"grpc sdm.greeter.v1.HelloReply", "org.sdm.grpc.greeter.HelloReply"},
+               {"grpc sdm.greeter.v1.HelloRequest", "org.sdm.grpc.greeter.HelloRequest"},
+               {"grpc sdm.greeter.v1.HelloRequest", "org.sdm.grpc.greeter.HelloRequest$Builder"},
+               {"grpc sdm.greeter.v1.HelloRequest", "org.sdm.grpc.greeter.HelloRequestOrBuilder"}
+             ]
+    end
+
+    test "each new operation carries its request and response message" do
+      c = analyze(input())
+      by_id = Map.new(app_elements() ++ c.elements, &{&1.id, &1})
+
+      carries =
+        for l <- c.links,
+            l.type == "carries",
+            do: {by_id[l.from].name, l.attributes["role"], by_id[l.to].key}
+
+      assert {"shop.orders.v1.OrderService/PlaceOrder", "request",
+              "grpc shop.orders.v1.PlaceOrderRequest"} in carries
+
+      assert {"shop.orders.v1.OrderService/PlaceOrder", "response",
+              "grpc shop.orders.v1.PlaceOrderReply"} in carries
+
+      operations = for e <- c.elements, e.type == "operation", do: e.id
+      assert length(carries) == 2 * length(operations)
+    end
+
+    test "a descriptor that cannot be read is a warning, not a crash" do
+      assert {:ok, file} =
+               SdmProtobufWire.FileDescriptor.decode(<<10, 7, "a.proto", 18, 1, "p">>)
+
+      assert file.messages == []
+      assert {[], [{"X", _}]} = SdmGrpcJava.Descriptors.read([broken_proto_class()])
+    end
+  end
+
+  defp broken_proto_class do
+    %{
+      name: "X",
+      methods: [
+        %{
+          name: "<clinit>",
+          calls: [],
+          sequence: [
+            {:string, "\u00FF\u00FF"},
+            {:call,
+             {"com.google.protobuf.Descriptors$FileDescriptor", "internalBuildGeneratedFileFrom",
+              "()V"}}
+          ]
+        }
+      ]
+    }
   end
 end

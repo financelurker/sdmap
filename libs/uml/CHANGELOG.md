@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `data_type` elements: a package per technology ("gRPC messages" for
+  `grpc`) with a class per message or enum, its kind as stereotype and
+  its fields (type, `repeated`, `map<key, value>`, `= number`) or values
+  as attributes.
 - `intercepts` links are drawn as dependencies labelled `intercept`.
 - A component that represents methods shows the contracts of those
   methods and their classes as its level; one that represents another

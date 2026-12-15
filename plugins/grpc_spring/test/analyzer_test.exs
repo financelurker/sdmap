@@ -40,7 +40,7 @@ defmodule SdmGrpcSpring.AnalyzerTest do
     by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
 
     c.links
-    |> Enum.reject(&(&1.type in ["represents", "intercepts"]))
+    |> Enum.reject(&(&1.type in ["represents", "intercepts", "carries"]))
     |> Enum.map(fn l ->
       [class, method] = String.split(by_id[l.from].key, "#")
       short = class |> String.split(".") |> List.last()
@@ -181,7 +181,9 @@ defmodule SdmGrpcSpring.AnalyzerTest do
                 from.("grpc.client.pricing.address", "target")}
            }
 
-    assert Enum.count(c.elements, &(&1.key in ["setup", "setup grpc"])) == 2
+    # grpc_java, which ran before, made the setup of the artifact and of
+    # gRPC for the descriptor classes; this analyzer links to them.
+    refute Enum.any?(c.elements, &(&1.key in ["setup", "setup grpc"]))
   end
 
   test "each service class gets a gRPC service component that represents the class" do
@@ -303,5 +305,21 @@ defmodule SdmGrpcSpring.AnalyzerTest do
               %{"global" => true, "order" => 20}},
              {"RetryInterceptor", "grpc_spring channel pricing", %{}}
            ]
+  end
+
+  test "each operation it creates carries the messages that grpc_java read" do
+    input = input()
+    c = analyze(input)
+    by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
+    operations = for e <- c.elements, e.type == "operation", do: e.id
+
+    carried =
+      for l <- c.links, l.type == "carries", do: {l.from, l.attributes["role"], by_id[l.to].type}
+
+    assert operations != []
+
+    for op <- operations, role <- ["request", "response"] do
+      assert {op, role, "data_type"} in carried
+    end
   end
 end

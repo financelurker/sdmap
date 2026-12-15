@@ -4,7 +4,7 @@
 package org.sdm.grpc.greeter;
 
 /** Stands in for the message class protoc generates; only what the gRPC code uses. */
-public final class HelloRequest implements com.google.protobuf.Message {
+public final class HelloRequest implements com.google.protobuf.Message, HelloRequestOrBuilder {
     private static final HelloRequest DEFAULT = new HelloRequest("");
 
     private final String name;
@@ -21,7 +21,33 @@ public final class HelloRequest implements com.google.protobuf.Message {
         return new HelloRequest(name);
     }
 
+    public static Builder newBuilder() {
+        return new Builder();
+    }
+
+    @Override
     public String getName() {
         return name;
+    }
+
+    /** Stands in for the builder protoc generates. */
+    public static final class Builder implements HelloRequestOrBuilder {
+        private String name = "";
+
+        private Builder() {}
+
+        public Builder setName(String value) {
+            this.name = value;
+            return this;
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        public HelloRequest build() {
+            return new HelloRequest(name);
+        }
     }
 }

@@ -276,6 +276,7 @@ defmodule SdmGrpcSpring.Analyzer do
           do: e
 
     all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
+    carries = carries(groups, operations, elements, all)
     {services, represents} = SdmSdk.Grpc.services(artifact, links, all, existing)
 
     names = client_names(uses, values)
@@ -291,9 +292,24 @@ defmodule SdmGrpcSpring.Analyzer do
 
     %{
       elements: elements ++ services ++ setup,
-      links: links ++ represents ++ builds ++ intercepts(artifact, interceptors, uses, names),
+      links:
+        links ++
+          carries ++ represents ++ builds ++ intercepts(artifact, interceptors, uses, names),
       diagnostics: []
     }
+  end
+
+  # The messages that each new operation takes and gives, as `grpc_java`
+  # recorded them.
+  defp carries(groups, operations, new, by_id) do
+    created = MapSet.new(new, & &1.id)
+
+    for {key, [first | _]} <- groups,
+        op = operations[key],
+        MapSet.member?(created, op.id),
+        rpc = first.use.rpc,
+        link <- SdmSdk.Grpc.carries(op, rpc["request"], rpc["response"], by_id),
+        do: link
   end
 
   ## Interceptors

@@ -101,6 +101,7 @@ lockfile, license and changelog, and is released on its own.
 | [`core/`](core/) | `sdm_core` | Builds the map from a snapshot | AGPL-3.0-only |
 | [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
 | [`libs/java_archive/`](libs/java_archive/) | `sdm_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
+| [`libs/protobuf_wire/`](libs/protobuf_wire/) | `sdm_protobuf_wire` | Reader of the Protocol Buffers wire format and of file descriptors, shared by plugins | AGPL-3.0-only |
 | [`libs/sql/`](libs/sql/) | `sdm_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
 | [`libs/spring_config/`](libs/spring_config/) | `sdm_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
 | [`libs/uml/`](libs/uml/) | `sdm_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |

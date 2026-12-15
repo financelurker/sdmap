@@ -207,6 +207,31 @@ defmodule SdmSdk.Grpc do
     )
   end
 
+  @doc """
+  The key of the `data_type` of a message or enum: `grpc <full name>`.
+
+      iex> SdmSdk.Grpc.data_type_key("sdm.greeter.v1.HelloRequest")
+      "grpc sdm.greeter.v1.HelloRequest"
+  """
+  @spec data_type_key(String.t()) :: String.t()
+  def data_type_key(full_name), do: "grpc " <> full_name
+
+  @doc """
+  The `carries` links of a new gRPC `operation` to the messages it takes
+  (`request`) and gives (`response`), given by full name (`nil` if not
+  known), for those that `by_id` holds as `data_type` elements of the
+  operation's source.
+  """
+  @spec carries(Element.t(), String.t() | nil, String.t() | nil, %{String.t() => Element.t()}) ::
+          [Link.t()]
+  def carries(operation, request, response, by_id) do
+    for {role, name} <- [{"request", request}, {"response", response}],
+        is_binary(name),
+        id = SdmSpec.Id.element_id("data_type", operation.source, data_type_key(name)),
+        match?(%{type: "data_type"}, by_id[id]),
+        do: Link.new("carries", operation.id, id, %{"role" => role})
+  end
+
   @doc "The key of a channel's setup component, as `channel/5` makes it."
   @spec channel_key(String.t(), String.t()) :: String.t()
   def channel_key(framework, name), do: framework <> " channel " <> name

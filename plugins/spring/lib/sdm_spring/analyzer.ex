@@ -989,6 +989,7 @@ defmodule SdmSpring.Analyzer do
           do: e
 
     by_id = java.by_id |> Map.merge(beans) |> Map.merge(Map.new(new, &{&1.id, &1}))
+    carries = grpc_carries(groups, elements, new, by_id)
 
     {services, represents} =
       SdmSdk.Grpc.services(java.artifact, links, by_id, archive.links ++ bean_links)
@@ -1006,7 +1007,20 @@ defmodule SdmSpring.Analyzer do
       )
 
     intercepts = grpc_intercepts(java.artifact, interceptors, uses, values)
-    {new ++ services ++ setup, links ++ represents ++ builds ++ intercepts}
+    {new ++ services ++ setup, links ++ carries ++ represents ++ builds ++ intercepts}
+  end
+
+  # The messages that each new operation takes and gives, as `grpc_java`
+  # recorded them.
+  defp grpc_carries(groups, elements, new, by_id) do
+    created = MapSet.new(new, & &1.id)
+
+    for {key, [first | _]} <- groups,
+        op = elements[key],
+        MapSet.member?(created, op.id),
+        rpc = first.use.rpc,
+        link <- SdmSdk.Grpc.carries(op, rpc["request"], rpc["response"], by_id),
+        do: link
   end
 
   # An interceptor stands for its bean (or class), or the @Bean method

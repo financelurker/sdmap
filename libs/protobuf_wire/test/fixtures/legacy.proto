@@ -1,0 +1,12 @@
+// SPDX-FileCopyrightText: 2026 financelurker
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The source of legacy.pb (see README.md in this folder).
+syntax = "proto2";
+
+package legacy;
+
+message Ping {
+  required string host = 1;
+  optional uint32 count = 2 [default = 3];
+}

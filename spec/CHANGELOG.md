@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- gRPC messages: a field's `label` is `required` for a required proto2
+  field, and in Java a message's or enum's `data_type` names the
+  generated class in its attribute `java` (`class`).
 - Representation and views, rule 2: says outright that an element's own
   shadower comes before its ancestors' (a method represented by a setup
   component, in a class represented by a bean). The rule is unchanged.

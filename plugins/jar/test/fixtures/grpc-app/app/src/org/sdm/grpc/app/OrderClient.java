@@ -21,7 +21,9 @@ public class OrderClient {
     }
 
     public String place(String item) {
-        return stub.placeOrder(PlaceOrderRequest.of(item)).getId();
+        PlaceOrderRequest request =
+                PlaceOrderRequest.newBuilder().setItem(item).addTags("web").putQuantities(item, 1).build();
+        return stub.placeOrder(request).getId();
     }
 
     public String find(String id) {

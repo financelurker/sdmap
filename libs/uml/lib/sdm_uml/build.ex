@@ -30,6 +30,9 @@ defmodule SdmUml.Build do
     * **Templates**, **Files**: packages per folder with «artifact» nodes,
       merged like Java packages (`src/main/resources`)
     * **Jobs**: a «scheduled» class with the triggers as operations
+    * **gRPC messages** (and other data types, a package per technology):
+      the `data_type` elements as classes, with their kind (`message`,
+      `enum`) as stereotype and their fields or values as attributes
     * **Libraries**: a package of «library» nodes
     * **Other**: elements of types this module does not know
     * **Web**, **gRPC**, **Services**, **Persistence**, **Setup**, **Components**:
@@ -119,6 +122,7 @@ defmodule SdmUml.Build do
     groups =
       apis(base, api) ++
         components(base, of.("component"), full, children) ++
+        data_types(base, of.("data_type")) ++
         [
           code(base, of.("package"), children),
           database(base, of.("dataset")),
@@ -163,7 +167,7 @@ defmodule SdmUml.Build do
 
   defp known_types,
     do:
-      ~w(package dataset config_property config_source template trigger resource_file library component)
+      ~w(package dataset config_property config_source template trigger resource_file library component data_type)
 
   defp plain(element) do
     %Node{
@@ -938,6 +942,68 @@ defmodule SdmUml.Build do
 
   defp file_name(e, :template), do: e.key |> String.split("/") |> List.last()
   defp file_name(e, :file), do: e.key |> String.split("/") |> List.last()
+
+  ## Data types
+
+  @data_type_names %{"grpc" => "gRPC messages"}
+
+  # A package per technology (the data type's attribute that describes it,
+  # named like its layer) with a class per data type: its kind as
+  # stereotype, its fields (or an enum's values) as attributes.
+  defp data_types(_base, []), do: []
+
+  defp data_types(base, types) do
+    types
+    |> Enum.group_by(&technology/1)
+    |> Enum.sort()
+    |> Enum.map(fn {technology, list} ->
+      nodes = for t <- Enum.sort_by(list, &{&1.name, &1.key}), do: data_type_node(t, technology)
+
+      group(
+        base <> "/data_types/" <> technology,
+        Map.get(@data_type_names, technology, technology <> " data types"),
+        :package,
+        nodes,
+        []
+      )
+    end)
+  end
+
+  defp technology(t) do
+    Enum.find(t.layers, &is_map(t.attributes[&1])) || "data"
+  end
+
+  defp data_type_node(t, technology) do
+    described = Map.get(t.attributes, technology, %{})
+
+    fields =
+      for f <- List.wrap(described["fields"]), is_map(f) do
+        %Member{name: f["name"], type: field_type(f), properties: number(f)}
+      end
+
+    values =
+      for v <- List.wrap(described["values"]), is_map(v) do
+        %Member{name: v["name"], properties: number(v)}
+      end
+
+    %Node{
+      id: t.id,
+      element: t.id,
+      kind: :class,
+      name: t.name,
+      stereotypes: if(is_binary(described["kind"]), do: [described["kind"]], else: []),
+      attributes: fields ++ values,
+      layers: t.layers
+    }
+  end
+
+  defp field_type(%{"label" => "map", "key_type" => k, "type" => v}), do: "map<#{k}, #{v}>"
+  defp field_type(%{"label" => "repeated", "type" => type}), do: "repeated " <> to_string(type)
+  defp field_type(%{"type" => type}) when is_binary(type), do: type
+  defp field_type(_), do: nil
+
+  defp number(%{"number" => n}) when is_integer(n), do: ["= #{n}"]
+  defp number(_), do: []
 
   ## Libraries and other elements
 

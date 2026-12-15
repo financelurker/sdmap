@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: 2026 financelurker
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The source of shop.pb (see README.md in this folder).
+syntax = "proto3";
+
+package shop.v1;
+
+option java_package = "com.example.shop";
+option java_multiple_files = true;
+option java_outer_classname = "ShopProto";
+
+service Orders {
+  rpc Place (Order) returns (Receipt);
+  rpc Watch (stream Order) returns (stream Receipt);
+}
+
+message Order {
+  string id = 1;
+  repeated Line lines = 2;
+  map<string, int32> quantities = 3;
+  Status status = 4;
+  optional string note = 5;
+
+  message Line {
+    string sku = 1;
+    Kind kind = 2;
+
+    enum Kind {
+      KIND_UNSPECIFIED = 0;
+      PHYSICAL = 1;
+    }
+  }
+}
+
+message Receipt {
+  string order_id = 1;
+  int64 total_cents = 2;
+  bytes signature = 3;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  OPEN = 1;
+  CLOSED = -1;
+}
