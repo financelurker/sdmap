@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.ViewNames`: a build writes the names of the map's views to
+  `views.txt` in the cache directory, the default first, for the shell
+  completion of `--view`; `clean` removes it.
+
 - `SdmCore.OutputCache`: a build keeps an output that would write the same
   files again. Each output's entry in the cache directory holds its key
   (map, map head, views, output configuration, code) and the files it

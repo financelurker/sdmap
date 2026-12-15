@@ -325,7 +325,9 @@ defmodule SdmCliTest do
     ~w(entries --technology java --exported --format json --limit 2),
     ["chain", "GET /owners/{id}"],
     ["chain", "GET /owners/{id}", "--view", "code"],
-    ["chain", "GET /api/owners", "--depth", "2", "--format", "json"]
+    ["chain", "GET /api/owners", "--depth", "2", "--format", "json"],
+    ~w(views),
+    ~w(views --format json)
   ]
 
   @queries_golden Path.expand("golden/sample-app.queries.txt", __DIR__)
@@ -339,6 +341,13 @@ defmodule SdmCliTest do
 
     assert {0, out, ""} = run(["query", "entries", "--config", config])
     assert out =~ "GET /owners/{id}"
+
+    # The build put the names of the views into the cache, for the shell
+    # completion of --view; they are those of query views.
+    assert {0, out, ""} = run(["query", "views", "--config", config])
+    names = for line <- String.split(out, "\n", trim: true), do: hd(String.split(line, "\t"))
+    assert names == ["augmented", "code"]
+    assert File.read!(Path.join(dir, "sdm/cache/views.txt")) == "augmented\ncode\n"
 
     # Queries never read the snapshot.
     File.rm_rf!(Path.join(dir, "sdm/snapshot/blobs"))
@@ -423,6 +432,11 @@ defmodule SdmCliTest do
 
     assert {2, _, err} = q.(["entries", "--view", "nope"])
     assert err =~ "--view must be one of augmented, code"
+
+    assert {2, "", err} = q.(["views", "code"])
+    assert err =~ "query views takes no arguments"
+    assert {2, "", err} = q.(["views", "--view", "code"])
+    assert err =~ "query views has no option --view"
   end
 
   test "query text cannot change the terminal or the line format" do

@@ -449,6 +449,7 @@ defmodule SdmCli.MapServer do
        %{
          map: loaded.map,
          view: view,
+         views: Enum.map(loaded.views, & &1.view),
          elements: index,
          links: [],
          whole: %{

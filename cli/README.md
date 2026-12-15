@@ -54,7 +54,7 @@ Build the map
   clean        Remove the outputs, the map cache and the snapshot
 
 Use the map
-  query        Query the built map: find, show, links, entries, chain
+  query        Query the built map: find, show, links, entries, chain, views
   diagram      Print the Mermaid sequence diagram of an entry point or a method
   map-server   Keep the map in memory, so that query and diagram answer at once
 
@@ -162,6 +162,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   contract; `then, after …` an earlier use it always follows; and `(no
   provider in the map)` for a request or message that no source of the map
   serves. `--view code` keeps the chain of every call.
+- `views`: the views of the map, the default first, one per line with its
+  layers and abstractions (`none` if it has none). It takes no `--view`.
 
 `--view NAME` picks the view of the map a query sees, as in the web map:
 the configuration's `views`, or without them `augmented` (all
@@ -316,6 +318,10 @@ or function for updating.
 
 Bash completion for these commands is in
 [`shell/sdm-completion.sh`](shell/sdm-completion.sh); `shell/sdm.sh` loads it.
+After `--view` it offers the names of the views: `build` and `run` keep
+them in `views.txt` in the cache, so a Tab does not start `sdm`. Before the
+first build, or if the configuration names another `cache` folder, the
+completion asks `sdm query views`.
 
 | Exit code | Meaning |
 |---|---|

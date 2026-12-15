@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm query views` lists the views of the map, the default first, with
+  their layers and abstractions. Bash completion offers the view names
+  after `--view`, read from `views.txt` in the cache, or from `sdm query
+  views` before the first build.
+
 - `sdm build` and `sdm run` leave unchanged outputs as they are and say so
   (`kept sdm/map (unchanged)`); `--no-cache` renders them all.
 

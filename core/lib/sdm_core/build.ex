@@ -39,14 +39,15 @@ defmodule SdmCore.Build do
   5. Each output gets the whole map and the views (see `views/3`).
      `SdmCore.Writer` writes the files. An output that would write the
      same files again, which its directory still holds, is kept as it is
-     (`SdmCore.OutputCache`).
+     (`SdmCore.OutputCache`). The names of the views go into the cache
+     for the shell completion (`SdmCore.ViewNames`).
   """
 
   require Logger
 
   @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
-  alias SdmCore.{Config, MapCache, OutputCache, Plugins, Snapshot, Writer}
+  alias SdmCore.{Config, MapCache, OutputCache, Plugins, Snapshot, ViewNames, Writer}
   alias SdmSdk.Analyzer.{Contribution, Input, SnapshotSource}
   alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
 
@@ -86,6 +87,7 @@ defmodule SdmCore.Build do
          {:ok, built} <- map(config, plugins, opts) do
       use_cache = Keyword.get(opts, :cache, true) != false
       {written, kept, output_diagnostics} = render_outputs(config, plugins, built, use_cache)
+      put_view_names(config, built)
 
       Logger.info(
         "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
@@ -741,6 +743,14 @@ defmodule SdmCore.Build do
 
     {for({status, dir} <- results, status in [:ok, :kept], do: dir),
      for({:kept, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
+  end
+
+  # The names of the views, for the shell completion of --view.
+  defp put_view_names(%Config{cache_dir: nil}, _built), do: :ok
+
+  defp put_view_names(config, built) do
+    views = views(config.views, built.elements, built.links)
+    ViewNames.put(config.cache_dir, Enum.map(views, & &1.name))
   end
 
   defp output_key(%Config{cache_dir: nil}, _output, _built, _module), do: nil
