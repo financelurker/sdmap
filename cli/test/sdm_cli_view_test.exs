@@ -10,7 +10,7 @@ defmodule SdmCliViewTest do
   @code %{name: "code", layers: ["java", "spring"], abstractions: []}
   @augmented %{name: "augmented", layers: ["java", "spring"], abstractions: ["spring"]}
 
-  defp el(type, key, access, parent \\ nil, layers \\ ["java"]) do
+  defp el(type, key, access, parent, layers \\ ["java"]) do
     attributes = if access, do: %{"access" => access}, else: %{}
 
     Element.new(type, "s", key,
