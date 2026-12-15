@@ -36,9 +36,6 @@ defmodule SdmCli.Help do
   @config {"--config FILE", "Configuration file (default: `sdm.json`)"}
   @verbose {"--verbose", "Log what happens, such as whether the map cache was used"}
   @no_cache {"--no-cache", "Analyze in any case and replace the cached map"}
-  @max_visibility {"--max-visibility LEVEL",
-                   "Most restrictive visibility level to show " <>
-                     "(default: the least restrictive configured level)"}
   @help {"-h, --help", "Print this help"}
 
   @groups [
@@ -139,7 +136,6 @@ defmodule SdmCli.Help do
         {"--format text|json",
          "`text`: one line per element, tab-separated; `json`: one canonical JSON " <>
            "document (default: text)"},
-        @max_visibility,
         @config,
         @help
       ],
@@ -162,7 +158,6 @@ defmodule SdmCli.Help do
       ],
       options: [
         {"--depth N", "How many levels of calls to show, 1 to 20 (default: 1)"},
-        @max_visibility,
         @config,
         @verbose,
         @no_cache,

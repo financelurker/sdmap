@@ -80,7 +80,6 @@ defmodule SdmCompletionTest do
              "--config",
              "--depth",
              "--help",
-             "--max-visibility",
              "--no-cache",
              "--verbose"
            ]

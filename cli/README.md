@@ -141,8 +141,7 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
 share their key; such a reference is ambiguous and the candidates are
 listed (`[ambiguous_element]`, exit code 2). `--type` (repeatable) keeps
 element types for `find` and `entries` and link types for `links`.
-`--limit` (1 to 1000, default 50) cuts the list. `--max-visibility` works
-as for `diagram sequence`: by default only the least restrictive level.
+`--limit` (1 to 1000, default 50) cuts the list.
 
 `--format text` (default) prints one line per element with tab-separated
 columns (type, key, name, the first 12 digits of the id) and, if the list
@@ -167,7 +166,7 @@ to standard output, for example with more levels of calls than the `mermaid`
 output writes:
 
 ```sh
-sdm diagram sequence "GET /owners/{id}" --depth 4 --max-visibility internal > owner.mmd
+sdm diagram sequence "GET /owners/{id}" --depth 4 > owner.mmd
 ```
 
 `ENTRY` is the name, key or id of an entry element (an HTTP endpoint, a
@@ -175,10 +174,7 @@ message channel, a scheduled job) or the key or id of a method. `--depth`
 (1 to 20, default 1) is how many levels of calls it shows. A request or a
 published message goes to the contract and on to the methods of the map
 that serve it or listen on it (asynchronous for messages), also in another
-source of the map. `--max-visibility` is the most
-restrictive visibility level the diagram may contain; it defaults to the
-least restrictive configured level (usually `public`), so nothing internal
-is shown by accident. An unknown entry lists the entry points there are. The
+source of the map. An unknown entry lists the entry points there are. The
 same snapshot, configuration, entry and options give the same text.
 
 `map-server` keeps the map of one configuration in memory, so that `query`

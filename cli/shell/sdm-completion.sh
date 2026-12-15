@@ -28,10 +28,10 @@ _SDM_BUILD_OPTIONS="--config --verbose --no-cache --help"
 _SDM_CLEAN_OPTIONS="--config --help"
 
 # The options of diagram sequence.
-_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --max-visibility --help"
+_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --help"
 
 # The options of query (each subcommand takes a part of them).
-_SDM_QUERY_OPTIONS="--config --format --max-visibility --limit --type --direction --depth --help"
+_SDM_QUERY_OPTIONS="--config --format --limit --type --direction --depth --help"
 
 # The options of diagnose map.
 _SDM_MAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
@@ -47,7 +47,7 @@ _sdm_complete() {
   # value of --config.
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
-      --config | --depth | --max-visibility | --output | --seed | --steps | --slowdown | --browser | --format | --limit | --type | --direction | --idle-timeout | --max-memory) i=$((i + 1)) ;;
+      --config | --depth | --output | --seed | --steps | --slowdown | --browser | --format | --limit | --type | --direction | --idle-timeout | --max-memory) i=$((i + 1)) ;;
       -*) ;;
       *) command="${COMP_WORDS[i]}"; break ;;
     esac
@@ -97,7 +97,7 @@ _sdm_complete() {
     # The kind of diagram, once; then the entry, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
       case "${COMP_WORDS[j]}" in
-        --config | --depth | --max-visibility) j=$((j + 1)) ;;
+        --config | --depth) j=$((j + 1)) ;;
         -*) ;;
         *) return ;;
       esac
@@ -107,7 +107,7 @@ _sdm_complete() {
     # The subcommand, once; then its argument, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
       case "${COMP_WORDS[j]}" in
-        --config | --format | --max-visibility | --limit | --type | --direction | --depth) j=$((j + 1)) ;;
+        --config | --format | --limit | --type | --direction | --depth) j=$((j + 1)) ;;
         -*) ;;
         *) return ;;
       esac

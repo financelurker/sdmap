@@ -14,7 +14,7 @@ given; it knows no specific source or output format.
 - **Acquire** (`SdmCore.Acquire`): connectors read the sources into a
   snapshot of content-addressed blobs and a manifest with provenance.
 - **Build** (`SdmCore.Build`): analyzers turn the snapshot into the map,
-  outputs render it, each filtered to its visibility level. Same snapshot,
+  outputs render the whole map. Same snapshot,
   configuration and SDM version give byte-identical outputs.
 
 See the module documentation of `SdmCore` and the specification in
