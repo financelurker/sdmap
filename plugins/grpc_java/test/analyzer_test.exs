@@ -181,9 +181,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
              %{
                "address" => "sdm.greeter.v1.Greeter/SayHello",
                "request" => "sdm.greeter.v1.HelloRequest",
-               "response" => "sdm.greeter.v1.HelloReply",
                "streaming" => "unary",
-               "request" => "sdm.greeter.v1.HelloRequest",
                "response" => "sdm.greeter.v1.HelloReply",
                "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub"
              }
