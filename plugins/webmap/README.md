@@ -92,13 +92,24 @@ content.
   screen, its text becomes a small tag at its top and the node shows,
   small, what it calls: an action the activity of the other bean's
   method, a lambda the activity of its body, an internal step its calls
-  one after the other, where each helper shows its activity again. So on
-  as deep as the calls go, without a limit: once what a node holds fills
-  the screen, the camera works in its units, and the link (`in=`) and the
-  Back button keep where it is. A call where the application leaves
-  itself by a contract (it `requests` an operation, `publishes` to a
-  channel, `writes` or `reads` a dataset) names the contract ("→ owners
-  (sql)") and opens nothing further; a recursive call shows "↻".
+  one after the other, where each helper, and each method of a class
+  that is no bean, shows its activity again; such code that calls a bean
+  again shows that call as an action. So on as deep as the calls go,
+  without a limit: once what a node holds fills the screen, the camera
+  works in its units, and the link (`in=`) and the Back button keep where
+  it is. A call where the application leaves itself by a contract (it
+  `requests` an operation, `publishes` to a channel, `writes` or `reads` a
+  dataset) opens nothing further; a recursive call shows "↻".
+- **Effects outside the application:** what a call takes from outside
+  (a table it reads) stands left of its node, what it gives out (a table
+  it writes, a message, a request) right of it, in petrol, in the shape of
+  its kind: a table a standing cylinder, other datasets a stack of
+  records, a topic, queue or channel a lying cylinder, an HTTP operation
+  a box with a port, a file a sheet. A call's own effects are filled; the
+  effects of what it calls further in, down to where the application
+  leaves itself, are light and dashed and say "deeper". A method's own
+  code with effects that no call accounts for (such as a repository
+  method it inherits) shows them on the borders of its activity.
 
 Large maps stay fast: the build computes the layout once; the page starts
 with the outer boxes only and loads each inner diagram from its own file
@@ -130,6 +141,7 @@ every element stays in the same place from build to build.
 | `uml/map.js` | Start of the UML view (of the first view of the map): the outer boxes, the views and the sources |
 | `uml/d/<id>.js` | One inner diagram each, loaded when zoomed into |
 | `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn |
+| `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
 | `uml/v/<view>/` | `map.js`, `d/`, `f/` and `search.js` of each further view, loaded when it is chosen |
 | `data.js` | The data of the tile view |

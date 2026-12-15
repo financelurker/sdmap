@@ -52,6 +52,12 @@ defmodule SdmWebmap.Uml do
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmSdk.Output.Input.t(), [String.t()]) :: [{String.t(), iodata()}]
   def files(input, shown_attributes) do
+    {t, r} = :timer.tc(fn -> files0(input, shown_attributes) end)
+    IO.puts(:stderr, "TIMING uml #{div(t, 1000)} ms")
+    r
+  end
+
+  def files0(input, shown_attributes) do
     views = views(input)
     bases = for {v, i} <- Enum.with_index(views), do: {v.name, base(v, i)}
     projected = for v <- views, do: {v, SdmUml.view(input.elements, input.links, v)}
@@ -191,7 +197,8 @@ defmodule SdmWebmap.Uml do
       flow_boxes: MapSet.new()
     }
 
-    flows = flows(boxes, ctx, beans, full_links)
+    {t, {flows, classes}} = :timer.tc(fn -> flows(boxes, ctx, beans, full_links) end)
+    IO.puts(:stderr, "TIMING flows #{div(t, 1000)} ms")
     ctx = %{ctx | flow_boxes: flows |> Enum.map(&elem(&1, 0)) |> MapSet.new()}
 
     map = %{
@@ -225,18 +232,24 @@ defmodule SdmWebmap.Uml do
         {"#{others.base}f/#{hashes[id]}.js", script("flows", [hashes[id], activities])}
       end
 
+    class_files =
+      for {"c-" <> hash = file, activities} <- classes do
+        {"#{others.base}c/#{hash}.js", script("flows", [file, activities])}
+      end
+
     search = search(by_id, numbers, locations, level_places(boxes, hashes))
 
     [
       {"#{others.base}map.js", script("map", [map])},
       {"#{others.base}search.js", script("search", [search])}
-    ] ++ Enum.sort(diagrams ++ flow_files)
+    ] ++ Enum.sort(diagrams ++ flow_files ++ class_files)
   end
 
   # The activities of the behaviours of each bean (see `SdmWebmap.Activity`),
   # by the bean's box: for an operation its method's, for an entry those of
   # the methods that serve it, by element number. Beans without any are
-  # left out.
+  # left out. And the activities of the methods of classes that are no
+  # beans that they reach, by the file of each class.
   defp flows(boxes, ctx, beans, full_links) do
     behaviours =
       for {%Box{behaviours: %{items: items}}, _} <- boxes,
@@ -268,16 +281,62 @@ defmodule SdmWebmap.Uml do
       calls: ctx.calls,
       links: ctx.links,
       files: activity_files(boxes, ctx),
-      contracts: Activity.contracts(full_links, ctx.by_id),
-      implementations: SdmUml.Sequence.implementations(Map.values(ctx.by_id), full_links)
+      classes: class_files(ctx.by_id, full_links)
     }
 
-    for {%Box{behaviours: %{items: items}} = box, _} <- boxes,
-        own = box.element && ctx.numbers[box.element],
-        activities = activities(items, own, env, ctx),
-        activities != %{} do
-      {box.id, activities}
-    end
+    {t, implementations} =
+      :timer.tc(fn -> SdmUml.Sequence.implementations(Map.values(ctx.by_id), full_links) end)
+
+    IO.puts(:stderr, "TIMING impl #{div(t, 1000)} ms")
+
+    env =
+      Map.merge(env, %{
+        implementations: implementations,
+        effects:
+          (fn ->
+             {t, r} =
+               :timer.tc(fn -> Activity.effects(full_links, ctx.by_id, implementations) end)
+
+             IO.puts(:stderr, "TIMING effects #{div(t, 1000)} ms")
+             r
+           end).()
+      })
+
+    found =
+      for {%Box{behaviours: %{items: items}} = box, _} <- boxes,
+          own = box.element && ctx.numbers[box.element],
+          {activities, outside} = activities(items, own, env, ctx),
+          activities != %{} do
+        {box.id, activities, outside}
+      end
+
+    outside =
+      found
+      |> Enum.flat_map(&elem(&1, 2))
+      |> Enum.uniq_by(& &1.id)
+      |> Enum.sort_by(& &1.id)
+
+    {Enum.map(found, fn {id, activities, _} -> {id, activities} end),
+     (fn ->
+        {t, r} = :timer.tc(fn -> outside |> Activity.classes(env) |> Enum.sort() end)
+        IO.puts(:stderr, "TIMING classes #{div(t, 1000)} ms")
+        r
+      end).()}
+  end
+
+  # The file of each class that has methods with a control flow and that
+  # no bean represents (see `SdmWebmap.Activity.class_file/2`): `c-` and
+  # a digest of its id.
+  defp class_files(by_id, full_links) do
+    beans = for %{type: "represents", to: to} <- full_links, into: MapSet.new(), do: to
+
+    for {_, %{type: "method", parent: parent, attributes: attributes}} <- by_id,
+        is_binary(parent) and is_map(Map.get(attributes, "control_flow")),
+        not MapSet.member?(beans, parent),
+        match?(%{type: "class"}, by_id[parent]),
+        uniq: true,
+        into: %{},
+        do: {parent, "c-" <> binary_part(SdmSpec.Id.digest(parent), 0, 20)}
   end
 
   defp activities(items, own, env, ctx) do

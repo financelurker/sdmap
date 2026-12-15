@@ -233,11 +233,31 @@ defmodule SdmWebmap.BrowserFixturesTest do
           ],
           do: {fixture_bean(artifact, c, stereotype), c}
 
+    # Audit is no bean: operation02() calls its log(), which sends to the
+    # Kafka topic audit through send(). The effect is further in.
+    audit_class = fixture_class(package, "Audit", [])
+
+    audit_log =
+      fixture_method(audit_class, "log()", "public", %{
+        "control_flow" => flow([call_node("com.clinic.Audit#send()", 51)])
+      })
+
+    audit_send = fixture_method(audit_class, "send()", "public")
+
+    topic =
+      Element.new("channel", "app", "kafka - audit",
+        name: "audit",
+        parent: artifact.id,
+        attributes: %{
+          "contract" => SdmSpec.Contract.attribute("message", "kafka", nil, "audit")
+        }
+      )
+
     ops =
       for i <- 1..22 do
         name = "operation#{String.pad_leading("#{i}", 2, "0")}()"
-        extra = if i == 1, do: %{"control_flow" => long_flow(owners)}, else: %{}
-        fixture_method(clinic, name, "public", extra)
+
+        fixture_method(clinic, name, "public", operation_extra(i, owners))
       end
 
     import =
@@ -301,6 +321,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
         fixture_calls(helper, [hd(pet_methods), hd(owner_accessors)]) ++
         Enum.flat_map(ops, &fixture_calls(&1, [hd(owner_methods), Enum.at(pet_methods, 1)])) ++
         fixture_calls(handler, [import]) ++
+        fixture_calls(Enum.at(ops, 1), [audit_log]) ++
+        fixture_calls(audit_log, [audit_send]) ++
         [
           Link.new("calls", handler.id, notify.id, %{"order" => 1, "dispatch" => true}),
           Link.new("calls", handler.id, audit.id, %{"order" => 2, "dispatch" => true}),
@@ -308,14 +330,15 @@ defmodule SdmWebmap.BrowserFixturesTest do
           Link.new("overrides", log_notify.id, notify.id)
         ] ++
         [
+          Link.new("publishes", audit_send.id, topic.id),
           Link.new("exposes", handler.id, endpoint.id),
           Link.new("reads", Enum.at(owner_methods, 1).id, table.id)
         ] ++
         for({b, c} <- beans_of ++ notifier_beans, do: Link.new("represents", b.id, c.id))
 
     elements =
-      [artifact, package, endpoint, table, import, helper, lambda, handler] ++
-        [clinic, owners, pets, settings, owner, controller] ++
+      [artifact, package, endpoint, table, topic, import, helper, lambda, handler] ++
+        [clinic, owners, pets, settings, owner, controller, audit_class, audit_log, audit_send] ++
         Enum.map(beans_of, &elem(&1, 0)) ++
         [notifier, auditor, mail, log, notify, audit, mail_notify, log_notify] ++
         Enum.map(notifier_beans, &elem(&1, 0)) ++
@@ -323,6 +346,14 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
     {elements, Enum.uniq_by(links, &Link.sort_key/1)}
   end
+
+  # operation01() has a long control flow, operation02() calls Audit#log().
+  defp operation_extra(1, owners), do: %{"control_flow" => long_flow(owners)}
+
+  defp operation_extra(2, _owners),
+    do: %{"control_flow" => flow([call_node("com.clinic.Audit#log()", 50)])}
+
+  defp operation_extra(_i, _owners), do: %{}
 
   # The control flow of importOwners(): a helper, a getter, a loop over
   # calls of another bean, an own behaviour, the JDK and a setter in a
@@ -426,6 +457,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
       %{"kind" => "decision", "condition" => "found()", "line" => 41}
     ])
   end
+
+  defp call_node(method, line), do: %{"kind" => "call", "method" => method, "line" => line}
 
   # A flow from an initial node through `nodes` to a final node; a
   # decision's "false" path leads past the node after it.
