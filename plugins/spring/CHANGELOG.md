@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Spring gRPC (`SdmSpring.Grpc`): `@GrpcService` classes and other beans
+  that implement a gRPC service `expose` its methods (`operation`,
+  technology `grpc`) in the namespace of `spring.application.name`;
+  calls of stubs that `@ImportGrpcClients` imports, or that a class
+  builds on a channel from `GrpcChannelFactory.createChannel` (heuristic),
+  `request` them in the namespace of the channel's configured target,
+  per profile. The analyzer runs after `grpc_java` and builds on its
+  enrichments; a method that `grpc_java` already linked gets no second
+  link, and services of grpc-spring and LogNet are left to their own
+  analyzers. `@GrpcService` counts as `@Service`.
+
 ### Changed
 
 - Spring Data and Spring JDBC (`SdmSpring.Data`): repository methods

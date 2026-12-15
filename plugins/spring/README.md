@@ -26,6 +26,7 @@ What it finds:
 | `channel` (technology `kafka`, `amqp` or `jms`), `listens` | `@KafkaListener` (`topics`), `@RabbitListener` (`queues`), `@JmsListener` (`destination`) on methods, or on classes with `@KafkaHandler`/`@RabbitHandler` methods; names as written |
 | `operation` (technology `http`, namespace: the service if it is a plain name), `requests` | Methods of `@FeignClient` interfaces with Spring MVC mappings; service from `name`, `value` or `url`, paths from `path`, the interface's `@RequestMapping` and the method |
 | `reads`, `writes` (to `dataset`), `requests` (to `operation`, technology `sql`) | Spring Data repositories (entity from `generic_interfaces`, table from the `jpa` analyzer's `maps` link): derived query methods (`find…`/`count…`/`exists…` read, `save…`/`delete…` write), `@Query` (JPQL entity names or native table names; `@Modifying` writes), `@Procedure`, and calls of inherited methods (`save`, `findById` …) from the calling method; `SimpleJdbcCall.withFunctionName`/`withProcedureName`; SQL constants of `JdbcTemplate`, `NamedParameterJdbcTemplate` and `JdbcClient` (heuristic, `heuristic: true`). Links go to tables of the map (from `flyway`, `jpa` or `schema.sql`); a routine the map does not know gets an `operation` |
+| `operation` (technology `grpc`), `exposes`, `requests` | [Spring gRPC](https://docs.spring.io/spring-grpc/reference/) (also in Spring Boot 4), on top of what the `grpc_java` analyzer records: methods of `@GrpcService` classes and of other beans that implement a gRPC service `expose` it, in the namespace `spring.application.name`. Calls of stubs that `@ImportGrpcClients` imports (`types`, `value`, `basePackages`, `basePackageClasses`, or the package of the annotated class) on its `target` channel (default `default`) and of stubs that a class builds on `GrpcChannelFactory.createChannel("name")` (heuristic) `request` it; the namespace is the host of `spring.grpc.client.channel.<name>.target` (or `spring.grpc.client.channels.<name>.address`), per profile. A method that `grpc_java` already linked to the same gRPC method, and classes of grpc-spring (`net.devh`) or LogNet, get no link here |
 | `trigger` (technology `schedule`, one per schedule), `handles` | `@Scheduled` and `@Schedules` |
 | `resource_file` | All other files below the classpath root; in a WAR also the files outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`, keyed by `/` and their path in the WAR |
 | `component`, `represents` | Each class with a stereotype (a bean; custom stereotype annotations excepted): a component with `framework` `spring` and its `stereotypes`, which represents the class. In a view with shadowing, the bean stands for its class (see the spec's "Representation and views") |
@@ -38,7 +39,8 @@ stereotypes) count as that annotation. Of Spring's own composed
 annotations, `@AutoConfiguration`, `@SpringBootConfiguration` and
 `@TestConfiguration` count as `@Configuration`; `@Named` (JSR-330, `jakarta`
 and `javax`), `@ManagedBean` (JSR-250), `@JsonComponent`,
-`@JacksonComponent` and `@TestComponent` count as `@Component`.
+`@JacksonComponent` and `@TestComponent` count as `@Component`; Spring
+gRPC's `@GrpcService` counts as `@Service`.
 
 On the artifact, the attribute `spring` counts the bundled Spring
 libraries and the Spring classes. Only the artifact's own classes are
@@ -74,6 +76,9 @@ keep it from running:
 ```json
 {"analyzers": [{"type": "spring", "enabled": false}]}
 ```
+
+It runs after `flyway`, `jpa` and `grpc_java`, if they run, and uses
+their results.
 
 The analyzer accepts the options `max_entries`, `max_entry_size`,
 `max_total_size` and `max_ratio`, as the `jar` analyzer does.

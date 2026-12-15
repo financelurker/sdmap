@@ -12,12 +12,23 @@ defmodule SdmGrpcJava.TestHelper do
   @app Path.expand("../../jar/test/fixtures/grpc-app/grpc-app.jar", __DIR__)
   @app_golden Path.expand("../../jar/test/golden/grpc-app.jsonl", __DIR__)
 
+  @spring Path.expand("../../jar/test/fixtures/spring-grpc-app/spring-grpc-app.jar", __DIR__)
+  @spring_golden Path.expand("../../jar/test/golden/spring-grpc-app.jsonl", __DIR__)
+
   @doc "The gRPC app: plain grpc-java services and clients."
   def app, do: File.read!(@app)
 
+  @doc "The Spring gRPC app: services and clients set up by Spring gRPC, and a plain server."
+  def spring_app, do: File.read!(@spring)
+
   @doc "What the jar analyzer finds in the gRPC app."
-  def app_elements do
-    for line <- String.split(File.read!(@app_golden), "\n", trim: true),
+  def app_elements, do: golden_elements(@app_golden)
+
+  @doc "What the jar analyzer finds in the Spring gRPC app."
+  def spring_elements, do: golden_elements(@spring_golden)
+
+  defp golden_elements(path) do
+    for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "key") do
       %SdmSdk.Element{
