@@ -261,7 +261,8 @@ defmodule SdmWebmap.Uml do
       calls: ctx.calls,
       links: ctx.links,
       files: activity_files(boxes, ctx),
-      contracts: Activity.contracts(full_links, ctx.by_id)
+      contracts: Activity.contracts(full_links, ctx.by_id),
+      implementations: SdmUml.Sequence.implementations(Map.values(ctx.by_id), full_links)
     }
 
     for {%Box{behaviours: %{items: items}} = box, _} <- boxes,

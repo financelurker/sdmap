@@ -159,6 +159,7 @@
         "class": {"$ref": "#/$defs/text"},
         "field": {"$ref": "#/$defs/text"},
         "lambda": {"const": true},
+        "dispatch": {"const": true},
         "condition": {"$ref": "#/$defs/text"},
         "computed": {"const": true},
         "line": {"type": "integer", "minimum": 0, "maximum": 65535}

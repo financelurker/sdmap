@@ -502,27 +502,23 @@ defmodule SdmJar.Analyzer do
 
     class_elements = Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages)})
 
+    {resolved, method_calls} = resolve_calls(classes, hierarchy)
+
     method_elements =
       for class <- classes, method <- class.methods, into: %{} do
-        {{class.name, method.name, method.descriptor},
-         method_element(source, class, method, class_elements)}
+        own = {class.name, method.name, method.descriptor}
+        flow = resolve_flow(method.control_flow, resolved, method_calls[own])
+        {own, method_element(source, class, %{method | control_flow: flow}, class_elements)}
       end
-
-    resolved =
-      for class <- classes,
-          method <- class.methods,
-          {ref, _kind} <- method.invocations,
-          uniq: true,
-          into: %{},
-          do: {ref, Hierarchy.resolve(hierarchy, ref)}
 
     # Ranked by first occurrence in the caller's code: `order` is 0, 1, 2,
     # … over the caller's calls links.
     calls =
       for class <- classes,
           method <- class.methods,
-          from = method_elements[{class.name, method.name, method.descriptor}],
-          {{target, dispatch?}, rank} <- method_calls(class.name, method, resolved, hierarchy),
+          own = {class.name, method.name, method.descriptor},
+          from = method_elements[own],
+          {{target, dispatch?}, rank} <- method_calls[own],
           to = method_elements[target],
           to != nil,
           do: Link.new("calls", from.id, to.id, call_attributes(rank, dispatch?))
@@ -549,6 +545,26 @@ defmodule SdmJar.Analyzer do
     {elements, Enum.uniq(calls ++ overrides ++ references), warnings}
   end
 
+  # What each call resolves to, and the calls of each method (see
+  # method_calls/4), by method.
+  defp resolve_calls(classes, hierarchy) do
+    resolved =
+      for class <- classes,
+          method <- class.methods,
+          {ref, _kind} <- method.invocations,
+          uniq: true,
+          into: %{},
+          do: {ref, Hierarchy.resolve(hierarchy, ref)}
+
+    method_calls =
+      for class <- classes, method <- class.methods, into: %{} do
+        {{class.name, method.name, method.descriptor},
+         method_calls(class.name, method, resolved, hierarchy)}
+      end
+
+    {resolved, method_calls}
+  end
+
   # The methods a method calls, resolved, each with whether the call may be
   # dispatched to an overriding method, in the order of first occurrence.
   defp method_calls(class, method, resolved, hierarchy) do
@@ -569,6 +585,36 @@ defmodule SdmJar.Analyzer do
     end)
     |> Enum.with_index()
   end
+
+  # The control flow with each call naming the method it resolves to, as
+  # its calls link does, and `dispatch: true` where that link has it.
+  defp resolve_flow(%{"nodes" => nodes} = flow, resolved, calls) do
+    dispatched = for {{target, true}, _rank} <- calls, into: MapSet.new(), do: method_key(target)
+    %{flow | "nodes" => Enum.map(nodes, &resolve_node(&1, resolved, dispatched))}
+  end
+
+  defp resolve_flow(flow, _resolved, _calls), do: flow
+
+  defp resolve_node(%{"kind" => "call", "method" => key} = node, resolved, dispatched) do
+    target =
+      with [class, rest] <- String.split(key, "#", parts: 2),
+           [name, args] <- String.split(rest, "(", parts: 2),
+           {:ok, target} <- Map.get(resolved, {class, name, "(" <> args}) do
+        method_key(target)
+      else
+        _ -> key
+      end
+
+    node = Map.put(node, "method", target)
+
+    if not Map.has_key?(node, "lambda") and MapSet.member?(dispatched, target),
+      do: Map.put(node, "dispatch", true),
+      else: node
+  end
+
+  defp resolve_node(node, _resolved, _dispatched), do: node
+
+  defp method_key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"
 
   defp via_attributes([]), do: %{}
   defp via_attributes(classes), do: %{"via" => classes}

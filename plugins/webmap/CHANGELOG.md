@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activities follow a call through an interface or an overridable
+  method to its implementations: with several, the call becomes a
+  decision with one branch per implementation, guarded by its class, each
+  an action or step that opens like any other; with one, a call of it.
 - `sdm diagnose map` starts the browser without background throttling and
   input flood protection, and reports an input event that is not
   acknowledged within 15 s as a timeout of the run instead of waiting.
