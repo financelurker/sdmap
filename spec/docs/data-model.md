@@ -84,6 +84,7 @@ leads in a circle.
 | `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule | `artifact` |
 | `db_routine` | A function or procedure stored in a database, as code: it `exposes` the `operation` through which it is called and `reads` and `writes` the tables its body uses | `artifact` |
 | `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
+| `data_type` | A data structure that an interface description defines, such as a Protocol Buffers message or enum (later also an OpenAPI or JSON schema); it [represents](#representation-and-views) the code generated for it, and contracts [carry](#links) it | `artifact` |
 
 The attributes of each type are specified together with the first analyzer
 that produces them; see [Attributes of Java elements](#attributes-of-java-elements)
@@ -267,12 +268,32 @@ The type is not tied to one framework: analyzers for other frameworks
 (for example CDI or Micronaut) use it as well, with their own
 `framework` and stereotypes.
 
+#### Setup
+
+The code that builds what the application runs on (servers, channels,
+clients, data sources, interceptors) is gathered in one place per
+artifact, so that a viewer can show it apart from the code that uses it:
+
+| Component | Key | Attributes |
+|---|---|---|
+| The setup of the artifact | `setup` | `framework: "sdm"`; layer `setup`; its `parent` is the artifact |
+| The setup of one technology | `setup <technology>`, such as `setup grpc` | `framework: "sdm"`, `setup`: `technology`; layer `setup`; its `parent` is the setup of the artifact |
+| A thing that the setup builds | defined by the analyzer that finds it | `framework` (the analyzer's type), `setup`: `kind` (such as `server`, `channel`, `stub`, `interceptor`; the technology defines the kinds) and what configures it, as the technology defines; layer `setup`; its `parent` is the setup of its technology. It `represents` the methods that build it, or, for a class that only builds it (such as an interceptor), that class |
+
+Any analyzer that finds such a thing creates the setup components it needs
+if the map does not have them yet; their keys are fixed, so every analyzer
+arrives at the same ids. A thing of the setup represents **methods**, not
+their class, when the class also does other work (such as a Spring
+`@Configuration` class with several `@Bean` methods): the methods' own
+representer shadows them, and the class's representer keeps the rest (see
+[Representation and views](#representation-and-views), rule 2).
+
 ### Layers
 
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources`, `libraries`, `messaging`, `clients` and `jpa`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc` and `setup`. Other names MAY be used by plugins.
 
 ### Bundled elements
 
@@ -313,6 +334,8 @@ these.
 | `overrides` | method → method it overrides or implements (see [Overriding](#overriding)) |
 | `maps` | `class` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization) |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
+| `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); structural, not a realization |
+| `intercepts` | `component` → `component` whose calls it intercepts, such as a gRPC server interceptor → a gRPC service, or a client interceptor → a channel; attributes `global: true` if it applies to all of them, and `order` if the code or configuration fixes its place among the interceptors (lower first) |
 
 There is at most one link of a type between two elements.
 
@@ -548,7 +571,11 @@ represent:
    abstraction wins, and a representer that is not in the view passes the
    element on to the representers above it.
 2. An element is shadowed if it, or its nearest ancestor that has a
-   shadower, has a shadower. It is then shadowed by that shadower.
+   shadower, has a shadower. It is then shadowed by that shadower. An
+   element's own shadower comes first: if a Spring bean represents a
+   class and a setup component represents one `@Bean` method of it, the
+   method is shadowed by the setup component and the class's other members
+   by the bean.
 3. Shadowed elements are not shown.
 4. A link with an end in a shadowed element is shown with that end moved to
    the shadowing element. A link whose ends then are the same element is

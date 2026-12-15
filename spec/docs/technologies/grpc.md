@@ -48,3 +48,50 @@ in one language and a server in another meet at the same contract.
 | `service` | The full service name, such as `helloworld.Greeter` |
 | `method` | The method name, such as `SayHello` |
 | `streaming` | `unary`, `server` (the server sends a stream), `client` (the client sends a stream) or `bidi` (both); left out if not known |
+
+## Abstractions
+
+These elements describe gRPC above the code, for viewers that show gRPC
+without the generated and wiring code. The analyzer that links a service
+or client (see the analyzers' "one source for each statement") creates
+them; elements that several analyzers need have fixed keys, so that each
+arrives at the same id and later ones link to it instead of creating it
+again.
+
+**Service.** A `component` with `framework: "grpc"`, stereotype
+`grpc_service`, layer `grpc` and the key `grpc <class name>` (not the class
+name, which a Spring bean of the class has). Its attribute `grpc` holds the
+`services` that the class implements, sorted. It `represents` the methods
+of the class that implement gRPC methods, so a bean or the class keeps the
+rest.
+
+**Setup.** The [setup](../data-model.md#setup) of the technology `grpc`
+(`setup grpc`) holds what the code or a framework builds, each a
+`component` with `setup.kind`:
+
+| Kind | What | `setup` members besides `kind` |
+|---|---|---|
+| `server` | A gRPC server | `port` (as configured, possibly a placeholder's default), `side: "server"` |
+| `channel` | A channel to a target | `name` (the framework's channel or client name, if any), `target` (as configured), `namespace` (by `grpc_namespace`) |
+| `stub` | A stub bean built on a channel | `stub` (the stub class) |
+| `interceptor` | A server or client interceptor | `side` (`server` or `client`) |
+| `descriptors` | The generated descriptor classes (`…Proto`) of the artifact | none |
+
+Configuration values carry `resolved_from` as contracts do. Interceptors
+link with `intercepts` to the services or channels they apply to.
+
+**Messages.** Each message and enum of a `.proto` file is a `data_type`
+with layer `grpc` and the key `grpc <full name>`, such as
+`grpc helloworld.HelloRequest`. Its attribute `grpc` holds `kind`
+(`message` or `enum`), `name` (the full name), `file` (the `.proto` file)
+and, for a message, `fields`, each with `name`, `number`, `type` (a scalar
+type such as `string`, or the full name of a message or enum), `label`
+(`optional`, `repeated` or `map`) and, for a map, `key_type`; for an enum,
+`values`, each with `name` and `number`. Fields and values keep the order
+of the `.proto` file. The `data_type` represents the classes generated for
+it (in Java the message class with its builder, and its `…OrBuilder`
+interface when that is a class of its own). Each gRPC `operation` has a
+`carries` link to its request message (`role: "request"`) and to its
+response message (`role: "response"`). The names come from the descriptor
+that the generated code holds, never from class names.
+
