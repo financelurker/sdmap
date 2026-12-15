@@ -33,7 +33,13 @@ The [setup](../../spec/docs/data-model.md#setup) of gRPC holds what
 grpc-spring builds, with the configuration without a profile: the
 `server`, with the `port` of `grpc.server.port` (default 9090), and a
 `channel` per client name, with its address as `target` and its
-`namespace`.
+`namespace`. It also holds an `interceptor` (with `side`) for each class
+or bean method annotated `@GrpcGlobalServerInterceptor` or
+`@GrpcGlobalClientInterceptor`, linked with `intercepts` (`global: true`)
+to every service or client channel, and for each class that
+`@GrpcService(interceptors = …)` or `@GrpcClient(interceptors = …)` names,
+linked to that service or channel; `order` comes from `@Order`.
+Interceptors named by bean (`interceptorNames`) are not resolved.
 
 Placeholders in the configuration are resolved per profile; each distinct
 namespace gets its own operation, whose `resolved_from` names the keys it

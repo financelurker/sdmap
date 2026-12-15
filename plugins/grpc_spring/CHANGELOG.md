@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Interceptors that grpc-spring applies: an `interceptor` in the setup of
+  gRPC for each class or bean method annotated
+  `@GrpcGlobalServerInterceptor` or `@GrpcGlobalClientInterceptor`
+  (linked with `intercepts`, `global: true`, to every service or client
+  channel) and for each class that `@GrpcService(interceptors = …)` or
+  `@GrpcClient(interceptors = …)` names (linked to that service or
+  channel), with the `order` of its `@Order`. `interceptorNames` is not
+  resolved.
 - A gRPC service `component` (`framework: "grpc"`, stereotype
   `grpc_service`) for each class with methods that grpc-spring registers; it represents
   the class's bean (or the class), so the gRPC level shows one box per

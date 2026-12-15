@@ -6,6 +6,7 @@ package org.sdm.grpc.app;
 import com.example.orders.api.GetOrderRequest;
 import com.example.orders.api.OrderServiceGrpc;
 import com.example.orders.api.PlaceOrderRequest;
+import io.grpc.ClientInterceptors;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 
@@ -16,7 +17,7 @@ public class OrderClient {
     public OrderClient() {
         ManagedChannel channel =
                 ManagedChannelBuilder.forTarget("dns:///Orders.Shop.svc:8443").usePlaintext().build();
-        this.stub = OrderServiceGrpc.newBlockingStub(channel);
+        this.stub = OrderServiceGrpc.newBlockingStub(ClientInterceptors.intercept(channel, new TracingInterceptor()));
     }
 
     public String place(String item) {

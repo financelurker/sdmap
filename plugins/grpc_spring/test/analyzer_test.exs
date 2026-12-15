@@ -40,7 +40,7 @@ defmodule SdmGrpcSpring.AnalyzerTest do
     by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
 
     c.links
-    |> Enum.reject(&(&1.type == "represents"))
+    |> Enum.reject(&(&1.type in ["represents", "intercepts"]))
     |> Enum.map(fn l ->
       [class, method] = String.split(by_id[l.from].key, "#")
       short = class |> String.split(".") |> List.last()
@@ -146,6 +146,7 @@ defmodule SdmGrpcSpring.AnalyzerTest do
     setup =
       for e <- c.elements,
           e.attributes["framework"] == "grpc_spring",
+          e.attributes["setup"]["kind"] != "interceptor",
           into: %{},
           do: {e.key, {e.attributes["setup"], e.attributes["resolved_from"]}}
 
@@ -260,5 +261,47 @@ defmodule SdmGrpcSpring.AnalyzerTest do
           ) do
       assert canonical(analyze(%{input | elements: elements, links: links})) == expected
     end
+  end
+
+  test "interceptors apply globally by annotation or to the services and clients that name them" do
+    input = input()
+    c = analyze(input)
+    by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
+    short = fn id -> by_id[id].key |> String.split(".") |> List.last() end
+
+    interceptors =
+      for e <- c.elements,
+          e.attributes["setup"]["kind"] == "interceptor",
+          into: %{},
+          do: {e.name, e.attributes["setup"]["side"]}
+
+    assert interceptors == %{
+             "AuditInterceptor" => "server",
+             "LoggingInterceptor" => "server",
+             "RetryInterceptor" => "client",
+             "tracing" => "client"
+           }
+
+    intercepts =
+      for l <- c.links,
+          l.type == "intercepts",
+          do: {short.(l.from), by_id[l.to].key, l.attributes}
+
+    assert Enum.sort(intercepts) == [
+             {"AuditInterceptor", "grpc org.sdm.dgrpc.GreeterService", %{}},
+             {"InterceptorConfig#tracing()Lio/grpc/ClientInterceptor;",
+              "grpc_spring channel mirror-a", %{"global" => true}},
+             {"InterceptorConfig#tracing()Lio/grpc/ClientInterceptor;",
+              "grpc_spring channel mirror-b", %{"global" => true}},
+             {"InterceptorConfig#tracing()Lio/grpc/ClientInterceptor;",
+              "grpc_spring channel orders", %{"global" => true}},
+             {"InterceptorConfig#tracing()Lio/grpc/ClientInterceptor;",
+              "grpc_spring channel pricing", %{"global" => true}},
+             {"LoggingInterceptor", "grpc org.sdm.dgrpc.CollectorService",
+              %{"global" => true, "order" => 20}},
+             {"LoggingInterceptor", "grpc org.sdm.dgrpc.GreeterService",
+              %{"global" => true, "order" => 20}},
+             {"RetryInterceptor", "grpc_spring channel pricing", %{}}
+           ]
   end
 end

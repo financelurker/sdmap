@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Grpc.interceptor/5` and `interceptor_key/2`: an interceptor as a
+  setup thing (kind `interceptor`, `side`), and `intercepts/5`: its
+  `intercepts` link to a service or channel, with `global`, `order` and
+  `heuristic`. `channel_key/2` gives a channel's key, and
+  `representative/3` the bean of a class (or the class).
 - `SdmSdk.Grpc`: the gRPC service components that the specification
   defines (`services/4`, `service_key/1`), so that every analyzer that
   links gRPC services builds them the same way. A service component
