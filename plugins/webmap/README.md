@@ -74,7 +74,8 @@ content.
   setters); reading an injected bean only names whom a call goes to and is
   left out. Decisions show their condition, or "computed" with the source
   line where the condition is computed; protected regions have dashed
-  outlines and a zigzag edge to their handler; loops return in lanes
+  outlines and a zigzag edge down to their handler, which stands below
+  them, named by the exceptions it catches; loops return in lanes
   right of the whole. The page lays each activity out once, in layers, and
   keeps the layout; the same activity has the same layout in every
   browser. A lambda is an action of its own.

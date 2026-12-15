@@ -20,6 +20,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A method reference (`this::check`, `repo::save`, `String::trim`) is
   shown as a call of the method it names, an action that opens or a
   step, instead of a lambda without an activity.
+- Exception handlers in activities: a handler stands below the nodes it
+  protects, and its zigzag edge runs down to it like any other edge,
+  instead of the handler at the top and the edge round the right of the
+  whole. A protected region has one dashed outline round its nodes where
+  no other node lies among them, wider round the regions it holds. The
+  exceptions one handler catches in the same nodes (a multi-catch) are one
+  region, named `A | B`, and stand above the handler, left of its edge.
+- Activities are laid out without needless crossings and with more room:
+  an exception's edge leaves its node on the side of its handler; back
+  edges go round the side of their source, sorted so that they do not
+  cross; neighbours in a layer swap places where that removes crossings;
+  every edge turns at its own height in a gap, never on the outline of a
+  region, and gaps grow with the outlines and turns in them. Nodes, gaps
+  and lanes are wider, and the text of a node is centred.
+- The UML view in Firefox no longer stays in its moving state after the
+  camera rests, which ignored clicks on the picture until the next move.
+- The UML view no longer stalls for seconds after a jump deep into a large
+  component: frames more than 200 times as large as the drawn area (before:
+  2000 times) are cut to it.
+- The UML view no longer loses a box's name at some zoom levels: the
+  small name label stays until the box's own text is fully shown, so a
+  name once readable stays readable when zooming in further.
 
 ### Changed
 
@@ -187,15 +209,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shows the attributes of endpoints, configuration keys, tables, templates,
   jobs and files, and the `spring` attribute; draws links found by a
   heuristic dashed and marks them in the details panel.
-
-### Fixed
-
-- The UML view in Firefox no longer stays in its moving state after the
-  camera rests, which ignored clicks on the picture until the next move.
-
-- The UML view no longer stalls for seconds after a jump deep into a large
-  component: frames more than 200 times as large as the drawn area (before:
-  2000 times) are cut to it.
-- The UML view no longer loses a box's name at some zoom levels: the
-  small name label stays until the box's own text is fully shown, so a
-  name once readable stays readable when zooming in further.

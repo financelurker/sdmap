@@ -726,7 +726,8 @@ test.describe("behaviours activities", () => {
     expect(words).toContain("computed (line 18)");
     expect(words).toContain("List");
     expect(words).toContain("int");
-    expect(await page.locator(box + " > rect.act-region").count()).toBe(3);
+    // One outline round the three protected nodes.
+    expect(await page.locator(box + " > rect.act-region").count()).toBe(1);
     expect(await page.locator(box + " > polyline.act-exception").count()).toBe(1);
 
     // The layouts of both activities of the bean: nothing overlaps, and
@@ -746,6 +747,13 @@ test.describe("behaviours activities", () => {
       }
       for (const r of all) {
         expect(r[0] >= 0 && r[1] >= 0 && r[0] + r[2] <= lay.w + 1e-6 && r[1] + r[3] <= lay.h + 1e-6, key + " inside").toBe(true);
+      }
+      // A handler is below the nodes it protects: the exception's edge
+      // leaves the region downwards and ends below it.
+      for (const r of lay.regions) {
+        const bottom = Math.max(...r.boxes.map((b) => b[1] + b[3]));
+        expect(r.pts[0][1], key + " exception leaves the region").toBeCloseTo(bottom, 6);
+        expect(r.pts[r.pts.length - 1][1] > bottom, key + " handler below").toBe(true);
       }
     }
     if (process.env.SDM_UPDATE_GOLDEN) {
@@ -792,7 +800,10 @@ test.describe("behaviours zoom", () => {
     // query2() reads the table owners: it names it and opens nothing. A
     // click on it jumps to it, and Back returns into the room.
     expect(await texts(page, check + " > text.act-leaves")).toEqual(["→ owners (sql)"]);
+    // Near enough to the action that it fills half the screen, so that
+    // the frame of check() and its title stay drawn.
     await zoomToNode(page, check + " > rect.act-node.kind-action");
+    await zoomIn(page, 0.5);
     const inCheck = await page.evaluate(() => SDM_UML.room());
     expect(inCheck).not.toBe(null);
     const before = await page.evaluate(() => SDM_UML.stats().camera);
