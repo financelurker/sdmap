@@ -191,7 +191,15 @@ function selectableTargets(perKind) {
       if (f) add("box", [f.getBoundingClientRect()], (t) => within(f)(t), { h: e.__box.box.h });
     }
     if (e.__line && e.__line.member !== null && e.__line.member !== undefined) {
-      add("member", [e.getBoundingClientRect()], within(e), { h: e.__line.box.h, member: e.__line.member });
+      // A member of a box's text is clicked in the middle of its row: the
+      // glyphs of some fonts reach above it, into the row before.
+      let rects = [e.getBoundingClientRect()];
+      if (e.__line.row) {
+        const m = e.getScreenCTM(), y = Number(e.getAttribute("y")), fs = parseFloat(getComputedStyle(e).fontSize);
+        const top = new DOMPoint(0, y - 0.6 * fs).matrixTransform(m).y, bottom = new DOMPoint(0, y - 0.2 * fs).matrixTransform(m).y;
+        rects = [{ left: rects[0].left, right: rects[0].right, top: top, bottom: bottom }];
+      }
+      add("member", rects, within(e), { h: e.__line.box.h, member: e.__line.member });
     }
     if (e.__port) add("port", [e.getBoundingClientRect()], within(e), { any: true });
     if (e.__outline) {
@@ -218,6 +226,9 @@ async function expectSelectable(page, where) {
   const targets = await page.evaluate(selectableTargets, 4);
   for (const t of targets) {
     await page.mouse.click(t.x, t.y);
+    // The redraw of a click is painted before the next, as a person would
+    // see it before clicking again.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const what = where + ": " + t.kind + " at " + Math.round(t.x) + "," + Math.round(t.y);
     if (t.expected.any) {
       expect(await page.evaluate(() => SDM_UML.selection()), what).not.toBe(null);
