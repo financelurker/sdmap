@@ -115,11 +115,13 @@ defmodule SdmJavaArchive.Hierarchy do
   end
 
   @typedoc """
-  An overriding: the method, the method it overrides or implements, and
-  the classes through which it implements an interface method it inherits
-  (empty if it overrides directly).
+  An overriding: the method, the method it overrides or implements, the
+  classes through which it implements an interface method it inherits
+  (empty if it overrides directly), and whether it `:implements` the
+  method (one without code: abstract, or an interface method without a
+  default) or `:overrides` it (one with code).
   """
-  @type overriding :: {ref(), ref(), [String.t()]}
+  @type overriding :: {ref(), ref(), [String.t()], :overrides | :implements}
 
   @doc """
   Which method overrides or implements which, among the known classes,
@@ -139,6 +141,10 @@ defmodule SdmJavaArchive.Hierarchy do
   a super class: then that method implements the interface method
   **via** the class. Its `via` lists all such classes, sorted.
 
+  A method **implements** a method without code (abstract, or an
+  interface method without a default) and **overrides** one with code
+  (a concrete method or a default method).
+
       iex> classes = [
       ...>   %{name: "a.Api", kind: "interface", access: ["abstract"], super: "java.lang.Object",
       ...>     interfaces: [], methods: [%{name: "run", descriptor: "()V", access: ["public", "abstract"]}]},
@@ -146,7 +152,7 @@ defmodule SdmJavaArchive.Hierarchy do
       ...>     interfaces: ["a.Api"], methods: [%{name: "run", descriptor: "()V", access: ["public"]}]}
       ...> ]
       iex> SdmJavaArchive.Hierarchy.overrides(SdmJavaArchive.Hierarchy.new(classes))
-      [{{"a.Impl", "run", "()V"}, {"a.Api", "run", "()V"}, []}]
+      [{{"a.Impl", "run", "()V"}, {"a.Api", "run", "()V"}, [], :implements}]
   """
   @spec overrides(t()) :: [overriding()]
   def overrides(hierarchy) do
@@ -170,7 +176,13 @@ defmodule SdmJavaArchive.Hierarchy do
         {from, to, classes |> Enum.uniq() |> Enum.sort()}
       end)
 
-    Enum.sort(direct ++ via)
+    (direct ++ via)
+    |> Enum.map(fn {from, to, classes} -> {from, to, classes, kind(hierarchy, to)} end)
+    |> Enum.sort()
+  end
+
+  defp kind(hierarchy, ref) do
+    if "abstract" in hierarchy.methods[ref].access, do: :implements, else: :overrides
   end
 
   defp overrider?(method) do

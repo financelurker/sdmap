@@ -134,7 +134,7 @@ defmodule SdmJavaArchive.HierarchyTest do
   end
 
   defp overrides(classes) do
-    for {{fc, fm, _}, {tc, tm, _}, via} <- Hierarchy.overrides(Hierarchy.new(classes)),
+    for {{fc, fm, _}, {tc, tm, _}, via, _kind} <- Hierarchy.overrides(Hierarchy.new(classes)),
         do: {"#{fc}.#{fm}", "#{tc}.#{tm}", via}
   end
 
@@ -155,6 +155,35 @@ defmodule SdmJavaArchive.HierarchyTest do
              {"a.Bottom.m", "a.Sub.m", []},
              {"a.Bottom.m", "a.Top.m", []},
              {"a.Sub.m", "a.Api.m", []}
+           ]
+  end
+
+  test "a method implements a method without code and overrides one with code" do
+    classes = [
+      interface("a.Api", methods: [method("m", ["public", "abstract"]), method("d")]),
+      class("a.Abstract",
+        access: ["public", "abstract"],
+        methods: [method("a", ["public", "abstract"])]
+      ),
+      class("a.Base", methods: [method("c")]),
+      class("a.Impl",
+        super: "a.Base",
+        interfaces: ["a.Api"],
+        methods: [method("m"), method("d"), method("c")]
+      ),
+      class("a.Concrete", super: "a.Abstract", methods: [method("a")])
+    ]
+
+    kinds =
+      for {{fc, fm, _}, {tc, tm, _}, _via, kind} <- Hierarchy.overrides(Hierarchy.new(classes)),
+          do: {"#{fc}.#{fm}", "#{tc}.#{tm}", kind}
+
+    assert kinds == [
+             {"a.Concrete.a", "a.Abstract.a", :implements},
+             {"a.Impl.c", "a.Base.c", :overrides},
+             # A default method has code.
+             {"a.Impl.d", "a.Api.d", :overrides},
+             {"a.Impl.m", "a.Api.m", :implements}
            ]
   end
 

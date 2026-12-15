@@ -290,8 +290,8 @@ defmodule SdmCli.Diagram do
     calls = Enum.filter(out, &(&1.type == "calls"))
     uses = Enum.filter(out, &(&1.type in @uses))
 
-    # A dispatched call may reach every method that overrides the called
-    # one, directly or further down.
+    # A dispatched call may reach every method that overrides or
+    # implements the called one, directly or further down.
     overrides =
       for l <- calls,
           Map.get(l.attributes, "dispatch") == true,
@@ -327,11 +327,11 @@ defmodule SdmCli.Diagram do
     walk(queue, index, budgets, calls ++ overrides ++ uses ++ offers ++ acc)
   end
 
-  # The overrides links to `id`, directly or further down.
+  # The overrides and implements links to `id`, directly or further down.
   defp overriding(index, id, seen) do
     index
     |> Index.links(:in, id)
-    |> Enum.filter(&(&1.type == "overrides"))
+    |> Enum.filter(&(&1.type in ["overrides", "implements"]))
     |> Enum.reduce({seen, []}, fn l, {seen, acc} ->
       if MapSet.member?(seen, l.from) do
         {seen, [l | acc]}

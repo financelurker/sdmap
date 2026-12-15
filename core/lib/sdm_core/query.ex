@@ -240,8 +240,9 @@ defmodule SdmCore.Query do
   The chain of interactions from one element, as the specification's
   "Following a chain" describes it, depth first: from code, its `calls`
   (in their `order`, then by key), each followed, if the call is marked
-  `dispatch: true`, by the methods that override the called one, directly
-  or further down (following `overrides` links backwards, by key), and
+  `dispatch: true`, by the methods that override or implement the called
+  one, directly or further down (following `overrides` and `implements`
+  links backwards, by key), and
   then the contracts it realizes with role `out` (by link type and key); from a contract, the code that
   realizes a contract with the same contract id with role `in`, in this
   map (by link type and key). A `data` or `configuration` contract ends

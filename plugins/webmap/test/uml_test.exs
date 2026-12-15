@@ -422,7 +422,7 @@ defmodule SdmWebmap.UmlTest do
       Link.new("calls", run.id, go.id, %{"order" => 0, "dispatch" => true}),
       Link.new("calls", run.id, stop.id, %{"order" => 1, "dispatch" => true}),
       Link.new("calls", run.id, plain.id, %{"order" => 2, "dispatch" => true}),
-      Link.new("overrides", c_go.id, go.id)
+      Link.new("implements", c_go.id, go.id)
     ]
 
     files =

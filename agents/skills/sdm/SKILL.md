@@ -89,8 +89,8 @@ id12  via id12`; entries add the realizing methods).
   then the entries reached; report what you found and what the map cannot
   know (reflection, which implementation runs, code outside the artifact).
   A call of an interface method may reach any implementation: follow
-  `overrides` links (`--type overrides --direction in` on the interface
-  method) to them.
+  `implements` links (`--type implements --direction in` on the interface
+  method) to them, and `overrides` links for methods with code.
 
 Calls are between **methods**; a class itself has no `calls`. Query its
 methods (`find Class# --type method`) for call graphs.

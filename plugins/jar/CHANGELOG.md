@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A method that implements a method without code (an abstract or
+  interface method) is linked to it by `implements` instead of
+  `overrides`; `overrides` now stands only for methods with code.
 - The ZIP reader, class file parser and properties reader moved to the
   library `sdm_java_archive` (`libs/java_archive`), so that framework
   plugins can use them. `SdmJar.Zip`, `SdmJar.ClassFile`,
