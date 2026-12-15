@@ -185,11 +185,23 @@ defmodule SdmUml.Sequence do
 
   @doc """
   The entry points of the map, sorted by the name and id of the entry
-  element, then the id of the method.
+  element, then the id of the method. Only the map's exposed contracts
+  are entries (see `SdmSpec.Contract.exposed/2`): the public Java API only
+  if the map has no other contracts.
   """
   @spec entry_points([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: [entry()]
   def entry_points(elements, links) do
-    by_id = Map.new(elements, &{&1.id, &1})
+    exposed =
+      elements
+      |> Enum.filter(&(&1.type in ~w(operation channel trigger)))
+      |> SdmSpec.Contract.exposed(&get_in(&1.attributes, ["contract", "technology"]))
+      |> MapSet.new(& &1.id)
+
+    by_id =
+      for e <- elements,
+          MapSet.member?(exposed, e.id) or e.type == "method",
+          into: %{},
+          do: {e.id, e}
 
     for l <- links,
         {element_id, method_id} <- entry_ends(l),

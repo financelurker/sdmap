@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The technology `java`: the public API of Java code, as `operation`
+  contracts with the address `class#method(descriptor)`, the namespace
+  `group:artifact`, and the attribute `java` (`class`, `method`,
+  `descriptor`, `access`, `static`, `deprecated`, `exported`). A map's
+  exposed contracts are those of other technologies, or its `java`
+  contracts if it has no others (`SdmSpec.Contract.exposed/2`), so that
+  an application lists its endpoints and a library its API.
+  `SdmSpec.Contract.java_address/3` gives the canonical address.
 - A `call` node of a `control_flow` names the method the call resolves to,
   as the `calls` link does, and may carry `dispatch: true` like that link.
 - "Following a chain" goes on from a `calls` link with `dispatch: true` to

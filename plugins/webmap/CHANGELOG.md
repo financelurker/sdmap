@@ -109,6 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The map view shows a library's public Java API in an area Java API,
+  grouped by class; a map that exposes endpoints, channels or jobs leaves
+  its `java` contracts out.
 - Zooming into calls in activities: a large enough action shows the
   activity of the method it calls, a lambda that of its body, an internal
   step its calls one by one with the activities of the bean's helpers

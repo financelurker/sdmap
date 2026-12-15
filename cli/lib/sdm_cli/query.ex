@@ -9,7 +9,7 @@ defmodule SdmCli.Query do
       sdm query find TERM [--type T]... [--limit N]
       sdm query show ELEMENT
       sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
-      sdm query entries [--type T]... [--limit N]
+      sdm query entries [--type T]... [--technology T]... [--exported] [--limit N]
       sdm query chain ELEMENT [--depth N] [--limit N]
 
   and for all of them `[--format text|json] [--config FILE]`.
@@ -52,6 +52,8 @@ defmodule SdmCli.Query do
       format: :string,
       limit: :integer,
       type: [:string, :keep],
+      technology: [:string, :keep],
+      exported: :boolean,
       direction: :string,
       depth: :integer
     ]
@@ -78,6 +80,8 @@ defmodule SdmCli.Query do
          limit: Keyword.get(opts, :limit, 50),
          depth: Keyword.get(opts, :depth, default_depth(command)),
          types: opts |> Keyword.get_values(:type) |> Enum.sort() |> Enum.uniq(),
+         technologies: opts |> Keyword.get_values(:technology) |> Enum.sort() |> Enum.uniq(),
+         exported: Keyword.get(opts, :exported, false),
          config: Keyword.get(opts, :config, "sdm.json")
        }}
     end
@@ -99,11 +103,11 @@ defmodule SdmCli.Query do
   defp command(_), do: {:error, "query needs one of: #{Enum.join(@commands, ", ")}"}
 
   @only %{
-    "show" => [:limit, :type, :direction, :depth],
-    "find" => [:direction, :depth],
+    "show" => [:limit, :type, :direction, :depth, :technology, :exported],
+    "find" => [:direction, :depth, :technology, :exported],
     "entries" => [:direction, :depth],
-    "links" => [],
-    "chain" => [:type, :direction]
+    "links" => [:technology, :exported],
+    "chain" => [:type, :direction, :technology, :exported]
   }
 
   defp allowed(command, opts) do
@@ -209,6 +213,10 @@ defmodule SdmCli.Query do
         {0, render(query.format, query, found.map, results, total, found.stale),
          stale_warning(found.stale)}
 
+      {:ok, results, total, note} ->
+        {0, render(query.format, query, found.map, results, total, found.stale),
+         [stale_warning(found.stale), note]}
+
       {:error, {:not_found, ref}} ->
         {2, [], "error: no element #{text(ref)} in the map [unknown_element]\n"}
 
@@ -246,8 +254,13 @@ defmodule SdmCli.Query do
   end
 
   defp answer(%{command: "entries"} = q, elements, links) do
-    page = Query.entries(elements, links, q.types, q.limit)
-    {:ok, page.items, page.total}
+    page =
+      Query.entries(elements, links, q.types, q.limit,
+        technologies: q.technologies,
+        exported: q.exported
+      )
+
+    {:ok, page.items, page.total, fallback_note(page.fallback)}
   end
 
   defp answer(%{command: "chain"} = q, elements, links) do
@@ -255,6 +268,15 @@ defmodule SdmCli.Query do
            Query.chain(elements, links, q.arg, depth: q.depth, limit: q.limit),
          do: {:ok, page.items, page.total}
   end
+
+  # The note when entries fall back to the Java API (see
+  # SdmCore.Query.entries/5).
+  defp fallback_note(false), do: []
+
+  defp fallback_note(true),
+    do:
+      "note: the map exposes no endpoints, channels or triggers; listing its public Java " <>
+        "API, as of a library (--technology selects contracts) [java_api]\n"
 
   ## JSON
 
@@ -296,7 +318,12 @@ defmodule SdmCli.Query do
           %{"element" => q.arg}
 
         "entries" ->
-          %{"types" => q.types, "limit" => q.limit}
+          %{
+            "types" => q.types,
+            "technologies" => q.technologies,
+            "exported" => q.exported,
+            "limit" => q.limit
+          }
 
         "chain" ->
           %{"element" => q.arg, "limit" => q.limit, "depth" => q.depth}

@@ -346,15 +346,12 @@ defmodule SdmCore.Query.Scan do
   end
 
   @doc """
-  The contracts of the system that behaviour runs through: the operations
-  it serves or requests (such as HTTP endpoints), the channels it listens
-  on or sends to, and the triggers that start it (such as schedules), each
-  with the methods that realize it (sorted by key and id).
-  Entries are sorted by type, key and id. `types` keeps only these types.
+  All contracts of the system that behaviour runs through, each with the
+  methods that realize it (see `SdmCore.Query.entries/5`), sorted by type,
+  key and id.
   """
-  @spec entries([Element.t()], [Link.t()], [String.t()], pos_integer()) ::
-          page(%{element: Element.t(), methods: [Element.t()]})
-  def entries(elements, links, types, limit) do
+  @spec entries([Element.t()], [Link.t()]) :: [%{element: Element.t(), methods: [Element.t()]}]
+  def entries(elements, links) do
     by_id = Map.new(elements, &{&1.id, &1})
 
     methods =
@@ -368,10 +365,8 @@ defmodule SdmCore.Query.Scan do
 
     elements
     |> Enum.filter(&(&1.type in @entry_types))
-    |> of_types(types)
     |> Enum.sort_by(&{&1.type, &1.key, &1.id})
     |> Enum.map(&%{element: &1, methods: methods |> Map.get(&1.id, []) |> sort() |> Enum.uniq()})
-    |> page(limit)
   end
 
   defp of_types(elements, []), do: elements

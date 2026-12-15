@@ -145,6 +145,38 @@ defmodule SdmSpec.Contract do
     String.upcase(method) <> " " <> http_path(path)
   end
 
+  @doc """
+  The canonical address of a method in a Java API (technology `java`): the
+  class with dots, `#`, the method name (`<init>` for a constructor) and
+  its descriptor.
+
+      iex> SdmSpec.Contract.java_address("com/example/Owners", "find", "(Ljava/lang/String;)V")
+      "com.example.Owners#find(Ljava/lang/String;)V"
+  """
+  @spec java_address(String.t(), String.t(), String.t()) :: String.t()
+  def java_address(class, method, descriptor)
+      when is_binary(class) and is_binary(method) and is_binary(descriptor),
+      do: String.replace(class, "/", ".") <> "#" <> method <> descriptor
+
+  @doc """
+  The exposed ones of a map's entry contracts (`operation`, `channel`,
+  `trigger`), as the technology `java` defines them: those of technologies
+  other than `java`, or, if there are none, the `java` ones. The order is
+  kept. `technology` gives the technology of an item.
+
+      iex> SdmSpec.Contract.exposed(["java", "http"], & &1)
+      ["http"]
+      iex> SdmSpec.Contract.exposed(["java"], & &1)
+      ["java"]
+  """
+  @spec exposed([item], (item -> String.t() | nil)) :: [item] when item: term()
+  def exposed(items, technology) do
+    case Enum.reject(items, &(technology.(&1) == "java")) do
+      [] -> items
+      others -> others
+    end
+  end
+
   @doc "The canonical path of `http_address/2`."
   @spec http_path(String.t()) :: String.t()
   def http_path(path) when is_binary(path) do

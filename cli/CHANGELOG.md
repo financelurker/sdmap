@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm query entries` leaves out the public Java API unless the map
+  exposes nothing else, as a library, and then says so on standard error
+  (`[java_api]`). `--technology T` lists the contracts of the named
+  technologies, `java` included; `--exported` keeps only Java API in
+  packages that the module exports. The JSON query has `technologies`
+  and `exported`.
 - `sdm map-server start|stop|restart|status`: keeps the map in memory, so
   that `sdm query` and `sdm diagram sequence` for the same configuration
   answer in milliseconds; on a map of 253,539 elements, 7 to 60 ms for

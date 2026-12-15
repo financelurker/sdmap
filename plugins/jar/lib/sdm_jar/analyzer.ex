@@ -30,6 +30,14 @@ defmodule SdmJar.Analyzer do
       interface method with a method it inherits (see
       `SdmJavaArchive.Hierarchy.overrides/1`); and `references` links
       between its own classes
+    * its public API, as the technology `java` of the specification defines
+      it: an `operation` for each `public` or `protected` method and
+      constructor of a public class, with an `exposes` link from the
+      method. The attribute `java` says whether it is `protected`,
+      `static`, `deprecated` and, if the artifact has a module descriptor,
+      `exported`. Every artifact gets its API, also an application; which
+      contracts a map exposes, queries and outputs decide (see
+      `SdmSpec.Contract.exposed/2`)
 
   A call names a class, but the method may be declared in a super class or,
   as a default method, in a super interface: it is resolved as the JVM
@@ -65,6 +73,7 @@ defmodule SdmJar.Analyzer do
 
   alias SdmJavaArchive.{ClassFile, Descriptor, Hierarchy, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmSpec.Contract
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
 
@@ -193,6 +202,7 @@ defmodule SdmJar.Analyzer do
     layout = layout(jar.entries)
     {classes_prefix, lib_prefixes} = prefixes(layout)
     {coordinates, coord_warnings} = own_coordinates(jar, classes_prefix)
+    {module, module_warnings} = module_info(jar, classes_prefix)
     manifest = manifest(jar)
 
     artifact =
@@ -209,7 +219,8 @@ defmodule SdmJar.Analyzer do
             "version" => coordinates[:version],
             "main_class" => manifest["Main-Class"],
             "start_class" => manifest["Start-Class"],
-            "spring_boot_version" => manifest["Spring-Boot-Version"]
+            "spring_boot_version" => manifest["Spring-Boot-Version"],
+            "module" => module && module.name
           })
       )
 
@@ -219,10 +230,14 @@ defmodule SdmJar.Analyzer do
     {java_elements, links, call_warnings} =
       java(jar.source.id, artifact, classes, package_infos, jar.loc)
 
+    {api_elements, api_links} =
+      api(jar.source.id, artifact, classes, java_elements, api_namespace(coordinates), module)
+
     %{
-      elements: [artifact | libraries] ++ java_elements,
-      links: links,
-      diagnostics: coord_warnings ++ lib_warnings ++ class_warnings ++ call_warnings
+      elements: [artifact | libraries] ++ java_elements ++ api_elements,
+      links: links ++ api_links,
+      diagnostics:
+        coord_warnings ++ module_warnings ++ lib_warnings ++ class_warnings ++ call_warnings
     }
   end
 
@@ -259,6 +274,35 @@ defmodule SdmJar.Analyzer do
     case read_entry(jar.bytes, jar.entries, "META-INF/MANIFEST.MF") do
       {:ok, content} -> Properties.parse_manifest(content)
       _ -> %{}
+    end
+  end
+
+  # The module descriptor of the artifact's own classes: `module-info.class`
+  # at the root of its classes, or else, in a multi-release JAR, the one
+  # for the highest Java version. A broken one is reported and left out.
+  defp module_info(_jar, nil), do: {nil, []}
+
+  defp module_info(jar, prefix) do
+    versioned =
+      for e <- jar.entries,
+          [_, v] <- [Regex.run(~r"\AMETA-INF/versions/([0-9]{1,4})/module-info\.class\z", e.name)],
+          do: {String.to_integer(v), e.name}
+
+    candidates =
+      [prefix <> "module-info.class" | versioned |> Enum.sort(:desc) |> Enum.map(&elem(&1, 1))]
+
+    case Enum.find(candidates, fn name -> Enum.any?(jar.entries, &(&1.name == name)) end) do
+      nil ->
+        {nil, []}
+
+      name ->
+        with {:ok, bytes} <- read_entry(jar.bytes, jar.entries, name),
+             {:ok, %{module: %{} = module}} <- ClassFile.parse(bytes) do
+          {module, []}
+        else
+          {:ok, _class} -> {nil, [entry_problem({name, :not_a_module_descriptor}, jar.loc)]}
+          {:error, reason} -> {nil, [entry_problem({name, reason}, jar.loc)]}
+        end
     end
   end
 
@@ -544,6 +588,97 @@ defmodule SdmJar.Analyzer do
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
     {elements, Enum.uniq(calls ++ overrides ++ references), warnings}
   end
+
+  ## Public API
+
+  # The `java` contracts of the artifact's public API (see the technology
+  # `java`): an operation for each public or protected method or
+  # constructor of a public class, which the method exposes.
+  defp api(source, artifact, classes, java_elements, namespace, module) do
+    by_name = Map.new(classes, &{&1.name, &1})
+    methods = for %Element{type: "method"} = e <- java_elements, into: %{}, do: {e.key, e}
+    exported = exported_packages(module)
+
+    classes
+    |> Enum.filter(&api_class?(&1, by_name))
+    |> Enum.flat_map(fn class ->
+      for method <- class.methods,
+          api_method?(class, method),
+          element = methods[method_key({class.name, method.name, method.descriptor})],
+          element != nil do
+        op = api_operation(source, artifact, class, method, element, namespace, exported)
+        {op, Link.new("exposes", element.id, op.id)}
+      end
+    end)
+    |> Enum.unzip()
+  end
+
+  defp api_operation(source, artifact, class, method, element, namespace, exported) do
+    address = Contract.java_address(class.name, method.name, method.descriptor)
+
+    Element.new("operation", source, Contract.key("java", namespace, address),
+      name: api_name(class.name, method.name, element.name),
+      parent: artifact.id,
+      layers: ["java"],
+      attributes: %{
+        "contract" => Contract.attribute("call", "java", namespace, address),
+        "java" =>
+          compact(%{
+            "class" => class.name,
+            "method" => method.name,
+            "descriptor" => method.descriptor,
+            "access" => if("public" in method.access, do: "public", else: "protected"),
+            "static" => if("static" in method.access, do: true),
+            "deprecated" => if(deprecated?(class) or deprecated?(method), do: true),
+            "exported" => exported && MapSet.member?(exported, package_of(class.name))
+          })
+      }
+    )
+  end
+
+  # The packages a module exports to all modules; nil without a module.
+  defp exported_packages(nil), do: nil
+
+  defp exported_packages(module),
+    do: for(%{package: p, to: []} <- module.exports, into: MapSet.new(), do: p)
+
+  # A public class, nested (if at all) only in public classes of the
+  # artifact.
+  defp api_class?(class, by_name) do
+    class.kind != "module" and "public" in class.access and "synthetic" not in class.access and
+      case outer_class(class.name, by_name) do
+        nil -> true
+        outer -> api_class?(by_name[outer], by_name)
+      end
+  end
+
+  # Public, or protected outside a final class; neither synthetic nor a
+  # bridge; no static initializer.
+  defp api_method?(class, method) do
+    method.name != "<clinit>" and
+      ("public" in method.access or
+         ("protected" in method.access and "final" not in class.access)) and
+      "synthetic" not in method.access and "bridge" not in method.access
+  end
+
+  defp deprecated?(member),
+    do: Enum.any?(member.annotations, &(&1["type"] == "java.lang.Deprecated"))
+
+  # `Owner.find(String)`, and `new Owner(String)` for a constructor, with
+  # the parameters of the method element's name.
+  defp api_name(class, method, element_name) do
+    simple = class |> String.split(".") |> List.last() |> String.replace("$", ".")
+    params = element_name |> String.split("(", parts: 2) |> List.last()
+
+    if method == "<init>",
+      do: "new #{simple}(#{params}",
+      else: "#{simple}.#{method}(#{params}"
+  end
+
+  # The namespace of the artifact's API: its Maven coordinates without
+  # version, if it names them.
+  defp api_namespace(%{group: g, artifact: a}), do: "#{g}:#{a}"
+  defp api_namespace(_coordinates), do: nil
 
   # What each call resolves to, and the calls of each method (see
   # method_calls/4), by method.

@@ -73,6 +73,58 @@ defmodule SdmWebmapTest do
     assert d["links"] == [[6, 5, 0]]
   end
 
+  # The input with the public Java API of the method and, if `endpoint?`,
+  # an HTTP endpoint that the method serves.
+  defp with_api(endpoint?) do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    m = Enum.find(base.elements, &(&1.type == "method"))
+
+    contract = fn tech, address, extra ->
+      Element.new("operation", "s", SdmSpec.Contract.key(tech, nil, address),
+        name: address,
+        parent: artifact.id,
+        layers: [tech],
+        attributes:
+          Map.merge(
+            %{"contract" => SdmSpec.Contract.attribute("call", tech, nil, address)},
+            extra
+          )
+      )
+    end
+
+    api = contract.("java", "com.x.A#run()V", %{"java" => %{"class" => "com.x.A$In"}})
+    ep = contract.("http", "GET /a", %{})
+    extra = if endpoint?, do: [api, ep], else: [api]
+
+    %{
+      base
+      | elements: Enum.sort_by(base.elements ++ extra, & &1.id),
+        links: base.links ++ for(e <- extra, do: Link.new("exposes", m.id, e.id))
+    }
+  end
+
+  test "shows a library's Java API by class, and leaves it out where the map exposes more" do
+    {:ok, files} = SdmWebmap.render(with_api(false), %{})
+    nodes = data(files)["nodes"]
+
+    assert [
+             {"area", "Java API", 1},
+             {"area", "A.In", 2},
+             {"operation", "com.x.A#run()V", 3}
+           ] =
+             nodes
+             |> Enum.map(&{&1["type"], &1["name"], &1["depth"]})
+             |> Enum.drop_while(&(elem(&1, 1) != "Java API"))
+             |> Enum.take(3)
+
+    {:ok, files} = SdmWebmap.render(with_api(true), %{})
+    names = Enum.map(data(files)["nodes"], & &1["name"])
+    assert "GET /a" in names
+    refute "Java API" in names
+    refute "com.x.A#run()V" in names
+  end
+
   test "marks links found by a heuristic" do
     base = input()
     m = Enum.find(base.elements, &(&1.type == "method"))

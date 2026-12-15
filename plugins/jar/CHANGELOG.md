@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The public API of each artifact as `java` contracts: an `operation`
+  for each public or protected method and constructor of a public class,
+  exposed by the method, with the attribute `java` (`access`, `static`,
+  `deprecated`, and `exported` from the module descriptor). The artifact
+  records the name of its Java module (`module`).
 - The `call` nodes of `control_flow` name the method the call resolves
   to, as `calls` links do, and carry `dispatch: true` where the `calls`
   link does.

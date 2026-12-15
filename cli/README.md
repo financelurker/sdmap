@@ -126,7 +126,12 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   links from the element, `in` links to it, `both` either way.
 - `entries`: the HTTP endpoints, scheduled jobs and message channels the
   system offers and the remote endpoints it requests, each with the methods
-  that realize it.
+  that realize it. The public Java API (`java` contracts: public and
+  protected methods of public classes) is listed only if the map has none
+  of these, as a library has none; standard error then says so
+  (`[java_api]`). `--technology T` (repeatable) lists the contracts of
+  these technologies only, `java` included if named; `--exported` keeps
+  only Java API in packages that the module descriptor exports.
 - `chain ELEMENT`: what happens from a method or a contract on, depth
   first, up to `--depth` steps (1 to 20, default 8): the calls of code (in
   the order of the code), the contracts it uses (`requests`, `publishes`,

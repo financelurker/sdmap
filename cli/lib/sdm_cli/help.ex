@@ -119,7 +119,9 @@ defmodule SdmCli.Help do
            {"find TERM", "Elements whose name or key contains `TERM`, ignoring case"},
            {"show ELEMENT", "One element: attributes, parents, links"},
            {"links ELEMENT", "Elements linked to `ELEMENT`"},
-           {"entries", "Entry points: endpoints, jobs, channels, remote endpoints"},
+           {"entries",
+            "Entry points: endpoints, jobs, channels, remote endpoints; a library's public " <>
+              "Java API if the map has none of these"},
            {"chain ELEMENT",
             "What happens from `ELEMENT` on: calls, and across contracts to the code on " <>
               "the other side"}
@@ -128,6 +130,10 @@ defmodule SdmCli.Help do
         {"--type T",
          "`find`, `entries`: only elements of type `T`; `links`: only links of type `T`. " <>
            "Repeatable"},
+        {"--technology T",
+         "`entries`: only contracts of technology `T`, such as `http`; `java` for the public " <>
+           "Java API. Repeatable"},
+        {"--exported", "`entries`: only Java API in packages that the module exports"},
         {"--limit N", "At most `N` results, 1 to 1000 (default: 50); not for `show`"},
         {"--direction in|out|both", "`links`: which links to follow (default: out)"},
         {"--depth N",
@@ -143,6 +149,7 @@ defmodule SdmCli.Help do
         "sdm query find Owner --type class",
         "sdm query links 'GET /owners/{id}' --direction out --depth 2",
         "sdm query entries --format json",
+        "sdm query entries --technology java --exported",
         "sdm query chain 'GET /owners/{id}'"
       ]
     },

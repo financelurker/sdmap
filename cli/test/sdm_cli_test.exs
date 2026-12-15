@@ -305,6 +305,8 @@ defmodule SdmCliTest do
     ~w[links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3],
     ~w(find welcome --type method --format json),
     ["entries", "--type", "scheduled_job", "--format", "json"],
+    ~w(entries --technology java --limit 5),
+    ~w(entries --technology java --exported --format json --limit 2),
     ["chain", "GET /owners/{id}"],
     ["chain", "GET /api/owners", "--depth", "2", "--format", "json"]
   ]
@@ -336,6 +338,29 @@ defmodule SdmCliTest do
 
     assert actual == File.read!(@queries_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  @library Path.expand("../../plugins/jar/test/fixtures/library/library.jar", __DIR__)
+
+  test "query entries lists a library's Java API and says so", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    File.cp!(@library, Path.join(dir, "app.jar"))
+    {0, _, _} = run(["acquire", "--config", config])
+    {0, _, _} = run(["build", "--config", config])
+    args = ["--config", config]
+
+    assert {0, out, err} = run(["query", "entries" | args])
+    assert err =~ "[java_api]"
+    assert out =~ "Greeter.greet(String)"
+    assert length(String.split(out, "\n", trim: true)) == 17
+
+    assert {0, out, _note} = run(["query", "entries", "--exported" | args])
+    refute out =~ "Helper.help()"
+    assert out =~ "Greeter.greet(String)"
+
+    assert {0, "", ""} = run(["query", "entries", "--technology", "http" | args])
+    assert {2, _, err} = run(["query", "find", "x", "--technology", "java" | args])
+    assert err =~ "has no option --technology"
   end
 
   # The snapshot id depends on the time of acquire.

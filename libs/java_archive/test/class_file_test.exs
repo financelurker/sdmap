@@ -416,6 +416,89 @@ defmodule SdmJavaArchive.ClassFileTest do
     end
   end
 
+  # A module-info.class with the given Module attribute; the constant pool
+  # holds the names that `module_attribute/0` refers to.
+  defp module_class(attribute) do
+    utf8 = fn s -> <<1, byte_size(s)::16, s::binary>> end
+
+    pool =
+      utf8.("module-info") <>
+        <<7, 1::16>> <>
+        utf8.("Module") <>
+        utf8.("org.sdm.lib") <>
+        <<19, 4::16>> <>
+        utf8.("java.logging") <>
+        <<19, 6::16>> <>
+        utf8.("org/sdm/lib") <>
+        <<20, 8::16>> <>
+        utf8.("org/sdm/lib/spi") <>
+        <<20, 10::16>> <> utf8.("org.sdm.app") <> <<19, 12::16>>
+
+    <<0xCAFEBABE::32, 0::16, 61::16, 14::16>> <>
+      pool <>
+      <<0x8000::16, 2::16, 0::16, 0::16, 0::16, 0::16, 1::16, 3::16, byte_size(attribute)::32>> <>
+      attribute
+  end
+
+  # Module org.sdm.lib, requiring java.logging, exporting org.sdm.lib to
+  # all modules and org.sdm.lib.spi to org.sdm.app, with no opens, uses or
+  # provides.
+  defp module_attribute do
+    <<5::16, 0::16, 0::16, 1::16, 7::16, 0::16, 0::16, 2::16, 9::16, 0::16, 0::16, 11::16, 0::16,
+      1::16, 13::16, 0::16, 0::16, 0::16>>
+  end
+
+  test "reads the module descriptor of a module-info.class" do
+    assert {:ok, c} = ClassFile.parse(module_class(module_attribute()))
+    assert c.kind == "module"
+
+    assert c.module == %{
+             name: "org.sdm.lib",
+             requires: ["java.logging"],
+             exports: [
+               %{package: "org.sdm.lib", to: []},
+               %{package: "org.sdm.lib.spi", to: ["org.sdm.app"]}
+             ]
+           }
+
+    {:ok, other} = ClassFile.parse(class_bytes("org.sdm.sample.owner.OwnerService"))
+    assert other.module == nil
+  end
+
+  test "reports broken module descriptors" do
+    attribute = module_attribute()
+
+    for size <- [4, 10, 20, byte_size(attribute) - 8] do
+      assert {:error, _} = ClassFile.parse(module_class(binary_part(attribute, 0, size)))
+    end
+
+    # An export that names a module where a package belongs.
+    wrong = binary_part(attribute, 0, 16) <> <<5::16>> <> binary_part(attribute, 18, 18)
+    assert {:error, :invalid_constant_reference} = ClassFile.parse(module_class(wrong))
+  end
+
+  property "never raises on damaged module descriptors" do
+    bytes = module_class(module_attribute())
+
+    check all(
+            pos <- integer(8..(byte_size(bytes) - 1)),
+            byte <- integer(0..255),
+            cut <- boolean(),
+            max_runs: 300
+          ) do
+      damaged =
+        binary_part(bytes, 0, pos) <>
+          <<byte>> <> binary_part(bytes, pos + 1, byte_size(bytes) - pos - 1)
+
+      damaged = if cut, do: binary_part(damaged, 0, pos), else: damaged
+
+      case ClassFile.parse(damaged) do
+        {:ok, %{name: name}} -> assert is_binary(name)
+        {:error, reason} -> assert is_atom(reason)
+      end
+    end
+  end
+
   test "decodes modified UTF-8 surrogate pairs and rejects broken ones" do
     # U+1F600 as two 3-byte surrogates.
     assert ModifiedUtf8.decode(<<0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80>>) == {:ok, "😀"}

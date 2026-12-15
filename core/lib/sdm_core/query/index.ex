@@ -36,7 +36,7 @@ defmodule SdmCore.Query.Index do
         the method,
       * `{{:contract, contract_id}, ids}`: contracts of the contract id,
         sorted by id,
-      * `{:entries, entries}`: every entry of `SdmCore.Query.entries/4`
+      * `{:entries, entries}`: every entry of `SdmCore.Query.entries/5`
         with the ids of its methods, sorted;
     * `ids`: all ids, sorted, for prefix lookups;
     * `search`: the lowercase keys and names of all elements in one binary,
@@ -247,7 +247,7 @@ defmodule SdmCore.Query.Index do
     do: elements(index, lookup(index, {:contract, contract_id}, []))
 
   @doc """
-  The entries (see `SdmCore.Query.entries/4`), sorted by type, key and id,
+  The entries (see `SdmCore.Query.entries/5`), sorted by type, key and id,
   each with its methods.
   """
   @spec entries(t()) :: [%{element: Element.t(), methods: [Element.t()]}]

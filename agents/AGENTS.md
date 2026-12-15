@@ -13,7 +13,8 @@ Use it before reading or grepping many files to answer questions about
 structure: entry points, who calls what, which beans and classes are
 involved.
 
-- `sdm query entries`: HTTP endpoints, jobs, message listeners, remote endpoints
+- `sdm query entries`: HTTP endpoints, jobs, message listeners, remote endpoints; for a library, its public Java API
+- `sdm query entries --technology java [--exported]`: the public Java API (public and protected methods)
 - `sdm query find <name>`: elements by name or key (`--type method`, `--type class`, …)
 - `sdm query show <element>`: one element and its attributes
 - `sdm query links <element> --direction in --depth 2`: callers
