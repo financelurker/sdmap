@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A map cache hit no longer checks the whole cached map against the
+  specification, twice: the map is checked before it is cached, and the
+  cache file (format 2) carries the SHA-256 of its entry, which a hit
+  checks instead. On a map of 253,539 elements and 485,577 links,
+  `sdm query` with a cached map took 295.5 s and now takes 21.3 s. Cache
+  files of format 1 count as a miss and are replaced by the next build.
+  With `--verbose`, the log has the time of each step of a cache hit.
+
 - `sdm query entries` lists the contracts of the specification's
   interaction concepts (`operation`, `channel`, `trigger`) with the methods
   that realize them, found through the realization links; the types

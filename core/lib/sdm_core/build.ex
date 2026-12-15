@@ -101,30 +101,61 @@ defmodule SdmCore.Build do
     with :ok <- Plugins.check(plugins, config, [:analyzers]),
          {:ok, manifest} <- manifest(config),
          {:ok, sources} <- snapshot_sources(config, manifest),
-         {:ok, analysis, cache_diagnostics} <- analysis(config, plugins, manifest, sources, opts) do
+         {:ok, analysis, origin, cache_diagnostics} <-
+           analysis(config, plugins, manifest, sources, opts) do
       %{elements: elements, links: links} = analysis
-      map = map_document(config, manifest, analysis.analyzers, elements, links)
-      :ok = check_map(map)
+
+      map =
+        timed("map document", fn ->
+          map_document(config, manifest, analysis.analyzers, elements, links)
+        end)
+
+      :ok = timed("map check", fn -> check(map, origin) end)
+      put_warnings = put(config, origin, analysis)
 
       diagnostics =
-        cache_diagnostics ++ analysis.diagnostics ++ view_warnings(config, elements, links)
+        cache_diagnostics ++
+          put_warnings ++ analysis.diagnostics ++ view_warnings(config, elements, links)
 
       {:ok, %{map: map, elements: elements, links: links, diagnostics: diagnostics}}
     end
   end
 
+  # A map from the cache was checked before it was put there; only its head,
+  # which comes from the configuration and the snapshot, is new.
+  defp check(map, :cache), do: check_map(%{map | "elements" => [], "links" => []})
+  defp check(map, _origin), do: check_map(map)
+
+  # Only a checked map goes into the cache.
+  defp put(config, {:analyzed, key}, analysis) do
+    case timed("cache write", fn -> MapCache.put(config.cache_dir, key, analysis) end) do
+      :ok -> []
+      {:error, warning} -> [warning]
+    end
+  end
+
+  defp put(_config, _origin, _analysis), do: []
+
+  defp timed(step, fun) do
+    started = System.monotonic_time(:millisecond)
+    result = fun.()
+    Logger.info("#{step} took #{System.monotonic_time(:millisecond) - started} ms")
+    result
+  end
+
   ## Cache
 
-  # What the analyzers find, from the cache if it has it; otherwise analyzed
-  # and put into the cache. Also returns the cache's own warnings. With
-  # `cache: :only`, a miss is an error instead.
+  # What the analyzers find, from the cache if it has it; otherwise analyzed.
+  # Also returns where it came from (`:cache`, `{:analyzed, key}` to put it
+  # into the cache once checked, or `:analyzed` without a cache) and the
+  # cache's own warnings. With `cache: :only`, a miss is an error instead.
   defp analysis(config, plugins, manifest, sources, opts) do
     cond do
       Keyword.get(opts, :cache) == :only ->
         only_cached(config, plugins, manifest)
 
       is_nil(config.cache_dir) ->
-        {:ok, analyze_snapshot(config, plugins, manifest, sources), []}
+        {:ok, analyze_snapshot(config, plugins, manifest, sources), :analyzed, []}
 
       true ->
         cached_analysis(config, plugins, manifest, sources, opts)
@@ -132,11 +163,11 @@ defmodule SdmCore.Build do
   end
 
   defp only_cached(config, plugins, manifest) do
-    key = if config.cache_dir, do: MapCache.key(config, manifest, plugins)
+    key = if config.cache_dir, do: cache_key(config, manifest, plugins)
 
     case if(key, do: fetch_cached(config.cache_dir, key), else: {:miss, []}) do
       {{:ok, analysis}, []} ->
-        {:ok, analysis, []}
+        {:ok, analysis, :cache, []}
 
       {:miss, warnings} ->
         {:error,
@@ -152,7 +183,7 @@ defmodule SdmCore.Build do
   end
 
   defp cached_analysis(config, plugins, manifest, sources, opts) do
-    key = MapCache.key(config, manifest, plugins)
+    key = cache_key(config, manifest, plugins)
 
     {fetched, warnings} =
       if Keyword.get(opts, :cache, true),
@@ -162,20 +193,18 @@ defmodule SdmCore.Build do
     case fetched do
       {:ok, analysis} ->
         Logger.info("map taken from the cache")
-        {:ok, analysis, warnings}
+        {:ok, analysis, :cache, warnings}
 
       :miss ->
-        analysis = analyze_snapshot(config, plugins, manifest, sources)
-
-        case MapCache.put(config.cache_dir, key, analysis) do
-          :ok -> {:ok, analysis, warnings}
-          {:error, warning} -> {:ok, analysis, warnings ++ [warning]}
-        end
+        {:ok, analyze_snapshot(config, plugins, manifest, sources), {:analyzed, key}, warnings}
     end
   end
 
+  defp cache_key(config, manifest, plugins),
+    do: timed("cache key", fn -> MapCache.key(config, manifest, plugins) end)
+
   defp fetch_cached(dir, key) do
-    case MapCache.fetch(dir, key) do
+    case timed("cache read", fn -> MapCache.fetch(dir, key) end) do
       {:ok, analysis} -> {{:ok, analysis}, []}
       :miss -> {:miss, []}
       {:error, warning} -> {:miss, [warning]}

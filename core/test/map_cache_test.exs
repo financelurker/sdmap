@@ -55,6 +55,20 @@ defmodule SdmCore.MapCacheTest do
     assert cached.map == built.map
   end
 
+  test "the cache file has a header with the digest of its canonical entry", %{tmp_dir: dir} do
+    path = acquired(dir)
+    {:ok, _} = SdmCore.build(path, plugins())
+    [_, name] = cache_files(dir)
+
+    [header, body] =
+      dir |> Path.join("sdm/cache/" <> name) |> File.read!() |> String.split("\n", parts: 2)
+
+    assert %{"format" => 2, "key" => key, "sha256" => digest} = JSON.decode!(header)
+    assert name == "map-#{key}.json"
+    assert digest == :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
+    assert body == SdmSpec.CanonicalJson.encode!(JSON.decode!(body)) <> "\n"
+  end
+
   test "the cache file is canonical and the same for the same input", %{tmp_dir: dir} do
     one = Path.join(dir, "one")
     two = Path.join(dir, "two")
@@ -134,7 +148,7 @@ defmodule SdmCore.MapCacheTest do
     assert key(path) != base
   end
 
-  test "a broken, foreign or invalid cache file is reported and the snapshot analyzed again", %{
+  test "a broken, foreign or tampered cache file is reported and the snapshot analyzed again", %{
     tmp_dir: dir
   } do
     path = acquired(dir)
@@ -142,16 +156,28 @@ defmodule SdmCore.MapCacheTest do
     [_, file] = cache_files(dir)
     file = Path.join(dir, "sdm/cache/" <> file)
     valid = File.read!(file)
-    doc = JSON.decode!(valid)
+    [header, body] = String.split(valid, "\n", parts: 2)
+    header = JSON.decode!(header)
+    doc = JSON.decode!(body)
+
+    # A file with this header and body; with the body's own digest unless
+    # the header names another.
+    file_with = fn header_changes, doc ->
+      body = JSON.encode!(doc) <> "\n"
+      digest = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
+      JSON.encode!(Map.merge(%{header | "sha256" => digest}, header_changes)) <> "\n" <> body
+    end
 
     broken = [
       "not json",
+      "no header",
       String.slice(valid, 0, div(byte_size(valid), 2)),
-      JSON.encode!(%{doc | "format" => 99}),
-      JSON.encode!(%{doc | "key" => String.duplicate("0", 64)}),
-      JSON.encode!(%{doc | "elements" => Enum.reverse(doc["elements"])}),
-      JSON.encode!(%{doc | "elements" => [%{"id" => "x"}]}),
-      JSON.encode!(%{
+      file_with.(%{"format" => 1}, doc),
+      file_with.(%{"key" => String.duplicate("0", 64)}, doc),
+      file_with.(%{"sha256" => header["sha256"]}, %{doc | "elements" => []}),
+      file_with.(%{}, %{doc | "elements" => ["x"]}),
+      file_with.(%{}, %{doc | "analyzers" => [%{"type" => "fake"}]}),
+      file_with.(%{}, %{
         doc
         | "diagnostics" => [
             %{
