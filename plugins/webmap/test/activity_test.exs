@@ -660,6 +660,91 @@ defmodule SdmWebmap.ActivityTest do
            ] = all["5"]["nodes"]
   end
 
+  test "a method with effects of its own that calls further code opens" do
+    e = env()
+    svc = e.by_key["com.x.Svc"]
+
+    op =
+      Element.new("operation", "s", "GET /owners",
+        name: "GET /owners",
+        attributes: %{"contract" => %{"technology" => "http"}}
+      )
+
+    remote =
+      Element.new("method", "s", "com.x.Svc#remote()V",
+        name: "remote()",
+        parent: svc.id,
+        attributes: %{"control_flow" => straight([call("com.x.Svc#helper()V", 11)])}
+      )
+
+    by_id = Map.merge(e.by_id, %{op.id => op, remote.id => remote})
+    helper = e.by_key["com.x.Svc#helper()V"]
+
+    links = [
+      SdmSdk.Link.new("requests", remote.id, op.id),
+      SdmSdk.Link.new("calls", remote.id, helper.id)
+    ]
+
+    e =
+      %{e | by_key: Map.put(e.by_key, remote.key, remote), by_id: by_id}
+      |> Map.put(:effects, Activity.effects(links, by_id, %{}))
+      |> Map.put(:calling, MapSet.new([remote.id]))
+
+    run = %{
+      e.by_key["com.x.Svc#run()V"]
+      | attributes: %{"control_flow" => straight([call("com.x.Svc#remote()V", 1)])}
+    }
+
+    {all, _} = Activity.bean([run], e, 10)
+    key = Activity.key(remote, e)
+    assert Map.has_key?(all, key)
+    # Its own effect stays on the node and in its activity.
+    get = ["GET /owners", "http", "call", "out", 0]
+
+    assert [_, ["internal", 1, _, _, _, _, [_, _, [["Svc.remote()", ^key, [^get]]], _]], _] =
+             all["5"]["nodes"]
+
+    assert all[key]["effects"] == [get]
+  end
+
+  test "a method of another bean that is no behaviour opens from that bean's file" do
+    e = env()
+    repo = e.by_key["com.x.Repo"]
+
+    prep =
+      Element.new("method", "s", "com.x.Repo#prep()V",
+        name: "prep()",
+        parent: repo.id,
+        attributes: %{"control_flow" => straight([])}
+      )
+
+    save = %{e.by_key["com.x.Repo#save()V"] | attributes: %{"control_flow" => straight([])}}
+
+    e =
+      %{
+        e
+        | by_key: Map.merge(e.by_key, %{prep.key => prep, save.key => save}),
+          by_id: Map.merge(e.by_id, %{prep.id => prep, save.id => save})
+      }
+      |> Map.put(:effects, Activity.effects([], e.by_id, %{}))
+      |> Map.put(:files, %{prep.id => "repofile", save.id => "repofile"})
+
+    flow = straight([call("com.x.Repo#save()V", 1), call("com.x.Repo#prep()V", 2)])
+    run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
+
+    # Neither is built in Svc's file: both are in Repo's.
+    {all, []} = Activity.bean([run], e, 10)
+    assert Map.keys(all) == ["5"]
+    key = Activity.key(prep, e)
+
+    assert [
+             _,
+             ["action", 1, "RepoBean.save()", 3, [], [], ["repofile", []]],
+             ["internal", 2, _, _, _, _, [_, _, [["Repo.prep()", ["repofile", ^key], []]], _]],
+             _
+           ] = all["5"]["nodes"]
+  end
+
   # A class Util that is no bean, in file "c-util", with norm() calling
   # deep(), which sends to Kafka and calls the behaviour run() of bean Svc.
   defp with_util(e) do

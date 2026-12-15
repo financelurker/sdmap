@@ -240,9 +240,10 @@ defmodule SdmWebmap.Uml do
 
   # The activities of the behaviours of each bean (see `SdmWebmap.Activity`),
   # by the bean's box: for an operation its method's, for an entry those of
-  # the methods that serve it, by element number. Beans without any are
-  # left out. And the activities of the methods of classes that are no
-  # beans that they reach, by the file of each class.
+  # the methods that serve it, by element number; also those of the bean's
+  # methods that are no behaviours but that code outside the bean calls.
+  # Beans without any are left out. And the activities of the methods of
+  # classes that are no beans that they reach, by the file of each class.
   defp flows(boxes, ctx, beans, full_links) do
     behaviours =
       for {%Box{behaviours: %{items: items}}, _} <- boxes,
@@ -250,6 +251,9 @@ defmodule SdmWebmap.Uml do
           id <- [item.element | served(item, ctx)],
           into: MapSet.new(),
           do: id
+
+    implementations = SdmUml.Sequence.implementations(Map.values(ctx.by_id), full_links)
+    called = called_from_outside(full_links, ctx, beans, behaviours, implementations)
 
     by_key =
       ctx.by_id
@@ -273,22 +277,20 @@ defmodule SdmWebmap.Uml do
         ),
       calls: ctx.calls,
       links: ctx.links,
-      files: activity_files(boxes, ctx),
-      classes: class_files(ctx.by_id, full_links)
+      files: activity_files(boxes, ctx, called),
+      classes: class_files(ctx.by_id, full_links),
+      calling: calling(full_links, ctx.by_id),
+      implementations: implementations,
+      effects: Activity.effects(full_links, ctx.by_id, implementations)
     }
 
-    implementations = SdmUml.Sequence.implementations(Map.values(ctx.by_id), full_links)
-
-    env =
-      Map.merge(env, %{
-        implementations: implementations,
-        effects: Activity.effects(full_links, ctx.by_id, implementations)
-      })
-
     found =
-      for {%Box{behaviours: %{items: items}} = box, _} <- boxes,
+      for {%Box{} = box, _} <- boxes,
           own = box.element && ctx.numbers[box.element],
-          {activities, outside} = activities(items, own, env, ctx),
+          items = behaviour_items(box),
+          extra = Map.get(called, own, []),
+          items != [] or extra != [],
+          {activities, outside} = activities(items, extra, own, env, ctx),
           activities != %{} do
         {box.id, activities, outside}
       end
@@ -318,9 +320,52 @@ defmodule SdmWebmap.Uml do
         do: {parent, "c-" <> binary_part(SdmSpec.Id.digest(parent), 0, 20)}
   end
 
-  defp activities(items, own, env, ctx) do
+  defp behaviour_items(%Box{behaviours: %{items: items}}), do: items
+  defp behaviour_items(%Box{}), do: []
+
+  # The methods of beans that are no behaviours (nor serve an entry), that
+  # have a control flow, and that a method outside their bean calls, also
+  # through dispatch: by the number of the bean.
+  defp called_from_outside(full_links, ctx, beans, behaviours, implementations) do
+    bean_of = fn id ->
+      case ctx.by_id[id] do
+        %{type: "method", parent: parent} when is_binary(parent) ->
+          beans[ctx.numbers[parent]]
+
+        _ ->
+          nil
+      end
+    end
+
+    found =
+      for %{type: "calls", from: from, to: to} <- full_links,
+          callee <- [ctx.by_id[to] | Map.get(implementations, to, [])],
+          callee != nil,
+          bean = bean_of.(callee.id),
+          bean != nil and bean != bean_of.(from),
+          not MapSet.member?(behaviours, callee.id),
+          is_map(Map.get(callee.attributes, "control_flow")),
+          do: {bean, callee}
+
+    found
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {bean, methods} ->
+      {bean, methods |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)}
+    end)
+  end
+
+  # The methods that call a method of the application.
+  defp calling(full_links, by_id) do
+    for %{type: "calls", from: from, to: to} <- full_links,
+        match?(%{type: "method"}, by_id[to]),
+        into: MapSet.new(),
+        do: from
+  end
+
+  defp activities(items, extra, own, env, ctx) do
     items
     |> Enum.flat_map(&shown_methods(&1, ctx))
+    |> Enum.concat(extra)
     |> Enum.uniq_by(& &1.id)
     |> Enum.sort_by(& &1.id)
     |> then(&Activity.bean(&1, env, own))
@@ -337,10 +382,12 @@ defmodule SdmWebmap.Uml do
 
   # The file (the hash of the bean's box) that holds the activity of each
   # behaviour with a control flow, by element id.
-  defp activity_files(boxes, ctx) do
-    for {%Box{behaviours: %{items: items}} = box, _} <- boxes,
-        item <- items,
-        e <- shown_methods(item, ctx),
+  defp activity_files(boxes, ctx, called) do
+    for {%Box{} = box, _} <- boxes,
+        own = box.element && ctx.numbers[box.element],
+        e <-
+          Enum.flat_map(behaviour_items(box), &shown_methods(&1, ctx)) ++
+            Map.get(called, own, []),
         is_map(Map.get(e.attributes, "control_flow")),
         into: %{},
         do: {e.id, ctx.hashes[box.id]}

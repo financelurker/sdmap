@@ -97,9 +97,12 @@ content.
   again shows that call as an action. So on as deep as the calls go,
   without a limit: once what a node holds fills the screen, the camera
   works in its units, and the link (`in=`) and the Back button keep where
-  it is. A call where the application leaves itself by a contract (it
-  `requests` an operation, `publishes` to a channel, `writes` or `reads` a
-  dataset) opens nothing further; a recursive call shows "↻".
+  it is. A call of another bean's method that is no behaviour (such as a
+  package-private or protected one) opens too: its activity is in that
+  bean's file. A call where the application leaves itself by a contract
+  (it `requests` an operation, `publishes` to a channel, `writes` or
+  `reads` a dataset) opens nothing further, unless the method also calls
+  further code of the application; a recursive call shows "↻".
 - **Effects outside the application:** what a call takes from outside
   (a table it reads) stands left of its node, what it gives out (a table
   it writes, a message, a request) right of it, in petrol, in the shape of

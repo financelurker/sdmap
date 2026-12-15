@@ -42,16 +42,21 @@ defmodule SdmWebmap.Activity do
   A call opens, down to the code, wherever the method it calls has a
   control flow and is no boundary: a helper (a method of the bean's class
   that is no behaviour) from the bean's own file, a method of a class that
-  no bean represents from that class's file (see `class_file/2`).
+  no bean represents from that class's file (see `class_file/2`), a method
+  of another bean from that bean's file (`files`), which also holds the
+  methods of the bean that are no behaviours but that code outside the
+  bean calls.
   `bean/3` adds the activities of the helpers that the behaviours reach,
   under their keys (see `key/2`), and names the methods of such classes
   they reach; `classes/2` makes the files of those classes, with what they
   reach in turn. So code of a class that is no bean opens, and its calls
   of beans are actions again, as in a bean's activity.
 
-  A method through which the application leaves itself by a contract is a
+  A method through which the application leaves itself by a contract and
+  that calls no further code of the application (`calling`) is a
   boundary: it has effects of its own (see `effects/3`) and no activity
-  to open. A node that calls something names its effects: those of the
+  to open. One that calls further code opens like any other; its own
+  effects stay on its node. A node that calls something names its effects: those of the
   method it calls itself, and those that method reaches further in.
 
   Names of classes that the output hides (see `root/1`) stay out: such a
@@ -96,6 +101,7 @@ defmodule SdmWebmap.Activity do
           optional(:classes) => %{String.t() => String.t()},
           optional(:in_classes) => boolean(),
           optional(:implementations) => %{String.t() => [SdmSdk.Element.t()]},
+          optional(:calling) => MapSet.t(String.t()),
           by_key: %{String.t() => SdmSdk.Element.t()},
           by_id: %{String.t() => SdmSdk.Element.t()},
           numbers: %{String.t() => non_neg_integer()},
@@ -189,6 +195,9 @@ defmodule SdmWebmap.Activity do
             {acc, next, outside}
 
           {activity, refs} ->
+            # Methods of other beans are built in their bean's file.
+            refs = Enum.reject(refs, &match?({:bean, _, _}, &1))
+
             {inside, more} =
               Enum.split_with(refs, &(env[:in_classes] == true or not match?({:class, _, _}, &1)))
 
@@ -212,6 +221,7 @@ defmodule SdmWebmap.Activity do
     do: if(env[:in_classes] == true, do: {class_file(m, env), key(m, env)}, else: key(m, env))
 
   defp target({:class, _file, element}), do: element
+  defp target({:bean, _file, element}), do: element
   defp target(%SdmSdk.Element{} = element), do: element
 
   @doc """
@@ -338,11 +348,17 @@ defmodule SdmWebmap.Activity do
 
   defp leaves?(_link, _by_id), do: false
 
-  # Whether a method has effects of its own: whether it is a boundary.
-  defp direct?(%SdmSdk.Element{id: id}, env) do
+  # Whether a method is a boundary: it has effects of its own and calls no
+  # further code of the application.
+  defp boundary?(nil, _env), do: false
+
+  defp boundary?(%SdmSdk.Element{id: id}, env) do
     case env |> Map.get(:effects, %{by_method: %{}}) |> Map.fetch!(:by_method) |> Map.get(id) do
-      {direct, _all} -> direct != 0
-      nil -> false
+      {direct, _all} when direct != 0 ->
+        not MapSet.member?(Map.get(env, :calling, MapSet.new()), id)
+
+      _ ->
+        false
     end
   end
 
@@ -569,13 +585,15 @@ defmodule SdmWebmap.Activity do
   # What a call of `target` opens, if it has a control flow and is no
   # boundary: a helper of bean `own` (a method of its class that is no
   # behaviour) as itself, a method of a class that is no bean as
-  # `{:class, file, method}` (see `class_file/2`). Any code of the
-  # application opens this way, down to where it leaves by a contract.
+  # `{:class, file, method}` (see `class_file/2`), a method of another
+  # bean as `{:bean, file, method}` with the file of that bean. Any code of
+  # the application opens this way, down to where it leaves by a contract.
   defp helper(%SdmSdk.Element{type: "method", attributes: attributes} = target, env, own) do
     cond do
-      not is_map(Map.get(attributes, "control_flow")) or direct?(target, env) -> nil
+      not is_map(Map.get(attributes, "control_flow")) or boundary?(target, env) -> nil
       own != nil and bean_of(target, env) == own -> helper_of_bean(target, env)
       file = class_file(target, env) -> {:class, file, target}
+      file = env |> Map.get(:files, %{}) |> Map.get(target.id) -> {:bean, file, target}
       true -> nil
     end
   end
@@ -1083,8 +1101,8 @@ defmodule SdmWebmap.Activity do
       {:create, line, label} ->
         ["create", line, label, nil, ins, outs, nil]
 
-      {:action, line, label, n, {direct, _} = effects} ->
-        file = if direct == 0, do: file(n, env)
+      {:action, line, label, n, effects} ->
+        file = if not boundary?(env.by_id[env.ids[n]], env), do: file(n, env)
         ["action", line, label, n, ins, outs, [file, effects_json(effects, env)]]
 
       {:object, dir, text} ->
@@ -1118,7 +1136,10 @@ defmodule SdmWebmap.Activity do
   # How a node names the activity it opens: by its key in the same file,
   # or as `[file, key]` in the file of a class.
   defp ref(nil, _env), do: nil
-  defp ref({:class, file, element}, env), do: [file, key(element, env)]
+
+  defp ref({kind, file, element}, env) when kind in [:class, :bean],
+    do: [file, key(element, env)]
+
   defp ref(%SdmSdk.Element{} = element, env), do: key(element, env)
 
   # The file with the activity of method number `n`, if any.
