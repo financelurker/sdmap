@@ -106,6 +106,27 @@ defmodule SdmJar.AnalyzerTest do
     assert c.diagnostics == []
   end
 
+  test "links each method to the methods it overrides or implements" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@dispatch)))
+    keys = Map.new(c.elements, &{&1.id, &1.key |> String.split("(") |> hd()})
+
+    overrides =
+      for %Link{type: "overrides"} = l <- c.links,
+          do: {keys[l.from], keys[l.to], l.attributes}
+
+    assert Enum.sort(overrides) == [
+             {"org.sdm.dispatch.Casual#text", "org.sdm.dispatch.Greeting#text", %{}},
+             # Product implements Labeled with the method it inherits.
+             {"org.sdm.dispatch.LabelBase#label", "org.sdm.dispatch.Labeled#label",
+              %{"via" => ["org.sdm.dispatch.Product"]}},
+             # The nearest: Polite.text, and Greeting.text through Polite.
+             {"org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Greeting#text", %{}},
+             {"org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Polite#text", %{}},
+             {"org.sdm.dispatch.Polite#text", "org.sdm.dispatch.Greeting#text", %{}},
+             {"org.sdm.dispatch.WarmHello#hello", "org.sdm.dispatch.Hello#hello", %{}}
+           ]
+  end
+
   test "applies when there is a jar source" do
     input = input(fixture())
     assert Analyzer.applies?(input)

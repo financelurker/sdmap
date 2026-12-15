@@ -31,6 +31,8 @@ defmodule SdmSpec.Rules do
       element that is not a contract to a contract of the link's concept.
     * A `binds` link leads from a `config_property` to a `config_source`.
     * A `maps` link leads from a `class` to a `dataset`.
+    * An `overrides` link leads from a `method` to another `method`; its
+      `via`, if given, is sorted.
     * In a `control_flow` attribute, the `from` and `to` of each edge and
       the `nodes` and `handler` of each region are numbers of its nodes;
       edges are sorted by `from`, `to` and `guard` without duplicates, and
@@ -91,7 +93,9 @@ defmodule SdmSpec.Rules do
       contract_errors(elements) ++
       realization_errors(elements, links) ++
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
-      typed_errors(elements, links, "maps", "class", "dataset")
+      typed_errors(elements, links, "maps", "class", "dataset") ++
+      typed_errors(elements, links, "overrides", "method", "method") ++
+      overrides_errors(links)
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -191,6 +195,21 @@ defmodule SdmSpec.Rules do
   end
 
   # A link type that joins elements of one type to elements of another.
+  defp overrides_errors(links) do
+    for {%{"type" => "overrides"} = link, index} <- Enum.with_index(links),
+        error <- overrides_error(link, "/links/#{index}"),
+        do: error
+  end
+
+  defp overrides_error(%{"from" => id, "to" => id}, path),
+    do: [{path <> "/to", "must not be the method that overrides it"}]
+
+  defp overrides_error(%{"attributes" => %{"via" => via}}, path) when is_list(via) do
+    if via == Enum.sort(via), do: [], else: [{path <> "/attributes/via", "must be sorted"}]
+  end
+
+  defp overrides_error(_link, _path), do: []
+
   defp typed_errors(elements, links, type, from_type, to_type) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
 

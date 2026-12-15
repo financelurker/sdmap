@@ -24,8 +24,12 @@ defmodule SdmJar.Analyzer do
     * `calls` links between the artifact's own methods, including calls into
       lambda bodies, with the attribute `order`: the rank of the call among
       the caller's calls, by first occurrence in its bytecode, and
-      `dispatch: true` where the call may reach an overriding method; and
-      `references` links between its own classes
+      `dispatch: true` where the call may reach an overriding method;
+      `overrides` links from each method to the nearest methods it
+      overrides or implements, with `via` where a class implements an
+      interface method with a method it inherits (see
+      `SdmJavaArchive.Hierarchy.overrides/1`); and `references` links
+      between its own classes
 
   A call names a class, but the method may be declared in a super class or,
   as a default method, in a super interface: it is resolved as the JVM
@@ -527,6 +531,13 @@ defmodule SdmJar.Analyzer do
       for {ref, {:ambiguous, candidates}} <- Enum.sort(resolved),
           do: ambiguous_call(ref, candidates, loc)
 
+    overrides =
+      for {from, to, via} <- Hierarchy.overrides(hierarchy),
+          from_element = method_elements[from],
+          to_element = method_elements[to],
+          from_element != nil and to_element != nil,
+          do: Link.new("overrides", from_element.id, to_element.id, via_attributes(via))
+
     references =
       for class <- classes,
           ref <- class.references,
@@ -535,7 +546,7 @@ defmodule SdmJar.Analyzer do
           do: Link.new("references", class_elements[class.name].id, target.id)
 
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
-    {elements, Enum.uniq(calls ++ references), warnings}
+    {elements, Enum.uniq(calls ++ overrides ++ references), warnings}
   end
 
   # The methods a method calls, resolved, each with whether the call may be
@@ -558,6 +569,9 @@ defmodule SdmJar.Analyzer do
     end)
     |> Enum.with_index()
   end
+
+  defp via_attributes([]), do: %{}
+  defp via_attributes(classes), do: %{"via" => classes}
 
   defp call_attributes(rank, true), do: %{"order" => rank, "dispatch" => true}
   defp call_attributes(rank, false), do: %{"order" => rank}
