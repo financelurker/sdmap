@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Activities mark where the map ends: a call of the application's own
+  code that the map cannot follow is hatched and says why in red, after
+  "⊣" (`not in the map`, `no code in the map`, `not followed`), as do a
+  lambda whose body does not open and the branch of a dispatched call
+  that nothing implements. A click on it explains the reason in the
+  panel. Calls of libraries and the JDK stay unmarked.
 - The details panel shows the attribute `grpc`.
 - Zooming into the activities of the UML view goes on into the code of
   classes that are no beans (such as static utilities), down to where the

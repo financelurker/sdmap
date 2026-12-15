@@ -108,6 +108,16 @@ content.
   (it `requests` an operation, `publishes` to a channel, `writes` or
   `reads` a dataset) opens nothing further, unless the method also calls
   further code of the application; a recursive call shows "↻".
+- **Where the map ends:** a call of the application's own code that the
+  map cannot follow is hatched and says why in red, after "⊣": `not in
+  the map` (the method is not in the map, for example because a library
+  type declares it), `no code in the map` (an abstract or native method)
+  or `not followed` (the map has the code but no activity for it here).
+  So does a lambda whose body does not open, and the branch of a
+  dispatched call that nothing implements (`⊣ no implementation in the
+  map`). A click on such a call says the same in the panel, under "End
+  of the map". Calls of libraries and the JDK end the map as expected and
+  are not marked.
 - **Effects outside the application:** what a call takes from outside
   (a table it reads) stands left of its node, what it gives out (a table
   it writes, a message, a request) right of it, in the shape of its
