@@ -139,7 +139,24 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.act-leaves, #uml-deep text.act-leaves { fill: #0e7490; }
 /* Effects outside the application (petrol): direct ones filled, deeper ones light and dashed. */
 #uml .act-effect, #uml-deep .act-effect { fill: #e6f6fa; stroke: #0e7490; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml .act-effect.deep, #uml-deep .act-effect.deep { fill: #fff; stroke-dasharray: 3 2.5; }
+#uml .act-effect.deep, #uml-deep .act-effect.deep { fill: #eef8fb; stroke-dasharray: 3 2.5; }
+/* Each kind of effect has a solid fill of its own: data (tables, records,
+   files, folders), messages, calls and channels. What a call reaches
+   further in is a lighter tint of the same colour. */
+#uml .act-effect.shape-table, #uml-deep .act-effect.shape-table,
+#uml .act-effect.shape-records, #uml-deep .act-effect.shape-records,
+#uml .act-effect.shape-file, #uml-deep .act-effect.shape-file,
+#uml .act-effect.shape-folder, #uml-deep .act-effect.shape-folder { fill: #a8dbe8; }
+#uml .act-effect.shape-message, #uml-deep .act-effect.shape-message { fill: #fbd98b; stroke: #9a6700; }
+#uml .act-effect.shape-call, #uml-deep .act-effect.shape-call { fill: #b5e1c0; stroke: #1a7f37; }
+#uml .act-effect.shape-channel, #uml-deep .act-effect.shape-channel { fill: #d4c5f5; stroke: #8250df; }
+#uml .act-effect.deep.shape-table, #uml-deep .act-effect.deep.shape-table,
+#uml .act-effect.deep.shape-records, #uml-deep .act-effect.deep.shape-records,
+#uml .act-effect.deep.shape-file, #uml-deep .act-effect.deep.shape-file,
+#uml .act-effect.deep.shape-folder, #uml-deep .act-effect.deep.shape-folder { fill: #dcf0f6; }
+#uml .act-effect.deep.shape-message, #uml-deep .act-effect.deep.shape-message { fill: #fdf0cc; }
+#uml .act-effect.deep.shape-call, #uml-deep .act-effect.deep.shape-call { fill: #e0f3e4; }
+#uml .act-effect.deep.shape-channel, #uml-deep .act-effect.deep.shape-channel { fill: #ede6fb; }
 #uml .act-effect.port, #uml-deep .act-effect.port { fill: #fff; stroke-dasharray: none; }
 #uml .act-ext, #uml-deep .act-ext { stroke: #0e7490; stroke-width: 1.2; stroke-dasharray: 5 3; vector-effect: non-scaling-stroke; }
 #uml .act-ext.deep, #uml-deep .act-ext.deep { stroke-dasharray: 1.5 3.5; }
