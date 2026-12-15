@@ -140,7 +140,7 @@ defmodule SdmGrpcSpring.AnalyzerTest do
     assert Enum.any?(c2.links, &(&1.to == operation.id))
   end
 
-  test "each service class gets a gRPC service component for its exposing methods" do
+  test "each service class gets a gRPC service component that represents the class" do
     input = input()
     c = analyze(input)
     by_id = Map.new(input.elements, &{&1.id, &1})
@@ -150,17 +150,15 @@ defmodule SdmGrpcSpring.AnalyzerTest do
         assert e.attributes["framework"] == "grpc"
         assert e.attributes["grpc"]["services"] == ["sdm.greeter.v1.Greeter"]
 
-        methods =
-          for l <- c.links, l.type == "represents", l.from == e.id do
-            by_id[l.to].key |> String.split("#") |> List.last() |> String.split("(") |> hd()
-          end
+        represented =
+          for l <- c.links, l.type == "represents", l.from == e.id, do: by_id[l.to].key
 
-        {e.key, Enum.sort(methods)}
+        {e.key, represented}
       end
 
     assert Enum.sort(services) == [
-             {"grpc org.sdm.dgrpc.CollectorService", ["collectNames"]},
-             {"grpc org.sdm.dgrpc.GreeterService", ["sayHello"]}
+             {"grpc org.sdm.dgrpc.CollectorService", ["org.sdm.dgrpc.CollectorService"]},
+             {"grpc org.sdm.dgrpc.GreeterService", ["org.sdm.dgrpc.GreeterService"]}
            ]
   end
 

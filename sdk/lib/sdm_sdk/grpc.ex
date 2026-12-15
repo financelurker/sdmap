@@ -24,37 +24,40 @@ defmodule SdmSdk.Grpc do
   The service components for the `exposes` links among `links` that lead
   to `grpc` operations, with their `represents` links.
 
-  There is one component per class that declares exposing methods. It
-  represents those methods (not the class, which a bean may represent),
-  and its attribute `grpc` holds the `services` of the gRPC methods they
-  serve, sorted. `by_id` holds the elements of the map so far together
-  with the new operations; `existing` are the links of the map so far.
-  A component that the map already has is not created again, and a
-  method that something already represents gets no second `represents`
+  There is one component per class that declares exposing methods. Its
+  attribute `grpc` holds the `services` of the gRPC methods they serve,
+  sorted. It represents the component that represents the class (such as
+  a Spring bean), if `existing` has one, else the class: a service
+  implementation is the service as a whole. `by_id` holds the elements of
+  the map so far together with the new operations; `existing` are the
+  links of the map so far, together with those of the caller's new
+  components. A component that the map already has is not created again,
+  and what something already represents gets no second `represents`
   link. The result is sorted.
   """
   @spec services(Element.t(), [Link.t()], %{String.t() => Element.t()}, [Link.t()]) ::
           {[Element.t()], [Link.t()]}
   def services(artifact, links, by_id, existing) do
-    represented = MapSet.new(for l <- existing, l.type == "represents", do: l.to)
+    representers =
+      for l <- existing, l.type == "represents", into: %{}, do: {l.to, l.from}
 
     exposing =
       for l <- links,
           l.type == "exposes",
-          %{type: "method", parent: parent} = method <- [by_id[l.from]],
+          %{type: "method", parent: parent} <- [by_id[l.from]],
           %{type: "class"} = class <- [by_id[parent]],
           %{attributes: %{"contract" => %{"technology" => "grpc", "address" => address}}} <-
             [by_id[l.to]],
           uniq: true,
-          do: {class, method, address |> String.split("/") |> hd()}
+          do: {class, address |> String.split("/") |> hd()}
 
     groups =
       exposing
-      |> Enum.group_by(&elem(&1, 0))
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.sort_by(fn {class, _} -> class.key end)
 
     results =
-      for {class, uses} <- groups do
+      for {class, services} <- groups do
         component =
           Element.new("component", artifact.source, service_key(class.key),
             name: class.name,
@@ -63,16 +66,21 @@ defmodule SdmSdk.Grpc do
             attributes: %{
               "framework" => "grpc",
               "stereotypes" => ["grpc_service"],
-              "grpc" => %{
-                "services" => uses |> Enum.map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort()
-              }
+              "grpc" => %{"services" => services |> Enum.uniq() |> Enum.sort()}
             }
           )
 
+        # The bean of the class, if a component represents it, else the class.
+        target =
+          case representers[class.id] do
+            nil -> class.id
+            from -> if by_id[from] && by_id[from].type == "component", do: from, else: nil
+          end
+
         represents =
-          for m <- uses |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort_by(& &1.id),
-              not MapSet.member?(represented, m.id),
-              do: Link.new("represents", component.id, m.id)
+          if target == nil or target == component.id or Map.has_key?(representers, target),
+            do: [],
+            else: [Link.new("represents", component.id, target)]
 
         {if(Map.has_key?(by_id, component.id), do: [], else: [component]), represents}
       end

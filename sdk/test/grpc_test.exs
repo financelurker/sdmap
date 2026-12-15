@@ -32,11 +32,12 @@ defmodule SdmSdk.GrpcTest do
       artifact: artifact,
       by_id: Map.new(elements, &{&1.id, &1}),
       links: links,
-      methods: [say, chat]
+      methods: [say, chat],
+      class: class
     }
   end
 
-  test "one service component per class, representing its exposing methods" do
+  test "one service component per class, representing the class" do
     e = example()
     {[service], represents} = Grpc.services(e.artifact, e.links, e.by_id, [])
 
@@ -51,22 +52,26 @@ defmodule SdmSdk.GrpcTest do
              "grpc" => %{"services" => ["g.Greeter"]}
            }
 
-    assert Enum.sort(Enum.map(represents, & &1.to)) == Enum.sort(Enum.map(e.methods, & &1.id))
-    assert Enum.all?(represents, &(&1.type == "represents" and &1.from == service.id))
+    assert represents == [Link.new("represents", service.id, e.class.id)]
   end
 
-  test "an existing component is not created again, a represented method not represented twice" do
+  test "a service component represents the bean of its class, if there is one" do
     e = example()
-    {[service], _} = Grpc.services(e.artifact, e.links, e.by_id, [])
-    [say | _] = e.methods
-    earlier = Link.new("represents", "other", say.id)
+    bean = Element.new("component", "s", "p.Greeter", parent: e.artifact.id)
+    by_id = Map.put(e.by_id, bean.id, bean)
+    bean_link = Link.new("represents", bean.id, e.class.id)
 
-    {elements, represents} =
-      Grpc.services(e.artifact, e.links, Map.put(e.by_id, service.id, service), [earlier])
+    {[service], represents} = Grpc.services(e.artifact, e.links, by_id, [bean_link])
 
-    assert elements == []
-    refute Enum.any?(represents, &(&1.to == say.id))
-    assert length(represents) == 1
+    assert represents == [Link.new("represents", service.id, bean.id)]
+  end
+
+  test "an existing component is not created again, nothing is represented twice" do
+    e = example()
+    {[service], [link]} = Grpc.services(e.artifact, e.links, e.by_id, [])
+
+    assert Grpc.services(e.artifact, e.links, Map.put(e.by_id, service.id, service), [link]) ==
+             {[], []}
   end
 
   test "links to other technologies are left alone" do

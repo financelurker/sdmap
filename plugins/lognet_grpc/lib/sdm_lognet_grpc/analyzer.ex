@@ -14,8 +14,8 @@ defmodule SdmLognetGrpc.Analyzer do
   (`org.lognet.springboot.grpc`); their implementing methods get an
   `exposes` link to an `operation` with technology `grpc`, in the
   namespace of the application's name (`spring.application.name`). Each
-  such class gets a gRPC service `component` that represents its exposing
-  methods (`SdmSdk.Grpc.services/4`).
+  such class gets a gRPC service `component` that represents the class's bean
+  (the `spring` analyzer's, which runs before), or the class (`SdmSdk.Grpc.services/4`).
 
   The name comes from the artifact's Spring configuration files
   (`application.properties`, `application.yml` and their profile
@@ -61,8 +61,9 @@ defmodule SdmLognetGrpc.Analyzer do
   @impl true
   def requires, do: ["jar", "grpc_java"]
 
+  @doc "Runs after `spring`, if it runs, so that the beans of service classes exist."
   @impl true
-  def runs_after, do: []
+  def runs_after, do: ["spring"]
 
   @doc """
   Applies if the `jar` analyzer found LogNet: a bundled library of the

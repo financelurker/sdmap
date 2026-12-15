@@ -185,7 +185,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert pairs == Enum.uniq(pairs)
   end
 
-  test "a gRPC service component represents the exposing methods of each class" do
+  test "a gRPC service component represents each class with exposing methods" do
     c = analyze(input())
     keys = Map.new(app_elements() ++ c.elements, &{&1.id, &1.key})
     [service] = for e <- c.elements, e.type == "component", do: e
@@ -199,17 +199,9 @@ defmodule SdmGrpcJava.AnalyzerTest do
              "grpc" => %{"services" => ["sdm.greeter.v1.Greeter"]}
            }
 
-    represented = for l <- c.links, l.type == "represents", do: {l.from, keys[l.to]}
-    assert Enum.all?(represented, &(elem(&1, 0) == service.id))
-
-    exposing =
-      for l <- c.links,
-          l.type == "exposes",
-          String.starts_with?(keys[l.from], "org.sdm.grpc.app.GreeterService#"),
-          uniq: true,
-          do: keys[l.from]
-
-    assert represented |> Enum.map(&elem(&1, 1)) |> Enum.sort() == Enum.sort(exposing)
+    assert for(l <- c.links, l.type == "represents", do: {l.from, keys[l.to]}) == [
+             {service.id, "org.sdm.grpc.app.GreeterService"}
+           ]
   end
 
   test "every realization link is heuristic and every operation is a grpc call" do

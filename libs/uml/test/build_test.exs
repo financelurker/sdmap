@@ -483,30 +483,54 @@ defmodule SdmUml.BuildTest do
       assert hd(java.children).element == ctx.ids.owners.id
     end
 
-    test "a gRPC service that represents methods shows their contracts in Services", ctx do
-      %{owners: owners, endpoint: endpoint} = ctx.ids
-      list = Enum.find(ctx.elements, &(&1.key == owners.key <> "#list()"))
+    test "a gRPC service that represents a bean is in the frame gRPC, with the bean's contracts",
+         ctx do
+      %{endpoint: endpoint} = ctx.ids
+      bean = ctx.ids.bean
 
       service =
         element("component", "grpc p.Owners",
-          parent: ctx.ids.bean.parent,
+          parent: bean.parent,
           name: "Owners",
           layers: ["grpc"],
           attributes: %{"stereotypes" => ["grpc_service"]}
         )
 
-      elements = (ctx.elements -- [ctx.ids.service]) ++ [service]
-      links = [Link.new("represents", service.id, list.id) | ctx.links -- [hd(tl(ctx.links))]]
+      elements = ctx.elements ++ [service]
+      links = [Link.new("represents", service.id, bean.id) | ctx.links]
 
       [root] = Build.build(elements, links, {elements, links})
-      node = find(root, "Services") |> find("Owners")
+      node = find(root, "gRPC") |> find("Owners")
 
       assert node.element == service.id
-      assert [%{element: id, name: "GET /owners"}] = node.contracts
-      assert id == endpoint.id
-      assert node.operations == []
-      assert [%{children: [code]}] = node.levels
-      assert code.element == owners.id
+      assert Enum.any?(node.contracts, &(&1.element == endpoint.id))
+
+      assert Enum.count(all_nodes_of(root), &(&1.element == service.id)) == 1
+    end
+
+    test "served operations get an interface per technology", ctx do
+      artifact = ctx.ids.bean.parent
+
+      grpc_op =
+        element("operation", "grpc - g.Greeter/SayHello",
+          parent: artifact,
+          name: "g.Greeter/SayHello",
+          attributes: %{
+            "contract" => %{"technology" => "grpc", "address" => "g.Greeter/SayHello"}
+          }
+        )
+
+      list = Enum.find(ctx.elements, &(&1.key == ctx.ids.owners.key <> "#list()"))
+      elements = ctx.elements ++ [grpc_op]
+      links = [Link.new("exposes", list.id, grpc_op.id) | ctx.links]
+
+      [root] = Build.build(elements, links)
+      names = for c <- root.children, c.kind == :interface, c.port == :provided, do: c.name
+      assert names == ["HTTP API", "gRPC API"]
+
+      grpc_api = Enum.find(root.children, &(&1.name == "gRPC API"))
+      assert [%{name: "g.Greeter/SayHello"}] = grpc_api.operations
+      refute Enum.any?(find(root, "HTTP API").operations, &(&1.element == grpc_op.id))
     end
 
     test "show only their name without the full map", ctx do
