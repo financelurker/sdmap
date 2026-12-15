@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   links gRPC services builds them the same way. A service component
   represents the bean of its class (the component that represents the
   class), else the class.
+- `SdmSdk.Setup`: the setup of an artifact and of a technology and the
+  things it builds (`things/5`, `key/1`), with fixed keys, so that every
+  analyzer arrives at the same ids. `SdmSdk.Grpc.setup/4`, `server/4`,
+  `channel/5` and `channel_members/2` build gRPC's servers and channels
+  with it; targets lose user info, query and fragment.
 - Optional analyzer callback `runs_after/0`: analyzers that should run
   before this one if they run at all, without being required.
 

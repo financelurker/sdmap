@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spring gRPC: a channel named by its address
   (`createChannel("dns:///greeter:443")`) is the target itself; it was
   read as a placeholder's key and gave the namespace `///greeter`.
+- The setup of gRPC that Spring gRPC builds: its `server` with the port of
+  `spring.grpc.server.port` and a `channel` for each channel name, with
+  its configured target and namespace.
 - Spring gRPC (`SdmSpring.Grpc`): `@GrpcService` classes and other beans
   that implement a gRPC service `expose` its methods (`operation`,
   technology `grpc`) in the namespace of `spring.application.name`;

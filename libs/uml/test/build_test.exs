@@ -533,6 +533,45 @@ defmodule SdmUml.BuildTest do
       refute Enum.any?(find(root, "HTTP API").operations, &(&1.element == grpc_op.id))
     end
 
+    test "the setup of each technology is a frame in Setup with what it builds", ctx do
+      artifact = ctx.ids.bean.parent
+      list = Enum.find(ctx.elements, &(&1.key == ctx.ids.owners.key <> "#list()"))
+
+      root_setup =
+        element("component", "setup", parent: artifact, name: "Setup", layers: ["setup"])
+
+      grpc =
+        element("component", "setup grpc", parent: root_setup.id, name: "gRPC", layers: ["setup"])
+
+      channel =
+        element("component", "x channel orders",
+          parent: grpc.id,
+          name: "orders",
+          layers: ["setup"],
+          attributes: %{
+            "setup" => %{"kind" => "channel", "name" => "orders", "target" => "dns:///orders:443"}
+          }
+        )
+
+      elements = ctx.elements ++ [root_setup, grpc, channel]
+      links = [Link.new("represents", channel.id, list.id) | ctx.links]
+
+      [root] = Build.build(elements, links, {elements, links})
+      frame = find(root, "Setup") |> find("gRPC")
+
+      assert frame.element == grpc.id
+      assert [node] = frame.children
+      assert node.element == channel.id
+      assert node.stereotypes == ["channel"]
+
+      assert Enum.map(node.attributes, & &1.name) |> Enum.take(2) == [
+               "name orders",
+               "target dns:///orders:443"
+             ]
+
+      refute Enum.any?(all_nodes_of(root), &(&1.element == root_setup.id))
+    end
+
     test "show only their name without the full map", ctx do
       node = bean_node(ctx.elements, ctx.links, nil)
       assert node.contracts == [] and node.operations == [] and node.levels == []

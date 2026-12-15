@@ -79,7 +79,8 @@ per service, a framework's level its bean, and the code level its class.
 | `interceptor` | A server or client interceptor | `side` (`server` or `client`) |
 | `descriptors` | The generated descriptor classes (`…Proto`) of the artifact | none |
 
-Configuration values carry `resolved_from` as contracts do. Interceptors
+Configuration values carry `resolved_from` as contracts do, with the
+member as `part` (such as `port` or `target`). Interceptors
 link with `intercepts` to the services or channels they apply to.
 
 **Messages.** Each message and enum of a `.proto` file is a `data_type`

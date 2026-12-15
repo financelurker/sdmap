@@ -36,7 +36,11 @@ defmodule SdmUml.Build do
       the map's components (such as Spring beans), framed by their
       stereotypes (`controller`, `grpc_service`, `service`, `repository`, `configuration`
       and similar words; anything else under Components). They appear
-      where a view shows them (see `SdmUml.View`).
+      where a view shows them (see `SdmUml.View`). Inside **Setup**, the
+      setup of each technology (the children of the component with key
+      `setup`, such as "gRPC") is a frame of its own, with a box for each
+      thing it builds: its `setup.kind` as stereotype and its other
+      `setup` members as attributes.
 
   Only groups that have content appear. Relationships come from the map's
   links (except `overrides`, which the classes' relationships already
@@ -113,7 +117,7 @@ defmodule SdmUml.Build do
 
     groups =
       apis(base, api) ++
-        components(base, of.("component"), full) ++
+        components(base, of.("component"), full, children) ++
         [
           code(base, of.("package"), children),
           database(base, of.("dataset")),
@@ -246,9 +250,14 @@ defmodule SdmUml.Build do
     {"components", "Components", nil}
   ]
 
-  defp components(_base, [], _full), do: []
+  defp components(_base, [], _full, _children), do: []
 
-  defp components(base, components, full) do
+  defp components(base, components, full, children) do
+    # The setup of the artifact (key `setup`) is no box: its technologies'
+    # setups become frames inside "Setup", each with what it builds.
+    {setups, components} = Enum.split_with(components, &(&1.key == "setup"))
+    setup_frames = setup_frames(base, setups, full, children)
+
     framed =
       Enum.group_by(components, fn c ->
         stereotypes = Map.get(c.attributes, "stereotypes", [])
@@ -258,7 +267,10 @@ defmodule SdmUml.Build do
         end)
       end)
 
-    for {key, name, _} <- @frames, members = Map.get(framed, key, []), members != [] do
+    for {key, name, _} <- @frames,
+        members = Map.get(framed, key, []),
+        extra = if(key == "setup", do: setup_frames, else: []),
+        members != [] or extra != [] do
       nodes =
         for c <- Enum.sort_by(members, &{&1.name, &1.id}) do
           %{
@@ -271,7 +283,47 @@ defmodule SdmUml.Build do
           }
         end
 
-      group(base <> "/components/" <> key, name, :package, nodes, [])
+      group(base <> "/components/" <> key, name, :package, nodes ++ extra, [])
+    end
+  end
+
+  # A frame for each technology's setup (key `setup <technology>`) with a
+  # box for each thing it builds: its kind (`setup.kind`) as stereotype and
+  # its other `setup` members as attributes, before what it represents.
+  defp setup_frames(base, setups, full, children) do
+    for setup <- setups,
+        tech <- children |> Map.get(setup.id, []) |> Enum.sort_by(&{&1.name, &1.id}),
+        tech.type == "component",
+        things = Enum.filter(Map.get(children, tech.id, []), &(&1.type == "component")),
+        things != [] do
+      nodes =
+        for c <- Enum.sort_by(things, &{&1.name, &1.id}) do
+          node = representer(c, full)
+          {kind, members} = Map.pop(setup_of(c), "kind")
+
+          configured =
+            for {k, v} <- Enum.sort(members),
+                is_binary(v) or is_number(v),
+                do: %Member{name: "#{k} #{v}"}
+
+          %{
+            node
+            | stereotypes: if(is_binary(kind), do: [kind], else: []),
+              attributes: configured ++ node.attributes
+          }
+        end
+
+      group(base <> "/components/setup/" <> tech.id, tech.name, :package, nodes,
+        element: tech.id,
+        layers: tech.layers
+      )
+    end
+  end
+
+  defp setup_of(c) do
+    case c.attributes["setup"] do
+      %{} = setup -> setup
+      _ -> %{}
     end
   end
 

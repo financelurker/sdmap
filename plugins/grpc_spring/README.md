@@ -29,6 +29,12 @@ Each class with exposing methods also gets a gRPC service `component`
 (`framework: "grpc"`, stereotype `grpc_service`) that represents the class's
 bean, or the class if it has none (see the spec's [gRPC abstractions](../../spec/docs/technologies/grpc.md#abstractions)).
 
+The [setup](../../spec/docs/data-model.md#setup) of gRPC holds what
+grpc-spring builds, with the configuration without a profile: the
+`server`, with the `port` of `grpc.server.port` (default 9090), and a
+`channel` per client name, with its address as `target` and its
+`namespace`.
+
 Placeholders in the configuration are resolved per profile; each distinct
 namespace gets its own operation, whose `resolved_from` names the keys it
 came from. If one class has several clients of the stub's type, the

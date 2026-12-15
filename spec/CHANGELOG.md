@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of the methods that implement gRPC methods. A view of the gRPC
   level then shows one box per service, not a service box beside a bean of
   the same class.
+- gRPC setup: `resolved_from` of a setup component names the member it
+  resolved (such as `port` or `target`) as `part`.
 - `SdmSpec.CanonicalJson` encodes about ten times faster, with the same
   bytes and errors: it builds the JSON Pointer of a value only for an
   error, and writes strings without special characters as they are.
