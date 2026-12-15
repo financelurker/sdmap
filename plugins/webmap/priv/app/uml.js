@@ -1296,7 +1296,7 @@
       default:
         var cols = 4;
         nodeLines(nd).forEach(function (l) { cols = Math.max(cols, Math.min(ACTIVITY_COLS, l.length)); });
-        return [(cols + 2) * cw + 2 * p, (nodeLines(nd).length + 1) * lh];
+        return [(cols + 4) * cw + 2 * p, (nodeLines(nd).length + 1.4) * lh];
     }
   }
 
@@ -1313,7 +1313,7 @@
   // predecessors as its neighbours let it. Depends on the activity alone.
   function activityLayout(a) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
-    var GAP_X = 3 * cw, GAP_Y = 3 * lh, OBJ_GAP = 3 * cw, M = 2 * cw;
+    var GAP_X = 5 * cw, GAP_Y = 4 * lh, OBJ_GAP = 3 * cw, M = 3 * cw, LANE = 2 * cw;
     var nodes = a.nodes, n = nodes.length, i, j, k;
     var info = nodes.map(function (nd) {
       var s = nodeSize(nd);
@@ -1435,6 +1435,39 @@
       for (i = 1; i <= maxLayer; i++) rows[i] = order(rows[i], rows[i - 1], preds);
       for (i = maxLayer - 1; i >= 0; i--) rows[i] = order(rows[i], rows[i + 1], succs);
     }
+    // Then neighbours in a layer swap places while that removes crossings
+    // with the layers above and below.
+    var crossings = function (u, v, adj) {
+      // Crossings of the edges of u and v with u left of v.
+      var c = 0, nu = adj[u], nv = adj[v];
+      if (!nu || !nv) return 0;
+      for (var a1 = 0; a1 < nu.length; a1++) for (var b1 = 0; b1 < nv.length; b1++) if (pos[nu[a1]] > pos[nv[b1]]) c++;
+      return c;
+    };
+    for (var sweep = 0, swapped = true; swapped && sweep < 8; sweep++) {
+      swapped = false;
+      for (i = 0; i <= maxLayer; i++) {
+        var row = rows[i];
+        if (i > 0) rows[i - 1].forEach(function (v, q) { pos[v] = q; });
+        var gain = function (u, v) {
+          var c = 0;
+          if (i > 0) c += crossings(u, v, preds) - crossings(v, u, preds);
+          return c;
+        };
+        var below = function (u, v) {
+          if (i >= maxLayer) return 0;
+          rows[i + 1].forEach(function (w, q) { pos[w] = q; });
+          var c = crossings(u, v, succs) - crossings(v, u, succs);
+          if (i > 0) rows[i - 1].forEach(function (w, q) { pos[w] = q; });
+          return c;
+        };
+        for (j = 0; j + 1 < row.length; j++) {
+          if (gain(row[j], row[j + 1]) + below(row[j], row[j + 1]) > 0) {
+            var t0 = row[j]; row[j] = row[j + 1]; row[j + 1] = t0; swapped = true;
+          }
+        }
+      }
+    }
 
     // Places: x at the mean of the neighbours in the layer above, then of
     // those below, then above again, as near as the nodes beside it let
@@ -1453,6 +1486,35 @@
     for (i = 0; i <= maxLayer; i++) placeRow(rows[i], preds, true);
     for (i = maxLayer - 1; i >= 0; i--) placeRow(rows[i], succs, false);
     for (i = 1; i <= maxLayer; i++) placeRow(rows[i], preds, false);
+    // The outlines of protected regions: wider round the regions they
+    // hold (see "A protected region" below).
+    var sets = a.regions.map(function (r) {
+      var m = {};
+      r[0].forEach(function (v) { m[v] = true; });
+      return m;
+    });
+    var holds = function (big, small) {
+      if (a.regions[small][0].length >= a.regions[big][0].length) return false;
+      return a.regions[small][0].every(function (v) { return sets[big][v]; });
+    };
+    var regionPad = a.regions.map(function (r, ri) {
+      var inner = 0;
+      a.regions.forEach(function (o, oi) { if (oi !== ri && holds(ri, oi)) inner++; });
+      return p / 2 + inner * p;
+    });
+    var nodePad = {};
+    a.regions.forEach(function (r, ri) { r[0].forEach(function (v) { nodePad[v] = Math.max(nodePad[v] || 0, regionPad[ri]); }); });
+    // A gap between layers grows by the outlines round the nodes above
+    // and below it, and by the edges that turn in it, so that each has a
+    // track of its own (see "Tracks" below).
+    var turning = [];
+    for (i = 0; i <= maxLayer; i++) turning.push(0);
+    segs.forEach(function (sg) { if (Math.abs(xs[sg[0]] - xs[sg[1]]) > 1e-6) turning[layer[sg[0]]]++; });
+    var padIn = function (row) {
+      var m2 = 0;
+      row.forEach(function (v) { if (v < n) m2 = Math.max(m2, nodePad[v] || 0); });
+      return m2;
+    };
     var y0 = 0, rowTop = [], rowBottom = [];
     for (i = 0; i <= maxLayer; i++) {
       var rowH = 0;
@@ -1460,7 +1522,8 @@
       rows[i].forEach(function (v) { ys[v] = y0 + rowH / 2; });
       rowTop.push(y0);
       rowBottom.push(y0 + rowH);
-      y0 += rowH + GAP_Y;
+      var more = padIn(rows[i]) + (i < maxLayer ? padIn(rows[i + 1]) : 0) + Math.max(0, turning[i] - 2) * lh / 2;
+      y0 += rowH + GAP_Y + more;
     }
     var minX = Infinity, maxX = -Infinity;
     for (i = 0; i < total; i++) { minX = Math.min(minX, xs[i] - info[i].L); maxX = Math.max(maxX, xs[i] + info[i].R); }
@@ -1472,16 +1535,25 @@
     var pw = 0;
     params.forEach(function (q) { pw = Math.max(pw, q.s[0]); });
     var fx = pw / 2, fy = 0;
-    var cx0 = fx + M + pw / 2 - minX, cy0 = fy + 2 * lh + M;
+    // Back edges and the edges of exceptions to a handler above go round
+    // the whole, each in a lane of its own: on the side of their source.
+    // Edges from further out take the inner lanes, which turn nearer
+    // their source and their target, so that no two of them cross.
+    var middle = (minX + maxX) / 2, laneOf = {}, rightAsks = [], leftAsks = [];
+    var ask = function (key, u) { (xs[u] < middle ? leftAsks : rightAsks).push([key, xs[u], layer[u]]); };
+    edges.forEach(function (e, q) { if (chains[q] && back[q]) ask("e" + q, e[0]); });
+    raised.forEach(function (rs, ri) { if (!rs.chain && rs.low >= 0) ask("r" + ri, rs.low); });
+    rightAsks.sort(function (a1, b1) { return b1[1] - a1[1] || b1[2] - a1[2] || (a1[0] < b1[0] ? -1 : 1); });
+    leftAsks.sort(function (a1, b1) { return a1[1] - b1[1] || b1[2] - a1[2] || (a1[0] < b1[0] ? -1 : 1); });
+    rightAsks.forEach(function (t, q) { laneOf[t[0]] = q + 1; });
+    leftAsks.forEach(function (t, q) { laneOf[t[0]] = -(q + 1); });
+    var backs = rightAsks.length + leftAsks.length;
+    var lanes = rightAsks.length ? (rightAsks.length + 1) * LANE : 0;
+    var leftLanes = leftAsks.length ? (leftAsks.length + 1) * LANE : 0;
+    var cx0 = fx + M + pw / 2 + leftLanes - minX, cy0 = fy + 2 * lh + M;
     var contentH = Math.max(0, y0 - GAP_Y);
-    // Back edges and the edges of exceptions go round the right of the
-    // whole, each in a lane of its own.
-    var backs = 0;
-    raised.forEach(function (rs) { if (!rs.chain) backs++; });
-    edges.forEach(function (e, q) { if (back[q]) backs++; });
-    var lanes = backs ? (backs + 1) * cw : 0;
     if (backs) contentH += GAP_Y;
-    var fw = M + pw / 2 + (maxX - minX) + lanes + M + (result ? result.s[0] / 2 : 0);
+    var fw = M + pw / 2 + leftLanes + (maxX - minX) + lanes + M + (result ? result.s[0] / 2 : 0);
     var fh = 2 * lh + M + contentH + M;
     var lay = {
       w: fx + fw + (result ? result.s[0] / 2 : 0), h: fh,
@@ -1512,24 +1584,39 @@
 
     // Edges run vertically through the layers and horizontally only in the
     // gaps between them, where no node is.
-    var lane = 0;
     var top = function (v) { return v < n ? cy0 + ys[v] - info[v].h / 2 : cy0 + ys[v]; };
     var bottom = function (v) { return v < n ? cy0 + ys[v] + info[v].h / 2 : cy0 + ys[v]; };
-    var laneRoute = function (u, v, sx) {
-      var k = ++lane, f2 = 0.25 + 0.5 * k / (backs + 1);
-      var X = cx0 + maxX + k * cw, gs = cy0 + rowBottom[layer[u]] + GAP_Y * f2, gt = cy0 + rowTop[layer[v]] - GAP_Y * f2;
+    var laneRoute = function (u, v, sx, key) {
+      var k = laneOf[key], f2 = 0.25 + 0.5 * Math.abs(k) / (backs + 1);
+      var X = k > 0 ? cx0 + maxX + k * LANE : cx0 + minX + k * LANE, gs = cy0 + rowBottom[layer[u]] + GAP_Y * f2, gt = cy0 + rowTop[layer[v]] - GAP_Y * f2;
       var tx = cx0 + xs[v];
-      return [[sx, bottom(u)], [sx, gs], [X, gs], [X, gt], [tx, gt], [tx, top(v)]];
+      var pts = [[sx, bottom(u)], [sx, gs], [X, gs], [X, gt], [tx, gt], [tx, top(v)]];
+      flat(pts, 1, layer[u], true, false, 0);
+      flat(pts, 3, layer[v] - 1, false, true, 0);
+      return pts;
+    };
+    // The horizontal pieces of edges, by the gap between layers they run
+    // in: piece `i` to `i + 1` of `pts`, whether the edge comes into it
+    // from above and leaves it downwards, and how high it may run at most
+    // (`first`). See "Tracks" below.
+    var flats = [];
+    var flat = function (pts, i, gap, inAbove, outDown, first) {
+      flats.push({ pts: pts, i: i, gap: gap, xi: pts[i][0], xo: pts[i + 1][0], inAbove: inAbove, outDown: outDown, first: first, y: pts[i][1], n: flats.length });
     };
     // Down a chain from (sx, sy), turning in the gaps at `frac` of their
-    // height, the first time not before `first`.
+    // height (a first guess, see "Tracks"), the first time not before
+    // `first`.
     var chainRoute = function (chain, sx, sy, frac, first) {
       var pts = [[sx, sy]];
       for (var c = 1; c < chain.length; c++) {
         var u = chain[c - 1], v = chain[c], ux = c === 1 ? sx : cx0 + xs[u], vx = cx0 + xs[v];
         var mid = cy0 + rowBottom[layer[u]] + GAP_Y * frac;
         if (c === 1 && first) mid = Math.min(Math.max(mid, first), top(v) - lh / 2);
-        if (Math.abs(ux - vx) > 1e-9) { pts.push([ux, mid]); pts.push([vx, mid]); }
+        if (Math.abs(ux - vx) > 1e-9) {
+          pts.push([ux, mid]);
+          pts.push([vx, mid]);
+          flat(pts, pts.length - 2, layer[u], true, true, c === 1 && first ? first : 0);
+        }
         pts.push([vx, top(v)]);
         if (c < chain.length - 1) pts.push([vx, bottom(v)]);
       }
@@ -1538,7 +1625,7 @@
     edges.forEach(function (e, q) {
       var chain = chains[q];
       if (!chain) return;
-      var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]]) : chainRoute(chain, cx0 + xs[chain[0]], bottom(chain[0]), 0.5);
+      var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]], "e" + q) : chainRoute(chain, cx0 + xs[chain[0]], bottom(chain[0]), 0.5);
       lay.edges.push({ pts: pts, guard: e[2] });
     });
 
@@ -1547,20 +1634,29 @@
     // lies among (top to bottom, each joins the first outline it can).
     // And the exception's edge from its lowest node, beside the flow that
     // leaves it, to the handler.
-    var sets = a.regions.map(function (r) {
-      var m = {};
-      r[0].forEach(function (v) { m[v] = true; });
-      return m;
+    // An exception's edge leaves its node on the side of the handler (where
+    // the handler is straight below, away from the flow), and turns below
+    // the edges of the flow. Of the edges that leave one side of a node,
+    // the one to the nearest handler leaves nearest the middle and turns
+    // lowest, so that none of them crosses another.
+    var sideOf = {}, rankOf = {}, bySide = {};
+    raised.forEach(function (rs, ri) {
+      if (rs.low < 0) return;
+      var x0 = xs[rs.low], dx = rs.chain ? xs[rs.chain[1]] - x0 : 1, side = dx < -1e-6 ? -1 : 1;
+      if (Math.abs(dx) <= 1e-6) {
+        var right = false;
+        edges.forEach(function (e, q) { if (e[0] === rs.low && !back[q] && chains[q] && xs[chains[q][1]] > x0 + 1e-6) right = true; });
+        side = right ? -1 : 1;
+      }
+      sideOf[ri] = side;
+      var k3 = rs.low + ":" + side;
+      (bySide[k3] || (bySide[k3] = [])).push([Math.abs(dx), ri]);
     });
-    var holds = function (big, small) {
-      if (a.regions[small][0].length >= a.regions[big][0].length) return false;
-      return a.regions[small][0].every(function (v) { return sets[big][v]; });
-    };
-    var leaving = {};
+    Object.keys(bySide).forEach(function (k3) {
+      bySide[k3].sort(function (a1, b1) { return a1[0] - b1[0] || a1[1] - b1[1]; }).forEach(function (t, q) { rankOf[t[1]] = q; });
+    });
     a.regions.forEach(function (r, ri) {
-      var inner = 0;
-      a.regions.forEach(function (o, oi) { if (oi !== ri && holds(ri, oi)) inner++; });
-      var pad = p / 2 + inner * p;
+      var pad = regionPad[ri];
       var rect = function (v) { var nn = lay.nodes[v]; return [nn.x - nn.w / 2 - pad, nn.y - nn.h / 2 - pad, nn.w + 2 * pad, nn.h + 2 * pad]; };
       var clear = function (b) {
         for (var v = 0; v < n; v++) {
@@ -1580,22 +1676,129 @@
         groups.push(c);
       });
       var boxes = groups.map(function (c) { return [c[0], c[1], c[2] - c[0], c[3] - c[1]]; });
-      var rs = raised[ri], low = lay.nodes[rs.low];
-      var k2 = leaving[rs.low] = (leaving[rs.low] || 0) + 1;
-      var sx = low.x + low.w / 4 + (k2 - 1) * 2 * cw;
+      var rs = raised[ri], low = lay.nodes[rs.low], rank = rankOf[ri] || 0;
+      var sx = low.x + (sideOf[ri] || 1) * Math.min(low.w / 4 + rank * 2 * cw, low.w / 2 - p);
       var sy = low.y + low.h / 2 + pad;
       groups.forEach(function (c) { if (c[0] <= sx && sx <= c[2] && c[1] <= sy && sy <= c[3]) sy = c[3]; });
       // Room for the zigzag where the edge leaves the region.
-      var pts = rs.chain ? chainRoute(rs.chain, sx, sy, 0.35, sy + 1.5 * lh) : laneRoute(rs.low, r[1], sx);
+      var pts = rs.chain ? chainRoute(rs.chain, sx, sy, Math.max(0.55, 0.75 - 0.1 * rank), sy + 1.5 * lh) : laneRoute(rs.low, r[1], sx, "r" + ri);
       if (!rs.chain) pts[0] = [sx, sy];
-      // The exceptions go above the handler on the left of the edge (the
-      // guards of edges are on the right), as far as the node before it
-      // in its layer.
-      var hx = pts[pts.length - 1][0], room = hx - (cx0 + minX - M);
+      // The exceptions go above the handler, on the side of its edge that
+      // no turn of it comes from (left where it comes straight down, and
+      // where guards of other edges or the condition of a decision stand on
+      // the right), as far as the next node or edge on that side.
+      var hx = pts[pts.length - 1][0], from = pts.length >= 3 ? pts[pts.length - 3][0] : hx;
+      var guarded = edges.some(function (e) { return e[1] === r[1] && e[2]; });
+      var left = guarded || nodes[r[1]][0] === "decision" || !(from < hx - 1e-6);
+      var room = left ? hx - (cx0 + minX - leftLanes) : cx0 + maxX + lanes - hx;
       rows[layer[r[1]]].forEach(function (v) {
-        if (v < n && xs[v] < xs[r[1]]) room = Math.min(room, hx - (cx0 + xs[v] + info[v].R));
+        if (v >= n || v === r[1]) return;
+        if (left && xs[v] < xs[r[1]]) room = Math.min(room, hx - (cx0 + xs[v] + info[v].R));
+        if (!left && xs[v] > xs[r[1]]) room = Math.min(room, cx0 + xs[v] - info[v].L - hx);
       });
-      lay.regions.push({ boxes: boxes, pts: pts, text: r[2], cols: Math.max(8, Math.floor((room - 2 * p - lh / 2) / cw)) });
+      // Nor past an edge that runs down beside the handler.
+      var ty = pts[pts.length - 1][1] - lh / 2;
+      lay.edges.concat(lay.regions).forEach(function (e) {
+        for (var q = 0; q + 1 < e.pts.length; q++) {
+          var a1 = e.pts[q], b1 = e.pts[q + 1];
+          if (Math.abs(a1[0] - b1[0]) > 1e-6 || Math.min(a1[1], b1[1]) > ty || Math.max(a1[1], b1[1]) < ty) continue;
+          var d = left ? hx - a1[0] : a1[0] - hx;
+          if (d > 1e-6) room = Math.min(room, d);
+        }
+      });
+      lay.regions.push({ boxes: boxes, pts: pts, text: r[2], left: left, cols: Math.max(8, Math.floor((room - 2 * p - lh / 2) / cw)) });
+    });
+
+    // Tracks: in each gap between layers, the horizontal pieces of edges
+    // run at heights of their own, except pieces that leave the same point
+    // (a fork) or reach the same point (a join), which share one. The
+    // order of the tracks from top to bottom is the one with the fewest
+    // crossings: a piece crosses a lower one where its way down passes
+    // through it, and a higher one where its way in from above does.
+    var inside = function (x, sg) {
+      var lo = Math.min(sg.xi, sg.xo), hi = Math.max(sg.xi, sg.xo);
+      return x > lo + 1e-6 && x < hi - 1e-6;
+    };
+    var crossing = function (A, B) {
+      return (A.outDown && inside(A.xo, B) ? 1 : 0) + (!A.inAbove && inside(A.xi, B) ? 1 : 0) +
+        (B.inAbove && inside(B.xi, A) ? 1 : 0) + (!B.outDown && inside(B.xo, A) ? 1 : 0);
+    };
+    var byGap = {};
+    flats.forEach(function (sg) { (byGap[sg.gap] || (byGap[sg.gap] = [])).push(sg); });
+    Object.keys(byGap).forEach(function (gk) {
+      var list = byGap[gk], parent = list.map(function (sg, q) { return q; });
+      var find = function (q) { while (parent[q] !== q) q = parent[q] = parent[parent[q]]; return q; };
+      for (var q1 = 0; q1 < list.length; q1++) {
+        for (var q2 = q1 + 1; q2 < list.length; q2++) {
+          var A = list[q1], B = list[q2];
+          var fork = A.inAbove === B.inAbove && Math.abs(A.xi - B.xi) < 1e-6;
+          var join = A.outDown === B.outDown && Math.abs(A.xo - B.xo) < 1e-6;
+          if (fork || join) parent[find(q2)] = find(q1);
+        }
+      }
+      var groups = [], at = {};
+      list.forEach(function (sg, q) {
+        var r0 = find(q);
+        if (at[r0] === undefined) { at[r0] = groups.length; groups.push({ segs: [], y: sg.y, n: sg.n }); }
+        var gr = groups[at[r0]];
+        gr.segs.push(sg);
+        gr.y = Math.min(gr.y, sg.y);
+      });
+      groups.sort(function (a1, b1) { return a1.y - b1.y || a1.n - b1.n; });
+      var m = groups.length, cost = [];
+      for (var g1 = 0; g1 < m; g1++) {
+        cost.push([]);
+        for (var g2 = 0; g2 < m; g2++) {
+          var cc = 0;
+          if (g1 !== g2) groups[g1].segs.forEach(function (A) { groups[g2].segs.forEach(function (B) { cc += crossing(A, B); }); });
+          cost[g1].push(cc);
+        }
+      }
+      var total = function (ord) {
+        var t = 0;
+        for (var i1 = 0; i1 < ord.length; i1++) for (var i2 = i1 + 1; i2 < ord.length; i2++) t += cost[ord[i1]][ord[i2]];
+        return t;
+      };
+      var best = groups.map(function (gr, q) { return q; }), bestCost = total(best);
+      if (m <= 6) {
+        // Every order, the first one found with the fewest crossings.
+        var perm = function (pre, rest) {
+          if (!rest.length) { var t = total(pre); if (t < bestCost) { bestCost = t; best = pre; } return; }
+          rest.forEach(function (x, q) { perm(pre.concat([x]), rest.slice(0, q).concat(rest.slice(q + 1))); });
+        };
+        perm([], best.slice());
+      } else {
+        // Neighbours swapped while that removes crossings.
+        for (var better = true; better;) {
+          better = false;
+          for (var i3 = 0; i3 + 1 < m; i3++) {
+            if (cost[best[i3 + 1]][best[i3]] < cost[best[i3]][best[i3 + 1]]) {
+              var tmp = best[i3]; best[i3] = best[i3 + 1]; best[i3 + 1] = tmp; better = true;
+            }
+          }
+        }
+      }
+      // Between the outlines of regions that reach into the gap.
+      var b0 = cy0 + rowBottom[+gk], b1 = +gk < maxLayer ? cy0 + rowTop[+gk + 1] : b0 + GAP_Y;
+      var base = b0, end = b1 - 0.25 * GAP_Y;
+      lay.regions.forEach(function (rg) {
+        rg.boxes.forEach(function (b) {
+          var low = b[1] + b[3];
+          if (low > b0 && low < b1) base = Math.max(base, low + p / 2);
+          if (b[1] > b0 && b[1] < b1) end = Math.min(end, b[1] - p / 2);
+        });
+      });
+      if (end - base < lh / 2) { base = b0; end = b1 - 0.25 * GAP_Y; }
+      best.forEach(function (gi, t) {
+        // The lowest quarter of the gap stays free for the guards above
+        // the nodes below.
+        var y = base + (end - base) * (t + 1) / (m + 1);
+        groups[gi].segs.forEach(function (sg) {
+          var ys2 = Math.min(Math.max(y, sg.first || -Infinity), b1 - lh / 2);
+          sg.pts[sg.i][1] = ys2;
+          sg.pts[sg.i + 1][1] = ys2;
+        });
+      });
     });
     return lay;
   }
@@ -1645,7 +1848,9 @@
       // The exceptions beside the last piece, just above the handler.
       var last = r.pts[r.pts.length - 1];
       if (showText) {
-        flowText({ x: last[0] - p - lh / 2, y: last[1] - p, "text-anchor": "end", "class": "line act-guard" }, g, r.text, r.cols);
+        var at = r.left ? { x: last[0] - p - lh / 2, y: last[1] - p, "text-anchor": "end" } : { x: last[0] + p + lh / 2, y: last[1] - p };
+        at["class"] = "line act-guard";
+        flowText(at, g, r.text, r.cols);
       }
       flowNodes += 3 + r.boxes.length;
     });
@@ -1721,7 +1926,7 @@
     var lines = nodeLines(nd);
     if (showText) {
       lines.forEach(function (l, q) {
-        var t = flowText({ x: x, y: y - h / 2 + lh * (q + 1) + f * 0.15, "class": "line act-text" + (q ? (l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS);
+        var t = flowText({ x: x, y: y - (lines.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (q ? (l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS);
         t.__jump = jumps;
       });
     }

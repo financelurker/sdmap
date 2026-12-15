@@ -800,7 +800,10 @@ test.describe("behaviours zoom", () => {
     // query2() reads the table owners: it names it and opens nothing. A
     // click on it jumps to it, and Back returns into the room.
     expect(await texts(page, check + " > text.act-leaves")).toEqual(["→ owners (sql)"]);
+    // Near enough to the action that it fills half the screen, so that
+    // the frame of check() and its title stay drawn.
     await zoomToNode(page, check + " > rect.act-node.kind-action");
+    await zoomIn(page, 0.5);
     const inCheck = await page.evaluate(() => SDM_UML.room());
     expect(inCheck).not.toBe(null);
     const before = await page.evaluate(() => SDM_UML.stats().camera);
