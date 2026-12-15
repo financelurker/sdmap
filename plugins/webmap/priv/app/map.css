@@ -97,6 +97,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .flow-head, #uml-deep .flow-head { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .lifeline { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 #uml .flow-msg, #uml-deep .flow-msg { stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+/* A wide line under a message, so that a click hits it easily. */
+#uml .flow-hit, #uml-deep .flow-hit { stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; }
 #uml .marker-flow { fill: #334155; }
 #uml .flow-ref, #uml-deep .flow-ref { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .flow-ref-tag, #uml-deep .flow-ref-tag { fill: #f1f5f9; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -135,7 +137,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.act-tag, #uml-deep text.act-tag { fill: #59636e; }
 /* The layer of activities drawn inside nodes, over the map. */
 #uml-deep { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; overflow: visible; pointer-events: none; }
-#uml-deep.hit .act-node, #uml-deep.hit text { pointer-events: visiblePainted; }
+/* The layer lets pointer events through; a click looks at it alone (see deepAt). */
+#uml-deep.hit * { pointer-events: visiblePainted; }
 #uml.deep-only > .camera, #uml.deep-only > .overlay { visibility: hidden; }
 #uml .flow-switch, #uml-deep .flow-switch { fill: #fff; stroke: #ea8a2e; stroke-width: 1.5; cursor: pointer; vector-effect: non-scaling-stroke; }
 #uml .flow-switch.activity, #uml-deep .flow-switch.activity { fill: #ea8a2e; }
@@ -173,3 +176,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .kind-library > .tiny-label .cover, #uml .kind-artifact > .tiny-label .cover { fill: #f7f4fb; }
 #uml .kind-interface > .tiny-label .cover { fill: #fffdf5; }
 #uml .tiny-label text { fill: #424a53; font-weight: 600; }
+/* The node, step or message of a behaviour that the selection was picked on. */
+#uml .selected.act-node, #uml-deep .selected.act-node, #uml .selected.act-decision, #uml-deep .selected.act-decision,
+#uml .selected.act-final, #uml-deep .selected.act-final, #uml .selected.act-object, #uml-deep .selected.act-object,
+#uml .selected.flow-head, #uml .selected.flow-ref { stroke: #0969da; stroke-width: 3; }
+#uml .selected.flow-msg { stroke: #0969da; stroke-width: 3; }

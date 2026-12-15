@@ -106,6 +106,9 @@
   var afterSwitch = null;
   var searchIndex = null;
   var selected = null;
+  // The node of a behaviour (a node of an activity, a step, a message of a
+  // sequence) that the selection was picked on, by its path, or null.
+  var picked = null;
   // The level shown in boxes that have lower levels. By default a box
   // shows the level chosen for all boxes of its own level (levelDefault,
   // by the name of that level, such as spring: the name of the level to
@@ -150,6 +153,10 @@
     search: function (index) { searchIndex = index; searchLoaded(); },
     flows: function (h, d) { receivedActivities(h, d); },
     // For tests: what is loaded and drawn.
+    // For tests: the selected element and the node it was picked on.
+    selection: function () {
+      return selected ? { h: selected.h, element: has(selected.element) ? selected.element : null, member: has(selected.member) ? selected.member : null, node: picked } : null;
+    },
     stats: function () {
       return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length, queued: queue.length, flying: flying, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
@@ -216,6 +223,10 @@
       node.__attrs = {};
     }
     node.__gen = gen;
+    // What a click on it acts on is set anew by whoever draws it: a node
+    // can be reused for another part (a group of ports as the group of a
+    // box's text), and a click must not act on what it was before.
+    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__level = node.__flowSwitch = null;
     made.push(node);
     setAttrs(node, attrs);
     var next = parent.__last ? parent.__last.nextSibling : parent.firstChild;
@@ -984,7 +995,7 @@
   // Draws a flow into the area [x, y, w, h] of `parent` (in its units),
   // whose units are `unit` world units, as large as fits but no larger than
   // its own units. `at` maps the parent's units to world units for culling.
-  function drawFlow(m, parent, area, unit, at, view, depth) {
+  function drawFlow(m, parent, area, unit, at, view, depth, key, owner) {
     var z = flowSize(m);
     var fs = Math.min(area[2] / z.w, area[3] / z.h, 1);
     if (!(fs > 0)) return;
@@ -993,6 +1004,7 @@
     var px = k * cam.k;
     if (z.row * px < FLOW_ROW_PX || flowNodes >= FLOW_MAX_NODES) return;
     var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "flow" }, parent);
+    g.__pick = pickOf(null, owner, null);
     var showText = metrics.font_size * px >= TEXT_PX;
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
@@ -1013,11 +1025,13 @@
       flowNodes += 3 * names.length;
       names.forEach(function (l, i) {
         var c = cx(i, ox);
-        el("rect", { x: c - z.lw / 2 + p, y: top, width: z.lw - 2 * p, height: z.head - p, "class": "flow-head" }, g);
+        // A head stands for its bean; the caller's for the flow's method.
+        var head = pickOf(key + "/h" + s + "." + i, has(l) ? l : owner, has(l) ? "jump" : null);
+        el("rect", { x: c - z.lw / 2 + p, y: top, width: z.lw - 2 * p, height: z.head - p, "class": "flow-head" + mark(head) }, g).__pick = head;
         el("line", { x1: c, y1: top + z.head - p, x2: c, y2: z.h, "class": "lifeline" }, g);
         if (showText) {
           flowText({ x: c, y: top + (z.head - p + f * 0.7) / 2, "class": "line flow-head-text", "text-anchor": "middle" }, g,
-            l === null ? "Caller" : labelOf(l), Math.floor((z.lw - 4 * p) / cw));
+            l === null ? "Caller" : labelOf(l), Math.floor((z.lw - 4 * p) / cw)).__pick = head;
         }
       });
       var part = m.steps.slice(s * FLOW_SECTION, (s + 1) * FLOW_SECTION);
@@ -1028,10 +1042,15 @@
         var from = st.kind === "call" ? 0 : 1;
         var to = names.indexOf(st.to);
         var xa = cx(from, ox), xb = cx(to, ox);
+        var here = key + "/" + (s * FLOW_SECTION + i);
         if (st.kind === "call") {
-          el("line", { x1: xa, y1: y, x2: xb - 2, y2: y, "class": "flow-msg", "marker-end": "url(#m-flow)" }, g);
+          var call = pickOf(here, st.method, "jump");
+          // A wide transparent line under the message, so that it is easy
+          // to hit.
+          el("line", { x1: xa, y1: y, x2: xb, y2: y, "class": "flow-hit" }, g).__pick = call;
+          el("line", { x1: xa, y1: y, x2: xb - 2, y2: y, "class": "flow-msg" + mark(call), "marker-end": "url(#m-flow)" }, g).__pick = call;
           if (showText) flowText({ x: (xa + xb) / 2, y: y - p / 2, "class": "line flow-text", "text-anchor": "middle" }, g,
-            labelOf(st.method), Math.floor((xb - xa - 2 * p) / cw));
+            labelOf(st.method), Math.floor((xb - xa - 2 * p) / cw)).__pick = call;
         } else if (st.kind === "get" || st.kind === "set") {
           var cols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var w = cols * cw + 2 * p;
@@ -1040,7 +1059,7 @@
           if (showText) flowText({ x: xb, y: y + f / 2 - 3, "class": "line flow-state-text", "text-anchor": "middle" }, g,
             (st.kind === "get" ? "◇ " : "◆ ") + st.text, cols);
         } else {
-          refFrame(st, g, ox, y, z, names, unit * fs, { x: wx, y: wy }, view, depth, showText);
+          refFrame(st, g, ox, y, z, names, unit * fs, { x: wx, y: wy }, view, depth, showText, here);
         }
       });
       if (m.more && s === z.sections - 1 && showText) {
@@ -1053,19 +1072,22 @@
   // A call of a method with a flow of its own: a frame across the lanes
   // from the bean to the right end, named "ref" and the method, with that
   // method's flow drawn small in it.
-  function refFrame(st, g, ox, y, z, names, unit, at, view, depth, showText) {
+  function refFrame(st, g, ox, y, z, names, unit, at, view, depth, showText, key) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var x = ox + z.lw + p / 2, w = z.laneW - z.lw - p, h = z.row - p, top = y - h / 2;
-    el("rect", { x: x, y: top, width: w, height: h, "class": "flow-ref" }, g);
+    var call = pickOf(key, st.method, "jump");
+    el("rect", { x: x, y: top, width: w, height: h, "class": "flow-ref" + mark(call) }, g).__pick = call;
     var tag = 4 * cw;
-    el("path", { d: "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", "class": "flow-ref-tag" }, g);
+    el("path", { d: "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", "class": "flow-ref-tag" }, g).__pick = call;
     var bean = st.to === names[1] ? "" : (nameFor(st.to) || "…") + ".";
     var label = bean + (nameFor(st.method) || "…");
     // The name takes up to two thirds of the frame, the nested flow the rest.
     var cols = Math.min(label.length, Math.max(0, Math.floor((w - tag - 2 * p) * 2 / 3 / cw)));
     if (showText) {
-      setText(el("text", { x: x + p / 2, y: top + f * 0.8, "class": "line flow-ref-tag-text" }, g), "ref");
-      flowText({ x: x + tag + p, y: top + f * 0.8, "class": "line flow-ref-text" }, g, label, cols);
+      var rt = el("text", { x: x + p / 2, y: top + f * 0.8, "class": "line flow-ref-tag-text" }, g);
+      setText(rt, "ref");
+      rt.__pick = call;
+      flowText({ x: x + tag + p, y: top + f * 0.8, "class": "line flow-ref-text" }, g, label, cols).__pick = call;
     }
     // The nested flow, right of the name.
     var nx = x + tag + p + cols * cw + p, area = [nx, top + 2, x + w - p - nx, h - 4];
@@ -1076,7 +1098,7 @@
     var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, null, st.to]], st.to, {});
     flowCache[key] = { version: flowVersion, model: inner };
     if (!inner.steps.length) return;
-    drawFlow(inner, g, area, unit, at, view, depth + 1);
+    drawFlow(inner, g, area, unit, at, view, depth + 1, key, st.method);
   }
 
   // The world rect of a bean's behaviour box, and its scale, or null.
@@ -1139,6 +1161,8 @@
       if (W * cam.k < OUTLINE_PX && !isSel) { outline.push("M" + (lx + it[0]) + "," + (ly + it[1]) + "h" + it[2] + "v" + it[3] + "h" + (-it[2]) + "z"); return; }
       var bx = lx + it[0], by = ly + it[1];
       var ng = el("g", { "class": "behaviour kind-" + it[5] }, ig, "b" + n);
+      // A click anywhere in the box picks its method.
+      ng.__pick = has(member) ? { node: null, element: member, go: null, box: b, path: path } : null;
       el("rect", { x: bx, y: by, width: it[2], height: it[3], rx: p, "class": "behaviour-frame" + (isSel ? " selected" : "") }, ng);
       if (textShown) {
         var t = el("text", { x: bx + line[0], y: by + line[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null }, ng);
@@ -1163,7 +1187,7 @@
       }
       var model = behaviourFlow(b, member, it[5]);
       if (!model) return;
-      drawFlow(model, ng, area, is, at, view, 0);
+      drawFlow(model, ng, area, is, at, view, 0, b.h + ":" + member + "/q", member);
     });
     if (outline.length) el("path", { d: outline.join(""), "class": "behaviour-frame" }, ig);
   }
@@ -1177,12 +1201,13 @@
   // right of a box this box alone. The activity is laid out here, in
   // layers: once per method, then kept (ACTIVITY_LAYOUTS at most).
   //
-  // An action (a call of another bean or of a behaviour) jumps to the
-  // method's behaviour box on a click, and the browser's Back button
-  // returns. Internal steps (helpers, libraries, the JDK) name what they
-  // call and the beans and resources they reach. Fields that a node reads
-  // stand left of it, those it writes right of it; the method's
-  // parameters stand on the left border, its result on the right one.
+  // A click on an action (a call of another bean or of a behaviour)
+  // selects the method it calls, a double click jumps to the method's
+  // behaviour box, and the browser's Back button returns. Internal steps
+  // (helpers, libraries, the JDK) name what they call and the beans and
+  // resources they reach. Fields that a node reads stand left of it, those
+  // it writes right of it; the method's parameters stand on the left
+  // border, its result on the right one.
   var flowMode = "activity";
   // By "box file:member": the boxes that show the other one.
   var flowSwitched = {};
@@ -1259,7 +1284,7 @@
       activityLayouts[key] = activityLayout(a);
       activityLayoutCount++;
     }
-    return { activity: a, layout: activityLayouts[key], h: h, key: key };
+    return { activity: a, layout: activityLayouts[key], h: h, m: m, key: key };
   }
 
   // A text cut to `cols` columns, with an ellipsis.
@@ -1818,6 +1843,9 @@
     var k = unit * fs, px = k * cam.k;
     if (2 * lh * px < FLOW_ROW_PX || flowNodes >= FLOW_MAX_NODES) return;
     var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "activity" }, parent);
+    // A click on the activity outside its nodes picks its method.
+    var owner = keyElement(found.m);
+    g.__pick = pickOf(null, owner, null);
     var showText = f * px >= TEXT_PX;
     var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
     var visible = function (ux, uy, uw, uh) {
@@ -1872,15 +1900,13 @@
       if (flowNodes >= FLOW_MAX_NODES || !visible(nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h)) return;
       flowNodes += 2;
       var inner = { h: found.h, chain: chain, path: path + "/" + i, unit: k, at: { x: wx, y: wy }, view: view };
+      inner.pick = nodePick(a.nodes[i], inner.path, owner);
       var oa = openArea(nn);
       nodeRects[inner.path] = [wx + oa[0] * k, wy + oa[1] * k, oa[2] * k, oa[3] * k];
       var open = showText ? opening(a.nodes[i], nn, inner) : null;
       if (!open || !around(nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h)) {
-        drawActivityNode(a.nodes[i], nn, g, showText && !open);
-        if (open) {
-          var t = drawTag(a.nodes[i], nn, g);
-          t.__jump = a.nodes[i][0] === "action" && has(a.nodes[i][3]) ? a.nodes[i][3] : null;
-        }
+        drawActivityNode(a.nodes[i], nn, g, showText && !open, inner.pick);
+        if (open) drawTag(a.nodes[i], nn, g).__pick = inner.pick;
       }
       if (open) open();
     });
@@ -1901,39 +1927,35 @@
     });
   }
 
-  function drawActivityNode(nd, nn, g, showText) {
+  function drawActivityNode(nd, nn, g, showText, pick) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var x = nn.x, y = nn.y, w = nn.w, h = nn.h, kind = nd[0];
-    if (kind === "initial") { el("circle", { cx: x, cy: y, r: h / 2, "class": "act-initial" }, g); return; }
+    if (kind === "initial") { el("circle", { cx: x, cy: y, r: h / 2, "class": "act-initial" }, g).__pick = pick; return; }
     if (kind === "final") {
-      el("circle", { cx: x, cy: y, r: h / 2, "class": "act-final" }, g);
-      el("circle", { cx: x, cy: y, r: h / 4, "class": "act-initial" }, g);
+      el("circle", { cx: x, cy: y, r: h / 2, "class": "act-final" + mark(pick) }, g).__pick = pick;
+      el("circle", { cx: x, cy: y, r: h / 4, "class": "act-initial" }, g).__pick = pick;
       return;
     }
     if (kind === "merge" || kind === "decision") {
-      el("path", { d: "M" + x + "," + (y - h / 2) + "l" + w / 2 + "," + h / 2 + "l" + (-w / 2) + "," + h / 2 + "l" + (-w / 2) + "," + (-h / 2) + "z", "class": "act-decision" }, g);
+      el("path", { d: "M" + x + "," + (y - h / 2) + "l" + w / 2 + "," + h / 2 + "l" + (-w / 2) + "," + h / 2 + "l" + (-w / 2) + "," + (-h / 2) + "z", "class": "act-decision" + mark(pick) }, g).__pick = pick;
       if (kind === "decision" && showText) {
         var cond = nd[6] ? "computed" + (has(nd[1]) ? " (line " + nd[1] + ")" : "") : nd[2];
-        flowText({ x: x + w / 2 + p, y: y - p, "class": "line act-guard" + (nd[6] ? " computed" : "") }, g, cond, ACTIVITY_COLS);
+        flowText({ x: x + w / 2 + p, y: y - p, "class": "line act-guard" + (nd[6] ? " computed" : "") }, g, cond, ACTIVITY_COLS).__pick = pick;
       }
       return;
     }
     var cls = kind === "object" ? "act-object" : "act-node kind-" + kind;
-    var r = el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: kind === "object" ? 0 : p, "class": cls }, g);
-    // Elements are reused between redraws: the target is set every time.
-    var jumps = kind === "action" && has(nd[3]) ? nd[3] : null;
-    r.__jump = jumps;
+    el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }, g).__pick = pick;
     var lines = nodeLines(nd);
     if (showText) {
       lines.forEach(function (l, q) {
-        var t = flowText({ x: x, y: y - (lines.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (q ? (l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS);
-        t.__jump = jumps;
+        flowText({ x: x, y: y - (lines.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (q ? (l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS).__pick = pick;
       });
     }
     // A call behaviour action has the rake.
     if (kind === "action") {
       var rx = x + w / 2 - p, ry = y + h / 2 - p;
-      el("path", { d: "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", "class": "act-rake" }, g);
+      el("path", { d: "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", "class": "act-rake" }, g).__pick = pick;
     }
   }
 
@@ -2025,6 +2047,7 @@
       entering = { ox: X, oy: Y, unit: inner.unit, w: area[2], h: area[3], path: inner.path, target: t };
     }
     var g = el("g", { transform: "translate(" + (X - cam.x) * cam.k + "," + (Y - cam.y) * cam.k + ") scale(" + inner.unit * cam.k + ")", "class": "act-inner" }, deep, inner.path);
+    g.__pick = inner.pick || null;
     var local = { h: inner.h, chain: inner.chain, path: inner.path, unit: inner.unit, at: { x: X, y: Y }, view: inner.view };
     if (t.type === "recursive") {
       var f = metrics.font_size;
@@ -2152,37 +2175,127 @@
         flowNodes += 3;
         var nn = { x: x + sw / 2, y: h / 2, w: sw, h: h };
         var sub = { h: inner.h, chain: inner.chain, path: inner.path + "/s" + q, unit: k, at: { x: wx, y: wy }, view: view };
+        // A call of a helper picks the helper, any other the method that
+        // makes it.
+        var helper = has(st[1]) ? keyElement(st[1]) : null;
+        sub.pick = pickOf(sub.path, has(helper) ? helper : ownerOf(inner.chain), has(st[1]) ? "zoom" : null);
         var sa = openArea(nn);
         nodeRects[sub.path] = [wx + sa[0] * k, wy + sa[1] * k, sa[2] * k, sa[3] * k];
         var area = openArea(nn);
         var open = showText && has(st[1]) && bigEnough(area, k) ? activityOpening(inner.h, st[1], st[0], area, sub) : null;
         var big = X <= view.x && wy <= view.y && X + sw * k >= view.x + view.w && wy + h * k >= view.y + view.h;
-        if (!big) el("rect", { x: x, y: 0, width: sw, height: h, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") }, sg);
+        if (!big) el("rect", { x: x, y: 0, width: sw, height: h, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + mark(sub.pick) }, sg).__pick = sub.pick;
         if (q > 0) el("line", { x1: x - gap + 2, y1: h / 2, x2: x - 2, y2: h / 2, "class": "act-edge", "marker-end": "url(#m-flow)" }, sg);
         if (open) {
-          if (!big) drawTag(["step", null, st[0]], nn, sg);
+          if (!big) drawTag(["step", null, st[0]], nn, sg).__pick = sub.pick;
           open();
         } else if (showText) {
           var two = stepLeaves(st);
-          flowText({ x: x + sw / 2, y: two ? lh * 0.85 : lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, sg, st[0], ACTIVITY_COLS);
-          if (two) flowText({ x: x + sw / 2, y: lh * 1.75, "class": "line act-text act-leaves", "text-anchor": "middle" }, sg, two, ACTIVITY_COLS);
+          flowText({ x: x + sw / 2, y: two ? lh * 0.85 : lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, sg, st[0], ACTIVITY_COLS).__pick = sub.pick;
+          if (two) flowText({ x: x + sw / 2, y: lh * 1.75, "class": "line act-text act-leaves", "text-anchor": "middle" }, sg, two, ACTIVITY_COLS).__pick = sub.pick;
         }
       }
       x += sw + gap;
     });
   }
 
-  // The element of the layer at a point of the screen that a click acts
-  // on (one that jumps), or null.
+  // The topmost element of the layer at a point of the screen that a click
+  // picks something on (see "Picking in behaviours"), or null. The layer
+  // lets pointer events through to the map, so it is looked at only here.
   function deepAt(x, y) {
+    if (deepSvg.style.display === "none") return null;
     deepSvg.classList.add("hit");
     var all = document.elementsFromPoint(x, y);
     deepSvg.classList.remove("hit");
     for (var i = 0; i < all.length; i++) {
-      for (var n = all[i]; n && n !== deepSvg; n = n.parentNode) if (has(n.__jump)) return n;
       if (all[i] === svg) break;
+      if (!deepSvg.contains(all[i])) continue;
+      for (var n = all[i]; n && n !== deepSvg; n = n.parentNode) if (n.__pick) return all[i];
     }
     return null;
+  }
+
+  // ---- Picking in behaviours ----
+
+  // A click in a behaviour (its activity or sequence, at any depth) picks
+  // an element, set as __pick on what is drawn: { node, element, go }. The
+  // node is the path of the node, step or message clicked (null for the
+  // background of an activity), which is marked while selected; the
+  // element is what the panel shows; go is what a double click does:
+  // "jump" to the element, "zoom" onto the node, or nothing.
+
+  // The element number of an activity's key ("12"), or null for one without
+  // a number ("~…").
+  function keyElement(k) { return /^\d+$/.test(String(k)) ? Number(k) : null; }
+
+  // The method of the innermost activity of a chain ("file:key", …).
+  function ownerOf(chain) {
+    var last = chain && chain.length ? chain[chain.length - 1] : "";
+    return keyElement(last.slice(last.indexOf(":") + 1));
+  }
+
+  function pickOf(node, element, go) {
+    return has(element) ? { node: node, element: element, go: go } : null;
+  }
+
+  // What a node of an activity picks: an action the method it calls, a
+  // lambda its body, any other node the activity's method.
+  function nodePick(nd, node, owner) {
+    var kind = nd[0], extra = nd[6];
+    if (kind === "action" && has(nd[3])) return pickOf(node, nd[3], "jump");
+    if (kind === "lambda") {
+      var body = extra && has(extra[0]) ? keyElement(extra[0]) : null;
+      return pickOf(node, has(body) ? body : owner, "zoom");
+    }
+    if (kind === "internal") return pickOf(node, owner, extra && extra[2] && extra[2].length ? "zoom" : null);
+    return pickOf(node, owner, null);
+  }
+
+  // " selected" for the node that the selection was picked on.
+  function mark(p) { return p && has(p.node) && p.node === picked ? " selected" : ""; }
+
+  // What a click picks in a room where it hits nothing drawn: the method
+  // of the activity that fills the screen.
+  function roomPick() {
+    var t = room && room.target;
+    if (!t) return null;
+    return pickOf(null, t.type === "activity" ? keyElement(t.m) : ownerOf(t.chain), null);
+  }
+
+  // Selects a picked element; on a double click, also goes where it says.
+  function choose(p, zoom) {
+    if (p.box) select({ h: p.box.h, element: p.element, member: p.element, path: p.path }, p.node);
+    else selectElement(p.element, p.node);
+    if (!zoom) return;
+    var r = has(p.node) ? nodeRects[p.node] : null;
+    if (p.go === "jump") jumpTo(p.element);
+    else if (p.go === "zoom" && r) {
+      // A flight starts from the map's units; in a room, whose units are
+      // too fine for them, the camera moves at once instead.
+      var to = fitRect(r[0], r[1], r[2], r[3], 20);
+      if (room) { land(); cam = to; render(true); } else animateTo(to);
+    }
+    else if (p.box) flyTo(p.path, p.element);
+  }
+
+  // Selects element n wherever it is, as found in the search index, without
+  // moving the camera. Its details show once the diagram that holds it is
+  // loaded.
+  var picking = 0;
+  function selectElement(n, node) {
+    var mine = ++picking;
+    whenSearch(function () {
+      if (mine !== picking) return;
+      if (!searchIndex.entries[n]) { select(null); return; }
+      var p = place(n), path = p[0];
+      select({ h: path[path.length - 1], element: n, member: p[1], path: path }, node);
+      if (kept.element) return;
+      kept.name = searchIndex.entries[n][0];
+      renderPanel();
+      if (path.length > 1) whenLoaded(path[path.length - 2], function () {
+        if (selected && selected.element === n && !kept.element && keep()) renderPanel();
+      });
+    });
   }
 
   // Switches the boxes between activity and sequence: all of them, or one.
@@ -2208,8 +2321,8 @@
     select.parentNode.hidden = !data.activities;
   }
 
-  // Jumps to the method of an action, as a link would, so that the
-  // browser's Back button returns to where the click was.
+  // Jumps to an element (the method of an action), as a link would, so
+  // that the browser's Back button returns to where the click was.
   function jumpTo(n) {
     whenSearch(function () {
       if (!searchIndex.entries[n]) return;
@@ -2394,7 +2507,7 @@
     var t = el("text", { x: box.rect[0] + l[0], y: box.rect[1] + l[1], "class": cls, "data-element": has(member) ? member : null }, parent, n);
     setText(t, l[3]);
     if (l[5]) setText(el("title", {}, t), l[5]);
-    t.__line = { member: member, box: box, path: path };
+    t.__line = { member: member, box: box, path: path, row: true };
   }
 
   // An edge is cut to the drawn area (view, in world units, mapped into the
@@ -2580,20 +2693,31 @@
     panel.addEventListener("click", panelClick);
   }
 
+  // A click selects what is under it and shows it in the panel; a double
+  // click (zoom) also goes to it. Only the switches of a box act at once.
   function click(e, zoom) {
     if (moving) { moving = false; svg.classList.remove("moving"); }
     var target = deepAt(e.clientX, e.clientY) || document.elementFromPoint(e.clientX, e.clientY);
-    var line = null, boxG = null, port = null;
+    var line = null, boxG = null, port = null, picks = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
       if (n.__level) { showLevel(n.__level.box, n.__level.n); return; }
       if (n.__flowSwitch) { switchFlow(n.__flowSwitch.box, n.__flowSwitch.member); return; }
-      if (has(n.__jump)) { jumpTo(n.__jump); return; }
-      if (n === deepSvg) break;
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
+      if (!line && !picks && n.__pick) picks = n.__pick;
+      if (n === deepSvg) break;
       if (!port && n.__port) port = n.__port;
       if (n.__outline) { boxG = outlineAt(n.__outline, e); if (boxG) break; }
-      if (n.__box) { boxG = n.__box; break; }
+      if (n.__box) {
+        boxG = n.__box;
+        // A row of the box's text is found by its place: Firefox hits a
+        // line's text also over its neighbours where a font reaches higher
+        // (emoji, CJK), and the gaps between letters and lines hit the box.
+        if (!port && !picks && (!line || line.row)) line = rowAt(boxG, n, e) || line;
+        break;
+      }
     }
+    if (!picks && !line && !boxG && room) picks = roomPick();
+    if (picks) { choose(picks, zoom); return; }
     if (!boxG) { select(null); return; }
     // A port stands for the box inside its component that holds its content.
     var inner = port && boxOf(port.h);
@@ -2611,6 +2735,20 @@
     draw();
   }
 
+  // The member whose row of a box's text a click is in, or null.
+  function rowAt(boxG, g, e) {
+    var b = boxG.box, p = positions[b.h];
+    if (!p || levelOf(b) || !g.querySelector(":scope > g.text")) return null;
+    var r = svg.parentNode.getBoundingClientRect(), s = p.w / b.rect[2];
+    var x = (cam.x + (e.clientX - r.left) / cam.k - p.x) / s, y = (cam.y + (e.clientY - r.top) / cam.k - p.y) / s;
+    if (x < 0 || x > b.rect[2]) return null;
+    for (var i = 0; i < b.lines.length; i++) {
+      var l = b.lines[i], top = l[1] - metrics.font_size;
+      if (has(l[6]) && l[4] !== "levels" && y >= top && y < top + metrics.line_height) return { member: l[6], box: b, path: boxG.path };
+    }
+    return null;
+  }
+
   // The box of a click on outlines, found by its place.
   function outlineAt(o, e) {
     var r = svg.parentNode.getBoundingClientRect();
@@ -2624,8 +2762,10 @@
 
   // ---- Selection and panel ----
 
-  function select(s) {
+  function select(s, node) {
+    picking++;
     selected = s;
+    picked = s && has(node) ? node : null;
     kept = { element: null, name: null, mermaid: null, crumbs: [] };
     if (s) kept.crumbs = s.path.map(function (h) {
       var b = boxOf(h);
@@ -2890,10 +3030,16 @@
       (q.switched || "").split(",").forEach(function (k) { if (/^[0-9a-f]+:[0-9]+$/.test(k)) flowSwitched[k] = true; });
       flowModeControl();
       var deeper = q["in"] && decodeURIComponent(q["in"]);
-      var finish = function () {
+      // The rooms start from a behaviour box ("file:method/…"), which is
+      // flown to first; the element selected can be elsewhere, picked in a
+      // room (see "Picking in behaviours"), and is selected once the camera
+      // is there.
+      var home = deeper ? keyElement(deeper.split("/")[0].split(":")[1]) : null;
+      var finish = function (then) {
         restoring = false;
-        if (deeper && !back) descend(deeper, function () { writeHash(); draw(); });
-        else { writeHash(); draw(); }
+        var done = function () { if (typeof then === "function") then(); writeHash(); draw(); };
+        if (deeper && !back) descend(deeper, done);
+        else done();
       };
       var target = pairs(q.element)[0];
       if (!target) { if (back) { select(null); animateTo(back); } finish(); return; }
@@ -2908,6 +3054,9 @@
                 if (found) select({ h: found.box.h, element: has(member) ? member : found.box.element, member: has(member) ? member : null, path: p[0] });
                 animateTo(back, finish);
               });
+            } else if (deeper && has(home) && home !== i && searchIndex.entries[home]) {
+              var h = place(home), n = i;
+              flyTo(h[0], h[1], function () { finish(function () { selectElement(n, null); }); });
             } else flyTo(p[0], p[1], finish);
             return;
           }

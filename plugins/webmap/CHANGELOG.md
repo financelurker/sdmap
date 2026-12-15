@@ -14,6 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The UML view selects what a click is on at every zoom level:
+  - the nodes of an activity, its steps and the messages of a sequence
+    (before: the bean around them), and the whole box of a behaviour
+    (before: only its name);
+  - deep inside an activity, where only the opened nodes show (before:
+    nothing was selected);
+  - a member anywhere on its row of the box (before: the box, in the gaps
+    between letters and lines, and in Firefox often the member above or
+    below, whose taller emoji or CJK glyphs reached over the row);
+  - after a redraw that reused an element of the picture for another
+    part (before: a click could act on what the element was before, such
+    as a port).
+- A link into an activity opened deep inside it restores the element
+  selected there, even if it lies elsewhere (before: the camera went to
+  that element and not into the activity).
 - Every lambda body of a bean's behaviour gets its activity, also when it
   leaves the application by a contract (such as a lambda that sends a
   Kafka message); the lambda node names the contracts.
@@ -44,6 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name once readable stays readable when zooming in further.
 
 ### Changed
+
+- A click in the UML view only selects, and a double click goes there.
+  A click on an action of an activity, on a message of a sequence or on a
+  `ref` frame selects the method called and marks the node; a double
+  click follows the call (before: a click did). A double click on a step
+  of an activity that opens zooms into it. The hint in the details panel
+  says so.
 
 - Activities follow a call through an interface or an overridable
   method to its implementations: with several, the call becomes a

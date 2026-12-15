@@ -140,6 +140,144 @@ for (const name of maps) {
   });
 }
 
+// What a click at points of the screen should select: for a sample of each
+// kind of thing on screen (box, outline, port, member, the nodes and the
+// background of behaviours, in the map and in the layer of opened nodes),
+// a point where it is the topmost element, and what selecting it means.
+// Runs in the page.
+function selectableTargets(perKind) {
+  const svg = document.getElementById("uml");
+  const deep = document.getElementById("uml-deep");
+  const stage = svg.parentNode.getBoundingClientRect();
+  const tools = document.getElementById("uml-tools").getBoundingClientRect();
+  // The element a click at (x, y) acts on, as uml.js finds it.
+  const topmost = (x, y) => {
+    if (deep.style.display !== "none") {
+      deep.classList.add("hit");
+      const all = document.elementsFromPoint(x, y);
+      deep.classList.remove("hit");
+      for (const e of all) {
+        if (e === svg) break;
+        if (!deep.contains(e)) continue;
+        for (let n = e; n && n !== deep; n = n.parentNode) if (n.__pick) return e;
+      }
+    }
+    return document.elementFromPoint(x, y);
+  };
+  const out = {};
+  const add = (kind, rects, owns, expected) => {
+    if ((out[kind] = out[kind] || []).length >= 4 * perKind) return;
+    for (const r of rects) {
+      const x0 = Math.max(r.left, stage.left + 2), x1 = Math.min(r.right, stage.right - 2);
+      const y0 = Math.max(r.top, stage.top + 2), y1 = Math.min(r.bottom, stage.bottom - 2);
+      if (x1 - x0 < 2 || y1 - y0 < 2) continue;
+      for (let i = 1; i < 6; i++) for (let j = 1; j < 6; j++) {
+        // Whole pixels: Firefox moves a click at a fraction of a pixel to a
+        // whole one, which can lie beside a small element.
+        const x = Math.round(x0 + (x1 - x0) * i / 6), y = Math.round(y0 + (y1 - y0) * j / 6);
+        if (x >= tools.left && x <= tools.right && y >= tools.top && y <= tools.bottom) continue;
+        if (!owns(topmost(x, y))) continue;
+        out[kind].push({ kind, x, y, expected });
+        return;
+      }
+    }
+  };
+  const within = (e) => (t) => !!t && (t === e || e.contains(t));
+  // The nearest pick around an element, as a click finds it.
+  const pickAt = (t) => { for (let n = t; n && n !== svg && n !== deep; n = n.parentNode) if (n.__pick || n.__line || n.__box) return n.__pick || null; return null; };
+  for (const e of svg.querySelectorAll("*")) {
+    if (e.__box && e.tagName === "g") {
+      const f = e.querySelector(":scope > rect.frame");
+      // A click on a row of members selects the member, so only the box is
+      // checked.
+      if (f) add("box", [f.getBoundingClientRect()], (t) => within(f)(t), { h: e.__box.box.h });
+    }
+    if (e.__line && e.__line.member !== null && e.__line.member !== undefined) {
+      // A member of a box's text is clicked in the middle of its row: the
+      // glyphs of some fonts reach above it, into the row before.
+      let rects = [e.getBoundingClientRect()];
+      if (e.__line.row) {
+        const m = e.getScreenCTM(), y = Number(e.getAttribute("y")), fs = parseFloat(getComputedStyle(e).fontSize);
+        const top = new DOMPoint(0, y - 0.6 * fs).matrixTransform(m).y, bottom = new DOMPoint(0, y - 0.2 * fs).matrixTransform(m).y;
+        rects = [{ left: rects[0].left, right: rects[0].right, top: top, bottom: bottom }];
+      }
+      add("member", rects, within(e), { h: e.__line.box.h, member: e.__line.member });
+    }
+    if (e.__port) add("port", [e.getBoundingClientRect()], within(e), { any: true });
+    if (e.__outline) {
+      const m = e.getScreenCTM();
+      for (const c of e.__outline.boxes) {
+        const p = new DOMPoint(c.rect[0], c.rect[1]).matrixTransform(m), q = new DOMPoint(c.rect[0] + c.rect[2], c.rect[1] + c.rect[3]).matrixTransform(m);
+        add("outline", [{ left: p.x, top: p.y, right: q.x, bottom: q.y }], (t) => t === e, { h: c.h, member: null });
+      }
+    }
+  }
+  for (const e of [...svg.querySelectorAll("*"), ...deep.querySelectorAll("*")]) {
+    if (e.tagName === "g" || e.tagName === "title") continue;
+    const p = pickAt(e);
+    if (!p) continue;
+    const layer = deep.contains(e) ? "deep " : "";
+    add(layer + (p.node === null ? "behaviour" : "node"), [e.getBoundingClientRect()], (t) => within(e)(t) && pickAt(t) === p, { element: p.element, node: p.node });
+  }
+  // Every perKind-th of each kind, spread over the screen.
+  return Object.values(out).flatMap((all) => all.filter((_, i) => i % Math.max(1, Math.floor(all.length / perKind)) === 0).slice(0, perKind));
+}
+
+// Clicks the targets of selectableTargets one by one and expects each one's
+// selection. A click redraws the picture (the selection is marked, its
+// links drawn), so the targets are found anew before each click.
+async function expectSelectable(page, where) {
+  const clicked = [];
+  for (let i = 0; ; i++) {
+    const targets = await page.evaluate(selectableTargets, 4);
+    if (i >= targets.length) break;
+    const t = targets[i];
+    clicked.push(t.kind);
+    await page.mouse.click(t.x, t.y);
+    const what = where + ": " + t.kind + " at " + Math.round(t.x) + "," + Math.round(t.y);
+    if (t.expected.any) {
+      expect(await page.evaluate(() => SDM_UML.selection()), what).not.toBe(null);
+    } else if ("element" in t.expected) {
+      // An element elsewhere is selected once the search index is loaded.
+      await page.waitForFunction((e) => { const s = SDM_UML.selection(); return s && s.element === e; }, t.expected.element, { timeout: 15000 }).catch(() => {});
+      const s = await page.evaluate(() => SDM_UML.selection());
+      expect(s && { element: s.element, node: s.node }, what).toEqual(t.expected);
+    } else if ("member" in t.expected) {
+      const s = await page.evaluate(() => SDM_UML.selection());
+      expect(s && { h: s.h, member: s.member }, what).toEqual(t.expected);
+    } else {
+      const s = await page.evaluate(() => SDM_UML.selection());
+      expect(s && { h: s.h }, what).toEqual(t.expected);
+    }
+  }
+  // A click never moves the camera; the tests wait for nothing to fly.
+  expect(await page.evaluate(() => SDM_UML.stats().flying), where + ": flying after clicks").toBe(false);
+  return clicked;
+}
+
+for (const name of maps) {
+  test.describe(name + " selection", () => {
+    test("selects what is shown at every zoom level with a click", async ({ page }) => {
+      const errors = await open(page, name);
+      await loadSearch(page);
+      // Into a point off the middle, where the diagrams differ from the
+      // middle's, step by step.
+      let clicked = 0;
+      for (let step = 0; step < 10; step++) {
+        clicked += (await expectSelectable(page, "zoom step " + step)).length;
+        await page.evaluate(([fx, fy]) => {
+          const c = SDM_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+          const k = c.k * 1.8, px = r.width * fx, py = r.height * fy;
+          SDM_UML.zoomTo(c.x + px / c.k - px / k, c.y + py / c.k - py / k, k);
+        }, [0.4, 0.45]);
+        await settle(page);
+      }
+      expect(clicked, "clicks").toBeGreaterThan(10);
+      expect(errors).toEqual([]);
+    });
+  });
+}
+
 // Whether each box fully on screen shows a readable name: its small label
 // fully there, or its text fully there and at least READABLE_PX high. A box
 // whose header has faded out over its inner diagram counts as neither.
@@ -576,7 +714,7 @@ test.describe("sample-app activities", () => {
 
   const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
 
-  test("shows the activity of an endpoint, jumps from its action and back", async ({ page }) => {
+  test("shows the activity of an endpoint, selects its action, jumps from it and back", async ({ page }) => {
     const errors = await open(page, "sample-app");
     expect(await page.locator("#uml-flow-mode").inputValue()).toBe("activity");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
@@ -592,10 +730,19 @@ test.describe("sample-app activities", () => {
     // The service field it reads to call the service is no data flow.
     expect(await page.locator(box + " > g.activity > rect.act-object").count()).toBe(0);
 
-    // A click on the action flies to the service's behaviour, Back returns.
+    // A click on the action selects the method it calls and marks the
+    // action, without moving.
     const before = await page.evaluate(() => SDM_UML.stats().camera);
+    const action = page.locator(box + " > g.activity > rect.act-node.kind-action");
+    await action.click({ position: { x: 30, y: 6 } });
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("welcome(long)");
+    await expect(page.locator(box + " > g.activity > rect.act-node.kind-action.selected")).toHaveCount(1);
+    expect(await page.evaluate(() => SDM_UML.stats().camera)).toEqual(before);
     const link = page.url();
-    await page.locator(box + " > g.activity > rect.act-node.kind-action").click({ position: { x: 30, y: 6 } });
+
+    // A double click flies to the service's behaviour, Back returns.
+    await action.dblclick({ position: { x: 30, y: 6 } });
     await settle(page);
     expect(page.url()).toContain("element=method:");
     expect(decodeURIComponent(page.url())).toContain("OwnerService#welcome");
@@ -798,7 +945,8 @@ test.describe("behaviours zoom", () => {
     await expectClean(page, "helper check() inside importOwners()");
 
     // query2() reads the table owners: it names it and opens nothing. A
-    // click on it jumps to it, and Back returns into the room.
+    // click on it selects it, a double click jumps to it, and Back returns
+    // into the room.
     expect(await texts(page, check + " > text.act-leaves")).toEqual(["→ owners (sql)"]);
     // Near enough to the action that it fills half the screen, so that
     // the frame of check() and its title stay drawn.
@@ -812,6 +960,9 @@ test.describe("behaviours zoom", () => {
     // under a click itself.
     const qb = await q2.boundingBox();
     await page.mouse.click(qb.x + qb.width / 2, qb.y + qb.height / 2);
+    await expect(page.locator("#uml-panel h2")).toHaveText("query2()");
+    expect(await page.evaluate(() => SDM_UML.room())).toBe(inCheck);
+    await page.mouse.dblclick(qb.x + qb.width / 2, qb.y + qb.height / 2);
     await page.waitForFunction(() => !SDM_UML.stats().flying && SDM_UML.room() === null);
     await settle(page);
     await page.goBack();
@@ -841,12 +992,37 @@ test.describe("behaviours zoom", () => {
     await page.waitForFunction((r) => window.SDM_UML && SDM_UML.room() === r, room, { timeout: 15000 });
     await settle(page);
     await expect(page.locator("#uml-deep text.act-recursive").first()).toHaveText("↻");
+    // The selection, query2() picked in a room, is restored there too.
+    await expect(page.locator("#uml-panel h2")).toHaveText("query2()");
 
     // Zoomed out, the camera leaves the rooms again, back to the map.
     for (let i = 0; i < 40 && (await page.evaluate(() => SDM_UML.room())) !== null; i++) await zoomIn(page, 0.25);
     expect(await page.evaluate(() => SDM_UML.room())).toBe(null);
     await expect(page.locator("#uml.deep-only")).toHaveCount(0);
     expect(page.url()).not.toContain("in=");
+    expect(errors).toEqual([]);
+  });
+
+  test("selects the nodes of activities at every depth with a click", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await loadSearch(page);
+    await openImport(page);
+    // The clicks change the selection, which the selector of the box needs:
+    // they come after the zoom.
+    await zoomToNode(page, box + " > rect.act-node.kind-internal");
+    const kinds = new Set(await expectSelectable(page, "internal step of importOwners()"));
+    await zoomToNode(page, "#uml-deep g.act-steps > rect.kind-step.helper");
+    (await expectSelectable(page, "helper check()")).forEach((k) => kinds.add(k));
+    // Into the helper's activity until the camera is in it as a room, where
+    // the map is hidden and only the layer shows.
+    for (let i = 0; i < 4 && (await page.evaluate(() => SDM_UML.room())) === null; i++) await zoomToNode(page, "#uml-deep g.activity");
+    expect(await page.evaluate(() => SDM_UML.room())).not.toBe(null);
+    (await expectSelectable(page, "room of check()")).forEach((k) => kinds.add(k));
+    expect([...kinds].sort()).toEqual(expect.arrayContaining(["behaviour", "deep node", "node"]));
+    // Beside the nodes, a click in the room picks the method of its activity.
+    const corner = await page.locator("#uml-stage").boundingBox();
+    await page.mouse.click(corner.x + corner.width - 5, corner.y + corner.height - 5);
+    expect(await page.evaluate(() => SDM_UML.selection()), "room background").not.toBe(null);
     expect(errors).toEqual([]);
   });
 
@@ -859,7 +1035,7 @@ test.describe("behaviours zoom", () => {
     await expectClean(page, "lambda inside check()");
 
     // An action draws the activity of another bean's behaviour, from that
-    // bean's file; a click on it still jumps there.
+    // bean's file.
     await openImport(page);
     expect(await texts(page, box + " > text.act-text")).toContain("OwnerRepository.query1()");
     const query = act("OwnerRepos");
