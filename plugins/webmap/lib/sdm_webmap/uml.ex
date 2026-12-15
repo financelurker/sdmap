@@ -14,6 +14,8 @@ defmodule SdmWebmap.Uml do
       links of the elements shown in it, and its Mermaid text
     * `uml/search.js`: the name, type, key and location of every element
       shown, loaded when the search or a link is first used
+    * `uml/f/<box>.js`: the activities of the behaviours of a bean (see
+      `SdmWebmap.Activity`), loaded when the page draws one of them
 
   A box with levels (such as a Spring bean, see `SdmUml.Layout.Box`)
   lists them under `levels`, and each level has a `d/<level>.js` of its
@@ -30,7 +32,7 @@ defmodule SdmWebmap.Uml do
   type, key and name), so the page can jump there.
 
   Each file is a script that hands its data to a function of the page
-  (`SDM_UML.map`, `SDM_UML.diagram`, `SDM_UML.search`), because pages
+  (`SDM_UML.map`, `SDM_UML.diagram`, `SDM_UML.search`, `SDM_UML.flows`), because pages
   opened from disk may load scripts but not fetch files. A box's file is
   named after a digest of the box's id, so names are stable and safe.
 
@@ -44,6 +46,7 @@ defmodule SdmWebmap.Uml do
   alias SdmSpec.CanonicalJson
   alias SdmUml.Layout
   alias SdmUml.Layout.{Box, Line, Path}
+  alias SdmWebmap.Activity
 
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmSdk.Output.Input.t(), [String.t()]) :: [{String.t(), iodata()}]
@@ -176,8 +179,12 @@ defmodule SdmWebmap.Uml do
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
       calls: calls(full_links, by_id, numbers, beans),
       entries: entries(full_elements, full_links, numbers, beans),
-      cross: others.cross
+      cross: others.cross,
+      flow_boxes: MapSet.new()
     }
+
+    flows = flows(boxes, ctx, beans)
+    ctx = %{ctx | flow_boxes: flows |> Enum.map(&elem(&1, 0)) |> MapSet.new()}
 
     map = %{
       "name" => input.name,
@@ -193,6 +200,7 @@ defmodule SdmWebmap.Uml do
         "padding" => Layout.padding()
       },
       "roots" => Enum.map(layout.boxes, &box_json(&1, ctx)),
+      "activities" => flows != [],
       "levels" => level_names(boxes),
       "elements" => elements(layout.boxes, ctx),
       "mermaid" => leaf_mermaid(layout.boxes, ctx)
@@ -204,13 +212,79 @@ defmodule SdmWebmap.Uml do
          script("diagram", [hashes[box.id], diagram(box, ctx)])}
       end
 
+    flow_files =
+      for {id, activities} <- flows do
+        {"#{others.base}f/#{hashes[id]}.js", script("flows", [hashes[id], activities])}
+      end
+
     search = search(by_id, numbers, locations, level_places(boxes, hashes))
 
     [
       {"#{others.base}map.js", script("map", [map])},
       {"#{others.base}search.js", script("search", [search])}
-    ] ++ Enum.sort(diagrams)
+    ] ++ Enum.sort(diagrams ++ flow_files)
   end
+
+  # The activities of the behaviours of each bean (see `SdmWebmap.Activity`),
+  # by the bean's box: for an operation its method's, for an entry those of
+  # the methods that serve it, by element number. Beans without any are
+  # left out.
+  defp flows(boxes, ctx, beans) do
+    behaviours =
+      for {%Box{behaviours: %{items: items}}, _} <- boxes,
+          item <- items,
+          id <- [item.element | served(item, ctx)],
+          into: MapSet.new(),
+          do: id
+
+    by_key =
+      ctx.by_id
+      |> Map.values()
+      |> Enum.filter(&(&1.type in ["class", "method"]))
+      |> Enum.sort_by(& &1.id)
+      |> Map.new(&{&1.key, &1})
+
+    env = %{
+      by_key: by_key,
+      by_id: ctx.by_id,
+      numbers: ctx.numbers,
+      ids: ctx.ids,
+      beans: beans,
+      behaviours: behaviours,
+      roots:
+        for(
+          %{type: "package", key: k} <- Map.values(ctx.by_id),
+          into: MapSet.new(),
+          do: Activity.root(k)
+        ),
+      calls: ctx.calls,
+      links: ctx.links
+    }
+
+    for {%Box{behaviours: %{items: items}} = box, _} <- boxes,
+        own = box.element && ctx.numbers[box.element],
+        activities = activities(items, own, env, ctx),
+        activities != %{} do
+      {box.id, activities}
+    end
+  end
+
+  defp activities(items, own, env, ctx) do
+    for item <- items,
+        id <- if(item.kind == :entry, do: served(item, ctx), else: [item.element]),
+        n = ctx.numbers[id],
+        n != nil,
+        activity = Activity.build(ctx.by_id[id], env, own),
+        activity != nil,
+        into: %{},
+        do: {Integer.to_string(n), activity}
+  end
+
+  # The methods that serve an entry among the behaviours.
+  defp served(%{kind: :entry, element: e}, ctx),
+    do: for([n | _] <- Map.get(ctx.entries, e, []), do: ctx.ids[n])
+
+  defp served(_item, _ctx), do: []
 
   defp script(function, args) do
     [
@@ -531,9 +605,15 @@ defmodule SdmWebmap.Uml do
       "layers" => b.layers
     }
     |> with_ports(b.ports, ctx)
+    |> with_flows(MapSet.member?(ctx.flow_boxes, b.id))
     |> with_levels(b, ctx)
     |> with_behaviours(b, ctx)
   end
+
+  # A bean whose behaviours have activities says so: they are in
+  # `f/<box>.js`, which the page loads when it draws them.
+  defp with_flows(json, false), do: json
+  defp with_flows(json, true), do: Map.put(json, "flows", 1)
 
   # The state compartment and the behaviours of a bean (see
   # `SdmUml.Layout.Box`): "state" is [y, height]; "behaviours" has the

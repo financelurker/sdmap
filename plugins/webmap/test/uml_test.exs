@@ -384,8 +384,42 @@ defmodule SdmWebmap.UmlTest do
       )
     end
 
-    serve = method.(a, "com.x.A#serve()V", "serve()", %{})
-    work = method.(a, "com.x.A#work()V", "work()", %{})
+    flow = fn nodes, edges ->
+      %{
+        "nodes" => nodes,
+        "edges" => for({f, t} <- edges, do: %{"from" => f, "to" => t}),
+        "regions" => [],
+        "truncated" => false
+      }
+    end
+
+    call = fn key, line -> %{"kind" => "call", "method" => key, "line" => line} end
+
+    serve =
+      method.(a, "com.x.A#serve()V", "serve()", %{
+        "control_flow" =>
+          flow.(
+            [%{"kind" => "initial"}, call.("com.x.A#work()V", 3), %{"kind" => "final"}],
+            [{0, 1}, {1, 2}]
+          )
+      })
+
+    work =
+      method.(a, "com.x.A#work()V", "work()", %{
+        "control_flow" =>
+          flow.(
+            [
+              %{"kind" => "initial"},
+              call.("com.x.A#helper()V", 5),
+              call.("com.x.B#x()V", 6),
+              call.("com.x.B#getF()I", 7),
+              %{"kind" => "return", "line" => 8},
+              %{"kind" => "final"}
+            ],
+            [{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}]
+          )
+      })
+
     helper = method.(a, "com.x.A#helper()V", "helper()", %{"access" => ["private"]})
     x = method.(b, "com.x.B#x()V", "x()", %{})
 
@@ -486,6 +520,41 @@ defmodule SdmWebmap.UmlTest do
     # Names that the flows show are listed only if the file does not hold
     # their elements.
     assert Enum.all?(Map.keys(d["names"] || %{}), &(not Map.has_key?(elements, &1)))
+
+    # A's activities are in a file of its own, by method; B has none.
+    assert box_a["flows"] == 1
+    refute Map.has_key?(box_b, "flows")
+    {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
+    assert map["activities"] == true
+
+    assert {"flows", [h, activities]} =
+             files |> List.keyfind("uml/f/#{box_a["h"]}.js", 0) |> elem(1) |> call()
+
+    assert h == box_a["h"]
+    assert Map.keys(activities) == Enum.sort(["#{number.(serve)}", "#{number.(work)}"])
+
+    # serve() calls the bean's own behaviour work(); work() calls its
+    # helper (an internal step that reaches B), B's x() and B's getter,
+    # whose read of f stays an object node, as no action follows.
+    assert activities["#{number.(serve)}"]["nodes"] == [
+             ["initial", nil, nil, nil, [], [], nil],
+             ["action", 3, "work()", number.(work), [], [], nil],
+             ["final", nil, nil, nil, [], [], nil]
+           ]
+
+    w = activities["#{number.(work)}"]
+
+    assert w["nodes"] == [
+             ["initial", nil, nil, nil, [], [], nil],
+             ["internal", 5, nil, nil, [], [], [["helper()"], ["B"]]],
+             ["action", 6, "B.x()", number.(x), [], [], nil],
+             ["object", nil, "f : int", nil, [], [], "in"],
+             ["final", nil, nil, nil, [], [], nil]
+           ]
+
+    assert w["edges"] == [[0, 1, nil], [1, 2, nil], [2, 3, nil], [3, 4, nil]]
+    assert w["params"] == []
+    assert w["result"] == nil
   end
 
   test "numbers elements by their place in the search index" do

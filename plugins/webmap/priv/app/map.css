@@ -65,7 +65,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 }
 #uml-tools button { font: inherit; padding: 2px 8px; border: 1px solid #d0d7de; border-radius: 4px; background: #fff; cursor: pointer; }
 #uml-viewsel { margin: 4px 0 0; color: #59636e; display: flex; flex-direction: column; gap: 2px; }
-#uml-levels label { margin: 4px 0 0; color: #59636e; display: flex; flex-direction: column; gap: 2px; }
+#uml-levels label, #uml-flows { margin: 4px 0 0; color: #59636e; display: flex; flex-direction: column; gap: 2px; }
+#uml-flows[hidden] { display: none; }
 #uml .level-own { fill: #d1700e; }
 #uml-results .where { color: #59636e; font-size: 12px; }
 #uml-status { position: absolute; bottom: 8px; left: 8px; margin: 0; padding: 2px 8px; font-size: 12px; background: #fff8c5; border-radius: 4px; }
@@ -104,6 +105,30 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .flow-state-access { stroke: #059669; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 #uml text.flow-state-text { fill: #065f46; }
 #uml text.flow-section, #uml text.flow-more { fill: #59636e; }
+/* The activity of a behaviour (UML activity diagram). */
+#uml .act-frame { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml text.act-title { font-weight: 700; fill: #59636e; }
+#uml .act-node { fill: #fff7ed; stroke: #d9822b; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-node.kind-action { cursor: pointer; }
+#uml .act-node.kind-internal { fill: #f6f8fa; stroke: #8c959f; stroke-dasharray: 4 3; }
+#uml .act-node.kind-throw { fill: #fff1f0; stroke: #cf222e; }
+#uml .act-node.kind-lambda { fill: #f5f0ff; stroke: #8250df; }
+#uml .act-initial { fill: #1f2328; }
+#uml .act-final { fill: #fff; stroke: #1f2328; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-decision { fill: #fff; stroke: #57606a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-edge { fill: none; stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-exception { fill: none; stroke: #cf222e; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-region { fill: none; stroke: #cf222e; stroke-width: 1; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+#uml .act-object { fill: #ecfdf5; stroke: #059669; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-param { fill: #eff6ff; stroke: #2f6fb0; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-data { stroke: #059669; stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+#uml .marker-data { fill: #059669; }
+#uml .act-rake { fill: none; stroke: #d9822b; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml text.act-guard { fill: #59636e; }
+#uml text.act-guard.computed { fill: #9a3412; font-style: italic; }
+#uml text.act-reaches { fill: #59636e; }
+#uml .flow-switch { fill: #fff; stroke: #ea8a2e; stroke-width: 1.5; cursor: pointer; vector-effect: non-scaling-stroke; }
+#uml .flow-switch.activity { fill: #ea8a2e; }
 #uml .separator { stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml text { font-family: "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #1f2328; white-space: pre; }
 #uml text.stereotype { fill: #59636e; }

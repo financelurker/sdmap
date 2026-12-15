@@ -145,9 +145,10 @@
     map: function (d) { data = d; if (started) switched(); else start(); },
     diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; searchLoaded(); },
+    flows: function (h, d) { receivedActivities(h, d); },
     // For tests: what is loaded and drawn.
     stats: function () {
-      return { diagrams: diagramCount, loading: loadingCount, queued: queue.length, flying: flying, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
+      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length, queued: queue.length, flying: flying, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     switchView: function (name, done) { switchView(name, done); },
@@ -161,7 +162,19 @@
     zoomTo: function (x, y, k) { cam.x = x; cam.y = y; cam.k = k; render(true); },
     loadSearch: function () { loadSearch(); },
     searchIndex: function () { return searchIndex; },
-    place: function (n) { return place(n); }
+    place: function (n) { return place(n); },
+    flowMode: function (mode) { if (mode) setFlowMode(mode); return flowMode; },
+    // The loaded bean files and their activities, for tests.
+    activityFiles: function () {
+      var out = {};
+      Object.keys(activities).forEach(function (h) { out[h] = Object.keys(activities[h]).sort(); });
+      return out;
+    },
+    // The layout of an activity of a loaded bean file, rounded, for tests.
+    activityLayout: function (h, m) {
+      var a = activities[h] && activities[h][m];
+      return a ? JSON.parse(JSON.stringify(activityLayout(a), function (k, v) { return typeof v === "number" ? Math.round(v * 100) / 100 : v; })) : null;
+    }
   };
 
   // Makes an element. Inside a redraw (see draw), an element under the
@@ -274,6 +287,10 @@
     searchControl();
     viewSwitch();
     window.addEventListener("resize", function () { stage = null; render(true); });
+    window.addEventListener("popstate", function (e) { readHash(e.state && e.state.cam ? e.state.cam : null); });
+    var flowSelect = document.getElementById("uml-flow-mode");
+    if (flowSelect) flowSelect.addEventListener("change", function () { setFlowMode(flowSelect.value); });
+    flowModeControl();
     fit();
     readHash();
   }
@@ -336,6 +353,9 @@
     // Arrow of a call in a flow.
     var flow = el("marker", { id: "m-flow", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-flow" }, flow);
+    // Arrow of data flow in an activity.
+    var dataFlow = el("marker", { id: "m-data", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 10, markerHeight: 10, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-data" }, dataFlow);
     var nest = el("marker", { id: "m-nest", viewBox: "0 0 14 14", refX: 14, refY: 7, markerWidth: 14, markerHeight: 14, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("circle", { cx: 7, cy: 7, r: 6, "class": "marker-hollow" }, nest);
     el("path", { d: "M1,7 H13 M7,1 V13", "class": "marker-open" }, nest);
@@ -1099,11 +1119,507 @@
       var top = p + lh + p / 2;
       var area = [bx + p, by + top, it[2] - 2 * p, it[3] - top - p];
       if (area[2] * unitPx < FLOW_PX || !has(member)) return;
+      var at = { x: ox - lx * is, y: oy - ly * is };
+      // The dot that switches this box between activity and sequence.
+      if (b.flows && textShown) {
+        var dot = el("circle", { cx: bx + it[2] - p - lh / 3, cy: by + p + lh / 2, r: lh / 3, "class": "flow-switch" + (showsActivity(b, member) ? " activity" : "") }, ng);
+        dot.__flowSwitch = { box: b, member: member };
+        setText(el("title", {}, dot), showsActivity(b, member) ? "Show the sequence" : "Show the activity");
+      }
+      if (showsActivity(b, member)) {
+        var found = activityOf(b, member, it[5]);
+        if (found) drawActivity(found, ng, area, is, at, view, found.name || line[5] || line[3]);
+        return;
+      }
       var model = behaviourFlow(b, member, it[5]);
       if (!model) return;
-      drawFlow(model, ng, area, is, { x: ox - lx * is, y: oy - ly * is }, view, 0);
+      drawFlow(model, ng, area, is, at, view, 0);
     });
     if (outline.length) el("path", { d: outline.join(""), "class": "behaviour-frame" }, ig);
+  }
+
+  // ---- Activities ----
+
+  // A behaviour box shows the activity of its method (an entry: of the
+  // method that serves it), from the bean's file f/<box>.js (see
+  // SdmWebmap.Activity), or its sequence diagram (see above). Activities
+  // show by default; the toolbar switches all boxes, the dot at the top
+  // right of a box this box alone. The activity is laid out here, in
+  // layers: once per method, then kept (ACTIVITY_LAYOUTS at most).
+  //
+  // An action (a call of another bean or of a behaviour) jumps to the
+  // method's behaviour box on a click, and the browser's Back button
+  // returns. Internal steps (helpers, libraries, the JDK) name what they
+  // call and the beans and resources they reach. Fields that a node reads
+  // stand left of it, those it writes right of it; the method's
+  // parameters stand on the left border, its result on the right one.
+  var flowMode = "activity";
+  // By "box file:member": the boxes that show the other one.
+  var flowSwitched = {};
+  var activities = {};
+  var activityUsed = {};
+  var activityCount = 0;
+  var activityLoading = {};
+  var activityFailed = {};
+  var activityLayouts = {};
+  var activityLayoutCount = 0;
+  var MAX_ACTIVITY_FILES = 100;
+  var ACTIVITY_LAYOUTS = 400;
+  // Columns of a node's text at most, and of a field's.
+  var ACTIVITY_COLS = 36;
+  var OBJECT_COLS = 28;
+
+  function flowKey(b, member) { return b.h + ":" + member; }
+
+  function showsActivity(b, member) {
+    return !!b.flows && (flowMode === "activity") !== !!flowSwitched[flowKey(b, member)];
+  }
+
+  function loadActivities(h) {
+    if (activities[h] || activityLoading[h] || activityFailed[h]) return;
+    activityLoading[h] = true;
+    var script = document.createElement("script");
+    script.src = base + "f/" + h + ".js";
+    var finish = function () { script.remove(); delete activityLoading[h]; dirty = true; refresh(); };
+    script.onload = finish;
+    script.onerror = function () { activityFailed[h] = true; finish(); };
+    document.head.appendChild(script);
+  }
+
+  function receivedActivities(h, d) {
+    if (!activityLoading[h]) return;
+    if (!activities[h]) activityCount++;
+    activities[h] = d;
+    activityUsed[h] = frame;
+    if (activityCount <= MAX_ACTIVITY_FILES) return;
+    var old = Object.keys(activities).filter(function (k) { return activityUsed[k] < frame; });
+    old.sort(function (a, b) { return activityUsed[a] - activityUsed[b]; });
+    for (var i = 0; i < old.length && activityCount > MAX_ACTIVITY_FILES; i++) {
+      delete activities[old[i]];
+      delete activityUsed[old[i]];
+      activityCount--;
+    }
+  }
+
+  // The activity of a behaviour box and its layout, or null while its
+  // file loads (or if it has none).
+  function activityOf(b, member, kind) {
+    var all = activities[b.h];
+    if (!all) { loadActivities(b.h); return null; }
+    activityUsed[b.h] = frame;
+    var m = member;
+    if (kind === "entry") {
+      var e = elementOf(member);
+      if (!e || !e.entry || !e.entry.length) return null;
+      m = e.entry[0][0];
+    }
+    var a = all[m];
+    if (!a) return null;
+    var key = b.h + ":" + m;
+    if (!activityLayouts[key]) {
+      if (activityLayoutCount >= ACTIVITY_LAYOUTS) { activityLayouts = {}; activityLayoutCount = 0; }
+      activityLayouts[key] = activityLayout(a);
+      activityLayoutCount++;
+    }
+    return { activity: a, layout: activityLayouts[key], name: nameFor(m) };
+  }
+
+  // A text cut to `cols` columns, with an ellipsis.
+  function columns(text, cols) { return text.length > cols ? text.slice(0, cols - 1) + "…" : text; }
+
+  // The lines of text of a node.
+  function nodeLines(nd) {
+    switch (nd[0]) {
+      case "action": case "create": case "object": return [nd[2] || ""];
+      case "lambda": return ["λ"];
+      case "throw": return ["throw"];
+      case "internal":
+        var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
+        if (nd[6][1].length) lines.push("reaches " + nd[6][1].join(", "));
+        return lines;
+      default: return [];
+    }
+  }
+
+  // The size of a node alone ([w, h]) in units of the layout's text.
+  function nodeSize(nd) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
+    switch (nd[0]) {
+      case "initial": case "final": case "merge": return [lh, lh];
+      case "decision": return [1.6 * lh, 1.6 * lh];
+      default:
+        var cols = 4;
+        nodeLines(nd).forEach(function (l) { cols = Math.max(cols, Math.min(ACTIVITY_COLS, l.length)); });
+        return [(cols + 2) * cw + 2 * p, (nodeLines(nd).length + 1) * lh];
+    }
+  }
+
+  function objectSize(text) {
+    var cw = metrics.char_width, lh = metrics.line_height;
+    return [(Math.min(OBJECT_COLS, text.length) + 2) * cw, 1.5 * lh];
+  }
+
+  // The layout of an activity, in units of the layout's text: layers by
+  // the longest path (back edges reversed by a depth-first search from the
+  // initial node), helper points for edges over several layers, the order
+  // in each layer by barycenters, then each node as near the mean of its
+  // predecessors as its neighbours let it. Depends on the activity alone.
+  function activityLayout(a) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
+    var GAP_X = 3 * cw, GAP_Y = 3 * lh, OBJ_GAP = 3 * cw, M = 2 * cw;
+    var nodes = a.nodes, n = nodes.length, i, j, k;
+    var info = nodes.map(function (nd) {
+      var s = nodeSize(nd);
+      var stack = function (list) {
+        var w = 0, h = 0;
+        list.forEach(function (t, q) { var o = objectSize(t); w = Math.max(w, o[0]); h += o[1] + (q ? p : 0); });
+        return [w, h];
+      };
+      var ins = stack(nd[4]), outs = stack(nd[5]);
+      var cond = nd[0] === "decision" ? Math.min(ACTIVITY_COLS, (nd[2] || "computed").length + 2) * cw + p : 0;
+      return {
+        w: s[0], h: s[1],
+        L: s[0] / 2 + (nd[4].length ? ins[0] + OBJ_GAP : 0),
+        R: s[0] / 2 + Math.max(cond, nd[5].length ? outs[0] + OBJ_GAP : 0),
+        H: Math.max(s[1], ins[1], outs[1])
+      };
+    });
+    var edges = a.edges;
+    var out = [];
+    for (i = 0; i < n; i++) out.push([]);
+    edges.forEach(function (e, q) { if (e[0] !== e[1]) out[e[0]].push([e[1], q]); });
+
+    // Back edges: depth first from the initial node, then from every node
+    // not reached yet, in order.
+    var state = new Int8Array(n), back = {};
+    for (var s0 = 0; s0 < n; s0++) {
+      if (state[s0]) continue;
+      var stack = [[s0, 0]];
+      state[s0] = 1;
+      while (stack.length) {
+        var top = stack[stack.length - 1], u = top[0];
+        if (top[1] >= out[u].length) { state[u] = 2; stack.pop(); continue; }
+        var vq = out[u][top[1]++], v = vq[0];
+        if (!state[v]) { state[v] = 1; stack.push([v, 0]); }
+        else if (state[v] === 1) back[vq[1]] = true;
+      }
+    }
+    var dag = [];
+    edges.forEach(function (e, q) { if (e[0] !== e[1]) dag.push(back[q] ? [e[1], e[0], q] : [e[0], e[1], q]); });
+
+    // Layers by the longest path.
+    var succ = [], indeg = new Int32Array(n), layer = [];
+    for (i = 0; i < n; i++) { succ.push([]); layer.push(0); }
+    dag.forEach(function (d) { succ[d[0]].push(d[1]); indeg[d[1]]++; });
+    var fifo = [];
+    for (i = 0; i < n; i++) if (!indeg[i]) fifo.push(i);
+    for (var head = 0; head < fifo.length; head++) {
+      var x = fifo[head];
+      for (j = 0; j < succ[x].length; j++) {
+        var y = succ[x][j];
+        if (layer[x] + 1 > layer[y]) layer[y] = layer[x] + 1;
+        if (--indeg[y] === 0) fifo.push(y);
+      }
+    }
+
+    // Helper points of edges over more than one layer.
+    var segs = [], chains = {}, total = n;
+    dag.forEach(function (d) {
+      var la = layer[d[0]], lb = layer[d[1]];
+      // A back edge goes round the right of the whole; it needs no points.
+      if (back[d[2]]) { chains[d[2]] = [d[0], d[1]]; return; }
+      var chain = [d[0]];
+      for (var q = 1; q < lb - la; q++) { layer.push(la + q); info.push({ w: 0, h: 0, L: cw, R: cw, H: 0 }); chain.push(total++); }
+      chain.push(d[1]);
+      for (q = 0; q + 1 < chain.length; q++) segs.push([chain[q], chain[q + 1]]);
+      chains[d[2]] = chain;
+    });
+    var preds = [], succs = [];
+    for (i = 0; i < total; i++) { preds.push(null); succs.push(null); }
+    segs.forEach(function (sg) {
+      (preds[sg[1]] || (preds[sg[1]] = [])).push(sg[0]);
+      (succs[sg[0]] || (succs[sg[0]] = [])).push(sg[1]);
+    });
+    var maxLayer = 0;
+    for (i = 0; i < total; i++) if (layer[i] > maxLayer) maxLayer = layer[i];
+    var rows = [];
+    for (i = 0; i <= maxLayer; i++) rows.push([]);
+    for (i = 0; i < total; i++) rows[layer[i]].push(i);
+
+    // Order in the layers: four sweeps down and up by barycenters.
+    var pos = new Float64Array(total);
+    var order = function (row, other, adj) {
+      for (var q = 0; q < other.length; q++) pos[other[q]] = q;
+      var keyed = row.map(function (v, q) {
+        var ns = adj[v], key = q;
+        if (ns) { var sum = 0; for (var r = 0; r < ns.length; r++) sum += pos[ns[r]]; key = sum / ns.length; }
+        return [key, q, v];
+      });
+      keyed.sort(function (a1, b1) { return a1[0] - b1[0] || a1[1] - b1[1]; });
+      return keyed.map(function (t) { return t[2]; });
+    };
+    for (k = 0; k < 4; k++) {
+      for (i = 1; i <= maxLayer; i++) rows[i] = order(rows[i], rows[i - 1], preds);
+      for (i = maxLayer - 1; i >= 0; i--) rows[i] = order(rows[i], rows[i + 1], succs);
+    }
+
+    // Places: x at the mean of the neighbours in the layer above, then of
+    // those below, then above again, as near as the nodes beside it let
+    // it; y by the tallest node of the layer.
+    var xs = new Float64Array(total), ys = new Float64Array(total);
+    var placeRow = function (row, adj, first) {
+      var right = -Infinity;
+      row.forEach(function (v) {
+        var f = info[v], ns = adj[v], desired = first ? -Infinity : xs[v];
+        if (ns) { var sum = 0; for (var q = 0; q < ns.length; q++) sum += xs[ns[q]]; desired = sum / ns.length; }
+        var xv = right === -Infinity ? Math.max(desired, f.L) : Math.max(desired, right + f.L);
+        xs[v] = xv;
+        right = xv + f.R + GAP_X;
+      });
+    };
+    for (i = 0; i <= maxLayer; i++) placeRow(rows[i], preds, true);
+    for (i = maxLayer - 1; i >= 0; i--) placeRow(rows[i], succs, false);
+    for (i = 1; i <= maxLayer; i++) placeRow(rows[i], preds, false);
+    var y0 = 0, rowTop = [], rowBottom = [];
+    for (i = 0; i <= maxLayer; i++) {
+      var rowH = 0;
+      rows[i].forEach(function (v) { rowH = Math.max(rowH, info[v].H); });
+      rows[i].forEach(function (v) { ys[v] = y0 + rowH / 2; });
+      rowTop.push(y0);
+      rowBottom.push(y0 + rowH);
+      y0 += rowH + GAP_Y;
+    }
+    var minX = Infinity, maxX = -Infinity;
+    for (i = 0; i < total; i++) { minX = Math.min(minX, xs[i] - info[i].L); maxX = Math.max(maxX, xs[i] + info[i].R); }
+    if (!(minX < Infinity)) { minX = 0; maxX = 0; }
+
+    // The frame, its title and the parameters and result on its borders.
+    var params = a.params.map(function (t) { return { text: t, s: objectSize(t) }; });
+    var result = a.result ? { text: a.result, s: objectSize(a.result) } : null;
+    var pw = 0;
+    params.forEach(function (q) { pw = Math.max(pw, q.s[0]); });
+    var fx = pw / 2, fy = 0;
+    var cx0 = fx + M + pw / 2 - minX, cy0 = fy + 2 * lh + M;
+    var contentH = Math.max(0, y0 - GAP_Y);
+    // Back edges and the edges of exceptions go round the right of the
+    // whole, each in a lane of its own.
+    var backs = a.regions.length;
+    edges.forEach(function (e, q) { if (back[q]) backs++; });
+    var lanes = backs ? (backs + 1) * cw : 0;
+    if (backs) contentH += GAP_Y;
+    var fw = M + pw / 2 + (maxX - minX) + lanes + M + (result ? result.s[0] / 2 : 0);
+    var fh = 2 * lh + M + contentH + M;
+    var lay = {
+      w: fx + fw + (result ? result.s[0] / 2 : 0), h: fh,
+      frame: [fx, fy, fw, fh],
+      nodes: [], edges: [], objects: [], regions: [], borders: []
+    };
+    for (i = 0; i < n; i++) {
+      var f = info[i], nd = nodes[i], X = cx0 + xs[i], Y = cy0 + ys[i];
+      lay.nodes.push({ x: X, y: Y, w: f.w, h: f.h });
+      var side = function (list, left, cls) {
+        var hh = 0;
+        list.forEach(function (t, q) { hh += objectSize(t)[1] + (q ? p : 0); });
+        var oy = Y - hh / 2;
+        list.forEach(function (t) {
+          var o = objectSize(t);
+          var ox = left ? X - f.w / 2 - OBJ_GAP - o[0] : X + f.w / 2 + OBJ_GAP;
+          lay.objects.push({ x: ox, y: oy, w: o[0], h: o[1], text: t, node: i, input: left });
+          oy += o[1] + p;
+        });
+      };
+      side(nd[4], true);
+      side(nd[5], false);
+    }
+    params.forEach(function (q, r) {
+      lay.borders.push({ x: fx - q.s[0] / 2, y: cy0 + r * (q.s[1] + p), w: q.s[0], h: q.s[1], text: q.text, input: true });
+    });
+    if (result) lay.borders.push({ x: fx + fw - result.s[0] / 2, y: cy0, w: result.s[0], h: result.s[1], text: result.text, input: false });
+
+    // Edges run vertically through the layers and horizontally only in the
+    // gaps between them, where no node is.
+    var lane = 0;
+    var top = function (v) { return v < n ? cy0 + ys[v] - info[v].h / 2 : cy0 + ys[v]; };
+    var bottom = function (v) { return v < n ? cy0 + ys[v] + info[v].h / 2 : cy0 + ys[v]; };
+    var laneRoute = function (u, v, sx) {
+      var k = ++lane, f2 = 0.25 + 0.5 * k / (backs + 1);
+      var X = cx0 + maxX + k * cw, gs = cy0 + rowBottom[layer[u]] + GAP_Y * f2, gt = cy0 + rowTop[layer[v]] - GAP_Y * f2;
+      var tx = cx0 + xs[v];
+      return [[sx, bottom(u)], [sx, gs], [X, gs], [X, gt], [tx, gt], [tx, top(v)]];
+    };
+    edges.forEach(function (e, q) {
+      var chain = chains[q];
+      if (!chain) return;
+      var pts;
+      if (back[q]) pts = laneRoute(e[0], e[1], cx0 + xs[e[0]]);
+      else {
+        pts = [[cx0 + xs[chain[0]], bottom(chain[0])]];
+        for (var c = 1; c < chain.length; c++) {
+          var u = chain[c - 1], v = chain[c], ux = cx0 + xs[u], vx = cx0 + xs[v];
+          var mid = cy0 + rowBottom[layer[u]] + GAP_Y / 2;
+          if (Math.abs(ux - vx) > 1e-9) { pts.push([ux, mid]); pts.push([vx, mid]); }
+          pts.push([vx, top(v)]);
+          if (c < chain.length - 1) pts.push([vx, bottom(v)]);
+        }
+      }
+      lay.edges.push({ pts: pts, guard: e[2] });
+    });
+
+    // A protected region: a dashed outline round each of its nodes (in
+    // layers they need not lie together), and the exception's edge from the
+    // lowest of them to the handler.
+    a.regions.forEach(function (r) {
+      var low = null;
+      var boxes = r[0].map(function (v) {
+        var nn = lay.nodes[v];
+        if (!low || nn.y > low.y || (nn.y === low.y && nn.x > low.x)) low = nn;
+        return [nn.x - nn.w / 2 - p / 2, nn.y - nn.h / 2 - p / 2, nn.w + p, nn.h + p];
+      });
+      var lowest = r[0].filter(function (v) { return lay.nodes[v] === low; })[0];
+      lay.regions.push({ boxes: boxes, pts: laneRoute(lowest, r[1], low.x + low.w / 4), text: r[2] });
+    });
+    return lay;
+  }
+
+  // Draws an activity into the area [x, y, w, h] of `parent`, as drawFlow
+  // draws a sequence: as large as fits but no larger than its own units.
+  function drawActivity(found, parent, area, unit, at, view, title) {
+    var a = found.activity, lay = found.layout;
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
+    var fs = Math.min(area[2] / lay.w, area[3] / lay.h, 1);
+    if (!(fs > 0)) return;
+    var x0 = area[0] + (area[2] - lay.w * fs) / 2, y0 = area[1];
+    var k = unit * fs, px = k * cam.k;
+    if (2 * lh * px < FLOW_ROW_PX || flowNodes >= FLOW_MAX_NODES) return;
+    var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "activity" }, parent);
+    var showText = f * px >= TEXT_PX;
+    var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
+    var visible = function (ux, uy, uw, uh) {
+      var X = wx + ux * k, Y = wy + uy * k;
+      return !(X > view.x + view.w || Y > view.y + view.h || X + uw * k < view.x || Y + uh * k < view.y);
+    };
+    var fr = lay.frame;
+    el("rect", { x: fr[0], y: fr[1], width: fr[2], height: fr[3], rx: p, "class": "act-frame" }, g);
+    if (showText && visible(fr[0], fr[1], fr[2], 2 * lh)) {
+      flowText({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title, Math.floor((fr[2] - 2 * p) / cw));
+    }
+    flowNodes += 2;
+    lay.regions.forEach(function (r) {
+      r.boxes.forEach(function (b) {
+        if (visible(b[0], b[1], b[2], b[3])) el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p, "class": "act-region" }, g);
+      });
+      // The exception's edge, with a zigzag where it leaves the region.
+      var q0 = r.pts[0], q1 = r.pts[1], my = (q0[1] + q1[1]) / 2, z = (q1[1] - q0[1]) / 4;
+      var pts = [q0, [q0[0], my - z], [q0[0] + z, my], [q0[0] - z, my], [q0[0], my + z]].concat(r.pts.slice(1));
+      el("polyline", { points: pts.map(function (q) { return q[0] + "," + q[1]; }).join(" "), "class": "act-exception", "marker-end": "url(#m-flow)" }, g);
+      if (showText) setText(el("text", { x: q0[0] + Math.abs(z) + p, y: my + f / 2, "class": "line act-guard" }, g), r.text);
+      flowNodes += 3 + r.boxes.length;
+    });
+    lay.edges.forEach(function (e) {
+      if (flowNodes >= FLOW_MAX_NODES) return;
+      var x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      e.pts.forEach(function (q) { x1 = Math.min(x1, q[0]); y1 = Math.min(y1, q[1]); x2 = Math.max(x2, q[0]); y2 = Math.max(y2, q[1]); });
+      if (!visible(x1, y1, x2 - x1, y2 - y1)) return;
+      flowNodes++;
+      el("polyline", { points: e.pts.map(function (q) { return q[0] + "," + q[1]; }).join(" "), "class": "act-edge", "marker-end": "url(#m-flow)" }, g);
+      if (e.guard && showText) {
+        // Beside the last piece, just above the node it leads to.
+        flowNodes++;
+        var end = e.pts[e.pts.length - 1];
+        flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", 24);
+      }
+    });
+    lay.nodes.forEach(function (nn, i) {
+      if (flowNodes >= FLOW_MAX_NODES || !visible(nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h)) return;
+      flowNodes += 2;
+      drawActivityNode(a.nodes[i], nn, g, showText);
+    });
+    lay.objects.forEach(function (o) {
+      if (flowNodes >= FLOW_MAX_NODES || !visible(o.x, o.y, o.w, o.h)) return;
+      flowNodes += 3;
+      var nn = lay.nodes[o.node], cy = o.y + o.h / 2;
+      var line = o.input ? [o.x + o.w, cy, nn.x - nn.w / 2, cy] : [nn.x + nn.w / 2, cy, o.x, cy];
+      el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-data", "marker-end": "url(#m-data)" }, g);
+      el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-object" }, g);
+      if (showText) flowText({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o.text, OBJECT_COLS);
+    });
+    lay.borders.forEach(function (o) {
+      if (!visible(o.x, o.y, o.w, o.h)) return;
+      flowNodes += 2;
+      el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-param" }, g);
+      if (showText) flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o.text, OBJECT_COLS);
+    });
+  }
+
+  function drawActivityNode(nd, nn, g, showText) {
+    var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
+    var x = nn.x, y = nn.y, w = nn.w, h = nn.h, kind = nd[0];
+    if (kind === "initial") { el("circle", { cx: x, cy: y, r: h / 2, "class": "act-initial" }, g); return; }
+    if (kind === "final") {
+      el("circle", { cx: x, cy: y, r: h / 2, "class": "act-final" }, g);
+      el("circle", { cx: x, cy: y, r: h / 4, "class": "act-initial" }, g);
+      return;
+    }
+    if (kind === "merge" || kind === "decision") {
+      el("path", { d: "M" + x + "," + (y - h / 2) + "l" + w / 2 + "," + h / 2 + "l" + (-w / 2) + "," + h / 2 + "l" + (-w / 2) + "," + (-h / 2) + "z", "class": "act-decision" }, g);
+      if (kind === "decision" && showText) {
+        var cond = nd[6] ? "computed" + (has(nd[1]) ? " (line " + nd[1] + ")" : "") : nd[2];
+        flowText({ x: x + w / 2 + p, y: y - p, "class": "line act-guard" + (nd[6] ? " computed" : "") }, g, cond, ACTIVITY_COLS);
+      }
+      return;
+    }
+    var cls = kind === "object" ? "act-object" : "act-node kind-" + kind;
+    var r = el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: kind === "object" ? 0 : p, "class": cls }, g);
+    // Elements are reused between redraws: the target is set every time.
+    var jumps = kind === "action" && has(nd[3]) ? nd[3] : null;
+    r.__jump = jumps;
+    var lines = nodeLines(nd);
+    if (showText) {
+      lines.forEach(function (l, q) {
+        var t = flowText({ x: x, y: y - h / 2 + lh * (q + 1) + f * 0.15, "class": "line act-text" + (q ? " act-reaches" : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS);
+        t.__jump = jumps;
+      });
+    }
+    // A call behaviour action has the rake.
+    if (kind === "action") {
+      var rx = x + w / 2 - p, ry = y + h / 2 - p;
+      el("path", { d: "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", "class": "act-rake" }, g);
+    }
+  }
+
+  // Switches the boxes between activity and sequence: all of them, or one.
+  function setFlowMode(mode) {
+    flowMode = mode === "sequence" ? "sequence" : "activity";
+    flowSwitched = {};
+    flowModeControl();
+    writeHash();
+    draw();
+  }
+
+  function switchFlow(b, member) {
+    var key = flowKey(b, member);
+    if (flowSwitched[key]) delete flowSwitched[key]; else flowSwitched[key] = true;
+    writeHash();
+    draw();
+  }
+
+  function flowModeControl() {
+    var select = document.getElementById("uml-flow-mode");
+    if (!select) return;
+    select.value = flowMode;
+    select.parentNode.hidden = !data.activities;
+  }
+
+  // Jumps to the method of an action, as a link would, so that the
+  // browser's Back button returns to where the click was.
+  function jumpTo(n) {
+    whenSearch(function () {
+      if (!searchIndex.entries[n]) return;
+      var p = place(n);
+      history.replaceState({ cam: { x: cam.x, y: cam.y, k: cam.k } }, "", location.href);
+      history.pushState(null, "", location.href);
+      flyTo(p[0], p[1]);
+    });
   }
 
   // How far the ports of a box reach past its left and right border, in
@@ -1471,6 +1987,8 @@
     var line = null, boxG = null, port = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
       if (n.__level) { showLevel(n.__level.box, n.__level.n); return; }
+      if (n.__flowSwitch) { switchFlow(n.__flowSwitch.box, n.__flowSwitch.member); return; }
+      if (has(n.__jump)) { jumpTo(n.__jump); return; }
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
       if (!port && n.__port) port = n.__port;
       if (n.__outline) { boxG = outlineAt(n.__outline, e); if (boxG) break; }
@@ -1721,14 +2239,23 @@
     if (all.length) parts.push("levels=" + all.join(","));
     var single = Object.keys(levelChoice).sort().map(function (h) { return h + ":" + levelChoice[h]; });
     if (single.length) parts.push("boxes=" + single.join(","));
+    if (flowMode !== "activity") parts.push("behaviours=" + flowMode);
+    var switched = Object.keys(flowSwitched).sort();
+    if (switched.length) parts.push("switched=" + switched.join(","));
     var hash = parts.length ? "#" + parts.join("&") : "";
     if (hash !== location.hash) history.replaceState(null, "", location.pathname + location.search + hash);
   }
 
   // Follows the address of a link: view, levels, then the element.
-  function readHash() {
+  // With `back` (the camera of an entry of the history), the camera
+  // returns there rather than flying to the element.
+  function readHash(back) {
     var text = location.hash.slice(1);
-    if (!text || text === "tiles") return;
+    if (text === "tiles") return;
+    if (!text) {
+      if (back) { select(null); animateTo(back); }
+      return;
+    }
     var q = {};
     text.split("&").forEach(function (p) {
       var i = p.indexOf("=");
@@ -1747,15 +2274,25 @@
       levelChoice = {}; levelOwner = {};
       pairs(q.boxes).forEach(function (p) { var n = Number(p[1]); if (n >= 0 && n === Math.floor(n)) levelChoice[p[0]] = n; });
       levelControl();
+      flowMode = q.behaviours === "sequence" ? "sequence" : "activity";
+      flowSwitched = {};
+      (q.switched || "").split(",").forEach(function (k) { if (/^[0-9a-f]+:[0-9]+$/.test(k)) flowSwitched[k] = true; });
+      flowModeControl();
       var finish = function () { restoring = false; writeHash(); draw(); };
       var target = pairs(q.element)[0];
-      if (!target) { finish(); return; }
+      if (!target) { if (back) { select(null); animateTo(back); } finish(); return; }
       whenSearch(function () {
         var entries = searchIndex.entries;
         for (var i = 0; i < entries.length; i++) {
           if (entries[i][1] === target[0] && entries[i][2] === target[1]) {
             var p = place(i);
-            flyTo(p[0], p[1], finish);
+            if (back) {
+              var member = p[1];
+              locate(p[0], function (found) {
+                if (found) select({ h: found.box.h, element: has(member) ? member : found.box.element, member: has(member) ? member : null, path: p[0] });
+                animateTo(back, finish);
+              });
+            } else flyTo(p[0], p[1], finish);
             return;
           }
         }
@@ -1878,6 +2415,8 @@
     afterSwitch = done || null;
     diagrams = {}; diagramCount = 0; loading = {}; loadingCount = 0; queue = [];
     failed = {}; waiting = {}; searchIndex = null; searchLoading = false; levelChoice = {}; levelOwner = {};
+    activities = {}; activityUsed = {}; activityCount = 0; activityLoading = {}; activityFailed = {};
+    activityLayouts = {}; activityLayoutCount = 0; flowSwitched = {};
     selected = null; kept = { element: null, name: null, mermaid: null, crumbs: [] };
     document.getElementById("uml-view-select").value = name;
     var script = document.createElement("script");
@@ -1889,6 +2428,7 @@
   function switched() {
     metrics = data.metrics;
     levelControl();
+    flowModeControl();
     drawn = null;
     renderPanel();
     fit();
