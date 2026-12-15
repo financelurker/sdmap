@@ -447,6 +447,9 @@
       var k = Math.exp(Math.log(from.k) + (Math.log(target.k) - Math.log(from.k)) * e);
       var cx = fromCenter.x + (toCenter.x - fromCenter.x) * e;
       var cy = fromCenter.y + (toCenter.y - fromCenter.y) * e;
+      // The flight runs in the map's units, but a redraw between two
+      // frames may have entered a room again.
+      toMap();
       cam = { k: k, x: cx - s.w / 2 / k, y: cy - s.h / 2 / k };
       render(t === 1);
       if (t < 1) { requestAnimationFrame(step); return; }
