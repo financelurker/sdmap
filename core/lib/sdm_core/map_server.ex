@@ -6,12 +6,15 @@ defmodule SdmCore.MapServer do
   Keeps the map of one configuration in memory, so that questions to it are
   answered in milliseconds instead of loading the map for each of them.
 
-  The map comes only from the map cache (`SdmCore.MapCache`), as for
-  `SdmCore.Build.map/3` with `cache: :only`. It is kept as one
-  `SdmCore.Query.Index`, together with the head of
-  the map document (name, sources, analyzers) and the diagnostics of the
-  analysis. The first load happens in the background; questions asked
-  meanwhile wait for it.
+  The map comes only from the cache. With option `project`, the server
+  first opens the query index a build wrote next to the map cache
+  (`SdmCore.QueryStore`), which takes milliseconds: questions then read
+  its files. Without it, or if it cannot be used, the server reads the map
+  cache (`SdmCore.MapCache`), as for `SdmCore.Build.map/3` with
+  `cache: :only`, and keeps it as one `SdmCore.Query.Index` in memory.
+  Either way it keeps the head of the map document (name, sources,
+  analyzers) and the diagnostics of the analysis. A load from the map
+  cache happens in the background; questions asked meanwhile wait for it.
 
   Before each question, the server compares the content of the
   configuration file and the snapshot manifest with what it saw last. If they changed, it computes the cache key again (the code
@@ -23,7 +26,8 @@ defmodule SdmCore.MapServer do
 
   The loaded map is kept in `:persistent_term`, so that the processes that
   answer questions read it without copying it; the rows of the index are
-  in an ETS table, of which a question copies only the rows it reads.
+  in files or in an ETS table, of which a question reads only the rows it
+  needs.
 
   The server holds no network connection; `SdmCli.MapServer` puts one in
   front of it. Answers from it are the same as without it: it only keeps
@@ -34,16 +38,16 @@ defmodule SdmCore.MapServer do
 
   require Logger
 
-  alias SdmCore.{Build, Config, MapCache, Plugins, Snapshot}
+  alias SdmCore.{Build, Config, MapCache, Plugins, QueryStore, Snapshot}
   alias SdmCore.Query.Index
 
   @typedoc """
   The loaded map: its cache key, the configuration it was loaded with, the
   head of the map document, the diagnostics of the analysis, the index,
-  an index per view with the elements it shadows (see `start_link/1`,
-  option `project`), the
-  configured views they were computed for and the number of elements and
-  links.
+  an index per view, with the elements it shadows as rows (see
+  `start_link/1`, option `project`, and `SdmCore.Query.Index.shadow/2`), the
+  configured views they were computed for, the number of elements and
+  links, and where the map was loaded from.
   """
   @type loaded :: %{
           key: String.t(),
@@ -52,15 +56,12 @@ defmodule SdmCore.MapServer do
           diagnostics: [SdmSdk.Diagnostic.t()],
           index: Index.t(),
           views: [
-            %{
-              view: SdmSdk.Output.Input.view(),
-              index: Index.t(),
-              shadows: %{String.t() => String.t()}
-            }
+            %{view: SdmSdk.Output.Input.view(), index: Index.t()}
           ],
           view_config: [Config.view()] | nil,
           elements: non_neg_integer(),
-          links: non_neg_integer()
+          links: non_neg_integer(),
+          from: :query_index | :map_cache
         }
 
   @typedoc "What a question gets: the loaded map and whether it is stale."
@@ -107,7 +108,8 @@ defmodule SdmCore.MapServer do
   @doc """
   What the server is doing, for `sdm map-server status`: `state`
   (`:loading`, `:ready` or `:failed`), `stale`, `reloading`, the loaded
-  map's `key`, `name`, `elements` and `links`, `memory` (bytes of the whole
+  map's `key`, `name`, `elements`, `links` and where it came `from`
+  (`:query_index` or `:map_cache`), `memory` (bytes of the whole
   VM), the `config` path, `load_ms` (the last load), `uptime_s`,
   `requests`, `idle_s` (since the last question) and `errors` (why the
   first load failed). Run metadata, never part of an answer.
@@ -170,6 +172,7 @@ defmodule SdmCore.MapServer do
       name: loaded && loaded.map["name"],
       elements: loaded && loaded.elements,
       links: loaded && loaded.links,
+      from: loaded && loaded.from,
       memory: :erlang.memory(:total),
       config: state.config_path,
       load_ms: state.load_ms,
@@ -183,7 +186,7 @@ defmodule SdmCore.MapServer do
   end
 
   @impl true
-  def handle_info({ref, result}, %{loader: %Task{ref: ref}} = state) do
+  def handle_info({ref, result}, %{loader: %{ref: ref}} = state) do
     Process.demonitor(ref, [:flush])
     state = %{state | loader: nil, load_ms: now() - state.load_started}
 
@@ -224,7 +227,7 @@ defmodule SdmCore.MapServer do
     end
   end
 
-  def handle_info({:DOWN, ref, :process, _pid, reason}, %{loader: %Task{ref: ref}} = state) do
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %{loader: %{ref: ref}} = state) do
     error =
       SdmSdk.Diagnostic.error(:map_server, "loading the map crashed: #{inspect(reason)}", %{})
 
@@ -335,11 +338,54 @@ defmodule SdmCore.MapServer do
 
   defp cached?(%Config{cache_dir: dir}, key), do: MapCache.has?(dir, key)
 
+  # Opens the query index if it can; the server opens its files, so that
+  # they stay open while it runs. Otherwise loads the map cache in a task.
   defp start_load(state) do
-    %{config_path: path, plugins: plugins, code: code, project: project} = state
-    server = self()
-    task = Task.async(fn -> load(path, plugins, code, project, server) end)
-    %{state | loader: task, load_started: now()}
+    started = now()
+
+    case load_store(state) do
+      {:ok, _loaded, _stamps} = loaded ->
+        ref = make_ref()
+        send(self(), {ref, loaded})
+        %{state | loader: %{ref: ref}, load_started: started}
+
+      :none ->
+        %{config_path: path, plugins: plugins, code: code, project: project} = state
+        server = self()
+        task = Task.async(fn -> load(path, plugins, code, project, server) end)
+        %{state | loader: task, load_started: started}
+    end
+  end
+
+  defp load_store(%{project: nil}), do: :none
+
+  defp load_store(state) do
+    stamps = stamps(state.config_path)
+
+    with {:ok, config} <- Config.load(state.config_path),
+         {:ok, store} <-
+           QueryStore.open(config, state.plugins, code: state.code, shared: true) do
+      {:ok,
+       %{
+         key: store.key,
+         config: config,
+         map: Map.take(store.map, ["spec_version", "name", "sources", "analyzers"]),
+         diagnostics: store.diagnostics,
+         index: store.index,
+         views: store.views,
+         view_config: config.views,
+         elements: store.elements,
+         links: store.links,
+         from: :query_index
+       }, stamps}
+    else
+      {:error, %SdmSdk.Diagnostic{message: message}} ->
+        Logger.warning(message)
+        :none
+
+      _ ->
+        :none
+    end
   end
 
   # Runs in the loader task; the index's table is given to the server.
@@ -379,7 +425,8 @@ defmodule SdmCore.MapServer do
         views: views,
         view_config: config.views,
         elements: length(elements),
-        links: length(links)
+        links: length(links),
+        from: :map_cache
       }
 
       {:ok, loaded, stamps}
@@ -396,9 +443,11 @@ defmodule SdmCore.MapServer do
           {_, _, _} = projected -> projected
         end
 
-      index = Index.new(in_view, view_links)
+      index =
+        Index.new(in_view, view_links, for({id, shown} <- shadows, do: {{:shadow, id}, shown}))
+
       :ets.give_away(index.table, server, :index)
-      %{view: view, index: index, shadows: shadows}
+      %{view: view, index: index}
     end
   end
 

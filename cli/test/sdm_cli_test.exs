@@ -809,6 +809,7 @@ defmodule SdmCliTest do
       assert await_server(config) =~
                ~r/state     ready\nstale     no\nmap       "Sample app": \d+ elements/
 
+      assert await_server(config) =~ ~r/loaded in \d+ ms from the query index/
       assert answers.() == without
 
       # So does the shell function's client, which needs no BEAM.
@@ -853,6 +854,14 @@ defmodule SdmCliTest do
       assert out =~ ~s("source":"main")
       refute out =~ ~s("source":"app")
       refute out =~ "stale"
+
+      # A damaged query index: the answer comes without the server, which
+      # says why, and is the same.
+      [values] = Path.wildcard(Path.join(dir, "sdm/cache/index-*/0/values.bin"))
+      File.write!(values, :binary.copy(<<0>>, File.stat!(values).size))
+      assert {0, damaged, err} = run(entries ++ ["--config", config])
+      assert err =~ "[invalid_cache]"
+      assert damaged == out
     after
       assert {0, "map server: stopping\n", ""} = run(["map-server", "stop", "--config", config])
       assert Task.await(server) == 0

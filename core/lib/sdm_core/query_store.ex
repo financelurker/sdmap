@@ -39,7 +39,7 @@ defmodule SdmCore.QueryStore do
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.{CanonicalJson, Id}
 
-  @format 1
+  @format 2
   @dir ~r/\A\.?index-[0-9a-f]{64}(\.\d+\.tmp)?\z/
 
   @typedoc """
@@ -53,12 +53,16 @@ defmodule SdmCore.QueryStore do
              | {[Element.t()], [Link.t()], %{String.t() => String.t()}})
 
   @typedoc """
-  An open store: the map head (as in the map document, without elements
-  and links), the diagnostics of the map, the index of the whole map, and
-  per view the view and its index. `close/1` closes its files.
+  An open store: the map cache key, the map head (as in the map document,
+  without elements and links), the diagnostics of the map, the numbers of
+  elements and links, the index of the whole map, and per view the view
+  and its index. `close/1` closes its files.
   """
   @type t :: %{
+          key: String.t(),
           map: map(),
+          elements: non_neg_integer(),
+          links: non_neg_integer(),
           diagnostics: [Diagnostic.t()],
           index: Index.t(),
           views: [%{view: SdmSdk.Output.Input.view(), index: Index.t()}]
@@ -154,7 +158,8 @@ defmodule SdmCore.QueryStore do
     diagnostics =
       Enum.reject(built.diagnostics, &(&1.code in [:invalid_cache, :cache_not_written]))
 
-    :erlang.term_to_binary({built.map["analyzers"], diagnostics}, [:deterministic])
+    counts = {length(built.elements), length(built.links)}
+    :erlang.term_to_binary({built.map["analyzers"], diagnostics, counts}, [:deterministic])
   end
 
   defp manifest(tmp, key, views) do
@@ -216,7 +221,8 @@ defmodule SdmCore.QueryStore do
   Opens the store of the configuration's map, as the map cache key of the
   current snapshot, configuration and code names it (`code` as for
   `SdmCore.MapCache.key/4`). `:miss` if there is none, `{:error,
-  diagnostic}` (a warning) if it cannot be used.
+  diagnostic}` (a warning) if it cannot be used. Option `shared`: any
+  process may read the store (see `SdmCore.Query.Index.Files.open/3`).
   """
   @spec open(Config.t(), Plugins.t(), keyword()) :: {:ok, t()} | :miss | {:error, Diagnostic.t()}
   def open(config, plugins, opts \\ [])
@@ -227,9 +233,10 @@ defmodule SdmCore.QueryStore do
          key = MapCache.key(config, snapshot, plugins, Keyword.take(opts, [:code])),
          dir = Path.join(config.cache_dir, dir_name(config, key)),
          {:ok, manifest} <- read_store_manifest(dir, key) do
-      case open_parts(dir, manifest) do
+      case open_parts(dir, manifest, Keyword.take(opts, [:shared])) do
         {:ok, store} ->
-          {:ok, Map.update!(store, :map, &Map.merge(SdmCore.Build.head(config, snapshot), &1))}
+          store = Map.update!(store, :map, &Map.merge(SdmCore.Build.head(config, snapshot), &1))
+          {:ok, Map.put(store, :key, key)}
 
         {:error, why} ->
           {:error,
@@ -271,7 +278,7 @@ defmodule SdmCore.QueryStore do
     end
   end
 
-  defp open_parts(dir, manifest) do
+  defp open_parts(dir, manifest, opts) do
     sizes = fn part ->
       for {path, %{"size" => size}} when is_integer(size) <- manifest["files"],
           Path.dirname(path) == part,
@@ -280,14 +287,16 @@ defmodule SdmCore.QueryStore do
     end
 
     with {:ok, views} <- views(manifest["views"]),
-         {:ok, {analyzers, diagnostics}} <- meta(dir, manifest),
-         {:ok, whole} <- Index.open(Path.join(dir, "whole"), sizes.("whole")) do
-      case open_views(dir, views, sizes) do
+         {:ok, {analyzers, diagnostics, {elements, links}}} <- meta(dir, manifest),
+         {:ok, whole} <- Index.open(Path.join(dir, "whole"), sizes.("whole"), opts) do
+      case open_views(dir, views, sizes, opts) do
         {:ok, views} ->
           {:ok,
            %{
              map: %{"analyzers" => analyzers},
              diagnostics: diagnostics,
+             elements: elements,
+             links: links,
              index: whole,
              views: views
            }}
@@ -300,13 +309,13 @@ defmodule SdmCore.QueryStore do
   end
 
   # Opens the index of each view; on failure closes those already open.
-  defp open_views(dir, views, sizes) do
+  defp open_views(dir, views, sizes, opts) do
     views
     |> Enum.with_index()
     |> Enum.reduce_while({:ok, []}, fn {view, i}, {:ok, acc} ->
       part = Integer.to_string(i)
 
-      case Index.open(Path.join(dir, part), sizes.(part)) do
+      case Index.open(Path.join(dir, part), sizes.(part), opts) do
         {:ok, index} ->
           {:cont, {:ok, [%{view: view, index: index} | acc]}}
 
@@ -343,10 +352,12 @@ defmodule SdmCore.QueryStore do
     with %{"size" => size, "sha256" => digest} <- manifest["files"]["meta.bin"],
          {:ok, data} <- File.read(Path.join(dir, "meta.bin")),
          true <- byte_size(data) == size and sha256(data) == digest,
-         {analyzers, diagnostics} when is_list(analyzers) and is_list(diagnostics) <-
+         {analyzers, diagnostics, {elements, links} = counts}
+         when is_list(analyzers) and is_list(diagnostics) and is_integer(elements) and
+                elements >= 0 and is_integer(links) and links >= 0 <-
            :erlang.binary_to_term(data, [:safe]),
          true <- Enum.all?(diagnostics, &match?(%Diagnostic{}, &1)) do
-      {:ok, {analyzers, diagnostics}}
+      {:ok, {analyzers, diagnostics, counts}}
     else
       _ -> {:error, "meta.bin is invalid"}
     end

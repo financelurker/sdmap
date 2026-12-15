@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removes it. `SdmCore.Query.Index.entry_heads/1` and `entry/2` choose
   entries without reading their elements.
 
+- `SdmCore.MapServer` with option `project` opens the query index, if a
+  build wrote it, instead of loading the map cache; option `shared` of
+  `SdmCore.QueryStore.open/3` lets any process read it. The views' shadows
+  are rows of their index (`SdmCore.Query.Index.shadow/2`) in both cases,
+  and `status/1` reports where the map came `from`.
+
 - `SdmCore.ViewNames`: a build writes the names of the map's views to
   `views.txt` in the cache directory, the default first, for the shell
   completion of `--view`; `clean` removes it.

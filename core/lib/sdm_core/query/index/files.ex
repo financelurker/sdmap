@@ -115,11 +115,15 @@ defmodule SdmCore.Query.Index.Files do
 
   @doc """
   Opens the index in `dir`. `sizes` are the sizes the files must have, by
-  file name, as the store's manifest records them.
+  file name, as the store's manifest records them. Option `shared`: any
+  process may read the index, not only the one that opened it (which reads
+  through a file server process, and closes the files when it ends).
   """
-  @spec open(Path.t(), %{String.t() => non_neg_integer()}) :: {:ok, t()} | {:error, String.t()}
-  def open(dir, sizes) do
+  @spec open(Path.t(), %{String.t() => non_neg_integer()}, keyword()) ::
+          {:ok, t()} | {:error, String.t()}
+  def open(dir, sizes, opts \\ []) do
     names = [:infos_idx | @files]
+    modes = if opts[:shared], do: [:read, :binary], else: [:read, :raw, :binary]
 
     opened =
       Enum.reduce_while(names, {:ok, %{}, %{}}, fn name, {:ok, fds, got} ->
@@ -127,7 +131,7 @@ defmodule SdmCore.Query.Index.Files do
 
         with {:ok, %File.Stat{size: size, type: :regular}} <- File.lstat(path),
              true <- Map.get(sizes, file_name(name)) == size,
-             {:ok, fd} <- :file.open(path, [:read, :raw, :binary]) do
+             {:ok, fd} <- :file.open(path, modes) do
           {:cont, {:ok, Map.put(fds, name, fd), Map.put(got, name, size)}}
         else
           _ ->
