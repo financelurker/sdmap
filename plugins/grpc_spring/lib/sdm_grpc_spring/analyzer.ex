@@ -64,7 +64,7 @@ defmodule SdmGrpcSpring.Analyzer do
 
   @behaviour SdmSdk.Analyzer
 
-  alias SdmGrpcSpring.Uses
+  alias SdmGrpcSpring.{Interceptors, Uses}
   alias SdmJavaArchive.Zip
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmSpec.Contract
@@ -170,7 +170,7 @@ defmodule SdmGrpcSpring.Analyzer do
       uses ->
         case config(artifact, input.read, limits) do
           {:ok, values} ->
-            build(artifact, uses, values, by_id, input.links)
+            build(artifact, uses, values, by_id, input.links, interceptors(elements))
 
           {:error, reason} ->
             loc = %{"source" => artifact.source, "item" => "artifact"}
@@ -221,7 +221,24 @@ defmodule SdmGrpcSpring.Analyzer do
 
   ## Building
 
-  defp build(artifact, uses, values, by_id, existing) do
+  defp interceptors(elements) do
+    classes =
+      elements
+      |> Enum.filter(&(&1.type == "class" and not Map.has_key?(&1.attributes, "origin")))
+      |> Enum.sort_by(& &1.key)
+
+    ids = MapSet.new(classes, & &1.id)
+
+    methods_of =
+      elements
+      |> Enum.filter(&(&1.type == "method" and MapSet.member?(ids, &1.parent)))
+      |> Enum.sort_by(& &1.key)
+      |> Enum.group_by(& &1.parent)
+
+    Interceptors.find(classes, methods_of)
+  end
+
+  defp build(artifact, uses, values, by_id, existing, interceptors) do
     profiles = Values.profiles(values)
     servers = server_namespaces(values, profiles)
 
@@ -258,20 +275,68 @@ defmodule SdmGrpcSpring.Analyzer do
     all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
     {services, represents} = SdmSdk.Grpc.services(artifact, links, all, existing)
 
+    names = client_names(uses, values)
+
     {setup, builds} =
       SdmSdk.Grpc.setup(
         artifact,
-        setup_things(uses, values),
+        setup_things(uses, values, names) ++
+          for(i <- interceptors, do: interceptor_thing(i, all, existing)),
         Map.merge(all, Map.new(services, &{&1.id, &1})),
         existing ++ represents
       )
 
     %{
       elements: elements ++ services ++ setup,
-      links: links ++ represents ++ builds,
+      links: links ++ represents ++ builds ++ intercepts(artifact, interceptors, uses, names),
       diagnostics: []
     }
   end
+
+  ## Interceptors
+
+  # An interceptor stands for its bean (or class), or the bean method that
+  # builds it.
+  defp interceptor_thing(i, by_id, existing) do
+    represented =
+      if i.element.type == "class",
+        do: SdmSdk.Grpc.representative(i.element, by_id, existing),
+        else: i.element
+
+    SdmSdk.Grpc.interceptor("grpc_spring", i.id, i.name, i.side, [represented])
+  end
+
+  # Global server interceptors apply to every grpc-spring service, global
+  # client interceptors to every client's channel, the others to the
+  # services or clients that name them.
+  defp intercepts(artifact, interceptors, uses, names) do
+    services =
+      for u <- uses,
+          u.link == "exposes",
+          uniq: true,
+          do: u.method.key |> String.split("#", parts: 2) |> hd()
+
+    for i <- interceptors,
+        {to_key, global} <- intercepted(i, Enum.sort(services), names),
+        uniq: true,
+        do:
+          SdmSdk.Grpc.intercepts(artifact, "grpc_spring", i.id, to_key,
+            global: global,
+            order: i.order
+          )
+  end
+
+  defp intercepted(%{applies: :all, side: "server"}, services, _names),
+    do: for(c <- services, do: {SdmSdk.Grpc.service_key(c), true})
+
+  defp intercepted(%{applies: :all, side: "client"}, _services, names),
+    do: for(n <- names, do: {SdmSdk.Grpc.channel_key("grpc_spring", n), true})
+
+  defp intercepted(%{applies: {:services, classes}}, services, _names),
+    do: for(c <- classes, c in services, do: {SdmSdk.Grpc.service_key(c), false})
+
+  defp intercepted(%{applies: {:clients, clients}}, _services, names),
+    do: for(n <- clients, n in names, do: {SdmSdk.Grpc.channel_key("grpc_spring", n), false})
 
   ## Setup
 
@@ -279,7 +344,7 @@ defmodule SdmGrpcSpring.Analyzer do
   # channel for each client name that the code uses or the configuration
   # names (`grpc.client.<name>.…`, not `GLOBAL`), with the values of the
   # configuration without a profile.
-  defp setup_things(uses, values) do
+  defp setup_things(uses, values, names) do
     server =
       if Enum.any?(uses, &(&1.link == "exposes")) do
         case Values.resolve_profile(values, "default", "${grpc.server.port:9090}") do
@@ -292,18 +357,6 @@ defmodule SdmGrpcSpring.Analyzer do
       else
         []
       end
-
-    configured =
-      for profile <- Values.profiles(values),
-          {key, _} <- Values.effective(values, profile),
-          [_, name] <- [Regex.run(~r/\Agrpc\.client\.([^.]+)\./, key)],
-          name != "GLOBAL",
-          do: name
-
-    names =
-      (configured ++ for(u <- uses, u.client != nil, do: u.client))
-      |> Enum.uniq()
-      |> Enum.sort()
 
     channels =
       for name <- names do
@@ -319,6 +372,21 @@ defmodule SdmGrpcSpring.Analyzer do
       end
 
     server ++ channels
+  end
+
+  # The client names that the code uses or the configuration names
+  # (`grpc.client.<name>.…`, not `GLOBAL`), sorted.
+  defp client_names(uses, values) do
+    configured =
+      for profile <- Values.profiles(values),
+          {key, _} <- Values.effective(values, profile),
+          [_, name] <- [Regex.run(~r/\Agrpc\.client\.([^.]+)\./, key)],
+          name != "GLOBAL",
+          do: name
+
+    (configured ++ for(u <- uses, u.client != nil, do: u.client))
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
   # The address of a client in one profile, as configured, with where it

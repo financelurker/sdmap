@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 /** Calls the pricing service through a stub injected into a `@GrpcClient` field. */
 @Service
 public class PricingClient {
-    @GrpcClient("pricing")
+    @GrpcClient(value = "pricing", interceptors = RetryInterceptor.class)
     private GreeterGrpc.GreeterBlockingStub stub;
 
     public String quote(String name) {
