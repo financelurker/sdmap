@@ -124,7 +124,8 @@ defmodule SdmCli.Help do
               "Java API if the map has none of these"},
            {"chain ELEMENT",
             "What happens from `ELEMENT` on: calls, and across contracts to the code on " <>
-              "the other side"}
+              "the other side; in a view with abstractions, from contract to contract, with " <>
+              "the conditions under which each is used"}
          ]},
       options: [
         {"--type T",

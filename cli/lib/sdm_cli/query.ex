@@ -34,6 +34,7 @@ defmodule SdmCli.Query do
   """
 
   alias SdmCore.Query
+  alias SdmCore.Query.Flow
   alias SdmSdk.{Element, Link}
   alias SdmSpec.CanonicalJson
 
@@ -142,8 +143,10 @@ defmodule SdmCli.Query do
   Where a query gets its map from: given the configuration path and the
   `--view` option (or `nil`), the head of the map document (name,
   sources), the view, the elements and links in that view
-  (either the lists, or an index as `elements` with `links` empty),
-  whether the map is stale, and a function to call when the query is
+  (either the lists, or an index as `elements` with `links` empty), the
+  whole map in the same form with the function that gives the element
+  showing an element in the view (for `chain` in a view with
+  abstractions), whether the map is stale, and a function to call when the query is
   done; or why there is none.
   """
   @type source ::
@@ -154,6 +157,11 @@ defmodule SdmCli.Query do
                 view: SdmCli.View.t(),
                 elements: SdmCore.Query.map_data(),
                 links: [SdmSdk.Link.t()],
+                whole: %{
+                  elements: SdmCore.Query.map_data(),
+                  links: [SdmSdk.Link.t()],
+                  owner: (String.t() -> SdmSdk.Element.t() | nil)
+                },
                 stale: boolean(),
                 done: (-> :ok)
               }}
@@ -183,7 +191,10 @@ defmodule SdmCli.Query do
       with {:ok, config, built} <- SdmCore.build_map(config_path, plugins, cache: :only),
            views = SdmCore.Build.views(config.views, built.elements, built.links),
            {:ok, view} <- SdmCli.View.select(views, view_name) do
-        {elements, links} = SdmCli.View.project(built.elements, built.links, view)
+        {elements, links, shadows} =
+          SdmCli.View.project_with_shadows(built.elements, built.links, view)
+
+        by_id = Map.new(elements, &{&1.id, &1})
 
         {:ok,
          %{
@@ -191,6 +202,11 @@ defmodule SdmCli.Query do
            view: view,
            elements: elements,
            links: links,
+           whole: %{
+             elements: built.elements,
+             links: built.links,
+             owner: &Map.get(by_id, Map.get(shadows, &1, &1))
+           },
            stale: false,
            done: fn -> :ok end
          }}
@@ -229,7 +245,7 @@ defmodule SdmCli.Query do
     code = query.view != nil and found.view.abstractions == []
     query = Map.merge(query, %{view: found.view.name, code: code})
 
-    case answer(query, found.elements, found.links) do
+    case respond(query, found) do
       {:ok, results, total} ->
         {0, render(query.format, query, found.map, results, total, found.stale),
          stale_warning(found.stale)}
@@ -257,6 +273,19 @@ defmodule SdmCli.Query do
       "warning: the map server answered from the map it loaded; the configuration or " <>
         "the snapshot changed since, and the new map is not loaded yet (run sdm build " <>
         "if it is not built) [stale_map]\n"
+
+  # In a view with abstractions, the chain goes from contract to contract
+  # through the whole map, since the methods that hold the control flow are
+  # shadowed in the view.
+  defp respond(%{command: "chain"} = q, %{view: %{abstractions: [_ | _]}} = found) do
+    whole = found.whole
+    opts = [depth: q.depth, limit: q.limit, abstract: whole.owner]
+
+    with {:ok, _start, page} <- Query.chain(whole.elements, whole.links, q.arg, opts),
+         do: {:ok, page.items, page.total}
+  end
+
+  defp respond(q, found), do: answer(q, found.elements, found.links)
 
   defp answer(%{command: "find"} = q, elements, _links) do
     page = Query.find(elements, q.arg, q.types, q.limit)
@@ -393,6 +422,7 @@ defmodule SdmCli.Query do
       "ends" => step.ends,
       "dispatch" => step.dispatch
     }
+    |> Map.merge(abstract_json(step))
   end
 
   defp result_json("entries", entry),
@@ -400,6 +430,22 @@ defmodule SdmCli.Query do
       "element" => Element.to_json(entry.element),
       "methods" => Enum.map(entry.methods, &summary/1)
     }
+
+  # The fields of a step of the chain in a view with abstractions.
+  defp abstract_json(%{shown: shown} = step) do
+    %{
+      "shown" => shown.id,
+      "condition" => condition_json(step.condition),
+      "after" => step.after,
+      "then" => step.then && step.then.id,
+      "end" => step.end
+    }
+  end
+
+  defp abstract_json(_step), do: %{}
+
+  defp condition_json(:always), do: "always"
+  defp condition_json(condition), do: condition
 
   defp summary(e), do: %{"id" => e.id, "type" => e.type, "key" => e.key, "name" => e.name}
 
@@ -440,6 +486,11 @@ defmodule SdmCli.Query do
   end
 
   # One line per step, indented by depth, so that the chain reads as a tree.
+  defp result_text("chain", %{shown: _} = step) do
+    line = [String.duplicate("  ", step.depth - 1) <> step.link.type, element_line(step.shown)]
+    Enum.join(line ++ abstract_notes(step), "\t")
+  end
+
   defp result_text("chain", step) do
     note =
       if(step.dispatch, do: ["(by dispatch)"], else: []) ++
@@ -459,6 +510,37 @@ defmodule SdmCli.Query do
   defp result_text("entries", entry) do
     element_line(entry.element) <> "\t" <> Enum.map_join(entry.methods, ", ", &text(&1.key))
   end
+
+  # A method offering a contract is shown as its bean, and named; a use of
+  # a contract says when and after what it happens, and how the chain ends.
+  defp abstract_notes(step) do
+    if SdmSpec.Contract.concept(step.element.type) == nil,
+      do: offer_notes(step),
+      else: use_notes(step)
+  end
+
+  defp offer_notes(step) do
+    method = if step.shown.id != step.element.id, do: ["(#{text(step.element.name)})"], else: []
+    method ++ if(step.seen, do: ["(shown above)"], else: [])
+  end
+
+  defp use_notes(step) do
+    [
+      condition_text(step.condition),
+      if(step.after != [], do: "after " <> Enum.map_join(step.after, ", ", &text/1)),
+      if(step.then, do: "then, after " <> text(step.then.name)),
+      end_text(step)
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp end_text(%{seen: true}), do: "(shown above)"
+  defp end_text(%{end: "data"}), do: "(ends the chain)"
+  defp end_text(%{end: "no_provider"}), do: "(no provider in the map)"
+  defp end_text(_step), do: nil
+
+  defp condition_text(nil), do: "(condition unknown)"
+  defp condition_text(condition), do: text(Flow.text(condition))
 
   defp counts(by_type) when by_type == %{}, do: "none"
 
