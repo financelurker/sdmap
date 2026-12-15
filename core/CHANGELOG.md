@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmCore.Query.chain/4` follows a call marked `dispatch: true` to every
+  method that overrides the called one (following `overrides` links
+  backwards, transitively, by key). Each step has the new field
+  `dispatch`, `true` for such a method.
 - A map cache hit no longer checks the whole cached map against the
   specification, twice: the map is checked before it is cached, and the
   cache file (format 2) carries the SHA-256 of its entry, which a hit

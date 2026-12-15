@@ -205,7 +205,9 @@ defmodule SdmCore.Query do
   realization link), the element it came from and the element reached;
   `seen` if the element was already expanded earlier in the chain (it is
   then not expanded again), `ends` for a contract that ends the chain
-  (stored `data` and `configuration`).
+  (stored `data` and `configuration`), `dispatch` for a method that a
+  `calls` link with `dispatch: true` may reach instead of the method it
+  leads to (`link` is then that `calls` link).
   """
   @type step :: %{
           depth: pos_integer(),
@@ -213,14 +215,17 @@ defmodule SdmCore.Query do
           via: Element.t(),
           element: Element.t(),
           seen: boolean(),
-          ends: boolean()
+          ends: boolean(),
+          dispatch: boolean()
         }
 
   @doc """
   The chain of interactions from one element, as the specification's
   "Following a chain" describes it, depth first: from code, its `calls`
-  (in their `order`, then by key) and then the contracts it realizes with
-  role `out` (by link type and key); from a contract, the code that
+  (in their `order`, then by key), each followed, if the call is marked
+  `dispatch: true`, by the methods that override the called one, directly
+  or further down (following `overrides` links backwards, by key), and
+  then the contracts it realizes with role `out` (by link type and key); from a contract, the code that
   realizes a contract with the same contract id with role `in`, in this
   map (by link type and key). A `data` or `configuration` contract ends
   the chain. Each element is expanded once; a later step to it is marked
@@ -263,6 +268,10 @@ defmodule SdmCore.Query do
           {from, Enum.sort_by(ls, &{&1.type, by_id[&1.to].key, &1.to})}
         end),
       in: present |> Enum.filter(&(role.(&1) == :in)) |> Enum.group_by(& &1.to),
+      overriders:
+        present
+        |> Enum.filter(&(&1.type == "overrides"))
+        |> Enum.group_by(& &1.to, & &1.from),
       contracts: contracts
     }
   end
@@ -281,11 +290,19 @@ defmodule SdmCore.Query do
 
   defp expand(element, depth, max, graph, expanded) do
     next(element, graph)
-    |> Enum.reduce({[], expanded}, fn {link, target}, {acc, expanded} ->
+    |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
       ends = SdmSpec.Contract.concept(target.type) in ["data", "configuration"]
       seen = MapSet.member?(expanded, target.id)
 
-      step = %{depth: depth, link: link, via: element, element: target, seen: seen, ends: ends}
+      step = %{
+        depth: depth,
+        link: link,
+        via: element,
+        element: target,
+        seen: seen,
+        ends: ends,
+        dispatch: dispatch
+      }
 
       if seen or ends do
         {[step | acc], expanded}
@@ -297,23 +314,48 @@ defmodule SdmCore.Query do
     |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
   end
 
-  # What a step leads to from an element: for code, its calls and the
-  # contracts it uses; for a contract, the code that offers a contract of
-  # the same id.
+  # What a step leads to from an element, each with whether it is reached
+  # by dispatch: for code, its calls (each followed by the methods it may be
+  # dispatched to) and the contracts it uses; for a contract, the code that
+  # offers a contract of the same id.
   defp next(element, graph) do
     if SdmSpec.Contract.concept(element.type) == nil do
       for l <- Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []),
-          do: {l, graph.by_id[l.to]}
+          step <- [{l, graph.by_id[l.to], false} | dispatched(l, graph)],
+          do: step
     else
       for c <- Map.get(graph.contracts, contract_id(element), []),
           l <- Map.get(graph.in, c.id, []),
           m = graph.by_id[l.from],
           SdmSpec.Contract.concept(m.type) == nil do
-        {l, m}
+        {l, m, false}
       end
-      |> Enum.uniq_by(fn {l, m} -> {l.type, m.id} end)
-      |> Enum.sort_by(fn {l, m} -> {l.type, m.key, m.id} end)
+      |> Enum.uniq_by(fn {l, m, _} -> {l.type, m.id} end)
+      |> Enum.sort_by(fn {l, m, _} -> {l.type, m.key, m.id} end)
     end
+  end
+
+  # The methods a call marked `dispatch: true` may reach instead of the one
+  # it leads to: those overriding it, directly or further down.
+  defp dispatched(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, graph) do
+    link.to
+    |> overriders(graph.overriders, MapSet.new([link.to]))
+    |> MapSet.delete(link.to)
+    |> Enum.map(&graph.by_id[&1])
+    |> Enum.sort_by(&{&1.key, &1.id})
+    |> Enum.map(&{link, &1, true})
+  end
+
+  defp dispatched(_link, _graph), do: []
+
+  defp overriders(id, by_target, seen) do
+    by_target
+    |> Map.get(id, [])
+    |> Enum.reduce(seen, fn from, seen ->
+      if MapSet.member?(seen, from),
+        do: seen,
+        else: overriders(from, by_target, MapSet.put(seen, from))
+    end)
   end
 
   @doc """

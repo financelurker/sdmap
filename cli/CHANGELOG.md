@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdm query chain` follows calls through interfaces and overridable
+  methods to their implementations: such steps are marked `(by dispatch)`
+  in text and `"dispatch": true` in JSON. `sdm diagram sequence` shows the
+  implementations a call may reach as an `alt` fragment.
 - `build`, `run`, `query` and `diagram sequence` read a cached map much
   faster: a cache hit checks the SHA-256 of the cache file instead of
   checking every element against the specification again (on a map of

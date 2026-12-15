@@ -164,6 +164,41 @@ defmodule SdmCore.QueryTest do
            ]
   end
 
+  test "chain follows a call marked dispatch to the methods that override the called one" do
+    api = el("method", "a.Api#run()V", name: "run()", attributes: %{"access" => ["abstract"]})
+    impl = el("method", "a.Impl#run()V", name: "run()")
+    sub = el("method", "a.Sub#run()V", name: "run()")
+    other = el("method", "a.Other#run()V", name: "run()")
+    caller = el("method", "a.Caller#go()V", name: "go()")
+    direct = el("method", "a.Caller#direct()V", name: "direct()")
+    work = el("method", "a.Impl#work()V", name: "work()")
+
+    links = [
+      Link.new("calls", caller.id, api.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("calls", caller.id, direct.id, %{"order" => 1}),
+      Link.new("calls", direct.id, impl.id, %{"order" => 0}),
+      Link.new("overrides", impl.id, api.id),
+      Link.new("overrides", other.id, api.id),
+      Link.new("overrides", sub.id, impl.id),
+      Link.new("calls", impl.id, work.id, %{"order" => 0})
+    ]
+
+    {:ok, _, page} = Query.chain([api, impl, sub, other, caller, direct, work], links, "go()", [])
+
+    assert Enum.map(page.items, &{&1.depth, &1.element.key, &1.dispatch, &1.seen}) == [
+             {1, "a.Api#run()V", false, false},
+             {1, "a.Impl#run()V", true, false},
+             {2, "a.Impl#work()V", false, false},
+             {1, "a.Other#run()V", true, false},
+             {1, "a.Sub#run()V", true, false},
+             {1, "a.Caller#direct()V", false, false},
+             # Without dispatch, a call reaches only the method it leads to.
+             {2, "a.Impl#run()V", false, true}
+           ]
+
+    assert Enum.all?(page.items, &(&1.link.type == "calls"))
+  end
+
   test "chain from a contract, cut by depth and limit" do
     {elements, links} = services()
     contract = Enum.find(elements, &(&1.key == "kafka ns orders" and &1.source == "app"))

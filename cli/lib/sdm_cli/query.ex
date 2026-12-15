@@ -291,7 +291,8 @@ defmodule SdmCli.Query do
       "via" => step.via.id,
       "element" => Element.to_json(step.element),
       "seen" => step.seen,
-      "ends" => step.ends
+      "ends" => step.ends,
+      "dispatch" => step.dispatch
     }
   end
 
@@ -343,11 +344,12 @@ defmodule SdmCli.Query do
   # One line per step, indented by depth, so that the chain reads as a tree.
   defp result_text("chain", step) do
     note =
-      cond do
-        step.seen -> ["(shown above)"]
-        step.ends -> ["(ends the chain)"]
-        true -> []
-      end
+      if(step.dispatch, do: ["(by dispatch)"], else: []) ++
+        cond do
+          step.seen -> ["(shown above)"]
+          step.ends -> ["(ends the chain)"]
+          true -> []
+        end
 
     Enum.join(
       [String.duplicate("  ", step.depth - 1) <> step.link.type, element_line(step.element)] ++

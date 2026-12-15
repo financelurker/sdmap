@@ -508,7 +508,10 @@ code, by the rules for configuration values, and never record a value:
 
 A chain of interactions is followed like this:
 
-1. Within code, follow `calls` links.
+1. Within code, follow `calls` links. At a `calls` link with
+   `dispatch: true`, also go to every method that overrides the called
+   method, following `overrides` links backwards, transitively: any of
+   them may run instead.
 2. At a realization link with role `out`, go to its contract.
 3. From the contract, go to the code of every realization link with role
    `in` that leads to a contract with the same contract id, and go on

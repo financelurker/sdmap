@@ -71,10 +71,15 @@ id12  via id12`; entries add the realizing methods).
   --type injects --type references`
 - **What happens behind an endpoint?** `sdm diagram sequence "GET /path"
   --depth 3`, or as a list `sdm query chain "GET /path"`, which also
-  follows requests and messages to the service that handles them
+  follows requests and messages to the service that handles them, and
+  calls through interfaces to every implementation in the artifact
+  (marked `(by dispatch)`: one of them runs, which one the map cannot tell)
 - **Impact of changing a method:** callers with `--direction in --depth 3`,
   then the entries reached; report what you found and what the map cannot
-  know (reflection, dynamic dispatch, code outside the artifact).
+  know (reflection, which implementation runs, code outside the artifact).
+  A call of an interface method may reach any implementation: follow
+  `overrides` links (`--type overrides --direction in` on the interface
+  method) to them.
 
 Calls are between **methods**; a class itself has no `calls`. Query its
 methods (`find Class# --type method`) for call graphs.
