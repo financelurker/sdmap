@@ -141,10 +141,24 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   the chain. Each element is followed once; a later step to it is marked
   `(shown above)`. Text output indents each step by its depth.
 
+`--view NAME` picks the view of the map a query sees, as in the web map:
+the configuration's `views`, or without them `augmented` (all
+abstractions: a Spring bean stands in for its class and the class's
+members) and `code` (no abstractions). Without `--view`, the first view
+is used, so `augmented` for a map with abstractions. In every view, code
+is shown only if other code may use it: types and members that are
+`public` or `protected`, without synthetic and bridge methods, inside a
+shown type. A call into a hidden synthetic method (a lambda) is followed
+to what that method calls. With `--view` naming a view without abstractions, such as
+`code`, `entries` lists the public Java API (`java` contracts) along with
+the endpoints, channels and triggers. An unknown name lists the views
+there are.
+
 `ELEMENT` is an id, a unique id prefix of at least 8 digits, `TYPE:KEY`
 (`class:com.example.Foo`), a key or a name. A Spring bean and its class
-share their key; such a reference is ambiguous and the candidates are
-listed (`[ambiguous_element]`, exit code 2). `--type` (repeatable) keeps
+share their key, but each view has only one of them. A reference that
+names several elements is ambiguous and the candidates are listed
+(`[ambiguous_element]`, exit code 2). `--type` (repeatable) keeps
 element types for `find` and `entries` and link types for `links`.
 `--limit` (1 to 1000, default 50) cuts the list.
 
@@ -185,7 +199,8 @@ same snapshot, configuration, entry and options give the same text.
 `map-server` keeps the map of one configuration in memory, so that `query`
 and `diagram sequence` answer in milliseconds instead of reading the map
 cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
-questions, against about 13 s without the server):
+questions, against about 13 s without the server). It keeps an index of
+the whole map and one per view, computed once when it loads the map:
 
 ```sh
 sdm map-server start      # loads the map from the cache, waits until it is ready

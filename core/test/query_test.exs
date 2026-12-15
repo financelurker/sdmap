@@ -303,6 +303,19 @@ defmodule SdmCore.QueryTest do
     assert page.items == [] and not page.fallback
   end
 
+  test "all entries include the Java API, without a fallback" do
+    {elements, links} = with_api(true)
+    page = Query.entries(elements, links, [], 50, all: true)
+
+    assert entry_keys(page) ==
+             ["http - GET /foo", "java g:a com.x.Foo#run()V", "java g:a com.y.Help#help()V"]
+
+    refute page.fallback
+
+    {elements, links} = with_api(false)
+    refute Query.entries(elements, links, [], 50, all: true).fallback
+  end
+
   test "entries of named technologies, and only exported Java API" do
     {elements, links} = with_api(true)
 

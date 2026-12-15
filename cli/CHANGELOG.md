@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `sdm query --view NAME`: a query sees the map in one of its views, as
+  the web map shows it (`augmented`, `code` or the configured `views`);
+  without `--view`, the first view. In every view only public and
+  protected types and members are shown, without synthetic and bridge
+  methods; calls through lambdas are followed to what the lambda calls.
+  With `--view` naming a view without abstractions (`code`), `entries` also lists the
+  public Java API. The `query` object of `--format json` names the view.
+  The map server keeps an index per view.
+
 ### Removed
 
 - The option `--max-visibility` of `sdm query` and `sdm diagram sequence`:
@@ -20,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `query` object of `--format json` has no `max_visibility`.
 
 ### Changed
+
+- `sdm query` without `--view` now uses the first view of the map
+  (`augmented` for a map with Spring beans) instead of the whole map:
+  beans stand in for their classes and methods. Add `--view code` for
+  classes and methods.
 
 - `sdm query chain` follows calls through interfaces and overridable
   methods to their implementations: such steps are marked `(by dispatch)`

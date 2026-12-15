@@ -296,18 +296,23 @@ defmodule SdmCliTest do
 
   @queries [
     ~w(entries),
+    ~w(entries --view code),
     ~w(find owner --type class --type component),
+    ~w(find owner --type class --type component --view code),
     ~w(find api --limit 3),
     ["show", "GET /api/ping"],
     ["show", "component:org.sdm.sample.owner.OwnerService"],
+    ~w(show org.sdm.sample.owner.OwnerApi --view code),
     ["links", "GET /api/ping", "--direction", "in", "--depth", "3"],
-    ~w(links class:org.sdm.sample.owner.OwnerService --direction both --depth 2),
-    ~w[links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3],
+    ~w(links class:org.sdm.sample.owner.OwnerService --direction both --depth 2 --view code),
+    ~w[links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3 --view code],
+    ~w(find welcome --type method --format json --view code),
     ~w(find welcome --type method --format json),
     ["entries", "--type", "scheduled_job", "--format", "json"],
     ~w(entries --technology java --limit 5),
     ~w(entries --technology java --exported --format json --limit 2),
     ["chain", "GET /owners/{id}"],
+    ["chain", "GET /owners/{id}", "--view", "code"],
     ["chain", "GET /api/owners", "--depth", "2", "--format", "json"]
   ]
 
@@ -397,11 +402,15 @@ defmodule SdmCliTest do
     assert {2, "", err} = q.(["show", "nothing like this"])
     assert err =~ "[unknown_element]"
 
-    # A class and the bean that represents it share the key.
-    assert {2, "", err} = q.(["show", "org.sdm.sample.owner.OwnerApi"])
-    assert err =~ "[ambiguous_element]"
-    assert err =~ "\n  class\torg.sdm.sample.owner.OwnerApi\t"
-    assert err =~ "\n  component\torg.sdm.sample.owner.OwnerApi\t"
+    # A class and the bean that represents it share the key; each view
+    # has only one of them.
+    assert {0, out, ""} = q.(["show", "org.sdm.sample.owner.OwnerApi"])
+    assert out =~ "type\tcomponent\n"
+    assert {0, out, ""} = q.(["show", "org.sdm.sample.owner.OwnerApi", "--view", "code"])
+    assert out =~ "type\tclass\n"
+
+    assert {2, _, err} = q.(["entries", "--view", "nope"])
+    assert err =~ "--view must be one of augmented, code"
   end
 
   test "query text cannot change the terminal or the line format" do

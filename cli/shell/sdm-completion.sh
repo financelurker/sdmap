@@ -31,7 +31,7 @@ _SDM_CLEAN_OPTIONS="--config --help"
 _SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --help"
 
 # The options of query (each subcommand takes a part of them).
-_SDM_QUERY_OPTIONS="--config --format --limit --type --technology --exported --direction --depth --help"
+_SDM_QUERY_OPTIONS="--config --format --view --limit --type --technology --exported --direction --depth --help"
 
 # The options of diagnose map.
 _SDM_MAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
@@ -47,7 +47,7 @@ _sdm_complete() {
   # value of --config.
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
-      --config | --depth | --output | --seed | --steps | --slowdown | --browser | --format | --limit | --type | --technology | --direction | --idle-timeout | --max-memory) i=$((i + 1)) ;;
+      --config | --depth | --output | --seed | --steps | --slowdown | --browser | --format | --view | --limit | --type | --technology | --direction | --idle-timeout | --max-memory) i=$((i + 1)) ;;
       -*) ;;
       *) command="${COMP_WORDS[i]}"; break ;;
     esac
@@ -107,7 +107,7 @@ _sdm_complete() {
     # The subcommand, once; then its argument, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
       case "${COMP_WORDS[j]}" in
-        --config | --format | --limit | --type | --technology | --direction | --depth) j=$((j + 1)) ;;
+        --config | --format | --view | --limit | --type | --technology | --direction | --depth) j=$((j + 1)) ;;
         -*) ;;
         *) return ;;
       esac

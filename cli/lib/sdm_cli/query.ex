@@ -12,7 +12,12 @@ defmodule SdmCli.Query do
       sdm query entries [--type T]... [--technology T]... [--exported] [--limit N]
       sdm query chain ELEMENT [--depth N] [--limit N]
 
-  and for all of them `[--format text|json] [--config FILE]`.
+  and for all of them `[--view NAME] [--format text|json] [--config FILE]`.
+
+  `--view` names a view of the map, as in the web map; without it, the
+  first view (`augmented` if the map has abstractions). A query sees the
+  map as `SdmCli.View` describes: projected onto the view, and of the code
+  only the public and protected types and members.
 
   The map comes only from the map cache, which `sdm build` and `sdm run`
   fill; without it, the query fails at once with `no_map` (exit code 2)
@@ -55,7 +60,8 @@ defmodule SdmCli.Query do
       technology: [:string, :keep],
       exported: :boolean,
       direction: :string,
-      depth: :integer
+      depth: :integer,
+      view: :string
     ]
 
   @doc """
@@ -82,6 +88,7 @@ defmodule SdmCli.Query do
          types: opts |> Keyword.get_values(:type) |> Enum.sort() |> Enum.uniq(),
          technologies: opts |> Keyword.get_values(:technology) |> Enum.sort() |> Enum.uniq(),
          exported: Keyword.get(opts, :exported, false),
+         view: opts[:view],
          config: Keyword.get(opts, :config, "sdm.json")
        }}
     end
@@ -132,17 +139,19 @@ defmodule SdmCli.Query do
   end
 
   @typedoc """
-  Where a query gets its map from: given the configuration path, the head
-  of the map document (name, sources), the elements and links (either the
-  lists, or an index of the map as `elements` with `links` empty), whether
-  the map is stale, and a function to call when the query is done; or why
-  there is none.
+  Where a query gets its map from: given the configuration path and the
+  `--view` option (or `nil`), the head of the map document (name,
+  sources), the view, the elements and links in that view
+  (either the lists, or an index as `elements` with `links` empty),
+  whether the map is stale, and a function to call when the query is
+  done; or why there is none.
   """
   @type source ::
-          (Path.t() ->
+          (Path.t(), String.t() | nil ->
              {:ok,
               %{
                 map: map(),
+                view: SdmCli.View.t(),
                 elements: SdmCore.Query.map_data(),
                 links: [SdmSdk.Link.t()],
                 stale: boolean(),
@@ -164,18 +173,24 @@ defmodule SdmCli.Query do
   end
 
   @doc """
-  The map from the cache, read for this one query. Building an index
-  would cost more than one query over the lists saves.
+  The map from the cache, read for this one query and projected onto the
+  one view. Building an index would cost more than one query over the
+  lists saves.
   """
   @spec direct([module()]) :: source()
   def direct(plugins) do
-    fn config_path ->
-      with {:ok, _config, built} <- SdmCore.build_map(config_path, plugins, cache: :only) do
+    fn config_path, view_name ->
+      with {:ok, config, built} <- SdmCore.build_map(config_path, plugins, cache: :only),
+           views = SdmCore.Build.views(config.views, built.elements, built.links),
+           {:ok, view} <- SdmCli.View.select(views, view_name) do
+        {elements, links} = SdmCli.View.project(built.elements, built.links, view)
+
         {:ok,
          %{
            map: built.map,
-           elements: built.elements,
-           links: built.links,
+           view: view,
+           elements: elements,
+           links: links,
            stale: false,
            done: fn -> :ok end
          }}
@@ -191,7 +206,7 @@ defmodule SdmCli.Query do
   """
   @spec execute(map(), source()) :: {non_neg_integer(), iodata(), iodata()}
   def execute(query, source) do
-    case source.(query.config) do
+    case source.(query.config, query.view) do
       {:ok, found} ->
         try do
           answer_with(query, found)
@@ -208,6 +223,12 @@ defmodule SdmCli.Query do
   end
 
   defp answer_with(query, found) do
+    # Asked for a view without abstractions, entries list the Java API too;
+    # without --view, a map without abstractions (a library) keeps the
+    # fallback and its note.
+    code = query.view != nil and found.view.abstractions == []
+    query = Map.merge(query, %{view: found.view.name, code: code})
+
     case answer(query, found.elements, found.links) do
       {:ok, results, total} ->
         {0, render(query.format, query, found.map, results, total, found.stale),
@@ -257,7 +278,8 @@ defmodule SdmCli.Query do
     page =
       Query.entries(elements, links, q.types, q.limit,
         technologies: q.technologies,
-        exported: q.exported
+        exported: q.exported,
+        all: Map.get(q, :code, false)
       )
 
     {:ok, page.items, page.total, fallback_note(page.fallback)}
@@ -307,7 +329,7 @@ defmodule SdmCli.Query do
   end
 
   defp query_json(q) do
-    base = %{"command" => q.command}
+    base = %{"command" => q.command, "view" => q.view}
 
     extra =
       case q.command do
