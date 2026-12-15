@@ -340,10 +340,11 @@ defmodule SdmCli do
       by_id = Map.new(elements, &{&1.id, &1})
       calls = SdmUml.Sequence.calls(links)
       crossings = SdmUml.Sequence.crossings(elements, links)
+      dispatches = SdmUml.Sequence.dispatches(elements, links)
       depth = Keyword.get(opts, :depth, 1)
 
       starts
-      |> Enum.map(&SdmUml.Sequence.mermaid(&1, depth, by_id, calls, crossings))
+      |> Enum.map(&SdmUml.Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches))
       |> Enum.intersperse("\n")
       |> IO.write()
 

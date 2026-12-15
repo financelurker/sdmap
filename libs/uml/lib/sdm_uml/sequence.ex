@@ -29,6 +29,16 @@ defmodule SdmUml.Sequence do
   **Depth.** `depth` is how many levels of calls are shown below the entry
   method: 1 shows its own calls, 2 also the calls these make, and so on.
 
+  **Dispatch.** A call marked `dispatch: true` (see the specification of
+  `calls` links) may reach a method that overrides the called one,
+  directly or further down (`overrides` links, see `dispatches/2`). The
+  methods it may reach are the called method, if it has code (is not
+  `abstract`), and every overriding method with code. If that is one
+  method, the message goes to it. If there are several, the diagram
+  shows an `alt` fragment with one alternative per method, labelled with
+  its class, in the order of their keys. There is no limit on the number
+  of alternatives besides the limit on messages.
+
   **Lambda bodies.** A call to a synthetic method (such as the body of a
   lambda, `lambda$welcome$0`) is not shown as a message: the calls it makes
   appear in its place, as if the caller made them.
@@ -59,6 +69,15 @@ defmodule SdmUml.Sequence do
   @type call ::
           %{method: SdmSdk.Element.t(), recursion: boolean(), calls: [call()]}
           | %{contract: SdmSdk.Element.t(), async: boolean(), calls: [call()]}
+          | %{alternatives: [call()]}
+
+  @typedoc """
+  The methods that calls may be dispatched to: a map from `{caller id,
+  called id}` to the methods with code that the call may reach, for each
+  `calls` link marked `dispatch: true` whose methods differ from the
+  called method alone.
+  """
+  @type dispatches :: %{{String.t(), String.t()} => [SdmSdk.Element.t()]}
 
   @typedoc """
   The contracts each method uses: a map from a method's id to the
@@ -101,6 +120,53 @@ defmodule SdmUml.Sequence do
        |> Enum.map(& &1.to)}
     end)
   end
+
+  @doc """
+  The methods that calls marked `dispatch: true` may reach: the called
+  method if it has code, then every method with code that overrides it,
+  directly or further down, by key and id.
+  """
+  @spec dispatches([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: dispatches()
+  def dispatches(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    overriders =
+      for l <- links,
+          l.type == "overrides",
+          Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
+          reduce: %{} do
+        acc -> Map.update(acc, l.to, [l.from], &[l.from | &1])
+      end
+
+    for l <- links,
+        l.type == "calls" and Map.get(l.attributes, "dispatch") == true,
+        called = by_id[l.to],
+        called != nil,
+        below = l.to |> overriding(overriders, %{l.to => true}) |> Map.delete(l.to),
+        below != %{},
+        into: %{} do
+      others =
+        below
+        |> Map.keys()
+        |> Enum.map(&by_id[&1])
+        |> Enum.reject(&abstract?/1)
+        |> Enum.sort_by(&{&1.key, &1.id})
+
+      {{l.from, l.to}, if(abstract?(called), do: others, else: [called | others])}
+    end
+  end
+
+  defp overriding(id, overriders, seen) do
+    overriders
+    |> Map.get(id, [])
+    |> Enum.reduce(seen, fn from, seen ->
+      if Map.has_key?(seen, from),
+        do: seen,
+        else: overriding(from, overriders, Map.put(seen, from, true))
+    end)
+  end
+
+  defp abstract?(element), do: "abstract" in Map.get(element.attributes, "access", [])
 
   @doc """
   The entry points of the map, sorted by the name and id of the entry
@@ -172,11 +238,13 @@ defmodule SdmUml.Sequence do
   @doc """
   The calls below a method, `depth` levels deep, with lambda bodies
   inlined and recursion cut. `by_id` maps element ids to elements, `calls`
-  is the result of `calls/1`.
+  is the result of `calls/1`, `crossings` of `crossings/2` and
+  `dispatches` of `dispatches/2`.
   """
-  @spec tree(SdmSdk.Element.t(), non_neg_integer(), map(), map(), crossings()) :: [call()]
-  def tree(method, depth, by_id, calls, crossings \\ %{}),
-    do: method |> cut_tree(depth, by_id, {calls, crossings}) |> elem(0)
+  @spec tree(SdmSdk.Element.t(), non_neg_integer(), map(), map(), crossings(), dispatches()) ::
+          [call()]
+  def tree(method, depth, by_id, calls, crossings \\ %{}, dispatches \\ %{}),
+    do: method |> cut_tree(depth, by_id, {calls, crossings, dispatches}) |> elem(0)
 
   # The tree and whether calls were left out to stay within the maximum.
   defp cut_tree(method, depth, by_id, graph) do
@@ -186,7 +254,7 @@ defmodule SdmUml.Sequence do
 
   defp expand(_id, 0, _path, _by_id, _graph, count), do: {[], count}
 
-  defp expand(id, depth, path, by_id, {_calls, crossings} = graph, count) do
+  defp expand(id, depth, path, by_id, {_calls, crossings, _dispatches} = graph, count) do
     {own, count} = expand_calls(id, depth, path, by_id, graph, count)
 
     {crossed, count} =
@@ -225,51 +293,89 @@ defmodule SdmUml.Sequence do
     |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
   end
 
-  defp expand_calls(id, depth, path, by_id, {calls, _} = graph, count) do
+  defp expand_calls(id, depth, path, by_id, {calls, _, dispatches} = graph, count) do
     calls
     |> Map.get(id, [])
     |> Enum.reduce({[], count}, fn to, {acc, count} ->
-      target = by_id[to]
+      case Map.get(dispatches, {id, to}) do
+        [_, _ | _] = methods when count < @max_messages ->
+          {alternatives, count} = alternatives(methods, depth, path, by_id, graph, count)
+          {[%{alternatives: alternatives} | acc], count}
 
-      cond do
-        target == nil ->
-          {acc, count}
+        [method] ->
+          call(method.id, depth, path, by_id, graph, acc, count)
 
-        # One more than the maximum marks a cut tree.
-        count >= @max_messages ->
-          {acc, @max_messages + 1}
-
-        synthetic?(target) and to not in path ->
-          {inner, count} = expand(to, depth, [to | path], by_id, graph, count)
-          {Enum.reverse(inner, acc), count}
-
-        synthetic?(target) ->
-          {acc, count}
-
-        to in path ->
-          {[%{method: target, recursion: true, calls: []} | acc], count + 1}
-
-        true ->
-          {below, count2} = expand(to, depth - 1, [to | path], by_id, graph, count + 1)
-          {[%{method: target, recursion: false, calls: below} | acc], count2}
+        _ ->
+          call(to, depth, path, by_id, graph, acc, count)
       end
     end)
     |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
+  end
+
+  # One call each to the methods a dispatched call may reach.
+  defp alternatives(methods, depth, path, by_id, graph, count) do
+    {acc, count} =
+      Enum.reduce(methods, {[], count}, fn method, {acc, count} ->
+        call(method.id, depth, path, by_id, graph, acc, count)
+      end)
+
+    {Enum.reverse(acc), count}
+  end
+
+  # The call of a method, put before the calls in acc (which are in
+  # reverse order).
+  defp call(to, depth, path, by_id, graph, acc, count) do
+    target = by_id[to]
+
+    cond do
+      target == nil ->
+        {acc, count}
+
+      # One more than the maximum marks a cut tree.
+      count >= @max_messages ->
+        {acc, @max_messages + 1}
+
+      synthetic?(target) and to not in path ->
+        {inner, count} = expand(to, depth, [to | path], by_id, graph, count)
+        {Enum.reverse(inner, acc), count}
+
+      synthetic?(target) ->
+        {acc, count}
+
+      to in path ->
+        {[%{method: target, recursion: true, calls: []} | acc], count + 1}
+
+      true ->
+        {below, count2} = expand(to, depth - 1, [to | path], by_id, graph, count + 1)
+        {[%{method: target, recursion: false, calls: below} | acc], count2}
+    end
   end
 
   defp synthetic?(element), do: "synthetic" in Map.get(element.attributes, "access", [])
 
   @doc "The number of messages below the entry message in a tree."
   @spec size([call()]) :: non_neg_integer()
-  def size(tree), do: Enum.reduce(tree, 0, &(&2 + 1 + size(&1.calls)))
+  def size(tree) do
+    Enum.reduce(tree, 0, fn
+      %{alternatives: calls}, acc -> acc + size(calls)
+      call, acc -> acc + 1 + size(call.calls)
+    end)
+  end
 
   @doc """
   The Mermaid `sequenceDiagram` of an entry point, `depth` levels deep.
   Names are written as entity codes (see `SdmUml.Mermaid.escape/1`).
   """
-  @spec mermaid(entry(), pos_integer(), map(), map(), crossings()) :: String.t()
-  def mermaid(%{element: element, method: method}, depth, by_id, calls, crossings \\ %{}) do
-    {tree, cut?} = cut_tree(method, depth, by_id, {calls, crossings})
+  @spec mermaid(entry(), pos_integer(), map(), map(), crossings(), dispatches()) :: String.t()
+  def mermaid(
+        %{element: element, method: method},
+        depth,
+        by_id,
+        calls,
+        crossings \\ %{},
+        dispatches \\ %{}
+      ) do
+    {tree, cut?} = cut_tree(method, depth, by_id, {calls, crossings, dispatches})
     first = class_of(method, by_id)
     lifelines = lifelines([first | classes(tree, by_id)])
     ids = lifelines |> Enum.with_index() |> Map.new(fn {c, i} -> {c, "p#{i + 1}"} end)
@@ -293,6 +399,9 @@ defmodule SdmUml.Sequence do
 
   defp messages(tree, from, ids, by_id, arrow \\ "->>") do
     Enum.flat_map(tree, fn
+      %{alternatives: calls} ->
+        alternatives_messages(calls, from, ids, by_id, arrow)
+
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
         line = "  #{ids[from]}#{arrow}#{ids[contract.id]}: #{label(contract.name)}"
@@ -308,8 +417,21 @@ defmodule SdmUml.Sequence do
     end)
   end
 
+  # An alt fragment, one alternative per call, labelled with its class.
+  defp alternatives_messages(calls, from, ids, by_id, arrow) do
+    calls
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {call, i} ->
+      keyword = if i == 0, do: "alt", else: "else"
+      class = name_of(class_of(call.method, by_id), by_id)
+      ["  #{keyword} #{label(class)}" | messages([call], from, ids, by_id, arrow)]
+    end)
+    |> Kernel.++(["  end"])
+  end
+
   defp classes(tree, by_id) do
     Enum.flat_map(tree, fn
+      %{alternatives: calls} -> classes(calls, by_id)
       %{contract: contract} = use -> [contract.id | classes(use.calls, by_id)]
       call -> [class_of(call.method, by_id) | classes(call.calls, by_id)]
     end)

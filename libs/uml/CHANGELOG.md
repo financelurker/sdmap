@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequence diagrams follow a call marked `dispatch: true` to the methods
+  with code that it may reach: directly if it is one, in an `alt`
+  fragment with one alternative per method (labelled with its class) if
+  there are several. `SdmUml.Sequence.dispatches/2` lists them.
 - `overrides` links are not drawn as edges: the generalizations and
   realizations of the classes already show them.
 - Follows the specification's contracts: the HTTP API holds the

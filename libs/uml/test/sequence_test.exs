@@ -112,6 +112,99 @@ defmodule SdmUml.SequenceTest do
            ]
   end
 
+  # A map where A.go() calls the interface method Api.run() (dispatch), with
+  # the implementations One and Two (Two through its super class Base), and
+  # Base.run() calling Two.help().
+  defp dispatching(extra \\ []) do
+    artifact = element("artifact", "app.jar", name: "app")
+    pkg = element("package", "p", parent: artifact.id)
+
+    class = fn key, name ->
+      element("class", key, name: name, parent: pkg.id, attributes: %{"kind" => "class"})
+    end
+
+    [a, api, one, base, two] =
+      Enum.map(~w(A Api One Base Two), &class.("p." <> &1, &1))
+
+    m = fn class, key, name, attrs ->
+      element("method", key, name: name, parent: class.id, attributes: attrs)
+    end
+
+    go = m.(a, "p.A#go()", "go()", %{})
+    run = m.(api, "p.Api#run()", "run()", %{"access" => ["public", "abstract"]})
+    one_run = m.(one, "p.One#run()", "run()", %{})
+    base_run = m.(base, "p.Base#run()", "run()", %{"access" => ["public", "abstract"]})
+    two_run = m.(two, "p.Two#run()", "run()", %{})
+    help = m.(two, "p.Two#help()", "help()", %{})
+    endpoint = element("operation", "http - GET /go", name: "GET /go", parent: artifact.id)
+
+    links =
+      [
+        Link.new("exposes", go.id, endpoint.id),
+        Link.new("calls", go.id, run.id, %{"order" => 0, "dispatch" => true}),
+        Link.new("overrides", one_run.id, run.id),
+        Link.new("overrides", base_run.id, run.id),
+        Link.new("overrides", two_run.id, base_run.id),
+        Link.new("calls", two_run.id, help.id, %{"order" => 0})
+      ] ++ extra
+
+    elements = [artifact, pkg, a, api, one, base, two, go, run, one_run, base_run, two_run, help]
+    {elements ++ [endpoint], links}
+  end
+
+  test "a dispatched call shows one alternative per implementation with code" do
+    {elements, links} = dispatching()
+    [d] = SdmUml.sequences(elements, links, 3)
+
+    lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+    from = Enum.find_index(lines, &(&1 == "alt One"))
+
+    assert Enum.drop(lines, from) == [
+             "alt One",
+             "p1->>p2: run#40;#41;",
+             "else Two",
+             "p1->>p3: run#40;#41;",
+             "p3->>p3: help#40;#41;",
+             "end"
+           ]
+
+    # The interface itself is no lifeline: no message goes to it.
+    refute d.text =~ "as Api"
+  end
+
+  test "a dispatched call with one implementation goes to it; without dispatch to the method" do
+    {elements, links} = dispatching()
+    one = Enum.find(elements, &(&1.key == "p.One#run()"))
+    links = Enum.reject(links, &(&1.from == one.id))
+    [d] = SdmUml.sequences(elements, links, 3)
+
+    assert messages(d.text) == [
+             "p0->>p1: go#40;#41;",
+             "p1->>p2: run#40;#41;",
+             "p2->>p2: help#40;#41;"
+           ]
+
+    assert d.text =~ "participant p2 as Two"
+
+    plain = Enum.map(links, &if(&1.type == "calls", do: %{&1 | attributes: %{}}, else: &1))
+    [d] = SdmUml.sequences(elements, plain, 3)
+    assert d.text =~ "participant p2 as Api"
+  end
+
+  test "a concrete called method is one of the alternatives" do
+    {elements, links} = dispatching()
+
+    elements =
+      Enum.map(elements, fn
+        %{key: "p.Api#run()"} = e -> %{e | attributes: %{}}
+        e -> e
+      end)
+
+    dispatches = Sequence.dispatches(elements, links)
+    [methods] = Map.values(dispatches)
+    assert Enum.map(methods, & &1.key) == ["p.Api#run()", "p.One#run()", "p.Two#run()"]
+  end
+
   test "puts calls without order after those with it, by id" do
     {elements, links} = small()
     unordered = Enum.map(links, &%{&1 | attributes: %{}})

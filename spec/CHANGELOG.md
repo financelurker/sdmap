@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- "Following a chain" goes on from a `calls` link with `dispatch: true` to
+  every method that overrides the called method.
 - The link type `overrides`: a method overrides or implements another
   one, linked to the nearest methods only, with the attribute `via` where a
   class implements an interface method with a method it inherits. The
