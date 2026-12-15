@@ -104,6 +104,18 @@ defmodule SdmJar.AnalyzerTest do
             %{"order" => 0, "dispatch" => true}} in calls
 
     assert c.diagnostics == []
+
+    # The control flow names the methods as the calls links do.
+    run_element = Enum.find(c.elements, &(&1.key == run))
+
+    flow_calls =
+      for %{"kind" => "call"} = n <- run_element.attributes["control_flow"]["nodes"],
+          do: {n["method"], n["dispatch"]}
+
+    assert {"org.sdm.dispatch.Greeting#shout()Ljava/lang/String;", true} in flow_calls
+    assert {"org.sdm.dispatch.LabelBase#label()Ljava/lang/String;", true} in flow_calls
+    assert {"org.sdm.dispatch.Fixed#value()Ljava/lang/String;", nil} in flow_calls
+    assert {"java.util.function.Supplier#get()Ljava/lang/Object;", nil} in flow_calls
   end
 
   test "links each method to the methods it overrides or implements" do

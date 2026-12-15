@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `call` nodes of `control_flow` name the method the call resolves
+  to, as `calls` links do, and carry `dispatch: true` where the `calls`
+  link does.
 - `overrides` links from each method to the nearest methods it overrides
   or implements, among the artifact's classes, with `via` where a class
   implements an interface method with a method it inherits.
