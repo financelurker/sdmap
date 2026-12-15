@@ -104,6 +104,14 @@ Erlang's external term format and is never loaded as code. A cache file that
 cannot be used (damaged, truncated, from another SDM version) is reported
 as warning `[invalid_cache]` and the JARs are analyzed again.
 
+`build` and `run` also remember in the cache which files each output wrote,
+with their SHA-256. If an output would get the same map, configuration,
+views and SDM code again, and its directory still holds exactly those
+files, it is not rendered again: the build reports it as
+`kept sdm/map (unchanged)` and leaves the directory as it is. A file
+changed, removed or added by hand renders the output again. `--no-cache`
+renders every output.
+
 `clean` removes what SDM wrote: every output directory that carries SDM's
 marker file `.sdm-output` (one without it is reported as `[not_removed]`
 and kept, exit code 1), the cache's own files, and the snapshot's manifest

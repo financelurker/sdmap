@@ -86,6 +86,15 @@ defmodule SdmCliTest do
     assert out =~ "acquired 1 source(s)"
     assert {0, out, ""} = run(["build", "--config", config])
     assert out =~ ~s(built map "Sample app")
+    assert out =~ "; wrote "
+    written = File.read!(Path.join(dir, "sdm/json/map.json"))
+
+    # Built again, the outputs stay as they are; --no-cache writes them.
+    assert {0, out, ""} = run(["build", "--config", config])
+    assert out =~ ~r/; kept \S*sdm\/map, \S*sdm\/mermaid, \S*sdm\/json \(unchanged\)\n$/
+    assert File.read!(Path.join(dir, "sdm/json/map.json")) == written
+    assert {0, out, ""} = run(["build", "--no-cache", "--config", config])
+    refute out =~ "unchanged"
 
     assert File.exists?(Path.join(dir, "sdm/map/index.html"))
     assert File.read!(Path.join(dir, "sdm/mermaid/README.md")) =~ "```mermaid\n"

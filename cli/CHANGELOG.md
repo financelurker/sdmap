@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm build` and `sdm run` leave unchanged outputs as they are and say so
+  (`kept sdm/map (unchanged)`); `--no-cache` renders them all.
+
 - `sdm diagram sequence --view NAME`, by default the first view: in a view
   with abstractions, the diagram draws the abstract chain (beans,
   channels, tables and outside services as lifelines; uses of contracts as

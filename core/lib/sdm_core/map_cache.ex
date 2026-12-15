@@ -9,8 +9,8 @@ defmodule SdmCore.MapCache do
   The cache holds what the analyzers found: the elements, the links, the analyzers' status and their diagnostics. It is
   keyed by a digest of everything that result depends on (see `key/3`), so
   a hit gives exactly what an analysis would give. Everything after the
-  analysis (the map document, the views, the outputs) is computed on every
-  run.
+  analysis (the map document, the views) is computed on every run; the
+  outputs are kept if they would come out the same (`SdmCore.OutputCache`).
 
       cache/
         .gitignore        ignores everything, so that the cache is not committed
@@ -104,9 +104,15 @@ defmodule SdmCore.MapCache do
 
   @doc "The part of the key that stands for the code of SDM and the plugins."
   @spec code(Plugins.t()) :: [[String.t()]]
-  def code(plugins) do
-    plugin_modules = Map.values(plugins.analyzers)
+  def code(plugins), do: code_of(Map.values(plugins.analyzers))
 
+  @doc """
+  The MD5 of every module of the core, of the applications of the plugin
+  modules `plugin_modules` and of the `sdm_` applications they depend on,
+  sorted by module.
+  """
+  @spec code_of([module()]) :: [[String.t()]]
+  def code_of(plugin_modules) do
     apps =
       plugin_modules
       |> Enum.map(&:application.get_application/1)

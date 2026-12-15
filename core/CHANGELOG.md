@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.OutputCache`: a build keeps an output that would write the same
+  files again. Each output's entry in the cache directory holds its key
+  (map, map head, views, output configuration, code) and the files it
+  wrote with size and SHA-256; with the same key and exactly these files in
+  its directory, the output is not rendered. The build report lists the
+  kept outputs as `kept`; `cache: false` renders every output; `clean`
+  removes the entries.
+
 - A method that offers a contract in the chain with abstractions carries
   `calls`: the calls of its code that reach no contract.
 
