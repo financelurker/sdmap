@@ -217,6 +217,23 @@ defmodule SdmUml.SequenceTest do
     assert Sequence.dispatches(concrete, links) == %{}
   end
 
+  test "a method inherited from a library type is no alternative, and without any a call" do
+    {elements, links} = dispatching()
+
+    inherited =
+      Enum.map(elements, fn
+        %{key: "p.Api#run()"} = e -> %{e | attributes: %{"inherited" => ["x.Lib"]}}
+        e -> e
+      end)
+
+    [methods] = Map.values(Sequence.dispatches(inherited, links))
+    assert Enum.map(methods, & &1.key) == ["p.One#run()", "p.Two#run()"]
+
+    # Its code is not in the map, and nothing in the map implements it.
+    alone = Enum.reject(links, &(&1.type == "implements"))
+    assert Sequence.dispatches(inherited, alone) == %{}
+  end
+
   test "a concrete called method is one of the alternatives" do
     {elements, links} = dispatching()
 

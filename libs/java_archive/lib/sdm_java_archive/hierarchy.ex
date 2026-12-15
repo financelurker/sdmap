@@ -28,7 +28,10 @@ defmodule SdmJavaArchive.Hierarchy do
 
   Only the classes given are known. A super type that is not among them
   (a library or the JDK) ends the search on its path: its own methods and
-  super types are unknown. The search through super classes ends after
+  super types are unknown. A reference that no known class declares, but
+  that a library type may declare (see `resolve/2`), is **inherited**:
+  `inherit/2` adds it as a method of the class it names, so that methods
+  of the known classes can override or implement it. The search through super classes ends after
   #{64} steps, so that a cycle in malformed bytecode cannot hang it.
 
   Everything is a pure function of the classes given; the result does not
@@ -38,6 +41,16 @@ defmodule SdmJavaArchive.Hierarchy do
   alias SdmJavaArchive.ClassFile
 
   @max_depth 64
+  @object "java.lang.Object"
+
+  # The methods of java.lang.Object that a class may override.
+  @object_methods [
+    {"equals", "(Ljava/lang/Object;)Z"},
+    {"hashCode", "()I"},
+    {"toString", "()Ljava/lang/String;"},
+    {"clone", "()Ljava/lang/Object;"},
+    {"finalize", "()V"}
+  ]
 
   @typedoc "A method reference: class (dotted), method name, descriptor."
   @type ref :: {String.t(), String.t(), String.t()}
@@ -63,9 +76,17 @@ defmodule SdmJavaArchive.Hierarchy do
 
   @doc """
   Resolves a method reference to the method it names: `{:ok, ref}` with
-  the declaring class, `:unresolved` if no known class declares it, or
+  the declaring class, `{:inherited, ref}` if no known class declares it
+  but a library type may (see below), `:unresolved` if neither, or
   `{:ambiguous, refs}` (sorted) if several default methods of super
   interfaces are equally specific.
+
+  A reference is inherited if it names a known class and the search ends
+  at a type that is not known: a super class other than
+  `java.lang.Object`, or a super interface. A method of `java.lang.Object`
+  that may be overridden (`equals`, `hashCode`, `toString`, `clone`,
+  `finalize`) is inherited from it, too. `library_types/2` names the
+  types.
 
       iex> classes = [
       ...>   %{name: "a.Api", kind: "interface", access: ["abstract"], super: "java.lang.Object",
@@ -77,8 +98,16 @@ defmodule SdmJavaArchive.Hierarchy do
       iex> SdmJavaArchive.Hierarchy.resolve(hierarchy, {"a.Impl", "hello", "()V"})
       {:ok, {"a.Api", "hello", "()V"}}
   """
-  @spec resolve(t(), ref()) :: {:ok, ref()} | :unresolved | {:ambiguous, [ref()]}
-  def resolve(hierarchy, {class, name, descriptor} = ref) do
+  @spec resolve(t(), ref()) ::
+          {:ok, ref()} | {:inherited, ref()} | :unresolved | {:ambiguous, [ref()]}
+  def resolve(hierarchy, ref) do
+    case declared(hierarchy, ref) do
+      :unresolved -> if library_types(hierarchy, ref), do: {:inherited, ref}, else: :unresolved
+      result -> result
+    end
+  end
+
+  defp declared(hierarchy, {class, name, descriptor} = ref) do
     case hierarchy.classes[class] do
       nil ->
         :unresolved
@@ -93,6 +122,106 @@ defmodule SdmJavaArchive.Hierarchy do
           {:ok, found} -> {:ok, found}
           {:not_found, seen} -> in_interfaces(hierarchy, seen, name, descriptor)
         end
+    end
+  end
+
+  @doc """
+  The library types that may declare an inherited method reference (see
+  `resolve/2`), and whether the method is overridden (`:overrides`, a
+  super class declares it, which may have code) or implemented
+  (`:implements`, only super interfaces may declare it); nil if the
+  reference is not inherited. The types are the first unknown super class
+  (if it is not `java.lang.Object`), then the unknown super interfaces,
+  sorted; or `java.lang.Object` alone for one of its methods.
+
+      iex> classes = [
+      ...>   %{name: "a.MyConsumer", kind: "interface", access: ["abstract"], super: "java.lang.Object",
+      ...>     interfaces: ["java.util.function.Consumer"], methods: []}
+      ...> ]
+      iex> hierarchy = SdmJavaArchive.Hierarchy.new(classes)
+      iex> ref = {"a.MyConsumer", "accept", "(Ljava/lang/Object;)V"}
+      iex> SdmJavaArchive.Hierarchy.resolve(hierarchy, ref)
+      {:inherited, {"a.MyConsumer", "accept", "(Ljava/lang/Object;)V"}}
+      iex> SdmJavaArchive.Hierarchy.library_types(hierarchy, ref)
+      {:implements, ["java.util.function.Consumer"]}
+  """
+  @spec library_types(t(), ref()) :: {:overrides | :implements, [String.t(), ...]} | nil
+  def library_types(hierarchy, {class, name, descriptor} = ref) do
+    with %{} <- hierarchy.classes[class],
+         :unresolved <- declared(hierarchy, ref) do
+      chain =
+        if hierarchy.classes[class].kind == "interface",
+          do: [class],
+          else: [class | super_classes(hierarchy, class)]
+
+      known = chain ++ super_interfaces(hierarchy, chain)
+
+      unknown_super = library_super(hierarchy, hierarchy.classes[List.last(chain)])
+
+      interfaces =
+        known
+        |> Enum.flat_map(&direct_interfaces(hierarchy, &1))
+        |> Enum.reject(&Map.has_key?(hierarchy.classes, &1))
+        |> Enum.uniq()
+        |> Enum.sort()
+
+      cond do
+        unknown_super != nil -> {:overrides, [unknown_super | interfaces]}
+        {name, descriptor} in @object_methods -> {:overrides, [@object]}
+        interfaces != [] -> {:implements, interfaces}
+        true -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  # The super class of the last known class of a chain, if it is not known
+  # and not java.lang.Object.
+  defp library_super(_hierarchy, %{kind: "interface"}), do: nil
+
+  defp library_super(hierarchy, %{super: super}) do
+    if is_binary(super) and super != @object and not Map.has_key?(hierarchy.classes, super),
+      do: super
+  end
+
+  @doc """
+  The hierarchy with the given inherited method references (see
+  `resolve/2`) added as methods of the classes they name, so that
+  `overridable?/2` and `overrides/1` know them. Such a method is `public`,
+  and also `abstract` if it is implemented (see `library_types/2`). It
+  overrides or implements the nearest inherited method of a super type, if
+  any (as `Sub#get` an inherited `Base#get`, where `Sub` extends `Base`). References that are not inherited are
+  left out.
+  """
+  @spec inherit(t(), [ref()]) :: t()
+  def inherit(hierarchy, refs) do
+    added =
+      for ref <- refs |> Enum.uniq() |> Enum.sort(),
+          {kind, types} = library_types(hierarchy, ref) || {nil, nil},
+          kind != nil do
+        {_class, name, descriptor} = ref
+        access = if kind == :implements, do: ["public", "abstract"], else: ["public"]
+        {ref, %{name: name, descriptor: descriptor, access: access, inherited: types}}
+      end
+
+    classes =
+      Enum.reduce(added, hierarchy.classes, fn {{class, _, _}, method}, classes ->
+        Map.update!(classes, class, &%{&1 | methods: &1.methods ++ [method]})
+      end)
+
+    %{hierarchy | classes: classes, methods: Map.merge(hierarchy.methods, Map.new(added))}
+  end
+
+  @doc """
+  The library types an inherited method that `inherit/2` added may come
+  from (see `library_types/2`); nil for any other method.
+  """
+  @spec inherited(t(), ref()) :: [String.t()] | nil
+  def inherited(hierarchy, ref) do
+    case hierarchy.methods[ref] do
+      %{inherited: types} -> types
+      _ -> nil
     end
   end
 

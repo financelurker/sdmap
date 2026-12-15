@@ -351,16 +351,61 @@ defmodule SdmJar.AnalyzerTest do
               %{"via" => ["org.sdm.dispatch.Product"]}},
              # The nearest: Polite.text, and Greeting.text through Polite.
              {"implements", "org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Greeting#text", %{}},
+             # The bridge accept(Object) implements a method of a library
+             # interface that MyConsumer inherits.
+             {"implements", "org.sdm.dispatch.MyConsumerImpl#accept",
+              "org.sdm.dispatch.MyConsumer#accept", %{}},
              {"implements", "org.sdm.dispatch.Polite#text", "org.sdm.dispatch.Greeting#text",
               %{}},
              # The bridge handle(Object) of a generic interface.
              {"implements", "org.sdm.dispatch.TextHandler#handle",
               "org.sdm.dispatch.Handler#handle", %{}},
+             # The bridge get(int) overrides a method of a library super
+             # class that Words inherits.
+             {"overrides", "org.sdm.dispatch.Letters#get", "org.sdm.dispatch.Words#get", %{}},
              # Overriding methods with code: a class's method, a default method.
              {"overrides", "org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Polite#text", %{}},
              {"overrides", "org.sdm.dispatch.WarmHello#hello", "org.sdm.dispatch.Hello#hello",
               %{}}
            ]
+  end
+
+  test "adds the methods that calls name and library types declare" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@dispatch)))
+    by_key = Map.new(c.elements, &{&1.key, &1})
+    calls = calls_by_key(c)
+
+    accept = by_key["org.sdm.dispatch.MyConsumer#accept(Ljava/lang/Object;)V"]
+    assert accept.parent == by_key["org.sdm.dispatch.MyConsumer"].id
+    assert accept.name == "accept(Object)"
+
+    assert accept.attributes == %{
+             "descriptor" => "(Ljava/lang/Object;)V",
+             "parameters" => ["java.lang.Object"],
+             "returns" => "void",
+             "inherited" => ["java.util.function.Consumer"]
+           }
+
+    get = by_key["org.sdm.dispatch.Words#get(I)Ljava/lang/Object;"]
+    assert get.attributes["inherited"] == ["java.util.AbstractList"]
+
+    run =
+      "org.sdm.dispatch.Inherited#run(Lorg/sdm/dispatch/MyConsumer;Lorg/sdm/dispatch/Words;)" <>
+        "Ljava/lang/String;"
+
+    assert {run, accept.key, %{"order" => 0, "dispatch" => true}} in calls
+    assert {run, get.key, %{"order" => 1, "dispatch" => true}} in calls
+
+    flow_calls =
+      for %{"kind" => "call"} = n <- by_key[run].attributes["control_flow"]["nodes"],
+          do: {n["method"], n["dispatch"]}
+
+    assert {accept.key, true} in flow_calls
+
+    # Only methods that calls name: Words.size() is not called.
+    refute Map.has_key?(by_key, "org.sdm.dispatch.Words#size()I")
+    # A method of a JDK type itself stays outside the map.
+    refute Enum.any?(c.elements, &String.starts_with?(&1.key, "java."))
   end
 
   test "applies when there is a jar source" do

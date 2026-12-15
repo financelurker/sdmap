@@ -44,9 +44,14 @@ defmodule SdmJar.Analyzer do
   A call names a class, but the method may be declared in a super class or,
   as a default method, in a super interface: it is resolved as the JVM
   resolves it (see `SdmJavaArchive.Hierarchy`), among the artifact's own
-  classes. A call is `dispatch: true` if the bytecode invokes it virtually
-  (`invokevirtual`, `invokeinterface`, or a method reference of that kind)
-  and the method it resolves to can be overridden (see
+  classes. A virtual call of a method that an own class inherits from a
+  library or the JDK (see `SdmJavaArchive.Hierarchy.resolve/2`) leads to a
+  `method` of that class with the attribute `inherited`, the types it may
+  come from, and without access flags or code; the own methods that
+  override or implement it link to it. A call is `dispatch: true` if the
+  bytecode invokes it virtually (`invokevirtual`, `invokeinterface`, or a
+  method reference of that kind) and the method it resolves to can be
+  overridden (see
   `SdmJavaArchive.Hierarchy.overridable?/2`). A call that resolves to
   several equally specific default methods, which javac never produces, is
   reported as a warning and gets no link. In the control flow, each call
@@ -550,14 +555,25 @@ defmodule SdmJar.Analyzer do
 
     class_elements = Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages)})
 
-    {resolved, method_calls} = resolve_calls(classes, hierarchy)
+    {resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy)
 
-    method_elements =
+    own_methods =
       for class <- classes, method <- class.methods, into: %{} do
         own = {class.name, method.name, method.descriptor}
         flow = resolve_flow(method.control_flow, resolved, method_calls[own])
         {own, method_element(source, class, %{method | control_flow: flow}, class_elements)}
       end
+
+    inherited_methods =
+      for {_ref, {:ok, {class, name, descriptor} = target}} <- resolved,
+          types = Hierarchy.inherited(hierarchy, target),
+          types != nil,
+          into: %{} do
+        method = %{name: name, descriptor: descriptor}
+        {target, inherited_element(source, by_name[class], method, types, class_elements)}
+      end
+
+    method_elements = Map.merge(inherited_methods, own_methods)
 
     # Ranked by first occurrence in the caller's code: `order` is 0, 1, 2,
     # … over the caller's calls links.
@@ -684,16 +700,34 @@ defmodule SdmJar.Analyzer do
   defp api_namespace(%{group: g, artifact: a}), do: "#{g}:#{a}"
   defp api_namespace(_coordinates), do: nil
 
-  # What each call resolves to, and the calls of each method (see
-  # method_calls/4), by method.
+  # What each call resolves to, the calls of each method (see
+  # method_calls/4), by method, and the hierarchy with the inherited
+  # methods that calls name (see SdmJavaArchive.Hierarchy.inherit/2).
+  # Only a virtual call can reach a method of a library type that the
+  # artifact overrides; any other call of one stays unresolved. An
+  # inherited method then resolves to itself.
   defp resolve_calls(classes, hierarchy) do
-    resolved =
+    invocations =
       for class <- classes,
           method <- class.methods,
-          {ref, _kind} <- method.invocations,
-          uniq: true,
-          into: %{},
-          do: {ref, Hierarchy.resolve(hierarchy, ref)}
+          invocation <- method.invocations,
+          do: invocation
+
+    virtual =
+      for {ref, kind} <- invocations, kind in [:virtual, :interface], into: MapSet.new(), do: ref
+
+    results =
+      for {ref, _kind} <- invocations, uniq: true, do: {ref, Hierarchy.resolve(hierarchy, ref)}
+
+    inherited = for {ref, {:inherited, ref}} <- results, ref in virtual, do: ref
+
+    resolved =
+      Map.new(results, fn
+        {ref, {:inherited, ref}} -> {ref, if(ref in virtual, do: {:ok, ref}, else: :unresolved)}
+        result -> result
+      end)
+
+    hierarchy = Hierarchy.inherit(hierarchy, inherited)
 
     method_calls =
       for class <- classes, method <- class.methods, into: %{} do
@@ -701,7 +735,7 @@ defmodule SdmJar.Analyzer do
          method_calls(class.name, method, resolved, hierarchy)}
       end
 
-    {resolved, method_calls}
+    {resolved, method_calls, hierarchy}
   end
 
   # The methods a method calls, resolved, each with whether the call may be
@@ -843,11 +877,7 @@ defmodule SdmJar.Analyzer do
   end
 
   defp method_element(source, class, method, class_elements) do
-    {params, returns} =
-      case Descriptor.method(method.descriptor) do
-        {:ok, result} -> result
-        :error -> {[], "?"}
-      end
+    {params, returns} = signature(method.descriptor)
 
     Element.new("method", source, "#{class.name}##{method.name}#{method.descriptor}",
       name: method_name(class.name, method.name, params),
@@ -869,6 +899,33 @@ defmodule SdmJar.Analyzer do
           "control_flow" => method.control_flow
         })
     )
+  end
+
+  # A method that a class inherits from a library type and that a call
+  # names (see SdmJavaArchive.Hierarchy.inherit/2): no access flags or
+  # code, since the library is not in the map, but the types it may come
+  # from.
+  defp inherited_element(source, class, method, types, class_elements) do
+    {params, returns} = signature(method.descriptor)
+
+    Element.new("method", source, "#{class.name}##{method.name}#{method.descriptor}",
+      name: method_name(class.name, method.name, params),
+      parent: class_elements[class.name].id,
+      layers: ["java"],
+      attributes: %{
+        "descriptor" => method.descriptor,
+        "parameters" => params,
+        "returns" => returns,
+        "inherited" => types
+      }
+    )
+  end
+
+  defp signature(descriptor) do
+    case Descriptor.method(descriptor) do
+      {:ok, result} -> result
+      :error -> {[], "?"}
+    end
   end
 
   # A plain getter or setter of a field of its own class (see

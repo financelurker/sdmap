@@ -36,6 +36,22 @@ defmodule SdmSpecTest do
     assert source["snapshot"] == SdmSpec.Id.value_id(entry)
   end
 
+  test "an inherited method lists the types it may come from" do
+    map = example(:map)
+    [element | rest] = map["elements"]
+
+    with_inherited = fn value ->
+      %{map | "elements" => [put_in(element, ["attributes", "inherited"], value) | rest]}
+    end
+
+    assert SdmSpec.validate(:map, with_inherited.(["java.util.function.Consumer"])) == :ok
+
+    for broken <- [[], "java.util.function.Consumer", [""]] do
+      assert {:error, [{"/elements/0/attributes/inherited" <> _, _} | _]} =
+               SdmSpec.validate(:map, with_inherited.(broken))
+    end
+  end
+
   describe "map rules" do
     test "check the control flow of a method" do
       map = example(:map)
