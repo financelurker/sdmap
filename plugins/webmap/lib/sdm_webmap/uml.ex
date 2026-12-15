@@ -52,12 +52,6 @@ defmodule SdmWebmap.Uml do
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmSdk.Output.Input.t(), [String.t()]) :: [{String.t(), iodata()}]
   def files(input, shown_attributes) do
-    {t, r} = :timer.tc(fn -> files0(input, shown_attributes) end)
-    IO.puts(:stderr, "TIMING uml #{div(t, 1000)} ms")
-    r
-  end
-
-  def files0(input, shown_attributes) do
     views = views(input)
     bases = for {v, i} <- Enum.with_index(views), do: {v.name, base(v, i)}
     projected = for v <- views, do: {v, SdmUml.view(input.elements, input.links, v)}
@@ -197,8 +191,7 @@ defmodule SdmWebmap.Uml do
       flow_boxes: MapSet.new()
     }
 
-    {t, {flows, classes}} = :timer.tc(fn -> flows(boxes, ctx, beans, full_links) end)
-    IO.puts(:stderr, "TIMING flows #{div(t, 1000)} ms")
+    {flows, classes} = flows(boxes, ctx, beans, full_links)
     ctx = %{ctx | flow_boxes: flows |> Enum.map(&elem(&1, 0)) |> MapSet.new()}
 
     map = %{
@@ -284,22 +277,12 @@ defmodule SdmWebmap.Uml do
       classes: class_files(ctx.by_id, full_links)
     }
 
-    {t, implementations} =
-      :timer.tc(fn -> SdmUml.Sequence.implementations(Map.values(ctx.by_id), full_links) end)
-
-    IO.puts(:stderr, "TIMING impl #{div(t, 1000)} ms")
+    implementations = SdmUml.Sequence.implementations(Map.values(ctx.by_id), full_links)
 
     env =
       Map.merge(env, %{
         implementations: implementations,
-        effects:
-          (fn ->
-             {t, r} =
-               :timer.tc(fn -> Activity.effects(full_links, ctx.by_id, implementations) end)
-
-             IO.puts(:stderr, "TIMING effects #{div(t, 1000)} ms")
-             r
-           end).()
+        effects: Activity.effects(full_links, ctx.by_id, implementations)
       })
 
     found =
@@ -317,11 +300,7 @@ defmodule SdmWebmap.Uml do
       |> Enum.sort_by(& &1.id)
 
     {Enum.map(found, fn {id, activities, _} -> {id, activities} end),
-     (fn ->
-        {t, r} = :timer.tc(fn -> outside |> Activity.classes(env) |> Enum.sort() end)
-        IO.puts(:stderr, "TIMING classes #{div(t, 1000)} ms")
-        r
-      end).()}
+     outside |> Activity.classes(env) |> Enum.sort()}
   end
 
   # The file of each class that has methods with a control flow and that
