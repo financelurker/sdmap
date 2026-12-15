@@ -111,11 +111,18 @@ defmodule SdmWebmap.ActivityTest do
                [
                  ["helper()", "List.add()", "new HashMap()"],
                  ["RepoBean", "owners"],
-                 [["helper()", nil, []], ["List.add()", nil, []], ["new HashMap()", nil, []]],
+                 # helper() has no control flow: the map ends there; not
+                 # so at the JDK.
+                 [
+                   ["helper()", nil, [], "no code"],
+                   ["List.add()", nil, []],
+                   ["new HashMap()", nil, []]
+                 ],
                  []
                ]
              ],
              ["action", 5, "run()", 5, [], [], [nil, []]],
+             # Item has no size() in the map.
              [
                "internal",
                6,
@@ -123,7 +130,7 @@ defmodule SdmWebmap.ActivityTest do
                nil,
                [],
                [],
-               [["Item.size()"], [], [["Item.size()", nil, []]], []]
+               [["Item.size()"], [], [["Item.size()", nil, [], "unresolved"]], []]
              ],
              ["final", nil, nil, nil, [], [], nil]
            ]
@@ -190,7 +197,7 @@ defmodule SdmWebmap.ActivityTest do
                nil,
                [],
                [],
-               [["Item.run()"], [], [["Item.run()", nil, []]], []]
+               [["Item.run()"], [], [["Item.run()", nil, [], "no code"]], []]
              ],
              ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]],
              ["merge", nil, nil, nil, [], [], nil]
@@ -216,6 +223,52 @@ defmodule SdmWebmap.ActivityTest do
              Enum.at(plain["nodes"], 1)
   end
 
+  test "a call of code of the application that opens nothing says why the map ends there" do
+    env = dispatch_env()
+    item_run = env.by_key["com.x.Item#run()V"]
+    flowing = %{item_run | attributes: %{"control_flow" => straight([])}}
+
+    env = %{
+      env
+      | by_key: Map.put(env.by_key, flowing.key, flowing),
+        by_id: Map.put(env.by_id, flowing.id, flowing)
+    }
+
+    steps = fn env, nodes ->
+      a = Activity.build(method(straight(nodes)), env, 10)
+      for ["internal", _, _, _, _, _, [_, _, steps, _]] <- a["nodes"], step <- steps, do: step
+    end
+
+    # Code without an activity for the page: not opened.
+    assert [["Item.run()", nil, [], "not opened"]] = steps.(env, [call("com.x.Item#run()V", 1)])
+
+    # A boundary (effects of its own, no further code) shows its effects.
+    boundary =
+      Map.put(env, :effects, %{
+        all: {{"owners", "sql", "table", "in"}},
+        by_method: %{flowing.id => {1, 1}}
+      })
+
+    assert [["Item.run()", nil, _effects]] = steps.(boundary, [call("com.x.Item#run()V", 1)])
+
+    # A library or the JDK is where the map ends as expected.
+    assert [["Map.clear()", nil, []]] = steps.(env, [call("java.util.Map#clear()V", 1)])
+
+    # A lambda body that the map does not hold.
+    lambda = %{"kind" => "call", "method" => "com.x.Svc#lambda$m$0()V", "lambda" => true}
+    a = Activity.build(method(straight([lambda])), env, 10)
+    assert ["lambda", nil, nil, nil, [], [], [nil, [], "unresolved"]] = Enum.at(a["nodes"], 1)
+  end
+
+  test "a dispatched method reference is a decision like a call" do
+    reference =
+      "com.x.Api#run()V" |> call(7) |> Map.put("lambda", true) |> Map.put("dispatch", true)
+
+    a = Activity.build(method(straight([reference])), dispatch_env(), 10)
+    assert Enum.at(a["nodes"], 1) == ["decision", 7, "Api.run()", nil, [], [], false]
+    assert ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]] in a["nodes"]
+  end
+
   test "a dispatched call with one implementation is a decision of one branch" do
     env = dispatch_env()
     [_item, repo_run] = env.implementations |> Map.values() |> hd()
@@ -234,8 +287,8 @@ defmodule SdmWebmap.ActivityTest do
     assert Enum.at(a["nodes"], 1) == ["decision", 7, "Api.run()", nil, [], [], false]
 
     # One edge straight to the merge, with no node for the abstract method.
-    assert [[1, merge, "no implementation in the map"]] =
-             Enum.filter(a["edges"], &match?([1, _, _], &1))
+    assert [[1, merge, "no implementation in the map", "no implementation"]] =
+             Enum.filter(a["edges"], &match?([1 | _], &1))
 
     assert ["merge" | _] = Enum.at(a["nodes"], merge)
     refute Enum.any?(a["nodes"], &match?(["internal" | _], &1))
@@ -420,7 +473,7 @@ defmodule SdmWebmap.ActivityTest do
 
     a = Activity.build(method(flow), env(), 10)
     texts = for [_, _, text, _, ins, outs, extra] <- a["nodes"], do: {text, ins, outs, extra}
-    assert {nil, [], [], [["…"], [], [["…", nil, []]], []]} in texts
+    assert {nil, [], [], [["…"], [], [["…", nil, [], "unresolved"]], []]} in texts
 
     assert {nil, [], [], [["…", "Tool.use()"], [], [["…", nil, []], ["Tool.use()", nil, []]], []]} in texts
 

@@ -884,7 +884,29 @@ test.describe("behaviours dispatch", () => {
     expect(words).toContain("[MailNotifier]");
     expect(words).toContain("[LogNotifier]");
     expect(words).toContain("Auditor.audit()");
-    expect(words).toContain("[no implementation in the map]");
+    expect(words).toContain("⊣ no implementation in the map");
+    expect(errors).toEqual([]);
+  });
+
+  test("marks where the map ends in the activity and says why", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box + " > g.activity > rect.act-frame");
+    await shot(page, "behaviours", "dead-end-activity");
+    await expectClean(page, "activity of POST /import");
+    const words = await texts(page, box + " > g.activity > text.act-ends");
+    expect(words).toEqual(["⊣ no implementation in the map", "⊣ not in the map"]);
+    // The call where the map ends is hatched; libraries and the JDK are not.
+    const ends = page.locator(box + " > g.activity > rect.act-node.ends");
+    await expect(ends).toHaveCount(1);
+    expect(await ends.evaluate((r) => getComputedStyle(r).fill)).toContain("p-ends");
+    // A click names the call and why the map ends there.
+    const r = await ends.boundingBox();
+    await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    await settle(page);
+    await expect(page.locator("#uml-panel h3.ends")).toHaveText("⊣ End of the map");
+    await expect(page.locator("#uml-panel p.ends-detail")).toContainText("Listener.accept()");
+    await shot(page, "behaviours", "dead-end-panel");
     expect(errors).toEqual([]);
   });
 });

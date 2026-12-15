@@ -68,6 +68,15 @@ defmodule SdmWebmap.Activity do
   Names of classes that the output hides (see `root/1`) stay out: such a
   call or creation is an internal step named "…", such a field no node.
 
+  Where a call of code of the application (a class in one of the map's
+  own packages) opens nothing and is no boundary, the map ends there, and
+  the call says why: `unresolved` (the method is not in the map, such as
+  one declared in a library type), `no code` (it has no control flow,
+  such as an abstract or native method) or `not opened` (the page has no
+  activity for it). So does a lambda whose body does not open, and the
+  branch of a dispatched call that nothing in the map implements. Calls
+  of libraries and the JDK end the map as expected and say nothing.
+
   The result is a JSON-compatible map:
 
     * `nodes`: `[kind, line, text, target, inputs, outputs, extra]` each,
@@ -79,17 +88,22 @@ defmodule SdmWebmap.Activity do
       `inputs` and `outputs` the object nodes of the node; `extra` for an
       `internal` or `prepare` step `[calls, reaches, steps, effects]` (for
       a `prepare` step, `calls` names only those that prepare no message)
-      with `steps` its calls in order as `[label, ref, effects]` and `effects` those of all of them, for
+      with `steps` its calls in order as `[label, ref, effects]`, with
+      why the map ends there as a fourth field if it does, and
+      `effects` those of all of them, for
       an `action` `[file, effects]` with the file (`uml/f/<file>.js`) that
       holds the activity of its method or `nil`, for a `lambda`
-      `[ref, effects]`, for a decision whether its condition is computed,
+      `[ref, effects]`, with why the map ends there as a third field if
+      it does, for a decision whether its condition is computed,
       for an `object` node `"in"` or `"out"`, otherwise `nil`; a `ref`
       names the activity a call opens: its key in the same file, `[file,
       key]` in the file of a class (`uml/c/…`), or `nil`; `effects` are
       `[name, technology, shape, direction, deep]` each (see `effect()`),
       `deep` 1 for those further in, the direct ones first, then each
       sorted; at most six, then the number of all if there are more
-    * `edges`: `[from, to, guard]`, sorted
+    * `edges`: `[from, to, guard]`, sorted; the branch of a dispatched
+      call that nothing implements has `"no implementation"` as a fourth
+      field
     * `regions`: `[nodes, handler, exception]`: the protected nodes, the
       node where the handler starts and the simple names of the exceptions
       caught there, sorted and joined by ` | ` (`any` for a `finally`); one
@@ -149,6 +163,11 @@ defmodule SdmWebmap.Activity do
   @reach_depth 4
   # What stands for the name of something that the output hides.
   @hidden "…"
+
+  # The guard of the branch of a dispatched call that nothing in the map
+  # implements.
+  @no_implementation "no implementation in the map"
+
   # At most this many names of what an internal step calls and reaches.
   @max_names 8
   # At most this many effects of a call, then their number.
@@ -539,8 +558,8 @@ defmodule SdmWebmap.Activity do
       "nodes" => Enum.map(kept, &node_json(&1, graph, env)),
       "edges" =>
         graph.edges
-        |> Enum.map(fn {f, t, g} -> [index[f], index[t], g] end)
-        |> Enum.sort_by(fn [f, t, g] -> {f, t, g || ""} end),
+        |> Enum.map(&edge_json(&1, index))
+        |> Enum.sort_by(fn [f, t, g | _] -> {f, t, g || ""} end),
       "regions" => regions(Map.get(flow, "regions", []), at, env),
       "params" => attributes |> Map.get("parameters", []) |> params(),
       "result" => result(Map.get(attributes, "returns")),
@@ -549,6 +568,13 @@ defmodule SdmWebmap.Activity do
 
     {activity, helpers(kept, graph)}
   end
+
+  # An edge; the branch of a dispatched call that nothing in the map
+  # implements ends the map there (see `dispatch/6`).
+  defp edge_json({f, t, @no_implementation}, index),
+    do: [index[f], index[t], @no_implementation, "no implementation"]
+
+  defp edge_json({f, t, g}, index), do: [index[f], index[t], g]
 
   # The helpers and methods of classes that are no beans that the kept
   # nodes call, sorted.
@@ -560,9 +586,9 @@ defmodule SdmWebmap.Activity do
   end
 
   defp called({:fold, _, _, _, steps, _prepared}),
-    do: for({_label, h, _effects} <- steps, h != nil, do: h)
+    do: for({_label, h, _effects, _end} <- steps, h != nil, do: h)
 
-  defp called({:lambda, _, h, _effects}) when h != nil, do: [h]
+  defp called({:lambda, _, h, _effects, _end}) when h != nil, do: [h]
   defp called(_node), do: []
 
   defp guard(%{"guard" => g}) when is_binary(g), do: g
@@ -641,8 +667,17 @@ defmodule SdmWebmap.Activity do
     String.contains?(key, "#lambda$") or (body != nil and synthetic?(body))
   end
 
-  defp lambda(line, body, env, own),
-    do: {:lambda, line, lambda_body(body, env, own), leaving(body, env)}
+  defp lambda(line, body, env, own) do
+    helper = lambda_body(body, env, own)
+    ends = if helper == nil, do: lambda_end(body)
+    {:lambda, line, helper, leaving(body, env), ends}
+  end
+
+  # Why a lambda body of the application does not open.
+  defp lambda_end(nil), do: "unresolved"
+
+  defp lambda_end(%SdmSdk.Element{attributes: attributes}),
+    do: if(is_map(Map.get(attributes, "control_flow")), do: "not opened", else: "no code")
 
   # The body of a lambda in a class of bean `own` or in a class that is
   # no bean, if it has a control flow: it opens even where it leaves the
@@ -661,14 +696,15 @@ defmodule SdmWebmap.Activity do
   defp synthetic?(%SdmSdk.Element{attributes: attributes}),
     do: "synthetic" in Map.get(attributes, "access", [])
 
-  # An internal step of one call.
-  defp fold(line, label, reaches \\ [], helper \\ nil, effects \\ {0, 0}),
-    do: {:fold, line, [label], reaches, [{label, helper, effects}], []}
+  # An internal step of one call, with why the map ends there, if it does
+  # (see `ending/4`).
+  defp fold(line, label, reaches \\ [], helper \\ nil, effects \\ {0, 0}, ends \\ nil),
+    do: {:fold, line, [label], reaches, [{label, helper, effects, ends}], []}
 
   # An internal step of one call that prepares a message: its label is
   # among the step's calls, not among its names.
   defp prepare(line, label, prepared),
-    do: {:fold, line, [], [], [{label, nil, {0, 0}}], [prepared]}
+    do: {:fold, line, [], [], [{label, nil, {0, 0}, nil}], [prepared]}
 
   # What a call of `target` opens, if it has a control flow and is no
   # boundary: a helper of bean `own` (a method of its class that is no
@@ -690,6 +726,32 @@ defmodule SdmWebmap.Activity do
 
   defp helper_of_bean(target, env),
     do: if(not MapSet.member?(env.behaviours, target.id), do: target)
+
+  # Why the map ends at a call of code of the application (a class in one
+  # of the map's own packages, see `root/1`) that opens nothing and is no
+  # boundary: `unresolved` if the method is not in the map (such as one
+  # declared in a library type), `no code` if it has no control flow (an
+  # abstract or native method), `not opened` if the page has no activity
+  # for it. Nil where the call opens, where it is a boundary, and for
+  # calls of libraries and the JDK, where the map ends as expected.
+  defp ending(target, key, helper, env) do
+    class = owner_key(target, env) || key |> String.split("#", parts: 2) |> hd()
+
+    cond do
+      helper != nil or not own_code?(class, env) -> nil
+      target == nil -> "unresolved"
+      boundary?(target, env) -> nil
+      not is_map(Map.get(target.attributes, "control_flow")) -> "no code"
+      true -> "not opened"
+    end
+  end
+
+  # Whether a class lies in one of the map's own packages, by the root of
+  # its package (so also for a package of one name).
+  defp own_code?(class, env) do
+    package = class |> String.split(".") |> Enum.drop(-1) |> Enum.join(".")
+    package != "" and MapSet.member?(env.roots, root(package))
+  end
 
   defp line(%{"line" => l}) when is_integer(l), do: l
   defp line(_node), do: nil
@@ -735,12 +797,15 @@ defmodule SdmWebmap.Activity do
   defp call(target, key, line, env, own) do
     case target && env.numbers[target.id] do
       nil ->
+        helper = helper(target, env, own)
+
         fold(
           line,
           call_label(key, target, env),
           [],
-          helper(target, env, own),
-          leaving(target, env)
+          helper,
+          leaving(target, env),
+          ending(target, key, helper, env)
         )
 
       n ->
@@ -763,7 +828,7 @@ defmodule SdmWebmap.Activity do
 
       _ ->
         if "abstract" in Map.get(target.attributes, "access", []),
-          do: {:dispatch, line, label, [{"no implementation in the map", nil}]},
+          do: {:dispatch, line, label, [{@no_implementation, nil}]},
           else: call(target, key, line, env, own)
     end
   end
@@ -783,21 +848,27 @@ defmodule SdmWebmap.Activity do
         {:action, line, target.name, n, leaving(target, env)}
 
       bean != nil ->
+        helper = helper(target, env, own)
+
         fold(
           line,
           target.name,
           reached(target.id, env, own),
-          helper(target, env, own),
-          leaving(target, env)
+          helper,
+          leaving(target, env),
+          ending(target, target.key, helper, env)
         )
 
       true ->
+        helper = helper(target, env, own)
+
         fold(
           line,
           call_label(target.key, target, env),
           [],
-          helper(target, env, own),
-          leaving(target, env)
+          helper,
+          leaving(target, env),
+          ending(target, target.key, helper, env)
         )
     end
   end
@@ -1202,8 +1273,16 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  defp calling_json({:lambda, line, helper, effects}, ins, outs, env),
-    do: ["lambda", line, nil, nil, ins, outs, [ref(helper, env), effects_json(effects, env)]]
+  defp calling_json({:lambda, line, helper, effects, ends}, ins, outs, env),
+    do: [
+      "lambda",
+      line,
+      nil,
+      nil,
+      ins,
+      outs,
+      [ref(helper, env), effects_json(effects, env) | end_json(ends)]
+    ]
 
   defp calling_json({:fold, line, calls, reaches, steps, []}, ins, outs, env),
     do: ["internal", line, nil, nil, ins, outs, internal(calls, reaches, steps, env)]
@@ -1219,14 +1298,19 @@ defmodule SdmWebmap.Activity do
       calls |> Enum.uniq() |> Enum.take(@max_names),
       reaches |> Enum.uniq() |> Enum.sort() |> Enum.take(@max_names),
       for(
-        {label, helper, effects} <- steps,
-        do: [label, ref(helper, env), effects_json(effects, env)]
+        {label, helper, effects, ends} <- steps,
+        do: [label, ref(helper, env), effects_json(effects, env) | end_json(ends)]
       ),
       steps
-      |> Enum.reduce({0, 0}, fn {_, _, {d, a}}, {ds, as} -> {ds ||| d, as ||| a} end)
+      |> Enum.reduce({0, 0}, fn {_, _, {d, a}, _}, {ds, as} -> {ds ||| d, as ||| a} end)
       |> effects_json(env)
     ]
   end
+
+  # Why the map ends at a call, as the last field of its step or lambda,
+  # left out where it does not end.
+  defp end_json(nil), do: []
+  defp end_json(reason), do: [reason]
 
   # How a node names the activity it opens: by its key in the same file,
   # or as `[file, key]` in the file of a class.

@@ -166,6 +166,12 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.act-effect-tech, #uml-deep text.act-effect-tech { fill: #0e7490; }
 /* Inside a node: the calls of an internal step, and a recursive call. */
 #uml .act-node.kind-step, #uml-deep .act-node.kind-step { fill: #fff; stroke: #8c959f; }
+/* A call where the map ends: hatched, with "⊣" and the reason in red. */
+#uml .hatch-ground { fill: #f6f8fa; }
+#uml .hatch-line { stroke: #d0d7de; stroke-width: 3; }
+#uml .act-node.ends, #uml-deep .act-node.ends { fill: url(#p-ends); stroke: #8c959f; stroke-dasharray: 4 3; }
+#uml text.act-ends, #uml-deep text.act-ends { fill: #b42318; font-style: italic; }
+.panel h3.ends { color: #b42318; }
 #uml .act-node.kind-step.helper, #uml-deep .act-node.kind-step.helper { stroke: #57606a; }
 #uml text.act-recursive, #uml-deep text.act-recursive { fill: #59636e; font-weight: 700; }
 #uml text.act-tag, #uml-deep text.act-tag { fill: #59636e; }

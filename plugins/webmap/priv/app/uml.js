@@ -387,6 +387,10 @@
     // Arrow of an effect outside the application.
     var ext = el("marker", { id: "m-ext", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 10, markerHeight: 10, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-ext" }, ext);
+    // Hatching of a call where the map ends (see "Where the map ends").
+    var hatch = el("pattern", { id: "p-ends", width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, d);
+    el("rect", { width: 8, height: 8, "class": "hatch-ground" }, hatch);
+    el("line", { x1: 0, y1: 0, x2: 0, y2: 8, "class": "hatch-line" }, hatch);
     var nest = el("marker", { id: "m-nest", viewBox: "0 0 14 14", refX: 14, refY: 7, markerWidth: 14, markerHeight: 14, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("circle", { cx: 7, cy: 7, r: 6, "class": "marker-hollow" }, nest);
     el("path", { d: "M1,7 H13 M7,1 V13", "class": "marker-open" }, nest);
@@ -1357,8 +1361,55 @@
   // A text cut to `cols` columns, with an ellipsis.
   function columns(text, cols) { return text.length > cols ? text.slice(0, cols - 1) + "…" : text; }
 
+  // ---- Where the map ends ----
+
+  // A call of code of the application that opens nothing and is no
+  // boundary says why the map ends there: as the fourth field of a step,
+  // the third of a lambda's extra, the fourth of an edge (the branch of a
+  // dispatched call that nothing implements). It is drawn hatched, with
+  // "⊣" and the reason in a line of its own; libraries and the JDK, where
+  // the map ends as expected, say nothing.
+  var END_TEXT = {
+    "unresolved": "⊣ not in the map",
+    "no code": "⊣ no code in the map",
+    "not opened": "⊣ not followed",
+    "no implementation": "⊣ no implementation in the map"
+  };
+  var END_DETAIL = {
+    "unresolved": "The map does not hold the called method, for example because a library type declares it, so it cannot follow the call.",
+    "no code": "The called method has no code in the map (it is abstract or native), so there is nothing to follow.",
+    "not opened": "The map holds the code of the called method, but has no activity for it here.",
+    "no implementation": "Nothing in the map implements the called method."
+  };
+  function endText(reason) { return END_TEXT[reason] || "⊣ " + reason; }
+
+  // Why the map ends at each call of a node that ends it.
+  function nodeEnds(nd) {
+    var x = nd[6];
+    if ((nd[0] === "internal" || nd[0] === "prepare") && x && x[2]) {
+      return x[2].map(function (st) { return st[3]; }).filter(has);
+    }
+    if (nd[0] === "lambda" && x && has(x[2])) return [x[2]];
+    return [];
+  }
+
+  // The line of a node that ends the map: the reason, if it is its only
+  // call, otherwise how many of its calls end it.
+  function endLine(nd) {
+    var ends = nodeEnds(nd);
+    if (!ends.length) return null;
+    var calls = nd[0] === "lambda" ? 1 : nd[6][2].length;
+    if (calls === 1) return endText(ends[0]);
+    return "⊣ " + ends.length + (ends.length === 1 ? " call ends" : " calls end") + " the map";
+  }
+
   // The lines of text of a node.
   function nodeLines(nd) {
+    var lines = nodeText(nd), end = endLine(nd);
+    return end ? lines.concat([end]) : lines;
+  }
+
+  function nodeText(nd) {
     switch (nd[0]) {
       case "create": case "object": case "step": return [nd[2] || ""];
       case "action": return [nd[2] || ""];
@@ -1836,7 +1887,7 @@
       var chain = chains[q];
       if (!chain) return;
       var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]], "e" + q) : chainRoute(chain, cx0 + xs[chain[0]], bottom(chain[0]), 0.5);
-      lay.edges.push({ pts: pts, guard: e[2] });
+      lay.edges.push({ pts: pts, guard: e[2], ends: e[3] });
     });
 
     // A protected region: dashed outlines round its nodes, wider round the
@@ -2078,7 +2129,8 @@
         // Beside the last piece, just above the node it leads to.
         flowNodes++;
         var end = e.pts[e.pts.length - 1];
-        flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
+        if (has(e.ends)) flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard act-ends" }, g, endText(e.ends), ACTIVITY_GUARD_COLS);
+        else flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
       }
     });
     lay.nodes.forEach(function (nn, i) {
@@ -2141,12 +2193,12 @@
       }
       return;
     }
-    var cls = kind === "object" ? "act-object" : "act-node kind-" + kind;
+    var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (nodeEnds(nd).length ? " ends" : "");
     el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }, g).__pick = pick;
     var lines = nodeLines(nd);
     if (showText) {
       lines.forEach(function (l, q) {
-        flowText({ x: x, y: y - (lines.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (q ? (l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS).__pick = pick;
+        flowText({ x: x, y: y - (lines.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (q ? (l.charAt(0) === "⊣" ? " act-ends" : l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS).__pick = pick;
       });
     }
     // A call behaviour action has the rake.
@@ -2343,13 +2395,17 @@
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
     var gap = 3 * cw, widths = [], w = 0;
     steps.forEach(function (st) {
-      var cols = Math.max(st[0].length, stepLeaves(st).length);
+      var cols = Math.max(st[0].length, stepSecond(st).length);
       var sw = (Math.min(ACTIVITY_COLS, cols) + 2) * cw + 2 * p;
       widths.push(sw);
       w += sw;
     });
     return { widths: widths, gap: gap, size: [w + gap * (steps.length - 1), 2 * lh] };
   }
+
+  // The second line of a call of an internal step: why the map ends there,
+  // if it does, else the contracts by which it leaves.
+  function stepSecond(st) { return has(st[3]) ? endText(st[3]) : stepLeaves(st); }
 
   // The contracts by which a call of an internal step leaves, as a line.
   // "→" for its own effects, "⇣" for those further in, and how many more.
@@ -2389,15 +2445,16 @@
         var area = openArea(nn);
         var open = showText && has(st[1]) && bigEnough(area, k) ? activityOpening(refFile(inner.h, st[1]), refKey(st[1]), st[0], area, sub) : null;
         var big = X <= view.x && wy <= view.y && X + sw * k >= view.x + view.w && wy + h * k >= view.y + view.h;
-        if (!big) el("rect", { x: x, y: 0, width: sw, height: h, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + mark(sub.pick) }, sg).__pick = sub.pick;
+        if (has(st[3]) && sub.pick) sub.pick.ends = [{ label: st[0], reason: st[3] }];
+        if (!big) el("rect", { x: x, y: 0, width: sw, height: h, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }, sg).__pick = sub.pick;
         if (q > 0) el("line", { x1: x - gap + 2, y1: h / 2, x2: x - 2, y2: h / 2, "class": "act-edge", "marker-end": "url(#m-flow)" }, sg);
         if (open) {
           if (!big) drawTag(["step", null, st[0]], nn, sg).__pick = sub.pick;
           open();
         } else if (showText) {
-          var two = stepLeaves(st);
+          var two = stepSecond(st);
           flowText({ x: x + sw / 2, y: two ? lh * 0.85 : lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, sg, st[0], ACTIVITY_COLS).__pick = sub.pick;
-          if (two) flowText({ x: x + sw / 2, y: lh * 1.75, "class": "line act-text act-leaves", "text-anchor": "middle" }, sg, two, ACTIVITY_COLS).__pick = sub.pick;
+          if (two) flowText({ x: x + sw / 2, y: lh * 1.75, "class": "line act-text " + (has(st[3]) ? "act-ends" : "act-leaves"), "text-anchor": "middle" }, sg, two, ACTIVITY_COLS).__pick = sub.pick;
         }
       }
       x += sw + gap;
@@ -2451,6 +2508,22 @@
   // What a node of an activity picks: an action the method it calls, a
   // lambda its body, any other node the activity's method.
   function nodePick(nd, node, owner) {
+    var p = nodePickOf(nd, node, owner), ends = endsOf(nd);
+    if (p && ends.length) p.ends = ends;
+    return p;
+  }
+
+  // The calls of a node that end the map, as [{ label, reason }].
+  function endsOf(nd) {
+    var x = nd[6];
+    if (nd[0] === "lambda") return x && has(x[2]) ? [{ label: "λ", reason: x[2] }] : [];
+    if ((nd[0] === "internal" || nd[0] === "prepare") && x && x[2]) {
+      return x[2].filter(function (st) { return has(st[3]); }).map(function (st) { return { label: st[0], reason: st[3] }; });
+    }
+    return [];
+  }
+
+  function nodePickOf(nd, node, owner) {
     var kind = nd[0], extra = nd[6];
     if (kind === "action" && has(nd[3])) return pickOf(node, nd[3], "jump");
     if (kind === "lambda") {
@@ -2472,8 +2545,13 @@
     return pickOf(null, t.type === "activity" ? keyElement(t.m) : ownerOf(t.chain), null);
   }
 
+  // Why the map ends at the node last picked, if it does: { node, label,
+  // reason }, shown in the panel while that node is selected.
+  var endNote = null;
+
   // Selects a picked element; on a double click, also goes where it says.
   function choose(p, zoom) {
+    endNote = p.ends && has(p.node) ? { node: p.node, ends: p.ends } : null;
     if (p.box) select({ h: p.box.h, element: p.element, member: p.element, path: p.path }, p.node);
     else selectElement(p.element, p.node);
     if (!zoom) return;
@@ -3119,6 +3197,13 @@
       html += '<div class="key">' + escapeHtml(e.key) + "</div>";
     } else {
       html += "<h2>" + escapeHtml(kept.name || "") + "</h2>";
+    }
+
+    if (endNote && endNote.node === picked) {
+      html += '<h3 class="ends">⊣ End of the map</h3>' + endNote.ends.map(function (en) {
+        return '<p class="ends-detail"><code>' + escapeHtml(en.label) + "</code>: " +
+          escapeHtml(END_DETAIL[en.reason] || en.reason) + "</p>";
+      }).join("");
     }
 
     var crumbs = selected.path.slice(0, has(selected.member) ? selected.path.length : -1);

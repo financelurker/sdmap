@@ -295,6 +295,9 @@ defmodule SdmWebmap.BrowserFixturesTest do
     # which nothing in the map implements: dispatched calls.
     notifier = fixture_interface(package, "Notifier")
     auditor = fixture_interface(package, "Auditor")
+    # Listener extends a library interface, which declares the accept()
+    # that importAll() calls: the map does not hold that method.
+    listener = fixture_interface(package, "Listener")
     mail = fixture_class(package, "MailNotifier", [])
     log = fixture_class(package, "LogNotifier", [])
     notifier_beans = for c <- [mail, log], do: {fixture_bean(artifact, c, "component"), c}
@@ -345,7 +348,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
       [artifact, package, endpoint, table, topic, import, helper, lambda, handler] ++
         [clinic, owners, pets, settings, owner, controller, audit_class, audit_log, audit_send] ++
         Enum.map(beans_of, &elem(&1, 0)) ++
-        [notifier, auditor, mail, log, notify, audit, mail_notify, log_notify] ++
+        [notifier, auditor, listener, mail, log, notify, audit, mail_notify, log_notify] ++
         Enum.map(notifier_beans, &elem(&1, 0)) ++
         ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
 
@@ -478,7 +481,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
   # The flow of the helper check(): a branch that queries the owners or
   # calls a lambda, then check() again.
   # The flow of importAll(): the service, then the notifiers and the
-  # auditor through their interfaces.
+  # auditor through their interfaces, then a method that the map does not
+  # hold (declared in a library type), where the map ends.
   defp handler_flow do
     flow([
       %{"kind" => "call", "method" => "com.clinic.ClinicService#importOwners()", "line" => 50},
@@ -493,6 +497,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
         "method" => "com.clinic.Auditor#audit()",
         "dispatch" => true,
         "line" => 52
+      },
+      %{
+        "kind" => "call",
+        "method" => "com.clinic.Listener#accept(Ljava/lang/Object;)V",
+        "line" => 53
       }
     ])
   end

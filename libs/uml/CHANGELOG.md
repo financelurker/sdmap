@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `SdmUml.Sequence.implementations/2` (and so `dispatches/2`) lists, in
+  place of a bridge method (such as the `handle(Object)` that javac adds
+  to a class implementing `Handler<String>`), the method it calls and the
+  methods that override that one. A dispatched call through a generic
+  interface no longer ends at the synthetic bridge.
+
 ### Changed
 
 - Sequence diagrams follow a call marked `dispatch: true` of an extension

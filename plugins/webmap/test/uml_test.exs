@@ -636,7 +636,7 @@ defmodule SdmWebmap.UmlTest do
                nil,
                [],
                [],
-               [["helper()"], ["B"], [["helper()", nil, []]], []]
+               [["helper()"], ["B"], [["helper()", nil, [], "no code"]], []]
              ],
              ["action", 6, "B.x()", number.(x), [], [], [nil, []]],
              ["object", nil, "f : int", nil, [], [], "in"],

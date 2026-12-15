@@ -47,7 +47,9 @@ defmodule SdmJar.Analyzer do
   and the method it resolves to can be overridden (see
   `SdmJavaArchive.Hierarchy.overridable?/2`). A call that resolves to
   several equally specific default methods, which javac never produces, is
-  reported as a warning and gets no link.
+  reported as a warning and gets no link. In the control flow, each call
+  of a method, a method reference included, is `dispatch: true` where the
+  `calls` link to that method is.
 
   An EAR is an archive with `META-INF/application.xml` or with a `.war`
   at its top level and no classes of its own at `BOOT-INF/classes/` or
@@ -722,7 +724,9 @@ defmodule SdmJar.Analyzer do
   end
 
   # The control flow with each call naming the method it resolves to, as
-  # its calls link does, and `dispatch: true` where that link has it.
+  # its calls link does, and `dispatch: true` where that link has it: also
+  # for a method reference, which stands for a call of the method it
+  # names. A lambda body is never overridable, so it never has it.
   defp resolve_flow(%{"nodes" => nodes} = flow, resolved, calls) do
     dispatched = for {{target, true}, _rank} <- calls, into: MapSet.new(), do: method_key(target)
     %{flow | "nodes" => Enum.map(nodes, &resolve_node(&1, resolved, dispatched))}
@@ -742,7 +746,7 @@ defmodule SdmJar.Analyzer do
 
     node = Map.put(node, "method", target)
 
-    if not Map.has_key?(node, "lambda") and MapSet.member?(dispatched, target),
+    if MapSet.member?(dispatched, target),
       do: Map.put(node, "dispatch", true),
       else: node
   end
