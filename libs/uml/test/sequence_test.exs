@@ -298,6 +298,30 @@ defmodule SdmUml.SequenceTest do
              [{"GET /a", "a()"}, {"GET /stock", "get()"}, {"orders", "on()"}]
   end
 
+  test "the public Java API is an entry point only where the map exposes nothing else" do
+    {elements, links} = across()
+    s = Enum.find(elements, &(&1.name == "S"))
+    get = Enum.find(elements, &(&1.name == "get()"))
+    address = SdmSpec.Contract.java_address("q.S", "get", "()V")
+
+    api =
+      Element.new("operation", "inv", SdmSpec.Contract.key("java", "g:a", address),
+        name: "S.get()",
+        parent: s.id,
+        attributes: %{"contract" => SdmSpec.Contract.attribute("call", "java", "g:a", address)}
+      )
+
+    elements = [api | elements]
+    links = [Link.new("exposes", get.id, api.id) | links]
+
+    assert Enum.map(Sequence.entry_points(elements, links), & &1.element.name) ==
+             ["GET /a", "GET /stock", "orders"]
+
+    # A library: only its API.
+    library = Enum.filter(elements, &(&1.type in ["class", "method"] or &1.id == api.id))
+    assert [%{element: ^api, method: ^get}] = Sequence.entry_points(library, links)
+  end
+
   test "stops at the maximum number of messages and says so" do
     {elements, links} = small()
     a = Enum.find(elements, &(&1.name == "a()"))

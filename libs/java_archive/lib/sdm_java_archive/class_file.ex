@@ -9,7 +9,8 @@ defmodule SdmJavaArchive.ClassFile do
   interfaces, fields, methods, annotations (visible and invisible, including
   parameter annotations), the methods each method calls (including lambda
   bodies reached through `invokedynamic`), the string constants each method
-  loads, and the classes the class refers to.
+  loads, the classes the class refers to, and, for a `module-info.class`,
+  its module descriptor (`t:module_info/0`; `nil` for other classes).
 
   A method's `calls` are sorted and without duplicates; `call_order` holds
   the same calls in the order of their first occurrence in the bytecode.
@@ -100,6 +101,18 @@ defmodule SdmJavaArchive.ClassFile do
           annotations: [annotation()]
         }
 
+  @typedoc """
+  The module descriptor of a `module-info.class` (its `Module` attribute):
+  the module's name, the packages it exports (dotted, each with the
+  modules it exports them to, empty for all) and the modules it requires,
+  in the order of the class file.
+  """
+  @type module_info :: %{
+          name: String.t(),
+          exports: [%{package: String.t(), to: [String.t()]}],
+          requires: [String.t()]
+        }
+
   @typedoc "A parsed class. Class names are dotted, such as `java.lang.String`."
   @type t :: %{
           name: String.t(),
@@ -113,7 +126,8 @@ defmodule SdmJavaArchive.ClassFile do
           annotations: [annotation()],
           fields: [field()],
           methods: [method()],
-          references: [String.t()]
+          references: [String.t()],
+          module: module_info() | nil
         }
 
   @class_flags [
@@ -310,7 +324,8 @@ defmodule SdmJavaArchive.ClassFile do
   defp constant(16, <<_::16, rest::binary>>), do: {:method_type, 1, rest}
   defp constant(17, <<_::16, _::16, rest::binary>>), do: {:dynamic, 1, rest}
   defp constant(18, <<bsm::16, _nt::16, rest::binary>>), do: {{:invokedynamic, bsm}, 1, rest}
-  defp constant(t, <<_::16, rest::binary>>) when t in [19, 20], do: {:module, 1, rest}
+  defp constant(19, <<n::16, rest::binary>>), do: {{:module, n}, 1, rest}
+  defp constant(20, <<n::16, rest::binary>>), do: {{:package, n}, 1, rest}
   defp constant(_tag, _rest), do: fail(:invalid_constant)
 
   defp utf8(pool, i) do
@@ -368,8 +383,58 @@ defmodule SdmJavaArchive.ClassFile do
       annotations: annotations_attr(attrs, pool),
       fields: fields,
       methods: methods,
-      references: references(pool, name, fields, methods)
+      references: references(pool, name, fields, methods),
+      module: module_attr(attrs, pool)
     }
+  end
+
+  # The Module attribute (JVM specification 4.7.25) of a module-info.class.
+  # Opens, uses and provides are not read.
+  defp module_attr(attrs, pool) do
+    case Map.fetch(attrs, "Module") do
+      {:ok, <<name::16, _flags::16, _version::16, rcount::16, rest::binary>>} ->
+        {requires, rest} = module_requires(rest, rcount, pool, [])
+        <<ecount::16, rest::binary>> = rest
+        exports = module_exports(rest, ecount, pool, [])
+        %{name: module_ref(pool, name), exports: exports, requires: requires}
+
+      {:ok, _} ->
+        fail(:invalid_module_attribute)
+
+      :error ->
+        nil
+    end
+  end
+
+  defp module_requires(rest, 0, _pool, acc), do: {Enum.reverse(acc), rest}
+
+  defp module_requires(<<m::16, _flags::16, _version::16, rest::binary>>, n, pool, acc),
+    do: module_requires(rest, n - 1, pool, [module_ref(pool, m) | acc])
+
+  defp module_exports(_rest, 0, _pool, acc), do: Enum.reverse(acc)
+
+  defp module_exports(
+         <<p::16, _flags::16, tcount::16, to::binary-size(tcount * 2), rest::binary>>,
+         n,
+         pool,
+         acc
+       ) do
+    entry = %{package: package_ref(pool, p), to: for(<<m::16 <- to>>, do: module_ref(pool, m))}
+    module_exports(rest, n - 1, pool, [entry | acc])
+  end
+
+  defp module_ref(pool, i) do
+    case Map.fetch(pool, i) do
+      {:ok, {:module, n}} -> utf8(pool, n)
+      _ -> fail(:invalid_constant_reference)
+    end
+  end
+
+  defp package_ref(pool, i) do
+    case Map.fetch(pool, i) do
+      {:ok, {:package, n}} -> pool |> utf8(n) |> String.replace("/", ".")
+      _ -> fail(:invalid_constant_reference)
+    end
   end
 
   defp kind(access, super, attrs) do

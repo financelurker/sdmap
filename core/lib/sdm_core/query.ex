@@ -54,7 +54,7 @@ defmodule SdmCore.Query do
           links_in: %{String.t() => pos_integer()}
         }
 
-  @doc "The element types that `entries/3` lists."
+  @doc "The element types that `entries/5` lists."
   @spec entry_types() :: [String.t()]
   def entry_types, do: @entry_types
 
@@ -340,18 +340,55 @@ defmodule SdmCore.Query do
   on or sends to, and the triggers that start it (such as schedules), each
   with the methods that realize it (sorted by key and id).
   Entries are sorted by type, key and id. `types` keeps only these types.
-  """
-  @spec entries(map_data(), [Link.t()], [String.t()], pos_integer()) ::
-          page(%{element: Element.t(), methods: [Element.t()]})
-  def entries(elements, links, types, limit) when is_list(elements),
-    do: Scan.entries(elements, links, types, limit)
 
-  def entries(%Index{} = index, _links, types, limit) do
-    index
-    |> Index.entries()
-    |> Enum.filter(&(types == [] or &1.element.type in types))
+  By default, only the map's **exposed** contracts are listed (see the
+  technology `java` and `SdmSpec.Contract.exposed/2`): the public Java API
+  (`java` contracts) is left out unless the map has no other contracts,
+  as a library has none; the result then has `fallback: true`. Options:
+
+    * `technologies`: only contracts of these technologies, `java`
+      included if named; no fallback then
+    * `exported`: only `java` contracts whose package the module exports
+      (attribute `exported`); other technologies are kept
+  """
+  @spec entries(map_data(), [Link.t()], [String.t()], pos_integer(), keyword()) ::
+          %{
+            items: [%{element: Element.t(), methods: [Element.t()]}],
+            total: non_neg_integer(),
+            fallback: boolean()
+          }
+  def entries(data, links, types, limit, opts \\ []) do
+    all =
+      case data do
+        elements when is_list(elements) -> Scan.entries(elements, links)
+        %Index{} = index -> Index.entries(index)
+      end
+
+    {chosen, fallback} =
+      case Keyword.get(opts, :technologies, []) do
+        [] ->
+          exposed = SdmSpec.Contract.exposed(all, &technology(&1.element))
+          {exposed, exposed != [] and Enum.all?(exposed, &(technology(&1.element) == "java"))}
+
+        techs ->
+          {Enum.filter(all, &(technology(&1.element) in techs)), false}
+      end
+
+    exported_only? = Keyword.get(opts, :exported, false)
+
+    chosen
+    |> Enum.filter(
+      &((types == [] or &1.element.type in types) and
+          (not exported_only? or exported?(&1.element)))
+    )
     |> page(limit)
+    |> Map.put(:fallback, fallback)
   end
+
+  defp technology(element), do: get_in(element.attributes, ["contract", "technology"])
+
+  defp exported?(element),
+    do: technology(element) != "java" or get_in(element.attributes, ["java", "exported"]) == true
 
   defp sort(elements), do: Enum.sort_by(elements, &{&1.key, &1.id})
 

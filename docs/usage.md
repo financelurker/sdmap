@@ -108,9 +108,16 @@ example for coding agents:
 
 ```sh
 sdm query entries
+sdm query entries --technology java
 sdm query find Owner
 sdm query links "GET /owners/{id}" --direction in --depth 2
 ```
+
+`entries` lists what the map exposes: HTTP endpoints, channels, jobs. The
+public Java API (public and protected methods of public classes) is listed
+only for a map that exposes none of these, as a library, or when asked for
+with `--technology java`; `--exported` keeps the packages that the
+module descriptor exports.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it

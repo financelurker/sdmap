@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.ClassFile` reads the module descriptor of a
+  `module-info.class` (`module`: name, exports with their target modules,
+  requires).
 - `SdmJavaArchive.Hierarchy.overrides/1`: which method overrides or
   implements which, the nearest ones only, including interface methods
   that a class implements with a method it inherits.

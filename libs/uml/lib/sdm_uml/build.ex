@@ -9,7 +9,8 @@ defmodule SdmUml.Build do
 
     * **HTTP API**: an «interface» with the operations the artifact serves
       (`operation` elements with an `exposes` link) as operations, the
-      component's provided interface
+      component's provided interface; the public Java API (`java`
+      contracts) is not drawn, since the classes show their public methods
     * **Code**: a package diagram of the Java packages, nested by name,
       each a diagram of its classes (fields as attributes, methods as
       operations) and the packages below it; a path that holds nothing but
@@ -104,8 +105,9 @@ defmodule SdmUml.Build do
     kids = Map.get(children, artifact.id, [])
     of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
     base = artifact.id
-    api = Enum.filter(of.("operation"), &MapSet.member?(served, &1.id))
-    api_ids = MapSet.new(api, & &1.id)
+    {java_api, operations} = Enum.split_with(of.("operation"), &java?/1)
+    api = Enum.filter(operations, &MapSet.member?(served, &1.id))
+    api_ids = MapSet.new(api ++ java_api, & &1.id)
 
     groups =
       [
@@ -151,6 +153,8 @@ defmodule SdmUml.Build do
         |> Enum.map(&plain/1)
     }
   end
+
+  defp java?(e), do: get_in(e.attributes, ["contract", "technology"]) == "java"
 
   defp known_types,
     do:
@@ -258,13 +262,16 @@ defmodule SdmUml.Build do
 
     # Contracts realized by each method: operations it serves or requests,
     # channels it listens on or sends to, triggers that start it. Every
-    # realization link leads from the method to the contract.
+    # realization link leads from the method to the contract. The public
+    # Java API is not among them: the public operations show it.
     realized =
       SdmSpec.Contract.realization_links()
       |> Map.keys()
       |> Enum.sort()
       |> Enum.flat_map(pairs)
-      |> Enum.filter(fn {m, c} -> Map.has_key?(by_id, m) and Map.has_key?(by_id, c) end)
+      |> Enum.filter(fn {m, c} ->
+        Map.has_key?(by_id, m) and Map.has_key?(by_id, c) and not java?(by_id[c])
+      end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     %{

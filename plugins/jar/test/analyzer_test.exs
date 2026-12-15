@@ -15,6 +15,8 @@ defmodule SdmJar.AnalyzerTest do
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
   @shop Path.expand("fixtures/shop-app/shop-app.jar", __DIR__)
   @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
+  @library Path.expand("fixtures/library/library.jar", __DIR__)
+  @library_plain Path.expand("fixtures/library/library-plain.jar", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, as in a map.
@@ -53,6 +55,140 @@ defmodule SdmJar.AnalyzerTest do
 
     assert actual == File.read!(@shop_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  for {name, jar} <- [{"library", @library}, {"library-plain", @library_plain}] do
+    @tag jar: jar, golden: Path.expand("golden/#{name}.jsonl", __DIR__)
+    test "matches the golden file for #{name}.jar", %{jar: jar, golden: golden} do
+      {:ok, contribution} = Analyzer.analyze(input(File.read!(jar)))
+      actual = canonical(contribution)
+
+      if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(golden, actual)
+
+      assert actual == File.read!(golden),
+             "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+    end
+  end
+
+  # The java contracts of a contribution by address, with their attribute
+  # `java`, and the keys of the methods that expose them.
+  defp api(contribution) do
+    by_id = Map.new(contribution.elements, &{&1.id, &1})
+
+    exposers =
+      for %Link{type: "exposes"} = l <- contribution.links,
+          into: %{},
+          do: {l.to, by_id[l.from].key}
+
+    for %Element{type: "operation"} = e <- contribution.elements,
+        e.attributes["contract"]["technology"] == "java",
+        into: %{} do
+      {e.attributes["contract"]["address"], {e.attributes["java"], exposers[e.id]}}
+    end
+  end
+
+  test "emits the public API as java contracts, exposed by their methods" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@library)))
+    api = api(c)
+
+    assert api |> Map.keys() |> Enum.sort() == [
+             "org.sdm.lib.Greeter#<init>(Ljava/lang/String;)V",
+             "org.sdm.lib.Greeter#create()Lorg/sdm/lib/Greeter;",
+             "org.sdm.lib.Greeter#greet(Ljava/lang/String;)Ljava/lang/String;",
+             "org.sdm.lib.Greeter#greet(Ljava/util/List;)Ljava/lang/String;",
+             "org.sdm.lib.Greeter#hello()Ljava/lang/String;",
+             "org.sdm.lib.Greeter#prefix()Ljava/lang/String;",
+             "org.sdm.lib.Greeter$Options#<init>()V",
+             "org.sdm.lib.Greeter$Options#loud()Z",
+             "org.sdm.lib.Sealed#<init>()V",
+             "org.sdm.lib.Sealed#size()I",
+             "org.sdm.lib.Shape#area()D",
+             "org.sdm.lib.Shape#describe()Ljava/lang/String;",
+             "org.sdm.lib.Version#<init>()V",
+             "org.sdm.lib.Version#compareTo(Lorg/sdm/lib/Version;)I",
+             "org.sdm.lib.internal.Helper#<init>()V",
+             "org.sdm.lib.internal.Helper#help()Ljava/lang/String;",
+             "org.sdm.lib.spi.Plugin#start()V"
+           ]
+
+    # Each contract is exposed by the method of the same key.
+    for {address, {_java, method}} <- api, do: assert(method == address)
+
+    assert {%{"access" => "protected", "exported" => true}, _} =
+             api["org.sdm.lib.Greeter#prefix()Ljava/lang/String;"]
+
+    assert {%{"static" => true, "exported" => false}, _} =
+             api["org.sdm.lib.internal.Helper#help()Ljava/lang/String;"]
+
+    assert {%{"deprecated" => true}, _} = api["org.sdm.lib.Greeter#hello()Ljava/lang/String;"]
+    # Exported to one module only: not exported to all.
+    assert {%{"exported" => false}, _} = api["org.sdm.lib.spi.Plugin#start()V"]
+
+    op = Enum.find(c.elements, &(&1.name == "Greeter.greet(String)"))
+
+    assert op.key ==
+             "java org.sdm:library org.sdm.lib.Greeter#greet(Ljava/lang/String;)Ljava/lang/String;"
+
+    assert op.attributes["contract"]["namespace"] == "org.sdm:library"
+    assert op.layers == ["java"]
+    assert Enum.find(c.elements, &(&1.type == "artifact")).attributes["module"] == "org.sdm.lib"
+  end
+
+  test "leaves out exported without a module descriptor" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@library_plain)))
+    api = api(c)
+    assert map_size(api) == 17
+    refute Enum.any?(api, fn {_, {java, _}} -> Map.has_key?(java, "exported") end)
+    refute Map.has_key?(Enum.find(c.elements, &(&1.type == "artifact")).attributes, "module")
+  end
+
+  test "an application offers its API too" do
+    {:ok, c} = Analyzer.analyze(input(fixture()))
+
+    assert {%{"access" => "public"}, _} =
+             api(c)[
+               "org.sdm.sample.owner.OwnerService#<init>(Lorg/sdm/sample/owner/OwnerRepository;)V"
+             ]
+  end
+
+  test "reports a broken module descriptor and keeps the API without exported" do
+    jar = File.read!(@library)
+    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
+
+    files =
+      for e <- entries do
+        {:ok, content} = SdmJavaArchive.Zip.read(jar, e)
+        {e.name, if(e.name == "module-info.class", do: "broken", else: content)}
+      end
+
+    {:ok, c} = Analyzer.analyze(input(zip(files)))
+
+    assert [%{code: :skipped_entry, location: %{"entry" => "module-info.class"}}] =
+             c.diagnostics
+
+    assert map_size(api(c)) == 17
+    refute Enum.any?(api(c), fn {_, {java, _}} -> Map.has_key?(java, "exported") end)
+  end
+
+  test "takes the module descriptor of the highest version of a multi-release JAR" do
+    jar = File.read!(@library)
+    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
+
+    files =
+      Enum.flat_map(entries, fn e ->
+        {:ok, content} = SdmJavaArchive.Zip.read(jar, e)
+
+        if e.name == "module-info.class",
+          do: [
+            {"META-INF/versions/9/module-info.class", "broken"},
+            {"META-INF/versions/11/module-info.class", content}
+          ],
+          else: [{e.name, content}]
+      end)
+
+    {:ok, c} = Analyzer.analyze(input(zip(files)))
+    assert c.diagnostics == []
+    assert {%{"exported" => true}, _} = api(c)["org.sdm.lib.Sealed#size()I"]
   end
 
   # The calls links of a contribution as {from, to, attributes}, by keys.
@@ -281,6 +417,8 @@ defmodule SdmJar.AnalyzerTest do
              {"method", "org.sdm.greeting.Greeter#<init>()V"},
              {"method",
               "org.sdm.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
+             {"operation",
+              "java org.sdm:greeting-lib org.sdm.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
              {"package", "org.sdm.greeting"}
            ]
 

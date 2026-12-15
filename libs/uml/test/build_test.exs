@@ -77,6 +77,8 @@ defmodule SdmUml.BuildTest do
                find(app, "HTTP API")
 
       assert "GET /owners/{id}" in Enum.map(ops, & &1.name)
+      # The public Java API of the classes is not drawn as operations.
+      assert Enum.all?(ops, &(&1.name =~ ~r"^[A-Z]+ /"))
     end
 
     test "has a class diagram per package with stereotypes, members and nested classes", %{

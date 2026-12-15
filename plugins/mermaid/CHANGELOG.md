@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A sequence diagram per public Java API method only for a map that
+  exposes no endpoints, channels or jobs, as a library.
 - Diagrams per view of the map (by default, for a Spring application,
   `augmented` with beans framed by stereotype, and `code`), in
   `diagrams/<view>/` when there are several; option `views` selects them.

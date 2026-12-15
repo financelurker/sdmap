@@ -33,6 +33,7 @@ deterministically and offline.
 
 ```sh
 sdm query entries                         # endpoints, jobs, channels, remote endpoints + their methods
+sdm query entries --technology java       # the public Java API; --exported: only exported packages
 sdm query find TERM [--type T]...         # elements whose key or name contains TERM
 sdm query show ELEMENT                    # attributes, parents, link counts
 sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth 1-5]
@@ -55,7 +56,11 @@ id12  via id12`; entries add the realizing methods).
 
 ## Recipes
 
-- **What does this service offer?** `sdm query entries`
+- **What does this service offer?** `sdm query entries`. A map without
+  endpoints, channels or jobs (a library) lists its public Java API
+  instead and says so on standard error (`[java_api]`).
+- **What can other code call in this library?** `sdm query entries
+  --technology java --exported`
 - **Who calls this method?** `sdm query find methodName --type method`, then
   `sdm query links <id12> --direction in --depth 2`
 - **Which endpoint ends up in this method?** links `--direction in` up to

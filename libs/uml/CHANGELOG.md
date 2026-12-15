@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Sequence.entry_points/2` takes only the map's exposed contracts
+  (see `SdmSpec.Contract.exposed/2`): the public Java API only if the map
+  has no other contracts. The HTTP API interface leaves out `java`
+  contracts; the classes show their public methods.
 - Sequence diagrams cross contracts: a request or a published message
   goes to the contract as a lifeline of its own and on to the methods that
   serve the operation or listen on the channel under the same contract id

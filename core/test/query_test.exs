@@ -247,6 +247,85 @@ defmodule SdmCore.QueryTest do
              ["schedule - fixed_rate 5"]
   end
 
+  # A map with an HTTP endpoint and the public Java API of its methods, or
+  # (`app?` false) only the API, as a library has.
+  defp with_api(app?) do
+    art = el("artifact", "lib")
+    run = el("method", "com.x.Foo#run()V", name: "run()", parent: art.id)
+    help = el("method", "com.y.Help#help()V", name: "help()", parent: art.id)
+
+    java = fn key, exported ->
+      el("operation", "java g:a " <> key,
+        name: key,
+        attributes: %{
+          "contract" => %{"technology" => "java"},
+          "java" => %{"exported" => exported}
+        }
+      )
+    end
+
+    run_api = java.("com.x.Foo#run()V", true)
+    help_api = java.("com.y.Help#help()V", false)
+
+    ep =
+      el("operation", "http - GET /foo",
+        name: "GET /foo",
+        attributes: %{"contract" => %{"technology" => "http"}}
+      )
+
+    links = [
+      Link.new("exposes", run.id, run_api.id),
+      Link.new("exposes", help.id, help_api.id)
+    ]
+
+    if app?,
+      do: {[art, run, help, run_api, help_api, ep], [Link.new("exposes", run.id, ep.id) | links]},
+      else: {[art, run, help, run_api, help_api], links}
+  end
+
+  defp entry_keys(page), do: Enum.map(page.items, & &1.element.key)
+
+  test "entries leave out the Java API unless the map exposes nothing else" do
+    {elements, links} = with_api(true)
+    page = Query.entries(elements, links, [], 50)
+    assert entry_keys(page) == ["http - GET /foo"]
+    refute page.fallback
+
+    {elements, links} = with_api(false)
+    page = Query.entries(elements, links, [], 50)
+    assert entry_keys(page) == ["java g:a com.x.Foo#run()V", "java g:a com.y.Help#help()V"]
+    assert page.fallback
+    assert Enum.map(hd(page.items).methods, & &1.key) == ["com.x.Foo#run()V"]
+
+    # The fallback looks at the whole map, not at the types asked for.
+    {elements, links} = with_api(true)
+    page = Query.entries(elements, links, ["trigger"], 50)
+    assert page.items == [] and not page.fallback
+  end
+
+  test "entries of named technologies, and only exported Java API" do
+    {elements, links} = with_api(true)
+
+    assert entry_keys(Query.entries(elements, links, [], 50, technologies: ["java"])) ==
+             ["java g:a com.x.Foo#run()V", "java g:a com.y.Help#help()V"]
+
+    assert entry_keys(Query.entries(elements, links, [], 50, technologies: ["java", "http"])) ==
+             ["http - GET /foo", "java g:a com.x.Foo#run()V", "java g:a com.y.Help#help()V"]
+
+    page = Query.entries(elements, links, [], 50, technologies: ["java"], exported: true)
+    assert entry_keys(page) == ["java g:a com.x.Foo#run()V"]
+    refute page.fallback
+
+    # Other technologies stay.
+    assert entry_keys(Query.entries(elements, links, [], 50, exported: true)) ==
+             ["http - GET /foo"]
+
+    {elements, links} = with_api(false)
+
+    assert entry_keys(Query.entries(elements, links, [], 50, exported: true)) ==
+             ["java g:a com.x.Foo#run()V"]
+  end
+
   property "results do not depend on the order of elements and links" do
     {elements, links} = map()
 
@@ -271,7 +350,7 @@ defmodule SdmCore.QueryTest do
   property "an index answers every command like the lists, in any order" do
     alias SdmCore.Query.Index
 
-    for {elements, links} <- [map(), services(), dispatching()] do
+    for {elements, links} <- [map(), services(), dispatching(), with_api(true), with_api(false)] do
       refs = Enum.map(elements, & &1.id) ++ ["run()", "go()", "com.x.Foo", "nope", "GET /stock"]
       types = [[], ["operation"], ["method", "class"]]
 
@@ -287,8 +366,9 @@ defmodule SdmCore.QueryTest do
           assert Query.find(index, term, t, limit) == Query.find(elements, term, t, limit)
         end
 
-        for t <- types do
-          assert Query.entries(index, [], t, limit) == Query.entries(elements, links, t, limit)
+        for t <- types, opts <- [[], [technologies: ["java"]], [exported: true]] do
+          assert Query.entries(index, [], t, limit, opts) ==
+                   Query.entries(elements, links, t, limit, opts)
         end
 
         for ref <- refs do

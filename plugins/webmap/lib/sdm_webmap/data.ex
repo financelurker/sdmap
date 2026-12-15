@@ -12,6 +12,11 @@ defmodule SdmWebmap.Data do
   are not elements of the map. Components (such as Spring beans) are left
   out, since the classes they represent are shown in the code.
 
+  The public Java API (`java` contracts) is shown only where the map
+  exposes it (see `SdmSpec.Contract.exposed/2`), as for a library: in the
+  area Java API, grouped by class. Otherwise the methods in the code
+  already show it.
+
   Only attributes meant for display are passed on; anything else an
   analyzer recorded stays out of the page.
   """
@@ -20,6 +25,7 @@ defmodule SdmWebmap.Data do
 
   @areas [
     {"api", "API", ["operation"]},
+    {"java_api", "Java API", ["operation"]},
     {"config", "Configuration", ["config_property", "config_source"]},
     {"database", "Database", ["dataset", "db_routine"]},
     {"templates", "Templates", ["template"]},
@@ -31,7 +37,7 @@ defmodule SdmWebmap.Data do
 
   @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
                        returns layout purl group artifact version main_class start_class path size
-                       view_name media_type defined_in profiles contract http sql schedule kafka
+                       view_name media_type defined_in profiles contract http java sql schedule kafka
                        amqp jms spring flyway jpa required secret env jvm_property
                        argument file)
 
@@ -45,6 +51,10 @@ defmodule SdmWebmap.Data do
     # Components (such as Spring beans) represent classes the Code area
     # already shows; the map view leaves them and their links out.
     elements = Enum.reject(input.elements, &(&1.type == "component"))
+
+    contracts = Enum.filter(elements, &(&1.type in ~w(operation channel trigger)))
+    exposed = contracts |> SdmSpec.Contract.exposed(&technology/1) |> MapSet.new(& &1.id)
+    elements = Enum.reject(elements, &(java?(&1) and not MapSet.member?(exposed, &1.id)))
     shown = MapSet.new(elements, & &1.id)
 
     input = %{
@@ -109,13 +119,15 @@ defmodule SdmWebmap.Data do
     kid_trees =
       if root? do
         for {key, name, types} <- @areas,
-            members = Enum.filter(kids, &in_area?(&1, types, served)),
+            members = Enum.filter(kids, &in_area?(&1, key, types, served)),
             members != [] do
+          id = "area:" <> element.id <> ":" <> key
+
           %{
-            id: "area:" <> element.id <> ":" <> key,
+            id: id,
             name: name,
             area: key,
-            children: Enum.map(members, &tree(&1, children, served, false))
+            children: area_children(key, id, members, children, served)
           }
         end ++
           Enum.map(
@@ -129,13 +141,39 @@ defmodule SdmWebmap.Data do
     %{id: element.id, name: element.name, children: kid_trees}
   end
 
-  defp in_area?(%{type: "operation"} = e, types, served),
-    do: "operation" in types and MapSet.member?(served, e.id)
+  # The Java API, grouped by class: an area per class, named by its
+  # simple name, sorted by class.
+  defp area_children("java_api", id, members, children, served) do
+    members
+    |> Enum.group_by(&get_in(&1.attributes, ["java", "class"]))
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(fn {class, ops} ->
+      %{
+        id: id <> ":" <> to_string(class),
+        name:
+          class |> to_string() |> String.split(".") |> List.last() |> String.replace("$", "."),
+        area: "java_class",
+        children: Enum.map(ops, &tree(&1, children, served, false))
+      }
+    end)
+  end
 
-  defp in_area?(e, types, _served), do: e.type in types
+  defp area_children(_key, _id, members, children, served),
+    do: Enum.map(members, &tree(&1, children, served, false))
+
+  defp in_area?(%{type: "operation"} = e, "java_api", _types, _served), do: java?(e)
+
+  defp in_area?(%{type: "operation"} = e, _key, types, served),
+    do: "operation" in types and MapSet.member?(served, e.id) and not java?(e)
+
+  defp in_area?(e, _key, types, _served), do: e.type in types
 
   defp in_any_area?(e, served),
-    do: Enum.any?(@areas, fn {_, _, types} -> in_area?(e, types, served) end)
+    do: Enum.any?(@areas, fn {key, _, types} -> in_area?(e, key, types, served) end)
+
+  defp technology(e), do: get_in(e.attributes, ["contract", "technology"])
+
+  defp java?(e), do: e.type == "operation" and technology(e) == "java"
 
   # Pre-order, so that parents come before their children.
   defp flatten(tree, parent, depth) do
@@ -174,5 +212,10 @@ defmodule SdmWebmap.Data do
     end
   end
 
-  defp layers_of(tree, by_id), do: by_id |> Map.fetch!(tree.id) |> Map.fetch!(:layers)
+  defp layers_of(tree, by_id) do
+    case Map.fetch(by_id, tree.id) do
+      {:ok, e} -> e.layers
+      :error -> Enum.flat_map(tree.children, &layers_of(&1, by_id))
+    end
+  end
 end

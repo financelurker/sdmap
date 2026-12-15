@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Query.entries/5` lists only the map's exposed contracts: the
+  public Java API (technology `java`) only if the map has no other
+  contracts, with `fallback: true`. Options `technologies` and
+  `exported` select contracts.
 - `SdmCore.MapServer`: keeps the map of one configuration in memory, loaded
   only from the map cache, as one `SdmCore.Query.Index` for all visibility
   levels. Before each question it compares the configuration file and the
