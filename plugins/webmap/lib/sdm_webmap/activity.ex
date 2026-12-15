@@ -300,12 +300,6 @@ defmodule SdmWebmap.Activity do
       else: classify(Map.delete(n, "lambda"), env, own)
   end
 
-  # A lambda's body is a synthetic method, named `lambda$…` by javac; a
-  # method reference names any other method.
-  defp lambda_body?(key, body) do
-    String.contains?(key, "#lambda$") or (body != nil and synthetic?(body))
-  end
-
   defp classify(%{"kind" => "call"} = n, env, own) do
     key = text(n["method"])
     target = env.by_key[key]
@@ -317,6 +311,12 @@ defmodule SdmWebmap.Activity do
   end
 
   defp classify(n, _env, _own), do: {:fold, line(n), [], [], []}
+
+  # A lambda's body is a synthetic method, named `lambda$…` by javac; a
+  # method reference names any other method.
+  defp lambda_body?(key, body) do
+    String.contains?(key, "#lambda$") or (body != nil and synthetic?(body))
+  end
 
   defp lambda(line, body, env, own),
     do: {:lambda, line, lambda_body(body, env, own), leaving(body, env)}
