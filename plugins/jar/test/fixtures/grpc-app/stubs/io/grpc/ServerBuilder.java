@@ -13,5 +13,7 @@ public abstract class ServerBuilder<T extends ServerBuilder<T>> {
 
     public abstract T addService(ServerServiceDefinition service);
 
+    public abstract T intercept(ServerInterceptor interceptor);
+
     public abstract Server build();
 }
