@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A lambda that implements the method of a dispatched call (an
+  `implements` link with `lambda: true`) is a branch of its decision in
+  the activity, named by its class and line (`ImportController λ:60`),
+  and opens like any lambda.
+
 - Activities mark where the map ends: a call of the application's own
   code that the map cannot follow is hatched and says why in red, after
   "⊣" (`not in the map`, `no code in the map`, `not followed`), as do a

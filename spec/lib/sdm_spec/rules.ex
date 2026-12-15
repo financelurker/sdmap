@@ -34,7 +34,8 @@ defmodule SdmSpec.Rules do
     * A `carries` link leads from an `operation` to a `data_type`.
     * An `intercepts` link leads from a `component` to another `component`.
     * An `overrides` or `implements` link leads from a `method` to another
-      `method`; its `via`, if given, is sorted.
+      `method`; its `via`, if given, is sorted. Only an `implements` link
+      may be a lambda's (`lambda: true`), and then has no `via`.
     * In a `control_flow` attribute, the `from` and `to` of each edge and
       the `nodes` and `handler` of each region are numbers of its nodes;
       edges are sorted by `from`, `to` and `guard` without duplicates, and
@@ -190,6 +191,12 @@ defmodule SdmSpec.Rules do
 
   defp overrides_error(%{"from" => id, "to" => id}, path),
     do: [{path <> "/to", "must not be the method that links to it"}]
+
+  defp overrides_error(%{"type" => "overrides", "attributes" => %{"lambda" => _}}, path),
+    do: [{path <> "/attributes/lambda", "is only for implements links"}]
+
+  defp overrides_error(%{"attributes" => %{"lambda" => _, "via" => _}}, path),
+    do: [{path <> "/attributes/via", "must not be given for a lambda"}]
 
   defp overrides_error(%{"attributes" => %{"via" => via}}, path) when is_list(via) do
     if via == Enum.sort(via), do: [], else: [{path <> "/attributes/via", "must be sorted"}]

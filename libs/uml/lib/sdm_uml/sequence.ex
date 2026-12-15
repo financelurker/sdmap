@@ -39,8 +39,9 @@ defmodule SdmUml.Sequence do
   whenever the called method is an extension point: it is `abstract`
   (such as an interface method) or other methods of the map override or
   implement it. The fragment names the called method and has one
-  alternative per method, labelled with its class, in the order of their
-  keys, also if there is only one: more may come at run time. An
+  alternative per method, labelled with its class (see `alternative/2`
+  for the bodies of lambdas), in the order of their keys, also if there
+  is only one: more may come at run time. An
   abstract method without implementations in the map gets a fragment
   that says so. A call of an overridable method that nothing overrides,
   and of an inherited one that nothing in the map overrides or
@@ -584,7 +585,7 @@ defmodule SdmUml.Sequence do
     calls
     |> Enum.with_index()
     |> Enum.flat_map(fn {call, i} ->
-      class = name_of(class_of(call.method, by_id), by_id)
+      class = alternative(call.method, name_of(class_of(call.method, by_id), by_id))
 
       head =
         if i == 0,
@@ -595,6 +596,33 @@ defmodule SdmUml.Sequence do
     end)
     |> Kernel.++(["  end"])
   end
+
+  @doc """
+  The label of an alternative of a dispatched call: the name of the
+  method's class; for the body of a lambda (a synthetic method named
+  `lambda$…`, see `implementations/2`), the class, `λ` and the first line
+  of its code, if its control flow has lines, such as `Client λ:12`, since
+  a class may hold several lambdas.
+  """
+  @spec alternative(SdmSdk.Element.t(), String.t()) :: String.t()
+  def alternative(method, class) do
+    nodes =
+      case Map.get(method.attributes, "control_flow") do
+        %{"nodes" => nodes} when is_list(nodes) -> nodes
+        _ -> []
+      end
+
+    lines = for %{"line" => line} when is_integer(line) <- nodes, do: line
+
+    cond do
+      not lambda_body?(method) -> class
+      lines == [] -> class <> " λ"
+      true -> "#{class} λ:#{Enum.min(lines)}"
+    end
+  end
+
+  defp lambda_body?(method),
+    do: synthetic?(method) and String.contains?(method.key, "#lambda$")
 
   # The called method of a dispatched call with its class, such as
   # `Greeting.greet()`.

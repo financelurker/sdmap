@@ -108,6 +108,13 @@ content.
   (it `requests` an operation, `publishes` to a channel, `writes` or
   `reads` a dataset) opens nothing further, unless the method also calls
   further code of the application; a recursive call shows "↻".
+- **Dispatched calls:** a call of an interface method, or of one that
+  other methods override, is a decision with a branch per implementation
+  in the map, named by its class. A lambda or method reference that
+  implements the method is a branch too; a lambda's branch is named by
+  its class and the line of its code (`[ImportController λ:60]`) and
+  opens like any lambda. Which lambda reaches the call at run time the map
+  cannot tell, so every lambda of the interface in the map is a branch.
 - **Where the map ends:** a call of the application's own code that the
   map cannot follow is hatched and says why in red, after "⊣": `not in
   the map` (the method is not in the map, for example because a library

@@ -305,6 +305,12 @@ defmodule SdmWebmap.BrowserFixturesTest do
     audit = fixture_abstract_method(auditor, "audit()")
     mail_notify = fixture_method(mail, "notify()", "public")
     log_notify = fixture_method(log, "notify()", "public")
+    # A lambda in ImportController implements Notifier.notify() too.
+    notify_lambda =
+      fixture_method(controller, "lambda$importAll$0()", "private", %{
+        "access" => ["private", "static", "synthetic"],
+        "control_flow" => flow([call_node("java.util.List#clear()V", 60)])
+      })
 
     endpoint =
       Element.new("operation", "app", "http - POST /import",
@@ -334,8 +340,9 @@ defmodule SdmWebmap.BrowserFixturesTest do
         [
           Link.new("calls", handler.id, notify.id, %{"order" => 1, "dispatch" => true}),
           Link.new("calls", handler.id, audit.id, %{"order" => 2, "dispatch" => true}),
-          Link.new("overrides", mail_notify.id, notify.id),
-          Link.new("overrides", log_notify.id, notify.id)
+          Link.new("implements", mail_notify.id, notify.id),
+          Link.new("implements", log_notify.id, notify.id),
+          Link.new("implements", notify_lambda.id, notify.id, %{"lambda" => true})
         ] ++
         [
           Link.new("publishes", audit_send.id, topic.id),
@@ -349,6 +356,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         [clinic, owners, pets, settings, owner, controller, audit_class, audit_log, audit_send] ++
         Enum.map(beans_of, &elem(&1, 0)) ++
         [notifier, auditor, listener, mail, log, notify, audit, mail_notify, log_notify] ++
+        [notify_lambda] ++
         Enum.map(notifier_beans, &elem(&1, 0)) ++
         ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
 

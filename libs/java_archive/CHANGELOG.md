@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.ClassFile`: each method's `lambdas` lists the lambdas and
+  method references it creates with `LambdaMetafactory`, each with the
+  method it calls and the interface method it implements.
+
 - `SdmJavaArchive.Hierarchy.resolve/2` returns `{:inherited, ref}` for a
   method that a known class inherits from a type that is not known (a
   library or the JDK). `library_types/2` names the types it may come from,

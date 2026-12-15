@@ -276,6 +276,37 @@ defmodule SdmWebmap.ActivityTest do
     assert ["lambda", nil, nil, nil, [], [], [nil, [], "unresolved"]] = Enum.at(a["nodes"], 1)
   end
 
+  test "a lambda that implements the called method is a lambda branch" do
+    env = dispatch_env()
+    svc = env.by_key["com.x.Svc"]
+    flow = straight([call("com.x.Repo#run()V", 31)])
+
+    body =
+      Element.new("method", "s", "com.x.Svc#lambda$m$0()V",
+        name: "lambda$m$0()",
+        parent: svc.id,
+        attributes: %{"access" => ["private", "static", "synthetic"], "control_flow" => flow}
+      )
+
+    env = %{
+      env
+      | by_key: Map.put(env.by_key, body.key, body),
+        by_id: Map.put(env.by_id, body.id, body),
+        numbers: Map.put(env.numbers, body.id, 24),
+        ids: Map.put(env.ids, 24, body.id),
+        implementations: Map.new(env.implementations, fn {k, _} -> {k, [body]} end)
+    }
+
+    dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
+    a = Activity.build(method(straight([dispatched])), env, 10)
+
+    assert Enum.at(a["nodes"], 1) == ["decision", 7, "Api.run()", nil, [], [], false]
+    assert [["lambda", 7 | _]] = Enum.filter(a["nodes"], &(hd(&1) == "lambda"))
+
+    assert Enum.any?(a["edges"], &match?([1, _, "Svc λ:31"], &1))
+    Enum.filter(a["edges"], &(Enum.at(&1, 0) == 1)) |> then(&[nil | &1])
+  end
+
   test "a dispatched method reference is a decision like a call" do
     reference =
       "com.x.Api#run()V" |> call(7) |> Map.put("lambda", true) |> Map.put("dispatch", true)
