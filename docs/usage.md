@@ -74,7 +74,8 @@ To give other tools the whole map:
 ## Analyzers
 
 Analyzers start on their own when they apply: `jar` for a JAR source, then
-`spring` if the JAR contains Spring, `flyway` if it bundles Flyway, `jpa` if it has JPA entities, and so on. The map lists every analyzer
+`spring` if the JAR contains Spring, `flyway` if it bundles Flyway, `jpa` if it has JPA entities,
+`grpc_java` if it uses grpc-java, and so on. The map lists every analyzer
 with its version and whether it ran. To keep one from running, or to give it
 options, add it to `analyzers`:
 

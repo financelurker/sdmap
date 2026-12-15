@@ -22,7 +22,7 @@ The specification defines three documents, each with a JSON Schema in
 How one map refers to another, and how it may bundle what it needs from
 it, is described in [References between maps](map-references.md). The
 [technologies](technologies/README.md) define how contracts of HTTP,
-messaging, SQL and schedules are addressed.
+gRPC, messaging, SQL and schedules are addressed.
 
 All three are written in the [canonical JSON encoding](encoding-and-ids.md),
 and every identifier is derived from content as described there.

@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: 2026 financelurker
+// SPDX-License-Identifier: AGPL-3.0-only
+
+syntax = "proto3";
+
+package sdm.greeter.v1;
+
+option java_package = "org.sdm.grpc.greeter";
+option java_multiple_files = true;
+option java_outer_classname = "GreeterProto";
+
+service Greeter {
+  rpc SayHello (HelloRequest) returns (HelloReply);
+  rpc StreamGreetings (HelloRequest) returns (stream HelloReply);
+  rpc CollectNames (stream HelloRequest) returns (HelloReply);
+  rpc Chat (stream HelloRequest) returns (stream HelloReply);
+}
+
+message HelloRequest {
+  string name = 1;
+}
+
+message HelloReply {
+  string message = 1;
+}

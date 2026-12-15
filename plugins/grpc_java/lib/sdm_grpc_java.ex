@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmGrpcJava do
+  @moduledoc """
+  grpc-java plugin of the Software Documentation Map (SDM).
+
+    * `SdmGrpcJava.Analyzer` (type `grpc_java`) builds on the `jar`
+      analyzer. It reads the classes that protoc's grpc-java plugin
+      generates (`*Grpc`) and maps the Java methods of their stubs and
+      service bases to gRPC methods (technology `grpc`); it marks the
+      artifact's implementations and calls of these methods, and links
+      the services and clients that plain grpc-java code sets up itself.
+
+  Frameworks that register services or inject stubs (Spring gRPC,
+  grpc-spring) build on what this analyzer records. Nothing is executed;
+  class files are only parsed.
+  """
+
+  @doc "The plugin modules of this package."
+  @spec plugins() :: [module()]
+  def plugins, do: [SdmGrpcJava.Analyzer]
+end

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The details panel shows the attribute `grpc`.
 - Zooming into the activities of the UML view goes on into the code of
   classes that are no beans (such as static utilities), down to where the
   application leaves itself by a contract. Their activities are in files

@@ -159,6 +159,110 @@ defmodule SdmSpec.Contract do
       do: String.replace(class, "/", ".") <> "#" <> method <> descriptor
 
   @doc """
+  The canonical address of a gRPC method (technology `grpc`): the full
+  name of the service (its proto package, a dot and the service name), `/`
+  and the method name, as the `.proto` file writes them.
+
+      iex> SdmSpec.Contract.grpc_address("helloworld.Greeter", "SayHello")
+      "helloworld.Greeter/SayHello"
+  """
+  @spec grpc_address(String.t(), String.t()) :: String.t()
+  def grpc_address(service, method) when is_binary(service) and is_binary(method),
+    do: service <> "/" <> method
+
+  @doc """
+  The namespace of a requested gRPC method (technology `grpc`): the host
+  that a channel target names, in lower case, without scheme, user info
+  and port, or `nil` if the target names no host that a service could
+  have (local transports such as `unix:` and `in-process:`, unresolved
+  `${…}` placeholders, empty targets).
+
+  A target is a [gRPC name](https://github.com/grpc/grpc/blob/master/doc/naming.md):
+  `scheme:[//authority/]endpoint`, or `host:port` without scheme. With an
+  authority and an endpoint, the endpoint names the host; with an
+  authority only (Spring's `static://host:port`), the authority does. A
+  list of addresses (`ipv4:10.0.0.1:50051,10.0.0.2`) gives its hosts,
+  sorted and joined with commas.
+
+      iex> SdmSpec.Contract.grpc_namespace("dns:///Orders.Shop.svc:8443")
+      "orders.shop.svc"
+      iex> SdmSpec.Contract.grpc_namespace("static://user@inventory:9090")
+      "inventory"
+      iex> SdmSpec.Contract.grpc_namespace("discovery:///billing")
+      "billing"
+      iex> SdmSpec.Contract.grpc_namespace("localhost:50051")
+      "localhost"
+      iex> SdmSpec.Contract.grpc_namespace("unix:///tmp/grpc.sock")
+      nil
+  """
+  @spec grpc_namespace(String.t()) :: String.t() | nil
+  def grpc_namespace(target) when is_binary(target) do
+    text = String.trim(target)
+
+    if text == "" or String.contains?(text, "${"),
+      do: nil,
+      else: text |> grpc_endpoint() |> grpc_hosts()
+  end
+
+  @local_schemes ~w(unix unix-abstract vsock in-process inprocess self)
+
+  # The part of a target that names the host or hosts, or nil.
+  defp grpc_endpoint(text) do
+    case Regex.run(~r/^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/s, text) do
+      [_, scheme, rest] ->
+        cond do
+          Regex.match?(~r/^[0-9]*$/, rest) -> text
+          String.downcase(scheme) in @local_schemes -> nil
+          true -> after_authority(rest)
+        end
+
+      nil ->
+        text
+    end
+  end
+
+  defp after_authority("//" <> rest) do
+    case String.split(rest, "/", parts: 2) do
+      [_authority, endpoint] when endpoint != "" -> endpoint
+      [authority | _] -> authority
+    end
+  end
+
+  defp after_authority(rest), do: rest
+
+  defp grpc_hosts(nil), do: nil
+
+  defp grpc_hosts(endpoint) do
+    hosts =
+      endpoint
+      |> String.split(["?", "#"], parts: 2)
+      |> hd()
+      |> String.split(",")
+      |> Enum.map(&grpc_host/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.sort()
+      |> Enum.dedup()
+
+    if hosts == [], do: nil, else: Enum.join(hosts, ",")
+  end
+
+  defp grpc_host(address) do
+    address = address |> String.trim() |> String.split("@") |> List.last()
+
+    host =
+      case address do
+        "[" <> rest -> rest |> String.split("]", parts: 2) |> hd()
+        _ -> without_port(String.split(address, ":"), address)
+      end
+
+    String.downcase(host)
+  end
+
+  # `host:port` loses its port; a bare IPv6 address (several colons) stays.
+  defp without_port([host, _port], _address), do: host
+  defp without_port(_parts, address), do: address
+
+  @doc """
   The exposed ones of a map's entry contracts (`operation`, `channel`,
   `trigger`), as the technology `java` defines them: those of technologies
   other than `java`, or, if there are none, the `java` ones. The order is
