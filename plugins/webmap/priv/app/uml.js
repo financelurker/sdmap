@@ -129,6 +129,9 @@
   var idleTimer = null;
 
   var svg, viewport, overlay, panel, status;
+  // The layer of activities drawn inside nodes (see "Zooming into calls"):
+  // its own SVG over the map, in screen units.
+  var deepSvg, deep;
   // The current redraw (see el): its number, whether it runs, and the
   // elements it made or kept.
   var gen = 0;
@@ -151,6 +154,8 @@
       return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length, queued: queue.length, flying: flying, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
+    // The path of the room the camera is in (see enterRoom), or null.
+    room: function () { return room ? room.path : null; },
     switchView: function (name, done) { switchView(name, done); },
     view: function () { return data.view; },
     level: function (h, n) {
@@ -274,6 +279,13 @@
     viewport = el("g", { "class": "camera", "font-size": metrics.font_size }, svg);
     viewport.__live = true;
     overlay = el("g", { "class": "overlay" }, svg);
+    deepSvg = document.createElementNS(SVG, "svg");
+    deepSvg.id = "uml-deep";
+    deepSvg.setAttribute("aria-hidden", "true");
+    deepSvg.style.display = "none";
+    svg.parentNode.insertBefore(deepSvg, svg.nextSibling);
+    deep = el("g", { "class": "deep", "font-size": metrics.font_size }, deepSvg);
+    deep.__live = true;
 
 
     document.getElementById("title").textContent = data.name;
@@ -287,7 +299,7 @@
     searchControl();
     viewSwitch();
     window.addEventListener("resize", function () { stage = null; render(true); });
-    window.addEventListener("popstate", function (e) { readHash(e.state && e.state.cam ? e.state.cam : null); });
+    window.addEventListener("popstate", function (e) { readHash(e.state && e.state.cam ? (e.state.rooms && e.state.rooms.length ? { cam: e.state.cam, rooms: e.state.rooms } : e.state.cam) : null); });
     var flowSelect = document.getElementById("uml-flow-mode");
     if (flowSelect) flowSelect.addEventListener("change", function () { setFlowMode(flowSelect.value); });
     flowModeControl();
@@ -383,6 +395,7 @@
   }
 
   function fit() {
+    toMap();
     var c = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24);
     cam = c;
     render(true);
@@ -390,7 +403,7 @@
 
   function zoomAt(sx, sy, factor) {
     land();
-    var k = Math.min(Math.max(cam.k * factor, 1e-4), 1e5);
+    var k = Math.min(Math.max(cam.k * factor, 1e-4), MAP_MAX_K);
     var wx = cam.x + sx / cam.k;
     var wy = cam.y + sy / cam.k;
     cam = { k: k, x: wx - sx / k, y: wy - sy / k };
@@ -404,7 +417,10 @@
 
   function land() { flight++; flying = false; }
 
-  function animateTo(target, done) {
+  function animateTo(target, done) { animate(target, done); }
+
+  function animate(target, done) {
+    toMap();
     var id = ++flight;
     flying = true;
     var from = { x: cam.x, y: cam.y, k: cam.k };
@@ -476,7 +492,10 @@
     if (!drawn) return;
     var r = cam.k / drawn.k;
     var tx = (drawn.cx - cam.x) * cam.k, ty = (drawn.cy - cam.y) * cam.k;
-    svg.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + r + ")";
+    var t = "translate(" + tx + "px," + ty + "px) scale(" + r + ")";
+    svg.style.transform = t;
+    // The layer of inner activities moves along only while it shows.
+    if (deep.firstChild) deepSvg.style.transform = t;
   }
 
   // Whether the last redraw still serves the camera.
@@ -507,6 +526,8 @@
       svg.setAttribute("viewBox", cam.x + " " + cam.y + " " + w + " " + h);
     }
     svg.style.transform = "";
+    if (deepSvg.style.transform) deepSvg.style.transform = "";
+    svg.classList.toggle("deep-only", room !== null);
   }
 
   function draw() {
@@ -519,7 +540,10 @@
     queue = queue.filter(function (h) { return waiting[h]; });
     gen++;
     redrawing = true;
-    made = [viewport];
+    made = [viewport, deep];
+    leaveRooms();
+    entering = null;
+    nodeRects = {};
     positions = {};
     drawnBoxes = 0;
     drawnEdges = 0;
@@ -531,9 +555,15 @@
     camera(w, h);
     near = [];
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
-    data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
+    if (room) drawTarget(room.target, [0, 0, room.w, room.h], { h: room.target.h, chain: room.target.chain, path: room.path, unit: 1, at: { x: 0, y: 0 }, view: view });
+    else data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
     redrawing = false;
     sweep();
+    // An empty layer is not laid out or painted at all.
+    var none = deep.firstChild ? "" : "none";
+    if (deepSvg.style.display !== none) deepSvg.style.display = none;
+    // Into an opened node that fills the screen: draw again in its units.
+    if (entering && !restoring) { enterRoom(entering); draw(); return; }
     made = [];
     if (near.length <= PREFETCH_MAX_NEAR) near.forEach(prefetch);
     // Loads start after the frame, so that making room for them cannot drop
@@ -1128,7 +1158,7 @@
       }
       if (showsActivity(b, member)) {
         var found = activityOf(b, member, it[5]);
-        if (found) drawActivity(found, ng, area, is, at, view, found.name || line[5] || line[3]);
+        if (found) drawActivity(found, ng, area, is, at, view, found.name || line[5] || line[3], [], b.h + ":" + member);
         return;
       }
       var model = behaviourFlow(b, member, it[5]);
@@ -1204,24 +1234,32 @@
   // The activity of a behaviour box and its layout, or null while its
   // file loads (or if it has none).
   function activityOf(b, member, kind) {
-    var all = activities[b.h];
-    if (!all) { loadActivities(b.h); return null; }
-    activityUsed[b.h] = frame;
     var m = member;
     if (kind === "entry") {
       var e = elementOf(member);
       if (!e || !e.entry || !e.entry.length) return null;
       m = e.entry[0][0];
     }
+    var found = activityIn(b.h, m);
+    if (found) found.name = nameFor(m);
+    return found;
+  }
+
+  // The activity with key `m` in file f/<h>.js and its layout, or null
+  // while the file loads (or if it has none).
+  function activityIn(h, m) {
+    var all = activities[h];
+    if (!all) { loadActivities(h); return null; }
+    activityUsed[h] = frame;
     var a = all[m];
     if (!a) return null;
-    var key = b.h + ":" + m;
+    var key = h + ":" + m;
     if (!activityLayouts[key]) {
       if (activityLayoutCount >= ACTIVITY_LAYOUTS) { activityLayouts = {}; activityLayoutCount = 0; }
       activityLayouts[key] = activityLayout(a);
       activityLayoutCount++;
     }
-    return { activity: a, layout: activityLayouts[key], name: nameFor(m) };
+    return { activity: a, layout: activityLayouts[key], h: h, key: key };
   }
 
   // A text cut to `cols` columns, with an ellipsis.
@@ -1230,8 +1268,9 @@
   // The lines of text of a node.
   function nodeLines(nd) {
     switch (nd[0]) {
-      case "action": case "create": case "object": return [nd[2] || ""];
-      case "lambda": return ["λ"];
+      case "create": case "object": case "step": return [nd[2] || ""];
+      case "action": return leaves([nd[2] || ""], nd[6]);
+      case "lambda": return leaves(["λ"], nd[6]);
       case "throw": return ["throw"];
       case "internal":
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
@@ -1239,6 +1278,13 @@
         return lines;
       default: return [];
     }
+  }
+
+  // The lines of a node that calls a method, and where the application
+  // leaves itself by contracts there, a line that names them.
+  function leaves(lines, extra) {
+    var contracts = extra && extra[1];
+    return contracts && contracts.length ? lines.concat(["→ " + contracts.join(", ")]) : lines;
   }
 
   // The size of a node alone ([w, h]) in units of the layout's text.
@@ -1483,7 +1529,11 @@
 
   // Draws an activity into the area [x, y, w, h] of `parent`, as drawFlow
   // draws a sequence: as large as fits but no larger than its own units.
-  function drawActivity(found, parent, area, unit, at, view, title) {
+  // `chain` holds the activities it is drawn in and `path` the place of
+  // its node in them (see "Zooming into calls").
+  function drawActivity(found, parent, area, unit, at, view, title, chain, path) {
+    chain = (chain || []).concat([found.key]);
+    path = path || "";
     var a = found.activity, lay = found.layout;
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var fs = Math.min(area[2] / lay.w, area[3] / lay.h, 1);
@@ -1498,15 +1548,22 @@
       var X = wx + ux * k, Y = wy + uy * k;
       return !(X > view.x + view.w || Y > view.y + view.h || X + uw * k < view.x || Y + uh * k < view.y);
     };
+    // Shapes around the whole screen are left out: deep inside, the outer
+    // ones are millions of pixels large, and their dashes and strokes cost
+    // the browser seconds.
+    var around = function (ux, uy, uw, uh) {
+      var X = wx + ux * k, Y = wy + uy * k;
+      return X <= view.x && Y <= view.y && X + uw * k >= view.x + view.w && Y + uh * k >= view.y + view.h;
+    };
     var fr = lay.frame;
-    el("rect", { x: fr[0], y: fr[1], width: fr[2], height: fr[3], rx: p, "class": "act-frame" }, g);
+    if (!around(fr[0], fr[1], fr[2], fr[3])) el("rect", { x: fr[0], y: fr[1], width: fr[2], height: fr[3], rx: p, "class": "act-frame" }, g);
     if (showText && visible(fr[0], fr[1], fr[2], 2 * lh)) {
       flowText({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title, Math.floor((fr[2] - 2 * p) / cw));
     }
     flowNodes += 2;
     lay.regions.forEach(function (r) {
       r.boxes.forEach(function (b) {
-        if (visible(b[0], b[1], b[2], b[3])) el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p, "class": "act-region" }, g);
+        if (visible(b[0], b[1], b[2], b[3]) && !around(b[0], b[1], b[2], b[3])) el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p, "class": "act-region" }, g);
       });
       // The exception's edge, with a zigzag where it leaves the region.
       var q0 = r.pts[0], q1 = r.pts[1], my = (q0[1] + q1[1]) / 2, z = (q1[1] - q0[1]) / 4;
@@ -1532,7 +1589,18 @@
     lay.nodes.forEach(function (nn, i) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h)) return;
       flowNodes += 2;
-      drawActivityNode(a.nodes[i], nn, g, showText);
+      var inner = { h: found.h, chain: chain, path: path + "/" + i, unit: k, at: { x: wx, y: wy }, view: view };
+      var oa = openArea(nn);
+      nodeRects[inner.path] = [wx + oa[0] * k, wy + oa[1] * k, oa[2] * k, oa[3] * k];
+      var open = showText ? opening(a.nodes[i], nn, inner) : null;
+      if (!open || !around(nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h)) {
+        drawActivityNode(a.nodes[i], nn, g, showText && !open);
+        if (open) {
+          var t = drawTag(a.nodes[i], nn, g);
+          t.__jump = a.nodes[i][0] === "action" && has(a.nodes[i][3]) ? a.nodes[i][3] : null;
+        }
+      }
+      if (open) open();
     });
     lay.objects.forEach(function (o) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(o.x, o.y, o.w, o.h)) return;
@@ -1576,7 +1644,7 @@
     var lines = nodeLines(nd);
     if (showText) {
       lines.forEach(function (l, q) {
-        var t = flowText({ x: x, y: y - h / 2 + lh * (q + 1) + f * 0.15, "class": "line act-text" + (q ? " act-reaches" : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS);
+        var t = flowText({ x: x, y: y - h / 2 + lh * (q + 1) + f * 0.15, "class": "line act-text" + (q ? (l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS);
         t.__jump = jumps;
       });
     }
@@ -1585,6 +1653,254 @@
       var rx = x + w / 2 - p, ry = y + h / 2 - p;
       el("path", { d: "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", "class": "act-rake" }, g);
     }
+  }
+
+  // ---- Zooming into calls ----
+
+  // Once a node is large enough on screen, an action draws the activity of
+  // the method it calls, a lambda that of its body, and an internal step
+  // its calls one after the other, each helper among them with its
+  // activity. They are drawn small in the node as it is (the layout around
+  // it does not change): its text becomes a small tag at its top, and the
+  // rest of the node holds what it calls; so on inside those, as deep as
+  // one zooms. A call of an activity that the node is already inside of
+  // shows "↻" instead.
+  //
+  // What a node holds is drawn in a layer of its own (deepSvg), each part
+  // placed in screen units by a transform worked out here in double
+  // precision. Once what a node holds fills the screen, the camera enters
+  // it as a room: from then on its units are the room's (see enterRoom),
+  // and only the room is drawn, so that no zoom is too deep for the
+  // precision of numbers. Zoomed out until the room no longer fills the
+  // screen, the camera leaves it again. A node where the application
+  // leaves itself by a contract (a request, a message, a table) names it
+  // and holds nothing.
+  var MAP_MAX_K = 1e5;
+  // The room the camera is in, or null for the map: its place and size in
+  // the units of the room around it (ox, oy, unit; w, h), the path of the
+  // node that opened it, and what it holds.
+  var room = null;
+  // The deepest opened node that fills the screen in this redraw.
+  var entering = null;
+  // The world rects of the drawn nodes of activities, by path.
+  var nodeRects = {};
+  // The tag's text, as a share of the text's size.
+  var TAG_SCALE = 0.4;
+
+  // The area of a node below its tag, in its activity's units.
+  function openArea(nn) {
+    var lh = metrics.line_height, p = metrics.padding;
+    var top = TAG_SCALE * lh + p / 4;
+    return [nn.x - nn.w / 2 + p / 2, nn.y - nn.h / 2 + top, nn.w - p, nn.h - top - p / 2];
+  }
+
+  // Whether a node opens: once its area is FLOW_PX wide on screen and the
+  // tag that its text becomes is readable.
+  function bigEnough(area, unit) {
+    return area[2] * unit * cam.k >= FLOW_PX && area[3] > 0 && metrics.font_size * TAG_SCALE * unit * cam.k >= TEXT_PX;
+  }
+
+  // Whether something of `size` ([w, h]) fitted into `area` has rows of
+  // FLOW_ROW_PX on screen.
+  function rowsShown(size, area, unit) {
+    var fs = Math.min(area[2] / size[0], area[3] / size[1], 1);
+    return 2 * metrics.line_height * unit * fs * cam.k >= FLOW_ROW_PX;
+  }
+
+  // What node `nd` (at `nn`) draws inside: a function that draws it, or
+  // null if it stays closed.
+  function opening(nd, nn, inner) {
+    var kind = nd[0], area = openArea(nn);
+    if (!bigEnough(area, inner.unit)) return null;
+    if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(nd[6][0], String(nd[3]), nd[2] || "", area, inner);
+    if (kind === "lambda" && has(nd[6][0])) return activityOpening(inner.h, nd[6][0], "λ", area, inner);
+    if (kind === "internal" && nd[6][2] && nd[6][2].length) {
+      var steps = nd[6][2];
+      if (!rowsShown(stepsSize(steps).size, area, inner.unit)) return null;
+      var t = { type: "steps", h: inner.h, steps: steps, chain: inner.chain };
+      return function () { drawTarget(t, area, inner); };
+    }
+    return null;
+  }
+
+  // The activity with key `m` in file `h`, drawn into `area`.
+  function activityOpening(h, m, title, area, inner) {
+    var t = { type: "activity", h: h, m: m, title: title, chain: inner.chain };
+    if (inner.chain.indexOf(h + ":" + m) >= 0) t.type = "recursive";
+    else {
+      var found = activityIn(h, m);
+      if (!found || !rowsShown([found.layout.w, found.layout.h], area, inner.unit)) return null;
+    }
+    return function () { drawTarget(t, area, inner); };
+  }
+
+  // Draws what an opened node holds (`t`) into `area`, in a group of the
+  // layer with its origin at the area's corner.
+  function drawTarget(t, area, inner) {
+    var X = inner.at.x + area[0] * inner.unit, Y = inner.at.y + area[1] * inner.unit;
+    var W = area[2] * inner.unit, H = area[3] * inner.unit;
+    if (t.type !== "recursive" && !(room && inner.path === room.path) && fillsScreen(X, Y, W, H)) {
+      entering = { ox: X, oy: Y, unit: inner.unit, w: area[2], h: area[3], path: inner.path, target: t };
+    }
+    var g = el("g", { transform: "translate(" + (X - cam.x) * cam.k + "," + (Y - cam.y) * cam.k + ") scale(" + inner.unit * cam.k + ")", "class": "act-inner" }, deep, inner.path);
+    var local = { h: inner.h, chain: inner.chain, path: inner.path, unit: inner.unit, at: { x: X, y: Y }, view: inner.view };
+    if (t.type === "recursive") {
+      var f = metrics.font_size;
+      flowText({ x: area[2] / 2, y: Math.min(area[3], f) * 0.9, "class": "line act-recursive", "text-anchor": "middle" }, g, "↻", 2);
+    } else if (t.type === "steps") {
+      drawSteps(t.steps, g, [0, 0, area[2], area[3]], local);
+    } else {
+      var found = activityIn(t.h, t.m);
+      if (found) drawActivity(found, g, [0, 0, area[2], area[3]], inner.unit, local.at, inner.view, t.title, t.chain, inner.path);
+    }
+  }
+
+  // Whether a rect (in the camera's units) covers the whole screen.
+  function fillsScreen(x, y, w, h) {
+    var s = size();
+    return x <= cam.x && y <= cam.y && x + w >= cam.x + s.w / cam.k && y + h >= cam.y + s.h / cam.k;
+  }
+
+  // The camera enters a room: its units become the room's.
+  function enterRoom(r) {
+    r.parent = room;
+    room = r;
+    cam = { x: (cam.x - r.ox) / r.unit, y: (cam.y - r.oy) / r.unit, k: cam.k * r.unit };
+    drawn = null;
+    writeHash();
+  }
+
+  // The camera leaves the rooms that no longer fill the screen.
+  function leaveRooms() {
+    var left = false;
+    while (room && !fillsScreen(0, 0, room.w, room.h)) { leaveRoom(); left = true; }
+    if (left) { drawn = null; writeHash(); }
+  }
+
+  function leaveRoom() {
+    var r = room;
+    cam = { x: r.ox + cam.x * r.unit, y: r.oy + cam.y * r.unit, k: cam.k / r.unit };
+    room = r.parent;
+  }
+
+  // Back to the map's units, as before a flight.
+  function toMap() {
+    if (!room) return;
+    while (room) leaveRoom();
+    drawn = null;
+  }
+
+  // The rooms from the outermost in, for the browser's history, and back.
+  function roomList() {
+    var list = [];
+    for (var r = room; r; r = r.parent) list.unshift({ ox: r.ox, oy: r.oy, unit: r.unit, w: r.w, h: r.h, path: r.path, target: r.target });
+    return list;
+  }
+
+  function setRooms(list) {
+    room = null;
+    (list || []).forEach(function (r) { room = { parent: room, ox: r.ox, oy: r.oy, unit: r.unit, w: r.w, h: r.h, path: r.path, target: r.target }; });
+    drawn = null;
+  }
+
+  // Enters the rooms of `path` (see writeHash) from the behaviour box on
+  // screen: zooms onto each node on the way until the camera is in it, as
+  // files load.
+  function descend(path, done) {
+    var tries = 0;
+    var step = function () {
+      var here = room ? room.path : null;
+      if (here === path || tries++ > 200) { if (done) done(); return; }
+      var parts = path.split("/"), next = null;
+      for (var i = 2; i <= parts.length; i++) {
+        var p = parts.slice(0, i).join("/");
+        if (here === null || p.length > here.length) { next = p; break; }
+      }
+      var r = next && nodeRects[next];
+      if (r) {
+        var s = size(), k = Math.max(s.w / r[2], s.h / r[3]) * 1.02;
+        cam = { k: k, x: r[0] + r[2] / 2 - s.w / 2 / k, y: r[1] + r[3] / 2 - s.h / 2 / k };
+      }
+      draw();
+      setTimeout(step, r ? 0 : 50);
+    };
+    step();
+  }
+
+
+  // A node's text as a small tag at its top left.
+  function drawTag(nd, nn, g) {
+    var p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
+    var cols = Math.floor((nn.w - p) / (cw * TAG_SCALE));
+    var tg = el("g", { transform: "translate(" + (nn.x - nn.w / 2 + p / 2) + "," + (nn.y - nn.h / 2) + ") scale(" + TAG_SCALE + ")" }, g);
+    return flowText({ x: 0, y: f, "class": "line act-text act-tag" }, tg, nodeLines(nd)[0] || "", cols);
+  }
+
+  // The widths of the calls of an internal step and their size together.
+  function stepsSize(steps) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
+    var gap = 3 * cw, widths = [], w = 0;
+    steps.forEach(function (st) {
+      var cols = Math.max(st[0].length, stepLeaves(st).length);
+      var sw = (Math.min(ACTIVITY_COLS, cols) + 2) * cw + 2 * p;
+      widths.push(sw);
+      w += sw;
+    });
+    return { widths: widths, gap: gap, size: [w + gap * (steps.length - 1), 2 * lh] };
+  }
+
+  // The contracts by which a call of an internal step leaves, as a line.
+  function stepLeaves(st) { return st[2] && st[2].length ? "→ " + st[2].join(", ") : ""; }
+
+  // The calls of an internal step, left to right, as large as fits.
+  function drawSteps(steps, g, area, inner) {
+    var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
+    var z = stepsSize(steps), w = z.size[0], h = z.size[1], gap = z.gap;
+    var fs = Math.min(area[2] / w, area[3] / h, 1);
+    var k = inner.unit * fs;
+    var x0 = area[0] + (area[2] - w * fs) / 2, y0 = area[1];
+    var sg = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "act-steps" }, g);
+    var wx = inner.at.x + x0 * inner.unit, wy = inner.at.y + y0 * inner.unit, view = inner.view;
+    var showText = f * k * cam.k >= TEXT_PX;
+    var x = 0;
+    steps.forEach(function (st, q) {
+      var sw = z.widths[q], X = wx + x * k;
+      var shown = !(X > view.x + view.w || wy > view.y + view.h || X + sw * k < view.x || wy + h * k < view.y);
+      if (shown && flowNodes < FLOW_MAX_NODES) {
+        flowNodes += 3;
+        var nn = { x: x + sw / 2, y: h / 2, w: sw, h: h };
+        var sub = { h: inner.h, chain: inner.chain, path: inner.path + "/s" + q, unit: k, at: { x: wx, y: wy }, view: view };
+        var sa = openArea(nn);
+        nodeRects[sub.path] = [wx + sa[0] * k, wy + sa[1] * k, sa[2] * k, sa[3] * k];
+        var area = openArea(nn);
+        var open = showText && has(st[1]) && bigEnough(area, k) ? activityOpening(inner.h, st[1], st[0], area, sub) : null;
+        var big = X <= view.x && wy <= view.y && X + sw * k >= view.x + view.w && wy + h * k >= view.y + view.h;
+        if (!big) el("rect", { x: x, y: 0, width: sw, height: h, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") }, sg);
+        if (q > 0) el("line", { x1: x - gap + 2, y1: h / 2, x2: x - 2, y2: h / 2, "class": "act-edge", "marker-end": "url(#m-flow)" }, sg);
+        if (open) {
+          if (!big) drawTag(["step", null, st[0]], nn, sg);
+          open();
+        } else if (showText) {
+          var two = stepLeaves(st);
+          flowText({ x: x + sw / 2, y: two ? lh * 0.85 : lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, sg, st[0], ACTIVITY_COLS);
+          if (two) flowText({ x: x + sw / 2, y: lh * 1.75, "class": "line act-text act-leaves", "text-anchor": "middle" }, sg, two, ACTIVITY_COLS);
+        }
+      }
+      x += sw + gap;
+    });
+  }
+
+  // The element of the layer at a point of the screen that a click acts
+  // on (one that jumps), or null.
+  function deepAt(x, y) {
+    deepSvg.classList.add("hit");
+    var all = document.elementsFromPoint(x, y);
+    deepSvg.classList.remove("hit");
+    for (var i = 0; i < all.length; i++) {
+      for (var n = all[i]; n && n !== deepSvg; n = n.parentNode) if (has(n.__jump)) return n;
+      if (all[i] === svg) break;
+    }
+    return null;
   }
 
   // Switches the boxes between activity and sequence: all of them, or one.
@@ -1616,7 +1932,7 @@
     whenSearch(function () {
       if (!searchIndex.entries[n]) return;
       var p = place(n);
-      history.replaceState({ cam: { x: cam.x, y: cam.y, k: cam.k } }, "", location.href);
+      history.replaceState({ cam: { x: cam.x, y: cam.y, k: cam.k }, rooms: roomList() }, "", location.href);
       history.pushState(null, "", location.href);
       flyTo(p[0], p[1]);
     });
@@ -1924,6 +2240,7 @@
   }
 
   function flyTo(path, member, done) {
+    toMap();
     locate(path, function (found) {
       if (!found) { if (done) done(false); return; }
       // A behaviour of a bean is flown to itself, the box around it.
@@ -1983,12 +2300,13 @@
 
   function click(e, zoom) {
     if (moving) { moving = false; svg.classList.remove("moving"); }
-    var target = document.elementFromPoint(e.clientX, e.clientY);
+    var target = deepAt(e.clientX, e.clientY) || document.elementFromPoint(e.clientX, e.clientY);
     var line = null, boxG = null, port = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
       if (n.__level) { showLevel(n.__level.box, n.__level.n); return; }
       if (n.__flowSwitch) { switchFlow(n.__flowSwitch.box, n.__flowSwitch.member); return; }
       if (has(n.__jump)) { jumpTo(n.__jump); return; }
+      if (n === deepSvg) break;
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
       if (!port && n.__port) port = n.__port;
       if (n.__outline) { boxG = outlineAt(n.__outline, e); if (boxG) break; }
@@ -2242,6 +2560,7 @@
     if (flowMode !== "activity") parts.push("behaviours=" + flowMode);
     var switched = Object.keys(flowSwitched).sort();
     if (switched.length) parts.push("switched=" + switched.join(","));
+    if (room) parts.push("in=" + encodeURIComponent(room.path));
     var hash = parts.length ? "#" + parts.join("&") : "";
     if (hash !== location.hash) history.replaceState(null, "", location.pathname + location.search + hash);
   }
@@ -2250,6 +2569,16 @@
   // With `back` (the camera of an entry of the history), the camera
   // returns there rather than flying to the element.
   function readHash(back) {
+    // Back into rooms (see enterRoom): no flight, the camera is set there.
+    var rooms = back && back.rooms ? back : null;
+    var animateTo = function (target, done) {
+      if (!rooms) { animate(target, done); return; }
+      toMap();
+      setRooms(rooms.rooms);
+      cam = { x: rooms.cam.x, y: rooms.cam.y, k: rooms.cam.k };
+      draw();
+      if (done) done();
+    };
     var text = location.hash.slice(1);
     if (text === "tiles") return;
     if (!text) {
@@ -2278,7 +2607,12 @@
       flowSwitched = {};
       (q.switched || "").split(",").forEach(function (k) { if (/^[0-9a-f]+:[0-9]+$/.test(k)) flowSwitched[k] = true; });
       flowModeControl();
-      var finish = function () { restoring = false; writeHash(); draw(); };
+      var deeper = q["in"] && decodeURIComponent(q["in"]);
+      var finish = function () {
+        restoring = false;
+        if (deeper && !back) descend(deeper, function () { writeHash(); draw(); });
+        else { writeHash(); draw(); }
+      };
       var target = pairs(q.element)[0];
       if (!target) { if (back) { select(null); animateTo(back); } finish(); return; }
       whenSearch(function () {

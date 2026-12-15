@@ -94,43 +94,54 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .behaviour-frame.selected { stroke: #0969da; stroke-width: 3; }
 #uml text.behaviour { font-weight: 700; }
 #uml text.behaviours { fill: #9a3412; font-weight: 700; }
-#uml .flow-head { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .flow-head, #uml-deep .flow-head { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .lifeline { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
-#uml .flow-msg { stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .flow-msg, #uml-deep .flow-msg { stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 #uml .marker-flow { fill: #334155; }
-#uml .flow-ref { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml .flow-ref-tag { fill: #f1f5f9; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml text.flow-ref-tag-text, #uml text.flow-ref-text, #uml text.flow-head-text { font-weight: 700; }
-#uml .flow-state { fill: #ecfdf5; stroke: #059669; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml .flow-state-access { stroke: #059669; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
-#uml text.flow-state-text { fill: #065f46; }
-#uml text.flow-section, #uml text.flow-more { fill: #59636e; }
+#uml .flow-ref, #uml-deep .flow-ref { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .flow-ref-tag, #uml-deep .flow-ref-tag { fill: #f1f5f9; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml text.flow-ref-tag-text, #uml-deep text.flow-ref-tag-text, #uml text.flow-ref-text, #uml-deep text.flow-ref-text, #uml text.flow-head-text, #uml-deep text.flow-head-text { font-weight: 700; }
+#uml .flow-state, #uml-deep .flow-state { fill: #ecfdf5; stroke: #059669; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .flow-state-access, #uml-deep .flow-state-access { stroke: #059669; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+#uml text.flow-state-text, #uml-deep text.flow-state-text { fill: #065f46; }
+#uml text.flow-section, #uml-deep text.flow-section, #uml text.flow-more, #uml-deep text.flow-more { fill: #59636e; }
 /* The activity of a behaviour (UML activity diagram). */
-#uml .act-frame { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml text.act-title { font-weight: 700; fill: #59636e; }
-#uml .act-node { fill: #fff7ed; stroke: #d9822b; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml .act-node.kind-action { cursor: pointer; }
-#uml .act-node.kind-internal { fill: #f6f8fa; stroke: #8c959f; stroke-dasharray: 4 3; }
-#uml .act-node.kind-throw { fill: #fff1f0; stroke: #cf222e; }
-#uml .act-node.kind-lambda { fill: #f5f0ff; stroke: #8250df; }
-#uml .act-initial { fill: #1f2328; }
-#uml .act-final { fill: #fff; stroke: #1f2328; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml .act-decision { fill: #fff; stroke: #57606a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml .act-edge { fill: none; stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml .act-exception { fill: none; stroke: #cf222e; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml .act-region { fill: none; stroke: #cf222e; stroke-width: 1; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
-#uml .act-object { fill: #ecfdf5; stroke: #059669; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml .act-param { fill: #eff6ff; stroke: #2f6fb0; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml .act-data { stroke: #059669; stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+#uml .act-frame, #uml-deep .act-frame { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml text.act-title, #uml-deep text.act-title { font-weight: 700; fill: #59636e; }
+#uml .act-node, #uml-deep .act-node { fill: #fff7ed; stroke: #d9822b; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-node.kind-action, #uml-deep .act-node.kind-action { cursor: pointer; }
+#uml .act-node.kind-internal, #uml-deep .act-node.kind-internal { fill: #f6f8fa; stroke: #8c959f; stroke-dasharray: 4 3; }
+#uml .act-node.kind-throw, #uml-deep .act-node.kind-throw { fill: #fff1f0; stroke: #cf222e; }
+#uml .act-node.kind-lambda, #uml-deep .act-node.kind-lambda { fill: #f5f0ff; stroke: #8250df; }
+#uml .act-initial, #uml-deep .act-initial { fill: #1f2328; }
+#uml .act-final, #uml-deep .act-final { fill: #fff; stroke: #1f2328; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-decision, #uml-deep .act-decision { fill: #fff; stroke: #57606a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-edge, #uml-deep .act-edge { fill: none; stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-exception, #uml-deep .act-exception { fill: none; stroke: #cf222e; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-region, #uml-deep .act-region { fill: none; stroke: #cf222e; stroke-width: 1; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+#uml .act-object, #uml-deep .act-object { fill: #ecfdf5; stroke: #059669; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-param, #uml-deep .act-param { fill: #eff6ff; stroke: #2f6fb0; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-data, #uml-deep .act-data { stroke: #059669; stroke-width: 1.2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 #uml .marker-data { fill: #059669; }
-#uml .act-rake { fill: none; stroke: #d9822b; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#uml text.act-guard { fill: #59636e; }
-#uml text.act-guard.computed { fill: #9a3412; font-style: italic; }
-#uml text.act-reaches { fill: #59636e; }
-#uml .flow-switch { fill: #fff; stroke: #ea8a2e; stroke-width: 1.5; cursor: pointer; vector-effect: non-scaling-stroke; }
-#uml .flow-switch.activity { fill: #ea8a2e; }
+#uml .act-rake, #uml-deep .act-rake { fill: none; stroke: #d9822b; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml text.act-guard, #uml-deep text.act-guard { fill: #59636e; }
+#uml text.act-guard.computed, #uml-deep text.act-guard.computed { fill: #9a3412; font-style: italic; }
+#uml text.act-reaches, #uml-deep text.act-reaches { fill: #59636e; }
+#uml text.act-leaves, #uml-deep text.act-leaves { fill: #1a7f37; }
+/* Inside a node: the calls of an internal step, and a recursive call. */
+#uml .act-node.kind-step, #uml-deep .act-node.kind-step { fill: #fff; stroke: #8c959f; }
+#uml .act-node.kind-step.helper, #uml-deep .act-node.kind-step.helper { stroke: #57606a; }
+#uml text.act-recursive, #uml-deep text.act-recursive { fill: #59636e; font-weight: 700; }
+#uml text.act-tag, #uml-deep text.act-tag { fill: #59636e; }
+/* The layer of activities drawn inside nodes, over the map. */
+#uml-deep { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; overflow: visible; pointer-events: none; }
+#uml-deep.hit .act-node, #uml-deep.hit text { pointer-events: visiblePainted; }
+#uml.deep-only > .camera, #uml.deep-only > .overlay { visibility: hidden; }
+#uml .flow-switch, #uml-deep .flow-switch { fill: #fff; stroke: #ea8a2e; stroke-width: 1.5; cursor: pointer; vector-effect: non-scaling-stroke; }
+#uml .flow-switch.activity, #uml-deep .flow-switch.activity { fill: #ea8a2e; }
 #uml .separator { stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml text { font-family: "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #1f2328; white-space: pre; }
+#uml-deep text { font-family: "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #1f2328; white-space: pre; }
 #uml text.stereotype { fill: #59636e; }
 #uml text.name { font-weight: 700; }
 #uml text.abstract_name { font-weight: 700; font-style: italic; }

@@ -52,6 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Zooming into calls in activities: a large enough action shows the
+  activity of the method it calls, a lambda that of its body, an internal
+  step its calls one by one with the activities of the bean's helpers
+  among them, as deep as the calls go. The camera moves into what a node
+  holds once it fills the screen, so that no zoom is too deep; the link
+  (`in=`) and the Back button keep the place. A call that leaves the
+  application by a contract (`requests`, `publishes`, `writes`, or
+  `reads` of a dataset) names it and ends there; a recursive call shows
+  "↻". The bean's file `uml/f/<box>.js` also holds the activities of the
+  helpers that its behaviours reach.
 - The Database area also shows stored routines (`db_routine`) and the
   attribute `flyway` (the migrations of a table or routine), and the
   attribute `jpa` of entities and their tables.

@@ -538,7 +538,7 @@ defmodule SdmWebmap.UmlTest do
     # whose read of f stays an object node, as no action follows.
     assert activities["#{number.(serve)}"]["nodes"] == [
              ["initial", nil, nil, nil, [], [], nil],
-             ["action", 3, "work()", number.(work), [], [], nil],
+             ["action", 3, "work()", number.(work), [], [], [box_a["h"], []]],
              ["final", nil, nil, nil, [], [], nil]
            ]
 
@@ -546,8 +546,8 @@ defmodule SdmWebmap.UmlTest do
 
     assert w["nodes"] == [
              ["initial", nil, nil, nil, [], [], nil],
-             ["internal", 5, nil, nil, [], [], [["helper()"], ["B"]]],
-             ["action", 6, "B.x()", number.(x), [], [], nil],
+             ["internal", 5, nil, nil, [], [], [["helper()"], ["B"], [["helper()", nil, []]]]],
+             ["action", 6, "B.x()", number.(x), [], [], [nil, []]],
              ["object", nil, "f : int", nil, [], [], "in"],
              ["final", nil, nil, nil, [], [], nil]
            ]
