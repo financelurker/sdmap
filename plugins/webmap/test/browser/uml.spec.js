@@ -172,7 +172,9 @@ function selectableTargets(perKind) {
       const y0 = Math.max(r.top, stage.top + 2), y1 = Math.min(r.bottom, stage.bottom - 2);
       if (x1 - x0 < 2 || y1 - y0 < 2) continue;
       for (let i = 1; i < 6; i++) for (let j = 1; j < 6; j++) {
-        const x = x0 + (x1 - x0) * i / 6, y = y0 + (y1 - y0) * j / 6;
+        // Whole pixels: Firefox moves a click at a fraction of a pixel to a
+        // whole one, which can lie beside a small element.
+        const x = Math.round(x0 + (x1 - x0) * i / 6), y = Math.round(y0 + (y1 - y0) * j / 6);
         if (x >= tools.left && x <= tools.right && y >= tools.top && y <= tools.bottom) continue;
         if (!owns(topmost(x, y))) continue;
         out[kind].push({ kind, x, y, expected });
