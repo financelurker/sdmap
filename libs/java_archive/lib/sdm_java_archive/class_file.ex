@@ -193,7 +193,8 @@ defmodule SdmJavaArchive.ClassFile do
           strings: [String.t()],
           fields: [{String.t(), String.t(), String.t()}],
           statement: [{:string, String.t()} | {:field, {String.t(), String.t(), String.t()}}],
-          heuristic: boolean()
+          heuristic: boolean(),
+          occurrence: non_neg_integer()
         }
 
   @doc """
@@ -209,6 +210,11 @@ defmodule SdmJavaArchive.ClassFile do
   call of a target), and the call site is marked `heuristic`, because they
   may belong to the calls in between. Boxing calls (`Long.valueOf` and the
   like) do not count as calls in between.
+
+  `occurrence` counts the calls of the same method before this one in the
+  method (from 0), so that the call site can be found among the `call`
+  nodes of the method's control flow (`SdmJavaArchive.ControlFlow`), which
+  holds its line.
 
   `statement` holds all string constants and field reads of the call's
   statement, in order, as far as the bytecode shows it: those since the
@@ -233,23 +239,31 @@ defmodule SdmJavaArchive.ClassFile do
   def call_sites(%{sequence: sequence}, targets) do
     targets = MapSet.new(targets)
 
-    {sites, _since} =
-      Enum.reduce(sequence, {[], []}, fn
+    {sites, _since, _seen} =
+      Enum.reduce(sequence, {[], [], %{}}, fn
         {:call, {"java.lang." <> boxed, "valueOf", _}}, acc when boxed in @boxes ->
           acc
 
-        {:call, {class, name, _} = call}, {sites, since} ->
+        {:call, {class, name, _} = call}, {sites, since, seen} ->
+          n = Map.get(seen, call, 0)
+          seen = Map.put(seen, call, n + 1)
+
           cond do
-            MapSet.member?(targets, {class, name}) -> {[call_site(call, since) | sites], []}
-            statement_end?(call) -> {sites, [:void | since]}
-            true -> {sites, [:call | since]}
+            MapSet.member?(targets, {class, name}) ->
+              {[call_site(call, since, n) | sites], [], seen}
+
+            statement_end?(call) ->
+              {sites, [:void | since], seen}
+
+            true ->
+              {sites, [:call | since], seen}
           end
 
-        {:string, s}, {sites, since} ->
-          {sites, [{:string, s} | since]}
+        {:string, s}, {sites, since, seen} ->
+          {sites, [{:string, s} | since], seen}
 
-        {:field, f}, {sites, since} ->
-          {sites, [{:field, f} | since]}
+        {:field, f}, {sites, since, seen} ->
+          {sites, [{:field, f} | since], seen}
 
         {:lambda, _}, acc ->
           acc
@@ -260,7 +274,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   # `since` holds the constants and other calls since the previous target
   # call, last first.
-  defp call_site(call, since) do
+  defp call_site(call, since, occurrence) do
     {constants, heuristic} =
       case Enum.take_while(since, &constant?/1) do
         [] ->
@@ -281,7 +295,8 @@ defmodule SdmJavaArchive.ClassFile do
       strings: for({:string, s} <- constants, do: s),
       fields: for({:field, f} <- constants, do: f),
       statement: statement,
-      heuristic: heuristic
+      heuristic: heuristic,
+      occurrence: occurrence
     }
   end
 

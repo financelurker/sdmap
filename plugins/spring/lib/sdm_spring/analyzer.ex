@@ -49,7 +49,8 @@ defmodule SdmSpring.Analyzer do
       names, with `listens` links from the listener methods, and for each
       Kafka topic a method sends to (`@SendTo`, `KafkaTemplate.send`,
       `sendDefault`), with `publishes` links (`heuristic: true` for those
-      found in the bytecode); see `SdmSpring.Messaging`. Placeholders in
+      found in the bytecode, and the source `lines` of the calls that
+      send); see `SdmSpring.Messaging`. Placeholders in
       channel names are resolved per profile; the namespace of a Kafka
       topic is its cluster, from `spring.kafka.bootstrap-servers`
     * `operation` (technology `http`) for each service, HTTP method and
@@ -60,7 +61,8 @@ defmodule SdmSpring.Analyzer do
       interface (`@HttpExchange`), a `RestTemplate`, a `RestClient` or a
       `WebClient` (see `SdmSpring.HttpClients`), with `requests` links
       from the requesting methods (`heuristic: true` for those found in
-      the bytecode); its namespace is the host of the URL
+      the bytecode, and the source `lines` of the calls that request);
+      its namespace is the host of the URL
 
     * `reads`, `writes` and `requests` links of Spring Data repositories
       and Spring JDBC to the tables (`dataset`) and stored routines
@@ -804,15 +806,15 @@ defmodule SdmSpring.Analyzer do
     uses =
       for(
         {system, channel, m} <- Messaging.listeners(java, classes),
-        do: {system, channel, m, "listens", false}
+        do: {system, channel, m, "listens", false, nil}
       ) ++
-        for {system, channel, m, heuristic} <- Messaging.senders(java, classes, read),
-            do: {system, channel, m, "publishes", heuristic}
+        for {system, channel, m, heuristic, line} <- Messaging.senders(java, classes, read),
+            do: {system, channel, m, "publishes", heuristic, line}
 
     class_of = Map.new(classes, &{&1.key, &1})
 
     found =
-      for {system, text, m, link, heuristic} <- uses,
+      for {system, text, m, link, heuristic, line} <- uses,
           profile <- ConfigValues.profiles(values),
           uniq: true do
         {address, sources, problem} = channel_address(values, profile, text)
@@ -822,7 +824,7 @@ defmodule SdmSpring.Analyzer do
         %{
           key: {system, namespace, address},
           from: resolved_from("address", sources) ++ resolved_from("namespace", ns_sources),
-          link: {link, m, heuristic},
+          link: {link, m, heuristic, line},
           problem: problem && {class, text, problem}
         }
       end
@@ -852,27 +854,34 @@ defmodule SdmSpring.Analyzer do
 
     links =
       for {key, group} <- groups,
-          {type, m, heuristic} <- group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic(),
-          do:
-            Link.new(
-              type,
-              m.id,
-              elements[key].id,
-              if(heuristic, do: %{"heuristic" => true}, else: %{})
-            )
+          {type, m, heuristic, lines} <-
+            group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic(),
+          do: Link.new(type, m.id, elements[key].id, use_attributes(heuristic, lines))
 
     problems = for %{problem: {class, _, _} = p} <- found, class != nil, uniq: true, do: p
     {elements |> Map.values() |> Enum.sort_by(& &1.key), links, problems}
   end
 
-  # A link found both exactly and by a heuristic is exact.
+  # A link found both exactly and by a heuristic is exact; it holds the
+  # lines of all the calls it was found at.
   defp merge_heuristic(links) do
     links
-    |> Enum.group_by(fn {type, m, _} -> {type, m.id} end)
+    |> Enum.group_by(fn {type, m, _, _} -> {type, m.id} end)
     |> Enum.sort()
-    |> Enum.map(fn {_, [{type, m, _} | _] = same} ->
-      {type, m, Enum.all?(same, fn {_, _, h} -> h end)}
+    |> Enum.map(fn {_, [{type, m, _, _} | _] = same} ->
+      {type, m, Enum.all?(same, fn {_, _, h, _} -> h end), Enum.map(same, &elem(&1, 3))}
     end)
+  end
+
+  # The attributes of a link from a method to a contract it uses: whether
+  # it was found by a heuristic, and the source lines of the calls that use
+  # it, sorted, if they are known.
+  defp use_attributes(heuristic, lines) do
+    lines = lines |> Enum.filter(&is_integer/1) |> Enum.sort() |> Enum.dedup()
+
+    %{}
+    |> then(&if(heuristic, do: Map.put(&1, "heuristic", true), else: &1))
+    |> then(&if(lines != [], do: Map.put(&1, "lines", lines), else: &1))
   end
 
   defp channel_address(values, profile, text) do
@@ -974,8 +983,14 @@ defmodule SdmSpring.Analyzer do
   # found is.
   defp request_links(group, element) do
     for {_, [r | _] = rs} <- group |> Enum.group_by(& &1.method.id) |> Enum.sort() do
-      attrs = if Enum.all?(rs, & &1.heuristic), do: %{"heuristic" => true}, else: %{}
-      Link.new("requests", r.method.id, element.id, attrs)
+      heuristic = Enum.all?(rs, & &1.heuristic)
+
+      Link.new(
+        "requests",
+        r.method.id,
+        element.id,
+        use_attributes(heuristic, Enum.map(rs, &Map.get(&1, :line)))
+      )
     end
   end
 

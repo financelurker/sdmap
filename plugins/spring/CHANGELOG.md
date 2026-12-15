@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `requests` and `publishes` links found at calls in the bytecode
+  (`RestTemplate`, `RestClient`, `WebClient`, `KafkaTemplate`) carry the
+  source `lines` of those calls, from the method's control flow, so that
+  `sdm query chain` can tell under which conditions they happen.
+
 - Requirements on the environment (`SdmSpring.Environment`): keys read
   without value or default (`@Value`, `@PropertySource`, validated
   `@ConfigurationProperties`, placeholders in configuration values and in
