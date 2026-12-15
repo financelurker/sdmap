@@ -1003,6 +1003,48 @@ test.describe("behaviours zoom", () => {
     expect(errors).toEqual([]);
   });
 
+  test("lands where it flies to when a flight starts in a room", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await openCheck(page);
+    for (let i = 0; i < 4 && (await page.evaluate(() => SDM_UML.room())) === null; i++) await zoomToNode(page, act("check()"));
+    expect(await page.evaluate(() => SDM_UML.room())).not.toBe(null);
+    const target = await numberOf(page, "importOwners()");
+
+    // The frames of the flight run by hand: one just after the start, while
+    // the camera is still deep enough that the redraw after it enters a
+    // room again, then the last one straight away, as when a busy browser
+    // skips frames.
+    await page.evaluate((n) => {
+      window.__frames = [];
+      window.__raf = window.requestAnimationFrame;
+      window.requestAnimationFrame = (f) => window.__frames.push(f);
+      const place = SDM_UML.place(n);
+      SDM_UML.flyTo(place[0], place[1], () => { window.__landed = true; });
+    }, target);
+    await page.waitForFunction(() => window.__frames.length > 0);
+    const frame = (dt) => page.evaluate((dt) => {
+      const now = performance.now() + dt, frames = window.__frames.splice(0);
+      frames.forEach((f) => f(now));
+    }, dt);
+    await frame(20);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => SDM_UML.room()), "room entered during the flight").not.toBe(null);
+    await frame(10000);
+    await page.evaluate(() => { window.requestAnimationFrame = window.__raf; });
+    expect(await page.evaluate(() => window.__landed)).toBe(true);
+    await settle(page);
+    const landed = await page.evaluate(() => SDM_UML.stats().camera);
+
+    // A second flight to the same place, frame by frame, ends at the same
+    // camera.
+    await flyTo(page, target);
+    const again = await page.evaluate(() => SDM_UML.stats().camera);
+    expect(landed.k).toBeCloseTo(again.k, 6);
+    expect(landed.x).toBeCloseTo(again.x, 6);
+    expect(landed.y).toBeCloseTo(again.y, 6);
+    expect(errors).toEqual([]);
+  });
+
   test("selects the nodes of activities at every depth with a click", async ({ page }) => {
     const errors = await open(page, "behaviours");
     await loadSearch(page);

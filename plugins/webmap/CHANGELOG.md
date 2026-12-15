@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A flight that starts deep inside an opened node (a double click, a
+  search result or a link) lands where it flies to. When the browser
+  skipped frames, it could end zoomed far into empty space.
 - The UML view selects what a click is on at every zoom level:
   - the nodes of an activity, its steps and the messages of a sequence
     (before: the bean around them), and the whole box of a behaviour
