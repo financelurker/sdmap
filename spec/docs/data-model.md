@@ -342,6 +342,24 @@ example in sequence diagrams). The `jar` analyzer reads it from the
 bytecode, in which branches and loops are not resolved: the order is the
 order of the code, not necessarily the order of execution.
 
+A `calls` link leads to the method that the call **resolves** to: the
+method the code names, or, if its class does not declare it, the one it
+inherits, as the runtime resolves it. For Java this is the JVM's method
+resolution: the class, then its super classes, nearest first, then the
+most specific default method of its super interfaces (or, if none has
+code, an abstract one, the first by class name). Analyzers resolve only
+among the classes they know; a call that resolves to a method outside the
+map has no link.
+
+A `calls` link may carry the attribute `dispatch: true`: the call is
+virtual and the method it resolves to can be overridden, so at run time it
+may reach a method that overrides or implements it instead (for Java: an
+`invokevirtual` or `invokeinterface` call, or a method reference of that
+kind, of a method that is neither a constructor, `private`, `static` nor
+`final`, in a class that is not `final`). Without the attribute, the call
+reaches exactly the linked method. Where a call is made several times in a
+method, `dispatch` is set if any of them is virtual.
+
 ## Interaction concepts and contracts
 
 Programs interact with each other, and with the world around them, in a

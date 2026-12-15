@@ -1,0 +1,206 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJavaArchive.Hierarchy do
+  @moduledoc """
+  The type hierarchy of a set of parsed classes (see
+  `SdmJavaArchive.ClassFile`), and the resolution of method references
+  against it, as the JVM resolves them (JVM specification, 5.4.3.3 and
+  5.4.3.4).
+
+  A call in bytecode names a class, a method name and a descriptor. The
+  method may be declared in that class, in one of its super classes, or,
+  as a default method, in one of its super interfaces. `resolve/2` finds
+  the declaration:
+
+    1. For a class: the class itself, then its super classes, nearest first.
+    2. For an interface: the interface itself.
+    3. Otherwise the super interfaces of all classes and interfaces seen in
+       step 1 or 2, transitively: among the methods declared there that are
+       neither `private` nor `static`, the **maximally specific** ones (those
+       whose interface is no super interface of another one's). If exactly
+       one of them has code (a default method), it is the result. If more
+       than one has code, the reference is ambiguous, which javac never
+       produces. Otherwise the result is the first abstract one, by class
+       name.
+
+  Only the classes given are known. A super type that is not among them
+  (a library or the JDK) ends the search on its path: its own methods and
+  super types are unknown. The search through super classes ends after
+  #{64} steps, so that a cycle in malformed bytecode cannot hang it.
+
+  Everything is a pure function of the classes given; the result does not
+  depend on their order.
+  """
+
+  alias SdmJavaArchive.ClassFile
+
+  @max_depth 64
+
+  @typedoc "A method reference: class (dotted), method name, descriptor."
+  @type ref :: {String.t(), String.t(), String.t()}
+
+  @typedoc "The hierarchy of a set of classes."
+  @opaque t :: %{
+            classes: %{String.t() => ClassFile.t()},
+            methods: %{ref() => ClassFile.method()}
+          }
+
+  @doc "The hierarchy of the given classes. Classes are keyed by name; the last of a name wins."
+  @spec new([ClassFile.t()]) :: t()
+  def new(classes) do
+    by_name = classes |> Enum.sort_by(& &1.name) |> Map.new(&{&1.name, &1})
+
+    methods =
+      for {name, class} <- by_name, method <- class.methods, into: %{} do
+        {{name, method.name, method.descriptor}, method}
+      end
+
+    %{classes: by_name, methods: methods}
+  end
+
+  @doc """
+  Resolves a method reference to the method it names: `{:ok, ref}` with
+  the declaring class, `:unresolved` if no known class declares it, or
+  `{:ambiguous, refs}` (sorted) if several default methods of super
+  interfaces are equally specific.
+
+      iex> classes = [
+      ...>   %{name: "a.Api", kind: "interface", access: ["abstract"], super: "java.lang.Object",
+      ...>     interfaces: [], methods: [%{name: "hello", descriptor: "()V", access: ["public"]}]},
+      ...>   %{name: "a.Impl", kind: "class", access: ["public"], super: "java.lang.Object",
+      ...>     interfaces: ["a.Api"], methods: []}
+      ...> ]
+      iex> hierarchy = SdmJavaArchive.Hierarchy.new(classes)
+      iex> SdmJavaArchive.Hierarchy.resolve(hierarchy, {"a.Impl", "hello", "()V"})
+      {:ok, {"a.Api", "hello", "()V"}}
+  """
+  @spec resolve(t(), ref()) :: {:ok, ref()} | :unresolved | {:ambiguous, [ref()]}
+  def resolve(hierarchy, {class, name, descriptor} = ref) do
+    case hierarchy.classes[class] do
+      nil ->
+        :unresolved
+
+      %{kind: "interface"} ->
+        if Map.has_key?(hierarchy.methods, ref),
+          do: {:ok, ref},
+          else: in_interfaces(hierarchy, [class], name, descriptor)
+
+      _class ->
+        case in_classes(hierarchy, class, name, descriptor, [], 0) do
+          {:ok, found} -> {:ok, found}
+          {:not_found, seen} -> in_interfaces(hierarchy, seen, name, descriptor)
+        end
+    end
+  end
+
+  @doc """
+  Whether a call of the method may reach another method by overriding:
+  the method is neither a constructor, `private`, `static` nor `final`,
+  and its class is not `final`. Unknown methods are not overridable.
+  """
+  @spec overridable?(t(), ref()) :: boolean()
+  def overridable?(hierarchy, {class, name, _descriptor} = ref) do
+    case hierarchy.methods[ref] do
+      nil ->
+        false
+
+      method ->
+        not String.starts_with?(name, "<") and
+          not Enum.any?(~w(private static final), &(&1 in method.access)) and
+          "final" not in hierarchy.classes[class].access
+    end
+  end
+
+  # The class and its super classes, nearest first; the classes seen so
+  # far, if none declares the method.
+  defp in_classes(_hierarchy, _class, _name, _descriptor, seen, depth) when depth >= @max_depth,
+    do: {:not_found, seen}
+
+  defp in_classes(hierarchy, class, name, descriptor, seen, depth) do
+    ref = {class, name, descriptor}
+
+    cond do
+      class in seen ->
+        {:not_found, seen}
+
+      not Map.has_key?(hierarchy.classes, class) ->
+        {:not_found, seen}
+
+      Map.has_key?(hierarchy.methods, ref) ->
+        {:ok, ref}
+
+      true ->
+        case hierarchy.classes[class].super do
+          super when is_binary(super) ->
+            in_classes(hierarchy, super, name, descriptor, [class | seen], depth + 1)
+
+          nil ->
+            {:not_found, [class | seen]}
+        end
+    end
+  end
+
+  defp in_interfaces(hierarchy, types, name, descriptor) do
+    candidates =
+      for interface <- super_interfaces(hierarchy, types),
+          method = hierarchy.methods[{interface, name, descriptor}],
+          method != nil,
+          "private" not in method.access and "static" not in method.access,
+          do: {interface, method}
+
+    names = Enum.map(candidates, &elem(&1, 0))
+
+    specific =
+      Enum.reject(candidates, fn {interface, _} ->
+        Enum.any?(names, &(&1 != interface and interface in super_interfaces(hierarchy, [&1])))
+      end)
+
+    case Enum.reject(specific, fn {_, m} -> "abstract" in m.access end) do
+      [{interface, _}] ->
+        {:ok, {interface, name, descriptor}}
+
+      [_, _ | _] = defaults ->
+        {:ambiguous, Enum.map(defaults, fn {interface, _} -> {interface, name, descriptor} end)}
+
+      [] ->
+        case specific do
+          [{interface, _} | _] -> {:ok, {interface, name, descriptor}}
+          [] -> :unresolved
+        end
+    end
+  end
+
+  # The known interfaces that the given types implement or extend,
+  # transitively, without the types themselves, sorted.
+  defp super_interfaces(hierarchy, types) do
+    types
+    |> Enum.flat_map(&direct_interfaces(hierarchy, &1))
+    |> collect(hierarchy, %{})
+    |> Map.drop(types)
+    |> Map.keys()
+    |> Enum.sort()
+  end
+
+  # The interfaces reached from the given ones, as the keys of a map.
+  defp collect([], _hierarchy, seen), do: seen
+
+  defp collect([interface | rest], hierarchy, seen) do
+    if Map.has_key?(seen, interface) or not Map.has_key?(hierarchy.classes, interface) do
+      collect(rest, hierarchy, seen)
+    else
+      collect(
+        direct_interfaces(hierarchy, interface) ++ rest,
+        hierarchy,
+        Map.put(seen, interface, true)
+      )
+    end
+  end
+
+  defp direct_interfaces(hierarchy, type) do
+    case hierarchy.classes[type] do
+      nil -> []
+      class -> class.interfaces
+    end
+  end
+end

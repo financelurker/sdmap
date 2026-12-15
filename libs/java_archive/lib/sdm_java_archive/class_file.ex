@@ -13,6 +13,8 @@ defmodule SdmJavaArchive.ClassFile do
 
   A method's `calls` are sorted and without duplicates; `call_order` holds
   the same calls in the order of their first occurrence in the bytecode.
+  `invocations` holds each call with the way the bytecode invokes it (see
+  `t:invocation/0`), in the order of first occurrence, once per pair.
   `sequence` holds the string constants, static field reads, calls and
   lambda targets in
   bytecode order, with repeats, up to #{10_000} entries; analyzers use it
@@ -57,11 +59,26 @@ defmodule SdmJavaArchive.ClassFile do
           parameter_annotations: [[annotation()]],
           calls: [{String.t(), String.t(), String.t()}],
           call_order: [{String.t(), String.t(), String.t()}],
+          invocations: [invocation()],
           strings: [String.t()],
           sequence: [sequence_entry()],
           control_flow: map() | nil,
           property: {:read | :write, String.t()} | nil
         }
+
+  @typedoc """
+  A call and how it is invoked: `:static` (`invokestatic`), `:special`
+  (`invokespecial`: constructors, private methods and `super` calls),
+  `:virtual` (`invokevirtual`) or `:interface` (`invokeinterface`). The
+  target of a lambda or method reference (`invokedynamic`) gets the kind of
+  its method handle: `REF_invokeStatic` is `:static`, `REF_invokeSpecial`
+  and `REF_newInvokeSpecial` are `:special`, `REF_invokeVirtual` is
+  `:virtual` and `REF_invokeInterface` is `:interface`. Only `:virtual`
+  and `:interface` calls may reach another method than the one named, by
+  overriding.
+  """
+  @type invocation ::
+          {{String.t(), String.t(), String.t()}, :static | :special | :virtual | :interface}
 
   @typedoc """
   An entry of a method's `sequence`: a string constant, a call, the
@@ -402,14 +419,16 @@ defmodule SdmJavaArchive.ClassFile do
         _ -> nil
       end
 
-    {calls, call_order, strings, sequence, property} =
+    {calls, call_order, invocations, strings, sequence, property} =
       case Map.fetch(m.attrs, "Code") do
         {:ok, code} ->
-          {calls, call_order, strings, sequence} = code(code, pool, bootstrap)
-          {calls, call_order, strings, sequence, accessor(code, pool, class, m, access)}
+          {calls, call_order, invocations, strings, sequence} = code(code, pool, bootstrap)
+
+          {calls, call_order, invocations, strings, sequence,
+           accessor(code, pool, class, m, access)}
 
         :error ->
-          {[], [], [], [], nil}
+          {[], [], [], [], [], nil}
       end
 
     %{
@@ -420,6 +439,7 @@ defmodule SdmJavaArchive.ClassFile do
       parameter_annotations: parameter_annotations(m.attrs, pool),
       calls: calls,
       call_order: call_order,
+      invocations: invocations,
       strings: strings,
       sequence: sequence,
       control_flow: control_flow,
@@ -626,7 +646,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   # For each bootstrap method, the methods its arguments point to through
   # method handles, which is how lambdas and method references name their
-  # target.
+  # target, each with the kind of invocation of its handle.
   defp bootstrap_targets(nil, _pool), do: %{}
 
   defp bootstrap_targets(<<count::16, rest::binary>>, pool) do
@@ -636,7 +656,7 @@ defmodule SdmJavaArchive.ClassFile do
           for <<a::16 <- args>>,
               {:ok, {:method_handle, kind, ref}} <- [Map.fetch(pool, a)],
               kind in 5..9,
-              do: member_ref(pool, ref)
+              do: {member_ref(pool, ref), handle_kind(kind)}
 
         {targets, rest}
       end)
@@ -644,15 +664,22 @@ defmodule SdmJavaArchive.ClassFile do
     entries |> Enum.with_index() |> Map.new(fn {targets, i} -> {i, targets} end)
   end
 
+  defp handle_kind(5), do: :virtual
+  defp handle_kind(6), do: :static
+  defp handle_kind(9), do: :interface
+  defp handle_kind(_special), do: :special
+
   defp code(
          <<_stack::16, _locals::16, len::32, code::binary-size(len), _::binary>>,
          pool,
          bootstrap
        ) do
-    # The scan collects entries last first.
-    {calls, strings, sequence} = scan(code, 0, pool, bootstrap, {[], [], []})
+    # The scan collects entries last first; calls with their kind.
+    {invocations, strings, sequence} = scan(code, 0, pool, bootstrap, {[], [], []})
+    invocations = Enum.reverse(invocations)
+    calls = Enum.map(invocations, &elem(&1, 0))
 
-    {calls |> Enum.sort() |> Enum.dedup(), calls |> Enum.reverse() |> Enum.uniq(),
+    {calls |> Enum.sort() |> Enum.dedup(), Enum.uniq(calls), Enum.uniq(invocations),
      strings |> Enum.sort() |> Enum.dedup(),
      sequence |> Enum.reverse() |> Enum.take(@max_sequence)}
   end
@@ -677,11 +704,11 @@ defmodule SdmJavaArchive.ClassFile do
 
       <<op, i::16, _::binary>> when op in 0xB6..0xB9 ->
         ref = member_ref(pool, i)
-        {[ref | calls], strings, [{:call, ref} | seq]}
+        {[{ref, invoke_kind(op)} | calls], strings, [{:call, ref} | seq]}
 
       <<0xBA, i::16, _::binary>> ->
         targets = Enum.reverse(lambda_targets(pool, i, bootstrap))
-        {targets ++ calls, strings, Enum.map(targets, &{:lambda, &1}) ++ seq}
+        {targets ++ calls, strings, Enum.map(targets, &{:lambda, elem(&1, 0)}) ++ seq}
 
       <<0x12, i, _::binary>> ->
         string(pool, i, {calls, strings, seq})
@@ -693,6 +720,11 @@ defmodule SdmJavaArchive.ClassFile do
         {calls, strings, seq}
     end
   end
+
+  defp invoke_kind(0xB6), do: :virtual
+  defp invoke_kind(0xB7), do: :special
+  defp invoke_kind(0xB8), do: :static
+  defp invoke_kind(0xB9), do: :interface
 
   # Every static field read counts, instance field reads only of strings.
   defp field(0xB2, ref, {calls, strings, seq}), do: {calls, strings, [{:field, ref} | seq]}
@@ -761,7 +793,7 @@ defmodule SdmJavaArchive.ClassFile do
     do: {:call, member_ref(pool, i), if(op == 0xB8, do: :static, else: :instance)}
 
   defp instruction(<<0xBA, i::16, _::binary>>, _pc, pool, bootstrap),
-    do: {:lambda, lambda_targets(pool, i, bootstrap)}
+    do: {:lambda, Enum.map(lambda_targets(pool, i, bootstrap), &elem(&1, 0))}
 
   defp instruction(<<0xBB, i::16, _::binary>>, _pc, pool, _bootstrap),
     do: {:new, Descriptor.class_name(class_ref(pool, i))}

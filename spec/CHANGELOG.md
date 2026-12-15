@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `calls` links lead to the method the call resolves to, as the runtime
+  resolves it (for Java, including default methods of interfaces), and may
+  carry the attribute `dispatch: true` for calls that may reach an
+  overriding method at run time. The schema checks the attributes `order`
+  and `dispatch` of `calls` links.
 - The `spring` analyzer's links for Spring Data and Spring JDBC (`reads`,
   `writes`, `requests` to `sql` contracts) are specified.
 - The attribute `control_flow` of `method`: the control flow of the method
