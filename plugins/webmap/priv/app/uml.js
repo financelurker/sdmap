@@ -962,6 +962,8 @@
           }
           continue;
         }
+        // Calls that only prepare a message: one step on the caller's lane.
+        if (c[0] === "prepare") { push({ kind: "prepare", to: own, text: c[1] }); continue; }
         if (typeof c[0] === "string") {
           if (has(c[3])) push({ kind: c[0], to: lane(c[3]), text: c[1] });
           else push({ kind: c[0], to: own, text: (nameFor(c[2]) || "?") + "." + c[1] });
@@ -1079,6 +1081,12 @@
           el("line", { x1: xa, y1: y, x2: xb - 2, y2: y, "class": "flow-msg" + mark(call), "marker-end": "url(#m-flow)" }, g).__pick = call;
           if (showText) flowText({ x: (xa + xb) / 2, y: y - p / 2, "class": "line flow-text", "text-anchor": "middle" }, g,
             labelOf(st.method), Math.floor((xb - xa - 2 * p) / cw)).__pick = call;
+        } else if (st.kind === "prepare") {
+          var pcols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
+          var pw = pcols * cw + 2 * p;
+          el("rect", { x: xb - pw / 2, y: y - lh / 2, width: pw, height: lh, rx: p, "class": "flow-prepare" }, g);
+          if (showText) flowText({ x: xb, y: y + f / 2 - 3, "class": "line flow-prepare-text", "text-anchor": "middle" }, g,
+            st.text, pcols);
         } else if (st.kind === "get" || st.kind === "set") {
           var cols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var w = cols * cw + 2 * p;
@@ -1360,6 +1368,11 @@
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
         if (nd[6][1].length) lines.push("reaches " + nd[6][1].join(", "));
         return lines;
+      case "prepare":
+        var plines = [nd[2] || ""];
+        if (nd[6][0].length) plines.push("also " + nd[6][0].join(", "));
+        if (nd[6][1].length) plines.push("reaches " + nd[6][1].join(", "));
+        return plines;
       default: return [];
     }
   }
@@ -1379,7 +1392,7 @@
   function effectsOf(nd) {
     var x = nd[6];
     if (nd[0] === "action" || nd[0] === "lambda") return x && x[1];
-    if (nd[0] === "internal") return x && x[3];
+    if (nd[0] === "internal" || nd[0] === "prepare") return x && x[3];
     return null;
   }
 
@@ -1448,6 +1461,10 @@
           "M" + (x + s) + "," + (y + 2 * s) + "v" + (-s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-s) +
           "M" + x + "," + (y + 2 * s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-(w - 2 * s)) + "z";
         break;
+      case "message":
+        // An envelope.
+        d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "zM" + x + "," + y + "l" + w / 2 + "," + h * 0.35 + "l" + w / 2 + "," + (-h * 0.35);
+        break;
       default:
         d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "z";
     }
@@ -1456,7 +1473,7 @@
     if (e[2] === "call") el("circle", { cx: o.input ? x + w : x, cy: y + h / 2, r: lh * 0.22, "class": cls + " port" }, g);
     if (!showText) return;
     var tx = x + (e[2] === "records" ? w / 2 - h * 0.12 : e[2] === "channel" ? w / 2 + h * 0.11 : w / 2);
-    var ty = y + (e[2] === "table" || e[2] === "folder" ? h * 0.6 : h / 2) + f / 2 - 2;
+    var ty = y + (e[2] === "table" || e[2] === "folder" ? h * 0.6 : e[2] === "message" ? h * 0.64 : h / 2) + f / 2 - 2;
     flowText({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS);
     var tech = effectTech(e);
     if (tech) flowText({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS);
@@ -2197,7 +2214,7 @@
     if (!bigEnough(area, inner.unit)) return null;
     if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(nd[6][0], String(nd[3]), nd[2] || "", area, inner);
     if (kind === "lambda" && has(nd[6][0])) return activityOpening(refFile(inner.h, nd[6][0]), refKey(nd[6][0]), "λ", area, inner);
-    if (kind === "internal" && nd[6][2] && nd[6][2].length) {
+    if ((kind === "internal" || kind === "prepare") && nd[6][2] && nd[6][2].length) {
       var steps = nd[6][2];
       if (!rowsShown(stepsSize(steps).size, area, inner.unit)) return null;
       var t = { type: "steps", h: inner.h, steps: steps, chain: inner.chain };
@@ -2439,7 +2456,7 @@
       var body = extra && has(extra[0]) ? keyElement(refKey(extra[0])) : null;
       return pickOf(node, has(body) ? body : owner, "zoom");
     }
-    if (kind === "internal") return pickOf(node, owner, extra && extra[2] && extra[2].length ? "zoom" : null);
+    if (kind === "internal" || kind === "prepare") return pickOf(node, owner, extra && extra[2] && extra[2].length ? "zoom" : null);
     return pickOf(node, owner, null);
   }
 

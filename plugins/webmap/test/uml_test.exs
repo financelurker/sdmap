@@ -344,6 +344,58 @@ defmodule SdmWebmap.UmlTest do
     assert elements["#{number.(endpoint)}"]["entry"] == [[number.(run), number.(a)]]
   end
 
+  test "a run of calls that prepare a message is one prepare step" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    b = Enum.find(base.elements, &(&1.key == "com.x.B"))
+    run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
+
+    method = fn class, key, name ->
+      Element.new("method", "s", key, name: name, parent: class.id, layers: ["java"])
+    end
+
+    # B stands in for the generated message class: it has newBuilder().
+    new = method.(b, "com.x.B#newBuilder()Lcom/x/B$Builder;", "newBuilder()")
+    set = method.(b, "com.x.B$Builder#setName(Ljava/lang/String;)Lcom/x/B$Builder;", "setName()")
+    build = method.(b, "com.x.B$Builder#build()Lcom/x/B;", "build()")
+    y = method.(b, "com.x.B#y()V", "y()")
+
+    data_type =
+      Element.new("data_type", "s", "grpc x.B",
+        name: "Hello",
+        parent: artifact.id,
+        attributes: %{"java" => %{"class" => "com.x.B"}}
+      )
+
+    links =
+      [new, set, build, y]
+      |> Enum.with_index()
+      |> Enum.map(fn {m, i} -> Link.new("calls", run.id, m.id, %{"order" => i}) end)
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([new, set, build, y, data_type | base.elements], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+      })
+
+    elements =
+      for {"uml/" <> _, content} <- files,
+          {f, [_ | _] = args} = call(content),
+          f in ["map", "diagram"],
+          reduce: %{} do
+        acc -> Map.merge(acc, List.last(args)["elements"] || %{})
+      end
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+
+    assert elements["#{number.(run)}"]["calls"] == [
+             ["prepare", "Prepare Hello"],
+             [number.(y), number.(b)]
+           ]
+  end
+
   test "a dispatched call of an extension point lists the methods it may reach" do
     base = input()
     b = Enum.find(base.elements, &(&1.key == "com.x.B"))

@@ -87,7 +87,12 @@ content.
   them, named by the exceptions it catches; loops return in lanes
   right of the whole. The page lays each activity out once, in layers, and
   keeps the layout; the same activity has the same layout in every
-  browser. A lambda is an action of its own.
+  browser. A lambda is an action of its own. Calls that only prepare a
+  message with its generated builder (`newBuilder()`, setters, `build()`
+  of a gRPC message that the map knows as a data type) make such a step
+  "Prepare <message>", in blue, with the message as its output (or its
+  builder, if no call builds it); in a sequence they are one step
+  "Prepare <message>" on the caller's lifeline.
 - **Zooming into calls:** once a node of an activity is large enough on
   screen, its text becomes a small tag at its top and the node shows,
   small, what it calls: an action the activity of the other bean's
@@ -108,7 +113,9 @@ content.
   it writes, a message, a request) right of it, in petrol, in the shape of
   its kind: a table a standing cylinder, other datasets a stack of
   records, a topic, queue or channel a lying cylinder, an HTTP operation
-  a box with a port, a file a sheet. A call's own effects are filled; the
+  a box with a port, a file a sheet. A gRPC call also shows the messages
+  it carries as envelopes: the request it sends right of it, the
+  response it takes left of it. A call's own effects are filled; the
   effects of what it calls further in, down to where the application
   leaves itself, are light and dashed and say "deeper". A method's own
   code with effects that no call accounts for (such as a repository

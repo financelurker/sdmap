@@ -745,6 +745,101 @@ defmodule SdmWebmap.ActivityTest do
            ] = all["5"]["nodes"]
   end
 
+  test "calls that prepare a message are one step with the message as output" do
+    builders = %{
+      "com.g.Hello" => {"Hello", :message},
+      "com.g.Hello$Builder" => {"Hello", :builder},
+      "com.g.Order" => {"Order", :message},
+      "com.g.Order$Builder" => {"Order", :builder}
+    }
+
+    e = Map.put(env(), :builders, builders)
+
+    flow =
+      straight([
+        call("com.g.Hello#newBuilder()Lcom/g/Hello$Builder;", 1),
+        call("java.lang.String#trim()Ljava/lang/String;", 2),
+        call("com.g.Hello$Builder#setName(Ljava/lang/String;)Lcom/g/Hello$Builder;", 2),
+        call("com.g.Hello$Builder#build()Lcom/g/Hello;", 3),
+        call("com.x.Repo#save()V", 4),
+        call("com.g.Order#newBuilder()Lcom/g/Order$Builder;", 5),
+        call("com.g.Order$Builder#setItem(Ljava/lang/String;)Lcom/g/Order$Builder;", 5),
+        call("com.g.Hello#getName()Ljava/lang/String;", 6)
+      ])
+
+    a = Activity.build(method(flow), e, 10)
+
+    assert [
+             _,
+             [
+               "prepare",
+               1,
+               "Prepare Hello",
+               nil,
+               [],
+               ["Hello"],
+               [
+                 ["String.trim()"],
+                 [],
+                 [
+                   ["Hello.newBuilder()", nil, []],
+                   ["String.trim()", nil, []],
+                   ["Hello.Builder.setName()", nil, []],
+                   ["Hello.Builder.build()", nil, []]
+                 ],
+                 []
+               ]
+             ],
+             ["action", 4, "RepoBean.save()", 3, [], [], _],
+             # Without build() the step hands on the builder; a getter of
+             # the message prepares nothing.
+             [
+               "prepare",
+               5,
+               "Prepare Order",
+               nil,
+               [],
+               ["Order.Builder"],
+               [["Hello.getName()"], _, _, _]
+             ],
+             _
+           ] = a["nodes"]
+
+    # Without builders, the same calls are internal steps.
+    plain = Activity.build(method(flow), env(), 10)
+    assert Enum.map(plain["nodes"], &hd/1) == ~w(initial internal action internal final)
+  end
+
+  test "a request names the messages its contract carries: the request out, the response in" do
+    op =
+      Element.new("operation", "s", "grpc op",
+        name: "pkg.Svc/Call",
+        attributes: %{"contract" => %{"technology" => "grpc"}}
+      )
+
+    req = Element.new("data_type", "s", "grpc pkg.Req", name: "Req")
+    rep = Element.new("data_type", "s", "grpc pkg.Rep", name: "Rep")
+    by_id = Map.new([op, req, rep], &{&1.id, &1})
+
+    links = [
+      SdmSdk.Link.new("requests", "m", op.id),
+      SdmSdk.Link.new("exposes", "server", op.id),
+      SdmSdk.Link.new("carries", op.id, req.id, %{"role" => "request"}),
+      SdmSdk.Link.new("carries", op.id, rep.id, %{"role" => "response"})
+    ]
+
+    effects = Activity.effects(links, by_id, %{})
+
+    assert effects.all == {
+             {"Rep", "grpc", "message", "in"},
+             {"Req", "grpc", "message", "out"},
+             {"pkg.Svc/Call", "grpc", "call", "out"}
+           }
+
+    # The side that offers the contract has no effects of it.
+    assert effects.by_method == %{"m" => {0b111, 0b111}}
+  end
+
   # A class Util that is no bean, in file "c-util", with norm() calling
   # deep(), which sends to Kafka and calls the behaviour run() of bean Svc.
   defp with_util(e) do

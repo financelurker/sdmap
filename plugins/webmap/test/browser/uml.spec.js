@@ -971,6 +971,32 @@ test.describe("behaviours activities", () => {
   });
 });
 
+test.describe("messages", () => {
+  test.skip(!maps.includes("messages"), "no messages map");
+
+  test("prepares a message in one step and shows the messages a request carries", async ({ page }) => {
+    const errors = await open(page, "messages");
+    expect(await flyTo(page, await numberOf(page, "charge()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.act-frame");
+    await shot(page, "messages", "activity");
+    await expectClean(page, "activity of charge()");
+    const words = await texts(page, box + " > text");
+    // The builder's calls are one step, with the message it builds as
+    // its output; the gRPC call sends the request and takes the response,
+    // each in the shape of a message, beside the call.
+    expect(await page.locator(box + " > rect.act-node.kind-prepare").count()).toBe(1);
+    expect(words).not.toContain("internal: Invoice.newBuilder()");
+    // Zoomed in this far, the step shows its calls, and its label is the
+    // tag at its top.
+    expect(await page.locator("svg text", { hasText: "Prepare Invoice" }).count()).toBeGreaterThan(0);
+    expect(await texts(page, box + " > text.act-effect-text")).toEqual(expect.arrayContaining(["Invoice", "Receipt", "billing.v1.Billing/Charge"]));
+    expect(await page.locator(box + " > rect.act-object").count()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("behaviours zoom", () => {
   test.skip(!maps.includes("behaviours"), "no behaviours map");
 

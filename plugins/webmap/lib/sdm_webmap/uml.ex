@@ -169,6 +169,7 @@ defmodule SdmWebmap.Uml do
           do: l
 
     beans = beans(full_links, numbers)
+    builders = SdmUml.Prepare.builders(full_elements)
 
     ctx = %{
       hashes: hashes,
@@ -184,11 +185,13 @@ defmodule SdmWebmap.Uml do
           by_id,
           numbers,
           beans,
-          SdmUml.Sequence.dispatches(full_elements, full_links)
+          SdmUml.Sequence.dispatches(full_elements, full_links),
+          builders
         ),
       entries: entries(full_elements, full_links, numbers, beans),
       cross: others.cross,
-      flow_boxes: MapSet.new()
+      flow_boxes: MapSet.new(),
+      builders: builders
     }
 
     {flows, classes} = flows(boxes, ctx, beans, full_links)
@@ -277,6 +280,7 @@ defmodule SdmWebmap.Uml do
         ),
       calls: ctx.calls,
       links: ctx.links,
+      builders: ctx.builders,
       files: activity_files(boxes, ctx, called),
       classes: class_files(ctx.by_id, full_links),
       calling: calling(full_links, ctx.by_id),
@@ -505,9 +509,20 @@ defmodule SdmWebmap.Uml do
   # `SdmUml.Sequence.dispatches/2`) is ["alt", the called method's name
   # with its class, [the shown methods it may reach, each as a call]],
   # also with one method or none, since more may come at run time.
-  defp calls(links, by_id, numbers, beans, dispatches) do
+  #
+  # A run of calls that only prepare messages (see `SdmUml.Prepare`) is
+  # ["prepare", the label of the step], whether or not the page shows
+  # the methods.
+  defp calls(links, by_id, numbers, beans, dispatches, builders) do
     ordered = SdmUml.Sequence.calls(links)
-    env = %{ordered: ordered, by_id: by_id, numbers: numbers, dispatches: dispatches}
+
+    env = %{
+      ordered: ordered,
+      by_id: by_id,
+      numbers: numbers,
+      dispatches: dispatches,
+      builders: builders
+    }
 
     for {from, _} <- ordered,
         Map.has_key?(numbers, from),
@@ -516,6 +531,7 @@ defmodule SdmWebmap.Uml do
       list =
         from
         |> visible_calls(env, [from])
+        |> prepare_steps()
         |> Enum.uniq()
         |> Enum.flat_map(&call_json(&1, by_id, numbers, beans))
 
@@ -532,6 +548,9 @@ defmodule SdmWebmap.Uml do
 
     [["alt", called_name(called, by_id), shown]]
   end
+
+  defp call_json({:prepare, prepared}, _by_id, _numbers, _beans),
+    do: [["prepare", SdmUml.Prepare.label(prepared)]]
 
   defp call_json({:state, kind, field, class}, _by_id, numbers, beans) do
     case numbers[class] do
@@ -567,28 +586,52 @@ defmodule SdmWebmap.Uml do
   defp visible_calls(id, env, seen) do
     Enum.flat_map(Map.get(env.ordered, id, []), fn to ->
       target = env.by_id[to]
-      methods = Map.get(env.dispatches, {id, to})
 
       cond do
         target == nil or to in seen ->
           []
 
-        "synthetic" in Map.get(target.attributes, "access", []) ->
-          visible_calls(to, env, [to | seen])
-
-        is_list(methods) ->
-          [{:alt, target, methods}]
-
-        Map.has_key?(env.numbers, to) ->
-          [to]
-
-        accessor = state_access(target) ->
-          [accessor]
+        prepared = SdmUml.Prepare.step(target.key, env.builders) ->
+          [{:prepare, [prepared]}]
 
         true ->
-          []
+          visible_call(id, to, target, env, seen)
       end
     end)
+  end
+
+  defp visible_call(id, to, target, env, seen) do
+    methods = Map.get(env.dispatches, {id, to})
+
+    cond do
+      "synthetic" in Map.get(target.attributes, "access", []) ->
+        visible_calls(to, env, [to | seen])
+
+      is_list(methods) ->
+        [{:alt, target, methods}]
+
+      Map.has_key?(env.numbers, to) ->
+        [to]
+
+      accessor = state_access(target) ->
+        [accessor]
+
+      true ->
+        []
+    end
+  end
+
+  # Joins each run of calls that prepare messages into one step.
+  defp prepare_steps(calls) do
+    calls
+    |> Enum.reduce([], fn
+      {:prepare, more}, [{:prepare, before} | acc] ->
+        [{:prepare, SdmUml.Prepare.join(before, more)} | acc]
+
+      call, acc ->
+        [call | acc]
+    end)
+    |> Enum.reverse()
   end
 
   # The called method of a dispatched call with its class, such as

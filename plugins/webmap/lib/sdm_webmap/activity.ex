@@ -30,6 +30,12 @@ defmodule SdmWebmap.Activity do
       also for only one method, since more may come at run time. An
       abstract method that nothing in the map implements gets one branch,
       `no implementation in the map`, with the call of the method.
+    * A call that only prepares a message (a call of its builder, see
+      `SdmUml.Prepare`, with the classes in `builders`) is an internal
+      step that joins the chain of internal steps around it as any other;
+      a step with such calls is a `prepare` step instead, labelled
+      "Prepare <message>", with what it results in (the message, or its
+      builder if no call builds it) as outputs.
     * A `return` is no node: its path leads to the final node.
     * A lambda is a `lambda` action, with the key of its body's activity
       if that is a method of the bean. A lambda body always has its
@@ -66,13 +72,14 @@ defmodule SdmWebmap.Activity do
 
     * `nodes`: `[kind, line, text, target, inputs, outputs, extra]` each,
       where `kind` is `initial`, `final`, `merge`, `decision`, `throw`,
-      `action`, `lambda`, `create`, `internal` or `object`; `line` the
-      source line or `nil`; `text` the condition of a decision (`nil` if
-      computed), the label of an action, `create` or `object`; `target` the
-      element number of an action's method; `inputs` and `outputs` the
-      object nodes of the node; `extra` for an `internal` step
-      `[calls, reaches, steps, effects]` with `steps` its calls in order
-      as `[label, ref, effects]` and `effects` those of all of them, for
+      `action`, `lambda`, `create`, `internal`, `prepare` or `object`;
+      `line` the source line or `nil`; `text` the condition of a decision
+      (`nil` if computed), the label of an action, `create`, `prepare` or
+      `object`; `target` the element number of an action's method;
+      `inputs` and `outputs` the object nodes of the node; `extra` for an
+      `internal` or `prepare` step `[calls, reaches, steps, effects]` (for
+      a `prepare` step, `calls` names only those that prepare no message)
+      with `steps` its calls in order as `[label, ref, effects]` and `effects` those of all of them, for
       an `action` `[file, effects]` with the file (`uml/f/<file>.js`) that
       holds the activity of its method or `nil`, for a `lambda`
       `[ref, effects]`, for a decision whether its condition is computed,
@@ -102,6 +109,7 @@ defmodule SdmWebmap.Activity do
           optional(:in_classes) => boolean(),
           optional(:implementations) => %{String.t() => [SdmSdk.Element.t()]},
           optional(:calling) => MapSet.t(String.t()),
+          optional(:builders) => SdmUml.Prepare.builders(),
           by_key: %{String.t() => SdmSdk.Element.t()},
           by_id: %{String.t() => SdmSdk.Element.t()},
           numbers: %{String.t() => non_neg_integer()},
@@ -114,10 +122,11 @@ defmodule SdmWebmap.Activity do
         }
 
   @typedoc """
-  An effect outside the application: the contract's name, its technology
-  (or `nil`), the shape that draws it (`table`, `records`, `file`,
-  `folder`, `call`, `channel` or `other`) and whether the code takes
-  from it (`in`) or gives to it (`out`).
+  An effect outside the application: the contract's name (or that of a
+  message it carries), its technology (or `nil`), the shape that draws it
+  (`table`, `records`, `file`, `folder`, `call`, `channel`, `message` or
+  `other`) and whether the code takes from it (`in`) or gives to it
+  (`out`).
   """
   @type effect :: {String.t(), String.t() | nil, String.t(), String.t()}
 
@@ -241,7 +250,10 @@ defmodule SdmWebmap.Activity do
   @doc """
   The effects outside the application of each method, by its id: those
   of the contracts it `requests`, `publishes` to or `writes`, and of the
-  datasets it `reads` (`direct`), and those of all the methods it calls,
+  datasets it `reads` (`direct`), with the messages that the contracts it
+  requests or publishes to carry (`carries` links, see the
+  specification): a request goes out with the call, a response comes in
+  (shape `message`); and those of all the methods it calls,
   directly or through others, also through dispatch to the methods in
   `implementations` (see `SdmUml.Sequence.implementations/2`), with its
   direct ones (`all`); each sorted. Contracts that the output does not
@@ -256,7 +268,14 @@ defmodule SdmWebmap.Activity do
           String.t() => [SdmSdk.Element.t()]
         }) :: effects()
   def effects(links, by_id, implementations) do
-    found = for l <- links, leaves?(l, by_id), do: {l.from, effect(l, by_id)}
+    carried = carried(links, by_id)
+
+    found =
+      for l <- links,
+          leaves?(l, by_id),
+          e <- [effect(l, by_id) | messages(l, carried)],
+          do: {l.from, e}
+
     all = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
     bit = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, 1 <<< i} end)
 
@@ -317,16 +336,38 @@ defmodule SdmWebmap.Activity do
       nil ->
         {@hidden, nil, "other", dir}
 
-      %SdmSdk.Element{name: name, type: t, attributes: attributes} ->
-        tech =
-          case Map.get(attributes, "contract") do
-            %{"technology" => tech} when is_binary(tech) -> tech
-            _ -> nil
-          end
-
+      %SdmSdk.Element{name: name, type: t} = element ->
+        tech = technology(element)
         {name, tech, shape(t, tech), dir}
     end
   end
+
+  # The messages each contract carries, as effects with the contract's
+  # technology: for each element id, those of its `carries` links, sorted.
+  defp carried(links, by_id) do
+    links
+    |> Enum.filter(&(&1.type == "carries" and Map.has_key?(by_id, &1.to)))
+    |> Enum.group_by(& &1.from, fn l ->
+      tech = by_id |> Map.get(l.from) |> technology()
+      {by_id[l.to].name, tech, "message", message_direction(l.attributes)}
+    end)
+    |> Map.new(fn {id, list} -> {id, list |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  defp message_direction(%{"role" => "response"}), do: "in"
+  defp message_direction(_attributes), do: "out"
+
+  # The messages that go out or come in with a request or publication.
+  defp messages(%{type: type, to: to}, carried) when type in ["requests", "publishes"],
+    do: Map.get(carried, to, [])
+
+  defp messages(_link, _carried), do: []
+
+  defp technology(%SdmSdk.Element{attributes: %{"contract" => %{"technology" => tech}}})
+       when is_binary(tech),
+       do: tech
+
+  defp technology(_element), do: nil
 
   defp shape("dataset", "sql"), do: "table"
   defp shape("dataset", "file"), do: "file"
@@ -483,7 +524,7 @@ defmodule SdmWebmap.Activity do
     |> Enum.sort_by(&target(&1).id)
   end
 
-  defp called({:fold, _, _, _, steps}),
+  defp called({:fold, _, _, _, steps, _prepared}),
     do: for({_label, h, _effects} <- steps, h != nil, do: h)
 
   defp called({:lambda, _, h, _effects}) when h != nil, do: [h]
@@ -544,13 +585,20 @@ defmodule SdmWebmap.Activity do
     key = text(n["method"])
     target = env.by_key[key]
 
+    case SdmUml.Prepare.step(key, Map.get(env, :builders, %{})) do
+      nil -> plain_call(n, key, target, env, own)
+      prepared -> prepare(line(n), call_label(key, target, env), prepared)
+    end
+  end
+
+  defp classify(n, _env, _own), do: {:fold, line(n), [], [], [], []}
+
+  defp plain_call(n, key, target, env, own) do
     case target && accessor(target, env) do
       {dir, field} -> {:object, dir, field}
       _ -> dispatch(n["dispatch"] == true, target, key, line(n), env, own)
     end
   end
-
-  defp classify(n, _env, _own), do: {:fold, line(n), [], [], []}
 
   # A lambda's body is a synthetic method, named `lambda$…` by javac; a
   # method reference names any other method.
@@ -580,7 +628,12 @@ defmodule SdmWebmap.Activity do
 
   # An internal step of one call.
   defp fold(line, label, reaches \\ [], helper \\ nil, effects \\ {0, 0}),
-    do: {:fold, line, [label], reaches, [{label, helper, effects}]}
+    do: {:fold, line, [label], reaches, [{label, helper, effects}], []}
+
+  # An internal step of one call that prepares a message: its label is
+  # among the step's calls, not among its names.
+  defp prepare(line, label, prepared),
+    do: {:fold, line, [], [], [{label, nil, {0, 0}}], [prepared]}
 
   # What a call of `target` opens, if it has a control flow and is no
   # boundary: a helper of bean `own` (a method of its class that is no
@@ -960,7 +1013,7 @@ defmodule SdmWebmap.Activity do
       |> Enum.sort()
       |> Enum.reduce(%{}, fn u, rep ->
         case {graph.nodes[u], Enum.uniq(Map.get(succs, u, []))} do
-          {{:fold, _, _, _, _}, [v]} when v != u -> link(rep, u, v, graph.nodes[v], preds[v])
+          {{:fold, _, _, _, _, _}, [v]} when v != u -> link(rep, u, v, graph.nodes[v], preds[v])
           _ -> rep
         end
       end)
@@ -988,7 +1041,7 @@ defmodule SdmWebmap.Activity do
 
   # Step `v` (with `preds` predecessors) joins the chain of step `u` before
   # it if it is an internal step that only `u` leads to.
-  defp link(rep, u, v, {:fold, _, _, _, _}, 1) do
+  defp link(rep, u, v, {:fold, _, _, _, _, _}, 1) do
     if Map.has_key?(rep, v), do: rep, else: Map.put(rep, v, Map.get(rep, u, u))
   end
 
@@ -997,13 +1050,14 @@ defmodule SdmWebmap.Activity do
   # Joins the internal steps `members` into step `r`.
   defp join(nodes, r, members) do
     Enum.reduce(members, nodes, fn v, nodes ->
-      {:fold, line, calls, reaches, steps} = nodes[r]
-      {:fold, _, more_calls, more_reaches, more_steps} = nodes[v]
+      {:fold, line, calls, reaches, steps, prepared} = nodes[r]
+      {:fold, _, more_calls, more_reaches, more_steps, more_prepared} = nodes[v]
 
       nodes
       |> Map.put(
         r,
-        {:fold, line, calls ++ more_calls, reaches ++ more_reaches, steps ++ more_steps}
+        {:fold, line, calls ++ more_calls, reaches ++ more_reaches, steps ++ more_steps,
+         SdmUml.Prepare.join(prepared, more_prepared)}
       )
       |> Map.delete(v)
     end)
@@ -1116,8 +1170,14 @@ defmodule SdmWebmap.Activity do
   defp calling_json({:lambda, line, helper, effects}, ins, outs, env),
     do: ["lambda", line, nil, nil, ins, outs, [ref(helper, env), effects_json(effects, env)]]
 
-  defp calling_json({:fold, line, calls, reaches, steps}, ins, outs, env),
+  defp calling_json({:fold, line, calls, reaches, steps, []}, ins, outs, env),
     do: ["internal", line, nil, nil, ins, outs, internal(calls, reaches, steps, env)]
+
+  defp calling_json({:fold, line, calls, reaches, steps, prepared}, ins, outs, env) do
+    outs = Enum.uniq(outs ++ SdmUml.Prepare.results(prepared))
+    label = SdmUml.Prepare.label(prepared)
+    ["prepare", line, label, nil, ins, outs, internal(calls, reaches, steps, env)]
+  end
 
   defp internal(calls, reaches, steps, env) do
     [

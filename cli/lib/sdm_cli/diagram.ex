@@ -28,8 +28,8 @@ defmodule SdmCli.Diagram do
   Where the diagram gets its map from: the
   diagnostics of the analysis, whether the map is stale, the starts of an
   entry (`{:ok, starts}`, or an error message) and, for these starts and a
-  depth, `{by_id, calls, crossings}` as `SdmUml.Sequence.mermaid/5` takes
-  them, and for a view name (or `nil`) what the abstract diagram needs:
+  depth, `{by_id, calls, crossings, dispatches, builders}` as
+  `SdmUml.Sequence.mermaid/7` takes them, and for a view name (or `nil`) what the abstract diagram needs:
   `nil` for a view without abstractions, else the whole map (as for
   `SdmCore.Query.chain/4`) and the element that shows an element in the
   view; or why there is no map.
@@ -40,7 +40,7 @@ defmodule SdmCli.Diagram do
                  diagnostics: [SdmSdk.Diagnostic.t()],
                  stale: boolean(),
                  starts: (String.t() -> {:ok, [Sequence.entry()]} | {:error, String.t()}),
-                 graph: ([Sequence.entry()], pos_integer() -> {map(), map(), map(), map()}),
+                 graph: ([Sequence.entry()], pos_integer() -> {map(), map(), map(), map(), map()}),
                  abstract: (String.t() | nil -> {:ok, abstract() | nil} | {:error, String.t()})
                }}
               | {:error, [SdmSdk.Diagnostic.t()]})
@@ -102,7 +102,8 @@ defmodule SdmCli.Diagram do
            end,
            graph: fn _starts, _depth ->
              {Map.new(elements, &{&1.id, &1}), Sequence.calls(links),
-              Sequence.crossings(elements, links), Sequence.dispatches(elements, links)}
+              Sequence.crossings(elements, links), Sequence.dispatches(elements, links),
+              SdmUml.Prepare.builders(elements)}
            end,
            abstract: &direct_abstract(config, elements, links, &1)
          }}
@@ -136,8 +137,9 @@ defmodule SdmCli.Diagram do
   the entry links; the graph holds what the diagram can reach from them:
   the methods within the depth (synthetic methods, which are inlined, do
   not count), with all their calls, the contracts they use and every
-  method that offers a contract of the same contract id, and the classes
-  of these methods. `SdmUml.Sequence` reads nothing else, so the diagram
+  method that offers a contract of the same contract id, the classes
+  of these methods and the data types that represent them (for the
+  calls that prepare a message, see `SdmUml.Prepare`). `SdmUml.Sequence` reads nothing else, so the diagram
   is the same as from the whole map.
   """
   @spec served(SdmCore.MapServer.answer() | %{map: SdmCore.QueryStore.t(), stale: false}) ::
@@ -264,11 +266,20 @@ defmodule SdmCli.Diagram do
       |> Enum.uniq()
       |> then(&Index.elements(index, &1))
 
+    data_types =
+      classes
+      |> Enum.flat_map(&Index.links(index, :in, &1.id))
+      |> Enum.filter(&(&1.type == "represents"))
+      |> Enum.map(& &1.from)
+      |> Enum.uniq()
+      |> then(&Index.elements(index, &1))
+      |> Enum.filter(&(&1.type == "data_type"))
+
     elements = Enum.uniq_by(elements ++ classes, & &1.id)
     links = Enum.sort_by(links, &{&1.from, &1.type, &1.to})
 
     {Map.new(elements, &{&1.id, &1}), Sequence.calls(links), Sequence.crossings(elements, links),
-     Sequence.dispatches(elements, links)}
+     Sequence.dispatches(elements, links), SdmUml.Prepare.builders(data_types)}
   end
 
   defp walk([], _index, budgets, acc), do: {acc, budgets}
@@ -358,11 +369,11 @@ defmodule SdmCli.Diagram do
 
     case found.starts.(entry) do
       {:ok, starts} ->
-        {by_id, calls, crossings, dispatches} = found.graph.(starts, depth)
+        {by_id, calls, crossings, dispatches, builders} = found.graph.(starts, depth)
 
         out =
           starts
-          |> Enum.map(&Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches))
+          |> Enum.map(&Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches, builders))
           |> Enum.intersperse("\n")
 
         code = if Enum.any?(found.diagnostics, &(&1.severity == :error)), do: 1, else: 0
