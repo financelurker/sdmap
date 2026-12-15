@@ -190,6 +190,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Exception handlers in activities: a handler stands below the nodes it
+  protects, and its zigzag edge runs down to it like any other edge,
+  instead of the handler at the top and the edge round the right of the
+  whole. A protected region has one dashed outline round its nodes where
+  no other node lies among them, wider round the regions it holds. The
+  exceptions one handler catches in the same nodes (a multi-catch) are one
+  region, named `A | B`, and stand above the handler, left of its edge.
 - The UML view in Firefox no longer stays in its moving state after the
   camera rests, which ignored clicks on the picture until the next move.
 

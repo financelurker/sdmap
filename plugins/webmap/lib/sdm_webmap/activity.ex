@@ -64,8 +64,9 @@ defmodule SdmWebmap.Activity do
       boundary leaves by, otherwise `[]`
     * `edges`: `[from, to, guard]`, sorted
     * `regions`: `[nodes, handler, exception]`: the protected nodes, the
-      node where the handler starts and the simple name of the exception
-      caught (`any` for a `finally`)
+      node where the handler starts and the simple names of the exceptions
+      caught there, sorted and joined by ` | ` (`any` for a `finally`); one
+      region for each handler and set of nodes
     * `params`: the simple names of the parameter types
     * `result`: the simple name of the return type, `nil` for `void`
     * `truncated`: whether the analysis cut the method's flow
@@ -779,23 +780,36 @@ defmodule SdmWebmap.Activity do
   end
 
   defp regions(regions, at, env) when is_list(regions) do
-    for %{"nodes" => nodes, "handler" => handler} = r <- regions,
-        is_list(nodes),
-        h = at.(handler),
-        h != nil,
-        inside =
-          nodes
-          |> Enum.map(at)
-          |> Enum.reject(&(&1 == nil or &1 == h))
-          |> Enum.uniq()
-          |> Enum.sort(),
-        inside != [],
-        uniq: true do
-      [inside, h, exception(r["exception"], env)]
-    end
+    protected =
+      for %{"nodes" => nodes, "handler" => handler} = r <- regions,
+          is_list(nodes),
+          h = at.(handler),
+          h != nil,
+          inside =
+            nodes
+            |> Enum.map(at)
+            |> Enum.reject(&(&1 == nil or &1 == h))
+            |> Enum.uniq()
+            |> Enum.sort(),
+          inside != [],
+          uniq: true do
+        {inside, h, exception(r["exception"], env)}
+      end
+
+    protected
+    |> Enum.group_by(fn {inside, h, _} -> {h, inside} end, &elem(&1, 2))
+    |> Enum.map(fn {{h, inside}, caught} -> [inside, h, caught(caught)] end)
+    |> Enum.sort_by(fn [inside, h, caught] -> {h, caught, inside} end)
   end
 
   defp regions(_regions, _at, _env), do: []
+
+  # The exceptions one handler catches in the same nodes, as a multi-catch
+  # writes them; a handler of any exception catches the others too.
+  defp caught(names) do
+    names = names |> Enum.uniq() |> Enum.sort()
+    if "any" in names, do: "any", else: Enum.join(names, " | ")
+  end
 
   defp exception("any", _env), do: "any"
 

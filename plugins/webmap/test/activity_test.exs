@@ -344,6 +344,35 @@ defmodule SdmWebmap.ActivityTest do
     assert a["result"] == "Item"
   end
 
+  test "a handler that catches several exceptions in the same nodes is one region" do
+    flow = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        call("java.util.List#size()I", 1),
+        %{"kind" => "throw", "line" => 2},
+        %{"kind" => "throw", "line" => 3},
+        %{"kind" => "final"}
+      ],
+      "edges" => for({f, t} <- [{0, 1}, {1, 4}], do: %{"from" => f, "to" => t}),
+      "regions" => [
+        %{"nodes" => [1], "handler" => 2, "exception" => "java.lang.IllegalStateException"},
+        %{"nodes" => [1], "handler" => 2, "exception" => "java.lang.IllegalArgumentException"},
+        %{"nodes" => [1], "handler" => 3, "exception" => "java.lang.RuntimeException"},
+        %{"nodes" => [1], "handler" => 3, "exception" => "any"},
+        %{"nodes" => [1, 2], "handler" => 3, "exception" => "java.lang.Error"}
+      ],
+      "truncated" => false
+    }
+
+    a = Activity.build(method(flow), env(), 10)
+
+    assert a["regions"] == [
+             [[1], 2, "IllegalArgumentException | IllegalStateException"],
+             [[1, 2], 3, "Error"],
+             [[1], 3, "any"]
+           ]
+  end
+
   test "names of classes of the map's own code that the output hides stay out" do
     flow =
       straight([

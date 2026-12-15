@@ -1307,7 +1307,8 @@
 
   // The layout of an activity, in units of the layout's text: layers by
   // the longest path (back edges reversed by a depth-first search from the
-  // initial node), helper points for edges over several layers, the order
+  // initial node, each exception handler below the nodes it protects),
+  // helper points for edges over several layers, the order
   // in each layer by barycenters, then each node as near the mean of its
   // predecessors as its neighbours let it. Depends on the activity alone.
   function activityLayout(a) {
@@ -1334,6 +1335,16 @@
     var out = [];
     for (i = 0; i < n; i++) out.push([]);
     edges.forEach(function (e, q) { if (e[0] !== e[1]) out[e[0]].push([e[1], q]); });
+    // A handler comes below the nodes it protects: each of them leads to
+    // it, for the layers only, after the edges of the flow.
+    var guards = [];
+    a.regions.forEach(function (r) {
+      r[0].forEach(function (v) {
+        if (v === r[1]) return;
+        out[v].push([r[1], "g" + guards.length]);
+        guards.push([v, r[1], "g" + guards.length]);
+      });
+    });
 
     // Back edges: depth first from the initial node, then from every node
     // not reached yet, in order.
@@ -1352,11 +1363,14 @@
     }
     var dag = [];
     edges.forEach(function (e, q) { if (e[0] !== e[1]) dag.push(back[q] ? [e[1], e[0], q] : [e[0], e[1], q]); });
+    // A handler that leads back into what it protects (a loop) stays where
+    // the flow puts it.
+    var below = guards.filter(function (gd) { return !back[gd[2]]; });
 
     // Layers by the longest path.
     var succ = [], indeg = new Int32Array(n), layer = [];
     for (i = 0; i < n; i++) { succ.push([]); layer.push(0); }
-    dag.forEach(function (d) { succ[d[0]].push(d[1]); indeg[d[1]]++; });
+    dag.concat(below).forEach(function (d) { succ[d[0]].push(d[1]); indeg[d[1]]++; });
     var fifo = [];
     for (i = 0; i < n; i++) if (!indeg[i]) fifo.push(i);
     for (var head = 0; head < fifo.length; head++) {
@@ -1379,6 +1393,19 @@
       chain.push(d[1]);
       for (q = 0; q + 1 < chain.length; q++) segs.push([chain[q], chain[q + 1]]);
       chains[d[2]] = chain;
+    });
+    // The edge of an exception leaves the lowest protected node (the last
+    // of them on a tie) and runs down to its handler like any edge; only a
+    // handler above it is reached round the right.
+    var raised = a.regions.map(function (r) {
+      var low = -1;
+      r[0].forEach(function (v) { if (v !== r[1] && (low < 0 || layer[v] >= layer[low])) low = v; });
+      if (low < 0 || layer[low] >= layer[r[1]]) return { low: low, chain: null };
+      var chain = [low];
+      for (var q = 1; q < layer[r[1]] - layer[low]; q++) { layer.push(layer[low] + q); info.push({ w: 0, h: 0, L: cw, R: cw, H: 0 }); chain.push(total++); }
+      chain.push(r[1]);
+      for (q = 0; q + 1 < chain.length; q++) segs.push([chain[q], chain[q + 1]]);
+      return { low: low, chain: chain };
     });
     var preds = [], succs = [];
     for (i = 0; i < total; i++) { preds.push(null); succs.push(null); }
@@ -1449,7 +1476,8 @@
     var contentH = Math.max(0, y0 - GAP_Y);
     // Back edges and the edges of exceptions go round the right of the
     // whole, each in a lane of its own.
-    var backs = a.regions.length;
+    var backs = 0;
+    raised.forEach(function (rs) { if (!rs.chain) backs++; });
     edges.forEach(function (e, q) { if (back[q]) backs++; });
     var lanes = backs ? (backs + 1) * cw : 0;
     if (backs) contentH += GAP_Y;
@@ -1493,36 +1521,81 @@
       var tx = cx0 + xs[v];
       return [[sx, bottom(u)], [sx, gs], [X, gs], [X, gt], [tx, gt], [tx, top(v)]];
     };
+    // Down a chain from (sx, sy), turning in the gaps at `frac` of their
+    // height, the first time not before `first`.
+    var chainRoute = function (chain, sx, sy, frac, first) {
+      var pts = [[sx, sy]];
+      for (var c = 1; c < chain.length; c++) {
+        var u = chain[c - 1], v = chain[c], ux = c === 1 ? sx : cx0 + xs[u], vx = cx0 + xs[v];
+        var mid = cy0 + rowBottom[layer[u]] + GAP_Y * frac;
+        if (c === 1 && first) mid = Math.min(Math.max(mid, first), top(v) - lh / 2);
+        if (Math.abs(ux - vx) > 1e-9) { pts.push([ux, mid]); pts.push([vx, mid]); }
+        pts.push([vx, top(v)]);
+        if (c < chain.length - 1) pts.push([vx, bottom(v)]);
+      }
+      return pts;
+    };
     edges.forEach(function (e, q) {
       var chain = chains[q];
       if (!chain) return;
-      var pts;
-      if (back[q]) pts = laneRoute(e[0], e[1], cx0 + xs[e[0]]);
-      else {
-        pts = [[cx0 + xs[chain[0]], bottom(chain[0])]];
-        for (var c = 1; c < chain.length; c++) {
-          var u = chain[c - 1], v = chain[c], ux = cx0 + xs[u], vx = cx0 + xs[v];
-          var mid = cy0 + rowBottom[layer[u]] + GAP_Y / 2;
-          if (Math.abs(ux - vx) > 1e-9) { pts.push([ux, mid]); pts.push([vx, mid]); }
-          pts.push([vx, top(v)]);
-          if (c < chain.length - 1) pts.push([vx, bottom(v)]);
-        }
-      }
+      var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]]) : chainRoute(chain, cx0 + xs[chain[0]], bottom(chain[0]), 0.5);
       lay.edges.push({ pts: pts, guard: e[2] });
     });
 
-    // A protected region: a dashed outline round each of its nodes (in
-    // layers they need not lie together), and the exception's edge from the
-    // lowest of them to the handler.
-    a.regions.forEach(function (r) {
-      var low = null;
-      var boxes = r[0].map(function (v) {
-        var nn = lay.nodes[v];
-        if (!low || nn.y > low.y || (nn.y === low.y && nn.x > low.x)) low = nn;
-        return [nn.x - nn.w / 2 - p / 2, nn.y - nn.h / 2 - p / 2, nn.w + p, nn.h + p];
+    // A protected region: dashed outlines round its nodes, wider round the
+    // regions it holds; one outline for as many of them as no other node
+    // lies among (top to bottom, each joins the first outline it can).
+    // And the exception's edge from its lowest node, beside the flow that
+    // leaves it, to the handler.
+    var sets = a.regions.map(function (r) {
+      var m = {};
+      r[0].forEach(function (v) { m[v] = true; });
+      return m;
+    });
+    var holds = function (big, small) {
+      if (a.regions[small][0].length >= a.regions[big][0].length) return false;
+      return a.regions[small][0].every(function (v) { return sets[big][v]; });
+    };
+    var leaving = {};
+    a.regions.forEach(function (r, ri) {
+      var inner = 0;
+      a.regions.forEach(function (o, oi) { if (oi !== ri && holds(ri, oi)) inner++; });
+      var pad = p / 2 + inner * p;
+      var rect = function (v) { var nn = lay.nodes[v]; return [nn.x - nn.w / 2 - pad, nn.y - nn.h / 2 - pad, nn.w + 2 * pad, nn.h + 2 * pad]; };
+      var clear = function (b) {
+        for (var v = 0; v < n; v++) {
+          if (sets[ri][v]) continue;
+          var nn = lay.nodes[v];
+          if (nn.x + nn.w / 2 > b[0] && nn.x - nn.w / 2 < b[2] && nn.y + nn.h / 2 > b[1] && nn.y - nn.h / 2 < b[3]) return false;
+        }
+        return true;
+      };
+      var groups = [];
+      r[0].slice().sort(function (u, v) { return lay.nodes[u].y - lay.nodes[v].y || lay.nodes[u].x - lay.nodes[v].x || u - v; }).forEach(function (v) {
+        var b = rect(v), c = [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+        for (var q = 0; q < groups.length; q++) {
+          var gq = groups[q], u = [Math.min(gq[0], c[0]), Math.min(gq[1], c[1]), Math.max(gq[2], c[2]), Math.max(gq[3], c[3])];
+          if (clear(u)) { groups[q] = u; return; }
+        }
+        groups.push(c);
       });
-      var lowest = r[0].filter(function (v) { return lay.nodes[v] === low; })[0];
-      lay.regions.push({ boxes: boxes, pts: laneRoute(lowest, r[1], low.x + low.w / 4), text: r[2] });
+      var boxes = groups.map(function (c) { return [c[0], c[1], c[2] - c[0], c[3] - c[1]]; });
+      var rs = raised[ri], low = lay.nodes[rs.low];
+      var k2 = leaving[rs.low] = (leaving[rs.low] || 0) + 1;
+      var sx = low.x + low.w / 4 + (k2 - 1) * 2 * cw;
+      var sy = low.y + low.h / 2 + pad;
+      groups.forEach(function (c) { if (c[0] <= sx && sx <= c[2] && c[1] <= sy && sy <= c[3]) sy = c[3]; });
+      // Room for the zigzag where the edge leaves the region.
+      var pts = rs.chain ? chainRoute(rs.chain, sx, sy, 0.35, sy + 1.5 * lh) : laneRoute(rs.low, r[1], sx);
+      if (!rs.chain) pts[0] = [sx, sy];
+      // The exceptions go above the handler on the left of the edge (the
+      // guards of edges are on the right), as far as the node before it
+      // in its layer.
+      var hx = pts[pts.length - 1][0], room = hx - (cx0 + minX - M);
+      rows[layer[r[1]]].forEach(function (v) {
+        if (v < n && xs[v] < xs[r[1]]) room = Math.min(room, hx - (cx0 + xs[v] + info[v].R));
+      });
+      lay.regions.push({ boxes: boxes, pts: pts, text: r[2], cols: Math.max(8, Math.floor((room - 2 * p - lh / 2) / cw)) });
     });
     return lay;
   }
@@ -1566,10 +1639,14 @@
         if (visible(b[0], b[1], b[2], b[3]) && !around(b[0], b[1], b[2], b[3])) el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p, "class": "act-region" }, g);
       });
       // The exception's edge, with a zigzag where it leaves the region.
-      var q0 = r.pts[0], q1 = r.pts[1], my = (q0[1] + q1[1]) / 2, z = (q1[1] - q0[1]) / 4;
+      var q0 = r.pts[0], q1 = r.pts[1], dz = Math.min(q1[1] - q0[1], 2 * lh), my = q0[1] + dz / 2, z = dz / 4;
       var pts = [q0, [q0[0], my - z], [q0[0] + z, my], [q0[0] - z, my], [q0[0], my + z]].concat(r.pts.slice(1));
       el("polyline", { points: pts.map(function (q) { return q[0] + "," + q[1]; }).join(" "), "class": "act-exception", "marker-end": "url(#m-flow)" }, g);
-      if (showText) setText(el("text", { x: q0[0] + Math.abs(z) + p, y: my + f / 2, "class": "line act-guard" }, g), r.text);
+      // The exceptions beside the last piece, just above the handler.
+      var last = r.pts[r.pts.length - 1];
+      if (showText) {
+        flowText({ x: last[0] - p - lh / 2, y: last[1] - p, "text-anchor": "end", "class": "line act-guard" }, g, r.text, r.cols);
+      }
       flowNodes += 3 + r.boxes.length;
     });
     lay.edges.forEach(function (e) {
