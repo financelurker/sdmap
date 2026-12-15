@@ -26,7 +26,12 @@ defmodule SdmWebmap.Activity do
       that may reach only one method with code is a call of that method.
     * A `return` is no node: its path leads to the final node.
     * A lambda is a `lambda` action, with the key of its body's activity
-      if that is a method of the bean.
+      if that is a method of the bean. A lambda body always has its
+      activity, also when it leaves the application by a contract (the
+      node then also names the contracts). A method reference
+      (`this::check`, `repo::save`, `String::trim`) is no lambda body: it
+      stands for a call of the method it names, so it is a node like
+      that call.
 
   A helper is a method of the bean's class that is no behaviour and has a
   control flow; `bean/3` adds the activities of the helpers that the
@@ -294,8 +299,14 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  defp classify(%{"kind" => "call", "lambda" => true} = n, env, own),
-    do: lambda(line(n), env.by_key[text(n["method"])], env, own)
+  defp classify(%{"kind" => "call", "lambda" => true} = n, env, own) do
+    key = text(n["method"])
+    body = env.by_key[key]
+
+    if lambda_body?(key, body),
+      do: lambda(line(n), body, env, own),
+      else: classify(Map.delete(n, "lambda"), env, own)
+  end
 
   defp classify(%{"kind" => "call"} = n, env, own) do
     key = text(n["method"])
@@ -309,8 +320,25 @@ defmodule SdmWebmap.Activity do
 
   defp classify(n, _env, _own), do: {:fold, line(n), [], [], []}
 
+  # A lambda's body is a synthetic method, named `lambda$…` by javac; a
+  # method reference names any other method.
+  defp lambda_body?(key, body) do
+    String.contains?(key, "#lambda$") or (body != nil and synthetic?(body))
+  end
+
   defp lambda(line, body, env, own),
-    do: {:lambda, line, helper(body, env, own), leaving(body, env)}
+    do: {:lambda, line, lambda_body(body, env, own), leaving(body, env)}
+
+  # The body of a lambda in a class of bean `own`, if it has a control
+  # flow: it opens even where it leaves the application by a contract.
+  defp lambda_body(%SdmSdk.Element{attributes: attributes} = body, env, own) when own != nil do
+    if bean_of(body, env) == own and is_map(Map.get(attributes, "control_flow")), do: body
+  end
+
+  defp lambda_body(_body, _env, _own), do: nil
+
+  defp synthetic?(%SdmSdk.Element{attributes: attributes}),
+    do: "synthetic" in Map.get(attributes, "access", [])
 
   # An internal step of one call.
   defp fold(line, label, reaches \\ [], helper \\ nil, contracts \\ []),
