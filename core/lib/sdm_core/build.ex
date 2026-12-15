@@ -37,49 +37,68 @@ defmodule SdmCore.Build do
      their result is put into the cache. Either way the map is the same.
   4. The map is checked against the specification.
   5. Each output gets the whole map and the views (see `views/3`).
-     `SdmCore.Writer` writes the files.
+     `SdmCore.Writer` writes the files. An output that would write the
+     same files again, which its directory still holds, is kept as it is
+     (`SdmCore.OutputCache`).
   """
 
   require Logger
 
   @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
-  alias SdmCore.{Config, MapCache, Plugins, Snapshot, Writer}
+  alias SdmCore.{Config, MapCache, OutputCache, Plugins, Snapshot, Writer}
   alias SdmSdk.Analyzer.{Contribution, Input, SnapshotSource}
   alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
 
-  @typedoc "What happened: the map document, the diagnostics, and the output directories written."
-  @type report :: %{map: map(), diagnostics: [Diagnostic.t()], outputs: [Path.t()]}
+  @typedoc """
+  What happened: the map document, the diagnostics, the output
+  directories written or kept, and of these the ones kept as they were
+  (see `SdmCore.OutputCache`).
+  """
+  @type report :: %{
+          map: map(),
+          diagnostics: [Diagnostic.t()],
+          outputs: [Path.t()],
+          kept: [Path.t()]
+        }
 
   @typedoc """
-  The map without outputs: the map document, its elements and links, and
-  the diagnostics of the analyzers.
+  The map without outputs: the map document, its elements and links, the
+  diagnostics of the analyzers, and the map's cache key (`nil` without a
+  cache).
   """
   @type built :: %{
           map: map(),
           elements: [Element.t()],
           links: [Link.t()],
+          key: String.t() | nil,
           diagnostics: [Diagnostic.t()]
         }
 
   @doc """
   Runs the build. Option `cache: false` analyzes the snapshot even if the
-  map cache has it, and replaces the cached entry.
+  map cache has it, and replaces the cached entry; it also renders every
+  output, even one that `SdmCore.OutputCache` would keep.
   """
   @spec run(Config.t(), Plugins.t(), keyword()) :: {:ok, report()} | {:error, [Diagnostic.t()]}
   def run(config, plugins, opts \\ []) do
     with :ok <- Plugins.check(plugins, config, [:outputs]),
          {:ok, built} <- map(config, plugins, opts) do
-      {written, output_diagnostics} =
-        render_outputs(config, plugins, built)
+      use_cache = Keyword.get(opts, :cache, true) != false
+      {written, kept, output_diagnostics} = render_outputs(config, plugins, built, use_cache)
 
       Logger.info(
         "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
-          "#{length(written)} outputs"
+          "#{length(written)} outputs, #{length(kept)} of them unchanged"
       )
 
       {:ok,
-       %{map: built.map, diagnostics: built.diagnostics ++ output_diagnostics, outputs: written}}
+       %{
+         map: built.map,
+         diagnostics: built.diagnostics ++ output_diagnostics,
+         outputs: written,
+         kept: kept
+       }}
     end
   end
 
@@ -117,14 +136,18 @@ defmodule SdmCore.Build do
          map: map,
          elements: elements,
          links: links,
-         diagnostics: diagnostics
+         diagnostics: diagnostics,
+         key: map_key(origin)
        }}
     end
   end
 
+  defp map_key({_cache_or_analyzed, key}), do: key
+  defp map_key(:analyzed), do: nil
+
   # A map from the cache was checked before it was put there; only its head,
   # which comes from the configuration and the snapshot, is new.
-  defp check(map, :cache), do: check_map(%{map | "elements" => [], "links" => []})
+  defp check(map, {:cache, _key}), do: check_map(%{map | "elements" => [], "links" => []})
   defp check(map, _origin), do: check_map(map)
 
   # Only a checked map goes into the cache.
@@ -147,7 +170,7 @@ defmodule SdmCore.Build do
   ## Cache
 
   # What the analyzers find, from the cache if it has it; otherwise analyzed.
-  # Also returns where it came from (`:cache`, `{:analyzed, key}` to put it
+  # Also returns where it came from (`{:cache, key}`, `{:analyzed, key}` to put it
   # into the cache once checked, or `:analyzed` without a cache) and the
   # cache's own warnings. With `cache: :only`, a miss is an error instead.
   defp analysis(config, plugins, manifest, sources, opts) do
@@ -168,7 +191,7 @@ defmodule SdmCore.Build do
 
     case if(key, do: fetch_cached(config.cache_dir, key), else: {:miss, []}) do
       {{:ok, analysis}, []} ->
-        {:ok, analysis, :cache, []}
+        {:ok, analysis, {:cache, key}, []}
 
       {:miss, warnings} ->
         {:error,
@@ -194,7 +217,7 @@ defmodule SdmCore.Build do
     case fetched do
       {:ok, analysis} ->
         Logger.info("map taken from the cache")
-        {:ok, analysis, :cache, warnings}
+        {:ok, analysis, {:cache, key}, warnings}
 
       :miss ->
         {:ok, analyze_snapshot(config, plugins, manifest, sources), {:analyzed, key}, warnings}
@@ -698,41 +721,66 @@ defmodule SdmCore.Build do
 
   ## Outputs
 
-  defp render_outputs(config, plugins, built) do
-    %{map: map} = built
-
+  # Each output is rendered and written, unless the output cache finds it
+  # unchanged; then its directory stays as it is.
+  defp render_outputs(config, plugins, built, use_cache) do
     results =
       for output <- config.outputs do
         module = Map.fetch!(plugins.outputs, output.type)
         loc = %{"output" => output.type, "pointer" => output.pointer}
+        key = output_key(config, output, built, module)
 
-        input = %SdmSdk.Output.Input{
-          name: config.name,
-          sources:
-            for s <- map["sources"] do
-              %{
-                id: s["id"],
-                type: s["type"],
-                mode: Config.mode(s["mode"]),
-                snapshot: s["snapshot"]
-              }
-            end,
-          analyzers:
-            for a <- map["analyzers"] do
-              %{type: a["type"], version: a["version"], status: status(a["status"])}
-            end,
-          elements: built.elements,
-          links: built.links,
-          views: views(config.views, built.elements, built.links)
-        }
-
-        with {:ok, files} <- call_output(module, input, output.options, loc),
-             :ok <- Writer.write(output.dir, files, loc) do
-          {:ok, output.dir}
+        if use_cache and key != nil and
+             OutputCache.fresh?(config.cache_dir, output.pointer, key, output.dir) do
+          Logger.info("output #{output.type} unchanged, kept #{output.dir}")
+          {:kept, output.dir}
+        else
+          render_output(config, output, module, built, key, loc)
         end
       end
 
-    {for({:ok, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
+    {for({status, dir} <- results, status in [:ok, :kept], do: dir),
+     for({:kept, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
+  end
+
+  defp output_key(%Config{cache_dir: nil}, _output, _built, _module), do: nil
+  defp output_key(_config, _output, %{key: nil}, _module), do: nil
+
+  defp output_key(config, output, built, module),
+    do: OutputCache.key(config, output, built.key, built.map, module)
+
+  defp render_output(config, output, module, built, key, loc) do
+    if key, do: OutputCache.delete(config.cache_dir, output.pointer)
+
+    with {:ok, files} <- call_output(module, output_input(config, built), output.options, loc),
+         :ok <- Writer.write(output.dir, files, loc) do
+      if key, do: OutputCache.put(config.cache_dir, output.pointer, key, OutputCache.files(files))
+      {:ok, output.dir}
+    end
+  end
+
+  defp output_input(config, built) do
+    %{map: map} = built
+
+    %SdmSdk.Output.Input{
+      name: config.name,
+      sources:
+        for s <- map["sources"] do
+          %{
+            id: s["id"],
+            type: s["type"],
+            mode: Config.mode(s["mode"]),
+            snapshot: s["snapshot"]
+          }
+        end,
+      analyzers:
+        for a <- map["analyzers"] do
+          %{type: a["type"], version: a["version"], status: status(a["status"])}
+        end,
+      elements: built.elements,
+      links: built.links,
+      views: views(config.views, built.elements, built.links)
+    }
   end
 
   defp status("ran"), do: :ran

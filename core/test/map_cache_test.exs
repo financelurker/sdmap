@@ -22,7 +22,14 @@ defmodule SdmCore.MapCacheTest do
     MapCache.key(config, manifest, Plugins.new(plugins()))
   end
 
-  defp cache_files(dir), do: dir |> Path.join("sdm/cache") |> File.ls!() |> Enum.sort()
+  # The map cache's files, without the entries of the output cache.
+  defp cache_files(dir) do
+    dir
+    |> Path.join("sdm/cache")
+    |> File.ls!()
+    |> Enum.reject(&String.starts_with?(&1, "output-"))
+    |> Enum.sort()
+  end
 
   test "a second build takes the analysis from the cache and gives the same output", %{
     tmp_dir: dir

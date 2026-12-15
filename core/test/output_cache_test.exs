@@ -1,0 +1,132 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCore.OutputCacheTest do
+  use ExUnit.Case, async: true
+
+  import SdmCore.TestHelper
+
+  alias SdmCore.OutputCache
+
+  @moduletag :tmp_dir
+
+  defp acquired(dir, overrides \\ %{}) do
+    path = write_config(dir, overrides)
+    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
+    path
+  end
+
+  defp dirs(dir), do: [Path.join(dir, "out/one"), Path.join(dir, "out/two")]
+
+  test "a second build keeps the outputs it would write again", %{tmp_dir: dir} do
+    path = acquired(dir)
+    assert {:ok, first} = SdmCore.build(path, plugins())
+    assert first.kept == []
+    assert first.outputs == dirs(dir)
+    outputs = tree(Path.join(dir, "out"))
+
+    assert {:ok, second} = SdmCore.build(path, plugins())
+    assert second.kept == dirs(dir)
+    assert second.outputs == dirs(dir)
+    assert second.map == first.map
+    assert tree(Path.join(dir, "out")) == outputs
+
+    # cache: false renders every output.
+    assert {:ok, third} = SdmCore.build(path, plugins(), cache: false)
+    assert third.kept == []
+    assert tree(Path.join(dir, "out")) == outputs
+  end
+
+  test "a changed, removed or added file renders the output again", %{tmp_dir: dir} do
+    path = acquired(dir)
+    {:ok, _} = SdmCore.build(path, plugins())
+    outputs = tree(Path.join(dir, "out"))
+    [one, two] = dirs(dir)
+
+    changes = [
+      fn -> File.write!(Path.join(one, "elements.txt"), "changed\n") end,
+      # Same size, other content.
+      fn ->
+        file = Path.join(one, "sources.txt")
+        content = File.read!(file)
+        File.write!(file, String.duplicate("z", byte_size(content)))
+      end,
+      fn -> File.rm!(Path.join(one, "sub/links.txt")) end,
+      fn -> File.write!(Path.join(one, "stray.txt"), "x") end,
+      fn -> File.mkdir_p!(Path.join(one, "empty/dir")) end
+    ]
+
+    for change <- changes do
+      change.()
+      assert {:ok, report} = SdmCore.build(path, plugins())
+      assert report.kept == [two]
+      assert tree(Path.join(dir, "out")) == outputs
+    end
+
+    # A removed directory too.
+    File.rm_rf!(two)
+    assert {:ok, %{kept: [^one]}} = SdmCore.build(path, plugins())
+    assert tree(Path.join(dir, "out")) == outputs
+  end
+
+  test "other options, views or snapshots render the outputs again", %{tmp_dir: dir} do
+    path = acquired(dir)
+    {:ok, _} = SdmCore.build(path, plugins())
+    config = path |> File.read!() |> JSON.decode!()
+
+    # Other options of one output.
+    outputs =
+      List.update_at(config["outputs"], 1, &Map.put(&1, "options", %{"extra" => "more.txt"}))
+
+    File.write!(path, JSON.encode!(Map.put(config, "outputs", outputs)))
+    [one, two] = dirs(dir)
+    assert {:ok, %{kept: [^one]}} = SdmCore.build(path, plugins())
+    assert File.exists?(Path.join(two, "more.txt"))
+    refute File.exists?(Path.join(two, "extra.txt"))
+
+    # Other views.
+    config = path |> File.read!() |> JSON.decode!()
+    File.write!(path, JSON.encode!(Map.put(config, "views", [%{"name" => "all"}])))
+    assert {:ok, %{kept: []}} = SdmCore.build(path, plugins())
+    assert File.read!(Path.join(one, "views.txt")) =~ "all"
+    assert {:ok, %{kept: [^one, ^two]}} = SdmCore.build(path, plugins())
+
+    # A new snapshot of the same content: its id is in the outputs.
+    sources = File.read!(Path.join(one, "sources.txt"))
+    {:ok, _} = SdmCore.acquire(path, plugins(), now: fn -> ~U[2026-12-14 10:00:00Z] end)
+    assert {:ok, %{kept: []}} = SdmCore.build(path, plugins())
+    assert File.read!(Path.join(one, "sources.txt")) != sources
+  end
+
+  test "a broken entry counts as none, and clean removes the entries", %{tmp_dir: dir} do
+    path = acquired(dir)
+    {:ok, _} = SdmCore.build(path, plugins())
+    cache = Path.join(dir, "sdm/cache")
+    entries = cache |> File.ls!() |> Enum.filter(&OutputCache.entry_file?/1)
+    assert length(entries) == 2
+
+    for name <- entries, do: File.write!(Path.join(cache, name), "{not json")
+    assert {:ok, %{kept: []}} = SdmCore.build(path, plugins())
+    assert {:ok, %{kept: [_, _]}} = SdmCore.build(path, plugins())
+
+    assert {:ok, _} = SdmCore.clean(path)
+    refute File.exists?(cache)
+  end
+
+  test "an entry records the files with their sizes and digests" do
+    files = OutputCache.files([{"b.txt", ["x", "y"]}, {"a.txt", ""}])
+
+    assert files == [
+             %{
+               path: "a.txt",
+               size: 0,
+               sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+             },
+             %{
+               path: "b.txt",
+               size: 2,
+               sha256: :crypto.hash(:sha256, "xy") |> Base.encode16(case: :lower)
+             }
+           ]
+  end
+end

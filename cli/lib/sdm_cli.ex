@@ -387,10 +387,19 @@ defmodule SdmCli do
 
   defp build(config, opts) do
     finish(SdmCore.build(config, plugins(), cache_option(opts)), fn report ->
-      outputs = Enum.map_join(report.outputs, ", ", &Path.relative_to_cwd/1)
+      names = &Enum.map_join(&1, ", ", fn dir -> Path.relative_to_cwd(dir) end)
+      written = report.outputs -- report.kept
+
+      outputs =
+        case {written, report.kept} do
+          {[], []} -> "wrote no output"
+          {written, []} -> "wrote " <> names.(written)
+          {[], kept} -> "kept " <> names.(kept) <> " (unchanged)"
+          {written, kept} -> "wrote #{names.(written)}; kept #{names.(kept)} (unchanged)"
+        end
 
       "built map #{inspect(report.map["name"])}: #{length(report.map["elements"])} elements, " <>
-        "#{length(report.map["links"])} links; wrote #{if outputs == "", do: "no output", else: outputs}"
+        "#{length(report.map["links"])} links; #{outputs}"
     end)
   end
 
