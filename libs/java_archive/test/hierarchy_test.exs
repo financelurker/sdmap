@@ -133,6 +133,84 @@ defmodule SdmJavaArchive.HierarchyTest do
     refute Hierarchy.overridable?(hierarchy, {"a.Open", "unknown", "()V"})
   end
 
+  defp overrides(classes) do
+    for {{fc, fm, _}, {tc, tm, _}, via} <- Hierarchy.overrides(Hierarchy.new(classes)),
+        do: {"#{fc}.#{fm}", "#{tc}.#{tm}", via}
+  end
+
+  test "links each method to the nearest methods it overrides or implements" do
+    classes = [
+      interface("a.Api", methods: [method("m", ["public", "abstract"])]),
+      interface("a.Sub", interfaces: ["a.Api"], methods: [method("m")]),
+      class("a.Top", methods: [method("m"), method("<init>")]),
+      class("a.Middle", super: "a.Top"),
+      class("a.Bottom",
+        super: "a.Middle",
+        interfaces: ["a.Sub"],
+        methods: [method("m"), method("<init>")]
+      )
+    ]
+
+    assert overrides(classes) == [
+             {"a.Bottom.m", "a.Sub.m", []},
+             {"a.Bottom.m", "a.Top.m", []},
+             {"a.Sub.m", "a.Api.m", []}
+           ]
+  end
+
+  test "private, static and package-private methods of other packages are not overridden" do
+    classes = [
+      class("a.Base",
+        methods: [
+          method("p", ["private"]),
+          method("s", ["public", "static"]),
+          method("pkg", []),
+          method("near", [])
+        ]
+      ),
+      class("b.Sub",
+        super: "a.Base",
+        methods: [method("p"), method("s", ["public", "static"]), method("pkg")]
+      ),
+      class("a.Same", super: "a.Base", methods: [method("near"), method("q", ["private"])])
+    ]
+
+    assert overrides(classes) == [{"a.Same.near", "a.Base.near", []}]
+  end
+
+  test "an inherited method implements an interface via the class that introduces it" do
+    classes = [
+      interface("a.Labeled", methods: [method("label", ["public", "abstract"])]),
+      class("a.LabelBase", methods: [method("label")]),
+      class("a.Product", super: "a.LabelBase", interfaces: ["a.Labeled"]),
+      class("a.Special", super: "a.Product"),
+      class("a.Item", super: "a.LabelBase", interfaces: ["a.Labeled"]),
+      # Implements it itself: no via.
+      class("a.Own", super: "a.LabelBase", interfaces: ["a.Labeled"], methods: [method("label")])
+    ]
+
+    assert overrides(classes) == [
+             {"a.LabelBase.label", "a.Labeled.label", ["a.Item", "a.Product"]},
+             {"a.Own.label", "a.LabelBase.label", []},
+             {"a.Own.label", "a.Labeled.label", []}
+           ]
+  end
+
+  test "overrides end on cycles of malformed bytecode" do
+    classes = [
+      class("a.A", super: "a.B", interfaces: ["a.I"], methods: [method("m")]),
+      class("a.B", super: "a.A", methods: [method("m")]),
+      interface("a.I", interfaces: ["a.I"], methods: [method("m")])
+    ]
+
+    assert overrides(classes) == [
+             {"a.A.m", "a.B.m", []},
+             {"a.A.m", "a.I.m", []},
+             {"a.B.m", "a.A.m", []},
+             {"a.B.m", "a.I.m", []}
+           ]
+  end
+
   property "the result does not depend on the order of the classes" do
     classes = [
       interface("a.Hello", methods: [method("hi")]),
@@ -149,6 +227,9 @@ defmodule SdmJavaArchive.HierarchyTest do
     check all(keys <- StreamData.list_of(StreamData.integer(), length: length(classes))) do
       shuffled = classes |> Enum.zip(keys) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
       assert Enum.map(refs, &Hierarchy.resolve(Hierarchy.new(shuffled), &1)) == expected
+
+      assert Hierarchy.overrides(Hierarchy.new(shuffled)) ==
+               Hierarchy.overrides(Hierarchy.new(classes))
     end
   end
 end

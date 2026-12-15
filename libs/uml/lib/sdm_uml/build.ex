@@ -36,7 +36,8 @@ defmodule SdmUml.Build do
       where a view shows them (see `SdmUml.View`).
 
   Only groups that have content appear. Relationships come from the map's
-  links and from classes' super classes and interfaces. A link is drawn in
+  links (except `overrides`, which the classes' relationships already
+  show) and from classes' super classes and interfaces. A link is drawn in
   the innermost diagram that contains both of its ends, between the two
   nodes there that contain them; links of the same kind between the same
   two nodes are merged into one edge. A link inside a single node (such as
@@ -888,8 +889,10 @@ defmodule SdmUml.Build do
   defp relations(elements, by_id, links) do
     class_ids = for e <- elements, e.type == "class", into: %{}, do: {e.key, e.id}
 
+    # `overrides` links between methods add nothing to a diagram: the
+    # generalizations and realizations of their classes already show them.
     from_links =
-      for l <- links do
+      for l <- links, l.type != "overrides" do
         {kind, label} =
           case l.type do
             "exposes" -> {:realization, nil}

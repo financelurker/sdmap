@@ -24,6 +24,8 @@ defmodule SdmJavaArchive.Hierarchy do
        produces. Otherwise the result is the first abstract one, by class
        name.
 
+  `overrides/1` lists which method overrides or implements which.
+
   Only the classes given are known. A super type that is not among them
   (a library or the JDK) ends the search on its path: its own methods and
   super types are unknown. The search through super classes ends after
@@ -112,6 +114,143 @@ defmodule SdmJavaArchive.Hierarchy do
     end
   end
 
+  @typedoc """
+  An overriding: the method, the method it overrides or implements, and
+  the classes through which it implements an interface method it inherits
+  (empty if it overrides directly).
+  """
+  @type overriding :: {ref(), ref(), [String.t()]}
+
+  @doc """
+  Which method overrides or implements which, among the known classes,
+  sorted.
+
+  A method overrides the **nearest** methods with the same name and
+  descriptor: the first one in its class's chain of super classes that it
+  may override, and the most specific ones in its super interfaces
+  (including those of its super classes). It may override a method that
+  is neither `private` nor `static`, if that method is `public` or
+  `protected`, or package-private in the same package. Constructors,
+  static initializers, and `private` and `static` methods override
+  nothing.
+
+  A class may implement a method of an interface it introduces (one that
+  its super classes do not implement) with a method that it inherits from
+  a super class: then that method implements the interface method
+  **via** the class. Its `via` lists all such classes, sorted.
+
+      iex> classes = [
+      ...>   %{name: "a.Api", kind: "interface", access: ["abstract"], super: "java.lang.Object",
+      ...>     interfaces: [], methods: [%{name: "run", descriptor: "()V", access: ["public", "abstract"]}]},
+      ...>   %{name: "a.Impl", kind: "class", access: ["public"], super: "java.lang.Object",
+      ...>     interfaces: ["a.Api"], methods: [%{name: "run", descriptor: "()V", access: ["public"]}]}
+      ...> ]
+      iex> SdmJavaArchive.Hierarchy.overrides(SdmJavaArchive.Hierarchy.new(classes))
+      [{{"a.Impl", "run", "()V"}, {"a.Api", "run", "()V"}, []}]
+  """
+  @spec overrides(t()) :: [overriding()]
+  def overrides(hierarchy) do
+    direct =
+      for {name, class} <- hierarchy.classes,
+          method <- class.methods,
+          overrider?(method),
+          target <- overridden(hierarchy, class, method),
+          do: {{name, method.name, method.descriptor}, target, []}
+
+    inherited =
+      for {name, %{kind: kind}} <- hierarchy.classes,
+          kind != "interface",
+          entry <- inherited_implementations(hierarchy, name),
+          do: entry
+
+    via =
+      inherited
+      |> Enum.group_by(fn {from, to, _} -> {from, to} end, fn {_, _, class} -> class end)
+      |> Enum.map(fn {{from, to}, classes} ->
+        {from, to, classes |> Enum.uniq() |> Enum.sort()}
+      end)
+
+    Enum.sort(direct ++ via)
+  end
+
+  defp overrider?(method) do
+    not String.starts_with?(method.name, "<") and "static" not in method.access and
+      "private" not in method.access
+  end
+
+  # The nearest methods that a method of a class overrides.
+  defp overridden(hierarchy, class, method) do
+    supers = if class.kind == "interface", do: [], else: super_classes(hierarchy, class.name)
+
+    in_super =
+      Enum.find_value(supers, [], fn super ->
+        target = hierarchy.methods[{super, method.name, method.descriptor}]
+
+        if target && may_override?(class.name, super, target),
+          do: [{super, method.name, method.descriptor}]
+      end)
+
+    in_interfaces =
+      for {interface, _} <-
+            most_specific(
+              hierarchy,
+              super_interfaces(hierarchy, [class.name | supers]),
+              method.name,
+              method.descriptor
+            ),
+          do: {interface, method.name, method.descriptor}
+
+    in_super ++ in_interfaces
+  end
+
+  defp may_override?(class, super, target) do
+    cond do
+      "private" in target.access or "static" in target.access -> false
+      "public" in target.access or "protected" in target.access -> true
+      true -> package(class) == package(super)
+    end
+  end
+
+  defp package(class) do
+    case String.split(class, ".") |> Enum.drop(-1) do
+      [] -> ""
+      parts -> Enum.join(parts, ".")
+    end
+  end
+
+  # Interface methods that a class implements with a method it inherits,
+  # each as {inherited method, interface method, class}.
+  defp inherited_implementations(hierarchy, class) do
+    supers = super_classes(hierarchy, class)
+    introduced = super_interfaces(hierarchy, [class]) -- super_interfaces(hierarchy, supers)
+
+    signatures =
+      for interface <- introduced,
+          method <- hierarchy.classes[interface].methods,
+          overrider?(method),
+          not Map.has_key?(hierarchy.methods, {class, method.name, method.descriptor}),
+          uniq: true,
+          do: {method.name, method.descriptor}
+
+    for {name, descriptor} <- Enum.sort(signatures),
+        impl = inherited(hierarchy, supers, name, descriptor),
+        impl != nil,
+        {interface, _} <- most_specific(hierarchy, introduced, name, descriptor),
+        do: {impl, {interface, name, descriptor}, class}
+  end
+
+  # The first concrete instance method with the name and descriptor in the
+  # super classes, if it is not private.
+  defp inherited(hierarchy, supers, name, descriptor) do
+    Enum.find_value(supers, fn super ->
+      if concrete?(hierarchy.methods[{super, name, descriptor}]),
+        do: {super, name, descriptor}
+    end)
+  end
+
+  defp concrete?(nil), do: false
+  defp concrete?(method), do: overrider?(method) and "abstract" not in method.access
+
   # The class and its super classes, nearest first; the classes seen so
   # far, if none declares the method.
   defp in_classes(_hierarchy, _class, _name, _descriptor, seen, depth) when depth >= @max_depth,
@@ -142,19 +281,7 @@ defmodule SdmJavaArchive.Hierarchy do
   end
 
   defp in_interfaces(hierarchy, types, name, descriptor) do
-    candidates =
-      for interface <- super_interfaces(hierarchy, types),
-          method = hierarchy.methods[{interface, name, descriptor}],
-          method != nil,
-          "private" not in method.access and "static" not in method.access,
-          do: {interface, method}
-
-    names = Enum.map(candidates, &elem(&1, 0))
-
-    specific =
-      Enum.reject(candidates, fn {interface, _} ->
-        Enum.any?(names, &(&1 != interface and interface in super_interfaces(hierarchy, [&1])))
-      end)
+    specific = most_specific(hierarchy, super_interfaces(hierarchy, types), name, descriptor)
 
     case Enum.reject(specific, fn {_, m} -> "abstract" in m.access end) do
       [{interface, _}] ->
@@ -168,6 +295,38 @@ defmodule SdmJavaArchive.Hierarchy do
           [{interface, _} | _] -> {:ok, {interface, name, descriptor}}
           [] -> :unresolved
         end
+    end
+  end
+
+  # The instance methods of the given interfaces with the name and
+  # descriptor that no more specific one among them declares again, as
+  # {interface, method}, sorted by interface.
+  defp most_specific(hierarchy, interfaces, name, descriptor) do
+    candidates =
+      for interface <- interfaces,
+          method = hierarchy.methods[{interface, name, descriptor}],
+          method != nil,
+          "private" not in method.access and "static" not in method.access,
+          do: {interface, method}
+
+    names = Enum.map(candidates, &elem(&1, 0))
+
+    Enum.reject(candidates, fn {interface, _} ->
+      Enum.any?(names, &(&1 != interface and interface in super_interfaces(hierarchy, [&1])))
+    end)
+  end
+
+  # The known super classes of a class, nearest first, at most #{@max_depth}.
+  defp super_classes(hierarchy, class), do: super_classes(hierarchy, class, [class], 0)
+
+  defp super_classes(_hierarchy, _class, _seen, depth) when depth >= @max_depth, do: []
+
+  defp super_classes(hierarchy, class, seen, depth) do
+    with %{super: super} when is_binary(super) <- hierarchy.classes[class],
+         true <- Map.has_key?(hierarchy.classes, super) and super not in seen do
+      [super | super_classes(hierarchy, super, [super | seen], depth + 1)]
+    else
+      _ -> []
     end
   end
 

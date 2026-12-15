@@ -152,6 +152,41 @@ defmodule SdmSpecTest do
                SdmSpec.validate(:map, with_attributes.(%{"order" => -1}))
     end
 
+    test "check overrides links" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+      %{"from" => method, "to" => other} = calls
+      class = Enum.find(map["elements"], &(&1["type"] == "class"))["id"]
+
+      with_link = fn link ->
+        %{map | "links" => Enum.sort_by([link | rest], &{&1["from"], &1["type"], &1["to"]})}
+      end
+
+      overrides = %{"type" => "overrides", "from" => method, "to" => other, "attributes" => %{}}
+
+      assert SdmSpec.validate(:map, with_link.(overrides)) == :ok
+
+      assert SdmSpec.validate(
+               :map,
+               with_link.(put_in(overrides, ["attributes", "via"], ["a.B", "a.C"]))
+             ) == :ok
+
+      assert {:error, [{_, "must be sorted"}]} =
+               SdmSpec.validate(
+                 :map,
+                 with_link.(put_in(overrides, ["attributes", "via"], ["a.C", "a.B"]))
+               )
+
+      assert {:error, [{_, "must not be the method that overrides it"}]} =
+               SdmSpec.validate(:map, with_link.(%{overrides | "to" => method}))
+
+      assert {:error, [{_, "must lead from a method to a method"}]} =
+               SdmSpec.validate(:map, with_link.(%{overrides | "to" => class}))
+
+      assert {:error, [{_, _}]} =
+               SdmSpec.validate(:map, with_link.(put_in(overrides, ["attributes", "via"], [])))
+    end
+
     test "report duplicate links" do
       map = example(:map)
       [link | _] = map["links"]

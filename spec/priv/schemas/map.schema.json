@@ -199,23 +199,39 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps"]
+          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "overrides"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},
         "attributes": {"$ref": "#/$defs/attributes"}
       },
-      "if": {"properties": {"type": {"const": "calls"}}},
-      "then": {
-        "properties": {
-          "attributes": {
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"const": "calls"}}},
+          "then": {
             "properties": {
-              "order": {"type": "integer", "minimum": 0},
-              "dispatch": {"const": true}
+              "attributes": {
+                "properties": {
+                  "order": {"type": "integer", "minimum": 0},
+                  "dispatch": {"const": true}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"type": {"const": "overrides"}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "via": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+                }
+              }
             }
           }
         }
-      }
+      ]
     },
     "attributes": {
       "type": "object",

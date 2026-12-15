@@ -41,6 +41,14 @@ defmodule SdmSpec.SchemaTest do
     assert Schema.validate(schema, []) == {:error, [{"", "must be of type object"}]}
   end
 
+  test "checks every schema of allOf" do
+    schema = %{"allOf" => [%{"type" => "integer"}, %{"minimum" => 3}, %{"maximum" => 5}]}
+
+    assert Schema.validate(schema, 4) == :ok
+    assert Schema.validate(schema, 2) == {:error, [{"", "must be at least 3"}]}
+    assert Schema.validate(schema, "x") == {:error, [{"", "must be of type integer"}]}
+  end
+
   test "counts code points, not bytes" do
     assert Schema.validate(%{"minLength" => 2}, "ü") ==
              {:error, [{"", "must have at least 2 characters"}]}
@@ -61,7 +69,7 @@ defmodule SdmSpec.SchemaTest do
   end
 
   @supported ~w(type properties required additionalProperties items enum const pattern
-                minLength minItems uniqueItems minimum maximum oneOf if then $ref
+                minLength minItems uniqueItems minimum maximum oneOf allOf if then $ref
                 $schema $id $defs title description)
 
   defp assert_supported(schema) when is_map(schema) do
@@ -71,7 +79,7 @@ defmodule SdmSpec.SchemaTest do
       case key do
         k when k in ~w(properties $defs) -> Enum.each(Map.values(value), &assert_supported/1)
         k when k in ~w(items additionalProperties if then) -> assert_supported(value)
-        "oneOf" -> Enum.each(value, &assert_supported/1)
+        k when k in ~w(oneOf allOf) -> Enum.each(value, &assert_supported/1)
         _ -> :ok
       end
     end
