@@ -55,6 +55,8 @@ defmodule SdmLognetGrpc.Analyzer do
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @service "org.lognet.springboot.grpc.GRpcService"
+  @global "org.lognet.springboot.grpc.GRpcGlobalInterceptor"
+  @order "org.springframework.core.annotation.Order"
 
   @impl true
   def type, do: "lognet_grpc"
@@ -255,19 +257,120 @@ defmodule SdmLognetGrpc.Analyzer do
     all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
     {services, represents} = SdmSdk.Grpc.services(artifact, links, all, existing)
 
+    interceptors = interceptors(Map.values(by_id), artifact, uses, by_id)
+
     {setup, builds} =
       SdmSdk.Grpc.setup(
         artifact,
-        [server(values)],
+        [server(values)] ++ for(i <- interceptors, do: interceptor_thing(i, all, existing)),
         Map.merge(all, Map.new(services, &{&1.id, &1})),
         existing ++ represents
       )
 
+    intercepts =
+      for i <- interceptors,
+          {class, global} <- i.services,
+          do:
+            SdmSdk.Grpc.intercepts(artifact, "lognet_grpc", i.id, SdmSdk.Grpc.service_key(class),
+              global: global,
+              order: i.order
+            )
+
     %{
       elements: elements ++ services ++ setup,
-      links: links ++ represents ++ builds,
+      links: links ++ represents ++ builds ++ Enum.uniq_by(intercepts, &Link.sort_key/1),
       diagnostics: []
     }
+  end
+
+  ## Interceptors
+
+  # The interceptors that LogNet applies to the services of `uses`, sorted
+  # by id: classes and bean methods annotated `@GRpcGlobalInterceptor`
+  # apply to every service whose `@GRpcService` keeps
+  # `applyGlobalInterceptors` (the default), and the own classes that a
+  # service's `interceptors` names apply to that service. Each carries the
+  # `{service class, global}` pairs it applies to and its `@Order`.
+  defp interceptors(elements, artifact, uses, by_id) do
+    own =
+      for e <- elements,
+          e.source == artifact.source,
+          not Map.has_key?(e.attributes, "origin"),
+          do: e
+
+    classes = for e <- own, e.type == "class", into: %{}, do: {e.key, e}
+
+    services =
+      for u <- uses,
+          %{type: "class"} = class <- [by_id[u.method.parent]],
+          uniq: true,
+          do: {class.key, service_annotation(class)}
+
+    accepting =
+      for {class, a} <- Enum.sort(services),
+          a["applyGlobalInterceptors"] != false,
+          do: {class, true}
+
+    global =
+      for e <- own,
+          e.type in ["class", "method"],
+          e.type == "class" or Map.has_key?(classes, parent_key(e)),
+          annotated?(e, @global),
+          do: {e, accepting}
+
+    named =
+      for {service, a} <- services,
+          %{"class" => name} <- List.wrap(a["interceptors"]),
+          %{} = class <- [classes[name]],
+          do: {class, [{service, false}]}
+
+    (global ++ named)
+    |> Enum.group_by(fn {e, _} -> e.key end)
+    |> Enum.sort()
+    |> Enum.map(fn {key, [{e, _} | _] = same} ->
+      pairs = same |> Enum.flat_map(&elem(&1, 1)) |> merge_pairs()
+      %{id: key, element: e, name: name(e), order: order(e), services: pairs}
+    end)
+  end
+
+  # A service that a global interceptor reaches is reached globally.
+  defp merge_pairs(pairs) do
+    pairs
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {class, globals} -> {class, Enum.any?(globals)} end)
+    |> Enum.sort()
+  end
+
+  defp service_annotation(class) do
+    Enum.find_value(class.attributes["annotations"] || [], %{}, fn
+      %{"type" => @service} = a -> a["values"] || %{}
+      _ -> nil
+    end)
+  end
+
+  defp parent_key(method), do: method.key |> String.split("#", parts: 2) |> hd()
+
+  defp name(%{type: "method"} = m),
+    do: m.key |> String.split("#", parts: 2) |> List.last() |> String.split("(") |> hd()
+
+  defp name(class), do: class.name
+
+  defp order(element) do
+    Enum.find_value(element.attributes["annotations"] || [], fn
+      %{"type" => @order, "values" => %{"value" => v}} when is_integer(v) -> v
+      _ -> nil
+    end)
+  end
+
+  # An interceptor stands for its bean (or class), or the bean method that
+  # builds it. LogNet's interceptors are server interceptors.
+  defp interceptor_thing(i, by_id, existing) do
+    represented =
+      if i.element.type == "class",
+        do: SdmSdk.Grpc.representative(i.element, by_id, existing),
+        else: i.element
+
+    SdmSdk.Grpc.interceptor("lognet_grpc", i.id, i.name, "server", [represented])
   end
 
   defp server(values) do
