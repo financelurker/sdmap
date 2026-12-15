@@ -16,7 +16,7 @@
 # explain. Every command but update offers --help.
 
 # The commands of sdm; a test checks that they match the CLI.
-_SDM_COMMANDS="acquire build run clean query diagram diagnose update version help"
+_SDM_COMMANDS="acquire build run clean query diagram map-server diagnose update version help"
 
 # The options of acquire.
 _SDM_OPTIONS="--config --verbose --help"
@@ -34,6 +34,8 @@ _SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --max-visibility --h
 _SDM_QUERY_OPTIONS="--config --format --max-visibility --limit --type --direction --depth --help"
 
 # The options of diagnose map.
+_SDM_MAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
+
 _SDM_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser --help"
 
 _sdm_complete() {
@@ -45,7 +47,7 @@ _sdm_complete() {
   # value of --config.
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
-      --config | --depth | --max-visibility | --output | --seed | --steps | --slowdown | --browser | --format | --limit | --type | --direction) i=$((i + 1)) ;;
+      --config | --depth | --max-visibility | --output | --seed | --steps | --slowdown | --browser | --format | --limit | --type | --direction | --idle-timeout | --max-memory) i=$((i + 1)) ;;
       -*) ;;
       *) command="${COMP_WORDS[i]}"; break ;;
     esac
@@ -62,7 +64,7 @@ _sdm_complete() {
     mapfile -t COMPREPLY < <(compgen -W "text json" -- "$cur")
   elif [ "$prev" = --direction ]; then
     mapfile -t COMPREPLY < <(compgen -W "in out both" -- "$cur")
-  elif [[ "$prev" == --output || "$prev" == --seed || "$prev" == --steps || "$prev" == --slowdown || "$prev" == --limit || "$prev" == --type ]]; then
+  elif [[ "$prev" == --idle-timeout || "$prev" == --max-memory || "$prev" == --output || "$prev" == --seed || "$prev" == --steps || "$prev" == --slowdown || "$prev" == --limit || "$prev" == --type ]]; then
     return
   elif [[ "$cur" == -* ]]; then
     case "$command" in
@@ -71,6 +73,7 @@ _sdm_complete() {
       clean) mapfile -t COMPREPLY < <(compgen -W "$_SDM_CLEAN_OPTIONS" -- "$cur") ;;
       query) mapfile -t COMPREPLY < <(compgen -W "$_SDM_QUERY_OPTIONS" -- "$cur") ;;
       diagram) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGRAM_OPTIONS" -- "$cur") ;;
+      map-server) mapfile -t COMPREPLY < <(compgen -W "$_SDM_MAP_SERVER_OPTIONS" -- "$cur") ;;
       diagnose) mapfile -t COMPREPLY < <(compgen -W "$_SDM_DIAGNOSE_OPTIONS" -- "$cur") ;;
       version) mapfile -t COMPREPLY < <(compgen -W "--help" -- "$cur") ;;
       update)
@@ -110,6 +113,16 @@ _sdm_complete() {
       esac
     done
     mapfile -t COMPREPLY < <(compgen -W "find show links entries chain" -- "$cur")
+  elif [ "$command" = map-server ]; then
+    # The subcommand, once.
+    for ((j = i + 1; j < COMP_CWORD; j++)); do
+      case "${COMP_WORDS[j]}" in
+        --config | --idle-timeout | --max-memory) j=$((j + 1)) ;;
+        -*) ;;
+        *) return ;;
+      esac
+    done
+    mapfile -t COMPREPLY < <(compgen -W "start stop restart status" -- "$cur")
   elif [ "$command" = diagnose ]; then
     # What to diagnose, once.
     for ((j = i + 1; j < COMP_CWORD; j++)); do

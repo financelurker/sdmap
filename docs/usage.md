@@ -47,6 +47,7 @@ or both in one go with `sdm run`.
 | `sdm build` | Builds the map and its outputs from the snapshot, offline |
 | `sdm run` | `acquire`, then `build` |
 | `sdm query` | Answers questions about the built map ([below](#query-the-map)) |
+| `sdm map-server` | Keeps the map in memory, so that queries answer at once ([below](#query-the-map)) |
 | `sdm clean` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
 
 ## Outputs
@@ -112,6 +113,17 @@ example for coding agents:
 sdm query entries
 sdm query find Owner
 sdm query links "GET /owners/{id}" --direction in --depth 2
+```
+
+Each call reads the map from the cache, which takes seconds for a large
+map. For many questions in a row, start the map server once; while it
+runs, `sdm query` and `sdm diagram sequence` answer in milliseconds, with
+the same output:
+
+```sh
+sdm map-server start
+sdm query find Owner
+sdm map-server stop
 ```
 
 See the [CLI reference](../cli/README.md#commands).

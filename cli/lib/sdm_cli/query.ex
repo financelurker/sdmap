@@ -132,55 +132,130 @@ defmodule SdmCli.Query do
     if value in 1..max, do: :ok, else: {:error, "#{option} must be from 1 to #{max}"}
   end
 
+  @typedoc """
+  Where a query gets its map from: given the configuration path and the
+  `--max-visibility` option (or `nil`), the head of the map document
+  (name, sources), the elements and links at that level (either the
+  lists, or an index of the map as `elements` with `links` empty), the
+  level, whether the map is stale, and a function to call when the query
+  is done; or why there is none.
+  """
+  @type source ::
+          (Path.t(), String.t() | nil ->
+             {:ok,
+              %{
+                map: map(),
+                elements: SdmCore.Query.map_data(),
+                links: [SdmSdk.Link.t()],
+                level: String.t(),
+                stale: boolean(),
+                done: (-> :ok)
+              }}
+             | {:error, [SdmSdk.Diagnostic.t()] | String.t()})
+
   @doc """
   Runs a checked query on the map of the configuration, from the cache.
   Writes the answer to standard output and problems to standard error;
   returns the exit code.
   """
   @spec run(map(), [module()], (SdmSdk.Diagnostic.t() -> :ok)) :: non_neg_integer()
-  def run(query, plugins, print) do
-    with {:ok, config, built} <- SdmCore.build_map(query.config, plugins, cache: :only),
-         {:ok, max} <- max_visibility(query.max_visibility, config.levels),
-         {elements, links} = SdmCore.Build.filter(built.elements, built.links, config.levels, max),
-         {:ok, results, total} <- answer(query, elements, links) do
-      query = Map.put(query, :max_visibility, max)
-      IO.write(render(query.format, query, built.map, results, total))
-      0
-    else
-      {:error, diagnostics} when is_list(diagnostics) ->
-        Enum.each(diagnostics, print)
-        2
+  def run(query, plugins, _print) do
+    {code, out, err} = execute(query, direct(plugins))
+    IO.write(out)
+    IO.write(:stderr, err)
+    code
+  end
 
-      {:error, message} when is_binary(message) ->
-        IO.puts(:stderr, "error: " <> message)
-        2
+  @doc """
+  The map from the cache, read for this one query and filtered to the
+  visibility level. Building an index would cost more than one query
+  over the lists saves.
+  """
+  @spec direct([module()]) :: source()
+  def direct(plugins) do
+    fn config_path, max_visibility ->
+      with {:ok, config, built} <- SdmCore.build_map(config_path, plugins, cache: :only),
+           {:ok, max} <- max_visibility(max_visibility, config.levels) do
+        {elements, links} = SdmCore.Build.visible(built, config.levels, max)
 
-      {:error, {:not_found, ref}} ->
-        IO.puts(
-          :stderr,
-          "error: no element #{text(ref)} in the map (within the visibility shown) [unknown_element]"
-        )
-
-        2
-
-      {:error, {:ambiguous, ref, candidates}} ->
-        IO.puts(
-          :stderr,
-          "error: #{text(ref)} names several elements; use TYPE:KEY or an id [ambiguous_element]\n" <>
-            Enum.map_join(candidates, "\n", &("  " <> element_line(&1)))
-        )
-
-        2
+        {:ok,
+         %{
+           map: built.map,
+           elements: elements,
+           links: links,
+           level: max,
+           stale: false,
+           done: fn -> :ok end
+         }}
+      end
     end
   end
 
-  defp max_visibility(nil, levels), do: {:ok, hd(levels)}
+  @doc """
+  Runs a checked query with the map from `source`. Returns the exit code,
+  what goes to standard output and what goes to standard error. A stale
+  map (see `SdmCore.MapServer`) is still used; standard error says so, and
+  the JSON answer has `"stale": true`.
+  """
+  @spec execute(map(), source()) :: {non_neg_integer(), iodata(), iodata()}
+  def execute(query, source) do
+    case source.(query.config, query.max_visibility) do
+      {:ok, found} ->
+        try do
+          answer_with(query, found)
+        after
+          found.done.()
+        end
 
-  defp max_visibility(level, levels) do
+      {:error, diagnostics} when is_list(diagnostics) ->
+        {2, [], Enum.map(diagnostics, &[SdmCli.format(&1), "\n"])}
+
+      {:error, message} when is_binary(message) ->
+        {2, [], ["error: ", message, "\n"]}
+    end
+  end
+
+  defp answer_with(query, found) do
+    query = Map.put(query, :max_visibility, found.level)
+
+    case answer(query, found.elements, found.links) do
+      {:ok, results, total} ->
+        {0, render(query.format, query, found.map, results, total, found.stale),
+         stale_warning(found.stale)}
+
+      {:error, {:not_found, ref}} ->
+        {2, [],
+         "error: no element #{text(ref)} in the map (within the visibility shown) [unknown_element]\n"}
+
+      {:error, {:ambiguous, ref, candidates}} ->
+        {2, [],
+         "error: #{text(ref)} names several elements; use TYPE:KEY or an id [ambiguous_element]\n" <>
+           Enum.map_join(candidates, "", &("  " <> element_line(&1) <> "\n"))}
+    end
+  end
+
+  @doc """
+  The level of `--max-visibility`: the option's level if it is configured,
+  or the least restrictive configured level without it.
+  """
+  @spec max_visibility(String.t() | nil, [String.t()]) :: {:ok, String.t()} | {:error, String.t()}
+  def max_visibility(nil, levels), do: {:ok, hd(levels)}
+
+  def max_visibility(level, levels) do
     if level in levels,
       do: {:ok, level},
       else: {:error, "--max-visibility must be one of #{Enum.join(levels, ", ")}"}
   end
+
+  @doc "The warning for an answer from a stale map, or nothing."
+  @spec stale_warning(boolean()) :: iodata()
+  def stale_warning(false), do: []
+
+  def stale_warning(true),
+    do:
+      "warning: the map server answered from the map it loaded; the configuration or " <>
+        "the snapshot changed since, and the new map is not loaded yet (run sdm build " <>
+        "if it is not built) [stale_map]\n"
 
   defp answer(%{command: "find"} = q, elements, _links) do
     page = Query.find(elements, q.arg, q.types, q.limit)
@@ -211,8 +286,8 @@ defmodule SdmCli.Query do
 
   ## JSON
 
-  defp render("json", query, map, results, total) do
-    CanonicalJson.encode!(%{
+  defp render("json", query, map, results, total, stale) do
+    %{
       "format" => @format,
       "map" => map["name"],
       "sources" => for(s <- map["sources"], do: %{"id" => s["id"], "snapshot" => s["snapshot"]}),
@@ -220,10 +295,13 @@ defmodule SdmCli.Query do
       "results" => Enum.map(results, &result_json(query.command, &1)),
       "total" => total,
       "truncated" => total > length(results)
-    }) <> "\n"
+    }
+    |> then(&if(stale, do: Map.put(&1, "stale", true), else: &1))
+    |> CanonicalJson.encode!()
+    |> Kernel.<>("\n")
   end
 
-  defp render("text", query, _map, results, total) do
+  defp render("text", query, _map, results, total, _stale) do
     lines = Enum.map(results, &result_text(query.command, &1))
 
     footer =

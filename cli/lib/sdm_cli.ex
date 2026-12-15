@@ -96,11 +96,15 @@ defmodule SdmCli do
     case parse(args) do
       {:ok, {"diagram", kind, entry}, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
-        diagram(kind, entry, opts)
+        served_or(args, opts[:config], fn -> diagram(kind, entry, opts) end)
 
       {:ok, {"query", query}} ->
         Logger.configure(level: :warning)
-        SdmCli.Query.run(query, plugins(), &print/1)
+        served_or(args, query.config, fn -> SdmCli.Query.run(query, plugins(), &print/1) end)
+
+      {:ok, {"map-server", command}, opts} ->
+        Logger.configure(level: :warning)
+        SdmCli.MapServer.run(command, opts, plugins())
 
       {:ok, {"diagnose", "map"}, opts} ->
         Logger.configure(level: :warning)
@@ -112,6 +116,38 @@ defmodule SdmCli do
 
       {:error, message} ->
         usage_error(message, List.first(args))
+    end
+  end
+
+  # A running map server answers; otherwise the command runs here. Options
+  # that only make sense here (--no-cache, --verbose) skip the server.
+  defp served_or(args, config, run_here) do
+    if Enum.any?(args, &(&1 in ["--no-cache", "--verbose"])) do
+      run_here.()
+    else
+      case SdmCli.MapServer.forward(args, config || "sdm.json") do
+        {:ok, code} -> code
+        :unavailable -> run_here.()
+      end
+    end
+  end
+
+  @doc false
+  # How the map server takes a command line: a query, a sequence diagram,
+  # or something it leaves to the client.
+  @spec parse_for_server([String.t()]) ::
+          {:query, map()} | {:diagram, String.t(), keyword()} | :unsupported
+  def parse_for_server(args) do
+    case help_request(args) do
+      nil ->
+        case parse(args) do
+          {:ok, {"query", query}} -> {:query, query}
+          {:ok, {"diagram", "sequence", entry}, opts} -> {:diagram, entry, opts}
+          _ -> :unsupported
+        end
+
+      _ ->
+        :unsupported
     end
   end
 
@@ -171,6 +207,7 @@ defmodule SdmCli do
     ]
 
   def strict("query"), do: SdmCli.Query.options()
+  def strict("map-server"), do: SdmCli.MapServer.options()
   def strict("clean"), do: [config: :string]
   def strict("acquire"), do: [config: :string, verbose: :boolean]
   def strict(_build_or_run), do: [config: :string, verbose: :boolean, no_cache: :boolean]
@@ -218,6 +255,31 @@ defmodule SdmCli do
 
       {opts, args, []} ->
         with {:ok, query} <- SdmCli.Query.check(opts, args), do: {:ok, {"query", query}}
+    end
+  end
+
+  defp parse(["map-server" | rest]) do
+    case OptionParser.parse(rest, strict: strict("map-server")) do
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown or invalid option #{option}"}
+
+      {opts, [command], []} ->
+        cond do
+          command not in SdmCli.MapServer.commands() ->
+            {:error, "map-server needs one of: start, stop, restart, status"}
+
+          Keyword.get(opts, :idle_timeout, 0) < 0 ->
+            {:error, "--idle-timeout must be 0 or more minutes"}
+
+          Keyword.get(opts, :max_memory, 1) < 1 ->
+            {:error, "--max-memory must be at least 1 MB"}
+
+          true ->
+            {:ok, {"map-server", command}, opts}
+        end
+
+      {_opts, _args, []} ->
+        {:error, "map-server needs one of: start, stop, restart, status"}
     end
   end
 
@@ -300,6 +362,9 @@ defmodule SdmCli do
   end
 
   defp command("clean", opts) do
+    # A running map server would keep answering from a map that is gone.
+    :ok = SdmCli.MapServer.stop_quietly(config_path(opts))
+
     finish(SdmCore.clean(config_path(opts)), fn report ->
       if report.removed == [],
         do: "nothing to remove",
@@ -330,34 +395,10 @@ defmodule SdmCli do
 
   # The diagram goes to standard output, everything else to standard error.
   defp diagram("sequence", entry, opts) do
-    config_path = Keyword.get(opts, :config, "sdm.json")
-
-    with {:ok, config, built} <- SdmCore.build_map(config_path, plugins(), cache_option(opts)),
-         Enum.each(built.diagnostics, &print/1),
-         {:ok, max} <- max_visibility(opts, config.levels),
-         {elements, links} = SdmCore.Build.filter(built.elements, built.links, config.levels, max),
-         {:ok, starts} <- sequence_starts(entry, elements, links) do
-      by_id = Map.new(elements, &{&1.id, &1})
-      calls = SdmUml.Sequence.calls(links)
-      crossings = SdmUml.Sequence.crossings(elements, links)
-      dispatches = SdmUml.Sequence.dispatches(elements, links)
-      depth = Keyword.get(opts, :depth, 1)
-
-      starts
-      |> Enum.map(&SdmUml.Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches))
-      |> Enum.intersperse("\n")
-      |> IO.write()
-
-      if Enum.any?(built.diagnostics, &(&1.severity == :error)), do: 1, else: 0
-    else
-      {:error, diagnostics} when is_list(diagnostics) ->
-        Enum.each(diagnostics, &print/1)
-        2
-
-      {:error, message} ->
-        IO.puts(:stderr, "error: " <> message)
-        2
-    end
+    {code, out, err} = SdmCli.Diagram.execute(entry, opts, SdmCli.Diagram.direct(plugins(), opts))
+    IO.write(out)
+    IO.write(:stderr, err)
+    code
   end
 
   # The report goes to standard output, problems to standard error. Neither
@@ -409,44 +450,6 @@ defmodule SdmCli do
           output -> {:ok, output.dir}
         end
     end
-  end
-
-  defp max_visibility(opts, levels) do
-    case Keyword.get(opts, :max_visibility, hd(levels)) do
-      level when is_binary(level) ->
-        if level in levels,
-          do: {:ok, level},
-          else: {:error, "--max-visibility must be one of #{Enum.join(levels, ", ")}"}
-    end
-  end
-
-  # The entry points whose element has the given name, key or id; else the
-  # method with that key or id, called by "Caller".
-  defp sequence_starts(query, elements, links) do
-    entries = SdmUml.Sequence.entry_points(elements, links)
-
-    case Enum.filter(entries, &(query in [&1.element.name, &1.element.key, &1.element.id])) do
-      [] ->
-        case Enum.filter(elements, &(&1.type == "method" and query in [&1.key, &1.id])) do
-          [] -> {:error, not_found(query, entries)}
-          methods -> {:ok, for(m <- methods, do: %{element: %{m | name: "Caller"}, method: m})}
-        end
-
-      found ->
-        {:ok, found}
-    end
-  end
-
-  defp not_found(query, entries) do
-    names = entries |> Enum.map(& &1.element.name) |> Enum.uniq()
-    shown = names |> Enum.take(10) |> Enum.map_join("\n", &("  " <> &1))
-    more = if length(names) > 10, do: "\n  … #{length(names) - 10} more", else: ""
-
-    "no entry point and no method #{inspect(query)} in the map (within the visibility shown)" <>
-      if(names == [],
-        do: "; the map has no entry points",
-        else: "; entry points:\n" <> shown <> more
-      )
   end
 
   defp finish({:error, diagnostics}, _summary) do

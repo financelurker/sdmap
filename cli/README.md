@@ -48,25 +48,27 @@ sdm builds a map of a software release from its sources.
 Usage: sdm <command> [options]
 
 Build the map
-  acquire    Read the configured sources into the snapshot
-  build      Build the map and its outputs from the snapshot, offline
-  run        Acquire, then build
-  clean      Remove the outputs, the map cache and the snapshot
+  acquire      Read the configured sources into the snapshot
+  build        Build the map and its outputs from the snapshot, offline
+  run          Acquire, then build
+  clean        Remove the outputs, the map cache and the snapshot
 
 Use the map
-  query      Query the built map: find, show, links, entries, chain
-  diagram    Print the Mermaid sequence diagram of an entry point or a method
+  query        Query the built map: find, show, links, entries, chain
+  diagram      Print the Mermaid sequence diagram of an entry point or a method
+  map-server   Keep the map in memory, so that query and diagram answer at once
 
 Check and maintain
-  diagnose   Measure how smoothly the UML view of the web map runs
-  update     Update sdm (only in the shell function of cli/shell/sdm.sh)
-  version    Print the version
-  help       Print this help, or the help of one command
+  diagnose     Measure how smoothly the UML view of the web map runs
+  update       Update sdm (only in the shell function of cli/shell/sdm.sh)
+  version      Print the version
+  help         Print this help, or the help of one command
 
 Exit codes
   0   Done; warnings may have been printed
   1   Done, but with errors; the rest was still processed
   2   Nothing was done: wrong usage, invalid configuration, missing snapshot
+  3   map-server status: the map server does not run
 
 Most commands read sdm.json in the current directory; --config FILE picks
 another. Run sdm help <command> for its usage and options.
@@ -178,6 +180,37 @@ restrictive visibility level the diagram may contain; it defaults to the
 least restrictive configured level (usually `public`), so nothing internal
 is shown by accident. An unknown entry lists the entry points there are. The
 same snapshot, configuration, entry and options give the same text.
+
+`map-server` keeps the map of one configuration in memory, so that `query`
+and `diagram sequence` answer in milliseconds instead of reading the map
+cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
+questions, against about 13 s without the server):
+
+```sh
+sdm map-server start      # loads the map from the cache, waits until it is ready
+sdm query find Owner      # answered by the server
+sdm map-server status     # state, map, memory, requests; exit code 3 if it does not run
+sdm map-server stop       # also: restart
+```
+
+While it runs, `query` and `diagram sequence` for the same `sdm.json` go
+to the server; the answers are the same bytes as without it. Without a
+server, with `--no-cache` or `--verbose`, or for another configuration,
+the command runs as before. The server reads the map only from the map
+cache. When `sdm.json` or the snapshot changes, it keeps answering from
+the loaded map and marks each answer stale (a `[stale_map]` warning, and
+`"stale": true` in JSON) until `build` or `run` has cached the new map,
+which it then loads in the background. A new name alone, or a source
+acquired again without changes, is taken over at once.
+
+The server listens on `127.0.0.1` only, on a random port, and accepts only
+requests with the token from `map-server.state` in the map cache folder
+(readable only by its owner); it logs to `map-server.log` there. It runs
+until it is stopped; `--idle-timeout MIN` stops it after that many minutes
+without a request, and `--max-memory MB` stops it if the loaded map takes
+more. `sdm clean` stops it. The shell function `sdm` (`shell/sdm.sh`)
+talks to the server itself, without starting a container or a BEAM, and
+starts it as a detached container on the host's network.
 
 `diagnose map` measures how smoothly the UML view of the built web map runs.
 It starts a headless Chromium, Chrome or Edge, opens the `webmap` output of
