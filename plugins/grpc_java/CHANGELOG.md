@@ -19,3 +19,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementations of services and calls of stubs with the gRPC methods
   they stand for, and links services and clients that plain grpc-java
   code sets up itself to `operation` contracts of the technology `grpc`.
+  Each recorded stub call names its stub class (`grpc.requests[].stub`),
+  so that framework analyzers can tell which channel the stub uses.

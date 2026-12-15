@@ -1,0 +1,286 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.Grpc do
+  @moduledoc """
+  gRPC services and clients that [Spring gRPC](https://docs.spring.io/spring-grpc/reference/)
+  (`org.springframework.grpc`, also built into Spring Boot 4) sets up.
+
+  It builds on what the `grpc_java` analyzer recorded as enrichments: which
+  methods implement which gRPC method (`grpc.role: "implementation"`) and
+  which methods call which gRPC method on which stub (`grpc.requests`). It
+  reads no generated code itself.
+
+    * **Services:** the implementing methods of a class annotated
+      `@GrpcService` (`org.springframework.grpc.server.service`), or of a
+      Spring bean that implements a gRPC service (a `BindableService`) in an
+      artifact that bundles Spring gRPC. They `exposes` the `grpc`
+      operation in the namespace of the application (`spring.application.name`).
+    * **Clients:** calls of stubs that Spring gRPC provides: stubs that
+      `@ImportGrpcClients` imports (`types`/`value`, `basePackages`,
+      `basePackageClasses`) on its channel `target` (default `default`),
+      and stubs that a class builds (`newBlockingStub(…)` …) on a channel
+      from `GrpcChannelFactory.createChannel("name")` (heuristic). They
+      `requests` the operation in the namespace of the channel's target: the
+      host of `spring.grpc.client.channel.<name>.target` (Spring Boot), else
+      of `spring.grpc.client.channels.<name>.address` (Spring gRPC 1.0),
+      else of the name itself if it is an address (`SdmSpec.Contract.grpc_namespace/1`).
+      Placeholders are resolved per profile, one request per distinct
+      namespace.
+
+  The `grpc_java` analyzer links what plain grpc-java code sets up itself.
+  A method that it already linked to a gRPC method gets no second link
+  here, and classes of other frameworks (such as grpc-spring's
+  `@GrpcService`) are left to their analyzers, so that two analyzers never
+  say different things about the same code.
+  """
+
+  alias SdmJavaArchive.ClassFile
+  alias SdmSpring.{Beans, Java}
+  alias SdmSpringConfig.Values, as: ConfigValues
+
+  @grpc_service "org.springframework.grpc.server.service.GrpcService"
+  @import_clients "org.springframework.grpc.client.ImportGrpcClients"
+  @import_container "org.springframework.grpc.client.ImportGrpcClients$Container"
+  @channel_factory "org.springframework.grpc.client.GrpcChannelFactory"
+  @stub_factories ~w(newStub newBlockingStub newBlockingV2Stub newFutureStub)
+  # Services of other frameworks built on grpc-java, which their own
+  # analyzers describe.
+  @other_services [
+    "net.devh.boot.grpc.server.service.GrpcService",
+    "org.lognet.springboot.grpc.GRpcService"
+  ]
+
+  @typedoc "A gRPC method as `grpc_java` records it: address and kind of call."
+  @type rpc :: %{String.t() => String.t()}
+
+  @typedoc """
+  A use of a gRPC method: the method element, the link type, the gRPC
+  method, the profile-independent channel name (`nil` for a service) and
+  whether it was found by a heuristic.
+  """
+  @type use :: %{
+          method: SdmSdk.Element.t(),
+          link: String.t(),
+          rpc: rpc(),
+          channel: String.t() | nil,
+          heuristic: boolean()
+        }
+
+  @doc """
+  Whether the artifact uses Spring gRPC: it bundles a library of the Maven
+  group `org.springframework.grpc` or one of Spring Boot's gRPC modules, or
+  one of its classes carries a Spring gRPC annotation.
+  """
+  @spec spring_grpc?(Java.t(), [SdmSdk.Element.t()]) :: boolean()
+  def spring_grpc?(java, classes) do
+    libraries =
+      Enum.any?(Map.values(java.by_id), fn
+        %{type: "library", attributes: %{"group" => "org.springframework.grpc"}} ->
+          true
+
+        %{type: "library", attributes: %{"group" => "org.springframework.boot", "artifact" => a}} ->
+          String.starts_with?(a, "spring-boot-grpc") or
+            String.starts_with?(a, "spring-boot-starter-grpc")
+
+        _ ->
+          false
+      end)
+
+    libraries or
+      Enum.any?(classes, fn c ->
+        annotations = Java.annotations(c)
+
+        Java.has?(java, annotations, @grpc_service) or
+          Java.has?(java, annotations, @import_clients)
+      end)
+  end
+
+  @doc """
+  The uses of gRPC methods that Spring gRPC sets up among `classes`, sorted.
+  `read` gives a class's class file bytes; `links` are the links of earlier
+  analyzers.
+  """
+  @spec uses(
+          Java.t(),
+          [SdmSdk.Element.t()],
+          (SdmSdk.Element.t() -> {:ok, binary()} | {:error, term()}),
+          [SdmSdk.Link.t()]
+        ) :: [use()]
+  def uses(java, classes, read, links) do
+    if spring_grpc?(java, classes) do
+      linked = linked(java, links)
+
+      (services(java, classes) ++ clients(java, classes, read))
+      |> Enum.reject(&MapSet.member?(linked, {&1.method.id, &1.rpc["address"]}))
+      |> Enum.uniq()
+      |> Enum.sort_by(&{&1.rpc["address"], &1.method.key, &1.link, &1.channel || ""})
+    else
+      []
+    end
+  end
+
+  # Methods that earlier analyzers already linked to a gRPC method.
+  defp linked(java, links) do
+    for l <- links,
+        l.type in ["exposes", "requests"],
+        %{attributes: %{"contract" => %{"technology" => "grpc", "address" => address}}} <-
+          [java.by_id[l.to]],
+        into: MapSet.new(),
+        do: {l.from, address}
+  end
+
+  ## Services
+
+  defp services(java, classes) do
+    for class <- classes,
+        is_list(get_in(class.attributes, ["grpc", "implements"])),
+        annotations = Java.annotations(class),
+        not Enum.any?(@other_services, &Java.has?(java, annotations, &1)),
+        Java.has?(java, annotations, @grpc_service) or Beans.stereotypes(java, class) != [],
+        method <- Java.methods(java, class),
+        %{"role" => "implementation"} = grpc <- [method.attributes["grpc"]],
+        do: %{
+          method: method,
+          link: "exposes",
+          rpc: Map.take(grpc, ["address", "streaming"]),
+          channel: nil,
+          heuristic: false
+        }
+  end
+
+  ## Clients
+
+  defp clients(java, classes, read) do
+    imports = imports(java, classes)
+    factories = factory_channels(classes, read)
+
+    for class <- classes,
+        method <- Java.methods(java, class),
+        request <- get_in(method.attributes, ["grpc", "requests"]) || [],
+        stub = request["stub"],
+        is_binary(stub),
+        {channel, heuristic} <-
+          imported_channels(imports, stub) ++
+            Enum.map(Map.get(factories, outer(stub), []), &{&1, true}),
+        uniq: true,
+        do: %{
+          method: method,
+          link: "requests",
+          rpc: Map.take(request, ["address", "streaming"]),
+          channel: channel,
+          heuristic: heuristic
+        }
+  end
+
+  # What `@ImportGrpcClients` imports: `{:class, name}` or `{:package,
+  # name}`, each with its channel target.
+  defp imports(java, classes) do
+    for class <- classes,
+        a <- import_annotations(java, Java.annotations(class)),
+        target = Java.string(a, "target") || "default",
+        what <- imported(a, class),
+        do: {what, target}
+  end
+
+  defp import_annotations(java, annotations) do
+    direct = Java.find(java, annotations, @import_clients)
+
+    repeated =
+      for c <- Java.find(java, annotations, @import_container),
+          a <- Java.values(c, "value"),
+          is_map(a),
+          do: a
+
+    direct ++ repeated
+  end
+
+  defp imported(a, class) do
+    classes =
+      for v <- Java.values(a, "types") ++ Java.values(a, "value"),
+          %{"class" => name} <- [v],
+          do: {:class, name}
+
+    packages =
+      for(p <- Java.values(a, "basePackages"), is_binary(p), do: {:package, p}) ++
+        for %{"class" => name} <- Java.values(a, "basePackageClasses"),
+            do: {:package, package(name)}
+
+    if classes == [] and packages == [],
+      do: [{:package, package(class.key)}],
+      else: classes ++ packages
+  end
+
+  defp imported_channels(imports, stub) do
+    for {what, target} <- imports, imports?(what, stub), do: {target, false}
+  end
+
+  defp imports?({:class, name}, stub), do: name == stub
+
+  defp imports?({:package, package}, stub),
+    do: stub == package or String.starts_with?(stub, package <> ".")
+
+  defp package(class) do
+    class |> String.split(".") |> Enum.drop(-1) |> Enum.join(".")
+  end
+
+  defp outer(stub), do: stub |> String.split("$", parts: 2) |> hd()
+
+  # The channels that each generated outer class gets its stubs built on
+  # from `GrpcChannelFactory.createChannel("name")`: the names passed in a
+  # class that also calls a stub factory of that outer class.
+  defp factory_channels(classes, read) do
+    for(
+      class <- classes,
+      {:ok, bytes} <- [read.(class)],
+      :binary.match(bytes, "org/springframework/grpc/client/GrpcChannelFactory") != :nomatch,
+      {:ok, parsed} <- [ClassFile.parse(bytes)],
+      names = channel_names(parsed),
+      names != [],
+      m <- parsed.methods,
+      {owner, factory, _} <- m.calls,
+      factory in @stub_factories,
+      String.ends_with?(owner, "Grpc"),
+      name <- names,
+      uniq: true,
+      do: {owner, name}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {outer, names} -> {outer, Enum.sort(names)} end)
+  end
+
+  defp channel_names(parsed) do
+    for m <- parsed.methods,
+        site <- ClassFile.call_sites(m, [{@channel_factory, "createChannel"}]),
+        {:string, name} <- Enum.take(site.statement, 1),
+        uniq: true,
+        do: name
+  end
+
+  ## Namespaces
+
+  @doc """
+  The namespace of a channel in one profile, with the configuration keys
+  it was resolved from: the host of the channel's configured target, or of
+  its name if that is an address.
+  """
+  @spec channel_namespace(ConfigValues.t(), String.t(), String.t()) ::
+          {String.t() | nil, [ConfigValues.source()]}
+  def channel_namespace(values, profile, name) do
+    keys = [
+      "spring.grpc.client.channel.#{name}.target",
+      "spring.grpc.client.channels.#{name}.address"
+    ]
+
+    Enum.find_value(keys, {fallback(name), []}, fn key ->
+      case ConfigValues.resolve_profile(values, profile, "${#{key}}") do
+        {:ok, value, sources} -> {SdmSpec.Contract.grpc_namespace(value), sources}
+        {:error, _} -> nil
+      end
+    end)
+  end
+
+  defp fallback(name) do
+    if String.contains?(name, [":", "/"]), do: SdmSpec.Contract.grpc_namespace(name), else: nil
+  end
+end

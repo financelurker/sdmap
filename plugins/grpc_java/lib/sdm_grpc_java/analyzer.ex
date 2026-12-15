@@ -26,7 +26,9 @@ defmodule SdmGrpcJava.Analyzer do
       `grpc`, attribute `grpc` with `role: "implementation"`, `address`
       and `streaming`
     * methods that call stub methods: attribute `grpc` with `requests`,
-      the gRPC methods they call (`address`, `streaming`)
+      the gRPC methods they call (`address`, `streaming`) and the class of
+      the stub they call them on (`stub`), so that a framework analyzer can
+      tell which channel the call goes through
     * bundled libraries that hold generated classes: attribute `grpc`
       with their `services`
 
@@ -536,8 +538,8 @@ defmodule SdmGrpcJava.Analyzer do
 
   defp calling(facts) do
     facts.calls
-    |> Enum.group_by(fn {method, _, _, _} -> method_key(method) end, fn {_, rpc, _, _} ->
-      rpc_attribute(rpc, [:address, :streaming])
+    |> Enum.group_by(fn {method, _, _, _} -> method_key(method) end, fn {_, rpc, _, {stub, _, _}} ->
+      Map.put(rpc_attribute(rpc, [:address, :streaming]), "stub", stub)
     end)
     |> Enum.flat_map(fn {key, requests} ->
       case facts.by_key[key] do
@@ -546,7 +548,10 @@ defmodule SdmGrpcJava.Analyzer do
 
         e ->
           [
-            {e.id, [], %{"requests" => requests |> Enum.uniq() |> Enum.sort_by(& &1["address"])}}
+            {e.id, [],
+             %{
+               "requests" => requests |> Enum.uniq() |> Enum.sort_by(&{&1["address"], &1["stub"]})
+             }}
           ]
       end
     end)
