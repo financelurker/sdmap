@@ -142,7 +142,10 @@
   var made = [];
   var cam = { x: 0, y: 0, k: 1 };
   var pending = false;
-  var lastMove = 0;
+  // performance.now() counts from the page's start: a 0 here made a
+  // diagram that arrived in the first IDLE_MS look like it came during a
+  // move, and refresh() then left it undrawn until the camera moved.
+  var lastMove = -Infinity;
   var moving = false;
   var lastRender = 0;
 

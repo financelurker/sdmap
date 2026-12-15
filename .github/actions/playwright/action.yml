@@ -47,10 +47,17 @@ runs:
         # With the cache restored, the system packages are installed from
         # the cached .deb files with dpkg, without the network: no package
         # index has to be fetched, so no mirror or package source has to
-        # answer. --refuse-downgrade keeps what a newer runner image ships.
+        # answer. Packages the runner image already has, often in a newer
+        # version than the cached one, are left as they are.
         offline=false
         if [ "$CACHE_HIT" = true ] && compgen -G "$archives/*.deb" > /dev/null; then
-          if sudo dpkg -i --refuse-downgrade "$archives"/*.deb && sudo apt-get check; then
+          missing=()
+          for deb in "$archives"/*.deb; do
+            name="$(dpkg-deb -f "$deb" Package):$(dpkg-deb -f "$deb" Architecture)"
+            dpkg-query -W -f '${Status}' "$name" 2> /dev/null | grep -q 'ok installed' || missing+=("$deb")
+          done
+          echo "Installing ${#missing[@]} cached system packages"
+          if { [ ${#missing[@]} -eq 0 ] || sudo dpkg -i "${missing[@]}"; } && sudo apt-get check; then
             offline=true
           else
             echo "::warning::Installing the cached system packages failed; installing them with apt-get"
