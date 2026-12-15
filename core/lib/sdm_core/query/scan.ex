@@ -232,7 +232,13 @@ defmodule SdmCore.Query.Scan do
             graph |> then(&expand(start, 1, max, &1, MapSet.new([start.id]))) |> elem(0)
 
           owner ->
-            access = %{next: &next(&1, graph), element: &graph.by_id[&1], owner: owner}
+            access = %{
+              next: &next(&1, graph),
+              element: &graph.by_id[&1],
+              owner: owner,
+              reads: &Map.get(graph.reads, &1.id, [])
+            }
+
             Abstract.chain(start, access, max)
         end
 
@@ -266,6 +272,11 @@ defmodule SdmCore.Query.Scan do
           {from, Enum.sort_by(ls, &{&1.type, by_id[&1.to].key, &1.to})}
         end),
       in: present |> Enum.filter(&(role.(&1) == :in)) |> Enum.group_by(& &1.to),
+      reads:
+        present
+        |> Enum.filter(&(&1.type == "reads"))
+        |> Enum.group_by(& &1.from, &{&1, by_id[&1.to]})
+        |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, fn {_, t} -> {t.key, t.id} end)} end),
       overriders:
         present
         |> Enum.filter(&(&1.type == "overrides"))

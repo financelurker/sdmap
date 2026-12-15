@@ -20,11 +20,15 @@ defmodule SdmCore.Query.Abstract do
     * `then`: the contract of an earlier use of the same method that runs
       before it on every path, if there is one.
 
-  A stored contract (`data`, `configuration`) ends the chain; a contract
+  Reading a stored contract is a use too, though the plain chain does not
+  follow `reads` (its role is `in`), so that a reader sees what a method
+  takes in as well as what it gives out. A stored contract (`data`,
+  `configuration`) ends the chain; a contract
   that no method of the map offers ends it with `end: "no_provider"`.
 
   The functions passed in give the map: `next` the next steps of an
-  element as the plain chain follows them, `element` an element by id, and
+  element as the plain chain follows them, `reads` the `reads` links of a
+  method with the contracts they lead to, `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
   methods of its class). Everything is sorted by the order of the code,
   then by key and id, so the result does not depend on the order of the
@@ -42,7 +46,8 @@ defmodule SdmCore.Query.Abstract do
   @type map_access :: %{
           next: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
           element: (String.t() -> Element.t() | nil),
-          owner: (String.t() -> Element.t() | nil)
+          owner: (String.t() -> Element.t() | nil),
+          reads: (Element.t() -> [{Link.t(), Element.t()}])
         }
 
   @doc """
@@ -184,7 +189,8 @@ defmodule SdmCore.Query.Abstract do
   # (position and name), the internal steps.
   defp top(method, flow, access) do
     {uses, internal, _visited} =
-      access.next.(method)
+      method
+      |> outgoing(access)
       |> Enum.with_index()
       |> Enum.reduce({[], [], MapSet.new([method.id])}, &top_step(&1, &2, method, flow, access))
 
@@ -246,7 +252,8 @@ defmodule SdmCore.Query.Abstract do
   defp walk(method, prefix, access, visited) do
     flow = method.attributes["control_flow"]
 
-    access.next.(method)
+    method
+    |> outgoing(access)
     |> Enum.with_index()
     |> Enum.reduce({[], visited}, fn {{link, target, _dispatch}, rank}, {acc, visited} ->
       cond do
@@ -266,6 +273,14 @@ defmodule SdmCore.Query.Abstract do
     end)
     |> then(fn {acc, visited} -> {Enum.reverse(acc), visited} end)
   end
+
+  # What a method leads to: its calls and the contracts it uses, as the
+  # plain chain follows them, and the stored contracts it reads, which end
+  # the chain there.
+  defp outgoing(method, access),
+    do:
+      access.next.(method) ++
+        for({link, table} <- access.reads.(method), do: {link, table, false})
 
   # The key of the method a call node names: the called method, also when
   # the step is a method it may be dispatched to.

@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sdm query chain` in a view with abstractions (the default `augmented`)
   shows the chain from contract to contract: a method offering a contract
   as its bean, then the contracts that its code uses, through helpers,
-  lambdas and other beans, each with when it happens ("if express()",
+  lambdas and other beans (tables it reads included), each with when it
+  happens ("if express()",
   "if not (…)", "always"), the calls before it ("after validate()"), the
   use it follows ("then, after …") and how the chain ends ("no provider in
   the map"). The JSON answer has the new fields `shown`, `condition`,

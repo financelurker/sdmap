@@ -145,7 +145,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   from contract to contract instead, as the web map shows it: a method
   that offers a contract appears as its bean (with the method's name in
   parentheses), and its steps are the contracts its code uses, through
-  helpers, lambdas and other beans, in the order of the code. Each says
+  helpers, lambdas and other beans, in the order of the code, including
+  the tables it reads (which the chain of `--view code` does not follow). Each says
   when it happens, read from the methods' control flow: `always`, the
   conditions before it (`if express()`, `if not (stock())`, `if the
   condition on line 24 holds` where the analyzer could not name it), or
