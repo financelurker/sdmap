@@ -931,7 +931,11 @@ test.describe("behaviours activities", () => {
     expect(await page.locator(box + " > polyline.act-exception").count()).toBe(1);
 
     // The layouts of both activities of the bean: nothing overlaps, and
-    // they are the same in every browser and every run.
+    // they are the same in every browser and every run. The controller's
+    // file loads only once its behaviour is drawn, so go there first.
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, "#uml g.behaviour:has(> text.behaviour:text-is(\"POST /import\"))");
+    await page.waitForFunction(() => Object.keys(SDM_UML.activityFiles()).length === 2);
     const layouts = await page.evaluate(() => {
       const out = {};
       const files = SDM_UML.activityFiles();
