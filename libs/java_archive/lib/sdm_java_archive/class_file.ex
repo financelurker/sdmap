@@ -16,6 +16,8 @@ defmodule SdmJavaArchive.ClassFile do
   the same calls in the order of their first occurrence in the bytecode.
   `invocations` holds each call with the way the bytecode invokes it (see
   `t:invocation/0`), in the order of first occurrence, once per pair.
+  `lambdas` holds each lambda and method reference with the interface method
+  it implements (see `t:lambda/0`), in the order of first occurrence.
   `sequence` holds the string constants, static field reads, calls and
   lambda targets in
   bytecode order, with repeats, up to #{10_000} entries; analyzers use it
@@ -47,6 +49,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   @max_depth 32
   @max_sequence 10_000
+  @metafactories ["metafactory", "altMetafactory"]
 
   @typedoc ~S(An annotation as JSON-compatible data: `%{"type" => ..., "values" => %{...}}`.)
   @type annotation :: map()
@@ -63,6 +66,7 @@ defmodule SdmJavaArchive.ClassFile do
           invocations: [invocation()],
           strings: [String.t()],
           sequence: [sequence_entry()],
+          lambdas: [lambda()],
           control_flow: map() | nil,
           property: {:read | :write, String.t()} | nil
         }
@@ -80,6 +84,17 @@ defmodule SdmJavaArchive.ClassFile do
   """
   @type invocation ::
           {{String.t(), String.t(), String.t()}, :static | :special | :virtual | :interface}
+
+  @typedoc """
+  A lambda or method reference that a method creates with
+  `LambdaMetafactory` (`invokedynamic`): the method it calls (the lambda
+  body, or the method referred to) and the interface method it
+  implements, as the call site names it: the functional interface (the
+  return type of the call site), the method's name and its descriptor
+  (`samMethodType`). The two descriptors differ: the lambda body takes the
+  captured values as parameters too.
+  """
+  @type lambda :: {{String.t(), String.t(), String.t()}, {String.t(), String.t(), String.t()}}
 
   @typedoc """
   An entry of a method's `sequence`: a string constant, a call, the
@@ -336,9 +351,9 @@ defmodule SdmJavaArchive.ClassFile do
 
   defp constant(12, <<n::16, d::16, rest::binary>>), do: {{:name_and_type, n, d}, 1, rest}
   defp constant(15, <<kind, ref::16, rest::binary>>), do: {{:method_handle, kind, ref}, 1, rest}
-  defp constant(16, <<_::16, rest::binary>>), do: {:method_type, 1, rest}
+  defp constant(16, <<d::16, rest::binary>>), do: {{:method_type, d}, 1, rest}
   defp constant(17, <<_::16, _::16, rest::binary>>), do: {:dynamic, 1, rest}
-  defp constant(18, <<bsm::16, _nt::16, rest::binary>>), do: {{:invokedynamic, bsm}, 1, rest}
+  defp constant(18, <<bsm::16, nt::16, rest::binary>>), do: {{:invokedynamic, bsm, nt}, 1, rest}
   defp constant(19, <<n::16, rest::binary>>), do: {{:module, n}, 1, rest}
   defp constant(20, <<n::16, rest::binary>>), do: {{:package, n}, 1, rest}
   defp constant(_tag, _rest), do: fail(:invalid_constant)
@@ -513,16 +528,17 @@ defmodule SdmJavaArchive.ClassFile do
         _ -> nil
       end
 
-    {calls, call_order, invocations, strings, sequence, property} =
+    {calls, call_order, invocations, strings, sequence, lambdas, property} =
       case Map.fetch(m.attrs, "Code") do
         {:ok, code} ->
-          {calls, call_order, invocations, strings, sequence} = code(code, pool, bootstrap)
+          {calls, call_order, invocations, strings, sequence, lambdas} =
+            code(code, pool, bootstrap)
 
-          {calls, call_order, invocations, strings, sequence,
+          {calls, call_order, invocations, strings, sequence, lambdas,
            accessor(code, pool, class, m, access)}
 
         :error ->
-          {[], [], [], [], [], nil}
+          {[], [], [], [], [], [], nil}
       end
 
     %{
@@ -536,6 +552,7 @@ defmodule SdmJavaArchive.ClassFile do
       invocations: invocations,
       strings: strings,
       sequence: sequence,
+      lambdas: lambdas,
       control_flow: control_flow,
       property: property
     }
@@ -740,23 +757,43 @@ defmodule SdmJavaArchive.ClassFile do
 
   # For each bootstrap method, the methods its arguments point to through
   # method handles, which is how lambdas and method references name their
-  # target, each with the kind of invocation of its handle.
+  # target, each with the kind of invocation of its handle; and, for
+  # LambdaMetafactory, the descriptor of the interface method that the
+  # lambda implements (its first argument, `samMethodType`).
   defp bootstrap_targets(nil, _pool), do: %{}
 
   defp bootstrap_targets(<<count::16, rest::binary>>, pool) do
     {entries, _} =
-      repeat(rest, count, fn <<_ref::16, n::16, args::binary-size(n * 2), rest::binary>> ->
+      repeat(rest, count, fn <<ref::16, n::16, args::binary-size(n * 2), rest::binary>> ->
+        args = for <<a::16 <- args>>, do: a
+
         targets =
-          for <<a::16 <- args>>,
+          for a <- args,
               {:ok, {:method_handle, kind, ref}} <- [Map.fetch(pool, a)],
               kind in 5..9,
               do: {member_ref(pool, ref), handle_kind(kind)}
 
-        {targets, rest}
+        {%{targets: targets, sam: sam_descriptor(pool, ref, args)}, rest}
       end)
 
-    entries |> Enum.with_index() |> Map.new(fn {targets, i} -> {i, targets} end)
+    entries |> Enum.with_index() |> Map.new(fn {entry, i} -> {i, entry} end)
   end
+
+  # The descriptor of the interface method that a lambda implements, if
+  # the bootstrap method is LambdaMetafactory's and its first argument a
+  # method type; nil otherwise.
+  defp sam_descriptor(pool, bsm, [first | _]) do
+    with {:ok, {:method_handle, 6, ref}} <- Map.fetch(pool, bsm),
+         {"java.lang.invoke.LambdaMetafactory", name, _} when name in @metafactories <-
+           member_ref(pool, ref),
+         {:ok, {:method_type, d}} <- Map.fetch(pool, first) do
+      utf8(pool, d)
+    else
+      _ -> nil
+    end
+  end
+
+  defp sam_descriptor(_pool, _bsm, []), do: nil
 
   defp handle_kind(5), do: :virtual
   defp handle_kind(6), do: :static
@@ -775,7 +812,25 @@ defmodule SdmJavaArchive.ClassFile do
 
     {calls |> Enum.sort() |> Enum.dedup(), Enum.uniq(calls), Enum.uniq(invocations),
      strings |> Enum.sort() |> Enum.dedup(),
-     sequence |> Enum.reverse() |> Enum.take(@max_sequence)}
+     sequence |> Enum.reverse() |> Enum.take(@max_sequence),
+     code |> scan_lambdas(0, pool, bootstrap, []) |> Enum.reverse() |> Enum.uniq()}
+  end
+
+  # The lambdas and method references that the code creates (see
+  # lambda_implementation/3), last first.
+  defp scan_lambdas(<<>>, _pc, _pool, _bootstrap, acc), do: acc
+
+  defp scan_lambdas(<<op, _::binary>> = here, pc, pool, bootstrap, acc) do
+    len = instruction_length(op, here, pc)
+    if len > byte_size(here), do: fail(:invalid_bytecode)
+
+    acc =
+      case here do
+        <<0xBA, i::16, _::binary>> -> lambda_implementation(pool, i, bootstrap) ++ acc
+        _ -> acc
+      end
+
+    scan_lambdas(binary_part(here, len, byte_size(here) - len), pc + len, pool, bootstrap, acc)
   end
 
   defp scan(<<>>, _pc, _pool, _bootstrap, acc), do: acc
@@ -1003,10 +1058,28 @@ defmodule SdmJavaArchive.ClassFile do
     end
   end
 
+  # The method that a lambda or method reference implements, if the
+  # invokedynamic creates one with LambdaMetafactory: [{target, {interface,
+  # name, descriptor}}], the interface being the return type of the call
+  # site's descriptor; [] otherwise.
+  defp lambda_implementation(pool, i, bootstrap) do
+    with {:ok, {:invokedynamic, bsm, nt}} <- Map.fetch(pool, i),
+         %{targets: [{target, _kind} | _], sam: sam} when is_binary(sam) <- bootstrap[bsm],
+         {:ok, {:name_and_type, n, d}} <- Map.fetch(pool, nt),
+         {:ok, {_params, interface}} <- Descriptor.method(utf8(pool, d)) do
+      [{target, {interface, utf8(pool, n), sam}}]
+    else
+      _ -> []
+    end
+  end
+
   defp lambda_targets(pool, i, bootstrap) do
     case Map.fetch(pool, i) do
-      {:ok, {:invokedynamic, bsm}} -> Map.get(bootstrap, bsm, [])
-      _ -> fail(:invalid_constant_reference)
+      {:ok, {:invokedynamic, bsm, _nt}} ->
+        bootstrap |> Map.get(bsm, %{targets: []}) |> Map.get(:targets)
+
+      _ ->
+        fail(:invalid_constant_reference)
     end
   end
 

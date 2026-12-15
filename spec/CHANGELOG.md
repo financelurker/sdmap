@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `implements` link attribute `lambda: true`: the method that a lambda
+  or method reference calls implements the interface method, although name
+  and descriptor may differ. Only `implements` links carry it, without
+  `via`. See "Overriding and implementing" in the data model.
+
 - The `method` attribute `inherited`: a method that a class of the map
   inherits from a type outside it, with the types it may come from, so
   that calls of it and the methods that override or implement it can be

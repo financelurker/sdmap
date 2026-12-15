@@ -27,7 +27,10 @@ defmodule SdmWebmap.Activity do
       per method with code that it may reach (see
       `SdmUml.Sequence.implementations/2`), guarded by the simple name of
       its class, each a call of that method as above, joined by a `merge`;
-      also for only one method, since more may come at run time. An
+      also for only one method, since more may come at run time. The
+      branch of a lambda that implements the method (see the `implements`
+      links with `lambda: true`) is a `lambda` action, labelled with its
+      class and line (see `SdmUml.Sequence.alternative/2`). An
       abstract method that nothing in the map implements gets one branch,
       `no implementation in the map`, with the call of the method.
     * A call that only prepares a message (a call of its builder, see
@@ -824,7 +827,7 @@ defmodule SdmWebmap.Activity do
 
     case env |> Map.get(:implementations, %{}) |> Map.get(target.id) do
       [_ | _] = methods ->
-        branches = for m <- methods, do: {class_label(m, env), call(m, m.key, line, env, own)}
+        branches = for m <- methods, do: {class_label(m, env), branch_node(m, line, env, own)}
         {:dispatch, line, label, branches}
 
       _ ->
@@ -836,7 +839,16 @@ defmodule SdmWebmap.Activity do
 
   defp dispatch(_dispatch?, target, key, line, env, own), do: call(target, key, line, env, own)
 
-  defp class_label(method, env), do: simple(owner_key(method, env) || method.key)
+  # A branch of a dispatched call: a call of the method, or the body of a
+  # lambda that implements the called method, as a lambda.
+  defp branch_node(method, line, env, own) do
+    if lambda_body?(method.key, method),
+      do: lambda(line, method, env, own),
+      else: call(method, method.key, line, env, own)
+  end
+
+  defp class_label(method, env),
+    do: SdmUml.Sequence.alternative(method, simple(owner_key(method, env) || method.key))
 
   defp shown_call(target, n, line, env, own) do
     bean = bean_of(target, env)

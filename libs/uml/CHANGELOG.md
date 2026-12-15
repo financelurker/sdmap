@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Sequence.alternative/2`: the label of an alternative of a
+  dispatched call; for the body of a lambda the class, `λ` and its first
+  line, such as `Client λ:12`. Sequence diagrams use it.
+
 - `SdmUml.Prepare`: the calls that only prepare a message (those of the
   builder of a data type with a Java class). Sequence diagrams show a
   run of them as one note "Prepare <message>" on the caller;

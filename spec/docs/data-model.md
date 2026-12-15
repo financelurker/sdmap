@@ -339,7 +339,7 @@ these.
 | `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
 | `overrides` | method → method with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
-| `implements` | method → method without code that it implements, such as an abstract or interface method (see [Overriding and implementing](#overriding-and-implementing)) |
+| `implements` | method → method without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
 | `maps` | `class` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization) |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); structural, not a realization |
@@ -445,6 +445,20 @@ it reaches the methods of the map that override or implement it, or code
 outside the map. A class's inherited method overrides or implements the
 nearest inherited method of its super types, if any, like any other
 method.
+
+A lambda or method reference implements the method of a functional
+interface without being declared in a class that implements it, as in
+`Greeting g = () -> "hi"` or `Greeting g = this::name`. Its link is
+`implements` with the attribute `lambda: true`, from the method that the
+lambda calls (for Java, the lambda body, such as `lambda$m$0`, or the
+method referred to) to the interface method, also an inherited one. Name
+and descriptor of the two methods may differ: a lambda body takes the
+values it captures as parameters too. A lambda's link has no `via`, and
+only `implements` links carry `lambda`. Where a method implements or
+overrides the interface method already, as a method reference to it
+does, there is no second link. Which lambdas reach a given call is not
+known without following the data, so a call of the interface method may
+reach any of them.
 
 ## Interaction concepts and contracts
 

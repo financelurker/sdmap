@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Lambdas and method references implement interface methods of the
+  artifact: an `implements` link with `lambda: true` leads from the lambda
+  body, or the method referred to, to the interface method, also one
+  inherited from a library type. A dispatched call of the interface method
+  may reach them.
+
 - A virtual call of a method that a class of the artifact inherits from a
   library or the JDK (such as `accept` of an interface that extends
   `Consumer`) leads to a new `method` of that class with the attribute

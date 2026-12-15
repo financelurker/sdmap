@@ -87,6 +87,14 @@ defmodule SdmJavaArchive.ClassFileTest do
              {:string, ""},
              {:call, {"java.util.Optional", "orElse", _}}
            ] = welcome.sequence
+
+    # The lambda implements java.util.function.Function.apply(Object).
+    assert [
+             {{"org.sdm.sample.owner.OwnerService", "lambda$welcome$" <> _, _},
+              {"java.util.function.Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;"}}
+           ] = welcome.lambdas
+
+    assert constructor.lambdas == []
   end
 
   test "reads enum constants, arrays and parameter annotations" do

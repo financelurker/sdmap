@@ -224,6 +224,24 @@ defmodule SdmSpecTest do
 
       assert {:error, [{_, _}]} =
                SdmSpec.validate(:map, with_link.(put_in(overrides, ["attributes", "via"], [])))
+
+      lambda = put_in(overrides, ["attributes", "lambda"], true)
+
+      if type == "implements" do
+        assert SdmSpec.validate(:map, with_link.(lambda)) == :ok
+
+        assert {:error, [{_, "must not be given for a lambda"}]} =
+                 SdmSpec.validate(
+                   :map,
+                   with_link.(put_in(lambda, ["attributes", "via"], ["a.B"]))
+                 )
+      else
+        assert {:error, [{_, "is only for implements links"}]} =
+                 SdmSpec.validate(:map, with_link.(lambda))
+      end
+
+      assert {:error, [{_, _}]} =
+               SdmSpec.validate(:map, with_link.(put_in(lambda, ["attributes", "lambda"], false)))
     end
 
     test "report duplicate links" do

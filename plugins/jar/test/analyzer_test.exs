@@ -349,6 +349,16 @@ defmodule SdmJar.AnalyzerTest do
              # Product implements Labeled with the method it inherits.
              {"implements", "org.sdm.dispatch.LabelBase#label", "org.sdm.dispatch.Labeled#label",
               %{"via" => ["org.sdm.dispatch.Product"]}},
+             # Lambdas and a method reference implement interface methods of
+             # the artifact, also one inherited from a library type. A method
+             # reference to a method that implements it already (polite::text)
+             # adds nothing, nor does one to a JDK method (String::trim).
+             {"implements", "org.sdm.dispatch.Lambdas#lambda$consumer$1",
+              "org.sdm.dispatch.MyConsumer#accept", %{"lambda" => true}},
+             {"implements", "org.sdm.dispatch.Lambdas#lambda$lambda$0",
+              "org.sdm.dispatch.Greeting#text", %{"lambda" => true}},
+             {"implements", "org.sdm.dispatch.Lambdas#name", "org.sdm.dispatch.Greeting#text",
+              %{"lambda" => true}},
              # The nearest: Polite.text, and Greeting.text through Polite.
              {"implements", "org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Greeting#text", %{}},
              # The bridge accept(Object) implements a method of a library

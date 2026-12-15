@@ -234,6 +234,25 @@ defmodule SdmUml.SequenceTest do
     assert Sequence.dispatches(inherited, alone) == %{}
   end
 
+  test "an alternative is labelled with its class, a lambda's also with its line" do
+    m = fn key, attributes -> element("method", key, name: key, attributes: attributes) end
+
+    flow = %{
+      "nodes" => [%{"kind" => "initial"}, %{"kind" => "call", "line" => 14}, %{"line" => 12}]
+    }
+
+    lambda = %{"access" => ["private", "static", "synthetic"], "control_flow" => flow}
+
+    assert Sequence.alternative(m.("p.A#run()", %{}), "A") == "A"
+    assert Sequence.alternative(m.("p.A#lambda$go$0()", lambda), "A") == "A λ:12"
+
+    assert Sequence.alternative(m.("p.A#lambda$go$0()", Map.delete(lambda, "control_flow")), "A") ==
+             "A λ"
+
+    # A synthetic method that is no lambda body, such as a bridge.
+    assert Sequence.alternative(m.("p.A#run(Object)", %{"access" => ["synthetic"]}), "A") == "A"
+  end
+
   test "a concrete called method is one of the alternatives" do
     {elements, links} = dispatching()
 

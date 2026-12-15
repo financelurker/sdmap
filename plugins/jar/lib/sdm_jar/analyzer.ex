@@ -598,6 +598,8 @@ defmodule SdmJar.Analyzer do
           from_element != nil and to_element != nil,
           do: Link.new(Atom.to_string(kind), from_element.id, to_element.id, via_attributes(via))
 
+    lambdas = lambda_links(classes, hierarchy, method_elements, overrides)
+
     references =
       for class <- classes,
           ref <- class.references,
@@ -606,7 +608,27 @@ defmodule SdmJar.Analyzer do
           do: Link.new("references", class_elements[class.name].id, target.id)
 
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
-    {elements, Enum.uniq(calls ++ overrides ++ references), warnings}
+    {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references), warnings}
+  end
+
+  # An `implements` link with `lambda: true` from the method that each
+  # lambda or method reference calls to the interface method it
+  # implements, where both are in the map (the interface method also as an
+  # inherited one) and no overriding link joins them already.
+  defp lambda_links(classes, hierarchy, method_elements, overrides) do
+    linked = MapSet.new(overrides, &{&1.from, &1.to})
+
+    for class <- classes,
+        method <- class.methods,
+        {target, interface_method} <- method.lambdas,
+        {:ok, from} <- [Hierarchy.resolve(hierarchy, target)],
+        {:ok, to} <- [Hierarchy.resolve(hierarchy, interface_method)],
+        from_element = method_elements[from],
+        to_element = method_elements[to],
+        from_element != nil and to_element != nil and from != to,
+        not MapSet.member?(linked, {from_element.id, to_element.id}),
+        uniq: true,
+        do: Link.new("implements", from_element.id, to_element.id, %{"lambda" => true})
   end
 
   ## Public API

@@ -883,6 +883,10 @@ test.describe("behaviours dispatch", () => {
     expect(words).toContain("Notifier.notify()");
     expect(words).toContain("[MailNotifier]");
     expect(words).toContain("[LogNotifier]");
+    // A lambda that implements Notifier.notify() is a branch too, named by
+    // its class and line, and opens like any lambda.
+    expect(words).toContain("[ImportController λ:60]");
+    await expect(page.locator(box + " > g.activity > rect.act-node.kind-lambda")).toHaveCount(1);
     expect(words).toContain("Auditor.audit()");
     expect(words).toContain("⊣ no implementation in the map");
     expect(errors).toEqual([]);
@@ -966,8 +970,9 @@ test.describe("behaviours activities", () => {
       return out;
     });
     // importOwners(), operation01(), operation02(), the helper check() and
-    // its lambda, and importAll() of the controller.
-    expect(Object.keys(layouts).length).toBe(6);
+    // its lambda, importAll() of the controller and the lambda in it that
+    // implements Notifier.notify().
+    expect(Object.keys(layouts).length).toBe(7);
     for (const [key, lay] of Object.entries(layouts)) {
       const all = rects(lay);
       for (let i = 0; i < all.length; i++) {
