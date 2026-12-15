@@ -15,20 +15,26 @@ defmodule SdmCore.MapCache do
 
       cache/
         .gitignore        ignores everything, so that the cache is not committed
-        map-<key>.json    canonical JSON, only the latest one is kept
+        map-<key>.json    only the latest one is kept
+
+  A cache file has two lines of canonical JSON: a header with the cache
+  format, the key and the SHA-256 of the second line, and the entry. An
+  entry is written only after its map was checked against the
+  specification, so reading it checks the digest instead of every element
+  (see `fetch/2`); on large maps that is the difference between seconds and
+  minutes.
 
   The cache is not an output and is not filtered by visibility: it is as
-  confidential as the snapshot. A cache file is only parsed as JSON and
-  checked against the specification, never loaded as code; a file that is
-  unreadable, from another version or invalid counts as a miss.
+  confidential as the snapshot. A cache file is only parsed as JSON, never
+  loaded as code, and creates no atoms; a file that is unreadable, from
+  another version or does not match its digest counts as a miss.
   """
 
   alias SdmCore.{Config, Plugins, Snapshot}
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.{CanonicalJson, Id}
 
-  @format 1
-  @no_snapshot String.duplicate("0", 64)
+  @format 2
   @file_name ~r/\Amap-[0-9a-f]{64}\.json\z/
 
   @typedoc "What the analyzers found, as `SdmCore.Build` records it."
@@ -142,6 +148,12 @@ defmodule SdmCore.MapCache do
   Reads the entry for `key` from the cache in `dir`. `:miss` if there is
   none; `{:error, diagnostic}` (a warning) if there is one that cannot be
   used, which the caller treats as a miss.
+
+  The entry was checked against the specification before it was written
+  (see `put/3`), so reading it checks only that it is the file `put/3`
+  wrote: its header names this format and key, and the SHA-256 of the rest
+  matches the header. That guards against truncated or damaged files at a
+  small fraction of the cost of validating every element again.
   """
   @spec fetch(Path.t(), Id.t()) :: {:ok, entry()} | :miss | {:error, Diagnostic.t()}
   def fetch(dir, key) do
@@ -149,8 +161,9 @@ defmodule SdmCore.MapCache do
 
     case File.read(path) do
       {:ok, data} ->
-        with {:ok, doc} <- decode(data),
-             {:ok, entry} <- from_doc(doc, key) do
+        with {:ok, body} <- verified_body(data, key),
+             {:ok, doc} <- decode(body),
+             {:ok, entry} <- from_doc(doc) do
           {:ok, entry}
         else
           {:error, why} ->
@@ -175,6 +188,21 @@ defmodule SdmCore.MapCache do
     end
   end
 
+  # The header is the first line; the body, everything after it, must have
+  # the digest the header names.
+  defp verified_body(data, key) do
+    with [header, body] <- :binary.split(data, "\n"),
+         {:ok, %{"format" => @format, "key" => ^key, "sha256" => digest}} <- decode(header) do
+      if digest == sha256(body), do: {:ok, body}, else: {:error, "the digest does not match"}
+    else
+      {:ok, _} -> {:error, "another format or key"}
+      {:error, why} -> {:error, why}
+      _ -> {:error, "no header"}
+    end
+  end
+
+  defp sha256(data), do: :crypto.hash(:sha256, data) |> Base.encode16(case: :lower)
+
   defp decode(data) do
     case JSON.decode(data) do
       {:ok, doc} -> {:ok, doc}
@@ -182,21 +210,25 @@ defmodule SdmCore.MapCache do
     end
   end
 
-  defp from_doc(%{"format" => @format, "key" => key} = doc, key) do
+  defp from_doc(%{"elements" => elements, "links" => links} = doc)
+       when is_list(elements) and is_list(links) do
     with {:ok, analyzers} <- analyzers(doc["analyzers"]),
-         :ok <- check_map(doc),
-         {:ok, diagnostics} <- diagnostics(doc["diagnostics"]) do
+         {:ok, diagnostics} <- diagnostics(doc["diagnostics"]),
+         true <- Enum.all?(elements, &is_map/1) and Enum.all?(links, &is_map/1) do
       {:ok,
        %{
-         elements: Enum.map(doc["elements"], &element/1),
-         links: Enum.map(doc["links"], &link/1),
+         elements: Enum.map(elements, &element/1),
+         links: Enum.map(links, &link/1),
          analyzers: analyzers,
          diagnostics: diagnostics
        }}
+    else
+      false -> {:error, "invalid elements or links"}
+      error -> error
     end
   end
 
-  defp from_doc(_doc, _key), do: {:error, "another format or key"}
+  defp from_doc(_doc), do: {:error, "invalid entry"}
 
   @statuses ~w(ran failed skipped excluded not_applicable)
 
@@ -219,34 +251,6 @@ defmodule SdmCore.MapCache do
   end
 
   defp analyzers(_), do: {:error, "invalid analyzers"}
-
-  # Elements and links must form a valid map.
-  defp check_map(doc) do
-    map = %{
-      "spec_version" => SdmSpec.version(),
-      "name" => "cache",
-      "sources" => sources(doc["elements"]),
-      "analyzers" => doc["analyzers"],
-      "elements" => doc["elements"],
-      "links" => doc["links"]
-    }
-
-    case SdmSpec.validate(:map, map) do
-      :ok -> :ok
-      {:error, _} -> {:error, "elements or links violate the specification"}
-    end
-  end
-
-  # The map needs its sources only so that elements may name them.
-  defp sources(elements) when is_list(elements) do
-    for id <- elements |> Enum.map(&source_of/1) |> Enum.uniq() |> Enum.sort(),
-        do: %{"id" => id, "type" => "cache", "mode" => "frozen", "snapshot" => @no_snapshot}
-  end
-
-  defp sources(_), do: []
-
-  defp source_of(%{"source" => source}) when is_binary(source), do: source
-  defp source_of(_), do: "-"
 
   defp element(e) do
     %Element{
@@ -303,7 +307,8 @@ defmodule SdmCore.MapCache do
 
   @doc """
   Writes the entry for `key` into the cache in `dir`, replacing older
-  entries. The file is written under a temporary name and then renamed, so
+  entries. The caller has checked that its elements and links form a
+  valid map; `fetch/2` relies on it. The file is written under a temporary name and then renamed, so
   that a concurrent reader never sees a partial file. Returns a warning if
   it cannot be written; the build goes on without it.
   """
@@ -314,7 +319,7 @@ defmodule SdmCore.MapCache do
 
     with :ok <- File.mkdir_p(dir),
          :ok <- ignore_file(dir),
-         :ok <- File.write(tmp, [CanonicalJson.encode!(to_doc(key, entry)), "\n"]),
+         :ok <- File.write(tmp, encode(key, entry)),
          :ok <- File.rename(tmp, Path.join(dir, name)) do
       prune(dir, name)
     else
@@ -350,10 +355,16 @@ defmodule SdmCore.MapCache do
     end
   end
 
-  defp to_doc(key, entry) do
+  # A header line with the format, the key and the SHA-256 of the body, then
+  # the body: the canonical JSON of the entry.
+  defp encode(key, entry) do
+    body = [CanonicalJson.encode!(to_doc(entry)), "\n"] |> IO.iodata_to_binary()
+    header = %{"format" => @format, "key" => key, "sha256" => sha256(body)}
+    [CanonicalJson.encode!(header), "\n", body]
+  end
+
+  defp to_doc(entry) do
     %{
-      "format" => @format,
-      "key" => key,
       "analyzers" =>
         for(
           a <- entry.analyzers,
