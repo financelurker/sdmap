@@ -13,7 +13,7 @@ defmodule SdmCore.Clean do
       `SdmCore.Writer`); a directory without it is reported and kept,
     * from the cache directory only the cache's own files (`map-*.bin`,
       `map-*.json` of earlier versions, the output entries `output-*.json`,
-      its `.gitignore` and temporary files); the directory goes if it is
+      the view names `views.txt`, its `.gitignore` and temporary files); the directory goes if it is
       empty then,
     * from the snapshot directory only `manifest.json` and `blobs/`; the
       directory goes if it is empty then.
@@ -26,7 +26,7 @@ defmodule SdmCore.Clean do
   then cannot be rebuilt as they were: the next acquire reads them anew.
   """
 
-  alias SdmCore.{Config, OutputCache}
+  alias SdmCore.{Config, OutputCache, ViewNames}
   alias SdmSdk.Diagnostic
 
   @marker ".sdm-output"
@@ -85,6 +85,7 @@ defmodule SdmCore.Clean do
   defp cache(dir) do
     remove_own(dir, fn name ->
       Regex.match?(@cache_file, name) or OutputCache.entry_file?(name) or
+        ViewNames.own_file?(name) or
         (name == ".gitignore" and File.read(Path.join(dir, name)) == {:ok, "*\n"})
     end)
   end

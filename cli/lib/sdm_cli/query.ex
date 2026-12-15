@@ -11,8 +11,13 @@ defmodule SdmCli.Query do
       sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
       sdm query entries [--type T]... [--technology T]... [--exported] [--limit N]
       sdm query chain ELEMENT [--depth N] [--limit N]
+      sdm query views
 
-  and for all of them `[--view NAME] [--format text|json] [--config FILE]`.
+  and for all of them `[--format text|json] [--config FILE]`, and but for
+  `views` `[--view NAME]`.
+
+  `views` lists the views of the map, the default first: their names,
+  layers and abstractions.
 
   `--view` names a view of the map, as in the web map; without it, the
   first view (`augmented` if the map has abstractions). A query sees the
@@ -39,7 +44,7 @@ defmodule SdmCli.Query do
   alias SdmSpec.CanonicalJson
 
   @format "sdm-query/1"
-  @commands ~w(find show links entries chain)
+  @commands ~w(find show links entries chain views)
   @max_limit 1000
   @max_depth 5
   @max_chain_depth 20
@@ -102,12 +107,14 @@ defmodule SdmCli.Query do
   defp default_depth(_command), do: 1
 
   defp command([c, arg]) when c in ["find", "show", "links", "chain"], do: {:ok, c, arg}
-  defp command(["entries"]), do: {:ok, "entries", nil}
+  defp command([c]) when c in ["entries", "views"], do: {:ok, c, nil}
 
   defp command([c | _]) when c in ["find", "show", "links", "chain"],
     do: {:error, "query #{c} needs exactly one #{if c == "find", do: "TERM", else: "ELEMENT"}"}
 
-  defp command(["entries" | _]), do: {:error, "query entries takes no arguments"}
+  defp command([c | _]) when c in ["entries", "views"],
+    do: {:error, "query #{c} takes no arguments"}
+
   defp command(_), do: {:error, "query needs one of: #{Enum.join(@commands, ", ")}"}
 
   @only %{
@@ -115,7 +122,8 @@ defmodule SdmCli.Query do
     "find" => [:direction, :depth, :technology, :exported],
     "entries" => [:direction, :depth],
     "links" => [:technology, :exported],
-    "chain" => [:type, :direction, :technology, :exported]
+    "chain" => [:type, :direction, :technology, :exported],
+    "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view]
   }
 
   defp allowed(command, opts) do
@@ -142,7 +150,7 @@ defmodule SdmCli.Query do
   @typedoc """
   Where a query gets its map from: given the configuration path and the
   `--view` option (or `nil`), the head of the map document (name,
-  sources), the view, the elements and links in that view
+  sources), the view, all views of the map, the elements and links in that view
   (either the lists, or an index as `elements` with `links` empty), the
   whole map in the same form with the function that gives the element
   showing an element in the view (for `chain` in a view with
@@ -155,6 +163,7 @@ defmodule SdmCli.Query do
               %{
                 map: map(),
                 view: SdmCli.View.t(),
+                views: [SdmCli.View.t()],
                 elements: SdmCore.Query.map_data(),
                 links: [SdmSdk.Link.t()],
                 whole: %{
@@ -200,6 +209,7 @@ defmodule SdmCli.Query do
          %{
            map: built.map,
            view: view,
+           views: views,
            elements: elements,
            links: links,
            whole: %{
@@ -285,6 +295,7 @@ defmodule SdmCli.Query do
          do: {:ok, page.items, page.total}
   end
 
+  defp respond(%{command: "views"}, found), do: {:ok, found.views, length(found.views)}
   defp respond(q, found), do: answer(q, found.elements, found.links)
 
   defp answer(%{command: "find"} = q, elements, _links) do
@@ -358,7 +369,10 @@ defmodule SdmCli.Query do
   end
 
   defp query_json(q) do
-    base = %{"command" => q.command, "view" => q.view}
+    base =
+      if q.command == "views",
+        do: %{"command" => q.command},
+        else: %{"command" => q.command, "view" => q.view}
 
     extra =
       case q.command do
@@ -378,6 +392,9 @@ defmodule SdmCli.Query do
 
         "chain" ->
           %{"element" => q.arg, "limit" => q.limit, "depth" => q.depth}
+
+        "views" ->
+          %{}
 
         "links" ->
           %{
@@ -424,6 +441,9 @@ defmodule SdmCli.Query do
     }
     |> Map.merge(abstract_json(step))
   end
+
+  defp result_json("views", view),
+    do: %{"name" => view.name, "layers" => view.layers, "abstractions" => view.abstractions}
 
   defp result_json("entries", entry),
     do: %{
@@ -508,6 +528,13 @@ defmodule SdmCli.Query do
     )
   end
 
+  defp result_text("views", view) do
+    Enum.join(
+      [view.name, "layers " <> names(view.layers), "abstractions " <> names(view.abstractions)],
+      "\t"
+    )
+  end
+
   defp result_text("entries", entry) do
     element_line(entry.element) <> "\t" <> Enum.map_join(entry.methods, ", ", &text(&1.key))
   end
@@ -547,6 +574,9 @@ defmodule SdmCli.Query do
 
   defp counts(by_type),
     do: by_type |> Enum.sort() |> Enum.map_join(", ", fn {type, n} -> "#{type} #{n}" end)
+
+  defp names([]), do: "none"
+  defp names(names), do: Enum.join(names, ", ")
 
   defp element_line(e), do: Enum.join([e.type, text(e.key), text(e.name), short(e.id)], "\t")
 
