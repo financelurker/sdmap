@@ -35,6 +35,19 @@ defmodule SdmUml.View do
   @doc "The elements and links that the view shows."
   @spec project([Element.t()], [Link.t()], t()) :: {[Element.t()], [Link.t()]}
   def project(elements, links, view) do
+    {elements, links, _shadows} = project_with_shadows(elements, links, view)
+    {elements, links}
+  end
+
+  @doc """
+  As `project/3`, and in addition the shadowed elements: a map from the id
+  of each element hidden by a representing element to the id of that
+  element, which shows it in the view (a bean for its class and the
+  class's members).
+  """
+  @spec project_with_shadows([Element.t()], [Link.t()], t()) ::
+          {[Element.t()], [Link.t()], %{String.t() => String.t()}}
+  def project_with_shadows(elements, links, view) do
     selected = MapSet.new(view.layers)
     abstractions = MapSet.new(view.abstractions)
     by_id = Map.new(elements, &{&1.id, &1})
@@ -70,7 +83,8 @@ defmodule SdmUml.View do
       |> Enum.sort_by(&Link.sort_key/1)
       |> Enum.dedup_by(&Link.sort_key/1)
 
-    {elements, links}
+    shadows = for {id, by} <- shadow, by != nil, into: %{}, do: {id, by}
+    {elements, links, shadows}
   end
 
   defp in_view?(e, selected, abstractions, representing) do

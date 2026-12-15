@@ -76,6 +76,19 @@ defmodule SdmUml.ViewTest do
              )
   end
 
+  test "the shadowed elements lead to the element that shows them" do
+    m = small()
+    %{bean: bean, a: a, a1: a1, a2: a2} = m.ids
+    spring = %{name: "spring", layers: @all, abstractions: ["spring"]}
+
+    {elements, links, shadows} = View.project_with_shadows(m.elements, m.links, spring)
+    assert {elements, links} == View.project(m.elements, m.links, spring)
+    assert shadows == %{a.id => bean.id, a1.id => bean.id, a2.id => bean.id}
+
+    code = %{name: "code", layers: @all, abstractions: []}
+    assert elem(View.project_with_shadows(m.elements, m.links, code), 2) == %{}
+  end
+
   test "a package whose classes are all hidden is hidden too" do
     m = small()
     other = Element.new("component", "s", "p.B", parent: m.ids.artifact.id, layers: ["spring"])

@@ -6,6 +6,7 @@ defmodule SdmCore.QueryTest do
   use ExUnitProperties
 
   alias SdmCore.Query
+  alias SdmCore.Query.Index
   alias SdmSdk.{Element, Link}
 
   defp el(type, key, opts \\ []), do: Element.new(type, "app", key, opts)
@@ -232,6 +233,209 @@ defmodule SdmCore.QueryTest do
     end
   end
 
+  # A bean whose handler validates, then requests shipping or publishes,
+  # and always saves; the shipping service handles the request.
+  defp beans do
+    node = fn kind, extra -> Map.merge(%{"kind" => kind}, extra) end
+    call = fn m, line -> node.("call", %{"method" => m, "line" => line}) end
+
+    edge = fn f, t, g ->
+      if g, do: %{"from" => f, "to" => t, "guard" => g}, else: %{"from" => f, "to" => t}
+    end
+
+    place_flow = %{
+      "nodes" => [
+        node.("initial", %{}),
+        call.("shop.Orders#validate()V", 10),
+        call.("shop.Orders#express()Z", 11),
+        node.("decision", %{"condition" => "express()", "line" => 11}),
+        call.("shop.Client#ship()V", 12),
+        call.("kafka.Template#send()V", 14),
+        node.("merge", %{}),
+        call.("shop.Repo#save()V", 16),
+        node.("final", %{})
+      ],
+      "edges" => [
+        edge.(0, 1, nil),
+        edge.(1, 2, nil),
+        edge.(2, 3, nil),
+        edge.(3, 4, "true"),
+        edge.(3, 5, "false"),
+        edge.(4, 6, nil),
+        edge.(5, 6, nil),
+        edge.(6, 7, nil),
+        edge.(7, 8, nil)
+      ]
+    }
+
+    straight = fn calls ->
+      nodes =
+        [node.("initial", %{})] ++
+          Enum.map(calls, fn {m, l} -> call.(m, l) end) ++ [node.("final", %{})]
+
+      n = length(nodes)
+      %{"nodes" => nodes, "edges" => for(i <- 0..(n - 2), do: edge.(i, i + 1, nil))}
+    end
+
+    orders = el("class", "shop.Orders", name: "Orders")
+    bean = el("component", "shop.Orders", name: "Orders")
+
+    place =
+      el("method", "shop.Orders#place()V",
+        name: "place()",
+        parent: orders.id,
+        attributes: %{"control_flow" => place_flow}
+      )
+
+    validate =
+      el("method", "shop.Orders#validate()V",
+        name: "validate()",
+        parent: orders.id,
+        attributes: %{"control_flow" => straight.([])}
+      )
+
+    express =
+      el("method", "shop.Orders#express()Z",
+        name: "express()",
+        parent: orders.id,
+        attributes: %{"control_flow" => straight.([])}
+      )
+
+    ship =
+      el("method", "shop.Client#ship()V",
+        name: "ship()",
+        attributes: %{"control_flow" => straight.([{"http.Rest#post()V", 30}])}
+      )
+
+    save =
+      el("method", "shop.Repo#save()V",
+        name: "save()",
+        attributes: %{"control_flow" => straight.([])}
+      )
+
+    endpoint = contract("operation", "call", "http", "POST /orders")
+    requested = contract("operation", "call", "http", "POST /ship")
+    published = contract("channel", "message", "kafka", "orders")
+    table = contract("dataset", "data", "sql", "orders")
+
+    handle =
+      Element.new("method", "ship", "ship.Api#handle()V",
+        name: "handle()",
+        attributes: %{"control_flow" => straight.([])}
+      )
+
+    served = contract("operation", "call", "http", "POST /ship", source: "ship")
+
+    links = [
+      Link.new("represents", bean.id, orders.id),
+      Link.new("exposes", place.id, endpoint.id),
+      Link.new("calls", place.id, validate.id, %{"order" => 0}),
+      Link.new("calls", place.id, express.id, %{"order" => 1}),
+      Link.new("calls", place.id, ship.id, %{"order" => 2}),
+      Link.new("calls", place.id, save.id, %{"order" => 3}),
+      Link.new("publishes", place.id, published.id, %{"lines" => [14]}),
+      Link.new("requests", ship.id, requested.id, %{"lines" => [30]}),
+      Link.new("writes", save.id, table.id),
+      Link.new("exposes", handle.id, served.id)
+    ]
+
+    elements = [
+      orders,
+      bean,
+      place,
+      validate,
+      express,
+      ship,
+      save,
+      endpoint,
+      requested,
+      published,
+      table,
+      handle,
+      served
+    ]
+
+    owner = fn id -> if id in [orders.id, place.id, validate.id, express.id], do: bean end
+    {elements, links, owner}
+  end
+
+  test "chain in a view with abstractions goes from contract to contract, with conditions" do
+    {elements, links, owner} = beans()
+    {:ok, _, page} = Query.chain(elements, links, "http ns POST /orders", abstract: owner)
+
+    assert Enum.map(
+             page.items,
+             &{&1.depth, &1.link.type, &1.shown.key, &1.condition, &1.after, &1.end}
+           ) == [
+             {1, "exposes", "shop.Orders", nil, [], nil},
+             {2, "requests", "http ns POST /ship", ["if express()"],
+              ["Orders.validate()", "Orders.express()"], nil},
+             {3, "exposes", "ship.Api#handle()V", nil, [], nil},
+             {2, "publishes", "kafka ns orders", ["if not (express())"],
+              ["Orders.validate()", "Orders.express()"], "no_provider"},
+             {2, "writes", "sql ns orders", :always, ["Orders.validate()", "Orders.express()"],
+              "data"}
+           ]
+
+    assert Enum.map(page.items, &(&1.then && &1.then.key)) == [nil, nil, nil, nil, nil]
+    index = Index.new(elements, links)
+    endpoint = Enum.find(elements, &(&1.key == "http ns POST /orders"))
+    assert Query.chain(index, [], endpoint.id, abstract: owner) == {:ok, endpoint, page}
+  end
+
+  test "a use that comes only after another names it, and the chain can start at a method" do
+    {elements, links, owner} = beans()
+    place = Enum.find(elements, &(&1.key == "shop.Orders#place()V"))
+    ship = Enum.find(elements, &(&1.key == "shop.Client#ship()V"))
+    save = Enum.find(elements, &(&1.key == "shop.Repo#save()V"))
+
+    flow = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        %{"kind" => "call", "method" => ship.key, "line" => 40},
+        %{"kind" => "call", "method" => save.key, "line" => 41},
+        %{"kind" => "final"}
+      ],
+      "edges" => [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 2}, %{"from" => 2, "to" => 3}]
+    }
+
+    cancel =
+      el("method", "shop.Orders#cancel()V",
+        name: "cancel()",
+        parent: place.parent,
+        attributes: %{"control_flow" => flow}
+      )
+
+    links =
+      links ++
+        [
+          Link.new("calls", cancel.id, ship.id, %{"order" => 0}),
+          Link.new("calls", cancel.id, save.id, %{"order" => 1})
+        ]
+
+    {:ok, start, page} =
+      Query.chain([cancel | elements], links, "cancel()", abstract: owner, depth: 1)
+
+    assert start.id == cancel.id
+
+    assert Enum.map(page.items, &{&1.element.key, &1.condition, &1.then && &1.then.key}) == [
+             {"http ns POST /ship", :always, nil},
+             {"sql ns orders", :always, "http ns POST /ship"}
+           ]
+  end
+
+  property "the chain with abstractions does not depend on the order of elements and links" do
+    {elements, links, owner} = beans()
+    {:ok, _, expected} = Query.chain(elements, links, "http ns POST /orders", abstract: owner)
+
+    check all(
+            e <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
+            l <- StreamData.constant(links) |> StreamData.map(&Enum.shuffle/1)
+          ) do
+      assert {:ok, _, ^expected} = Query.chain(e, l, "http ns POST /orders", abstract: owner)
+    end
+  end
+
   test "entries lists the contracts with the methods that realize them" do
     {elements, links} = map()
     page = Query.entries(elements, links, [], 50)
@@ -361,8 +565,6 @@ defmodule SdmCore.QueryTest do
   end
 
   property "an index answers every command like the lists, in any order" do
-    alias SdmCore.Query.Index
-
     for {elements, links} <- [map(), services(), dispatching(), with_api(true), with_api(false)] do
       refs = Enum.map(elements, & &1.id) ++ ["run()", "go()", "com.x.Foo", "nope", "GET /stock"]
       types = [[], ["operation"], ["method", "class"]]

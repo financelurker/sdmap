@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Query.chain/4` takes the option `abstract`: in a view with
+  abstractions, the chain goes from contract to contract through the
+  whole map (`SdmCore.Query.Abstract`), and each use of a contract says
+  under which conditions it happens (`condition`, from the methods'
+  control flow, `SdmCore.Query.Flow`), which calls without contracts come
+  before it (`after`), which earlier use it follows on every path
+  (`then`), and how the chain ends there (`end`: `data`, `no_provider`).
+- `SdmCore.MapServer`: the `project` function may also return the
+  elements the view shadows; the server keeps them per view.
+
 - `SdmCore.MapServer.start_link/1` takes the option `project`, a function
   that projects the map onto a view. With it, the server keeps an index per
   view (`views` in the loaded map) and loads the map again when the

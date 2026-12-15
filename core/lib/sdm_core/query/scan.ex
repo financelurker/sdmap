@@ -10,6 +10,7 @@ defmodule SdmCore.Query.Scan do
   checks it.
   """
 
+  alias SdmCore.Query.Abstract
   alias SdmSdk.{Element, Link}
 
   # Realization links lead from the code to the contract it realizes.
@@ -224,7 +225,17 @@ defmodule SdmCore.Query.Scan do
     with {:ok, start} <- resolve(elements, ref) do
       graph = chain_graph(elements, links)
       max = Keyword.get(opts, :depth, 8)
-      {steps, _expanded} = expand(start, 1, max, graph, MapSet.new([start.id]))
+
+      steps =
+        case Keyword.get(opts, :abstract) do
+          nil ->
+            graph |> then(&expand(start, 1, max, &1, MapSet.new([start.id]))) |> elem(0)
+
+          owner ->
+            access = %{next: &next(&1, graph), element: &graph.by_id[&1], owner: owner}
+            Abstract.chain(start, access, max)
+        end
+
       {:ok, start, page(steps, Keyword.get(opts, :limit, 50))}
     end
   end
