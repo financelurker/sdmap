@@ -57,6 +57,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   method that implements it, also in a bean (it ended at the bridge
   method, which the page does not show), and a method reference of an
   interface method to its implementations, as a call.
+- The address names a selected element at once, also before the file
+  with its data has loaded: a jump right after a click no longer stores
+  a history entry without the selection, which then lost the room on
+  reload.
+- A link into a room of an activity without a selected element first
+  flies to its behaviour box, so the page goes back into the room.
+- Going back into a room waits for the files of the nodes on the way
+  instead of giving up after a fixed number of quick tries.
 - Zooming into an activity no longer stops at a call that shows an
   effect further in (such as a table, "deeper") but opened nothing:
   - a call of another bean's method that is no behaviour, such as a

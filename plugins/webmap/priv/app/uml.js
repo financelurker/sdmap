@@ -2360,11 +2360,17 @@
   // Enters the rooms of `path` (see writeHash) from the behaviour box on
   // screen: zooms onto each node on the way until the camera is in it, as
   // files load.
+  //
+  // A node opens only once the file with what it holds has loaded, which
+  // can take a while on a busy machine; until then a step does not get
+  // the camera further in. Only steps that wait for nothing count against
+  // the limit, and the whole descent gives up after DESCEND_MS.
+  var DESCEND_MS = 30000;
   function descend(path, done) {
-    var tries = 0;
+    var tries = 0, start = performance.now();
     var step = function () {
       var here = room ? room.path : null;
-      if (here === path || tries++ > 200) { if (done) done(); return; }
+      if (here === path || tries > 200 || performance.now() - start > DESCEND_MS) { if (done) done(); return; }
       var parts = path.split("/"), next = null;
       for (var i = 2; i <= parts.length; i++) {
         var p = parts.slice(0, i).join("/");
@@ -2376,7 +2382,10 @@
         cam = { k: k, x: r[0] + r[2] / 2 - s.w / 2 / k, y: r[1] + r[3] / 2 - s.h / 2 / k };
       }
       draw();
-      setTimeout(step, r ? 0 : 50);
+      var moved = (room ? room.path : null) !== here;
+      var waits = loadingCount > 0 || Object.keys(activityLoading).length > 0;
+      if (!moved && !waits) tries++;
+      setTimeout(step, moved ? 0 : 50);
     };
     step();
   }
@@ -3268,8 +3277,13 @@
     if (!started || restoring || location.hash === "#tiles") return;
     var parts = [];
     if (data.views && data.views.length > 1) parts.push("view=" + encodeURIComponent(data.view));
+    // The element's type and key, from its data or, until the file with
+    // its data has loaded, from the search index: the address names the
+    // selection at once, also for a jump (see jumpTo) right after it.
     var e = selected && has(selected.element) ? (kept.element || elementOf(selected.element)) : null;
+    var entry = !e && selected && has(selected.element) && searchIndex ? searchIndex.entries[selected.element] : null;
     if (e) parts.push("element=" + encodeURIComponent(e.type) + ":" + encodeURIComponent(e.key));
+    else if (entry) parts.push("element=" + encodeURIComponent(entry[1]) + ":" + encodeURIComponent(entry[2]));
     var all = Object.keys(levelDefault).sort().map(function (k) { return encodeURIComponent(k) + ":" + encodeURIComponent(levelDefault[k]); });
     if (all.length) parts.push("levels=" + all.join(","));
     var single = Object.keys(levelChoice).sort().map(function (h) { return h + ":" + levelChoice[h]; });
@@ -3337,7 +3351,17 @@
         else done();
       };
       var target = pairs(q.element)[0];
-      if (!target) { if (back) { select(null); animateTo(back); } finish(); return; }
+      if (!target && back) { select(null); animateTo(back); finish(); return; }
+      // Rooms without a selection start from their behaviour box too.
+      if (!target && deeper && has(home)) {
+        whenSearch(function () {
+          if (!searchIndex.entries[home]) { finish(); return; }
+          var h = place(home);
+          flyTo(h[0], h[1], function () { finish(); });
+        });
+        return;
+      }
+      if (!target) { finish(); return; }
       whenSearch(function () {
         var entries = searchIndex.entries;
         for (var i = 0; i < entries.length; i++) {
