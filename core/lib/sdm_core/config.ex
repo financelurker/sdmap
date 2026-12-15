@@ -21,8 +21,6 @@ defmodule SdmCore.Config do
     :base_dir,
     :name,
     :snapshot_dir,
-    :levels,
-    :default_visibility,
     :sources,
     :analyzers,
     :outputs,
@@ -30,8 +28,8 @@ defmodule SdmCore.Config do
   ]
   defstruct @enforce_keys ++ [cache_dir: nil]
 
-  @typedoc "A configured source, with the visibility level of its elements."
-  @type source :: %{source: Source.t(), visibility: String.t(), pointer: String.t()}
+  @typedoc "A configured source."
+  @type source :: %{source: Source.t(), pointer: String.t()}
 
   @typedoc "A configured analyzer."
   @type analyzer :: %{type: String.t(), enabled: boolean(), options: map(), pointer: String.t()}
@@ -41,7 +39,6 @@ defmodule SdmCore.Config do
           type: String.t(),
           path: String.t(),
           dir: Path.t(),
-          max_visibility: String.t(),
           options: map(),
           pointer: String.t()
         }
@@ -63,8 +60,6 @@ defmodule SdmCore.Config do
           name: String.t(),
           snapshot_dir: Path.t(),
           cache_dir: Path.t() | nil,
-          levels: [String.t()],
-          default_visibility: String.t(),
           sources: [source()],
           analyzers: [analyzer()],
           outputs: [output()],
@@ -91,7 +86,6 @@ defmodule SdmCore.Config do
   @spec from_doc(map(), Path.t()) :: t()
   def from_doc(doc, path) do
     base_dir = Path.dirname(path)
-    vis = doc["visibility"]
 
     sources =
       for {s, i} <- doc["sources"] |> Enum.with_index() |> Enum.sort_by(fn {s, _} -> s["id"] end) do
@@ -104,8 +98,7 @@ defmodule SdmCore.Config do
             base_dir: base_dir,
             revision: s["revision"],
             options: Map.get(s, "options", %{})
-          },
-          visibility: Map.get(s, "visibility", vis["default"])
+          }
         }
       end
 
@@ -124,7 +117,6 @@ defmodule SdmCore.Config do
           type: o["type"],
           path: o["path"],
           dir: Path.expand(o["path"], base_dir),
-          max_visibility: o["max_visibility"],
           options: Map.get(o, "options", %{}),
           pointer: "/outputs/#{i}"
         }
@@ -148,8 +140,6 @@ defmodule SdmCore.Config do
       name: doc["name"],
       snapshot_dir: Path.expand(doc["snapshot"], base_dir),
       cache_dir: Path.expand(Map.get(doc, "cache", @default_cache), base_dir),
-      levels: vis["levels"],
-      default_visibility: vis["default"],
       sources: sources,
       analyzers: analyzers,
       outputs: outputs,
@@ -200,7 +190,7 @@ defmodule SdmCore.Config do
          for {pointer, message} <- errors do
            Diagnostic.error(
              :invalid_config,
-             "#{pointer_text(pointer)}: #{message}",
+             "#{pointer_text(pointer)}: #{removed(pointer, message)}",
              Map.put(loc, "pointer", pointer)
            )
          end}
@@ -210,6 +200,18 @@ defmodule SdmCore.Config do
   defp abstractions("all"), do: :all
   defp abstractions("none"), do: []
   defp abstractions(layers) when is_list(layers), do: Enum.sort(layers)
+
+  # Earlier drafts of the configuration had visibility levels; a
+  # configuration written for them names what to delete.
+  @removed ~r{\A/(visibility|sources/\d+/visibility|outputs/\d+/max_visibility)\z}
+
+  defp removed(pointer, "is not an allowed member" = message) do
+    if pointer =~ @removed,
+      do: "SDM has no visibility levels any more; delete this member",
+      else: message
+  end
+
+  defp removed(_pointer, message), do: message
 
   defp pointer_text(""), do: "(top level)"
   defp pointer_text(pointer), do: pointer

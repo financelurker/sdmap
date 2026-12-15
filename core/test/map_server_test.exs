@@ -6,8 +6,7 @@ defmodule SdmCore.MapServerTest do
 
   import SdmCore.TestHelper
 
-  alias SdmCore.{Build, Config, MapServer, Query}
-  alias SdmCore.Query.Index
+  alias SdmCore.{MapServer, Query}
 
   @moduletag :tmp_dir
 
@@ -59,19 +58,13 @@ defmodule SdmCore.MapServerTest do
     assert loaded.elements == length(built.map["elements"])
     assert %{state: :ready, stale: false, requests: 2} = MapServer.status(server)
 
-    # At each level, the index answers like the filtered map.
-    {:ok, config} = Config.load(path)
+    # The index answers like the map's lists.
     {:ok, _config, cached} = SdmCore.build_map(path, plugins(), cache: :only)
+    assert Query.find(loaded.index, "x", [], 10) == Query.find(cached.elements, "x", [], 10)
 
-    for {level, rank} <- Enum.with_index(config.levels) do
-      {elements, links} = Build.visible(cached, config.levels, level)
-      index = Index.at(loaded.index, rank)
-
-      assert Query.find(index, "x", [], 10) == Query.find(elements, "x", [], 10)
-
-      for element <- elements do
-        assert Query.show(index, [], element.id) == Query.show(elements, links, element.id)
-      end
+    for element <- cached.elements do
+      assert Query.show(loaded.index, [], element.id) ==
+               Query.show(cached.elements, cached.links, element.id)
     end
   end
 

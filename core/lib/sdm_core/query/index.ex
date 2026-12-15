@@ -6,13 +6,6 @@ defmodule SdmCore.Query.Index do
   The elements and links of a map, indexed for `SdmCore.Query`, so that a
   question costs about as much as its answer and not as much as the map.
 
-  One index serves every visibility level: each element carries the rank
-  of the least restrictive level at which `SdmCore.Build.filter/4` shows it
-  (filtering is monotonic: a more permissive level shows a superset), and
-  every lookup takes the rank asked for (`at/2`) and leaves out elements
-  above it and links to them. So the map server (`SdmCore.MapServer`) keeps
-  one index for all levels.
-
   The rows live in a protected ETS table owned by the process that built
   the index; lookups from other processes copy only the rows they read, so
   many questions can be answered at once. The table is only ever read by
@@ -23,12 +16,12 @@ defmodule SdmCore.Query.Index do
 
   alias SdmSdk.{Element, Link}
 
-  @enforce_keys [:table, :rank, :ids, :search]
+  @enforce_keys [:table, :ids, :search]
   defstruct @enforce_keys
 
   @typedoc """
     * `table`: the ETS table with the rows:
-      * `{{:e, id}, {element, rank}}`,
+      * `{{:e, id}, element}`,
       * `{{:out, id}, links}` and `{{:in, id}, links}`: links from and to
         the element, sorted by `from`, `type` and `to`,
       * `{{:ref, kind, value}, ids}` for `kind` `:type_key` (`TYPE:KEY`),
@@ -45,16 +38,14 @@ defmodule SdmCore.Query.Index do
         sorted by id,
       * `{:entries, entries}`: every entry of `SdmCore.Query.entries/4`
         with the ids of its methods, sorted;
-    * `rank`: the rank of the level asked for (see `at/2`);
     * `ids`: all ids, sorted, for prefix lookups;
     * `search`: the lowercase keys and names of all elements in one binary,
       the offset where each element's part starts, and for each element
-      `{id, key, type, rank, lowercase key, lowercase name}`, all sorted by
+      `{id, key, type, lowercase key, lowercase name}`, all sorted by
       key and id, for `find`.
   """
   @type t :: %__MODULE__{
           table: :ets.tid(),
-          rank: non_neg_integer(),
           ids: tuple(),
           search: {binary(), tuple(), tuple()}
         }
@@ -67,25 +58,24 @@ defmodule SdmCore.Query.Index do
   @separator <<0>>
 
   @doc """
-  Indexes elements and links. `rank_of` gives the rank of each element
-  (see the module documentation); without it, all elements are visible at
-  rank 0. The index answers at rank 0 until `at/2` picks another.
+  Indexes elements and links. Links to or from an element that is not
+  among `elements` are left out.
   """
-  @spec new([Element.t()], [Link.t()], (String.t() -> non_neg_integer())) :: t()
-  def new(elements, links, rank_of \\ fn _id -> 0 end) when is_function(rank_of, 1) do
+  @spec new([Element.t()], [Link.t()]) :: t()
+  def new(elements, links) do
     elements = sorted(elements, & &1.id)
     links = sorted(links, &{&1.from, &1.type, &1.to})
     by_id = Map.new(elements, &{&1.id, &1})
     known = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
 
     rows = [
-      for(e <- elements, do: {{:e, e.id}, {e, rank_of.(e.id)}}),
-      groups(:out, Enum.group_by(links, & &1.from)),
-      groups(:in, Enum.group_by(links, & &1.to)),
+      for(e <- elements, do: {{:e, e.id}, e}),
+      groups(:out, Enum.group_by(known, & &1.from)),
+      groups(:in, Enum.group_by(known, & &1.to)),
       refs(elements),
       chain(elements, known, by_id),
       {:entries, entries(elements, known, by_id)},
-      {:entry_links, Enum.filter(links, &(&1.type in ["exposes", "listens", "handles"]))}
+      {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
     ]
 
     table = :ets.new(__MODULE__, [:set, :protected, read_concurrency: true])
@@ -93,9 +83,8 @@ defmodule SdmCore.Query.Index do
 
     %__MODULE__{
       table: table,
-      rank: 0,
       ids: elements |> Enum.map(& &1.id) |> List.to_tuple(),
-      search: elements |> Enum.sort_by(&{&1.key, &1.id}) |> search(rank_of)
+      search: elements |> Enum.sort_by(&{&1.key, &1.id}) |> search()
     }
   end
 
@@ -189,23 +178,19 @@ defmodule SdmCore.Query.Index do
     end)
   end
 
-  defp search(elements, rank_of) do
+  defp search(elements) do
     {parts, starts, infos, _offset} =
       Enum.reduce(elements, {[], [], [], 0}, fn e, {parts, starts, infos, offset} ->
         key = String.downcase(e.key)
         name = String.downcase(e.name)
         part = [key, @separator, name, @separator]
-        info = {e.id, e.key, e.type, rank_of.(e.id), key, name}
+        info = {e.id, e.key, e.type, key, name}
         {[part | parts], [offset | starts], [info | infos], offset + IO.iodata_length(part)}
       end)
 
     {parts |> Enum.reverse() |> IO.iodata_to_binary(),
      starts |> Enum.reverse() |> List.to_tuple(), infos |> Enum.reverse() |> List.to_tuple()}
   end
-
-  @doc "The same index, answering at another rank."
-  @spec at(t(), non_neg_integer()) :: t()
-  def at(index, rank), do: %{index | rank: rank}
 
   @doc "Removes the index's table. The index cannot be used afterwards."
   @spec delete(t()) :: :ok
@@ -215,73 +200,55 @@ defmodule SdmCore.Query.Index do
     :ok
   end
 
-  @doc "The visible element with this id, or `nil`."
+  @doc "The element with this id, or `nil`."
   @spec element(t(), String.t()) :: Element.t() | nil
-  def element(%__MODULE__{rank: rank} = index, id) do
-    case lookup(index, {:e, id}, nil) do
-      {e, r} when r <= rank -> e
-      _ -> nil
-    end
-  end
+  def element(index, id), do: lookup(index, {:e, id}, nil)
 
-  @doc "Whether the element with this id is visible."
-  @spec visible?(t(), String.t()) :: boolean()
-  def visible?(index, id), do: element(index, id) != nil
-
-  @doc "The visible elements with these ids, in their order."
+  @doc "The elements with these ids, in their order; unknown ids are left out."
   @spec elements(t(), [String.t()]) :: [Element.t()]
   def elements(index, ids) do
     for id <- ids, e = element(index, id), e != nil, do: e
   end
 
-  @doc "All visible elements, sorted by id."
+  @doc "All elements, sorted by id."
   @spec all(t()) :: [Element.t()]
   def all(%__MODULE__{ids: ids} = index), do: elements(index, Tuple.to_list(ids))
 
-  @doc "All links between visible elements, sorted by `from`, `type` and `to`."
+  @doc "All links, sorted by `from`, `type` and `to`."
   @spec all_links(t()) :: [Link.t()]
   def all_links(%__MODULE__{ids: ids} = index) do
-    for id <- Tuple.to_list(ids), visible?(index, id), l <- links(index, :out, id), do: l
+    for id <- Tuple.to_list(ids), l <- links(index, :out, id), do: l
   end
 
   @doc """
   The links of a kind of row (`:out`, `:in`, `:calls`, `:uses`,
-  `:offered`) for an element, in the row's order, without links to or from
-  elements that are not visible.
+  `:offered`) for an element, in the row's order.
   """
   @spec links(t(), :out | :in | :calls | :uses | :offered, String.t()) :: [Link.t()]
-  def links(index, kind, id) do
-    for l <- lookup(index, {kind, id}, []),
-        visible?(index, l.from) and visible?(index, l.to),
-        do: l
-  end
+  def links(index, kind, id), do: lookup(index, {kind, id}, [])
 
   @doc """
-  The ids of the visible methods that override the method `id` directly
+  The ids of the methods that override the method `id` directly
   (`overrides` links to it), in no particular order.
   """
   @spec overriders(t(), String.t()) :: [String.t()]
-  def overriders(index, id) do
-    if visible?(index, id),
-      do: for(from <- lookup(index, {:overriders, id}, []), visible?(index, from), do: from),
-      else: []
-  end
+  def overriders(index, id), do: lookup(index, {:overriders, id}, [])
 
   @doc """
-  The visible elements a reference of a kind (`:type_key`, `:key`,
+  The elements a reference of a kind (`:type_key`, `:key`,
   `:name`) names, sorted by key and id.
   """
   @spec refs(t(), :type_key | :key | :name, String.t()) :: [Element.t()]
   def refs(index, kind, value), do: elements(index, lookup(index, {:ref, kind, value}, []))
 
-  @doc "The visible contracts with this contract id, sorted by id."
+  @doc "The contracts with this contract id, sorted by id."
   @spec contracts(t(), String.t()) :: [Element.t()]
   def contracts(index, contract_id),
     do: elements(index, lookup(index, {:contract, contract_id}, []))
 
   @doc """
-  The visible entries (see `SdmCore.Query.entries/4`), sorted by type, key
-  and id, each with its visible methods.
+  The entries (see `SdmCore.Query.entries/4`), sorted by type, key and id,
+  each with its methods.
   """
   @spec entries(t()) :: [%{element: Element.t(), methods: [Element.t()]}]
   def entries(index) do
@@ -292,15 +259,11 @@ defmodule SdmCore.Query.Index do
   end
 
   @doc """
-  The `exposes`, `listens` and `handles` links between visible elements,
-  sorted by `from`, `type` and `to`: what a sequence diagram starts from.
+  The `exposes`, `listens` and `handles` links, sorted by `from`, `type`
+  and `to`: what a sequence diagram starts from.
   """
   @spec entry_links(t()) :: [Link.t()]
-  def entry_links(index) do
-    for l <- lookup(index, :entry_links, []),
-        visible?(index, l.from) and visible?(index, l.to),
-        do: l
-  end
+  def entry_links(index), do: lookup(index, :entry_links, [])
 
   defp lookup(%__MODULE__{table: table}, key, default) do
     case :ets.lookup(table, key) do
@@ -310,7 +273,7 @@ defmodule SdmCore.Query.Index do
   end
 
   @doc """
-  The visible elements whose lowercase key or name contains `needle`
+  The elements whose lowercase key or name contains `needle`
   (already lowercase), of one of `types` (all if empty), as
   `{id, key, lowercase key, lowercase name}`, sorted by key and id.
   Elements are not read, so that a term that matches much of the map stays
@@ -318,8 +281,8 @@ defmodule SdmCore.Query.Index do
   """
   @spec candidates(t(), String.t(), [String.t()]) ::
           [{String.t(), String.t(), String.t(), String.t()}]
-  def candidates(%__MODULE__{search: {blob, starts, infos}, rank: rank}, needle, types) do
-    keep? = fn {_id, _key, type, r, _lk, _ln} -> r <= rank and (types == [] or type in types) end
+  def candidates(%__MODULE__{search: {blob, starts, infos}}, needle, types) do
+    keep? = fn {_id, _key, type, _lk, _ln} -> types == [] or type in types end
 
     positions =
       cond do
@@ -342,14 +305,14 @@ defmodule SdmCore.Query.Index do
       end
 
     for i <- positions,
-        {id, key, _, _, lk, ln} = info = elem(infos, i),
+        {id, key, _, lk, ln} = info = elem(infos, i),
         keep?.(info),
         do: {id, key, lk, ln}
   end
 
   defp scan(infos, pattern) do
     for i <- 0..(tuple_size(infos) - 1)//1,
-        {_, _, _, _, lk, ln} = elem(infos, i),
+        {_, _, _, lk, ln} = elem(infos, i),
         :binary.match(lk, pattern) != :nomatch or :binary.match(ln, pattern) != :nomatch,
         do: i
   end
@@ -365,7 +328,7 @@ defmodule SdmCore.Query.Index do
       else: owner(starts, pos, low, mid - 1)
   end
 
-  @doc "The visible elements whose id starts with `prefix`, sorted by id."
+  @doc "The elements whose id starts with `prefix`, sorted by id."
   @spec with_id_prefix(t(), String.t()) :: [Element.t()]
   def with_id_prefix(%__MODULE__{ids: ids} = index, prefix) do
     first = lower_bound(ids, prefix, 0, tuple_size(ids))

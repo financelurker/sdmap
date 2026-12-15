@@ -16,7 +16,7 @@ defmodule SdmCore.CleanTest do
     File.write!(Path.join(dir, "snapshot/mine.txt"), "keep")
 
     assert {:ok, %{removed: removed, diagnostics: []}} = SdmCore.clean(path)
-    assert removed == ["out/internal", "out/public", "sdm/cache", "snapshot"]
+    assert removed == ["out/one", "out/two", "sdm/cache", "snapshot"]
     assert File.ls!(Path.join(dir, "sdm/cache")) == ["mine.txt"]
     assert File.ls!(Path.join(dir, "snapshot")) == ["mine.txt"]
     refute File.exists?(Path.join(dir, "out"))

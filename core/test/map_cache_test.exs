@@ -22,11 +22,6 @@ defmodule SdmCore.MapCacheTest do
     MapCache.key(config, manifest, Plugins.new(plugins()))
   end
 
-  defp built_ranks(path) do
-    {:ok, _config, built} = SdmCore.build_map(path, plugins(), cache: :only)
-    built.ranks
-  end
-
   defp cache_files(dir), do: dir |> Path.join("sdm/cache") |> File.ls!() |> Enum.sort()
 
   test "a second build takes the analysis from the cache and gives the same output", %{
@@ -68,12 +63,11 @@ defmodule SdmCore.MapCacheTest do
     [header, body] =
       dir |> Path.join("sdm/cache/" <> name) |> File.read!() |> String.split("\n", parts: 2)
 
-    assert %{"format" => 3, "key" => key, "sha256" => digest} = JSON.decode!(header)
+    assert %{"format" => 4, "key" => key, "sha256" => digest} = JSON.decode!(header)
     assert header == SdmSpec.CanonicalJson.encode!(JSON.decode!(header))
     assert name == "map-#{key}.bin"
     assert digest == :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
-    {elements, links, ranks, _analyzers, _diagnostics} = :erlang.binary_to_term(body, [:safe])
-    assert ranks == built_ranks(path)
+    {elements, links, _analyzers, _diagnostics} = :erlang.binary_to_term(body, [:safe])
     assert Enum.map(elements, &SdmSdk.Element.to_json/1) == built.map["elements"]
     assert Enum.map(links, &SdmSdk.Link.to_json/1) == built.map["links"]
   end
@@ -109,14 +103,14 @@ defmodule SdmCore.MapCacheTest do
 
     write_config(dir, %{
       "name" => "Other",
-      "outputs" => [%{"type" => "lines", "path" => "elsewhere", "max_visibility" => "public"}],
+      "outputs" => [%{"type" => "lines", "path" => "elsewhere"}],
       "views" => [%{"name" => "v"}]
     })
 
     assert key(path) == base
   end
 
-  test "the key changes with the snapshot, the analyzers' options and visibility", %{
+  test "the key changes with the snapshot, the sources and the analyzers' options", %{
     tmp_dir: dir
   } do
     path = acquired(dir)
@@ -128,21 +122,20 @@ defmodule SdmCore.MapCacheTest do
 
     assert key(path) != base
 
+    # The same sources in another order: their pointers in the key change.
     write_config(dir, %{
       "sources" => [
-        %{
-          "id" => "b",
-          "type" => "fake",
-          "mode" => "refreshed",
-          "visibility" => "public",
-          "options" => %{"items" => %{"x.Y" => "x.Z", "x.Z" => ""}}
-        },
         %{
           "id" => "a",
           "type" => "fake",
           "mode" => "refreshed",
-          "visibility" => "confidential",
           "options" => %{"items" => %{"p.Q" => ""}}
+        },
+        %{
+          "id" => "b",
+          "type" => "fake",
+          "mode" => "refreshed",
+          "options" => %{"items" => %{"x.Y" => "x.Z", "x.Z" => ""}}
         }
       ]
     })
@@ -177,7 +170,7 @@ defmodule SdmCore.MapCacheTest do
     valid = File.read!(file)
     [header, body] = String.split(valid, "\n", parts: 2)
     header = JSON.decode!(header)
-    {elements, links, ranks, analyzers, diagnostics} = :erlang.binary_to_term(body)
+    {elements, links, analyzers, diagnostics} = :erlang.binary_to_term(body)
 
     # A file with this header and body; with the body's own digest unless
     # the header names another.
@@ -187,7 +180,7 @@ defmodule SdmCore.MapCacheTest do
       JSON.encode!(Map.merge(%{header | "sha256" => digest}, header_changes)) <> "\n" <> body
     end
 
-    entry = {elements, links, ranks, analyzers, diagnostics}
+    entry = {elements, links, analyzers, diagnostics}
     [element | _] = elements
 
     broken = [
@@ -196,15 +189,15 @@ defmodule SdmCore.MapCacheTest do
       String.slice(valid, 0, div(byte_size(valid), 2)),
       file_with.(%{"format" => 2}, entry),
       file_with.(%{"key" => String.duplicate("0", 64)}, entry),
-      file_with.(%{"sha256" => header["sha256"]}, {[], links, ranks, analyzers, diagnostics}),
+      file_with.(%{"sha256" => header["sha256"]}, {[], links, analyzers, diagnostics}),
       JSON.encode!(%{
         header
         | "sha256" => :crypto.hash(:sha256, "x") |> Base.encode16(case: :lower)
       }) <>
         "\nx",
-      file_with.(%{}, {[Map.from_struct(element)], links, ranks, analyzers, diagnostics}),
-      file_with.(%{}, {elements, links, ranks, [%{type: "fake"}], diagnostics}),
-      file_with.(%{}, {elements, links, %{}, analyzers, diagnostics}),
+      file_with.(%{}, {[Map.from_struct(element)], links, analyzers, diagnostics}),
+      file_with.(%{}, {elements, links, [%{type: "fake"}], diagnostics}),
+      file_with.(%{}, {elements, %{}, analyzers, diagnostics}),
       file_with.(%{}, [elements, links])
     ]
 
@@ -214,7 +207,7 @@ defmodule SdmCore.MapCacheTest do
       |> Map.put("sha256", "")
       |> then(fn _ ->
         body =
-          :erlang.term_to_binary({elements, links, ranks, analyzers, diagnostics})
+          :erlang.term_to_binary({elements, links, analyzers, diagnostics})
           |> :binary.replace(<<"ran">>, <<"zzq">>)
 
         digest = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)

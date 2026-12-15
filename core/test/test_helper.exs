@@ -12,7 +12,6 @@ defmodule SdmCore.TestHelper do
     SdmCore.Test.Dependent,
     SdmCore.Test.Crashing,
     SdmCore.Test.Enricher,
-    SdmCore.Test.Leveled,
     SdmCore.Test.Auto,
     SdmCore.Test.Afterward,
     SdmCore.Test.Output
@@ -28,30 +27,24 @@ defmodule SdmCore.TestHelper do
           "config_version" => "0.1.0",
           "name" => "Test",
           "snapshot" => "snapshot",
-          "visibility" => %{
-            "levels" => ["public", "internal", "confidential"],
-            "default" => "confidential"
-          },
           "sources" => [
             %{
               "id" => "b",
               "type" => "fake",
               "mode" => "refreshed",
-              "visibility" => "public",
               "options" => %{"items" => %{"x.Y" => "x.Z", "x.Z" => ""}}
             },
             %{
               "id" => "a",
               "type" => "fake",
               "mode" => "refreshed",
-              "visibility" => "internal",
               "options" => %{"items" => %{"p.Q" => ""}}
             }
           ],
           "analyzers" => [%{"type" => "dependent"}, %{"type" => "fake"}],
           "outputs" => [
-            %{"type" => "lines", "path" => "out/public", "max_visibility" => "public"},
-            %{"type" => "lines", "path" => "out/internal", "max_visibility" => "internal"}
+            %{"type" => "lines", "path" => "out/one"},
+            %{"type" => "lines", "path" => "out/two", "options" => %{"extra" => "extra.txt"}}
           ]
         },
         overrides
