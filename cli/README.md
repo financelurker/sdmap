@@ -145,7 +145,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   from contract to contract instead, as the web map shows it: a method
   that offers a contract appears as its bean (with the method's name in
   parentheses), and its steps are the contracts its code uses, through
-  helpers, lambdas and other beans, in the order of the code. Each says
+  helpers, lambdas and other beans, in the order of the code, including
+  the tables it reads (which the chain of `--view code` does not follow). Each says
   when it happens, read from the methods' control flow: `always`, the
   conditions before it (`if express()`, `if not (stock())`, `if the
   condition on line 24 holds` where the analyzer could not name it), or
@@ -208,6 +209,18 @@ published message goes to the contract and on to the methods of the map
 that serve it or listen on it (asynchronous for messages), also in another
 source of the map. An unknown entry lists the entry points there are. The
 same snapshot, configuration, entry and options give the same text.
+
+`--view NAME` picks the view, as for `query`; without it, the first view.
+In a view with abstractions (the default `augmented` of a map with Spring
+beans), the diagram draws the chain of `query chain` in that view: the
+beans and the channels, tables and outside services they use are the
+lifelines, the uses of contracts are the messages (a request answered by
+the bean that serves it, a message through its channel to each listener),
+a use under a condition stands in `opt` (or with its opposite in `alt`),
+and the calls that reach no contract are notes over the bean. There,
+`--depth` is how many contracts the diagram follows further. In a view
+without abstractions (`--view code`), the diagram shows every call as
+above.
 
 `map-server` keeps the map of one configuration in memory, so that `query`
 and `diagram sequence` answer in milliseconds instead of reading the map

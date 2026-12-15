@@ -317,6 +317,7 @@ defmodule SdmCore.QueryTest do
     requested = contract("operation", "call", "http", "POST /ship")
     published = contract("channel", "message", "kafka", "orders")
     table = contract("dataset", "data", "sql", "orders")
+    parcels = contract("dataset", "data", "sql", "parcels", source: "ship")
 
     handle =
       Element.new("method", "ship", "ship.Api#handle()V",
@@ -336,7 +337,8 @@ defmodule SdmCore.QueryTest do
       Link.new("publishes", place.id, published.id, %{"lines" => [14]}),
       Link.new("requests", ship.id, requested.id, %{"lines" => [30]}),
       Link.new("writes", save.id, table.id),
-      Link.new("exposes", handle.id, served.id)
+      Link.new("exposes", handle.id, served.id),
+      Link.new("reads", handle.id, parcels.id)
     ]
 
     elements = [
@@ -352,7 +354,8 @@ defmodule SdmCore.QueryTest do
       published,
       table,
       handle,
-      served
+      served,
+      parcels
     ]
 
     owner = fn id -> if id in [orders.id, place.id, validate.id, express.id], do: bean end
@@ -371,13 +374,14 @@ defmodule SdmCore.QueryTest do
              {2, "requests", "http ns POST /ship", ["if express()"],
               ["Orders.validate()", "Orders.express()"], nil},
              {3, "exposes", "ship.Api#handle()V", nil, [], nil},
+             {4, "reads", "sql ns parcels", :always, [], "data"},
              {2, "publishes", "kafka ns orders", ["if not (express())"],
               ["Orders.validate()", "Orders.express()"], "no_provider"},
              {2, "writes", "sql ns orders", :always, ["Orders.validate()", "Orders.express()"],
               "data"}
            ]
 
-    assert Enum.map(page.items, &(&1.then && &1.then.key)) == [nil, nil, nil, nil, nil]
+    assert Enum.map(page.items, &(&1.then && &1.then.key)) == [nil, nil, nil, nil, nil, nil]
     index = Index.new(elements, links)
     endpoint = Enum.find(elements, &(&1.key == "http ns POST /orders"))
     assert Query.chain(index, [], endpoint.id, abstract: owner) == {:ok, endpoint, page}

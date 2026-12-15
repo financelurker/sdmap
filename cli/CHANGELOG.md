@@ -14,13 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm diagram sequence --view NAME`, by default the first view: in a view
+  with abstractions, the diagram draws the abstract chain (beans,
+  channels, tables and outside services as lifelines; uses of contracts as
+  messages, reads of tables included; `opt` and `alt` for their
+  conditions; notes for the calls that reach no contract). `--view code` draws every call, as before. The
+  JSON answer of `sdm query chain` has `calls` on methods that offer a
+  contract: their calls that reach no contract.
+
 - `sdm query chain` in a view with abstractions (the default `augmented`)
   shows the chain from contract to contract: a method offering a contract
   as its bean, then the contracts that its code uses, through helpers,
-  lambdas and other beans, each with when it happens ("if express()",
-  "if not (…)", "always"), the calls before it ("after validate()"), the
-  use it follows ("then, after …") and how the chain ends ("no provider in
-  the map"). The JSON answer has the new fields `shown`, `condition`,
+  lambdas and other beans (tables it reads included), each with when it
+  happens ("if express()", "if not (…)", "always"), the calls before it
+  ("after validate()"), the use it follows ("then, after …") and how the
+  chain ends ("no provider in the map"). The JSON answer has the new fields `shown`, `condition`,
   `after`, `then` and `end`. `--view code` keeps the chain of all calls.
 
 - `sdm query --view NAME`: a query sees the map in one of its views, as

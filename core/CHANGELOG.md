@@ -14,9 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A method that offers a contract in the chain with abstractions carries
+  `calls`: the calls of its code that reach no contract.
+
 - `SdmCore.Query.chain/4` takes the option `abstract`: in a view with
   abstractions, the chain goes from contract to contract through the
-  whole map (`SdmCore.Query.Abstract`), and each use of a contract says
+  whole map (`SdmCore.Query.Abstract`), reads of stored contracts
+  included, and each use of a contract says
   under which conditions it happens (`condition`, from the methods'
   control flow, `SdmCore.Query.Flow`), which calls without contracts come
   before it (`after`), which earlier use it follows on every path

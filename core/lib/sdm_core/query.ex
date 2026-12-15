@@ -272,7 +272,8 @@ defmodule SdmCore.Query do
             access = %{
               next: &next(&1, index),
               element: &Index.element(index, &1),
-              owner: owner
+              owner: owner,
+              reads: &reads(&1, index)
             }
 
             Abstract.chain(start, access, max)
@@ -280,6 +281,17 @@ defmodule SdmCore.Query do
 
       {:ok, start, page(steps, Keyword.get(opts, :limit, 50))}
     end
+  end
+
+  # The reads links of a method with the contracts they lead to, by key.
+  defp reads(method, index) do
+    for l <- Index.links(index, :out, method.id),
+        l.type == "reads",
+        table = Index.element(index, l.to),
+        table != nil do
+      {l, table}
+    end
+    |> Enum.sort_by(fn {_, t} -> {t.key, t.id} end)
   end
 
   # The steps below an element, and the elements expanded so far.

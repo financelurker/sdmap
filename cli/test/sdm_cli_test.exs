@@ -479,7 +479,23 @@ defmodule SdmCliTest do
     config = setup_project(dir)
     assert {0, _, ""} = run(["acquire", "--config", config])
 
-    args = ["diagram", "sequence", "GET /owners/{id}", "--config", config]
+    # In the default view, the beans and the contracts they use.
+    assert {0, abstract, ""} =
+             run(["diagram", "sequence", "GET /owners/{id}", "--config", config])
+
+    assert abstract == """
+           sequenceDiagram
+             actor p0 as Caller
+             participant p1 as OwnerController
+             p0->>p1: GET /owners/#123;id#125;
+             Note over p1: OwnerService.welcome#40;long#41;
+           """
+
+    assert {2, "", "error: --view must be one of augmented, code\n"} =
+             run(["diagram", "sequence", "GET /owners/{id}", "--view", "x", "--config", config])
+
+    # In the code view, every call.
+    args = ["diagram", "sequence", "GET /owners/{id}", "--view", "code", "--config", config]
 
     assert {0, shallow, ""} = run(args)
     assert shallow =~ "sequenceDiagram\n"
@@ -496,7 +512,7 @@ defmodule SdmCliTest do
     key = "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
 
     assert {0, out, ""} =
-             run(["diagram", "sequence", key, "--config", config])
+             run(["diagram", "sequence", key, "--view", "code", "--config", config])
 
     assert out =~ "participant p0 as Caller\n"
 
@@ -647,7 +663,9 @@ defmodule SdmCliTest do
           ["query", "entries"],
           ["query", "show", "nope"],
           ["diagram", "sequence", "GET /owners/{id}"],
-          ["diagram", "sequence", "nope", "--depth", "3"]
+          ["diagram", "sequence", "GET /owners/{id}", "--view", "code", "--depth", "2"],
+          ["diagram", "sequence", "nope", "--depth", "3"],
+          ["diagram", "sequence", "nope", "--view", "code"]
         ]
 
     answers = fn -> for args <- asked, do: run(args ++ ["--config", config]) end

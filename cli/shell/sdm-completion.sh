@@ -28,7 +28,7 @@ _SDM_BUILD_OPTIONS="--config --verbose --no-cache --help"
 _SDM_CLEAN_OPTIONS="--config --help"
 
 # The options of diagram sequence.
-_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --help"
+_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --view --help"
 
 # The options of query (each subcommand takes a part of them).
 _SDM_QUERY_OPTIONS="--config --format --view --limit --type --technology --exported --direction --depth --help"
@@ -97,7 +97,7 @@ _sdm_complete() {
     # The kind of diagram, once; then the entry, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
       case "${COMP_WORDS[j]}" in
-        --config | --depth) j=$((j + 1)) ;;
+        --config | --depth | --view) j=$((j + 1)) ;;
         -*) ;;
         *) return ;;
       esac

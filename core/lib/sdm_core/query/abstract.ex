@@ -10,7 +10,9 @@ defmodule SdmCore.Query.Abstract do
   from a method, through all the code it calls (helpers, lambdas, other
   beans, by dispatch) to the contracts that code uses. Those uses are the
   next steps, in the order of the code; the methods in between are not
-  steps. Each use carries:
+  steps. A method that offers a contract carries the calls of its code
+  that reach no contract as `calls` (at most five, then `"…"`). Each use
+  carries:
 
     * `condition`: when it happens, from the `control_flow` of the methods
       on the way (`SdmCore.Query.Flow`): `:always`, the conditions, or
@@ -20,11 +22,15 @@ defmodule SdmCore.Query.Abstract do
     * `then`: the contract of an earlier use of the same method that runs
       before it on every path, if there is one.
 
-  A stored contract (`data`, `configuration`) ends the chain; a contract
+  Reading a stored contract is a use too, though the plain chain does not
+  follow `reads` (its role is `in`), so that a reader sees what a method
+  takes in as well as what it gives out. A stored contract (`data`,
+  `configuration`) ends the chain; a contract
   that no method of the map offers ends it with `end: "no_provider"`.
 
   The functions passed in give the map: `next` the next steps of an
-  element as the plain chain follows them, `element` an element by id, and
+  element as the plain chain follows them, `reads` the `reads` links of a
+  method with the contracts they lead to, `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
   methods of its class). Everything is sorted by the order of the code,
   then by key and id, so the result does not depend on the order of the
@@ -42,25 +48,25 @@ defmodule SdmCore.Query.Abstract do
   @type map_access :: %{
           next: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
           element: (String.t() -> Element.t() | nil),
-          owner: (String.t() -> Element.t() | nil)
+          owner: (String.t() -> Element.t() | nil),
+          reads: (Element.t() -> [{Link.t(), Element.t()}])
         }
 
   @doc """
   The steps of the chain from `start`, depth first, at most `max` deep.
   Each step is a `t:SdmCore.Query.step/0` with the fields `shown` (the
   element that shows the step's element in the view), `condition`,
-  `after`, `then` and `end` in addition.
+  `after`, `then`, `end` and `calls` in addition.
   """
   @spec chain(Element.t(), map_access(), pos_integer()) :: [map()]
   def chain(start, access, max) do
     expanded = MapSet.new([start.id])
 
-    {steps, _} =
-      if contract?(start),
-        do: offerers(start, 1, max, access, expanded),
-        else: uses(start, 1, max, access, expanded)
-
-    steps
+    if contract?(start) do
+      offerers(start, 1, max, access, expanded) |> elem(0)
+    else
+      uses(start, 1, max, access, expanded) |> elem(0)
+    end
   end
 
   # The methods that offer a contract, each followed by its uses.
@@ -69,13 +75,13 @@ defmodule SdmCore.Query.Abstract do
   defp offerers(contract, depth, max, access, expanded) do
     access.next.(contract)
     |> Enum.reduce({[], expanded}, fn {link, method, _dispatch}, {acc, expanded} ->
-      seen = MapSet.member?(expanded, method.id)
-      step = step(depth, link, contract, method, access, %{seen: seen})
-
-      if seen do
-        {[step | acc], expanded}
+      if MapSet.member?(expanded, method.id) do
+        {[step(depth, link, contract, method, access, %{seen: true}) | acc], expanded}
       else
-        {below, expanded} = uses(method, depth + 1, max, access, MapSet.put(expanded, method.id))
+        {below, expanded, calls} =
+          uses(method, depth + 1, max, access, MapSet.put(expanded, method.id))
+
+        step = step(depth, link, contract, method, access, %{calls: calls})
         {Enum.reverse(below, [step | acc]), expanded}
       end
     end)
@@ -83,11 +89,13 @@ defmodule SdmCore.Query.Abstract do
   end
 
   # The contracts a method's code uses, each followed by what offers it.
-  defp uses(_method, depth, max, _access, expanded) when depth > max, do: {[], expanded}
+  # Also the method's calls that reach no contract.
+  defp uses(_method, depth, max, _access, expanded) when depth > max, do: {[], expanded, []}
 
   defp uses(method, depth, max, access, expanded) do
-    method
-    |> collect(access)
+    {collected, calls} = collect(method, access)
+
+    collected
     |> Enum.reduce({[], expanded}, fn use, {acc, expanded} ->
       contract = use.contract
       seen = MapSet.member?(expanded, contract.id)
@@ -112,7 +120,7 @@ defmodule SdmCore.Query.Abstract do
         {Enum.reverse(below, [step | acc]), expanded}
       end
     end)
-    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
+    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded, calls} end)
   end
 
   # How the chain ends at a use: at stored data, or at a request or
@@ -140,7 +148,8 @@ defmodule SdmCore.Query.Abstract do
         condition: nil,
         after: [],
         then: nil,
-        end: nil
+        end: nil,
+        calls: []
       },
       extra
     )
@@ -155,13 +164,17 @@ defmodule SdmCore.Query.Abstract do
     flow = method.attributes["control_flow"]
     {items, internal} = top(method, flow, access)
 
-    items
-    |> Enum.sort_by(&{&1.pos, &1.rank})
-    |> Enum.reduce({[], []}, fn item, {done, prior} ->
-      {[use_of(item, internal, prior, flow) | done], [item | prior]}
-    end)
-    |> elem(0)
-    |> Enum.reverse()
+    uses =
+      items
+      |> Enum.sort_by(&{&1.pos, &1.rank})
+      |> Enum.reduce({[], []}, fn item, {done, prior} ->
+        {[use_of(item, internal, prior, flow) | done], [item | prior]}
+      end)
+      |> elem(0)
+      |> Enum.reverse()
+
+    calls = internal |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)) |> cut()
+    {uses, calls}
   end
 
   defp use_of(item, internal, prior, flow) do
@@ -184,7 +197,8 @@ defmodule SdmCore.Query.Abstract do
   # (position and name), the internal steps.
   defp top(method, flow, access) do
     {uses, internal, _visited} =
-      access.next.(method)
+      method
+      |> outgoing(access)
       |> Enum.with_index()
       |> Enum.reduce({[], [], MapSet.new([method.id])}, &top_step(&1, &2, method, flow, access))
 
@@ -246,7 +260,8 @@ defmodule SdmCore.Query.Abstract do
   defp walk(method, prefix, access, visited) do
     flow = method.attributes["control_flow"]
 
-    access.next.(method)
+    method
+    |> outgoing(access)
     |> Enum.with_index()
     |> Enum.reduce({[], visited}, fn {{link, target, _dispatch}, rank}, {acc, visited} ->
       cond do
@@ -266,6 +281,14 @@ defmodule SdmCore.Query.Abstract do
     end)
     |> then(fn {acc, visited} -> {Enum.reverse(acc), visited} end)
   end
+
+  # What a method leads to: its calls and the contracts it uses, as the
+  # plain chain follows them, and the stored contracts it reads, which end
+  # the chain there.
+  defp outgoing(method, access),
+    do:
+      access.next.(method) ++
+        for({link, table} <- access.reads.(method), do: {link, table, false})
 
   # The key of the method a call node names: the called method, also when
   # the step is a method it may be dispatched to.
