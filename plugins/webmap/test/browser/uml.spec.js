@@ -1126,6 +1126,13 @@ test.describe("behaviours zoom", () => {
     await expect(page.locator("#uml-deep text.act-recursive").first()).toHaveText("↻");
     // The selection, query2() picked in a room, is restored there too.
     await expect(page.locator("#uml-panel h2")).toHaveText("query2()");
+    // A link to a room without a selection also starts from the
+    // behaviour box and goes into the room.
+    expect(url).toContain("element=");
+    await page.goto("about:blank");
+    await page.goto(url.replace(/element=[^&]*&?/, ""));
+    await page.waitForFunction((r) => window.SDM_UML && SDM_UML.room() === r, room, { timeout: 15000 });
+    await settle(page);
 
     // Zoomed out, the camera leaves the rooms again, back to the map.
     for (let i = 0; i < 40 && (await page.evaluate(() => SDM_UML.room())) !== null; i++) await zoomIn(page, 0.25);
