@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The link type `overrides`: a method overrides or implements another
+  one, linked to the nearest methods only, with the attribute `via` where a
+  class implements an interface method with a method it inherits. The
+  rules check that it joins two different methods and that `via` is
+  sorted. The schema validator supports `allOf`.
 - `calls` links lead to the method the call resolves to, as the runtime
   resolves it (for Java, including default methods of interfaces), and may
   carry the attribute `dispatch: true` for calls that may reach an

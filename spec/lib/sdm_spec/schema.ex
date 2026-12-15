@@ -8,7 +8,7 @@ defmodule SdmSpec.Schema do
 
   Supported keywords: `type`, `properties`, `required`,
   `additionalProperties`, `items`, `enum`, `const`, `pattern`, `minLength`,
-  `minItems`, `uniqueItems`, `minimum`, `maximum`, `oneOf`, `if`/`then`,
+  `minItems`, `uniqueItems`, `minimum`, `maximum`, `oneOf`, `allOf`, `if`/`then`,
   and `$ref` to `#/$defs/...`. `$schema`, `$id`, `$defs`, `title` and
   `description` are accepted and ignored. Any other keyword raises an
   `ArgumentError`, so the schemas cannot silently rely on more than this
@@ -20,7 +20,8 @@ defmodule SdmSpec.Schema do
 
   @annotations ~w($schema $id $defs title description)
   @supported ~w(type properties required additionalProperties items enum const pattern
-                minLength minItems uniqueItems minimum maximum oneOf if then $ref) ++ @annotations
+                minLength minItems uniqueItems minimum maximum oneOf allOf if then $ref) ++
+               @annotations
 
   @doc """
   Validates a decoded JSON value against a decoded schema. Returns all errors,
@@ -144,6 +145,9 @@ defmodule SdmSpec.Schema do
       _ -> [{path, "must match exactly one of #{length(schemas)} alternatives"}]
     end
   end
+
+  defp check("allOf", schemas, _schema, value, path, root),
+    do: Enum.flat_map(schemas, &errors(&1, value, path, root))
 
   defp check("if", condition, schema, value, path, root) do
     if errors(condition, value, path, root) == [],

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `overrides` links are not drawn as edges: the generalizations and
+  realizations of the classes already show them.
 - Follows the specification's contracts: the HTTP API holds the
   `operation` elements that the map serves (`exposes`), Database the
   `dataset` elements (columns from the attribute `sql`), Jobs the

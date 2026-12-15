@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Hierarchy.overrides/1`: which method overrides or
+  implements which, the nearest ones only, including interface methods
+  that a class implements with a method it inherits.
 - `SdmJavaArchive.Hierarchy`: the type hierarchy of parsed classes, the
   resolution of method references as the JVM resolves them (super classes,
   then the most specific default method of super interfaces) and whether a

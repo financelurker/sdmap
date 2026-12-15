@@ -192,6 +192,18 @@ defmodule SdmUml.BuildTest do
                {child.id, titled.id, :realization},
                {titled.id, named.id, :generalization}
              ])
+
+    # An overrides link between methods adds no edge of its own.
+    on_child = method(child, "title")
+    on_titled = method(titled, "title")
+
+    [root] =
+      Build.build(
+        [artifact, package, base, named, titled, child, on_child, on_titled],
+        [Link.new("overrides", on_child.id, on_titled.id)]
+      )
+
+    assert edges([root]) |> Enum.map(&{&1.from, &1.to, &1.kind}) |> Enum.sort() == edges
   end
 
   test "does not draw links inside one node or between roots" do

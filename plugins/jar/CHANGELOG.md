@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `overrides` links from each method to the nearest methods it overrides
+  or implements, among the artifact's classes, with `via` where a class
+  implements an interface method with a method it inherits.
 - `calls` links resolve calls as the JVM does: a method inherited from a
   super interface (a default method) is found, not only one inherited from
   a super class. Calls that may reach an overriding method at run time

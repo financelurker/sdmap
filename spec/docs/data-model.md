@@ -319,6 +319,7 @@ these.
 | `requires` | method, class or `config_property` → `config_source` it needs a value from (realization, role `out`) |
 | `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
+| `overrides` | method → method it overrides or implements (see [Overriding](#overriding)) |
 | `maps` | `class` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization) |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 
@@ -359,6 +360,30 @@ kind, of a method that is neither a constructor, `private`, `static` nor
 `final`, in a class that is not `final`). Without the attribute, the call
 reaches exactly the linked method. Where a call is made several times in a
 method, `dispatch` is set if any of them is virtual.
+
+### Overriding
+
+An `overrides` link says that a method overrides or implements another
+one: at run time, a call of the `to` method marked `dispatch: true` may
+reach the `from` method instead. Links lead only to the **nearest**
+methods: the first declaration in the chain of super classes, and the
+most specific declarations in the super interfaces (those not declared
+again in a more specific interface). Methods further up are reached by
+following `overrides` links on.
+
+For Java, a method overrides a method of a super type with the same name
+and descriptor that is neither `private` nor `static`, if it is `public`
+or `protected`, or package-private in the same package. Constructors,
+static initializers and static methods override nothing.
+
+A class may implement an interface method with a method it inherits from
+a super class that does not implement the interface itself, as in `class
+Product extends LabelBase implements Labeled`. Then the link leads from
+the inherited method (`LabelBase.label()`) to the interface method
+(`Labeled.label()`) and carries the attribute `via`: the keys of the
+classes through which it implements it (here `Product`), sorted. A call
+of the interface method reaches the inherited one only on objects of
+these classes and their subclasses.
 
 ## Interaction concepts and contracts
 
