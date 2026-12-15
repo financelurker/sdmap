@@ -7,43 +7,33 @@ defmodule SdmWebmapTest do
   alias SdmSdk.{Element, Link}
 
   defp input(name \\ "Demo <app>") do
-    artifact = %{Element.new("artifact", "s", "artifact", name: "app 1.0") | visibility: "public"}
+    artifact = Element.new("artifact", "s", "artifact", name: "app 1.0")
 
-    lib = %{
+    lib =
       Element.new("library", "s", "pkg:maven/g/a@1", parent: artifact.id, layers: ["libraries"])
-      | visibility: "public"
-    }
 
-    pkg = %{
-      Element.new("package", "s", "com.x", parent: artifact.id, layers: ["java"])
-      | visibility: "public"
-    }
+    pkg = Element.new("package", "s", "com.x", parent: artifact.id, layers: ["java"])
 
-    cls = %{
+    cls =
       Element.new("class", "s", "com.x.A",
         name: "A",
         parent: pkg.id,
         layers: ["java"],
         attributes: %{"kind" => "class", "strings" => ["hidden"]}
       )
-      | visibility: "public"
-    }
 
-    m = %{
+    m =
       Element.new("method", "s", "com.x.A#run()V",
         name: "run()",
         parent: cls.id,
         layers: ["java"]
       )
-      | visibility: "public"
-    }
 
     %SdmSdk.Output.Input{
       name: name,
       sources: [%{id: "s", type: "jar", mode: :pinned, snapshot: String.duplicate("a", 64)}],
       elements: Enum.sort_by([artifact, lib, pkg, cls, m], & &1.id),
-      links: [Link.new("references", m.id, cls.id)],
-      visibility_levels: ["public"]
+      links: [Link.new("references", m.id, cls.id)]
     }
   end
 

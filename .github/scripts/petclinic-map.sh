@@ -22,15 +22,14 @@ cat > "$WORK/sdm.json" <<'JSON'
   "config_version": "0.1.0",
   "name": "Spring PetClinic",
   "snapshot": "sdm/snapshot",
-  "visibility": {"levels": ["public", "internal", "confidential"], "default": "confidential"},
   "sources": [
-    {"id": "petclinic", "type": "jar", "mode": "refreshed", "visibility": "internal", "options": {"path": "app.jar"}}
+    {"id": "petclinic", "type": "jar", "mode": "refreshed", "options": {"path": "app.jar"}}
   ],
   "analyzers": [{"type": "jar"}, {"type": "spring"}],
   "outputs": [
-    {"type": "webmap", "path": "sdm/map", "max_visibility": "internal"},
-    {"type": "mermaid", "path": "sdm/mermaid", "max_visibility": "internal"},
-    {"type": "json", "path": "sdm/json", "max_visibility": "internal"}
+    {"type": "webmap", "path": "sdm/map"},
+    {"type": "mermaid", "path": "sdm/mermaid"},
+    {"type": "json", "path": "sdm/json"}
   ]
 }
 JSON

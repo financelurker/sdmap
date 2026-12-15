@@ -4,27 +4,13 @@
   "title": "SDM project configuration",
   "description": "What SDM acquires, how it builds the map and which outputs it renders. Spec version 0.1.0.",
   "type": "object",
-  "required": ["config_version", "name", "snapshot", "visibility", "sources", "outputs"],
+  "required": ["config_version", "name", "snapshot", "sources", "outputs"],
   "additionalProperties": false,
   "properties": {
     "config_version": {"const": "0.1.0"},
     "name": {"type": "string", "minLength": 1},
     "snapshot": {"$ref": "#/$defs/relative_path"},
     "cache": {"$ref": "#/$defs/relative_path"},
-    "visibility": {
-      "type": "object",
-      "required": ["levels", "default"],
-      "additionalProperties": false,
-      "properties": {
-        "levels": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {"$ref": "#/$defs/name"}
-        },
-        "default": {"$ref": "#/$defs/name"}
-      }
-    },
     "sources": {
       "type": "array",
       "items": {"$ref": "#/$defs/source"}
@@ -59,7 +45,6 @@
         "type": {"$ref": "#/$defs/name"},
         "mode": {"enum": ["frozen", "pinned", "refreshed"]},
         "revision": {"type": "string", "minLength": 1},
-        "visibility": {"$ref": "#/$defs/name"},
         "options": {"$ref": "#/$defs/options"}
       },
       "if": {"properties": {"mode": {"const": "pinned"}}},
@@ -102,12 +87,11 @@
     },
     "output": {
       "type": "object",
-      "required": ["type", "path", "max_visibility"],
+      "required": ["type", "path"],
       "additionalProperties": false,
       "properties": {
         "type": {"$ref": "#/$defs/name"},
         "path": {"$ref": "#/$defs/relative_path"},
-        "max_visibility": {"$ref": "#/$defs/name"},
         "options": {"$ref": "#/$defs/options"}
       }
     }

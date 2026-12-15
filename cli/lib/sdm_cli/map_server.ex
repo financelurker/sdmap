@@ -37,7 +37,6 @@ defmodule SdmCli.MapServer do
   require Logger
 
   alias SdmCore.{Config, MapServer}
-  alias SdmCore.Query.Index
 
   @protocol "SDM1"
   @unsupported 125
@@ -418,7 +417,7 @@ defmodule SdmCli.MapServer do
     case SdmCli.parse_for_server(argv) do
       {:query, query} ->
         query = %{query | config: context.config_path}
-        SdmCli.Query.execute(query, fn _path, max -> served(context.server, max) end)
+        SdmCli.Query.execute(query, fn _path -> served(context.server) end)
 
       {:diagram, entry, opts} ->
         case MapServer.current(context.server) do
@@ -434,17 +433,13 @@ defmodule SdmCli.MapServer do
     end
   end
 
-  defp served(server, max) do
-    with {:ok, %{map: loaded, stale: stale}} <- MapServer.current(server),
-         {:ok, level} <- SdmCli.Query.max_visibility(max, loaded.config.levels) do
-      rank = Enum.find_index(loaded.config.levels, &(&1 == level))
-
+  defp served(server) do
+    with {:ok, %{map: loaded, stale: stale}} <- MapServer.current(server) do
       {:ok,
        %{
          map: loaded.map,
-         elements: Index.at(loaded.index, rank),
+         elements: loaded.index,
          links: [],
-         level: level,
          stale: stale,
          done: fn -> :ok end
        }}

@@ -31,18 +31,12 @@ defmodule SdmCore.Build do
      failing or crashing analyzer, or an invalid contribution, is reported
      and left out; the build goes on. Analyzers that require it are
      skipped.
-  4. Each element gets the visibility level of its source, or the level the
-     analyzer set on it if that is more restrictive. A level the
-     configuration does not know counts as its most restrictive level.
 
-     Steps 2 to 4 are skipped if the map cache (`SdmCore.MapCache`) has
+     Steps 2 and 3 are skipped if the map cache (`SdmCore.MapCache`) has
      their result for the same snapshot, configuration and code; otherwise
      their result is put into the cache. Either way the map is the same.
-  5. The map is checked against the specification.
-  6. Each output gets the map filtered to its `max_visibility`: an element
-     is rendered if its level is not more restrictive, its parent is
-     rendered and, if it represents others, all of them are rendered; a
-     link if both ends are. It also gets the views (see `views/3`).
+  4. The map is checked against the specification.
+  5. Each output gets the whole map and the views (see `views/3`).
      `SdmCore.Writer` writes the files.
   """
 
@@ -58,23 +52,15 @@ defmodule SdmCore.Build do
   @type report :: %{map: map(), diagnostics: [Diagnostic.t()], outputs: [Path.t()]}
 
   @typedoc """
-  The map without outputs: the map document, its elements and links (with
-  their visibility), the rank of each element (see `ranks/3`) and the
-  diagnostics of the analyzers.
+  The map without outputs: the map document, its elements and links, and
+  the diagnostics of the analyzers.
   """
   @type built :: %{
           map: map(),
           elements: [Element.t()],
           links: [Link.t()],
-          ranks: ranks(),
           diagnostics: [Diagnostic.t()]
         }
-
-  @typedoc """
-  For each element id, the position in the configured levels of the least
-  restrictive level at which `filter/4` shows the element.
-  """
-  @type ranks :: %{String.t() => non_neg_integer()}
 
   @doc """
   Runs the build. Option `cache: false` analyzes the snapshot even if the
@@ -98,7 +84,7 @@ defmodule SdmCore.Build do
   end
 
   @doc """
-  Steps 1 to 5 of the build: the map, without rendering any output. For
+  Steps 1 to 4 of the build: the map, without rendering any output. For
   callers that need the map itself, such as a command that writes a single
   diagram; the result is the same as in `run/3`. Takes the option `cache`
   as `run/3` does, and also `cache: :only`: then the map comes only from
@@ -131,7 +117,6 @@ defmodule SdmCore.Build do
          map: map,
          elements: elements,
          links: links,
-         ranks: analysis.ranks,
          diagnostics: diagnostics
        }}
     end
@@ -236,12 +221,9 @@ defmodule SdmCore.Build do
     {elements, links, analyzers, diagnostics} = analyze(config, plugins, sources, read)
     Logger.info("analyzed the snapshot in #{System.monotonic_time(:millisecond) - started} ms")
 
-    elements = assign_visibility(elements, config)
-
     %{
       elements: elements,
       links: links,
-      ranks: timed("ranks", fn -> ranks(elements, links, config.levels) end),
       analyzers: analyzers,
       diagnostics: diagnostics
     }
@@ -663,29 +645,6 @@ defmodule SdmCore.Build do
 
   ## Map
 
-  # The source's level, or the element's own level if an analyzer set a more
-  # restrictive one. A level the configuration does not know counts as its
-  # most restrictive level.
-  defp assign_visibility(elements, config) do
-    strictest = List.last(config.levels)
-    levels = Map.new(config.sources, &{&1.source.id, &1.visibility})
-    rank = config.levels |> Enum.with_index() |> Map.new()
-
-    Enum.map(elements, fn e ->
-      source_level = Map.get(levels, e.source, strictest)
-
-      own =
-        if is_nil(e.visibility) or Map.has_key?(rank, e.visibility),
-          do: e.visibility,
-          else: strictest
-
-      level =
-        if own && rank[own] > rank[source_level], do: own, else: source_level
-
-      %{e | visibility: level}
-    end)
-  end
-
   defp map_document(config, manifest, analyzers, elements, links) do
     config
     |> head(manifest)
@@ -746,7 +705,6 @@ defmodule SdmCore.Build do
       for output <- config.outputs do
         module = Map.fetch!(plugins.outputs, output.type)
         loc = %{"output" => output.type, "pointer" => output.pointer}
-        {visible, visible_links} = visible(built, config.levels, output.max_visibility)
 
         input = %SdmSdk.Output.Input{
           name: config.name,
@@ -763,10 +721,9 @@ defmodule SdmCore.Build do
             for a <- map["analyzers"] do
               %{type: a["type"], version: a["version"], status: status(a["status"])}
             end,
-          elements: visible,
-          links: visible_links,
-          visibility_levels: config.levels,
-          views: views(config.views, visible, visible_links)
+          elements: built.elements,
+          links: built.links,
+          views: views(config.views, built.elements, built.links)
         }
 
         with {:ok, files} <- call_output(module, input, output.options, loc),
@@ -862,115 +819,6 @@ defmodule SdmCore.Build do
       end
 
     empty ++ unknown
-  end
-
-  @doc """
-  The rank of each element: the position, in `levels`, of the least
-  restrictive level at which `filter/4` shows it. Filtering is monotonic (a
-  less restrictive level shows a superset), so an element is shown at
-  every level from its rank on; this raises if that does not hold, which
-  would be a bug.
-  """
-  @spec ranks([Element.t()], [Link.t()], [String.t()]) :: ranks()
-  def ranks(elements, links, levels) do
-    {ranks, _previous} =
-      levels
-      |> Enum.with_index()
-      |> Enum.reduce({%{}, MapSet.new()}, fn {level, rank}, {ranks, previous} ->
-        {shown, _} = filter(elements, links, levels, level)
-        ids = MapSet.new(shown, & &1.id)
-
-        unless MapSet.subset?(previous, ids),
-          do:
-            raise("internal error: level #{level} hides elements a less restrictive level shows")
-
-        {Enum.reduce(shown, ranks, &Map.put_new(&2, &1.id, rank)), ids}
-      end)
-
-    # Shown at no level: never visible.
-    Enum.reduce(elements, ranks, &Map.put_new(&2, &1.id, length(levels)))
-  end
-
-  @doc """
-  What `filter/4` gives for level `max`, from the ranks of the built map
-  instead of walking it again.
-  """
-  @spec visible(
-          built() | %{elements: [Element.t()], links: [Link.t()], ranks: ranks()},
-          [String.t()],
-          String.t()
-        ) ::
-          {[Element.t()], [Link.t()]}
-  def visible(%{elements: elements, links: links, ranks: ranks}, levels, max) do
-    limit = Enum.find_index(levels, &(&1 == max)) || raise ArgumentError, "unknown level #{max}"
-    shown = Enum.filter(elements, &(Map.fetch!(ranks, &1.id) <= limit))
-    ids = MapSet.new(shown, & &1.id)
-    {shown, Enum.filter(links, &(MapSet.member?(ids, &1.from) and MapSet.member?(ids, &1.to)))}
-  end
-
-  @doc """
-  The elements up to visibility level `max` whose parents are visible, and
-  that, if they represent others, represent only visible elements, and the
-  links between them: what an output with that `max_visibility` gets.
-  `levels` are the configured levels, from the least to the most
-  restrictive.
-  """
-  @spec filter([Element.t()], [Link.t()], [String.t()], String.t()) :: {[Element.t()], [Link.t()]}
-  def filter(elements, links, levels, max) do
-    rank = levels |> Enum.with_index() |> Map.new()
-    limit = Map.fetch!(rank, max)
-    by_id = Map.new(elements, &{&1.id, &1})
-
-    walk = fn memo ->
-      Enum.reduce(elements, memo, fn e, memo ->
-        visible?(e.id, by_id, rank, limit, memo) |> elem(1)
-      end)
-    end
-
-    represents = for %Link{type: "represents"} = l <- links, do: {l.from, l.to}
-    visible_ids = hide_representers(walk, represents, %{})
-
-    visible = Enum.filter(elements, &Map.fetch!(visible_ids, &1.id))
-    ids = MapSet.new(visible, & &1.id)
-    {visible, Enum.filter(links, &(MapSet.member?(ids, &1.from) and MapSet.member?(ids, &1.to)))}
-  end
-
-  # An element that represents others is visible only if they all are. A
-  # walk with such representers hidden also hides their children; since
-  # representers can be represented in turn (a chain), walk again until no
-  # more representers are hidden. Each round hides at least one more, and
-  # the map's rules forbid circles, so this ends.
-  defp hide_representers(walk, represents, hidden) do
-    visible_ids = walk.(hidden)
-
-    more =
-      for {from, to} <- represents,
-          visible_ids[from] and not visible_ids[to],
-          into: %{},
-          do: {from, false}
-
-    if more == %{},
-      do: visible_ids,
-      else: hide_representers(walk, represents, Map.merge(hidden, more))
-  end
-
-  defp visible?(nil, _by_id, _rank, _limit, memo), do: {true, memo}
-
-  defp visible?(id, by_id, rank, limit, memo) do
-    case Map.fetch(memo, id) do
-      {:ok, v} ->
-        {v, memo}
-
-      :error ->
-        e = Map.fetch!(by_id, id)
-        own = Map.get(rank, e.visibility, :infinity) <= limit
-
-        {parent, memo} =
-          if own, do: visible?(e.parent, by_id, rank, limit, memo), else: {false, memo}
-
-        v = own and parent
-        {v, Map.put(memo, id, v)}
-    end
   end
 
   defp call_output(module, input, options, loc) do

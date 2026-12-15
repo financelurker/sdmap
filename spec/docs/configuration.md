@@ -14,23 +14,18 @@ must not start with `/` or contain `..` segments.
   "config_version": "0.1.0",
   "name": "Spring PetClinic",
   "snapshot": "sdm/snapshot",
-  "visibility": {
-    "levels": ["public", "internal", "confidential"],
-    "default": "confidential"
-  },
   "sources": [
     {
       "id": "petclinic",
       "type": "jar",
       "mode": "pinned",
       "revision": "sha256:…",
-      "visibility": "internal",
       "options": {"path": "target/spring-petclinic.jar"}
     }
   ],
   "analyzers": [{"type": "spring", "options": {"max_entries": 50000}}],
   "outputs": [
-    {"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}
+    {"type": "webmap", "path": "sdm/map"}
   ],
   "views": [
     {"name": "augmented", "abstractions": "all"},
@@ -43,12 +38,10 @@ must not start with `/` or contain `..` segments.
 |---|---|
 | `name` | The name of the map |
 | `snapshot` | The snapshot directory |
-| `cache` | Optional: the directory of the map cache, default `sdm/cache`. Implementations MAY keep what the analysis of a snapshot found there and reuse it while the snapshot, the configuration and the implementation are the same; the result MUST be the same as without it. The cache holds unfiltered content and is as confidential as the snapshot. |
-| `visibility.levels` | Visibility levels, from least to most restrictive |
-| `visibility.default` | The level of elements whose source sets none |
-| `sources` | What to acquire. `type` selects the connector, `options` are passed to it. `revision` is required in mode `pinned`. `visibility` is the level of the source's elements. |
+| `cache` | Optional: the directory of the map cache, default `sdm/cache`. Implementations MAY keep what the analysis of a snapshot found there and reuse it while the snapshot, the configuration and the implementation are the same; the result MUST be the same as without it. The cache holds what the snapshot holds and needs the same care. |
+| `sources` | What to acquire. `type` selects the connector, `options` are passed to it. `revision` is required in mode `pinned`. |
 | `analyzers` | Optional. Analyzers start on their own when they apply to the input; an entry here makes an analyzer run in any case and passes it `options`. `"enabled": false` excludes an analyzer; the map then records it as `excluded`. |
-| `outputs` | What to render, where, and up to which visibility level |
+| `outputs` | What to render and where |
 | `views` | Optional: the [views](#views) that outputs offer |
 
 The meaning of `options` is defined by each plugin.
@@ -56,7 +49,6 @@ The meaning of `options` is defined by each plugin.
 Besides the schema, a configuration follows these rules:
 
 - source ids, analyzer types, output paths and view names are unique;
-- every visibility level named is one of `visibility.levels`;
 - output paths, the snapshot path and the cache path do not contain each
   other.
 

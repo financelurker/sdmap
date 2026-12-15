@@ -17,9 +17,7 @@ defmodule SdmUml do
 
   Everything here is a pure function of the elements and links it is
   given: the same map gives the same diagrams and the same text, whatever
-  the order of its elements and links. Callers pass the map as it is after
-  filtering by visibility, so the diagrams contain nothing an output may
-  not show.
+  the order of its elements and links.
   """
 
   @doc "The nested UML diagrams of a map's elements and links. See `SdmUml.Build.build/3`."

@@ -23,7 +23,7 @@ defmodule SdmCoreTest do
     assert File.read!(Snapshot.blob_path(Path.join(dir, "snapshot"), z["sha256"])) == ""
   end
 
-  test "build renders each output filtered by visibility", %{tmp_dir: dir} do
+  test "build renders every output with the whole map", %{tmp_dir: dir} do
     config = write_config(dir)
     {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
     assert {:ok, report} = SdmCore.build(config, plugins())
@@ -33,14 +33,14 @@ defmodule SdmCoreTest do
 
     assert length(report.map["elements"]) == 2 + 3 + 3
 
-    public = File.read!(Path.join(dir, "out/public/elements.txt"))
-    internal = File.read!(Path.join(dir, "out/internal/elements.txt"))
-    refute public =~ "p.Q"
-    assert public =~ "class x.Y public"
-    assert internal =~ "class p.Q internal"
-    assert internal =~ "method p.Q#run()V internal"
-    assert File.read!(Path.join(dir, "out/public/sub/links.txt")) =~ "references"
-    assert File.exists?(Path.join(dir, "out/public/.sdm-output"))
+    one = File.read!(Path.join(dir, "out/one/elements.txt"))
+    assert one =~ "class x.Y\n"
+    assert one =~ "class p.Q\n"
+    assert one =~ "method p.Q#run()V\n"
+    assert File.read!(Path.join(dir, "out/two/elements.txt")) == one
+    assert File.read!(Path.join(dir, "out/one/sub/links.txt")) =~ "references"
+    assert File.exists?(Path.join(dir, "out/one/.sdm-output"))
+    assert File.exists?(Path.join(dir, "out/two/extra.txt"))
   end
 
   test "outputs get the default views, or the configured ones; empty views are warned", %{
@@ -49,7 +49,7 @@ defmodule SdmCoreTest do
     config = write_config(dir)
     {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
     assert {:ok, report} = SdmCore.build(config, plugins())
-    assert File.read!(Path.join(dir, "out/public/views.txt")) == "code java \n"
+    assert File.read!(Path.join(dir, "out/one/views.txt")) == "code java \n"
     refute Enum.any?(report.diagnostics, &(&1.code == :empty_view))
 
     views = [
@@ -61,7 +61,7 @@ defmodule SdmCoreTest do
     config = write_config(dir, %{"views" => views})
     assert {:ok, report} = SdmCore.build(config, plugins())
 
-    assert File.read!(Path.join(dir, "out/public/views.txt")) ==
+    assert File.read!(Path.join(dir, "out/one/views.txt")) ==
              "spring java,spring spring\nall java \nnone nothing \n"
 
     assert [warning] = Enum.filter(report.diagnostics, &(&1.code == :empty_view))
@@ -70,37 +70,6 @@ defmodule SdmCoreTest do
 
     assert [unknown] = Enum.filter(report.diagnostics, &(&1.code == :unknown_abstraction))
     assert unknown.location["pointer"] == "/views/0/abstractions"
-  end
-
-  test "an element keeps a level of its own if it is more restrictive than its source's", %{
-    tmp_dir: dir
-  } do
-    config =
-      write_config(dir, %{
-        "analyzers" => [
-          %{
-            "type" => "leveled",
-            "options" => %{"levels" => [nil, "public", "confidential", "secret"]}
-          }
-        ]
-      })
-
-    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
-    assert {:ok, report} = SdmCore.build(config, plugins())
-
-    levels = Map.new(report.map["elements"], &{{&1["source"], &1["key"]}, &1["visibility"]})
-
-    # Source b is public, source a internal; "secret" is not a known level.
-    assert levels == %{
-             {"b", "lv.none"} => "public",
-             {"b", "lv.public"} => "public",
-             {"b", "lv.confidential"} => "confidential",
-             {"b", "lv.secret"} => "confidential",
-             {"a", "lv.none"} => "internal",
-             {"a", "lv.public"} => "internal",
-             {"a", "lv.confidential"} => "confidential",
-             {"a", "lv.secret"} => "confidential"
-           }
   end
 
   test "building twice gives byte-identical outputs, and so does a re-acquire at another time", %{
@@ -155,7 +124,7 @@ defmodule SdmCoreTest do
              &(&1.code == :analyzer_crashed and &1.location["analyzer"] == "crashing")
            )
 
-    assert File.exists?(Path.join(dir, "out/public/elements.txt"))
+    assert File.exists?(Path.join(dir, "out/one/elements.txt"))
   end
 
   test "later analyzers add layers and new attributes to existing elements", %{tmp_dir: dir} do
@@ -212,8 +181,7 @@ defmodule SdmCoreTest do
         "analyzers" => [
           %{"type" => "crashing"},
           %{"type" => "dependent"},
-          %{"type" => "fake", "enabled" => false},
-          %{"type" => "leveled", "options" => %{"levels" => []}}
+          %{"type" => "fake", "enabled" => false}
         ]
       })
 
@@ -228,8 +196,7 @@ defmodule SdmCoreTest do
              %{"type" => "crashing", "version" => version, "status" => "failed"},
              %{"type" => "dependent", "version" => version, "status" => "skipped"},
              %{"type" => "enricher", "version" => version, "status" => "not_applicable"},
-             %{"type" => "fake", "version" => version, "status" => "excluded"},
-             %{"type" => "leveled", "version" => version, "status" => "ran"}
+             %{"type" => "fake", "version" => version, "status" => "excluded"}
            ]
 
     assert Enum.any?(
@@ -237,7 +204,7 @@ defmodule SdmCoreTest do
              &(&1.message =~ "requires the analyzers fake, which did not run")
            )
 
-    refute File.read!(Path.join(dir, "out/internal/elements.txt")) =~ "class"
+    refute File.read!(Path.join(dir, "out/two/elements.txt")) =~ "class"
   end
 
   test "an analyzer that is not listed runs when it applies, after what it requires", %{
@@ -378,7 +345,7 @@ defmodule SdmCoreTest do
           %{"id" => "a", "type" => "nope", "mode" => "refreshed"},
           %{"id" => "b", "type" => "fake", "mode" => "refreshed"}
         ],
-        "outputs" => [%{"type" => "html", "path" => "out", "max_visibility" => "public"}]
+        "outputs" => [%{"type" => "html", "path" => "out"}]
       })
 
     assert {:error, errors} = SdmCore.acquire(config, plugins())
@@ -404,12 +371,42 @@ defmodule SdmCoreTest do
              SdmCore.build(Path.join(dir, "missing.json"), plugins())
   end
 
+  test "a configuration with visibility levels names the members to delete", %{tmp_dir: dir} do
+    config =
+      write_config(dir, %{
+        "visibility" => %{"levels" => ["public"], "default" => "public"},
+        "sources" => [
+          %{
+            "id" => "a",
+            "type" => "fake",
+            "mode" => "refreshed",
+            "visibility" => "public",
+            "options" => %{"items" => %{}}
+          }
+        ],
+        "outputs" => [%{"type" => "lines", "path" => "out", "max_visibility" => "public"}],
+        "extra" => true
+      })
+
+    assert {:error, errors} = SdmCore.build(config, plugins())
+
+    assert Enum.map(errors, &{&1.location["pointer"], &1.message}) == [
+             {"/extra", "/extra: is not an allowed member"},
+             {"/outputs/0/max_visibility",
+              "/outputs/0/max_visibility: SDM has no visibility levels any more; delete this member"},
+             {"/sources/0/visibility",
+              "/sources/0/visibility: SDM has no visibility levels any more; delete this member"},
+             {"/visibility",
+              "/visibility: SDM has no visibility levels any more; delete this member"}
+           ]
+  end
+
   test "outputs never replace a directory SDM did not create, nor write unsafe paths", %{
     tmp_dir: dir
   } do
     config =
       write_config(dir, %{
-        "outputs" => [%{"type" => "lines", "path" => "mine", "max_visibility" => "public"}]
+        "outputs" => [%{"type" => "lines", "path" => "mine"}]
       })
 
     File.mkdir_p!(Path.join(dir, "mine"))
@@ -425,7 +422,6 @@ defmodule SdmCoreTest do
           %{
             "type" => "lines",
             "path" => "out",
-            "max_visibility" => "public",
             "options" => %{"extra" => bad}
           }
         ]
@@ -444,9 +440,9 @@ defmodule SdmCoreTest do
     config = write_config(dir)
     {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
     {:ok, _} = SdmCore.build(config, plugins())
-    File.write!(Path.join(dir, "out/public/stale.txt"), "old")
+    File.write!(Path.join(dir, "out/one/stale.txt"), "old")
     {:ok, _} = SdmCore.build(config, plugins())
-    refute File.exists?(Path.join(dir, "out/public/stale.txt"))
+    refute File.exists?(Path.join(dir, "out/one/stale.txt"))
   end
 
   test "acquire prunes blobs that nothing references", %{tmp_dir: dir} do

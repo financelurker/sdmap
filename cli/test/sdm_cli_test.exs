@@ -19,7 +19,6 @@ defmodule SdmCliTest do
         "id" => "app",
         "type" => "jar",
         "mode" => mode,
-        "visibility" => "internal",
         "options" => %{"path" => "app.jar"}
       }
       |> then(&if(revision, do: Map.put(&1, "revision", revision), else: &1))
@@ -28,16 +27,12 @@ defmodule SdmCliTest do
       "config_version" => "0.1.0",
       "name" => "Sample app",
       "snapshot" => "sdm/snapshot",
-      "visibility" => %{
-        "levels" => ["public", "internal", "confidential"],
-        "default" => "confidential"
-      },
       "sources" => [source],
       "analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}],
       "outputs" => [
-        %{"type" => "webmap", "path" => "sdm/map", "max_visibility" => "internal"},
-        %{"type" => "mermaid", "path" => "sdm/mermaid", "max_visibility" => "internal"},
-        %{"type" => "json", "path" => "sdm/json", "max_visibility" => "internal"}
+        %{"type" => "webmap", "path" => "sdm/map"},
+        %{"type" => "mermaid", "path" => "sdm/mermaid"},
+        %{"type" => "json", "path" => "sdm/json"}
       ]
     }
 
@@ -137,7 +132,6 @@ defmodule SdmCliTest do
             "id" => "lib",
             "type" => "jar",
             "mode" => "refreshed",
-            "visibility" => "public",
             "options" => %{"path" => "greeting-lib.jar"}
           }
         ],
@@ -157,14 +151,12 @@ defmodule SdmCliTest do
             "id" => "app",
             "type" => "jar",
             "mode" => "refreshed",
-            "visibility" => "public",
             "options" => %{"path" => "app.jar"}
           },
           %{
             "id" => "greeting",
             "type" => "sdm_map",
             "mode" => "refreshed",
-            "visibility" => "internal",
             "options" => %{"path" => "../module/sdm/json", "include" => "bundle"}
           }
         ],
@@ -193,7 +185,6 @@ defmodule SdmCliTest do
     assert Enum.any?(bundled, &(&1["parent"] == library["id"]))
 
     for e <- bundled do
-      assert e["visibility"] == "internal"
       assert %{"map" => "Greeting lib", "id" => _} = e["attributes"]["origin"]
     end
   end
@@ -203,13 +194,9 @@ defmodule SdmCliTest do
       "config_version" => "0.1.0",
       "name" => name,
       "snapshot" => "sdm/snapshot",
-      "visibility" => %{
-        "levels" => ["public", "internal", "confidential"],
-        "default" => "confidential"
-      },
       "sources" => sources,
       "analyzers" => analyzers,
-      "outputs" => [%{"type" => "json", "path" => "sdm/json", "max_visibility" => "internal"}]
+      "outputs" => [%{"type" => "json", "path" => "sdm/json"}]
     }
   end
 
@@ -253,9 +240,7 @@ defmodule SdmCliTest do
         "sequence",
         "GET /api/ping",
         "--config",
-        config,
-        "--max-visibility",
-        "internal"
+        config
       ])
 
     # Without the JAR in the snapshot, only the cache can give the same map.
@@ -269,9 +254,7 @@ defmodule SdmCliTest do
                "sequence",
                "GET /api/ping",
                "--config",
-               config,
-               "--max-visibility",
-               "internal"
+               config
              ])
 
     assert {1, _, err} = run(["build", "--config", config, "--no-cache"])
@@ -335,8 +318,8 @@ defmodule SdmCliTest do
     assert err =~ "[no_map]"
     {0, _, _} = run(["build", "--config", config])
 
-    # The source is internal; by default only public elements are shown.
-    assert {0, "", ""} = run(["query", "entries", "--config", config])
+    assert {0, out, ""} = run(["query", "entries", "--config", config])
+    assert out =~ "GET /owners/{id}"
 
     # Queries never read the snapshot.
     File.rm_rf!(Path.join(dir, "sdm/snapshot/blobs"))
@@ -344,7 +327,7 @@ defmodule SdmCliTest do
     actual =
       Enum.map_join(@queries, "\n", fn args ->
         assert {0, out, ""} =
-                 run(["query" | args] ++ ["--max-visibility", "internal", "--config", config])
+                 run(["query" | args] ++ ["--config", config])
 
         "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
       end)
@@ -364,7 +347,7 @@ defmodule SdmCliTest do
   } do
     config = setup_project(dir)
     {0, _, _} = run(["run", "--config", config])
-    q = &run(["query" | &1] ++ ["--max-visibility", "internal", "--config", config])
+    q = &run(["query" | &1] ++ ["--config", config])
 
     assert {2, _, err} = run(["query"])
     assert err =~ "query needs one of: find, show, links, entries, chain"
@@ -382,9 +365,9 @@ defmodule SdmCliTest do
     assert err =~ "--format must be one of text, json"
 
     assert {2, _, err} =
-             run(["query", "entries", "--max-visibility", "secret", "--config", config])
+             run(["query", "entries", "--max-visibility", "internal", "--config", config])
 
-    assert err =~ "--max-visibility must be one of"
+    assert err =~ "unknown or invalid option --max-visibility"
 
     assert {2, "", err} = q.(["show", "nothing like this"])
     assert err =~ "[unknown_element]"
@@ -462,28 +445,24 @@ defmodule SdmCliTest do
     config = setup_project(dir)
     assert {0, _, ""} = run(["acquire", "--config", config])
 
-    # The sample app's source is "internal"; the default shows only "public".
     args = ["diagram", "sequence", "GET /owners/{id}", "--config", config]
-    assert {2, "", err} = run(args)
-    assert err =~ ~s(no entry point and no method "GET /owners/{id}")
-    assert err =~ "the map has no entry points"
 
-    assert {0, shallow, ""} = run(args ++ ["--max-visibility", "internal"])
+    assert {0, shallow, ""} = run(args)
     assert shallow =~ "sequenceDiagram\n"
     assert shallow =~ "  p1->>p2: welcome#40;long#41;\n"
     refute shallow =~ "findById"
 
-    assert {0, deep, ""} = run(args ++ ["--max-visibility", "internal", "--depth", "2"])
+    assert {0, deep, ""} = run(args ++ ["--depth", "2"])
     assert deep =~ "  p2->>p3: findById#40;long#41;\n"
 
     # The same text as the mermaid output at that depth, and again on a second run.
-    assert {0, ^deep, ""} = run(args ++ ["--max-visibility", "internal", "--depth", "2"])
+    assert {0, ^deep, ""} = run(args ++ ["--depth", "2"])
 
     # A method by its key, called by "Caller".
     key = "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
 
     assert {0, out, ""} =
-             run(["diagram", "sequence", key, "--config", config, "--max-visibility", "internal"])
+             run(["diagram", "sequence", key, "--config", config])
 
     assert out =~ "participant p0 as Caller\n"
 
@@ -494,9 +473,7 @@ defmodule SdmCliTest do
                "sequence",
                "nope",
                "--config",
-               config,
-               "--max-visibility",
-               "internal"
+               config
              ])
 
     assert err =~ "entry points:\n  CleanupJob.run\n  GET /api/owners\n"
@@ -516,8 +493,8 @@ defmodule SdmCliTest do
       assert err =~ "error: ", inspect(bad)
     end
 
-    assert {2, "", err} = run(args ++ ["--max-visibility", "secret"])
-    assert err =~ "--max-visibility must be one of public, internal, confidential"
+    assert {2, "", err} = run(args ++ ["--max-visibility", "internal"])
+    assert err =~ "unknown or invalid option --max-visibility"
 
     # No outputs are written.
     refute File.exists?(Path.join(dir, "sdm/map"))
@@ -631,12 +608,12 @@ defmodule SdmCliTest do
     {0, _, _} = run(["build", "--config", config])
 
     asked =
-      for(args <- @queries, do: ["query" | args] ++ ["--max-visibility", "internal"]) ++
+      for(args <- @queries, do: ["query" | args]) ++
         [
           ["query", "entries"],
-          ["query", "show", "nope", "--max-visibility", "internal"],
-          ["diagram", "sequence", "GET /owners/{id}", "--max-visibility", "internal"],
-          ["diagram", "sequence", "nope", "--max-visibility", "internal", "--depth", "3"]
+          ["query", "show", "nope"],
+          ["diagram", "sequence", "GET /owners/{id}"],
+          ["diagram", "sequence", "nope", "--depth", "3"]
         ]
 
     answers = fn -> for args <- asked, do: run(args ++ ["--config", config]) end
@@ -682,24 +659,27 @@ defmodule SdmCliTest do
       # A new name does not change the map, only its head: no stale answer.
       json = config |> File.read!() |> JSON.decode!() |> Map.put("name", "Renamed")
       File.write!(config, JSON.encode!(json))
-      entries = ["query", "entries", "--max-visibility", "internal", "--format", "json"]
+      entries = ["query", "entries", "--format", "json"]
       assert {0, out, ""} = run(entries ++ ["--config", config])
       assert out =~ ~s("map":"Renamed")
       assert out =~ ~s("results":[{)
 
       # After a change of the analysis, answers come from the loaded map,
-      # marked stale, until the new map is built.
-      json = put_in(json, ["sources", Access.at(0), "visibility"], "confidential")
+      # marked stale, until the new map is built: with the source renamed,
+      # its elements name the new source.
+      json = put_in(json, ["sources", Access.at(0), "id"], "main")
       File.write!(config, JSON.encode!(json))
 
       assert {0, out, err} = run(entries ++ ["--config", config])
       assert err =~ "[stale_map]"
       assert out =~ ~s("stale":true)
       assert out =~ ~s("results":[{)
+      assert out =~ ~s("source":"app")
 
-      {0, _, _} = run(["build", "--config", config])
+      {0, _, _} = run(["run", "--config", config])
       assert {0, out, ""} = wait_for_fresh(entries ++ ["--config", config])
-      assert out =~ ~s("results":[])
+      assert out =~ ~s("source":"main")
+      refute out =~ ~s("source":"app")
       refute out =~ "stale"
     after
       assert {0, "map server: stopping\n", ""} = run(["map-server", "stop", "--config", config])

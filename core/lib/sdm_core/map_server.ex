@@ -8,7 +8,7 @@ defmodule SdmCore.MapServer do
 
   The map comes only from the map cache (`SdmCore.MapCache`), as for
   `SdmCore.Build.map/3` with `cache: :only`. It is kept as one
-  `SdmCore.Query.Index` for all visibility levels, together with the head of
+  `SdmCore.Query.Index`, together with the head of
   the map document (name, sources, analyzers) and the diagnostics of the
   analysis. The first load happens in the background; questions asked
   meanwhile wait for it.
@@ -27,7 +27,7 @@ defmodule SdmCore.MapServer do
 
   The server holds no network connection; `SdmCli.MapServer` puts one in
   front of it. Answers from it are the same as without it: it only keeps
-  what `SdmCore.Build.map/3` and `SdmCore.Build.filter/4` would compute.
+  what `SdmCore.Build.map/3` would compute.
   """
 
   use GenServer, restart: :temporary
@@ -52,7 +52,7 @@ defmodule SdmCore.MapServer do
           links: non_neg_integer()
         }
 
-  @typedoc "What a question gets: the loaded map, at the rank of the level asked for, and whether it is stale."
+  @typedoc "What a question gets: the loaded map and whether it is stale."
   @type answer :: %{map: loaded(), stale: boolean()}
 
   ## API
@@ -329,7 +329,7 @@ defmodule SdmCore.MapServer do
     with {:ok, config} <- Config.load(path),
          {:ok, built} <- Build.map(config, plugins, cache: :only, code: code) do
       %{elements: elements, links: links} = built
-      index = Index.new(elements, links, &Map.fetch!(built.ranks, &1))
+      index = Index.new(elements, links)
       :ets.give_away(index.table, server, :index)
 
       loaded = %{

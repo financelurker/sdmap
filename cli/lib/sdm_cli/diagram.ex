@@ -17,22 +17,21 @@ defmodule SdmCli.Diagram do
   alias SdmUml.Sequence
 
   @typedoc """
-  Where the diagram gets its map from, at the `--max-visibility` level: the
+  Where the diagram gets its map from: the
   diagnostics of the analysis, whether the map is stale, the starts of an
   entry (`{:ok, starts}`, or an error message) and, for these starts and a
   depth, `{by_id, calls, crossings}` as `SdmUml.Sequence.mermaid/5` takes
   them; or why there is no map.
   """
   @type source ::
-          (String.t() | nil ->
-             {:ok,
-              %{
-                diagnostics: [SdmSdk.Diagnostic.t()],
-                stale: boolean(),
-                starts: (String.t() -> {:ok, [Sequence.entry()]} | {:error, String.t()}),
-                graph: ([Sequence.entry()], pos_integer() -> {map(), map(), map(), map()})
-              }}
-             | {:error, [SdmSdk.Diagnostic.t()] | {[SdmSdk.Diagnostic.t()], String.t()}})
+          (-> {:ok,
+               %{
+                 diagnostics: [SdmSdk.Diagnostic.t()],
+                 stale: boolean(),
+                 starts: (String.t() -> {:ok, [Sequence.entry()]} | {:error, String.t()}),
+                 graph: ([Sequence.entry()], pos_integer() -> {map(), map(), map(), map()})
+               }}
+              | {:error, [SdmSdk.Diagnostic.t()]})
 
   @uses ~w(requests publishes)
   @offers ~w(exposes listens)
@@ -43,10 +42,9 @@ defmodule SdmCli.Diagram do
     config_path = Keyword.get(opts, :config, "sdm.json")
     cache = [cache: not Keyword.get(opts, :no_cache, false)]
 
-    fn max_visibility ->
-      with {:ok, config, built} <- SdmCore.build_map(config_path, plugins, cache),
-           {:ok, max} <- level(max_visibility, config.levels, built.diagnostics) do
-        {elements, links} = SdmCore.Build.visible(built, config.levels, max)
+    fn ->
+      with {:ok, _config, built} <- SdmCore.build_map(config_path, plugins, cache) do
+        %{elements: elements, links: links} = built
 
         {:ok,
          %{
@@ -79,30 +77,26 @@ defmodule SdmCli.Diagram do
   """
   @spec served(SdmCore.MapServer.answer()) :: source()
   def served(%{map: loaded, stale: stale}) do
-    fn max_visibility ->
-      levels = loaded.config.levels
+    fn ->
+      index = loaded.index
+      entry_links = Index.entry_links(index)
+      ends = Index.elements(index, Enum.uniq(Enum.flat_map(entry_links, &[&1.from, &1.to])))
 
-      with {:ok, max} <- level(max_visibility, levels, loaded.diagnostics) do
-        index = Index.at(loaded.index, Enum.find_index(levels, &(&1 == max)))
-        entry_links = Index.entry_links(index)
-        ends = Index.elements(index, Enum.uniq(Enum.flat_map(entry_links, &[&1.from, &1.to])))
-
-        {:ok,
-         %{
-           diagnostics: loaded.diagnostics,
-           stale: stale,
-           starts: fn entry ->
-             sequence_starts(entry, Sequence.entry_points(ends, entry_links), fn query ->
-               ([Index.element(index, query)] ++ Index.refs(index, :key, query))
-               |> Enum.reject(&is_nil/1)
-               |> methods(query)
-               |> Enum.uniq_by(& &1.id)
-               |> Enum.sort_by(& &1.id)
-             end)
-           end,
-           graph: &reachable(index, &1, &2)
-         }}
-      end
+      {:ok,
+       %{
+         diagnostics: loaded.diagnostics,
+         stale: stale,
+         starts: fn entry ->
+           sequence_starts(entry, Sequence.entry_points(ends, entry_links), fn query ->
+             ([Index.element(index, query)] ++ Index.refs(index, :key, query))
+             |> Enum.reject(&is_nil/1)
+             |> methods(query)
+             |> Enum.uniq_by(& &1.id)
+             |> Enum.sort_by(& &1.id)
+           end)
+         end,
+         graph: &reachable(index, &1, &2)
+       }}
     end
   end
 
@@ -197,26 +191,15 @@ defmodule SdmCli.Diagram do
 
   defp synthetic?(element), do: "synthetic" in Map.get(element.attributes, "access", [])
 
-  # The diagnostics of the analysis come first, also before a wrong level.
-  defp level(max, levels, diagnostics) do
-    case SdmCli.Query.max_visibility(max, levels) do
-      {:ok, level} -> {:ok, level}
-      {:error, message} -> {:error, {diagnostics, message}}
-    end
-  end
-
   @doc """
   Writes the diagram of `entry` with the map from `source`. Returns the
   exit code, what goes to standard output and what goes to standard error.
   """
   @spec execute(String.t(), keyword(), source()) :: {non_neg_integer(), iodata(), iodata()}
   def execute(entry, opts, source) do
-    case source.(opts[:max_visibility]) do
+    case source.() do
       {:ok, found} ->
         draw(found, entry, Keyword.get(opts, :depth, 1))
-
-      {:error, {diagnostics, message}} ->
-        {2, [], [Enum.map(diagnostics, &[SdmCli.format(&1), "\n"]), "error: ", message, "\n"]}
 
       {:error, diagnostics} when is_list(diagnostics) ->
         {2, [], Enum.map(diagnostics, &[SdmCli.format(&1), "\n"])}
@@ -264,7 +247,7 @@ defmodule SdmCli.Diagram do
     shown = names |> Enum.take(10) |> Enum.map_join("\n", &("  " <> &1))
     more = if length(names) > 10, do: "\n  … #{length(names) - 10} more", else: ""
 
-    "no entry point and no method #{inspect(query)} in the map (within the visibility shown)" <>
+    "no entry point and no method #{inspect(query)} in the map" <>
       if(names == [],
         do: "; the map has no entry points",
         else: "; entry points:\n" <> shown <> more

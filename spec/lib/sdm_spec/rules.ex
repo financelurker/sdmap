@@ -47,8 +47,6 @@ defmodule SdmSpec.Rules do
 
     * Source `id`s, analyzer `type`s, output `path`s and view `name`s are
       unique.
-    * `visibility.default`, each source's `visibility` and each output's
-      `max_visibility` name one of `visibility.levels`.
     * No output path equals the snapshot path or contains it, and the
       snapshot path does not contain an output path.
     * The same holds between the `cache` path, if given, and the snapshot
@@ -108,25 +106,7 @@ defmodule SdmSpec.Rules do
   end
 
   defp errors(:config, doc) do
-    %{"visibility" => %{"levels" => levels}, "sources" => sources, "outputs" => outputs} = doc
-    level? = &(&1 in levels)
-
-    level_errors =
-      [{"/visibility/default", doc["visibility"]["default"]}] ++
-        for(
-          {s, i} <- Enum.with_index(sources),
-          Map.has_key?(s, "visibility"),
-          do: {"/sources/#{i}/visibility", s["visibility"]}
-        ) ++
-        for(
-          {o, i} <- Enum.with_index(outputs),
-          do: {"/outputs/#{i}/max_visibility", o["max_visibility"]}
-        )
-
-    level_errors =
-      for {path, level} <- level_errors,
-          not level?.(level),
-          do: {path, "must be one of the visibility levels"}
+    %{"sources" => sources, "outputs" => outputs} = doc
 
     cache = Map.get(doc, "cache")
 
@@ -145,7 +125,7 @@ defmodule SdmSpec.Rules do
     unique(sources, "/sources", "id") ++
       unique(Map.get(doc, "analyzers", []), "/analyzers", "type") ++
       unique(outputs, "/outputs", "path") ++
-      unique(Map.get(doc, "views", []), "/views", "name") ++ level_errors ++ path_errors
+      unique(Map.get(doc, "views", []), "/views", "name") ++ path_errors
   end
 
   defp contract_errors(elements) do

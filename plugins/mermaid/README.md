@@ -10,7 +10,7 @@ Output `mermaid`: writes the UML diagrams of the map (built by
 same diagrams the web map shows.
 
 ```json
-{"type": "mermaid", "path": "docs/uml", "max_visibility": "public"}
+{"type": "mermaid", "path": "docs/uml"}
 ```
 
 ## Files
@@ -63,7 +63,7 @@ left out.
 | `views` | The names of the views to draw, in this order; default all views of the map. A name the map has no view of is an error |
 
 ```json
-{"type": "mermaid", "path": "docs/uml", "max_visibility": "public", "options": {"sequence_depth": 3}}
+{"type": "mermaid", "path": "docs/uml", "options": {"sequence_depth": 3}}
 ```
 
 ## Untrusted names
@@ -71,8 +71,7 @@ left out.
 Names come from the analyzed software. Inside the Mermaid text they are
 written as entity codes, so no name can end a label, start a directive or
 add a `click` handler. In the Markdown headings every character that means
-something to Markdown or HTML is escaped. As with every output, the map is
-filtered to the output's `max_visibility` first.
+something to Markdown or HTML is escaped.
 
 ## License
 

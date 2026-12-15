@@ -12,8 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Visibility levels. The build no longer gives elements a level, filters
+  the map per output, or hides elements that represent hidden ones: every
+  output gets the whole map and the views. A configuration that still has
+  `visibility`, a source's `visibility` or an output's `max_visibility` is
+  rejected, and the error names each member to delete.
+- `SdmCore.Query.Index.new/3` became `new/2`, and `Index.at/2` is gone:
+  the index holds the whole map.
+
 ### Changed
 
+- The map cache file has format 4: its entry has no ranks any more, and
+  its key no longer depends on visibility. Caches of format 3 are replaced
+  on the next build.
 - `SdmCore.Query.chain/4` follows a call marked `dispatch: true` to every
   method that overrides the called one (following `overrides` links
   backwards, transitively, by key). Each step has the new field

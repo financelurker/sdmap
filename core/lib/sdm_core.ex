@@ -45,7 +45,7 @@ defmodule SdmCore do
   @doc """
   Loads the configuration at `config_path` and builds the map without
   writing any output (see `SdmCore.Build.map/3`), offline. Returns the
-  configuration too, for its visibility levels.
+  configuration too.
   """
   @spec build_map(Path.t(), [module()], keyword()) ::
           {:ok, Config.t(), Build.built()} | {:error, [SdmSdk.Diagnostic.t()]}

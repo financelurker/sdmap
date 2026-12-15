@@ -14,8 +14,7 @@ defmodule SdmMermaidTest do
       name: name,
       sources: [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}],
       elements: elements,
-      links: links,
-      visibility_levels: ["public"]
+      links: links
     }
   end
 

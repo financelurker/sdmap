@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Bundled elements no longer carry a visibility level, and the source's
+  `visibility` no longer exists.
+
 ### Added
 
 - Connector `sdm_map`: delivers the map of another project, named by a path

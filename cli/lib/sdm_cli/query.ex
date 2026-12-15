@@ -12,14 +12,11 @@ defmodule SdmCli.Query do
       sdm query entries [--type T]... [--limit N]
       sdm query chain ELEMENT [--depth N] [--limit N]
 
-  and for all of them `[--format text|json] [--max-visibility LEVEL]
-  [--config FILE]`.
+  and for all of them `[--format text|json] [--config FILE]`.
 
   The map comes only from the map cache, which `sdm build` and `sdm run`
   fill; without it, the query fails at once with `no_map` (exit code 2)
-  instead of analyzing, which can take minutes. The map is filtered to
-  `--max-visibility`, by default the least restrictive configured level,
-  as for `sdm diagram sequence`.
+  instead of analyzing, which can take minutes.
 
   `text` (the default) prints one line per element, with tab-separated
   columns, and a last line starting with `#` if the list was cut. Text
@@ -55,7 +52,6 @@ defmodule SdmCli.Query do
       format: :string,
       limit: :integer,
       type: [:string, :keep],
-      max_visibility: :string,
       direction: :string,
       depth: :integer
     ]
@@ -82,7 +78,6 @@ defmodule SdmCli.Query do
          limit: Keyword.get(opts, :limit, 50),
          depth: Keyword.get(opts, :depth, default_depth(command)),
          types: opts |> Keyword.get_values(:type) |> Enum.sort() |> Enum.uniq(),
-         max_visibility: opts[:max_visibility],
          config: Keyword.get(opts, :config, "sdm.json")
        }}
     end
@@ -133,21 +128,19 @@ defmodule SdmCli.Query do
   end
 
   @typedoc """
-  Where a query gets its map from: given the configuration path and the
-  `--max-visibility` option (or `nil`), the head of the map document
-  (name, sources), the elements and links at that level (either the
-  lists, or an index of the map as `elements` with `links` empty), the
-  level, whether the map is stale, and a function to call when the query
-  is done; or why there is none.
+  Where a query gets its map from: given the configuration path, the head
+  of the map document (name, sources), the elements and links (either the
+  lists, or an index of the map as `elements` with `links` empty), whether
+  the map is stale, and a function to call when the query is done; or why
+  there is none.
   """
   @type source ::
-          (Path.t(), String.t() | nil ->
+          (Path.t() ->
              {:ok,
               %{
                 map: map(),
                 elements: SdmCore.Query.map_data(),
                 links: [SdmSdk.Link.t()],
-                level: String.t(),
                 stale: boolean(),
                 done: (-> :ok)
               }}
@@ -167,23 +160,18 @@ defmodule SdmCli.Query do
   end
 
   @doc """
-  The map from the cache, read for this one query and filtered to the
-  visibility level. Building an index would cost more than one query
-  over the lists saves.
+  The map from the cache, read for this one query. Building an index
+  would cost more than one query over the lists saves.
   """
   @spec direct([module()]) :: source()
   def direct(plugins) do
-    fn config_path, max_visibility ->
-      with {:ok, config, built} <- SdmCore.build_map(config_path, plugins, cache: :only),
-           {:ok, max} <- max_visibility(max_visibility, config.levels) do
-        {elements, links} = SdmCore.Build.visible(built, config.levels, max)
-
+    fn config_path ->
+      with {:ok, _config, built} <- SdmCore.build_map(config_path, plugins, cache: :only) do
         {:ok,
          %{
            map: built.map,
-           elements: elements,
-           links: links,
-           level: max,
+           elements: built.elements,
+           links: built.links,
            stale: false,
            done: fn -> :ok end
          }}
@@ -199,7 +187,7 @@ defmodule SdmCli.Query do
   """
   @spec execute(map(), source()) :: {non_neg_integer(), iodata(), iodata()}
   def execute(query, source) do
-    case source.(query.config, query.max_visibility) do
+    case source.(query.config) do
       {:ok, found} ->
         try do
           answer_with(query, found)
@@ -216,35 +204,19 @@ defmodule SdmCli.Query do
   end
 
   defp answer_with(query, found) do
-    query = Map.put(query, :max_visibility, found.level)
-
     case answer(query, found.elements, found.links) do
       {:ok, results, total} ->
         {0, render(query.format, query, found.map, results, total, found.stale),
          stale_warning(found.stale)}
 
       {:error, {:not_found, ref}} ->
-        {2, [],
-         "error: no element #{text(ref)} in the map (within the visibility shown) [unknown_element]\n"}
+        {2, [], "error: no element #{text(ref)} in the map [unknown_element]\n"}
 
       {:error, {:ambiguous, ref, candidates}} ->
         {2, [],
          "error: #{text(ref)} names several elements; use TYPE:KEY or an id [ambiguous_element]\n" <>
            Enum.map_join(candidates, "", &("  " <> element_line(&1) <> "\n"))}
     end
-  end
-
-  @doc """
-  The level of `--max-visibility`: the option's level if it is configured,
-  or the least restrictive configured level without it.
-  """
-  @spec max_visibility(String.t() | nil, [String.t()]) :: {:ok, String.t()} | {:error, String.t()}
-  def max_visibility(nil, levels), do: {:ok, hd(levels)}
-
-  def max_visibility(level, levels) do
-    if level in levels,
-      do: {:ok, level},
-      else: {:error, "--max-visibility must be one of #{Enum.join(levels, ", ")}"}
   end
 
   @doc "The warning for an answer from a stale map, or nothing."
@@ -313,7 +285,7 @@ defmodule SdmCli.Query do
   end
 
   defp query_json(q) do
-    base = %{"command" => q.command, "max_visibility" => q.max_visibility}
+    base = %{"command" => q.command}
 
     extra =
       case q.command do
@@ -395,7 +367,6 @@ defmodule SdmCli.Query do
       "key\t#{text(e.key)}",
       "name\t#{text(e.name)}",
       "source\t#{e.source}",
-      "visibility\t#{e.visibility}",
       "layers\t#{Enum.join(e.layers, ", ")}",
       "parents\t" <> Enum.map_join(d.ancestors, " > ", &"#{&1.type} #{text(&1.name)}")
     ] ++

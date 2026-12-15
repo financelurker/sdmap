@@ -6,9 +6,8 @@ defmodule SdmCore.Query do
   Small, precise questions to a built map, for people and coding agents
   that should not read the whole map.
 
-  Every function works on an `SdmCore.Query.Index` of a map at a visibility
-  level, or on elements and links already filtered to that level
-  (`SdmCore.Build.filter/4`), which it goes through without an index
+  Every function works on an `SdmCore.Query.Index` of a map, or on its
+  elements and links, which it goes through without an index
   (`SdmCore.Query.Scan`); both give the same results. It knows no plugin. Results
   are sorted by stable keys, so the same map and arguments always give the
   same result, whatever order the elements and links come in. Lists are cut
@@ -29,7 +28,7 @@ defmodule SdmCore.Query do
   @entry_types ~w(operation channel trigger)
   @max_candidates 20
 
-  @typedoc "The map to ask: an index, or elements (and links) filtered to a level."
+  @typedoc "The map to ask: an index, or its elements (and links)."
   @type map_data :: Index.t() | [Element.t()]
 
   @typedoc "A list cut to a limit, with the number of items before the cut."

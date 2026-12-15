@@ -14,8 +14,7 @@ defmodule SdmJson do
   are sorted by id and links by their ends and type, so equal maps give
   byte-identical files. Other tools, and later other maps, can read it.
 
-  The map is already filtered to the output's `max_visibility`, so the
-  document holds nothing beyond it. The output has no options.
+  The document holds the whole map. The output has no options.
   """
 
   @behaviour SdmSdk.Output

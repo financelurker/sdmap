@@ -25,8 +25,7 @@ defmodule SdmMermaid do
   Names come from the analyzed software and are untrusted: inside the
   Mermaid text `SdmUml.Mermaid` writes them as entity codes; in the
   Markdown headings every character that means something to Markdown or
-  HTML is escaped. The map is already filtered to the output's
-  `max_visibility`, so the diagrams show nothing beyond it.
+  HTML is escaped.
 
   ## Views
 

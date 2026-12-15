@@ -281,7 +281,7 @@ defmodule SdmCore.QueryTest do
               limit <- StreamData.integer(1..12),
               max_runs: 20
             ) do
-        index = Index.new(e, l, fn _ -> 0 end)
+        index = Index.new(e, l)
 
         for term <- ["o", "fo", "foo", "x.", "GET /", ""], t <- types do
           assert Query.find(index, term, t, limit) == Query.find(elements, term, t, limit)

@@ -23,9 +23,7 @@ defmodule SdmMap.Analyzer do
     4. With `include` `bundle`, the elements below the matched artifact are
        bundled below the library: with the source's id, the attribute
        `origin` (`map` and `id` in the referenced map, replacing an
-       `origin` they had there) and their visibility
-       in the referenced map, which SDM tightens to the source's level if
-       that is more restrictive. Links between bundled elements are bundled
+       `origin` they had there). Links between bundled elements are bundled
        too. An artifact is bundled only once, below the first library it
        matches.
 
@@ -308,7 +306,6 @@ defmodule SdmMap.Analyzer do
       source: ref.source,
       parent: parent,
       layers: e["layers"],
-      visibility: e["visibility"],
       attributes: Map.put(e["attributes"], "origin", %{"map" => ref.doc["name"], "id" => e["id"]})
     }
   end

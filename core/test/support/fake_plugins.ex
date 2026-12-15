@@ -179,7 +179,7 @@ defmodule SdmCore.Test.Output do
   @impl true
   def render(input, options) do
     lines =
-      for e <- input.elements, do: "#{e.type} #{e.key} #{e.visibility}\n"
+      for e <- input.elements, do: "#{e.type} #{e.key}\n"
 
     links = for l <- input.links, do: "#{l.type} #{l.from} #{l.to}\n"
     sources = for s <- input.sources, do: "#{s.id} #{s.mode} #{s.snapshot}\n"
@@ -197,33 +197,6 @@ defmodule SdmCore.Test.Output do
 
     files = if path = options["extra"], do: [{path, "x"} | files], else: files
     {:ok, files}
-  end
-end
-
-defmodule SdmCore.Test.Leveled do
-  @moduledoc false
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Element}
-
-  @impl true
-  def type, do: "leveled"
-  @impl true
-  def sdk_version, do: "0.1.0"
-  @impl true
-  def requires, do: []
-  @impl true
-  def validate_options(_), do: :ok
-
-  # One class per source and per level in the option "levels" (nil for
-  # none), with that level as its own visibility.
-  @impl true
-  def analyze(input) do
-    elements =
-      for s <- input.sources, level <- input.options["levels"] do
-        %{Element.new("class", s.id, "lv.#{level || "none"}") | visibility: level}
-      end
-
-    {:ok, %Contribution{elements: elements}}
   end
 end
 

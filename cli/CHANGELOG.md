@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The option `--max-visibility` of `sdm query` and `sdm diagram sequence`:
+  SDM has no visibility levels any more, and queries and diagrams use the
+  whole map. `sdm query show` no longer prints a `visibility` line, and
+  the `query` object of `--format json` has no `max_visibility`.
+
 ### Changed
 
 - `sdm query chain` follows calls through interfaces and overridable

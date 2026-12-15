@@ -7,39 +7,31 @@ defmodule SdmWebmap.UmlTest do
 
   alias SdmSdk.{Element, Link}
 
-  defp public(e), do: %{e | visibility: "public"}
-
   defp input do
-    artifact = public(Element.new("artifact", "s", "artifact", name: "app 1.0"))
-    pkg = public(Element.new("package", "s", "com.x", parent: artifact.id, layers: ["java"]))
+    artifact = Element.new("artifact", "s", "artifact", name: "app 1.0")
+    pkg = Element.new("package", "s", "com.x", parent: artifact.id, layers: ["java"])
 
     classes =
       for name <- ["A", "B", "C"] do
-        public(
-          Element.new("class", "s", "com.x." <> name,
-            name: name,
-            parent: pkg.id,
-            layers: ["java"],
-            attributes: %{"kind" => "class", "strings" => ["hidden"]}
-          )
+        Element.new("class", "s", "com.x." <> name,
+          name: name,
+          parent: pkg.id,
+          layers: ["java"],
+          attributes: %{"kind" => "class", "strings" => ["hidden"]}
         )
       end
 
     [a, b, c] = classes
 
     run =
-      public(
-        Element.new("method", "s", "com.x.A#run()V",
-          name: "run()",
-          parent: a.id,
-          layers: ["java"]
-        )
+      Element.new("method", "s", "com.x.A#run()V",
+        name: "run()",
+        parent: a.id,
+        layers: ["java"]
       )
 
     lib =
-      public(
-        Element.new("library", "s", "pkg:maven/g/a@1", parent: artifact.id, layers: ["libraries"])
-      )
+      Element.new("library", "s", "pkg:maven/g/a@1", parent: artifact.id, layers: ["libraries"])
 
     %SdmSdk.Output.Input{
       name: "Demo",
@@ -53,8 +45,7 @@ defmodule SdmWebmap.UmlTest do
             Link.new("references", a.id, lib.id)
           ],
           &Link.sort_key/1
-        ),
-      visibility_levels: ["public"]
+        )
     }
   end
 
@@ -102,13 +93,11 @@ defmodule SdmWebmap.UmlTest do
     a = Enum.find(base.elements, &(&1.key == "com.x.A"))
 
     bean =
-      public(
-        Element.new("component", "s", "com.x.A",
-          name: "A",
-          parent: artifact.id,
-          layers: ["spring"],
-          attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
-        )
+      Element.new("component", "s", "com.x.A",
+        name: "A",
+        parent: artifact.id,
+        layers: ["spring"],
+        attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
       )
 
     all = ["java", "libraries", "spring"]
@@ -197,22 +186,18 @@ defmodule SdmWebmap.UmlTest do
     a = Enum.find(base.elements, &(&1.key == "com.x.A"))
 
     bean =
-      public(
-        Element.new("component", "s", "com.x.A",
-          name: "A",
-          parent: artifact.id,
-          layers: ["spring"],
-          attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
-        )
+      Element.new("component", "s", "com.x.A",
+        name: "A",
+        parent: artifact.id,
+        layers: ["spring"],
+        attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
       )
 
     service =
-      public(
-        Element.new("component", "s", "grpc:A",
-          name: "AService",
-          parent: artifact.id,
-          layers: ["grpc"]
-        )
+      Element.new("component", "s", "grpc:A",
+        name: "AService",
+        parent: artifact.id,
+        layers: ["grpc"]
       )
 
     all = ["grpc", "java", "libraries", "spring"]
@@ -265,12 +250,10 @@ defmodule SdmWebmap.UmlTest do
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))
 
     endpoint =
-      public(
-        Element.new("operation", "s", "http - GET /x",
-          name: "GET /x",
-          parent: artifact.id,
-          layers: ["spring"]
-        )
+      Element.new("operation", "s", "http - GET /x",
+        name: "GET /x",
+        parent: artifact.id,
+        layers: ["spring"]
       )
 
     # The API holds the operations that the map serves.
@@ -309,13 +292,11 @@ defmodule SdmWebmap.UmlTest do
     run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
 
     method = fn class, key, name, access ->
-      public(
-        Element.new("method", "s", key,
-          name: name,
-          parent: class.id,
-          layers: ["java"],
-          attributes: %{"access" => access}
-        )
+      Element.new("method", "s", key,
+        name: name,
+        parent: class.id,
+        layers: ["java"],
+        attributes: %{"access" => access}
       )
     end
 
@@ -324,7 +305,7 @@ defmodule SdmWebmap.UmlTest do
     lambda = method.(a, "com.x.A#lambda$run$0()V", "lambda$run$0()", ["private", "synthetic"])
 
     endpoint =
-      public(Element.new("operation", "s", "http - GET /x", name: "GET /x", parent: artifact.id))
+      Element.new("operation", "s", "http - GET /x", name: "GET /x", parent: artifact.id)
 
     links = [
       Link.new("calls", run.id, y.id, %{"order" => 1}),
@@ -374,13 +355,11 @@ defmodule SdmWebmap.UmlTest do
     }
 
     method = fn class, key, name, attributes ->
-      public(
-        Element.new("method", "s", key,
-          name: name,
-          parent: class.id,
-          layers: ["java"],
-          attributes: Map.merge(%{"access" => ["public"]}, attributes)
-        )
+      Element.new("method", "s", key,
+        name: name,
+        parent: class.id,
+        layers: ["java"],
+        attributes: Map.merge(%{"access" => ["public"]}, attributes)
       )
     end
 
@@ -429,13 +408,11 @@ defmodule SdmWebmap.UmlTest do
       })
 
     bean = fn class ->
-      public(
-        Element.new("component", "s", class.key,
-          name: class.name,
-          parent: artifact.id,
-          layers: ["spring"],
-          attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
-        )
+      Element.new("component", "s", class.key,
+        name: class.name,
+        parent: artifact.id,
+        layers: ["spring"],
+        attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
       )
     end
 
@@ -443,7 +420,7 @@ defmodule SdmWebmap.UmlTest do
     bean_b = bean.(b)
 
     endpoint =
-      public(Element.new("operation", "s", "http - GET /x", name: "GET /x", parent: artifact.id))
+      Element.new("operation", "s", "http - GET /x", name: "GET /x", parent: artifact.id)
 
     links = [
       Link.new("represents", bean_a.id, a.id),

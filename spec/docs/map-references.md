@@ -72,10 +72,7 @@ map:
     come from;
   - are children of the `library` element where they were children of the
     matched `artifact` element; the `artifact` element itself is not
-    bundled, since the library already stands for it;
-  - get the more restrictive of their visibility in the referenced map and
-    the visibility of the delivering source. A level the referring
-    configuration does not know is its most restrictive level.
+    bundled, since the library already stands for it.
 
   Links between bundled elements are bundled with their ends' new ids. Links
   to elements outside the matched artifact are left out.

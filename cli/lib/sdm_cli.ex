@@ -192,7 +192,6 @@ defmodule SdmCli do
       config: :string,
       verbose: :boolean,
       depth: :integer,
-      max_visibility: :string,
       no_cache: :boolean
     ]
 
