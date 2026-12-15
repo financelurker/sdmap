@@ -30,6 +30,15 @@ defmodule SdmGrpcSpring.Analyzer do
   `component` that represents the class's bean (the `spring` analyzer's,
   which runs before), or the class (`SdmSdk.Grpc.services/4`).
 
+  The setup of gRPC (`SdmSdk.Grpc.setup/4`) holds what grpc-spring builds,
+  with the configuration without a profile: the `server` (key
+  `grpc_spring server`) if it registers services, with the `port` of
+  `grpc.server.port` (default 9090), and a `channel` for each client name
+  that the code uses or `grpc.client.<name>.…` configures (key
+  `grpc_spring channel <name>`), with its address as `target` and its
+  `namespace`. grpc-spring builds them itself, so they represent no
+  methods.
+
   Configuration values come from the artifact's Spring configuration
   files (`application.properties`, `application.yml` and their profile
   variants), read with `SdmSpringConfig.Values`; placeholders are
@@ -249,7 +258,81 @@ defmodule SdmGrpcSpring.Analyzer do
     all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
     {services, represents} = SdmSdk.Grpc.services(artifact, links, all, existing)
 
-    %{elements: elements ++ services, links: links ++ represents, diagnostics: []}
+    {setup, builds} =
+      SdmSdk.Grpc.setup(
+        artifact,
+        setup_things(uses, values),
+        Map.merge(all, Map.new(services, &{&1.id, &1})),
+        existing ++ represents
+      )
+
+    %{
+      elements: elements ++ services ++ setup,
+      links: links ++ represents ++ builds,
+      diagnostics: []
+    }
+  end
+
+  ## Setup
+
+  # What grpc-spring builds: the server, if it registers services, and a
+  # channel for each client name that the code uses or the configuration
+  # names (`grpc.client.<name>.…`, not `GLOBAL`), with the values of the
+  # configuration without a profile.
+  defp setup_things(uses, values) do
+    server =
+      if Enum.any?(uses, &(&1.link == "exposes")) do
+        case Values.resolve_profile(values, "default", "${grpc.server.port:9090}") do
+          {:ok, port, sources} ->
+            [SdmSdk.Grpc.server("grpc_spring", port, resolved_from("port", sources))]
+
+          {:error, _} ->
+            [SdmSdk.Grpc.server("grpc_spring", nil, [])]
+        end
+      else
+        []
+      end
+
+    configured =
+      for profile <- Values.profiles(values),
+          {key, _} <- Values.effective(values, profile),
+          [_, name] <- [Regex.run(~r/\Agrpc\.client\.([^.]+)\./, key)],
+          name != "GLOBAL",
+          do: name
+
+    names =
+      (configured ++ for(u <- uses, u.client != nil, do: u.client))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    channels =
+      for name <- names do
+        {target, from} = client_address(values, "default", name)
+        channel = SdmSdk.Grpc.channel("grpc_spring", name, target, from)
+
+        # Without an address, grpc-spring takes the name as one, as the
+        # namespaces of the client's operations do.
+        case Contract.grpc_namespace(name) do
+          nil -> channel
+          ns -> update_in(channel.members, &Map.put_new(&1, "namespace", ns))
+        end
+      end
+
+    server ++ channels
+  end
+
+  # The address of a client in one profile, as configured, with where it
+  # came from; as `client_namespace/3` finds it.
+  defp client_address(values, profile, name) do
+    keys = ["grpc.client.#{name}.address", "grpc.client.GLOBAL.address"]
+    fallback = if String.contains?(name, [":", "/"]), do: name, else: nil
+
+    Enum.find_value(keys, {fallback, []}, fn key ->
+      case Values.resolve_profile(values, profile, "${#{key}}") do
+        {:ok, address, sources} -> {address, resolved_from("target", sources)}
+        {:error, _} -> nil
+      end
+    end)
   end
 
   # The namespaces of the application's own services, one per distinct
@@ -259,7 +342,7 @@ defmodule SdmGrpcSpring.Analyzer do
     |> Enum.map(fn profile ->
       case Values.resolve_profile(values, profile, "${spring.application.name}") do
         {:ok, name, sources} ->
-          {Contract.namespace(String.trim(name)), resolved_from(sources)}
+          {Contract.namespace(String.trim(name)), resolved_from("namespace", sources)}
 
         {:error, _} ->
           {nil, []}
@@ -292,15 +375,18 @@ defmodule SdmGrpcSpring.Analyzer do
 
     Enum.find_value(keys, {Contract.grpc_namespace(name), []}, fn key ->
       case Values.resolve_profile(values, profile, "${#{key}}") do
-        {:ok, address, sources} -> {Contract.grpc_namespace(address), resolved_from(sources)}
-        {:error, _} -> nil
+        {:ok, address, sources} ->
+          {Contract.grpc_namespace(address), resolved_from("namespace", sources)}
+
+        {:error, _} ->
+          nil
       end
     end)
   end
 
-  defp resolved_from(sources) do
+  defp resolved_from(part, sources) do
     for s <- sources,
-        do: %{"part" => "namespace", "key" => s.key, "file" => s.file, "profile" => s.profile}
+        do: %{"part" => part, "key" => s.key, "file" => s.file, "profile" => s.profile}
   end
 
   defp operation(artifact, namespace, address, use, group) do

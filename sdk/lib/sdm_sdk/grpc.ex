@@ -93,4 +93,94 @@ defmodule SdmSdk.Grpc do
       from -> if match?(%{type: "component"}, by_id[from]), do: from, else: nil
     end
   end
+
+  @doc """
+  The setup components of gRPC (`SdmSdk.Setup.things/5` for the
+  technology `grpc`) for `things`, with their `represents` links.
+  """
+  @spec setup(Element.t(), [SdmSdk.Setup.thing()], %{String.t() => Element.t()}, [Link.t()]) ::
+          {[Element.t()], [Link.t()]}
+  def setup(artifact, things, by_id, existing),
+    do: SdmSdk.Setup.things(artifact, {"grpc", "gRPC"}, things, by_id, existing)
+
+  @doc """
+  The server that a framework (`framework`, the analyzer's type) builds,
+  as a setup thing with key `<framework> server`: `side: "server"` and the
+  `port` as configured (a number if it is one). `resolved_from` names the
+  configuration it came from; `methods` build it.
+
+      iex> SdmSdk.Grpc.server("lognet_grpc", "6565", []).members
+      %{"side" => "server", "port" => 6565}
+  """
+  @spec server(String.t(), String.t() | nil, [map()], [Element.t()]) :: SdmSdk.Setup.thing()
+  def server(framework, port, resolved_from, methods \\ []) do
+    port =
+      case port && Integer.parse(String.trim(port)) do
+        {n, ""} -> n
+        _ -> port
+      end
+
+    %{
+      framework: framework,
+      key: framework <> " server",
+      name: "gRPC server",
+      kind: "server",
+      members: %{"side" => "server", "port" => port},
+      resolved_from: resolved_from,
+      methods: methods
+    }
+  end
+
+  @doc """
+  A channel that a framework (`framework`, the analyzer's type) builds,
+  as a setup thing with key `<framework> channel <name>`, with the
+  members of `channel_members/2`.
+  """
+  @spec channel(String.t(), String.t(), String.t() | nil, [map()], [Element.t()]) ::
+          SdmSdk.Setup.thing()
+  def channel(framework, name, target, resolved_from, methods \\ []) do
+    %{
+      framework: framework,
+      key: framework <> " channel " <> name,
+      name: name,
+      kind: "channel",
+      members: channel_members(name, target),
+      resolved_from: resolved_from,
+      methods: methods
+    }
+  end
+
+  @doc """
+  The members of a channel's `setup` attribute besides `kind`: its `name`
+  (if any), its `target` as configured but without user info, query and
+  fragment, and the `namespace` that the target gives
+  (`SdmSpec.Contract.grpc_namespace/1`). `nil` members are left out.
+
+      iex> SdmSdk.Grpc.channel_members("orders", "static://user:pw@Orders.Shop:9090?x=1")
+      %{"name" => "orders", "target" => "static://Orders.Shop:9090", "namespace" => "orders.shop"}
+      iex> SdmSdk.Grpc.channel_members(nil, "dns:///pricing:443")
+      %{"target" => "dns:///pricing:443", "namespace" => "pricing"}
+  """
+  @spec channel_members(String.t() | nil, String.t() | nil) :: %{String.t() => String.t()}
+  def channel_members(name, target) do
+    target = target && clean_target(target)
+
+    for {k, v} <- [
+          {"name", name},
+          {"target", target},
+          {"namespace", target && SdmSpec.Contract.grpc_namespace(target)}
+        ],
+        v != nil,
+        into: %{},
+        do: {k, v}
+  end
+
+  defp clean_target(target) do
+    target
+    |> String.trim()
+    |> String.split(["?", "#"], parts: 2)
+    |> hd()
+    |> String.replace(~r{\A([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@}, "\\1")
+    |> String.replace(~r{\A[^/@:]+(:[^/@]*)?@}, "")
+  end
 end

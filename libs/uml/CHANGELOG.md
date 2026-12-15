@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Served operations get a provided interface per technology: "HTTP API"
   for HTTP, "gRPC API" for gRPC, "<technology> API" for others; gRPC
   methods no longer appear in "HTTP API".
+- The frame "Setup" holds a frame for each technology's setup (such as
+  "gRPC") with a box for each thing it builds: its kind as stereotype and
+  its configuration as attributes. The setup of the artifact itself is no
+  box.
 - `SdmUml.View.project_with_shadows/3`: the projection and, for each
   element hidden by a representing element, the element that shows it.
 

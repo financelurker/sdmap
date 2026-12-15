@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the class's bean (or the class), so the gRPC level shows one box per
   service. It runs after the `spring` analyzer, if that runs,
   so that the bean exists.
+- The setup of gRPC that LogNet builds: its `server` with the port of
+  `grpc.port`.
 - Analyzer `lognet_grpc`: links the implementing methods of
   `@GRpcService` classes, which LogNet's grpc-spring-boot-starter
   registers, to `operation` contracts of the technology `grpc` in the

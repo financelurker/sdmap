@@ -21,6 +21,9 @@ defmodule SdmGrpcJava.Code do
       Netty and OkHttp channel builders, or to `Grpc.newChannelBuilder(…)`
       and `Grpc.newChannelBuilderForAddress(…)`.
 
+  For the setup (`servers/1`, `channels/1`, `stubs/2`), the methods that
+  build a server, a channel or a stub, by the same calls.
+
   Registrations, stub factories and targets are found by pairing calls
   with what comes before them in the bytecode; they are heuristic.
   """
@@ -158,6 +161,62 @@ defmodule SdmGrpcJava.Code do
         found != [],
         into: %{},
         do: {c.name, Enum.sort(found)}
+  end
+
+  ## Setup
+
+  @doc """
+  The methods among `classes` that build a server: those that call
+  `addService` on a class whose name ends with `ServerBuilder`.
+  """
+  @spec servers([ClassFile.t()]) :: [located()]
+  def servers(classes) do
+    for c <- classes,
+        m <- c.methods,
+        Enum.any?(m.calls, fn {owner, name, _} ->
+          name == "addService" and String.ends_with?(owner, "ServerBuilder")
+        end),
+        do: {c.name, m}
+  end
+
+  @doc """
+  The channels that methods among `classes` build: each method with the
+  string constant it passes as target to a channel builder (see
+  `targets/1`), once per method and target.
+  """
+  @spec channels([ClassFile.t()]) :: [{located(), String.t()}]
+  def channels(classes) do
+    for c <- classes,
+        m <- c.methods,
+        site <- ClassFile.call_sites(m, @channel_targets),
+        {:string, target} <- Enum.take(site.statement, 1),
+        uniq: true,
+        do: {{c.name, m}, target}
+  end
+
+  @doc """
+  The stubs that methods among `classes` build with a stub factory of a
+  generated class: each method with the stub class (the factory's return
+  type), once per method and stub class.
+  """
+  @spec stubs([ClassFile.t()], Generated.t()) :: [{located(), String.t()}]
+  def stubs(classes, table) do
+    for c <- classes,
+        m <- c.methods,
+        {outer, name, descriptor} <- m.calls,
+        name in @stub_factories,
+        Map.has_key?(table.services, outer),
+        stub = return_class(descriptor),
+        stub != nil,
+        uniq: true,
+        do: {{c.name, m}, stub}
+  end
+
+  defp return_class(descriptor) do
+    case String.split(descriptor, ")", parts: 2) do
+      [_, "L" <> rest] -> rest |> String.trim_trailing(";") |> String.replace("/", ".")
+      _ -> nil
+    end
   end
 
   @doc """

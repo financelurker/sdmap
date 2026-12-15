@@ -51,6 +51,23 @@ defmodule SdmGrpcJava.Analyzer do
   (`SdmSdk.Grpc.services/4`) that represents the class (its bean, if a
   framework analyzer makes one, comes later and is not represented here).
 
+  The setup of gRPC (`SdmSdk.Grpc.setup/4`) that plain grpc-java code
+  builds itself, each thing a `component` that represents the methods
+  building it:
+
+    * a `server` (key `grpc_java server`), built by the methods that call
+      `addService` on a server builder; its port is not read, since the
+      bytecode holds it as a number, not as configuration
+    * a `channel` for each constant target passed to a channel builder
+      (key `grpc_java channel <target>`), with `target` and `namespace`
+    * a `stub` for each stub class built with a stub factory
+      (key `grpc_java stub <stub class>`), with `stub`
+
+  A method that builds more than one of them is represented by the first,
+  in this order (a constructor that builds a channel and a stub on it by
+  the channel), since an element has at most one representer. Channels
+  and stubs that a framework builds are its analyzer's.
+
   ## One source for each statement
 
   Several analyzers describe gRPC in the same artifact: this one and the
@@ -272,9 +289,17 @@ defmodule SdmGrpcJava.Analyzer do
     by_id = Map.new(elements ++ operations, &{&1.id, &1})
     {services, represents} = SdmSdk.Grpc.services(artifact, links, by_id, existing)
 
+    {setup, builds} =
+      SdmSdk.Grpc.setup(
+        artifact,
+        setup_things(code, table, by_key),
+        Map.merge(by_id, Map.new(services, &{&1.id, &1})),
+        existing ++ represents
+      )
+
     %{
-      elements: operations ++ services,
-      links: links ++ represents,
+      elements: operations ++ services ++ setup,
+      links: links ++ represents ++ builds,
       enrichments: enrichments,
       diagnostics: lib_problems ++ missing_warnings(still_missing, archive.loc)
     }
@@ -479,6 +504,66 @@ defmodule SdmGrpcJava.Analyzer do
   defp rpc_attribute(rpc, members) do
     for k <- members, v = Map.fetch!(rpc, k), v != nil, into: %{}, do: {Atom.to_string(k), v}
   end
+
+  ## Setup
+
+  # What plain grpc-java code builds itself: one server (the methods that
+  # register services with a server builder), one channel per constant
+  # target, and one stub per stub class built with a stub factory. In
+  # this order, so that a method that builds a channel and a stub on it is
+  # represented by the channel.
+  defp setup_things(code, table, by_key) do
+    elements = fn located ->
+      for l <- located, e = by_key[method_key(l)], e != nil, do: e
+    end
+
+    servers =
+      case Code.servers(code) do
+        [] -> []
+        located -> [SdmSdk.Grpc.server("grpc_java", nil, [], elements.(located))]
+      end
+
+    channels =
+      for {target, located} <- group(Code.channels(code)) do
+        members = SdmSdk.Grpc.channel_members(nil, target)
+        name = members["target"] || target
+
+        thing("grpc_java channel " <> name, name, "channel", members, elements.(located))
+      end
+
+    stubs =
+      for {stub, located} <- group(Code.stubs(code, table)) do
+        thing(
+          "grpc_java stub " <> stub,
+          simple_name(stub),
+          "stub",
+          %{"stub" => stub},
+          elements.(located)
+        )
+      end
+
+    servers ++ channels ++ stubs
+  end
+
+  defp group(pairs) do
+    pairs
+    |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+    |> Enum.sort_by(&elem(&1, 0))
+  end
+
+  defp thing(key, name, kind, members, methods) do
+    %{
+      framework: "grpc_java",
+      key: key,
+      name: name,
+      kind: kind,
+      members: members,
+      resolved_from: [],
+      methods: methods
+    }
+  end
+
+  defp simple_name(class), do: class |> String.split([".", "$"]) |> List.last()
 
   ## Enrichments
 

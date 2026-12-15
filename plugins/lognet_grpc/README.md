@@ -28,6 +28,10 @@ Each such class also gets a gRPC service `component` (`framework:
 "grpc"`, stereotype `grpc_service`) that represents the class's bean, or
 the class if it has none (see the spec's [gRPC abstractions](../../spec/docs/technologies/grpc.md#abstractions)).
 
+The [setup](../../spec/docs/data-model.md#setup) of gRPC holds the
+`server` that LogNet builds, with the `port` of `grpc.port` (default 6565)
+in the configuration without a profile.
+
 LogNet sets up no clients: its users build channels with plain grpc-java
 (`ManagedChannelBuilder.forAddress(…)`), which the `grpc_java` analyzer
 links when the target is a constant.

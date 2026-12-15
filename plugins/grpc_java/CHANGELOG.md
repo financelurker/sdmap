@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `grpc_service`) for each class with methods registered with a server builder; it represents
   the class's bean (or the class), so the gRPC level shows one box per
   service.
+- The setup of gRPC that plain grpc-java code builds: a `server` for the
+  methods that register services with a server builder, a `channel` for
+  each constant target, and a `stub` for each stub class built with a stub
+  factory, each representing the methods that build it.
 - Analyzer `grpc_java`: reads the classes that protoc's grpc-java plugin
   generates (also from bundled libraries), marks generated code,
   implementations of services and calls of stubs with the gRPC methods
