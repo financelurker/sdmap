@@ -70,10 +70,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of an activity that opens zooms into it. The hint in the details panel
   says so.
 
-- Activities follow a call through an interface or an overridable
-  method to its implementations: with several, the call becomes a
-  decision with one branch per implementation, guarded by its class, each
-  an action or step that opens like any other; with one, a call of it.
+- Activities follow a call of an extension point (an interface method,
+  or a method that other methods in the map override) to its
+  implementations: the call becomes a decision named after the called
+  method, with one branch per implementation, guarded by its class, each
+  an action or step that opens like any other, also if it is only one.
+  An abstract method that nothing in the map implements gets one branch
+  guarded "no implementation in the map". A call of a method that nothing
+  overrides stays a plain call.
+- Sequences in behaviour boxes follow the same calls: an `alt` fragment
+  named after the called method, with a `ref` per implementation on the
+  lane of its bean, guarded by its class, or a row that says that the map
+  has no implementation.
 - `sdm diagnose map` starts the browser without background throttling and
   input flood protection, and reports an input event that is not
   acknowledged within 15 s as a timeout of the run instead of waiting.

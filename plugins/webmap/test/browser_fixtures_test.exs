@@ -261,7 +261,22 @@ defmodule SdmWebmap.BrowserFixturesTest do
     pet_methods = for i <- 1..5, do: fixture_method(pets, "save#{i}()", "public")
     accessors = fixture_accessors(settings, ["pageSize", "defaultCity"])
     owner_accessors = fixture_accessors(owner, ["name", "city"])
-    handler = fixture_method(controller, "importAll()", "public")
+
+    handler =
+      fixture_method(controller, "importAll()", "public", %{"control_flow" => handler_flow()})
+
+    # importAll() notifies through the interface Notifier, which the beans
+    # MailNotifier and LogNotifier implement, and audits through Auditor,
+    # which nothing in the map implements: dispatched calls.
+    notifier = fixture_interface(package, "Notifier")
+    auditor = fixture_interface(package, "Auditor")
+    mail = fixture_class(package, "MailNotifier", [])
+    log = fixture_class(package, "LogNotifier", [])
+    notifier_beans = for c <- [mail, log], do: {fixture_bean(artifact, c, "component"), c}
+    notify = fixture_abstract_method(notifier, "notify()")
+    audit = fixture_abstract_method(auditor, "audit()")
+    mail_notify = fixture_method(mail, "notify()", "public")
+    log_notify = fixture_method(log, "notify()", "public")
 
     endpoint =
       Element.new("operation", "app", "http - POST /import",
@@ -287,15 +302,23 @@ defmodule SdmWebmap.BrowserFixturesTest do
         Enum.flat_map(ops, &fixture_calls(&1, [hd(owner_methods), Enum.at(pet_methods, 1)])) ++
         fixture_calls(handler, [import]) ++
         [
+          Link.new("calls", handler.id, notify.id, %{"order" => 1, "dispatch" => true}),
+          Link.new("calls", handler.id, audit.id, %{"order" => 2, "dispatch" => true}),
+          Link.new("overrides", mail_notify.id, notify.id),
+          Link.new("overrides", log_notify.id, notify.id)
+        ] ++
+        [
           Link.new("exposes", handler.id, endpoint.id),
           Link.new("reads", Enum.at(owner_methods, 1).id, table.id)
         ] ++
-        for({b, c} <- beans_of, do: Link.new("represents", b.id, c.id))
+        for({b, c} <- beans_of ++ notifier_beans, do: Link.new("represents", b.id, c.id))
 
     elements =
       [artifact, package, endpoint, table, import, helper, lambda, handler] ++
         [clinic, owners, pets, settings, owner, controller] ++
         Enum.map(beans_of, &elem(&1, 0)) ++
+        [notifier, auditor, mail, log, notify, audit, mail_notify, log_notify] ++
+        Enum.map(notifier_beans, &elem(&1, 0)) ++
         ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
 
     {elements, Enum.uniq_by(links, &Link.sort_key/1)}
@@ -351,6 +374,26 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
   # The flow of the helper check(): a branch that queries the owners or
   # calls a lambda, then check() again.
+  # The flow of importAll(): the service, then the notifiers and the
+  # auditor through their interfaces.
+  defp handler_flow do
+    flow([
+      %{"kind" => "call", "method" => "com.clinic.ClinicService#importOwners()", "line" => 50},
+      %{
+        "kind" => "call",
+        "method" => "com.clinic.Notifier#notify()",
+        "dispatch" => true,
+        "line" => 51
+      },
+      %{
+        "kind" => "call",
+        "method" => "com.clinic.Auditor#audit()",
+        "dispatch" => true,
+        "line" => 52
+      }
+    ])
+  end
+
   defp check_flow do
     flow([
       %{"kind" => "decision", "condition" => "valid()", "line" => 30},
@@ -503,6 +546,18 @@ defmodule SdmWebmap.BrowserFixturesTest do
         "property" => %{"name" => f, "access" => kind}
       })
     end
+  end
+
+  defp fixture_interface(package, name) do
+    %{
+      fixture_class(package, name, [])
+      | attributes: %{"kind" => "interface", "access" => ["public", "abstract"]}
+    }
+  end
+
+  defp fixture_abstract_method(interface, name) do
+    method = fixture_method(interface, name, "public")
+    %{method | attributes: %{method.attributes | "access" => ["public", "abstract"]}}
   end
 
   defp fixture_bean(artifact, class, stereotype) do

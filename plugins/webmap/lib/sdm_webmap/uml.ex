@@ -178,7 +178,14 @@ defmodule SdmWebmap.Uml do
       shown: shown_attributes,
       mermaid: mermaid,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
-      calls: calls(full_links, by_id, numbers, beans),
+      calls:
+        calls(
+          full_links,
+          by_id,
+          numbers,
+          beans,
+          SdmUml.Sequence.dispatches(full_elements, full_links)
+        ),
       entries: entries(full_elements, full_links, numbers, beans),
       cross: others.cross,
       flow_boxes: MapSet.new()
@@ -408,8 +415,14 @@ defmodule SdmWebmap.Uml do
   # "set", the field's name, class number] and the bean, if any. The
   # calls of a lambda body (a synthetic method, which the page does not
   # show) count as calls of the method around it. Only shown methods.
-  defp calls(links, by_id, numbers, beans) do
+  #
+  # A dispatched call of an extension point (see
+  # `SdmUml.Sequence.dispatches/2`) is ["alt", the called method's name
+  # with its class, [the shown methods it may reach, each as a call]],
+  # also with one method or none, since more may come at run time.
+  defp calls(links, by_id, numbers, beans, dispatches) do
     ordered = SdmUml.Sequence.calls(links)
+    env = %{ordered: ordered, by_id: by_id, numbers: numbers, dispatches: dispatches}
 
     for {from, _} <- ordered,
         Map.has_key?(numbers, from),
@@ -417,12 +430,22 @@ defmodule SdmWebmap.Uml do
         into: %{} do
       list =
         from
-        |> visible_calls(ordered, by_id, numbers, [from])
+        |> visible_calls(env, [from])
         |> Enum.uniq()
         |> Enum.flat_map(&call_json(&1, by_id, numbers, beans))
 
       {from, list}
     end
+  end
+
+  defp call_json({:alt, called, methods}, by_id, numbers, beans) do
+    shown =
+      for m <- methods,
+          Map.has_key?(numbers, m.id),
+          c <- call_json(m.id, by_id, numbers, beans),
+          do: c
+
+    [["alt", called_name(called, by_id), shown]]
   end
 
   defp call_json({:state, kind, field, class}, _by_id, numbers, beans) do
@@ -456,18 +479,22 @@ defmodule SdmWebmap.Uml do
     end
   end
 
-  defp visible_calls(id, ordered, by_id, numbers, seen) do
-    Enum.flat_map(Map.get(ordered, id, []), fn to ->
-      target = by_id[to]
+  defp visible_calls(id, env, seen) do
+    Enum.flat_map(Map.get(env.ordered, id, []), fn to ->
+      target = env.by_id[to]
+      methods = Map.get(env.dispatches, {id, to})
 
       cond do
         target == nil or to in seen ->
           []
 
         "synthetic" in Map.get(target.attributes, "access", []) ->
-          visible_calls(to, ordered, by_id, numbers, [to | seen])
+          visible_calls(to, env, [to | seen])
 
-        Map.has_key?(numbers, to) ->
+        is_list(methods) ->
+          [{:alt, target, methods}]
+
+        Map.has_key?(env.numbers, to) ->
           [to]
 
         accessor = state_access(target) ->
@@ -477,6 +504,15 @@ defmodule SdmWebmap.Uml do
           []
       end
     end)
+  end
+
+  # The called method of a dispatched call with its class, such as
+  # `Greeting.greet()`.
+  defp called_name(called, by_id) do
+    case by_id[called.parent] do
+      %{type: "class", name: class} -> class <> "." <> called.name
+      _ -> called.name
+    end
   end
 
   # A plain getter or setter (the method attribute `property`) as an
@@ -556,7 +592,7 @@ defmodule SdmWebmap.Uml do
         id <- Enum.map(items, & &1.element) ++ serving(b, ctx),
         e = elements[Integer.to_string(ctx.numbers[id] || -1)],
         e != nil,
-        call <- Map.get(e, "calls", []) ++ Map.get(e, "entry", []),
+        call <- flat_calls(Map.get(e, "calls", [])) ++ Map.get(e, "entry", []),
         n <- call,
         is_integer(n),
         not Map.has_key?(elements, Integer.to_string(n)),
@@ -566,6 +602,14 @@ defmodule SdmWebmap.Uml do
   end
 
   @flow_inline_depth 4
+
+  # Calls with the alternatives of dispatched calls in their place.
+  defp flat_calls(calls),
+    do:
+      Enum.flat_map(calls, fn
+        ["alt", _name, alternatives] -> alternatives
+        call -> [call]
+      end)
 
   # The methods whose calls the flows of a bean's behaviours need: those
   # that serve its entries, and the bean's own helpers (methods that are
@@ -590,7 +634,7 @@ defmodule SdmWebmap.Uml do
   defp helpers(ids, own, items, ctx, depth, seen) do
     next =
       for id <- ids,
-          [n, _class, ^own] <- Map.get(ctx.calls, id, []),
+          [n, _class, ^own] <- flat_calls(Map.get(ctx.calls, id, [])),
           is_integer(n),
           callee = ctx.ids[n],
           not MapSet.member?(items, callee),
