@@ -67,6 +67,18 @@ defmodule SdmJavaArchive.ClassFileTest do
 
     assert Enum.sort(welcome.call_order) == welcome.calls
 
+    # How each call is invoked: the lambda body, a private instance method,
+    # is behind a method handle of kind REF_invokeVirtual.
+    assert [
+             {{"org.sdm.sample.owner.OwnerRepository", "findById", _}, :virtual},
+             {{_, "lambda$welcome$" <> _, _}, :virtual},
+             {{"java.util.Optional", "map", _}, :virtual},
+             {{"java.util.Optional", "orElse", _}, :virtual}
+           ] = welcome.invocations
+
+    constructor = Enum.find(c.methods, &(&1.name == "<init>"))
+    assert {{"java.lang.Object", "<init>", "()V"}, :special} in constructor.invocations
+
     # The same entries in bytecode order, with lambda targets marked.
     assert [
              {:call, {"org.sdm.sample.owner.OwnerRepository", "findById", _}},

@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `calls` links resolve calls as the JVM does: a method inherited from a
+  super interface (a default method) is found, not only one inherited from
+  a super class. Calls that may reach an overriding method at run time
+  carry the attribute `dispatch: true`. A call that resolves to several
+  equally specific default methods is reported as the warning
+  `ambiguous_call`.
 - The attribute `control_flow` on each method with code: its control flow
   read from the bytecode, as a graph in the terms of a UML activity. The
   option `control_flow` (default `true`) switches it off.
@@ -56,3 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of failing.
 - The analyzer applies when there is a source of type `jar`, so it starts
   without being listed in the configuration.
+
+### Fixed
+
+- A cycle of super classes in malformed bytecode no longer makes the
+  resolution of calls loop forever.

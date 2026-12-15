@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Hierarchy`: the type hierarchy of parsed classes, the
+  resolution of method references as the JVM resolves them (super classes,
+  then the most specific default method of super interfaces) and whether a
+  method can be overridden.
+- The field `invocations` of a parsed method: each call with the way it is
+  invoked (`:static`, `:special`, `:virtual` or `:interface`, for lambdas
+  and method references the kind of their method handle).
 - `SdmJavaArchive.ControlFlow` and the option `control_flow: true` of
   `SdmJavaArchive.ClassFile.parse/2`: the control flow of each method as a
   graph of calls, object creation, field reads and writes, decisions with

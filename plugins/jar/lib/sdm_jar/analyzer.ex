@@ -23,8 +23,19 @@ defmodule SdmJar.Analyzer do
       generic super class and interfaces
     * `calls` links between the artifact's own methods, including calls into
       lambda bodies, with the attribute `order`: the rank of the call among
-      the caller's calls, by first occurrence in its bytecode; and
+      the caller's calls, by first occurrence in its bytecode, and
+      `dispatch: true` where the call may reach an overriding method; and
       `references` links between its own classes
+
+  A call names a class, but the method may be declared in a super class or,
+  as a default method, in a super interface: it is resolved as the JVM
+  resolves it (see `SdmJavaArchive.Hierarchy`), among the artifact's own
+  classes. A call is `dispatch: true` if the bytecode invokes it virtually
+  (`invokevirtual`, `invokeinterface`, or a method reference of that kind)
+  and the method it resolves to can be overridden (see
+  `SdmJavaArchive.Hierarchy.overridable?/2`). A call that resolves to
+  several equally specific default methods, which javac never produces, is
+  reported as a warning and gets no link.
 
   An EAR is an archive with `META-INF/application.xml` or with a `.war`
   at its top level and no classes of its own at `BOOT-INF/classes/` or
@@ -48,7 +59,7 @@ defmodule SdmJar.Analyzer do
 
   @behaviour SdmSdk.Analyzer
 
-  alias SdmJavaArchive.{ClassFile, Descriptor, Properties, Zip}
+  alias SdmJavaArchive.{ClassFile, Descriptor, Hierarchy, Properties, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
@@ -200,12 +211,14 @@ defmodule SdmJar.Analyzer do
 
     {libraries, lib_warnings} = libraries(jar, lib_prefixes, artifact)
     {classes, package_infos, class_warnings} = classes(jar, classes_prefix, opts)
-    {java_elements, links} = java(jar.source.id, artifact, classes, package_infos)
+
+    {java_elements, links, call_warnings} =
+      java(jar.source.id, artifact, classes, package_infos, jar.loc)
 
     %{
       elements: [artifact | libraries] ++ java_elements,
       links: links,
-      diagnostics: coord_warnings ++ lib_warnings ++ class_warnings
+      diagnostics: coord_warnings ++ lib_warnings ++ class_warnings ++ call_warnings
     }
   end
 
@@ -464,8 +477,9 @@ defmodule SdmJar.Analyzer do
 
   ## Java elements and links
 
-  defp java(source, artifact, classes, package_infos) do
+  defp java(source, artifact, classes, package_infos, loc) do
     by_name = Map.new(classes, &{&1.name, &1})
+    hierarchy = Hierarchy.new(classes)
 
     packages =
       classes
@@ -490,20 +504,28 @@ defmodule SdmJar.Analyzer do
          method_element(source, class, method, class_elements)}
       end
 
+    resolved =
+      for class <- classes,
+          method <- class.methods,
+          {ref, _kind} <- method.invocations,
+          uniq: true,
+          into: %{},
+          do: {ref, Hierarchy.resolve(hierarchy, ref)}
+
     # Ranked by first occurrence in the caller's code: `order` is 0, 1, 2,
     # … over the caller's calls links.
     calls =
       for class <- classes,
           method <- class.methods,
           from = method_elements[{class.name, method.name, method.descriptor}],
-          {to_id, rank} <-
-            method.call_order
-            |> Enum.map(&resolve_call(&1, by_name, method_elements))
-            |> Enum.reject(&(&1 == nil or &1.id == from.id))
-            |> Enum.map(& &1.id)
-            |> Enum.uniq()
-            |> Enum.with_index(),
-          do: Link.new("calls", from.id, to_id, %{"order" => rank})
+          {{target, dispatch?}, rank} <- method_calls(class.name, method, resolved, hierarchy),
+          to = method_elements[target],
+          to != nil,
+          do: Link.new("calls", from.id, to.id, call_attributes(rank, dispatch?))
+
+    warnings =
+      for {ref, {:ambiguous, candidates}} <- Enum.sort(resolved),
+          do: ambiguous_call(ref, candidates, loc)
 
     references =
       for class <- classes,
@@ -513,7 +535,40 @@ defmodule SdmJar.Analyzer do
           do: Link.new("references", class_elements[class.name].id, target.id)
 
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
-    {elements, Enum.uniq(calls ++ references)}
+    {elements, Enum.uniq(calls ++ references), warnings}
+  end
+
+  # The methods a method calls, resolved, each with whether the call may be
+  # dispatched to an overriding method, in the order of first occurrence.
+  defp method_calls(class, method, resolved, hierarchy) do
+    self = {class, method.name, method.descriptor}
+
+    calls =
+      for {ref, kind} <- method.invocations,
+          {:ok, target} <- [resolved[ref]],
+          target != self,
+          do: {target, kind in [:virtual, :interface]}
+
+    calls
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.uniq()
+    |> Enum.map(fn target ->
+      virtual? = Enum.any?(calls, fn {t, v} -> t == target and v end)
+      {target, virtual? and Hierarchy.overridable?(hierarchy, target)}
+    end)
+    |> Enum.with_index()
+  end
+
+  defp call_attributes(rank, true), do: %{"order" => rank, "dispatch" => true}
+  defp call_attributes(rank, false), do: %{"order" => rank}
+
+  defp ambiguous_call({class, name, descriptor}, candidates, loc) do
+    Diagnostic.warning(
+      :ambiguous_call,
+      "a call of #{class}##{name}#{descriptor} resolves to several default methods: " <>
+        Enum.map_join(candidates, ", ", fn {c, _, _} -> c end),
+      Map.put(loc, "method", "#{class}##{name}#{descriptor}")
+    )
   end
 
   defp package_key(""), do: "(default package)"
@@ -629,22 +684,4 @@ defmodule SdmJar.Analyzer do
   end
 
   defp simple_type(type), do: type |> String.split(".") |> List.last()
-
-  # A call names the class it was compiled against; the method may be
-  # declared in one of that class's own super classes.
-  defp resolve_call({class, name, descriptor}, by_name, methods) do
-    case methods[{class, name, descriptor}] do
-      nil ->
-        case by_name[class] do
-          %{super: super} when is_binary(super) ->
-            resolve_call({super, name, descriptor}, by_name, methods)
-
-          _ ->
-            nil
-        end
-
-      element ->
-        element
-    end
-  end
 end

@@ -204,6 +204,17 @@
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},
         "attributes": {"$ref": "#/$defs/attributes"}
+      },
+      "if": {"properties": {"type": {"const": "calls"}}},
+      "then": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "order": {"type": "integer", "minimum": 0},
+              "dispatch": {"const": true}
+            }
+          }
+        }
       }
     },
     "attributes": {

@@ -14,6 +14,7 @@ defmodule SdmJar.AnalyzerTest do
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
   @shop Path.expand("fixtures/shop-app/shop-app.jar", __DIR__)
+  @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, as in a map.
@@ -54,6 +55,57 @@ defmodule SdmJar.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  # The calls links of a contribution as {from, to, attributes}, by keys.
+  defp calls_by_key(contribution) do
+    keys = Map.new(contribution.elements, &{&1.id, &1.key})
+
+    for %Link{type: "calls"} = l <- contribution.links,
+        into: MapSet.new(),
+        do: {keys[l.from], keys[l.to], l.attributes}
+  end
+
+  test "resolves calls as the JVM does and marks those that may be dispatched" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@dispatch)))
+    calls = calls_by_key(c)
+
+    run =
+      "org.sdm.dispatch.Client#run(Lorg/sdm/dispatch/Greeting;Lorg/sdm/dispatch/Polite;" <>
+        "Lorg/sdm/dispatch/Fixed;Lorg/sdm/dispatch/Both;Lorg/sdm/dispatch/Product;)Ljava/lang/String;"
+
+    from_run =
+      for {^run, to, attributes} <- calls,
+          do: {to, attributes["order"], attributes["dispatch"]}
+
+    assert Enum.sort_by(from_run, &elem(&1, 1)) == [
+             # A method reference of kind REF_invokeVirtual.
+             {"org.sdm.dispatch.Polite#text()Ljava/lang/String;", 0, true},
+             # invokeinterface of an abstract interface method.
+             {"org.sdm.dispatch.Greeting#text()Ljava/lang/String;", 1, true},
+             # Polite.shout() is the default method of Greeting.
+             {"org.sdm.dispatch.Greeting#shout()Ljava/lang/String;", 2, true},
+             # A method of a final class.
+             {"org.sdm.dispatch.Fixed#value()Ljava/lang/String;", 3, nil},
+             # Both.hello(): the default method of the more specific interface.
+             {"org.sdm.dispatch.WarmHello#hello()Ljava/lang/String;", 4, true},
+             # Product.label(): declared in its super class.
+             {"org.sdm.dispatch.LabelBase#label()Ljava/lang/String;", 5, true},
+             # A private method (invokevirtual since Java 11) and a static one.
+             {"org.sdm.dispatch.Client#helper()Ljava/lang/String;", 6, nil},
+             {"org.sdm.dispatch.Client#twice(Ljava/lang/String;)Ljava/lang/String;", 7, nil}
+           ]
+
+    # super.text() is invokespecial: never dispatched.
+    assert {"org.sdm.dispatch.Loud#text()Ljava/lang/String;",
+            "org.sdm.dispatch.Polite#text()Ljava/lang/String;", %{"order" => 0}} in calls
+
+    # A default method calling an abstract one of its own interface.
+    assert {"org.sdm.dispatch.Greeting#shout()Ljava/lang/String;",
+            "org.sdm.dispatch.Greeting#text()Ljava/lang/String;",
+            %{"order" => 0, "dispatch" => true}} in calls
+
+    assert c.diagnostics == []
+  end
+
   test "applies when there is a jar source" do
     input = input(fixture())
     assert Analyzer.applies?(input)
@@ -83,7 +135,7 @@ defmodule SdmJar.AnalyzerTest do
     show = by_key[{"method", "org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;"}]
     welcome = by_key[{"method", "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"}]
     assert show.name == "show(long)"
-    assert Link.new("calls", show.id, welcome.id, %{"order" => 0}) in c.links
+    assert Link.new("calls", show.id, welcome.id, %{"order" => 0, "dispatch" => true}) in c.links
 
     # welcome calls findById, then its lambda body: ranked in code order.
     find =

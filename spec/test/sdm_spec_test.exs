@@ -135,6 +135,23 @@ defmodule SdmSpecTest do
       assert Enum.all?(errors -- expected, &match?({_, "must not lead in a circle"}, &1))
     end
 
+    test "check the attributes of calls links" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      with_attributes = fn attributes ->
+        %{map | "links" => [%{calls | "attributes" => attributes} | rest]}
+      end
+
+      assert SdmSpec.validate(:map, with_attributes.(%{"order" => 0, "dispatch" => true})) == :ok
+
+      assert {:error, [{"/links/0/attributes/dispatch", _}]} =
+               SdmSpec.validate(:map, with_attributes.(%{"dispatch" => false}))
+
+      assert {:error, [{"/links/0/attributes/order", _}]} =
+               SdmSpec.validate(:map, with_attributes.(%{"order" => -1}))
+    end
+
     test "report duplicate links" do
       map = example(:map)
       [link | _] = map["links"]
