@@ -31,6 +31,8 @@ defmodule SdmSpec.Rules do
       element that is not a contract to a contract of the link's concept.
     * A `binds` link leads from a `config_property` to a `config_source`.
     * A `maps` link leads from a `class` to a `dataset`.
+    * A `carries` link leads from an `operation` to a `data_type`.
+    * An `intercepts` link leads from a `component` to another `component`.
     * An `overrides` link leads from a `method` to another `method`; its
       `via`, if given, is sorted.
     * In a `control_flow` attribute, the `from` and `to` of each edge and
@@ -92,6 +94,8 @@ defmodule SdmSpec.Rules do
       realization_errors(elements, links) ++
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
       typed_errors(elements, links, "maps", "class", "dataset") ++
+      typed_errors(elements, links, "carries", "operation", "data_type") ++
+      typed_errors(elements, links, "intercepts", "component", "component") ++
       typed_errors(elements, links, "overrides", "method", "method") ++
       overrides_errors(links) ++
       lines_errors(links)
@@ -208,8 +212,11 @@ defmodule SdmSpec.Rules do
         to = types[link["to"]],
         from != nil and to != nil,
         from != from_type or to != to_type,
-        do: {"/links/#{index}", "must lead from a #{from_type} to a #{to_type}"}
+        do: {"/links/#{index}", "must lead from #{article(from_type)} to #{article(to_type)}"}
   end
+
+  defp article(<<vowel, _::binary>> = type) when vowel in ~c"aeiou", do: "an " <> type
+  defp article(type), do: "a " <> type
 
   defp represents_errors(links) do
     represents =

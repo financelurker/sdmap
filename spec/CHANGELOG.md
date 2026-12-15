@@ -22,12 +22,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Representation and views, rule 2: says outright that an element's own
+  shadower comes before its ancestors' (a method represented by a setup
+  component, in a class represented by a bean). The rule is unchanged.
 - `SdmSpec.CanonicalJson` encodes about ten times faster, with the same
   bytes and errors: it builds the JSON Pointer of a value only for an
   error, and writes strings without special characters as they are.
 
 ### Added
 
+- Element type `data_type`: a data structure that an interface
+  description defines, such as a Protocol Buffers message or enum; it
+  represents the code generated for it.
+- Link types `carries` (`operation` → `data_type`, with `role` `request`
+  or `response`) and `intercepts` (`component` → `component`, with
+  `global` and `order`), with rules for their element types.
+- Setup components: `setup` per artifact and `setup <technology>` below
+  it, with fixed keys, for the code that builds servers, channels,
+  clients and interceptors; their parts carry `setup.kind`.
+- Technology `grpc`: abstractions for services (`component` with
+  `framework: "grpc"`), the setup kinds `server`, `channel`, `stub`,
+  `interceptor` and `descriptors`, and messages as `data_type` with
+  `carries` links from operations.
+- Layers `grpc` and `setup` in the list of layers in use.
 - The attribute `lines` of `requests` and `publishes` links: the sorted
   source lines of the calls that make the request or send the message,
   which place the use in the method's `control_flow`. The schema checks

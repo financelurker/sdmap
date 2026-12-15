@@ -225,6 +225,88 @@ defmodule SdmSpec.ContractTest do
              end)
     end
 
+    # The example with a message type that its operation carries and two
+    # components, one intercepting the other; elements and links sorted.
+    defp with_grpc_parts(map) do
+      artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
+      operation = Enum.find(map["elements"], &(&1["type"] == "operation"))
+
+      element = fn type, key, attributes ->
+        %{
+          "id" => SdmSpec.Id.element_id(type, artifact["source"], key),
+          "type" => type,
+          "key" => key,
+          "name" => key,
+          "source" => artifact["source"],
+          "parent" => artifact["id"],
+          "layers" => ["grpc"],
+          "attributes" => attributes
+        }
+      end
+
+      message =
+        element.("data_type", "grpc helloworld.HelloRequest", %{
+          "grpc" => %{
+            "message" => "helloworld.HelloRequest",
+            "fields" => [%{"name" => "name", "number" => 1, "type" => "string"}]
+          }
+        })
+
+      interceptor = element.("component", "grpc interceptor org.example.Log", %{})
+      service = element.("component", "grpc org.example.Greeter", %{})
+
+      link = fn type, from, to, attributes ->
+        %{"type" => type, "from" => from["id"], "to" => to["id"], "attributes" => attributes}
+      end
+
+      links = [
+        link.("carries", operation, message, %{"role" => "request"}),
+        link.("intercepts", interceptor, service, %{"global" => true, "order" => 1})
+      ]
+
+      %{
+        map
+        | "elements" =>
+            Enum.sort_by(map["elements"] ++ [message, interceptor, service], & &1["id"]),
+          "links" => Enum.sort_by(map["links"] ++ links, &{&1["from"], &1["type"], &1["to"]})
+      }
+    end
+
+    test "a data_type, and carries and intercepts links, are valid" do
+      assert SdmSpec.validate(:map, with_grpc_parts(example())) == :ok
+    end
+
+    test "a carries link names its role" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "carries"))
+
+      assert {:error, [_]} =
+               SdmSpec.validate(:map, put_in(map, ["links", Access.at(j), "attributes"], %{}))
+
+      assert {:error, [_]} =
+               SdmSpec.validate(
+                 :map,
+                 put_in(map, ["links", Access.at(j), "attributes", "role"], "both")
+               )
+    end
+
+    test "report carries and intercepts links between the wrong element types" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
+
+      carries =
+        map
+        |> put_in(["links", Access.at(j), "type"], "carries")
+        |> put_in(["links", Access.at(j), "attributes"], %{"role" => "response"})
+
+      assert {:error, errors} = SdmSpec.validate(:map, carries)
+      assert {"/links/#{j}", "must lead from an operation to a data_type"} in errors
+
+      intercepts = put_in(map, ["links", Access.at(j), "type"], "intercepts")
+      assert {:error, errors} = SdmSpec.validate(:map, intercepts)
+      assert {"/links/#{j}", "must lead from a component to a component"} in errors
+    end
+
     test "report a maps link that does not lead from a class to a dataset" do
       map = example()
       j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))

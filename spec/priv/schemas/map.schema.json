@@ -73,7 +73,8 @@
             "dataset",
             "trigger",
             "config_source",
-            "db_routine"
+            "db_routine",
+            "data_type"
           ]
         },
         "key": {"$ref": "#/$defs/text"},
@@ -199,7 +200,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "overrides"]
+          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "overrides", "carries", "intercepts"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},
@@ -226,6 +227,32 @@
               "attributes": {
                 "properties": {
                   "lines": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1, "maximum": 65535}}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"type": {"const": "carries"}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "required": ["role"],
+                "properties": {
+                  "role": {"enum": ["request", "response"]}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"type": {"const": "intercepts"}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "global": {"const": true},
+                  "order": {"type": "integer"}
                 }
               }
             }
