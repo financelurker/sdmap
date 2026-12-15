@@ -60,14 +60,15 @@ async function openIn(page, name, view) {
   return errors;
 }
 
-// Waits until the camera rests, no diagram is loading and the last frame
-// is drawn.
+// Waits until the camera rests, no diagram is loading and no redraw is
+// due. It asks uml.js rather than sleeping for its redraw delay (IDLE_MS):
+// under load, Firefox fires that timer late, and a fixed sleep then read
+// the picture before the last redraw.
 async function settle(page) {
-  const idle = () => !SDM_UML.stats().flying && SDM_UML.stats().loading === 0 && !SDM_UML.stats().activities;
-  await page.waitForFunction(idle, null, { timeout: 60000 });
-  // Longer than the redraw that follows the last move (IDLE_MS in uml.js).
-  await page.waitForTimeout(300);
-  await page.waitForFunction(idle, null, { timeout: 60000 });
+  await page.waitForFunction(() => {
+    const s = SDM_UML.stats();
+    return !s.flying && s.loading === 0 && !s.activities && !s.redraw;
+  }, null, { timeout: 60000 });
 }
 
 async function shot(page, name, step) {

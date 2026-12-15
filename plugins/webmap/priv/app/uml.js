@@ -158,7 +158,9 @@
       return selected ? { h: selected.h, element: has(selected.element) ? selected.element : null, member: has(selected.member) ? selected.member : null, node: picked } : null;
     },
     stats: function () {
-      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length, queued: queue.length, flying: flying, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
+      // redraw: a redraw is still due, after the last move (idleTimer)
+      // or for what has arrived (pending).
+      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     // The path of the room the camera is in (see enterRoom), or null.

@@ -6,8 +6,8 @@ description: >
   Installs the npm packages of the browser tests, one Playwright browser and
   the system packages it needs, with the browser and the downloaded .deb
   files cached. The Ubuntu mirror sometimes serves those packages at a few
-  hundred kB/s, which made this step take minutes; from the cache it does not
-  download them again.
+  hundred kB/s, which made this step take minutes, and a failing package
+  source failed it; from the cache it installs them without the network.
 
 inputs:
   engine:
@@ -28,6 +28,7 @@ runs:
         sudo chown "$(id -u):$(id -g)" "$archives"
         echo "Dir::Cache::Archives \"$archives\";" | sudo tee /etc/apt/apt.conf.d/90sdm-archives > /dev/null
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cache
       with:
         path: |
           ~/.cache/ms-playwright
@@ -38,13 +39,41 @@ runs:
     - name: Install Playwright and ${{ inputs.engine }}
       shell: bash
       working-directory: plugins/webmap/test/browser
+      env:
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
         npm ci --ignore-scripts
-        # apt downloads as the user _apt, into partial/.
-        mkdir -p /var/cache/sdm-apt-archives/partial
-        sudo chown _apt /var/cache/sdm-apt-archives/partial
-        npx playwright install --with-deps ${{ inputs.engine }}
+        archives=/var/cache/sdm-apt-archives
+        # With the cache restored, the system packages are installed from
+        # the cached .deb files with dpkg, without the network: no package
+        # index has to be fetched, so no mirror or package source has to
+        # answer. --refuse-downgrade keeps what a newer runner image ships.
+        offline=false
+        if [ "$CACHE_HIT" = true ] && compgen -G "$archives/*.deb" > /dev/null; then
+          if sudo dpkg -i --refuse-downgrade "$archives"/*.deb && sudo apt-get check; then
+            offline=true
+          else
+            echo "::warning::Installing the cached system packages failed; installing them with apt-get"
+          fi
+        fi
+        if [ "$offline" = true ]; then
+          npx playwright install ${{ inputs.engine }}
+        else
+          # Only the Ubuntu archive serves these packages. The runner image
+          # also lists third-party sources (packages.microsoft.com and
+          # others); when one of them fails, apt-get update fails and with
+          # it this step, so they are left out.
+          # (grep -L fails when it lists nothing.)
+          { grep -L -E 'ubuntu\.com|apt-mirrors' /etc/apt/sources.list.d/* 2> /dev/null || true; } | xargs -r sudo rm -f
+          # apt downloads as the user _apt, into partial/.
+          mkdir -p "$archives/partial"
+          sudo chown _apt "$archives/partial"
+          # A failed dpkg run above can leave packages half-configured.
+          sudo apt-get update
+          sudo apt-get install -f -y
+          npx playwright install --with-deps ${{ inputs.engine }}
+        fi
         # apt-get leaves files only root can read (its lock); the cache must
         # read every file to save the directory.
-        sudo rm -f /var/cache/sdm-apt-archives/lock
-        sudo chown -R "$(id -u):$(id -g)" /var/cache/sdm-apt-archives
+        sudo rm -f "$archives/lock"
+        sudo chown -R "$(id -u):$(id -g)" "$archives"
