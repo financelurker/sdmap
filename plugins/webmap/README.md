@@ -33,9 +33,13 @@ content.
   between the beans. Each view has its own layout. A bean's details name
   the class it represents in the other view, and the class names its bean;
   a click jumps there.
-- **Select** a box or a member to see where it sits, its details and its
-  links in and out; links to what is on screen are drawn as lines.
-  Following a link or a search result flies to that element.
+- **Select** with a click whatever is shown, at every zoom level: a box,
+  a member (anywhere on its row), a port, a behaviour, or a node, step or
+  message of its activity or sequence (see below). The details panel
+  shows where it sits, its details and its links in and out; links to
+  what is on screen are drawn as lines. A click only selects; a double
+  click goes there: it zooms to a box or member, follows a call, or zooms
+  into a step. Following a link or a search result flies to that element.
 - **Large package diagrams:** more than 40 packages are laid out as a
   nearly square grid by dependency layer and draw no edges, which would be
   unreadable at that number. Selecting a package draws arrows to the
@@ -64,8 +68,13 @@ content.
   reads it from bytecode, drawn as a UML activity diagram inside a frame
   with the method's parameters on its left border and its result on its
   right one. A call of another bean or of a behaviour of the bean is an
-  action with the rake symbol; a click flies to that method's behaviour
-  box (or to the method), and the browser's Back button returns. Calls of
+  action with the rake symbol; a click on it selects the method it calls,
+  and a double click flies to that method's behaviour box (or to the
+  method), and the browser's Back button returns. A click on any other
+  node, or beside the nodes, selects the method of the activity; on a
+  lambda or on a step that calls a helper, the lambda or the helper. In a
+  sequence diagram, a click on a lifeline's head selects its bean, on a
+  message or `ref` frame the method called. The node clicked is marked. Calls of
   the bean's helpers, of classes that are no beans, of libraries and of
   the JDK are folded into "internal" steps, one for each chain of them
   without a branch, which name what they call and the beans and resources
