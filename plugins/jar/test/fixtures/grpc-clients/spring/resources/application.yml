@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+spring:
+  application:
+    name: greeter-spring-client
+  grpc:
+    client:
+      channel:
+        greeter:
+          target: static://greeter:9090
+      channels:
+        legacy:
+          address: greeter:9090

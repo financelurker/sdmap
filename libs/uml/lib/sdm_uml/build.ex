@@ -7,9 +7,11 @@ defmodule SdmUml.Build do
 
   Each artifact becomes a «component». Inside it:
 
-    * **HTTP API**: an «interface» with the operations the artifact serves
-      (`operation` elements with an `exposes` link) as operations, the
-      component's provided interface; the public Java API (`java`
+    * **HTTP API**: an «interface» with the HTTP operations the artifact
+      serves (`operation` elements with an `exposes` link) as operations, the
+      component's provided interface; served operations of other
+      technologies get an interface each beside it (**gRPC API**, else
+      "<technology> API"); the public Java API (`java`
       contracts) is not drawn, since the classes show their public methods
     * **Code**: a package diagram of the Java packages, nested by name,
       each a diagram of its classes (fields as attributes, methods as
@@ -30,9 +32,9 @@ defmodule SdmUml.Build do
     * **Jobs**: a «scheduled» class with the triggers as operations
     * **Libraries**: a package of «library» nodes
     * **Other**: elements of types this module does not know
-    * **Web**, **Services**, **Persistence**, **Setup**, **Components**:
+    * **Web**, **gRPC**, **Services**, **Persistence**, **Setup**, **Components**:
       the map's components (such as Spring beans), framed by their
-      stereotypes (`controller`, `service`, `repository`, `configuration`
+      stereotypes (`controller`, `grpc_service`, `service`, `repository`, `configuration`
       and similar words; anything else under Components). They appear
       where a view shows them (see `SdmUml.View`).
 
@@ -110,9 +112,7 @@ defmodule SdmUml.Build do
     api_ids = MapSet.new(api ++ java_api, & &1.id)
 
     groups =
-      [
-        api(base, api)
-      ] ++
+      apis(base, api) ++
         components(base, of.("component"), full) ++
         [
           code(base, of.("package"), children),
@@ -176,9 +176,34 @@ defmodule SdmUml.Build do
     struct!(%Node{id: id, kind: kind, name: name, children: children}, opts)
   end
 
-  ## HTTP API
+  ## APIs
 
-  defp api(_base, []), do: nil
+  # One provided interface per technology of the served operations: "HTTP
+  # API" first, then the others by name ("gRPC API" and "<technology> API").
+  @api_names %{"http" => "HTTP API", "grpc" => "gRPC API"}
+
+  defp apis(base, operations) do
+    operations
+    |> Enum.group_by(&(get_in(&1.attributes, ["contract", "technology"]) || "http"))
+    |> Enum.sort_by(fn {technology, _} -> {technology != "http", technology} end)
+    |> Enum.map(fn
+      {"http", ops} -> api(base, ops)
+      {technology, ops} -> technology_api(base, technology, ops)
+    end)
+  end
+
+  defp technology_api(base, technology, ops) do
+    %Node{
+      id: base <> "/api/" <> technology,
+      kind: :interface,
+      name: Map.get(@api_names, technology, technology <> " API"),
+      stereotypes: ["interface"],
+      port: :provided,
+      operations:
+        for(e <- Enum.sort_by(ops, &{&1.name, &1.key}), do: %Member{element: e.id, name: e.name}),
+      layers: layers_of(ops)
+    }
+  end
 
   defp api(base, endpoints) do
     ops =
@@ -214,7 +239,8 @@ defmodule SdmUml.Build do
   # are those frameworks commonly use; no framework is named.
   @frames [
     {"web", "Web", ~w(controller rest_controller controller_advice)},
-    {"services", "Services", ~w(service grpc_service)},
+    {"grpc", "gRPC", ~w(grpc_service)},
+    {"services", "Services", ~w(service)},
     {"persistence", "Persistence", ~w(repository)},
     {"setup", "Setup", ~w(application configuration configuration_properties)},
     {"components", "Components", nil}
@@ -415,6 +441,17 @@ defmodule SdmUml.Build do
   end
 
   defp methods_of(%{type: "method"} = m, _full), do: [m]
+
+  # A component that represents a component (a gRPC service its bean) has
+  # the methods of what that one represents.
+  defp methods_of(%{type: "component"} = c, full) do
+    for id <- Map.get(full.represents, c.id, []),
+        e = full.by_id[id],
+        e != nil,
+        m <- methods_of(e, full),
+        do: m
+  end
+
   defp methods_of(_element, _full), do: []
 
   # The package of an element, or a stand-in for the default package.

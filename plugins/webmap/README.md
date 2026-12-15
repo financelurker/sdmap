@@ -16,7 +16,7 @@ component diagram of the artifact, a package diagram of its code, a class
 diagram per package, down to the members of each class.
 
 The component diagram shows the artifact's interfaces in UML notation: the
-HTTP API it provides as a ball on the left border, the database and the
+HTTP API and the gRPC API it provides as balls on the left border, the database and the
 configuration it requires as sockets on the right, each with its name and
 count. A click on one selects the area inside the component that lists its
 content.
@@ -28,7 +28,7 @@ content.
   [configuration](../../spec/docs/configuration.md#views)) are chosen in
   the toolbar when there is more than one: for a Spring application
   `code`, the classes as they are, and `spring`, where each bean stands in
-  place of its class, framed by its stereotype (Web, Services,
+  place of its class, framed by its stereotype (Web, gRPC, Services,
   Persistence, Setup, Components), with the links of its class drawn
   between the beans. Each view has its own layout. A bean's details name
   the class it represents in the other view, and the class names its bean;

@@ -61,9 +61,11 @@ again.
 **Service.** A `component` with `framework: "grpc"`, stereotype
 `grpc_service`, layer `grpc` and the key `grpc <class name>` (not the class
 name, which a Spring bean of the class has). Its attribute `grpc` holds the
-`services` that the class implements, sorted. It `represents` the methods
-of the class that implement gRPC methods, so a bean or the class keeps the
-rest.
+`services` that the class implements, sorted. It `represents` the
+component that represents the class (such as a Spring bean), if there is
+one, else the class: a service implementation is the service as a whole,
+and its other members are its internals. So the gRPC level shows one box
+per service, a framework's level its bean, and the code level its class.
 
 **Setup.** The [setup](../data-model.md#setup) of the technology `grpc`
 (`setup grpc`) holds what the code or a framework builds, each a

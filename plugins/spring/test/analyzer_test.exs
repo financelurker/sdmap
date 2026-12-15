@@ -197,24 +197,28 @@ defmodule SdmSpring.AnalyzerTest do
       refute canonical(ctx.c) =~ "fake-grpc-secret"
     end
 
-    test "each service class gets a gRPC service component for its exposing methods", ctx do
+    test "each service class gets a gRPC service component that represents its bean", ctx do
       services =
         for e <- ctx.c.elements, e.type == "component", e.attributes["framework"] == "grpc" do
           represented =
             for l <- ctx.c.links,
                 l.type == "represents",
                 l.from == e.id,
-                do: ctx.by_id[l.to].key |> String.split("(") |> hd()
+                to = ctx.by_id[l.to],
+                do: {to.type, to.attributes["framework"], to.key}
 
           {e.key, e.attributes["grpc"]["services"], represented}
         end
 
       assert Enum.sort(services) == [
                {"grpc org.sdm.sgrpc.GreeterEndpoint", ["sdm.greeter.v1.Greeter"],
-                ["org.sdm.sgrpc.GreeterEndpoint#sayHello"]},
+                [{"component", "spring", "org.sdm.sgrpc.GreeterEndpoint"}]},
                {"grpc org.sdm.sgrpc.NameCollector", ["sdm.greeter.v1.Greeter"],
-                ["org.sdm.sgrpc.NameCollector#collectNames"]}
+                [{"component", "spring", "org.sdm.sgrpc.NameCollector"}]}
              ]
+
+      represented = for l <- ctx.c.links, l.type == "represents", do: l.to
+      assert represented == Enum.uniq(represented)
     end
 
     test "in a LogNet app, links no gRPC method; LogNet's services are beans" do

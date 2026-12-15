@@ -23,8 +23,8 @@ defmodule SdmSpring.Grpc do
       from `GrpcChannelFactory.createChannel("name")` (heuristic). They
       `requests` the operation in the namespace of the channel's target: the
       host of `spring.grpc.client.channel.<name>.target` (Spring Boot), else
-      of `spring.grpc.client.channels.<name>.address` (Spring gRPC 1.0),
-      else of the name itself if it is an address (`SdmSpec.Contract.grpc_namespace/1`).
+      of `spring.grpc.client.channels.<name>.address` (Spring gRPC 1.0);
+      a name that is an address (it holds `:` or `/`) is the target itself (`SdmSpec.Contract.grpc_namespace/1`).
       Placeholders are resolved per profile, one request per distinct
       namespace.
 
@@ -267,6 +267,14 @@ defmodule SdmSpring.Grpc do
   @spec channel_namespace(ConfigValues.t(), String.t(), String.t()) ::
           {String.t() | nil, [ConfigValues.source()]}
   def channel_namespace(values, profile, name) do
+    # A name that is an address is the target itself; it is no key either,
+    # since its `:` would read as the default of a placeholder.
+    if address?(name),
+      do: {fallback(name), []},
+      else: configured_namespace(values, profile, name)
+  end
+
+  defp configured_namespace(values, profile, name) do
     keys = [
       "spring.grpc.client.channel.#{name}.target",
       "spring.grpc.client.channels.#{name}.address"
@@ -281,6 +289,8 @@ defmodule SdmSpring.Grpc do
   end
 
   defp fallback(name) do
-    if String.contains?(name, [":", "/"]), do: SdmSpec.Contract.grpc_namespace(name), else: nil
+    if address?(name), do: SdmSpec.Contract.grpc_namespace(name), else: nil
   end
+
+  defp address?(name), do: String.contains?(name, [":", "/"])
 end

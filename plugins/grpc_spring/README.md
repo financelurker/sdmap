@@ -26,8 +26,8 @@ Nothing in the JAR is executed or loaded.
 | `requests` to an `operation` (technology `grpc`) | Methods that call a stub that grpc-spring injects. The client name comes from the class's `@GrpcClient("name")` fields, setters or parameters of the stub's type; else from its `@GrpcClient` channels (`Channel`, `ManagedChannel`) if the class builds stubs of that service; else from the `@GrpcClientBean`s that declare a bean of the stub's type. Namespace: the host of `grpc.client.<name>.address`, else of `grpc.client.GLOBAL.address`, else the client name |
 
 Each class with exposing methods also gets a gRPC service `component`
-(`framework: "grpc"`, stereotype `grpc_service`) that represents those
-methods (see the spec's [gRPC abstractions](../../spec/docs/technologies/grpc.md#abstractions)).
+(`framework: "grpc"`, stereotype `grpc_service`) that represents the class's
+bean, or the class if it has none (see the spec's [gRPC abstractions](../../spec/docs/technologies/grpc.md#abstractions)).
 
 Placeholders in the configuration are resolved per profile; each distinct
 namespace gets its own operation, whose `resolved_from` names the keys it

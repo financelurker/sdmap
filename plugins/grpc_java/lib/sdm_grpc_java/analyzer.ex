@@ -48,7 +48,8 @@ defmodule SdmGrpcJava.Analyzer do
       source lines of the stub calls. Several hosts give several links.
 
   For each class with exposing methods, a gRPC service `component`
-  (`SdmSdk.Grpc.services/4`) that represents those methods.
+  (`SdmSdk.Grpc.services/4`) that represents the class (its bean, if a
+  framework analyzer makes one, comes later and is not represented here).
 
   ## One source for each statement
 

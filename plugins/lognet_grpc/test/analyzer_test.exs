@@ -131,7 +131,7 @@ defmodule SdmLognetGrpc.AnalyzerTest do
     assert Enum.any?(c.links, &(&1.to == operation.id))
   end
 
-  test "each service class gets a gRPC service component for its exposing methods" do
+  test "each service class gets a gRPC service component that represents the class" do
     input = input()
     c = analyze(input)
     by_id = Map.new(input.elements, &{&1.id, &1})
@@ -141,15 +141,27 @@ defmodule SdmLognetGrpc.AnalyzerTest do
         assert e.attributes["framework"] == "grpc"
         assert e.attributes["grpc"]["services"] == ["sdm.greeter.v1.Greeter"]
 
-        methods =
-          for l <- c.links, l.type == "represents", l.from == e.id do
-            by_id[l.to].key |> String.split("#") |> List.last() |> String.split("(") |> hd()
-          end
+        represented =
+          for l <- c.links, l.type == "represents", l.from == e.id, do: by_id[l.to].key
 
-        {e.key, Enum.sort(methods)}
+        {e.key, represented}
       end
 
-    assert Enum.sort(services) == [{"grpc org.sdm.lgrpc.GreeterService", ["chat", "sayHello"]}]
+    assert services == [{"grpc org.sdm.lgrpc.GreeterService", ["org.sdm.lgrpc.GreeterService"]}]
+  end
+
+  test "a gRPC service component represents the bean of its class, if the map has one" do
+    input = input()
+    [class] = for e <- input.elements, e.key == "org.sdm.lgrpc.GreeterService", do: e
+    bean = SdmSdk.Element.new("component", class.source, class.key, parent: class.parent)
+    bean_link = Link.new("represents", bean.id, class.id)
+
+    c = analyze(%{input | elements: [bean | input.elements], links: [bean_link | input.links]})
+    [service] = for e <- c.elements, e.type == "component", "grpc" in e.layers, do: e
+
+    assert for(l <- c.links, l.type == "represents", do: {l.from, l.to}) == [
+             {service.id, bean.id}
+           ]
   end
 
   test "no secret of the configuration reaches the result" do

@@ -36,9 +36,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- A component that represents methods (such as a gRPC service) shows the
-  contracts of those methods and their classes as its level; the frame
-  "Services" also holds components with the stereotype `grpc_service`.
+- A component that represents methods shows the contracts of those
+  methods and their classes as its level; one that represents another
+  component (a gRPC service its bean) shows the contracts of that one's
+  code. The new frame "gRPC", after "Web", holds components with the
+  stereotype `grpc_service`.
+- Served operations get a provided interface per technology: "HTTP API"
+  for HTTP, "gRPC API" for gRPC, "<technology> API" for others; gRPC
+  methods no longer appear in "HTTP API".
 - `SdmUml.View.project_with_shadows/3`: the projection and, for each
   element hidden by a representing element, the element that shows it.
 
@@ -66,8 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the components of its selected abstractions in place of what they
   represent and their links moved to them; along a chain of representers
   (a gRPC service, its Spring bean, its class) the highest selected one
-  wins. Components are framed by stereotype: Web, Services, Persistence,
-  Setup, Components.
+  wins. Components are framed by stereotype: Web, gRPC, Services,
+  Persistence, Setup, Components.
 - `SdmUml.Sequence` and `SdmUml.sequences/3`: sequence diagrams of the
   map's entry points (methods of `exposes` and `schedules` links) from its
   `calls` links, in their `order`, a given number of levels deep, with

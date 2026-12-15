@@ -73,7 +73,7 @@ defmodule SdmSpring.Analyzer do
       `SdmSpring.Grpc`), with `exposes` and `requests` links, unless the
       `grpc_java` analyzer already linked the method to it; and a gRPC
       service `component` per class with exposing methods, which
-      represents those methods (`SdmSdk.Grpc.services/4`)
+      represents the class's bean, or the class (`SdmSdk.Grpc.services/4`)
 
   Contracts (`operation`, `channel`, `dataset`, `trigger`) carry the
   attribute `contract` of the specification (`SdmSpec.Contract`); an
@@ -342,7 +342,9 @@ defmodule SdmSpring.Analyzer do
       Environment.contracts(java, environment, values, Map.new(properties, &{&1.key, &1}))
 
     data = Data.analyze(java, classes, tables, archive.links, &class_bytes(archive, &1))
-    {grpc_elements, grpc_links} = grpc(java, classes, values, archive)
+
+    {grpc_elements, grpc_links} =
+      grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
 
     %{
       elements:
@@ -950,7 +952,7 @@ defmodule SdmSpring.Analyzer do
   # request (see `SdmSpring.Grpc`): one per distinct namespace and gRPC
   # method over the profiles. An operation that an earlier analyzer
   # already created is linked, not created again.
-  defp grpc(java, classes, values, archive) do
+  defp grpc(java, classes, values, archive, beans, bean_links) do
     uses = Grpc.uses(java, classes, &class_bytes(archive, &1), archive.links)
     servers = if uses == [], do: [], else: grpc_servers(values)
 
@@ -984,8 +986,10 @@ defmodule SdmSpring.Analyzer do
           not Map.has_key?(java.by_id, e.id),
           do: e
 
-    by_id = Map.merge(java.by_id, Map.new(new, &{&1.id, &1}))
-    {services, represents} = SdmSdk.Grpc.services(java.artifact, links, by_id, archive.links)
+    by_id = java.by_id |> Map.merge(beans) |> Map.merge(Map.new(new, &{&1.id, &1}))
+
+    {services, represents} =
+      SdmSdk.Grpc.services(java.artifact, links, by_id, archive.links ++ bean_links)
 
     {new ++ services, links ++ represents}
   end

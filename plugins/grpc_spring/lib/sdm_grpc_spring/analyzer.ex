@@ -27,7 +27,8 @@ defmodule SdmGrpcSpring.Analyzer do
       `heuristic: true`.
 
   For each class with exposing methods, it adds a gRPC service
-  `component` that represents those methods (`SdmSdk.Grpc.services/4`).
+  `component` that represents the class's bean (the `spring` analyzer's,
+  which runs before), or the class (`SdmSdk.Grpc.services/4`).
 
   Configuration values come from the artifact's Spring configuration
   files (`application.properties`, `application.yml` and their profile
@@ -72,8 +73,9 @@ defmodule SdmGrpcSpring.Analyzer do
   @impl true
   def requires, do: ["jar", "grpc_java"]
 
+  @doc "Runs after `spring`, if it runs, so that the beans of service classes exist."
   @impl true
-  def runs_after, do: []
+  def runs_after, do: ["spring"]
 
   @doc """
   Applies if the `jar` analyzer found grpc-spring: a bundled library of the
@@ -282,7 +284,11 @@ defmodule SdmGrpcSpring.Analyzer do
   @spec client_namespace(Values.t(), String.t(), String.t()) ::
           {String.t() | nil, [%{String.t() => String.t()}]}
   def client_namespace(values, profile, name) do
-    keys = ["grpc.client.#{name}.address", "grpc.client.GLOBAL.address"]
+    # A name with `:` is no key: it would read as the default of a placeholder.
+    keys =
+      if String.contains?(name, ":"),
+        do: ["grpc.client.GLOBAL.address"],
+        else: ["grpc.client.#{name}.address", "grpc.client.GLOBAL.address"]
 
     Enum.find_value(keys, {Contract.grpc_namespace(name), []}, fn key ->
       case Values.resolve_profile(values, profile, "${#{key}}") do

@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Representation and views, rule 2: says outright that an element's own
   shadower comes before its ancestors' (a method represented by a setup
   component, in a class represented by a bean). The rule is unchanged.
+- gRPC service component: it represents the bean of the class (the
+  component that represents the class), if there is one, else the class,
+  instead of the methods that implement gRPC methods. A view of the gRPC
+  level then shows one box per service, not a service box beside a bean of
+  the same class.
 - `SdmSpec.CanonicalJson` encodes about ten times faster, with the same
   bytes and errors: it builds the JSON Pointer of a value only for an
   error, and writes strings without special characters as they are.
