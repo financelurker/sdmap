@@ -488,6 +488,14 @@ defmodule SdmJavaArchive.ClassFileTest do
     assert {:error, :invalid_constant_reference} = ClassFile.parse(module_class(wrong))
   end
 
+  test "rejects a class named like an array" do
+    # The property below found it: `[` in place of the first letter of
+    # module-info made a class without a name.
+    bytes = module_class(module_attribute())
+    damaged = binary_part(bytes, 0, 13) <> "[" <> binary_part(bytes, 14, byte_size(bytes) - 14)
+    assert {:error, :invalid_constant_reference} = ClassFile.parse(damaged)
+  end
+
   property "never raises on damaged module descriptors" do
     bytes = module_class(module_attribute())
 

@@ -6,7 +6,7 @@ defmodule SdmCli do
   Command line interface of the Software Documentation Map (SDM).
 
       sdm acquire | build | run | clean [options]
-      sdm query find TERM | show ELEMENT | links ELEMENT | entries | chain ELEMENT [options]
+      sdm query find TERM | show ELEMENT | links ELEMENT | entries | chain ELEMENT | views [options]
       sdm diagram sequence ENTRY [options]
       sdm diagnose map [options]
       sdm update | version

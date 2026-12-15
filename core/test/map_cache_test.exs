@@ -27,7 +27,7 @@ defmodule SdmCore.MapCacheTest do
     dir
     |> Path.join("sdm/cache")
     |> File.ls!()
-    |> Enum.reject(&String.starts_with?(&1, "output-"))
+    |> Enum.reject(&(String.starts_with?(&1, "output-") or &1 == "views.txt"))
     |> Enum.sort()
   end
 
