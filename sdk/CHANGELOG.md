@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- `SdmSdk.Element` has no `visibility` and `SdmSdk.Output.Input` no
+  `visibility_levels`: SDM has no visibility levels any more, and an
+  output gets every element.
+
 ### Added
 
 - Optional analyzer callback `runs_after/0`: analyzers that should run

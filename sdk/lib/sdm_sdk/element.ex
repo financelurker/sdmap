@@ -6,11 +6,7 @@ defmodule SdmSdk.Element do
   An element of the map, as defined in the specification's data model.
 
   Analyzers create elements with `new/4`, which derives the id from type,
-  source and key. SDM sets the visibility to the level of the element's
-  source. An analyzer may set a level of its own, for example one taken over
-  from a referenced map; SDM then keeps the more restrictive of the two, and
-  treats a level the configuration does not know as its most restrictive
-  level. Most analyzers leave it `nil`.
+  source and key.
   """
 
   alias SdmSpec.Id
@@ -24,7 +20,6 @@ defmodule SdmSdk.Element do
     :source,
     parent: nil,
     layers: [],
-    visibility: nil,
     attributes: %{}
   ]
 
@@ -36,7 +31,6 @@ defmodule SdmSdk.Element do
           source: String.t(),
           parent: Id.t() | nil,
           layers: [String.t()],
-          visibility: String.t() | nil,
           attributes: map()
         }
 
@@ -70,7 +64,6 @@ defmodule SdmSdk.Element do
       "source" => e.source,
       "parent" => e.parent,
       "layers" => e.layers,
-      "visibility" => e.visibility,
       "attributes" => e.attributes
     }
   end

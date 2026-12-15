@@ -54,7 +54,6 @@ defmodule SdmSdkTest do
       "analyzers" => [%{"type" => "jar", "version" => "0.1.0", "status" => "ran"}],
       "elements" =>
         [artifact, class, other]
-        |> Enum.map(&%{&1 | visibility: "internal"})
         |> Enum.sort_by(& &1.id)
         |> Enum.map(&Element.to_json/1),
       "links" => [Link.to_json(link)]

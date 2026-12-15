@@ -8,9 +8,6 @@ defmodule SdmSdk.Output do
   An output is a pure function of the map and its options, like an analyzer.
   It returns the files as data; SDM checks the paths and writes them. Equal
   input MUST give byte-identical files.
-
-  The map an output gets is already filtered to the output's
-  `max_visibility`.
   """
 
   @doc "The output type, as used in the configuration."
@@ -35,8 +32,7 @@ defmodule SdmSdk.Output do
   defmodule Input do
     @moduledoc """
     The map as an output gets it: its name, sources, analyzers, elements and
-    links in map order, the visibility levels of the configuration, from
-    least to most restrictive, and the views an output may offer.
+    links in map order, and the views an output may offer.
 
     `views` are the configured views, or the default views if none are
     configured (see the specification's `configuration.md`), in order.
@@ -44,8 +40,8 @@ defmodule SdmSdk.Output do
     of the elements the output gets, sorted. How a view shows the map is
     specified in `data-model.md`, "Representation and views".
     """
-    @enforce_keys [:name, :sources, :elements, :links, :visibility_levels]
-    defstruct [:name, :sources, :elements, :links, :visibility_levels, analyzers: [], views: []]
+    @enforce_keys [:name, :sources, :elements, :links]
+    defstruct [:name, :sources, :elements, :links, analyzers: [], views: []]
 
     @typedoc """
     A view: its name, the layers it selects, and the abstractions it selects
@@ -70,7 +66,6 @@ defmodule SdmSdk.Output do
             ],
             elements: [SdmSdk.Element.t()],
             links: [SdmSdk.Link.t()],
-            visibility_levels: [String.t()],
             views: [view()]
           }
   end
