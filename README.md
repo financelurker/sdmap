@@ -35,8 +35,7 @@ The first slice works end to end, for one kind of artifact:
 - **Queries:** `sdm query` answers questions about the built map, for
   example for coding agents ([`agents/`](agents/) has an Agent Skill).
 - **Principles in place:** the build is offline and deterministic (same
-  inputs, byte-identical output), and each output shows only elements up to
-  the visibility level you allow.
+  inputs, byte-identical output).
 - **Delivery:** a CLI, as a container image (Alpine or Debian) or an
   escript.
 
@@ -63,12 +62,10 @@ the path of the JAR your build produced:
   "config_version": "0.1.0",
   "name": "My app",
   "snapshot": "sdm/snapshot",
-  "visibility": {"levels": ["public", "internal", "confidential"], "default": "confidential"},
   "sources": [
-    {"id": "app", "type": "jar", "mode": "refreshed", "visibility": "internal",
-     "options": {"path": "target/my-app.jar"}}
+    {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/my-app.jar"}}
   ],
-  "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
+  "outputs": [{"type": "webmap", "path": "sdm/map"}]
 }
 ```
 

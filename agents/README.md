@@ -42,6 +42,4 @@ which runs the container image.
 ## Installing the AGENTS.md section
 
 Copy the section below the comment in [`AGENTS.md`](AGENTS.md) into the
-project's `AGENTS.md`. If the project marks its sources `internal` and
-agents may see that level, say so there, for example: "Use
-`--max-visibility internal`."
+project's `AGENTS.md`.

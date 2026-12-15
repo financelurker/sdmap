@@ -21,12 +21,10 @@ your build produced:
   "config_version": "0.1.0",
   "name": "My app",
   "snapshot": "sdm/snapshot",
-  "visibility": {"levels": ["public", "internal", "confidential"], "default": "confidential"},
   "sources": [
-    {"id": "app", "type": "jar", "mode": "refreshed", "visibility": "internal",
-     "options": {"path": "target/my-app.jar"}}
+    {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/my-app.jar"}}
   ],
-  "outputs": [{"type": "webmap", "path": "sdm/map", "max_visibility": "internal"}]
+  "outputs": [{"type": "webmap", "path": "sdm/map"}]
 }
 ```
 
@@ -52,8 +50,7 @@ or both in one go with `sdm run`.
 
 ## Outputs
 
-Each entry in `outputs` writes one output. `max_visibility` limits which
-elements it shows.
+Each entry in `outputs` writes one output, from the whole map.
 
 | Type | What it writes | Plugin |
 |---|---|---|
@@ -65,13 +62,13 @@ For example, to keep the UML diagrams next to the code, where GitHub and
 GitLab draw them, add:
 
 ```json
-{"type": "mermaid", "path": "docs/uml", "max_visibility": "public"}
+{"type": "mermaid", "path": "docs/uml"}
 ```
 
 To give other tools the whole map:
 
 ```json
-{"type": "json", "path": "sdm/json", "max_visibility": "internal"}
+{"type": "json", "path": "sdm/json"}
 ```
 
 ## Analyzers
