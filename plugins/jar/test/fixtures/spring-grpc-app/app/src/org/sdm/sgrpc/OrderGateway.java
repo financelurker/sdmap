@@ -17,6 +17,7 @@ public class OrderGateway {
     }
 
     public String place(String item) {
-        return orders.placeOrder(PlaceOrderRequest.of(item)).getId();
+        PlaceOrderRequest request = PlaceOrderRequest.newBuilder().setItem(item).build();
+        return orders.placeOrder(request).getId();
     }
 }

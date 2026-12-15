@@ -7,6 +7,11 @@ package com.google.protobuf;
 public final class Descriptors {
     /** A file descriptor. */
     public static final class FileDescriptor {
+        public static FileDescriptor internalBuildGeneratedFileFrom(
+                String[] descriptorDataParts, FileDescriptor[] dependencies) {
+            return new FileDescriptor();
+        }
+
         public ServiceDescriptor findServiceByName(String name) {
             return null;
         }

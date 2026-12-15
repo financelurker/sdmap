@@ -18,6 +18,6 @@ public class GreeterClient {
 
     public String greet(String name) {
         Iterator<HelloReply> replies = stub.streamGreetings(HelloRequest.of(name));
-        return stub.sayHello(HelloRequest.of(name)).getMessage() + replies.hasNext();
+        return stub.sayHello(HelloRequest.newBuilder().setName(name).build()).getMessage() + replies.hasNext();
     }
 }

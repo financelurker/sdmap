@@ -16,6 +16,8 @@ service OrderService {
 
 message PlaceOrderRequest {
   string item = 1;
+  repeated string tags = 2;
+  map<string, int32> quantities = 3;
 }
 
 message GetOrderRequest {
@@ -24,4 +26,10 @@ message GetOrderRequest {
 
 message PlaceOrderReply {
   string id = 1;
+  OrderStatus status = 2;
+}
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_OPEN = 1;
 }

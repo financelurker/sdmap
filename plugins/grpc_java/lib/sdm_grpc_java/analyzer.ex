@@ -114,14 +114,16 @@ defmodule SdmGrpcJava.Analyzer do
 
   @behaviour SdmSdk.Analyzer
 
-  alias SdmGrpcJava.{Code, Generated}
+  alias SdmGrpcJava.{Code, Descriptors, Generated}
   alias SdmJavaArchive.{ClassFile, Zip}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
+  # What enrichments record of a gRPC method.
+  @rpc_members [:address, :streaming, :request, :response]
   # Bytes that a class file using grpc-java or generated gRPC classes holds.
-  @markers ["io/grpc/", "Grpc$"]
+  @markers ["io/grpc/", "Grpc$", "internalBuildGeneratedFileFrom"]
 
   @impl true
   def type, do: "grpc_java"
@@ -251,7 +253,8 @@ defmodule SdmGrpcJava.Analyzer do
 
     parsed = parse_own(own_classes, archive)
     own_generated = Generated.table(parsed)
-    code = Enum.reject(parsed, &Generated.generated?(own_generated, &1.name))
+    {own_protos, rest} = Enum.split_with(parsed, &proto_class?/1)
+    code = Enum.reject(rest, &Generated.generated?(own_generated, &1.name))
 
     missing =
       code
@@ -261,8 +264,10 @@ defmodule SdmGrpcJava.Analyzer do
       |> Enum.sort()
 
     {bundled, libraries, lib_problems} = bundled_generated(missing, archive)
+    {bundled_protos, bundled} = Enum.split_with(bundled, &proto_class?/1)
     generated = parsed |> Enum.filter(&Generated.generated?(own_generated, &1.name))
-    table = Generated.table(generated ++ bundled)
+    {files, descriptor_problems} = Descriptors.read(own_protos ++ bundled_protos)
+    table = generated |> Kernel.++(bundled) |> Generated.table() |> with_messages(files)
 
     types =
       Map.new(
@@ -273,6 +278,9 @@ defmodule SdmGrpcJava.Analyzer do
     implementations = Code.implementations(code, types, table)
     calls = Code.calls(code, table)
 
+    {data_types, type_links} =
+      data_types(artifact, Descriptors.data_types(files), by_key, existing)
+
     {operations, links} =
       links(artifact, %{
         implementations: implementations,
@@ -281,7 +289,8 @@ defmodule SdmGrpcJava.Analyzer do
         factories: Code.stub_factories(code, table),
         targets: Code.targets(code),
         types: types,
-        by_key: by_key
+        by_key: by_key,
+        data_types: Map.new(data_types, &{&1.id, &1})
       })
 
     enrichments =
@@ -297,7 +306,7 @@ defmodule SdmGrpcJava.Analyzer do
 
     still_missing = Enum.reject(missing, &Map.has_key?(table.services, &1))
 
-    by_id = Map.new(elements ++ operations, &{&1.id, &1})
+    by_id = Map.new(elements ++ operations ++ data_types, &{&1.id, &1})
     {services, represents} = SdmSdk.Grpc.services(artifact, links, by_id, existing)
 
     interceptions =
@@ -306,18 +315,22 @@ defmodule SdmGrpcJava.Analyzer do
     {setup, builds} =
       SdmSdk.Grpc.setup(
         artifact,
-        setup_things(code, table, by_key) ++ interceptor_things(interceptions, by_key),
+        setup_things(code, table, by_key) ++
+          interceptor_things(interceptions, by_key) ++ descriptor_things(own_protos, by_key),
         Map.merge(by_id, Map.new(services, &{&1.id, &1})),
-        existing ++ represents
+        existing ++ represents ++ type_links
       )
 
     intercepts = intercepts(artifact, interceptions, code, services, by_key)
 
     %{
-      elements: operations ++ services ++ setup,
-      links: links ++ represents ++ builds ++ intercepts,
+      elements: operations ++ data_types ++ services ++ setup,
+      links: links ++ type_links ++ represents ++ builds ++ intercepts,
       enrichments: enrichments,
-      diagnostics: lib_problems ++ missing_warnings(still_missing, archive.loc)
+      diagnostics:
+        lib_problems ++
+          missing_warnings(still_missing, archive.loc) ++
+          descriptor_warnings(descriptor_problems, archive.loc)
     }
   end
 
@@ -394,23 +407,24 @@ defmodule SdmGrpcJava.Analyzer do
   defp library_classes(lib, wanted, archive) do
     with {:ok, bytes} <- Zip.read(archive.bytes, lib),
          {:ok, entries, _problems} <- Zip.entries(bytes, archive.limits) do
+      packages = MapSet.new(wanted, &package/1)
+
       classes =
         for e <- Enum.sort_by(entries, & &1.name),
             String.ends_with?(e.name, ".class"),
-            outer =
-              Generated.outer(
-                e.name
-                |> String.trim_trailing(".class")
-                |> String.replace("/", ".")
-              ),
-            MapSet.member?(wanted, outer),
+            name = e.name |> String.trim_trailing(".class") |> String.replace("/", "."),
+            generated <- [MapSet.member?(wanted, Generated.outer(name))],
+            generated or MapSet.member?(packages, package(name)),
             {:ok, class_bytes} <- [Zip.read(bytes, e)],
+            generated or Descriptors.candidate?(class_bytes),
             {:ok, parsed} <- [ClassFile.parse(class_bytes)],
             do: parsed
 
       {:ok, classes}
     end
   end
+
+  defp package(class), do: class |> String.split(".") |> Enum.drop(-1) |> Enum.join(".")
 
   defp missing_warnings(missing, loc) do
     for outer <- missing do
@@ -423,17 +437,110 @@ defmodule SdmGrpcJava.Analyzer do
     end
   end
 
+  ## Messages
+
+  # An outer class that protoc's Java generator writes for a `.proto`
+  # file: its static initializer builds the file's descriptor.
+  defp proto_class?(class) do
+    Enum.any?(class.methods, fn m ->
+      m.name == "<clinit>" and
+        Enum.any?(m.calls, &match?({_, "internalBuildGeneratedFileFrom", _}, &1))
+    end)
+  end
+
+  # The table's gRPC methods with the full names of the messages they take
+  # and give, where a descriptor names them.
+  defp with_messages(table, files) do
+    by_address = Descriptors.messages_by_address(files)
+
+    methods =
+      Map.new(table.methods, fn {ref, {role, rpc}} ->
+        rpc =
+          case by_address[rpc.address] do
+            {request, response} -> Map.merge(rpc, %{request: request, response: response})
+            nil -> rpc
+          end
+
+        {ref, {role, rpc}}
+      end)
+
+    %{table | methods: methods}
+  end
+
+  # A data_type for each message and enum, representing the classes
+  # generated for it that the artifact holds and nothing represents yet:
+  # the class, its builder and anonymous nested classes (parsers), and its
+  # `…OrBuilder` interface.
+  defp data_types(artifact, types, by_key, existing) do
+    taken = MapSet.new(for l <- existing, l.type == "represents", do: l.to)
+
+    elements =
+      for t <- types do
+        grpc =
+          %{"kind" => t.kind, "name" => t.name, "file" => t.file}
+          |> then(fn g -> if t.fields, do: Map.put(g, "fields", t.fields), else: g end)
+          |> then(fn g -> if t.values, do: Map.put(g, "values", t.values), else: g end)
+
+        Element.new("data_type", artifact.source, SdmSdk.Grpc.data_type_key(t.name),
+          name: t.java_class |> String.split(".") |> List.last() |> String.replace("$", "."),
+          parent: artifact.id,
+          layers: ["grpc"],
+          attributes: %{"grpc" => grpc, "java" => %{"class" => t.java_class}}
+        )
+      end
+
+    links =
+      for e <- elements,
+          class = e.attributes["java"]["class"],
+          c <- generated_for(class, by_key),
+          not MapSet.member?(taken, c.id),
+          do: Link.new("represents", e.id, c.id)
+
+    {elements, links}
+  end
+
+  defp generated_for(class, by_key) do
+    for {key, e} <- by_key,
+        e.type == "class",
+        key == class or key == class <> "OrBuilder" or key == class <> "$Builder" or
+          Regex.match?(~r/\A#{Regex.escape(class)}\$[0-9]+\z/, key),
+        do: e
+  end
+
+  # The outer classes that hold the descriptors of the artifact's `.proto`
+  # files, as one thing of the setup.
+  defp descriptor_things([], _by_key), do: []
+
+  defp descriptor_things(protos, by_key) do
+    case for(p <- protos, e = by_key[p.name], e != nil, do: e) do
+      [] -> []
+      classes -> [thing("grpc_java descriptors", "gRPC descriptors", "descriptors", %{}, classes)]
+    end
+  end
+
+  defp descriptor_warnings(problems, loc) do
+    for {class, reason} <- problems do
+      Diagnostic.warning(
+        :invalid_descriptor,
+        "cannot read the protobuf descriptor that #{class} embeds: #{inspect(reason)}",
+        Map.put(loc, "class", class)
+      )
+    end
+  end
+
   ## Contracts and links
 
   defp links(artifact, facts) do
     exposed = exposed(facts)
     requested = requested(facts)
 
-    operations =
+    rpcs =
       (exposed ++ requested)
       |> Enum.map(fn {_type, _method, ns, rpc} -> {ns, rpc} end)
       |> Enum.uniq_by(fn {ns, rpc} -> {ns, rpc.address} end)
-      |> Map.new(fn {ns, rpc} -> {{ns, rpc.address}, operation(artifact, ns, rpc)} end)
+
+    operations =
+      Map.new(rpcs, fn {ns, rpc} -> {{ns, rpc.address}, operation(artifact, ns, rpc)} end)
 
     links =
       for {type, method, ns, rpc} <- exposed ++ requested,
@@ -446,7 +553,14 @@ defmodule SdmGrpcJava.Analyzer do
 
     used = MapSet.new(links, & &1.to)
 
-    {operations |> Map.values() |> Enum.filter(&MapSet.member?(used, &1.id)), links}
+    carries =
+      for {ns, rpc} <- rpcs,
+          op = operations[{ns, rpc.address}],
+          MapSet.member?(used, op.id),
+          link <- SdmSdk.Grpc.carries(op, rpc[:request], rpc[:response], facts.data_types),
+          do: link
+
+    {operations |> Map.values() |> Enum.filter(&MapSet.member?(used, &1.id)), links ++ carries}
   end
 
   # The source lines of the stub calls behind a request, from the calling
@@ -518,7 +632,7 @@ defmodule SdmGrpcJava.Analyzer do
   defp method_key({class, m}), do: class <> "#" <> m.name <> m.descriptor
 
   defp rpc_attribute(rpc, members) do
-    for k <- members, v = Map.fetch!(rpc, k), v != nil, into: %{}, do: {Atom.to_string(k), v}
+    for k <- members, v = Map.get(rpc, k), v != nil, into: %{}, do: {Atom.to_string(k), v}
   end
 
   ## Setup
@@ -662,7 +776,7 @@ defmodule SdmGrpcJava.Analyzer do
           element != nil,
           do:
             {element.id, ["grpc"],
-             Map.put(rpc_attribute(rpc, [:address, :streaming]), "role", Atom.to_string(role))}
+             Map.put(rpc_attribute(rpc, @rpc_members), "role", Atom.to_string(role))}
 
     generated_classes ++ generated_methods
   end
@@ -684,7 +798,7 @@ defmodule SdmGrpcJava.Analyzer do
           element != nil,
           do:
             {element.id, ["grpc"],
-             Map.put(rpc_attribute(rpc, [:address, :streaming]), "role", "implementation")}
+             Map.put(rpc_attribute(rpc, @rpc_members), "role", "implementation")}
 
     implementing_classes ++ implementing_methods
   end
@@ -692,7 +806,7 @@ defmodule SdmGrpcJava.Analyzer do
   defp calling(facts) do
     facts.calls
     |> Enum.group_by(fn {method, _, _, _} -> method_key(method) end, fn {_, rpc, _, {stub, _, _}} ->
-      Map.put(rpc_attribute(rpc, [:address, :streaming]), "stub", stub)
+      Map.put(rpc_attribute(rpc, @rpc_members), "stub", stub)
     end)
     |> Enum.flat_map(fn {key, requests} ->
       case facts.by_key[key] do
