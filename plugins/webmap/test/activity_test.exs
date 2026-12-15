@@ -216,6 +216,15 @@ defmodule SdmWebmap.ActivityTest do
              Enum.at(plain["nodes"], 1)
   end
 
+  test "a dispatched method reference is a decision like a call" do
+    reference =
+      "com.x.Api#run()V" |> call(7) |> Map.put("lambda", true) |> Map.put("dispatch", true)
+
+    a = Activity.build(method(straight([reference])), dispatch_env(), 10)
+    assert Enum.at(a["nodes"], 1) == ["decision", 7, "Api.run()", nil, [], [], false]
+    assert ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]] in a["nodes"]
+  end
+
   test "a dispatched call with one implementation is a decision of one branch" do
     env = dispatch_env()
     [_item, repo_run] = env.implementations |> Map.values() |> hd()

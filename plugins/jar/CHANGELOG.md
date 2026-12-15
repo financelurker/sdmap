@@ -76,5 +76,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A method reference (`api::run`) of a method that may be dispatched now
+  has `dispatch: true` in the control flow, as its `calls` link has, so
+  that activities follow it to the implementations like a call.
 - A cycle of super classes in malformed bytecode no longer makes the
   resolution of calls loop forever.

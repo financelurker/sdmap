@@ -300,6 +300,37 @@ defmodule SdmJar.AnalyzerTest do
     assert {"org.sdm.dispatch.LabelBase#label()Ljava/lang/String;", true} in flow_calls
     assert {"org.sdm.dispatch.Fixed#value()Ljava/lang/String;", nil} in flow_calls
     assert {"java.util.function.Supplier#get()Ljava/lang/Object;", nil} in flow_calls
+    # A method reference stands for a call of the method it names.
+    assert {"org.sdm.dispatch.Polite#text()Ljava/lang/String;", true} in flow_calls
+  end
+
+  test "marks no lambda body as dispatched, and links bridges to the method they call" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@dispatch)))
+    calls = calls_by_key(c)
+
+    run =
+      Enum.find(
+        c.elements,
+        &(&1.key ==
+            "org.sdm.dispatch.Callbacks#run(Lorg/sdm/dispatch/Handler;Lorg/sdm/dispatch/Greeting;)V")
+      )
+
+    flow_calls =
+      for %{"kind" => "call"} = n <- run.attributes["control_flow"]["nodes"],
+          do: {n["method"], n["lambda"], n["dispatch"]}
+
+    assert {"org.sdm.dispatch.Handler#handle(Ljava/lang/Object;)V", nil, true} in flow_calls
+
+    assert [{_body, true, nil}] =
+             Enum.filter(flow_calls, fn {m, _, _} -> String.contains?(m, "#lambda$") end)
+
+    # The bridge of TextHandler implements Handler.handle(Object) and calls
+    # handle(String), which a sub class could override.
+    bridge = "org.sdm.dispatch.TextHandler#handle(Ljava/lang/Object;)V"
+    assert "bridge" in Enum.find(c.elements, &(&1.key == bridge)).attributes["access"]
+
+    assert {bridge, "org.sdm.dispatch.TextHandler#handle(Ljava/lang/String;)V",
+            %{"order" => 0, "dispatch" => true}} in calls
   end
 
   test "links each method to the methods it overrides or implements" do
@@ -319,6 +350,8 @@ defmodule SdmJar.AnalyzerTest do
              {"org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Greeting#text", %{}},
              {"org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Polite#text", %{}},
              {"org.sdm.dispatch.Polite#text", "org.sdm.dispatch.Greeting#text", %{}},
+             # The bridge handle(Object) of a generic interface.
+             {"org.sdm.dispatch.TextHandler#handle", "org.sdm.dispatch.Handler#handle", %{}},
              {"org.sdm.dispatch.WarmHello#hello", "org.sdm.dispatch.Hello#hello", %{}}
            ]
   end
