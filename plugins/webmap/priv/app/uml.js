@@ -154,7 +154,7 @@
     map: function (d) { data = d; if (started) switched(); else start(); },
     diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; searchLoaded(); },
-    flows: function (h, d) { receivedActivities(h, d); },
+    flows: function (h, d, t) { receivedStructures(t); receivedActivities(h, d); },
     // For tests: what is loaded and drawn.
     // For tests: the selected element and the node it was picked on.
     selection: function () {
@@ -1561,19 +1561,167 @@
 
   function effectTech(e) { return (e[1] || "") + (e[4] ? (e[1] ? " · " : "") + "deeper" : ""); }
 
-  // The size of what stands beside a node.
+  // The size of what stands beside a node. A message whose structure the
+  // map knows is as large as its structure needs (see structureSize).
   function sideSize(t) {
     if (typeof t === "string") return objectSize(t);
     if (t.more) return objectSize("+ " + t.more + " more");
     var cw = metrics.char_width, lh = metrics.line_height;
     var cols = Math.max(Math.min(OBJECT_COLS, t.effect[0].length), Math.ceil(effectTech(t.effect).length * 0.8));
-    return [(cols + 4) * cw, 2.9 * lh];
+    var size = [(cols + 4) * cw, 2.9 * lh], st = structureSize(t.effect);
+    if (st) size = [Math.max(size[0], st[0]), size[1] + st[1]];
+    return size;
+  }
+
+  // ---- The structure of a message ----
+
+  // A message whose structure the map knows (its effect names the key of
+  // a structure that the file of the activity brought, see
+  // SdmWebmap.Activity.structures/2) holds that structure in its
+  // envelope, below its name: its fields, each with its type, and for a
+  // field whose type has a structure of its own, that structure as a box
+  // below the field, smaller by STRUCT_RATIO, and so on. Nothing opens on
+  // a click: the structure is drawn at its place and becomes readable by
+  // zooming in, like the inner diagram of a box. Text too small to read is
+  // a grey bar, and smaller still nothing. A type already open further out
+  // (a cycle) is only named. So that a structure stays bounded however its
+  // types refer to each other, one envelope holds at most STRUCT_MAX_ROWS
+  // fields and STRUCT_DEPTH levels; the types beyond are only named.
+  var STRUCT_SCALE = 0.45;
+  var STRUCT_RATIO = 0.5;
+  var STRUCT_DEPTH = 8;
+  var STRUCT_MAX_ROWS = 400;
+  var STRUCT_BAR_PX = 0.8;
+  var structures = {};
+  var structureTrees = {};
+
+  function receivedStructures(t) {
+    if (!t) return;
+    Object.keys(t).forEach(function (k) { structures[k] = t[k]; });
+  }
+
+  // The structure an effect names, or null.
+  function structureOf(e) {
+    return e && e[2] === "message" && typeof e[5] === "string" && structures[e[5]] || null;
+  }
+
+  function structName(st) { var n = st[1].split("."); return n[n.length - 1]; }
+
+  // The texts of a field: [name and colon, type, note]; for an enum value
+  // its name and number.
+  function fieldTexts(st, fd) {
+    if (st[0] === "enum") return [fd[0], "", fd[1] == null ? "" : "= " + fd[1]];
+    return [fd[0] + ": ", fd[1], (fd[3] ? fd[3] + " " : "") + (fd[2] == null ? "" : "= " + fd[2])];
+  }
+
+  // The layout of the structure with `key` at font size fs: its rows,
+  // each with its texts and the layout of its nested type (or null), and
+  // the width and height of its fields, in units. Built depth first, the
+  // fields in order, while the budget of rows lasts.
+  function structLayout(key, fs, depth, seen, budget) {
+    var st = structures[key], ch = metrics.char_width / metrics.font_size, inner = seen.concat([key]);
+    var node = { key: key, st: st, fs: fs, rows: [], w: 0, h: 0 };
+    st[2].forEach(function (fd) {
+      budget.rows--;
+      var t = fieldTexts(st, fd), ref = st[0] === "message" ? fd[4] : null, known = !!(ref && structures[ref]);
+      var child = null;
+      if (known && inner.indexOf(ref) < 0 && depth < STRUCT_DEPTH && budget.rows > 0) {
+        child = structLayout(ref, fs * STRUCT_RATIO, depth + 1, inner, budget);
+        var head = ("«" + child.st[0] + "» " + structName(child.st)).length * ch * child.fs * 0.9;
+        child.bw = Math.max(head, child.w) + 1.2 * child.fs;
+        child.bh = 1.9 * child.fs + child.h + 0.4 * child.fs;
+      } else if (known) {
+        t[2] = (t[2] ? t[2] + " " : "") + "↻";
+      }
+      node.rows.push({ t: t, ref: known, child: child });
+      node.w = Math.max(node.w, ((t[0] + t[1]).length + 0.8 * (t[2].length + 1)) * ch * fs);
+      node.h += 1.5 * fs;
+      if (child) {
+        node.w = Math.max(node.w, 1.2 * fs + child.bw);
+        node.h += child.bh + 0.35 * fs;
+      }
+    });
+    return node;
+  }
+
+  // The layout of the structure of an effect's message, or null.
+  function structureTree(e) {
+    if (!structureOf(e)) return null;
+    if (!structureTrees[e[5]]) {
+      structureTrees[e[5]] = structLayout(e[5], metrics.font_size * STRUCT_SCALE, 0, [], { rows: STRUCT_MAX_ROWS });
+    }
+    return structureTrees[e[5]];
+  }
+
+  // What a structure adds to the size of its message: [width of the
+  // envelope, height of its body], in units; null without a structure.
+  function structureSize(e) {
+    var tree = structureTree(e);
+    return tree ? [tree.w + 3.2 * tree.fs, tree.h + 1.4 * tree.fs] : null;
+  }
+
+  // A line of a structure at font size fs, made of parts ([text, class]
+  // each), or a grey bar where it is too small to read at px pixels per
+  // unit, or nothing. Returns its width in units.
+  function structLine(g, x, y, parts, fs, cls, px) {
+    var text = parts.map(function (q) { return q[0]; }).join("");
+    if (!text) return 0;
+    var ch = metrics.char_width / metrics.font_size;
+    if (fs * px >= TEXT_PX) {
+      var t = el("text", { x: x, y: y, "font-size": fs, "class": cls }, g);
+      if (parts.length === 1) setText(t, text);
+      else {
+        // A text the last redraw made may be reused: its own text goes
+        // before its parts are made.
+        setText(t, "");
+        parts.forEach(function (q) { if (q[0]) setText(el("tspan", { "class": q[1] }, t), q[0]); });
+      }
+    } else if (fs * px >= STRUCT_BAR_PX) {
+      el("rect", { x: x, y: y - 0.62 * fs, width: text.length * ch * fs, height: 0.45 * fs, "class": "act-struct-bar" }, g);
+    }
+    return text.length * ch * fs;
+  }
+
+  // The fields of a structure's layout from (x, y) down.
+  function drawStructFields(g, node, x, y, px) {
+    var fs = node.fs, ch = metrics.char_width / metrics.font_size;
+    node.rows.forEach(function (r) {
+      if (flowNodes >= FLOW_MAX_NODES) return;
+      flowNodes++;
+      var ty = y + 1.1 * fs;
+      var tw = structLine(g, x, ty, [[r.t[0], "act-struct-name"], [r.t[1], r.ref ? "act-struct-type ref" : "act-struct-type"]], fs, "act-struct-field", px);
+      structLine(g, x + tw + 0.8 * fs * ch, ty, [[r.t[2], ""]], 0.8 * fs, "act-struct-note", px);
+      y += 1.5 * fs;
+      if (r.child) {
+        if (r.child.bh * px >= 1) {
+          el("path", { d: "M" + (x + 0.5 * fs) + "," + (y - 0.3 * fs) + "V" + (y + r.child.bh / 2) + "H" + (x + 1.2 * fs), "class": "act-struct-tie" }, g);
+          drawStructBox(g, r.child, x + 1.2 * fs, y - 0.1 * fs, px);
+        }
+        y += r.child.bh + 0.35 * fs;
+      }
+    });
+  }
+
+  // The box of a nested structure's layout at (x, y).
+  function drawStructBox(g, node, x, y, px) {
+    var fs = node.fs, w = node.bw, h = node.bh, kind = node.st[0];
+    flowNodes += 2;
+    el("rect", { x: x, y: y, width: w, height: h, rx: 0.3 * fs, "class": "act-struct-box kind-" + kind }, g);
+    el("path", { d: "M" + x + "," + (y + 1.6 * fs) + "h" + w, "class": "act-struct-box kind-" + kind }, g);
+    var head = "«" + kind + "» " + structName(node.st), ch = metrics.char_width / metrics.font_size;
+    structLine(g, x + (w - head.length * ch * fs * 0.9) / 2, y + 1.15 * fs, [[head, ""]], 0.9 * fs, "act-struct-head", px);
+    if (fs * px * 2 < STRUCT_BAR_PX) return;
+    drawStructFields(g, node, x + 0.6 * fs, y + 1.9 * fs, px);
   }
 
   // An effect beside its node, in the shape of its kind.
-  function drawEffect(o, g, showText) {
+  function drawEffect(o, g, showText, px) {
     var e = o.text.effect, lh = metrics.line_height, f = metrics.font_size;
     var x = o.x, y = o.y, w = o.w, h = 1.9 * lh, cls = "act-effect shape-" + e[2] + (e[4] ? " deep" : "");
+    // With a structure, the envelope grows below its name (see
+    // structureSize); its flap and name stay where they are.
+    var body = structureSize(e), top = h;
+    if (body) h += body[1];
     var d;
     switch (e[2]) {
       case "table":
@@ -1602,7 +1750,7 @@
         break;
       case "message":
         // An envelope.
-        d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "zM" + x + "," + y + "l" + w / 2 + "," + h * 0.35 + "l" + w / 2 + "," + (-h * 0.35);
+        d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "zM" + x + "," + y + "l" + w / 2 + "," + top * 0.35 + "l" + w / 2 + "," + (-top * 0.35);
         break;
       default:
         d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "z";
@@ -1610,9 +1758,14 @@
     el("path", { d: d, "class": cls }, g);
     // A call has a port on the side of the node that makes it.
     if (e[2] === "call") el("circle", { cx: o.input ? x + w : x, cy: y + h / 2, r: lh * 0.22, "class": cls + " port" }, g);
+    if (body && px) {
+      var tree = structureTree(e), fs = tree.fs;
+      el("rect", { x: x + fs, y: y + top, width: w - 2 * fs, height: body[1] - 0.6 * fs, "class": "act-struct-body" }, g);
+      drawStructFields(g, tree, x + 1.6 * fs, y + top + 0.3 * fs, px);
+    }
     if (!showText) return;
     var tx = x + (e[2] === "records" ? w / 2 - h * 0.12 : e[2] === "channel" ? w / 2 + h * 0.11 : w / 2);
-    var ty = y + (e[2] === "table" || e[2] === "folder" ? h * 0.6 : e[2] === "message" ? h * 0.64 : h / 2) + f / 2 - 2;
+    var ty = y + (e[2] === "table" || e[2] === "folder" ? h * 0.6 : e[2] === "message" ? top * 0.64 : h / 2) + f / 2 - 2;
     flowText({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS);
     var tech = effectTech(e);
     if (tech) flowText({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS);
@@ -2253,7 +2406,7 @@
       var line = o.input ? [o.x + o.w, cy, nn.x - nn.w / 2, cy] : [nn.x + nn.w / 2, cy, o.x, cy];
       if (ef) {
         el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" }, g);
-        drawEffect(o, g, showText);
+        drawEffect(o, g, showText, px);
       } else if (o.text.more) {
         if (showText) flowText({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
       } else {
@@ -2265,7 +2418,7 @@
     lay.borders.forEach(function (o) {
       if (!visible(o.x, o.y, o.w, o.h)) return;
       flowNodes += 2;
-      if (o.text.effect) { drawEffect(o, g, showText); return; }
+      if (o.text.effect) { drawEffect(o, g, showText, px); return; }
       if (o.text.more) {
         if (showText) flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
         return;

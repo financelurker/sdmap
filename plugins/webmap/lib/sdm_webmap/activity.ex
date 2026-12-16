@@ -103,7 +103,8 @@ defmodule SdmWebmap.Activity do
       names the activity a call opens: its key in the same file, `[file,
       key]` in the file of a class (`uml/c/…`), or `nil`; `effects` are
       `[name, technology, shape, direction, deep]` each (see `effect()`),
-      `deep` 1 for those further in, the direct ones first, then each
+      with the key of the message's structure as a sixth field if the map
+      knows it (see `structures/2`), `deep` 1 for those further in, the direct ones first, then each
       sorted; at most six, then the number of all if there are more
     * `edges`: `[from, to, guard]`, sorted; the branch of a dispatched
       call that nothing implements has `"no implementation"` as a fourth
@@ -147,10 +148,11 @@ defmodule SdmWebmap.Activity do
   An effect outside the application: the contract's name (or that of a
   message it carries), its technology (or `nil`), the shape that draws it
   (`table`, `records`, `file`, `folder`, `call`, `channel`, `message` or
-  `other`) and whether the code takes from it (`in`) or gives to it
-  (`out`).
+  `other`), whether the code takes from it (`in`) or gives to it
+  (`out`), and for a message whose structure the map knows, the key of
+  its `data_type` element (see `structures/2`), else `nil`.
   """
-  @type effect :: {String.t(), String.t() | nil, String.t(), String.t()}
+  @type effect :: {String.t(), String.t() | nil, String.t(), String.t(), String.t() | nil}
 
   @typedoc """
   The effects of the methods (see `effects/3`): all effects, sorted, as
@@ -361,11 +363,11 @@ defmodule SdmWebmap.Activity do
 
     case by_id[to] do
       nil ->
-        {@hidden, nil, "other", dir}
+        {@hidden, nil, "other", dir, nil}
 
       %SdmSdk.Element{name: name, type: t} = element ->
         tech = technology(element)
-        {name, tech, shape(t, tech), dir}
+        {name, tech, shape(t, tech), dir, nil}
     end
   end
 
@@ -386,7 +388,8 @@ defmodule SdmWebmap.Activity do
     links
     |> Enum.filter(&(&1.type in ["exposes", "listens"] and Map.has_key?(carried, &1.to)))
     |> Enum.group_by(& &1.from, fn l ->
-      for {name, tech, shape, dir} <- carried[l.to], do: {name, tech, shape, opposite(dir)}
+      for {name, tech, shape, dir, data} <- carried[l.to],
+          do: {name, tech, shape, opposite(dir), data}
     end)
     |> Map.new(fn {id, lists} -> {id, lists |> Enum.concat() |> Enum.uniq() |> Enum.sort()} end)
   end
@@ -401,10 +404,98 @@ defmodule SdmWebmap.Activity do
     |> Enum.filter(&(&1.type == "carries" and Map.has_key?(by_id, &1.to)))
     |> Enum.group_by(& &1.from, fn l ->
       tech = by_id |> Map.get(l.from) |> technology()
-      {by_id[l.to].name, tech, "message", message_direction(l.attributes)}
+      message = by_id[l.to]
+      data = if message.type == "data_type", do: message.key
+      {message.name, tech, "message", message_direction(l.attributes), data}
     end)
     |> Map.new(fn {id, list} -> {id, list |> Enum.uniq() |> Enum.sort()} end)
   end
+
+  @typedoc """
+  The data types of the map that have a structure, by key, and the keys
+  by technology and the name that fields use to refer to them (see
+  `data_types/1`).
+  """
+  @type data_types :: %{
+          by_key: %{String.t() => SdmSdk.Element.t()},
+          by_name: %{{String.t(), String.t()} => String.t()}
+        }
+
+  @doc """
+  The `data_type` elements among `elements` whose structure the map knows
+  (for now those of the `grpc` technology), by key, and their keys by
+  technology and full name.
+  """
+  @spec data_types(Enumerable.t()) :: data_types()
+  def data_types(elements) do
+    found =
+      for %SdmSdk.Element{type: "data_type", attributes: %{"grpc" => %{"name" => name}}} = e <-
+            elements,
+          is_binary(name),
+          do: {e.key, {"grpc", name}, e}
+
+    %{
+      by_key: Map.new(found, fn {key, _, e} -> {key, e} end),
+      by_name: Map.new(found, fn {key, name, _} -> {name, key} end)
+    }
+  end
+
+  @doc """
+  The structures of the data types with `keys` and of all data types
+  their fields refer to, directly or further in, by key. A message is
+  `["message", name, fields]` with each field as `[name, type, number,
+  label, ref]`: the type as the page shows it (the simple name of a data
+  type of the map, `map<key, value>` for a map), the label if it is
+  `repeated` or `required` (else `nil`), and the key of the data type it
+  refers to (else `nil`). An enum is `["enum", name, values]` with each
+  value as `[name, number]`. Fields and values keep the order of their
+  source. Keys that are no data types with a structure are left out.
+  """
+  @spec structures(Enumerable.t(), data_types()) :: %{String.t() => list()}
+  def structures(keys, data_types), do: closure(Enum.sort(keys), data_types, %{})
+
+  defp closure([], _types, acc), do: acc
+
+  defp closure([key | rest], types, acc) do
+    case {Map.has_key?(acc, key), types.by_key[key]} do
+      {false, %SdmSdk.Element{} = e} ->
+        {structure, refs} = structure(e.attributes["grpc"], types)
+        closure(refs ++ rest, types, Map.put(acc, key, structure))
+
+      _ ->
+        closure(rest, types, acc)
+    end
+  end
+
+  defp structure(%{"kind" => "enum", "name" => name} = grpc, _types) do
+    values =
+      for %{"name" => v} = value <- List.wrap(grpc["values"]),
+          is_binary(v),
+          do: [v, value["number"]]
+
+    {["enum", name, values], []}
+  end
+
+  defp structure(%{"name" => name} = grpc, types) do
+    fields =
+      for %{"name" => f, "type" => t} = field <- List.wrap(grpc["fields"]),
+          is_binary(f) and is_binary(t) do
+        ref = types.by_name[{"grpc", t}]
+        label = if field["label"] in ["repeated", "required"], do: field["label"]
+        [f, field_type(field, ref), field["number"], label, ref]
+      end
+
+    {["message", name, fields], fields |> Enum.map(&List.last/1) |> Enum.reject(&is_nil/1)}
+  end
+
+  defp field_type(%{"label" => "map", "key_type" => k, "type" => t}, ref) when is_binary(k),
+    do: "map<#{k}, #{short(t, ref)}>"
+
+  defp field_type(%{"type" => t}, ref), do: short(t, ref)
+
+  # A data type of the map by its simple name, others in full.
+  defp short(type, nil), do: type
+  defp short(type, _ref), do: type |> String.split(".") |> List.last()
 
   defp message_direction(%{"role" => "response"}), do: "in"
   defp message_direction(_attributes), do: "out"
@@ -501,7 +592,10 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  defp effect_json({name, tech, shape, dir}, deep), do: [name, tech, shape, dir, deep]
+  defp effect_json({name, tech, shape, dir, nil}, deep), do: [name, tech, shape, dir, deep]
+
+  defp effect_json({name, tech, shape, dir, data}, deep),
+    do: [name, tech, shape, dir, deep, data]
 
   @doc """
   The key of a method's activity in the file of its bean: its element

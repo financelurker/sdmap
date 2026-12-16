@@ -134,7 +134,13 @@ content.
   as envelopes: the request it sends right of it, the response it takes
   left of it. A method that serves a gRPC method has them on the frame of
   its activity the other way round: the request coming in on the left,
-  the response going out on the right. Each kind has a solid colour of
+  the response going out on the right. An envelope whose message the
+  map knows field by field (a gRPC message) holds its structure below
+  its name: each field with its type, and a field whose type has fields
+  of its own holds that type as a smaller box below it, and so on.
+  Nothing opens on a click: zooming in on the envelope makes the next
+  level readable; text still too small is a grey bar. A type already
+  open further out (a cycle) is only named, with `↻`. Each kind has a solid colour of
   its own: data petrol, messages amber, calls green, channels violet. A
   call's own effects are filled in that colour; the effects of what it
   calls further in, down to where the application leaves itself, are a

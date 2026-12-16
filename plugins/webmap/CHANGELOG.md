@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The envelope of a gRPC message in an activity holds the message's
+  structure: its fields with their types, and nested messages and enums
+  as smaller boxes below their fields, readable by zooming in, level by
+  level. The files of activities (`uml/f/…`, `uml/c/…`) bring the
+  structures their messages name as a third argument, and an effect of a
+  message names the key of its structure as a sixth field.
+
 - A lambda that implements the method of a dispatched call (an
   `implements` link with `lambda: true`) is a branch of its decision in
   the activity, named by its class and line (`ImportController λ:60`),

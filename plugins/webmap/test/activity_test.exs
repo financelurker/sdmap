@@ -245,7 +245,7 @@ defmodule SdmWebmap.ActivityTest do
     # A boundary (effects of its own, no further code) shows its effects.
     boundary =
       Map.put(env, :effects, %{
-        all: {{"owners", "sql", "table", "in"}},
+        all: {{"owners", "sql", "table", "in", nil}},
         by_method: %{flowing.id => {1, 1}}
       })
 
@@ -629,7 +629,7 @@ defmodule SdmWebmap.ActivityTest do
           by_id: Map.put(e.by_id, body.id, body)
       }
       |> Map.put(:effects, %{
-        all: {{"orders", "kafka", "channel", "out"}},
+        all: {{"orders", "kafka", "channel", "out", nil}},
         by_method: %{body.id => {1, 1}}
       })
       |> Map.put(:files, %{save.id => "repofile"})
@@ -710,9 +710,9 @@ defmodule SdmWebmap.ActivityTest do
     ]
 
     effects = Activity.effects(links, by_id, %{})
-    owners = {"owners", "sql", "table", "in"}
-    hidden = {"…", nil, "other", "out"}
-    get = {"GET /owners", "http", "call", "out"}
+    owners = {"owners", "sql", "table", "in", nil}
+    hidden = {"…", nil, "other", "out", nil}
+    get = {"GET /owners", "http", "call", "out", nil}
     assert effects.all == {get, owners, hidden}
     assert effects.by_method == %{remote.id => {0b001, 0b001}, save.id => {0b110, 0b110}}
 
@@ -931,9 +931,9 @@ defmodule SdmWebmap.ActivityTest do
     effects = Activity.effects(links, by_id, %{})
 
     assert effects.all == {
-             {"Rep", "grpc", "message", "in"},
-             {"Req", "grpc", "message", "out"},
-             {"pkg.Svc/Call", "grpc", "call", "out"}
+             {"Rep", "grpc", "message", "in", "grpc pkg.Rep"},
+             {"Req", "grpc", "message", "out", "grpc pkg.Req"},
+             {"pkg.Svc/Call", "grpc", "call", "out", nil}
            }
 
     # The side that offers the contract has no effects of it.
@@ -962,7 +962,10 @@ defmodule SdmWebmap.ActivityTest do
     offered = Activity.offered(links, by_id)
 
     assert offered == %{
-             serve.id => [{"Rep", "grpc", "message", "out"}, {"Req", "grpc", "message", "in"}]
+             serve.id => [
+               {"Rep", "grpc", "message", "out", "grpc pkg.Rep"},
+               {"Req", "grpc", "message", "in", "grpc pkg.Req"}
+             ]
            }
 
     e =
@@ -973,13 +976,71 @@ defmodule SdmWebmap.ActivityTest do
     a = Activity.build(serve, e, 10)
 
     assert a["messages"] == [
-             ["Rep", "grpc", "message", "out", 0],
-             ["Req", "grpc", "message", "in", 0]
+             ["Rep", "grpc", "message", "out", 0, "grpc pkg.Rep"],
+             ["Req", "grpc", "message", "in", 0, "grpc pkg.Req"]
            ]
 
     # Offering leaves nothing: no effects of the method's own, and it opens.
     refute Map.has_key?(a, "effects")
     refute Map.has_key?(Activity.build(serve, env(), 10), "messages")
+  end
+
+  test "the structures of messages: fields in order, nested types by key, cycles once" do
+    grpc = fn name, kind, entries ->
+      key = if kind == "enum", do: "values", else: "fields"
+
+      Element.new("data_type", "s", "grpc " <> name,
+        name: name |> String.split(".") |> List.last(),
+        attributes: %{"grpc" => %{"kind" => kind, "name" => name, key => entries}}
+      )
+    end
+
+    field = fn name, type, number, label ->
+      %{"name" => name, "type" => type, "number" => number, "label" => label}
+    end
+
+    node =
+      grpc.("p.Node", "message", [
+        field.("name", "string", 1, "optional"),
+        field.("children", "p.Node", 2, "repeated"),
+        field.("tags", "p.Tag", 3, "map") |> Map.put("key_type", "string"),
+        field.("kind", "p.Kind", 4, "optional"),
+        field.("at", "google.protobuf.Timestamp", 5, "optional")
+      ])
+
+    tag = grpc.("p.Tag", "message", [field.("value", "string", 1, "optional")])
+
+    kind =
+      grpc.("p.Kind", "enum", [
+        %{"name" => "LEAF", "number" => 0},
+        %{"name" => "BRANCH", "number" => 1}
+      ])
+
+    other = grpc.("p.Unused", "message", [])
+    plain = Element.new("data_type", "s", "json x", name: "x")
+
+    types = Activity.data_types([node, tag, kind, other, plain])
+    assert Map.keys(types.by_key) == ["grpc p.Kind", "grpc p.Node", "grpc p.Tag", "grpc p.Unused"]
+
+    assert Activity.structures(["grpc p.Node", "json x", "grpc missing"], types) == %{
+             "grpc p.Node" => [
+               "message",
+               "p.Node",
+               [
+                 ["name", "string", 1, nil, nil],
+                 ["children", "Node", 2, "repeated", "grpc p.Node"],
+                 ["tags", "map<string, Tag>", 3, nil, "grpc p.Tag"],
+                 ["kind", "Kind", 4, nil, "grpc p.Kind"],
+                 ["at", "google.protobuf.Timestamp", 5, nil, nil]
+               ]
+             ],
+             "grpc p.Tag" => ["message", "p.Tag", [["value", "string", 1, nil, nil]]],
+             "grpc p.Kind" => ["enum", "p.Kind", [["LEAF", 0], ["BRANCH", 1]]]
+           }
+
+    # The same keys in another order give the same structures.
+    assert Activity.structures(["grpc p.Tag", "grpc p.Node"], types) ==
+             Activity.structures(["grpc p.Node"], types)
   end
 
   # A class Util that is no bean, in file "c-util", with norm() calling
@@ -1121,7 +1182,7 @@ defmodule SdmWebmap.ActivityTest do
     ]
 
     effects = Activity.effects(links, by_id, %{"iface" => [impl]})
-    assert effects.all == {{"t", "sql", "table", "in"}, {"t", "sql", "table", "out"}}
+    assert effects.all == {{"t", "sql", "table", "in", nil}, {"t", "sql", "table", "out", nil}}
 
     assert effects.by_method == %{
              m0 => {0, 0b10},

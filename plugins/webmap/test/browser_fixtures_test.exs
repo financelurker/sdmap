@@ -415,13 +415,16 @@ defmodule SdmWebmap.BrowserFixturesTest do
         }
       )
 
-    [invoice, receipt] =
-      for name <- ["Invoice", "Receipt"] do
+    [invoice, receipt | structures] =
+      for {name, grpc} <- billing_messages() do
         Element.new("data_type", "app", "grpc billing.v1." <> name,
           name: name,
           parent: artifact.id,
           layers: ["grpc"],
-          attributes: %{"java" => %{"class" => "com.clinic." <> name}}
+          attributes: %{
+            "java" => %{"class" => "com.clinic." <> name},
+            "grpc" => Map.put(grpc, "name", "billing.v1." <> name)
+          }
         )
       end
 
@@ -434,7 +437,73 @@ defmodule SdmWebmap.BrowserFixturesTest do
         Link.new("exposes", handle.id, op.id)
       ] ++ for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
-    {[artifact, package, charge, send, handle, op, invoice, receipt] ++ classes ++ beans, links}
+    {[artifact, package, charge, send, handle, op, invoice, receipt] ++
+       structures ++ classes ++ beans, links}
+  end
+
+  # The messages of billing.v1 with their fields, three levels deep: the
+  # Invoice holds a Customer, which holds an Address. A Receipt refers to
+  # the previous one, a cycle.
+  defp billing_messages do
+    field = fn name, type, number, label ->
+      %{"name" => name, "type" => type, "number" => number, "label" => label}
+    end
+
+    message = fn fields ->
+      %{"kind" => "message", "file" => "billing.proto", "fields" => fields}
+    end
+
+    [
+      {"Invoice",
+       message.([
+         field.("id", "string", 1, "optional"),
+         field.("customer", "billing.v1.Customer", 2, "optional"),
+         field.("lines", "billing.v1.Line", 3, "repeated"),
+         field.("total", "billing.v1.Money", 4, "optional"),
+         field.("status", "billing.v1.Invoice.Status", 5, "optional"),
+         field.("issued_at", "google.protobuf.Timestamp", 6, "optional")
+       ])},
+      {"Receipt",
+       message.([
+         field.("invoice_id", "string", 1, "optional"),
+         field.("paid", "billing.v1.Money", 2, "optional"),
+         field.("previous", "billing.v1.Receipt", 3, "optional")
+       ])},
+      {"Customer",
+       message.([
+         field.("id", "string", 1, "optional"),
+         field.("name", "string", 2, "optional"),
+         field.("address", "billing.v1.Address", 3, "optional")
+       ])},
+      {"Address",
+       message.([
+         field.("street", "string", 1, "optional"),
+         field.("city", "string", 2, "optional"),
+         field.("country", "string", 3, "optional")
+       ])},
+      {"Line",
+       message.([
+         field.("sku", "string", 1, "optional"),
+         field.("quantity", "int32", 2, "optional"),
+         field.("unit_price", "billing.v1.Money", 3, "optional")
+       ])},
+      {"Money",
+       message.([
+         field.("currency_code", "string", 1, "optional"),
+         field.("units", "int64", 2, "optional"),
+         field.("nanos", "int32", 3, "optional")
+       ])},
+      {"Invoice.Status",
+       %{
+         "kind" => "enum",
+         "file" => "billing.proto",
+         "values" =>
+           for(
+             {v, n} <- Enum.with_index(~w(DRAFT ISSUED PAID VOID)),
+             do: %{"name" => v, "number" => n}
+           )
+       }}
+    ]
   end
 
   # OwnerRegistrationAndAppointmentSchedulingService#registerOwnerWithPets()

@@ -528,7 +528,22 @@ defmodule SdmWebmap.UmlTest do
     endpoint =
       Element.new("operation", "s", "http - GET /x", name: "GET /x", parent: artifact.id)
 
+    # The endpoint takes a request whose structure the map knows.
+    request =
+      Element.new("data_type", "s", "grpc x.Req",
+        name: "Req",
+        parent: artifact.id,
+        attributes: %{
+          "grpc" => %{
+            "kind" => "message",
+            "name" => "x.Req",
+            "fields" => [%{"name" => "id", "type" => "string", "number" => 1}]
+          }
+        }
+      )
+
     links = [
+      Link.new("carries", endpoint.id, request.id, %{"role" => "request"}),
       Link.new("represents", bean_a.id, a.id),
       Link.new("represents", bean_b.id, b.id),
       Link.new("exposes", serve.id, endpoint.id),
@@ -546,7 +561,7 @@ defmodule SdmWebmap.UmlTest do
         base
         | elements:
             Enum.sort_by(
-              [b, serve, work, helper, x, get_f, bean_a, bean_b, endpoint | others],
+              [b, serve, work, helper, x, get_f, bean_a, bean_b, endpoint, request | others],
               & &1.id
             ),
           links: Enum.sort_by(links ++ base.links, &Link.sort_key/1),
@@ -611,10 +626,21 @@ defmodule SdmWebmap.UmlTest do
     {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
     assert map["activities"] == true
 
-    assert {"flows", [h, activities]} =
+    assert {"flows", [h, activities, structures]} =
              files |> List.keyfind("uml/f/#{box_a["h"]}.js", 0) |> elem(1) |> call()
 
     assert h == box_a["h"]
+
+    # serve() takes the request in on its frame; the file holds its
+    # structure.
+    assert activities["#{number.(serve)}"]["messages"] == [
+             ["Req", nil, "message", "in", 0, "grpc x.Req"]
+           ]
+
+    assert structures == %{
+             "grpc x.Req" => ["message", "x.Req", [["id", "string", 1, nil, nil]]]
+           }
+
     assert Map.keys(activities) == Enum.sort(["#{number.(serve)}", "#{number.(work)}"])
 
     # serve() calls the bean's own behaviour work(); work() calls its
