@@ -385,6 +385,12 @@
     // Arrow of a selected box's edges, sized by the stroke.
     var rel = el("marker", { id: "m-rel", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 6, markerHeight: 6, orient: "auto", markerUnits: "strokeWidth" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-rel" }, rel);
+    // Arrows of the lines between a bean and the regions beside it, one
+    // per category.
+    ["data", "control", "configuration"].forEach(function (cat) {
+      var m = el("marker", { id: "m-region-" + cat, viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 10, markerHeight: 10, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
+      el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-region cat-" + cat }, m);
+    });
     // Arrow of a call in a flow.
     var flow = el("marker", { id: "m-flow", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-flow" }, flow);
@@ -655,8 +661,11 @@
     // A huge box that lies beside the drawn area keeps an empty frame.
     var fx2 = Math.max(fx, Math.min(r[0] + r[2], lv[2] + pad)), fy2 = Math.max(fy, Math.min(r[1] + r[3], lv[3] + pad));
     var clipped = fx > r[0] || fy > r[1] || fx2 < r[0] + r[2] || fy2 < r[1] + r[3];
+    // A bean with regions beside it (see drawRegions) takes only the middle
+    // of its box.
+    if (b.frame) { fx = Math.max(fx, r[0] + b.frame[0]); fx2 = Math.min(fx2, r[0] + b.frame[0] + b.frame[1]); }
     el("rect", {
-      x: fx, y: fy, width: fx2 - fx, height: fy2 - fy,
+      x: fx, y: fy, width: Math.max(0, fx2 - fx), height: fy2 - fy,
       "class": (isSelected ? "frame selected" : "frame") + (clipped ? " clipped" : ""),
       "data-rect": clipped ? r.join(",") : null
     }, g);
@@ -682,6 +691,7 @@
     // read, so there is no zoom level without a readable name. For a
     // while both show; the label's background covers the header below it.
     if (!level && b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
+    if (!level && b.regions) drawRegions(b, g, s, fontPx >= TEXT_PX);
     if (fontPx < TEXT_FULL_PX) tinyLabel(b, g, s, textShown);
     if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX);
 
@@ -870,8 +880,10 @@
 
   // ---- Behaviours ----
 
-  // A bean shows a box for each of its behaviours (its entries and public
-  // operations, see SdmUml.Layout.Box), and in it the behaviour's flow as
+  // A bean shows a box for each of its behaviours (the methods that offer
+  // its entries and its public operations, see SdmUml.Layout.Box), one
+  // below the other, with the contracts they use in regions beside the
+  // bean (see drawRegions), and in each box the behaviour's flow as
   // a sequence diagram, made here from the calls of the map. Its lifelines
   // are beans: the caller, the bean itself, then the beans it calls. A
   // call of another bean's method, or of one of the bean's own behaviours,
@@ -1040,7 +1052,7 @@
   }
 
   // The flow of a behaviour box, cached until more data arrives.
-  function behaviourFlow(b, n, kind) {
+  function behaviourFlow(b, n) {
     var key = b.h + ":" + n;
     var c = flowCache[key];
     if (c && c.version === flowVersion) return c.model;
@@ -1049,7 +1061,7 @@
     var own = has(b.element) ? b.element : null;
     var mine = {};
     b.behaviours.items.forEach(function (it) { if (has(it[4][6])) mine[it[4][6]] = true; });
-    var starts = kind === "entry" ? (e.entry || []) : [[n, e["class"], own]];
+    var starts = [[n, e["class"], own]];
     var model = flowModel(starts, own, mine);
     flowCache[key] = { version: flowVersion, model: model };
     return model;
@@ -1252,23 +1264,16 @@
     drawFlow(inner, g, area, unit, at, view, depth + 1, key, st.method);
   }
 
-  // The world rect of a bean's behaviour box, and its scale, or null:
-  // the box of the member itself or of the entry that it serves.
+  // The world rect of a bean's behaviour box, and its scale, or null.
   function behaviourRect(found, member) {
     var bs = found.box.behaviours, sc = bs.inner[2];
     for (var i = 0; i < bs.items.length; i++) {
       var it = bs.items[i];
-      if (it[4][6] !== member && !(it[5] === "entry" && serves(member, it[4][6]))) continue;
+      if (it[4][6] !== member) continue;
       var is = found.s / sc;
       return { x: found.x + bs.inner[0] * found.s + it[0] * is, y: found.y + bs.inner[1] * found.s + it[1] * is, w: it[2] * is, h: it[3] * is, s: is };
     }
     return null;
-  }
-
-  // Whether method number `m` serves the entry with number `entry`.
-  function serves(m, entry) {
-    var e = has(entry) ? elementOf(entry) : null;
-    return !!(e && e.entry && e.entry.some(function (s) { return s[0] === m; }));
   }
 
   // Loads the file that holds a method, for its calls, without moving or
@@ -1287,6 +1292,92 @@
       dirty = true;
       refresh();
     });
+  }
+
+  // ---- Regions beside a bean ----
+
+  // Left of a bean what starts its behaviours and what they read or
+  // require, right of it their effects: each contract once, drawn by its
+  // shape, coloured by its category (data, control, configuration), with
+  // the number of behaviours that use it if more than one, and a straight
+  // line to a port of each behaviour that uses it. Solid: it starts the
+  // behaviour; dashed: data or effect; dotted: only deeper in its flow.
+  // With a behaviour of the bean selected, the rest is faint.
+  function drawRegions(b, g, s, textShown) {
+    var r = b.rect, bs = b.behaviours, sc = bs.inner[2];
+    var p = metrics.padding, lh = metrics.line_height;
+    var sel = selected && selected.h === b.h && has(selected.member) ? selected.member : null;
+    var users = {};
+    if (sel !== null) bs.items.forEach(function (it, n) { if (it[4][6] === sel) users[n] = true; });
+    var anySel = Object.keys(users).length > 0;
+    var rg = el("g", { "class": "regions" }, g);
+    var sides = { "in": b.regions.left, "out": b.regions.right };
+    ["in", "out"].forEach(function (side) {
+      var reg = sides[side];
+      if (!reg) return;
+      el("rect", { x: r[0] + reg[0], y: r[1] + reg[1], width: reg[2], height: reg[3], rx: p, "class": "region" }, rg);
+      if (textShown) setText(el("text", { x: r[0] + reg[0] + reg[2] / 2, y: r[1] + reg[1] + lh, "class": "line region-title" }, rg), reg[4]);
+      reg[5].forEach(function (c) {
+        var used = !anySel || c[11].some(function (n) { return users[n]; });
+        drawContract(c, r, rg, textShown, used);
+      });
+    });
+    bs.items.forEach(function (it, n) {
+      var faint = anySel && !users[n];
+      (it[7] || []).forEach(function (port) {
+        var reg = sides[port[0]], c = reg && reg[5][port[1]];
+        if (!c) return;
+        var py = r[1] + bs.inner[1] + port[2] / sc;
+        var px = r[0] + bs.inner[0] + (port[0] === "in" ? it[0] : it[0] + it[2]) / sc;
+        var cx = r[0] + c[0] + (port[0] === "in" ? c[2] : 0), cy = r[1] + c[1] + c[3] / 2;
+        var from = port[0] === "in" ? [cx, cy] : [px, py], to = port[0] === "in" ? [px, py] : [cx, cy];
+        var cls = "region-link cat-" + c[8] + (c[9] && port[0] === "in" ? " start" : "") + (c[10] ? " deep" : "") + (faint ? " faint" : "") + (users[n] ? " selected" : "");
+        el("line", { x1: from[0], y1: from[1], x2: to[0], y2: to[1], "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }, rg);
+        el("circle", { cx: px, cy: py, r: p / 2, "class": "region-port cat-" + c[8] + (faint ? " faint" : "") }, rg);
+      });
+    });
+  }
+
+  // A contract in a region: its shape, its name and its technology, and
+  // how many behaviours use it.
+  function drawContract(c, r, g, textShown, used) {
+    var x = r[0] + c[0], y = r[1] + c[1], w = c[2], h = c[3], lh = metrics.line_height, p = metrics.padding;
+    var cg = el("g", { "class": "contract shape-" + c[7] + " cat-" + c[8] + (c[10] ? " deep" : "") + (used ? "" : " faint") }, g);
+    // A click selects the contract, a double click goes to it.
+    cg.__pick = pickOf(null, c[4], "jump");
+    var bh = h - lh, top = y, mid = top + bh / 2;
+    switch (c[7]) {
+      case "table": case "records":
+        var ry = bh / 6;
+        el("path", { d: "M" + x + "," + (top + ry) + " a" + w / 2 + "," + ry + " 0 0 1 " + w + ",0 v" + (bh - 2 * ry) + " a" + w / 2 + "," + ry + " 0 0 1 " + (-w) + ",0 z M" + x + "," + (top + ry) + " a" + w / 2 + "," + ry + " 0 0 0 " + w + ",0", "class": "contract-shape" }, cg);
+        break;
+      case "channel":
+        el("rect", { x: x, y: top, width: w, height: bh, rx: bh / 2, "class": "contract-shape" }, cg);
+        el("ellipse", { cx: x + bh / 4, cy: mid, rx: bh / 4, ry: bh / 2, "class": "contract-shape" }, cg);
+        break;
+      case "file": case "folder":
+        var k = bh / 3;
+        el("path", { d: "M" + x + "," + top + " h" + (w - k) + " l" + k + "," + k + " v" + (bh - k) + " h" + (-w) + " z", "class": "contract-shape" }, cg);
+        break;
+      case "trigger":
+        el("path", { d: "M" + x + "," + top + " h" + w + " v" + bh + " h" + (-w) + " l" + p + "," + (-bh / 2) + " z", "class": "contract-shape" }, cg);
+        break;
+      case "config":
+        el("rect", { x: x, y: top, width: w, height: bh, rx: p, "class": "contract-shape" }, cg);
+        break;
+      default:
+        el("rect", { x: x, y: top, width: w, height: bh, rx: 2, "class": "contract-shape" }, cg);
+        if (c[7] === "call") el("circle", { cx: x, cy: mid, r: p / 1.5, "class": "contract-shape" }, cg);
+    }
+    if (c[11].length > 1) {
+      el("circle", { cx: x + w, cy: top, r: lh / 2.4, "class": "contract-count" }, cg);
+      if (textShown) setText(el("text", { x: x + w, y: top + lh / 6, "class": "line contract-count" }, cg), String(c[11].length));
+    }
+    if (!textShown) return;
+    var cols = Math.floor((w - 2 * p) / metrics.char_width);
+    setText(el("text", { x: x + w / 2, y: mid + lh / 4, "class": "line contract-name" }, cg), columns(c[5], cols));
+    var tech = [c[6], c[10] ? "deeper" : null].filter(has).join(" · ");
+    if (tech) setText(el("text", { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }, cg), columns(tech, cols));
   }
 
   // How many lines of name the behaviour boxes of a bean have room for.
@@ -1354,11 +1445,11 @@
         setText(el("title", {}, dot), showsActivity(b, member) ? "Show the sequence" : "Show the activity");
       }
       if (showsActivity(b, member)) {
-        var found = activityOf(b, member, it[5]);
+        var found = activityOf(b, member);
         if (found) drawActivity(found, ng, area, is, at, view, found.name || line[5] || line[3], [], b.h + ":" + member);
         return;
       }
-      var model = behaviourFlow(b, member, it[5]);
+      var model = behaviourFlow(b, member);
       if (!model) return;
       drawFlow(model, ng, area, is, at, view, 0, b.h + ":" + member + "/q", member);
     });
@@ -1367,8 +1458,7 @@
 
   // ---- Activities ----
 
-  // A behaviour box shows the activity of its method (an entry: of the
-  // method that serves it), from the bean's file f/<box>.js (see
+  // A behaviour box shows the activity of its method, from the bean's file f/<box>.js (see
   // SdmWebmap.Activity), or its sequence diagram (see above). Activities
   // show by default; the toolbar switches all boxes, the dot at the top
   // right of a box this box alone. The activity is laid out here, in
@@ -1435,15 +1525,9 @@
 
   // The activity of a behaviour box and its layout, or null while its
   // file loads (or if it has none).
-  function activityOf(b, member, kind) {
-    var m = member;
-    if (kind === "entry") {
-      var e = elementOf(member);
-      if (!e || !e.entry || !e.entry.length) return null;
-      m = e.entry[0][0];
-    }
-    var found = activityIn(b.h, m);
-    if (found) found.name = nameFor(m);
+  function activityOf(b, member) {
+    var found = activityIn(b.h, member);
+    if (found) found.name = nameFor(member);
     return found;
   }
 
@@ -3244,21 +3328,28 @@
     return [t0, t1];
   }
 
+  // The frame of a box: its rect, or for a bean with regions beside it
+  // only the middle of it.
+  function frameOf(b) {
+    var r = b.rect;
+    return b.frame ? [r[0] + b.frame[0], r[1], b.frame[1], r[3]] : r;
+  }
+
   // Before its text is readable, a box large enough on screen shows its
   // name at a fixed small size, cut to the box's width, like a map label.
   // While the text shows as well, a strip in the box's colour covers the
   // top of the box, so the header below does not shine through.
   function tinyLabel(b, g, s, overText) {
-    var unit = s * cam.k;
-    var wpx = b.rect[2] * unit, hpx = b.rect[3] * unit;
+    var unit = s * cam.k, fr = frameOf(b);
+    var wpx = fr[2] * unit, hpx = fr[3] * unit;
     if (wpx < 40 || hpx < LABEL_PX + 6) return;
     var name = nameOf(b);
     var maxChars = Math.floor((wpx - 8) / (LABEL_PX * metrics.char_width / metrics.font_size));
     if (maxChars < 3) return;
     if (name.length > maxChars) name = name.slice(0, maxChars - 1) + "…";
     var lg = el("g", { "class": "tiny-label" }, g);
-    var x0 = b.rect[0], y0 = b.rect[1];
-    if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: b.rect[2] - 2 / unit, height: Math.min(LABEL_PX + 6, hpx - 2) / unit, "class": "cover" }, lg);
+    var x0 = fr[0], y0 = fr[1];
+    if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: fr[2] - 2 / unit, height: Math.min(LABEL_PX + 6, hpx - 2) / unit, "class": "cover" }, lg);
     el("rect", { x: x0 + 2 / unit, y: y0 + 2 / unit, width: (name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4) / unit, height: (LABEL_PX + 4) / unit }, lg);
     var t = el("text", { x: x0 + 4 / unit, y: y0 + (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
     setText(t, name);

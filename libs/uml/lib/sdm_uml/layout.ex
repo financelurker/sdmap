@@ -22,10 +22,14 @@ defmodule SdmUml.Layout do
   its left end and `y` of its baseline.
 
   A bean (a node with levels) shows its state compartment and a box for
-  each of its behaviours, its entries and public operations, in which
-  viewers draw the behaviour's flow (see `SdmUml.Layout.Box`). Up to six
-  lie in the bean, two side by side; more lie in a grid inside one box,
-  drawn at least `scale/0` times smaller.
+  each of its behaviours, the methods that offer an entry and its public
+  operations, in which viewers draw the behaviour's flow (see
+  `SdmUml.Layout.Box`). They lie one below the other, those that use the
+  same contracts next to each other; more than six lie in one titled box.
+  Beside the bean lie two regions (see `SdmUml.Layout.Box`): left the
+  contracts that start its behaviours or that they read or require, right
+  their effects, each contract once, as near the behaviours that use it
+  as room allows, with a port on each behaviour for the line to it.
 
   A root «component» shows its interfaces on its border (see
   `SdmUml.Layout.Port`): provided ones as balls on the left, required ones
@@ -69,11 +73,18 @@ defmodule SdmUml.Layout do
   @port_spacing 3 * @line_height
   # A behaviour box (see `behaviours/2`): this many columns of text wide,
   # with room for this many lines of its flow below its name. Up to
-  # @inline_behaviours lie in the bean, two side by side; more lie in one
-  # box of their own, as a grid drawn smaller.
+  # @inline_behaviours lie in the bean, one below the other; more lie in
+  # one titled box of their own, also one below the other.
   @behaviour_columns 20
   @flow_lines 4
   @inline_behaviours 6
+  # The regions beside a bean (see `with_regions/2`): this wide, this far
+  # from it, a slot of this height for each contract; the ports of a
+  # behaviour this far apart.
+  @region_w 30 * @char_width + 2 * @pad
+  @region_gap 4 * @pad
+  @region_slot 3 * @line_height
+  @port_gap_b @line_height
 
   @enforce_keys [:width, :height, :boxes]
   defstruct [:width, :height, :boxes]
@@ -162,11 +173,13 @@ defmodule SdmUml.Layout do
     items = behaviour_items(node)
     beh_w = @behaviour_columns * @char_width + 2 * @pad
 
+    # More than @inline_behaviours lie in a titled frame, with room
+    # around them.
     inline_w =
-      case length(items) do
-        0 -> 0
-        1 -> beh_w
-        _ -> 2 * beh_w + @pad
+      cond do
+        items == [] -> 0
+        length(items) <= @inline_behaviours -> beh_w
+        true -> beh_w + 2 * @gap + 2 * @pad
       end
 
     columns =
@@ -210,6 +223,7 @@ defmodule SdmUml.Layout do
       behaviours: behaviours
     }
     |> with_levels(node, header_lines)
+    |> with_regions(node)
   end
 
   defp box(%Node{children: []} = node) do
@@ -369,26 +383,192 @@ defmodule SdmUml.Layout do
     %{w: diagram_w, h: diagram_h, children: children, paths: paths, relations: relations}
   end
 
+  ## Regions
+
+  # Beside a bean with behaviours that use contracts: on the left a region
+  # of what starts them and what they read or require, on the right one of
+  # their effects (see `SdmUml.Layout.Box`, `t:regions/0`). Each contract
+  # once per region, in the order of the mean height of the behaviours
+  # that use it, then by name and id, so that lines cross little. The
+  # bean's own content moves right by the left region's width; the box
+  # grows to hold both regions.
+  defp with_regions(%Box{behaviours: %{items: items} = bs} = box, %Node{}) do
+    left = region_items(items, bs, :in)
+    right = region_items(items, bs, :out)
+
+    if left == [] and right == [] do
+      box
+    else
+      dx = @region_w + @region_gap
+      box = shift(box, dx)
+      top = box.behaviours.inner.y
+      {left_r, left_h} = region(left, 0, top, "Triggers & sources")
+      {right_r, right_h} = region(right, box.w + @region_gap, top, "Effects")
+      frame = %{x: dx, w: box.w - dx}
+
+      %{
+        box
+        | w: box.w + @region_gap + @region_w,
+          h: Enum.max([box.h, top + left_h + @pad, top + right_h + @pad]),
+          frame: frame,
+          regions: %{left: left_r, right: right_r},
+          behaviours: %{
+            box.behaviours
+            | items: Enum.map(box.behaviours.items, &ports(&1, left_r, right_r))
+          }
+      }
+    end
+  end
+
+  defp with_regions(%Box{} = box, %Node{}), do: box
+
+  # The contracts of one side, with the behaviours that use them, sorted.
+  defp region_items(items, bs, side) do
+    for {item, i} <- Enum.with_index(items),
+        u <- item.uses,
+        u.side == side do
+      {u, i, bs.inner.y + div(2 * item.y + item.h, 2 * bs.inner.scale)}
+    end
+    |> Enum.group_by(fn {u, _, _} -> u.element end)
+    |> Enum.map(fn {_element, [{u, _, _} | _] = list} ->
+      ys = Enum.map(list, &elem(&1, 2))
+
+      %{
+        use: %{
+          u
+          | deep: Enum.all?(list, fn {v, _, _} -> v.deep end),
+            start: Enum.any?(list, fn {v, _, _} -> v.start end)
+        },
+        users: list |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
+        at: div(Enum.sum(ys), length(ys))
+      }
+    end)
+    |> Enum.sort_by(&{&1.at, &1.use.name, &1.use.element})
+  end
+
+  # A region of `contracts` at `x` with its title, not above `top`: each
+  # contract in a slot of @region_slot units, as near the middle of the
+  # behaviours that use it as the slots above leave room for, so that its
+  # lines run as flat as they can. Returns the region and how far below
+  # `top` it ends.
+  defp region([], _x, _top, _title), do: {nil, 0}
+
+  defp region(contracts, x, top, title) do
+    first = top + @line_height + @pad
+
+    {ys, _} =
+      Enum.map_reduce(contracts, first, fn c, free ->
+        y = max(free, c.at - div(@region_slot, 2))
+        {y, y + @region_slot}
+      end)
+
+    items =
+      contracts
+      |> Enum.zip(ys)
+      |> Enum.map(fn {c, y} ->
+        Map.merge(Map.from_struct(c.use), %{
+          users: c.users,
+          x: x + @pad,
+          y: y,
+          w: @region_w - 2 * @pad,
+          h: @region_slot - @pad
+        })
+      end)
+
+    y0 = hd(ys) - @line_height - @pad
+    bottom = List.last(ys) + @region_slot + @pad
+
+    {%{x: x, y: y0, w: @region_w, h: bottom - y0, title: title, items: items}, bottom - top}
+  end
+
+  # The ports of a behaviour: where the line of each contract it uses
+  # meets it, on its left (sources) or right (effects) side, spread around
+  # its middle in the order of the contracts' places, in the behaviour's
+  # units.
+  defp ports(item, left, right) do
+    place = fn list ->
+      m = length(list)
+
+      list
+      |> Enum.with_index()
+      |> Enum.map(fn {{c, index}, j} ->
+        %{
+          element: c.element,
+          index: index,
+          y: item.y + div(item.h, 2) + div((2 * j - (m - 1)) * @port_gap_b, 2)
+        }
+      end)
+    end
+
+    Map.put(item, :ports, %{
+      in: place.(used_in(item, left, :in)),
+      out: place.(used_in(item, right, :out))
+    })
+  end
+
+  # The contracts of a region that a behaviour uses on that side, with
+  # their indexes in the region.
+  defp used_in(_item, nil, _side), do: []
+
+  defp used_in(item, region, side) do
+    els = for u <- item.uses, u.side == side, do: u.element
+    for {c, i} <- Enum.with_index(region.items), c.element in els, do: {c, i}
+  end
+
+  # Moves a box's own content right by `dx`.
+  defp shift(%Box{} = box, dx) do
+    move = fn l -> %{l | x: l.x + dx} end
+    bs = box.behaviours
+
+    bs = %{
+      bs
+      | inner: %{bs.inner | x: bs.inner.x + dx},
+        frame: bs.frame && %{bs.frame | x: bs.frame.x + dx}
+    }
+
+    %{
+      box
+      | w: box.w + dx,
+        lines: Enum.map(box.lines, move),
+        behaviours: bs,
+        levels:
+          Enum.map(box.levels, fn l ->
+            %{l | lines: Enum.map(l.lines, move), inner: %{l.inner | x: l.inner.x + dx}}
+          end)
+    }
+  end
+
   ## Behaviours
 
-  # The behaviours of a bean, in order: its entries (contracts), then its
-  # public operations, each by name.
+  # The behaviours of a bean (see `SdmUml.Node`), grouped by the contracts
+  # they use, then by name.
   defp behaviour_items(%Node{} = node) do
-    Enum.map(node.contracts, &%{text: &1.name, element: &1.element, kind: :entry}) ++
-      (node.operations
-       |> Enum.map(&%{text: behaviour_name(&1), element: &1.element, kind: :operation})
-       |> Enum.sort_by(&{&1.text, &1.element}))
+    node.behaviours
+    |> Enum.map(
+      &%{
+        text: behaviour_name(&1),
+        element: &1.element,
+        kind: :operation,
+        uses: Enum.sort_by(&1.uses, fn u -> {u.side, u.name, u.element} end)
+      }
+    )
+    |> Enum.sort_by(&{&1.uses == [], contract_key(&1.uses), &1.text, &1.element})
   end
+
+  # Behaviours that use the same contracts lie next to each other, so that
+  # the lines from the regions beside the bean stay short and cross less;
+  # those that use none come last.
+  defp contract_key(uses),
+    do: uses |> Enum.map(&{&1.name, &1.element}) |> Enum.uniq() |> Enum.sort()
 
   defp behaviour_name(%Member{} = m),
     do: m.name <> "(" <> Enum.join(m.parameters || [], ", ") <> ")" <> type(m)
 
   # The behaviour boxes of a bean in the area `at` (its left, top and width
   # in the bean's units, and the width of one behaviour box). Up to
-  # @inline_behaviours lie in the bean itself, two side by side, centred.
-  # More lie in a grid inside one box, titled with their count, and drawn
-  # as many times smaller as the grid needs to fit, but at least `scale/0`
-  # times, as an inner diagram: zooming in shows them.
+  # @inline_behaviours lie in the bean itself, one below the other,
+  # centred. More lie in one box, titled with their count, also one below
+  # the other and as large: the bean grows as high as they need.
   defp behaviours(items, at) do
     # All behaviour boxes of a bean are as high as the one with the most
     # lines of name, so that they line up.
@@ -408,10 +588,10 @@ defmodule SdmUml.Layout do
     n = length(items)
 
     if n <= @inline_behaviours do
-      cols = min(n, 2)
+      cols = 1
       inline_w = cols * at.item_w + (cols - 1) * @pad
       x0 = at.x + div(at.w - inline_w, 2)
-      rows = div(n + 1, 2)
+      rows = n
 
       %{
         frame: nil,
@@ -420,13 +600,15 @@ defmodule SdmUml.Layout do
         h: rows * item_h + (rows - 1) * @pad
       }
     else
-      # About twice as many columns as rows: the grid is as wide as a bean.
-      cols = Enum.find(1..n, &(&1 * &1 >= 2 * n))
+      # One column, so that the lines from the regions beside the bean run
+      # straight to each behaviour (see `with_regions/2`); the bean is wide
+      # enough for it at full size.
+      cols = 1
       rows = div(n + cols - 1, cols)
       grid_w = cols * at.item_w + (cols + 1) * @gap
       grid_h = rows * item_h + (rows + 1) * @gap
       avail_w = at.w - 2 * @pad
-      scale = max(@scale, ceil_div(grid_w, avail_w))
+      scale = max(1, ceil_div(grid_w, avail_w))
       {[title], top} = lines([behaviours_title(items)], @pad, at.w, :center)
       inner_y = top + div(@pad, 2)
       h = inner_y + ceil_div(grid_h, scale) + @pad
@@ -464,6 +646,7 @@ defmodule SdmUml.Layout do
       %{
         element: item.element,
         kind: item.kind,
+        uses: item.uses,
         x: x,
         y: y,
         w: w,

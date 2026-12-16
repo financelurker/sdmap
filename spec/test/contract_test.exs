@@ -21,6 +21,19 @@ defmodule SdmSpec.ContractTest do
              Contract.id("call", "http", "svc", "GET /a")
   end
 
+  test "every concept and every realization link has a category" do
+    concepts = Contract.realization_links() |> Map.values() |> Enum.map(&elem(&1, 0))
+
+    for concept <- Enum.uniq(concepts ++ Map.values(Contract.concepts())) do
+      assert Contract.category(concept) in ["data", "control", "configuration"]
+    end
+
+    assert Contract.category("data") == "data"
+    assert Contract.category("call") == "control"
+    assert Contract.category("trigger") == "control"
+    assert Contract.category("configuration") == "configuration"
+  end
+
   test "gRPC namespaces name the host of a channel target" do
     for {target, namespace} <- [
           {"dns:///orders.shop.svc:443", "orders.shop.svc"},

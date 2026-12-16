@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSpec.Contract.category/1`: the category of a concept for readers
+  that group contracts coarser than by concept: `data`, `control` (call,
+  message, trigger) or `configuration`. The data model does not change.
+
 - Java: a field's `generic_type`, a method's `generic_parameters` and
   `generic_returns`, the declared types with their type arguments from
   generic signatures, each only where it differs from the erased type;

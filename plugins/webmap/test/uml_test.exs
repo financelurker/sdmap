@@ -589,14 +589,26 @@ defmodule SdmWebmap.UmlTest do
     box_a = Enum.find(boxes, &(&1["element"] == number.(bean_a)))
     box_b = Enum.find(boxes, &(&1["element"] == number.(bean_b)))
 
-    # The entry first, then the operations; the helper and the getter are
+    # The method that serves the entry and the operations, by name; the helper and the getter are
     # no behaviours. B's getter is its state.
     names =
-      for [_, _, _, _, line, kind, []] <- box_a["behaviours"]["items"],
+      for [_, _, _, _, line, kind, [], _ports] <- box_a["behaviours"]["items"],
           do: {Enum.at(line, 3), kind}
 
-    assert names == [{"GET /x", "entry"}, {"work()", "operation"}]
-    assert [_, _, _, _, line, "operation", []] = hd(box_b["behaviours"]["items"])
+    assert names == [{"serve()", "operation"}, {"work()", "operation"}]
+
+    # The endpoint that starts serve() is left of the bean, with a port on
+    # serve(); A uses nothing on the right.
+    assert [_x, _y, _w, _h, "Triggers & sources", [contract]] = box_a["regions"]["left"]
+    assert [_, _, _, _, en, "GET /x", nil, "call", "control", 1, 0, [0]] = contract
+    assert en == number.(endpoint)
+    assert box_a["regions"]["right"] == nil
+    assert [_, _] = box_a["frame"]
+
+    assert [[_, _, _, _, _, _, _, [["in", 0, _y]]], [_, _, _, _, _, _, _, []]] =
+             box_a["behaviours"]["items"]
+
+    assert [_, _, _, _, line, "operation", [], _] = hd(box_b["behaviours"]["items"])
     assert Enum.at(line, 3) == "x(A)"
     assert [_, _] = box_b["state"]
     refute Map.has_key?(box_a, "state")

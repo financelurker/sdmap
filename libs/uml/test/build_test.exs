@@ -494,6 +494,63 @@ defmodule SdmUml.BuildTest do
       assert find_op.properties == ["GET /pets", "owners"]
     end
 
+    test "list their behaviours with the contracts each uses, also deeper in", ctx do
+      %{owners: owners, endpoint: endpoint} = ctx.ids
+
+      [list, find_m, check] =
+        for n <- ["list()", "find()", "check()"], do: Enum.find(ctx.elements, &(&1.name == n))
+
+      table =
+        element("dataset", "sql - owners",
+          parent: owners.parent,
+          name: "owners",
+          attributes: %{"contract" => %{"technology" => "sql"}}
+        )
+
+      topic =
+        element("channel", "kafka - events",
+          parent: owners.parent,
+          name: "events",
+          attributes: %{"contract" => %{"technology" => "kafka"}}
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [table, topic]
+
+      links =
+        ctx.links ++
+          [
+            Link.new("reads", list.id, table.id),
+            Link.new("calls", list.id, check.id),
+            Link.new("publishes", check.id, topic.id),
+            Link.new("writes", find_m.id, table.id)
+          ]
+
+      node = bean_node(elements, links, {elements, links})
+
+      # The method that serves an entry and the public operation, by name.
+      assert names(node.behaviours) == ["find", "list"]
+      [find_b, list_b] = node.behaviours
+
+      assert [%SdmUml.Use{element: t, side: :out, shape: "table", category: "data", deep: false}] =
+               find_b.uses
+
+      assert t == table.id
+
+      assert [
+               %SdmUml.Use{
+                 name: "GET /owners",
+                 side: :in,
+                 start: true,
+                 category: "control",
+                 deep: false
+               },
+               %SdmUml.Use{name: "owners", side: :in, start: false, deep: false},
+               %SdmUml.Use{name: "events", side: :out, shape: "channel", deep: true}
+             ] = list_b.uses
+
+      assert hd(list_b.uses).element == endpoint.id
+    end
+
     test "carry their levels down a chain of representers", ctx do
       [root] = Build.build(ctx.elements, ctx.links, {ctx.elements, ctx.links})
       service = root |> all_nodes_of() |> Enum.find(&(&1.element == ctx.ids.service.id))

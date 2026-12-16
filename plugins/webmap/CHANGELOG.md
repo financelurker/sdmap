@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Triggers, sources and effects beside a bean:** left of a bean in the
+  UML view the contracts that start its behaviours or that they read or
+  require ("Triggers & sources"), right of it their effects ("Effects"),
+  each once, by its shape and coloured by its category (data, control,
+  configuration), with its technology, the number of behaviours that use
+  it, and a line to a port of each behaviour: solid for what starts it,
+  dashed for data and effects, dotted for what lies only deeper in its
+  flow. A selected behaviour fades the contracts it does not use; a
+  contract can be selected and, with a double click, visited. A bean box
+  names the part it takes itself as `frame` and has `regions`; a
+  behaviour item has its `ports` as an eighth field.
+
 - **Data structures as class diagrams:** zooming in shows the data
   structure passed at a place as one flat class diagram (every class
   once, with its fields, associations with role and multiplicity, enum
@@ -80,6 +92,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on its frame: the request coming in, the response going out.
 
 ### Changed
+
+- The behaviours of a bean are its methods, one below the other at full
+  size: the methods that offer an entry and its public operations, no
+  longer a box per entry, whose endpoint or job is now a contract left of
+  the bean. Those that use the same contracts lie next to each other.
 
 - The calls of an internal step stand one below the other when the step
   opens, each as wide as the widest and its name broken into lines that

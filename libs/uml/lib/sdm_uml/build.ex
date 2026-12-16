@@ -74,6 +74,8 @@ defmodule SdmUml.Build do
 
   # The realization links that make a method an entry of its bean.
   @entry_links ["exposes", "handles", "listens"]
+  # The realization links by which a behaviour leaves the application.
+  @effect_links ["publishes", "requests", "writes"]
 
   @doc """
   The UML root nodes of the map: one per root element, sorted by name and
@@ -374,7 +376,19 @@ defmodule SdmUml.Build do
       # Only the contracts a method serves, listens on or is started by make
       # it an entry of its bean: one that only uses a table, a service or a
       # value keeps its place among the public operations.
-      offered: realized_by.(@entry_links)
+      offered: realized_by.(@entry_links),
+      uses:
+        for(
+          {type, _} <- SdmSpec.Contract.realization_links(),
+          l <- links,
+          l.type == type,
+          Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
+          not java?(by_id[l.to]),
+          do: {l.from, {type, l.to}}
+        )
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+        |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end),
+      callees: callees(elements, links)
     }
   end
 
@@ -414,15 +428,100 @@ defmodule SdmUml.Build do
               op.visibility == "+" and "create" not in op.stereotypes,
               do: op
 
+        offering =
+          for m <- realizing,
+              do: operation(m, full.by_id[m.parent], package_of(m, full))
+
+        behaviours =
+          (offering ++ public)
+          |> Enum.sort_by(&{&1.name, &1.parameters || [], &1.element})
+          |> Enum.map(&%{&1 | uses: uses(&1.element, full)})
+
         %{
           node
           | contracts: contracts,
             attributes: state_of(represented, methods),
             operations: Enum.sort_by(public, &operation_order/1),
-            levels: levels(c, represented, full)
+            levels: levels(c, represented, full),
+            behaviours: behaviours
         }
     end
   end
+
+  # The methods each method calls, with every method a dispatched call may
+  # reach in its place (see `SdmUml.Sequence.implementations/2`), sorted.
+  defp callees(elements, links) do
+    implementations = SdmUml.Sequence.implementations(elements, links)
+
+    for(
+      %{type: "calls", from: f, to: t} <- links,
+      to <- [t | Enum.map(Map.get(implementations, t, []), & &1.id)],
+      f != to,
+      do: {f, to}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # The contracts a behaviour uses (see `SdmUml.Use`): those of its own
+  # realization links, then those of the methods it reaches by calls,
+  # directly or through others (`deep`), except what starts those; each
+  # contract once per side, its own use first; sorted by side, name and id.
+  defp uses(method, full) do
+    own = Map.get(full.uses, method, [])
+    reached = reach([method], full.callees, MapSet.new([method])) |> MapSet.delete(method)
+
+    deep =
+      for m <- Enum.sort(MapSet.to_list(reached)),
+          {type, _} = use <- Map.get(full.uses, m, []),
+          type not in @entry_links,
+          do: use
+
+    Enum.map(own, &{&1, false})
+    |> Enum.concat(Enum.map(deep, &{&1, true}))
+    |> Enum.map(fn {{type, contract}, deep?} -> use_of(type, full.by_id[contract], deep?) end)
+    |> Enum.uniq_by(&{&1.side, &1.element})
+    |> Enum.sort_by(&{&1.side, &1.name, &1.element})
+  end
+
+  defp reach([], _callees, seen), do: seen
+
+  defp reach(ids, callees, seen) do
+    next =
+      for id <- ids,
+          c <- Map.get(callees, id, []),
+          not MapSet.member?(seen, c),
+          uniq: true,
+          do: c
+
+    reach(next, callees, Enum.reduce(next, seen, &MapSet.put(&2, &1)))
+  end
+
+  defp use_of(type, contract, deep?) do
+    {concept, _role} = Map.fetch!(SdmSpec.Contract.realization_links(), type)
+    technology = get_in(contract.attributes, ["contract", "technology"])
+
+    %SdmUml.Use{
+      element: contract.id,
+      name: contract.name,
+      side: if(type in @effect_links, do: :out, else: :in),
+      technology: if(is_binary(technology), do: technology),
+      shape: use_shape(contract.type, technology),
+      category: SdmSpec.Contract.category(concept),
+      start: type in @entry_links,
+      deep: deep?
+    }
+  end
+
+  defp use_shape("dataset", "sql"), do: "table"
+  defp use_shape("dataset", "file"), do: "file"
+  defp use_shape("dataset", tech) when tech in ["folder", "directory"], do: "folder"
+  defp use_shape("dataset", _tech), do: "records"
+  defp use_shape("operation", _tech), do: "call"
+  defp use_shape("channel", _tech), do: "channel"
+  defp use_shape("trigger", _tech), do: "trigger"
+  defp use_shape("config_source", _tech), do: "config"
+  defp use_shape(_type, _tech), do: "other"
 
   # The levels below a representer, down its chain of represented
   # elements: on each, what it represents there, as nodes.

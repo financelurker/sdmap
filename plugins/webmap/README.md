@@ -48,9 +48,21 @@ content.
   documents.
 - **Behaviours:** in the `spring` view a bean shows its state (its
   properties from plain getters and setters, shaded green) and a box for
-  each of its behaviours: its entries (endpoints, jobs, …) and its public
-  operations, from seven on in a grid inside one box "Behaviour (n)",
-  entries first. Zooming into a behaviour shows its activity (below) or
+  each of its behaviours: the methods that offer its entries (endpoints,
+  jobs, …) and its public operations, one below the other, from seven on
+  inside one box "Behaviour (n)". Beside the bean lie two regions: left
+  "Triggers & sources", what starts its behaviours and what they read or
+  require, right "Effects", what they write, send or call. Each contract
+  is there once, drawn by its shape (a table as a cylinder, a channel as
+  a pipe, a call as a box with a ball, …) and coloured by its category
+  (data, control, configuration), with its technology, the number of
+  behaviours that use it, and a line to a port of each: solid for what
+  starts a behaviour, dashed for data and effects, dotted for what lies
+  only deeper in its flow ("deeper"). Behaviours that use the same
+  contracts lie next to each other, and each contract as near them as
+  room allows. Selecting a behaviour leaves its own contracts and lines
+  strong and fades the others; a click on a contract selects it, a double
+  click goes there. Zooming into a behaviour shows its activity (below) or
   its sequence diagram: the toolbar's "behaviours show" switches all boxes,
   the dot at the top right of a box this box alone, and the link keeps
   both (`behaviours=sequence`, `switched=<box>:<element>,…`). The
@@ -231,7 +243,8 @@ how they render: no script errors, text inside its boxes, boxes apart from
 each other, inner diagrams inside their parents, every zoom level crisp at
 rest; hostile
 names stay text; long names show in full, broken into lines; behaviours of beans lie in their bean with their flows
-inside them, in a grid and in sections where there are many; activities
+inside them, one below the other and in sections where there are many,
+with the contracts they use beside the bean; activities
 show their nodes apart from each other, with the same layout in every
 browser (`test/browser/golden/activity-layouts.json`, updated with
 `SDM_UPDATE_GOLDEN=1`), jump from an action and back, and switch to the
