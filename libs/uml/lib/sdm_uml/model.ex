@@ -16,6 +16,11 @@ defmodule SdmUml.Node do
   component's border) or `:required` (such as the database or the
   configuration, drawn as a socket); `nil` for every other node.
 
+  `row` places a child of a «component» that is not an interface in a row
+  of the component's diagram (see `SdmUml.Layout`): `:entry` (where work
+  starts, such as web controllers or jobs), `:core` (the logic) or `:data`
+  (persistence); `nil` puts it in the support row below them.
+
   `packed: true` lays out the children as tightly as they fit, in their
   order, without routing the edges between them (viewers show the edges of
   a selected child), and without an empty compartment of operations; for
@@ -67,6 +72,7 @@ defmodule SdmUml.Node do
     edges: [],
     layers: [],
     port: nil,
+    row: nil,
     levels: [],
     packed: false,
     wide: false,
@@ -92,6 +98,7 @@ defmodule SdmUml.Node do
           edges: [SdmUml.Edge.t()],
           layers: [String.t()],
           port: interface_kind() | nil,
+          row: row() | nil,
           levels: [level()],
           packed: boolean(),
           wide: boolean(),
@@ -107,6 +114,8 @@ defmodule SdmUml.Node do
   @type level :: %{name: String.t(), children: [t()], edges: [SdmUml.Edge.t()]}
 
   @type interface_kind :: :provided | :required
+
+  @type row :: :entry | :core | :data
 
   @doc """
   The members of a node's sections, each once, in order of first
@@ -205,12 +214,14 @@ defmodule SdmUml.Edge do
     * `:dependency`: anything else that the map links, with `labels` naming
       the kinds of links aggregated in it, such as `call`, `inject`, `read`
     * `:nesting`: a nested class and its outer class
+    * `:event`: code publishes an event that other code listens on, inside
+      the same artifact, with `labels` naming the events
   """
 
   @enforce_keys [:from, :to, :kind]
   defstruct [:from, :to, :kind, labels: [], heuristic: false]
 
-  @type kind :: :generalization | :realization | :dependency | :nesting
+  @type kind :: :generalization | :realization | :dependency | :nesting | :event
 
   @type t :: %__MODULE__{
           from: String.t(),

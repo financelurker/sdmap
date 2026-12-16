@@ -41,6 +41,11 @@
   // Diagrams inside the component's areas show only from this zoom factor
   // over Fit on, so that Fit shows the component diagram alone.
   var FIT_ZOOM = 1.5;
+  // The secondary ports of a component (an interface used by parts in
+  // several rows has a port at each) and their delegations show from the
+  // zoom at which the diagrams inside the component's areas show
+  // (FIT_ZOOM); the interfaces' own boxes beside their ports once the
+  // text of the component's diagram is readable (TEXT_PX).
   // A box whose inner diagram is loading is shaded once its inner area is
   // this wide on screen.
   var PENDING_PX = 160;
@@ -123,6 +128,9 @@
   var positions = {};
   var drawnBoxes = 0;
   var drawnEdges = 0;
+  // The boxes (by file) that are interfaces shown as cards beside the
+  // ports of their component, outside its frame.
+  var cardBoxes = {};
   var wanted = [];
   var near = [];
   // The zoom of Fit, for the current size of the screen.
@@ -382,6 +390,12 @@
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-hollow" }, tri);
     var arrow = el("marker", { id: "m-arrow", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, d);
     el("path", { d: "M0,0 L12,6 L0,12", "class": "marker-open" }, arrow);
+    // Filled arrows of a delegation from a port and of an event between
+    // parts of a component.
+    var deleg = el("marker", { id: "m-delegation", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-delegation" }, deleg);
+    var event = el("marker", { id: "m-event", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-event" }, event);
     // Arrow of a selected box's edges, sized by the stroke.
     var rel = el("marker", { id: "m-rel", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 6, markerHeight: 6, orient: "auto", markerUnits: "strokeWidth" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-rel" }, rel);
@@ -646,7 +660,7 @@
     // No transform on the box: each transformed element is a node of its
     // own for the browser's compositing, which made redraws with hundreds
     // of boxes slow. Its parts are placed at the box's offset instead.
-    var g = el("g", { "class": "box kind-" + b.kind, "data-h": b.h }, parent, b.h);
+    var g = el("g", { "class": "box kind-" + b.kind + (cardBoxes[b.h] ? " card" : ""), "data-h": b.h }, parent, b.h);
     var isSelected = selected && selected.h === b.h && !has(selected.member);
     // A box much larger than the drawn area is cut to it: deep inside a
     // diagram, the frames of the outer boxes are millions of pixels wide,
@@ -693,7 +707,8 @@
     if (!level && b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
     if (!level && b.regions) drawRegions(b, g, s, fontPx >= TEXT_PX);
     if (fontPx < TEXT_FULL_PX) tinyLabel(b, g, s, textShown);
-    if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX);
+    var secondary = cam.k / fitZoom >= FIT_ZOOM;
+    if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX, secondary);
 
     if (inner) {
       var i = inner;
@@ -720,8 +735,10 @@
       if (path.length > 0 && (childPx < CHILD_PX || cam.k / fitZoom < FIT_ZOOM)) return;
       var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
       var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
-      if (childPx >= EDGE_CHILD_PX) {
+      // The component's own diagram always shows its lines.
+      if (childPx >= EDGE_CHILD_PX || b.ports) {
         d.data.paths.forEach(function (p, n) {
+          if (p[6] && !secondary) return;
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
       }
@@ -729,7 +746,12 @@
       // kind of box instead of an element group each: hundreds of small
       // groups made every redraw slow to lay out and paint.
       var outlines = {};
+      // The boxes of a component's interfaces lie beside its ports, as
+      // cards, until their text is readable.
+      var cards = {};
+      if (b.ports) b.ports.forEach(function (p) { if (p.card) { cards[p.h] = true; cardBoxes[p.h] = true; } });
       d.data.boxes.forEach(function (c) {
+        if (cards[c.h] && innerPx < TEXT_PX) return;
         if (c.rect[2] * innerS * cam.k < OUTLINE_PX) outlineBox(c, ox2, oy2, innerS, view, innerPath, outlines);
         else drawBox(c, ox2, oy2, innerS, ig, view, innerPath);
       });
@@ -3194,9 +3216,9 @@
     if (!b.ext) {
       var left = 0, right = 0, w = b.rect[2];
       b.ports.forEach(function (p) {
-        var c = p.circle, l = p.label;
-        left = Math.max(left, -Math.min(l[0], c[0] - c[2]));
-        right = Math.max(right, Math.max(l[0] + l[2], c[0] + c[2]) - w);
+        var c = p.circle, l = p.label, k = p.card;
+        left = Math.max(left, -Math.min(l[0], c[0] - c[2], k ? k[0] : 0));
+        right = Math.max(right, Math.max(l[0] + l[2], c[0] + c[2], k ? k[0] + k[2] : 0) - w);
       });
       b.ext = [left, right];
     }
@@ -3206,13 +3228,14 @@
   // The interfaces of a component in UML notation: a provided one as a
   // ball on a stub, a required one as a socket (the half circle facing the
   // component). A click selects the box inside that holds its content.
-  function drawPorts(b, g, path, textShown) {
+  function drawPorts(b, g, path, textShown, secondary) {
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
-    b.ports.forEach(function (p) {
+    b.ports.forEach(function (p, n) {
+      if (p.secondary && !secondary) return;
       var c = p.circle, cx = c[0], cy = c[1], r = c[2];
       var isSelected = selected && selected.h === p.h && !has(selected.member);
-      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : ""), "data-h": p.h }, host, p.h);
+      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : ""), "data-h": p.h }, host, p.h + "." + n);
       pg.__port = { h: p.h, path: path.concat([p.h]) };
       if (p.kind === "provided") {
         el("line", { x1: p.at[0], y1: p.at[1], x2: cx + r, y2: cy, "class": "stub" }, pg);
@@ -3228,6 +3251,8 @@
         var t = el("text", { x: l[0], y: l[1], "class": "line label port-label" }, pg);
         setText(t, l[3]);
         if (l[5]) setText(el("title", {}, t), l[5]);
+        // "+2 more" while the other ports of the interface are hidden.
+        if (p.note && !secondary) setText(el("text", { x: p.note[0], y: p.note[1], "class": "line label port-note" }, pg), p.note[3]);
       }
     });
   }
@@ -3379,7 +3404,7 @@
   // piece that keeps the edge's end gets the arrow.
   function drawPath(p, n, parent, labels, ox, oy, s, view) {
     var kind = p[2];
-    var marker = { generalization: "m-triangle", realization: "m-triangle", dependency: "m-arrow", nesting: "m-nest" }[kind];
+    var marker = { generalization: "m-triangle", realization: "m-triangle", dependency: "m-arrow", nesting: "m-nest", delegation: "m-delegation", event: "m-event" }[kind];
     var cls = "edge " + kind + (p[3] ? " heuristic" : "");
     var rect = [(view.x - ox) / s, (view.y - oy) / s, (view.x + view.w - ox) / s, (view.y + view.h - oy) / s];
     clipPolyline(p[4], rect).forEach(function (piece, m) {

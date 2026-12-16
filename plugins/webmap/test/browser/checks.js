@@ -73,12 +73,22 @@ function renderProblems(limit) {
       }
     }
 
-    // An inner diagram, edges and labels included, stays inside its box.
+    // An inner diagram, edges and labels included, stays inside its box;
+    // the cards of a component's interfaces lie outside it, apart from it.
     const inner = g.querySelector(":scope > g.inner");
     if (inner && inner.childElementCount > 0) {
-      const r = inner.getBoundingClientRect();
-      if (r.left < frame.left - tol || r.right > frame.right + tol || r.top < frame.top - tol || r.bottom > frame.bottom + tol) {
-        report("inner diagram outside its box (" + rectText(r) + " in " + rectText(frame) + ")", g);
+      const parts = Array.from(inner.children).filter((c) => !c.classList.contains("card"));
+      for (const c of parts) {
+        const r = c.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        if (r.left < frame.left - tol || r.right > frame.right + tol || r.top < frame.top - tol || r.bottom > frame.bottom + tol) {
+          report("inner diagram outside its box (" + rectText(r) + " in " + rectText(frame) + ")", g);
+          break;
+        }
+      }
+      for (const c of inner.querySelectorAll(":scope > g.card")) {
+        const r = c.querySelector(":scope > rect.frame").getBoundingClientRect();
+        if (overlap(r, frame).w > tol && overlap(r, frame).h > tol) report("card overlaps its component", c);
       }
     }
   }

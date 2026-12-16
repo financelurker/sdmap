@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Edges of kind `:event` (events inside one artifact) are drawn as
+  dependencies (`..>`) labelled "event <name>".
+
 - The channels of a map are in the package Events and the interface
   Events API instead of Other (see `sdm_uml`). Mermaid has no named
   compartments, so each channel of the Events API names its compartment

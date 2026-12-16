@@ -40,6 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A «component» lays out its parts in rows by layer (`SdmUml.Layout.Rows`,
+  `SdmUml.Node` field `row`): entry (Web, gRPC, Jobs), core (Services,
+  Components) and data (Persistence), with the other groups as supporting
+  tiles below. Edges between parts run at right angles in the gaps
+  between the rows, nested instead of crossed. Its ports delegate to the
+  part that uses them most (paths of kind `:delegation`); further users
+  get secondary ports and paths (`secondary`), and the main port notes
+  them ("+2 more"). The interfaces lie as cards outside the frame beside
+  their ports (`SdmUml.Layout.Port` field `card`).
+- The Events API is split by use: published channels stay in the
+  provided **Events API**, listened channels move to the required
+  **Listened events**, so the component offers events on the left and
+  consumes them on the right.
+- Channels inside the artifact (such as Spring application events) yield
+  edges of the new kind `:event` from publishing to listening methods.
+
 - Diagrams name contracts without what their technology or package
   already says, written out in full: the gRPC API lists `Greeter/Chat`
   for `sdm.greeter.v1.Greeter/Chat` (two methods that would then share a

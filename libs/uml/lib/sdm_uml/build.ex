@@ -39,10 +39,14 @@ defmodule SdmUml.Build do
     * **Events**: the `channel` elements inside the artifact (whose
       namespace is the artifact, such as Spring application events), as
       «artifact» nodes with their technology as stereotype
-    * **Events API**: the other channels as members of an «interface», in
-      the compartments `publish` and `listen` (see `SdmUml.Node`), the
-      same channel in several namespaces once; a provided interface of
-      the component
+    * **Events API**: the other channels the artifact publishes (and
+      those it neither publishes nor listens to, under `unused`) as
+      members of an «interface», the same channel in several namespaces
+      once; a provided interface of the component
+    * **Listened events**: the other channels the artifact listens to, as
+      members of an «interface» in the compartment `listen`; a required
+      interface of the component. A channel the artifact both publishes
+      and listens to is in both
     * **Other**: elements of types this module does not know
     * **Web**, **gRPC**, **Services**, **Persistence**, **Setup**, **Components**:
       the map's components (such as Spring beans), framed by their
@@ -54,13 +58,23 @@ defmodule SdmUml.Build do
       thing it builds: its `setup.kind` as stereotype and its other
       `setup` members as attributes.
 
+  The groups of components carry the row of the component diagram they
+  belong in (`row` in `SdmUml.Node`): Web, gRPC and Jobs are `:entry`,
+  Services and Components `:core`, Persistence `:data`; all other groups
+  have none and are laid out as supporting tiles below the rows.
+
   Only groups that have content appear. Relationships come from the map's
   links (except `overrides` and `implements`, which the classes' relationships already
   show) and from classes' super classes and interfaces. A link is drawn in
   the innermost diagram that contains both of its ends, between the two
   nodes there that contain them; links of the same kind between the same
   two nodes are merged into one edge. A link inside a single node (such as
-  a call between two methods of one class) is not drawn.
+  a call between two methods of one class) is not drawn. A link to a
+  channel is drawn to the interface that lists it: a `listens` link to
+  Listened events, any other to Events API. A channel inside the artifact
+  (such as a Spring application event) also yields an edge of kind
+  `:event` from each method that publishes it to each method that listens
+  to it, labelled with the channel's name.
 
   Stereotypes come from the class kind (`interface`, `enum`, `record`,
   `annotation`) and from any element attribute holding a map with a list
@@ -123,10 +137,12 @@ defmodule SdmUml.Build do
       |> Enum.map(&root(&1, children, full, {served, directions}))
 
     owners = owners(roots)
-    relations = relations(elements, by_id, links)
+    relations = relations(elements, by_id, links) ++ events_between(elements, by_id, links)
+
+    listened = listened(roots)
 
     roots
-    |> Enum.map(&add_edges(&1, owners, relations))
+    |> Enum.map(&add_edges(&1, owners, listened, relations))
     |> Enum.map(&with_layers/1)
   end
 
@@ -154,12 +170,11 @@ defmodule SdmUml.Build do
           folders(base <> "/files", "Files", of.("resource_file"), "", :file),
           libraries(base, of.("library")),
           events(base, of.("channel"), artifact),
-          events_api(base, of.("channel"), artifact, directions),
           other(
             base,
             Enum.reject(kids, &(&1.type in known_types() or MapSet.member?(api_ids, &1.id)))
           )
-        ]
+        ] ++ events_apis(base, of.("channel"), artifact, directions)
 
     %Node{
       id: artifact.id,
@@ -289,6 +304,16 @@ defmodule SdmUml.Build do
     {"components", "Components", nil}
   ]
 
+  # The row of the component diagram that each frame lies in (see
+  # `SdmUml.Node`); the others lie in the support row.
+  @rows %{
+    "web" => :entry,
+    "grpc" => :entry,
+    "services" => :core,
+    "components" => :core,
+    "persistence" => :data
+  }
+
   defp components(_base, [], _full, _children), do: []
 
   defp components(base, components, full, children) do
@@ -322,7 +347,7 @@ defmodule SdmUml.Build do
           }
         end
 
-      group(base <> "/components/" <> key, name, :package, nodes ++ extra, [])
+      group(base <> "/components/" <> key, name, :package, nodes ++ extra, row: @rows[key])
     end
   end
 
@@ -1151,48 +1176,62 @@ defmodule SdmUml.Build do
     group(base <> "/events", "Events", :package, Enum.sort_by(nodes, &{&1.name, &1.id}), [])
   end
 
-  # The channels to other systems, as the provided interface "Events API",
-  # with a compartment for those the artifact publishes to and one for
-  # those it listens on; a channel used both ways is in both, one used
-  # neither way in a third. The same channel in several namespaces (such
-  # as a topic on a broker per profile) is one entry: which namespace
-  # applies where is a matter of a runtime view.
-  defp events_api(base, channels, artifact, directions) do
-    case Enum.reject(channels, &internal?(&1, artifact)) do
-      [] ->
-        nil
-
-      list ->
-        %Node{
-          id: base <> "/api/events",
-          kind: :interface,
-          name: "Events API",
-          stereotypes: ["interface"],
-          port: :provided,
-          layers: layers_of(list),
-          sections: event_sections(list, directions),
-          owns: list |> Enum.map(& &1.id) |> Enum.sort()
-        }
-    end
-  end
-
-  defp event_sections(channels, directions) do
+  # The channels to other systems, as two interfaces of the component: the
+  # provided "Events API" with those the artifact publishes to (and, in a
+  # compartment of their own, those it uses neither way), and the required
+  # "Listened events" with those it listens on. A channel used both ways is
+  # in both. The same channel in several namespaces (such as a topic on a
+  # broker per profile) is one entry: which namespace applies where is a
+  # matter of a runtime view.
+  defp events_apis(base, channels, artifact, directions) do
     entries =
       channels
+      |> Enum.reject(&internal?(&1, artifact))
       |> Enum.sort_by(&{event_name(&1), event_technology(&1), &1.id})
       |> Enum.chunk_by(&{event_name(&1), event_technology(&1)})
       |> Enum.map(&event_entry(&1, directions))
 
-    in_section = fn type -> for {m, uses} <- entries, type in uses, do: m end
+    in_section = fn type -> for {_same, m, uses} <- entries, type in uses, do: m end
+    unused = for {_same, m, []} <- entries, do: m
+
+    published = [{"publish", in_section.("publishes")}, {"unused", unused}]
+    listened = [{"listen", in_section.("listens")}]
 
     Enum.reject(
       [
-        {"publish", in_section.("publishes")},
-        {"listen", in_section.("listens")},
-        {"unused", for({m, []} <- entries, do: m)}
+        events_api(base <> "/api/events", "Events API", :provided, published, entries),
+        events_api(
+          base <> "/api/events/listened",
+          "Listened events",
+          :required,
+          listened,
+          entries
+        )
       ],
-      &(elem(&1, 1) == [])
+      &is_nil/1
     )
+  end
+
+  defp events_api(id, name, port, sections, entries) do
+    case Enum.reject(sections, &(elem(&1, 1) == [])) do
+      [] ->
+        nil
+
+      sections ->
+        shown = MapSet.new(for {_, members} <- sections, m <- members, do: m.element)
+        same = for {[first | _] = same, _m, _uses} <- entries, first.id in shown, c <- same, do: c
+
+        %Node{
+          id: id,
+          kind: :interface,
+          name: name,
+          stereotypes: ["interface"],
+          port: port,
+          layers: layers_of(same),
+          sections: sections,
+          owns: same |> Enum.map(& &1.id) |> Enum.sort()
+        }
+    end
   end
 
   # One entry for the same channel in all its namespaces, and how the map
@@ -1206,7 +1245,7 @@ defmodule SdmUml.Build do
       stereotypes: [event_technology(first)]
     }
 
-    {member, uses}
+    {same, member, uses}
   end
 
   defp internal?(channel, artifact),
@@ -1244,6 +1283,7 @@ defmodule SdmUml.Build do
       kind: :class,
       name: "Jobs",
       stereotypes: ["scheduled"],
+      row: :entry,
       layers: layers_of(jobs),
       operations:
         for j <- Enum.sort_by(jobs, &{&1.name, &1.id}) do
@@ -1433,14 +1473,33 @@ defmodule SdmUml.Build do
     acc = if node.element, do: Map.put(acc, node.element, path), else: acc
 
     acc =
-      Enum.reduce(node.attributes ++ node.operations ++ Node.section_members(node), acc, fn
+      Enum.reduce(node.attributes ++ node.operations, acc, fn
         %Member{element: nil}, acc -> acc
         %Member{element: id}, acc -> Map.put(acc, id, path)
       end)
 
-    acc = Enum.reduce(node.owns, acc, &Map.put_new(&2, &1, path))
+    # A channel used both ways is in two interfaces (see `events_apis/4`):
+    # its edges end at the first, those of listeners at the second (see
+    # `listened/1`).
+    acc =
+      node
+      |> Node.section_members()
+      |> Enum.map(& &1.element)
+      |> Enum.concat(node.owns)
+      |> Enum.reduce(acc, &Map.put_new(&2, &1, path))
 
     Enum.reduce(node.children, acc, &collect_owners(&1, path, &2))
+  end
+
+  # For each channel in an interface "Listened events" (see
+  # `events_apis/4`): the path of node ids to it.
+  defp listened(roots) do
+    for root <- roots,
+        %Node{port: :required, owns: owns} = node <- root.children,
+        String.ends_with?(node.id, "/api/events/listened"),
+        id <- owns,
+        into: %{},
+        do: {id, [root.id, node.id]}
   end
 
   # {from element, to element, kind, label, heuristic?}
@@ -1464,6 +1523,32 @@ defmodule SdmUml.Build do
       for e <- elements, e.type == "class", rel <- class_relations(e, class_ids, by_id), do: rel
 
     from_links ++ from_classes
+  end
+
+  # An event inside an artifact (see `events/3`) as an edge from each
+  # method that publishes it to each that listens on it, labelled with the
+  # event's name.
+  defp events_between(elements, by_id, links) do
+    internal =
+      for e <- elements,
+          e.type == "channel",
+          internal?(e, Map.get(by_id, e.parent, %{attributes: %{}})),
+          into: %{},
+          do: {e.id, event_name(e)}
+
+    ends = fn type ->
+      links
+      |> Enum.filter(&(&1.type == type and Map.has_key?(internal, &1.to)))
+      |> Enum.group_by(& &1.to, & &1.from)
+    end
+
+    {publishers, listeners} = {ends.("publishes"), ends.("listens")}
+
+    for {channel, name} <- Enum.sort(internal),
+        from <- Map.get(publishers, channel, []),
+        to <- Map.get(listeners, channel, []),
+        from != to,
+        do: {from, to, :event, name, false}
   end
 
   defp class_relations(class, class_ids, by_id) do
@@ -1490,12 +1575,14 @@ defmodule SdmUml.Build do
     supers ++ interfaces ++ nesting
   end
 
-  defp add_edges(root, owners, relations) do
+  defp add_edges(root, owners, listened, relations) do
     by_container =
       relations
       |> Enum.flat_map(fn {from, to, kind, label, heuristic} ->
+        target = if label == "listens", do: listened[to] || owners[to], else: owners[to]
+
         with pa when is_list(pa) <- owners[from],
-             pb when is_list(pb) <- owners[to],
+             pb when is_list(pb) <- target,
              {:ok, container, a, b} <- split(pa, pb),
              true <- hd(pa) == root.id do
           [{container, {a, b, kind}, label, heuristic}]

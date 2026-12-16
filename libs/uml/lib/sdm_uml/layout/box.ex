@@ -179,10 +179,30 @@ defmodule SdmUml.Layout.Port do
   holds, such as "HTTP API (17)". `node` is the id of the node inside the
   component that holds the interface's content, and `layers` its layers,
   so that a viewer hides the port with the node.
+
+  An interface used by parts of the component in several rows has a port
+  at each (see `SdmUml.Layout`): the one of the part that uses it most is
+  its main port, with a `note` such as "+2 more" under its label; the
+  others are `secondary`, for viewers to show from nearer. The main port
+  has the interface's box (its `card`, in the component's inner diagram)
+  beside it: `card` is that box's rectangle in the component's units.
   """
 
   @enforce_keys [:node, :kind, :x, :y, :cx, :cy, :r, :label]
-  defstruct [:node, :kind, :x, :y, :cx, :cy, :r, :label, layers: []]
+  defstruct [
+    :node,
+    :kind,
+    :x,
+    :y,
+    :cx,
+    :cy,
+    :r,
+    :label,
+    layers: [],
+    secondary: false,
+    note: nil,
+    card: nil
+  ]
 
   @type t :: %__MODULE__{
           node: String.t(),
@@ -193,7 +213,10 @@ defmodule SdmUml.Layout.Port do
           cy: integer(),
           r: pos_integer(),
           label: SdmUml.Layout.Line.t(),
-          layers: [String.t()]
+          layers: [String.t()],
+          secondary: boolean(),
+          note: SdmUml.Layout.Line.t() | nil,
+          card: %{x: integer(), y: integer(), w: pos_integer(), h: pos_integer()} | nil
         }
 end
 
@@ -239,16 +262,23 @@ defmodule SdmUml.Layout.Path do
   @moduledoc """
   A laid-out edge: the polyline from the border of its `from` box to the
   border of its `to` box, and its label, if any.
+
+  In the diagram of a «component», a `:delegation` joins a port on the
+  component's border to the part that realizes or uses its interface; it
+  runs from the border to the part for a provided interface, from the part
+  to the border for a required one, and is `secondary` if its port is
+  (see `SdmUml.Layout.Port`).
   """
 
   @enforce_keys [:from, :to, :kind, :points]
-  defstruct [:from, :to, :kind, :points, heuristic: false, label: nil]
+  defstruct [:from, :to, :kind, :points, heuristic: false, label: nil, secondary: false]
 
   @type t :: %__MODULE__{
           from: String.t(),
           to: String.t(),
-          kind: SdmUml.Edge.kind(),
+          kind: SdmUml.Edge.kind() | :delegation,
           heuristic: boolean(),
+          secondary: boolean(),
           points: [{integer(), integer()}],
           label: SdmUml.Layout.Line.t() | nil
         }

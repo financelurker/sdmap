@@ -180,7 +180,7 @@ defmodule SdmUml.Mermaid do
       case e.kind do
         :generalization -> "--|>"
         :realization -> "..|>"
-        :dependency -> "..>"
+        kind when kind in [:dependency, :event] -> "..>"
         :nesting -> "-->"
       end
 
@@ -197,6 +197,7 @@ defmodule SdmUml.Mermaid do
     base =
       case e.kind do
         :nesting -> ["nested in"]
+        :event -> Enum.map(e.labels, &("event " <> &1))
         _ -> e.labels
       end
 
