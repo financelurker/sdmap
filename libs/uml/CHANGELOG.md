@@ -93,6 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameter names and result, such as `findById(id: long): Optional<Owner>`.
 - `SdmUml.Sequence.methods/7`: the methods a sequence diagram sends
   messages to, in order.
+- `SdmUml.Structure.Layout.layout/1`: a data structure laid out as a
+  class diagram for viewers that draw it themselves: the root on top, the
+  classes in layers below it, each edge orthogonal from border to border
+  (out of the side at the row of its field where it can, with at most
+  one corner), edges that point back up in lanes right of the diagram,
+  labels next to the arrow heads, and no edge through a box.
 
 - Class boxes show **generic types**: a field's `generic_type`, a method's
   `generic_parameters` and `generic_returns`, where the map has them, such

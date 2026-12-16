@@ -327,19 +327,7 @@ defmodule SdmUml.Structure.Layout do
     layers = rows |> Map.keys() |> Enum.sort()
 
     {pos, cx} =
-      Enum.reduce(layers, {%{}, %{}}, fn l, {pos, cx} ->
-        {pos, cx, _x} =
-          Enum.reduce(rows[l], {pos, cx, 0.0}, fn n, {pos, cx, x} ->
-            {w, h} = size[n]
-            ps = Map.get(up, n, [])
-            want = if ps == [], do: x, else: Enum.sum(Enum.map(ps, &cx[&1])) / length(ps) - w / 2
-            x = max(x, want)
-            step = if dummy?(n), do: 1.6 * @f, else: @gap
-            {Map.put(pos, n, {x, w, h}), Map.put(cx, n, x + w / 2), x + w + step}
-          end)
-
-        {pos, cx}
-      end)
+      Enum.reduce(layers, {%{}, %{}}, fn l, acc -> place_layer(rows[l], up, size, acc) end)
 
     {pos, _cx} =
       layers
@@ -353,36 +341,44 @@ defmodule SdmUml.Structure.Layout do
     {pos, cx}
   end
 
+  defp place_layer(ns, up, size, {pos, cx}) do
+    {pos, cx, _x} =
+      Enum.reduce(ns, {pos, cx, 0.0}, fn n, {pos, cx, x} ->
+        {w, h} = size[n]
+        x = max(x, below_parents(Map.get(up, n, []), cx, w, x))
+        step = if dummy?(n), do: 1.6 * @f, else: @gap
+        {Map.put(pos, n, {x, w, h}), Map.put(cx, n, x + w / 2), x + w + step}
+      end)
+
+    {pos, cx}
+  end
+
+  defp below_parents([], _cx, _w, x), do: x
+  defp below_parents(ps, cx, w, _x), do: Enum.sum(Enum.map(ps, &cx[&1])) / length(ps) - w / 2
+
   defp center(ns, down, {pos, cx}) do
     count = length(ns)
 
-    Enum.reduce((count - 1)..0//-1, {pos, cx}, fn k, {pos, cx} ->
+    Enum.reduce((count - 1)..0//-1, {pos, cx}, fn k, acc ->
       n = Enum.at(ns, k)
       cs = Map.get(down, n, [])
-
-      if cs == [] or dummy?(n) do
-        {pos, cx}
-      else
-        {x, w, h} = pos[n]
-        want = Enum.sum(Enum.map(cs, &cx[&1])) / length(cs) - w / 2
-        right = if k + 1 < count, do: elem(pos[Enum.at(ns, k + 1)], 0) - @gap, else: 1.0e9
-
-        left =
-          if k > 0 do
-            {lx, lw, _} = pos[Enum.at(ns, k - 1)]
-            lx + lw + @gap
-          else
-            -1.0e9
-          end
-
-        nx = min(max(want, left), right - w)
-
-        if nx > x,
-          do: {Map.put(pos, n, {nx, w, h}), Map.put(cx, n, nx + w / 2)},
-          else: {pos, cx}
-      end
+      if cs == [] or dummy?(n), do: acc, else: center_one(ns, k, n, cs, acc)
     end)
   end
+
+  defp center_one(ns, k, n, cs, {pos, cx}) do
+    {x, w, h} = pos[n]
+    want = Enum.sum(Enum.map(cs, &cx[&1])) / length(cs) - w / 2
+    right = if k + 1 < length(ns), do: elem(pos[Enum.at(ns, k + 1)], 0) - @gap, else: 1.0e9
+    left = if k > 0, do: right_end(pos[Enum.at(ns, k - 1)]) + @gap, else: -1.0e9
+    nx = min(max(want, left), right - w)
+
+    if nx > x,
+      do: {Map.put(pos, n, {nx, w, h}), Map.put(cx, n, nx + w / 2)},
+      else: {pos, cx}
+  end
+
+  defp right_end({x, w, _h}), do: x + w
 
   ## Ports
 
@@ -574,41 +570,43 @@ defmodule SdmUml.Structure.Layout do
 
   ## Output
 
+  # The segments of the forward edges between the layers.
+  defp segments(chains, ports, layer) do
+    for c <- chains, not Map.has_key?(ports.side, c.edge.i) do
+      e = c.edge
+      inner = c.nodes |> Enum.drop(1) |> Enum.drop(-1)
+      xs = [ports.out[e.i]] ++ Enum.map(inner, &ports.cx[&1]) ++ [ports.in[e.i]]
+
+      for {[u, _v], k} <- Enum.with_index(Enum.chunk_every(c.nodes, 2, 1, :discard)) do
+        %{layer: layer[u], from_x: Enum.at(xs, k), to_x: Enum.at(xs, k + 1), edge: e.i, k: k}
+      end
+    end
+    |> List.flatten()
+  end
+
+  # Each segment that runs sideways gets a track of its own below its
+  # layer: by layer, {track by {edge, k}, count}.
+  defp tracks(segments) do
+    segments
+    |> Enum.group_by(& &1.layer)
+    |> Map.new(fn {l, ss} ->
+      lefts =
+        ss |> Enum.filter(&(&1.to_x < &1.from_x - 0.01)) |> Enum.sort_by(&{&1.from_x, &1.edge})
+
+      rights =
+        ss |> Enum.filter(&(&1.to_x > &1.from_x + 0.01)) |> Enum.sort_by(&{-&1.from_x, &1.edge})
+
+      assigned =
+        (lefts ++ rights) |> Enum.with_index() |> Map.new(fn {s, t} -> {{s.edge, s.k}, t} end)
+
+      {l, {assigned, map_size(assigned)}}
+    end)
+  end
+
   defp output(root, chains, back, rows, layer, size, ports) do
     pos = ports.pos
 
-    # Segments between the layers, each on a track of its own.
-    segments =
-      for c <- chains, not Map.has_key?(ports.side, c.edge.i) do
-        e = c.edge
-        inner = c.nodes |> Enum.drop(1) |> Enum.drop(-1)
-        xs = [ports.out[e.i]] ++ Enum.map(inner, &ports.cx[&1]) ++ [ports.in[e.i]]
-
-        for {[u, _v], k} <- Enum.with_index(Enum.chunk_every(c.nodes, 2, 1, :discard)) do
-          %{layer: layer[u], from_x: Enum.at(xs, k), to_x: Enum.at(xs, k + 1), edge: e.i, k: k}
-        end
-      end
-      |> List.flatten()
-
-    tracks =
-      segments
-      |> Enum.group_by(& &1.layer)
-      |> Map.new(fn {l, ss} ->
-        lefts =
-          ss
-          |> Enum.filter(&(&1.to_x < &1.from_x - 0.01))
-          |> Enum.sort_by(&{&1.from_x, &1.edge})
-
-        rights =
-          ss
-          |> Enum.filter(&(&1.to_x > &1.from_x + 0.01))
-          |> Enum.sort_by(&{-&1.from_x, &1.edge})
-
-        assigned =
-          (lefts ++ rights) |> Enum.with_index() |> Map.new(fn {s, t} -> {{s.edge, s.k}, t} end)
-
-        {l, {assigned, map_size(assigned)}}
-      end)
+    tracks = chains |> segments(ports, layer) |> tracks()
 
     layers = rows |> Map.keys() |> Enum.sort()
 
@@ -625,48 +623,11 @@ defmodule SdmUml.Structure.Layout do
 
     boxes =
       for l <- layers, n <- rows[l], not dummy?(n) do
-        {x, w, h} = pos[n]
-        y = top[l]
-
-        %{
-          id: n,
-          x: round(x),
-          y: round(y),
-          w: round(x + w) - round(x),
-          h: round(y + h) - round(y),
-          root: n == root
-        }
+        out_box(n, pos[n], top[l], root)
       end
       |> Enum.sort_by(&{&1.y, &1.x, &1.id})
 
-    forward =
-      for c <- chains do
-        e = c.edge
-        target_top = y_of.(e.to)
-
-        points =
-          case Map.get(ports.side, e.i) do
-            {sx, ry} ->
-              y = y_of.(e.from) + ry
-              tx = ports.in[e.i]
-              [{sx, y}, {tx, y}, {tx, target_top}]
-
-            _ ->
-              {_, _, ah} = pos[e.from]
-              start = {ports.out[e.i], y_of.(e.from) + ah}
-              [start | through(c, e, ports, layer, top, bottom, tracks)]
-          end
-
-        tx = ports.in[e.i]
-
-        %{
-          from: e.from,
-          to: e.to,
-          kind: e.kind,
-          points: points,
-          label: e.label && %{text: e.label, x: tx + 0.25 * @f, y: target_top - 0.45 * @f}
-        }
-      end
+    forward = Enum.map(chains, &forward(&1, ports, layer, {top, bottom}, tracks))
 
     # Whether a box right of `n` in its layer covers the height `y`.
     blocked = fn n, y ->
@@ -687,6 +648,45 @@ defmodule SdmUml.Structure.Layout do
 
     extra = if lanes > 0, do: (2.0 + 2.2 * lanes + 6) * @f, else: 0.0
     %{width: round(width + extra), height: round(height), boxes: boxes, edges: edges}
+  end
+
+  defp out_box(n, {x, w, h}, y, root) do
+    %{
+      id: n,
+      x: round(x),
+      y: round(y),
+      w: round(x + w) - round(x),
+      h: round(y + h) - round(y),
+      root: n == root
+    }
+  end
+
+  # A forward edge: out of its source's side at the row of its member, or
+  # out of its bottom and down through the layers; into the target's top.
+  defp forward(c, ports, layer, {top, bottom}, tracks) do
+    e = c.edge
+    from_top = top[layer[e.from]]
+    target_top = top[layer[e.to]]
+    tx = ports.in[e.i]
+
+    points =
+      case Map.get(ports.side, e.i) do
+        {sx, ry} ->
+          y = from_top + ry
+          [{sx, y}, {tx, y}, {tx, target_top}]
+
+        _ ->
+          {_, _, ah} = ports.pos[e.from]
+          [{ports.out[e.i], from_top + ah} | through(c, e, ports, layer, top, bottom, tracks)]
+      end
+
+    %{
+      from: e.from,
+      to: e.to,
+      kind: e.kind,
+      points: points,
+      label: e.label && %{text: e.label, x: tx + 0.5 * @f, y: target_top - 0.45 * @f}
+    }
   end
 
   # The points of an edge after its start: for each layer it leaves, along
@@ -730,39 +730,13 @@ defmodule SdmUml.Structure.Layout do
         y2 = y_of.(e.to) + rh - 1.0 * @f
         {lo, hi} = {min(y1, y2), max(y1, y2)}
 
-        k =
-          Enum.find_index(lanes, fn spans ->
-            Enum.all?(spans, fn {s, t} -> hi < s - @f or lo > t + @f end)
-          end)
-
-        {k, lanes} =
-          if k == nil,
-            do: {length(lanes), lanes ++ [[{lo, hi}]]},
-            else: {k, List.update_at(lanes, k, &[{lo, hi} | &1])}
-
+        {k, lanes} = lane(lanes, lo, hi)
         lx = width + 2.0 * @f + 2.2 * @f * k
 
         # Around a box right of the source or the target, through the
         # band below or above their layer.
-        out =
-          if blocked.(e.from, y1),
-            do: [
-              {ax + aw, y1},
-              {ax + aw + 0.5 * @f, y1},
-              {ax + aw + 0.5 * @f, bands.below.(e.from)},
-              {lx, bands.below.(e.from)}
-            ],
-            else: [{ax + aw, y1}, {lx, y1}]
-
-        into =
-          if blocked.(e.to, y2),
-            do: [
-              {lx, bands.above.(e.to)},
-              {rx + rw + 0.5 * @f, bands.above.(e.to)},
-              {rx + rw + 0.5 * @f, y2},
-              {rx + rw, y2}
-            ],
-            else: [{lx, y2}, {rx + rw, y2}]
+        out = back_out(blocked.(e.from, y1), ax + aw, y1, lx, bands.below.(e.from))
+        into = back_out(blocked.(e.to, y2), rx + rw, y2, lx, bands.above.(e.to)) |> Enum.reverse()
 
         edge = %{
           from: e.from,
@@ -777,6 +751,23 @@ defmodule SdmUml.Structure.Layout do
 
     {Enum.reverse(edges), length(lanes)}
   end
+
+  # The first lane whose spans keep clear of lo..hi, or a new one.
+  defp lane(lanes, lo, hi) do
+    case Enum.find_index(lanes, &clear?(&1, lo, hi)) do
+      nil -> {length(lanes), lanes ++ [[{lo, hi}]]}
+      k -> {k, List.update_at(lanes, k, &[{lo, hi} | &1])}
+    end
+  end
+
+  defp clear?(spans, lo, hi), do: Enum.all?(spans, fn {s, t} -> hi < s - @f or lo > t + @f end)
+
+  # From the right side of a box at (right, y) to the lane at lx: straight,
+  # or, if a box is in the way, through the band at y `band`.
+  defp back_out(true, right, y, lx, band),
+    do: [{right, y}, {right + 0.5 * @f, y}, {right + 0.5 * @f, band}, {lx, band}]
+
+  defp back_out(false, right, y, lx, _band), do: [{right, y}, {lx, y}]
 
   defp round_edge(e) do
     points =

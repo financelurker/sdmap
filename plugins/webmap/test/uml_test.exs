@@ -506,7 +506,12 @@ defmodule SdmWebmap.UmlTest do
       })
 
     helper = method.(a, "com.x.A#helper()V", "helper()", %{"access" => ["private"]})
-    x = method.(b, "com.x.B#x()V", "x()", %{})
+    # x() takes an A: the map draws the structure of its parameter.
+    x =
+      method.(b, "com.x.B#x()V", "x()", %{
+        "parameters" => ["com.x.A"],
+        "parameter_names" => ["a"]
+      })
 
     get_f =
       method.(b, "com.x.B#getF()I", "getF()", %{
@@ -592,7 +597,7 @@ defmodule SdmWebmap.UmlTest do
 
     assert names == [{"GET /x", "entry"}, {"work()", "operation"}]
     assert [_, _, _, _, line, "operation", []] = hd(box_b["behaviours"]["items"])
-    assert Enum.at(line, 3) == "x()"
+    assert Enum.at(line, 3) == "x(A)"
     assert [_, _] = box_b["state"]
     refute Map.has_key?(box_a, "state")
 
@@ -637,11 +642,30 @@ defmodule SdmWebmap.UmlTest do
              ["Req", nil, "message", "in", 0, "grpc x.Req"]
            ]
 
-    assert structures == %{
-             "grpc x.Req" => ["message", "x.Req", [["id", "string", 1, nil, nil]]]
-           }
+    assert %{"grpc x.Req" => req} = structures
+    assert req["title"] == "Req"
+    assert [[0, 0, _w, _h, "message", "Req", ["id: string"], 1, []]] = req["boxes"]
+    assert req["edges"] == [] and req["more"] == 0
 
     assert Map.keys(activities) == Enum.sort(["#{number.(serve)}", "#{number.(work)}"])
+
+    # A method with a structure is named by its signature and points to
+    # the file of its structure, a class diagram with the method on top.
+    assert %{"label" => "x(a: A)", "structure" => sh} = elements["#{number.(x)}"]
+    assert for({"uml/s/" <> f, _} <- files, do: f) == ["#{sh}.js"]
+
+    assert {"structure", [^sh, xs]} =
+             files |> List.keyfind("uml/s/#{sh}.js", 0) |> elem(1) |> call()
+
+    assert xs["title"] == "x"
+
+    assert [[_, _, _, _, "parameters", "x", ["a: A"], 1, [0]], [_, _, _, _, _, "A", _, 0, []]] =
+             xs["boxes"]
+
+    assert [["association", _, ["a 1", _, _]]] = xs["edges"]
+    # A method without one has neither.
+    refute Map.has_key?(elements["#{number.(work)}"], "structure")
+    refute Map.has_key?(elements["#{number.(work)}"], "label")
 
     # serve() calls the bean's own behaviour work(); work() calls its
     # helper (an internal step that reaches B), B's x() and B's getter,

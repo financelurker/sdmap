@@ -14,12 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The envelope of a gRPC message in an activity holds the message's
-  structure: its fields with their types, and nested messages and enums
-  as smaller boxes below their fields, readable by zooming in, level by
-  level. The files of activities (`uml/f/…`, `uml/c/…`) bring the
+- **Data structures as class diagrams:** zooming in shows the data
+  structure passed at a place as one flat class diagram (every class
+  once, with its fields, associations with role and multiplicity, enum
+  constants and generalizations), laid out by
+  `SdmUml.Structure.Layout`. The envelope of a gRPC message in an
+  activity holds the class diagram of the message; in a sequence diagram,
+  a frame "Data structure of …" under the message of a call and in a
+  `ref` frame holds the class diagram of the method's parameters and
+  result. The files of activities (`uml/f/…`, `uml/c/…`) bring the
   structures their messages name as a third argument, and an effect of a
-  message names the key of its structure as a sixth field.
+  message names the key of its structure as a sixth field. Those of
+  methods are in files of their own (`uml/s/<hash>.js`), loaded when
+  needed; a method's element names its file as `structure`.
+- Sequence diagrams name a called method by its signature, with
+  parameter names and result (`findById(id: long): Optional<Owner>`); a
+  method's element has it as `label`.
 
 - A lambda that implements the method of a dispatched call (an
   `implements` link with `lambda: true`) is a branch of its decision in

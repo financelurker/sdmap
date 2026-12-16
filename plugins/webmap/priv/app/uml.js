@@ -155,7 +155,9 @@
     diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; searchLoaded(); },
     flows: function (h, d, t) { receivedStructures(t); receivedActivities(h, d); },
-    // For tests: what is loaded and drawn.
+    structure: function (h, d) { receivedStructure(h, d); },
+    // For tests: the class diagram of a data structure by its key.
+    structureOf: function (k) { return structures[k] || null; },
     // For tests: the selected element and the node it was picked on.
     selection: function () {
       return selected ? { h: selected.h, element: has(selected.element) ? selected.element : null, member: has(selected.member) ? selected.member : null, node: picked } : null;
@@ -163,7 +165,7 @@
     stats: function () {
       // redraw: a redraw is still due, after the last move (idleTimer)
       // or for what has arrived (pending).
-      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
+      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length + Object.keys(structureLoading).length, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     // The path of the room the camera is in (see enterRoom), or null.
@@ -913,6 +915,13 @@
     return null;
   }
 
+  // How a flow names a method: as the code reads it (with parameter
+  // names and result, see SdmUml.Signature), where its element is loaded.
+  function labelFor(n) {
+    var e = elementOf(n);
+    return e && e.label ? e.label : nameFor(n);
+  }
+
   // The calls of a method, if they are known yet.
   function callsFor(n) {
     var e = elementOf(n);
@@ -1134,7 +1143,9 @@
           el("line", { x1: xa, y1: y, x2: xb, y2: y, "class": "flow-hit" }, g).__pick = call;
           el("line", { x1: xa, y1: y, x2: xb - 2, y2: y, "class": "flow-msg" + mark(call), "marker-end": "url(#m-flow)" }, g).__pick = call;
           if (showText) flowText({ x: (xa + xb) / 2, y: y - p / 2, "class": "line flow-text", "text-anchor": "middle" }, g,
-            labelOf(st.method), Math.floor((xb - xa - 2 * p) / cw)).__pick = call;
+            labelFor(st.method) || "…", Math.floor((xb - xa - 2 * p) / cw)).__pick = call;
+          // The data structure the method takes and gives, under the arrow.
+          drawStructureFrame(st.method, [xa + p, y + p / 4, xb - xa - 2 * p, z.row / 2 - p / 2], { x: wx, y: wy, k: k }, here + "/s");
         } else if (st.kind === "prepare") {
           var pcols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var pw = pcols * cw + 2 * p;
@@ -1189,7 +1200,7 @@
   // The name of a ref frame: the method, after its bean unless that is the
   // flow's own (`own`).
   function refLabel(st, own) {
-    return (st.to === own ? "" : (nameFor(st.to) || "…") + ".") + (nameFor(st.method) || "…");
+    return (st.to === own ? "" : (nameFor(st.to) || "…") + ".") + (labelFor(st.method) || "…");
   }
 
   // How many characters of its name fit in a line of a ref frame: two
@@ -1221,6 +1232,9 @@
         flowText({ x: x + tag + p, y: top + f * 0.8 + q * lh, "class": "line flow-ref-text" }, g, l, cols).__pick = call;
       });
     }
+    // The data structure the method takes and gives, under its name.
+    var below = top + lines.length * lh + p / 2;
+    drawStructureFrame(st.method, [x + tag + p, below, cols * cw, top + h - p / 2 - below], { x: at.x, y: at.y, k: unit }, key + "/s");
     // The nested flow, right of the name.
     var nx = x + tag + p + cols * cw + p, area = [nx, top + 2, x + w - p - nx, h - 4];
     if (depth >= FLOW_REF_DEPTH || area[2] * unit * cam.k < FLOW_PX) return;
@@ -1581,31 +1595,54 @@
     return size;
   }
 
-  // ---- The structure of a message ----
+  // ---- Data structures ----
 
-  // A message whose structure the map knows (its effect names the key of
-  // a structure that the file of the activity brought, see
-  // SdmWebmap.Activity.structures/2) holds that structure in its
-  // envelope, below its name: its fields, each with its type, and for a
-  // field whose type has a structure of its own, that structure as a box
-  // below the field, smaller by STRUCT_RATIO, and so on. Nothing opens on
-  // a click: the structure is drawn at its place and becomes readable by
-  // zooming in, like the inner diagram of a box. Text too small to read is
-  // a grey bar, and smaller still nothing. A type already open further out
-  // (a cycle) is only named. So that a structure stays bounded however its
-  // types refer to each other, one envelope holds at most STRUCT_MAX_ROWS
-  // fields and STRUCT_DEPTH levels; the types beyond are only named.
+  // The data structure that a message carries, or that a method takes and
+  // gives (SdmUml.Structure), is one flat class diagram, laid out on the
+  // server (SdmUml.Structure.Layout, see SdmWebmap.Uml.structure_json/2):
+  // every class of the map it reaches once, all at one size, with
+  // associations (role and multiplicity at the target), generalizations
+  // and dashed back edges for cycles. It is drawn at its place, small, and
+  // becomes readable by zooming in, like the inner diagram of a box. Text
+  // too small to read is a grey bar, and smaller still nothing.
+  //
+  // A message's structure stands in its envelope, below its name, at
+  // STRUCT_SCALE of the activity's units; the file of the activity brings
+  // it (by the key of its data type). A method's structure stands under
+  // each message to that method in a sequence, in a frame "Data structure
+  // of …"; it has a file of its own (s/<file>.js, named by the method's
+  // element as "structure"), loaded once the frame could be seen.
   var STRUCT_SCALE = 0.45;
-  var STRUCT_RATIO = 0.5;
-  var STRUCT_DEPTH = 8;
-  var STRUCT_MAX_ROWS = 400;
   var STRUCT_BAR_PX = 0.8;
+  var STRUCT_PAD = 20;
+  var STRUCT_TITLE = 40;
+  var STRUCT_LABEL = 0.62;
+  // The smallest a frame under a message is loaded and drawn at, in pixels.
+  var STRUCT_FRAME_PX = 6;
   var structures = {};
-  var structureTrees = {};
+  var methodStructures = {};
+  var structureLoading = {};
+  var structureFailed = {};
 
   function receivedStructures(t) {
     if (!t) return;
     Object.keys(t).forEach(function (k) { structures[k] = t[k]; });
+  }
+
+  function receivedStructure(h, d) {
+    if (!structureLoading[h]) return;
+    methodStructures[h] = d;
+  }
+
+  function loadStructure(h) {
+    if (methodStructures[h] || structureLoading[h] || structureFailed[h]) return;
+    structureLoading[h] = true;
+    var script = document.createElement("script");
+    script.src = base + "s/" + h + ".js";
+    var finish = function () { script.remove(); delete structureLoading[h]; dirty = true; refresh(); };
+    script.onload = finish;
+    script.onerror = function () { structureFailed[h] = true; finish(); };
+    document.head.appendChild(script);
   }
 
   // The structure an effect names, or null.
@@ -1613,70 +1650,26 @@
     return e && e[2] === "message" && typeof e[5] === "string" && structures[e[5]] || null;
   }
 
-  function structName(st) { var n = st[1].split("."); return n[n.length - 1]; }
-
-  // The texts of a field: [name and colon, type, note]; for an enum value
-  // its name and number.
-  function fieldTexts(st, fd) {
-    if (st[0] === "enum") return [fd[0], "", fd[1] == null ? "" : "= " + fd[1]];
-    return [fd[0] + ": ", fd[1], (fd[3] ? fd[3] + " " : "") + (fd[2] == null ? "" : "= " + fd[2])];
-  }
-
-  // The layout of the structure with `key` at font size fs: its rows,
-  // each with its texts and the layout of its nested type (or null), and
-  // the width and height of its fields, in units. Built depth first, the
-  // fields in order, while the budget of rows lasts.
-  function structLayout(key, fs, depth, seen, budget) {
-    var st = structures[key], ch = metrics.char_width / metrics.font_size, inner = seen.concat([key]);
-    var node = { key: key, st: st, fs: fs, rows: [], w: 0, h: 0 };
-    st[2].forEach(function (fd) {
-      budget.rows--;
-      var t = fieldTexts(st, fd), ref = st[0] === "message" ? fd[4] : null, known = !!(ref && structures[ref]);
-      var child = null;
-      if (known && inner.indexOf(ref) < 0 && depth < STRUCT_DEPTH && budget.rows > 0) {
-        child = structLayout(ref, fs * STRUCT_RATIO, depth + 1, inner, budget);
-        var head = ("«" + child.st[0] + "» " + structName(child.st)).length * ch * child.fs * 0.9;
-        child.bw = Math.max(head, child.w) + 1.2 * child.fs;
-        child.bh = 1.9 * child.fs + child.h + 0.4 * child.fs;
-      } else if (known) {
-        t[2] = (t[2] ? t[2] + " " : "") + "↻";
-      }
-      node.rows.push({ t: t, ref: known, child: child });
-      node.w = Math.max(node.w, ((t[0] + t[1]).length + 0.8 * (t[2].length + 1)) * ch * fs);
-      node.h += 1.5 * fs;
-      if (child) {
-        node.w = Math.max(node.w, 1.2 * fs + child.bw);
-        node.h += child.bh + 0.35 * fs;
-      }
-    });
-    return node;
-  }
-
-  // The layout of the structure of an effect's message, or null.
-  function structureTree(e) {
-    if (!structureOf(e)) return null;
-    if (!structureTrees[e[5]]) {
-      structureTrees[e[5]] = structLayout(e[5], metrics.font_size * STRUCT_SCALE, 0, [], { rows: STRUCT_MAX_ROWS });
-    }
-    return structureTrees[e[5]];
-  }
-
   // What a structure adds to the size of its message: [width of the
   // envelope, height of its body], in units; null without a structure.
   function structureSize(e) {
-    var tree = structureTree(e);
-    return tree ? [tree.w + 3.2 * tree.fs, tree.h + 1.4 * tree.fs] : null;
+    var s = structureOf(e), f = metrics.font_size;
+    if (!s) return null;
+    return [(s.size[0] + 2 * STRUCT_PAD + 2 * f) * STRUCT_SCALE, (s.size[1] + 2 * STRUCT_PAD + f) * STRUCT_SCALE];
   }
 
-  // A line of a structure at font size fs, made of parts ([text, class]
-  // each), or a grey bar where it is too small to read at px pixels per
-  // unit, or nothing. Returns its width in units.
-  function structLine(g, x, y, parts, fs, cls, px) {
+  // A line of a structure at font size fs (in its units), made of parts
+  // ([text, class] each), or a grey bar where it is too small to read at
+  // px pixels per unit, or nothing.
+  function structLine(g, x, y, parts, fs, cls, px, anchor) {
     var text = parts.map(function (q) { return q[0]; }).join("");
-    if (!text) return 0;
-    var ch = metrics.char_width / metrics.font_size;
+    if (!text) return;
+    var w = text.length * metrics.char_width * fs / metrics.font_size;
+    var left = anchor === "middle" ? x - w / 2 : x;
     if (fs * px >= TEXT_PX) {
-      var t = el("text", { x: x, y: y, "font-size": fs, "class": cls }, g);
+      var attrs = { x: x, y: y, "font-size": fs, "class": cls };
+      if (anchor) attrs["text-anchor"] = anchor;
+      var t = el("text", attrs, g);
       if (parts.length === 1) setText(t, text);
       else {
         // A text the last redraw made may be reused: its own text goes
@@ -1685,41 +1678,65 @@
         parts.forEach(function (q) { if (q[0]) setText(el("tspan", { "class": q[1] }, t), q[0]); });
       }
     } else if (fs * px >= STRUCT_BAR_PX) {
-      el("rect", { x: x, y: y - 0.62 * fs, width: text.length * ch * fs, height: 0.45 * fs, "class": "act-struct-bar" }, g);
+      el("rect", { x: left, y: y - 0.62 * fs, width: w, height: 0.45 * fs, "class": "struct-bar" }, g);
     }
-    return text.length * ch * fs;
   }
 
-  // The fields of a structure's layout from (x, y) down.
-  function drawStructFields(g, node, x, y, px) {
-    var fs = node.fs, ch = metrics.char_width / metrics.font_size;
-    node.rows.forEach(function (r) {
-      if (flowNodes >= FLOW_MAX_NODES) return;
+  // A laid out structure, its top left at (x, y) of g, k units of g per
+  // unit of the structure, px pixels per unit of g.
+  function drawStructure(g, s, x, y, k, px) {
+    var q = k * px, f = metrics.font_size, lh = metrics.line_height;
+    if (s.size[0] * q < 2 || flowNodes >= FLOW_MAX_NODES) return;
+    var sg = el("g", { transform: "translate(" + x + "," + y + ") scale(" + k + ")", "class": "struct" }, g);
+    s.edges.forEach(function (e) {
       flowNodes++;
-      var ty = y + 1.1 * fs;
-      var tw = structLine(g, x, ty, [[r.t[0], "act-struct-name"], [r.t[1], r.ref ? "act-struct-type ref" : "act-struct-type"]], fs, "act-struct-field", px);
-      structLine(g, x + tw + 0.8 * fs * ch, ty, [[r.t[2], ""]], 0.8 * fs, "act-struct-note", px);
-      y += 1.5 * fs;
-      if (r.child) {
-        if (r.child.bh * px >= 1) {
-          el("path", { d: "M" + (x + 0.5 * fs) + "," + (y - 0.3 * fs) + "V" + (y + r.child.bh / 2) + "H" + (x + 1.2 * fs), "class": "act-struct-tie" }, g);
-          drawStructBox(g, r.child, x + 1.2 * fs, y - 0.1 * fs, px);
-        }
-        y += r.child.bh + 0.35 * fs;
-      }
+      var pts = [];
+      for (var i = 0; i + 1 < e[1].length; i += 2) pts.push(e[1][i] + "," + e[1][i + 1]);
+      el("polyline", { points: pts.join(" "), "class": "struct-edge " + e[0],
+        "marker-end": e[0] === "generalization" ? "url(#m-triangle)" : "url(#m-arrow)" }, sg);
+      if (e[2]) structLine(sg, e[2][1], e[2][2], [[e[2][0], ""]], STRUCT_LABEL * f, "struct-label " + e[0], q);
     });
+    s.boxes.forEach(function (b) {
+      if (flowNodes >= FLOW_MAX_NODES) return;
+      flowNodes += 3;
+      var bx = b[0], by = b[1], bw = b[2], bh = b[3], head = 2.4 * f;
+      el("rect", { x: bx, y: by, width: bw, height: bh, rx: 0.2 * f, "class": "struct-box kind-" + (b[4] || "class") + (b[7] ? " root" : "") }, sg);
+      el("rect", { x: bx, y: by, width: bw, height: head, "class": "struct-head kind-" + (b[4] || "class") }, sg);
+      el("line", { x1: bx, y1: by + head, x2: bx + bw, y2: by + head, "class": "struct-sep" }, sg);
+      if (b[4]) structLine(sg, bx + bw / 2, by + 0.95 * f, [["«" + b[4] + "»", ""]], 0.7 * f, "struct-stereotype", q, "middle");
+      structLine(sg, bx + bw / 2, by + 2.0 * f, [[b[5], ""]], 0.95 * f, "struct-name", q, "middle");
+      b[6].forEach(function (m, i) {
+        var at = m.indexOf(": "), ref = b[8].indexOf(i) >= 0;
+        var parts = at < 0 ? [[m, "struct-member-name"]] : [[m.slice(0, at + 2), "struct-member-name"], [m.slice(at + 2), ref ? "struct-type ref" : "struct-type"]];
+        structLine(sg, bx + 0.5 * f, by + head + lh * (i + 1) - 7, parts, f, "struct-member", q);
+      });
+    });
+    if (s.more) structLine(sg, 0, s.size[1] + 1.4 * f, [["+" + s.more + " more classes not shown", ""]], f, "struct-more", q);
   }
 
-  // The box of a nested structure's layout at (x, y).
-  function drawStructBox(g, node, x, y, px) {
-    var fs = node.fs, w = node.bw, h = node.bh, kind = node.st[0];
+  // The frame of a method's structure under a message to it, in the area
+  // [x, y, w, h] of a flow's group, whose units are k world units from
+  // (x, y) in `place` ({ x, y, k }): as large as fits, at the area's left;
+  // loaded first if need be. It is read only deep inside a flow, where a
+  // drawing in the map's units outruns the precision of the browser's
+  // numbers and blurs, so it is drawn in the layer of inner activities,
+  // placed in screen units worked out in double precision (see "Opening
+  // nodes").
+  function drawStructureFrame(n, area, place, key) {
+    var px = place.k * cam.k;
+    var e = elementOf(n);
+    if (!e || !e.structure || area[2] * px < STRUCT_FRAME_PX || area[3] * px < 2) return;
+    var s = methodStructures[e.structure];
+    if (!s) { loadStructure(e.structure); return; }
+    var fw = s.size[0] + 2 * STRUCT_PAD, fh = s.size[1] + STRUCT_TITLE + STRUCT_PAD;
+    var k = Math.min(area[2] / fw, area[3] / fh);
+    var X = place.x + area[0] * place.k, Y = place.y + area[1] * place.k;
+    var g = el("g", { transform: "translate(" + (X - cam.x) * cam.k + "," + (Y - cam.y) * cam.k + ") scale(" + px + ")", "class": "struct-place" }, deep, key);
+    g.__pick = pickOf(null, n, null);
     flowNodes += 2;
-    el("rect", { x: x, y: y, width: w, height: h, rx: 0.3 * fs, "class": "act-struct-box kind-" + kind }, g);
-    el("path", { d: "M" + x + "," + (y + 1.6 * fs) + "h" + w, "class": "act-struct-box kind-" + kind }, g);
-    var head = "«" + kind + "» " + structName(node.st), ch = metrics.char_width / metrics.font_size;
-    structLine(g, x + (w - head.length * ch * fs * 0.9) / 2, y + 1.15 * fs, [[head, ""]], 0.9 * fs, "act-struct-head", px);
-    if (fs * px * 2 < STRUCT_BAR_PX) return;
-    drawStructFields(g, node, x + 0.6 * fs, y + 1.9 * fs, px);
+    el("rect", { x: 0, y: 0, width: fw * k, height: fh * k, rx: 6 * k, "class": "struct-frame" }, g);
+    structLine(g, STRUCT_PAD * k, 26 * k, [["Data structure of " + s.title, ""]], 18 * k, "struct-title", px);
+    if (k * px * metrics.font_size >= STRUCT_BAR_PX) drawStructure(g, s, STRUCT_PAD * k, STRUCT_TITLE * k, k, px);
   }
 
   // An effect beside its node, in the shape of its kind.
@@ -1767,9 +1784,9 @@
     // A call has a port on the side of the node that makes it.
     if (e[2] === "call") el("circle", { cx: o.input ? x + w : x, cy: y + h / 2, r: lh * 0.22, "class": cls + " port" }, g);
     if (body && px) {
-      var tree = structureTree(e), fs = tree.fs;
-      el("rect", { x: x + fs, y: y + top, width: w - 2 * fs, height: body[1] - 0.6 * fs, "class": "act-struct-body" }, g);
-      drawStructFields(g, tree, x + 1.6 * fs, y + top + 0.3 * fs, px);
+      var sf = STRUCT_SCALE * metrics.font_size, st = structureOf(e);
+      el("rect", { x: x + sf, y: y + top, width: w - 2 * sf, height: body[1] - 0.6 * sf, "class": "struct-body" }, g);
+      drawStructure(g, st, x + (w - st.size[0] * STRUCT_SCALE) / 2, y + top + STRUCT_PAD * STRUCT_SCALE, STRUCT_SCALE, px);
     }
     if (!showText) return;
     var tx = x + (e[2] === "records" ? w / 2 - h * 0.12 : e[2] === "channel" ? w / 2 + h * 0.11 : w / 2);
