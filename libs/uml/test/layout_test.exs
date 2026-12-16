@@ -377,23 +377,94 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
-  test "shortens long text and keeps it in full" do
+  test "breaks long text into lines and shortens only text longer than twelve lines" do
     long = String.duplicate("x", 200)
 
     node = %Node{
       id: "c",
       kind: :class,
-      name: long,
+      name: "com.example.veterinary.clinic.OwnerRegistrationAndAppointmentScheduling",
       element: "c",
-      attributes: [%Member{name: long, type: "表" <> long}]
+      attributes: [
+        %Member{name: "repository", type: "OwnerWithPetsAndVisitsJdbcRepositoryImpl"},
+        %Member{name: long, type: "表" <> long <> long}
+      ]
     }
 
     %Layout{boxes: [box]} = layout = Layout.layout([node])
+    lines = Enum.group_by(box.lines, & &1.style)
 
-    assert [%Line{full: ^long, style: :name} = name, %Line{full: full}] = box.lines
-    assert String.ends_with?(name.text, "…")
-    assert full == long <> ": 表" <> long
+    # The name breaks after a dot, centred, and keeps all its text.
+    assert Enum.map(lines.name, & &1.text) == [
+             "com.example.veterinary.clinic.",
+             "OwnerRegistrationAndAppointmentScheduling"
+           ]
+
+    assert Enum.all?(lines.name, &(&1.full == nil))
+
+    # A member breaks at a camelCase hump and goes on indented.
+    [first, second | rest] = lines.member
+    assert first.text == "repository: OwnerWithPetsAndVisitsJdbcRepository"
+    assert second.text == "Impl"
+    assert second.x == first.x + 2 * @cw
+
+    # Text longer than twelve lines ends in "…" and keeps its full text.
+    assert length(rest) == 12
+    assert Enum.all?(Enum.drop(rest, -1), &(&1.full == nil))
+    assert List.last(rest).full == long <> ": 表" <> long <> long
+    assert String.ends_with?(List.last(rest).text, "…")
     check_layout(layout)
+  end
+
+  test "makes all behaviour boxes of a bean as high as the longest name needs" do
+    long = "importOwnersFromLegacyPracticeManagementSystem"
+
+    bean = %Node{
+      id: "b",
+      kind: :class,
+      name: "Bean",
+      element: "b",
+      layers: ["spring"],
+      levels: [
+        %{
+          name: "java",
+          children: [%Node{id: "c", kind: :class, name: "C", element: "c"}],
+          edges: []
+        }
+      ],
+      operations: [%Member{name: long, element: "m1"}, %Member{name: "run", element: "m2"}]
+    }
+
+    %Layout{boxes: [box]} = Layout.layout([bean])
+    [a, b] = box.behaviours.items
+    assert [a.line.text | Enum.map(a.continued, & &1.text)] |> Enum.join() == long <> "()"
+    assert a.continued != [] and b.continued == []
+    assert a.h == b.h
+  end
+
+  property "breaks text into lines that fit and keep all of it" do
+    check all(
+            text <- string(:printable, max_length: 300),
+            max <- integer(2..60),
+            indent <- integer(0..3),
+            limit <- integer(1..12)
+          ) do
+      {lines, full} = Text.wrap(text, max, indent: indent, limit: limit)
+      clean = Text.clean(text)
+      [first | rest] = lines
+
+      assert Text.columns(first) <= max
+      assert Enum.all?(rest, &(Text.columns(&1) <= max(max - indent, 2)))
+      assert length(lines) <= limit
+
+      if full do
+        assert full == clean and length(lines) == limit
+        assert String.ends_with?(List.last(lines), "…")
+      else
+        no_spaces = &String.replace(&1, " ", "")
+        assert no_spaces.(Enum.join(lines)) == no_spaces.(clean)
+      end
+    end
   end
 
   test "draws the inner diagram smaller by the scale" do

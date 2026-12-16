@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Long names in the UML view are shown in full: a class, interface,
+  table or bean box breaks a name, attribute or operation too wide for it
+  into lines and grows in height, instead of cutting it with "…". The
+  name of a behaviour box goes on in more lines too (a seventh element of
+  each item of `behaviours.items`), and its flow starts below them.
+
 - A call of a method inherited from a library type ends the activity as
   "not in the map" where nothing in the map implements it, and is a
   decision between the implementations in the map where something does.

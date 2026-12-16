@@ -1198,6 +1198,12 @@
     });
   }
 
+  // How many lines of name the behaviour boxes of a bean have room for.
+  function nameLines(bs) {
+    if (bs.nameLines === undefined) bs.nameLines = bs.items.reduce(function (n, it) { return Math.max(n, 1 + it[6].length); }, 1);
+    return bs.nameLines;
+  }
+
   // The behaviour boxes of a bean, at the box's offset (see drawBox).
   function drawBehaviours(b, g, wx, wy, s, view, path) {
     var bs = b.behaviours, r = b.rect, f = bs.frame;
@@ -1236,8 +1242,17 @@
         setText(t, line[3]);
         if (line[5]) setText(el("title", {}, t), line[5]);
         t.__line = { member: member, box: b, path: path };
+        // A long name goes on in more lines (it[6]).
+        it[6].forEach(function (more) {
+          var mt = el("text", { x: bx + more[0], y: by + more[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null }, ng);
+          setText(mt, more[3]);
+          if (more[5]) setText(el("title", {}, mt), more[5]);
+          mt.__line = { member: member, box: b, path: path };
+        });
       }
-      var top = p + lh + p / 2;
+      // The flow goes below the name, which all boxes of a bean have room
+      // for as many lines of as the longest needs.
+      var top = p + nameLines(bs) * lh + p / 2;
       var area = [bx + p, by + top, it[2] - 2 * p, it[3] - top - p];
       if (area[2] * unitPx < FLOW_PX || !has(member)) return;
       var at = { x: ox - lx * is, y: oy - ly * is };
