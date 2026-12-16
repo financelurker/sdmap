@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The behaviours of a bean are its methods: those that offer an entry and
+  its public operations, no longer a box per entry. The entry is a
+  contract in the region left of the bean. They lie one below the other,
+  those that use the same contracts next to each other, and from seven on
+  in one titled box at full size instead of a grid drawn smaller; the
+  bean grows as high as they need.
+
 - Sequence diagrams label messages to methods with parameter names and
   result (`SdmUml.Signature.label/1`) instead of the parameter types alone.
 
@@ -88,6 +95,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handles it.
 
 ### Added
+
+- **Contracts beside a bean:** `SdmUml.Node` has the bean's `behaviours`,
+  each a `SdmUml.Member` with the contracts it `uses` (`SdmUml.Use`: the
+  element, its name, side, technology, shape, category, whether it starts
+  the behaviour and whether it lies only deeper in its flow). The uses
+  come from the method's own links and those of the methods it calls,
+  also through implementations, without entries of other beans.
+  `SdmUml.Layout` puts two regions beside such a bean
+  (`SdmUml.Layout.Box` fields `frame` and `regions`): left what starts
+  its behaviours and what they read or require, right their effects, each
+  contract once, as near the behaviours that use it as room allows, and
+  a port on each behaviour (`ports`) for the line to it.
 
 - `SdmUml.Structure`: the **data structure** of a method (its parameters
   and result), a class or a gRPC data type as one flat class diagram:

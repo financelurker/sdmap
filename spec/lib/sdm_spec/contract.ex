@@ -75,6 +75,28 @@ defmodule SdmSpec.Contract do
   @spec realization_links() :: %{String.t() => {concept(), role()}}
   def realization_links, do: @links
 
+  @categories %{
+    "data" => "data",
+    "call" => "control",
+    "message" => "control",
+    "trigger" => "control",
+    "configuration" => "configuration"
+  }
+
+  @typedoc "A category of concepts: `data`, `control` or `configuration`."
+  @type category :: String.t()
+
+  @doc """
+  The category of a concept, for readers that group contracts coarser
+  than by concept: `data` (data), `control` (call, message, trigger: what
+  starts or drives code) or `configuration` (configuration).
+
+      iex> SdmSpec.Contract.category("message")
+      "control"
+  """
+  @spec category(concept()) :: category()
+  def category(concept), do: Map.fetch!(@categories, concept)
+
   @doc "Whether an interaction of the concept returns to the code that started it."
   @spec returns?(concept()) :: boolean()
   def returns?(concept), do: Map.fetch!(@returns, concept)

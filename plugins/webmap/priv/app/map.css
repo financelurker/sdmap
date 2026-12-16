@@ -96,6 +96,35 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .behaviours-frame { fill: #fffbf5; stroke: #ea8a2e; stroke-width: 1.5; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; }
 #uml .behaviour-frame { fill: #fff7ed; stroke: #ea8a2e; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 #uml .behaviour-frame.selected { stroke: #0969da; stroke-width: 3; }
+/* Regions beside a bean: contracts coloured by category (data, control,
+   configuration), quiet lines, faint what a selection leaves out. */
+#uml .region { fill: none; stroke: #9ca3af; stroke-width: 1.2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+#uml .region-title { fill: #6b7280; font-family: Inter, system-ui, sans-serif; font-weight: 600; text-anchor: middle; }
+#uml .contract-shape { stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#uml .contract.cat-data .contract-shape { fill: #d5ede8; stroke: #2fa38c; }
+#uml .contract.cat-control .contract-shape { fill: #ece3f7; stroke: #a374d6; }
+#uml .contract.cat-configuration .contract-shape { fill: #f6e2ec; stroke: #d1709e; }
+#uml .contract.deep .contract-shape { fill: #fff; stroke-dasharray: 5 4; }
+#uml .contract-name { fill: #1f2937; font-weight: 600; text-anchor: middle; }
+#uml .contract.deep .contract-name { font-style: italic; font-weight: normal; }
+#uml .contract-tech { fill: #6b7280; text-anchor: middle; font-size: 0.85em; }
+#uml .contract-count { fill: #334155; }
+#uml text.contract-count { fill: #fff; text-anchor: middle; font-weight: 700; font-size: 0.85em; }
+#uml .contract.faint, #uml .region-link.faint, #uml .region-port.faint { opacity: 0.15; }
+#uml .region-link { stroke-width: 1.3; stroke-dasharray: 7 5; fill: none; vector-effect: non-scaling-stroke; }
+#uml .region-link.start { stroke-dasharray: none; }
+#uml .region-link.deep { stroke-dasharray: 2 4; }
+#uml .region-link.selected { stroke-width: 2.2; }
+#uml .region-link.cat-data { stroke: #2fa38c; }
+#uml .region-link.cat-control { stroke: #a374d6; }
+#uml .region-link.cat-configuration { stroke: #d1709e; }
+#uml .region-port { fill: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#uml .region-port.cat-data, #uml .marker-region.cat-data { stroke: #2fa38c; }
+#uml .region-port.cat-control, #uml .marker-region.cat-control { stroke: #a374d6; }
+#uml .region-port.cat-configuration, #uml .marker-region.cat-configuration { stroke: #d1709e; }
+#uml .marker-region.cat-data { fill: #2fa38c; }
+#uml .marker-region.cat-control { fill: #a374d6; }
+#uml .marker-region.cat-configuration { fill: #d1709e; }
 #uml text.behaviour { font-weight: 700; }
 #uml text.behaviours { fill: #9a3412; font-weight: 700; }
 #uml .flow-head, #uml-deep .flow-head { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }

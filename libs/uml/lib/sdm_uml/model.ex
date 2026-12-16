@@ -26,6 +26,10 @@ defmodule SdmUml.Node do
   HTTP endpoints, jobs and listened channels of a Spring bean; they are
   drawn in a compartment of their own, before the attributes.
 
+  `behaviours` are what a node that represents code does: the methods
+  that realize its contracts and its public operations, each an operation
+  with the contracts it uses (`uses`, see `SdmUml.Use`), in order.
+
   `levels` are the lower levels of abstraction of a node that represents
   code (see the specification's "Representation and views"), most
   abstract first: each a name (such as `"java"`) and the diagram of what
@@ -50,7 +54,8 @@ defmodule SdmUml.Node do
     layers: [],
     port: nil,
     levels: [],
-    packed: false
+    packed: false,
+    behaviours: []
   ]
 
   @type kind :: :component | :interface | :package | :class | :table | :artifact | :library
@@ -71,7 +76,8 @@ defmodule SdmUml.Node do
           layers: [String.t()],
           port: interface_kind() | nil,
           levels: [level()],
-          packed: boolean()
+          packed: boolean(),
+          behaviours: [SdmUml.Member.t()]
         }
 
   @typedoc "A lower level of abstraction of a node: its name and its diagram."
@@ -101,7 +107,8 @@ defmodule SdmUml.Member do
     static: false,
     stereotypes: [],
     annotations: [],
-    properties: []
+    properties: [],
+    uses: []
   ]
 
   @type t :: %__MODULE__{
@@ -113,7 +120,46 @@ defmodule SdmUml.Member do
           static: boolean(),
           stereotypes: [String.t()],
           annotations: [String.t()],
-          properties: [String.t()]
+          properties: [String.t()],
+          uses: [SdmUml.Use.t()]
+        }
+end
+
+defmodule SdmUml.Use do
+  @moduledoc """
+  A contract that a behaviour uses (see `SdmUml.Node`, `behaviours`): the
+  contract element, its name and technology, the `shape` readers draw it
+  as (`table`, `file`, `folder`, `records`, `call`, `channel`, `trigger`,
+  `config` or `other`), its `category` (see
+  `SdmSpec.Contract.category/1`), and its `side`: `:in` for what starts
+  the behaviour or what it reads or requires (`exposes`, `listens`,
+  `handles`, `reads`, `requires`, `provides`), `:out` for its effects
+  (`requests`, `publishes`, `writes`). `start` marks what starts it;
+  `deep` a contract that only a method the behaviour calls, directly or
+  through others, uses.
+  """
+
+  @enforce_keys [:element, :name, :side]
+  defstruct [
+    :element,
+    :name,
+    :side,
+    technology: nil,
+    shape: "other",
+    category: "control",
+    start: false,
+    deep: false
+  ]
+
+  @type t :: %__MODULE__{
+          element: SdmSpec.Id.t(),
+          name: String.t(),
+          side: :in | :out,
+          technology: String.t() | nil,
+          shape: String.t(),
+          category: String.t(),
+          start: boolean(),
+          deep: boolean()
         }
 end
 

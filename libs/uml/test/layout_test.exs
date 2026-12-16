@@ -435,7 +435,7 @@ defmodule SdmUml.LayoutTest do
           edges: []
         }
       ],
-      operations: [%Member{name: long, element: "m1"}, %Member{name: "run", element: "m2"}]
+      behaviours: [%Member{name: long, element: "m1"}, %Member{name: "run", element: "m2"}]
     }
 
     %Layout{boxes: [box]} = Layout.layout([bean])
@@ -507,6 +507,14 @@ defmodule SdmUml.LayoutTest do
       name: "bean",
       element: "bean",
       contracts: [%Member{name: "GET /owners", element: "e"}],
+      behaviours: [
+        %Member{
+          name: "list",
+          parameters: [],
+          element: "m",
+          uses: [%SdmUml.Use{element: "e", name: "GET /owners", side: :in, start: true}]
+        }
+      ],
       levels: [%{name: "java", children: classes, edges: []}]
     }
 
@@ -519,52 +527,63 @@ defmodule SdmUml.LayoutTest do
     assert length(level.children) == 12
     assert check_layout(layout) == 1 + 1 + 12
 
-    # The contract is a behaviour of the box, not a line.
-    assert [%{element: "e", kind: :entry, line: %{text: "GET /owners"}}] = box.behaviours.items
+    # The method is a behaviour of the box, its contract beside the bean,
+    # not a line.
+    assert [%{element: "m", kind: :operation, line: %{text: "list()"}}] = box.behaviours.items
+    assert [%{element: "e"}] = box.regions.left.items
     refute Enum.any?(box.lines, &(&1.element == "e"))
   end
 
   describe "behaviours of a bean" do
+    defp contract_use(name, side),
+      do: %SdmUml.Use{element: "e:" <> name, name: name, side: side, start: side == :in}
+
     defp bean(contracts, operations, attributes \\ []) do
       %Node{
         id: "bean",
         kind: :class,
         name: "OwnerService",
         element: "bean",
-        contracts: for(c <- contracts, do: %Member{name: c, element: "e:" <> c}),
-        operations:
+        behaviours:
           for(
             o <- operations,
-            do: %Member{name: o, parameters: ["long"], type: "Owner", element: "m:" <> o}
+            do: %Member{
+              name: o,
+              parameters: ["long"],
+              type: "Owner",
+              element: "m:" <> o,
+              uses: for({c, ^o, side} <- contracts, do: contract_use(c, side))
+            }
           ),
         attributes: attributes,
         levels: [%{name: "java", children: [%Node{id: "c", kind: :class, name: "C"}], edges: []}]
       }
     end
 
-    test "lie in the bean, entries first, then operations by name" do
-      node = bean(["GET /owners"], ["save", "find"])
+    test "lie in the bean in one column, by name" do
+      node = bean([], ["save", "find", "count"])
       %Layout{boxes: [box]} = layout = Layout.layout([node])
       check_layout(layout)
 
       assert %{frame: nil, inner: %{scale: 1}, items: items} = box.behaviours
 
       assert Enum.map(items, & &1.line.text) == [
-               "GET /owners",
+               "count(long): Owner",
                "find(long): Owner",
                "save(long): Owner"
              ]
 
-      assert Enum.map(items, & &1.kind) == [:entry, :operation, :operation]
-      assert Enum.map(items, & &1.element) == ["e:GET /owners", "m:find", "m:save"]
-      # Two side by side.
+      assert Enum.map(items, & &1.element) == ["m:count", "m:find", "m:save"]
+      # One below the other.
       assert [a, b, c] = items
-      assert a.y == b.y and b.x > a.x and c.y > a.y
+      assert a.x == b.x and b.x == c.x and a.y < b.y and b.y < c.y
+      # Without contracts, there are no regions.
+      assert box.regions == nil and box.frame == nil
       # Their lines are no longer lines of the bean.
       assert Enum.all?(box.lines, &is_nil(&1.element))
     end
 
-    test "from 7 on lie in one box, as a grid drawn smaller" do
+    test "from 7 on lie in one titled box, one below the other, at full size" do
       node = bean([], Enum.map(1..23, &"op#{String.pad_leading(Integer.to_string(&1), 2, "0")}"))
       %Layout{boxes: [box]} = layout = Layout.layout([node])
       check_layout(layout)
@@ -572,9 +591,9 @@ defmodule SdmUml.LayoutTest do
       assert %{frame: %{title: %{text: "Behaviour (23)", style: :behaviours}}, inner: inner} =
                box.behaviours
 
-      assert inner.scale >= Layout.scale()
+      assert inner.scale == 1
       assert length(box.behaviours.items) == 23
-      assert length(box.behaviours.items |> Enum.map(& &1.y) |> Enum.uniq()) < 23 / 2
+      assert length(box.behaviours.items |> Enum.map(& &1.y) |> Enum.uniq()) == 23
     end
 
     test "come after the state" do
@@ -590,6 +609,83 @@ defmodule SdmUml.LayoutTest do
       assert sep == y + h
       assert Enum.any?(box.lines, &(&1.text == "-pageSize: int {get; set}"))
       assert box.behaviours.inner.y > y + h
+    end
+
+    test "have their contracts beside the bean, each once, with ports" do
+      contracts = [
+        {"GET /owners", "find", :in},
+        {"owners", "find", :in},
+        {"owners", "save", :in},
+        {"owners", "save", :out},
+        {"audit", "save", :out}
+      ]
+
+      node = bean(contracts, ["save", "find"])
+      %Layout{boxes: [box]} = layout = Layout.layout([node])
+      check_layout(layout)
+
+      %{left: left, right: right} = box.regions
+      # Left of the bean, right of it, and the bean between them.
+      assert left.x + left.w < box.frame.x
+      assert box.frame.x + box.frame.w < right.x
+      assert right.x + right.w <= box.w
+      assert Enum.all?(box.lines, &(&1.x >= box.frame.x))
+
+      # Each contract once per side, with the behaviours that use it.
+      assert Enum.map(left.items, &{&1.name, &1.users}) == [
+               {"GET /owners", [0]},
+               {"owners", [0, 1]}
+             ]
+
+      assert Enum.map(right.items, & &1.name) |> Enum.sort() == ["audit", "owners"]
+
+      # Ports on the side of each contract, in the order of the contracts.
+      [find, save] = box.behaviours.items
+      assert Enum.map(find.ports.in, & &1.element) == ["e:GET /owners", "e:owners"]
+      assert [%{y: y1}, %{y: y2}] = find.ports.in
+      assert y1 < y2
+      assert find.ports.out == []
+      assert length(save.ports.out) == 2
+    end
+
+    test "lie next to the others that use the same contracts, then by name" do
+      contracts = [{"owners", "zap", :in}, {"audit", "bump", :out}, {"owners", "copy", :out}]
+      node = bean(contracts, ["apply", "bump", "copy", "zap"])
+      %Layout{boxes: [box]} = layout = Layout.layout([node])
+      check_layout(layout)
+
+      names = Enum.map(box.behaviours.items, & &1.element)
+      assert names == ["m:bump", "m:copy", "m:zap", "m:apply"]
+    end
+
+    test "have each contract beside the behaviours that use it, if there is room" do
+      ops = Enum.map(1..8, &"op#{&1}")
+      node = bean([{"first", "op1", :in}, {"last", "op8", :in}], ops)
+      %Layout{boxes: [box]} = layout = Layout.layout([node])
+      check_layout(layout)
+
+      %{left: %{items: [first, last]}} = box.regions
+      [one, eight] = Enum.filter(box.behaviours.items, &(&1.ports.in != []))
+      [%{y: y1}] = one.ports.in
+      [%{y: y8}] = eight.ports.in
+      middle = fn c -> c.y + div(c.h, 2) end
+      scale = box.behaviours.inner.scale
+      top = box.behaviours.inner.y
+      assert abs(middle.(first) - (top + div(y1, scale))) <= @lh
+      assert abs(middle.(last) - (top + div(y8, scale))) <= @lh
+    end
+
+    test "regions do not depend on the order of the uses" do
+      contracts = [
+        {"b", "find", :in},
+        {"a", "find", :in},
+        {"c", "save", :out},
+        {"d", "save", :out}
+      ]
+
+      %Layout{boxes: [one]} = Layout.layout([bean(contracts, ["save", "find"])])
+      %Layout{boxes: [two]} = Layout.layout([bean(Enum.reverse(contracts), ["find", "save"])])
+      assert one == two
     end
 
     test "are left out of a bean without any" do

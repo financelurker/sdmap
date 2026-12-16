@@ -447,17 +447,18 @@ test.describe("sample-app", () => {
     await page.waitForFunction(() => SDM_UML.view() === "augmented");
     await settle(page);
     await expectClean(page, "view augmented");
-    for (let i = 0; i < 3; i++) { await page.click("#uml-in"); await settle(page); }
-    for (const frame of ["Services (1)", "Persistence (1)"]) {
-      await expect(page.locator("#uml text").filter({ hasText: frame }).first()).toBeAttached();
-    }
-    // Where the beans lie depends on the layout, so fly to one of them.
+    // Where the beans lie depends on the layout, so fly to each of them.
     await loadSearch(page);
-    const repository = await page.evaluate(() => SDM_UML.searchIndex().entries.findIndex(
-      (e) => e[1] === "component" && e[2] === "org.sdm.sample.owner.OwnerRepository"));
-    expect(repository).toBeGreaterThanOrEqual(0);
-    await flyTo(page, repository);
-    await expect(page.locator("#uml text").filter({ hasText: "OwnerRepository" }).first()).toBeAttached();
+    for (const [frame, bean] of [["Services (1)", "OwnerService"], ["Persistence (1)", "OwnerRepository"]]) {
+      const at = await page.evaluate((q) => SDM_UML.searchIndex().entries.findIndex(
+        (e) => e[1] === "component" && e[2] === q), "org.sdm.sample.owner." + bean);
+      expect(at).toBeGreaterThanOrEqual(0);
+      await flyTo(page, at);
+      await page.click("#uml-out");
+      await settle(page);
+      await expect(page.locator("#uml text").filter({ hasText: frame }).first()).toBeAttached();
+      await expect(page.locator("#uml text").filter({ hasText: bean }).first()).toBeAttached();
+    }
     await expectClean(page, "view augmented, zoomed in");
     await shot(page, "sample-app", "6-view-augmented");
     await page.evaluate(() => SDM_UML.loadSearch());
@@ -673,8 +674,8 @@ test.describe("sample-app behaviours", () => {
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
     await shot(page, "sample-app", "behaviour-endpoint");
     await expectClean(page, "behaviour of GET /owners/{id}");
-    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
-    expect(await texts(page, box + " > text.behaviour")).toEqual(["GET /owners/{id}"]);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
+    expect(await texts(page, box + " > text.behaviour")).toEqual(["show(long): String"]);
     // Caller, the controller and the service it calls.
     expect(await texts(page, box + " > g.flow > text.flow-head-text")).toEqual(["Caller", "OwnerController", "OwnerService"]);
     // The call is named by its signature: in full where it fits, else cut
@@ -709,7 +710,7 @@ test.describe("sample-app behaviours", () => {
     const errors = await open(page, "sample-app");
     await page.selectOption("#uml-flow-mode", "sequence");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
-    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
     await zoomToNode(page, box + " > g.flow > rect.flow-ref");
     // The ref of the service holds the call of the repository: a ref with
     // the class diagram of findById under its name.
@@ -750,7 +751,7 @@ test.describe("sample-app behaviours", () => {
 test.describe("sample-app activities", () => {
   test.skip(!maps.includes("sample-app"), "no sample-app map");
 
-  const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
+  const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
 
   test("shows the activity of an endpoint, selects its action, jumps from it and back", async ({ page }) => {
     const errors = await open(page, "sample-app");
@@ -799,7 +800,7 @@ test.describe("sample-app activities", () => {
   test("selects a parameter and a result as the value at that place", async ({ page }) => {
     const errors = await open(page, "sample-app");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
-    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
     await zoomToNode(page, box);
     const show = "#uml g.activity:has(> text.act-title:text-is(\"act show(long)\"))";
     const pin = (type) => page.locator(show + " > text.act-text").filter({ hasText: new RegExp("^" + type + "$") }).first();
@@ -844,9 +845,9 @@ test.describe("sample-app activities", () => {
   test("jumps to a method at the highest abstraction that shows it", async ({ page }) => {
     const errors = await open(page, "sample-app");
     await loadSearch(page);
-    // show(long) serves GET /owners/{id}, a behaviour of the bean
-    // OwnerController: a jump lands on the bean's box with the entry's
-    // activity, not on the class one level further down.
+    // show(long) serves GET /owners/{id} and is a behaviour of the bean
+    // OwnerController: a jump lands on the bean's box with its activity,
+    // not on the class one level further down.
     const bean = await page.evaluate((n) => SDM_UML.place(n)[0], await numberOf(page, "OwnerController", "component"));
     const show = await numberOf(page, "show(long)");
     expect(await page.evaluate((n) => SDM_UML.place(n), show)).toEqual([bean, show]);
@@ -893,21 +894,44 @@ test.describe("sample-app activities", () => {
 test.describe("behaviours", () => {
   test.skip(!maps.includes("behaviours"), "no behaviours map");
 
-  test("lays many behaviours out as a grid and a long flow in sections", async ({ page }) => {
+  test("lays many behaviours out in a column and a long flow in sections", async ({ page }) => {
     const errors = await open(page, "behaviours");
     expect(await flyTo(page, await numberOf(page, "ClinicService", "component"))).toBe(true);
-    await shot(page, "behaviours", "grid");
-    await expectClean(page, "grid");
-    expect(await texts(page, "#uml text.behaviours")).toEqual(["Behaviour (23)"]);
-    // Entries first, then the operations by name. A name too long for one
+    await shot(page, "behaviours", "column");
+    await expectClean(page, "column");
+    // The bean's box, selected by the flight, by its key: it is long, and
+    // its header is off screen.
+    const key = await page.evaluate(() => SDM_UML.selection().h);
+    const clinic = "#uml g.box[data-h=\"" + key + "\"]";
+    expect(await texts(page, clinic + " text.behaviours")).toEqual(["Behaviour (23)"]);
+    // The methods one below the other. A name too long for one
     // line goes on in more (here after the comma), in full: no box cuts it
-    // with "…".
-    const names = await page.locator("#uml g.behaviour").evaluateAll((gs) =>
-      gs.map((g) => Array.from(g.querySelectorAll(":scope > text.behaviour")).map((t) => t.textContent).join(" ")));
+    // with "…". The column is long, so the camera goes down it from the
+    // first and collects the names it reads.
+    expect(await flyTo(page, await numberOf(page, "operation02()"))).toBe(true);
+    await zoomIn(page, 1 / 2);
+    const at = {};
+    for (let i = 0; i < 40 && Object.keys(at).length < 23; i++) {
+      const seen = await page.locator(clinic + " g.behaviour").evaluateAll((gs) => {
+        const c = SDM_UML.stats().camera;
+        return gs.map((g) => [Array.from(g.querySelectorAll(":scope > text.behaviour")).map((t) => t.textContent).join(" "),
+          c.y + g.getBoundingClientRect().top / c.k]);
+      });
+      for (const [n, y] of seen) if (n) at[n] = y;
+      await page.evaluate(() => {
+        const c = SDM_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        SDM_UML.zoomTo(c.x, c.y + r.height / 2 / c.k, c.k);
+      });
+      await settle(page);
+    }
+    // From the top down.
+    const names = Object.keys(at).sort((a, b) => at[a] - at[b]);
     expect(names.length).toBe(23);
-    expect(names[0]).toBe("importOwners(List, boolean): int");
+    // First those that use a contract, grouped by it (operation02() sends
+    // audit, importOwners() reads owners), then the others by name.
+    expect(names.slice(0, 2)).toEqual(["operation02()", "importOwners(List, boolean): int"]);
     expect(names.filter((n) => n.includes("…"))).toEqual([]);
-    expect(names.slice(1)).toEqual(names.slice(1).slice().sort());
+    expect(names.slice(2)).toEqual(names.slice(2).sort());
 
     await page.selectOption("#uml-flow-mode", "sequence");
     expect(await flyTo(page, await numberOf(page, "importOwners()"))).toBe(true);
@@ -937,10 +961,48 @@ test.describe("behaviours", () => {
   });
 });
 
+test.describe("behaviours regions", () => {
+  test.skip(!maps.includes("behaviours"), "no behaviours map");
+
+  // importAll() of ImportController is started by POST /import, reads the
+  // table owners deeper in its flow and sends audit deeper in.
+  test("shows what starts a bean's behaviours and what they read left of it, their effects right of it", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await shot(page, "behaviours", "regions");
+    await expectClean(page, "regions");
+    const regions = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDM_UML.selection().h)) + "\"] > g.regions";
+    expect(await texts(page, regions + " > text.region-title")).toEqual(["Triggers & sources", "Effects"]);
+    expect(await texts(page, regions + " text.contract-name")).toEqual(["POST /import", "owners", "audit"]);
+    // Each contract by its shape and category; one deeper in the flow is
+    // dotted and says so.
+    await expect(page.locator(regions + " > g.contract.shape-call.cat-control")).toHaveCount(1);
+    await expect(page.locator(regions + " > g.contract.shape-table.cat-data.deep")).toHaveCount(1);
+    await expect(page.locator(regions + " > g.contract.shape-channel.cat-control.deep")).toHaveCount(1);
+    expect(await texts(page, regions + " text.contract-tech")).toContain("sql · deeper");
+    // A line from each contract to a port of the behaviour: solid for what
+    // starts it, dotted for what lies deeper in.
+    await expect(page.locator(regions + " > line.region-link")).toHaveCount(3);
+    await expect(page.locator(regions + " > line.region-link.start")).toHaveCount(1);
+    await expect(page.locator(regions + " > line.region-link.deep")).toHaveCount(2);
+    // The lines start and end beside the bean's frame, not inside a region.
+    const frame = await page.locator("#uml g.box[data-h] > rect.frame.selected").boundingBox();
+    for (const l of await page.locator(regions + " > line.region-link").evaluateAll((ls) => ls.map((l) => l.getBoundingClientRect()))) {
+      expect(l.right).toBeGreaterThan(frame.x);
+      expect(l.left).toBeLessThan(frame.x + frame.width);
+    }
+    // A click on a contract selects its element; a double click goes there.
+    await page.locator(regions + " > g.contract.shape-table").click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("owners");
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("behaviours dispatch", () => {
   test.skip(!maps.includes("behaviours"), "no behaviours map");
 
-  const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"POST /import\"))";
+  const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"importAll()\"))";
 
   // importAll() calls Notifier.notify(), which MailNotifier and
   // LogNotifier implement, and Auditor.audit(), which nothing in the map
@@ -978,6 +1040,7 @@ test.describe("behaviours dispatch", () => {
   test("shows a call of an extension point as a decision in the activity", async ({ page }) => {
     const errors = await open(page, "behaviours");
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box);
     await zoomToNode(page, box + " > g.activity > rect.act-frame");
     await shot(page, "behaviours", "dispatch-activity");
     await expectClean(page, "activity of POST /import");
@@ -1000,6 +1063,7 @@ test.describe("behaviours dispatch", () => {
   test("marks where the map ends in the activity and says why", async ({ page }) => {
     const errors = await open(page, "behaviours");
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box);
     await zoomToNode(page, box + " > g.activity > rect.act-frame");
     await shot(page, "behaviours", "dead-end-activity");
     await expectClean(page, "activity of POST /import");
@@ -1029,6 +1093,7 @@ test.describe("behaviours dispatch", () => {
   test("hatches only steps that open nothing and stacks the calls of a step", async ({ page }) => {
     const errors = await open(page, "behaviours");
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box);
     await zoomToNode(page, box + " > g.activity > rect.act-frame");
     const mixed = box + " > g.activity > rect.act-node.kind-internal:not(.ends)";
     const steps = "#uml-deep g.act-steps";
@@ -1047,6 +1112,7 @@ test.describe("behaviours dispatch", () => {
     // The step where the map ends at its only call stays closed, however
     // far one zooms in.
     await flyTo(page, await numberOf(page, "ImportController", "component"));
+    await zoomToNode(page, box);
     await zoomToNode(page, box + " > g.activity > rect.act-frame");
     await zoomToNode(page, box + " > g.activity > rect.act-node.ends");
     for (let i = 0; i < 4; i++) await zoomIn(page, 2);
@@ -1103,14 +1169,20 @@ test.describe("behaviours activities", () => {
     // they are the same in every browser and every run. The controller's
     // file loads only once its behaviour is drawn, so go there first.
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
-    await zoomToNode(page, "#uml g.behaviour:has(> text.behaviour:text-is(\"POST /import\"))");
-    await page.waitForFunction(() => Object.keys(SDM_UML.activityFiles()).length === 2);
-    const layouts = await page.evaluate(() => {
+    await zoomToNode(page, "#uml g.behaviour:has(> text.behaviour:text-is(\"importAll()\"))");
+    // Only the files of the two beans count: others nearby may load too.
+    const beans = ["ClinicService", "ImportController"];
+    const keys = await page.evaluate((names) => {
+      const e = SDM_UML.searchIndex().entries;
+      return names.map((n) => SDM_UML.place(e.findIndex((x) => x[0] === n && x[1] === "component"))[0].slice(-1)[0]);
+    }, beans);
+    await page.waitForFunction((ks) => ks.every((k) => SDM_UML.activityFiles()[k]), keys);
+    const layouts = await page.evaluate((ks) => {
       const out = {};
       const files = SDM_UML.activityFiles();
-      Object.keys(files).sort().forEach((f) => files[f].forEach((m) => { out[f + ":" + m] = SDM_UML.activityLayout(f, m); }));
+      ks.slice().sort().forEach((f) => files[f].forEach((m) => { out[f + ":" + m] = SDM_UML.activityLayout(f, m); }));
       return out;
-    });
+    }, keys);
     // importOwners(), operation01(), operation02(), the helper check() and
     // its lambda, importAll() of the controller, its helper validate() and
     // the lambda in it that implements Notifier.notify().

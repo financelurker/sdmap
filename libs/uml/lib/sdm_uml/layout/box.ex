@@ -47,7 +47,9 @@ defmodule SdmUml.Layout.Box do
     level: nil,
     levels: [],
     state: nil,
-    behaviours: nil
+    behaviours: nil,
+    frame: nil,
+    regions: nil
   ]
 
   @type inner :: %{
@@ -77,22 +79,45 @@ defmodule SdmUml.Layout.Box do
           level: String.t() | nil,
           levels: [level()],
           state: %{y: non_neg_integer(), h: non_neg_integer()} | nil,
-          behaviours: behaviours() | nil
+          behaviours: behaviours() | nil,
+          frame: %{x: non_neg_integer(), w: pos_integer()} | nil,
+          regions: %{left: region() | nil, right: region() | nil} | nil
         }
 
   @typedoc """
-  The behaviours of a bean: a box for each of its entries and public
-  operations, in which viewers draw its flow (its sequence of calls).
+  A region beside a bean (see `regions`): its rectangle and title, and a
+  slot for each contract that its behaviours use on that side, with the
+  contract's fields (see `SdmUml.Use`) and the indexes of the behaviours
+  (in `behaviours.items`) that use it, as `users`. A bean with regions has
+  a `frame`: the part of the box that the bean itself takes, between them.
+  """
+  @type region :: %{
+          x: non_neg_integer(),
+          y: non_neg_integer(),
+          w: pos_integer(),
+          h: pos_integer(),
+          title: String.t(),
+          items: [map()]
+        }
+
+  @typedoc """
+  The behaviours of a bean: a box for each method that offers one of its
+  entries and for each of its public operations, in which viewers draw
+  its flow (its sequence of calls or its activity).
 
   `items` are in the units of `inner`: they lie at `inner.x`, `inner.y` in
-  the box, drawn `inner.scale` times smaller. Each has its `element`, its
-  `kind` (`:entry` or `:operation`), its rectangle and its name: its
-  first `line` and, for a long name, the lines it `continued` in, at the
-  top of the rectangle; the flow goes below the name. All boxes of a bean
-  have room for as many lines of name as the longest needs. Few
-  behaviours lie in the box at scale 1 and have no `frame`; many lie in a
-  grid inside a `frame` (in the box's units) with a `title` line, such as
-  "Behaviour (12)", in the frame's units.
+  the box, drawn `inner.scale` times smaller. They lie one below the
+  other. Each has its `element`, its `kind` (`:operation`), its rectangle
+  and its name: its first `line` and, for a long name, the lines it
+  `continued` in, at the top of the rectangle; the flow goes below the
+  name. All boxes of a bean have room for as many lines of name as the
+  longest needs. Each has the contracts it `uses` (see `SdmUml.Use`) and,
+  in a bean with regions, its `ports`: where the line from each contract
+  in the left region (`in`) or the right one (`out`) meets it, by the
+  contract's `element` and `index` in its region and the `y` on the
+  behaviour's side, in the units of `inner`. Few behaviours lie in the box
+  and have no `frame`; more lie inside a `frame` (in the box's units) with
+  a `title` line, such as "Behaviour (12)", in the frame's units.
   """
   @type behaviours :: %{
           frame:
@@ -110,15 +135,19 @@ defmodule SdmUml.Layout.Box do
         }
 
   @type behaviour :: %{
+          optional(:ports) => %{in: [behaviour_port()], out: [behaviour_port()]},
           element: SdmSpec.Id.t(),
-          kind: :entry | :operation,
+          kind: :operation,
           x: non_neg_integer(),
           y: non_neg_integer(),
           w: pos_integer(),
           h: pos_integer(),
           line: SdmUml.Layout.Line.t(),
-          continued: [SdmUml.Layout.Line.t()]
+          continued: [SdmUml.Layout.Line.t()],
+          uses: [SdmUml.Use.t()]
         }
+
+  @type behaviour_port :: %{element: SdmSpec.Id.t(), index: non_neg_integer(), y: integer()}
 
   @typedoc """
   A lower level of abstraction of a box (see `SdmUml.Node`), drawn in the
@@ -177,7 +206,7 @@ defmodule SdmUml.Layout.Line do
   `:member`, `:static_member` (underlined), `:label` (of an edge or a
   port), `:levels` (the names of the levels of a box, its own first,
   separated by `" | "`), `:behaviour` (the name of a behaviour box) or
-  `:behaviours` (the title of a grid of them).
+  `:behaviours` (the title of the box round many of them).
   `element` is the map element of a member line.
   """
 
