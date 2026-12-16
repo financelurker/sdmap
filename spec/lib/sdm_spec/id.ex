@@ -30,6 +30,21 @@ defmodule SdmSpec.Id do
   end
 
   @doc """
+  The identifier of an inference: the digest of the canonical JSON array
+  `[kind, elements, method]`, with `elements` sorted. One method gives at
+  most one estimate of a kind for the same elements.
+
+      iex> a = SdmSpec.Id.inference_id("similar", ["b", "a"], "schema")
+      iex> a == SdmSpec.Id.inference_id("similar", ["a", "b"], "schema")
+      true
+  """
+  @spec inference_id(String.t(), [t()], String.t()) :: t()
+  def inference_id(kind, elements, method)
+      when is_binary(kind) and is_list(elements) and is_binary(method) do
+    digest(CanonicalJson.encode!([kind, Enum.sort(elements), method]))
+  end
+
+  @doc """
   The identifier of a value: the digest of its canonical JSON encoding. The
   snapshot identifier of a source is the value identifier of its entry in the
   snapshot manifest.

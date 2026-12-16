@@ -26,13 +26,21 @@ defmodule SdmCore.Config do
     :outputs,
     :views
   ]
-  defstruct @enforce_keys ++ [cache_dir: nil]
+  defstruct @enforce_keys ++ [cache_dir: nil, inferencers: []]
 
   @typedoc "A configured source."
   @type source :: %{source: Source.t(), pointer: String.t()}
 
   @typedoc "A configured analyzer."
   @type analyzer :: %{type: String.t(), enabled: boolean(), options: map(), pointer: String.t()}
+
+  @typedoc "A configured inferencer."
+  @type inferencer :: %{
+          type: String.t(),
+          enabled: boolean(),
+          options: map(),
+          pointer: String.t()
+        }
 
   @typedoc "A configured output; `dir` is the resolved `path`."
   @type output :: %{
@@ -62,6 +70,7 @@ defmodule SdmCore.Config do
           cache_dir: Path.t() | nil,
           sources: [source()],
           analyzers: [analyzer()],
+          inferencers: [inferencer()],
           outputs: [output()],
           views: [view()] | nil
         }
@@ -111,6 +120,15 @@ defmodule SdmCore.Config do
             pointer: "/analyzers/#{i}"
           }
 
+    inferencers =
+      for {inferencer, i} <- Enum.with_index(Map.get(doc, "inferencers", [])),
+          do: %{
+            type: inferencer["type"],
+            enabled: Map.get(inferencer, "enabled", true),
+            options: Map.get(inferencer, "options", %{}),
+            pointer: "/inferencers/#{i}"
+          }
+
     outputs =
       for {o, i} <- Enum.with_index(doc["outputs"]) do
         %{
@@ -142,6 +160,7 @@ defmodule SdmCore.Config do
       cache_dir: Path.expand(Map.get(doc, "cache", @default_cache), base_dir),
       sources: sources,
       analyzers: analyzers,
+      inferencers: inferencers,
       outputs: outputs,
       views: views
     }

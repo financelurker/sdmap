@@ -6,24 +6,26 @@ defmodule SdmCore.Plugins do
   The plugins a run may use, by kind and type.
 
   The core knows no plugin itself; the caller (for example the CLI) passes
-  the plugin modules. A module is a connector, analyzer or output by the
-  `SdmSdk` behaviour it declares.
+  the plugin modules. A module is a connector, analyzer, inferencer or
+  output by the `SdmSdk` behaviour it declares.
   """
 
   alias SdmCore.Config
   alias SdmSdk.Diagnostic
 
-  defstruct connectors: %{}, analyzers: %{}, outputs: %{}
+  defstruct connectors: %{}, analyzers: %{}, inferencers: %{}, outputs: %{}
 
   @type t :: %__MODULE__{
           connectors: %{String.t() => module()},
           analyzers: %{String.t() => module()},
+          inferencers: %{String.t() => module()},
           outputs: %{String.t() => module()}
         }
 
   @kinds [
     {SdmSdk.Connector, :connectors},
     {SdmSdk.Analyzer, :analyzers},
+    {SdmSdk.Inferencer, :inferencers},
     {SdmSdk.Output, :outputs}
   ]
 
@@ -65,7 +67,7 @@ defmodule SdmCore.Plugins do
   plugin accepts its options. `kinds` selects what to check: a run of
   acquire needs connectors only.
   """
-  @spec check(t(), Config.t(), [:connectors | :analyzers | :outputs]) ::
+  @spec check(t(), Config.t(), [:connectors | :analyzers | :inferencers | :outputs]) ::
           :ok | {:error, [Diagnostic.t()]}
   def check(plugins, config, kinds) do
     entries =
@@ -77,6 +79,9 @@ defmodule SdmCore.Plugins do
 
         :analyzers ->
           for a <- config.analyzers, do: {:analyzers, a.type, a.options, a.pointer}
+
+        :inferencers ->
+          for i <- config.inferencers, do: {:inferencers, i.type, i.options, i.pointer}
 
         :outputs ->
           for o <- config.outputs, do: {:outputs, o.type, o.options, o.pointer}
@@ -125,5 +130,6 @@ defmodule SdmCore.Plugins do
 
   defp singular(:connectors), do: "connector"
   defp singular(:analyzers), do: "analyzer"
+  defp singular(:inferencers), do: "inferencer"
   defp singular(:outputs), do: "output"
 end

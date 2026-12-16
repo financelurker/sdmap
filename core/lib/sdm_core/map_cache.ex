@@ -6,7 +6,7 @@ defmodule SdmCore.MapCache do
   Keeps the result of the analyzers between runs, so that a build of an
   unchanged snapshot does not analyze it again.
 
-  The cache holds what the analyzers found: the elements, the links, the analyzers' status and their diagnostics. It is
+  The cache holds what the analyzers found: the elements, the links, the analyzers' status and their diagnostics, and what the configured inferencers estimated from it, with their status. It is
   keyed by a digest of everything that result depends on (see `key/3`), so
   a hit gives exactly what an analysis would give. Everything after the
   analysis (the map document, the views) is computed on every run; the
@@ -31,10 +31,10 @@ defmodule SdmCore.MapCache do
   """
 
   alias SdmCore.{Config, Plugins, Snapshot}
-  alias SdmSdk.{Diagnostic, Element, Link}
+  alias SdmSdk.{Diagnostic, Element, Inference, Link}
   alias SdmSpec.{CanonicalJson, Id}
 
-  @format 4
+  @format 5
   @file_name ~r/\Amap-[0-9a-f]{64}\.(json|bin)\z/
 
   @typedoc "What the analyzers found, as `SdmCore.Build` records it."
@@ -42,6 +42,8 @@ defmodule SdmCore.MapCache do
           elements: [Element.t()],
           links: [Link.t()],
           analyzers: [%{type: String.t(), version: String.t(), status: atom()}],
+          inferencers: [%{type: String.t(), version: String.t(), status: atom()}],
+          inferences: [Inference.t()],
           diagnostics: [Diagnostic.t()]
         }
 
@@ -53,8 +55,8 @@ defmodule SdmCore.MapCache do
       applications of the core and the analyzer plugins, and of the `sdm_`
       applications they depend on (versions alone do not change while SDM
       is developed),
-    * the configuration that the analysis depends on: the sources and the
-      configured analyzers with their options,
+    * the configuration that the analysis depends on: the sources, the
+      configured analyzers and inferencers with their options,
     * the snapshot manifest without retrieval times, which do not change
       what the analyzers find.
 
@@ -72,6 +74,8 @@ defmodule SdmCore.MapCache do
       "code" => Keyword.get_lazy(opts, :code, fn -> code(plugins) end),
       "analyzers" =>
         for({type, module} <- Enum.sort(plugins.analyzers), do: [type, inspect(module)]),
+      "inferencers" =>
+        for({type, module} <- Enum.sort(plugins.inferencers), do: [type, inspect(module)]),
       "config" => %{
         "sources" =>
           for(
@@ -86,6 +90,16 @@ defmodule SdmCore.MapCache do
               "enabled" => a.enabled,
               "options" => a.options,
               "pointer" => a.pointer
+            }
+          ),
+        "inferencers" =>
+          for(
+            i <- config.inferencers,
+            do: %{
+              "type" => i.type,
+              "enabled" => i.enabled,
+              "options" => i.options,
+              "pointer" => i.pointer
             }
           )
       },
@@ -104,7 +118,8 @@ defmodule SdmCore.MapCache do
 
   @doc "The part of the key that stands for the code of SDM and the plugins."
   @spec code(Plugins.t()) :: [[String.t()]]
-  def code(plugins), do: code_of(Map.values(plugins.analyzers))
+  def code(plugins),
+    do: code_of(Map.values(plugins.analyzers) ++ Map.values(plugins.inferencers))
 
   @doc """
   The MD5 of every module of the core, of the applications of the plugin
@@ -165,7 +180,7 @@ defmodule SdmCore.MapCache do
   matches the header. Only then is the rest decoded, with
   `:erlang.binary_to_term/2` and the option `:safe`, which creates no atoms
   and no function references; the result must be a list of elements, a
-  list of links, analyzers and diagnostics.
+  list of links, analyzers, inferencers, inferences and diagnostics.
   """
   @spec fetch(Path.t(), Id.t()) :: {:ok, entry()} | :miss | {:error, Diagnostic.t()}
   def fetch(dir, key) do
@@ -221,7 +236,7 @@ defmodule SdmCore.MapCache do
 
   defp decode(body) do
     case :erlang.binary_to_term(body, [:safe]) do
-      {elements, links, analyzers, diagnostics} = term
+      {elements, links, analyzers, inferencers, inferences, diagnostics} = term
       when is_list(elements) and is_list(links) ->
         if valid?(term),
           do:
@@ -230,6 +245,8 @@ defmodule SdmCore.MapCache do
                elements: elements,
                links: links,
                analyzers: analyzers,
+               inferencers: inferencers,
+               inferences: inferences,
                diagnostics: diagnostics
              }},
           else: {:error, "invalid entry"}
@@ -243,18 +260,23 @@ defmodule SdmCore.MapCache do
 
   @statuses [:ran, :failed, :skipped, :excluded, :not_applicable]
 
-  defp valid?({elements, links, analyzers, diagnostics}) do
+  defp valid?({elements, links, analyzers, inferencers, inferences, diagnostics}) do
     Enum.all?(elements, &match?(%Element{}, &1)) and
       Enum.all?(links, &match?(%Link{}, &1)) and
-      is_list(analyzers) and
+      statuses?(analyzers) and statuses?(inferencers) and
+      is_list(inferences) and Enum.all?(inferences, &match?(%Inference{}, &1)) and
+      is_list(diagnostics) and Enum.all?(diagnostics, &match?(%Diagnostic{}, &1))
+  end
+
+  defp statuses?(entries) do
+    is_list(entries) and
       Enum.all?(
-        analyzers,
+        entries,
         &match?(
           %{type: t, version: v, status: s} when is_binary(t) and is_binary(v) and s in @statuses,
           &1
         )
-      ) and
-      is_list(diagnostics) and Enum.all?(diagnostics, &match?(%Diagnostic{}, &1))
+      )
   end
 
   @doc """
@@ -315,7 +337,8 @@ defmodule SdmCore.MapCache do
   defp encode(key, entry) do
     body =
       :erlang.term_to_binary(
-        {entry.elements, entry.links, entry.analyzers, entry.diagnostics},
+        {entry.elements, entry.links, entry.analyzers, entry.inferencers, entry.inferences,
+         entry.diagnostics},
         [:deterministic]
       )
 

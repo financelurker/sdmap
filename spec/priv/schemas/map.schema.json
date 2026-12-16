@@ -24,9 +24,41 @@
     "links": {
       "type": "array",
       "items": {"$ref": "#/$defs/link"}
+    },
+    "inferencers": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/inferencer"}
+    },
+    "inferences": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/inference"}
     }
   },
   "$defs": {
+    "inferencer": {
+      "type": "object",
+      "required": ["type", "version", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"$ref": "#/$defs/name"},
+        "version": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["ran", "failed"]}
+      }
+    },
+    "inference": {
+      "type": "object",
+      "required": ["id", "kind", "elements", "value", "method", "model", "attributes"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["similar", "family"]},
+        "elements": {"type": "array", "minItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+        "value": {"type": "integer", "minimum": 0, "maximum": 100},
+        "method": {"$ref": "#/$defs/name"},
+        "model": {"$ref": "#/$defs/text"},
+        "attributes": {"$ref": "#/$defs/attributes"}
+      }
+    },
     "text": {"type": "string", "minLength": 1},
     "id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},

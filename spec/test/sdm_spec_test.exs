@@ -377,6 +377,75 @@ defmodule SdmSpecTest do
     assert SdmSpec.validate(:map, example(:map)) == :ok
   end
 
+  describe "inferences" do
+    defp inference(kind, elements, value \\ 83) do
+      %{
+        "id" => SdmSpec.Id.inference_id(kind, elements, "schema_matching"),
+        "kind" => kind,
+        "elements" => elements,
+        "value" => value,
+        "method" => "schema_matching",
+        "model" => "rules 1",
+        "attributes" => %{}
+      }
+    end
+
+    defp with_inferences(inferences) do
+      example(:map)
+      |> Map.put("inferencers", [
+        %{"type" => "similarity", "version" => "0.1.0", "status" => "ran"}
+      ])
+      |> Map.put("inferences", Enum.sort_by(inferences, & &1["id"]))
+    end
+
+    defp element_ids, do: example(:map)["elements"] |> Enum.map(& &1["id"]) |> Enum.sort()
+
+    test "a map may hold estimates apart from its facts" do
+      [a, b, c | _] = element_ids()
+
+      assert SdmSpec.validate(
+               :map,
+               with_inferences([inference("similar", [a, b]), inference("family", [a, b, c], 61)])
+             ) == :ok
+    end
+
+    test "checks kind, value, id, order and elements of each estimate" do
+      [a, b, c | _] = element_ids()
+
+      errors = fn inference ->
+        {:error, errors} = SdmSpec.validate(:map, with_inferences([inference]))
+        for {"/inferences/0" <> path, _} <- errors, do: path
+      end
+
+      assert "/elements" in errors.(inference("similar", [a, b, c]))
+      assert "/value" in errors.(inference("similar", [a, b], 101))
+      assert "/value" in errors.(inference("similar", [a, b], 0.83))
+      assert "/elements" in errors.(inference("family", [b, a]))
+      assert "/id" in errors.(%{inference("similar", [a, b]) | "method" => "other"})
+      assert "/elements/1" in errors.(inference("similar", [a, String.duplicate("f", 64)]))
+    end
+
+    test "inferences are sorted by id" do
+      [a, b, c | _] = element_ids()
+
+      sorted =
+        Enum.sort_by([inference("similar", [a, b]), inference("similar", [a, c])], & &1["id"])
+
+      map = Map.put(with_inferences([]), "inferences", Enum.reverse(sorted))
+      assert {:error, [{"/inferences/1", _}]} = SdmSpec.validate(:map, map)
+    end
+
+    test "a configuration may list inferencers, each type once" do
+      config =
+        Map.put(example(:config), "inferencers", [%{"type" => "similarity", "options" => %{}}])
+
+      assert SdmSpec.validate(:config, config) == :ok
+
+      twice = Map.update!(config, "inferencers", &(&1 ++ &1))
+      assert {:error, [{"/inferencers/1" <> _, _}]} = SdmSpec.validate(:config, twice)
+    end
+  end
+
   describe "snapshot rules" do
     test "report unsorted items" do
       snapshot = example(:snapshot)

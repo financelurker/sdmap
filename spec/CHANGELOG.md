@@ -49,6 +49,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inferences: a map may hold estimates apart from its facts, in the
+  optional members `inferencers` (each with `type`, `version` and
+  `status` `ran` or `failed`, sorted by type) and `inferences` (each with
+  a content-derived `id`, `kind` `similar` or `family`, sorted
+  `elements`, an integer `value` from 0 to 100, `method`, `model` and
+  `attributes`, sorted by id). `SdmSpec.Id.inference_id/3` computes the
+  id; the validator checks ids, order and that the elements exist. A map
+  without inferencers has neither member and is unchanged.
+- Configuration: optional `inferencers`, as `analyzers` (`type`,
+  `enabled`, `options`); only the listed ones run.
 - Link type `copies`: a `class` → `class` that code copies field values
   into, with the required attribute `fields` (pairs of `from` and `to`
   fields, and `via`, the method that converts the value, if any; sorted)

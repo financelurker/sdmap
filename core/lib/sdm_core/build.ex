@@ -35,6 +35,10 @@ defmodule SdmCore.Build do
      Steps 2 and 3 are skipped if the map cache (`SdmCore.MapCache`) has
      their result for the same snapshot, configuration and code; otherwise
      their result is put into the cache. Either way the map is the same.
+     Then the inferencers that the configuration lists estimate what the
+     sources do not say for certain (`SdmCore.Infer`); their estimates go
+     into the map's `inferences`, apart from the facts. Without listed
+     inferencers, the map has neither `inferencers` nor `inferences`.
   4. The map is checked against the specification.
   5. Each output gets the whole map and the views (see `views/3`).
      `SdmCore.Writer` writes the files. An output that would write the
@@ -47,7 +51,18 @@ defmodule SdmCore.Build do
 
   @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
-  alias SdmCore.{Config, MapCache, OutputCache, Plugins, QueryStore, Snapshot, ViewNames, Writer}
+  alias SdmCore.{
+    Config,
+    Infer,
+    MapCache,
+    OutputCache,
+    Plugins,
+    QueryStore,
+    Snapshot,
+    ViewNames,
+    Writer
+  }
+
   alias SdmSdk.Analyzer.{Contribution, Input, SnapshotSource}
   alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
 
@@ -64,14 +79,15 @@ defmodule SdmCore.Build do
         }
 
   @typedoc """
-  The map without outputs: the map document, its elements and links, the
-  diagnostics of the analyzers, and the map's cache key (`nil` without a
-  cache).
+  The map without outputs: the map document, its elements, links and
+  estimates, the diagnostics of the analyzers and inferencers, and the
+  map's cache key (`nil` without a cache).
   """
   @type built :: %{
           map: map(),
           elements: [Element.t()],
           links: [Link.t()],
+          inferences: [SdmSdk.Inference.t()],
           key: String.t() | nil,
           diagnostics: [Diagnostic.t()]
         }
@@ -117,7 +133,7 @@ defmodule SdmCore.Build do
   """
   @spec map(Config.t(), Plugins.t(), keyword()) :: {:ok, built()} | {:error, [Diagnostic.t()]}
   def map(config, plugins, opts \\ []) do
-    with :ok <- Plugins.check(plugins, config, [:analyzers]),
+    with :ok <- Plugins.check(plugins, config, [:analyzers, :inferencers]),
          {:ok, manifest} <- manifest(config),
          {:ok, sources} <- snapshot_sources(config, manifest),
          {:ok, analysis, origin, cache_diagnostics} <-
@@ -126,7 +142,7 @@ defmodule SdmCore.Build do
 
       map =
         timed("map document", fn ->
-          map_document(config, manifest, analysis.analyzers, elements, links)
+          map_document(config, manifest, analysis, elements, links)
         end)
 
       :ok = timed("map check", fn -> check(map, origin) end)
@@ -141,6 +157,7 @@ defmodule SdmCore.Build do
          map: map,
          elements: elements,
          links: links,
+         inferences: analysis.inferences,
          diagnostics: diagnostics,
          key: map_key(origin)
        }}
@@ -152,7 +169,9 @@ defmodule SdmCore.Build do
 
   # A map from the cache was checked before it was put there; only its head,
   # which comes from the configuration and the snapshot, is new.
-  defp check(map, {:cache, _key}), do: check_map(%{map | "elements" => [], "links" => []})
+  defp check(map, {:cache, _key}),
+    do: check_map(%{Map.delete(map, "inferences") | "elements" => [], "links" => []})
+
   defp check(map, _origin), do: check_map(map)
 
   # Only a checked map goes into the cache.
@@ -248,12 +267,15 @@ defmodule SdmCore.Build do
     read = reader(config.snapshot_dir, manifest)
     {elements, links, analyzers, diagnostics} = analyze(config, plugins, sources, read)
     Logger.info("analyzed the snapshot in #{System.monotonic_time(:millisecond) - started} ms")
+    inferred = Infer.run(config, plugins, elements, links)
 
     %{
       elements: elements,
       links: links,
       analyzers: analyzers,
-      diagnostics: diagnostics
+      inferencers: inferred.inferencers,
+      inferences: inferred.inferences,
+      diagnostics: diagnostics ++ inferred.diagnostics
     }
   end
 
@@ -673,18 +695,34 @@ defmodule SdmCore.Build do
 
   ## Map
 
-  defp map_document(config, manifest, analyzers, elements, links) do
+  defp map_document(config, manifest, analysis, elements, links) do
     config
     |> head(manifest)
     |> Map.merge(%{
-      "analyzers" =>
-        for a <- analyzers do
-          %{"type" => a.type, "version" => a.version, "status" => Atom.to_string(a.status)}
-        end,
+      "analyzers" => Enum.map(analysis.analyzers, &status_json/1),
       "elements" => Enum.map(elements, &Element.to_json/1),
       "links" => Enum.map(links, &Link.to_json/1)
     })
+    |> Map.merge(estimates(config, analysis))
   end
+
+  # Estimates only where inferencers are listed, so that a map without
+  # them is the same as one built before inference existed.
+  defp estimates(%Config{inferencers: []}, _analysis), do: %{}
+
+  defp estimates(_config, analysis) do
+    %{
+      "inferencers" => Enum.map(analysis.inferencers, &status_json/1),
+      "inferences" => Enum.map(analysis.inferences, &SdmSdk.Inference.to_json/1)
+    }
+  end
+
+  defp status_json(entry),
+    do: %{
+      "type" => entry.type,
+      "version" => entry.version,
+      "status" => Atom.to_string(entry.status)
+    }
 
   @doc """
   The part of the map document that comes from the configuration and the
@@ -807,6 +845,7 @@ defmodule SdmCore.Build do
         end,
       elements: built.elements,
       links: built.links,
+      inferences: built.inferences,
       views: views(config.views, built.elements, built.links)
     }
   end

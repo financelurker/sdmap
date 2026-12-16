@@ -19,6 +19,10 @@
       "type": "array",
       "items": {"$ref": "#/$defs/analyzer"}
     },
+    "inferencers": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/analyzer"}
+    },
     "outputs": {
       "type": "array",
       "items": {"$ref": "#/$defs/output"}

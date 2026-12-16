@@ -20,6 +20,9 @@ method calling another). A map also names the **sources** it was built from.
 }
 ```
 
+A map may also hold estimates, apart from these facts (see
+[Inferences](#inferences)).
+
 ## Sources
 
 Each source entry names a source of the project configuration and records how
@@ -515,6 +518,45 @@ passed to a constructor that stores the parameter in a field as it is
 (such as the canonical constructor of a record). Fields belong to the
 class that declares them. Copies within one class are left out.
 
+## Inferences
+
+Everything above is a **fact**: read from the sources, deterministically.
+A map may also hold **estimates**, apart from the facts, in the optional
+members `inferencers` and `inferences`. They are there only if the
+configuration lists [inferencers](configuration.md); without them, a map
+is the same, byte for byte, as one built without inference.
+
+Readers MUST NOT present an estimate as a fact. A query or output that
+answers with facts (elements, links, chains) ignores `inferences` unless
+it is asked for them, and one that shows an estimate shows its value as
+an estimate, such as `~ 0.83`.
+
+### Inferencers
+
+Each inferencer entry records an inferencer that the configuration listed
+and what became of it. Entries are sorted by `type`.
+
+| Member | Meaning |
+|---|---|
+| `type` | The inferencer type, for example `similarity` |
+| `version` | The version of the plugin that provides the inferencer |
+| `status` | `ran`: its estimates are in the map. `failed`: it failed or returned an invalid result, which was left out. |
+
+### Inference entries
+
+| Member | Meaning |
+|---|---|
+| `id` | The inference id: the [value id](encoding-and-ids.md#identifiers) of the array `[kind, elements, method]` |
+| `kind` | `similar`: two elements are alike, such as a JPA entity and a DTO, or a table and a gRPC message. `family`: a group of elements that are alike, such as the versions of one record across technologies |
+| `elements` | The ids of the elements, sorted, without repeats; exactly two for `similar`, at least two for `family` |
+| `value` | How strongly the method rates it, as an integer from `0` to `100`: hundredths of 1, shown as `~ 0.83` for `83`. It is a score of the method, not a probability, unless the method says it is calibrated. |
+| `method` | The method that estimated it, as a name, such as `schema_matching` |
+| `model` | The model or rule set the method used, with its version, so that a reader can tell estimates of different models apart |
+| `attributes` | Further details of the estimate, as for elements (for example, which fields correspond) |
+
+One method gives at most one estimate of a kind for the same elements.
+An estimate must not lead to an element that is not in the map.
+
 ## Interaction concepts and contracts
 
 Programs interact with each other, and with the world around them, in a
@@ -721,6 +763,8 @@ A map is written in a fixed order, so that equal maps are equal bytes:
 - `sources` sorted by `id`;
 - `elements` sorted by `id`;
 - `links` sorted by `from`, then `type`, then `to`;
+- `inferencers` sorted by `type`, `inferences` by `id`, and the `elements`
+  of each inference sorted;
 - `layers` of each element sorted.
 
 Strings are compared by their UTF-8 bytes. Duplicates are not allowed.
