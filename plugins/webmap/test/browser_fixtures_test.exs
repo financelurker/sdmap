@@ -14,6 +14,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
     * `behaviours`: Spring beans with many behaviours (a grid of them) and
       a long flow, with calls of other beans, of the bean's own
       behaviours and helpers, and of getters and setters
+    * `long-names`: a bean and a repository with long names, whose method
+      has long parameter types, to check that no name is cut
 
   Run with `SDM_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
@@ -54,6 +56,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
   test "writes a map of a bean that prepares and sends a gRPC message", %{dir: dir} do
     {elements, links} = messages_map()
     write(Path.join(dir, "messages"), "Messages", elements, links)
+  end
+
+  test "writes a map with long names", %{dir: dir} do
+    {elements, links} = long_names_map()
+    write(Path.join(dir, "long-names"), "Long names", elements, links)
   end
 
   @tag timeout: :infinity
@@ -428,6 +435,40 @@ defmodule SdmWebmap.BrowserFixturesTest do
       ] ++ for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
     {[artifact, package, charge, send, handle, op, invoice, receipt] ++ classes ++ beans, links}
+  end
+
+  # OwnerRegistrationAndAppointmentSchedulingService#registerOwnerWithPets()
+  # calls a repository method whose bean name is longer than any line.
+  defp long_names_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "clinic 1.0")
+
+    package =
+      Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+
+    service = fixture_class(package, "OwnerRegistrationAndAppointmentSchedulingService", [])
+    repository = fixture_class(package, "OwnerWithPetsAndVisitsJpaRepository", [])
+    classes = [service, repository]
+
+    beans =
+      for {c, s} <- Enum.zip(classes, ~w(service repository)),
+          do: fixture_bean(artifact, c, s)
+
+    find = "findOwnersWithPetsAndVisitsByLastNameAndCity()"
+
+    register =
+      fixture_method(service, "registerOwnerWithPets()", "public", %{
+        "parameters" => ["com.clinic.registration.OwnerRegistrationRequestWithPets"],
+        "control_flow" =>
+          flow([call_node("com.clinic.OwnerWithPetsAndVisitsJpaRepository#" <> find, 40)])
+      })
+
+    found = fixture_method(repository, find, "public")
+
+    links =
+      [Link.new("calls", register.id, found.id, %{"order" => 0})] ++
+        for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
+
+    {[artifact, package, register, found] ++ classes ++ beans, links}
   end
 
   # operation01() has a long control flow, operation02() calls Audit#log().
