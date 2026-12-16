@@ -142,8 +142,8 @@ defmodule SdmCli.MapServer do
 
   # Starts `serve` in the background, then waits until the map is loaded.
   defp start(config, config_path, opts) do
-    case :escript.script_name() do
-      script when is_list(script) and script != [] ->
+    case executable() do
+      {:ok, sdm} ->
         File.mkdir_p!(config.cache_dir)
         log = Path.join(config.cache_dir, @log_file)
         args = ["map-server", "serve", "--config", config_path] ++ serve_options(opts)
@@ -151,16 +151,28 @@ defmodule SdmCli.MapServer do
         {_, 0} =
           System.cmd("sh", [
             "-c",
-            ~s(script="$1"; log="$2"; shift 2; nohup "$script" "$@" >>"$log" 2>&1 </dev/null &),
+            ~s(sdm="$1"; log="$2"; shift 2; nohup "$sdm" "$@" >>"$log" 2>&1 </dev/null &),
             "sh",
-            Path.expand(to_string(script)),
+            sdm,
             log | args
           ])
 
         await_ready(config, config_path, log)
 
-      _ ->
-        error("sdm map-server start needs the sdm escript; use sdm map-server serve")
+      :error ->
+        error("sdm map-server start needs the sdm release; use sdm map-server serve")
+    end
+  end
+
+  # bin/sdm of the release this runs in. The release's start script sets
+  # RELEASE_ROOT; without it (for example under mix), there is none.
+  defp executable do
+    with root when is_binary(root) <- System.get_env("RELEASE_ROOT"),
+         sdm = Path.join([root, "bin", "sdm"]),
+         true <- File.regular?(sdm) do
+      {:ok, sdm}
+    else
+      _ -> :error
     end
   end
 

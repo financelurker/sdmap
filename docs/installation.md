@@ -8,8 +8,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 SDM's `sdm` command comes in two forms. Pick one:
 
 - [**Container image**](#container-image): needs only Docker or Podman.
-- [**Escript**](#escript): a single file that needs Erlang/OTP on the machine
-  that runs it.
+- [**Release**](#release-without-a-container): a folder with the `sdm`
+  command and its own Erlang runtime, built with Mix, for running without a
+  container.
 
 Both build byte-identical maps, which CI checks. Either way, build from a
 full clone of this repository:
@@ -86,22 +87,40 @@ options, and `.json` files after `--config`):
 `SDM_IMAGE` (default: `sdm`) change the engine and image, for example
 `SDM_IMAGE=sdm:debian sdm update --build-arg BASE=debian`.
 
-## Escript
+## Release without a container
 
-Build the escript with the Erlang/OTP and Elixir versions in
+Build the Mix release with the Erlang/OTP and Elixir versions in
 [`.tool-versions`](../.tool-versions). The CLI uses its sibling folders
 (`core/`, `libs/`, `plugins/…`) as path dependencies, so building the `cli/`
 folder on its own fails with "the dependency is not available".
 
 ```sh
 cd cli
-mix local.hex --force            # once per machine; Mix needs Hex to fetch dependencies
+mix local.hex --force         # once per machine; Mix needs Hex to fetch dependencies
 MIX_ENV=prod mix deps.get
-MIX_ENV=prod mix escript.build   # writes ./sdm
+MIX_ENV=prod mix release      # writes _build/prod/rel/sdm
+_build/prod/rel/sdm/bin/sdm help
 ```
 
 Both Mix commands need `MIX_ENV=prod`. If a wrapper or container runs `mix`,
 it must see the whole repository and pass `MIX_ENV` through.
+
+The folder `_build/prod/rel/sdm` is self-contained: it brings its own Erlang
+runtime and needs no Erlang or Elixir where it runs, only the system
+libraries of the machine it was built on (C library, OpenSSL, ncurses). Copy
+or move it as a whole, and put its `bin` folder on the `PATH` or link
+`bin/sdm` into a folder on the `PATH`:
+
+```sh
+ln -s "$PWD/_build/prod/rel/sdm/bin/sdm" ~/.local/bin/sdm
+```
+
+- `bin/sdm` is the command line tool, the same `sdm` as in the container
+  image.
+- `bin/sdm-release` is the start script that Mix generates for the release.
+  `sdm` does not need it directly.
+- `LICENSES/` holds the license texts and `DEPENDENCIES.md`, the list of
+  every application in the release with its version and license.
 
 For Bash completion, link only the completion script, from the repository
 root:

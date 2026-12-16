@@ -36,7 +36,7 @@ own. Folder names differ between agents and change over time; check your
 agent's documentation for where it reads skills.
 
 The skill only runs `sdm`; it needs the `sdm` command on the `PATH`, either
-the escript or the shell function from [`cli/shell/sdm.sh`](../cli/shell/sdm.sh),
+the release (`bin/sdm`) or the shell function from [`cli/shell/sdm.sh`](../cli/shell/sdm.sh),
 which runs the container image.
 
 ## Installing the AGENTS.md section

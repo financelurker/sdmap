@@ -12,5 +12,4 @@
 **/.elixir_ls
 **/tmp
 **/erl_crash.dump
-cli/sdm
 .github

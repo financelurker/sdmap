@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `LICENSES/` in the release: the license texts of everything it bundles and
+  `DEPENDENCIES.md`, every application in the release with version and
+  license.
 - `sdm query family ELEMENT`: the families of data structures that hold a
   class, table or message, each as a matrix of its meanings and the field
   of each structure.
@@ -94,6 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The escript (`mix escript.build`); the release replaces it.
 - The option `--max-visibility` of `sdm query` and `sdm diagram sequence`:
   SDM has no visibility levels any more, and queries and diagrams use the
   whole map. `sdm query show` no longer prints a `visibility` line, and
@@ -101,6 +105,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdm` is built as a Mix release instead of an escript
+  (`MIX_ENV=prod mix release`, then `_build/prod/rel/sdm/bin/sdm`). The
+  release brings its own Erlang runtime; `bin/sdm` is the command line tool
+  with the same commands, output and exit codes, and `bin/sdm-release` is
+  the start script that Mix generates. The container image runs the release
+  from `/opt/sdm`; `cli/shell/sdm.sh` and its completion work as before.
+  `sdm map-server start` starts the server with `bin/sdm` of the release.
 - `sdm diagram sequence` labels messages and notes with parameter names
   and result, such as `findById(id: long): Optional<Owner>`.
 

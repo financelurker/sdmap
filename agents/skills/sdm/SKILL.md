@@ -4,7 +4,7 @@
 name: sdm
 description: Answers questions about the structure of a built Java application with the Software Documentation Map CLI (sdm query, sdm diagram sequence) instead of reading many files. Use when the project has an sdm.json and you need its HTTP endpoints, scheduled jobs, message listeners, Spring beans, which methods call a method, what a class injects or references, or the call flow behind an endpoint, for example before changing or reviewing code.
 license: Apache-2.0
-compatibility: Needs the sdm command (escript, or the container image through cli/shell/sdm.sh) and a shell.
+compatibility: Needs the sdm command (the release, or the container image through cli/shell/sdm.sh) and a shell.
 ---
 
 # Software Documentation Map (SDM)

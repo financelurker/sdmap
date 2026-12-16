@@ -81,9 +81,19 @@ defmodule SdmCli do
         SdmLognetGrpc.plugins() ++
         SdmMap.plugins() ++ [SdmSimilarity, SdmWebmap, SdmMermaid, SdmJson]
 
-  @doc "Entry point of the escript."
+  @doc """
+  Entry point of the `sdm` command of the release (`bin/sdm`, see
+  `cli/rel/sdm`): starts the CLI's applications, runs the command and ends
+  the VM with its exit code.
+
+  The release evaluates this on a VM that has loaded the applications but
+  started none, so they are started first.
+  """
   @spec main([String.t()]) :: no_return()
-  def main(args), do: args |> run() |> System.halt()
+  def main(args) do
+    {:ok, _} = Application.ensure_all_started(:sdm_cli)
+    args |> run() |> System.halt()
+  end
 
   @doc "Runs a command and returns its exit code."
   @spec run([String.t()]) :: non_neg_integer()
