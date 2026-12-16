@@ -37,16 +37,20 @@ defmodule SdmUml.Layout.Rows do
   @typedoc "A line between two boxes: the ids of its source and target."
   @type edge :: {term(), term()}
 
-  @typedoc "A line from a box to the `:left` or `:right` border of the diagram."
-  @type delegation :: {term(), :left | :right}
+  @typedoc """
+  A line from a box to the `:left` or `:right` border of the diagram, with
+  the room it takes along the box's side (else `side_spacing`).
+  """
+  @type delegation :: {term(), :left | :right} | {term(), :left | :right, pos_integer()}
 
   @type point :: {integer(), integer()}
 
   @type result :: %{
           positions: %{term() => point()},
+          widths: %{term() => pos_integer()},
           heights: %{term() => pos_integer()},
           edges: [%{points: [point()], label_at: point(), vertical: boolean() | :across}],
-          delegations: [%{points: [point()], y: integer()}],
+          delegations: [%{points: [point()], y: integer(), meets: :left | :right | :bottom}],
           width: non_neg_integer(),
           height: non_neg_integer()
         }
@@ -58,7 +62,13 @@ defmodule SdmUml.Layout.Rows do
   and delegations are returned in the given order: an edge's points from
   its source to its target, a delegation's from the left border to its
   box or from its box to the right border, with the `y` where it meets
-  the border. The edges of a box must join it to another box of the rows.
+  the border, and the side of the box it `meets`. The edges of a box must
+  join it to another box of the rows.
+
+  With `port_room`, the diagram keeps that much room beside each box for
+  a port where a delegation meets it: between the boxes and a border that
+  delegations reach, and between a row and the tracks of the gap below
+  it where delegations leave the bottom of boxes.
   """
   @spec arrange([[box()]], [edge()], [delegation()], keyword()) :: result()
   def arrange(rows, edges, delegations, opts) do
@@ -67,16 +77,19 @@ defmodule SdmUml.Layout.Rows do
     row_gap = Keyword.fetch!(opts, :row_gap)
     track = Keyword.fetch!(opts, :track)
     side_spacing = Keyword.fetch!(opts, :side_spacing)
+    port_room = Keyword.get(opts, :port_room, 0)
 
-    # An edge between rows that are not neighbours runs down (or up) a
-    # lane of its own left of the boxes, so that it crosses none.
-    row_index = for {row, r} <- Enum.with_index(rows), {id, _, _} <- row, into: %{}, do: {id, r}
-    long = Enum.filter(edges, fn {a, b} -> abs(row_index[a] - row_index[b]) > 1 end)
-    lanes = long |> Enum.with_index() |> Map.new(fn {e, k} -> {e, margin + (k + 1) * track} end)
-    left = if long == [], do: margin, else: margin + (length(long) + 1) * track
+    delegations = Enum.map(delegations, &with_room(&1, side_spacing))
+
+    room = fn side ->
+      if Enum.any?(delegations, &(elem(&1, 1) == side)), do: port_room, else: 0
+    end
+
+    {lanes, left} = lanes(rows, edges, margin, track)
+    left = left + room.(:left)
 
     {xs, row_of, heights, right} = place_x(rows, left, gap)
-    w = right + margin
+    w = right + margin + room.(:right)
 
     rects = for {id, {x, ww}} <- xs, into: %{}, do: {id, {x, ww, heights[id], row_of[id]}}
 
@@ -91,21 +104,18 @@ defmodule SdmUml.Layout.Rows do
     heights = for row <- rows, {id, _, h} <- row, into: %{}, do: {id, h}
     rects = Map.new(rects, fn {id, {x, ww, _, r}} -> {id, {x, ww, heights[id], r}} end)
 
-    {edge_plans, delegation_plans} = attach(edge_plans, delegation_plans, rects, w)
+    {edge_plans, delegation_plans} =
+      attach(edge_plans, delegation_plans, rects, {w, side_spacing})
 
-    segments =
-      Enum.flat_map(Enum.with_index(edge_plans), fn {p, i} -> segments({:edge, i}, p, w) end) ++
-        Enum.flat_map(Enum.with_index(delegation_plans), fn {p, i} ->
-          segments({:delegation, i}, p, w)
-        end)
+    drops = drops(edge_plans, delegation_plans)
+    edge_plans = Enum.map(edge_plans, &clear_of_drops(&1, drops, rects, track))
 
-    tracks = assign_tracks(segments)
-    used = tracks |> Enum.group_by(fn {_, {g, _}} -> g end, fn {_, {_, t}} -> t end)
+    {tracks, used, offset} = route(edge_plans, delegation_plans, w, {track, port_room})
 
     gap_h = fn g ->
       case used[g] do
         nil -> row_gap
-        ts -> max(row_gap, (Enum.max(ts) + 2) * track)
+        ts -> max(row_gap, Map.get(offset, g, 0) + (Enum.max(ts) + 2) * track)
       end
     end
 
@@ -124,7 +134,10 @@ defmodule SdmUml.Layout.Rows do
     bottom = if used[last], do: bottom + gap_h.(last), else: bottom
 
     tops = tops |> Enum.with_index() |> Map.new(fn {y, i} -> {i, y} end)
-    track_y = fn {g, t} -> tops[g] + Enum.at(row_heights, g) + (t + 1) * track end
+
+    track_y = fn {g, t} ->
+      tops[g] + Enum.at(row_heights, g) + Map.get(offset, g, 0) + (t + 1) * track
+    end
 
     positions = Map.new(xs, fn {id, {x, _}} -> {id, {x, tops[row_of[id]]}} end)
     heights = Map.new(rects, fn {id, {_, _, _, r}} -> {id, Enum.at(row_heights, r)} end)
@@ -132,6 +145,7 @@ defmodule SdmUml.Layout.Rows do
 
     %{
       positions: positions,
+      widths: Map.new(xs, fn {id, {_, ww}} -> {id, ww} end),
       heights: heights,
       edges:
         edge_plans
@@ -169,15 +183,19 @@ defmodule SdmUml.Layout.Rows do
     {xs, row_of, heights, right}
   end
 
+  # A box is high enough for the delegations that leave its left or right
+  # side: `spacing` above the first, and each one's room below it.
   defp grow_for_sides(rows, delegation_plans, spacing) do
     need =
       delegation_plans
       |> Enum.filter(&(&1.gap == nil))
-      |> Enum.frequencies_by(&{&1.box, &1.side})
-      |> Enum.reduce(%{}, fn {{id, _}, n}, acc -> Map.update(acc, id, n, &max(&1, n)) end)
+      |> Enum.group_by(&{&1.box, &1.side}, & &1.room)
+      |> Enum.reduce(%{}, fn {{id, _}, rooms}, acc ->
+        Map.update(acc, id, Enum.sum(rooms) + spacing, &max(&1, Enum.sum(rooms) + spacing))
+      end)
 
     Enum.map(rows, fn row ->
-      Enum.map(row, fn {id, w, h} -> {id, w, max(h, (Map.get(need, id, 0) + 1) * spacing)} end)
+      Enum.map(row, fn {id, w, h} -> {id, w, max(h, Map.get(need, id, 0))} end)
     end)
   end
 
@@ -221,42 +239,55 @@ defmodule SdmUml.Layout.Rows do
     end
   end
 
-  # The positions of the lines that meet one side of a box, evenly spread
+  # The positions of the lines that meet one side of a box: on a left or
+  # right side where only delegations meet it, one below the other from
+  # `spacing` below the top, each the room of the one before below it; else
+  # evenly spread
   # along it.
-  defp spread({{id, side}, list}, rects) do
+  defp spread({{id, side}, list}, rects, spacing) do
     {x, ww, h, _} = rects[id]
     n = length(list)
     across = side in [:left, :right]
     span = if across, do: h, else: ww
 
-    list
-    |> Enum.with_index()
-    |> Enum.sort_by(fn {{_, toward, key}, i} ->
-      if across, do: {i, key}, else: {toward, i, key}
-    end)
-    |> Enum.with_index()
-    |> Enum.map(fn {{{_, _, key}, _}, k} ->
-      offset = div((k + 1) * span, n + 1)
-      {key, if(across, do: offset, else: x + offset)}
-    end)
+    sorted =
+      list
+      |> Enum.with_index()
+      |> Enum.sort_by(fn {{_, toward, key, _}, i} ->
+        if across, do: {i, key}, else: {toward, i, key}
+      end)
+      |> Enum.map(&elem(&1, 0))
+
+    if across and Enum.all?(sorted, &(elem(&1, 3) != nil)) do
+      sorted
+      |> Enum.map_reduce(spacing, fn {_, _, key, room}, y -> {{key, y}, y + room} end)
+      |> elem(0)
+    else
+      sorted
+      |> Enum.with_index()
+      |> Enum.map(fn {{_, _, key, _}, k} ->
+        offset = div((k + 1) * span, n + 1)
+        {key, if(across, do: offset, else: x + offset)}
+      end)
+    end
   end
 
   # A delegation: straight from the box's side if it is the last box of
   # its row towards that border, else down from its bottom.
-  defp plan_delegation({id, side}, rects, rows) do
+  defp plan_delegation({id, side, room}, rects, rows) do
     {_, _, _, r} = rects[id]
     row = Enum.at(rows, r)
     last = if side == :left, do: hd(row), else: List.last(row)
 
     if elem(last, 0) == id,
-      do: %{box: id, side: side, from_side: side, gap: nil},
-      else: %{box: id, side: side, from_side: :bottom, gap: r}
+      do: %{box: id, side: side, from_side: side, gap: nil, room: room},
+      else: %{box: id, side: side, from_side: :bottom, gap: r, room: room}
   end
 
   # Spreads the lines that meet each side of each box along it, in the
   # order of the x (or, on a left or right side, of the order given) of
   # where they go.
-  defp attach(edge_plans, delegation_plans, rects, w) do
+  defp attach(edge_plans, delegation_plans, rects, {w, spacing}) do
     center = fn id ->
       {x, ww, _, _} = rects[id]
       x + div(ww, 2)
@@ -267,23 +298,23 @@ defmodule SdmUml.Layout.Rows do
     ends =
       Enum.flat_map(Enum.with_index(edge_plans), fn
         {%{pair: pair}, i} ->
-          [{pair, 0, {:edge, i, :pair}}]
+          [{pair, 0, {:edge, i, :pair}, nil}]
 
         {p, i} ->
           [
-            {{p.from, p.from_side}, center.(p.to), {:edge, i, :from}},
-            {{p.to, p.to_side}, center.(p.from), {:edge, i, :to}}
+            {{p.from, p.from_side}, center.(p.to), {:edge, i, :from}, nil},
+            {{p.to, p.to_side}, center.(p.from), {:edge, i, :to}, nil}
           ]
       end) ++
         Enum.map(Enum.with_index(delegation_plans), fn {p, i} ->
           toward = if p.side == :left, do: -1, else: w + 1
-          {{p.box, p.from_side}, toward, {:delegation, i, :from}}
+          {{p.box, p.from_side}, toward, {:delegation, i, :from}, p.room}
         end)
 
     at =
       ends
       |> Enum.group_by(&elem(&1, 0))
-      |> Enum.flat_map(&spread(&1, rects))
+      |> Enum.flat_map(&spread(&1, rects, spacing))
       |> Map.new()
 
     edge_plans =
@@ -303,6 +334,88 @@ defmodule SdmUml.Layout.Rows do
       |> Enum.map(fn {p, i} -> Map.put(p, :at, at[{:delegation, i, :from}]) end)
 
     {edge_plans |> Enum.map(&straighten(&1, rects)), delegation_plans}
+  end
+
+  # The track of each horizontal segment in its gap, the tracks used in
+  # each gap and the room kept above a gap's tracks for ports.
+  defp route(edge_plans, delegation_plans, w, {track, port_room}) do
+    segments =
+      Enum.flat_map(Enum.with_index(edge_plans), fn {p, i} -> segments({:edge, i}, p, w) end) ++
+        Enum.flat_map(Enum.with_index(delegation_plans), fn {p, i} ->
+          segments({:delegation, i}, p, w)
+        end)
+
+    # A delegation to a border takes as many tracks as its port needs room
+    # on that border, so that ports lie apart as their delegations do.
+    spans =
+      for {p, i} <- Enum.with_index(delegation_plans),
+          into: %{},
+          do: {{:delegation, i}, max(1, div(p.room + track - 1, track))}
+
+    {tracks, taken} = assign_tracks(segments, spans)
+    used = Map.new(taken, fn {g, on} -> {g, Enum.map(on, &elem(&1, 0))} end)
+
+    # A gap where delegations leave the bottom of boxes keeps room for
+    # their ports above its tracks.
+    offset =
+      for %{gap: g} <- delegation_plans, g != nil, into: %{}, do: {g, port_room}
+
+    {tracks, used, offset}
+  end
+
+  # An edge between rows that are not neighbours runs down (or up) a lane
+  # of its own left of the boxes, so that it crosses none. The lanes by
+  # edge, and where the boxes begin.
+  defp lanes(rows, edges, margin, track) do
+    row_index = for {row, r} <- Enum.with_index(rows), {id, _, _} <- row, into: %{}, do: {id, r}
+    long = Enum.filter(edges, fn {a, b} -> abs(row_index[a] - row_index[b]) > 1 end)
+    lanes = long |> Enum.with_index() |> Map.new(fn {e, k} -> {e, margin + (k + 1) * track} end)
+    {lanes, if(long == [], do: margin, else: margin + (length(long) + 1) * track)}
+  end
+
+  defp with_room({id, side}, spacing), do: {id, side, spacing}
+  defp with_room({_, _, _} = d, _spacing), do: d
+
+  # Where lines leave the bottom of a box above each gap: {gap, x}.
+  defp drops(edge_plans, delegation_plans) do
+    Enum.flat_map(delegation_plans, fn
+      %{gap: g, at: at} when g != nil -> [{g, at}]
+      _ -> []
+    end) ++
+      Enum.flat_map(edge_plans, fn
+        %{gap: g, from_side: :bottom, from_at: at} when g != nil -> [{g, at}]
+        %{gap: g, to_side: :bottom, to_at: at} when g != nil -> [{g, at}]
+        _ -> []
+      end)
+  end
+
+  # An edge that enters (or leaves) the top of a box in the row below a gap
+  # moves along that top, by a track at a time, while it would run close
+  # beside a line that leaves the bottom of a box above the gap.
+  defp clear_of_drops(%{gap: g} = p, drops, rects, track) when g != nil do
+    # Its own drop does not count: it may run straight down.
+    own = if p.from_side == :bottom, do: p.from_at, else: p.to_at
+    taken = List.delete(for({^g, at} <- drops, do: at), own)
+
+    case p do
+      %{to_side: :top, to_at: at} -> %{p | to_at: clear_x(at, taken, rects[p.to], track)}
+      %{from_side: :top, from_at: at} -> %{p | from_at: clear_x(at, taken, rects[p.from], track)}
+      _ -> p
+    end
+  end
+
+  defp clear_of_drops(p, _drops, _rects, _track), do: p
+
+  defp clear_x(at, taken, {x, ww, _, _}, track) do
+    near? = fn a -> Enum.any?(taken, &(abs(&1 - a) < track)) end
+
+    candidates =
+      for k <- 1..(div(ww, track) + 1),
+          c <- [at + k * track, at - k * track],
+          c > x and c < x + ww,
+          do: c
+
+    if near?.(at), do: Enum.find(candidates, at, &(not near?.(&1))), else: at
   end
 
   # An edge between overlapping boxes of neighbouring rows is one vertical
@@ -337,16 +450,23 @@ defmodule SdmUml.Layout.Rows do
   defp segments(key, %{side: :right, at: a, gap: g}, w), do: [{key, g, a, w}]
 
   # Shorter segments first, each on the upper-most track of its gap where
-  # it overlaps no segment already there.
-  defp assign_tracks(segments) do
+  # it overlaps no segment already there, with as many tracks below it
+  # free as its span (one, if not given). Returns the track of each
+  # segment and the tracks taken in each gap.
+  defp assign_tracks(segments, spans) do
     segments
     |> Enum.sort_by(fn {key, g, a, b} -> {g, b - a, a, key} end)
     |> Enum.reduce({%{}, %{}}, fn {key, g, a, b}, {tracks, taken} ->
       on = Map.get(taken, g, [])
-      t = Stream.iterate(0, &(&1 + 1)) |> Enum.find(&free?(on, &1, a, b))
-      {Map.put(tracks, key, {g, t}), Map.put(taken, g, [{t, a, b} | on])}
+      span = Map.get(spans, key, 1)
+
+      t =
+        Stream.iterate(0, &(&1 + 1))
+        |> Enum.find(fn t -> Enum.all?(t..(t + span - 1)//1, &free?(on, &1, a, b)) end)
+
+      band = for tt <- t..(t + span - 1)//1, do: {tt, a, b}
+      {Map.put(tracks, key, {g, t}), Map.put(taken, g, band ++ on)}
     end)
-    |> elem(0)
   end
 
   defp free?(on, t, a, b) do
@@ -389,8 +509,15 @@ defmodule SdmUml.Layout.Rows do
     {x, y} = geo.positions[p.box]
 
     case p.side do
-      :left -> %{points: [{0, y + p.at}, {x, y + p.at}], y: y + p.at}
-      :right -> %{points: [{x + elem(geo.rects[p.box], 1), y + p.at}, {w, y + p.at}], y: y + p.at}
+      :left ->
+        %{points: [{0, y + p.at}, {x, y + p.at}], y: y + p.at, meets: :left}
+
+      :right ->
+        %{
+          points: [{x + elem(geo.rects[p.box], 1), y + p.at}, {w, y + p.at}],
+          y: y + p.at,
+          meets: :right
+        }
     end
   end
 
@@ -399,8 +526,8 @@ defmodule SdmUml.Layout.Rows do
     y = track_y.(gt)
 
     case p.side do
-      :left -> %{points: [{0, y}, {bx, y}, {bx, by}], y: y}
-      :right -> %{points: [{bx, by}, {bx, y}, {w, y}], y: y}
+      :left -> %{points: [{0, y}, {bx, y}, {bx, by}], y: y, meets: :bottom}
+      :right -> %{points: [{bx, by}, {bx, y}, {w, y}], y: y, meets: :bottom}
     end
   end
 

@@ -435,12 +435,12 @@ defmodule SdmUml.BuildTest do
       refute Enum.any?(root.children, &(&1.name == "Other"))
     end
 
-    test "to other systems are the provided Events API and the required Listened events",
+    test "to other systems are the required Events API and the provided Listened events",
          %{root: root} do
       api = find(root, "Events API")
       listened = find(root, "Listened events")
-      assert %Node{kind: :interface, port: :provided} = api
-      assert %Node{kind: :interface, port: :required} = listened
+      assert %Node{kind: :interface, port: :required} = api
+      assert %Node{kind: :interface, port: :provided} = listened
 
       sections = fn node ->
         Enum.map(node.sections, fn {title, ms} ->
@@ -470,6 +470,20 @@ defmodule SdmUml.BuildTest do
       assert {events.id, ["listens", "publishes"]} in ends
       assert length(api.owns) == 4
       assert length(listened.owns) == 2
+    end
+
+    test "each interface knows who uses its entries, by how they use them", %{root: root} do
+      api = find(root, "Events API")
+      listened = find(root, "Listened events")
+      m = find(find(find(root, "Code"), "org.sdm.shop"), "Orders").operations |> hd()
+      [shown_orders] = for x <- Node.section_members(listened), do: x.element
+
+      # The Events API is used by what publishes to it, Listened events by
+      # what listens on it, also on another namespace of the same channel.
+      assert api.users |> Map.values() |> Enum.uniq() == [[m.element]]
+      assert map_size(api.users) == 2
+      assert listened.users == %{shown_orders => [m.element]}
+      refute Map.has_key?(api.users, find(root, "Events").id)
     end
 
     test "an event inside the artifact is an edge from its publisher to its listener",

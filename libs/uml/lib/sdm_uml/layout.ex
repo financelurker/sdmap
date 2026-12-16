@@ -44,8 +44,15 @@ defmodule SdmUml.Layout do
   right, each labelled with its name and count. A delegation path joins
   each port to the part that uses it most; parts that use it as well get
   secondary ports and paths, which viewers show only when zoomed in, and
-  the main port notes how many more there are ("+2 more"). The interface
-  itself lies outside the frame as a card beside its main port.
+  the main port notes how many more there are ("+2 more"). There is one
+  port per row, at the part of that row that uses the interface most, and
+  the main port is the one of the row that uses most of its entries; each
+  port of an interface with several carries its row's share of the
+  entries ("15 of 23"). Where a delegation meets a part, the part has a
+  port of its own (`inner` in `SdmUml.Layout.Port`) of the same kind, and
+  the delegation ends at it; the diagram keeps room for these ports beside
+  the parts. The interface itself lies outside the frame as a card beside
+  its main port.
 
   The roots are placed in rows, with room for their ports. The layout is a
   pure function of the nodes, with integer coordinates only.
@@ -86,6 +93,8 @@ defmodule SdmUml.Layout do
   @port_gap 12
   # The ports on one side of a component are at least this far apart.
   @port_min_spacing 2 * @port_radius + 2 * @pad
+  # The room an inner port takes beside its part, with some line before it.
+  @inner_port_room @port_stub + 2 * @port_radius + 2 * @pad
   # The rows of a component's diagram (see `SdmUml.Node`), top to bottom;
   # a child without a row lies in the support row below them.
   @rows [:entry, :core, :data]
@@ -171,11 +180,15 @@ defmodule SdmUml.Layout do
   """
   @spec extent(Box.t()) :: {non_neg_integer(), non_neg_integer()}
   def extent(%Box{ports: ports, w: w}) do
-    lefts = for p <- ports, do: Enum.min([p.label.x, p.cx - p.r | card_x(p)])
-    rights = for p <- ports, do: Enum.max([p.label.x + p.label.width, p.cx + p.r | card_right(p)])
+    lefts = for p <- ports, do: Enum.min([p.cx - p.r | label_x(p) ++ card_x(p)])
+    rights = for p <- ports, do: Enum.max([p.cx + p.r | label_right(p) ++ card_right(p)])
     {max(0, -Enum.min(lefts, fn -> 0 end)), max(0, Enum.max(rights, fn -> w end) - w)}
   end
 
+  defp label_x(%Port{label: nil}), do: []
+  defp label_x(%Port{label: l}), do: [l.x]
+  defp label_right(%Port{label: nil}), do: []
+  defp label_right(%Port{label: l}), do: [l.x + l.width]
   defp card_x(%Port{card: nil}), do: []
   defp card_x(%Port{card: %{x: x}}), do: [x]
   defp card_right(%Port{card: nil}), do: []
@@ -700,9 +713,11 @@ defmodule SdmUml.Layout do
   # on its border, each joined by a delegation to the part that realizes
   # or uses it. An interface used by parts in several rows has a port at
   # each of them; the one of the part that uses it most is its main port,
-  # and the others are `secondary` (viewers show them from nearer). Beside
-  # the main port lies the interface's own box (its card), drawn at the
-  # scale of the inner diagram. Edges between parts in the rows are drawn;
+  # and the others are `secondary` (viewers show them from nearer). Each
+  # part a delegation reaches has a port of its own there, where the
+  # delegation ends. Beside the main port lies the interface's own box (its
+  # card), drawn at the scale of the inner diagram. Edges between parts in
+  # the rows are drawn;
   # those of the support row and those between interfaces are relations.
   defp component_box(%Node{} = node) do
     {interfaces, parts} = Enum.split_with(node.children, &(&1.port != nil))
@@ -711,7 +726,31 @@ defmodule SdmUml.Layout do
     sides = Map.new(interfaces, &{&1.id, if(&1.port == :provided, do: :left, else: :right)})
 
     {drawn, uses, relations} = classify_edges(node.edges, in_rows, sides)
-    users = users(uses, parts)
+
+    # An interface that no part in the rows uses is joined to the
+    # supporting tile that uses it most: every port has its line.
+    support = MapSet.new(for p <- parts, p.row == nil, do: p.id)
+    used = MapSet.new(uses, &elem(&1, 0))
+
+    support_uses =
+      for {i, _, _} = use <- Enum.map(relations, &edge_use(&1, support, sides)),
+          not MapSet.member?(used, i),
+          do: use
+
+    rows_users =
+      uses
+      |> users(parts)
+      |> Map.merge(Map.new(users(support_uses, parts), fn {i, [part | _]} -> {i, [part]} end))
+
+    shares = shares(interfaces, parts, rows_users)
+
+    # The main port is the one of the row that uses most entries, if the
+    # interface knows who uses them.
+    users =
+      Map.new(rows_users, fn {i, list} ->
+        {i, Enum.sort_by(list, &(-elem(Map.get(shares, {i, &1}, {0, 0}), 0)))}
+      end)
+
     part_boxes = Map.new(parts, &{&1.id, box(&1)})
 
     delegations =
@@ -731,6 +770,7 @@ defmodule SdmUml.Layout do
       end)
       |> Enum.max(fn -> 0 end)
 
+    part_boxes = wide_for_bottoms(part_boxes, rows, drawn, delegations, sides)
     rows = Enum.flat_map(rows, &wrap(&1, part_boxes, support_w))
     part_boxes = widen(rows, part_boxes)
 
@@ -740,12 +780,16 @@ defmodule SdmUml.Layout do
           Enum.map(row, &{&1.id, part_boxes[&1.id].w, part_boxes[&1.id].h})
         end),
         Enum.map(drawn, &{&1.from, &1.to}),
-        Enum.map(delegations, fn {i, part, _} -> {part, sides[i.id]} end),
+        Enum.map(delegations, fn {i, part, _} ->
+          note = if length(users[i.id]) > 1, do: @line_height, else: 0
+          {part, sides[i.id], (@port_min_spacing + note) * @scale}
+        end),
         margin: @margin,
         gap: @gap,
         row_gap: @layer_gap,
         track: @track,
-        side_spacing: (@port_min_spacing + @line_height) * @scale
+        side_spacing: @port_min_spacing * @scale,
+        port_room: @inner_port_room
       )
 
     header = header(node)
@@ -762,10 +806,17 @@ defmodule SdmUml.Layout do
       scale: @scale
     }
 
+    # Each delegation meets the border at a height the component's units
+    # can hold, so that it runs straight on to its port.
+    arranged = %{arranged | delegations: Enum.map(arranged.delegations, &snap/1)}
+    {inner_ports, arranged_delegations} = inner_ports(delegations, arranged)
+
     children =
       for p <- parts do
         {x, y} = arranged.positions[p.id]
-        %{part_boxes[p.id] | x: x, y: y, h: arranged.heights[p.id]}
+        ports = Map.get(inner_ports, p.id, [])
+        b = widen_box(part_boxes[p.id], arranged.widths[p.id] - part_boxes[p.id].w)
+        %{b | x: x, y: y, h: arranged.heights[p.id], ports: ports}
       end
 
     edge_paths =
@@ -775,10 +826,11 @@ defmodule SdmUml.Layout do
 
     {ports, delegation_paths} =
       delegations
-      |> Enum.zip(arranged.delegations)
-      |> component_ports(interfaces, users, sides, %{inner: inner, w: w, top: y + @pad})
+      |> Enum.zip(arranged_delegations)
+      |> component_ports(interfaces, {users, shares}, sides, %{inner: inner, w: w, top: y + @pad})
 
     {ports, cards} = with_cards(ports, interfaces, inner)
+
     bottom = ports |> Enum.map(&(&1.cy + @port_radius + @pad)) |> Enum.max(fn -> 0 end)
 
     %Box{
@@ -823,6 +875,27 @@ defmodule SdmUml.Layout do
       |> Enum.sort_by(&if(row, do: {score.(&1), order[&1.id]}, else: {0, order[&1.id]}))
     end
     |> Enum.reject(&(&1 == []))
+  end
+
+  # A part is wide enough for the lines that may meet its bottom (its
+  # edges, and its delegations if a part of its row lies between it and
+  # the border) to be as far apart as the ports on it need.
+  defp wide_for_bottoms(boxes, rows, drawn, delegations, sides) do
+    spacing = 2 * @port_radius + 2 * @pad
+
+    below =
+      for row <- rows,
+          {n, k} <- Enum.with_index(row),
+          {i, part, _} <- delegations,
+          part == n.id,
+          (sides[i.id] == :left and k > 0) or (sides[i.id] == :right and k < length(row) - 1),
+          do: part
+
+    lines = Enum.frequencies(below ++ Enum.flat_map(drawn, &[&1.from, &1.to]))
+
+    Map.new(boxes, fn {id, b} ->
+      {id, widen_box(b, max(0, (Map.get(lines, id, 0) + 1) * spacing - b.w))}
+    end)
   end
 
   # The parts of the rows (not of the support row) widen, each by the same
@@ -920,8 +993,9 @@ defmodule SdmUml.Layout do
       else: {interface, part, max(1, length(e.labels))}
   end
 
-  # The parts that use each interface, the one that uses it most first,
-  # then in the order of the rows and of the parts.
+  # The parts that use each interface, one per row (the one that uses it
+  # most there), the one that uses it most of all first, then in the order
+  # of the rows.
   defp users(uses, parts) do
     order =
       parts
@@ -937,9 +1011,122 @@ defmodule SdmUml.Layout do
         |> Enum.map(fn {part, ws} -> {part, Enum.sum(ws)} end)
         |> Enum.sort_by(fn {part, weight} -> {-weight, order[part]} end)
         |> Enum.map(&elem(&1, 0))
+        |> Enum.uniq_by(&elem(order[&1], 0))
 
       {i, parts}
     end)
+  end
+
+  # The share of each interface's entries that the parts of each row use,
+  # by interface and the part its port in that row delegates to: `{15,
+  # 23}`, shown as "15 of 23".
+  defp shares(interfaces, parts, users) do
+    elements = Map.new(parts, &{&1.id, MapSet.new(elements_below(&1))})
+    row_of = Map.new(parts, &{&1.id, &1.row})
+    by_row = Enum.group_by(parts, & &1.row, & &1.id)
+
+    for i <- interfaces,
+        part <- Map.get(users, i.id, []),
+        used = row_used(i, Map.get(by_row, row_of[part], []), elements),
+        used > 0,
+        into: %{} do
+      {{i.id, part}, {used, length(Node.entry_elements(i))}}
+    end
+  end
+
+  defp row_used(interface, row_parts, elements) do
+    Enum.count(interface.users, fn {_entry, by} ->
+      Enum.any?(row_parts, fn part -> Enum.any?(by, &MapSet.member?(elements[part], &1)) end)
+    end)
+  end
+
+  # The elements a node shows, on any level: its own, its members' and
+  # its behaviours', and those of the nodes inside it.
+  defp elements_below(%Node{} = node) do
+    members = node.contracts ++ node.attributes ++ node.operations ++ node.behaviours
+    nested = node.children ++ Enum.flat_map(node.levels, & &1.children)
+
+    [node.element | Enum.map(members, & &1.element)]
+    |> Enum.reject(&is_nil/1)
+    |> Kernel.++(Enum.flat_map(nested, &elements_below/1))
+  end
+
+  defp snap(%{y: y, points: points} = d) do
+    snapped = y - rem(y, @scale)
+
+    %{
+      d
+      | y: snapped,
+        points: Enum.map(points, fn {px, py} -> {px, if(py == y, do: snapped, else: py)} end)
+    }
+  end
+
+  # The port of each part where a delegation meets it, by part, in the
+  # part's units, and the delegations shortened to end at them. A port on
+  # the left or right side of a part has a horizontal stub, one on its
+  # bottom a vertical one.
+  defp inner_ports(delegations, arranged) do
+    {ports, paths} =
+      delegations
+      |> Enum.zip(arranged.delegations)
+      |> Enum.map(fn {{i, part, secondary}, d} ->
+        {x, y} = arranged.positions[part]
+        {port, points} = inner_port(i, d, {x, y})
+        {{part, %{port | secondary: secondary}}, %{d | points: points}}
+      end)
+      |> Enum.unzip()
+
+    by_part = Enum.group_by(ports, &elem(&1, 0), &elem(&1, 1))
+    {by_part, paths}
+  end
+
+  defp inner_port(i, %{meets: meets, points: points}, {bx, by}) do
+    reach = @port_stub + @port_radius
+
+    # The end of the delegation at the part, where its last segment (or,
+    # towards the right border, its first) meets the part's border.
+    {at, trim} =
+      case {meets, i.port} do
+        {:left, _} ->
+          {{ax, ay}, rest} = List.pop_at(points, -1)
+          {{ax, ay}, rest ++ [{ax - reach - @port_radius, ay}]}
+
+        {:right, _} ->
+          [{ax, ay} | rest] = points
+          {{ax, ay}, [{ax + reach, ay} | rest]}
+
+        {:bottom, :provided} ->
+          {{ax, ay}, rest} = List.pop_at(points, -1)
+          {{ax, ay}, rest ++ [{ax, ay + reach + @port_radius}]}
+
+        {:bottom, :required} ->
+          [{ax, ay} | rest] = points
+          {{ax, ay}, [{ax, ay + reach} | rest]}
+      end
+
+    {ax, ay} = at
+
+    {cx, cy} =
+      case meets do
+        :left -> {ax - reach, ay}
+        :right -> {ax + reach, ay}
+        :bottom -> {ax, ay + reach}
+      end
+
+    port = %Port{
+      node: i.id,
+      kind: i.port,
+      x: ax - bx,
+      y: ay - by,
+      cx: cx - bx,
+      cy: cy - by,
+      r: @port_radius,
+      label: nil,
+      layers: i.layers,
+      inner: true
+    }
+
+    {port, trim}
   end
 
   # The ports of a component and the paths of their delegations, in the
@@ -947,7 +1134,7 @@ defmodule SdmUml.Layout do
   # border, moved down where it would come too close to the one above it
   # (its delegation then turns at the edge of the inner diagram), then
   # the interfaces that no part in the rows uses, below them.
-  defp component_ports(pairs, interfaces, users, sides, frame) do
+  defp component_ports(pairs, interfaces, {users, shares}, sides, frame) do
     %{inner: inner, w: w} = frame
     left_border = -inner.x * @scale
     right_border = (w - inner.x) * @scale
@@ -970,7 +1157,13 @@ defmodule SdmUml.Layout do
 
     ports =
       for p <- placed do
-        port(p.i, p.i.port, w, p.y, p.secondary, if(p.secondary, do: 0, else: p.users))
+        share =
+          case shares[{p.i.id, p.part}] do
+            {used, total} when p.users > 1 -> "#{used} of #{total}"
+            _ -> nil
+          end
+
+        port(p.i, p.i.port, w, p.y, p.secondary, if(p.secondary, do: 0, else: p.users), share)
       end
 
     paths =
@@ -994,7 +1187,7 @@ defmodule SdmUml.Layout do
     (Enum.sort_by(with_y, &{&1.y, &1.i.id, &1.part}) ++ without)
     |> Enum.map_reduce(top, fn p, next ->
       y = max(p.y || 0, next)
-      note = if not p.secondary and p.users > 1, do: @line_height, else: 0
+      note = if p.users > 1, do: @line_height, else: 0
       {%{p | y: y}, y + @port_min_spacing + note}
     end)
     |> elem(0)
@@ -1004,15 +1197,15 @@ defmodule SdmUml.Layout do
   # border, turning at the edge if its port moved.
   defp to_border(points, :left, y, {border, _}, _w) do
     [{0, y0} | rest] = points
-    if y0 == y, do: [{border, y} | points], else: [{border, y}, {0, y}, {0, y0} | rest]
+    if y0 == y, do: [{border, y} | rest], else: [{border, y}, {0, y}, {0, y0} | rest]
   end
 
   defp to_border(points, :right, y, {_, border}, w) do
     {rest, [{^w, y0}]} = Enum.split(points, -1)
-    if y0 == y, do: points ++ [{border, y}], else: rest ++ [{w, y0}, {w, y}, {border, y}]
+    if y0 == y, do: rest ++ [{border, y}], else: rest ++ [{w, y0}, {w, y}, {border, y}]
   end
 
-  defp port(node, kind, w, y, secondary, users) do
+  defp port(node, kind, w, y, secondary, users, share) do
     {text, full} = Text.fit(header_name(node), @label_columns)
     width = Text.columns(text) * @char_width
 
@@ -1027,20 +1220,24 @@ defmodule SdmUml.Layout do
           {w, cx, cx + @port_radius + @port_gap}
       end
 
-    note =
-      if users > 1 do
-        note = "+#{users - 1} more"
-        nw = Text.columns(note) * @char_width
+    note_line = fn
+      nil ->
+        nil
+
+      text ->
+        nw = Text.columns(text) * @char_width
         nx = if kind == :provided, do: label_x + width - nw, else: label_x
 
         %Line{
           x: nx,
           y: y + div(@baseline, 2) + @line_height,
           width: nw,
-          text: note,
+          text: text,
           style: :label
         }
-      end
+    end
+
+    note = if users > 1, do: note_line.("+#{users - 1} more")
 
     %Port{
       node: node.id,
@@ -1053,6 +1250,7 @@ defmodule SdmUml.Layout do
       layers: node.layers,
       secondary: secondary,
       note: note,
+      share: note_line.(share),
       label: %Line{
         x: label_x,
         y: y + div(@baseline, 2),

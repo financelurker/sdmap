@@ -39,6 +39,12 @@
   // a name once readable stays readable when zooming in further.
   var TEXT_PX = 5.5;
   var TEXT_FULL_PX = 8;
+  // Below TEXT_PX, from BAR_PX on, each line of text is a grey bar of its
+  // width: the box shows how much it holds before it can be read.
+  var BAR_PX = 1.5;
+  // A line that has just appeared is a hairline until the zoom has grown
+  // by HAIRLINE_SPAN over the level at which it appeared.
+  var HAIRLINE_SPAN = 1.5;
   // An inner diagram loads once its text would be this large on screen
   // (in pixels), which is shortly before its boxes are large enough to show.
   var LOAD_PX = 0.2;
@@ -53,8 +59,11 @@
   // The secondary ports of a component (an interface used by parts in
   // several rows has a port at each) and their delegations show from the
   // zoom at which the diagrams inside the component's areas show
-  // (FIT_ZOOM); the interfaces' own boxes beside their ports once the
-  // text of the component's diagram is readable (TEXT_PX).
+  // (FIT_ZOOM), and so do all delegations and the ports of the parts they
+  // end at: at Fit no line runs from a port into the component. They are
+  // hairlines until the zoom has grown by HAIRLINE_SPAN over FIT_ZOOM. The
+  // interfaces' own boxes show beside their ports once the text of the
+  // component's diagram is readable (TEXT_PX).
   // A box whose inner diagram is loading is shaded once its inner area is
   // this wide on screen.
   var PENDING_PX = 160;
@@ -721,6 +730,8 @@
     if (textShown) {
       var t = el("g", { "class": "text" }, g);
       lines.forEach(function (l, n) { drawLine(l, n, t, b, here, wx, wy, s, view); });
+    } else if (fontPx >= BAR_PX && fontPx < TEXT_PX) {
+      drawBars(b, lines, g);
     }
     // The small name label goes only once the text is large enough to
     // read, so there is no zoom level without a readable name. For a
@@ -757,9 +768,15 @@
       var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
       var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
       // The component's own diagram always shows its lines.
-      if (childPx >= EDGE_CHILD_PX || b.ports) {
+      // A component's ports lie on its border; a part's (inner) where
+      // delegations end.
+      var comp = !!(b.ports && !b.ports[0].inner);
+      if (childPx >= EDGE_CHILD_PX || comp) {
+        var thin = comp ? cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN : childPx < EDGE_CHILD_PX * HAIRLINE_SPAN;
         d.data.paths.forEach(function (p, n) {
-          if (p[6] && !secondary) return;
+          var delegation = p[2] === "delegation";
+          if ((p[6] || delegation) && !secondary) return;
+          p.thin = thin && (delegation || !comp);
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
       }
@@ -770,7 +787,7 @@
       // The boxes of a component's interfaces lie beside its ports, as
       // cards, until their text is readable.
       var cards = {};
-      if (b.ports) b.ports.forEach(function (p) { if (p.card) { cards[p.h] = true; cardBoxes[p.h] = true; } });
+      if (comp) b.ports.forEach(function (p) { if (p.card) { cards[p.h] = true; cardBoxes[p.h] = true; } });
       d.data.boxes.forEach(function (c) {
         if (cards[c.h] && innerPx < TEXT_PX) return;
         if (c.rect[2] * innerS * cam.k < OUTLINE_PX) outlineBox(c, ox2, oy2, innerS, view, innerPath, outlines);
@@ -784,6 +801,16 @@
         o.selected.forEach(function (r) { el("rect", { x: r[0], y: r[1], width: r[2], height: r[3], "class": "frame selected" }, og); });
       });
     }
+  }
+
+  // The lines of a box's text as grey bars, one path for the box.
+  function drawBars(b, lines, g) {
+    var r = b.rect, f = metrics.font_size, d = [];
+    lines.forEach(function (l) {
+      if (l[4] === "levels" || !(l[2] > 0)) return;
+      d.push("M" + (r[0] + l[0]) + "," + (r[1] + l[1] - 0.7 * f) + "h" + l[2] + "v" + 0.5 * f + "h" + (-l[2]) + "z");
+    });
+    if (d.length) el("path", { d: d.join(""), "class": "bars" }, g, "bars");
   }
 
   // Adds a box to the outlines of its kind, with the same checks as drawBox.
@@ -3237,7 +3264,7 @@
     if (!b.ext) {
       var left = 0, right = 0, w = b.rect[2];
       b.ports.forEach(function (p) {
-        var c = p.circle, l = p.label, k = p.card;
+        var c = p.circle, l = p.label || [c[0], 0, 0], k = p.card;
         left = Math.max(left, -Math.min(l[0], c[0] - c[2], k ? k[0] : 0));
         right = Math.max(right, Math.max(l[0] + l[2], c[0] + c[2], k ? k[0] + k[2] : 0) - w);
       });
@@ -3249,31 +3276,46 @@
   // The interfaces of a component in UML notation: a provided one as a
   // ball on a stub, a required one as a socket (the half circle facing the
   // component). A click selects the box inside that holds its content.
+  // A part of a component has a port where a delegation ends (inner, with
+  // no label), on its bottom with a vertical stub; it shows with the
+  // delegations.
   function drawPorts(b, g, path, textShown, secondary) {
+    var thin = cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN;
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
     b.ports.forEach(function (p, n) {
-      if (p.secondary && !secondary) return;
+      if ((p.secondary || p.inner) && !secondary) return;
       var c = p.circle, cx = c[0], cy = c[1], r = c[2];
+      var down = cx === p.at[0];
       var isSelected = selected && selected.h === p.h && !has(selected.member);
-      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : ""), "data-h": p.h }, host, p.h + "." + n);
+      var late = p.secondary || p.inner;
+      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : "") + (p.inner ? " inner" : "") + (late && thin ? " hairline" : ""), "data-h": p.h }, host, p.h + "." + n);
       pg.__port = { h: p.h, path: path.concat([p.h]) };
-      if (p.kind === "provided") {
-        el("line", { x1: p.at[0], y1: p.at[1], x2: cx + r, y2: cy, "class": "stub" }, pg);
-        el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
+      if (down) {
+        el("line", { x1: p.at[0], y1: p.at[1], x2: cx, y2: cy - r, "class": "stub" }, pg);
+        if (p.kind === "provided") el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
+        else el("path", { d: "M" + (cx - r) + "," + cy + " A" + r + "," + r + " 0 0 1 " + (cx + r) + "," + cy, "class": "socket" }, pg);
+        el("rect", { x: cx - r, y: p.at[1], width: 2 * r, height: cy + r - p.at[1], "class": "hit" }, pg);
       } else {
-        el("line", { x1: p.at[0], y1: p.at[1], x2: cx - r, y2: cy, "class": "stub" }, pg);
-        el("path", { d: "M" + cx + "," + (cy - r) + " A" + r + "," + r + " 0 0 0 " + cx + "," + (cy + r), "class": "socket" }, pg);
+        if (p.kind === "provided") {
+          el("line", { x1: p.at[0], y1: p.at[1], x2: cx + r, y2: cy, "class": "stub" }, pg);
+          el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
+        } else {
+          el("line", { x1: p.at[0], y1: p.at[1], x2: cx - r, y2: cy, "class": "stub" }, pg);
+          el("path", { d: "M" + cx + "," + (cy - r) + " A" + r + "," + r + " 0 0 0 " + cx + "," + (cy + r), "class": "socket" }, pg);
+        }
+        // A transparent target, so that the thin shapes are easy to hit.
+        el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
       }
-      // A transparent target, so that the thin shapes are easy to hit.
-      el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
-      if (textShown) {
+      if (textShown && p.label) {
         var l = p.label;
         var t = el("text", { x: l[0], y: l[1], "class": "line label port-label" }, pg);
         setText(t, l[3]);
         if (l[5]) setText(el("title", {}, t), l[5]);
         // "+2 more" while the other ports of the interface are hidden.
         if (p.note && !secondary) setText(el("text", { x: p.note[0], y: p.note[1], "class": "line label port-note" }, pg), p.note[3]);
+        // Its row's share of the entries ("15 of 23") once all show.
+        if (p.share && secondary) setText(el("text", { x: p.share[0], y: p.share[1], "class": "line label port-note" }, pg), p.share[3]);
       }
     });
   }
@@ -3426,7 +3468,7 @@
   function drawPath(p, n, parent, labels, ox, oy, s, view) {
     var kind = p[2];
     var marker = { generalization: "m-triangle", realization: "m-triangle", dependency: "m-arrow", nesting: "m-nest", delegation: "m-delegation", event: "m-event" }[kind];
-    var cls = "edge " + kind + (p[3] ? " heuristic" : "");
+    var cls = "edge " + kind + (p[3] ? " heuristic" : "") + (p.thin ? " hairline" : "");
     var rect = [(view.x - ox) / s, (view.y - oy) / s, (view.x + view.w - ox) / s, (view.y + view.h - oy) / s];
     clipPolyline(p[4], rect).forEach(function (piece, m) {
       var pts = [];

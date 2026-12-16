@@ -49,6 +49,11 @@ defmodule SdmUml.Node do
   that realize its contracts and its public operations, each an operation
   with the contracts it uses (`uses`, see `SdmUml.Use`), in order.
 
+  `users` are, for an interface of a component, the elements that use
+  each of its entries (see `entry_elements/1`): the methods that serve,
+  read or write it, the classes that read a value, and the components
+  that represent those classes; entries nobody uses are left out.
+
   `levels` are the lower levels of abstraction of a node that represents
   code (see the specification's "Representation and views"), most
   abstract first: each a name (such as `"java"`) and the diagram of what
@@ -82,7 +87,8 @@ defmodule SdmUml.Node do
     wide: false,
     sections: [],
     owns: [],
-    behaviours: []
+    behaviours: [],
+    users: %{}
   ]
 
   @type kind :: :component | :interface | :package | :class | :table | :artifact | :library
@@ -109,7 +115,8 @@ defmodule SdmUml.Node do
           wide: boolean(),
           sections: [section()],
           owns: [SdmSpec.Id.t()],
-          behaviours: [SdmUml.Member.t()]
+          behaviours: [SdmUml.Member.t()],
+          users: %{SdmSpec.Id.t() => [SdmSpec.Id.t()]}
         }
 
   @typedoc "A named compartment: its title and its members."
@@ -130,6 +137,23 @@ defmodule SdmUml.Node do
   def section_members(%__MODULE__{sections: sections}) do
     sections |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq_by(& &1.element)
   end
+
+  @doc """
+  The entries an interface lists, as element ids, each once: its members
+  (sections, contracts, attributes, operations) and the nodes below it
+  (such as the tables of the Database), in that order.
+  """
+  @spec entry_elements(t()) :: [SdmSpec.Id.t()]
+  def entry_elements(%__MODULE__{} = node) do
+    members = section_members(node) ++ node.contracts ++ node.attributes ++ node.operations
+    nodes = Enum.flat_map(node.children, &nodes_below/1)
+
+    (Enum.map(members, & &1.element) ++ Enum.map(nodes, & &1.element))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
+
+  defp nodes_below(node), do: [node | Enum.flat_map(node.children, &nodes_below/1)]
 end
 
 defmodule SdmUml.Member do
