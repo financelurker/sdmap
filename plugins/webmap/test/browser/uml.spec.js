@@ -841,6 +841,21 @@ test.describe("sample-app activities", () => {
     expect(errors).toEqual([]);
   });
 
+  test("jumps to a method at the highest abstraction that shows it", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    await loadSearch(page);
+    // show(long) serves GET /owners/{id}, a behaviour of the bean
+    // OwnerController: a jump lands on the bean's box with the entry's
+    // activity, not on the class one level further down.
+    const bean = await page.evaluate((n) => SDM_UML.place(n)[0], await numberOf(page, "OwnerController", "component"));
+    const show = await numberOf(page, "show(long)");
+    expect(await page.evaluate((n) => SDM_UML.place(n), show)).toEqual([bean, show]);
+    expect(await flyTo(page, show)).toBe(true);
+    await expect(page.locator("#uml g.activity:has(> text.act-title:text-is(\"act show(long)\"))")).toHaveCount(1);
+    await expect(page.locator("#uml-panel h2")).toHaveText("show(long)");
+    expect(errors).toEqual([]);
+  });
+
   test("switches one box or all boxes to the sequence, kept in the link", async ({ page }) => {
     const errors = await open(page, "sample-app");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);

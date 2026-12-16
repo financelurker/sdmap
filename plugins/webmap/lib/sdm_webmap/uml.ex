@@ -154,7 +154,8 @@ defmodule SdmWebmap.Uml do
 
     boxes = Enum.flat_map(layout.boxes, &walk(&1, []))
     hashes = hashes(boxes)
-    locations = locations(boxes, hashes)
+    servers = servers(full_elements, full_links)
+    locations = locations(boxes, hashes, servers)
 
     numbers =
       by_id
@@ -611,18 +612,34 @@ defmodule SdmWebmap.Uml do
   end
 
   # Where each element is shown first: the box files down to its box and
-  # whether it is a member line there.
-  defp locations(boxes, hashes) do
+  # whether it is a member line there. A box comes before its children and
+  # its lower levels, so an element that a bean shows as a behaviour, or a
+  # method that serves an entry among them, is found in the bean's box,
+  # the highest abstraction, rather than in the class on a lower level.
+  defp locations(boxes, hashes, servers) do
     boxes
     |> Enum.flat_map(fn {box, chain} ->
       path = Enum.map(chain, &hashes[&1])
       own = if box.element, do: [{box.element, {path, 0}}], else: []
 
       own ++
-        for %Line{element: e} <- member_lines(box), e != nil, do: {e, {path, 1}}
+        for(%Line{element: e} <- member_lines(box), e != nil, do: {e, {path, 1}}) ++
+        for(
+          %{kind: :entry, element: e} <- behaviour_items(box),
+          m <- Map.get(servers, e, []),
+          do: {m, {path, 1}}
+        )
     end)
     |> Enum.reverse()
     |> Map.new()
+  end
+
+  # The ids of the methods that serve each entry, by the entry's id.
+  defp servers(elements, links) do
+    elements
+    |> SdmUml.Sequence.entry_points(links)
+    |> Enum.group_by(& &1.element.id, & &1.method.id)
+    |> Map.new(fn {e, ms} -> {e, ms |> Enum.uniq() |> Enum.sort()} end)
   end
 
   # The lines of a box that may name an element: its own lines and the

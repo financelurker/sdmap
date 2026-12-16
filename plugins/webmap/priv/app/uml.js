@@ -1252,16 +1252,23 @@
     drawFlow(inner, g, area, unit, at, view, depth + 1, key, st.method);
   }
 
-  // The world rect of a bean's behaviour box, and its scale, or null.
+  // The world rect of a bean's behaviour box, and its scale, or null:
+  // the box of the member itself or of the entry that it serves.
   function behaviourRect(found, member) {
     var bs = found.box.behaviours, sc = bs.inner[2];
     for (var i = 0; i < bs.items.length; i++) {
       var it = bs.items[i];
-      if (it[4][6] !== member) continue;
+      if (it[4][6] !== member && !(it[5] === "entry" && serves(member, it[4][6]))) continue;
       var is = found.s / sc;
       return { x: found.x + bs.inner[0] * found.s + it[0] * is, y: found.y + bs.inner[1] * found.s + it[1] * is, w: it[2] * is, h: it[3] * is, s: is };
     }
     return null;
+  }
+
+  // Whether method number `m` serves the entry with number `entry`.
+  function serves(m, entry) {
+    var e = has(entry) ? elementOf(entry) : null;
+    return !!(e && e.entry && e.entry.some(function (s) { return s[0] === m; }));
   }
 
   // Loads the file that holds a method, for its calls, without moving or
