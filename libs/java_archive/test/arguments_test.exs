@@ -54,4 +54,11 @@ defmodule SdmJavaArchive.ArgumentsTest do
   test "is empty without the option" do
     assert arguments("origins", []) == []
   end
+
+  test "lists the class constants of a method in code order" do
+    {:ok, c} = ClassFile.parse(class("Arguments"))
+    m = Enum.find(c.methods, &(&1.name == "supports"))
+    assert m.classes == ["org.sdm.flow.Owner", "org.sdm.flow.NotFound"]
+    refute Enum.any?(m.sequence, &match?({:class, _}, &1))
+  end
 end

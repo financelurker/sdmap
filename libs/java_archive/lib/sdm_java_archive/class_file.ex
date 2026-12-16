@@ -78,6 +78,7 @@ defmodule SdmJavaArchive.ClassFile do
           strings: [String.t()],
           sequence: [sequence_entry()],
           lambdas: [lambda()],
+          classes: [String.t()],
           control_flow: map() | nil,
           property: {:read | :write, String.t()} | nil,
           arguments: [argument()],
@@ -590,6 +591,9 @@ defmodule SdmJavaArchive.ClassFile do
           {[], [], [], [], [], [], nil}
       end
 
+    # Class constants are collected with the sequence, in code order.
+    {classes, sequence} = Enum.split_with(sequence, &match?({:class, _}, &1))
+
     %{
       name: m.name,
       descriptor: m.descriptor,
@@ -602,6 +606,7 @@ defmodule SdmJavaArchive.ClassFile do
       strings: strings,
       sequence: sequence,
       lambdas: lambdas,
+      classes: classes |> Enum.map(&elem(&1, 1)) |> Enum.uniq(),
       control_flow: control_flow,
       property: property,
       arguments: arguments,
@@ -1373,7 +1378,7 @@ defmodule SdmJavaArchive.ClassFile do
   defp string(pool, i, {calls, strings, seq}) do
     case string_constant(pool, i, []) do
       [s] -> {calls, [s | strings], [{:string, s} | seq]}
-      [] -> {calls, strings, seq}
+      [] -> {calls, strings, class_constant(pool, i, seq)}
     end
   end
 
@@ -1399,6 +1404,20 @@ defmodule SdmJavaArchive.ClassFile do
 
       _ ->
         fail(:invalid_constant_reference)
+    end
+  end
+
+  # A class constant (`X.class`) loaded by ldc, for the method's `classes`.
+  defp class_constant(pool, i, seq) do
+    case Map.fetch(pool, i) do
+      {:ok, {:class, n}} ->
+        case Descriptor.class_name(utf8(pool, n)) do
+          nil -> seq
+          name -> [{:class, name} | seq]
+        end
+
+      _ ->
+        seq
     end
   end
 

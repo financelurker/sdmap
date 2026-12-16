@@ -19,6 +19,9 @@ defmodule SdmSpring.Events do
       (not the bridge method the compiler adds) listens to the type of its
       parameter.
 
+  Listeners that decide in code (`SmartApplicationListener`,
+  `GenericApplicationListener`) come from `deciding_listeners/3`.
+
   A parameter `PayloadApplicationEvent<X>` (its generic type, see the
   method attribute `generic_parameters`) listens to the payload class `X`.
 
@@ -96,7 +99,8 @@ defmodule SdmSpring.Events do
           method: SdmSdk.Element.t(),
           synchronous: boolean(),
           phase: String.t() | nil,
-          condition: String.t() | nil
+          condition: String.t() | nil,
+          heuristic: boolean()
         }
 
   @typedoc """
@@ -143,7 +147,8 @@ defmodule SdmSpring.Events do
             method: m,
             synchronous: not async?,
             phase: phase,
-            condition: Java.string(a, "condition")
+            condition: Java.string(a, "condition"),
+            heuristic: false
           }
         end
     end
@@ -228,11 +233,82 @@ defmodule SdmSpring.Events do
           method: m,
           synchronous: not async?(java, class, m),
           phase: nil,
-          condition: nil
+          condition: nil,
+          heuristic: false
         }
       end
     else
       []
+    end
+  end
+
+  @deciding [
+    "org.springframework.context.event.SmartApplicationListener",
+    "org.springframework.context.event.GenericApplicationListener"
+  ]
+
+  @doc """
+  The listeners that decide in code which events they take: the
+  `onApplicationEvent` of a class that implements `SmartApplicationListener`
+  or `GenericApplicationListener` listens to each class that its
+  `supportsEventType` names as a class constant (`X.class`), as in
+  `X.class.isAssignableFrom(type)` or `type.isAssignableFrom(X.class)`; a
+  heuristic, as the method's logic is not evaluated. Also returns the
+  `onApplicationEvent` methods of such classes whose `supportsEventType`
+  names no class. `read` gives a class's class file bytes.
+  """
+  @spec deciding_listeners(Java.t(), [SdmSdk.Element.t()], (SdmSdk.Element.t() ->
+                                                              {:ok, binary()}
+                                                              | {:error, term()})) ::
+          {[listener()], [SdmSdk.Element.t()]}
+  def deciding_listeners(java, classes, read) do
+    found =
+      for class <- classes,
+          deciding?(java, class),
+          m <- Java.methods(java, class),
+          Java.method_name(m) == "onApplicationEvent",
+          "bridge" not in Map.get(m.attributes, "access", []),
+          do: {class, m, supported(java, class, read)}
+
+    listeners =
+      for {class, m, events} <- found, event <- events do
+        %{
+          event: event,
+          method: m,
+          synchronous: not async?(java, class, m),
+          phase: nil,
+          condition: nil,
+          heuristic: true
+        }
+      end
+
+    unresolved = for {_class, m, []} <- found, do: m
+
+    {Enum.sort_by(listeners, &{&1.event, &1.method.key}), Enum.sort_by(unresolved, & &1.key)}
+  end
+
+  defp deciding?(java, class) do
+    Enum.any?(Java.hierarchy(java, class), fn c ->
+      Enum.any?(Map.get(c.attributes, "interfaces", []), &(&1 in @deciding))
+    end)
+  end
+
+  # The classes that `supportsEventType` names, in the class or the
+  # nearest class above it that declares it.
+  defp supported(java, class, read) do
+    java
+    |> Java.hierarchy(class)
+    |> Enum.find_value([], &declared_support(&1, read))
+  end
+
+  defp declared_support(class, read) do
+    with {:ok, bytes} <- read.(class),
+         true <- :binary.match(bytes, "supportsEventType") != :nomatch,
+         {:ok, parsed} <- ClassFile.parse(bytes),
+         [_ | _] = methods <- Enum.filter(parsed.methods, &(&1.name == "supportsEventType")) do
+      methods |> Enum.flat_map(& &1.classes) |> Enum.uniq()
+    else
+      _ -> nil
     end
   end
 

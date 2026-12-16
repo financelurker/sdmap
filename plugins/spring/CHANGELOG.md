@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring event listeners that decide in code which events they take
+  (`SmartApplicationListener`, `GenericApplicationListener`): their
+  `onApplicationEvent` listens to each class that `supportsEventType` names
+  as `X.class`, with `heuristic: true`; where it names none, the warning
+  `unresolved_event_type`.
+
 - Spring application events with generic types: a listener that returns
   a `Collection`, `List` or `Set` of events publishes their element class,
   and a listener of `PayloadApplicationEvent<X>` listens to `X` (from the

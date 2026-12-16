@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.ClassFile`: each method's `classes` lists the class
+  constants (`X.class`) it loads, in code order, without repeats.
+
 - `SdmJavaArchive.Signature.field/1` and `method/1` read the generic
   signatures of fields and methods. `SdmJavaArchive.ClassFile` gives each
   field and method its `signature`, and each method its
