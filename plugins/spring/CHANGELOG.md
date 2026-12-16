@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring application events: a `channel` (technology `spring_event`) per
+  event class in the namespace of the application, with `publishes` links
+  from calls of `publishEvent` (exact for `new Event(...)`, a heuristic for
+  declared types) and from listeners that return an event, and `listens`
+  links from `@EventListener`, `@TransactionalEventListener`, Spring
+  Modulith's `@ApplicationModuleListener` and `ApplicationListener`, with
+  `synchronous`, `phase` and `condition`. A listener also listens on the
+  channels of published subclasses of its event class. The control flow
+  now goes on from the publisher to its listeners. Warning
+  `unresolved_event_type` for a `publishEvent` whose event class is not
+  known.
+
 - Each gRPC operation that the analyzer creates for Spring gRPC `carries`
   its request and response message, as the `grpc_java` analyzer recorded
   them.

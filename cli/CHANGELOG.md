@@ -79,6 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdm diagram sequence` in a view with abstractions: a message to a
+  synchronous listener (`synchronous: true`, such as a Spring event
+  listener) and to its channel is a synchronous arrow.
+
 - `sdm diagram` follows `implements` links like `overrides` links from
   dispatched calls.
 

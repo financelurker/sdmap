@@ -53,6 +53,17 @@ defmodule SdmSpring.Analyzer do
       send); see `SdmSpring.Messaging`. Placeholders in
       channel names are resolved per profile; the namespace of a Kafka
       topic is its cluster, from `spring.kafka.bootstrap-servers`
+    * `channel` (technology `spring_event`) for each Spring application
+      event class that a method publishes (`publishEvent`, or the return
+      value of an event listener) or listens to (`@EventListener`,
+      `@TransactionalEventListener`, `@ApplicationModuleListener`,
+      `ApplicationListener`), in the namespace of the application
+      (`SdmSql.namespace/1`), with `publishes` links (`heuristic: true`
+      where the class is a declared type, and the source `lines`) and
+      `listens` links (`synchronous`, `phase`, `condition`); a listener
+      also listens on the channels of the published subtypes of its event
+      class. Warning `unresolved_event_type` for a `publishEvent` whose
+      event class is not known (see `SdmSpring.Events`)
     * `operation` (technology `http`) for each service, HTTP method and
       path that a Feign client requests (see `SdmSpring.Clients`), with
       `requests` links from the client's methods; its namespace is the
@@ -131,6 +142,7 @@ defmodule SdmSpring.Analyzer do
     Clients,
     Data,
     Environment,
+    Events,
     Grpc,
     HttpClients,
     Java,
@@ -328,6 +340,8 @@ defmodule SdmSpring.Analyzer do
     {channels, listens, channel_problems} =
       channels(java, classes, values, &class_bytes(archive, &1))
 
+    {events, event_links, event_warnings} = events(java, classes, &class_bytes(archive, &1))
+
     {clients, client_problems} =
       HttpClients.requests(java, classes, &class_bytes(archive, &1), values)
 
@@ -358,6 +372,7 @@ defmodule SdmSpring.Analyzer do
           properties ++
           components ++
           channels ++
+          events ++
           sources ++
           data.elements ++
           grpc_elements,
@@ -366,9 +381,12 @@ defmodule SdmSpring.Analyzer do
           job_links ++
           config_links ++
           injects ++
-          renders ++ represents ++ listens ++ requests ++ source_links ++ data.links ++ grpc_links,
+          renders ++
+          represents ++
+          listens ++
+          event_links ++ requests ++ source_links ++ data.links ++ grpc_links,
       enrichments:
-        enrichments(java, classes, endpoints, requests) ++
+        enrichments(java, classes, endpoints, requests, listens ++ event_links) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),
       diagnostics:
         file_warnings ++
@@ -377,7 +395,7 @@ defmodule SdmSpring.Analyzer do
           route_warnings ++
           summary_warnings(java, classes, endpoints) ++
           config_warnings(java, files) ++
-          placeholder_warnings(java, problems) ++ war_warnings
+          placeholder_warnings(java, problems) ++ event_warnings ++ war_warnings
     }
   end
 
@@ -880,6 +898,85 @@ defmodule SdmSpring.Analyzer do
 
     problems = for %{problem: {class, _, _} = p} <- found, class != nil, uniq: true, do: p
     {elements |> Map.values() |> Enum.sort_by(& &1.key), links, problems}
+  end
+
+  ## Application events
+
+  # A channel (technology `spring_event`) per event class that a method
+  # publishes or listens to, in the namespace of the application. A
+  # listener listens on the channel of its event class and of every
+  # published event class below it.
+  defp events(java, classes, read) do
+    listeners = Events.listeners(java, classes)
+    {publishers, unresolved} = Events.publishers(java, classes, read)
+
+    namespace =
+      SdmSql.namespace(%{source: java.artifact.source, attributes: java.artifact.attributes})
+
+    published = publishers |> Enum.map(& &1.event) |> Enum.uniq()
+    supers = Map.new(published, &{&1, Events.super_types(java, &1)})
+
+    listened =
+      for l <- listeners,
+          event <- [
+            l.event | for(e <- published, l.event in Map.fetch!(supers, e), do: e)
+          ],
+          uniq: true,
+          do: {event, l}
+
+    events = Enum.uniq(published ++ Enum.map(listened, &elem(&1, 0)))
+    elements = Map.new(events, &{&1, event_channel(java, namespace, &1)})
+
+    listens =
+      listened
+      |> Enum.uniq_by(fn {event, l} -> {event, l.method.id} end)
+      |> Enum.map(fn {event, l} ->
+        Link.new("listens", l.method.id, elements[event].id, listen_attributes(l))
+      end)
+
+    publishes =
+      for {event, group} <- Enum.group_by(publishers, & &1.event),
+          {type, m, heuristic, lines} <-
+            group
+            |> Enum.map(&{"publishes", &1.method, &1.heuristic, &1.line})
+            |> merge_heuristic(),
+          do: Link.new(type, m.id, elements[event].id, use_attributes(heuristic, lines))
+
+    warnings =
+      for {m, line} <- unresolved do
+        at = if line, do: " (line #{line})", else: ""
+
+        Diagnostic.warning(
+          :unresolved_event_type,
+          "#{m.key}: publishes an event whose class is not known#{at}",
+          %{"source" => java.artifact.source, "item" => "artifact", "element" => m.id}
+        )
+      end
+
+    {elements |> Map.values() |> Enum.sort_by(& &1.key), listens ++ publishes, warnings}
+  end
+
+  defp event_channel(java, namespace, event) do
+    Element.new(
+      "channel",
+      java.artifact.source,
+      Contract.key("spring_event", namespace, event),
+      name: "spring_event " <> event,
+      parent: java.artifact.id,
+      layers: ["messaging"],
+      attributes: %{
+        "contract" => Contract.attribute("message", "spring_event", namespace, event),
+        "spring_event" => %{"class" => event}
+      }
+    )
+  end
+
+  defp listen_attributes(listener) do
+    compact(%{
+      "synchronous" => if(listener.synchronous, do: true),
+      "phase" => listener.phase,
+      "condition" => listener.condition
+    })
   end
 
   # A link found both exactly and by a heuristic is exact; it holds the
@@ -1515,12 +1612,11 @@ defmodule SdmSpring.Analyzer do
 
   ## Enrichments
 
-  defp enrichments(java, classes, endpoints, requests) do
+  defp enrichments(java, classes, endpoints, requests, channel_links) do
     handler_ids =
       for {_, links} <- endpoints, l <- links, into: MapSet.new(), do: l.from
 
-    listener_ids =
-      for {_, _, m} <- Messaging.listeners(java, classes), into: MapSet.new(), do: m.id
+    listener_ids = for l <- channel_links, l.type == "listens", into: MapSet.new(), do: l.from
 
     client_ids = MapSet.new(requests, & &1.from)
 

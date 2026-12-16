@@ -18,7 +18,10 @@ defmodule SdmUml.Sequence do
   calls; the contract passes it on to each method of the map that serves
   the operation or listens on the channel, under the same contract id
   (also in another source of the map), and their calls follow as usual.
-  Messages on a channel are asynchronous (an open arrow). Contracts are
+  Messages on a channel are asynchronous (an open arrow), except to a
+  listener whose `listens` link has `synchronous: true` (it runs before
+  sending returns, such as a Spring event listener); the message to the
+  channel is synchronous if any of its listeners is. Contracts are
   lifelines of their own.
 
   **Order.** The calls of a method come in the order of their `order`
@@ -82,7 +85,12 @@ defmodule SdmUml.Sequence do
   """
   @type call ::
           %{method: SdmSdk.Element.t(), recursion: boolean(), calls: [call()]}
-          | %{contract: SdmSdk.Element.t(), async: boolean(), calls: [call()]}
+          | %{
+              contract: SdmSdk.Element.t(),
+              async: boolean(),
+              synchronous: MapSet.t(String.t()),
+              calls: [call()]
+            }
           | %{alternatives: [call()], called: SdmSdk.Element.t()}
           | %{prepare: [SdmUml.Prepare.prepared()]}
 
@@ -98,11 +106,17 @@ defmodule SdmUml.Sequence do
   @typedoc """
   The contracts each method uses: a map from a method's id to the
   contracts it requests or publishes to, each with whether its messages
-  are asynchronous and the methods that offer it.
+  are asynchronous, the methods that offer it, and the ids of those that
+  receive a message synchronously (all of them for a request).
   """
   @type crossings :: %{
           String.t() => [
-            %{contract: SdmSdk.Element.t(), async: boolean(), handlers: [SdmSdk.Element.t()]}
+            %{
+              contract: SdmSdk.Element.t(),
+              async: boolean(),
+              handlers: [SdmSdk.Element.t()],
+              synchronous: MapSet.t(String.t())
+            }
           ]
         }
 
@@ -318,7 +332,8 @@ defmodule SdmUml.Sequence do
   each method that `requests` an operation or `publishes` to a channel,
   the contract (sorted by name and id) and the methods that `exposes` or
   `listens` on a contract with the same contract id (sorted by key and
-  id).
+  id). A message is asynchronous unless a handler's `listens` link has
+  `synchronous: true`.
   """
   @spec crossings([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: crossings()
   def crossings(elements, links) do
@@ -335,6 +350,8 @@ defmodule SdmUml.Sequence do
         acc -> Map.update(acc, contract_id.(contract), [method], &[method | &1])
       end
 
+    synchronous = synchronous_listeners(links, by_id, contract_id)
+
     for l <- links,
         Map.has_key?(@uses, l.type),
         contract = by_id[l.to],
@@ -347,12 +364,39 @@ defmodule SdmUml.Sequence do
           |> Enum.uniq()
           |> Enum.sort_by(&{&1.key, &1.id})
 
-        use = %{contract: contract, async: @uses[l.type], handlers: handlers}
+        listening = Map.get(synchronous, contract_id.(contract), MapSet.new())
+        use = crossing(contract, @uses[l.type], handlers, listening)
         Map.update(acc, l.from, [use], &[use | &1])
     end
     |> Map.new(fn {from, uses} ->
       {from, uses |> Enum.uniq() |> Enum.sort_by(&{&1.contract.name, &1.contract.id})}
     end)
+  end
+
+  # The methods that listen synchronously, by contract id.
+  defp synchronous_listeners(links, by_id, contract_id) do
+    for l <- links,
+        l.type == "listens" and l.attributes["synchronous"] == true,
+        contract = by_id[l.to],
+        contract != nil,
+        reduce: %{} do
+      acc ->
+        Map.update(acc, contract_id.(contract), MapSet.new([l.from]), &MapSet.put(&1, l.from))
+    end
+  end
+
+  # A request reaches every handler synchronously; a message only those
+  # that listen synchronously, and it is asynchronous if there is none.
+  defp crossing(contract, message?, handlers, listening) do
+    ids = MapSet.new(handlers, & &1.id)
+    sync = if message?, do: MapSet.intersection(ids, listening), else: ids
+
+    %{
+      contract: contract,
+      async: message? and MapSet.size(sync) == 0,
+      handlers: handlers,
+      synchronous: sync
+    }
   end
 
   @doc """
@@ -393,7 +437,15 @@ defmodule SdmUml.Sequence do
           {acc, @max_messages + 1}
         else
           {handlers, count} = handle(use.handlers, depth, path, by_id, graph, count + 1)
-          {[%{contract: use.contract, async: use.async, calls: handlers} | acc], count}
+
+          crossed = %{
+            contract: use.contract,
+            async: use.async,
+            synchronous: use.synchronous,
+            calls: handlers
+          }
+
+          {[crossed | acc], count}
         end
       end)
 
@@ -559,7 +611,8 @@ defmodule SdmUml.Sequence do
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
         line = "  #{ids[from]}#{arrow}#{ids[contract.id]}: #{label(contract.name)}"
-        [line | messages(use.calls, contract.id, ids, by_id, arrow)]
+
+        [line | handled(use, contract, ids, by_id)]
 
       call ->
         to = class_of(call.method, by_id)
@@ -568,6 +621,14 @@ defmodule SdmUml.Sequence do
         if call.recursion,
           do: [line, "  Note right of #{ids[to]}: recursion"],
           else: [line | messages(call.calls, to, ids, by_id)]
+    end)
+  end
+
+  # The messages from a contract to the methods that handle it.
+  defp handled(use, contract, ids, by_id) do
+    Enum.flat_map(use.calls, fn call ->
+      arrow = if MapSet.member?(use.synchronous, call.method.id), do: "->>", else: "-)"
+      messages([call], contract.id, ids, by_id, arrow)
     end)
   end
 

@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequence diagrams: a message to a listener whose `listens` link has
+  `synchronous: true` (such as a Spring event listener) is a synchronous
+  arrow, and so is the message to its channel.
+
 - `SdmUml.Layout` breaks text too wide for its box into lines instead of
   shortening it with "…": the box grows in height. A line breaks at the
   last good place that keeps at least half of it (after `.`, `$`, `#`,

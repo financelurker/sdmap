@@ -404,6 +404,19 @@ defmodule SdmUml.SequenceTest do
            ]
   end
 
+  test "a synchronous listener gets a synchronous message, and so does its channel" do
+    {elements, links} = across()
+
+    links =
+      for l <- links do
+        if l.type == "listens", do: %{l | attributes: %{"synchronous" => true}}, else: l
+      end
+
+    [d | _] = SdmUml.sequences(elements, links, 5)
+    assert "p1->>p3: orders" in messages(d.text)
+    assert "p3->>p4: on#40;#41;" in messages(d.text)
+  end
+
   test "listeners are entry points" do
     {elements, links} = across()
 

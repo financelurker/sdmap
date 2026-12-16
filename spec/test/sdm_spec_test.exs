@@ -185,6 +185,28 @@ defmodule SdmSpecTest do
       assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
     end
 
+    test "check when a listens link runs" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      errors = fn attributes ->
+        link = %{calls | "type" => "listens", "attributes" => attributes}
+
+        case SdmSpec.validate(:map, %{map | "links" => [link | rest]}) do
+          :ok -> []
+          {:error, errors} -> for {"/links/0/attributes/" <> path, _} <- errors, do: path
+        end
+      end
+
+      valid = %{"synchronous" => true, "phase" => "after_commit", "condition" => "#e.big"}
+      assert "synchronous" not in errors.(valid)
+      assert "phase" not in errors.(valid)
+      assert "condition" not in errors.(valid)
+      assert "synchronous" in errors.(%{"synchronous" => false})
+      assert "phase" in errors.(%{"phase" => "After Commit"})
+      assert "condition" in errors.(%{"condition" => ""})
+    end
+
     test "check overrides and implements links" do
       map = example(:map)
       [calls | rest] = map["links"]

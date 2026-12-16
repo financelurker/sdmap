@@ -68,7 +68,25 @@ defmodule SdmJavaArchive.ClassFile do
           sequence: [sequence_entry()],
           lambdas: [lambda()],
           control_flow: map() | nil,
-          property: {:read | :write, String.t()} | nil
+          property: {:read | :write, String.t()} | nil,
+          arguments: [argument()]
+        }
+
+  @typedoc """
+  The type of the last argument of a call of a method that `parse/2` was
+  asked for (option `arguments`), as far as the bytecode before the call
+  shows it: `{:exact, class}` for an object just created (`new X(...)`),
+  `{:declared, class}` for the declared type of what is passed (the return
+  type of a call, the type of a field, of a cast, of a local variable or a
+  parameter), or `nil`. The instructions are read in order, without
+  following jumps, so it is a heuristic. `occurrence` counts the calls of
+  the same method before this one in the method (from 0), as in
+  `call_site/0`.
+  """
+  @type argument :: %{
+          call: {String.t(), String.t(), String.t()},
+          occurrence: non_neg_integer(),
+          type: {:exact | :declared, String.t()} | nil
         }
 
   @typedoc """
@@ -182,13 +200,23 @@ defmodule SdmJavaArchive.ClassFile do
   With the option `control_flow: true`, each method with code gets its
   `control_flow`, the graph `SdmJavaArchive.ControlFlow` builds; otherwise
   it is `nil`.
+
+  The option `arguments` names methods as class and method name, such as
+  `[{"org.springframework.context.ApplicationEventPublisher",
+  "publishEvent"}]`; each method with code gets, in `arguments`, the type
+  of the last argument of each call of them (see `t:argument/0`).
+  Without it, `arguments` is empty.
   """
   @spec parse(binary(), keyword()) :: {:ok, t()} | {:error, atom()}
   def parse(bytes, opts \\ [])
 
   def parse(<<0xCAFEBABE::32, _minor::16, major::16, count::16, rest::binary>>, opts) do
     {pool, rest} = constant_pool(rest, 1, count, %{})
-    {:ok, body(rest, pool, major, Keyword.get(opts, :control_flow, false))}
+
+    options =
+      {Keyword.get(opts, :control_flow, false), MapSet.new(Keyword.get(opts, :arguments, []))}
+
+    {:ok, body(rest, pool, major, options)}
   rescue
     # Structural mismatches in untrusted bytes surface as match errors.
     _ in [MatchError, CaseClauseError, FunctionClauseError, KeyError, ArgumentError] ->
@@ -398,7 +426,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   ## Class body
 
-  defp body(bin, pool, major, control_flow?) do
+  defp body(bin, pool, major, options) do
     <<access::16, this::16, super::16, icount::16, ifaces::binary-size(icount * 2), rest::binary>> =
       bin
 
@@ -413,7 +441,7 @@ defmodule SdmJavaArchive.ClassFile do
     interfaces = for <<i::16 <- ifaces>>, do: declared_class(pool, i)
 
     fields = Enum.map(fields, &field(&1, pool))
-    methods = Enum.map(methods, &method(&1, pool, bootstrap, name, control_flow?))
+    methods = Enum.map(methods, &method(&1, pool, bootstrap, name, options))
 
     %{
       name: name,
@@ -519,8 +547,14 @@ defmodule SdmJavaArchive.ClassFile do
     }
   end
 
-  defp method(m, pool, bootstrap, class, control_flow?) do
+  defp method(m, pool, bootstrap, class, {control_flow?, targets}) do
     access = flags(m.access, @method_flags)
+
+    arguments =
+      case Map.fetch(m.attrs, "Code") do
+        {:ok, code} -> arguments(code, pool, class, m.descriptor, "static" in access, targets)
+        :error -> []
+      end
 
     control_flow =
       case Map.fetch(m.attrs, "Code") do
@@ -554,7 +588,8 @@ defmodule SdmJavaArchive.ClassFile do
       sequence: sequence,
       lambdas: lambdas,
       control_flow: control_flow,
-      property: property
+      property: property,
+      arguments: arguments
     }
   end
 
@@ -882,6 +917,192 @@ defmodule SdmJavaArchive.ClassFile do
     do: {calls, strings, [{:field, ref} | seq]}
 
   defp field(0xB4, _ref, acc), do: acc
+
+  ## Argument types
+
+  # The types of the last arguments of calls of `targets` in the Code
+  # attribute (see `t:argument/0`). One pass over the instructions holds
+  # the type that the previous instruction pushed (`top`) and the types
+  # stored in local variables; jumps are not followed.
+  defp arguments(code, pool, class, descriptor, static?, targets) do
+    if MapSet.size(targets) == 0,
+      do: [],
+      else: scan_arguments(code, pool, class, descriptor, static?, targets)
+  end
+
+  defp scan_arguments(
+         <<_stack::16, _locals::16, len::32, code::binary-size(len), n::16,
+           _table::binary-size(n * 8), acount::16, rest::binary>>,
+         pool,
+         class,
+         descriptor,
+         static?,
+         targets
+       ) do
+    {attrs, _} = attributes(rest, acount, pool, [])
+
+    ctx = %{
+      pool: pool,
+      targets: targets,
+      params: parameter_slots(class, descriptor, static?),
+      variables: local_variables(Map.get(attrs, "LocalVariableTable"), pool)
+    }
+
+    state = %{top: nil, locals: %{}, seen: %{}, found: []}
+    argument_scan(code, 0, ctx, state).found |> Enum.reverse()
+  end
+
+  defp scan_arguments(_code, _pool, _class, _descriptor, _static?, _targets),
+    do: fail(:invalid_bytecode)
+
+  # The declared types of the parameters by slot (`this` in slot 0 of an
+  # instance method); `long` and `double` take two slots.
+  defp parameter_slots(class, descriptor, static?) do
+    first = if static?, do: %{}, else: %{0 => {:declared, class}}
+    start = if static?, do: 0, else: 1
+
+    descriptor
+    |> parameter_descriptors()
+    |> Enum.reduce({first, start}, fn d, {acc, slot} ->
+      size = if d in ["J", "D"], do: 2, else: 1
+      {put_reference(acc, slot, reference_type(d)), slot + size}
+    end)
+    |> elem(0)
+  end
+
+  defp put_reference(acc, _slot, nil), do: acc
+  defp put_reference(acc, slot, type), do: Map.put(acc, slot, {:declared, type})
+
+  defp parameter_descriptors("(" <> rest), do: parameter_descriptors(rest, [])
+  defp parameter_descriptors(_), do: []
+
+  defp parameter_descriptors(")" <> _, acc), do: Enum.reverse(acc)
+
+  defp parameter_descriptors(rest, acc) do
+    case one_descriptor(rest) do
+      {d, rest} -> parameter_descriptors(rest, [d | acc])
+      nil -> Enum.reverse(acc)
+    end
+  end
+
+  defp one_descriptor("[" <> rest) do
+    case one_descriptor(rest) do
+      {d, rest} -> {"[" <> d, rest}
+      nil -> nil
+    end
+  end
+
+  defp one_descriptor("L" <> rest) do
+    case String.split(rest, ";", parts: 2) do
+      [name, rest] -> {"L" <> name <> ";", rest}
+      _ -> nil
+    end
+  end
+
+  defp one_descriptor(<<c, rest::binary>>) when c in ~c"BCDFIJSZ", do: {<<c>>, rest}
+  defp one_descriptor(_), do: nil
+
+  # The class of a reference type descriptor (an array: its element
+  # class), or nil for primitives and arrays of primitives.
+  defp reference_type("L" <> _ = d), do: d |> Descriptor.classes() |> List.first()
+  defp reference_type("[" <> _ = d), do: d |> Descriptor.classes() |> List.first()
+  defp reference_type(_), do: nil
+
+  defp return_type(descriptor) do
+    case String.split(descriptor, ")", parts: 2) do
+      [_, "L" <> _ = d] -> reference_type(d)
+      _ -> nil
+    end
+  end
+
+  defp argument_scan(<<>>, _pc, _ctx, state), do: state
+
+  defp argument_scan(<<op, _::binary>> = here, pc, ctx, state) do
+    len = instruction_length(op, here, pc)
+    if len > byte_size(here), do: fail(:invalid_bytecode)
+    state = argument_step(here, pc, ctx, state)
+    argument_scan(skip(here, len), pc + len, ctx, state)
+  end
+
+  defp argument_step(here, pc, ctx, state) do
+    case variable(here) do
+      {:load, slot} -> push(state, load(ctx, state, slot, pc))
+      {:store, slot} -> store(state, slot)
+      nil -> value_step(here, ctx, state)
+    end
+  end
+
+  # Loads and stores of references (aload, astore), also wide.
+  defp variable(<<op, _::binary>>) when op in 0x2A..0x2D, do: {:load, op - 0x2A}
+  defp variable(<<0x19, i, _::binary>>), do: {:load, i}
+  defp variable(<<0xC4, 0x19, i::16, _::binary>>), do: {:load, i}
+  defp variable(<<op, _::binary>>) when op in 0x4B..0x4E, do: {:store, op - 0x4B}
+  defp variable(<<0x3A, i, _::binary>>), do: {:store, i}
+  defp variable(<<0xC4, 0x3A, i::16, _::binary>>), do: {:store, i}
+  defp variable(_here), do: nil
+
+  defp value_step(here, ctx, state) do
+    case here do
+      <<0x59, _::binary>> ->
+        state
+
+      <<0xC0, i::16, _::binary>> ->
+        push(state, declared(Descriptor.class_name(class_ref(ctx.pool, i))))
+
+      <<op, i::16, _::binary>> when op in [0xB2, 0xB4] ->
+        push(state, field_type(ctx.pool, i))
+
+      <<op, i::16, _::binary>> when op in 0xB6..0xB9 ->
+        invoke(ctx, state, member_ref(ctx.pool, i))
+
+      _ ->
+        push(state, nil)
+    end
+  end
+
+  defp push(state, type), do: %{state | top: type}
+
+  defp store(state, slot) do
+    locals =
+      if state.top == nil,
+        do: Map.delete(state.locals, slot),
+        else: Map.put(state.locals, slot, state.top)
+
+    %{state | top: nil, locals: locals}
+  end
+
+  # A variable: the type last stored in it, else its declared type in the
+  # LocalVariableTable, else the parameter's.
+  defp load(ctx, state, slot, pc) do
+    state.locals[slot] || variable_type(ctx.variables, slot, pc) || ctx.params[slot]
+  end
+
+  defp variable_type(variables, slot, pc) do
+    Enum.find_value(variables, fn {start, length, _name, type, s} ->
+      if s == slot and pc >= start and pc < start + length, do: declared(reference_type(type))
+    end)
+  end
+
+  defp declared(nil), do: nil
+  defp declared(class), do: {:declared, class}
+
+  defp field_type(pool, i) do
+    {_class, _name, descriptor} = member_ref(pool, i)
+    declared(reference_type(descriptor))
+  end
+
+  defp invoke(ctx, state, {class, name, descriptor} = call) do
+    n = Map.get(state.seen, call, 0)
+    state = %{state | seen: Map.put(state.seen, call, n + 1)}
+
+    state =
+      if MapSet.member?(ctx.targets, {class, name}),
+        do: %{state | found: [%{call: call, occurrence: n, type: state.top} | state.found]},
+        else: state
+
+    top = if name == "<init>", do: {:exact, class}, else: declared(return_type(descriptor))
+    push(state, top)
+  end
 
   ## Control flow
 

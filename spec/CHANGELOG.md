@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+
+
 - Visibility levels: the configuration has no `visibility` (levels and
   default), no `visibility` per source and no `max_visibility` per output,
   and an element of a map has no `visibility`. Every output shows every
@@ -46,6 +48,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error, and writes strings without special characters as they are.
 
 ### Added
+
+- The technology `spring_event` (concept `message`, contract type
+  `channel`): Spring application events. The namespace is the application
+  (as for `sql`), the address the event class; a listener listens on the
+  channel of its event type and of every subtype the map knows.
+
+- `listens` link attributes that say when a listener runs:
+  `synchronous: true` (in the sender's thread, before sending returns),
+  `phase` (such as `after_commit`) and `condition` (as written, not
+  evaluated).
 
 - The `implements` link attribute `lambda: true`: the method that a lambda
   or method reference calls implements the interface method, although name

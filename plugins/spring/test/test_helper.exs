@@ -23,6 +23,15 @@ defmodule SdmSpring.TestHelper do
   @doc "What the jar analyzer finds in the shop app."
   def shop_elements, do: golden_elements(@shop_golden)
 
+  @events Path.expand("../../jar/test/fixtures/events-app/events-app.jar", __DIR__)
+  @events_golden Path.expand("../../jar/test/golden/events-app.jsonl", __DIR__)
+
+  @doc "The events app: Spring application events, published and listened to."
+  def events, do: File.read!(@events)
+
+  @doc "What the jar analyzer finds in the events app."
+  def events_elements, do: golden_elements(@events_golden)
+
   @contracts ~w(operation channel dataset trigger)
 
   @doc "How tests name an element: a contract by its name, any other element by its key."

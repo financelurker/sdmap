@@ -215,6 +215,7 @@ the attributes naming files give the full path inside the artifact.
 | `resource_file` | the file's path, as for `template` | `path`, `size`, `sha256`, `media_type` |
 | `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class |
 | `channel` (technology `kafka`, `amqp` or `jms`) | see [contract keys](#contract-elements) | `contract`; `kafka`: `topic`; `amqp`: `queue`; `jms`: `destination` (as written in the code; a `${…}` placeholder stays as text) |
+| `channel` (technology `spring_event`) | see [contract keys](#contract-elements) | `contract`; `spring_event`: `class` |
 
 The `spring` analyzer also adds the layer `spring` and the attribute
 `spring` to Java elements found by the `jar` analyzer: on classes
@@ -361,9 +362,21 @@ method's [`control_flow`](#control-flow), they place the use among the
 method's steps, so that a reader can tell under which conditions it
 happens. The `spring` analyzer sets it for the requests and messages it
 finds at calls in the bytecode (`RestTemplate`, `RestClient`, `WebClient`,
-`KafkaTemplate`), from the `call` node of the control flow; a use that is
+`KafkaTemplate`, `ApplicationEventPublisher`), from the `call` node of the control flow; a use that is
 not made at a call of the method (an HTTP interface method, a reply by
 `@SendTo`) or whose method has no control flow has none.
+
+A `listens` link may carry attributes that say when the listener runs:
+
+- `synchronous: true`: the listener runs in the thread of the sender,
+  before sending returns, such as a Spring `@EventListener` without
+  `@Async`. Without it, the message is delivered later, as with a message
+  broker.
+- `phase`: the step of the sender's transaction after which the listener
+  runs, as the framework names it in lower case, such as `after_commit`
+  (`@TransactionalEventListener`).
+- `condition`: the condition under which the listener runs, as written in
+  the code (such as a SpEL expression); it is not evaluated.
 
 A `calls` link may carry the attribute `order`, an integer: the rank of the
 call among the `calls` links from the same method, by the first place in
