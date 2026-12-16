@@ -1049,6 +1049,55 @@ test.describe("messages", () => {
     expect(await texts(page, box + " > text.act-effect-text")).toEqual(expect.arrayContaining(["Invoice", "Receipt"]));
     expect(errors).toEqual([]);
   });
+
+  test("zooms into the structure of a message in its envelope", async ({ page }) => {
+    const errors = await open(page, "messages");
+    expect(await flyTo(page, await numberOf(page, "BillingServer", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> g.activity > text.act-title:text-is(\"act handle()\")) > g.activity";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.act-frame");
+    // Deep inside, the page draws on a second SVG (see camera in uml.js),
+    // so the structure is looked for on the whole page.
+    const fields = () => texts(page, "text.act-struct-field > tspan.act-struct-name");
+    // From afar, the fields of the Invoice are in its envelope, too small
+    // to read: grey bars.
+    expect(await page.locator(box + " > rect.act-struct-body").count()).toBe(2);
+    expect(await page.locator(box + " > rect.act-struct-bar").count()).toBeGreaterThan(0);
+    await shot(page, "messages", "structure-1-frame");
+    // Closer, in the envelope: the first level reads, the nested types are
+    // boxes below their fields.
+    await zoomToNode(page, box + " > rect.act-struct-body");
+    await shot(page, "messages", "structure-2-envelope");
+    expect(await fields()).toEqual(expect.arrayContaining(["id: ", "customer: ", "lines: ", "total: ", "status: ", "issued_at: "]));
+    expect(await texts(page, "text.act-struct-field > tspan.act-struct-type.ref")).toEqual(expect.arrayContaining(["Customer", "Line", "Money", "Status"]));
+    expect(await texts(page, "text.act-struct-field > tspan.act-struct-type:not(.ref)")).toContain("google.protobuf.Timestamp");
+    // Into the Customer: its fields read, the Address is the next box.
+    await zoomToNode(page, "rect.act-struct-box:not(.kind-enum)");
+    await shot(page, "messages", "structure-3-customer");
+    expect(await fields()).toEqual(expect.arrayContaining(["name: ", "address: "]));
+    // Into the Address, the third level.
+    const address = await page.evaluate(() => {
+      const rects = Array.from(document.querySelectorAll("rect.act-struct-box")).filter((r) => r.getBoundingClientRect().width > 0);
+      rects.sort((x, y) => x.getBoundingClientRect().width - y.getBoundingClientRect().width);
+      rects[0].classList.add("smallest");
+      return rects.length;
+    });
+    expect(address).toBeGreaterThan(1);
+    await zoomToNode(page, "rect.act-struct-box.smallest");
+    await shot(page, "messages", "structure-4-address");
+    expect(await fields()).toEqual(expect.arrayContaining(["street: ", "city: ", "country: "]));
+    await expectClean(page, "structure of Invoice");
+    // The Receipt refers to itself: named once, with ↻, not opened again.
+    const receipt = await page.evaluate(() => {
+      const files = SDM_UML.activityFiles(), out = [];
+      Object.keys(files).sort().forEach((f) => files[f].forEach((m) => {
+        SDM_UML.activityLayout(f, m).borders.forEach((b) => { if (b.text.effect && b.text.effect[0] === "Receipt") out.push(b.h); });
+      }));
+      return out;
+    });
+    expect(receipt.length).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("long names", () => {

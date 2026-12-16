@@ -16,7 +16,8 @@ defmodule SdmWebmap.Uml do
       shown, loaded when the search or a link is first used
     * `uml/f/<box>.js`: the activities of the behaviours of a bean and of
       the helpers they reach (see `SdmWebmap.Activity`), loaded when the
-      page draws one of them
+      page draws one of them, with the structures of the messages they name
+      (see `SdmWebmap.Activity.structures/2`), if any
 
   A box with levels (such as a Spring bean, see `SdmUml.Layout.Box`)
   lists them under `levels`, and each level has a `d/<level>.js` of its
@@ -223,14 +224,17 @@ defmodule SdmWebmap.Uml do
          script("diagram", [hashes[box.id], diagram(box, ctx)])}
       end
 
+    data_types = Activity.data_types(Map.values(ctx.by_id))
+
     flow_files =
       for {id, activities} <- flows do
-        {"#{others.base}f/#{hashes[id]}.js", script("flows", [hashes[id], activities])}
+        {"#{others.base}f/#{hashes[id]}.js",
+         script("flows", flows_args(hashes[id], activities, data_types))}
       end
 
     class_files =
       for {"c-" <> hash = file, activities} <- classes do
-        {"#{others.base}c/#{hash}.js", script("flows", [file, activities])}
+        {"#{others.base}c/#{hash}.js", script("flows", flows_args(file, activities, data_types))}
       end
 
     search = search(by_id, numbers, locations, level_places(boxes, hashes))
@@ -240,6 +244,29 @@ defmodule SdmWebmap.Uml do
       {"#{others.base}search.js", script("search", [search])}
     ] ++ Enum.sort(diagrams ++ flow_files ++ class_files)
   end
+
+  # The arguments of a file of activities: its name, the activities, and
+  # the structures of the messages their effects name (see
+  # `SdmWebmap.Activity.structures/2`), if there are any.
+  defp flows_args(name, activities, data_types) do
+    case Activity.structures(structure_keys(activities, MapSet.new()), data_types) do
+      empty when empty == %{} -> [name, activities]
+      structures -> [name, activities, structures]
+    end
+  end
+
+  # The keys of the structures that effects in the activities name: the
+  # sixth field of an effect of shape `message`.
+  defp structure_keys([_name, _tech, "message", dir, deep, key], acc)
+       when dir in ["in", "out"] and deep in [0, 1] and is_binary(key),
+       do: MapSet.put(acc, key)
+
+  defp structure_keys(list, acc) when is_list(list), do: Enum.reduce(list, acc, &structure_keys/2)
+
+  defp structure_keys(map, acc) when is_map(map),
+    do: map |> Map.values() |> Enum.reduce(acc, &structure_keys/2)
+
+  defp structure_keys(_other, acc), do: acc
 
   # The activities of the behaviours of each bean (see `SdmWebmap.Activity`),
   # by the bean's box: for an operation its method's, for an entry those of
