@@ -371,6 +371,7 @@
 {"attributes":{},"from":"97c48a29e4f38dc8cc536bb192a086438482ba7c4c48d01bb6e4ce5342042d09","to":"7ac0122e598d947b1e35deced04d17045fa484ebcb45da66e589cc4b312fa131","type":"exposes"}
 {"attributes":{"order":0},"from":"99ed42a73c82bd79dabe9997d49b3b864f4cdbbf55d37df2dafb126cedf1050e","to":"a3c3bd28dfc620b944fa28bafe92ab69290309bf4862441553c60915257a9b5a","type":"calls"}
 {"attributes":{},"from":"9a502096e4606ce1df3f20870c810bd43300186523c6a8c413e8c66a45e34aa5","to":"f41518239eb02bedf526ec7a67c2b0e4f7c1d00499bd1f1fb3937e229af680f7","type":"exposes"}
+{"attributes":{"fields":[{"from":"name","to":"name"}],"methods":["org.sdm.grpc.greeter.HelloRequest$Builder#build()Lorg/sdm/grpc/greeter/HelloRequest;"]},"from":"9e2dfbb0ea2f366ba40ef350a411d09fca2c3a6da0156d9d2aebf794e129f982","to":"ca349358c1397ba7878a8b063af3eeb38b334bb768120dfb8d6fdd01084212b8","type":"copies"}
 {"attributes":{},"from":"9e2dfbb0ea2f366ba40ef350a411d09fca2c3a6da0156d9d2aebf794e129f982","to":"04d824ca3a22c7e390a2557f9390e412fe7127099adb08669b9f4103d79c5f9d","type":"references"}
 {"attributes":{},"from":"9e2dfbb0ea2f366ba40ef350a411d09fca2c3a6da0156d9d2aebf794e129f982","to":"ca349358c1397ba7878a8b063af3eeb38b334bb768120dfb8d6fdd01084212b8","type":"references"}
 {"attributes":{},"from":"a13bda8e6bdb861e176a551e9a6b759cc2dee01ec745b4f25dce52e4a99e552c","to":"fce16589a71de3f6f93b37de0562d437f42186a374b99b41cfcc313468fa8699","type":"references"}

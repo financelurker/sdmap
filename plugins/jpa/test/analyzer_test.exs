@@ -60,6 +60,20 @@ defmodule SdmJpa.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  test "names the column of each mapped field on the maps link" do
+    input = with_flyway()
+    c = analyze(input)
+    names = Map.new(input.elements, &{&1.id, &1.name})
+    link = Enum.find(c.links, &(&1.type == "maps" and names[&1.from] == "PurchaseOrder"))
+
+    # `customer` has `@Column(name = "customer_name")`.
+    assert link.attributes["fields"] == [
+             %{"field" => "customer", "column" => "customer_name"},
+             %{"field" => "id", "column" => "id"},
+             %{"field" => "status", "column" => "status"}
+           ]
+  end
+
   test "applies to an artifact with an entity" do
     assert Analyzer.applies?(input())
     refute Analyzer.applies?(%{elements: Enum.reject(shop_elements(), &(&1.type == "class"))})

@@ -185,6 +185,44 @@ defmodule SdmSpecTest do
       assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
     end
 
+    test "check the field pairs of maps and copies links" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      errors = fn type, attributes ->
+        link = %{calls | "type" => type, "attributes" => attributes}
+
+        case SdmSpec.validate(:map, %{map | "links" => [link | rest]}) do
+          :ok -> []
+          {:error, errors} -> for {"/links/0/attributes" <> _ = path, m} <- errors, do: {path, m}
+        end
+      end
+
+      column = fn field, column -> %{"field" => field, "column" => column} end
+
+      assert errors.("maps", %{"fields" => [column.("id", "id"), column.("name", "full_name")]}) ==
+               []
+
+      assert [{"/links/0/attributes/fields", "must be sorted"}] =
+               errors.("maps", %{"fields" => [column.("name", "name"), column.("id", "id")]})
+
+      assert [_ | _] = errors.("maps", %{"fields" => [%{"field" => "id"}]})
+
+      copy = %{"from" => "created", "to" => "created", "via" => "java.lang.String#valueOf()"}
+      plain = %{"from" => "id", "to" => "id"}
+
+      assert errors.("copies", %{"fields" => [copy, plain], "methods" => ["a.M#m()V"]}) == []
+
+      assert [{"/links/0/attributes/fields", "must be sorted"}] =
+               errors.("copies", %{"fields" => [plain, copy]})
+
+      assert [{"/links/0/attributes/methods", "must be sorted"}] =
+               errors.("copies", %{"fields" => [plain], "methods" => ["b.M#m()V", "a.M#m()V"]})
+
+      assert [_ | _] = errors.("copies", %{})
+      assert [_ | _] = errors.("copies", %{"fields" => [plain, plain]})
+    end
+
     test "check when a listens link runs" do
       map = example(:map)
       [calls | rest] = map["links"]

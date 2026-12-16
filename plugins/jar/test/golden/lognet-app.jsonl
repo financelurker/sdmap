@@ -322,6 +322,7 @@
 {"attributes":{"order":0},"from":"97c48a29e4f38dc8cc536bb192a086438482ba7c4c48d01bb6e4ce5342042d09","to":"775da1cfb184588e44715796c433df3faefc15e064dbd85118b1d392baddb74a","type":"calls"}
 {"attributes":{},"from":"97c48a29e4f38dc8cc536bb192a086438482ba7c4c48d01bb6e4ce5342042d09","to":"2f89e7605e718fd552389e6a4a973797d67aff1f221f6aa26fe03de563a5b3d9","type":"exposes"}
 {"attributes":{"order":0},"from":"99ed42a73c82bd79dabe9997d49b3b864f4cdbbf55d37df2dafb126cedf1050e","to":"a3c3bd28dfc620b944fa28bafe92ab69290309bf4862441553c60915257a9b5a","type":"calls"}
+{"attributes":{"fields":[{"from":"name","to":"name"}],"methods":["org.sdm.grpc.greeter.HelloRequest$Builder#build()Lorg/sdm/grpc/greeter/HelloRequest;"]},"from":"9e2dfbb0ea2f366ba40ef350a411d09fca2c3a6da0156d9d2aebf794e129f982","to":"ca349358c1397ba7878a8b063af3eeb38b334bb768120dfb8d6fdd01084212b8","type":"copies"}
 {"attributes":{},"from":"9e2dfbb0ea2f366ba40ef350a411d09fca2c3a6da0156d9d2aebf794e129f982","to":"04d824ca3a22c7e390a2557f9390e412fe7127099adb08669b9f4103d79c5f9d","type":"references"}
 {"attributes":{},"from":"9e2dfbb0ea2f366ba40ef350a411d09fca2c3a6da0156d9d2aebf794e129f982","to":"ca349358c1397ba7878a8b063af3eeb38b334bb768120dfb8d6fdd01084212b8","type":"references"}
 {"attributes":{},"from":"a432b19f07cc6a8baed57ee7fd40f7a2288875de191e08b62cba8c5c20e0a87b","to":"c1e98da65f0d405a80ee1c4a6c3a37c8be45952fdcfc46503c3cd2794471ce7c","type":"exposes"}

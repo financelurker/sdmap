@@ -49,6 +49,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Link type `copies`: a `class` → `class` that code copies field values
+  into, with the required attribute `fields` (pairs of `from` and `to`
+  fields, and `via`, the method that converts the value, if any; sorted)
+  and `methods` (the methods that copy them; sorted). The schema checks
+  the attributes, the validator that the link leads from a class to a
+  class and that both lists are sorted.
+- `maps` links may carry the attribute `fields`: each mapped field of the
+  class and its column, as `field` and `column`, sorted.
 - `SdmSpec.Contract.category/1`: the category of a concept for readers
   that group contracts coarser than by concept: `data`, `control` (call,
   message, trigger) or `configuration`. The data model does not change.

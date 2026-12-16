@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Copies` and the option `copies: true` of
+  `SdmJavaArchive.ClassFile.parse/2`: each method gets the values its code
+  copies from one object into another (`copies`: from a getter call or
+  field read, through at most one conversion, to a setter call, field
+  write or constructor argument) and the parameters it stores in fields
+  of its class (`parameter_fields`). The scan is conservative: any
+  instruction it does not model forgets what it knows.
 - `SdmJavaArchive.ClassFile`: each method's `classes` lists the class
   constants (`X.class`) it loads, in code order, without repeats.
 

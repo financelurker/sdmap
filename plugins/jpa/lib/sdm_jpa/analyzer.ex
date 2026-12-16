@@ -27,7 +27,9 @@ defmodule SdmJpa.Analyzer do
   For each entity:
 
     * a `maps` link from the class to the table (`dataset`, technology
-      `sql`, in the namespace of the application, `SdmSql.namespace/1`)
+      `sql`, in the namespace of the application, `SdmSql.namespace/1`),
+      with the attribute `fields`: each mapped field and its column (for
+      a to-one relation, its join column), sorted by field
     * if no earlier analyzer (such as `flyway`) found the table, a new
       `dataset` with the columns, primary key and referenced tables the
       entities declare, and the attribute `jpa` with its `entities`
@@ -146,7 +148,8 @@ defmodule SdmJpa.Analyzer do
             Link.new(
               "maps",
               m.class.id,
-              Element.new("dataset", artifact.source, Contract.key("sql", ns, m.address)).id
+              Element.new("dataset", artifact.source, Contract.key("sql", ns, m.address)).id,
+              compact(%{"fields" => m.field_columns})
             )
         ),
       enrichments:
@@ -244,6 +247,7 @@ defmodule SdmJpa.Analyzer do
     name = Naming.apply(strategy, value(table, "name") || entity_name)
     schema = with s when is_binary(s) <- value(table, "schema"), do: Naming.apply(strategy, s)
     fields = mapped_fields(class)
+    columns = Enum.map(fields, &column(&1, entities, strategy))
 
     %{
       class: class,
@@ -251,7 +255,10 @@ defmodule SdmJpa.Analyzer do
       name: name,
       schema: schema,
       address: SdmSql.Schema.key(List.wrap(schema) ++ [name]),
-      columns: Enum.map(fields, &column(&1, entities, strategy)),
+      columns: columns,
+      field_columns:
+        Enum.zip_with(fields, columns, &%{"field" => &1["name"], "column" => &2["name"]})
+        |> Enum.sort_by(&{&1["field"], &1["column"]}),
       primary_key:
         for(f <- fields, annotation(f["annotations"], "Id"), do: column_name(f, strategy)),
       references:

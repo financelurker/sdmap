@@ -35,8 +35,14 @@ defmodule SdmJar.Analyzer do
       default) and `overrides` links to the nearest methods with code it
       overrides, each with `via` where a class implements an interface
       method with a method it inherits (see
-      `SdmJavaArchive.Hierarchy.overrides/1`); and `references` links
-      between its own classes
+      `SdmJavaArchive.Hierarchy.overrides/1`); `references` links
+      between its own classes; and `copies` links from an own class to
+      another one that code copies its field values into (see
+      `SdmJavaArchive.Copies`), with the pairs of fields (`fields`: `from`,
+      `to` and the converting method `via`, if any) and the methods that
+      copy them (`methods`); getters and setters count where they are plain
+      accessors (`property`), constructors where they store the parameter
+      in a field
     * its public API, as the technology `java` of the specification defines
       it: an `operation` for each `public` or `protected` method and
       constructor of a public class, with an `exposes` link from the
@@ -527,7 +533,7 @@ defmodule SdmJar.Analyzer do
 
   defp parse_class(bytes, entry, control_flow?) do
     with {:ok, content} <- Zip.read(bytes, entry),
-         do: ClassFile.parse(content, control_flow: control_flow?)
+         do: ClassFile.parse(content, control_flow: control_flow?, copies: true)
   end
 
   defp package_of(class_name) do
@@ -612,9 +618,103 @@ defmodule SdmJar.Analyzer do
           target != nil,
           do: Link.new("references", class_elements[class.name].id, target.id)
 
+    copies = copies_links(classes, hierarchy, class_elements)
+
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
-    {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references), warnings}
+    {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings}
   end
+
+  # A `copies` link from each own class to each other own class that code
+  # copies field values into (see `SdmJavaArchive.Copies`), with the pairs
+  # of fields and the methods that copy them. A getter or setter counts
+  # only if it is a plain accessor (`property`), a constructor argument only
+  # if the constructor stores the parameter in a field as it is.
+  defp copies_links(classes, hierarchy, class_elements) do
+    by_name = Map.new(classes, &{&1.name, &1})
+
+    methods =
+      for class <- classes, method <- class.methods, into: %{} do
+        {{class.name, method.name, method.descriptor}, method}
+      end
+
+    known = %{hierarchy: hierarchy, by_name: by_name, methods: methods}
+
+    for class <- classes,
+        method <- class.methods,
+        copy <- method.copies,
+        {:ok, {from_class, from_field}} <- [copy_end(copy.from, :read, known)],
+        {:ok, {to_class, to_field}} <- [copy_end(copy.to, :write, known)],
+        from_class != to_class,
+        from = class_elements[from_class],
+        to = class_elements[to_class],
+        from != nil and to != nil do
+      {{from.id, to.id}, field_pair(from_field, to_field, copy.via),
+       method_key({class.name, method.name, method.descriptor})}
+    end
+    |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
+    |> Enum.sort()
+    |> Enum.map(fn {{from, to}, entries} ->
+      fields = entries |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort_by(&pair_key/1)
+      methods = entries |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
+      Link.new("copies", from, to, %{"fields" => fields, "methods" => methods})
+    end)
+  end
+
+  # The class and field at one end of a copy.
+  defp copy_end({:call, ref}, access, known) do
+    with {:ok, {class, _, _} = target} <- Hierarchy.resolve(known.hierarchy, ref),
+         %{property: {^access, field}} <- known.methods[target],
+         do: {:ok, {class, field}},
+         else: (_ -> :error)
+  end
+
+  defp copy_end({:field, {class, name, _descriptor}}, _access, known),
+    do: field_owner(known.by_name, class, name, 0)
+
+  defp copy_end({:argument, constructor, index}, :write, known) do
+    with {class, _, _} <- constructor,
+         %{parameter_fields: fields} <- known.methods[constructor],
+         {^index, field} <- List.keyfind(fields, index, 0),
+         do: {:ok, {class, field}},
+         else: (_ -> :error)
+  end
+
+  # The own class that declares a field, from the class the bytecode names
+  # up through its super classes.
+  defp field_owner(_by_name, _class, _name, depth) when depth > 64, do: :error
+
+  defp field_owner(by_name, class, name, depth) do
+    case by_name[class] do
+      nil ->
+        :error
+
+      c ->
+        if Enum.any?(c.fields, &(&1.name == name and "static" not in &1.access)),
+          do: {:ok, {class, name}},
+          else: field_owner(by_name, c.super, name, depth + 1)
+    end
+  end
+
+  @boxes ~w(Boolean Byte Character Short Integer Long Float Double)
+         |> Enum.map(&("java.lang." <> &1))
+
+  defp field_pair(from, to, via) do
+    pair = %{"from" => from, "to" => to}
+
+    case via do
+      nil ->
+        pair
+
+      {class, name, _} = call ->
+        if boxing?(class, name), do: pair, else: Map.put(pair, "via", method_key(call))
+    end
+  end
+
+  # Boxing and unboxing, which javac adds where a primitive meets its box.
+  defp boxing?(class, name),
+    do: class in @boxes and (name == "valueOf" or String.ends_with?(name, "Value"))
+
+  defp pair_key(pair), do: {pair["from"], pair["to"], pair["via"] || ""}
 
   # An `implements` link with `lambda: true` from the method that each
   # lambda or method reference calls to the interface method it
