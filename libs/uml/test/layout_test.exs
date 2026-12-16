@@ -19,6 +19,8 @@ defmodule SdmUml.LayoutTest do
   @cw Layout.char_width()
   @lh Layout.line_height()
   @margin Layout.margin()
+  # Packed diagrams (see `SdmUml.Node`) have a smaller margin: no edges.
+  @min_margin 60
 
   ## Golden file
 
@@ -263,7 +265,8 @@ defmodule SdmUml.LayoutTest do
     for b <- boxes do
       {x, y, bw, bh} = outer(b)
 
-      assert x >= @margin and y >= @margin and x + bw <= w - @margin and y + bh <= h - @margin,
+      assert x >= @min_margin and y >= @min_margin and x + bw <= w - @min_margin and
+               y + bh <= h - @min_margin,
              "#{b.id} not inside the margin of its diagram"
     end
 
@@ -779,6 +782,83 @@ defmodule SdmUml.LayoutTest do
     %Layout{boxes: [box]} = Layout.layout([parent])
     assert length(box.paths) == length(edges)
     assert box.relations == []
+  end
+
+  test "packs a diagram of data types tightly, without routed edges or empty compartments" do
+    # One message of 40 fields among small ones, which use each other, as
+    # the code generated for gRPC messages does.
+    message = fn id, n ->
+      %Node{
+        id: id,
+        kind: :class,
+        name: id,
+        element: id,
+        stereotypes: ["message"],
+        attributes: for(i <- 1..n, do: %Member{name: "f#{i}", type: "string"})
+      }
+    end
+
+    children = [message.("Big", 40) | for(i <- 1..12, do: message.("M#{i}", rem(i, 3) + 1))]
+    edges = for i <- 2..12, do: %Edge{from: "M#{i}", to: "M#{i - 1}", kind: :dependency}
+
+    parent = %Node{
+      id: "messages",
+      kind: :package,
+      name: "gRPC messages",
+      children: children,
+      edges: edges,
+      packed: true
+    }
+
+    %Layout{boxes: [box]} = layout = Layout.layout([parent])
+    check_layout(layout)
+
+    assert box.paths == []
+    assert Enum.map(box.relations, &{&1.from, &1.to}) == Enum.map(edges, &{&1.from, &1.to})
+
+    # The first box at the top left; small boxes beside the big one; at
+    # least two fifths of the area is boxes, and the whole needs at most four
+    # fifths of the area of the same diagram unpacked.
+    at = Map.new(box.children, &{&1.id, &1})
+    assert {at["Big"].x, at["Big"].y} == {60, 60}
+    assert Enum.count(box.children, &(&1.y < at["Big"].y + at["Big"].h and &1.id != "Big")) >= 6
+    used = box.children |> Enum.map(&(&1.w * &1.h)) |> Enum.sum()
+    assert used * 5 >= box.inner.w * box.inner.h * 2
+
+    # No empty compartment of operations below the fields.
+    assert Enum.all?(box.children, &(length(&1.separators) == 1))
+    %Layout{boxes: [unpacked]} = Layout.layout([%{parent | packed: false}])
+    plain = Enum.find(unpacked.children, &(&1.id == "M1"))
+    assert length(plain.separators) == 2 and plain.h == at["M1"].h + Layout.padding()
+    assert box.inner.w * box.inner.h * 5 <= unpacked.inner.w * unpacked.inner.h * 4
+  end
+
+  property "packed boxes never overlap, keep their gap and hold every box" do
+    check all(
+            sizes <-
+              StreamData.list_of({StreamData.integer(10..700), StreamData.integer(10..1200)},
+                min_length: 1,
+                max_length: 80
+              ),
+            max_runs: 50
+          ) do
+      boxes = sizes |> Enum.with_index() |> Enum.map(fn {{w, h}, i} -> {i, w, h} end)
+      edges = for {{a, _, _}, {b, _, _}} <- Enum.zip(boxes, Enum.drop(boxes, 1)), do: {b, a}
+      result = Diagram.arrange(boxes, edges, 40, 104, pack: true)
+      assert result == Diagram.arrange(boxes, [], 40, 104, pack: true)
+      %{positions: positions, width: width, height: height, paths: []} = result
+      assert map_size(positions) == length(boxes)
+      rects = for {id, w, h} <- boxes, {x, y} = positions[id], do: {x, y, w, h}
+
+      for {x, y, w, h} <- rects,
+          do: assert(x >= 0 and y >= 0 and x + w <= width and y + h <= height)
+
+      for {a, i} <- Enum.with_index(rects), {b, j} <- Enum.with_index(rects), i < j do
+        {ax, ay, aw, ah} = a
+        {bx, by, bw, bh} = b
+        refute ax < bx + bw + 40 and bx < ax + aw + 40 and ay < by + bh + 40 and by < ay + ah + 40
+      end
+    end
   end
 
   ## Random diagrams

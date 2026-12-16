@@ -37,6 +37,14 @@ defmodule SdmUml.Layout.Diagram do
   order), about four thirds as wide as high, and no edge is routed (`grid: true`, `paths: []`); viewers show the edges of
   a selected box.
 
+  With `pack: true`, the boxes are packed as tightly as they fit, in the
+  given order, whatever their number and edges: each at the highest free
+  place below the boxes before it (left first if several are as high), so
+  that small boxes fill the room beside a high one. No edge is routed
+  (`grid: true`, `paths: []`). The width is the one of a few candidates
+  that needs the least area; among those that need at most a tenth more,
+  the one closest to four thirds as wide as high.
+
   Everything is integer arithmetic on the given order, so the result is a
   function of its input.
   """
@@ -70,15 +78,23 @@ defmodule SdmUml.Layout.Diagram do
   @doc """
   Places the boxes and routes the edges, with `gap` the horizontal space
   between boxes and `layer_gap` the vertical space between layers and rows.
-  `grid: true` allows the grid for many boxes (see above).
+  `grid: true` allows the grid for many boxes (see above). `pack: true`
+  packs the boxes (see above) with `gap` between them in both directions.
   Paths are in the order of `edges`, each from the source to the target.
   Edges must join two different boxes of the list.
   """
   @spec arrange([box()], [edge()], pos_integer(), pos_integer(), keyword()) :: result()
   def arrange(boxes, edges, gap, layer_gap, opts \\ []) do
-    if Keyword.get(opts, :grid, false) and length(boxes) > @grid_threshold and edges != [],
-      do: grid(boxes, edges, gap, layer_gap),
-      else: layered_and_rows(boxes, edges, gap, layer_gap)
+    cond do
+      Keyword.get(opts, :pack, false) and boxes != [] ->
+        pack(boxes, gap)
+
+      Keyword.get(opts, :grid, false) and length(boxes) > @grid_threshold and edges != [] ->
+        grid(boxes, edges, gap, layer_gap)
+
+      true ->
+        layered_and_rows(boxes, edges, gap, layer_gap)
+    end
   end
 
   defp layered_and_rows(boxes, edges, gap, layer_gap) do
@@ -122,6 +138,85 @@ defmodule SdmUml.Layout.Diagram do
 
     {placed, w, h} = packed(ordered, 0, {4, 3}, gap, row_gap)
     %{positions: Map.new(placed), paths: [], width: w, height: h, grid: true}
+  end
+
+  ## Packed boxes
+
+  # The skyline is the lower edge of the free room: segments {x, width,
+  # top}, left to right, together as wide as the diagram.
+  defp pack(boxes, gap) do
+    area = boxes |> Enum.map(fn {_, w, h} -> (w + gap) * (h + gap) end) |> Enum.sum()
+    widest = boxes |> Enum.map(fn {_, w, _} -> w end) |> Enum.max()
+
+    candidates =
+      [{1, 1}, {4, 3}, {3, 2}, {2, 1}, {5, 2}]
+      |> Enum.map(fn {n, d} -> max(widest, isqrt(div(area * n, d))) end)
+      |> Enum.uniq()
+      |> Enum.map(&skyline(boxes, &1, gap))
+
+    least = candidates |> Enum.map(fn {_, w, h} -> w * h end) |> Enum.min()
+
+    {placed, w, h} =
+      candidates
+      |> Enum.filter(fn {_, w, h} -> w * h * 10 <= least * 11 end)
+      |> Enum.min_by(fn {_, w, h} -> {abs(w * 3 - h * 4), w} end)
+
+    %{positions: Map.new(placed), paths: [], width: w, height: h, grid: true}
+  end
+
+  defp skyline(boxes, width, gap) do
+    {placed, _sky} =
+      Enum.reduce(boxes, {[], [{0, width, 0}]}, fn {id, w, h}, {acc, sky} ->
+        {y, x} =
+          sky |> Enum.map(fn {sx, _, _} -> {top(sky, sx, w + gap), sx} end) |> lowest(width, w)
+
+        {[{id, {x, y}} | acc], raise_sky(sky, x, min(width, x + w + gap), y + h + gap)}
+      end)
+
+    at = Map.new(placed)
+
+    {w, h} =
+      Enum.reduce(boxes, {0, 0}, fn {id, bw, bh}, {w, h} ->
+        {x, y} = at[id]
+        {max(w, x + bw), max(h, y + bh)}
+      end)
+
+    {Enum.reverse(placed), w, h}
+  end
+
+  # The highest of the places that fit (a box wider than the skyline still
+  # fits at its left end), then the leftmost.
+  defp lowest(places, width, w) do
+    places
+    |> Enum.filter(fn {_, x} -> x == 0 or x + w <= width end)
+    |> Enum.min()
+  end
+
+  # How far down a box at `x` must go so that `w` (its width and the gap
+  # after it) is free: below every segment that overlaps.
+  defp top(sky, x, w) do
+    for {sx, sw, sy} <- sky, sx < x + w, sx + sw > x, reduce: 0, do: (y -> max(y, sy))
+  end
+
+  # The skyline with the segments between `from` and `to` raised to `y`;
+  # neighbours of the same height are merged.
+  defp raise_sky(sky, from, to, y) do
+    sky
+    |> Enum.flat_map(&outside(&1, from, to))
+    |> Enum.concat([{from, to - from, y}])
+    |> Enum.sort()
+    |> Enum.reduce([], fn
+      {x, w, y}, [{px, pw, y} | rest] when px + pw == x -> [{px, pw + w, y} | rest]
+      seg, acc -> [seg | acc]
+    end)
+    |> Enum.reverse()
+  end
+
+  # What of a segment lies outside `from` to `to`.
+  defp outside({sx, sw, _} = seg, from, to) when sx + sw <= from or sx >= to, do: [seg]
+
+  defp outside({sx, sw, sy}, from, to) do
+    for {x, w} <- [{sx, from - sx}, {to, sx + sw - to}], w > 0, do: {x, w, sy}
   end
 
   ## Rows of boxes without edges

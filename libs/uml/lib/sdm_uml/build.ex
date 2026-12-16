@@ -32,7 +32,8 @@ defmodule SdmUml.Build do
     * **Jobs**: a «scheduled» class with the triggers as operations
     * **gRPC messages** (and other data types, a package per technology):
       the `data_type` elements as classes, with their kind (`message`,
-      `enum`) as stereotype and their fields or values as attributes
+      `enum`) as stereotype and their fields or values as attributes,
+      by file and name and packed (see `SdmUml.Node`)
     * **Libraries**: a package of «library» nodes
     * **Other**: elements of types this module does not know
     * **Web**, **gRPC**, **Services**, **Persistence**, **Setup**, **Components**:
@@ -949,7 +950,9 @@ defmodule SdmUml.Build do
 
   # A package per technology (the data type's attribute that describes it,
   # named like its layer) with a class per data type: its kind as
-  # stereotype, its fields (or an enum's values) as attributes.
+  # stereotype, its fields (or an enum's values) as attributes. The classes
+  # are packed (see `SdmUml.Node`), by the file that defines them, then by
+  # name, so that nested types follow the type around them.
   defp data_types(_base, []), do: []
 
   defp data_types(base, types) do
@@ -957,16 +960,25 @@ defmodule SdmUml.Build do
     |> Enum.group_by(&technology/1)
     |> Enum.sort()
     |> Enum.map(fn {technology, list} ->
-      nodes = for t <- Enum.sort_by(list, &{&1.name, &1.key}), do: data_type_node(t, technology)
+      nodes =
+        for t <- Enum.sort_by(list, &{defined_in(&1, technology), &1.name, &1.key}),
+            do: data_type_node(t, technology)
 
       group(
         base <> "/data_types/" <> technology,
         Map.get(@data_type_names, technology, technology <> " data types"),
         :package,
         nodes,
-        []
+        packed: true
       )
     end)
+  end
+
+  defp defined_in(t, technology) do
+    case t.attributes[technology] do
+      %{"file" => file} when is_binary(file) -> file
+      _ -> ""
+    end
   end
 
   defp technology(t) do

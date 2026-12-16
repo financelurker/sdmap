@@ -654,6 +654,7 @@ defmodule SdmUml.BuildTest do
     [root] = Build.build([a, request, status], [])
     messages = find(root, "gRPC messages")
     assert names(messages.children) == ["Request", "Status"]
+    assert messages.packed
 
     [req, st] = messages.children
     assert req.stereotypes == ["message"] and st.stereotypes == ["enum"]
@@ -665,6 +666,33 @@ defmodule SdmUml.BuildTest do
            ]
 
     assert [%{name: "OPEN", properties: ["= 0"]}] = st.attributes
+  end
+
+  test "data types are packed by the file that defines them, then by name" do
+    a = element("artifact", "a.jar")
+
+    types =
+      for {name, file} <- [
+            {"Zone", "a.proto"},
+            {"Order.Line", "b.proto"},
+            {"Order", "b.proto"},
+            {"Audit", "c.proto"},
+            {"Loose", nil}
+          ] do
+        grpc = if file, do: %{"kind" => "message", "file" => file}, else: %{"kind" => "message"}
+
+        element("data_type", "grpc p." <> name,
+          parent: a.id,
+          name: name,
+          layers: ["grpc"],
+          attributes: %{"grpc" => grpc}
+        )
+      end
+
+    [root] = Build.build([a | types], [])
+    messages = find(root, "gRPC messages")
+    assert messages.packed
+    assert names(messages.children) == ["Loose", "Zone", "Order", "Order.Line", "Audit"]
   end
 
   test "names types simply" do
