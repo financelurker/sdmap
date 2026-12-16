@@ -40,6 +40,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Ports level by level:** a bean that serves an interface of its part
+  has a port of its own (`SdmUml.Layout.Port` field `bean`), one level
+  smaller, at the height of the first contract the interface lists. A
+  part's feed now ends where that port meets the bean, with its ball or
+  socket end as `glyph`; the bean has feeds of its own from its port to
+  its contracts. Diagrams with such beans keep room for their ports
+  around them.
+
+- Parts in a row are as wide as their content: rows are no longer
+  stretched to the widest. Lines between rows now take tracks in an
+  order that keeps them from crossing where the narrower parts leave
+  their ends at different places.
+
 - An interface of a component knows who uses each of its entries
   (`SdmUml.Node` field `users`, `SdmUml.Node.entry_elements/1`). Its
   ports are one per row, the main one at the row that uses most entries,

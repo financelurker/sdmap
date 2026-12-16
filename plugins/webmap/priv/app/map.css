@@ -302,3 +302,5 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .level-card .estimate { fill: #8250df; }
 #uml .level-card .proven { fill: #1a7f37; }
 #uml .level-card .finding { fill: #cf222e; }
+#uml .port .square { fill: #fff; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#uml .port.hairline .square { stroke-width: 0.5; }

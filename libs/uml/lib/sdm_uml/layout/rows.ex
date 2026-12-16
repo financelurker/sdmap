@@ -438,39 +438,93 @@ defmodule SdmUml.Layout.Rows do
 
   ## Tracks
 
-  # The horizontal segment of a plan in its gap: {key, gap, from x, to x}.
+  # The horizontal segment of a plan in its gap: {key, gap, from x, to x,
+  # verticals}, the verticals being where it turns up into the row above
+  # the gap or down into the row below it: {x, :up | :down}.
   defp segments(_key, %{gap: nil}, _w), do: []
 
-  defp segments({:edge, i}, %{lane: lane, from_at: a, to_at: b, gap: g, gap2: g2}, _w),
-    do: [{{:edge, i}, g, lane, a}, {{:edge2, i}, g2, lane, b}]
+  defp segments({:edge, i}, %{lane: lane, from_at: a, to_at: b, gap: g, gap2: g2} = p, _w) do
+    [
+      {{:edge, i}, g, min(lane, a), max(lane, a),
+       [{a, turn(p.from_side)}, {lane, toward(g, g2)}]},
+      {{:edge2, i}, g2, min(lane, b), max(lane, b), [{b, turn(p.to_side)}, {lane, toward(g2, g)}]}
+    ]
+  end
 
-  defp segments(key, %{from_at: a, to_at: b, gap: g}, _w), do: [{key, g, min(a, b), max(a, b)}]
+  defp segments(key, %{from_at: a, to_at: b, gap: g} = p, _w),
+    do: [{key, g, min(a, b), max(a, b), [{a, turn(p.from_side)}, {b, turn(p.to_side)}]}]
 
-  defp segments(key, %{side: :left, at: a, gap: g}, _w), do: [{key, g, 0, a}]
-  defp segments(key, %{side: :right, at: a, gap: g}, w), do: [{key, g, a, w}]
+  defp segments(key, %{side: :left, at: a, gap: g}, _w), do: [{key, g, 0, a, [{a, :up}]}]
+  defp segments(key, %{side: :right, at: a, gap: g}, w), do: [{key, g, a, w, [{a, :up}]}]
 
-  # Shorter segments first, each on the upper-most track of its gap where
-  # it overlaps no segment already there, with as many tracks below it
-  # free as its span (one, if not given). Returns the track of each
-  # segment and the tracks taken in each gap.
+  # A line that leaves or enters the bottom of a box turns up from its
+  # gap, one at the top of a box down.
+  defp turn(:bottom), do: :up
+  defp turn(:top), do: :down
+
+  defp toward(g, other) when other > g, do: :down
+  defp toward(_g, _other), do: :up
+
+  # Whether segment `a` has to lie below `b` where they overlap, so that
+  # neither crosses the other: it does if `a` turns down within `b`, or `b`
+  # turns up within `a`.
+  defp below?({_, _, a1, a2, va}, {_, _, b1, b2, vb}) do
+    Enum.any?(va, fn {x, dir} -> dir == :down and x >= b1 and x <= b2 end) or
+      Enum.any?(vb, fn {x, dir} -> dir == :up and x >= a1 and x <= a2 end)
+  end
+
+  # Each segment on the upper-most track of its gap where it overlaps no
+  # segment already there and lies below those it has to (see `below?/2`),
+  # with as many tracks below it free as its span (one, if not given).
+  # Shorter segments go first, so that lines nest, unless a segment has
+  # to lie above one: then that one waits for it. Returns the track of
+  # each segment and the tracks taken in each gap.
   defp assign_tracks(segments, spans) do
     segments
-    |> Enum.sort_by(fn {key, g, a, b} -> {g, b - a, a, key} end)
-    |> Enum.reduce({%{}, %{}}, fn {key, g, a, b}, {tracks, taken} ->
+    |> Enum.group_by(&elem(&1, 1))
+    |> Enum.sort()
+    |> Enum.flat_map(fn {_g, list} ->
+      list |> Enum.sort_by(fn {key, _, a, b, _} -> {b - a, a, key} end) |> ordered([])
+    end)
+    |> Enum.reduce({%{}, %{}}, fn {key, g, a, b, _} = seg, {tracks, taken} ->
       on = Map.get(taken, g, [])
       span = Map.get(spans, key, 1)
 
+      floor =
+        on
+        |> Enum.filter(fn {_tt, aa, bb, other} ->
+          overlap?(a, b, aa, bb) and below?(seg, other)
+        end)
+        |> Enum.map(fn {tt, _, _, _} -> tt + 1 end)
+        |> Enum.max(fn -> 0 end)
+
       t =
-        Stream.iterate(0, &(&1 + 1))
+        Stream.iterate(floor, &(&1 + 1))
         |> Enum.find(fn t -> Enum.all?(t..(t + span - 1)//1, &free?(on, &1, a, b)) end)
 
-      band = for tt <- t..(t + span - 1)//1, do: {tt, a, b}
+      band = for tt <- t..(t + span - 1)//1, do: {tt, a, b, seg}
       {Map.put(tracks, key, {g, t}), Map.put(taken, g, band ++ on)}
     end)
   end
 
+  # The segments of a gap in the given order, each moved behind the
+  # overlapping ones it has to lie below; where they would wait for each
+  # other, the given order holds.
+  defp ordered([], acc), do: Enum.reverse(acc)
+
+  defp ordered(list, acc) do
+    ready? = fn {_, _, a, b, _} = s ->
+      not Enum.any?(list, fn {_, _, aa, bb, _} = o ->
+        o != s and overlap?(a, b, aa, bb) and below?(s, o)
+      end)
+    end
+
+    next = Enum.find(list, hd(list), ready?)
+    ordered(List.delete(list, next), [next | acc])
+  end
+
   defp free?(on, t, a, b) do
-    not Enum.any?(on, fn {tt, aa, bb} -> tt == t and overlap?(a, b, aa, bb) end)
+    not Enum.any?(on, fn {tt, aa, bb, _} -> tt == t and overlap?(a, b, aa, bb) end)
   end
 
   defp overlap?(a, b, aa, bb), do: a <= bb and aa <= b

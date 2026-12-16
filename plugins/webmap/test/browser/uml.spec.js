@@ -549,8 +549,9 @@ test.describe("sample-app", () => {
       return min;
     });
 
-    // Step by step: first hairlines, then full lines; each delegation
-    // ends at an inner port, and the ports stay where they appeared.
+    // Step by step: first hairlines that run on to the parts' borders,
+    // with no ports on the parts yet; then full lines, each ending at a
+    // port of its part, and the ports stay where they appeared.
     let seen = null, hairlines = false, full = false;
     for (let i = 0; i < 12 && !full; i++) {
       await zoomIn(page, 1.25);
@@ -560,13 +561,15 @@ test.describe("sample-app", () => {
         expect(await inner.count()).toBe(0);
         continue;
       }
-      expect(await inner.count()).toBeGreaterThan(0);
       const thin = await page.locator("#uml polyline.edge.delegation.hairline").count();
       if (thin > 0) {
         hairlines = true;
         expect(thin).toBe(n);
-        expect(await page.locator("#uml g.port.inner.hairline").count()).toBe(await inner.count());
-      } else full = true;
+        expect(await inner.count()).toBe(0);
+        continue;
+      }
+      full = true;
+      expect(await inner.count()).toBeGreaterThan(0);
       const now = await places();
       if (seen) for (const k of Object.keys(now)) if (seen[k]) {
         expect(Math.abs(now[k][0] - seen[k][0])).toBeLessThan(1);
@@ -984,6 +987,10 @@ test.describe("behaviours", () => {
     // its header is off screen.
     const key = await page.evaluate(() => SDM_UML.selection().h);
     const clinic = "#uml g.box[data-h=\"" + key + "\"]";
+    // The flight shows the whole long bean, with its name readable; its
+    // behaviours show from a closer look on, with its ports.
+    expect(await page.locator(clinic + " g.behaviours").count()).toBe(0);
+    await zoomIn(page, 2.5);
     expect(await texts(page, clinic + " text.behaviours")).toEqual(["Behaviour (23)"]);
     // The methods one below the other. A name too long for one
     // line goes on in more (here after the comma), in full: no box cuts it
@@ -1324,46 +1331,62 @@ test.describe("messages", () => {
 
   // The gRPC API's port on Services leads to Invoice, which starts
   // handle(), and back from Receipt, its response.
-  test("leads a part's port to the messages beside its bean, step by step when zooming out", async ({ page }) => {
+  test("leads a part's port to its bean's port and on to the messages beside the bean, level by level", async ({ page }) => {
     const errors = await open(page, "messages");
     expect(await flyTo(page, await numberOf(page, "BillingServer", "component"))).toBe(true);
-    const feeds = page.locator("#uml g.feeds > path.feed");
-    await expect(feeds).toHaveCount(2);
+    // The part's line ends at the bean's ball; the bean's own lines lead
+    // from its port into the request and back from the response.
+    const partFeeds = page.locator("#uml g.inner > g.feeds > path.feed");
+    const beanFeeds = page.locator("#uml g.bean-feeds path.feed");
+    const beanPorts = page.locator("#uml g.port.inner.bean");
+    await expect(partFeeds).toHaveCount(1);
+    await expect(beanFeeds).toHaveCount(2);
+    await expect(beanPorts).toHaveCount(1);
     await expect(page.locator("#uml g.feeds.hairline")).toHaveCount(0);
     await shot(page, "messages", "feeds");
-    // Into the request, back from the response.
-    const arrows = await feeds.evaluateAll((ps) => ps.map((p) => [p.classList.contains("back"), !!p.getAttribute("marker-end"), !!p.getAttribute("marker-start")]));
+    expect(await partFeeds.evaluateAll((ps) => ps.map((p) => !!p.getAttribute("marker-end")))).toEqual([true]);
+    const arrows = await beanFeeds.evaluateAll((ps) => ps.map((p) => [p.classList.contains("back"), !!p.getAttribute("marker-end"), !!p.getAttribute("marker-start")]));
     expect(arrows.sort()).toEqual([[false, true, false], [true, false, true]]);
-    // World coordinates of the start of each line: where the port meets
-    // the part's border.
-    const starts = async () => page.evaluate(() => {
-      const c = SDM_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
-      return Array.from(document.querySelectorAll("#uml g.feeds > path.feed")).map((p) => {
-        const m = p.getScreenCTM(), q = p.getPointAtLength(0);
-        return [c.x + (m.a * q.x + m.c * q.y + m.e - st.left) / c.k, c.y + (m.b * q.x + m.d * q.y + m.f - st.top) / c.k];
-      });
+    // The part's line ends where the bean's ball is.
+    const meets = await page.evaluate(() => {
+      const p = document.querySelector("#uml g.inner > g.feeds > path.feed");
+      const end = p.getPointAtLength(p.getTotalLength()), m = p.getScreenCTM();
+      const ball = document.querySelector("#uml g.port.inner.bean .ball").getBoundingClientRect();
+      return [m.a * end.x + m.c * end.y + m.e, m.b * end.x + m.d * end.y + m.f, ball.left, ball.top + ball.height / 2];
     });
-    const first = await starts();
-    // Zooming out: full lines, then hairlines without arrows, then none;
-    // the lines stay where they were.
+    expect(Math.abs(meets[0] - meets[2])).toBeLessThan(2);
+    expect(Math.abs(meets[1] - meets[3])).toBeLessThan(2);
+    // World coordinates of the start of the part's line: where the port
+    // meets the part's border.
+    const start = async () => page.evaluate(() => {
+      const c = SDM_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const p = document.querySelector("#uml g.inner > g.feeds > path.feed");
+      const m = p.getScreenCTM(), q = p.getPointAtLength(0);
+      return [c.x + (m.a * q.x + m.c * q.y + m.e - st.left) / c.k, c.y + (m.b * q.x + m.d * q.y + m.f - st.top) / c.k];
+    });
+    const first = await start();
+    // Zooming out: the bean's port and lines go first; the part's line
+    // stays where it was, full, then a hairline without an arrow, then
+    // gone with the part's port.
     const states = [];
+    let beanGone = false;
     for (let i = 0; i < 16 && states[states.length - 1] !== "none"; i++) {
       await zoomIn(page, 0.7);
       await expectClean(page, "zooming out of BillingServer, step " + i);
-      const n = await feeds.count();
-      const state = n === 0 ? "none" : (await page.locator("#uml g.feeds.hairline").count()) > 0 ? "hairline" : "full";
+      if ((await beanPorts.count()) === 0) beanGone = true;
+      if (beanGone) expect(await beanFeeds.count()).toBe(0);
+      const n = await partFeeds.count();
+      const state = n === 0 ? "none" : (await page.locator("#uml g.inner > g.feeds.hairline").count()) > 0 ? "hairline" : "full";
+      if (state !== "full") expect(beanGone).toBe(true);
       if (state === "hairline") expect(await page.locator("#uml g.feeds path[marker-end], #uml g.feeds path[marker-start]").count()).toBe(0);
       if (n > 0) {
-        const now = await starts();
-        now.forEach((p, k) => {
-          expect(Math.abs(p[0] - first[k][0])).toBeLessThan(1);
-          expect(Math.abs(p[1] - first[k][1])).toBeLessThan(1);
-        });
+        const now = await start();
+        expect(Math.abs(now[0] - first[0])).toBeLessThan(1);
+        expect(Math.abs(now[1] - first[1])).toBeLessThan(1);
       }
       if (states[states.length - 1] !== state) states.push(state);
     }
     expect(states).toEqual(["full", "hairline", "none"].slice(["full", "hairline", "none"].indexOf(states[0])));
-    expect(states).toContain("hairline");
     expect(states[states.length - 1]).toBe("none");
     expect(errors).toEqual([]);
   });

@@ -593,13 +593,19 @@ defmodule SdmWebmap.UmlTest do
     box_a = Enum.find(boxes, &(&1["element"] == number.(bean_a)))
 
     # The part that holds A's bean leads its port of the endpoint's
-    # interface to the request beside the bean, from its border.
-    assert [part] = Enum.filter(boxes, &Map.has_key?(&1, "feeds"))
-    assert [["provided", 0, rn, [x0, _ | _] = points]] = part["feeds"]
-    assert rn == number.(request)
+    # interface to A, from its border, ending at A's ball once that shows;
+    # A leads its own port on to the request beside it.
+    assert [part] = Enum.filter(boxes, &(Map.has_key?(&1, "feeds") and &1["inner"] != nil))
+    assert [["provided", 0, an, [x0, _ | _] = points, [_gx, gy]]] = part["feeds"]
+    assert an == number.(bean_a)
     [ix, _, _, _, scale] = part["inner"]
     assert x0 == -ix * scale
     assert rem(length(points), 2) == 0
+    assert List.last(points) == gy
+
+    assert [%{"kind" => "provided", "bean" => 1, "inner" => 1, "at" => [0, py]}] = box_a["ports"]
+    assert [["provided", 0, rn, [0, ^py | _]]] = box_a["feeds"]
+    assert rn == number.(request)
     box_b = Enum.find(boxes, &(&1["element"] == number.(bean_b)))
 
     # The method that serves the entry and the operations, by name; the helper and the getter are

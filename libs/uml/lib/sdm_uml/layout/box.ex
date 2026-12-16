@@ -22,7 +22,11 @@ defmodule SdmUml.Layout.Box do
 
   A part of a component with inner ports has `feeds` (see `t:feed/0`):
   the lines from each of its inner ports into its inner diagram, to the
-  contracts beside its beans that the port's interface lists.
+  beans that serve or need the port's interface. Such a bean has a port of
+  its own for the interface (`inner` and `bean`, see
+  `SdmUml.Layout.Port`) and `feeds` from that port to the contracts beside
+  it that the interface lists, in its own coordinates: each level of
+  structure has its own ports, sized by its own scale.
 
   A box with `levels` shows its own `level` (its name, such as `spring`)
   by default, and may show one of its lower levels in its place. Such a
@@ -91,24 +95,31 @@ defmodule SdmUml.Layout.Box do
         }
 
   @typedoc """
-  A line from an inner port of a part (see `ports`) to a contract beside
-  one of the part's beans (see `t:region/0`) that the port's interface
-  lists: the interface (`node`) and its `kind`, the contract's `element`,
-  whether it is a response that goes back to the caller (`back`, see
-  `SdmUml.Use`), and the `points` of the line from where the port meets
-  the part's border to the contract's side, in the units of the inner
-  diagram (they start outside it, where they may be negative). The lines
-  of one port share their first segments: from the border they run to a
-  trunk of their own beside the inner diagram, along it, and from it to
-  each contract, through the gaps between the beans where a bean lies in
-  the way.
+  A line from a port to what lies behind it, one level down: in a part,
+  from an inner port to a bean that serves or needs the port's interface;
+  in a bean, from its port to a contract beside it that the interface
+  lists (see `t:region/0`). It names the interface (`node`) and its
+  `kind`, the bean's or the contract's `element`, whether it is a response
+  that goes back to the caller (`back`, see `SdmUml.Use`; only in a
+  bean), and the `points` of the line from where the port meets the
+  border to the bean's border or the contract's side.
+
+  In a part the points are in the units of its inner diagram (they start
+  outside it, where they may be negative) and end where the bean's port
+  meets the bean's border; `glyph` is where the line ends instead once the
+  bean's port shows: at its ball or socket. The lines of one port share
+  their first segments: from the border they run to a trunk of their own
+  beside the inner diagram, along it, and from it to each bean, through
+  the gaps between the beans where another bean lies in the way. In a bean
+  the points are in the bean's units and `glyph` is nil.
   """
   @type feed :: %{
           node: String.t(),
           kind: SdmUml.Node.interface_kind(),
           element: SdmSpec.Id.t(),
           back: boolean(),
-          points: [{integer(), integer()}]
+          points: [{integer(), integer()}],
+          glyph: {integer(), integer()} | nil
         }
 
   @typedoc """
@@ -222,7 +233,11 @@ defmodule SdmUml.Layout.Port do
   (`inner`) where the delegation from the component's port meets it, in
   the part's coordinates: on its left or right side the stub runs
   horizontally, on its bottom downwards. An inner port has no `label`;
-  viewers show it with the delegations.
+  viewers show it with the delegations. A bean behind such a port has an
+  inner port of its own (`bean`), on its left side for a provided
+  interface and on its right side for a required one, at the height of
+  the first contract it leads to; viewers show it with the bean's
+  contracts.
   """
 
   @enforce_keys [:node, :kind, :x, :y, :cx, :cy, :r, :label]
@@ -238,6 +253,7 @@ defmodule SdmUml.Layout.Port do
     layers: [],
     secondary: false,
     inner: false,
+    bean: false,
     note: nil,
     share: nil,
     card: nil
@@ -255,6 +271,7 @@ defmodule SdmUml.Layout.Port do
           layers: [String.t()],
           secondary: boolean(),
           inner: boolean(),
+          bean: boolean(),
           note: SdmUml.Layout.Line.t() | nil,
           share: SdmUml.Layout.Line.t() | nil,
           card: %{x: integer(), y: integer(), w: pos_integer(), h: pos_integer()} | nil
