@@ -985,64 +985,6 @@ defmodule SdmWebmap.ActivityTest do
     refute Map.has_key?(Activity.build(serve, env(), 10), "messages")
   end
 
-  test "the structures of messages: fields in order, nested types by key, cycles once" do
-    grpc = fn name, kind, entries ->
-      key = if kind == "enum", do: "values", else: "fields"
-
-      Element.new("data_type", "s", "grpc " <> name,
-        name: name |> String.split(".") |> List.last(),
-        attributes: %{"grpc" => %{"kind" => kind, "name" => name, key => entries}}
-      )
-    end
-
-    field = fn name, type, number, label ->
-      %{"name" => name, "type" => type, "number" => number, "label" => label}
-    end
-
-    node =
-      grpc.("p.Node", "message", [
-        field.("name", "string", 1, "optional"),
-        field.("children", "p.Node", 2, "repeated"),
-        field.("tags", "p.Tag", 3, "map") |> Map.put("key_type", "string"),
-        field.("kind", "p.Kind", 4, "optional"),
-        field.("at", "google.protobuf.Timestamp", 5, "optional")
-      ])
-
-    tag = grpc.("p.Tag", "message", [field.("value", "string", 1, "optional")])
-
-    kind =
-      grpc.("p.Kind", "enum", [
-        %{"name" => "LEAF", "number" => 0},
-        %{"name" => "BRANCH", "number" => 1}
-      ])
-
-    other = grpc.("p.Unused", "message", [])
-    plain = Element.new("data_type", "s", "json x", name: "x")
-
-    types = Activity.data_types([node, tag, kind, other, plain])
-    assert Map.keys(types.by_key) == ["grpc p.Kind", "grpc p.Node", "grpc p.Tag", "grpc p.Unused"]
-
-    assert Activity.structures(["grpc p.Node", "json x", "grpc missing"], types) == %{
-             "grpc p.Node" => [
-               "message",
-               "p.Node",
-               [
-                 ["name", "string", 1, nil, nil],
-                 ["children", "Node", 2, "repeated", "grpc p.Node"],
-                 ["tags", "map<string, Tag>", 3, nil, "grpc p.Tag"],
-                 ["kind", "Kind", 4, nil, "grpc p.Kind"],
-                 ["at", "google.protobuf.Timestamp", 5, nil, nil]
-               ]
-             ],
-             "grpc p.Tag" => ["message", "p.Tag", [["value", "string", 1, nil, nil]]],
-             "grpc p.Kind" => ["enum", "p.Kind", [["LEAF", 0], ["BRANCH", 1]]]
-           }
-
-    # The same keys in another order give the same structures.
-    assert Activity.structures(["grpc p.Tag", "grpc p.Node"], types) ==
-             Activity.structures(["grpc p.Node"], types)
-  end
-
   # A class Util that is no bean, in file "c-util", with norm() calling
   # deep(), which sends to Kafka and calls the behaviour run() of bean Svc.
   defp with_util(e) do

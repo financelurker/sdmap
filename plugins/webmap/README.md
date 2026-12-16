@@ -129,6 +129,18 @@ content.
   calls when it opens. A click on such a call says the same in the panel, under "End
   of the map". Calls of libraries and the JDK end the map as expected and
   are not marked.
+- **Data structures:** where a data structure is passed, zooming in
+  shows it as one flat class diagram: the message, or the method's
+  parameters and result as a box «parameters», on top, and below it
+  every class it reaches, once, with its fields, associations (role and
+  multiplicity next to the arrow head), enum constants and
+  generalizations. A class that refers back up has a dashed edge right of
+  the diagram, marked `↻`. At most 60 classes are shown, with a note on
+  how many more there are. In a sequence diagram the class diagram of a
+  called method stands in a frame "Data structure of …" under the
+  message and in a `ref` frame under its name; in an activity, in the
+  envelope of a gRPC message. Text still too small to read is a grey
+  bar.
 - **Effects outside the application:** what a call takes from outside
   (a table it reads) stands left of its node, what it gives out (a table
   it writes, a message, a request) right of it, in the shape of its
@@ -139,12 +151,8 @@ content.
   left of it. A method that serves a gRPC method has them on the frame of
   its activity the other way round: the request coming in on the left,
   the response going out on the right. An envelope whose message the
-  map knows field by field (a gRPC message) holds its structure below
-  its name: each field with its type, and a field whose type has fields
-  of its own holds that type as a smaller box below it, and so on.
-  Nothing opens on a click: zooming in on the envelope makes the next
-  level readable; text still too small is a grey bar. A type already
-  open further out (a cycle) is only named, with `↻`. Each kind has a solid colour of
+  map knows field by field (a gRPC message) holds its data structure
+  below its name (see above). Each kind has a solid colour of
   its own: data petrol, messages amber, calls green, channels violet. A
   call's own effects are filled in that colour; the effects of what it
   calls further in, down to where the application leaves itself, are a

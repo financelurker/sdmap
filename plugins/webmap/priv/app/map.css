@@ -164,16 +164,28 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.act-effect-text, #uml-deep text.act-effect-text { fill: #0b4f63; font-weight: 700; }
 #uml text.act-effect-text.deep, #uml-deep text.act-effect-text.deep { fill: #0e7490; font-weight: 400; font-style: italic; }
 #uml text.act-effect-tech, #uml-deep text.act-effect-tech { fill: #0e7490; }
-/* The structure of a message in its envelope: fields, and nested types as smaller boxes. */
-#uml .act-struct-body, #uml-deep .act-struct-body { fill: #fffdf6; stroke: #9a6700; stroke-width: 0.8; vector-effect: non-scaling-stroke; }
-#uml .act-struct-box, #uml-deep .act-struct-box { fill: #fffdf6; stroke: #9a6700; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml .act-struct-box.kind-enum, #uml-deep .act-struct-box.kind-enum { stroke: #6e7781; }
-#uml .act-struct-tie, #uml-deep .act-struct-tie { fill: none; stroke: #d4a72c; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml .act-struct-bar, #uml-deep .act-struct-bar { fill: #d0d7de; }
-#uml text.act-struct-head, #uml-deep text.act-struct-head { fill: #7d4e00; font-weight: 700; }
-#uml .act-struct-type, #uml-deep .act-struct-type { fill: #59636e; }
-#uml .act-struct-type.ref, #uml-deep .act-struct-type.ref { fill: #0969da; }
-#uml text.act-struct-note, #uml-deep text.act-struct-note { fill: #8c959f; }
+/* A data structure: one flat class diagram, in an envelope or in a frame under a message. */
+#uml .struct-body, #uml-deep .struct-body { fill: #fff; stroke: #9a6700; stroke-width: 0.8; vector-effect: non-scaling-stroke; }
+#uml .struct-frame, #uml-deep .struct-frame { fill: #fff; stroke: #8250df; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml text.struct-title, #uml-deep text.struct-title { fill: #6639ba; font-weight: 700; }
+#uml .struct-box, #uml-deep .struct-box { fill: #fffdf6; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .struct-box.root, #uml-deep .struct-box.root { stroke-width: 2; }
+#uml .struct-head, #uml-deep .struct-head { fill: #f1f4f8; stroke: none; }
+#uml .struct-head.kind-entity, #uml-deep .struct-head.kind-entity { fill: #eef5ff; }
+#uml .struct-head.kind-message, #uml-deep .struct-head.kind-message { fill: #e6f6f8; }
+#uml .struct-head.kind-parameters, #uml-deep .struct-head.kind-parameters { fill: #f6f0ff; }
+#uml .struct-head.kind-enumeration, #uml-deep .struct-head.kind-enumeration { fill: #f3f4f6; }
+#uml .struct-sep, #uml-deep .struct-sep { stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .struct-edge, #uml-deep .struct-edge { fill: none; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .struct-edge.back, #uml-deep .struct-edge.back { stroke: #6b21a8; stroke-dasharray: 5 3; }
+#uml .struct-bar, #uml-deep .struct-bar { fill: #d0d7de; }
+#uml text.struct-stereotype, #uml-deep text.struct-stereotype { fill: #59636e; }
+#uml text.struct-name, #uml-deep text.struct-name { fill: #0b3d44; font-weight: 700; }
+#uml text.struct-label, #uml-deep text.struct-label { fill: #7a4fb3; }
+#uml text.struct-label.back, #uml-deep text.struct-label.back { fill: #6b21a8; }
+#uml .struct-type, #uml-deep .struct-type { fill: #59636e; }
+#uml .struct-type.ref, #uml-deep .struct-type.ref { fill: #0969da; }
+#uml text.struct-more, #uml-deep text.struct-more { fill: #8c959f; }
 /* Inside a node: the calls of an internal step, and a recursive call. */
 #uml .act-node.kind-step, #uml-deep .act-node.kind-step { fill: #fff; stroke: #8c959f; }
 /* A call where the map ends: hatched, with "⊣" and the reason in red. */
@@ -209,8 +221,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .edge { fill: none; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 #uml .edge.realization, #uml .edge.dependency { stroke-dasharray: 6 4; }
 #uml .edge.heuristic { stroke: #afb8c1; }
-#uml .marker-hollow { fill: #fff; stroke: #57606a; stroke-width: 1.5; }
-#uml .marker-open { fill: none; stroke: #57606a; stroke-width: 1.5; }
+#uml .marker-hollow, #uml-deep .marker-hollow { fill: #fff; stroke: #57606a; stroke-width: 1.5; }
+#uml .marker-open, #uml-deep .marker-open { fill: none; stroke: #57606a; stroke-width: 1.5; }
 #uml .xref { stroke: #0969da; opacity: .75; }
 #uml .xref.in { stroke: #bf3989; }
 #uml .marker-rel { fill: #57606a; stroke: none; }

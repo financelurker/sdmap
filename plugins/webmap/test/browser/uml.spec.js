@@ -677,17 +677,22 @@ test.describe("sample-app behaviours", () => {
     expect(await texts(page, box + " > text.behaviour")).toEqual(["GET /owners/{id}"]);
     // Caller, the controller and the service it calls.
     expect(await texts(page, box + " > g.flow > text.flow-head-text")).toEqual(["Caller", "OwnerController", "OwnerService"]);
-    expect(await texts(page, box + " > g.flow > text.flow-text")).toEqual(["show(long)"]);
+    // The call is named by its signature: in full where it fits, else cut
+    // with the full name as its tooltip.
+    const call = await texts(page, box + " > g.flow > text.flow-text");
+    expect(call.length).toBe(1);
+    expect(call[0]).toContain("show(id: long): String");
     // The call of the service's operation is a ref to its own behaviour,
     // its name broken into lines that fit, in full.
-    expect((await texts(page, box + " > g.flow > text.flow-ref-text")).join("")).toBe("OwnerService.welcome(long)");
+    expect((await texts(page, box + " > g.flow > text.flow-ref-text")).join("")).toBe("OwnerService.welcome(id: long): String");
 
     // Zoomed in, the ref shows the service's flow inside: its call of the
     // repository, and the name it reads from an Owner.
     await zoomToNode(page, box + " > g.flow > rect.flow-ref");
     await expectClean(page, "zoomed into the ref");
     await shot(page, "sample-app", "behaviour-ref");
-    expect((await texts(page, box + " g.flow g.flow > text.flow-ref-text")).join("")).toContain("OwnerRepository.findById(long)");
+    // (Its lines break at spaces, so they are compared without them.)
+    expect((await texts(page, box + " g.flow g.flow > text.flow-ref-text")).join("").replace(/ /g, "")).toContain("OwnerRepository.findById(id:long):Optional<Owner>");
     expect(await texts(page, box + " g.flow g.flow > text.flow-state-text")).toContain("◇ Owner.name");
 
     // Showing the java level hides the behaviours; spring shows them again.
@@ -697,6 +702,38 @@ test.describe("sample-app behaviours", () => {
     await page.selectOption("#uml-levels select", "spring");
     await settle(page);
     expect(await page.locator("#uml g.behaviour").count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("zooms into the data structure of a call in a sequence", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
+    await zoomToNode(page, box + " > g.flow > rect.flow-ref");
+    // The ref of the service holds the call of the repository: a ref with
+    // the class diagram of findById under its name.
+    await zoomToNode(page, "g.flow g.flow rect.flow-ref");
+    for (let i = 0; i < 6 && (await page.locator("text.struct-name").count()) < 3; i++) {
+      await zoomToNode(page, (await page.locator("rect.struct-frame").count()) ? "rect.struct-frame" : "g.flow g.flow rect.flow-ref");
+    }
+    await shot(page, "sample-app", "sequence-structure");
+    await expectClean(page, "data structure of findById");
+    expect(await texts(page, "text.struct-title")).toContain("Data structure of findById");
+    // The parameters on top, then what the result reaches, each once.
+    expect(await texts(page, "text.struct-name")).toEqual(["findById", "Owner", "Owner.Status"]);
+    expect(await texts(page, "text.struct-stereotype")).toEqual(["«parameters»", "«record»", "«enumeration»"]);
+    expect(await texts(page, "text.struct-label")).toEqual(["result 0..1", "status 1"]);
+    // Deep in the flow, it is drawn in screen units, so it stays sharp:
+    // its text is about as large on screen as its font.
+    const scale = await page.evaluate(() => document.querySelector("text.struct-name").getScreenCTM().a);
+    expect(scale).toBeGreaterThan(0.2);
+    expect(scale).toBeLessThan(5);
+    // A click in it selects the method.
+    // (The layer lets pointer events through to the map, which picks.)
+    await page.locator("rect.struct-frame").click({ position: { x: 4, y: 4 }, force: true });
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("findById(long)");
     expect(errors).toEqual([]);
   });
 
@@ -1093,34 +1130,26 @@ test.describe("messages", () => {
     await zoomToNode(page, box + " > rect.act-frame");
     // Deep inside, the page draws on a second SVG (see camera in uml.js),
     // so the structure is looked for on the whole page.
-    const fields = () => texts(page, "text.act-struct-field > tspan.act-struct-name");
-    // From afar, the fields of the Invoice are in its envelope, too small
-    // to read: grey bars.
-    expect(await page.locator(box + " > rect.act-struct-body").count()).toBe(2);
-    expect(await page.locator(box + " > rect.act-struct-bar").count()).toBeGreaterThan(0);
+    const names = () => texts(page, "text.struct-name");
+    // With the activity on screen, the class diagrams of the Invoice and
+    // the Receipt are in their envelopes.
     await shot(page, "messages", "structure-1-frame");
-    // Closer, in the envelope: the first level reads, the nested types are
-    // boxes below their fields.
-    await zoomToNode(page, box + " > rect.act-struct-body");
+    expect(await page.locator("rect.struct-body").count()).toBe(2);
+    // Closer, in the envelope: one flat class diagram, each class once,
+    // all at one size: Money hangs on Invoice.total and on Line, one box.
+    await zoomToNode(page, "rect.struct-body");
+    for (let i = 0; i < 4 && (await page.locator("text.struct-name").count()) === 0; i++) await zoomIn(page, 2);
     await shot(page, "messages", "structure-2-envelope");
-    expect(await fields()).toEqual(expect.arrayContaining(["id: ", "customer: ", "lines: ", "total: ", "status: ", "issued_at: "]));
-    expect(await texts(page, "text.act-struct-field > tspan.act-struct-type.ref")).toEqual(expect.arrayContaining(["Customer", "Line", "Money", "Status"]));
-    expect(await texts(page, "text.act-struct-field > tspan.act-struct-type:not(.ref)")).toContain("google.protobuf.Timestamp");
-    // Into the Customer: its fields read, the Address is the next box.
-    await zoomToNode(page, "rect.act-struct-box:not(.kind-enum)");
-    await shot(page, "messages", "structure-3-customer");
-    expect(await fields()).toEqual(expect.arrayContaining(["name: ", "address: "]));
-    // Into the Address, the third level.
-    const address = await page.evaluate(() => {
-      const rects = Array.from(document.querySelectorAll("rect.act-struct-box")).filter((r) => r.getBoundingClientRect().width > 0);
-      rects.sort((x, y) => x.getBoundingClientRect().width - y.getBoundingClientRect().width);
-      rects[0].classList.add("smallest");
-      return rects.length;
-    });
-    expect(address).toBeGreaterThan(1);
-    await zoomToNode(page, "rect.act-struct-box.smallest");
-    await shot(page, "messages", "structure-4-address");
-    expect(await fields()).toEqual(expect.arrayContaining(["street: ", "city: ", "country: "]));
+    const shown = await names();
+    expect(shown).toEqual(expect.arrayContaining(["Invoice", "Customer", "Line", "Money", "Invoice.Status", "Address"]));
+    expect(shown.filter((n) => n === "Money").length).toBe(1);
+    expect(await texts(page, "text.struct-stereotype")).toEqual(expect.arrayContaining(["«message»", "«enumeration»"]));
+    expect(await texts(page, "text.struct-label")).toEqual(expect.arrayContaining(["customer 0..1", "lines 0..*", "status 1"]));
+    expect(await texts(page, "tspan.struct-type.ref")).toEqual(expect.arrayContaining(["Customer", "repeated Line", "Money"]));
+    expect(await texts(page, "tspan.struct-type:not(.ref)")).toContain("Timestamp");
+    // Into the Address: its fields read.
+    await zoomToNode(page, "rect.struct-box.kind-message:not(.root)");
+    await shot(page, "messages", "structure-3-class");
     await expectClean(page, "structure of Invoice");
     // The Receipt refers to itself: named once, with ↻, not opened again.
     const receipt = await page.evaluate(() => {
@@ -1131,6 +1160,9 @@ test.describe("messages", () => {
       return out;
     });
     expect(receipt.length).toBeGreaterThan(0);
+    // Its structure refers to itself: a dashed back edge.
+    const back = await page.evaluate(() => SDM_UML.structureOf("grpc billing.v1.Receipt").edges.filter((e) => e[0] === "back").length);
+    expect(back).toBe(1);
     expect(errors).toEqual([]);
   });
 });
