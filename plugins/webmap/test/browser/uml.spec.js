@@ -1721,6 +1721,62 @@ test.describe("similar", () => {
     await shot(page, "similar", "4-family");
     expect(errors).toEqual([]);
   });
+
+  test("shows the cards of a selected structure beside it, and a card switches the level", async ({ page }) => {
+    const errors = await open(page, "similar");
+    expect(await flyTo(page, await numberOf(page, "Customer", "class"))).toBe(true);
+    const box = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "Customer" }).first();
+    const h = await box.getAttribute("data-h");
+    // At rest, the edges of the cards stick out behind the box.
+    await expect(box.locator("rect.card-edge")).toHaveCount(2);
+    // Going to it selected it; Esc deselects, and the cards go.
+    await expect(page.locator("#uml g.level-card")).toHaveCount(3);
+    await page.locator("#uml").focus();
+    await page.keyboard.press("Escape");
+    await settle(page);
+    await expect(page.locator("#uml g.level-card")).toHaveCount(0);
+    await shot(page, "similar", "5-card-edges");
+
+    const frame = await box.locator("rect.frame").first().boundingBox();
+    await page.mouse.click(frame.x + frame.width - 6, frame.y + frame.height - 6);
+    await settle(page);
+    const cards = page.locator("#uml g.level-card");
+    await expect(cards).toHaveCount(3);
+    await expect(cards.locator("text.card-title")).toHaveText(["fields", "similar ≈", "family ~ 0.83"]);
+    await expect(page.locator("#uml g.level-card.shown text.card-title")).toHaveText("fields");
+    await expect(cards.nth(1).locator("text.estimate").first()).toContainText("CustomerDto ~ 0.83");
+    await expect(cards.nth(1).locator("text.proven").first()).toContainText("proven");
+    // The box fills the screen, so the cards lie in the screen's lower
+    // right corner, below the box's header.
+    const stage = await page.locator("#uml").boundingBox();
+    const card = await cards.first().boundingBox();
+    expect(card.x + card.width).toBeLessThanOrEqual(stage.x + stage.width);
+    expect(card.x).toBeGreaterThan(frame.x + frame.width / 2);
+    const header = await box.locator("text.levels", { hasText: "family" }).boundingBox();
+    expect(card.y).toBeGreaterThan(header.y + header.height);
+    await expectClean(page, "cards");
+    await shot(page, "similar", "6-cards");
+
+    await cards.nth(2).click();
+    await page.waitForFunction((h) => SDM_UML.level(h) === 2, h);
+    await settle(page);
+    await expect(page.locator("#uml g.level-card.shown text.card-title")).toHaveText("family ~ 0.83");
+    await expect(page.locator('#uml g.box[data-h="' + h + '"] text.levels.shown')).toHaveText("family");
+    await shot(page, "similar", "7-family-card");
+
+    // Zoomed out, they lie beside the box.
+    await page.click("#uml-out"); await settle(page);
+    const small = await page.locator('#uml g.box[data-h="' + h + '"] rect.frame').first().boundingBox();
+    expect((await page.locator("#uml g.level-card").first().boundingBox()).x).toBeGreaterThan(small.x + small.width);
+    await shot(page, "similar", "8-cards-beside");
+
+    // A click beside the box deselects it; its level stays as switched.
+    await page.mouse.click(stage.x + 20, stage.y + stage.height - 20);
+    await settle(page);
+    await expect(page.locator("#uml g.level-card")).toHaveCount(0);
+    expect(await page.evaluate((h) => SDM_UML.level(h), h)).toBe(2);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("large", () => {

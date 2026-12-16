@@ -87,6 +87,16 @@ content.
   are drawn in the box's own rectangle, smaller, like the java level of a
   bean: zoom in to read them. The panel of such a structure lists "Same
   data, proven" and "Similar, estimated".
+- **Preview cards:** such a box shows the edges of cards behind its right
+  side. Selected, the cards lie beside it, one per level, the shown one
+  marked: `fields` (the number of fields), `similar ≈` (the partners,
+  proven ones and estimated ones with `~ 0.83`, at most four) and the
+  family with its value, its size and its findings (a meaning that a
+  structure lacks, or a field whose type differs in kind from the others',
+  such as `total: double in OrderPlaced` where the others have a decimal
+  type). A click on a card shows its level; Esc or a click beside the box
+  deselects it. Where the box fills the screen, the cards lie over its
+  right side.
 - **Activities:** the activity of a behaviour is the control flow of its
   method (of an entry: of the method that serves it), as the JAR analyzer
   reads it from bytecode, drawn as a UML activity diagram inside a frame

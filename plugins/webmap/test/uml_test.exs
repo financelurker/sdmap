@@ -870,6 +870,17 @@ defmodule SdmWebmap.UmlTest do
     assert compare =~ "orderId: long ~ 0.90"
     assert Enum.any?(files, fn {_p, content} -> content =~ "family ~ 0.61" end)
 
+    # The cards beside a selected box: fields, partners and the family with
+    # its findings, here the meaning id that C lacks.
+    assert [card] = for({_p, content} <- files, content =~ "\"cards\"", do: content)
+    assert card =~ ~s(["fields",[["2 fields",""]]])
+    assert card =~ ~s(["B ~ 0.83","estimate"])
+
+    assert card =~
+             ~s(["family ~ 0.61",[["3 structures · 1 technology",""],["1 finding","finding"])
+
+    assert card =~ ~s(["no id in C","finding"])
+
     # Without estimates, no box gets levels.
     refute files(base) |> List.keyfind("uml/map.js", 0) |> elem(1) |> Kernel.=~("similar ≈")
     assert files(input) == files

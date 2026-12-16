@@ -285,3 +285,14 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .selected.flow-msg { stroke: #0969da; stroke-width: 3; }
 /* A data element or a class of a structure, picked as a whole. */
 #uml .selected.act-param, #uml-deep .selected.act-param, #uml .selected.act-effect, #uml-deep .selected.act-effect, #uml .selected.struct-box, #uml-deep .selected.struct-box { stroke: #0969da; stroke-width: 3; vector-effect: non-scaling-stroke; }
+#uml .card-edge { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .level-card { cursor: pointer; }
+#uml .level-card > rect { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .level-card.shown { cursor: default; }
+#uml .level-card.shown > rect { stroke: #0969da; stroke-width: 2; }
+#uml .level-card text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; fill: #1f2328; }
+#uml .level-card .card-title { font-weight: 700; fill: #0969da; }
+#uml .level-card.shown .card-title { fill: #1f2328; }
+#uml .level-card .estimate { fill: #8250df; }
+#uml .level-card .proven { fill: #1a7f37; }
+#uml .level-card .finding { fill: #cf222e; }
