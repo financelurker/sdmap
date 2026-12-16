@@ -190,7 +190,7 @@ in Chromium and Firefox with [Playwright](https://playwright.dev) and checks
 how they render: no script errors, text inside its boxes, boxes apart from
 each other, inner diagrams inside their parents, every zoom level crisp at
 rest; hostile
-names stay text; behaviours of beans lie in their bean with their flows
+names stay text; long names show in full, broken into lines; behaviours of beans lie in their bean with their flows
 inside them, in a grid and in sections where there are many; activities
 show their nodes apart from each other, with the same layout in every
 browser (`test/browser/golden/activity-layouts.json`, updated with
