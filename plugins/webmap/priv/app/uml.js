@@ -921,6 +921,41 @@
     return null;
   }
 
+  // A text broken into lines of at most `cols` characters, at most `limit`
+  // of them (12 by default), the last one cut with "…" if the text is
+  // longer. A line ends at the last good break that keeps at least half
+  // of it, as in the layout of the boxes (SdmUml.Layout.Text.wrap/3):
+  // after ".", "$", "#", "/", "," or a space, or before "(" or a space;
+  // then at a camelCase hump or after "_" or "-"; else at the limit.
+  function wrap(text, cols, limit) {
+    limit = limit || WRAP_LINES;
+    if (cols < 2) return [""];
+    var lines = [];
+    while (text.length > cols && lines.length < limit - 1) {
+      var at = breakAt(text, cols);
+      var line = text.slice(0, at).replace(/ +$/, "");
+      lines.push(line === "" ? text.slice(0, at) : line);
+      text = text.slice(at).replace(/^ +/, "");
+    }
+    if (text !== "" || !lines.length) lines.push(cut(text, cols));
+    return lines;
+  }
+
+  var WRAP_LINES = 12;
+
+  function breakAt(text, cols) {
+    var strong = function (a, b) { return ".$#/, ".indexOf(a) >= 0 || b === "(" || b === " "; };
+    var weak = function (a, b) { return a === "_" || a === "-" || (/[a-z0-9]/.test(a) && /[A-Z]/.test(b)); };
+    var tries = [[strong, true], [weak, true], [strong, false], [weak, false]];
+    for (var k = 0; k < tries.length; k++) {
+      for (var i = cols; i >= 1; i--) {
+        if (tries[k][1] && 2 * i < cols) break;
+        if (tries[k][0](text.charAt(i - 1), text.charAt(i))) return i;
+      }
+    }
+    return cols;
+  }
+
   function cut(text, cols) {
     if (cols < 2) return "";
     return text.length > cols ? text.slice(0, cols - 1) + "…" : text;
@@ -1006,6 +1041,9 @@
     return model;
   }
 
+  // How many characters of a name fit in a lifeline's head.
+  function headCols(lw) { return Math.floor((lw - 4 * metrics.padding) / metrics.char_width); }
+
   // Sizes of a flow, in units of the layout's text: lane width, rows,
   // sections and the whole.
   function flowSize(m) {
@@ -1016,13 +1054,22 @@
     var sections = Math.max(1, Math.ceil(m.steps.length / FLOW_SECTION));
     var rows = Math.min(m.steps.length, FLOW_SECTION) + (m.more ? 1 : 0);
     var title = sections > 1 ? lh : 0;
-    var head = lh + 2 * p;
+    // Heads are as high as the longest name needs (see wrap).
+    var headLines = 1;
+    m.lanes.forEach(function (l) { headLines = Math.max(headLines, wrap(nameFor(l) || "…", headCols(lw)).length); });
+    var head = headLines * lh + 2 * p;
     var laneW = (m.lanes.length + 1) * lw;
     var gap = lw / 2;
+    // Rows are as high as the longest name of a ref frame needs.
+    var refLines = 1;
+    m.steps.forEach(function (st) {
+      if (st.kind === "ref") refLines = Math.max(refLines, wrap(refLabel(st, m.lanes[0]), refCols(laneW, lw)).length);
+    });
+    var row = (refLines + 1) * lh;
     return {
-      lw: lw, title: title, head: head, row: 2 * lh, sections: sections, laneW: laneW, gap: gap,
+      lw: lw, title: title, head: head, row: row, sections: sections, laneW: laneW, gap: gap,
       w: sections * laneW + (sections - 1) * gap,
-      h: title + head + lh + Math.max(rows, 1) * 2 * lh
+      h: title + head + lh + Math.max(rows, 1) * row
     };
   }
 
@@ -1064,8 +1111,11 @@
         el("rect", { x: c - z.lw / 2 + p, y: top, width: z.lw - 2 * p, height: z.head - p, "class": "flow-head" + mark(head) }, g).__pick = head;
         el("line", { x1: c, y1: top + z.head - p, x2: c, y2: z.h, "class": "lifeline" }, g);
         if (showText) {
-          flowText({ x: c, y: top + (z.head - p + f * 0.7) / 2, "class": "line flow-head-text", "text-anchor": "middle" }, g,
-            l === null ? "Caller" : labelOf(l), Math.floor((z.lw - 4 * p) / cw)).__pick = head;
+          var names = wrap(l === null ? "Caller" : labelOf(l), headCols(z.lw));
+          names.forEach(function (name, q) {
+            flowText({ x: c, y: top + (z.head - p + f * 0.7) / 2 + (q - (names.length - 1) / 2) * lh, "class": "line flow-head-text", "text-anchor": "middle" }, g,
+              name, headCols(z.lw)).__pick = head;
+          });
         }
       });
       var part = m.steps.slice(s * FLOW_SECTION, (s + 1) * FLOW_SECTION);
@@ -1136,6 +1186,19 @@
       "[" + (nameFor(a.guard) || "…") + "]", Math.floor((z.lw - 2 * p) / cw)).__pick = pick;
   }
 
+  // The name of a ref frame: the method, after its bean unless that is the
+  // flow's own (`own`).
+  function refLabel(st, own) {
+    return (st.to === own ? "" : (nameFor(st.to) || "…") + ".") + (nameFor(st.method) || "…");
+  }
+
+  // How many characters of its name fit in a line of a ref frame: two
+  // thirds of the frame beside its tag.
+  function refCols(laneW, lw) {
+    var cw = metrics.char_width, p = metrics.padding, w = laneW - lw - p;
+    return Math.max(0, Math.floor((w - 4 * cw - 2 * p) * 2 / 3 / cw));
+  }
+
   // A call of a method with a flow of its own: a frame across the lanes
   // from the bean to the right end, named "ref" and the method, with that
   // method's flow drawn small in it.
@@ -1146,15 +1209,17 @@
     el("rect", { x: x, y: top, width: w, height: h, "class": "flow-ref" + mark(call) }, g).__pick = call;
     var tag = 4 * cw;
     el("path", { d: "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", "class": "flow-ref-tag" }, g).__pick = call;
-    var bean = st.to === names[1] ? "" : (nameFor(st.to) || "…") + ".";
-    var label = bean + (nameFor(st.method) || "…");
-    // The name takes up to two thirds of the frame, the nested flow the rest.
-    var cols = Math.min(label.length, Math.max(0, Math.floor((w - tag - 2 * p) * 2 / 3 / cw)));
+    // The name takes up to two thirds of the frame, in as many lines as it
+    // needs (see wrap and flowSize); the nested flow the rest.
+    var lines = wrap(refLabel(st, names[1]), refCols(z.laneW, z.lw));
+    var cols = lines.reduce(function (n, l) { return Math.max(n, l.length); }, 0);
     if (showText) {
       var rt = el("text", { x: x + p / 2, y: top + f * 0.8, "class": "line flow-ref-tag-text" }, g);
       setText(rt, "ref");
       rt.__pick = call;
-      flowText({ x: x + tag + p, y: top + f * 0.8, "class": "line flow-ref-text" }, g, label, cols).__pick = call;
+      lines.forEach(function (l, q) {
+        flowText({ x: x + tag + p, y: top + f * 0.8 + q * lh, "class": "line flow-ref-text" }, g, l, cols).__pick = call;
+      });
     }
     // The nested flow, right of the name.
     var nx = x + tag + p + cols * cw + p, area = [nx, top + 2, x + w - p - nx, h - 4];
@@ -1198,6 +1263,12 @@
     });
   }
 
+  // How many lines of name the behaviour boxes of a bean have room for.
+  function nameLines(bs) {
+    if (bs.nameLines === undefined) bs.nameLines = bs.items.reduce(function (n, it) { return Math.max(n, 1 + it[6].length); }, 1);
+    return bs.nameLines;
+  }
+
   // The behaviour boxes of a bean, at the box's offset (see drawBox).
   function drawBehaviours(b, g, wx, wy, s, view, path) {
     var bs = b.behaviours, r = b.rect, f = bs.frame;
@@ -1236,8 +1307,17 @@
         setText(t, line[3]);
         if (line[5]) setText(el("title", {}, t), line[5]);
         t.__line = { member: member, box: b, path: path };
+        // A long name goes on in more lines (it[6]).
+        it[6].forEach(function (more) {
+          var mt = el("text", { x: bx + more[0], y: by + more[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null }, ng);
+          setText(mt, more[3]);
+          if (more[5]) setText(el("title", {}, mt), more[5]);
+          mt.__line = { member: member, box: b, path: path };
+        });
       }
-      var top = p + lh + p / 2;
+      // The flow goes below the name, which all boxes of a bean have room
+      // for as many lines of as the longest needs.
+      var top = p + nameLines(bs) * lh + p / 2;
       var area = [bx + p, by + top, it[2] - 2 * p, it[3] - top - p];
       if (area[2] * unitPx < FLOW_PX || !has(member)) return;
       var at = { x: ox - lx * is, y: oy - ly * is };
@@ -1403,11 +1483,19 @@
     return "⊣ " + ends.length + (ends.length === 1 ? " call ends" : " calls end") + " the map";
   }
 
-  // The lines of text of a node.
-  function nodeLines(nd) {
-    var lines = nodeText(nd), end = endLine(nd);
-    return end ? lines.concat([end]) : lines;
+  // The lines of text of a node, each broken into lines that fit (see
+  // wrap), with the class of each: the first line is the node's text, the
+  // lines below say where it reaches, leaves or ends.
+  function nodeRows(nd) {
+    var lines = nodeText(nd), end = endLine(nd), rows = [];
+    (end ? lines.concat([end]) : lines).forEach(function (l, q) {
+      var cls = q ? (l.charAt(0) === "⊣" ? " act-ends" : l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : "";
+      wrap(l, ACTIVITY_COLS).forEach(function (text) { rows.push({ text: text, cls: cls }); });
+    });
+    return rows;
   }
+
+  function nodeLines(nd) { return nodeRows(nd).map(function (r) { return r.text; }); }
 
   function nodeText(nd) {
     switch (nd[0]) {
@@ -1543,9 +1631,20 @@
     }
   }
 
+  // An object or parameter is as wide as its longest line and as high as
+  // its lines need (see wrap).
   function objectSize(text) {
-    var cw = metrics.char_width, lh = metrics.line_height;
-    return [(Math.min(OBJECT_COLS, text.length) + 2) * cw, 1.5 * lh];
+    var cw = metrics.char_width, lh = metrics.line_height, lines = wrap(text, OBJECT_COLS);
+    var cols = lines.reduce(function (n, l) { return Math.max(n, l.length); }, 0);
+    return [(cols + 2) * cw, (lines.length + 0.5) * lh];
+  }
+
+  // The lines of an object or parameter, centred in it.
+  function objectText(o, g) {
+    var lh = metrics.line_height, f = metrics.font_size, lines = wrap(o.text, OBJECT_COLS);
+    lines.forEach(function (l, q) {
+      flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2 + (q - (lines.length - 1) / 2) * lh, "class": "line act-text", "text-anchor": "middle" }, g, l, OBJECT_COLS);
+    });
   }
 
   // The layout of an activity, in units of the layout's text: layers by
@@ -2160,7 +2259,7 @@
       } else {
         el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-data", "marker-end": "url(#m-data)" }, g);
         el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-object" }, g);
-        if (showText) flowText({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o.text, OBJECT_COLS);
+        if (showText) objectText(o, g);
       }
     });
     lay.borders.forEach(function (o) {
@@ -2172,7 +2271,7 @@
         return;
       }
       el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-param" }, g);
-      if (showText) flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o.text, OBJECT_COLS);
+      if (showText) objectText(o, g);
     });
   }
 
@@ -2195,10 +2294,10 @@
     }
     var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (nodeEnds(nd).length ? " ends" : "");
     el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }, g).__pick = pick;
-    var lines = nodeLines(nd);
+    var rows = nodeRows(nd);
     if (showText) {
-      lines.forEach(function (l, q) {
-        flowText({ x: x, y: y - (lines.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (q ? (l.charAt(0) === "⊣" ? " act-ends" : l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : ""), "text-anchor": "middle" }, g, l, ACTIVITY_COLS).__pick = pick;
+      rows.forEach(function (r, q) {
+        flowText({ x: x, y: y - (rows.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + r.cls, "text-anchor": "middle" }, g, r.text, ACTIVITY_COLS).__pick = pick;
       });
     }
     // A call behaviour action has the rake.
@@ -2396,7 +2495,7 @@
     var p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
     var cols = Math.floor((nn.w - p) / (cw * TAG_SCALE));
     var tg = el("g", { transform: "translate(" + (nn.x - nn.w / 2 + p / 2) + "," + (nn.y - nn.h / 2) + ") scale(" + TAG_SCALE + ")" }, g);
-    return flowText({ x: 0, y: f, "class": "line act-text act-tag" }, tg, nodeLines(nd)[0] || "", cols);
+    return flowText({ x: 0, y: f, "class": "line act-text act-tag" }, tg, nodeText(nd)[0] || "", cols);
   }
 
   // The widths of the calls of an internal step and their size together.

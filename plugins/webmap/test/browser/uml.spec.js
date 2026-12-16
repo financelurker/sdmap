@@ -678,16 +678,16 @@ test.describe("sample-app behaviours", () => {
     // Caller, the controller and the service it calls.
     expect(await texts(page, box + " > g.flow > text.flow-head-text")).toEqual(["Caller", "OwnerController", "OwnerService"]);
     expect(await texts(page, box + " > g.flow > text.flow-text")).toEqual(["show(long)"]);
-    // The call of the service's operation is a ref to its own behaviour.
-    // Cut to fit, with the full name as its title.
-    expect(await texts(page, box + " > g.flow > text.flow-ref-text > title")).toEqual(["OwnerService.welcome(long)"]);
+    // The call of the service's operation is a ref to its own behaviour,
+    // its name broken into lines that fit, in full.
+    expect((await texts(page, box + " > g.flow > text.flow-ref-text")).join("")).toBe("OwnerService.welcome(long)");
 
     // Zoomed in, the ref shows the service's flow inside: its call of the
     // repository, and the name it reads from an Owner.
     await zoomToNode(page, box + " > g.flow > rect.flow-ref");
     await expectClean(page, "zoomed into the ref");
     await shot(page, "sample-app", "behaviour-ref");
-    expect(await texts(page, box + " g.flow g.flow > text.flow-ref-text > title")).toContain("OwnerRepository.findById(long)");
+    expect((await texts(page, box + " g.flow g.flow > text.flow-ref-text")).join("")).toContain("OwnerRepository.findById(long)");
     expect(await texts(page, box + " g.flow g.flow > text.flow-state-text")).toContain("◇ Owner.name");
 
     // Showing the java level hides the behaviours; spring shows them again.
@@ -802,10 +802,14 @@ test.describe("behaviours", () => {
     await shot(page, "behaviours", "grid");
     await expectClean(page, "grid");
     expect(await texts(page, "#uml text.behaviours")).toEqual(["Behaviour (23)"]);
-    // Entries first, then the operations by name.
-    const names = await texts(page, "#uml g.behaviour > text.behaviour");
+    // Entries first, then the operations by name. A name too long for one
+    // line goes on in more (here after the comma), in full: no box cuts it
+    // with "…".
+    const names = await page.locator("#uml g.behaviour").evaluateAll((gs) =>
+      gs.map((g) => Array.from(g.querySelectorAll(":scope > text.behaviour")).map((t) => t.textContent).join(" ")));
     expect(names.length).toBe(23);
-    expect(names[0]).toMatch(/^importOwners\(/);
+    expect(names[0]).toBe("importOwners(List, boolean): int");
+    expect(names.filter((n) => n.includes("…"))).toEqual([]);
     expect(names.slice(1)).toEqual(names.slice(1).slice().sort());
 
     await page.selectOption("#uml-flow-mode", "sequence");
@@ -1043,6 +1047,48 @@ test.describe("messages", () => {
     });
     expect(borders).toEqual(expect.arrayContaining([["Invoice", "message", true], ["Receipt", "message", false]]));
     expect(await texts(page, box + " > text.act-effect-text")).toEqual(expect.arrayContaining(["Invoice", "Receipt"]));
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("long names", () => {
+  test.skip(!maps.includes("long-names"), "no long-names map");
+
+  // Lines of text joined back into one, each broken where it was wrapped.
+  const joined = (list) => list.join("");
+
+  test("shows long names in activities in full, in more lines", async ({ page }) => {
+    const errors = await open(page, "long-names");
+    expect(await flyTo(page, await numberOf(page, "registerOwnerWithPets()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.act-frame");
+    await shot(page, "long-names", "activity");
+    await expectClean(page, "activity of registerOwnerWithPets()");
+    const words = await texts(page, box + " > text.act-text");
+    expect(words.filter((w) => w.includes("…"))).toEqual([]);
+    // The call: its bean on one line, the method on the next two.
+    expect(joined(words)).toContain("OwnerWithPetsAndVisitsJpaRepository.findOwnersWithPetsAndVisitsByLastNameAndCity()");
+    // The parameter on the frame's border, by its simple name, longer than
+    // an object is wide.
+    expect(joined(words)).toContain("OwnerRegistrationRequestWithPets");
+    expect(errors).toEqual([]);
+  });
+
+  test("shows long names in sequences in full, in more lines", async ({ page }) => {
+    const errors = await open(page, "long-names");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "registerOwnerWithPets()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.flow";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.flow-head-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.flow-ref");
+    await shot(page, "long-names", "sequence");
+    await expectClean(page, "sequence of registerOwnerWithPets()");
+    const heads = await texts(page, box + " > text.flow-head-text");
+    expect(heads.filter((w) => w.includes("…"))).toEqual([]);
+    expect(joined(heads)).toContain("OwnerRegistrationAndAppointmentSchedulingService");
+    const ref = await texts(page, box + " > text.flow-ref-text");
+    expect(joined(ref)).toBe("OwnerWithPetsAndVisitsJpaRepository.findOwnersWithPetsAndVisitsByLastNameAndCity()");
     expect(errors).toEqual([]);
   });
 });

@@ -47,6 +47,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Long names in activities and sequences are shown in full too: an
+  action, object or parameter of an activity, the head of a lifeline and
+  the name of a ref frame break a name too wide for them into lines and
+  grow, instead of cutting it with "…". The heads of a sequence are as
+  high as the longest name needs, and so are its rows where a ref frame
+  needs more lines. Only text longer than 12 lines is still cut. The tag
+  of an opened action shows its whole name.
+
+- Long names in the UML view are shown in full: a class, interface,
+  table or bean box breaks a name, attribute or operation too wide for it
+  into lines and grows in height, instead of cutting it with "…". The
+  name of a behaviour box goes on in more lines too (a seventh element of
+  each item of `behaviours.items`), and its flow starts below them.
+
 - A call of a method inherited from a library type ends the activity as
   "not in the map" where nothing in the map implements it, and is a
   decision between the implementations in the map where something does.

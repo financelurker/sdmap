@@ -15,9 +15,11 @@ defmodule SdmUml.Layout do
 
   Text is measured in columns of a monospace font (see
   `SdmUml.Layout.Text`): a column is `char_width/0` units wide and a line
-  `line_height/0` units high, at a font size of `font_size/0`. Lines that do
-  not fit are shortened with "…" and keep their full text. Every text has
-  its position: `x` of its left end and `y` of its baseline.
+  `line_height/0` units high, at a font size of `font_size/0`. Text too
+  wide for its box goes on in more lines (see `SdmUml.Layout.Text.wrap/3`)
+  and the box grows in height; only text longer than 12 lines is shortened
+  with "…" and keeps its full text. Every line has its position: `x` of
+  its left end and `y` of its baseline.
 
   A bean (a node with levels) shows its state compartment and a box for
   each of its behaviours, its entries and public operations, in which
@@ -50,6 +52,10 @@ defmodule SdmUml.Layout do
   @max_columns 48
   @min_columns 6
   @label_columns 32
+  # A text too wide for its box goes on in at most this many lines; those
+  # after the first line of a member are indented by this many columns.
+  @max_lines 12
+  @wrap_indent 2
   @gap 60
   @margin 2 * @gap
   # Between the boxes of a packed diagram and around them (see
@@ -384,7 +390,21 @@ defmodule SdmUml.Layout do
   # as many times smaller as the grid needs to fit, but at least `scale/0`
   # times, as an inner diagram: zooming in shows them.
   defp behaviours(items, at) do
-    item_h = @pad + @line_height + div(@pad, 2) + @flow_lines * @line_height + @pad
+    # All behaviour boxes of a bean are as high as the one with the most
+    # lines of name, so that they line up.
+    name_lines =
+      items
+      |> Enum.map(fn item ->
+        {texts, _} =
+          Text.wrap(item.text, div(at.item_w - 2 * @pad, @char_width), limit: @max_lines)
+
+        length(texts)
+      end)
+      |> Enum.max(fn -> 1 end)
+
+    item_h =
+      @pad + name_lines * @line_height + div(@pad, 2) + @flow_lines * @line_height + @pad
+
     n = length(items)
 
     if n <= @inline_behaviours do
@@ -438,7 +458,7 @@ defmodule SdmUml.Layout do
       x = gap + rem(i, cols) * (w + space)
       y = gap + div(i, cols) * (h + space)
 
-      {[line], _} =
+      {[line | continued], _} =
         lines([%{text: item.text, style: :behaviour, element: item.element}], @pad, w, :center)
 
       %{
@@ -448,7 +468,8 @@ defmodule SdmUml.Layout do
         y: y,
         w: w,
         h: h,
-        line: line
+        line: line,
+        continued: continued
       }
     end)
   end
@@ -629,30 +650,49 @@ defmodule SdmUml.Layout do
   defp properties(%Member{properties: list}), do: " {" <> Enum.join(list, "; ") <> "}"
 
   # Places lines from `top` down; returns them and the y below the last.
+  # A text too wide for the box goes on in more lines (see `Text.wrap/3`),
+  # left-aligned ones indented by @wrap_indent columns, so that the first
+  # line of a member stands out. The names of the levels stay on one line,
+  # as viewers draw them as switches.
   defp lines(specs, top, w, align) do
     max = div(w - 2 * @pad, @char_width)
+    indent = if align == :left, do: @wrap_indent, else: 0
 
-    {lines, y} =
-      Enum.map_reduce(specs, top, fn spec, y ->
-        {text, full} = Text.fit(spec.text, max)
+    Enum.flat_map_reduce(specs, top, fn spec, y ->
+      {texts, full} = break_text(spec, max, indent)
+      last = length(texts) - 1
+
+      texts
+      |> Enum.with_index()
+      |> Enum.map_reduce(y, fn {text, i}, y ->
         width = Text.columns(text) * @char_width
-        x = if align == :center, do: div(w - width, 2), else: @pad
 
         line = %Line{
-          x: x,
+          x: line_x(align, i, w, width, indent),
           y: y + @baseline,
           width: width,
           text: text,
-          full: full,
+          full: if(i == last, do: full),
           style: spec.style,
           element: spec.element
         }
 
         {line, y + @line_height}
       end)
-
-    {lines, y}
+    end)
   end
+
+  defp break_text(%{style: :levels, text: text}, max, _indent) do
+    {text, full} = Text.fit(text, max)
+    {[text], full}
+  end
+
+  defp break_text(%{text: text}, max, indent),
+    do: Text.wrap(text, max, indent: indent, limit: @max_lines)
+
+  defp line_x(:center, _i, w, width, _indent), do: div(w - width, 2)
+  defp line_x(:left, 0, _w, _width, _indent), do: @pad
+  defp line_x(:left, _i, _w, _width, indent), do: @pad + indent * @char_width
 
   ## Edges
 

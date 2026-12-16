@@ -33,6 +33,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmUml.Layout` breaks text too wide for its box into lines instead of
+  shortening it with "…": the box grows in height. A line breaks at the
+  last good place that keeps at least half of it (after `.`, `$`, `#`,
+  `/`, `,` or a space, before `(`, at a camelCase hump, after `_` or
+  `-`); the lines after the first of a member are indented by two
+  columns. Only text longer than 12 lines is still shortened, and its
+  last line keeps the `full` text. All behaviour boxes of a bean are as
+  high as the longest name needs; each has the lines its name goes on in
+  as `continued`. The names of the levels of a box stay on one line.
+- New `SdmUml.Layout.Text.wrap/3` breaks a text into such lines.
+
 - A method inherited from a library type (attribute `inherited`) is no
   alternative of a dispatched call; without implementations in the map, a
   call of it is a plain message.
