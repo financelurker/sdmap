@@ -312,6 +312,15 @@ defmodule SdmWebmap.BrowserFixturesTest do
     audit = fixture_abstract_method(auditor, "audit()")
     mail_notify = fixture_method(mail, "notify()", "public")
     log_notify = fixture_method(log, "notify()", "public")
+    # importAll() first checks its input in validate(), a helper of the
+    # controller, and hands it to Listener.accept(), which the map does not
+    # hold: one internal step that opens, though one of its calls ends the
+    # map.
+    validate =
+      fixture_method(controller, "validate()", "private", %{
+        "control_flow" => flow([call_node("java.util.List#clear()V", 62)])
+      })
+
     # A lambda in ImportController implements Notifier.notify() too.
     notify_lambda =
       fixture_method(controller, "lambda$importAll$0()", "private", %{
@@ -347,6 +356,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         [
           Link.new("calls", handler.id, notify.id, %{"order" => 1, "dispatch" => true}),
           Link.new("calls", handler.id, audit.id, %{"order" => 2, "dispatch" => true}),
+          Link.new("calls", handler.id, validate.id, %{"order" => 3}),
           Link.new("implements", mail_notify.id, notify.id),
           Link.new("implements", log_notify.id, notify.id),
           Link.new("implements", notify_lambda.id, notify.id, %{"lambda" => true})
@@ -363,7 +373,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         [clinic, owners, pets, settings, owner, controller, audit_class, audit_log, audit_send] ++
         Enum.map(beans_of, &elem(&1, 0)) ++
         [notifier, auditor, listener, mail, log, notify, audit, mail_notify, log_notify] ++
-        [notify_lambda] ++
+        [notify_lambda, validate] ++
         Enum.map(notifier_beans, &elem(&1, 0)) ++
         ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
 
@@ -598,11 +608,18 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
   # The flow of the helper check(): a branch that queries the owners or
   # calls a lambda, then check() again.
-  # The flow of importAll(): the service, then the notifiers and the
-  # auditor through their interfaces, then a method that the map does not
-  # hold (declared in a library type), where the map ends.
+  # The flow of importAll(): its helper validate() and a method that the
+  # map does not hold (declared in a library type), where the map ends,
+  # in one internal step; the service, then the notifiers and the auditor
+  # through their interfaces, then that method again, alone.
   defp handler_flow do
     flow([
+      %{"kind" => "call", "method" => "com.clinic.ImportController#validate()", "line" => 49},
+      %{
+        "kind" => "call",
+        "method" => "com.clinic.Listener#accept(Ljava/lang/Object;)V",
+        "line" => 49
+      },
       %{"kind" => "call", "method" => "com.clinic.ClinicService#importOwners()", "line" => 50},
       %{
         "kind" => "call",

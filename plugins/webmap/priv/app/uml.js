@@ -1473,6 +1473,14 @@
     return [];
   }
 
+  // Whether the map ends at every call of a node, so that nothing opens
+  // in it: only such a node is hatched, and it stays closed.
+  function endsAll(nd) {
+    var ends = nodeEnds(nd);
+    if (!ends.length) return false;
+    return nd[0] === "lambda" || nd[6][2].every(function (st) { return has(st[3]); });
+  }
+
   // The line of a node that ends the map: the reason, if it is its only
   // call, otherwise how many of its calls end it.
   function endLine(nd) {
@@ -2445,7 +2453,7 @@
       }
       return;
     }
-    var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (nodeEnds(nd).length ? " ends" : "");
+    var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (endsAll(nd) ? " ends" : "");
     el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }, g).__pick = pick;
     var rows = nodeRows(nd);
     if (showText) {
@@ -2519,7 +2527,7 @@
     if (!bigEnough(area, inner.unit)) return null;
     if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(nd[6][0], String(nd[3]), nd[2] || "", area, inner);
     if (kind === "lambda" && has(nd[6][0])) return activityOpening(refFile(inner.h, nd[6][0]), refKey(nd[6][0]), "λ", area, inner);
-    if ((kind === "internal" || kind === "prepare") && nd[6][2] && nd[6][2].length) {
+    if ((kind === "internal" || kind === "prepare") && nd[6][2] && nd[6][2].length && !endsAll(nd)) {
       var steps = nd[6][2];
       if (!rowsShown(stepsSize(steps).size, area, inner.unit)) return null;
       var t = { type: "steps", h: inner.h, steps: steps, chain: inner.chain };
@@ -2651,17 +2659,29 @@
     return flowText({ x: 0, y: f, "class": "line act-text act-tag" }, tg, nodeText(nd)[0] || "", cols);
   }
 
-  // The widths of the calls of an internal step and their size together.
+  // The calls of an internal step, top to bottom: each as wide as the
+  // widest, as high as its lines (its label broken into lines that fit,
+  // then why the map ends there or how it leaves), and their size together.
   function stepsSize(steps) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
-    var gap = 3 * cw, widths = [], w = 0;
+    var gap = 1.5 * lh, cols = 0, boxes = [], y = 0;
     steps.forEach(function (st) {
-      var cols = Math.max(st[0].length, stepSecond(st).length);
-      var sw = (Math.min(ACTIVITY_COLS, cols) + 2) * cw + 2 * p;
-      widths.push(sw);
-      w += sw;
+      var rows = stepRows(st);
+      rows.forEach(function (r) { cols = Math.max(cols, r.text.length); });
+      var h = Math.max(2, rows.length + 0.6) * lh;
+      boxes.push({ y: y, h: h, rows: rows });
+      y += h + gap;
     });
-    return { widths: widths, gap: gap, size: [w + gap * (steps.length - 1), 2 * lh] };
+    var w = (Math.min(ACTIVITY_COLS, cols) + 2) * cw + 2 * p;
+    return { w: w, boxes: boxes, gap: gap, size: [w, y - gap] };
+  }
+
+  // The lines of a call of an internal step, each with its class.
+  function stepRows(st) {
+    var rows = [], two = stepSecond(st);
+    wrap(st[0], ACTIVITY_COLS).forEach(function (t) { rows.push({ text: t, cls: "" }); });
+    if (two) wrap(two, ACTIVITY_COLS).forEach(function (t) { rows.push({ text: t, cls: has(st[3]) ? " act-ends" : " act-leaves" }); });
+    return rows;
   }
 
   // The second line of a call of an internal step: why the map ends there,
@@ -2679,23 +2699,23 @@
     return total > 1 ? text + " +" + (total - 1) : text;
   }
 
-  // The calls of an internal step, left to right, as large as fits.
+  // The calls of an internal step, top to bottom, as large as fits.
   function drawSteps(steps, g, area, inner) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
-    var z = stepsSize(steps), w = z.size[0], h = z.size[1], gap = z.gap;
+    var z = stepsSize(steps), w = z.size[0], h = z.size[1], gap = z.gap, sw = z.w;
     var fs = Math.min(area[2] / w, area[3] / h, 1);
     var k = inner.unit * fs;
     var x0 = area[0] + (area[2] - w * fs) / 2, y0 = area[1];
     var sg = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "act-steps" }, g);
     var wx = inner.at.x + x0 * inner.unit, wy = inner.at.y + y0 * inner.unit, view = inner.view;
     var showText = f * k * cam.k >= TEXT_PX;
-    var x = 0;
     steps.forEach(function (st, q) {
-      var sw = z.widths[q], X = wx + x * k;
-      var shown = !(X > view.x + view.w || wy > view.y + view.h || X + sw * k < view.x || wy + h * k < view.y);
+      var bx = z.boxes[q], y = bx.y, sh = bx.h, Y = wy + y * k;
+      var shown = !(wx > view.x + view.w || Y > view.y + view.h || wx + sw * k < view.x || Y + sh * k < view.y);
+      if (q > 0 && shown) el("line", { x1: sw / 2, y1: y - gap + 2, x2: sw / 2, y2: y - 2, "class": "act-edge", "marker-end": "url(#m-flow)" }, sg);
       if (shown && flowNodes < FLOW_MAX_NODES) {
         flowNodes += 3;
-        var nn = { x: x + sw / 2, y: h / 2, w: sw, h: h };
+        var nn = { x: sw / 2, y: y + sh / 2, w: sw, h: sh };
         var sub = { h: inner.h, chain: inner.chain, path: inner.path + "/s" + q, unit: k, at: { x: wx, y: wy }, view: view };
         // A call of a helper picks the helper, any other the method that
         // makes it.
@@ -2703,22 +2723,19 @@
         sub.pick = pickOf(sub.path, has(helper) ? helper : ownerOf(inner.chain), has(st[1]) ? "zoom" : null);
         var sa = openArea(nn);
         nodeRects[sub.path] = [wx + sa[0] * k, wy + sa[1] * k, sa[2] * k, sa[3] * k];
-        var area = openArea(nn);
-        var open = showText && has(st[1]) && bigEnough(area, k) ? activityOpening(refFile(inner.h, st[1]), refKey(st[1]), st[0], area, sub) : null;
-        var big = X <= view.x && wy <= view.y && X + sw * k >= view.x + view.w && wy + h * k >= view.y + view.h;
+        var open = showText && has(st[1]) && bigEnough(sa, k) ? activityOpening(refFile(inner.h, st[1]), refKey(st[1]), st[0], sa, sub) : null;
+        var big = wx <= view.x && Y <= view.y && wx + sw * k >= view.x + view.w && Y + sh * k >= view.y + view.h;
         if (has(st[3]) && sub.pick) sub.pick.ends = [{ label: st[0], reason: st[3] }];
-        if (!big) el("rect", { x: x, y: 0, width: sw, height: h, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }, sg).__pick = sub.pick;
-        if (q > 0) el("line", { x1: x - gap + 2, y1: h / 2, x2: x - 2, y2: h / 2, "class": "act-edge", "marker-end": "url(#m-flow)" }, sg);
+        if (!big) el("rect", { x: 0, y: y, width: sw, height: sh, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }, sg).__pick = sub.pick;
         if (open) {
           if (!big) drawTag(["step", null, st[0]], nn, sg).__pick = sub.pick;
           open();
         } else if (showText) {
-          var two = stepSecond(st);
-          flowText({ x: x + sw / 2, y: two ? lh * 0.85 : lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, sg, st[0], ACTIVITY_COLS).__pick = sub.pick;
-          if (two) flowText({ x: x + sw / 2, y: lh * 1.75, "class": "line act-text " + (has(st[3]) ? "act-ends" : "act-leaves"), "text-anchor": "middle" }, sg, two, ACTIVITY_COLS).__pick = sub.pick;
+          bx.rows.forEach(function (r, i) {
+            flowText({ x: sw / 2, y: y + sh / 2 - (bx.rows.length * lh) / 2 + lh * (i + 1) + f * 0.15 - lh / 2, "class": "line act-text" + r.cls, "text-anchor": "middle" }, sg, r.text, ACTIVITY_COLS).__pick = sub.pick;
+          });
         }
       }
-      x += sw + gap;
     });
   }
 

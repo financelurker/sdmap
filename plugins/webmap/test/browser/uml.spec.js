@@ -903,8 +903,9 @@ test.describe("behaviours dispatch", () => {
     await shot(page, "behaviours", "dead-end-activity");
     await expectClean(page, "activity of POST /import");
     const words = await texts(page, box + " > g.activity > text.act-ends");
-    expect(words).toEqual(["⊣ no implementation in the map", "⊣ not in the map"]);
-    // The call where the map ends is hatched; libraries and the JDK are not.
+    expect(words.sort()).toEqual(["⊣ 1 call ends the map", "⊣ no implementation in the map", "⊣ not in the map"]);
+    // The call where the map ends is hatched; libraries and the JDK are
+    // not, nor is the step whose other call opens validate().
     const ends = page.locator(box + " > g.activity > rect.act-node.ends");
     await expect(ends).toHaveCount(1);
     expect(await ends.evaluate((r) => getComputedStyle(r).fill)).toContain("p-ends");
@@ -915,6 +916,40 @@ test.describe("behaviours dispatch", () => {
     await expect(page.locator("#uml-panel h3.ends")).toHaveText("⊣ End of the map");
     await expect(page.locator("#uml-panel p.ends-detail")).toContainText("Listener.accept()");
     await shot(page, "behaviours", "dead-end-panel");
+    expect(errors).toEqual([]);
+  });
+
+  // Hatched means that nothing opens further in: a step where the map
+  // ends at all of its calls stays closed, a step with a call that opens
+  // is drawn as usual and shows its calls one below the other, the one
+  // where the map ends hatched.
+  test("hatches only steps that open nothing and stacks the calls of a step", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box + " > g.activity > rect.act-frame");
+    const mixed = box + " > g.activity > rect.act-node.kind-internal:not(.ends)";
+    const steps = "#uml-deep g.act-steps";
+    await zoomUntil(page, mixed, steps + " > rect.kind-step.ends", 8);
+    await shot(page, "behaviours", "mixed-step-open");
+    await expectClean(page, "the step with validate() opened");
+    expect(await texts(page, steps + " text.act-text")).toEqual(["validate()", "Listener.accept()", "⊣ not in the map"]);
+    const calls = await page.locator(steps + " > rect.kind-step").evaluateAll((rs) => rs.map((r) => r.getBoundingClientRect()));
+    expect(calls.length).toBe(2);
+    expect(calls[0].left).toBeCloseTo(calls[1].left, 0);
+    expect(calls[0].width).toBeCloseTo(calls[1].width, 0);
+    expect(calls[0].bottom < calls[1].top).toBe(true);
+    await expect(page.locator(steps + " > rect.kind-step.helper")).toHaveCount(1);
+    await expect(page.locator(steps + " > rect.kind-step.ends")).toHaveCount(1);
+
+    // The step where the map ends at its only call stays closed, however
+    // far one zooms in.
+    await flyTo(page, await numberOf(page, "ImportController", "component"));
+    await zoomToNode(page, box + " > g.activity > rect.act-frame");
+    await zoomToNode(page, box + " > g.activity > rect.act-node.ends");
+    for (let i = 0; i < 4; i++) await zoomIn(page, 2);
+    await shot(page, "behaviours", "dead-end-closed");
+    await expect(page.locator(steps)).toHaveCount(0);
+    await expect(page.locator(box + " > g.activity > rect.act-node.ends")).toHaveCount(1);
     expect(errors).toEqual([]);
   });
 });
@@ -974,9 +1009,9 @@ test.describe("behaviours activities", () => {
       return out;
     });
     // importOwners(), operation01(), operation02(), the helper check() and
-    // its lambda, importAll() of the controller and the lambda in it that
-    // implements Notifier.notify().
-    expect(Object.keys(layouts).length).toBe(7);
+    // its lambda, importAll() of the controller, its helper validate() and
+    // the lambda in it that implements Notifier.notify().
+    expect(Object.keys(layouts).length).toBe(8);
     for (const [key, lay] of Object.entries(layouts)) {
       const all = rects(lay);
       for (let i = 0; i < all.length; i++) {
