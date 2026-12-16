@@ -19,6 +19,10 @@ public class Owner {
     return visits == 0;
   }
 
+  public int count(String status) {
+    return status.length() + visits;
+  }
+
   public int visits() {
     return visits;
   }

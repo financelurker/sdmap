@@ -1366,11 +1366,14 @@ defmodule SdmJavaArchive.ClassFile do
 
   defp instruction(_here, _pc, _pool, _bootstrap), do: :other
 
-  # Number constants only: string constants may hold secrets.
+  # Number constants with their value; a string constant only as `"…"`,
+  # since its text may be a secret, so that a condition on a call with a
+  # text argument still has a name.
   defp number_constant(pool, i) do
     case Map.get(pool, i) do
       {:int, v} -> {:const, Integer.to_string(v), "I"}
       {:long, v} -> {:const, Integer.to_string(v), "J"}
+      {:string, _} -> {:const, "\"…\"", "Ljava/lang/String;"}
       _ -> :other
     end
   end

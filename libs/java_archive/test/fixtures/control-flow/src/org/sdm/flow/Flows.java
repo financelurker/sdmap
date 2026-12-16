@@ -157,4 +157,13 @@ public class Flows {
   private void log(String text) {
     limit = limit + text.length();
   }
+
+  /** A condition on a call with a text argument, whose text never shows. */
+  public boolean counted(Owner owner) {
+    if (owner.count("secret-status") > 0) {
+      log("counted");
+      return true;
+    }
+    return false;
+  }
 }

@@ -74,6 +74,9 @@ defmodule SdmJavaArchive.ControlFlowTest do
     assert decision.("count")["condition"] == "i < limit"
     assert decision.("check")["condition"] == "value instanceof Owner"
     assert decision.("kind")["condition"] == "code"
+    # A text argument stands as "…": its text may be a secret.
+    assert decision.("counted")["condition"] == "count(…) > 0"
+    refute inspect(flows["counted"], limit: :infinity) =~ "secret-status"
     assert %{"computed" => true, "line" => line} = decision.("computed")
     assert is_integer(line)
     refute Map.has_key?(decision.("computed"), "condition")

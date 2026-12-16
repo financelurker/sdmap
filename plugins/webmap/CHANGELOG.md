@@ -115,6 +115,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call of an abstract method that nothing in the map implements (such
+  as a query method of a Spring Data repository, whose code Spring makes
+  at run time, or a Feign client) is no longer a decision with the one
+  branch "no implementation in the map", which hid the call and the
+  tables or services it uses: it is a call like any other, with its
+  effects, or a step where the map ends with "no code in the map". Edges
+  no longer have a fourth field.
+- A dispatched call that may reach only one method is a call of that
+  method instead of a decision of one branch, which looked as if the
+  flow ended there; a lambda that is the only implementation keeps its
+  branch, which says where it is.
+
 - A node of an activity is hatched as the end of the map only when the
   map ends at all of its calls, and such a node no longer opens. An
   internal step with a helper that opens was hatched as soon as one of
