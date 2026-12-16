@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm query family ELEMENT`: the families of data structures that hold a
+  class, table or message, each as a matrix of its meanings and the field
+  of each structure.
+- `sdm diagram structure ELEMENT --similar`: a structure and those that
+  hold the same data side by side, as one Markdown table, proven ones
+  first, then estimated ones by value (`~ 0.83`).
+- `sdm query similar` lists the field pairs of proven partners too.
+
 - `sdm query similar ELEMENT` lists the data structures that hold the same
   data as a class, table or message: those that links prove first, then
   the estimates of the map's inferencers, the highest value first, as

@@ -49,6 +49,7 @@ defmodule SdmCompletionTest do
     assert complete("sdm query ", dir) == [
              "chain",
              "entries",
+             "family",
              "find",
              "links",
              "show",
@@ -93,6 +94,7 @@ defmodule SdmCompletionTest do
              "--depth",
              "--help",
              "--no-cache",
+             "--similar",
              "--structures",
              "--verbose",
              "--view"

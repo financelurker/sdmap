@@ -476,11 +476,52 @@ defmodule SdmCliTest do
     assert {2, _, err} = run(["query", "similar", "PurchaseOrder", "--view", "code" | args])
     assert err =~ "query similar has no option --view"
 
+    assert proven =~ ~r/\tfields customer=customer_name, id=id, status=status$/
+
+    # The family of the order, as a matrix: a column per structure.
+    assert {0, out, ""} = run(["query", "family", "PurchaseOrder" | args])
+    assert [head | lines] = String.split(out, "\n", trim: true)
+    assert head =~ ~r/^~ 0\.\d\d\tschema_matching\tfamily of 4\t/
+    assert length(for "  structure\t" <> _ <- lines, do: 1) == 4
+    assert "  meaning\tid\tid\tid\tid\tid" in lines
+
+    assert {0, json, ""} = run(["query", "family", "PurchaseOrder", "--format", "json" | args])
+
+    assert [%{"elements" => [_, _, _, _], "attributes" => %{"meanings" => [_ | _]}}] =
+             JSON.decode!(json)["results"]
+
+    # Compare all: the order, then its table (proven), then the estimates.
+    assert {0, table, ""} = run(["diagram", "structure", "PurchaseOrder", "--similar" | args])
+
+    assert [
+             "| PurchaseOrder (class) | shop.orders (dataset, proven: maps) | " <>
+               "shop.order_audit (dataset) ~ 0.60 | OrderAudit (class) ~ 0.52 |",
+             "| --- | --- | --- | --- |",
+             "| id: Long | id: BIGSERIAL | id: BIGINT ~ 1.00 | id: Long ~ 1.00 |" | rest
+           ] = String.split(table, "\n", trim: true)
+
+    assert "| note: String |  | note: TEXT ~ 1.00 | note: String ~ 1.00 |" in rest
+    assert "|  |  |  | order: PurchaseOrder |" in rest
+
+    assert {2, _, err} =
+             run(["diagram", "structure", "PurchaseOrder", "--similar", "--view", "code" | args])
+
+    assert err =~ "takes no --view"
+    assert {2, _, err} = run(["diagram", "sequence", "PurchaseOrder", "--similar" | args])
+    assert err =~ "takes no --similar"
+    assert {2, _, err} = run(["diagram", "structure", "shop", "--similar" | args])
+    assert err =~ "no element"
+
     # Without inferencers, only the proven ones, and a note how to get estimates.
     File.write!(config, JSON.encode!(plain))
     {0, _, _} = run(["build", "--config", config])
     assert {0, out, err} = run(["query", "similar", "PurchaseOrder" | args])
     assert [_proven] = String.split(out, "\n", trim: true)
+    assert err =~ "[no_inferencers]"
+    assert {0, "", err} = run(["query", "family", "PurchaseOrder" | args])
+    assert err =~ "[no_inferencers]"
+    assert {0, table, err} = run(["diagram", "structure", "PurchaseOrder", "--similar" | args])
+    assert table =~ "shop.orders (dataset, proven: maps)"
     assert err =~ "[no_inferencers]"
   end
 

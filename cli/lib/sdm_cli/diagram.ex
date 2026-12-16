@@ -15,6 +15,12 @@ defmodule SdmCli.Diagram do
   or a method as `Class#method` (the class by key or name, the method by
   name with or without parameter types).
 
+  `sdm diagram structure ENTRY --similar`: Markdown instead, a table of a
+  class, table or message and the structures that hold the same data,
+  proven or estimated, a column each ("compare all", see
+  `SdmCli.Similar.table/3`). It reads the whole map, with its estimates,
+  from the map cache, or builds it; the map server leaves it to the client.
+
   `--view NAME` picks the view, as for `sdm query`; without it, the first
   one. In a view with abstractions (the default `augmented` of a map with
   Spring beans), the diagram shows the chain from contract to contract
@@ -86,7 +92,15 @@ defmodule SdmCli.Diagram do
   """
   @spec run(String.t(), String.t(), keyword(), [module()]) ::
           {non_neg_integer(), iodata(), iodata()}
-  def run(kind, entry, opts, plugins) do
+  def run("structure", entry, opts, plugins) do
+    if Keyword.get(opts, :similar, false),
+      do: similar(entry, opts, plugins),
+      else: run_diagram("structure", entry, opts, plugins)
+  end
+
+  def run(kind, entry, opts, plugins), do: run_diagram(kind, entry, opts, plugins)
+
+  defp run_diagram(kind, entry, opts, plugins) do
     direct = fn -> execute(kind, entry, opts, direct(plugins, opts)) end
 
     if Keyword.get(opts, :no_cache, false) do
@@ -100,6 +114,53 @@ defmodule SdmCli.Diagram do
       )
     end
   end
+
+  # The table of a structure and its partners, from the whole map.
+  defp similar(entry, opts, plugins) do
+    config_path = Keyword.get(opts, :config, "sdm.json")
+    cache = [cache: not Keyword.get(opts, :no_cache, false)]
+
+    case SdmCore.build_map(config_path, plugins, cache) do
+      {:ok, _config, built} ->
+        diagnostics = Enum.map(built.diagnostics, &[SdmCli.format(&1), "\n"])
+        code = if Enum.any?(built.diagnostics, &(&1.severity == :error)), do: 1, else: 0
+        similar_table(built, entry, diagnostics, code)
+
+      {:error, diagnostics} ->
+        {2, [], Enum.map(diagnostics, &[SdmCli.format(&1), "\n"])}
+    end
+  end
+
+  defp similar_table(built, entry, diagnostics, code) do
+    case Query.resolve(built.elements, entry) do
+      {:ok, element} ->
+        if SdmCli.Similar.structure?(element),
+          do: {code, similar_markdown(built, element), [diagnostics, no_estimates(built.map)]},
+          else:
+            {2, [],
+             [diagnostics, "error: #{inspect(entry)} is no class, table or message of the map\n"]}
+
+      {:error, {:not_found, _}} ->
+        {2, [], [diagnostics, "error: no element #{inspect(entry)} in the map\n"]}
+
+      {:error, {:ambiguous, _, candidates}} ->
+        names = Enum.map_join(candidates, "", &"  #{&1.type} #{SdmCli.Query.text(&1.key)}\n")
+        {2, [], [diagnostics, "error: #{inspect(entry)} names several elements:\n", names]}
+    end
+  end
+
+  defp similar_markdown(built, element) do
+    by_id = Map.new(built.elements, &{&1.id, &1})
+    partners = SdmCli.Similar.partners(element, by_id, built.links, built.inferences)
+    SdmCli.Similar.table(element, partners, &SdmCli.Query.text/1)
+  end
+
+  defp no_estimates(%{"inferencers" => [_ | _]}), do: []
+
+  defp no_estimates(_map),
+    do:
+      "note: the map has no estimates; list the similarity inferencer in the " <>
+        "configuration to estimate similar structures [no_inferencers]\n"
 
   @doc "The map from the cache, or built, for this one diagram."
   @spec direct([module()], keyword()) :: source()

@@ -23,6 +23,13 @@ defmodule SdmSimilarity do
   Pairs that facts already join (`maps`, `copies` or `represents` links
   between them) get no estimate: they are known.
 
+  Groups of structures that hold the same data get an estimate of kind
+  `family` (see `SdmSimilarity.Families`), with the same method and model,
+  the value of its weakest join and the attribute `meanings`: the fields
+  that hold one meaning, each as `name` and `fields`, a list of
+  `element` (an id) and `field`, sorted by element and field; the
+  meanings with the most fields first, then by name.
+
   Not every pair is compared. Candidates share a field or name token; in a
   map of more than #{20} structures, only tokens that at most half of the
   structures have count. Each structure keeps its #{25} candidates that
@@ -32,7 +39,7 @@ defmodule SdmSimilarity do
   @behaviour SdmSdk.Inferencer
 
   alias SdmSdk.{Inference, Inferencer.Result}
-  alias SdmSimilarity.{Matcher, Names, Structures}
+  alias SdmSimilarity.{Families, Matcher, Names, Structures}
 
   @threshold 50
   @max_candidates 25
@@ -68,14 +75,68 @@ defmodule SdmSimilarity do
     by_id = Map.new(structures, &{&1.id, &1})
     known = known_pairs(input.links)
 
-    inferences =
+    rated =
       for {a, b} <- candidates(structures),
           not MapSet.member?(known, {a, b}),
           rating = Matcher.rate(by_id[a], by_id[b], weights),
           rating.value >= @threshold,
-          do: inference(a, b, rating)
+          do: {a, b, rating}
 
-    {:ok, %Result{inferences: Enum.sort_by(inferences, & &1.id)}}
+    similar = for {a, b, rating} <- rated, do: inference(a, b, rating)
+
+    edges =
+      for({a, b, rating} <- rated, do: estimated_edge(a, b, rating)) ++
+        proven_edges(input.links, by_id)
+
+    families = for f <- Families.all(edges), do: family(f)
+
+    {:ok, %Result{inferences: Enum.sort_by(similar ++ families, & &1.id)}}
+  end
+
+  defp estimated_edge(a, b, rating),
+    do: %{
+      value: rating.value,
+      ends: {a, b},
+      estimated: true,
+      pairs: for({first, second, _} <- rating.pairs, do: {first, second})
+    }
+
+  # The pairs of structures that maps and copies links join, with their
+  # field pairs (`field`/`column` of maps, `from`/`to` of copies).
+  defp proven_edges(links, structures) do
+    for %{type: type, from: from, to: to} = l <- links,
+        type in ["maps", "copies"],
+        from != to,
+        Map.has_key?(structures, from) and Map.has_key?(structures, to) do
+      pairs = l.attributes["fields"] |> List.wrap() |> Enum.map(&field_pair(type, &1))
+      pairs = pairs |> Enum.reject(&is_nil/1) |> Enum.uniq()
+      ends = Enum.min_max([from, to])
+      %{value: 100, ends: ends, estimated: false, pairs: oriented(pairs, ends == {from, to})}
+    end
+  end
+
+  # The pairs with the field of the first end (by id) first.
+  defp oriented(pairs, true), do: Enum.sort(pairs)
+  defp oriented(pairs, false), do: pairs |> Enum.map(fn {x, y} -> {y, x} end) |> Enum.sort()
+
+  defp field_pair("maps", %{"field" => f, "column" => c}) when is_binary(f) and is_binary(c),
+    do: {f, c}
+
+  defp field_pair("copies", %{"from" => f, "to" => t}) when is_binary(f) and is_binary(t),
+    do: {f, t}
+
+  defp field_pair(_type, _pair), do: nil
+
+  defp family(f) do
+    Inference.new("family", f.elements, f.value, "schema_matching", model(), %{
+      "meanings" =>
+        for m <- f.meanings do
+          %{
+            "name" => m.name,
+            "fields" => for({e, field} <- m.fields, do: %{"element" => e, "field" => field})
+          }
+        end
+    })
   end
 
   defp inference(a, b, rating) do

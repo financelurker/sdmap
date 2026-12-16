@@ -186,7 +186,17 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   with `"value"` (0 to 100), `"method"`, `"model"` and `"attributes"`. It
   looks at the whole map and takes no `--view`; a map built without
   inferencers has no estimates, and standard error says so
-  (`[no_inferencers]`). The map server leaves it to the client.
+  (`[no_inferencers]`). The map server leaves it to the client. Proven
+  partners list the field pairs of their link (`maps`: field and column,
+  `copies`: from and to).
+- `family ELEMENT`: the families of data structures that hold `ELEMENT`
+  (`inferences` of kind `family`), the highest value first. Text output
+  prints each as a matrix: a line with its value and size, a line per
+  structure, then a line per meaning with the field of each structure in
+  the order of the structure lines (`-` where a structure has none). JSON
+  results have `"value"`, `"method"`, `"model"`, `"elements"` (in the
+  form of the map schema) and `"attributes"` with `"meanings"`. Like
+  `similar`, it looks at the whole map and takes no `--view`.
 
 `--view NAME` picks the view of the map a query sees, as in the web map:
 the configuration's `views`, or without them `augmented` (all
@@ -285,6 +295,21 @@ or a method as `Class#method` (with or without its parameter types):
 sdm diagram structure "OwnerRepository#findById"
 ```
 
+With `--similar`, `diagram structure` compares a class, a table or a
+protobuf message with the structures that hold the same data, as one
+Markdown table ("compare all"): a column per structure, the structure
+itself first, then those that links prove (`proven: maps`), then the
+estimated ones, the highest value first (`~ 0.83` in the column head); a
+row per meaning, the structure's fields in their order, each partner's
+paired field beside it with the pair's value, then the fields of partners
+that pair with none of them. It reads the whole map with its estimates
+and takes no `--view`; without inferencers, standard error says so
+(`[no_inferencers]`).
+
+```sh
+sdm diagram structure owners --similar > owners.md
+```
+
 `map-server` keeps the map of one configuration in memory, so that `query`
 and `diagram` answer in milliseconds instead of reading the map
 cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
@@ -301,7 +326,7 @@ sdm map-server status     # state, map, memory, requests; exit code 3 if it does
 sdm map-server stop       # also: restart
 ```
 
-While it runs, `query` (but for `query similar`) and `diagram sequence`
+While it runs, `query` (but for `query similar` and `query family`) and `diagram sequence`
 for the same `sdm.json` go to the server; the answers are the same bytes as without it. Without a
 server, with `--no-cache` or `--verbose`, or for another configuration,
 the command runs as before. The server reads the map only from the cache.

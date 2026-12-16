@@ -105,7 +105,13 @@ both in the panel of a class, a table or a message; so does
 
 ```sh
 sdm query similar org.example.Customer
+sdm query family org.example.Customer
+sdm diagram structure org.example.Customer --similar > customer.md
 ```
+
+`query family` shows the groups of structures that hold the same data,
+with a matrix of their fields; `diagram structure --similar` puts a
+structure and its partners side by side as a Markdown table.
 
 See [`plugins/similarity`](../plugins/similarity/).
 

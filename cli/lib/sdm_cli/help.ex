@@ -106,7 +106,8 @@ defmodule SdmCli.Help do
         "sdm query entries [options]",
         "sdm query chain ELEMENT [options]",
         "sdm query views [options]",
-        "sdm query similar ELEMENT [options]"
+        "sdm query similar ELEMENT [options]",
+        "sdm query family ELEMENT [options]"
       ],
       about: [
         "Answers small questions about the built map, read only from the map cache " <>
@@ -133,7 +134,10 @@ defmodule SdmCli.Help do
            {"similar ELEMENT",
             "Classes, tables and messages that hold the same data as `ELEMENT`: proven by " <>
               "links first, then estimated (`~ 0.83`: how well the fields match, not a " <>
-              "probability), from the whole map"}
+              "probability), from the whole map"},
+           {"family ELEMENT",
+            "The families of structures that hold `ELEMENT`, estimated: their structures and " <>
+              "a matrix of their meanings, the field of each structure in each meaning"}
          ]},
       options: [
         {"--type T",
@@ -150,8 +154,8 @@ defmodule SdmCli.Help do
            "(default: 8)"},
         {"--view NAME",
          "The view of the map, as in the web map, such as `augmented` or `code` " <>
-           "(default: the first view); only public and protected code is shown; not for `views` " <>
-           "and `similar`"},
+           "(default: the first view); only public and protected code is shown; not for `views`, " <>
+           "`similar` and `family`"},
         {"--format text|json",
          "`text`: one line per element, tab-separated; `json`: one canonical JSON " <>
            "document (default: text)"},
@@ -166,7 +170,8 @@ defmodule SdmCli.Help do
         "sdm query entries --technology java --exported",
         "sdm query chain 'GET /owners/{id}'",
         "sdm query views",
-        "sdm query similar class:org.example.Owner"
+        "sdm query similar class:org.example.Owner",
+        "sdm query family class:org.example.Owner"
       ]
     },
     "diagram" => %{
@@ -190,7 +195,11 @@ defmodule SdmCli.Help do
         "`structure`: the class diagram of the data structure of one method (its parameters " <>
           "and result), class or data type: every class of the map it reaches, once, with " <>
           "its fields and associations. `ENTRY` is the id, key or name of the element, or a " <>
-          "method as `Class#method`."
+          "method as `Class#method`.",
+        "With `--similar`, `structure` prints Markdown instead: a table of a class, table or " <>
+          "message and the structures that hold the same data, a column each, proven ones " <>
+          "first, then estimated ones by value (`~ 0.83`: how well the fields match, not a " <>
+          "probability); a row per meaning. It reads the whole map, with its estimates."
       ],
       options: [
         {"--depth N",
@@ -199,6 +208,9 @@ defmodule SdmCli.Help do
         {"--view NAME", "The view of the map, as in the web map (default: the first view)"},
         {"--structures",
          "Also print the class diagram of each data structure, as Markdown (sequence only)"},
+        {"--similar",
+         "Compare the structure with those that hold the same data, as a Markdown table " <>
+           "(structure only)"},
         @config,
         @verbose,
         @no_cache,
@@ -208,7 +220,8 @@ defmodule SdmCli.Help do
         "sdm diagram sequence 'GET /owners/{id}' --depth 3",
         "sdm diagram sequence CleanupJob.run > cleanup.mmd",
         "sdm diagram sequence 'GET /owners/{id}' --view code --depth 3 --structures > owners.md",
-        "sdm diagram structure 'OwnerRepository#findById'"
+        "sdm diagram structure 'OwnerRepository#findById'",
+        "sdm diagram structure owners --similar > owners.md"
       ]
     },
     "map-server" => %{

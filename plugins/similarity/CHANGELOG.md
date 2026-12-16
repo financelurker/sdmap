@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Families: groups of at least three structures that hold the same data,
+  joined by the estimated pairs and by `maps` and `copies` links, as
+  inferences of kind `family` with their `meanings` (the fields of each
+  structure that hold one meaning).
+
 - Inferencer `similarity`: estimates which data structures (Java data
   classes and records, tables, Protocol Buffers messages) hold the same
   data, by schema matching of their field names and types, as inferences
