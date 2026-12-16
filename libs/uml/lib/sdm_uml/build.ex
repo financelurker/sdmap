@@ -129,8 +129,6 @@ defmodule SdmUml.Build do
 
   # The realization links that make a method an entry of its bean.
   @entry_links ["exposes", "handles", "listens"]
-  # The realization links by which a behaviour leaves the application.
-  @effect_links ["publishes", "requests", "writes"]
 
   @doc """
   The UML root nodes of the map: one per root element, sorted by name and
@@ -478,9 +476,24 @@ defmodule SdmUml.Build do
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
         |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end),
       callees: callees(elements, links),
+      carries: carried(links, by_id),
       same: same_channels(elements),
       links: links
     }
+  end
+
+  # The messages each operation carries, as `data_type` elements of the
+  # map: its request, then its response.
+  defp carried(links, by_id) do
+    rank = %{"request" => 0, "response" => 1}
+
+    for %{type: "carries", attributes: %{"role" => role}} = l <- links,
+        Map.has_key?(rank, role),
+        match?(%{type: "data_type"}, by_id[l.to]) do
+      {l.from, {rank[role], l.to}}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {op, list} -> {op, list |> Enum.uniq() |> Enum.sort()} end)
   end
 
   # The same channel in several namespaces (such as a topic on a broker
@@ -611,11 +624,40 @@ defmodule SdmUml.Build do
 
     Enum.map(own, &{&1, false})
     |> Enum.concat(Enum.map(deep, &{&1, true}))
-    |> Enum.map(fn {{type, contract}, deep?} ->
-      use_of(type, full.by_id[Map.get(full.same, contract, contract)], deep?)
+    |> Enum.flat_map(fn {{type, contract}, deep?} ->
+      contract = full.by_id[Map.get(full.same, contract, contract)]
+      use = use_of(type, contract, deep?)
+
+      case type == "exposes" && Map.get(full.carries, contract.id, []) do
+        [_ | _] = messages -> Enum.map(messages, &message_use(&1, use, full))
+        _ -> [use]
+      end
     end)
-    |> Enum.uniq_by(&{&1.side, &1.element})
-    |> Enum.sort_by(&{&1.side, &1.name, &1.element})
+    |> Enum.uniq_by(&{&1.side, &1.element, &1.back})
+    |> Enum.sort_by(&{&1.side, &1.name, &1.element, &1.back})
+  end
+
+  # A message that an operation a behaviour serves carries, in place of the
+  # operation: its request starts the behaviour, its response goes back.
+  defp message_use({rank, id}, %SdmUml.Use{} = op, full) do
+    message = full.by_id[id]
+    described = Map.get(message.attributes, "grpc", %{})
+
+    %{
+      op
+      | element: id,
+        name: message.name,
+        shape: "message",
+        start: op.start and rank == 0,
+        back: rank == 1,
+        operation: op.element,
+        fields:
+          for(
+            f <- List.wrap(described["fields"]),
+            is_map(f) and is_binary(f["name"]),
+            do: f["name"] <> ": " <> (field_type(f, &simple_name/1) || "?")
+          )
+    }
   end
 
   defp reach([], _callees, seen), do: seen
@@ -638,7 +680,7 @@ defmodule SdmUml.Build do
     %SdmUml.Use{
       element: contract.id,
       name: contract_name(contract),
-      side: if(type in @effect_links, do: :out, else: :in),
+      side: if(type in @entry_links, do: :in, else: :out),
       technology: if(is_binary(technology), do: technology),
       shape: use_shape(contract.type, technology),
       category: SdmSpec.Contract.category(concept),

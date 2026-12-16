@@ -200,13 +200,20 @@ defmodule SdmUml.Use do
   A contract that a behaviour uses (see `SdmUml.Node`, `behaviours`): the
   contract element, its name and technology, the `shape` readers draw it
   as (`table`, `file`, `folder`, `records`, `call`, `channel`, `trigger`,
-  `config` or `other`), its `category` (see
+  `config`, `message` or `other`), its `category` (see
   `SdmSpec.Contract.category/1`), and its `side`: `:in` for what starts
-  the behaviour or what it reads or requires (`exposes`, `listens`,
-  `handles`, `reads`, `requires`, `provides`), `:out` for its effects
-  (`requests`, `publishes`, `writes`). `start` marks what starts it;
-  `deep` a contract that only a method the behaviour calls, directly or
-  through others, uses.
+  the behaviour (`exposes`, `listens`, `handles`), `:out` for everything
+  else it uses or brings about (`requests`, `publishes`, `writes`,
+  `reads`, `requires`, `provides`). `start` marks what starts it; `deep` a
+  contract that only a method the behaviour calls, directly or through
+  others, uses.
+
+  An operation that a behaviour serves (such as a gRPC method) is shown
+  by the messages it carries, if the map knows them: its request, which
+  starts the behaviour, and its response, which goes back to the caller
+  the same way (`back`). Both are on the `:in` side, the response right below its
+  request; `operation` is the operation they belong to and `fields` the
+  message's fields as `name: type`.
   """
 
   @enforce_keys [:element, :name, :side]
@@ -218,7 +225,10 @@ defmodule SdmUml.Use do
     shape: "other",
     category: "control",
     start: false,
-    deep: false
+    deep: false,
+    back: false,
+    operation: nil,
+    fields: []
   ]
 
   @type t :: %__MODULE__{
@@ -229,7 +239,10 @@ defmodule SdmUml.Use do
           shape: String.t(),
           category: String.t(),
           start: boolean(),
-          deep: boolean()
+          deep: boolean(),
+          back: boolean(),
+          operation: SdmSpec.Id.t() | nil,
+          fields: [String.t()]
         }
 end
 

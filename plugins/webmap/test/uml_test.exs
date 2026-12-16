@@ -601,11 +601,15 @@ defmodule SdmWebmap.UmlTest do
 
     assert names == [{"serve()", "operation"}, {"work()", "operation"}]
 
-    # The endpoint that starts serve() is left of the bean, with a port on
-    # serve(); A uses nothing on the right.
-    assert [_x, _y, _w, _h, "Triggers & sources", [contract]] = box_a["regions"]["left"]
-    assert [_, _, _, _, en, "GET /x", nil, "call", "control", 1, 0, [0]] = contract
-    assert en == number.(endpoint)
+    # The request the endpoint takes starts serve(): it is left of the
+    # bean in place of the endpoint, with its fields and a port on serve();
+    # A uses nothing on the right.
+    assert [_x, _y, _w, _h, "Triggers", [contract]] = box_a["regions"]["left"]
+
+    assert [_, _, _, _, rn, "Req", nil, "message", "control", 1, 0, [0], 0, ["id: string"]] =
+             contract
+
+    assert rn == number.(request)
     assert box_a["regions"]["right"] == nil
     assert [_, _] = box_a["frame"]
 
@@ -620,12 +624,12 @@ defmodule SdmWebmap.UmlTest do
     d = Enum.find(diagrams, fn d -> Enum.any?(d["boxes"], &(&1 == box_a)) end)
     elements = d["elements"]
 
-    # The method that serves the entry and the bean's helper are in the
-    # file, for the flows; the helper's calls name B's bean, and its getter
-    # call is a read of B's field f.
-    assert elements["#{number.(endpoint)}"]["entry"] == [
-             [number.(serve), number.(a), number.(bean_a)]
-           ]
+    # The request beside the bean is in the file, in place of the endpoint
+    # it stands for. The method that serves the entry and the bean's helper
+    # are in the file, for the flows; the helper's calls name B's bean, and
+    # its getter call is a read of B's field f.
+    assert elements["#{number.(request)}"]["type"] == "data_type"
+    refute Map.has_key?(elements, "#{number.(endpoint)}")
 
     assert elements["#{number.(serve)}"]["calls"] == [
              [number.(work), number.(a), number.(bean_a)]

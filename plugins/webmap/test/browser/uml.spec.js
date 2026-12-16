@@ -1047,14 +1047,14 @@ test.describe("behaviours regions", () => {
 
   // importAll() of ImportController is started by POST /import, reads the
   // table owners deeper in its flow and sends audit deeper in.
-  test("shows what starts a bean's behaviours and what they read left of it, their effects right of it", async ({ page }) => {
+  test("shows what starts a bean's behaviours left of it, everything else they use right of it", async ({ page }) => {
     const errors = await open(page, "behaviours");
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
     await shot(page, "behaviours", "regions");
     await expectClean(page, "regions");
     const regions = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDM_UML.selection().h)) + "\"] > g.regions";
-    expect(await texts(page, regions + " > text.region-title")).toEqual(["Triggers & sources", "Effects"]);
-    expect(await texts(page, regions + " text.contract-name")).toEqual(["POST /import", "owners", "audit"]);
+    expect(await texts(page, regions + " > text.region-title")).toEqual(["Triggers", "Uses & effects"]);
+    expect(await texts(page, regions + " text.contract-name")).toEqual(["POST /import", "audit", "owners"]);
     // Each contract by its shape and category; one deeper in the flow is
     // dotted and says so.
     await expect(page.locator(regions + " > g.contract.shape-call.cat-control")).toHaveCount(1);
@@ -1295,6 +1295,32 @@ test.describe("behaviours activities", () => {
 
 test.describe("messages", () => {
   test.skip(!maps.includes("messages"), "no messages map");
+
+  // BillingServer.handle() serves Billing/Charge: the Invoice comes in and
+  // starts it, the Receipt goes back to the caller.
+  test("shows the messages an operation carries beside the bean that serves it, the response below the request", async ({ page }) => {
+    const errors = await open(page, "messages");
+    expect(await flyTo(page, await numberOf(page, "BillingServer", "component"))).toBe(true);
+    await shot(page, "messages", "regions");
+    await expectClean(page, "regions of BillingServer");
+    const regions = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDM_UML.selection().h)) + "\"] > g.regions";
+    expect(await texts(page, regions + " > text.region-title")).toEqual(["Triggers"]);
+    expect(await texts(page, regions + " text.contract-name")).toEqual(["Invoice", "Receipt"]);
+    await expect(page.locator(regions + " > g.contract.shape-message")).toHaveCount(2);
+    expect(await texts(page, regions + " text.contract-field")).toEqual(expect.arrayContaining(["id: string", "invoice_id: string"]));
+    const [invoice, receipt] = await page.locator(regions + " > g.contract").evaluateAll((gs) => gs.map((g) => g.getBoundingClientRect().toJSON()));
+    expect(receipt.top).toBeGreaterThanOrEqual(invoice.bottom);
+    // The request's line runs into handle(), solid as it starts it; the
+    // response's line runs out of handle() back to the response.
+    const lines = await page.locator(regions + " > line.region-link").evaluateAll((ls) =>
+      ls.map((l) => ({ start: l.classList.contains("start"), x1: +l.getAttribute("x1"), x2: +l.getAttribute("x2") })));
+    expect(lines.length).toBe(2);
+    const [into, back] = lines[0].start ? lines : [lines[1], lines[0]];
+    expect(into.start && !back.start).toBe(true);
+    expect(into.x1).toBeLessThan(into.x2);
+    expect(back.x1).toBeGreaterThan(back.x2);
+    expect(errors).toEqual([]);
+  });
 
   test("prepares a message in one step and shows the messages a request carries", async ({ page }) => {
     const errors = await open(page, "messages");

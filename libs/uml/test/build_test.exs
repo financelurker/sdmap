@@ -725,11 +725,84 @@ defmodule SdmUml.BuildTest do
                  category: "control",
                  deep: false
                },
-               %SdmUml.Use{name: "owners", side: :in, start: false, deep: false},
-               %SdmUml.Use{name: "events", side: :out, shape: "channel", deep: true}
+               %SdmUml.Use{name: "events", side: :out, shape: "channel", deep: true},
+               %SdmUml.Use{name: "owners", side: :out, start: false, deep: false}
              ] = list_b.uses
 
       assert hd(list_b.uses).element == endpoint.id
+    end
+
+    test "show a gRPC operation they serve by the messages it carries", ctx do
+      %{owners: owners} = ctx.ids
+      [list, find_m] = for n <- ["list()", "find()"], do: Enum.find(ctx.elements, &(&1.name == n))
+
+      operation = fn name ->
+        element("operation", "grpc - p.Owners/" <> name,
+          parent: owners.parent,
+          name: "p.Owners/" <> name,
+          attributes: %{"contract" => %{"technology" => "grpc"}}
+        )
+      end
+
+      message = fn name, fields ->
+        element("data_type", "grpc p." <> name,
+          parent: owners.parent,
+          name: name,
+          layers: ["grpc"],
+          attributes: %{"grpc" => %{"kind" => "message", "fields" => fields}}
+        )
+      end
+
+      get = operation.("Get")
+      bare = operation.("Bare")
+      request = message.("GetRequest", [%{"name" => "id", "type" => "string"}])
+
+      reply =
+        message.("GetReply", [
+          %{"name" => "names", "label" => "repeated", "type" => "p.Name"},
+          %{"name" => "owner", "type" => "p.Owner"}
+        ])
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [get, bare, request, reply]
+
+      links =
+        ctx.links ++
+          [
+            Link.new("exposes", list.id, get.id),
+            Link.new("carries", get.id, request.id, %{"role" => "request"}),
+            Link.new("carries", get.id, reply.id, %{"role" => "response"}),
+            Link.new("exposes", find_m.id, bare.id)
+          ]
+
+      node = bean_node(elements, links, {elements, links})
+      [find_b, list_b] = node.behaviours
+
+      # Without messages in the map, the operation itself.
+      assert [%SdmUml.Use{name: "Owners/Bare", shape: "call", side: :in, start: true}] =
+               find_b.uses
+
+      assert [
+               _endpoint,
+               %SdmUml.Use{
+                 name: "GetReply",
+                 shape: "message",
+                 side: :in,
+                 start: false,
+                 back: true,
+                 fields: ["names: repeated Name", "owner: Owner"]
+               } = r,
+               %SdmUml.Use{
+                 name: "GetRequest",
+                 shape: "message",
+                 side: :in,
+                 start: true,
+                 back: false,
+                 fields: ["id: string"]
+               } = q
+             ] = list_b.uses
+
+      assert {q.element, r.element} == {request.id, reply.id}
+      assert q.operation == get.id and r.operation == get.id
     end
 
     test "name the contracts they use short, and a channel on several brokers once", ctx do
@@ -786,7 +859,7 @@ defmodule SdmUml.BuildTest do
 
       assert Enum.map(list_b.uses, &{&1.side, &1.name}) == [
                {:in, "GET /owners"},
-               {:in, "HOME"},
+               {:out, "HOME"},
                {:out, "Owners.Archived"},
                {:out, "orders"}
              ]

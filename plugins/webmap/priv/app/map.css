@@ -110,6 +110,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .contract.deep .contract-shape { fill: #fff; stroke-dasharray: 5 4; }
 #uml .contract-name { fill: #1f2937; font-weight: 600; text-anchor: middle; }
 #uml .contract.deep .contract-name { font-style: italic; font-weight: normal; }
+#uml .contract-field { fill: #1f2937; }
 #uml .contract-tech { fill: #6b7280; text-anchor: middle; font-size: 0.85em; }
 #uml .contract-count { fill: #334155; }
 #uml text.contract-count { fill: #fff; text-anchor: middle; font-weight: 700; font-size: 0.85em; }

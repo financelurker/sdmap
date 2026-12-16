@@ -183,10 +183,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   come from the method's own links and those of the methods it calls,
   also through implementations, without entries of other beans.
   `SdmUml.Layout` puts two regions beside such a bean
-  (`SdmUml.Layout.Box` fields `frame` and `regions`): left what starts
-  its behaviours and what they read or require, right their effects, each
-  contract once, as near the behaviours that use it as room allows, and
-  a port on each behaviour (`ports`) for the line to it.
+  (`SdmUml.Layout.Box` fields `frame` and `regions`): left, titled
+  "Triggers", what starts its behaviours (`exposes`, `listens`,
+  `handles`); right, titled "Uses & effects", everything else they use or
+  bring about, reads and needed values included; each contract once, as
+  near the behaviours that use it as room allows, and a port on each
+  behaviour (`ports`) for the line to it. An operation that a behaviour
+  serves and that carries messages (such as a gRPC method) shows as its
+  request message, with a line per field, and right below it its
+  response, which goes back to the caller (`SdmUml.Use` `shape:
+  "message"`, `back`, `operation`, `fields`); without messages in the
+  map, the operation itself.
 
 - `SdmUml.Structure`: the **data structure** of a method (its parameters
   and result), a class or a gRPC data type as one flat class diagram:

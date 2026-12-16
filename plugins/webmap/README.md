@@ -51,8 +51,11 @@ content.
   each of its behaviours: the methods that offer its entries (endpoints,
   jobs, …) and its public operations, one below the other, from seven on
   inside one box "Behaviour (n)". Beside the bean lie two regions: left
-  "Triggers & sources", what starts its behaviours and what they read or
-  require, right "Effects", what they write, send or call. Each contract
+  "Triggers", what starts its behaviours, right "Uses & effects",
+  everything else they use or bring about: what they read, need, write,
+  send or call. A served operation that carries messages (such as a gRPC
+  method) shows as its request with its fields and, right below, its
+  response, whose line runs back to it from the behaviour. Each contract
   is there once, drawn by its shape (a table as a cylinder, a channel as
   a pipe, a call as a box with a ball, …) and coloured by its category
   (data, control, configuration), with its technology, the number of
