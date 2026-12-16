@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Attributes show their stereotypes, as operations do, such as
+  `«system property» user.home` in the Environment interface (see
+  `sdm_uml`).
+
 - Sequence diagrams label messages with parameter names and result, such
   as `findById(id: long): Optional<Owner>`.
 

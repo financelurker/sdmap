@@ -304,7 +304,7 @@ defmodule SdmUml.BuildTest do
 
     [root] = Build.build([tree, a, env, key], [])
 
-    assert %Node{kind: :interface, port: :required, attributes: members} =
+    assert %Node{kind: :interface, port: :required, wide: true, attributes: members} =
              find(root, "Environment")
 
     assert Enum.map(members, &{&1.name, &1.properties}) == [
@@ -312,7 +312,56 @@ defmodule SdmUml.BuildTest do
              {"file /etc/secrets/", ["config tree"]}
            ]
 
-    assert [%{properties: ["required in default", "secret"]}] =
+    assert %Node{wide: true, attributes: [%{properties: ["required in default", "secret"]}]} =
+             find(root, "Configuration")
+  end
+
+  test "the environment lists what it provides, without how a value reaches the process" do
+    a = element("artifact", "a.jar")
+
+    source = fn technology, address, extra ->
+      element("config_source", technology <> " shop " <> address,
+        name: technology <> " " <> address,
+        parent: a.id,
+        attributes:
+          Map.merge(
+            %{"contract" => %{"concept" => "configuration", "technology" => technology}},
+            extra
+          )
+      )
+    end
+
+    sources = [
+      source.("argument", "server.port", %{"argument" => %{"name" => "server.port"}}),
+      source.("jvm_property", "server.port", %{"jvm_property" => %{"name" => "server.port"}}),
+      source.("env", "SERVER_PORT", %{"env" => %{"name" => "SERVER_PORT"}}),
+      source.("jvm_property", "user.home", %{"jvm_property" => %{"name" => "user.home"}}),
+      source.("file", "/etc/app/", %{"file" => %{"path" => "/etc/app/"}}),
+      source.("env", "DB_URL", %{"env" => %{"name" => "DB_URL"}})
+    ]
+
+    [root] = Build.build([a | Enum.reverse(sources)], [])
+
+    assert Enum.map(find(root, "Environment").attributes, &{&1.stereotypes, &1.name}) == [
+             {[], "DB_URL"},
+             {[], "SERVER_PORT"},
+             {["file"], "/etc/app/"},
+             {["system property"], "user.home"}
+           ]
+  end
+
+  test "configuration keys list their profiles in one property" do
+    a = element("artifact", "a.jar")
+
+    key =
+      element("config_property", "shop.size",
+        parent: a.id,
+        attributes: %{"profiles" => ["default", "prod"], "required" => ["prod"]}
+      )
+
+    [root] = Build.build([a, key], [])
+
+    assert [%{properties: ["profiles default, prod", "required in prod"]}] =
              find(root, "Configuration").attributes
   end
 

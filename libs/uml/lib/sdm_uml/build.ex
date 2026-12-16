@@ -960,6 +960,7 @@ defmodule SdmUml.Build do
       name: "Configuration",
       stereotypes: ["properties"],
       port: :required,
+      wide: true,
       layers: layers_of(keys),
       attributes:
         for k <- keys do
@@ -967,8 +968,8 @@ defmodule SdmUml.Build do
             element: k.id,
             name: k.key,
             properties:
-              Enum.map(Map.get(k.attributes, "profiles", []), &("profile " <> &1)) ++
-                Enum.map(Map.get(k.attributes, "required", []), &("required in " <> &1)) ++
+              joined("profiles ", Map.get(k.attributes, "profiles", [])) ++
+                joined("required in ", Map.get(k.attributes, "required", [])) ++
                 if(k.attributes["secret"], do: ["secret"], else: [])
           }
         end
@@ -978,24 +979,33 @@ defmodule SdmUml.Build do
   ## Environment
 
   # What the artifact requires from its environment: its required
-  # interface, drawn as a socket.
+  # interface, drawn as a socket. It lists what the environment provides:
+  # environment variables first, then files and system properties, each
+  # with its technology as a stereotype. How a value reaches the process
+  # (a command line argument, or a system property that only stands for
+  # one) is a matter of a runtime view, so the diagram leaves out command
+  # line arguments and the system properties they stand for.
   defp environment(_base, []), do: nil
 
   defp environment(base, sources) do
+    shown = provided_by_environment(sources)
+
     %Node{
       id: base <> "/environment",
       kind: :interface,
       name: "Environment",
       stereotypes: ["interface"],
       port: :required,
+      wide: true,
       layers: layers_of(sources),
       attributes:
-        for s <- Enum.sort_by(sources, &{&1.name, &1.id}) do
+        for s <- Enum.sort_by(shown, &environment_order/1) do
           file = Map.get(s.attributes, "file", %{})
 
           %Member{
             element: s.id,
-            name: s.name,
+            name: source_name(s),
+            stereotypes: source_stereotypes(source_technology(s)),
             properties:
               if(file["config_tree"], do: ["config tree"], else: []) ++
                 if(s.attributes["secret"], do: ["secret"], else: [])
@@ -1003,6 +1013,49 @@ defmodule SdmUml.Build do
         end
     }
   end
+
+  defp provided_by_environment(sources) do
+    arguments =
+      for s <- sources, source_technology(s) == "argument", into: MapSet.new() do
+        get_in(s.attributes, ["argument", "name"])
+      end
+
+    Enum.filter(sources, fn s ->
+      case source_technology(s) do
+        "argument" ->
+          false
+
+        "jvm_property" ->
+          not MapSet.member?(arguments, get_in(s.attributes, ["jvm_property", "name"]))
+
+        _ ->
+          true
+      end
+    end)
+  end
+
+  defp environment_order(s),
+    do: {source_technology(s) != "env", source_technology(s), source_name(s), s.id}
+
+  defp source_technology(s), do: get_in(s.attributes, ["contract", "technology"])
+
+  # The name of a source without its technology, which its stereotype
+  # shows: "PORT" for "env PORT".
+  defp source_name(s) do
+    case source_technology(s) do
+      t when is_binary(t) -> String.replace_prefix(s.name, t <> " ", "")
+      _ -> s.name
+    end
+  end
+
+  defp source_stereotypes("env"), do: []
+  defp source_stereotypes(nil), do: []
+  defp source_stereotypes("jvm_property"), do: ["system property"]
+  defp source_stereotypes(technology), do: [technology]
+
+  # One property for a list: "profiles dev, prod".
+  defp joined(_prefix, []), do: []
+  defp joined(prefix, list), do: [prefix <> Enum.join(list, ", ")]
 
   ## Jobs
 

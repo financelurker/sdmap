@@ -22,6 +22,10 @@ defmodule SdmUml.Node do
   diagrams of data types, such as gRPC messages, whose sizes vary much and
   whose edges come from generated code.
 
+  `wide: true` lets a box whose lines are entries of a list, such as the
+  configuration keys or the environment, grow wider than other boxes
+  before its lines wrap.
+
   `contracts` are what a node offers that its code realizes, such as the
   HTTP endpoints, jobs and listened channels of a Spring bean; they are
   drawn in a compartment of their own, before the attributes.
@@ -55,6 +59,7 @@ defmodule SdmUml.Node do
     port: nil,
     levels: [],
     packed: false,
+    wide: false,
     behaviours: []
   ]
 
@@ -77,6 +82,7 @@ defmodule SdmUml.Node do
           port: interface_kind() | nil,
           levels: [level()],
           packed: boolean(),
+          wide: boolean(),
           behaviours: [SdmUml.Member.t()]
         }
 
