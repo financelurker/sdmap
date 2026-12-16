@@ -30,6 +30,8 @@ body {
 .panel .type { color: #59636e; font-size: 12px; }
 .panel .key { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #59636e; word-break: break-all; }
 /* The chain of calls from an entry down to a data element (data flow). */
+/* A link made by name only (see the panel of a parameter). */
+.panel .heuristic { font-size: 11px; color: #9a6700; border: 1px solid #d4a72c; border-radius: 10px; padding: 0 6px; }
 .panel .chain { color: #59636e; font-size: 12px; margin: 1px 0 4px; word-break: break-word; }
 .panel dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
 .panel dt { color: #59636e; }
@@ -246,4 +248,4 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .selected.flow-head, #uml .selected.flow-ref { stroke: #0969da; stroke-width: 3; }
 #uml .selected.flow-msg { stroke: #0969da; stroke-width: 3; }
 /* A data element or a class of a structure, picked as a whole. */
-#uml .selected.act-effect, #uml-deep .selected.act-effect, #uml .selected.struct-box, #uml-deep .selected.struct-box { stroke: #0969da; stroke-width: 3; vector-effect: non-scaling-stroke; }
+#uml .selected.act-param, #uml-deep .selected.act-param, #uml .selected.act-effect, #uml-deep .selected.act-effect, #uml .selected.struct-box, #uml-deep .selected.struct-box { stroke: #0969da; stroke-width: 3; vector-effect: non-scaling-stroke; }

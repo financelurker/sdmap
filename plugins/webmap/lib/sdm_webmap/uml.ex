@@ -300,10 +300,11 @@ defmodule SdmWebmap.Uml do
   @doc """
   A data structure (`SdmUml.Structure`) laid out
   (`SdmUml.Structure.Layout`), as the page draws it: its title, size,
-  boxes as `[x, y, w, h, stereotype, name, members, root, refs, number]`
-  (each member as its text with visibility, `refs` the indices of the
-  members with an association, `number` that of the box's element in
-  `numbers`, or `nil`), edges as `[kind, points, label]` with the points
+  boxes as `[x, y, w, h, stereotype, name, members, root, refs, number,
+  targets]` (each member as its text with visibility, `refs` the indices
+  of the members with an association, `number` that of the box's element
+  in `numbers`, or `nil`, `targets` `[index, number]` for each member
+  whose association ends at an element with a number), edges as `[kind, points, label]` with the points
   flat and the label as `[text, x, y]` or `nil`, and how many classes were
   left out.
   """
@@ -335,7 +336,8 @@ defmodule SdmWebmap.Uml do
             Enum.map(n.members, &((&1.visibility || "") <> StructureLayout.member_text(&1))),
             if(b.root, do: 1, else: 0),
             for({m, i} <- Enum.with_index(n.members), role(m) in own, do: i),
-            n.element && numbers[n.element]
+            n.element && numbers[n.element],
+            targets(n, s, nodes, numbers)
           ]
         end,
       "edges" =>
@@ -348,6 +350,23 @@ defmodule SdmWebmap.Uml do
         end,
       "more" => s.omitted
     }
+  end
+
+  # The member and the element number of each association of a box, by
+  # the index of its member: [[index, number]], for targets with a number.
+  defp targets(node, s, nodes, numbers) do
+    to =
+      for %{kind: :association, from: f, role: r, to: t} <- s.edges,
+          f == node.id,
+          into: %{},
+          do: {r, t}
+
+    for {m, i} <- Enum.with_index(node.members),
+        t = to[role(m)],
+        t != nil,
+        n = nodes[t].element && numbers[nodes[t].element],
+        n != nil,
+        do: [i, n]
   end
 
   defp role(%{result: true}), do: "result"

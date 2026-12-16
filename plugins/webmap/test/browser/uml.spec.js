@@ -796,6 +796,51 @@ test.describe("sample-app activities", () => {
     expect(errors).toEqual([]);
   });
 
+  test("selects a parameter and a result as the value at that place", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"GET /owners/{id}\"))";
+    await zoomToNode(page, box);
+    const show = "#uml g.activity:has(> text.act-title:text-is(\"act show(long)\"))";
+    const pin = (type) => page.locator(show + " > text.act-text").filter({ hasText: new RegExp("^" + type + "$") }).first();
+
+    // The parameter: named, of show(), from the path variable of the same
+    // name; long is built in, so its uses are not listed.
+    await pin("long").click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("id");
+    expect(await texts(page, "#uml-panel h2 + .type")).toEqual(["parameter · long"]);
+    expect(await texts(page, "#uml-panel h3")).toEqual(["Belongs to", "Comes from"]);
+    expect(await texts(page, "#uml-panel h3.pin-flow + ul li")).toEqual(["GET /owners/{id} path variable {id} by name"]);
+    expect(await texts(page, "#uml-panel .pin-type")).toEqual(["long is a built-in type: its uses across the project are not listed."]);
+    await expect(page.locator(show + " > rect.act-param.selected")).toHaveCount(1);
+    await shot(page, "sample-app", "pin-parameter");
+
+    // The result goes back as the response.
+    await pin("String").click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("result");
+    expect(await texts(page, "#uml-panel h3.pin-flow")).toEqual(["Goes to"]);
+    expect(await texts(page, "#uml-panel h3.pin-flow + ul li")).toEqual(["GET /owners/{id} response body"]);
+
+    // A result of a class of the map: findById() gives an Optional<Owner>,
+    // the class Owner, with the structures it is used in.
+    expect(await flyTo(page, await numberOf(page, "findById(long)"))).toBe(true);
+    const find = "#uml g.activity:has(> text.act-title:text-is(\"act findById(long)\"))";
+    for (let i = 0; i < 4 && (await page.locator(find + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    await page.locator(find + " > text.act-text").filter({ hasText: /^Optional$/ }).first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("result");
+    expect(await texts(page, "#uml-panel h3")).toEqual(["Belongs to", "Type", "Used in (4)"]);
+    // Only signatures that pass an Owner on, not every use of the class.
+    expect(await texts(page, "#uml-panel h3.flow-used + ul li")).toEqual([
+      "findAll(): List<Owner>", "list(): List<Owner>", "all(): List<Owner>", "findById(id: long): Optional<Owner>"
+    ]);
+    expect(await texts(page, "#uml-panel h3 + p a")).toContain("Owner");
+    await expect(page.locator("#uml-panel .pin-type")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test("switches one box or all boxes to the sequence, kept in the link", async ({ page }) => {
     const errors = await open(page, "sample-app");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);

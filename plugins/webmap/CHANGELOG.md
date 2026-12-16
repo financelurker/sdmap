@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the map as `element_files`. An effect in an activity names the
   number of its element as a seventh field, a box of a structure as a
   tenth.
+- A parameter or the result on the frame of an activity can be selected:
+  the panel shows the method it belongs to, the entry it comes from or
+  goes to (a path variable of the same name, by name only), and the
+  class of its type with the structures it is used in; built-in types
+  have no list of uses. A box of a structure lists the element number
+  each of its associations ends at as an eleventh field.
 - Sequence diagrams name a called method by its signature, with
   parameter names and result (`findById(id: long): Optional<Owner>`); a
   method's element has it as `label`.
