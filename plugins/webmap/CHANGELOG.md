@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Ports level by level:** every port has a square on its box's border,
+  and each level of structure opens in turn as you zoom in. While a
+  component's delegations are hairlines, they run on to the border of the
+  part that uses the interface, which shows only its name; then the part
+  gets its own ball or socket and shows its beans, with a line from its
+  port to each bean behind it, ending at the bean's border; once the
+  bean's text is 8 px large, the bean has its own port, the part's line
+  ends at its ball or socket, and lines inside the bean lead from that
+  port to the contracts beside it. Its methods, wired to the contracts,
+  follow at 14 px. A bean's port has
+  `bean: 1`; a part's feed has the end at its ball or socket as a fifth
+  field, and a bean has its own `feeds`.
+
 - **Lines from a part's ports to its beans:** zoomed into a part of a
   component, a line leads from each of its ports to the contracts beside
   its beans that the interface lists: a hairline while the beans' names
@@ -139,6 +152,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on its frame: the request coming in, the response going out.
 
 ### Changed
+
+- A bean with contracts beside it draws its frame around them, with its
+  ports on the frame's sides; its contracts show once its text is 8 px
+  large, its behaviours once it is 14 px large.
 
 - The behaviours of a bean are its methods, one below the other at full
   size: the methods that offer an entry and its public operations, no

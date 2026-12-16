@@ -64,6 +64,15 @@
   // hairlines until the zoom has grown by HAIRLINE_SPAN over FIT_ZOOM. The
   // interfaces' own boxes show beside their ports once the text of the
   // component's diagram is readable (TEXT_PX).
+  // Each level of structure takes its turn (component, part, bean): while
+  // the delegations are hairlines, they run on to the border of their
+  // part, which has no port yet and shows no beans; from then on the part
+  // has its own ports and shows its beans as boxes, with a line from its
+  // port to each bean behind it. A bean shows its own ports, the lines from
+  // them and the contracts beside it once its text is BEAN_PORT_PX large,
+  // and its behaviours, wired to the contracts, from BEHAVIOUR_PX on.
+  var BEAN_PORT_PX = 8;
+  var BEHAVIOUR_PX = 14;
   // A box whose inner diagram is loading is shaded once its inner area is
   // this wide on screen.
   var PENDING_PX = 160;
@@ -663,7 +672,7 @@
     status.textContent = loadingCount ? "Loading " + loadingCount + " diagram" + (loadingCount > 1 ? "s" : "") + "…" : "";
   }
 
-  function drawBox(b, ox, oy, s, parent, view, path) {
+  function drawBox(b, ox, oy, s, parent, view, path, inComponent) {
     var r = b.rect;
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
     var px = ww * cam.k;
@@ -700,9 +709,8 @@
     // A huge box that lies beside the drawn area keeps an empty frame.
     var fx2 = Math.max(fx, Math.min(r[0] + r[2], lv[2] + pad)), fy2 = Math.max(fy, Math.min(r[1] + r[3], lv[3] + pad));
     var clipped = fx > r[0] || fy > r[1] || fx2 < r[0] + r[2] || fy2 < r[1] + r[3];
-    // A bean with regions beside it (see drawRegions) takes only the middle
-    // of its box.
-    if (b.frame) { fx = Math.max(fx, r[0] + b.frame[0]); fx2 = Math.min(fx2, r[0] + b.frame[0] + b.frame[1]); }
+    // A bean with regions beside it (see drawRegions) holds them in its
+    // frame, with its ports on the frame's sides.
     // A box with cards shows their edges behind its right side at rest;
     // selected, the cards lie beside it (see drawCards).
     if (b.cards && !clipped) {
@@ -740,11 +748,15 @@
     // The small name label goes only once the text is large enough to
     // read, so there is no zoom level without a readable name. For a
     // while both show; the label's background covers the header below it.
-    if (!level && b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
-    if (!level && b.regions) drawRegions(b, g, s, fontPx >= TEXT_PX);
+    if (!level && b.behaviours && fontPx >= BEHAVIOUR_PX) drawBehaviours(b, g, wx, wy, s, view, here);
+    if (!level && b.regions && fontPx >= BEAN_PORT_PX) drawRegions(b, g, s, fontPx >= TEXT_PX, fontPx >= BEHAVIOUR_PX);
+    // A bean's lines from its ports to its contracts, in its own units.
+    if (!b.inner && b.feeds && fontPx >= BEAN_PORT_PX) {
+      drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), false, false, squareHalf(b));
+    }
     if (fontPx < TEXT_FULL_PX) tinyLabel(b, g, s, textShown);
     var secondary = cam.k / fitZoom >= FIT_ZOOM;
-    if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX, secondary);
+    if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX, secondary, fontPx >= BEAN_PORT_PX);
 
     if (inner) {
       var i = inner;
@@ -768,7 +780,12 @@
       }
       d.used = frame;
       var childPx = typicalWidth(d) * innerS * cam.k;
-      if (path.length > 0 && (childPx < CHILD_PX || cam.k / fitZoom < FIT_ZOOM)) return;
+      // A part of a component shows its content once the parts that use
+      // its interfaces have their own ports; until then it shows only its
+      // name.
+      var part = inComponent || !!(b.ports && b.ports.length && b.ports[0].inner && !b.ports[0].bean);
+      var from = part ? FIT_ZOOM * HAIRLINE_SPAN : FIT_ZOOM;
+      if (path.length > 0 && (childPx < CHILD_PX || cam.k / fitZoom < from)) return;
       var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
       var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
       // The component's own diagram always shows its lines.
@@ -777,16 +794,20 @@
       var comp = !!(b.ports && !b.ports[0].inner);
       if (childPx >= EDGE_CHILD_PX || comp) {
         var thin = comp ? cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN : childPx < EDGE_CHILD_PX * HAIRLINE_SPAN;
+        var meets = comp && thin ? partBorders(d.data.boxes) : null;
         d.data.paths.forEach(function (p, n) {
           var delegation = p[2] === "delegation";
           if ((p[6] || delegation) && !secondary) return;
           p.thin = thin && (delegation || !comp);
+          // While the parts have no ports, a delegation runs on to the
+          // part's border.
+          if (delegation && meets) p = toBorder(p, meets);
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
       }
       // A part's lines from its ports to the contracts of its beans: thin
       // until the names of the beans can be read.
-      if (b.feeds && secondary) drawFeeds(b, ig, innerPx < TEXT_PX);
+      if (b.feeds && secondary) drawFeeds(b, ig, innerPx < TEXT_PX, innerPx >= BEAN_PORT_PX, squareHalf(b) * i[4]);
       // Boxes too small for any text are only outlines, one path for each
       // kind of box instead of an element group each: hundreds of small
       // groups made every redraw slow to lay out and paint.
@@ -798,7 +819,7 @@
       d.data.boxes.forEach(function (c) {
         if (cards[c.h] && innerPx < TEXT_PX) return;
         if (c.rect[2] * innerS * cam.k < OUTLINE_PX) outlineBox(c, ox2, oy2, innerS, view, innerPath, outlines);
-        else drawBox(c, ox2, oy2, innerS, ig, view, innerPath);
+        else drawBox(c, ox2, oy2, innerS, ig, view, innerPath, comp);
       });
       Object.keys(outlines).sort().forEach(function (kind) {
         var og = el("g", { "class": "outlines kind-" + kind }, ig, kind);
@@ -815,10 +836,24 @@
   // beans: the arrow at the contract for what comes in through a provided
   // port, back at the port for a response and for what a required port
   // takes out.
-  function drawFeeds(b, g, thin) {
+  // A part's line ends at the bean's ball or socket (f[4]) once the bean's
+  // ports show (`glyphs`), else at the bean's border.
+  // Half the side of the squares of a box's ports, in the box's units.
+  function squareHalf(b) {
+    var p = (b.ports || []).find(function (p) { return p.bean || p.inner; });
+    return p ? p.circle[2] / 2 : 0;
+  }
+
+  // A line starts at the edge of its port's square, `inset` from where
+  // the port meets the border, so that an arrow there ends at the square.
+  function drawFeeds(b, g, thin, glyphs, inset) {
     var fg = el("g", { "class": "feeds" + (thin ? " hairline" : "") }, g, "feeds");
     b.feeds.forEach(function (f, n) {
-      var pts = f[3], d = "M" + pts[0] + "," + pts[1];
+      var pts = f[3].slice();
+      if (glyphs && f[4]) { pts[pts.length - 2] = f[4][0]; pts[pts.length - 1] = f[4][1]; }
+      var dx = pts[2] - pts[0], dy = pts[3] - pts[1], len = Math.abs(dx) + Math.abs(dy);
+      if (inset && len > inset) { pts[0] += dx / len * inset; pts[1] += dy / len * inset; }
+      var d = "M" + pts[0] + "," + pts[1];
       for (var i = 2; i < pts.length; i += 2) d += "L" + pts[i] + "," + pts[i + 1];
       var into = f[0] === "provided" && !f[1];
       el("path", {
@@ -1399,8 +1434,9 @@
   // the number of behaviours that use it if more than one, and a straight
   // line to a port of each behaviour that uses it. Solid: it starts the
   // behaviour; dashed: data or effect; dotted: only deeper in its flow.
-  // With a behaviour of the bean selected, the rest is faint.
-  function drawRegions(b, g, s, textShown) {
+  // With a behaviour of the bean selected, the rest is faint. The lines
+  // to the behaviours show with the behaviours (`linked`).
+  function drawRegions(b, g, s, textShown, linked) {
     var r = b.rect, bs = b.behaviours, sc = bs.inner[2];
     var p = metrics.padding, lh = metrics.line_height;
     var sel = selected && selected.h === b.h && has(selected.member) ? selected.member : null;
@@ -1419,7 +1455,7 @@
         drawContract(c, r, rg, textShown, used);
       });
     });
-    bs.items.forEach(function (it, n) {
+    if (linked) bs.items.forEach(function (it, n) {
       var faint = anySel && !users[n];
       (it[7] || []).forEach(function (port) {
         var reg = sides[port[0]], c = reg && reg[5][port[1]];
@@ -3325,23 +3361,56 @@
     return b.ext;
   }
 
+  // Where each delegation would meet its part without the part's port:
+  // the point on the border by part and interface.
+  function partBorders(boxes) {
+    var at = {};
+    boxes.forEach(function (c) {
+      (c.ports || []).forEach(function (p) {
+        if (p.inner && !p.bean) at[c.h + " " + p.h] = { x: c.rect[0] + p.at[0], y: c.rect[1] + p.at[1], cx: c.rect[0] + p.circle[0], cy: c.rect[1] + p.circle[1] };
+      });
+    });
+    return at;
+  }
+
+  // A delegation that ends at a part's port, running on to the part's
+  // border instead: the end nearer the port's ball or socket goes on to
+  // where the port meets the border. A copy, so that the diagram keeps its
+  // own path.
+  function toBorder(p, meets) {
+    var m = meets[p[0] + " " + p[1]] || meets[p[1] + " " + p[0]];
+    if (!m) return p;
+    var pts = p[4], n = pts.length;
+    var d0 = Math.abs(pts[0] - m.cx) + Math.abs(pts[1] - m.cy);
+    var d1 = Math.abs(pts[n - 2] - m.cx) + Math.abs(pts[n - 1] - m.cy);
+    var q = p.slice();
+    q.thin = p.thin;
+    q[4] = d1 <= d0 ? pts.concat([m.x, m.y]) : [m.x, m.y].concat(pts);
+    return q;
+  }
+
   // The interfaces of a component in UML notation: a provided one as a
   // ball on a stub, a required one as a socket (the half circle facing the
   // component). A click selects the box inside that holds its content.
   // A part of a component has a port where a delegation ends (inner, with
   // no label), on its bottom with a vertical stub; it shows with the
   // delegations.
-  function drawPorts(b, g, path, textShown, secondary) {
+  // A port has a square where it meets the border, half as wide as its
+  // ball. A part's port shows once its delegations are no longer
+  // hairlines; a bean's (`bean`) once its contracts show (`beanShown`).
+  function drawPorts(b, g, path, textShown, secondary, beanShown) {
     var thin = cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN;
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
     b.ports.forEach(function (p, n) {
-      if ((p.secondary || p.inner) && !secondary) return;
+      // A bean's port shows with the bean's contents, at its own size;
+      // the others wait for their level.
+      if (p.bean ? !beanShown : ((p.secondary || p.inner) && !secondary) || (p.inner && thin)) return;
       var c = p.circle, cx = c[0], cy = c[1], r = c[2];
       var down = cx === p.at[0];
       var isSelected = selected && selected.h === p.h && !has(selected.member);
-      var late = p.secondary || p.inner;
-      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : "") + (p.inner ? " inner" : "") + (late && thin ? " hairline" : ""), "data-h": p.h }, host, p.h + "." + n);
+      var late = !p.bean && (p.secondary || p.inner);
+      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : "") + (p.inner ? " inner" : "") + (p.bean ? " bean" : "") + (late && thin ? " hairline" : ""), "data-h": p.h }, host, p.h + "." + n);
       pg.__port = { h: p.h, path: path.concat([p.h]) };
       if (down) {
         el("line", { x1: p.at[0], y1: p.at[1], x2: cx, y2: cy - r, "class": "stub" }, pg);
@@ -3359,6 +3428,7 @@
         // A transparent target, so that the thin shapes are easy to hit.
         el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
       }
+      el("rect", { x: p.at[0] - r / 2, y: p.at[1] - r / 2, width: r, height: r, "class": "square" }, pg);
       if (textShown && p.label) {
         var l = p.label;
         var t = el("text", { x: l[0], y: l[1], "class": "line label port-label" }, pg);

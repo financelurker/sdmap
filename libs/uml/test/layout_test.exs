@@ -207,7 +207,9 @@ defmodule SdmUml.LayoutTest do
     Enum.each(edges, &check_path(&1, parts, inner))
     Enum.each(delegations, &check_delegation(&1, b, parts))
 
-    assert parts |> Enum.map(&length(&1.ports)) |> Enum.sum() == length(delegations),
+    # A bean's own ports (`bean`) end the lines of its part instead.
+    assert parts |> Enum.map(&Enum.count(&1.ports, fn p -> not p.bean end)) |> Enum.sum() ==
+             length(delegations),
            "inner port without its delegation in #{b.id}"
 
     if b.ports != [], do: check_spacing(b, parts)
@@ -1007,10 +1009,10 @@ defmodule SdmUml.LayoutTest do
 
       assert at["web"].y < at["services"].y and at["services"].y == at["components"].y
       assert at["services"].y < at["persistence"].y and at["persistence"].y < at["code"].y
-      # The parts of the rows form one block; the support row keeps its size.
-      right = fn ids -> ids |> Enum.map(&(at[&1].x + at[&1].w)) |> Enum.max() end
-      assert right.(["web"]) == right.(["services", "components"])
-      assert at["web"].w == at["persistence"].w
+      # Each part is as wide as its content needs, not as its row's
+      # neighbours: the rows are not stretched to one block.
+      assert at["web"].w < at["services"].w + at["components"].w
+      assert at["web"].w != at["persistence"].w
 
       # The interfaces lie outside the frame, as cards beside their ports.
       for id <- ~w(api events db config env), do: assert(at[id].x < 0 or at[id].x > box.inner.w)
@@ -1314,7 +1316,8 @@ defmodule SdmUml.LayoutTest do
     # Web serves GET /a and POST /a; in Services, Shop listens on orders
     # and Repo writes the table orders, which Shop also reaches through
     # calls (deep). Audit and Shop lie side by side above Repo, so the line
-    # to Audit's topic goes round Shop.
+    # to Audit goes round Shop. Each line ends at a port of the bean, which
+    # leads on to the contracts.
     setup do
       use = fn element, side, opts ->
         struct(
@@ -1412,10 +1415,8 @@ defmodule SdmUml.LayoutTest do
       [box: box, layout: layout]
     end
 
-    test "lead from each inner port to each contract its interface lists", %{
-      box: box,
-      layout: layout
-    } do
+    test "lead from each inner port to a port of each bean behind it, and on to its contracts",
+         %{box: box, layout: layout} do
       check_layout(layout)
       parts = Map.new(box.children, &{&1.id, &1})
 
@@ -1423,19 +1424,36 @@ defmodule SdmUml.LayoutTest do
         for f <- parts[part].feeds, do: {f.node, f.kind, f.element}
       end
 
-      assert Enum.sort(targets.("web")) == [
+      assert Enum.sort(targets.("web")) == [{"api", :provided, "ctrl"}]
+
+      # Shop reaches the table only through calls: Repo has the line.
+      assert Enum.sort(targets.("services")) == [
+               {"db", :required, "repo"},
+               {"events", :provided, "audit"},
+               {"events", :provided, "shop"}
+             ]
+
+      beans = for part <- Map.values(parts), b <- part.children, into: %{}, do: {b.id, b}
+
+      contracts = fn bean ->
+        for f <- beans[bean].feeds, do: {f.node, f.kind, f.element}
+      end
+
+      assert Enum.sort(contracts.("ctrl")) == [
                {"api", :provided, "GET /a"},
                {"api", :provided, "POST /a"}
              ]
 
-      # Shop reaches the table only through calls: Repo has its line.
-      assert Enum.sort(targets.("services")) == [
-               {"db", :required, "t:orders"},
-               {"events", :provided, "audit"},
-               {"events", :provided, "orders"}
-             ]
+      assert contracts.("repo") == [{"db", :required, "t:orders"}]
+      assert contracts.("shop") == [{"events", :provided, "orders"}]
 
-      for part <- Map.values(parts), f <- part.feeds, do: check_feed(part, f)
+      # A bean's port lies on the side of its kind, sized like any port in
+      # its own units.
+      [port] = beans["repo"].ports
+      assert port.bean and port.inner and port.kind == :required
+      assert port.x == beans["repo"].w and port.cx > port.x
+      [port] = beans["shop"].ports
+      assert port.kind == :provided and port.x == 0 and port.cx < 0
     end
 
     test "run beside the inner diagram on a trunk per port, and round beans in the way", %{
@@ -1448,11 +1466,7 @@ defmodule SdmUml.LayoutTest do
       assert at["audit"].y == at["shop"].y
       [left, right] = Enum.sort_by([at["audit"], at["shop"]], & &1.x)
 
-      feed =
-        Enum.find(
-          services.feeds,
-          &(&1.element == if(right.id == "audit", do: "audit", else: "orders"))
-        )
+      feed = Enum.find(services.feeds, &(&1.element == right.id))
 
       assert length(feed.points) > 4
       assert Enum.any?(feed.points, fn {_, y} -> y < left.y end)
@@ -1473,16 +1487,33 @@ defmodule SdmUml.LayoutTest do
 
   # A line from an inner port of a part: it starts where the port meets
   # the part's border, runs in horizontal and vertical segments through no
-  # box but, at its end, its own bean, and ends at the side of its contract.
+  # box but, at its end, its own bean, and ends where the bean's port for
+  # its interface meets the bean; its glyph end lies at that port's ball or
+  # socket. A line in a bean runs from the bean's port inside the bean to
+  # the side of its contract.
+  defp check_feed(%Box{inner: nil} = bean, feed) do
+    port = Enum.find(bean.ports, &(&1.bean and &1.node == feed.node))
+    assert hd(feed.points) == {port.x, port.y}
+    assert feed.glyph == nil
+    side = if feed.kind == :provided, do: :left, else: :right
+    item = Enum.find(bean.regions[side].items, &(&1.element == feed.element and not &1.deep))
+    {ex, ey} = List.last(feed.points)
+    assert ex == if(side == :left, do: item.x, else: item.x + item.w)
+    assert ey > item.y and ey < item.y + item.h
+    check_within(feed.points, bean)
+  end
+
   defp check_feed(%Box{inner: inner} = part, feed) do
     port = Enum.find(part.ports, &(&1.node == feed.node))
     assert hd(feed.points) == {(port.x - inner.x) * inner.scale, (port.y - inner.y) * inner.scale}
 
-    {bean, item} = feed_target(part, feed)
+    bean = Enum.find(part.children, &(&1.element == feed.element))
+    bean_port = Enum.find(bean.ports, &(&1.bean and &1.node == feed.node))
     {ex, ey} = List.last(feed.points)
-    expected_x = if feed.kind == :provided, do: bean.x + item.x, else: bean.x + item.x + item.w
-    assert ex == expected_x
-    assert ey > bean.y + item.y and ey < bean.y + item.y + item.h
+    assert {ex, ey} == {bean.x + bean_port.x, bean.y + bean_port.y}
+
+    assert feed.glyph ==
+             {bean.x + bean_port.cx + if(feed.kind == :provided, do: -bean_port.r, else: 0), ey}
 
     segments = Enum.chunk_every(feed.points, 2, 1, :discard)
     assert Enum.all?(segments, fn [{x1, y1}, {x2, y2}] -> x1 == x2 or y1 == y2 end)
@@ -1493,15 +1524,12 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
-  # The bean and the contract beside it that a line leads to.
-  defp feed_target(part, feed) do
-    side = if feed.kind == :provided, do: :left, else: :right
-
-    Enum.find_value(part.children, fn b ->
-      region = b.regions && b.regions[side]
-      item = region && Enum.find(region.items, &(&1.element == feed.element and not &1.deep))
-      item && {b, item}
-    end)
+  # A line in a bean stays inside the bean, in horizontal and vertical
+  # segments.
+  defp check_within(points, bean) do
+    for {x, y} <- points, do: assert(x >= 0 and x <= bean.w and y >= 0 and y <= bean.h)
+    segments = Enum.chunk_every(points, 2, 1, :discard)
+    assert Enum.all?(segments, fn [{x1, y1}, {x2, y2}] -> x1 == x2 or y1 == y2 end)
   end
 
   # Whether a horizontal or vertical segment runs through a box.

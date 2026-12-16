@@ -1014,10 +1014,13 @@ defmodule SdmWebmap.Uml do
     |> with_behaviours(b, ctx)
   end
 
-  # The lines from the inner ports of a part to the contracts beside its
-  # beans (see `SdmUml.Layout.Box`), in the units of its inner diagram,
-  # each as [kind, back (1 for a response), element number, [x, y, ...]]
-  # from the port to the contract. Other boxes leave the key out.
+  # The lines from the inner ports of a part to its beans, or from the
+  # ports of a bean to the contracts beside it (see `SdmUml.Layout.Box`),
+  # in the units of the part's inner diagram or of the bean, each as
+  # [kind, back (1 for a response), element number of the bean or the
+  # contract, [x, y, ...]] from the port on, and in a part [x, y] at the
+  # end where the line meets the bean's ball or socket once that shows.
+  # Other boxes leave the key out.
   defp with_feeds(json, [], _ctx), do: json
 
   defp with_feeds(json, feeds, ctx) do
@@ -1030,7 +1033,7 @@ defmodule SdmWebmap.Uml do
           if(f.back, do: 1, else: 0),
           ctx.numbers[f.element],
           Enum.flat_map(f.points, &Tuple.to_list/1)
-        ]
+        ] ++ if(f.glyph, do: [Tuple.to_list(f.glyph)], else: [])
       end
     )
   end
@@ -1193,6 +1196,7 @@ defmodule SdmWebmap.Uml do
         |> put_if("label", p.label, p.label && line_json(p.label, ctx.numbers))
         |> put_if("secondary", p.secondary, 1)
         |> put_if("inner", p.inner, 1)
+        |> put_if("bean", p.bean, 1)
         |> put_if("note", p.note, p.note && line_json(p.note, ctx.numbers))
         |> put_if("card", p.card, p.card && [p.card.x, p.card.y, p.card.w, p.card.h])
         |> put_if("share", p.share, p.share && line_json(p.share, ctx.numbers))
