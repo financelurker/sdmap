@@ -448,6 +448,36 @@ defmodule SdmUml.LayoutTest do
     check_layout(layout)
   end
 
+  test "shows named compartments with their titles, and counts each member once" do
+    orders = %Member{name: "orders", element: "o", stereotypes: ["kafka"]}
+
+    node = %Node{
+      id: "api",
+      kind: :interface,
+      name: "Events API",
+      stereotypes: ["interface"],
+      sections: [
+        {"publish", [%Member{name: "audit", element: "a", stereotypes: ["kafka"]}, orders]},
+        {"listen", [orders]}
+      ]
+    }
+
+    %Layout{boxes: [box]} = layout = Layout.layout([node])
+
+    assert Enum.map(box.lines, &{&1.style, &1.text}) == [
+             {:stereotype, "«interface»"},
+             {:name, "Events API (2)"},
+             {:stereotype, "publish"},
+             {:member, "«kafka» audit"},
+             {:member, "«kafka» orders"},
+             {:stereotype, "listen"},
+             {:member, "«kafka» orders"}
+           ]
+
+    assert length(box.separators) == 2
+    check_layout(layout)
+  end
+
   test "makes all behaviour boxes of a bean as high as the longest name needs" do
     long = "importOwnersFromLegacyPracticeManagementSystem"
 

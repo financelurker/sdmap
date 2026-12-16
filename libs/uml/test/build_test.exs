@@ -365,6 +365,100 @@ defmodule SdmUml.BuildTest do
              find(root, "Configuration").attributes
   end
 
+  describe "events" do
+    setup do
+      a =
+        element("artifact", "a.jar",
+          name: "shop 1.0.0",
+          attributes: %{"group" => "org.sdm", "artifact" => "shop"}
+        )
+
+      pkg = element("package", "org.sdm.shop", parent: a.id, name: "org.sdm.shop")
+      cls = class(pkg, "Orders")
+      m = method(cls, "place")
+
+      channel = fn technology, namespace, address, member ->
+        element("channel", technology <> " " <> namespace <> " " <> address,
+          name: technology <> " " <> address,
+          parent: a.id,
+          layers: ["messaging"],
+          attributes: %{
+            "contract" => %{
+              "concept" => "message",
+              "technology" => technology,
+              "namespace" => namespace,
+              "address" => address
+            },
+            technology => member
+          }
+        )
+      end
+
+      placed =
+        channel.("spring_event", "org.sdm:shop", "org.sdm.shop.OrderPlaced", %{
+          "class" => "org.sdm.shop.OrderPlaced"
+        })
+
+      nested =
+        channel.("spring_event", "org.sdm:shop", "org.sdm.shop.Order$Shipped", %{
+          "class" => "org.sdm.shop.Order$Shipped"
+        })
+
+      local = channel.("kafka", "localhost:9092", "orders", %{"topic" => "orders"})
+      prod = channel.("kafka", "kafka.prod:9092", "orders", %{"topic" => "orders"})
+      audit = channel.("kafka", "localhost:9092", "audit", %{"topic" => "audit"})
+      mail = channel.("jms", "broker", "mail", %{"queue" => "mail"})
+
+      links = [
+        Link.new("publishes", m.id, placed.id),
+        Link.new("publishes", m.id, local.id),
+        Link.new("listens", m.id, prod.id),
+        Link.new("publishes", m.id, audit.id)
+      ]
+
+      elements = [a, pkg, cls, m, placed, nested, local, prod, audit, mail]
+      [root] = Build.build(Enum.reverse(elements), links)
+      [root: root, ids: %{local: local.id, prod: prod.id, placed: placed.id}]
+    end
+
+    test "inside the artifact are artifacts in the package Events", %{root: root} do
+      events = find(root, "Events")
+
+      assert Enum.map(events.children, &{&1.kind, &1.stereotypes, &1.name}) == [
+               {:artifact, ["spring event"], "Order.Shipped"},
+               {:artifact, ["spring event"], "OrderPlaced"}
+             ]
+
+      refute Enum.any?(root.children, &(&1.name == "Other"))
+    end
+
+    test "to other systems are the provided interface Events API, by use", %{root: root} do
+      api = find(root, "Events API")
+      assert %Node{kind: :interface, port: :provided} = api
+
+      assert Enum.map(api.sections, fn {title, ms} ->
+               {title, Enum.map(ms, &{&1.stereotypes, &1.name})}
+             end) == [
+               {"publish", [{["kafka"], "audit"}, {["kafka"], "orders"}]},
+               {"listen", [{["kafka"], "orders"}]},
+               {"unused", [{["jms"], "mail"}]}
+             ]
+
+      assert length(Node.section_members(api)) == 3
+    end
+
+    test "edges to every namespace of a channel end at the Events API", %{root: root} do
+      api = find(root, "Events API")
+      events = find(root, "Events")
+      code = find(root, "Code")
+      ends = for e <- root.edges, e.from == code.id, do: e.to
+
+      assert api.id in ends
+      assert events.id in ends
+      assert length(api.owns) == 4
+    end
+  end
+
   describe "packages and folders" do
     setup do
       artifact = element("artifact", "a.jar")

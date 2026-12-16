@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Channels have regions of their own instead of **Other**: the package
+  **Events** holds those inside the artifact (such as Spring application
+  events) as artifacts with their technology as a stereotype and their
+  simple name, `«spring event» OrderPlaced`; the provided interface
+  **Events API** holds those to other systems, in the compartments
+  **publish** and **listen** (a channel used both ways is in both, one
+  used neither way in **unused**). The same channel in several
+  namespaces, such as a Kafka topic on a broker per profile, is one
+  entry, and edges to each of them end at the interface. Named
+  compartments are `SdmUml.Node` member `sections`; `owns` holds the
+  further elements a node stands for.
+
 - The **Environment** interface lists what the environment provides:
   environment variables first, then files («file») and system properties
   («system property»), each named without its technology. Command-line

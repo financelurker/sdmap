@@ -783,6 +783,9 @@ defmodule SdmUml.Layout do
   # Grouping nodes show how much they hold.
   defp count(%Node{element: nil, children: [_ | _] = children}), do: length(children)
 
+  defp count(%Node{element: nil, sections: [_ | _]} = node),
+    do: length(Node.section_members(node))
+
   defp count(%Node{element: nil, attributes: a, operations: o}) when a != [] or o != [],
     do: length(a) + length(o)
 
@@ -804,6 +807,14 @@ defmodule SdmUml.Layout do
       Enum.map(node.operations, &operation/1)
     ]
     |> Enum.reject(&(&1 == []))
+  end
+
+  # Named compartments (UML): the title in the style of a stereotype, then
+  # the members.
+  defp compartments(%Node{sections: [_ | _] = sections}) do
+    for {title, members} <- sections do
+      [%{text: title, style: :stereotype, element: nil} | Enum.map(members, &attribute/1)]
+    end
   end
 
   defp compartments(%Node{kind: kind} = node) when kind in [:class, :interface, :table] do

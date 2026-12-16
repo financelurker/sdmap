@@ -57,6 +57,23 @@ defmodule SdmUml.MermaidTest do
     refute Enum.any?(paths, fn {path, _} -> String.ends_with?(path, "OwnerService") end)
   end
 
+  test "names the section of each member of an interface with sections" do
+    orders = %SdmUml.Member{name: "orders", element: "o", stereotypes: ["kafka"]}
+
+    api = %SdmUml.Node{
+      id: "api",
+      kind: :interface,
+      name: "Events API",
+      stereotypes: ["interface"],
+      sections: [{"publish", [orders]}, {"listen", [orders]}]
+    }
+
+    text = Mermaid.diagram(%SdmUml.Node{id: "c", kind: :package, name: "c", children: [api]})
+
+    assert text =~ "«kafka» orders #123;publish#125;"
+    assert text =~ "«kafka» orders #123;listen#125;"
+  end
+
   describe "escape/1" do
     property "keeps only harmless characters and entity codes, and can be decoded" do
       check all(text <- StreamData.string(:printable, max_length: 40)) do

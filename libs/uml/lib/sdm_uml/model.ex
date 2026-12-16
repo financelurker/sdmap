@@ -26,6 +26,16 @@ defmodule SdmUml.Node do
   configuration keys or the environment, grow wider than other boxes
   before its lines wrap.
 
+  `sections` are named compartments of an interface (UML), in order, each
+  a title and its members, such as the channels of the Events API that
+  the artifact publishes to and those it listens on; a member can be in
+  more than one. A node with sections shows them in place of its
+  attributes and operations.
+
+  `owns` are further elements that a node stands for without a line of
+  their own, such as the same topic on a second broker: edges to them end
+  at the node.
+
   `contracts` are what a node offers that its code realizes, such as the
   HTTP endpoints, jobs and listened channels of a Spring bean; they are
   drawn in a compartment of their own, before the attributes.
@@ -60,6 +70,8 @@ defmodule SdmUml.Node do
     levels: [],
     packed: false,
     wide: false,
+    sections: [],
+    owns: [],
     behaviours: []
   ]
 
@@ -83,13 +95,27 @@ defmodule SdmUml.Node do
           levels: [level()],
           packed: boolean(),
           wide: boolean(),
+          sections: [section()],
+          owns: [SdmSpec.Id.t()],
           behaviours: [SdmUml.Member.t()]
         }
+
+  @typedoc "A named compartment: its title and its members."
+  @type section :: {String.t(), [SdmUml.Member.t()]}
 
   @typedoc "A lower level of abstraction of a node: its name and its diagram."
   @type level :: %{name: String.t(), children: [t()], edges: [SdmUml.Edge.t()]}
 
   @type interface_kind :: :provided | :required
+
+  @doc """
+  The members of a node's sections, each once, in order of first
+  appearance.
+  """
+  @spec section_members(t()) :: [SdmUml.Member.t()]
+  def section_members(%__MODULE__{sections: sections}) do
+    sections |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq_by(& &1.element)
+  end
 end
 
 defmodule SdmUml.Member do
