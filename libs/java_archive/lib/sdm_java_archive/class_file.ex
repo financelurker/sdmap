@@ -30,6 +30,17 @@ defmodule SdmJavaArchive.ClassFile do
   java.lang.Long>`; it is `nil` for a class without one (or with one that
   does not follow the grammar).
 
+  A field's `signature` is its generic type, and a method's `signature`
+  the generic types of its parameters and result, read by
+  `SdmJavaArchive.Signature` from their `Signature` attributes; `nil`
+  without one (or with one that does not follow the grammar).
+
+  A method's `parameter_names` are the names of its parameters, in the
+  order of its descriptor: from its `MethodParameters` attribute (written
+  with `javac -parameters`), else from the debug information
+  (`LocalVariableTable`) of its code; `nil` unless every parameter has a
+  name there.
+
   A method's `property` is set when it is a plain **accessor** of a field
   of its own class, by its bytecode, not its name: an instance method whose
   whole body returns the field (`{:read, field}`, a getter or a record
@@ -69,7 +80,9 @@ defmodule SdmJavaArchive.ClassFile do
           lambdas: [lambda()],
           control_flow: map() | nil,
           property: {:read | :write, String.t()} | nil,
-          arguments: [argument()]
+          arguments: [argument()],
+          signature: Signature.method_signature() | nil,
+          parameter_names: [String.t()] | nil
         }
 
   @typedoc """
@@ -131,7 +144,8 @@ defmodule SdmJavaArchive.ClassFile do
           name: String.t(),
           descriptor: String.t(),
           access: [String.t()],
-          annotations: [annotation()]
+          annotations: [annotation()],
+          signature: String.t() | nil
         }
 
   @typedoc """
@@ -543,7 +557,8 @@ defmodule SdmJavaArchive.ClassFile do
       name: m.name,
       descriptor: m.descriptor,
       access: flags(m.access, @field_flags),
-      annotations: annotations_attr(m.attrs, pool)
+      annotations: annotations_attr(m.attrs, pool),
+      signature: member_signature(m.attrs, pool, &Signature.field/1)
     }
   end
 
@@ -589,8 +604,91 @@ defmodule SdmJavaArchive.ClassFile do
       lambdas: lambdas,
       control_flow: control_flow,
       property: property,
-      arguments: arguments
+      arguments: arguments,
+      signature: member_signature(m.attrs, pool, &Signature.method/1),
+      parameter_names: parameter_names(m, access, pool)
     }
+  end
+
+  defp member_signature(attrs, pool, read) do
+    with {:ok, <<i::16>>} <- Map.fetch(attrs, "Signature"),
+         {:ok, signature} <- read.(utf8(pool, i)) do
+      signature
+    else
+      _ -> nil
+    end
+  end
+
+  # The names of a method's parameters: from MethodParameters, else from
+  # the local variables that hold them from the start of its code.
+  defp parameter_names(m, access, pool) do
+    case Descriptor.method(m.descriptor) do
+      {:ok, {params, _}} ->
+        names =
+          method_parameters(Map.get(m.attrs, "MethodParameters"), pool) ||
+            code_parameters(Map.get(m.attrs, "Code"), params, "static" in access, pool)
+
+        if is_list(names) and length(names) == length(params) and params != [] and
+             Enum.all?(names, &(is_binary(&1) and &1 != "")),
+           do: names
+
+      :error ->
+        nil
+    end
+  end
+
+  # Names are optional facts: a malformed or missing table gives none,
+  # never an error for the class.
+  defp method_parameters(<<count, entries::binary-size(count * 4)>>, pool) do
+    for <<name::16, _access::16 <- entries>>, do: pool_text(pool, name)
+  end
+
+  defp method_parameters(_attr, _pool), do: nil
+
+  defp code_parameters(
+         <<_stack::16, _locals::16, len::32, _code::binary-size(len), n::16,
+           _table::binary-size(n * 8), acount::16, rest::binary>>,
+         params,
+         static?,
+         pool
+       ) do
+    at_start =
+      for {0, _length, name, slot} <- local_table(rest, acount, pool),
+          is_binary(name),
+          into: %{},
+          do: {slot, name}
+
+    {names, _} =
+      Enum.map_reduce(params, if(static?, do: 0, else: 1), fn type, slot ->
+        {Map.get(at_start, slot), slot + if(type in ["long", "double"], do: 2, else: 1)}
+      end)
+
+    names
+  end
+
+  defp code_parameters(_code, _params, _static?, _pool), do: nil
+
+  # The entries of the LocalVariableTable among the attributes of a
+  # method's code, as `{start, length, name, slot}`; none if malformed.
+  defp local_table(_rest, 0, _pool), do: []
+
+  defp local_table(<<n::16, len::32, info::binary-size(len), rest::binary>>, count, pool) do
+    with "LocalVariableTable" <- pool_text(pool, n),
+         <<entries::16, table::binary-size(entries * 10)>> <- info do
+      for <<start::16, length::16, name::16, _type::16, slot::16 <- table>>,
+        do: {start, length, pool_text(pool, name), slot}
+    else
+      _ -> local_table(rest, count - 1, pool)
+    end
+  end
+
+  defp local_table(_rest, _count, _pool), do: []
+
+  defp pool_text(pool, i) do
+    case Map.get(pool, i) do
+      {:utf8, s} -> s
+      _ -> nil
+    end
   end
 
   # A plain getter: aload_0; getfield <own field>; <type>return. A plain

@@ -641,7 +641,7 @@ defmodule SdmUml.Build do
           %Member{
             name: f["name"],
             visibility: visibility(Map.get(f, "access", [])),
-            type: simple_type(f["type"]),
+            type: simple_type(f["generic_type"] || f["type"]),
             static: "static" in Map.get(f, "access", []),
             annotations: f |> Map.get("annotations", []) |> Enum.map(&simple_type(&1["type"])),
             properties: Map.get(access, f["name"], [])
@@ -680,7 +680,7 @@ defmodule SdmUml.Build do
       for c <- represented,
           f <- Map.get(c.attributes, "fields", []),
           into: %{},
-          do: {f["name"], f["type"]}
+          do: {f["name"], f["generic_type"] || f["type"]}
 
     access
     |> Enum.sort()
@@ -725,16 +725,26 @@ defmodule SdmUml.Build do
           else: method_name(m.key)
         ),
       visibility: visibility(access),
-      parameters: Enum.map(Map.get(a, "parameters", []), &simple_type/1),
+      parameters: Enum.map(parameter_types(a), &simple_type/1),
       type:
         if(constructor? or a["returns"] in [nil, "void"],
           do: nil,
-          else: simple_type(a["returns"])
+          else: simple_type(a["generic_returns"] || a["returns"])
         ),
       static: "static" in access,
       stereotypes: if(constructor?, do: ["create"], else: []) ++ extension_list(a, "roles"),
       annotations: m |> annotation_names()
     }
+  end
+
+  # The declared parameter types, with type arguments where known.
+  defp parameter_types(a) do
+    erased = Map.get(a, "parameters", [])
+
+    case a["generic_parameters"] do
+      generic when is_list(generic) and length(generic) == length(erased) -> generic
+      _ -> erased
+    end
   end
 
   defp operation_order(op),
@@ -754,26 +764,27 @@ defmodule SdmUml.Build do
     end
   end
 
+  # A qualified Java name: identifiers joined by dots.
+  @qualified_name ~r/[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*/u
+
   @doc """
   The simple name of a Java type: without package, nested classes joined
-  with a dot, array brackets kept.
+  with a dot, array brackets and type arguments kept, each with its simple
+  name.
 
       iex> SdmUml.Build.simple_type("java.util.Map$Entry[]")
       "Map.Entry[]"
+
+      iex> SdmUml.Build.simple_type("java.util.Map<java.lang.String, ? extends com.x.Pet[]>")
+      "Map<String, ? extends Pet[]>"
   """
   @spec simple_type(String.t() | nil) :: String.t() | nil
   def simple_type(nil), do: nil
 
   def simple_type(type) do
-    {base, arrays} = split_arrays(type)
-    (base |> String.split(".") |> List.last() |> String.replace("$", ".")) <> arrays
-  end
-
-  defp split_arrays(type) do
-    case Regex.run(~r/\A(.*?)((?:\[\])*)\z/, type) do
-      [_, base, arrays] -> {base, arrays}
-      _ -> {type, ""}
-    end
+    Regex.replace(@qualified_name, type, fn name ->
+      name |> String.split(".") |> List.last() |> String.replace("$", ".")
+    end)
   end
 
   ## Database

@@ -480,6 +480,28 @@ defmodule SdmJar.AnalyzerTest do
     end
   end
 
+  test "adds generic types and parameter names where the class files have them" do
+    {:ok, c} = Analyzer.analyze(input(fixture()))
+    by_key = Map.new(c.elements, &{{&1.type, &1.key}, &1})
+
+    find =
+      by_key[{"method", "org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}]
+
+    assert find.attributes["returns"] == "java.util.Optional"
+    assert find.attributes["generic_returns"] == "java.util.Optional<org.sdm.sample.owner.Owner>"
+    assert find.attributes["parameter_names"] == ["id"]
+    # A generic form only where it says more than the erased one.
+    refute Map.has_key?(find.attributes, "generic_parameters")
+
+    repository = by_key[{"class", "org.sdm.sample.owner.OwnerRepository"}]
+    owners = Enum.find(repository.attributes["fields"], &(&1["name"] == "owners"))
+    assert owners["type"] == "java.util.List"
+    assert owners["generic_type"] == "java.util.List<org.sdm.sample.owner.Owner>"
+
+    status = by_key[{"class", "org.sdm.sample.owner.Owner$Status"}]
+    refute Enum.any?(status.attributes["fields"], &Map.has_key?(&1, "generic_type"))
+  end
+
   test "the result does not depend on parallelism" do
     in1 = input(fixture())
     {:ok, a} = Analyzer.analyze(in1, max_concurrency: 1)

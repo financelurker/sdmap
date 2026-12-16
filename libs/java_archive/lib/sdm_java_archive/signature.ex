@@ -3,9 +3,10 @@
 
 defmodule SdmJavaArchive.Signature do
   @moduledoc """
-  Reads generic class signatures (the `Signature` attribute of a class,
-  JVM specification 4.7.9.1) into the generic super class and interfaces,
-  written as in Java source.
+  Reads generic signatures (the `Signature` attribute, JVM specification
+  4.7.9.1), written as in Java source: of a class into its generic super
+  class and interfaces, of a field into its type, and of a method into the
+  types of its parameters and its result.
 
   Class names are binary names in dotted form, as elsewhere in
   `SdmJavaArchive`; the type arguments of a nested class follow the class
@@ -59,6 +60,80 @@ defmodule SdmJavaArchive.Signature do
       {:ok, %{super: super, interfaces: interfaces}}
     end
   end
+
+  @typedoc """
+  The generic types of a method's parameters and result (`void` for
+  none), as its signature names them. A signature may leave out
+  parameters that the descriptor has, such as the outer instance of an
+  inner class's constructor.
+  """
+  @type method_signature :: %{parameters: [String.t()], returns: String.t()}
+
+  @doc """
+  Reads a field signature: the field's generic type.
+
+      iex> SdmJavaArchive.Signature.field("Ljava/util/List<Lcom/x/Pet;>;")
+      {:ok, "java.util.List<com.x.Pet>"}
+      iex> SdmJavaArchive.Signature.field("TT;")
+      {:ok, "T"}
+      iex> SdmJavaArchive.Signature.field("Ljava/util/List<Lcom/x/Pet;>;x")
+      :error
+  """
+  @spec field(String.t()) :: {:ok, String.t()} | :error
+  def field(signature) do
+    case reference_type(signature, 0) do
+      {:ok, type, ""} -> {:ok, type}
+      _ -> :error
+    end
+  end
+
+  @doc """
+  Reads a method signature: the generic types of its parameters and its
+  result. Type parameters and thrown types are skipped.
+
+      iex> SdmJavaArchive.Signature.method(
+      ...>   "<T:Ljava/lang/Object;>(Ljava/util/List<TT;>;I)Ljava/util/Optional<TT;>;^Ljava/io/IOException;"
+      ...> )
+      {:ok, %{parameters: ["java.util.List<T>", "int"], returns: "java.util.Optional<T>"}}
+      iex> SdmJavaArchive.Signature.method("(Ljava/util/Map<Ljava/lang/String;[J>;)V")
+      {:ok, %{parameters: ["java.util.Map<java.lang.String, long[]>"], returns: "void"}}
+      iex> SdmJavaArchive.Signature.method("(I")
+      :error
+  """
+  @spec method(String.t()) :: {:ok, method_signature()} | :error
+  def method(signature) do
+    with {:ok, "(" <> rest} <- type_parameters(signature),
+         {:ok, params, rest} <- parameters(rest, []),
+         {:ok, returns, rest} <- result(rest),
+         {:ok, ""} <- throws(rest) do
+      {:ok, %{parameters: params, returns: returns}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp parameters(")" <> rest, acc), do: {:ok, Enum.reverse(acc), rest}
+
+  defp parameters(rest, acc) do
+    case java_type(rest, 0) do
+      {:ok, type, rest} -> parameters(rest, [type | acc])
+      :error -> :error
+    end
+  end
+
+  defp result("V" <> rest), do: {:ok, "void", rest}
+  defp result(rest), do: java_type(rest, 0)
+
+  defp throws(""), do: {:ok, ""}
+
+  defp throws("^" <> rest) do
+    case reference_type(rest, 0) do
+      {:ok, _type, rest} -> throws(rest)
+      :error -> :error
+    end
+  end
+
+  defp throws(_rest), do: :error
 
   defp interfaces("", acc), do: {:ok, Enum.reverse(acc)}
 

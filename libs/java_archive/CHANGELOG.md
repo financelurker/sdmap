@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Signature.field/1` and `method/1` read the generic
+  signatures of fields and methods. `SdmJavaArchive.ClassFile` gives each
+  field and method its `signature`, and each method its
+  `parameter_names`, from `MethodParameters` or else from the
+  `LocalVariableTable` of its code; a malformed table gives no names,
+  never an error.
+
 - `SdmJavaArchive.ClassFile.parse/2` takes the option `arguments`: for each
   call of the named methods, each method's `arguments` gives the type of
   the last argument, exact for an object just created and declared for a

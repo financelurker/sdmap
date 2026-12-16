@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Java: a field's `generic_type`, a method's `generic_parameters` and
+  `generic_returns`, the declared types with their type arguments from
+  generic signatures, each only where it differs from the erased type;
+  and a method's `parameter_names`, where the class file names every
+  parameter.
+
 - The technology `spring_event` (concept `message`, contract type
   `channel`): Spring application events. The namespace is the application
   (as for `sql`), the address the event class; a listener listens on the

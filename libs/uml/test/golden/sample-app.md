@@ -135,7 +135,7 @@ classDiagram
     -service : OwnerService
     +«create» OwnerApi(OwnerService)
     +«handler» archive() int
-    +«handler» list() List
+    +«handler» list() List#60;Owner#62;
     +«handler» ping() String
   }
   class n3["OwnerController"] {
@@ -146,18 +146,18 @@ classDiagram
   }
   class n4["OwnerRepository"] {
     <<repository>>
-    -owners : List
+    -owners : List#60;Owner#62;
     +«create» OwnerRepository()
     +archiveInactive() int
-    +findAll() List
-    +findById(long) Optional
+    +findAll() List#60;Owner#62;
+    +findById(long) Optional#60;Owner#62;
   }
   class n5["OwnerService"] {
     <<service>>
     -repository : OwnerRepository
     -greeting : String
     +«create» OwnerService(OwnerRepository)
-    +all() List
+    +all() List#60;Owner#62;
     ~archive() int
     +welcome(long) String
   }

@@ -20,7 +20,12 @@ defmodule SdmJar.Analyzer do
       described by their own maps, see the `sdm_map` plugin)
     * a `package`, `class` and `method` for the artifact's own classes, with
       access flags, annotations, fields and, from generic signatures, the
-      generic super class and interfaces
+      generic super class and interfaces, the generic types of fields
+      (`generic_type`) and of method parameters and results
+      (`generic_parameters`, `generic_returns`), each only where it says
+      more than the erased type; and the `parameter_names` of a method,
+      where its class file has them for every parameter (compiled with
+      `-parameters`, or with debug information)
     * `calls` links between the artifact's own methods, including calls into
       lambda bodies, with the attribute `order`: the rank of the call among
       the caller's calls, by first occurrence in its bytecode, and
@@ -890,12 +895,13 @@ defmodule SdmJar.Analyzer do
         :error -> field.descriptor
       end
 
-    %{
+    compact(%{
       "name" => field.name,
       "type" => type,
+      "generic_type" => if(field.signature != type, do: field.signature),
       "access" => field.access,
       "annotations" => field.annotations
-    }
+    })
   end
 
   defp method_element(source, class, method, class_elements) do
@@ -910,6 +916,9 @@ defmodule SdmJar.Analyzer do
           "descriptor" => method.descriptor,
           "parameters" => params,
           "returns" => returns,
+          "generic_parameters" => generic_parameters(method.signature, params),
+          "generic_returns" => generic_returns(method.signature, returns),
+          "parameter_names" => method.parameter_names,
           "access" => method.access,
           "annotations" => method.annotations,
           "parameter_annotations" =>
@@ -942,6 +951,18 @@ defmodule SdmJar.Analyzer do
       }
     )
   end
+
+  # The generic forms, only where they say more than the erased ones. The
+  # signature of a constructor of an inner class or enum leaves out the
+  # parameters javac adds; its types do not line up with the descriptor's.
+  defp generic_parameters(%{parameters: generic}, erased)
+       when length(generic) == length(erased) and generic != erased,
+       do: generic
+
+  defp generic_parameters(_signature, _erased), do: nil
+
+  defp generic_returns(%{returns: generic}, erased) when generic != erased, do: generic
+  defp generic_returns(_signature, _erased), do: nil
 
   defp signature(descriptor) do
     case Descriptor.method(descriptor) do
