@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring application events with generic types: a listener that returns
+  a `Collection`, `List` or `Set` of events publishes their element class,
+  and a listener of `PayloadApplicationEvent<X>` listens to `X` (from the
+  `jar` analyzer's `generic_returns` and `generic_parameters`).
+
 - Spring application events: a `channel` (technology `spring_event`) per
   event class in the namespace of the application, with `publishes` links
   from calls of `publishEvent` (exact for `new Event(...)`, a heuristic for
