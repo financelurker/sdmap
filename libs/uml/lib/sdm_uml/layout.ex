@@ -1209,6 +1209,7 @@ defmodule SdmUml.Layout do
   end
 
   # The name of a node's own level: its first layer.
+  defp own_level(%Node{level: name}) when is_binary(name), do: name
   defp own_level(node), do: Enum.min(node.layers, fn -> "abstraction" end)
 
   defp header_name(node),

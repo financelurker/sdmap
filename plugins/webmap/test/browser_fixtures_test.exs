@@ -17,7 +17,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
     * `long-names`: a bean and a repository with long names, whose method
       has long parameter types, to check that no name is cut
     * `similar`: data classes that a `maps` link and estimates of the
-      `similarity` inferencer join, for the panel's "same data" sections
+      `similarity` inferencer join, with a family, for the panel's "same
+      data" sections and the levels `similar ≈` and `family` of their boxes
 
   Run with `SDM_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
@@ -591,7 +592,21 @@ defmodule SdmWebmap.BrowserFixturesTest do
         {"name", "fullName"},
         {"email", "email"}
       ]),
-      estimate.(customer, audit, 52, [{"id", "id"}])
+      estimate.(customer, audit, 52, [{"id", "id"}]),
+      SdmSdk.Inference.new(
+        "family",
+        [customer.id, dto.id, table.id],
+        83,
+        "schema_matching",
+        "rules 1",
+        %{
+          "meanings" => [
+            meaning("id", [{customer, "id"}, {dto, "customerId"}, {table, "id"}]),
+            meaning("name", [{customer, "name"}, {dto, "fullName"}, {table, "name"}]),
+            meaning("email", [{customer, "email"}, {dto, "email"}])
+          ]
+        }
+      )
     ]
 
     links = [Link.new("maps", customer.id, table.id)]
@@ -599,6 +614,16 @@ defmodule SdmWebmap.BrowserFixturesTest do
   end
 
   defp swap({x, y}), do: {y, x}
+
+  defp meaning(name, fields) do
+    %{
+      "name" => name,
+      "fields" =>
+        fields
+        |> Enum.map(fn {e, f} -> %{"element" => e.id, "field" => f} end)
+        |> Enum.sort_by(&{&1["element"], &1["field"]})
+    }
+  end
 
   # operation01() has a long control flow, operation02() calls Audit#log().
   defp operation_extra(1, owners), do: %{"control_flow" => long_flow(owners)}

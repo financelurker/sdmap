@@ -75,6 +75,18 @@ content.
   itself for objects that are no beans. Branches and loops are not shown.
   A flow longer than 22 steps goes on in sections side by side, and stops
   after 200 steps. The java level of a bean shows its classes instead.
+- **Same data:** if the map has estimates of the `similarity` inferencer,
+  a class, table or protobuf message that they name gets two more levels
+  beside its own (`fields`), named in its header and chosen there or, for
+  all such boxes, in the toolbar ("fields boxes show"): `similar ≈`
+  ("compare all") draws a table with a column for the structure and for up
+  to two others that hold the same data, proven ones first, then estimated
+  ones by value (`~ 0.83` in the column head and at each field pair), and
+  a row per field; `family` draws the matrix of its family, a column per
+  structure and a row per meaning (`–` where a structure has none). Both
+  are drawn in the box's own rectangle, smaller, like the java level of a
+  bean: zoom in to read them. The panel of such a structure lists "Same
+  data, proven" and "Similar, estimated".
 - **Activities:** the activity of a behaviour is the control flow of its
   method (of an entry: of the method that serves it), as the JAR analyzer
   reads it from bytecode, drawn as a UML activity diagram inside a frame

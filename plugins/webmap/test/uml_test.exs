@@ -818,6 +818,63 @@ defmodule SdmWebmap.UmlTest do
     assert files(%{base | inferences: inferences}) == files
   end
 
+  test "gives a structure with estimates the levels similar and family" do
+    base = input()
+    [a, b, c] = for name <- ~w(A B C), do: Enum.find(base.elements, &(&1.name == name))
+
+    with_fields = fn e, fields ->
+      put_in(e.attributes["fields"], for(f <- fields, do: %{"name" => f, "type" => "long"}))
+    end
+
+    a = with_fields.(a, ~w(id total))
+    b = with_fields.(b, ~w(orderId total))
+    elements = Enum.map(base.elements, &(%{a.id => a, b.id => b}[&1.id] || &1))
+    [first, _] = Enum.sort([a.id, b.id])
+    pairs = [{"id", "orderId"}, {"total", "total"}]
+    pairs = if first == a.id, do: pairs, else: Enum.map(pairs, fn {x, y} -> {y, x} end)
+
+    similar =
+      SdmSdk.Inference.new("similar", [a.id, b.id], 83, "schema_matching", "rules 1", %{
+        "fields" => for({x, y} <- pairs, do: %{"first" => x, "second" => y, "value" => 90})
+      })
+
+    family =
+      SdmSdk.Inference.new("family", [a.id, b.id, c.id], 61, "schema_matching", "rules 1", %{
+        "meanings" => [
+          %{
+            "name" => "id",
+            "fields" =>
+              Enum.sort_by(
+                [
+                  %{"element" => a.id, "field" => "id"},
+                  %{"element" => b.id, "field" => "orderId"}
+                ],
+                & &1["element"]
+              )
+          }
+        ]
+      })
+
+    input = %{base | elements: elements, inferences: Enum.sort_by([similar, family], & &1.id)}
+    files = files(input)
+    {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
+    assert map["levels"]["fields"] |> Enum.sort() == Enum.sort(["fields", "similar ≈", "family"])
+
+    texts =
+      for {_path, content} <- files, String.contains?(content, "compare all"), do: content
+
+    assert [_, _] = texts
+    compare = Enum.find(texts, &(&1 =~ "B ~ 0.83"))
+    assert compare =~ "A           │ B ~ 0.83"
+    assert compare =~ "id: long"
+    assert compare =~ "orderId: long ~ 0.90"
+    assert Enum.any?(files, fn {_p, content} -> content =~ "family ~ 0.61" end)
+
+    # Without estimates, no box gets levels.
+    refute files(base) |> List.keyfind("uml/map.js", 0) |> elem(1) |> Kernel.=~("similar ≈")
+    assert files(input) == files
+  end
+
   test "rendering twice gives the same bytes" do
     assert files(input()) == files(input())
   end

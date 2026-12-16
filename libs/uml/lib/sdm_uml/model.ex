@@ -54,6 +54,9 @@ defmodule SdmUml.Node do
   abstract first: each a name (such as `"java"`) and the diagram of what
   the node stands for on that level. A viewer shows the node itself by
   default and may show one of its levels in its place, in the same box.
+  Outputs may add levels of their own to a node, such as other views of a
+  data structure. `level` names the node's own level among them; without
+  it, the first of its layers (or `"abstraction"`).
   """
 
   @enforce_keys [:id, :kind, :name]
@@ -74,6 +77,7 @@ defmodule SdmUml.Node do
     port: nil,
     row: nil,
     levels: [],
+    level: nil,
     packed: false,
     wide: false,
     sections: [],
@@ -100,6 +104,7 @@ defmodule SdmUml.Node do
           port: interface_kind() | nil,
           row: row() | nil,
           levels: [level()],
+          level: String.t() | nil,
           packed: boolean(),
           wide: boolean(),
           sections: [section()],

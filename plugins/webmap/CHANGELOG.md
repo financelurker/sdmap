@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Compare all and family in the box:** a class, table or message that
+  the map's estimates name gets the levels `similar ≈` (a table of the
+  structure and those that hold the same data, proven first, then
+  estimated by value, with `~ 0.83` at each column and field pair) and
+  `family` (the matrix of its family: a column per structure, a row per
+  meaning), drawn smaller in the box's own rectangle; its own level is
+  `fields`. The header and the toolbar switch them, as for beans.
+
 - **Same data in the panel:** the panel of a class, a table or a message
   lists the structures that hold the same data, in two sections: "Same
   data, proven" (by `maps`, `copies` and `represents` links) and "Similar,

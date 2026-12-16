@@ -1684,6 +1684,43 @@ test.describe("similar", () => {
     await expect(page.locator("#uml-panel h3", { hasText: "Same data, proven" })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
+
+  test("switches a structure to compare all and to its family, in the same box", async ({ page }) => {
+    const errors = await open(page, "similar");
+    expect(await flyTo(page, await numberOf(page, "Customer", "class"))).toBe(true);
+    const box = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "Customer" }).first();
+    await expect(box.locator("text.levels")).toHaveText(["fields", "similar ≈", "family"]);
+    await expect(box.locator("text.levels.shown")).toHaveText("fields");
+    const rect = await box.locator("rect.frame").first().boundingBox();
+    const h = await box.getAttribute("data-h");
+    await shot(page, "similar", "2-fields");
+
+    await box.locator("text.levels", { hasText: "similar" }).click();
+    await page.waitForFunction((h) => SDM_UML.level(h) === 1, h);
+    await settle(page);
+    const again = page.locator('#uml g.box[data-h="' + h + '"]');
+    expect(await again.locator("rect.frame").first().boundingBox()).toEqual(rect);
+    await expect(again.locator("text.levels.shown")).toHaveText("similar ≈");
+    await page.click("#uml-in"); await settle(page);
+    const compare = await again.locator("g.inner text").allTextContents();
+    expect(compare.join("\n")).toContain("CustomerDto ~ 0.83");
+    expect(compare.join("\n")).toContain("customers proven");
+    expect(compare.join("\n")).toContain("id: String");
+    await expectClean(page, "similar level");
+    await shot(page, "similar", "3-compare-all");
+
+    await page.click("#uml-out"); await settle(page);
+    await again.locator("text.levels", { hasText: "family" }).click();
+    await page.waitForFunction((h) => SDM_UML.level(h) === 2, h);
+    await settle(page);
+    await page.click("#uml-in"); await settle(page);
+    const family = (await again.locator("g.inner text").allTextContents()).join("\n");
+    expect(family).toContain("family ~ 0.83");
+    expect(family).toContain("customerId");
+    expect(family).toContain("–");
+    await shot(page, "similar", "4-family");
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("large", () => {
