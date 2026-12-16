@@ -54,6 +54,8 @@ defmodule SdmUml.Layout do
   # Between the names of the levels of a box, in its header line of them.
   @level_separator " | "
   @max_columns 48
+  # For a box whose lines are entries of a list (`wide: true` in `SdmUml.Node`).
+  @max_wide_columns 80
   @min_columns 6
   @label_columns 32
   # A text too wide for its box goes on in at most this many lines; those
@@ -235,7 +237,7 @@ defmodule SdmUml.Layout do
       |> Enum.map(&Text.columns(Text.clean(&1.text)))
       |> Enum.max(fn -> 0 end)
 
-    w = clamp(columns) * @char_width + 2 * @pad
+    w = clamp(columns, node.wide) * @char_width + 2 * @pad
 
     {header_lines, y} = lines(header, @pad, w, :center)
 
@@ -739,7 +741,10 @@ defmodule SdmUml.Layout do
     }
   end
 
-  defp clamp(columns), do: columns |> max(@min_columns) |> min(@max_columns)
+  defp clamp(columns), do: clamp(columns, false)
+
+  defp clamp(columns, false), do: columns |> max(@min_columns) |> min(@max_columns)
+  defp clamp(columns, true), do: columns |> max(@min_columns) |> min(@max_wide_columns)
 
   defp ceil_div(a, b), do: div(a + b - 1, b)
 
@@ -813,18 +818,22 @@ defmodule SdmUml.Layout do
   defp compartments(_node), do: []
 
   defp attribute(%Member{} = m) do
-    text = (m.visibility || "") <> m.name <> type(m) <> properties(m)
+    text = (m.visibility || "") <> member_stereotypes(m) <> m.name <> type(m) <> properties(m)
     %{text: text, style: if(m.static, do: :static_member, else: :member), element: m.element}
   end
 
   defp operation(%Member{} = m) do
-    stereotypes =
-      if m.stereotypes == [], do: "", else: "«" <> Enum.join(m.stereotypes, ", ") <> "» "
-
     params = "(" <> Enum.join(m.parameters || [], ", ") <> ")"
-    text = (m.visibility || "") <> stereotypes <> m.name <> params <> type(m) <> properties(m)
+
+    text =
+      (m.visibility || "") <>
+        member_stereotypes(m) <> m.name <> params <> type(m) <> properties(m)
+
     %{text: text, style: if(m.static, do: :static_member, else: :member), element: m.element}
   end
+
+  defp member_stereotypes(%Member{stereotypes: []}), do: ""
+  defp member_stereotypes(%Member{stereotypes: list}), do: "«" <> Enum.join(list, ", ") <> "» "
 
   defp type(%Member{type: nil}), do: ""
   defp type(%Member{type: t}), do: ": " <> t

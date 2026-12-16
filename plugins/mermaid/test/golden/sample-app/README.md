@@ -227,9 +227,9 @@ classDiagram
 classDiagram
   class n0["Configuration"] {
     <<properties>>
-    sample.greeting #123;profile default#125;
-    sample.page-size #123;profile default#125;
-    spring.datasource.password #123;profile default#59; secret#125;
+    sample.greeting #123;profiles default#125;
+    sample.page-size #123;profiles default#125;
+    spring.datasource.password #123;profiles default#59; secret#125;
   }
 ```
 
@@ -514,9 +514,9 @@ classDiagram
 classDiagram
   class n0["Configuration"] {
     <<properties>>
-    sample.greeting #123;profile default#125;
-    sample.page-size #123;profile default#125;
-    spring.datasource.password #123;profile default#59; secret#125;
+    sample.greeting #123;profiles default#125;
+    sample.page-size #123;profiles default#125;
+    spring.datasource.password #123;profiles default#59; secret#125;
   }
 ```
 

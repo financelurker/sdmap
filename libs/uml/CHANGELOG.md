@@ -40,6 +40,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The **Environment** interface lists what the environment provides:
+  environment variables first, then files («file») and system properties
+  («system property»), each named without its technology. Command-line
+  arguments, and system properties that only stand for an argument of
+  the same name, are left out: how a value reaches the process belongs
+  to a runtime view. The map itself keeps every `config_source`.
+
+- A configuration key lists its profiles in one property, such as
+  `{profiles default, prod; required in prod}`.
+
+- Boxes whose lines are entries of a list (the Configuration keys and the
+  Environment, `SdmUml.Node` member `wide`) grow up to 80 columns wide
+  before their lines wrap, instead of 48.
+
+- Attributes show their stereotypes, as operations do.
+
 - The behaviours of a bean are its methods: those that offer an entry and
   its public operations, no longer a box per entry. The entry is a
   contract in the region left of the bean. They lie one below the other,

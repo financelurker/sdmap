@@ -129,31 +129,25 @@ defmodule SdmUml.Mermaid do
 
   defp attribute(%Member{} = m) do
     visibility(m) <>
-      escape_member_start(m, m.name) <>
+      stereotyped_name(m) <>
       if(m.type, do: " : " <> escape(m.type), else: "") <>
       properties(m) <> if(m.static, do: "$", else: "")
   end
 
   defp operation(%Member{} = m) do
-    stereotypes =
-      case m.stereotypes do
-        [] -> ""
-        list -> escape("«" <> Enum.join(list, ", ") <> "» ")
-      end
-
-    name =
-      if stereotypes == "",
-        do: escape_member_start(m, m.name),
-        else: stereotypes <> escape(m.name)
-
     visibility(m) <>
-      name <>
+      stereotyped_name(m) <>
       "(" <>
       (m.parameters |> List.wrap() |> Enum.map_join(", ", &escape/1)) <>
       ")" <>
       if(m.type, do: " " <> escape(m.type), else: "") <>
       properties(m) <> if(m.static, do: "$", else: "")
   end
+
+  defp stereotyped_name(%Member{stereotypes: []} = m), do: escape_member_start(m, m.name)
+
+  defp stereotyped_name(%Member{stereotypes: list} = m),
+    do: escape("«" <> Enum.join(list, ", ") <> "» ") <> escape(m.name)
 
   defp visibility(%Member{visibility: nil}), do: ""
   defp visibility(%Member{visibility: v}), do: v

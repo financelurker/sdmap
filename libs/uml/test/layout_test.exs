@@ -419,6 +419,35 @@ defmodule SdmUml.LayoutTest do
     check_layout(layout)
   end
 
+  test "lets a wide box grow to 80 columns before its lines wrap, and shows member stereotypes" do
+    entry = "spring.datasource.password {profiles default, prod; secret}"
+
+    node = fn wide ->
+      %Node{
+        id: "c",
+        kind: :class,
+        name: "Configuration",
+        wide: wide,
+        attributes: [
+          %Member{name: entry},
+          %Member{name: "user.home", stereotypes: ["system property"]}
+        ]
+      }
+    end
+
+    %Layout{boxes: [narrow]} = Layout.layout([node.(false)])
+    %Layout{boxes: [wide]} = layout = Layout.layout([node.(true)])
+
+    assert length(narrow.lines) > length(wide.lines)
+
+    assert Enum.map(Enum.filter(wide.lines, &(&1.style == :member)), & &1.text) == [
+             entry,
+             "«system property» user.home"
+           ]
+
+    check_layout(layout)
+  end
+
   test "makes all behaviour boxes of a bean as high as the longest name needs" do
     long = "importOwnersFromLegacyPracticeManagementSystem"
 
