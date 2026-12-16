@@ -20,6 +20,14 @@ defmodule SdmWebmap.Similar do
       structure, the structure itself first, a row per meaning, `–` where
       a structure has no field for it.
 
+  `cards/1` gives the facts that the page shows beside a selected box of
+  such a structure, one card per level, in the order of the levels (see
+  "Preview cards" in the web map's README): the number of fields; the
+  partners, proven ones and estimated ones with `~ 0.83`; the family with
+  its value, its size and its findings (a meaning that a structure lacks,
+  or whose type differs in kind from the others', such as `double` where
+  the others have a decimal type).
+
   The box's own level is then named `fields`. Without inferences, boxes
   get no levels: a structure that facts alone join to others keeps its
   box as it is, since the side panel lists those.
@@ -79,6 +87,151 @@ defmodule SdmWebmap.Similar do
       {[], [_ | _] = own} -> %{node | levels: own, level: "fields"}
       _ -> node
     end
+  end
+
+  @typedoc """
+  A card: its title and its lines, each a text and a style (`""`,
+  `"proven"`, `"estimate"` or `"finding"`).
+  """
+  @type card :: %{title: String.t(), lines: [{String.t(), String.t()}]}
+
+  @max_card_lines 4
+
+  @doc "The cards of each structure that `levels/1` gives levels, by element id."
+  @spec cards(SdmSdk.Output.Input.t()) :: %{String.t() => [card()]}
+  def cards(%{inferences: []}), do: %{}
+
+  def cards(input) do
+    by_id = Map.new(input.elements, &{&1.id, &1})
+
+    for {id, _levels} <- levels(input), into: %{} do
+      e = by_id[id]
+      partners = partners(e, by_id, input.links, input.inferences)
+      fields_card = %{title: "fields", lines: [{"#{length(fields(e))} fields", ""}]}
+
+      similar =
+        if Enum.any?(partners, &(&1.value != nil)),
+          do: [%{title: "similar ≈", lines: partner_lines(partners)}],
+          else: []
+
+      family =
+        case families(e, input.inferences) do
+          [best | _] -> [family_card(best, by_id)]
+          [] -> []
+        end
+
+      {id, [fields_card | similar ++ family]}
+    end
+  end
+
+  defp partner_lines(partners) do
+    {shown, rest} = Enum.split(partners, @max_card_lines)
+
+    lines =
+      for p <- shown do
+        if p.value,
+          do: {name(p.element) <> approx(p.value), "estimate"},
+          else: {name(p.element) <> " · proven", "proven"}
+      end
+
+    lines ++ if(rest == [], do: [], else: [{"+ #{length(rest)} more", ""}])
+  end
+
+  defp family_card(family, by_id) do
+    members = for id <- family.elements, e = by_id[id], e != nil, do: e
+    technologies = members |> Enum.map(&technology/1) |> Enum.uniq() |> length()
+    found = findings(family, by_id)
+
+    count =
+      case length(found) do
+        0 -> []
+        1 -> [{"1 finding", "finding"}]
+        n -> [{"#{n} findings", "finding"}]
+      end
+
+    %{
+      title: "family ~ " <> decimal(family.value),
+      lines:
+        [
+          {"#{length(members)} structures · #{plural(technologies, "technology", "technologies")}",
+           ""}
+        ] ++
+          count ++ Enum.map(Enum.take(found, 2), &{&1, "finding"})
+    }
+  end
+
+  defp plural(1, one, _many), do: "1 " <> one
+  defp plural(n, _one, many), do: "#{n} " <> many
+
+  defp technology(%Element{type: "class"}), do: "java"
+  defp technology(%Element{type: "dataset"}), do: "sql"
+  defp technology(%Element{type: "data_type"}), do: "grpc"
+  defp technology(%Element{type: type}), do: type
+
+  # What stands out in a family: a meaning that a structure lacks, and a
+  # field whose type differs in kind from the most common kind of its
+  # meaning, in the order of the meanings, then of the elements.
+  defp findings(family, by_id) do
+    members = for id <- family.elements, Map.has_key?(by_id, id), do: id
+
+    Enum.flat_map(List.wrap(family.attributes["meanings"]), fn m ->
+      fields = List.wrap(m["fields"])
+      have = MapSet.new(fields, & &1["element"])
+
+      gaps =
+        for id <- members,
+            not MapSet.member?(have, id),
+            do: "no #{m["name"]} in #{name(by_id[id])}"
+
+      gaps ++ drift(fields, by_id)
+    end)
+  end
+
+  defp drift(fields, by_id) do
+    typed =
+      for f <- fields,
+          e = by_id[f["element"]],
+          e != nil,
+          {_, type} = List.keyfind(fields(e), f["field"], 0, {nil, nil}),
+          kind = type_kind(type),
+          kind != nil,
+          do: {e, f["field"], type, kind}
+
+    case typed
+         |> Enum.map(&elem(&1, 3))
+         |> Enum.frequencies()
+         |> Enum.sort_by(fn {k, n} -> {-n, k} end) do
+      [{usual, _}, _ | _] ->
+        for {e, field, type, kind} <- typed, kind != usual, do: "#{field}: #{type} in #{name(e)}"
+
+      _ ->
+        []
+    end
+  end
+
+  @kinds [
+    {"integer", ~w(int integer long short byte bigint smallint tinyint serial bigserial
+                   int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64)},
+    {"decimal", ~w(bigdecimal decimal numeric money)},
+    {"float", ~w(double float real)},
+    {"text", ~w(string varchar char text clob nvarchar character)},
+    {"bool", ~w(boolean bool bit)},
+    {"time", ~w(instant localdatetime localdate localtime offsetdatetime zoneddatetime date
+                timestamp timestamptz time datetime)},
+    {"uuid", ~w(uuid)}
+  ]
+
+  # The kind of a type for comparing types across technologies, or nil.
+  defp type_kind(nil), do: nil
+
+  defp type_kind(type) do
+    base =
+      type
+      |> String.downcase()
+      |> String.split(["(", " ", "<"], parts: 2)
+      |> hd()
+
+    Enum.find_value(@kinds, fn {kind, names} -> if base in names, do: kind end)
   end
 
   defp element_levels(e, by_id, input) do

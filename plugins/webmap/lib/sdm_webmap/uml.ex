@@ -68,6 +68,7 @@ defmodule SdmWebmap.Uml do
 
     represents = for %{type: "represents"} = l <- input.links, do: l
     structure_levels = SdmWebmap.Similar.levels(input)
+    structure_cards = SdmWebmap.Similar.cards(input)
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     for {v, {elements, links}} <- projected do
@@ -78,6 +79,7 @@ defmodule SdmWebmap.Uml do
         cross: cross(v.name, views, shown_in, represents, by_id),
         similar: similar(input.inferences),
         structure_levels: structure_levels,
+        structure_cards: structure_cards,
         full: {input.elements, input.links}
       }
 
@@ -228,6 +230,7 @@ defmodule SdmWebmap.Uml do
       entries: entries(full_elements, full_links, numbers, beans),
       cross: others.cross,
       similar: others.similar,
+      cards: others.structure_cards,
       flow_boxes: MapSet.new(),
       builders: builders,
       structures: structures
@@ -1006,8 +1009,23 @@ defmodule SdmWebmap.Uml do
     |> with_ports(b.ports, ctx)
     |> with_flows(MapSet.member?(ctx.flow_boxes, b.id))
     |> with_levels(b, ctx)
+    |> with_cards(b, ctx)
     |> with_behaviours(b, ctx)
   end
+
+  # The cards beside a selected box of a data structure with estimates
+  # (see `SdmWebmap.Similar.cards/1`), one per level, as [title, [[text,
+  # style], ...]]. Other boxes leave the key out.
+  defp with_cards(json, %Box{levels: [_ | _], level: "fields", element: id}, ctx)
+       when is_map_key(ctx.cards, id) do
+    Map.put(
+      json,
+      "cards",
+      for(c <- ctx.cards[id], do: [c.title, for({text, style} <- c.lines, do: [text, style])])
+    )
+  end
+
+  defp with_cards(json, _box, _ctx), do: json
 
   # A bean whose behaviours have activities says so: they are in
   # `f/<box>.js`, which the page loads when it draws them.

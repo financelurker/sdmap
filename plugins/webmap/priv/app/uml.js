@@ -23,6 +23,15 @@
   var MAX_LOADING = 6;
   var MAX_BOXES = 4000;
   var MIN_BOX_PX = 2;
+  // The cards of a data structure with estimates: the offset of each edge
+  // behind its box, and the font, line, padding, gap and longest line of
+  // the cards beside a selected box, in pixels and characters.
+  var CARD_EDGE_PX = 4;
+  var CARD_FONT_PX = 12;
+  var CARD_LINE_PX = 16;
+  var CARD_PAD_PX = 8;
+  var CARD_GAP_PX = 10;
+  var CARD_MAX_CHARS = 40;
   // Nothing fades: whatever shows is drawn at full opacity, so that every
   // zoom level at which the camera rests is crisp. A box's text shows from
   // TEXT_PX (font size on screen) on. Until TEXT_FULL_PX its name also
@@ -127,6 +136,8 @@
   var levelOwner = {};
   var positions = {};
   var drawnBoxes = 0;
+  // The selected box with cards (see drawCards), found while drawing.
+  var cardsAt = null;
   var drawnEdges = 0;
   // The boxes (by file) that are interfaces shown as cards beside the
   // ports of their component, outside its frame.
@@ -599,6 +610,7 @@
     nodeRects = {};
     positions = {};
     drawnBoxes = 0;
+    cardsAt = null;
     drawnEdges = 0;
     flowNodes = 0;
     var s = size();
@@ -678,6 +690,15 @@
     // A bean with regions beside it (see drawRegions) takes only the middle
     // of its box.
     if (b.frame) { fx = Math.max(fx, r[0] + b.frame[0]); fx2 = Math.min(fx2, r[0] + b.frame[0] + b.frame[1]); }
+    // A box with cards shows their edges behind its right side at rest;
+    // selected, the cards lie beside it (see drawCards).
+    if (b.cards && !clipped) {
+      var edge = CARD_EDGE_PX / (s * cam.k);
+      for (var c = Math.min(b.cards.length - 1, 2); c >= 1; c--) {
+        el("rect", { x: r[0] + c * edge, y: r[1] + c * edge, width: r[2], height: r[3], "class": "card-edge" }, g, "edge" + c);
+      }
+    }
+    if (isSelected && b.cards) cardsAt = { box: b, x: wx + ww, y: wy };
     el("rect", {
       x: fx, y: fy, width: Math.max(0, fx2 - fx), height: fy2 - fy,
       "class": (isSelected ? "frame selected" : "frame") + (clipped ? " clipped" : ""),
@@ -3574,6 +3595,7 @@
       var s = size();
       if (e.key === "+" || e.key === "=") zoomAt(s.w / 2, s.h / 2, 1.5);
       if (e.key === "-") zoomAt(s.w / 2, s.h / 2, 1 / 1.5);
+      if (e.key === "Escape" && selected) select(null);
     });
     svg.setAttribute("tabindex", "0");
     panel.addEventListener("click", panelClick);
@@ -3718,6 +3740,7 @@
   function drawSelection() {
     while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
     drawRelations();
+    if (cardsAt) drawCards(cardsAt);
     if (!selected || !has(selected.element)) return;
     var e = kept.element;
     var from = positions["e:" + selected.element];
@@ -3726,6 +3749,41 @@
       var to = positions["e:" + l[1]];
       if (!to) return;
       overlayLine(center(from), center(to), "xref " + l[0] + (l[3] ? " heuristic" : ""), null);
+    });
+  }
+
+  // The cards of a selected box beside its right side, one per level, the
+  // shown one marked; a click on one shows its level. They keep their size
+  // on screen.
+  function drawCards(at) {
+    var u = 1 / cam.k, b = at.box, shown = levelIndex(b);
+    var chars = 0;
+    b.cards.forEach(function (c) {
+      chars = Math.max(chars, c[0].length);
+      c[1].forEach(function (l) { chars = Math.max(chars, l[0].length); });
+    });
+    var w = (Math.min(chars, CARD_MAX_CHARS) * CARD_FONT_PX * 0.6 + 2 * CARD_PAD_PX) * u;
+    var heights = b.cards.map(function (c) { return (2 * CARD_PAD_PX + (c[1].length + 1) * CARD_LINE_PX) * u; });
+    var all = heights.reduce(function (a, h) { return a + h + CARD_GAP_PX * u; }, 0);
+    // Beside the box, from its top (or the screen's, if that is lower),
+    // where they fit on screen; else in the screen's lower right corner,
+    // over the box but away from its header and its level switch.
+    var view = size(), gap = CARD_GAP_PX * u;
+    var right = cam.x + view.w * u - gap, bottom = cam.y + view.h * u;
+    var x = at.x + gap, y = Math.max(at.y, cam.y + gap);
+    if (x + w > right) { x = Math.max(cam.x + gap, right - w); y = Math.max(cam.y + gap, bottom - all); }
+    b.cards.forEach(function (c, n) {
+      var h = heights[n];
+      var g = el("g", { "class": "level-card" + (n === shown ? " shown" : ""), "data-level": n }, overlay);
+      g.__level = { box: b, n: n };
+      el("rect", { x: x, y: y, width: w, height: h, rx: 4 * u }, g);
+      var tx = x + CARD_PAD_PX * u, ty = y + (CARD_PAD_PX + CARD_FONT_PX) * u;
+      setText(el("text", { x: tx, y: ty, "font-size": CARD_FONT_PX * u, "class": "card-title" }, g), c[0]);
+      c[1].forEach(function (l, k) {
+        var t = el("text", { x: tx, y: ty + (k + 1) * CARD_LINE_PX * u, "font-size": CARD_FONT_PX * u, "class": "card-line" + (l[1] ? " " + l[1] : "") }, g);
+        setText(t, l[0].length > CARD_MAX_CHARS ? l[0].slice(0, CARD_MAX_CHARS - 1) + "…" : l[0]);
+      });
+      y += h + CARD_GAP_PX * u;
     });
   }
 

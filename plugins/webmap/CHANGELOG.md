@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Preview cards:** a box with the levels `similar ≈` or `family` shows
+  the edges of cards behind it; selected, the cards lie beside it, one per
+  level (fields, partners with `~ 0.83`, family with its findings: missing
+  meanings and type drift), and a click on a card shows its level. Esc
+  deselects the selected box.
+
 - **Compare all and family in the box:** a class, table or message that
   the map's estimates name gets the levels `similar ≈` (a table of the
   structure and those that hold the same data, proven first, then
