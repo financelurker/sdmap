@@ -42,11 +42,13 @@ defmodule SdmUml.Build do
     * **Events API**: the other channels the artifact publishes (and
       those it neither publishes nor listens to, under `unused`) as
       members of an «interface», the same channel in several namespaces
-      once; a provided interface of the component
+      once; a required interface of the component (publishing is something
+      the component needs from its environment)
     * **Listened events**: the other channels the artifact listens to, as
-      members of an «interface» in the compartment `listen`; a required
-      interface of the component. A channel the artifact both publishes
-      and listens to is in both
+      members of an «interface» in the compartment `listen`; a provided
+      interface of the component (what it receives starts it, as a request
+      to its HTTP API does). A channel the artifact both publishes and
+      listens to is in both
     * **Other**: elements of types this module does not know
     * **Web**, **gRPC**, **Services**, **Persistence**, **Setup**, **Components**:
       the map's components (such as Spring beans), framed by their
@@ -76,6 +78,13 @@ defmodule SdmUml.Build do
   `:event` from each method that publishes it to each method that listens
   to it, labelled with the channel's name.
 
+  Each interface of a component knows who uses each of its entries
+  (`users` in `SdmUml.Node`): the elements of the full map that serve,
+  publish, listen on, request, read or write it, or read or require a
+  value, by the way that fits the interface (an Events API is used by
+  what publishes, Listened events by what listens), and for a class also
+  the components that represent it.
+
   Stereotypes come from the class kind (`interface`, `enum`, `record`,
   `annotation`) and from any element attribute holding a map with a list
   `stereotypes` (as framework analyzers add them); method roles likewise
@@ -92,6 +101,30 @@ defmodule SdmUml.Build do
     "renders" => "render",
     "handles" => "handle",
     "intercepts" => "intercept"
+  }
+
+  # The links by which code uses an entry of an interface: serves,
+  # handles, listens on, publishes to, requests, reads or writes it, or
+  # reads or requires a value.
+  @use_links [
+    "exposes",
+    "handles",
+    "listens",
+    "publishes",
+    "requests",
+    "reads",
+    "writes",
+    "reads_config",
+    "requires"
+  ]
+
+  # The links that do not use an entry of a provided interface (what
+  # starts the component: requesting it or publishing to it is using
+  # someone else's) and of a required one (what the component needs:
+  # serving it or listening on it is being started by it).
+  @not_used_by %{
+    provided: ["requests", "publishes"],
+    required: ["exposes", "handles", "listens"]
   }
 
   # The realization links that make a method an entry of its bean.
@@ -141,9 +174,12 @@ defmodule SdmUml.Build do
 
     listened = listened(roots)
 
+    entry_users = entry_users(links, full, elements)
+
     roots
     |> Enum.map(&add_edges(&1, owners, listened, relations))
     |> Enum.map(&with_layers/1)
+    |> Enum.map(&with_users(&1, entry_users))
   end
 
   ## Roots
@@ -442,7 +478,8 @@ defmodule SdmUml.Build do
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
         |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end),
       callees: callees(elements, links),
-      same: same_channels(elements)
+      same: same_channels(elements),
+      links: links
     }
   end
 
@@ -1177,8 +1214,8 @@ defmodule SdmUml.Build do
   end
 
   # The channels to other systems, as two interfaces of the component: the
-  # provided "Events API" with those the artifact publishes to (and, in a
-  # compartment of their own, those it uses neither way), and the required
+  # required "Events API" with those the artifact publishes to (and, in a
+  # compartment of their own, those it uses neither way), and the provided
   # "Listened events" with those it listens on. A channel used both ways is
   # in both. The same channel in several namespaces (such as a topic on a
   # broker per profile) is one entry: which namespace applies where is a
@@ -1199,11 +1236,11 @@ defmodule SdmUml.Build do
 
     Enum.reject(
       [
-        events_api(base <> "/api/events", "Events API", :provided, published, entries),
+        events_api(base <> "/api/events", "Events API", :required, published, entries),
         events_api(
           base <> "/api/events/listened",
           "Listened events",
-          :required,
+          :provided,
           listened,
           entries
         )
@@ -1495,7 +1532,7 @@ defmodule SdmUml.Build do
   # `events_apis/4`): the path of node ids to it.
   defp listened(roots) do
     for root <- roots,
-        %Node{port: :required, owns: owns} = node <- root.children,
+        %Node{port: :provided, owns: owns} = node <- root.children,
         String.ends_with?(node.id, "/api/events/listened"),
         id <- owns,
         into: %{},
@@ -1626,6 +1663,60 @@ defmodule SdmUml.Build do
       |> Enum.sort_by(&{&1.from, &1.to, &1.kind})
 
     %{node | edges: edges, children: Enum.map(node.children, &put_edges(&1, by_container))}
+  end
+
+  ## Users of interface entries
+
+  # For each kind of link in @use_links and contract, the elements that
+  # use it that way: the sources of those links, of the full map if there
+  # is one (only it has the methods), and for a class also the components
+  # that represent it; the same channel in several namespaces counts as
+  # the one shown.
+  defp entry_users(links, full, elements) do
+    {links, same, represented_by} =
+      case full do
+        nil ->
+          {links, same_channels(elements), %{}}
+
+        full ->
+          by = for {c, classes} <- full.represents, k <- classes, do: {k, c}
+          {full.links, full.same, Enum.group_by(by, &elem(&1, 0), &elem(&1, 1))}
+      end
+
+    links
+    |> Enum.filter(&(&1.type in @use_links))
+    |> Enum.flat_map(fn l ->
+      to = Map.get(same, l.to, l.to)
+      for from <- [l.from | Map.get(represented_by, l.from, [])], do: {{l.type, to}, from}
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {key, froms} -> {key, froms |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # Gives each interface of a component the users of its entries (see
+  # `SdmUml.Node`, `users`).
+  defp with_users(%Node{kind: :component} = node, entry_users) do
+    children =
+      for child <- node.children do
+        if child.port, do: interface_users(child, entry_users), else: child
+      end
+
+    %{node | children: children}
+  end
+
+  defp with_users(node, _entry_users), do: node
+
+  defp interface_users(interface, entry_users) do
+    kinds = @use_links -- Map.fetch!(@not_used_by, interface.port)
+
+    users =
+      for e <- Node.entry_elements(interface),
+          list = Enum.flat_map(kinds, &Map.get(entry_users, {&1, e}, [])),
+          list != [],
+          into: %{},
+          do: {e, list |> Enum.uniq() |> Enum.sort()}
+
+    %{interface | users: users}
   end
 
   ## Layers

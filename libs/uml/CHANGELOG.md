@@ -40,6 +40,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An interface of a component knows who uses each of its entries
+  (`SdmUml.Node` field `users`, `SdmUml.Node.entry_elements/1`). Its
+  ports are one per row, the main one at the row that uses most entries,
+  each with its row's share ("15 of 23", `SdmUml.Layout.Port` field
+  `share`).
+
+- Nested ports: each part of a component that a delegation reaches has a
+  port of its own there (`SdmUml.Layout.Port` field `inner`, without a
+  label), a ball or a socket like the component's, and the delegation
+  runs straight from the component's port to it. Delegations to a
+  border lie as far apart as their ports need, parts are as high and as
+  wide as the lines that meet them need and no more, and a line entering
+  a part from above keeps clear of one that leaves the part above it.
+
+- One rule for the sides of ports: left what starts the component, right
+  what it needs. "Listened events" is now a provided interface (a ball
+  on the left), the "Events API" with the channels it publishes to a
+  required one (a socket on the right).
+
 - A «component» lays out its parts in rows by layer (`SdmUml.Layout.Rows`,
   `SdmUml.Node` field `row`): entry (Web, gRPC, Jobs), core (Services,
   Components) and data (Persistence), with the other groups as supporting

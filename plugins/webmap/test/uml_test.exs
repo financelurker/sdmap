@@ -281,7 +281,11 @@ defmodule SdmWebmap.UmlTest do
       files |> List.keyfind("uml/d/#{root["h"]}.js", 0) |> elem(1) |> call()
 
     assert Enum.any?(inner["boxes"], &(&1["h"] == port["h"] and &1["kind"] == "interface"))
-    refute Enum.any?(inner["boxes"], &Map.has_key?(&1, "ports"))
+    # The part that realizes it has a port of its own where the
+    # delegation ends: inner, without a label, for the same interface.
+    assert [part] = Enum.filter(inner["boxes"], &Map.has_key?(&1, "ports"))
+    assert [%{"inner" => 1, "kind" => "provided"} = own] = part["ports"]
+    assert own["h"] == port["h"] and not Map.has_key?(own, "label")
   end
 
   test "lists each method's calls in order, with lambda bodies inlined, and the methods of entry points" do

@@ -61,8 +61,9 @@ defmodule SdmUml.LayoutTest do
             "kind" => Atom.to_string(p.kind),
             "at" => [p.x, p.y],
             "circle" => [p.cx, p.cy, p.r],
-            "label" => line(p.label),
-            "layers" => p.layers
+            "label" => p.label && line(p.label),
+            "layers" => p.layers,
+            "inner" => p.inner
           }
         end)
     }
@@ -132,6 +133,7 @@ defmodule SdmUml.LayoutTest do
   # circle and label in this order outwards, one below the other.
   defp check_ports(%Box{} = b) do
     Enum.each(b.ports, &check_port(&1, b))
+    for p <- b.ports, do: refute(p.inner, "inner port on the root #{b.id}")
 
     for side <- [:provided, :required] do
       ys = for p <- b.ports, p.kind == side, do: p.y
@@ -143,7 +145,11 @@ defmodule SdmUml.LayoutTest do
 
   defp check_box(%Box{} = b) do
     for v <- [b.x, b.y, b.w, b.h], do: assert(is_integer(v))
-    for c <- b.children, do: assert(c.ports == [], "ports on #{c.id}, which is not a root")
+
+    for c <- b.children,
+        do: assert(b.ports != [] or c.ports == [], "ports on #{c.id}, which is in no component")
+
+    for p <- b.ports, do: assert(p.inner == b.ports |> hd() |> Map.get(:inner))
     assert b.w > 0 and b.h > 0
 
     check_lines(b)
@@ -199,11 +205,17 @@ defmodule SdmUml.LayoutTest do
     {delegations, edges} = Enum.split_with(b.paths, &(&1.kind == :delegation))
     Enum.each(edges, &check_path(&1, parts, inner))
     Enum.each(delegations, &check_delegation(&1, b, parts))
+
+    assert parts |> Enum.map(&length(&1.ports)) |> Enum.sum() == length(delegations),
+           "inner port without its delegation in #{b.id}"
+
+    if b.ports != [], do: check_spacing(b, parts)
+
     1 + (b.children |> Enum.map(&check_box/1) |> Enum.sum())
   end
 
-  # Each card lies outside the component's frame, on the side of its
-  # port, apart from the others; the main port of its interface knows its
+  # Each card lies outside the component's frame, beside its port, apart
+  # from the others; the main port of its interface knows its
   # rectangle.
   defp check_cards(%Box{} = b, cards) do
     %{x: ix, y: iy, scale: s} = b.inner
@@ -232,20 +244,36 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
-  # A delegation runs at right angles between a part's border and the
-  # component's border at the height of its port.
+  # A delegation runs at right angles between a port of a part (inner)
+  # and the component's border at the height of its port. The inner port
+  # lies on the part's border, its stub away from the part; the
+  # delegation ends at the ball's far side or in the socket's opening.
   defp check_delegation(%Path{} = p, %Box{inner: inner} = b, parts) do
-    {part_id, outer} =
+    {part_id, outer, interface} =
       if Enum.any?(parts, &(&1.id == p.from)),
-        do: {p.from, List.last(p.points)},
-        else: {p.to, hd(p.points)}
+        do: {p.from, List.last(p.points), p.to},
+        else: {p.to, hd(p.points), p.from}
 
     part = Enum.find(parts, &(&1.id == part_id))
     assert part, "delegation without its part"
     at_part = if part_id == p.from, do: hd(p.points), else: List.last(p.points)
-    assert on_border?(at_part, rect(part)), "delegation does not meet #{part_id}"
 
-    {ox, oy} = outer
+    assert [port] = for(q <- part.ports, q.node == interface, do: q),
+           "delegation to #{part_id} without its inner port"
+
+    assert port.inner and port.label == nil and port.secondary == p.secondary
+    {expected, across} = check_inner_port(port, part, parts)
+    assert at_part == expected, "delegation does not end at the port of #{part_id}"
+
+    # From a part's side, straight across to the component's port.
+    if across, do: assert(length(p.points) == 2, "delegation to #{part_id} bends")
+
+    check_outer_end(p, outer, b, inner)
+  end
+
+  # A delegation meets the component's border at the height of a port of
+  # its own, at right angles all the way.
+  defp check_outer_end(%Path{} = p, {ox, oy}, %Box{} = b, inner) do
     assert ox in [-inner.x * inner.scale, (b.w - inner.x) * inner.scale]
 
     assert Enum.any?(
@@ -257,6 +285,34 @@ defmodule SdmUml.LayoutTest do
     for [{x1, y1}, {x2, y2}] <- Enum.chunk_every(p.points, 2, 1, :discard),
         do: assert(x1 == x2 or y1 == y2, "delegation not at right angles")
   end
+
+  # An inner port lies on its part's border, its stub straight away from
+  # the part (left on its left side, right on its right side, down on its
+  # bottom), on no other part. Returns where its delegation ends (the
+  # ball's far side, the socket's opening) and whether the stub runs
+  # across.
+  defp check_inner_port(%Port{} = port, part, parts) do
+    {ax, ay} = {part.x + port.x, part.y + port.y}
+    {cx, cy} = {part.x + port.cx, part.y + port.cy}
+    assert on_border?({ax, ay}, rect(part)), "inner port off the border of #{part.id}"
+
+    {dx, dy} = {sign(cx - ax), sign(cy - ay)}
+    assert {dx, dy} in [{-1, 0}, {1, 0}, {0, 1}], "inner port's stub not away from #{part.id}"
+
+    for other <- parts do
+      refute inside?({cx, cy}, rect(other)), "inner port of #{part.id} on #{other.id}"
+    end
+
+    if port.kind == :provided,
+      do: {{cx + dx * port.r, cy + dy * port.r}, dy == 0},
+      else: {{cx, cy}, dy == 0}
+  end
+
+  defp sign(0), do: 0
+  defp sign(n) when n > 0, do: 1
+  defp sign(_n), do: -1
+
+  defp inside?({x, y}, {rx, ry, rw, rh}), do: x > rx and x < rx + rw and y > ry and y < ry + rh
 
   defp check_lines(%Box{} = b) do
     for %Line{} = l <- b.lines do
@@ -956,6 +1012,245 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
+  describe "a large, densely packed component" do
+    setup do
+      part = fn id, row ->
+        %Node{
+          id: id,
+          kind: :package,
+          name: id,
+          row: row,
+          children: [%Node{id: id <> "/c", kind: :class, name: "C"}]
+        }
+      end
+
+      interface = fn id, port ->
+        %Node{id: id, kind: :interface, name: id, port: port, attributes: [%Member{name: "m"}]}
+      end
+
+      parts =
+        for {row, ids} <- [
+              entry: ~w(web grpc jobs),
+              core: ~w(orders billing shipping),
+              data: ~w(repos caches),
+              nil: ~w(setup code files)
+            ],
+            id <- ids,
+            do: part.(id, row)
+
+      provided = for i <- 1..5, do: interface.("in#{i}", :provided)
+      required = for i <- 1..6, do: interface.("out#{i}", :required)
+
+      # Every part uses some interfaces on each side, so that delegations
+      # leave sides and bottoms of parts in every row.
+      uses =
+        for {p, k} <- Enum.with_index(parts),
+            {i, j} <- Enum.with_index(provided ++ required),
+            rem(k + j, 3) == 0,
+            do: %Edge{from: p.id, to: i.id, kind: :dependency, labels: ["use"]}
+
+      calls =
+        for [a, b] <- Enum.chunk_every(Enum.filter(parts, & &1.row), 2, 1, :discard),
+            do: %Edge{from: a.id, to: b.id, kind: :dependency, labels: ["call"]}
+
+      component = %Node{
+        id: "app",
+        kind: :component,
+        name: "app",
+        element: "app",
+        children: provided ++ parts ++ required,
+        edges: uses ++ calls
+      }
+
+      %Layout{boxes: [box]} = layout = Layout.layout([component])
+      [box: box, layout: layout]
+    end
+
+    test "follows the drawing rules", %{layout: layout} do
+      check_layout(layout)
+    end
+
+    test "keeps parallel lines a track apart", %{box: box} do
+      assert for({p, q} <- close_lines(box), do: {p.from, p.to, q.from, q.to}) == []
+    end
+
+    test "gives each inner port room of its own", %{box: box} do
+      parts =
+        Enum.reject(box.children, &(&1.inner == nil and &1.ports == [] and &1.kind == :interface))
+
+      parts = Enum.filter(parts, &(&1.x >= 0 and &1.x < box.inner.w))
+
+      circles =
+        for part <- parts, p <- part.ports, do: {part.id, part.x + p.cx, part.y + p.cy, p.r}
+
+      for {id, cx, cy, r} <- circles, other <- parts, other.id != id do
+        {x, y, w, h} = rect(other)
+
+        refute cx + r > x and cx - r < x + w and cy + r > y and cy - r < y + h,
+               "inner port of #{id} on #{other.id}"
+      end
+
+      for {a, i} <- Enum.with_index(circles), {b, j} <- Enum.with_index(circles), i < j do
+        {_, ax, ay, r} = a
+        {_, bx, by, _} = b
+
+        assert abs(ax - bx) >= 2 * r + @pad or abs(ay - by) >= 2 * r + @pad,
+               "inner ports #{elem(a, 0)} and #{elem(b, 0)} too close"
+      end
+    end
+
+    test "runs no delegation through a part", %{box: box} do
+      parts = Enum.filter(box.children, &(&1.x >= 0 and &1.x < box.inner.w))
+
+      for %Path{kind: :delegation} = p <- box.paths,
+          [{x1, y1}, {x2, y2}] <- Enum.chunk_every(p.points, 2, 1, :discard),
+          part <- parts do
+        {x, y, w, h} = rect(part)
+
+        through =
+          min(x1, x2) < x + w and max(x1, x2) > x and min(y1, y2) < y + h and max(y1, y2) > y
+
+        refute through, "delegation #{p.from} → #{p.to} through #{part.id}"
+      end
+    end
+  end
+
+  # In a component, a delegation keeps a track apart from parallel lines
+  # (up to its rounding to the component's units) and runs through no
+  # part.
+  defp check_spacing(%Box{} = b, parts) do
+    b
+    |> close_lines()
+    |> Enum.filter(fn {p, q} -> :delegation in [p.kind, q.kind] end)
+    |> Enum.each(fn {p, q} -> flunk("#{p.from} → #{p.to} close beside #{q.from} → #{q.to}") end)
+
+    for %Path{kind: :delegation} = p <- b.paths,
+        [{x1, y1}, {x2, y2}] <- Enum.chunk_every(p.points, 2, 1, :discard),
+        part <- parts do
+      {x, y, w, h} = rect(part)
+
+      through =
+        min(x1, x2) < x + w and max(x1, x2) > x and min(y1, y2) < y + h and max(y1, y2) > y
+
+      refute through, "delegation #{p.from} → #{p.to} through #{part.id}"
+    end
+  end
+
+  # The pairs of lines of a box with parallel segments closer than a track
+  # (up to the rounding of a delegation to the component's units) where
+  # they run side by side. Horizontal segments by their y, vertical ones
+  # by their x: only neighbours in that order can be close.
+  defp close_lines(%Box{} = b) do
+    track = Layout.line_height() + @pad - Layout.scale() + 1
+
+    segments =
+      for {p, n} <- Enum.with_index(b.paths),
+          [{x1, y1}, {x2, y2}] <- Enum.chunk_every(p.points, 2, 1, :discard),
+          do: {n, p, x1, y1, x2, y2}
+
+    horizontal =
+      for {n, p, x1, y, x2, y} <- segments, x1 != x2, do: {y, min(x1, x2), max(x1, x2), n, p}
+
+    vertical =
+      for {n, p, x, y1, x, y2} <- segments, y1 != y2, do: {x, min(y1, y2), max(y1, y2), n, p}
+
+    Enum.flat_map([horizontal, vertical], fn list ->
+      list
+      |> Enum.sort_by(&{elem(&1, 0), elem(&1, 3), elem(&1, 1)})
+      |> close_pairs(track)
+    end)
+  end
+
+  defp close_pairs([], _track), do: []
+
+  defp close_pairs([{at, a, b, n, p} | rest], track) do
+    found =
+      rest
+      |> Enum.take_while(fn {at2, _, _, _, _} -> at2 - at < track end)
+      |> Enum.filter(fn {at2, a2, b2, n2, _} ->
+        n2 != n and at2 != at and min(b, b2) > max(a, a2)
+      end)
+      |> Enum.map(fn {_, _, _, _, q} -> {p, q} end)
+
+    found ++ close_pairs(rest, track)
+  end
+
+  describe "the ports of an interface that several rows use" do
+    setup do
+      part = fn id, row, uses ->
+        %Node{
+          id: id,
+          kind: :package,
+          name: id,
+          row: row,
+          children: [
+            %Node{
+              id: id <> "/c",
+              kind: :class,
+              name: "C",
+              element: id <> "-class",
+              operations: [%Member{name: "run", element: id <> "-run"}]
+            }
+          ],
+          behaviours: Enum.map(uses, &%Member{name: &1, element: &1})
+        }
+      end
+
+      keys = for k <- ~w(k1 k2 k3 k4), do: %Member{name: k, element: k}
+
+      config = %Node{
+        id: "config",
+        kind: :interface,
+        name: "Configuration",
+        port: :required,
+        attributes: keys,
+        users: %{"k1" => ["services-run"], "k2" => ["services-class"], "k3" => ["jobs-run"]}
+      }
+
+      component = %Node{
+        id: "app",
+        kind: :component,
+        name: "app",
+        element: "app",
+        children: [
+          part.("jobs", :entry, []),
+          part.("services", :core, []),
+          part.("persistence", :data, []),
+          config
+        ],
+        edges: [
+          %Edge{from: "jobs", to: "config", kind: :dependency, labels: ["read"]},
+          %Edge{from: "services", to: "config", kind: :dependency, labels: ["read"]},
+          %Edge{from: "persistence", to: "config", kind: :dependency, labels: ["read"]}
+        ]
+      }
+
+      %Layout{boxes: [box]} = layout = Layout.layout([component])
+      [box: box, layout: layout]
+    end
+
+    test "give each row its share of the entries, the main port to the row that uses most",
+         %{box: box, layout: layout} do
+      check_layout(layout)
+      ports = for p <- box.ports, p.node == "config", do: p
+      [main] = Enum.reject(ports, & &1.secondary)
+
+      main_part =
+        Enum.find_value(box.paths, fn p ->
+          p.kind == :delegation and not p.secondary and p.from
+        end)
+
+      assert main_part == "services"
+      assert main.share.text == "2 of 4"
+      assert main.note.text == "+2 more"
+      # Persistence uses none of the entries: no share to show.
+      assert ports
+             |> Enum.filter(& &1.secondary)
+             |> Enum.map(&(&1.share && &1.share.text))
+             |> Enum.sort() == [nil, "1 of 4"]
+    end
+  end
+
   # Whether a horizontal and a vertical segment cross inside both.
   defp proper_cross?({x1, y1}, {x2, y2}, {x3, y3}, {x4, y4}) do
     cond do
@@ -1012,8 +1307,12 @@ defmodule SdmUml.LayoutTest do
     assert ball.layers == []
     assert %Port{layers: ["spring"]} = port_of(%{api | layers: ["spring"]})
     {left, right} = Layout.extent(box)
-    assert left == -ball.card.x
-    assert right == Enum.max([s1.card.x + s1.card.w, s2.card.x + s2.card.w]) - box.w
+    assert left == -min(ball.card.x, ball.label.x)
+
+    assert right ==
+             Enum.max(for s <- [s1, s2], do: max(s.card.x + s.card.w, s.label.x + s.label.width)) -
+               box.w
+
     assert box.x - left == @margin
     check_layout(layout)
 

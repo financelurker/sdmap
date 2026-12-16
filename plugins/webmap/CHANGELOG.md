@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   meaning), drawn smaller in the box's own rectangle; its own level is
   `fields`. The header and the toolbar switch them, as for beans.
 
+- Zooming into a component opens its ports step by step: at Fit only
+  the component's own balls and sockets, with no line into it; past Fit
+  a port per row with its share of the entries ("15 of 23"), a port on
+  each part that a delegation reaches and the delegations, first as
+  hairlines, then at full strength. Nothing moves while zooming: each
+  step only shows more. Text too small to read is drawn as grey bars.
+
 - **Same data in the panel:** the panel of a class, a table or a message
   lists the structures that hold the same data, in two sections: "Same
   data, proven" (by `maps`, `copies` and `represents` links) and "Similar,

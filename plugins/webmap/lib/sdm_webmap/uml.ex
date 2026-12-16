@@ -1149,7 +1149,8 @@ defmodule SdmWebmap.Uml do
     )
   end
 
-  # Only root components have ports; other boxes leave the key out.
+  # Root components have ports, and their parts where delegations end
+  # (`inner`, without a label); other boxes leave the key out.
   defp with_ports(json, [], _ctx), do: json
 
   defp with_ports(json, ports, ctx) do
@@ -1162,12 +1163,14 @@ defmodule SdmWebmap.Uml do
           "h" => ctx.hashes[p.node],
           "at" => [p.x, p.y],
           "circle" => [p.cx, p.cy, p.r],
-          "label" => line_json(p.label, ctx.numbers),
           "layers" => p.layers
         }
+        |> put_if("label", p.label, p.label && line_json(p.label, ctx.numbers))
         |> put_if("secondary", p.secondary, 1)
+        |> put_if("inner", p.inner, 1)
         |> put_if("note", p.note, p.note && line_json(p.note, ctx.numbers))
         |> put_if("card", p.card, p.card && [p.card.x, p.card.y, p.card.w, p.card.h])
+        |> put_if("share", p.share, p.share && line_json(p.share, ctx.numbers))
       end
     )
   end

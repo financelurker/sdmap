@@ -186,6 +186,16 @@ defmodule SdmUml.Layout.Port do
   others are `secondary`, for viewers to show from nearer. The main port
   has the interface's box (its `card`, in the component's inner diagram)
   beside it: `card` is that box's rectangle in the component's units.
+
+  Ports of an interface that more than one row uses carry their row's
+  `share` of its entries ("15 of 23"); the main port also a `note` of how
+  many more ports there are.
+
+  A part of the component that uses an interface has a port of its own
+  (`inner`) where the delegation from the component's port meets it, in
+  the part's coordinates: on its left or right side the stub runs
+  horizontally, on its bottom downwards. An inner port has no `label`;
+  viewers show it with the delegations.
   """
 
   @enforce_keys [:node, :kind, :x, :y, :cx, :cy, :r, :label]
@@ -200,7 +210,9 @@ defmodule SdmUml.Layout.Port do
     :label,
     layers: [],
     secondary: false,
+    inner: false,
     note: nil,
+    share: nil,
     card: nil
   ]
 
@@ -212,10 +224,12 @@ defmodule SdmUml.Layout.Port do
           cx: integer(),
           cy: integer(),
           r: pos_integer(),
-          label: SdmUml.Layout.Line.t(),
+          label: SdmUml.Layout.Line.t() | nil,
           layers: [String.t()],
           secondary: boolean(),
+          inner: boolean(),
           note: SdmUml.Layout.Line.t() | nil,
+          share: SdmUml.Layout.Line.t() | nil,
           card: %{x: integer(), y: integer(), w: pos_integer(), h: pos_integer()} | nil
         }
 end

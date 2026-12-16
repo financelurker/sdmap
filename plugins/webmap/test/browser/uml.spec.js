@@ -419,7 +419,7 @@ test.describe("sample-app", () => {
     await expect(page.locator("#uml g.port.provided")).toHaveCount(1);
     await expect(page.locator("#uml g.port.required")).toHaveCount(2);
     await expect(page.locator("#uml g.port.provided text")).toHaveText("HTTP API (4)");
-    await expect(page.locator("#uml g.port.required text")).toHaveText(["Database (1)", "Configuration (3)"]);
+    expect((await page.locator("#uml g.port.required text").allTextContents()).sort()).toEqual(["Configuration (3)", "Database (1)"]);
     const portProblems = await page.evaluate(() => {
       const problems = [];
       const frame = document.querySelector("#uml g.kind-component > rect.frame").getBoundingClientRect();
@@ -502,6 +502,84 @@ test.describe("sample-app", () => {
     await settle(page);
     await expectClean(page, "back from tiles");
 
+    expect(errors).toEqual([]);
+  });
+  // Zooming into a component: at Fit only its own ports, no line into it;
+  // then a port on each part that a delegation reaches, the delegations
+  // first as hairlines, then at full strength. Nothing moves meanwhile,
+  // and delegations stay apart on screen.
+  test("opens a component's ports step by step when zooming in", async ({ page }) => {
+    const errors = await open(page, "sample-app");
+    await page.selectOption("#uml-view-select", "augmented");
+    await page.waitForFunction(() => SDM_UML.view() === "augmented");
+    await page.click("#uml-fit");
+    await settle(page);
+    const delegations = page.locator("#uml polyline.edge.delegation");
+    const inner = page.locator("#uml g.port.inner");
+    await expect(page.locator("#uml g.port").first()).toBeVisible();
+    await expect(delegations).toHaveCount(0);
+    await expect(inner).toHaveCount(0);
+
+    // World coordinates of each inner port's circle or socket, by port.
+    const places = async () => page.evaluate(() => {
+      const c = SDM_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const out = {};
+      document.querySelectorAll("#uml g.port.inner").forEach((g, n) => {
+        const r = g.querySelector(".ball, .socket").getBoundingClientRect();
+        out[g.getAttribute("data-h") + "." + n] = [c.x + (r.left + r.width / 2 - st.left) / c.k, c.y + (r.top + r.height / 2 - st.top) / c.k];
+      });
+      return out;
+    });
+    // The smallest distance on screen between two parallel delegation
+    // segments that run side by side.
+    const closest = async () => page.evaluate(() => {
+      const segs = [];
+      document.querySelectorAll("#uml polyline.edge.delegation").forEach((pl, n) => {
+        const m = pl.getScreenCTM();
+        const pts = Array.from(pl.points).map((p) => [m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f]);
+        for (let i = 1; i < pts.length; i++) segs.push([n, pts[i - 1], pts[i]]);
+      });
+      let min = Infinity;
+      for (const [n, a, b] of segs) for (const [n2, c, d] of segs) {
+        if (n === n2) continue;
+        const flat = (p, q) => Math.abs(p[1] - q[1]) < 0.5, up = (p, q) => Math.abs(p[0] - q[0]) < 0.5;
+        if (flat(a, b) && flat(c, d) && Math.min(Math.max(a[0], b[0]), Math.max(c[0], d[0])) > Math.max(Math.min(a[0], b[0]), Math.min(c[0], d[0])) && Math.abs(a[1] - c[1]) > 0.5) min = Math.min(min, Math.abs(a[1] - c[1]));
+        if (up(a, b) && up(c, d) && Math.min(Math.max(a[1], b[1]), Math.max(c[1], d[1])) > Math.max(Math.min(a[1], b[1]), Math.min(c[1], d[1])) && Math.abs(a[0] - c[0]) > 0.5) min = Math.min(min, Math.abs(a[0] - c[0]));
+      }
+      return min;
+    });
+
+    // Step by step: first hairlines, then full lines; each delegation
+    // ends at an inner port, and the ports stay where they appeared.
+    let seen = null, hairlines = false, full = false;
+    for (let i = 0; i < 12 && !full; i++) {
+      await zoomIn(page, 1.25);
+      await expectClean(page, "zooming into the component, step " + i);
+      const n = await delegations.count();
+      if (n === 0) {
+        expect(await inner.count()).toBe(0);
+        continue;
+      }
+      expect(await inner.count()).toBeGreaterThan(0);
+      const thin = await page.locator("#uml polyline.edge.delegation.hairline").count();
+      if (thin > 0) {
+        hairlines = true;
+        expect(thin).toBe(n);
+        expect(await page.locator("#uml g.port.inner.hairline").count()).toBe(await inner.count());
+      } else full = true;
+      const now = await places();
+      if (seen) for (const k of Object.keys(now)) if (seen[k]) {
+        expect(Math.abs(now[k][0] - seen[k][0])).toBeLessThan(1);
+        expect(Math.abs(now[k][1] - seen[k][1])).toBeLessThan(1);
+      }
+      seen = now;
+      // Lines next to each other stay distinguishable from the step they
+      // show at full strength.
+      if (full) expect(await closest()).toBeGreaterThanOrEqual(4);
+    }
+    expect(hairlines).toBe(true);
+    expect(full).toBe(true);
+    await shot(page, "sample-app", "7-component-ports");
     expect(errors).toEqual([]);
   });
 });
