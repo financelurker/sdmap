@@ -19,6 +19,9 @@ defmodule SdmSpring.Events do
       (not the bridge method the compiler adds) listens to the type of its
       parameter.
 
+  A parameter `PayloadApplicationEvent<X>` (its generic type, see the
+  method attribute `generic_parameters`) listens to the payload class `X`.
+
   Any class can be an event type, also `Object` or `ApplicationEvent`,
   which receive every event.
 
@@ -39,8 +42,10 @@ defmodule SdmSpring.Events do
       is returned as unresolved, with its line;
     * a method with `@EventListener` (or the other listener annotations)
       that returns a value publishes it as a new event: a heuristic for the
-      declared return type (for an array, its element type). Collections
-      and `void` publish nothing.
+      declared return type; for an array, or a `Collection`, `List` or
+      `Set` with a type argument (`generic_returns`), the element type, as
+      Spring publishes each element. Other generic containers and `void`
+      publish nothing.
 
   Nothing is executed.
   """
@@ -75,8 +80,10 @@ defmodule SdmSpring.Events do
 
   @primitives ~w(boolean byte char short int long float double void)
 
-  @collections ~w(java.util.Collection java.util.List java.util.Set java.util.Optional
-                  java.lang.Iterable java.util.stream.Stream)
+  # Spring publishes each element of a returned array or collection.
+  @collections ~w(java.util.Collection java.util.List java.util.Set)
+
+  @payload "org.springframework.context.PayloadApplicationEvent"
 
   @typedoc """
   A listener: the event class it listens to, the method, whether it runs
@@ -182,10 +189,29 @@ defmodule SdmSpring.Events do
     end
   end
 
+  # The event of a listener's only parameter: its type, or for a
+  # `PayloadApplicationEvent<X>`, the payload class `X`.
   defp parameter_events(m) do
+    payload =
+      case m.attributes["generic_parameters"] do
+        [generic] when is_binary(generic) -> payload(generic)
+        _ -> nil
+      end
+
+    if payload, do: [payload], else: plain_event(m)
+  end
+
+  defp plain_event(m) do
     case parameters(m) do
       {[type], _return} -> if listened?(type), do: [type], else: []
       _ -> []
+    end
+  end
+
+  defp payload(generic) do
+    case type_arguments(generic) do
+      {@payload, [argument]} -> class_argument(argument)
+      _ -> nil
     end
   end
 
@@ -228,7 +254,7 @@ defmodule SdmSpring.Events do
     returns =
       for %{method: m} <- listeners(java, classes),
           {_params, return} <- [parameters(m)],
-          event = returned(return),
+          event = returned(return, m.attributes["generic_returns"]),
           uniq: true,
           do: {:ok, %{event: event, method: m, heuristic: true, line: nil}}
 
@@ -274,15 +300,66 @@ defmodule SdmSpring.Events do
     end
   end
 
-  # The event a listener's return value publishes.
-  defp returned(return) do
+  # The event a listener's return value publishes: its class, or the
+  # element class of an array or of a collection with its type argument.
+  defp returned(return, generic) do
     type = String.replace_suffix(return, "[]", "")
 
     cond do
       String.ends_with?(type, "[]") -> nil
-      type in @collections -> nil
+      type in @collections -> element(generic)
       true -> reference(type)
     end
+  end
+
+  defp element(generic) when is_binary(generic) do
+    case type_arguments(generic) do
+      {raw, [argument]} when raw in @collections ->
+        argument |> class_argument() |> then(&(&1 && reference(&1)))
+
+      _ ->
+        nil
+    end
+  end
+
+  defp element(_generic), do: nil
+
+  # A generic type `Raw<A, B<C>>` as its raw class and its type arguments
+  # as written; a type without arguments has none.
+  defp type_arguments(type) do
+    case String.split(type, "<", parts: 2) do
+      [raw, rest] ->
+        if String.ends_with?(rest, ">"),
+          do: {raw, split_arguments(String.slice(rest, 0..-2//1))},
+          else: {raw, []}
+
+      [raw] ->
+        {raw, []}
+    end
+  end
+
+  defp split_arguments(text) do
+    {parts, current, _depth} =
+      text
+      |> String.graphemes()
+      |> Enum.reduce({[], "", 0}, fn
+        ",", {parts, current, 0} -> {[current | parts], "", 0}
+        "<", {parts, current, d} -> {parts, current <> "<", d + 1}
+        ">", {parts, current, d} -> {parts, current <> ">", d - 1}
+        c, {parts, current, d} -> {parts, current <> c, d}
+      end)
+
+    [current | parts] |> Enum.reverse() |> Enum.map(&String.trim/1)
+  end
+
+  # The class a type argument names: `X`, `X<...>` or `? extends X`;
+  # nil for a type variable, `?` or `? super X`.
+  defp class_argument("? extends " <> bound), do: class_argument(bound)
+  defp class_argument("?" <> _), do: nil
+
+  defp class_argument(argument) do
+    {raw, _} = type_arguments(argument)
+    if String.contains?(raw, "."), do: raw, else: nil
   end
 
   defp parameters(m) do

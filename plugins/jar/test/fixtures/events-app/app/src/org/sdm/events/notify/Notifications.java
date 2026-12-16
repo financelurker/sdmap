@@ -7,7 +7,9 @@ import org.sdm.events.order.OrderCancelled;
 import org.sdm.events.order.OrderEvent;
 import org.sdm.events.order.OrderPlaced;
 import org.sdm.events.order.OrderShipped;
+import java.util.List;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.PayloadApplicationEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.modulith.events.ApplicationModuleListener;
 import org.springframework.scheduling.annotation.Async;
@@ -52,6 +54,16 @@ public class Notifications {
     @EventListener
     public void ready(ApplicationReadyEvent event) {
         mail("ready");
+    }
+
+    @EventListener
+    public List<OrderShipped> shipAll(OrderCancelled event) {
+        return List.of(new OrderShipped(this));
+    }
+
+    @EventListener
+    public void payload(PayloadApplicationEvent<OrderPlaced> event) {
+        mail("payload");
     }
 
     private void mail(String text) {}

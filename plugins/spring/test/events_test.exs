@@ -134,6 +134,26 @@ defmodule SdmSpring.EventsTest do
            ]
   end
 
+  test "reads generic types: elements of a returned list, the payload of an event" do
+    {c, n} = analyze()
+
+    ship_all =
+      @n <> "Notifications#shipAll(Lorg/sdm/events/order/OrderCancelled;)Ljava/util/List;"
+
+    payload =
+      @n <> "Notifications#payload(Lorg/springframework/context/PayloadApplicationEvent;)V"
+
+    assert {ship_all, channel(@o <> "OrderShipped"), %{"heuristic" => true}} in links(
+             c,
+             n,
+             "publishes"
+           )
+
+    assert for({^payload, to, _} <- links(c, n, "listens"), do: to) == [
+             channel(@o <> "OrderPlaced")
+           ]
+  end
+
   test "gives event listeners the role listener" do
     {c, n} = analyze()
 
