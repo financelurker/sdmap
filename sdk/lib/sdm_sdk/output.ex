@@ -32,7 +32,9 @@ defmodule SdmSdk.Output do
   defmodule Input do
     @moduledoc """
     The map as an output gets it: its name, sources, analyzers, elements and
-    links in map order, and the views an output may offer.
+    links in map order, its estimates (`inferences`, sorted by id; empty
+    unless inferencers ran), and the views an output may offer. An output
+    that shows estimates shows them as estimates, apart from the facts.
 
     `views` are the configured views, or the default views if none are
     configured (see the specification's `configuration.md`), in order.
@@ -41,7 +43,7 @@ defmodule SdmSdk.Output do
     specified in `data-model.md`, "Representation and views".
     """
     @enforce_keys [:name, :sources, :elements, :links]
-    defstruct [:name, :sources, :elements, :links, analyzers: [], views: []]
+    defstruct [:name, :sources, :elements, :links, analyzers: [], inferences: [], views: []]
 
     @typedoc """
     A view: its name, the layers it selects, and the abstractions it selects
@@ -66,6 +68,7 @@ defmodule SdmSdk.Output do
             ],
             elements: [SdmSdk.Element.t()],
             links: [SdmSdk.Link.t()],
+            inferences: [SdmSdk.Inference.t()],
             views: [view()]
           }
   end

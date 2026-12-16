@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Inferencer`, the behaviour of plugins that estimate, after the
+  analyzers, what the sources do not say for certain, and
+  `SdmSdk.Inference`, an estimate with its kind, elements, value (0 to
+  100), method and model. `SdmSdk.Output.Input` gets the map's
+  `inferences`.
 - `SdmSdk.Grpc.data_type_key/1` and `carries/4`: the key of a message's
   `data_type` and the `carries` links of a new operation to its request
   and response messages.

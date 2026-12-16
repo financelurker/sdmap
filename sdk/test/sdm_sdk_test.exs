@@ -7,6 +7,7 @@ defmodule SdmSdkTest do
   alias SdmSdk.{Element, Enrichment, Link}
 
   doctest SdmSdk
+  doctest SdmSdk.Inference
 
   test "compatibility follows SemVer, with equal minor versions below 1.0.0" do
     assert SdmSdk.compatible?(SdmSdk.version())

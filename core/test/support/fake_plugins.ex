@@ -261,3 +261,112 @@ defmodule SdmCore.Test.Afterward do
     {:ok, %Contribution{enrichments: enrichments}}
   end
 end
+
+defmodule SdmCore.Test.Pairs do
+  @moduledoc false
+  @behaviour SdmSdk.Inferencer
+  alias SdmSdk.{Inference, Inferencer.Result}
+
+  @impl true
+  def type, do: "pairs"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def validate_options(%{"value" => v}) when is_integer(v), do: :ok
+  def validate_options(options) when map_size(options) == 0, do: :ok
+  def validate_options(_), do: {:error, [{"/value", "must be an integer"}]}
+
+  # Every two classes are alike, with the configured value; all classes
+  # form one family.
+  @impl true
+  def infer(input) do
+    value = Map.get(input.options, "value", 50)
+    classes = for e <- input.elements, e.type == "class", do: e.id
+
+    pairs =
+      for a <- classes, b <- classes, a < b do
+        Inference.new("similar", [a, b], value, "pairs", "fake 1", %{"note" => "test"})
+      end
+
+    {:ok,
+     %Result{
+       inferences: [Inference.new("family", classes, value, "pairs", "fake 1") | pairs],
+       diagnostics: [SdmSdk.Diagnostic.warning(:note, "estimated")]
+     }}
+  end
+end
+
+defmodule SdmCore.Test.Summary do
+  @moduledoc false
+  @behaviour SdmSdk.Inferencer
+  alias SdmSdk.{Inference, Inferencer.Result}
+
+  @impl true
+  def type, do: "summary"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def validate_options(_), do: :ok
+
+  # One family of all elements, valued by the number of earlier estimates.
+  @impl true
+  def infer(input) do
+    ids = Enum.map(input.elements, & &1.id)
+    value = min(length(input.inferences), 100)
+    {:ok, %Result{inferences: [Inference.new("family", ids, value, "summary", "fake 1")]}}
+  end
+end
+
+defmodule SdmCore.Test.Broken do
+  @moduledoc false
+  @behaviour SdmSdk.Inferencer
+  alias SdmSdk.{Inference, Inferencer.Result}
+
+  @impl true
+  def type, do: "broken"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def validate_options(_), do: :ok
+
+  # Fails the way the option `how` says.
+  @impl true
+  def infer(input) do
+    [a, b | _] = input.elements |> Enum.map(& &1.id) |> Enum.sort()
+    ok = Inference.new("similar", [a, b], 50, "broken", "fake 1")
+
+    case input.options["how"] do
+      "crash" ->
+        raise "boom"
+
+      "error" ->
+        {:error, SdmSdk.Diagnostic.error(:no_model, "no model")}
+
+      "unknown_element" ->
+        {:ok, %Result{inferences: [%{ok | elements: [a, String.duplicate("0", 64)]}]}}
+
+      "wrong_id" ->
+        {:ok, %Result{inferences: [%{ok | value: 51, method: "other"}]}}
+
+      "value" ->
+        {:ok, %Result{inferences: [%{ok | value: 0.5}]}}
+
+      "twice" ->
+        {:ok, %Result{inferences: [ok, ok]}}
+
+      "three" ->
+        {:ok,
+         %Result{
+           inferences: [
+             Inference.new(
+               "similar",
+               Enum.take(Enum.map(input.elements, & &1.id), 3),
+               50,
+               "broken",
+               "fake 1"
+             )
+           ]
+         }}
+    end
+  end
+end

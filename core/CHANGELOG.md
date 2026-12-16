@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inference stage (`SdmCore.Infer`): after the analyzers, the inferencers
+  that the configuration lists run one after another by type; their
+  checked estimates go into the map's `inferencers` and `inferences`,
+  apart from the facts, and outputs get them. A failing inferencer is
+  reported and left out. Without listed inferencers the map is unchanged.
+  The map cache keeps the estimates with the analysis (cache format 5).
 - `SdmCore.Query.chain/4` takes the option `label`: the text that names a
   method in the steps of the abstract chain (default: its name).
 

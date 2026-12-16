@@ -30,12 +30,20 @@ defmodule SdmSpec.Rules do
       `reads`, `writes`, `handles`, `requires`, `provides`) leads from an
       element that is not a contract to a contract of the link's concept.
     * A `binds` link leads from a `config_property` to a `config_source`.
-    * A `maps` link leads from a `class` to a `dataset`.
+    * A `maps` link leads from a `class` to a `dataset`; its `fields`, if
+      given, are sorted by `field`, then `column`.
+    * A `copies` link leads from a `class` to a `class`; its `fields` are
+      sorted by `from`, `to`, then `via`, and its `methods` are sorted.
     * A `carries` link leads from an `operation` to a `data_type`.
     * An `intercepts` link leads from a `component` to another `component`.
     * An `overrides` or `implements` link leads from a `method` to another
       `method`; its `via`, if given, is sorted. Only an `implements` link
       may be a lambda's (`lambda: true`), and then has no `via`.
+    * `inferencers` are sorted by `type`, without duplicates.
+    * `inferences` are sorted by `id`, without duplicates; each `id` is the
+      inference id of its `kind`, `elements` and `method`
+      (`SdmSpec.Id.inference_id/3`), and its `elements` are sorted and are
+      elements of the map, two for a `similar` estimate.
     * In a `control_flow` attribute, the `from` and `to` of each edge and
       the `nodes` and `handler` of each region are numbers of its nodes;
       edges are sorted by `from`, `to` and `guard` without duplicates, and
@@ -48,8 +56,8 @@ defmodule SdmSpec.Rules do
 
   **Configuration**
 
-    * Source `id`s, analyzer `type`s, output `path`s and view `name`s are
-      unique.
+    * Source `id`s, analyzer `type`s, inferencer `type`s, output `path`s
+      and view `name`s are unique.
     * No output path equals the snapshot path or contains it, and the
       snapshot path does not contain an output path.
     * The same holds between the `cache` path, if given, and the snapshot
@@ -102,7 +110,9 @@ defmodule SdmSpec.Rules do
       typed_errors(elements, links, "implements", "method", "method") ++
       overrides_errors(links) ++
       lines_errors(links) ++
-      field_pair_errors(links)
+      field_pair_errors(links) ++
+      sorted(Map.get(doc, "inferencers", []), "/inferencers", & &1["type"]) ++
+      inference_errors(Map.get(doc, "inferences", []), element_ids)
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -133,6 +143,7 @@ defmodule SdmSpec.Rules do
 
     unique(sources, "/sources", "id") ++
       unique(Map.get(doc, "analyzers", []), "/analyzers", "type") ++
+      unique(Map.get(doc, "inferencers", []), "/inferencers", "type") ++
       unique(outputs, "/outputs", "path") ++
       unique(Map.get(doc, "views", []), "/views", "name") ++ path_errors
   end
@@ -213,6 +224,41 @@ defmodule SdmSpec.Rules do
         is_list(lines),
         lines != Enum.sort(lines),
         do: {"/links/#{index}/attributes/lines", "must be sorted"}
+  end
+
+  defp inference_errors(inferences, element_ids) do
+    sorted(inferences, "/inferences", & &1["id"]) ++
+      for {inference, index} <- Enum.with_index(inferences),
+          error <- inference_errors(inference, "/inferences/#{index}", element_ids),
+          do: error
+  end
+
+  defp inference_errors(inference, path, element_ids) do
+    %{"kind" => kind, "elements" => elements, "method" => method, "id" => id} = inference
+
+    id_errors =
+      if id == SdmSpec.Id.inference_id(kind, elements, method),
+        do: [],
+        else: [{path <> "/id", "must be the inference id of kind, elements and method"}]
+
+    order_errors =
+      cond do
+        kind == "similar" and length(elements) != 2 ->
+          [{path <> "/elements", "must name two elements for a similar estimate"}]
+
+        elements != Enum.sort(elements) ->
+          [{path <> "/elements", "must be sorted"}]
+
+        true ->
+          []
+      end
+
+    element_errors =
+      for {element, i} <- Enum.with_index(elements),
+          not MapSet.member?(element_ids, element),
+          do: {"#{path}/elements/#{i}", "must be the id of an element of the map"}
+
+    id_errors ++ order_errors ++ element_errors
   end
 
   # The field pairs of `maps` and `copies` links and the methods of
