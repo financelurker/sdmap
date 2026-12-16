@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Outputs get the map's inferencers (`SdmSdk.Output.Input.inferencers`),
+  `nil` if the configuration lists none.
+
 - Inference stage (`SdmCore.Infer`): after the analyzers, the inferencers
   that the configuration lists run one after another by type; their
   checked estimates go into the map's `inferencers` and `inferences`,

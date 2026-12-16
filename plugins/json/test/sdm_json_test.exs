@@ -60,6 +60,26 @@ defmodule SdmJsonTest do
            ]
   end
 
+  test "writes estimates apart from the facts, only if inferencers are listed" do
+    input = sample()
+    refute Map.has_key?(JSON.decode!(render(input)), "inferences")
+
+    [_artifact, package, class] = input.elements
+    estimate = SdmSdk.Inference.new("similar", [class.id, package.id], 61, "test", "rules 1")
+
+    with_estimates = %{
+      input
+      | inferencers: [%{type: "similarity", version: "1.0.0", status: :ran}],
+        inferences: [estimate]
+    }
+
+    document = JSON.decode!(render(with_estimates))
+    assert SdmSpec.validate(:map, document) == :ok
+    assert [%{"type" => "similarity", "status" => "ran"}] = document["inferencers"]
+    assert [%{"kind" => "similar", "value" => 61}] = document["inferences"]
+    assert Map.drop(document, ["inferencers", "inferences"]) == JSON.decode!(render(input))
+  end
+
   property "the file does not depend on the order of elements and links" do
     input = sample()
     expected = render(input)

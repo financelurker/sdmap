@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm query similar ELEMENT` lists the data structures that hold the same
+  data as a class, table or message: those that links prove first, then
+  the estimates of the map's inferencers, the highest value first, as
+  `~ 0.83` with the field pairs. The map server leaves it to the client.
+- The built-in inferencer `similarity` (`sdm_similarity`): estimates which
+  data structures hold the same data, across Java, SQL and protobuf.
+
 - `sdm diagram structure ENTRY` prints the Mermaid class diagram of the
   data structure of a method (its parameters and result), a class or a
   data type; a method can be named as `Class#method`.

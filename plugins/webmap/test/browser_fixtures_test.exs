@@ -16,6 +16,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
       behaviours and helpers, and of getters and setters
     * `long-names`: a bean and a repository with long names, whose method
       has long parameter types, to check that no name is cut
+    * `similar`: data classes that a `maps` link and estimates of the
+      `similarity` inferencer join, for the panel's "same data" sections
 
   Run with `SDM_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
@@ -63,6 +65,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
     write(Path.join(dir, "long-names"), "Long names", elements, links)
   end
 
+  test "writes a map of structures with the same data", %{dir: dir} do
+    {elements, links, inferences} = similar_map()
+    write(Path.join(dir, "similar"), "Similar", elements, links, inferences)
+  end
+
   @tag timeout: :infinity
   test "writes a large map", %{dir: dir} do
     {elements, links} = large(400, 50)
@@ -71,7 +78,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
   # The views are the defaults a core derives: augmented (all
   # abstractions), if there are any, then code.
-  defp write(dir, name, elements, links) do
+  defp write(dir, name, elements, links, inferences \\ []) do
     layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
     from = for %{type: "represents", from: f} <- links, into: MapSet.new(), do: f
 
@@ -87,6 +94,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
       sources: [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}],
       elements: Enum.sort_by(elements, & &1.id),
       links: Enum.sort_by(links, &Link.sort_key/1),
+      inferences: Enum.sort_by(inferences, & &1.id),
+      inferencers: if(inferences == [], do: nil, else: [%{type: "similarity", status: :ran}]),
       views:
         if(abstractions == [],
           do: [],
@@ -549,6 +558,47 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
     {[artifact, package, register, found] ++ classes ++ beans, links}
   end
+
+  # Customer, mapped to the table customers (proven), and estimated
+  # similar to CustomerDto and, less, to CustomerAudit.
+  defp similar_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
+    package = Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+    customer = fixture_class(package, "Customer", ~w(id name email))
+    dto = fixture_class(package, "CustomerDto", ~w(customerId fullName email))
+    audit = fixture_class(package, "CustomerAudit", ~w(id note))
+
+    table =
+      Element.new("dataset", "app", "sql shop customers",
+        name: "customers",
+        parent: artifact.id,
+        layers: ["database"],
+        attributes: %{"sql" => %{"columns" => [%{"name" => "id"}, %{"name" => "name"}]}}
+      )
+
+    estimate = fn a, b, value, pairs ->
+      [first, _] = Enum.sort([a.id, b.id])
+      pairs = if first == a.id, do: pairs, else: Enum.map(pairs, &swap/1)
+
+      SdmSdk.Inference.new("similar", [a.id, b.id], value, "schema_matching", "rules 1", %{
+        "fields" => for({f, s} <- pairs, do: %{"first" => f, "second" => s, "value" => 90})
+      })
+    end
+
+    inferences = [
+      estimate.(customer, dto, 83, [
+        {"id", "customerId"},
+        {"name", "fullName"},
+        {"email", "email"}
+      ]),
+      estimate.(customer, audit, 52, [{"id", "id"}])
+    ]
+
+    links = [Link.new("maps", customer.id, table.id)]
+    {[artifact, package, customer, dto, audit, table], links, inferences}
+  end
+
+  defp swap({x, y}), do: {y, x}
 
   # operation01() has a long control flow, operation02() calls Audit#log().
   defp operation_extra(1, owners), do: %{"control_flow" => long_flow(owners)}

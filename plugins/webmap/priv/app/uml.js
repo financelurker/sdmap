@@ -3805,6 +3805,7 @@
       }
       html += flowSection(selected.element, e);
       html += elsewhere(e);
+      html += sameData(e);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");
     }
@@ -3965,6 +3966,52 @@
         '<span class="type">' + escapeHtml(r[1]) + " · view " + escapeHtml(r[0]) + "</span></li>";
     }).join("") + "</ul>";
   }
+
+  // Data structures: those that facts join to this one (maps, copies,
+  // represents between classes, tables and messages), then those that an
+  // inferencer estimates similar, with the value as "~ 0.83" (how well
+  // the fields match, not a probability) and the field pairs.
+  var STRUCTURES = { "class": true, dataset: true, data_type: true };
+  var SAME_DATA = { maps: true, copies: true, represents: true };
+
+  function sameData(e) {
+    if (!STRUCTURES[e.type]) return "";
+    var proven = (e.links || []).filter(function (l) { return SAME_DATA[l[2]]; });
+    var similar = e.similar || [];
+    if (!proven.length && !similar.length) return "";
+    if (!searchIndex) { loadSearch(); return '<h3>Same data</h3><p class="hint">Loading…</p>'; }
+    var seen = {};
+    proven = proven.filter(function (l) {
+      var other = searchIndex.entries[l[1]];
+      if (!STRUCTURES[other[1]] || seen[l[1]]) return false;
+      seen[l[1]] = true;
+      return true;
+    });
+    var html = "";
+    if (proven.length) {
+      html += "<h3>Same data, proven (" + proven.length + ")</h3><ul>" + proven.map(function (l) {
+        var other = searchIndex.entries[l[1]];
+        return "<li>" + jump(other[0], place(l[1])) + ' <span class="type">' + escapeHtml(other[1]) +
+          " · " + escapeHtml(l[2]) + "</span></li>";
+      }).join("") + "</ul>";
+    }
+    if (similar.length) {
+      html += '<h3>Similar, estimated (' + similar.length + ")</h3><ul class=\"similar\">" +
+        similar.slice(0, 50).map(function (s) {
+          var other = searchIndex.entries[s[0]];
+          var pairs = s[2].map(function (p) {
+            return escapeHtml(p[0]) + (p[0] === p[1] ? "" : " = " + escapeHtml(p[1]));
+          }).join(", ");
+          return '<li><span class="estimate" title="Estimated: how well the fields match, not a probability">' +
+            approx(s[1]) + "</span> " + jump(other[0], place(s[0])) + ' <span class="type">' +
+            escapeHtml(other[1]) + "</span>" + (pairs ? '<div class="pairs">' + pairs + "</div>" : "") + "</li>";
+        }).join("") + "</ul>";
+    }
+    return html;
+  }
+
+  // A value of 0..100 as it is shown: "~ 0.83".
+  function approx(v) { return "~ " + (v >= 100 ? "1.00" : "0." + (v < 10 ? "0" : "") + v); }
 
   // Names and places of linked elements come from the search index, which
   // is loaded the first time a link list is shown.

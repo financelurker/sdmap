@@ -115,6 +115,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only (bundles Leaflet, BSD-2-Clause) |
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams as Mermaid text and Markdown | AGPL-3.0-only |
 | [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |
+| [`plugins/similarity/`](plugins/similarity/) | `sdm_similarity` | Inferencer that estimates which data structures hold the same data | AGPL-3.0-only |
 | [`plugins/sdm_map/`](plugins/sdm_map/) | `sdm_map` | References to the maps of bundled modules | AGPL-3.0-only |
 | [`agents/`](agents/) | not published | Agent Skill and `AGENTS.md` section for coding agents | Apache-2.0 |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |

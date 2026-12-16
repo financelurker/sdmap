@@ -98,14 +98,15 @@ defmodule SdmCli.Help do
       examples: ["sdm clean"]
     },
     "query" => %{
-      summary: "Query the built map: find, show, links, entries, chain, views",
+      summary: "Query the built map: find, links, chain, similar and more",
       usage: [
         "sdm query find TERM [options]",
         "sdm query show ELEMENT [options]",
         "sdm query links ELEMENT [options]",
         "sdm query entries [options]",
         "sdm query chain ELEMENT [options]",
-        "sdm query views [options]"
+        "sdm query views [options]",
+        "sdm query similar ELEMENT [options]"
       ],
       about: [
         "Answers small questions about the built map, read only from the map cache " <>
@@ -128,7 +129,11 @@ defmodule SdmCli.Help do
               "the other side; in a view with abstractions, from contract to contract, with " <>
               "the conditions under which each is used"},
            {"views",
-            "The views of the map, the default first, with their layers and abstractions"}
+            "The views of the map, the default first, with their layers and abstractions"},
+           {"similar ELEMENT",
+            "Classes, tables and messages that hold the same data as `ELEMENT`: proven by " <>
+              "links first, then estimated (`~ 0.83`: how well the fields match, not a " <>
+              "probability), from the whole map"}
          ]},
       options: [
         {"--type T",
@@ -145,7 +150,8 @@ defmodule SdmCli.Help do
            "(default: 8)"},
         {"--view NAME",
          "The view of the map, as in the web map, such as `augmented` or `code` " <>
-           "(default: the first view); only public and protected code is shown; not for `views`"},
+           "(default: the first view); only public and protected code is shown; not for `views` " <>
+           "and `similar`"},
         {"--format text|json",
          "`text`: one line per element, tab-separated; `json`: one canonical JSON " <>
            "document (default: text)"},
@@ -159,7 +165,8 @@ defmodule SdmCli.Help do
         "sdm query entries --format json",
         "sdm query entries --technology java --exported",
         "sdm query chain 'GET /owners/{id}'",
-        "sdm query views"
+        "sdm query views",
+        "sdm query similar class:org.example.Owner"
       ]
     },
     "diagram" => %{

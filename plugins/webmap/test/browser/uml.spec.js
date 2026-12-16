@@ -1660,6 +1660,32 @@ test.describe("hostile", () => {
   });
 });
 
+test.describe("similar", () => {
+  test.skip(!maps.includes("similar"), "no similar map");
+
+  test("shows structures with the same data, proven and estimated, and jumps to them", async ({ page }) => {
+    const errors = await open(page, "similar");
+    await loadSearch(page);
+    expect(await flyTo(page, await numberOf(page, "Customer"))).toBe(true);
+    await expect(page.locator("#uml-panel h2")).toHaveText("Customer");
+    const proven = page.locator("#uml-panel h3", { hasText: "Same data, proven" });
+    await expect(proven).toHaveText("Same data, proven (1)");
+    await expect(page.locator("#uml-panel h3", { hasText: "Similar, estimated" })).toHaveText("Similar, estimated (2)");
+    // The highest value first, as "~ 0.83", with the field pairs, the selected class's field first.
+    await expect(page.locator("#uml-panel ul.similar .estimate")).toHaveText(["~ 0.83", "~ 0.52"]);
+    await expect(page.locator("#uml-panel ul.similar .pairs").first()).toHaveText("id = customerId, name = fullName, email");
+    await shot(page, "similar", "1-panel");
+
+    await page.locator("#uml-panel ul.similar a.jump", { hasText: "CustomerDto" }).click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("CustomerDto");
+    await expect(page.locator("#uml-panel ul.similar .estimate")).toHaveText(["~ 0.83"]);
+    await expect(page.locator("#uml-panel ul.similar .pairs")).toHaveText("customerId = id, fullName = name, email");
+    await expect(page.locator("#uml-panel h3", { hasText: "Same data, proven" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("large", () => {
   test.skip(!maps.includes("large"), "no large map");
 

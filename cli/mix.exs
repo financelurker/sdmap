@@ -41,6 +41,7 @@ defmodule SdmCli.MixProject do
       {:sdm_mermaid, sdm_dep("plugins/mermaid", "~> 0.0.0-dev")},
       {:sdm_json, sdm_dep("plugins/json", "~> 0.0.0-dev")},
       {:sdm_map, sdm_dep("plugins/sdm_map", "~> 0.0.0-dev")},
+      {:sdm_similarity, sdm_dep("plugins/similarity", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}

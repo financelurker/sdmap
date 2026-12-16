@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Same data in the panel:** the panel of a class, a table or a message
+  lists the structures that hold the same data, in two sections: "Same
+  data, proven" (by `maps`, `copies` and `represents` links) and "Similar,
+  estimated" (the map's inferences of kind `similar`, the highest value
+  first, as `~ 0.83` with the field pairs, the selected structure's field
+  first), each with a link to the structure. The element data of the UML
+  view gets `similar`: [element number, value, field pairs].
+
 - **Triggers, sources and effects beside a bean:** left of a bean in the
   UML view the contracts that start its behaviours or that they read or
   require ("Triggers & sources"), right of it their effects ("Effects"),

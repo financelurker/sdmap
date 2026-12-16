@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `map.json` has the map's `inferencers` and `inferences` (estimates,
+  apart from the facts) if the configuration lists inferencers.
+
 - Output `json`: the map as one canonical JSON document, `map.json`, in the
   form of the specification's map schema.
 - `map.json` lists the analyzers of the build with their version and status.
