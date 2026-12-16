@@ -854,6 +854,64 @@ defmodule SdmUml.LayoutTest do
       assert abs(middle.(last) - (top + div(y8, scale))) <= @lh
     end
 
+    test "have a title on each side" do
+      node = bean([{"GET /owners", "find", :in}, {"owners", "find", :out}], ["find"])
+      %Layout{boxes: [box]} = Layout.layout([node])
+      assert {box.regions.left.title, box.regions.right.title} == {"Triggers", "Uses & effects"}
+    end
+
+    test "show the response of an operation right below its request, with its fields" do
+      message = fn op, name, back, fields ->
+        %SdmUml.Use{
+          element: "e:" <> name,
+          name: name,
+          side: :in,
+          shape: "message",
+          start: not back,
+          back: back,
+          operation: "op:" <> op,
+          fields: fields
+        }
+      end
+
+      uses = %{
+        "find" => [
+          message.("find", "AReply", true, ["a: string", "b: int", "c: Owner"]),
+          message.("find", "FindRequest", false, ["id: long"])
+        ],
+        "save" => [
+          message.("save", "SaveReply", true, []),
+          message.("save", "SaveRequest", false, ["owner: Owner"])
+        ]
+      }
+
+      node = %{
+        bean([], ["find", "save"])
+        | behaviours:
+            for(
+              o <- ["find", "save"],
+              do: %Member{name: o, parameters: [], element: "m:" <> o, uses: uses[o]}
+            )
+      }
+
+      %Layout{boxes: [box]} = layout = Layout.layout([node])
+      check_layout(layout)
+      items = box.regions.left.items
+
+      assert Enum.map(items, & &1.name) == ["FindRequest", "AReply", "SaveRequest", "SaveReply"]
+
+      # Each response right below its request, a line higher for each field.
+      [find_q, find_r, save_q, save_r] = items
+      assert find_r.y > find_q.y + find_q.h and save_r.y > save_q.y + save_q.h
+      assert find_r.h - save_r.h == 3 * @lh + @pad
+      assert find_q.h == save_q.h
+
+      # Each behaviour has a port for each of its messages.
+      [find, save] = box.behaviours.items
+      assert Enum.map(find.ports.in, & &1.index) |> Enum.sort() == [0, 1]
+      assert Enum.map(save.ports.in, & &1.index) |> Enum.sort() == [2, 3]
+    end
+
     test "regions do not depend on the order of the uses" do
       contracts = [
         {"b", "find", :in},

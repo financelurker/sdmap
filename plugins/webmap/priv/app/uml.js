@@ -1399,8 +1399,13 @@
         if (!c) return;
         var py = r[1] + bs.inner[1] + port[2] / sc;
         var px = r[0] + bs.inner[0] + (port[0] === "in" ? it[0] : it[0] + it[2]) / sc;
-        var cx = r[0] + c[0] + (port[0] === "in" ? c[2] : 0), cy = r[1] + c[1] + c[3] / 2;
-        var from = port[0] === "in" ? [cx, cy] : [px, py], to = port[0] === "in" ? [px, py] : [cx, cy];
+        // A message's line meets it at its name, above its fields.
+        var cx = r[0] + c[0] + (port[0] === "in" ? c[2] : 0);
+        var cy = r[1] + c[1] + ((c[13] || []).length ? 0.75 * metrics.line_height : c[3] / 2);
+        // Into the behaviour from what starts it; out of it to what it
+        // uses, and to the response that goes back to the caller.
+        var inward = port[0] === "in" && !c[12];
+        var from = inward ? [cx, cy] : [px, py], to = inward ? [px, py] : [cx, cy];
         var cls = "region-link cat-" + c[8] + (c[9] && port[0] === "in" ? " start" : "") + (c[10] ? " deep" : "") + (faint ? " faint" : "") + (users[n] ? " selected" : "");
         el("line", { x1: from[0], y1: from[1], x2: to[0], y2: to[1], "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }, rg);
         el("circle", { cx: px, cy: py, r: p / 2, "class": "region-port cat-" + c[8] + (faint ? " faint" : "") }, rg);
@@ -1435,6 +1440,14 @@
       case "config":
         el("rect", { x: x, y: top, width: w, height: bh, rx: p, "class": "contract-shape" }, cg);
         break;
+      case "message":
+        // A message: its name, a separator and a line per field.
+        el("rect", { x: x, y: top, width: w, height: bh, rx: 2, "class": "contract-shape" }, cg);
+        if ((c[13] || []).length) {
+          el("line", { x1: x, y1: top + 1.5 * lh, x2: x + w, y2: top + 1.5 * lh, "class": "contract-shape" }, cg);
+          mid = top + 0.75 * lh;
+        }
+        break;
       default:
         el("rect", { x: x, y: top, width: w, height: bh, rx: 2, "class": "contract-shape" }, cg);
         if (c[7] === "call") el("circle", { cx: x, cy: mid, r: p / 1.5, "class": "contract-shape" }, cg);
@@ -1443,9 +1456,21 @@
       el("circle", { cx: x + w, cy: top, r: lh / 2.4, "class": "contract-count" }, cg);
       if (textShown) setText(el("text", { x: x + w, y: top + lh / 6, "class": "line contract-count" }, cg), String(c[11].length));
     }
-    if (!textShown) return;
     var cols = Math.floor((w - 2 * p) / metrics.char_width);
+    var fields = c[7] === "message" ? c[13] || [] : [];
+    if (!textShown) {
+      // The fields of a message as bars until they can be read.
+      var d = fields.map(function (f, i) {
+        var fy = top + 1.5 * lh + (i + 0.75) * lh, fw = Math.min(f.length, cols) * metrics.char_width;
+        return "M" + (x + p) + "," + (fy - 0.7 * metrics.font_size) + "h" + fw + "v" + 0.5 * metrics.font_size + "h" + (-fw) + "z";
+      });
+      if (d.length) el("path", { d: d.join(""), "class": "bars" }, cg);
+      return;
+    }
     setText(el("text", { x: x + w / 2, y: mid + lh / 4, "class": "line contract-name" }, cg), columns(c[5], cols));
+    fields.forEach(function (f, i) {
+      setText(el("text", { x: x + p, y: top + 1.5 * lh + (i + 0.75) * lh, "class": "line contract-field" }, cg), columns(f, cols));
+    });
     var tech = [c[6], c[10] ? "deeper" : null].filter(has).join(" · ");
     if (tech) setText(el("text", { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }, cg), columns(tech, cols));
   }

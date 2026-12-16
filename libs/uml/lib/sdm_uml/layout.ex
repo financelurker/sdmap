@@ -27,9 +27,12 @@ defmodule SdmUml.Layout do
   `SdmUml.Layout.Box`). They lie one below the other, those that use the
   same contracts next to each other; more than six lie in one titled box.
   Beside the bean lie two regions (see `SdmUml.Layout.Box`): left the
-  contracts that start its behaviours or that they read or require, right
-  their effects, each contract once, as near the behaviours that use it
-  as room allows, with a port on each behaviour for the line to it.
+  contracts that start its behaviours ("Triggers"), right everything else
+  they use or bring about ("Uses & effects"), each contract once, as near
+  the behaviours that use it as room allows, with a port on each
+  behaviour for the line to it. An operation that carries messages (such
+  as a gRPC method) shows as its request and, right below, its response,
+  each with a line per field.
 
   A root «component» with children lays out its parts in rows (see
   `SdmUml.Layout.Rows`): entry, core and data, after the `row` of each
@@ -435,10 +438,12 @@ defmodule SdmUml.Layout do
   ## Regions
 
   # Beside a bean with behaviours that use contracts: on the left a region
-  # of what starts them and what they read or require, on the right one of
-  # their effects (see `SdmUml.Layout.Box`, `t:regions/0`). Each contract
-  # once per region, in the order of the mean height of the behaviours
-  # that use it, then by name and id, so that lines cross little. The
+  # of what starts them ("Triggers"), on the right one of everything else
+  # they use or bring about ("Uses & effects"; see `SdmUml.Layout.Box`,
+  # `t:regions/0`). Each contract once per region, in the order of the
+  # mean height of the behaviours that use it, then by name and id, so
+  # that lines cross little; the response of an operation right below its
+  # request (see `SdmUml.Use`). The
   # bean's own content moves right by the left region's width; the box
   # grows to hold both regions.
   defp with_regions(%Box{behaviours: %{items: items} = bs} = box, %Node{}) do
@@ -451,8 +456,8 @@ defmodule SdmUml.Layout do
       dx = @region_w + @region_gap
       box = shift(box, dx)
       top = box.behaviours.inner.y
-      {left_r, left_h} = region(left, 0, top, "Triggers & sources")
-      {right_r, right_h} = region(right, box.w + @region_gap, top, "Effects")
+      {left_r, left_h} = region(left, 0, top, "Triggers")
+      {right_r, right_h} = region(right, box.w + @region_gap, top, "Uses & effects")
       frame = %{x: dx, w: box.w - dx}
 
       %{
@@ -471,15 +476,17 @@ defmodule SdmUml.Layout do
 
   defp with_regions(%Box{} = box, %Node{}), do: box
 
-  # The contracts of one side, with the behaviours that use them, sorted.
+  # The contracts of one side, with the behaviours that use them, sorted:
+  # the messages of an operation together, its request first, at the
+  # place of the request.
   defp region_items(items, bs, side) do
     for {item, i} <- Enum.with_index(items),
         u <- item.uses,
         u.side == side do
       {u, i, bs.inner.y + div(2 * item.y + item.h, 2 * bs.inner.scale)}
     end
-    |> Enum.group_by(fn {u, _, _} -> u.element end)
-    |> Enum.map(fn {_element, [{u, _, _} | _] = list} ->
+    |> Enum.group_by(fn {u, _, _} -> {u.element, u.back} end)
+    |> Enum.map(fn {_key, [{u, _, _} | _] = list} ->
       ys = Enum.map(list, &elem(&1, 2))
 
       %{
@@ -492,14 +499,40 @@ defmodule SdmUml.Layout do
         at: div(Enum.sum(ys), length(ys))
       }
     end)
-    |> Enum.sort_by(&{&1.at, &1.use.name, &1.use.element})
+    |> Enum.sort_by(&{&1.at, &1.use.operation || "", &1.use.back, &1.use.name, &1.use.element})
+    |> keep_pairs()
+  end
+
+  # Moves the response of each operation right below its request, where
+  # the region has both.
+  defp keep_pairs(contracts) do
+    requests =
+      for %{use: %{operation: op, back: false}} <- contracts,
+          op != nil,
+          into: MapSet.new(),
+          do: op
+
+    {responses, rest} =
+      Enum.split_with(contracts, &(&1.use.back and MapSet.member?(requests, &1.use.operation)))
+
+    Enum.flat_map(rest, fn c ->
+      [
+        c
+        | for(
+            r <- responses,
+            not c.use.back and c.use.operation != nil and r.use.operation == c.use.operation,
+            do: r
+          )
+      ]
+    end)
   end
 
   # A region of `contracts` at `x` with its title, not above `top`: each
-  # contract in a slot of @region_slot units, as near the middle of the
-  # behaviours that use it as the slots above leave room for, so that its
-  # lines run as flat as they can. Returns the region and how far below
-  # `top` it ends.
+  # contract in a slot of its own height (@region_slot units, and a line
+  # for each field of a message), as near the middle of the behaviours
+  # that use it as the slots above leave room for, so that its lines run
+  # as flat as they can. Returns the region and how far below `top` it
+  # ends.
   defp region([], _x, _top, _title), do: {nil, 0}
 
   defp region(contracts, x, top, title) do
@@ -507,8 +540,8 @@ defmodule SdmUml.Layout do
 
     {ys, _} =
       Enum.map_reduce(contracts, first, fn c, free ->
-        y = max(free, c.at - div(@region_slot, 2))
-        {y, y + @region_slot}
+        y = max(free, c.at - div(slot(c.use), 2))
+        {y, y + slot(c.use)}
       end)
 
     items =
@@ -520,15 +553,23 @@ defmodule SdmUml.Layout do
           x: x + @pad,
           y: y,
           w: @region_w - 2 * @pad,
-          h: @region_slot - @pad
+          h: slot(c.use) - @pad
         })
       end)
 
     y0 = hd(ys) - @line_height - @pad
-    bottom = List.last(ys) + @region_slot + @pad
+    last = List.last(contracts)
+    bottom = List.last(ys) + slot(last.use) + @pad
 
     {%{x: x, y: y0, w: @region_w, h: bottom - y0, title: title, items: items}, bottom - top}
   end
+
+  # The height of a contract's slot in a region: a message has a line for
+  # its name and one for each field below a separator.
+  defp slot(%{shape: "message", fields: [_ | _] = fields}),
+    do: @region_slot + length(fields) * @line_height + @pad
+
+  defp slot(_use), do: @region_slot
 
   # The ports of a behaviour: where the line of each contract it uses
   # meets it, on its left (sources) or right (effects) side, spread around
@@ -560,8 +601,8 @@ defmodule SdmUml.Layout do
   defp used_in(_item, nil, _side), do: []
 
   defp used_in(item, region, side) do
-    els = for u <- item.uses, u.side == side, do: u.element
-    for {c, i} <- Enum.with_index(region.items), c.element in els, do: {c, i}
+    keys = for u <- item.uses, u.side == side, do: {u.element, u.back}
+    for {c, i} <- Enum.with_index(region.items), {c.element, c.back} in keys, do: {c, i}
   end
 
   # Moves a box's own content right by `dx`.

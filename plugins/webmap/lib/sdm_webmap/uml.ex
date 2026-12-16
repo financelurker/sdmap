@@ -1078,7 +1078,8 @@ defmodule SdmWebmap.Uml do
   # of the bean between them; "regions" has "left" and "right", each
   # [x, y, w, h, title, contracts] or null, a contract as [x, y, w, h,
   # element number, name, technology, shape, category, start, deep, the
-  # indexes of the behaviours that use it].
+  # indexes of the behaviours that use it, back (1 for a response that
+  # goes back to the caller), fields].
   defp with_regions(json, %Box{regions: nil}, _numbers), do: json
 
   defp with_regions(json, %Box{regions: regions, frame: frame}, numbers) do
@@ -1106,7 +1107,9 @@ defmodule SdmWebmap.Uml do
               c.category,
               if(c.start, do: 1, else: 0),
               if(c.deep, do: 1, else: 0),
-              c.users
+              c.users,
+              if(c.back, do: 1, else: 0),
+              c.fields
             ]
           end
         ]

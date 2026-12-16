@@ -49,17 +49,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   main port says "+n more". Interface cards lie outside the frame beside
   their ports. Events between parts of one artifact are purple arrows.
 
-- **Triggers, sources and effects beside a bean:** left of a bean in the
-  UML view the contracts that start its behaviours or that they read or
-  require ("Triggers & sources"), right of it their effects ("Effects"),
-  each once, by its shape and coloured by its category (data, control,
+- **Triggers, uses and effects beside a bean:** left of a bean in the
+  UML view the contracts that start its behaviours ("Triggers"), right of
+  it everything else they use or bring about ("Uses & effects"), each
+  once, by its shape and coloured by its category (data, control,
   configuration), with its technology, the number of behaviours that use
   it, and a line to a port of each behaviour: solid for what starts it,
   dashed for data and effects, dotted for what lies only deeper in its
   flow. A selected behaviour fades the contracts it does not use; a
   contract can be selected and, with a double click, visited. A bean box
   names the part it takes itself as `frame` and has `regions`; a
-  behaviour item has its `ports` as an eighth field.
+  behaviour item has its `ports` as an eighth field. A served operation
+  that carries messages shows them on the left: the request with its
+  fields, and right below it the response, whose line runs from the
+  behaviour back to it; fields are grey bars until they can be read (a
+  contract's `back` and `fields`).
 
 - **Data structures as class diagrams:** zooming in shows the data
   structure passed at a place as one flat class diagram (every class
