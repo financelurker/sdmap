@@ -91,8 +91,8 @@ defmodule SdmSpring.EventsTest do
 
   test "warns about a publishEvent whose event class is not known" do
     {c, _n} = analyze()
-    [warning] = for d <- c.diagnostics, d.code == :unresolved_event_type, do: d
-    assert warning.message =~ "OrderService#forward(Ljava/lang/Object;)V"
+    warnings = for d <- c.diagnostics, d.code == :unresolved_event_type, do: d.message
+    assert Enum.any?(warnings, &(&1 =~ "OrderService#forward(Ljava/lang/Object;)V"))
   end
 
   test "finds listeners with when they run" do
@@ -118,9 +118,10 @@ defmodule SdmSpring.EventsTest do
 
     for l <- expected, do: assert(l in listens, inspect(l))
 
-    refute Enum.any?(listens, fn {from, _, _} ->
-             from =~ "Lorg/springframework/context/ApplicationEvent;"
-           end)
+    bridge =
+      @n <> "ShippingListener#onApplicationEvent(Lorg/springframework/context/ApplicationEvent;)V"
+
+    refute Enum.any?(listens, fn {from, _, _} -> from == bridge end)
   end
 
   test "a listener of a super class listens on the channels of its published subclasses" do
@@ -152,6 +153,24 @@ defmodule SdmSpring.EventsTest do
     assert for({^payload, to, _} <- links(c, n, "listens"), do: to) == [
              channel(@o <> "OrderPlaced")
            ]
+  end
+
+  test "listeners that decide in code listen to the classes supportsEventType names" do
+    {c, n} = analyze()
+    listens = links(c, n, "listens")
+    on = "#onApplicationEvent(Lorg/springframework/context/ApplicationEvent;)V"
+
+    for listener <- ["AuditListener", "TypedListener"] do
+      assert {@n <> listener <> on, channel(@o <> "OrderShipped"),
+              %{"heuristic" => true, "synchronous" => true}} in listens
+    end
+
+    refute Enum.any?(listens, fn {from, _, _} -> from == @n <> "OpaqueListener" <> on end)
+
+    assert Enum.any?(
+             c.diagnostics,
+             &(&1.code == :unresolved_event_type and &1.message =~ "OpaqueListener")
+           )
   end
 
   test "gives event listeners the role listener" do

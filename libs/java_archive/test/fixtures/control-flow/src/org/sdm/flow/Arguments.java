@@ -37,4 +37,9 @@ public class Arguments {
     Object declared = named("y");
     sink.accept(declared);
   }
+
+  /** Class constants: the types a method names as X.class. */
+  public boolean supports(Class<?> type) {
+    return Owner.class.isAssignableFrom(type) || type == NotFound.class || type == int.class;
+  }
 }

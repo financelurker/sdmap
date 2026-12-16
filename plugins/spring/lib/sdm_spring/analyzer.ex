@@ -57,7 +57,8 @@ defmodule SdmSpring.Analyzer do
       event class that a method publishes (`publishEvent`, or the return
       value of an event listener) or listens to (`@EventListener`,
       `@TransactionalEventListener`, `@ApplicationModuleListener`,
-      `ApplicationListener`), in the namespace of the application
+      `ApplicationListener`, and heuristically `SmartApplicationListener` and
+      `GenericApplicationListener`), in the namespace of the application
       (`SdmSql.namespace/1`), with `publishes` links (`heuristic: true`
       where the class is a declared type, and the source `lines`) and
       `listens` links (`synchronous`, `phase`, `condition`); a listener
@@ -907,7 +908,8 @@ defmodule SdmSpring.Analyzer do
   # listener listens on the channel of its event class and of every
   # published event class below it.
   defp events(java, classes, read) do
-    listeners = Events.listeners(java, classes)
+    {deciding, undecided} = Events.deciding_listeners(java, classes, read)
+    listeners = Events.listeners(java, classes) ++ deciding
     {publishers, unresolved} = Events.publishers(java, classes, read)
 
     namespace =
@@ -943,17 +945,26 @@ defmodule SdmSpring.Analyzer do
           do: Link.new(type, m.id, elements[event].id, use_attributes(heuristic, lines))
 
     warnings =
-      for {m, line} <- unresolved do
-        at = if line, do: " (line #{line})", else: ""
+      for(m <- undecided, do: undecided_warning(java, m)) ++
+        for {m, line} <- unresolved do
+          at = if line, do: " (line #{line})", else: ""
 
-        Diagnostic.warning(
-          :unresolved_event_type,
-          "#{m.key}: publishes an event whose class is not known#{at}",
-          %{"source" => java.artifact.source, "item" => "artifact", "element" => m.id}
-        )
-      end
+          Diagnostic.warning(
+            :unresolved_event_type,
+            "#{m.key}: publishes an event whose class is not known#{at}",
+            %{"source" => java.artifact.source, "item" => "artifact", "element" => m.id}
+          )
+        end
 
     {elements |> Map.values() |> Enum.sort_by(& &1.key), listens ++ publishes, warnings}
+  end
+
+  defp undecided_warning(java, m) do
+    Diagnostic.warning(
+      :unresolved_event_type,
+      "#{m.key}: listens to events that supportsEventType decides in code, naming no event class",
+      %{"source" => java.artifact.source, "item" => "artifact", "element" => m.id}
+    )
   end
 
   defp event_channel(java, namespace, event) do
@@ -975,7 +986,8 @@ defmodule SdmSpring.Analyzer do
     compact(%{
       "synchronous" => if(listener.synchronous, do: true),
       "phase" => listener.phase,
-      "condition" => listener.condition
+      "condition" => listener.condition,
+      "heuristic" => if(listener.heuristic, do: true)
     })
   end
 
