@@ -777,6 +777,47 @@ defmodule SdmWebmap.UmlTest do
     assert a["attributes"] == %{"kind" => "class"}
   end
 
+  test "names the structures that estimates call similar, by element number" do
+    base = input()
+    [a, b, c] = for name <- ~w(A B C), do: Enum.find(base.elements, &(&1.name == name))
+
+    fields = fn first, second ->
+      %{"fields" => [%{"first" => first, "second" => second, "value" => 90}]}
+    end
+
+    estimate = fn x, y, value ->
+      [p, q] = Enum.sort([x, y], &(&1.id <= &2.id))
+      attrs = fields.(p.name |> String.downcase(), q.name |> String.downcase())
+      SdmSdk.Inference.new("similar", [x.id, y.id], value, "schema_matching", "rules 1", attrs)
+    end
+
+    inferences =
+      Enum.sort_by([estimate.(a, b, 83), estimate.(a, c, 91)], & &1.id)
+
+    files = files(%{base | inferences: inferences})
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+
+    elements =
+      for {"uml/" <> _, content} <- files,
+          {_, args} = call(content),
+          arg <- args,
+          is_map(arg),
+          {_n, e} <- Map.get(arg, "elements", %{}),
+          into: %{},
+          do: {e["name"], e}
+
+    # The highest value first, and the asked element's field first.
+    assert elements["A"]["similar"] == [
+             [number.(c), 91, [["a", "c", 90]]],
+             [number.(b), 83, [["a", "b", 90]]]
+           ]
+
+    assert elements["B"]["similar"] == [[number.(a), 83, [["b", "a", 90]]]]
+    refute Enum.any?(files(base), fn {_path, content} -> content =~ "\"similar\"" end)
+    assert files(%{base | inferences: inferences}) == files
+  end
+
   test "rendering twice gives the same bytes" do
     assert files(input()) == files(input())
   end

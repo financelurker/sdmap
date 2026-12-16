@@ -137,7 +137,7 @@ _sdm_complete() {
         *) return ;;
       esac
     done
-    mapfile -t COMPREPLY < <(compgen -W "find show links entries chain views" -- "$cur")
+    mapfile -t COMPREPLY < <(compgen -W "find show links entries chain views similar" -- "$cur")
   elif [ "$command" = map-server ]; then
     # The subcommand, once.
     for ((j = i + 1; j < COMP_CWORD; j++)); do

@@ -12,9 +12,18 @@ defmodule SdmCli.Query do
       sdm query entries [--type T]... [--technology T]... [--exported] [--limit N]
       sdm query chain ELEMENT [--depth N] [--limit N]
       sdm query views
+      sdm query similar ELEMENT [--limit N]
 
   and for all of them `[--format text|json] [--config FILE]`, and but for
-  `views` `[--view NAME]`.
+  `views` and `similar` `[--view NAME]`.
+
+  `similar` lists the data structures that hold the same data as ELEMENT
+  (a class, a table or a message): first those the facts of the map join
+  to it (`maps`, `copies` and `represents` links, marked `proven`), then
+  the estimates of the map's inferencers (`inferences` of kind `similar`,
+  see the `similarity` inferencer), the highest value first, shown as
+  `~ 0.83`. A value is how well the fields of the two structures match,
+  not a probability. It looks at the whole map, not a view.
 
   `views` lists the views of the map, the default first: their names,
   layers and abstractions.
@@ -44,7 +53,7 @@ defmodule SdmCli.Query do
   alias SdmSpec.CanonicalJson
 
   @format "sdm-query/1"
-  @commands ~w(find show links entries chain views)
+  @commands ~w(find show links entries chain views similar)
   @max_limit 1000
   @max_depth 5
   @max_chain_depth 20
@@ -106,10 +115,12 @@ defmodule SdmCli.Query do
   defp default_depth("chain"), do: @chain_depth
   defp default_depth(_command), do: 1
 
-  defp command([c, arg]) when c in ["find", "show", "links", "chain"], do: {:ok, c, arg}
+  @with_element ["find", "show", "links", "chain", "similar"]
+
+  defp command([c, arg]) when c in @with_element, do: {:ok, c, arg}
   defp command([c]) when c in ["entries", "views"], do: {:ok, c, nil}
 
-  defp command([c | _]) when c in ["find", "show", "links", "chain"],
+  defp command([c | _]) when c in @with_element,
     do: {:error, "query #{c} needs exactly one #{if c == "find", do: "TERM", else: "ELEMENT"}"}
 
   defp command([c | _]) when c in ["entries", "views"],
@@ -123,7 +134,8 @@ defmodule SdmCli.Query do
     "entries" => [:direction, :depth],
     "links" => [:technology, :exported],
     "chain" => [:type, :direction, :technology, :exported],
-    "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view]
+    "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view],
+    "similar" => [:type, :direction, :depth, :technology, :exported, :view]
   }
 
   defp allowed(command, opts) do
@@ -182,6 +194,14 @@ defmodule SdmCli.Query do
   returns the exit code.
   """
   @spec run(map(), [module()], (SdmSdk.Diagnostic.t() -> :ok)) :: non_neg_integer()
+  def run(%{command: "similar"} = query, plugins, _print) do
+    # The query index keeps no estimates: similar reads the map cache.
+    {code, out, err} = execute(query, direct(plugins))
+    IO.write(out)
+    IO.write(:stderr, err)
+    code
+  end
+
   def run(query, plugins, _print) do
     {code, out, err} =
       SdmCli.Store.answer(query.config, plugins, &execute(query, stored(&1)), fn ->
@@ -250,6 +270,8 @@ defmodule SdmCli.Query do
              links: built.links,
              owner: &Map.get(by_id, Map.get(shadows, &1, &1))
            },
+           inferencers: built.map["inferencers"],
+           inferences: built.inferences,
            stale: false,
            done: fn -> :ok end
          }}
@@ -329,6 +351,7 @@ defmodule SdmCli.Query do
   end
 
   defp respond(%{command: "views"}, found), do: {:ok, found.views, length(found.views)}
+  defp respond(%{command: "similar"} = q, found), do: similar(q, found)
   defp respond(q, found), do: answer(q, found.elements, found.links)
 
   defp answer(%{command: "find"} = q, elements, _links) do
@@ -363,6 +386,59 @@ defmodule SdmCli.Query do
            Query.chain(elements, links, q.arg, depth: q.depth, limit: q.limit),
          do: {:ok, page.items, page.total}
   end
+
+  # Links whose facts say that two structures hold the same data, and the
+  # types of data structures (a bean that represents a class is none).
+  @same_data ~w(maps copies represents)
+  @structures ~w(class dataset data_type)
+
+  # The structures that hold the same data as the element: the proven ones
+  # (by links, sorted by link type and the other element's id), then the
+  # estimated ones (the highest value first, then by inference id).
+  defp similar(q, found) do
+    elements = found.whole.elements
+
+    with {:ok, element} <- Query.resolve(elements, q.arg) do
+      by_id = Map.new(elements, &{&1.id, &1})
+
+      proven =
+        for link <- found.whole.links,
+            link.type in @same_data,
+            other = partner(link.from, link.to, element.id),
+            other != nil,
+            other_element = by_id[other],
+            other_element != nil and other_element.type in @structures do
+          %{element: other_element, proven: link.type, inference: nil}
+        end
+        |> Enum.uniq_by(&{&1.proven, &1.element.id})
+        |> Enum.sort_by(&{&1.proven, &1.element.id})
+
+      estimated =
+        for i <- Map.get(found, :inferences, []),
+            i.kind == "similar",
+            element.id in i.elements,
+            [other] = i.elements -- [element.id],
+            Map.has_key?(by_id, other) do
+          %{element: by_id[other], proven: nil, inference: i, swap: other == hd(i.elements)}
+        end
+        |> Enum.sort_by(&{-&1.inference.value, &1.inference.id})
+
+      all = proven ++ estimated
+      {:ok, Enum.take(all, q.limit), length(all), no_inferencers_note(found)}
+    end
+  end
+
+  defp partner(id, other, id), do: other
+  defp partner(other, id, id), do: other
+  defp partner(_from, _to, _id), do: nil
+
+  defp no_inferencers_note(%{inferencers: [_ | _]}), do: []
+
+  defp no_inferencers_note(_found),
+    do:
+      "note: the map has no estimates; list the similarity inferencer in the " <>
+        ~s|configuration ("inferencers": [{"type": "similarity"}]) to estimate | <>
+        "similar structures [no_inferencers]\n"
 
   # The note when entries fall back to the Java API (see
   # SdmCore.Query.entries/5).
@@ -403,7 +479,7 @@ defmodule SdmCli.Query do
 
   defp query_json(q) do
     base =
-      if q.command == "views",
+      if q.command in ["views", "similar"],
         do: %{"command" => q.command},
         else: %{"command" => q.command, "view" => q.view}
 
@@ -428,6 +504,9 @@ defmodule SdmCli.Query do
 
         "views" ->
           %{}
+
+        "similar" ->
+          %{"element" => q.arg, "limit" => q.limit}
 
         "links" ->
           %{
@@ -483,6 +562,21 @@ defmodule SdmCli.Query do
       "element" => Element.to_json(entry.element),
       "methods" => Enum.map(entry.methods, &summary/1)
     }
+
+  defp result_json("similar", %{inference: nil} = s),
+    do: %{"element" => Element.to_json(s.element), "estimate" => false, "proven" => s.proven}
+
+  defp result_json("similar", %{inference: i} = s) do
+    %{
+      "element" => Element.to_json(s.element),
+      "estimate" => true,
+      "inference" => i.id,
+      "value" => i.value,
+      "method" => i.method,
+      "model" => i.model,
+      "attributes" => i.attributes
+    }
+  end
 
   # The fields of a step of the chain in a view with abstractions.
   defp abstract_json(%{shown: shown} = step) do
@@ -571,6 +665,30 @@ defmodule SdmCli.Query do
   defp result_text("entries", entry) do
     element_line(entry.element) <> "\t" <> Enum.map_join(entry.methods, ", ", &text(&1.key))
   end
+
+  defp result_text("similar", %{inference: nil} = s),
+    do: "proven\t#{s.proven}\t" <> element_line(s.element)
+
+  defp result_text("similar", %{inference: i} = s),
+    do: "#{approx(i.value)}\t#{i.method}\t" <> element_line(s.element) <> field_pairs(s)
+
+  # A value of 0..100 as it is shown: `~ 0.83`, never as a percentage, so
+  # that it does not read as a probability.
+  defp approx(100), do: "~ 1.00"
+  defp approx(value), do: "~ 0." <> String.pad_leading(Integer.to_string(value), 2, "0")
+
+  # The field pairs, the asked element's field first.
+  defp field_pairs(%{inference: %{attributes: %{"fields" => [_ | _] = fields}}, swap: swap}) do
+    pairs =
+      for f <- fields do
+        {mine, theirs} = if swap, do: {f["second"], f["first"]}, else: {f["first"], f["second"]}
+        text("#{mine}=#{theirs}")
+      end
+
+    "\tfields " <> Enum.join(pairs, ", ")
+  end
+
+  defp field_pairs(_similar), do: ""
 
   # A method offering a contract is shown as its bean, and named; a use of
   # a contract says when and after what it happens, and how the chain ends.

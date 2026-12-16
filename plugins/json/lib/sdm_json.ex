@@ -7,7 +7,9 @@ defmodule SdmJson do
   form of the specification's map schema (`map.schema.json`): the
   specification version, the map's name, its sources with their
   acquisition mode and snapshot, its analyzers with their version and
-  status, and its elements and links.
+  status, and its elements and links; and, if the configuration lists
+  inferencers, the inferencers with their version and status and the
+  estimates (`inferences`), apart from the facts.
 
   The document is canonical JSON (`SdmSpec.CanonicalJson`): object members
   sorted, no insignificant white space, followed by a line feed. Elements
@@ -19,7 +21,7 @@ defmodule SdmJson do
 
   @behaviour SdmSdk.Output
 
-  alias SdmSdk.{Element, Link}
+  alias SdmSdk.{Element, Inference, Link}
 
   @impl true
   def type, do: "json"
@@ -43,6 +45,24 @@ defmodule SdmJson do
   @doc "The map document of an output's input, as JSON values."
   @spec document(SdmSdk.Output.Input.t()) :: map()
   def document(input) do
+    input |> facts() |> Map.merge(estimates(input))
+  end
+
+  defp estimates(%{inferencers: nil}), do: %{}
+
+  defp estimates(input) do
+    %{
+      "inferencers" =>
+        input.inferencers
+        |> Enum.sort_by(& &1.type)
+        |> Enum.map(
+          &%{"type" => &1.type, "version" => &1.version, "status" => to_string(&1.status)}
+        ),
+      "inferences" => input.inferences |> Enum.sort_by(& &1.id) |> Enum.map(&Inference.to_json/1)
+    }
+  end
+
+  defp facts(input) do
     %{
       "spec_version" => SdmSpec.version(),
       "name" => input.name,

@@ -845,6 +845,12 @@ defmodule SdmCore.Build do
         end,
       elements: built.elements,
       links: built.links,
+      inferencers:
+        if map["inferencers"] do
+          for i <- map["inferencers"] do
+            %{type: i["type"], version: i["version"], status: status(i["status"])}
+          end
+        end,
       inferences: built.inferences,
       views: views(config.views, built.elements, built.links)
     }

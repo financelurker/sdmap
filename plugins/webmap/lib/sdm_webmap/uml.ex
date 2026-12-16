@@ -72,6 +72,7 @@ defmodule SdmWebmap.Uml do
         view: v.name,
         base: Map.new(bases)[v.name],
         cross: cross(v.name, views, shown_in, represents, by_id),
+        similar: similar(input.inferences),
         full: {input.elements, input.links}
       }
 
@@ -118,6 +119,23 @@ defmodule SdmWebmap.Uml do
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {id, refs} -> {id, refs |> Enum.uniq() |> Enum.take(20)} end)
+  end
+
+  # For each element that an inference of kind `similar` names: the other
+  # element, the value and the field pairs, this element's field first, as
+  # [other id, value, [[field, other field, value], ...]], the highest value
+  # first, then by inference id.
+  defp similar(inferences) do
+    for %{kind: "similar", elements: [a, b]} = i <- inferences,
+        {id, other, mine, theirs} <- [{a, b, "first", "second"}, {b, a, "second", "first"}] do
+      pairs =
+        for f <- Map.get(i.attributes, "fields", []),
+            do: [f[mine], f[theirs], f["value"]]
+
+      {id, {-i.value, i.id}, [other, i.value, pairs]}
+    end
+    |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
+    |> Map.new(fn {id, list} -> {id, list |> Enum.sort() |> Enum.map(&elem(&1, 1))} end)
   end
 
   # Each element that is represented, paired with every representer above
@@ -199,6 +217,7 @@ defmodule SdmWebmap.Uml do
         ),
       entries: entries(full_elements, full_links, numbers, beans),
       cross: others.cross,
+      similar: others.similar,
       flow_boxes: MapSet.new(),
       builders: builders,
       structures: structures
@@ -837,6 +856,20 @@ defmodule SdmWebmap.Uml do
   end
 
   # What the element represents, or is represented by, in another view.
+  # The structures that an estimate names similar to this one and that the
+  # view shows, by element number: [number, value, field pairs].
+  defp with_similar(json, similar, numbers) do
+    case for(
+           [other, value, pairs] <- similar,
+           n = numbers[other],
+           n != nil,
+           do: [n, value, pairs]
+         ) do
+      [] -> json
+      shown -> Map.put(json, "similar", shown)
+    end
+  end
+
   defp with_cross(json, []), do: json
   defp with_cross(json, refs), do: Map.put(json, "elsewhere", refs)
 
@@ -1165,6 +1198,7 @@ defmodule SdmWebmap.Uml do
     |> with_signature(e, ctx.structures)
     |> with_entries(Map.get(ctx.entries, id, []))
     |> with_cross(Map.get(ctx.cross, id, []))
+    |> with_similar(Map.get(ctx.similar, id, []), ctx.numbers)
   end
 
   # For each class or data type that the structure of a method or of a

@@ -1,0 +1,68 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Similarity of data structures (`sdm_similarity`)
+
+Inferencer `similarity`: estimates which data structures of a map hold the
+same data, also across technologies: Java data classes and records,
+database tables and Protocol Buffers messages. It runs only if the
+configuration lists it:
+
+```json
+"inferencers": [{"type": "similarity"}]
+```
+
+It has no options.
+
+## What it estimates
+
+Its results are **estimates**, not facts. They go into the map's
+`inferences` (see the specification's
+[data model](../../spec/docs/data-model.md#inferences)), apart from the
+elements and links, and outputs show them as estimates.
+
+For each pair of structures whose value is at least 50 (shown as
+`~ 0.50`), it writes an inference of kind `similar` with method
+`schema_matching`, the model `rules 1, dictionary 1`, and the attributes
+
+- `fields`: the field pairs, each with `first` (the field of the first
+  element, by id), `second` and its `value`
+- `signals`: what the value comes from, `fields` (the share of the fields
+  that the pairs cover) and `name` (the overlap of the structure names)
+
+The value says how well the fields of the two structures match. It is not
+a probability.
+
+Pairs that facts already join (`maps`, `copies` or `represents` links,
+such as a JPA entity and its table) get no estimate.
+
+## How
+
+Classical schema matching, without training and without any model file:
+
+1. **Structures:** classes and records that look like data (instance
+   fields, mostly accessors, no Spring stereotype, not generated code),
+   tables with their columns, and Protocol Buffers messages.
+2. **Names:** split into tokens (`customerId` → `customer`, `id`), lower
+   case, singular, with a small English and German synonym dictionary. A
+   field drops the structure's own name as a prefix (`customer_name` in
+   `customers` → `name`), and the structure name drops role words such as
+   `dto`, `entity` or `request`.
+3. **Fields:** each pair of fields gets a score from its name tokens
+   (weighted by how rare a token is in the map, and Jaro-Winkler for
+   spelling) and from its type (a Java `long`, an SQL `bigint` and a
+   protobuf `int64` are all integers).
+4. **Assignment:** the best one-to-one pairing of the fields (Hungarian
+   method on integer scores).
+5. **Value:** 80% from how many of the fields the pairs cover, 20% from
+   the overlap of the structure names; at least two field pairs.
+
+Not every pair is compared: candidates share a field or name token, and
+each structure keeps at most 25 of them. The result is the same for the
+same map, whatever the order of its elements.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

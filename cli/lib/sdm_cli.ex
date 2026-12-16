@@ -48,7 +48,8 @@ defmodule SdmCli do
   `jpa` (`SdmJpa`), `grpc_java` (`SdmGrpcJava`), `grpc_spring`
   (`SdmGrpcSpring`), `lognet_grpc` (`SdmLognetGrpc`),
   connector and analyzer
-  `sdm_map` (`SdmMap`) and outputs `webmap`
+  `sdm_map` (`SdmMap`), inferencer `similarity` (`SdmSimilarity`, runs
+  only if the configuration lists it) and outputs `webmap`
   (`SdmWebmap`), `mermaid` (`SdmMermaid`) and `json` (`SdmJson`).
   """
 
@@ -77,7 +78,8 @@ defmodule SdmCli do
         SdmJpa.plugins() ++
         SdmGrpcJava.plugins() ++
         SdmGrpcSpring.plugins() ++
-        SdmLognetGrpc.plugins() ++ SdmMap.plugins() ++ [SdmWebmap, SdmMermaid, SdmJson]
+        SdmLognetGrpc.plugins() ++
+        SdmMap.plugins() ++ [SdmSimilarity, SdmWebmap, SdmMermaid, SdmJson]
 
   @doc "Entry point of the escript."
   @spec main([String.t()]) :: no_return()
@@ -148,6 +150,8 @@ defmodule SdmCli do
     case help_request(args) do
       nil ->
         case parse(args) do
+          # The map server keeps no estimates: similar runs in the client.
+          {:ok, {"query", %{command: "similar"}}} -> :unsupported
           {:ok, {"query", query}} -> {:query, query}
           {:ok, {"diagram", kind, entry}, opts} -> {:diagram, kind, entry, opts}
           _ -> :unsupported

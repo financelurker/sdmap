@@ -84,6 +84,31 @@ options, add it to `analyzers`:
 "analyzers": [{"type": "spring", "enabled": false}]
 ```
 
+## Estimates
+
+Inferencers estimate, after the analyzers, what the sources do not say for
+certain. They run only if `inferencers` lists them. `similarity` finds data
+structures that hold the same data: Java data classes, database tables and
+protobuf messages, also across technologies, by the names and types of
+their fields:
+
+```json
+"inferencers": [{"type": "similarity"}]
+```
+
+Its estimates go into the map apart from the facts, as `inferences`. Each
+has a value from 0 to 100, shown as `~ 0.83`: how well the fields of the
+two structures match, not a probability. Pairs that facts already join
+(such as a JPA entity and its table) get no estimate. The web map lists
+both in the panel of a class, a table or a message; so does
+`sdm query similar`:
+
+```sh
+sdm query similar org.example.Customer
+```
+
+See [`plugins/similarity`](../plugins/similarity/).
+
 ## Bundled modules
 
 If your product bundles modules that are SDM projects of their own, name
@@ -113,6 +138,7 @@ sdm query entries
 sdm query entries --technology java
 sdm query find Owner
 sdm query links "GET /owners/{id}" --direction in --depth 2
+sdm query similar Owner
 ```
 
 `entries` lists what the map exposes: HTTP endpoints, channels, jobs. The

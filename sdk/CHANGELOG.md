@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Output.Input` has `inferencers`: the map's inferencers with
+  version and status, or `nil` if the configuration lists none, so that an
+  output can tell a map without estimates from one where none were found.
+
 - `SdmSdk.Inferencer`, the behaviour of plugins that estimate, after the
   analyzers, what the sources do not say for certain, and
   `SdmSdk.Inference`, an estimate with its kind, elements, value (0 to

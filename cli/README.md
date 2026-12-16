@@ -54,7 +54,7 @@ Build the map
   clean        Remove the outputs, the map cache and the snapshot
 
 Use the map
-  query        Query the built map: find, show, links, entries, chain, views
+  query        Query the built map: find, links, chain, similar and more
   diagram      Print Mermaid sequence diagrams and data structures
   map-server   Keep the map in memory, so that query and diagram answer at once
 
@@ -174,6 +174,19 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   serves. `--view code` keeps the chain of every call.
 - `views`: the views of the map, the default first, one per line with its
   layers and abstractions (`none` if it has none). It takes no `--view`.
+- `similar ELEMENT`: the data structures (classes, tables, messages) that
+  hold the same data as `ELEMENT`. First those that facts of the map join
+  to it (`maps`, `copies` and `represents` links), as `proven` with the
+  link type; then the estimates of the map's inferencers (`inferences` of
+  kind `similar`, see [`similarity`](../plugins/similarity/)), the highest
+  value first, as `~ 0.83` with the method and the field pairs
+  (`fields id=customerId, email=email`, the field of `ELEMENT` first). The
+  value says how well the fields match; it is not a probability. JSON
+  results have `"estimate": false` and `"proven"`, or `"estimate": true`
+  with `"value"` (0 to 100), `"method"`, `"model"` and `"attributes"`. It
+  looks at the whole map and takes no `--view`; a map built without
+  inferencers has no estimates, and standard error says so
+  (`[no_inferencers]`). The map server leaves it to the client.
 
 `--view NAME` picks the view of the map a query sees, as in the web map:
 the configuration's `views`, or without them `augmented` (all
@@ -288,8 +301,8 @@ sdm map-server status     # state, map, memory, requests; exit code 3 if it does
 sdm map-server stop       # also: restart
 ```
 
-While it runs, `query` and `diagram sequence` for the same `sdm.json` go
-to the server; the answers are the same bytes as without it. Without a
+While it runs, `query` (but for `query similar`) and `diagram sequence`
+for the same `sdm.json` go to the server; the answers are the same bytes as without it. Without a
 server, with `--no-cache` or `--verbose`, or for another configuration,
 the command runs as before. The server reads the map only from the cache.
 If it finds the query index damaged while answering, the command answers
@@ -394,6 +407,7 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 | Analyzer | `lognet_grpc` | [`sdm_lognet_grpc`](../plugins/lognet_grpc/) |
 | Connector | `sdm_map` | [`sdm_map`](../plugins/sdm_map/) |
 | Analyzer | `sdm_map` | [`sdm_map`](../plugins/sdm_map/) |
+| Inferencer | `similarity` | [`sdm_similarity`](../plugins/similarity/) |
 | Output | `webmap` | [`sdm_webmap`](../plugins/webmap/) |
 | Output | `mermaid` | [`sdm_mermaid`](../plugins/mermaid/) |
 | Output | `json` | [`sdm_json`](../plugins/json/) |

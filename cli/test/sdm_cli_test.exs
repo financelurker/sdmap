@@ -429,6 +429,61 @@ defmodule SdmCliTest do
     assert diagrams.() == from_index
   end
 
+  @shop Path.expand("../../plugins/jar/test/fixtures/shop-app/shop-app.jar", __DIR__)
+
+  test "query similar lists proven structures, then estimated ones", %{tmp_dir: dir} do
+    File.cp!(@shop, Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config = Path.join(dir, "sdm.json")
+
+    plain =
+      project_config("Shop", [source], [
+        %{"type" => "jar"},
+        %{"type" => "jpa"},
+        %{"type" => "flyway"}
+      ])
+
+    File.write!(config, JSON.encode!(Map.put(plain, "inferencers", [%{"type" => "similarity"}])))
+    {0, _, _} = run(["run", "--config", config])
+    args = ["--config", config]
+
+    assert {0, out, ""} = run(["query", "similar", "PurchaseOrder" | args])
+
+    assert [proven, first, second] = String.split(out, "\n", trim: true)
+    assert proven =~ ~r/^proven\tmaps\tdataset\t.*shop\.orders\t/
+
+    assert first =~
+             ~r/^~ 0\.60\tschema_matching\tdataset\t.*shop\.order_audit\t.*\tfields id=id, note=note$/
+
+    assert second =~ ~r/^~ 0\.52\tschema_matching\tclass\t.*OrderAudit\t/
+
+    assert {0, json, ""} = run(["query", "similar", "PurchaseOrder", "--format", "json" | args])
+    doc = JSON.decode!(json)
+    assert doc["query"] == %{"command" => "similar", "element" => "PurchaseOrder", "limit" => 50}
+    assert [%{"estimate" => false, "proven" => "maps"}, estimate, _] = doc["results"]
+    assert %{"estimate" => true, "value" => 60, "method" => "schema_matching"} = estimate
+    assert {0, ^json, ""} = run(["query", "similar", "PurchaseOrder", "--format", "json" | args])
+
+    assert {0, cut, ""} = run(["query", "similar", "PurchaseOrder", "--limit", "1" | args])
+    assert cut =~ "# 3 results, showing 1"
+    assert {2, _, err} = run(["query", "similar", "PurchaseOrder", "--view", "code" | args])
+    assert err =~ "query similar has no option --view"
+
+    # Without inferencers, only the proven ones, and a note how to get estimates.
+    File.write!(config, JSON.encode!(plain))
+    {0, _, _} = run(["build", "--config", config])
+    assert {0, out, err} = run(["query", "similar", "PurchaseOrder" | args])
+    assert [_proven] = String.split(out, "\n", trim: true)
+    assert err =~ "[no_inferencers]"
+  end
+
   @grpc_fixtures Path.expand("../../plugins/jar/test/fixtures", __DIR__)
 
   test "query chain goes from gRPC clients of each framework to the service they call", %{
