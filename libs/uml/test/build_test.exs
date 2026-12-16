@@ -694,6 +694,74 @@ defmodule SdmUml.BuildTest do
       assert hd(list_b.uses).element == endpoint.id
     end
 
+    test "name the contracts they use short, and a channel on several brokers once", ctx do
+      %{owners: owners} = ctx.ids
+      [list, find_m] = for n <- ["list()", "find()"], do: Enum.find(ctx.elements, &(&1.name == n))
+
+      channel = fn technology, namespace, address, member ->
+        element("channel", "#{technology} #{namespace} #{address}",
+          parent: owners.parent,
+          name: technology <> " " <> address,
+          attributes: %{
+            "contract" => %{"technology" => technology, "namespace" => namespace},
+            technology => member
+          }
+        )
+      end
+
+      local = channel.("kafka", "local:9092", "orders", %{"topic" => "orders"})
+      prod = channel.("kafka", "prod:9092", "orders", %{"topic" => "orders"})
+
+      event =
+        channel.("spring_event", "g:a", "p.Owners$Archived", %{"class" => "p.Owners$Archived"})
+
+      env =
+        element("config_source", "env - HOME",
+          parent: owners.parent,
+          name: "env HOME",
+          attributes: %{"contract" => %{"technology" => "env"}}
+        )
+
+      grpc =
+        element("operation", "grpc - g.v1.Greeter/SayHello",
+          parent: owners.parent,
+          name: "g.v1.Greeter/SayHello",
+          attributes: %{"contract" => %{"technology" => "grpc"}}
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [local, prod, event, env, grpc]
+
+      links =
+        ctx.links ++
+          [
+            Link.new("publishes", list.id, local.id),
+            Link.new("publishes", list.id, prod.id),
+            Link.new("publishes", list.id, event.id),
+            Link.new("requires", list.id, env.id),
+            Link.new("requests", find_m.id, grpc.id),
+            Link.new("listens", find_m.id, prod.id)
+          ]
+
+      node = bean_node(elements, links, {elements, links})
+      [find_b, list_b] = node.behaviours
+      first = Enum.min([local.id, prod.id])
+
+      assert Enum.map(list_b.uses, &{&1.side, &1.name}) == [
+               {:in, "GET /owners"},
+               {:in, "HOME"},
+               {:out, "Owners.Archived"},
+               {:out, "orders"}
+             ]
+
+      assert Enum.map(find_b.uses, &{&1.side, &1.name, &1.element}) == [
+               {:in, "orders", first},
+               {:out, "Greeter/SayHello", grpc.id}
+             ]
+
+      assert Enum.find(list_b.uses, &(&1.name == "orders")).element == first
+      assert ["GET /owners", "«kafka» orders"] = Enum.map(node.contracts, & &1.name)
+    end
+
     test "carry their levels down a chain of representers", ctx do
       [root] = Build.build(ctx.elements, ctx.links, {ctx.elements, ctx.links})
       service = root |> all_nodes_of() |> Enum.find(&(&1.element == ctx.ids.service.id))
@@ -752,7 +820,7 @@ defmodule SdmUml.BuildTest do
       assert names == ["HTTP API", "gRPC API"]
 
       grpc_api = Enum.find(root.children, &(&1.name == "gRPC API"))
-      assert [%{name: "g.Greeter/SayHello"}] = grpc_api.operations
+      assert [%{name: "Greeter/SayHello"}] = grpc_api.operations
       refute Enum.any?(find(root, "HTTP API").operations, &(&1.element == grpc_op.id))
     end
 
@@ -858,7 +926,16 @@ defmodule SdmUml.BuildTest do
                 "type" => "int32",
                 "label" => "map",
                 "key_type" => "string"
-              }
+              },
+              %{"name" => "status", "number" => 4, "type" => "p.Status"},
+              %{
+                "name" => "by",
+                "number" => 5,
+                "type" => "p.Status",
+                "label" => "map",
+                "key_type" => "string"
+              },
+              %{"name" => "at", "number" => 6, "type" => "google.protobuf.Timestamp"}
             ]
           }
         }
@@ -885,10 +962,60 @@ defmodule SdmUml.BuildTest do
     assert for(m <- req.attributes, do: {m.name, m.type, m.properties}) == [
              {"id", "string", ["= 1"]},
              {"tags", "repeated string", ["= 2"]},
-             {"counts", "map<string, int32>", ["= 3"]}
+             {"counts", "map<string, int32>", ["= 3"]},
+             {"status", "Status", ["= 4"]},
+             {"by", "map<string, Status>", ["= 5"]},
+             {"at", "google.protobuf.Timestamp", ["= 6"]}
            ]
 
     assert [%{name: "OPEN", properties: ["= 0"]}] = st.attributes
+  end
+
+  test "an operation the artifact only requests is in Other by its short name" do
+    a = element("artifact", "a.jar")
+
+    op =
+      element("operation", "grpc - shop.v1.Orders/Place",
+        parent: a.id,
+        name: "shop.v1.Orders/Place",
+        attributes: %{"contract" => %{"technology" => "grpc"}}
+      )
+
+    [root] = Build.build([a, op], [])
+    assert names(find(root, "Other").children) == ["Orders/Place"]
+  end
+
+  test "a field type keeps its full name if two types share its short name" do
+    a = element("artifact", "a.jar")
+
+    type = fn full, fields ->
+      element("data_type", "grpc " <> full,
+        parent: a.id,
+        name: full |> String.split(".") |> List.last(),
+        layers: ["grpc"],
+        attributes: %{"grpc" => %{"kind" => "message", "fields" => fields}}
+      )
+    end
+
+    holder =
+      type.("p.Holder", [
+        %{"name" => "a", "type" => "a.v1.Status"},
+        %{"name" => "b", "type" => "b.v1.Status"},
+        %{"name" => "c", "type" => "p.Line"}
+      ])
+
+    elements = [
+      a,
+      holder,
+      type.("a.v1.Status", []),
+      type.("b.v1.Status", []),
+      type.("p.Line", [])
+    ]
+
+    [root] = Build.build(elements, [])
+    held = root |> find("gRPC messages") |> find("Holder")
+
+    assert Enum.map(held.attributes, & &1.type) == ["a.v1.Status", "b.v1.Status", "Line"]
   end
 
   test "data types are packed by the file that defines them, then by name" do

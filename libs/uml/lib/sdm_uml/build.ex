@@ -197,7 +197,7 @@ defmodule SdmUml.Build do
       id: element.id,
       element: element.id,
       kind: :artifact,
-      name: element.name,
+      name: contract_name(element),
       layers: element.layers
     }
   end
@@ -231,10 +231,21 @@ defmodule SdmUml.Build do
       name: Map.get(@api_names, technology, technology <> " API"),
       stereotypes: ["interface"],
       port: :provided,
-      operations:
-        for(e <- Enum.sort_by(ops, &{&1.name, &1.key}), do: %Member{element: e.id, name: e.name}),
+      operations: short_members(Enum.sort_by(ops, &{&1.name, &1.key})),
       layers: layers_of(ops)
     }
+  end
+
+  # Operations by their short names (see `contract_name/1`): `Greeter/Chat`
+  # for `sdm.greeter.v1.Greeter/Chat`, unless two of them would then share
+  # a name: those keep their full names.
+  defp short_members(ops) do
+    counts = Enum.frequencies_by(ops, &contract_name/1)
+
+    for e <- ops do
+      short = contract_name(e)
+      %Member{element: e.id, name: if(counts[short] == 1, do: short, else: e.name)}
+    end
   end
 
   defp api(base, endpoints) do
@@ -405,9 +416,50 @@ defmodule SdmUml.Build do
         )
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
         |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end),
-      callees: callees(elements, links)
+      callees: callees(elements, links),
+      same: same_channels(elements)
     }
   end
+
+  # The same channel in several namespaces (such as a topic on a broker
+  # per profile) is shown once, as the first of them by id: for each of the
+  # others, that one.
+  defp same_channels(elements) do
+    elements
+    |> Enum.filter(&(&1.type == "channel"))
+    |> Enum.group_by(&{event_technology(&1), event_name(&1)})
+    |> Enum.flat_map(fn {_, list} ->
+      [first | rest] = Enum.sort_by(list, & &1.id)
+      for e <- rest, do: {e.id, first.id}
+    end)
+    |> Map.new()
+  end
+
+  # The name of a contract without what its technology or package already
+  # says, as diagrams show it: a channel by its event class or address
+  # (`OrderPlaced`, `orders`), a configuration source without its
+  # technology (`DB_HOST`), a gRPC method without its package
+  # (`Greeter/Chat`); others by their names. Full names are in the map.
+  defp contract_name(%{type: "channel"} = c), do: event_name(c)
+  defp contract_name(%{type: "config_source"} = c), do: source_name(c)
+
+  defp contract_name(%{type: "operation", name: name} = c) do
+    with "grpc" <- get_in(c.attributes, ["contract", "technology"]),
+         [qualified, method] <- String.split(name, "/", parts: 2) do
+      simple_name(qualified) <> "/" <> method
+    else
+      _ -> name
+    end
+  end
+
+  defp contract_name(c), do: c.name
+
+  # A contract's name with its technology as a stereotype where the short
+  # name leaves it out: «kafka» orders.
+  defp contract_label(%{type: type} = c) when type in ["channel", "config_source"],
+    do: "«" <> String.replace(event_technology(c), "_", " ") <> "» " <> contract_name(c)
+
+  defp contract_label(c), do: contract_name(c)
 
   # A representing element (such as a Spring bean) as a node: its name,
   # and, with the full map, the contracts and public operations of the
@@ -430,10 +482,11 @@ defmodule SdmUml.Build do
         contracts =
           realizing
           |> Enum.flat_map(&full.offered[&1.id])
+          |> Enum.map(&Map.get(full.same, &1, &1))
           |> Enum.uniq()
           |> Enum.map(&full.by_id[&1])
-          |> Enum.sort_by(&{&1.name, &1.id})
-          |> Enum.map(&%Member{element: &1.id, name: &1.name})
+          |> Enum.sort_by(&{contract_name(&1), &1.id})
+          |> Enum.map(&%Member{element: &1.id, name: contract_label(&1)})
 
         realizing_ids = MapSet.new(realizing, & &1.id)
 
@@ -496,7 +549,9 @@ defmodule SdmUml.Build do
 
     Enum.map(own, &{&1, false})
     |> Enum.concat(Enum.map(deep, &{&1, true}))
-    |> Enum.map(fn {{type, contract}, deep?} -> use_of(type, full.by_id[contract], deep?) end)
+    |> Enum.map(fn {{type, contract}, deep?} ->
+      use_of(type, full.by_id[Map.get(full.same, contract, contract)], deep?)
+    end)
     |> Enum.uniq_by(&{&1.side, &1.element})
     |> Enum.sort_by(&{&1.side, &1.name, &1.element})
   end
@@ -520,7 +575,7 @@ defmodule SdmUml.Build do
 
     %SdmUml.Use{
       element: contract.id,
-      name: contract.name,
+      name: contract_name(contract),
       side: if(type in @effect_links, do: :out, else: :in),
       technology: if(is_binary(technology), do: technology),
       shape: use_shape(contract.type, technology),
@@ -1252,9 +1307,11 @@ defmodule SdmUml.Build do
     |> Enum.group_by(&technology/1)
     |> Enum.sort()
     |> Enum.map(fn {technology, list} ->
+      short_names = short_type_names(list)
+
       nodes =
         for t <- Enum.sort_by(list, &{defined_in(&1, technology), &1.name, &1.key}),
-            do: data_type_node(t, technology)
+            do: data_type_node(t, technology, short_names)
 
       group(
         base <> "/data_types/" <> technology,
@@ -1277,12 +1334,22 @@ defmodule SdmUml.Build do
     Enum.find(t.layers, &is_map(t.attributes[&1])) || "data"
   end
 
-  defp data_type_node(t, technology) do
+  # The short name of each type by its full name: the name the diagram
+  # shows for it (`Order.Line` for `shop.v1.Order.Line`), unless two types
+  # share that name.
+  defp short_type_names(types) do
+    named = for t <- types, do: {t.key |> String.split(" ", parts: 2) |> List.last(), t.name}
+    counts = named |> Enum.uniq() |> Enum.frequencies_by(&elem(&1, 1))
+    for {full, name} <- named, counts[name] == 1, into: %{}, do: {full, name}
+  end
+
+  defp data_type_node(t, technology, short_names) do
     described = Map.get(t.attributes, technology, %{})
+    short = &short_type(&1, short_names)
 
     fields =
       for f <- List.wrap(described["fields"]), is_map(f) do
-        %Member{name: f["name"], type: field_type(f), properties: number(f)}
+        %Member{name: f["name"], type: field_type(f, short), properties: number(f)}
       end
 
     values =
@@ -1301,10 +1368,23 @@ defmodule SdmUml.Build do
     }
   end
 
-  defp field_type(%{"label" => "map", "key_type" => k, "type" => v}), do: "map<#{k}, #{v}>"
-  defp field_type(%{"label" => "repeated", "type" => type}), do: "repeated " <> to_string(type)
-  defp field_type(%{"type" => type}) when is_binary(type), do: type
-  defp field_type(_), do: nil
+  defp field_type(%{"label" => "map", "key_type" => k, "type" => v}, short)
+       when is_binary(k) and is_binary(v),
+       do: "map<#{short.(k)}, #{short.(v)}>"
+
+  defp field_type(%{"label" => "repeated", "type" => type}, short) when is_binary(type),
+    do: "repeated " <> short.(type)
+
+  defp field_type(%{"type" => type}, short) when is_binary(type), do: short.(type)
+  defp field_type(_, _short), do: nil
+
+  # A field's type by its short name (`OrderStatus` for
+  # `shop.orders.v1.OrderStatus`); a type that is not in the map (such as
+  # `google.protobuf.Timestamp`), or whose short name two types share,
+  # keeps its full name. Scalars (`string`) have no package.
+  defp short_type(type, short_names), do: Map.get(short_names, type, type)
+
+  defp simple_name(qualified), do: qualified |> String.split(".") |> List.last()
 
   defp number(%{"number" => n}) when is_integer(n), do: ["= #{n}"]
   defp number(_), do: []
