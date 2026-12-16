@@ -52,6 +52,10 @@ defmodule SdmUml.Layout do
   @label_columns 32
   @gap 60
   @margin 2 * @gap
+  # Between the boxes of a packed diagram and around them (see
+  # `SdmUml.Node`): no edges or labels need room there.
+  @packed_gap 40
+  @packed_margin 60
   @layer_gap 4 * @line_height
   @port_stub 48
   @port_radius 16
@@ -236,7 +240,7 @@ defmodule SdmUml.Layout do
   end
 
   defp box(%Node{} = node) do
-    d = inner_diagram(node.children, node.edges)
+    d = inner_diagram(node.children, node.edges, node.packed)
     inner_w = ceil_div(d.w, @scale)
     inner_h = ceil_div(d.h, @scale)
     header = header(node)
@@ -287,7 +291,7 @@ defmodule SdmUml.Layout do
       box
       | levels:
           for level <- levels do
-            d = inner_diagram(level.children, level.edges)
+            d = inner_diagram(level.children, level.edges, false)
             scale = Enum.max([@scale, ceil_div(d.w, avail_w), ceil_div(d.h, avail_h)])
 
             %{
@@ -310,19 +314,29 @@ defmodule SdmUml.Layout do
   end
 
   # The diagram of laid-out children and the edges between them, in its
-  # own units, with a margin all around.
-  defp inner_diagram(nodes, edges) do
+  # own units, with a margin all around. A packed diagram (see
+  # `SdmUml.Node`) has smaller gaps and margin: no edge runs between its
+  # boxes.
+  defp inner_diagram(nodes, edges, packed) do
     children = Enum.map(nodes, &box/1)
+
+    children =
+      if packed,
+        do: Enum.zip_with(children, nodes, &without_empty_compartment/2),
+        else: children
+
+    margin = if packed, do: @packed_margin, else: @margin
 
     arranged =
       Diagram.arrange(
         Enum.map(children, &{&1.id, &1.w, &1.h}),
         Enum.map(edges, &{&1.from, &1.to}),
-        @gap,
+        if(packed, do: @packed_gap, else: @gap),
         @layer_gap,
         # Only a diagram of packages becomes a grid: class diagrams keep
         # their relationships drawn.
-        grid: Enum.all?(nodes, &(&1.kind == :package))
+        grid: Enum.all?(nodes, &(&1.kind == :package)),
+        pack: packed
       )
 
     {paths, relations} =
@@ -338,14 +352,14 @@ defmodule SdmUml.Layout do
     left = labels |> Enum.map(& &1.x) |> Enum.min(fn -> 0 end) |> min(0)
     right = labels |> Enum.map(&(&1.x + &1.width)) |> Enum.max(fn -> 0 end) |> max(arranged.width)
     # A margin all around keeps boxes, edges and labels off the border.
-    dx = @margin - left
-    diagram_w = right - left + 2 * @margin
-    diagram_h = arranged.height + 2 * @margin
+    dx = margin - left
+    diagram_w = right - left + 2 * margin
+    diagram_h = arranged.height + 2 * margin
 
     children =
-      children |> place(arranged.positions) |> Enum.map(&%{&1 | x: &1.x + dx, y: &1.y + @margin})
+      children |> place(arranged.positions) |> Enum.map(&%{&1 | x: &1.x + dx, y: &1.y + margin})
 
-    paths = Enum.map(paths, &shift_path(&1, dx, @margin))
+    paths = Enum.map(paths, &shift_path(&1, dx, margin))
     %{w: diagram_w, h: diagram_h, children: children, paths: paths, relations: relations}
   end
 
@@ -498,6 +512,16 @@ defmodule SdmUml.Layout do
         element: nil
       }
     }
+  end
+
+  # A class of a packed diagram has no compartment of operations if it has
+  # no operations: the compartment would stay empty below its attributes
+  # (see `compartments/1`).
+  defp without_empty_compartment(%Box{} = box, %Node{} = node) do
+    if node.kind == :class and node.element != nil and node.contracts == [] and
+         node.operations == [] and node.levels == [] and length(box.separators) == 2,
+       do: %{box | h: box.h - @pad, separators: Enum.drop(box.separators, -1)},
+       else: box
   end
 
   defp relation(%Edge{} = e),

@@ -62,6 +62,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The box of the gRPC messages (and other data types) is compact, with
+  the messages packed closely by file and name, instead of a wide strip
+  with much empty space when the generated code links messages to each
+  other; selecting a message shows those links (see `sdm_uml`).
+
 - Activities follow a dispatched call through a generic interface to the
   method that implements it, also in a bean (it ended at the bridge
   method, which the page does not show), and a method reference of an

@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The packages of data types (such as **gRPC messages**) are packed
+  (`SdmUml.Node` member `packed`, `SdmUml.Layout.Diagram.arrange/5`
+  option `pack`): each class at the highest free place, by file and name,
+  40 units apart, about four thirds as wide as high. The edges between
+  data types, which come from the code generated for them, are no longer
+  routed but kept as relations that viewers show for a selected class. In
+  the package of 102 messages of `proto-google-cloud-pubsub-v1`, they had
+  put 34 classes side by side in one layer: the package was 15 times as
+  wide as high and 8 % of it held classes, now 60 %. The classes have no
+  empty compartment of operations.
+
 - `SdmUml.Sequence.implementations/2` (and so `dispatches/2`) lists, in
   place of a bridge method (such as the `handle(Object)` that javac adds
   to a class implementing `Handler<String>`), the method it calls and the

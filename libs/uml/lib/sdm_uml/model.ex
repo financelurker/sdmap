@@ -16,6 +16,12 @@ defmodule SdmUml.Node do
   component's border) or `:required` (such as the database or the
   configuration, drawn as a socket); `nil` for every other node.
 
+  `packed: true` lays out the children as tightly as they fit, in their
+  order, without routing the edges between them (viewers show the edges of
+  a selected child), and without an empty compartment of operations; for
+  diagrams of data types, such as gRPC messages, whose sizes vary much and
+  whose edges come from generated code.
+
   `contracts` are what a node offers that its code realizes, such as the
   HTTP endpoints, jobs and listened channels of a Spring bean; they are
   drawn in a compartment of their own, before the attributes.
@@ -43,7 +49,8 @@ defmodule SdmUml.Node do
     edges: [],
     layers: [],
     port: nil,
-    levels: []
+    levels: [],
+    packed: false
   ]
 
   @type kind :: :component | :interface | :package | :class | :table | :artifact | :library
@@ -63,7 +70,8 @@ defmodule SdmUml.Node do
           edges: [SdmUml.Edge.t()],
           layers: [String.t()],
           port: interface_kind() | nil,
-          levels: [level()]
+          levels: [level()],
+          packed: boolean()
         }
 
   @typedoc "A lower level of abstraction of a node: its name and its diagram."
