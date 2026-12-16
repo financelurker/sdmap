@@ -97,7 +97,7 @@ content.
   screen, its text becomes a small tag at its top and the node shows,
   small, what it calls: an action the activity of the other bean's
   method, a lambda the activity of its body, an internal step its calls
-  one after the other, where each helper, and each method of a class
+  one below the other, each name broken into lines that fit, where each helper, and each method of a class
   that is no bean, shows its activity again; such code that calls a bean
   again shows that call as an action. So on as deep as the calls go,
   without a limit: once what a node holds fills the screen, the camera
@@ -122,7 +122,11 @@ content.
   or `not followed` (the map has the code but no activity for it here).
   So does a lambda whose body does not open, and the branch of a
   dispatched call that nothing implements (`⊣ no implementation in the
-  map`). A click on such a call says the same in the panel, under "End
+  map`). A node is hatched only when the map ends at all of its calls,
+  and then it opens nothing: hatched means there is nothing further to
+  zoom into. A step with some calls that end the map and others that open
+  is drawn as usual, says how many calls end the map, and hatches those
+  calls when it opens. A click on such a call says the same in the panel, under "End
   of the map". Calls of libraries and the JDK end the map as expected and
   are not marked.
 - **Effects outside the application:** what a call takes from outside

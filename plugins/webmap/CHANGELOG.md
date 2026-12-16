@@ -54,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The calls of an internal step stand one below the other when the step
+  opens, each as wide as the widest and its name broken into lines that
+  fit, instead of side by side in one flat row, where long names made the
+  row many screens wide and were cut with "…".
+
 - Long names in activities and sequences are shown in full too: an
   action, object or parameter of an activity, the head of a lifeline and
   the name of a ref frame break a name too wide for them into lines and
@@ -82,6 +87,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contract stands beside the node as an effect.
 
 ### Fixed
+
+- A node of an activity is hatched as the end of the map only when the
+  map ends at all of its calls, and such a node no longer opens. An
+  internal step with a helper that opens was hatched as soon as one of
+  its other calls ended the map, and a hatched step still opened a level
+  with its calls.
 
 - The box of the gRPC messages (and other data types) is compact, with
   the messages packed closely by file and name, instead of a wide strip
