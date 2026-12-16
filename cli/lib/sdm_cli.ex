@@ -150,16 +150,20 @@ defmodule SdmCli do
     case help_request(args) do
       nil ->
         case parse(args) do
-          # The map server keeps no estimates: similar runs in the client.
-          {:ok, {"query", %{command: "similar"}}} -> :unsupported
+          # The map server keeps no estimates: these run in the client.
+          {:ok, {"query", %{command: c}}} when c in ["similar", "family"] -> :unsupported
           {:ok, {"query", query}} -> {:query, query}
-          {:ok, {"diagram", kind, entry}, opts} -> {:diagram, kind, entry, opts}
+          {:ok, {"diagram", kind, entry}, opts} -> served_diagram(kind, entry, opts)
           _ -> :unsupported
         end
 
       _ ->
         :unsupported
     end
+  end
+
+  defp served_diagram(kind, entry, opts) do
+    if opts[:similar], do: :unsupported, else: {:diagram, kind, entry, opts}
   end
 
   defp usage_error(message, command) do
@@ -205,7 +209,8 @@ defmodule SdmCli do
       depth: :integer,
       no_cache: :boolean,
       view: :string,
-      structures: :boolean
+      structures: :boolean,
+      similar: :boolean
     ]
 
   def strict("diagnose"),
@@ -224,22 +229,44 @@ defmodule SdmCli do
   def strict("acquire"), do: [config: :string, verbose: :boolean]
   def strict(_build_or_run), do: [config: :string, verbose: :boolean, no_cache: :boolean]
 
+  defp diagram_sequence(entry, opts) do
+    depth = Keyword.get(opts, :depth, 1)
+
+    cond do
+      Keyword.has_key?(opts, :similar) ->
+        {:error, "diagram sequence takes no --similar"}
+
+      depth in 1..@max_depth ->
+        {:ok, {"diagram", "sequence", entry}, opts}
+
+      true ->
+        {:error, "--depth must be from 1 to #{@max_depth}"}
+    end
+  end
+
+  defp diagram_structure(entry, opts) do
+    cond do
+      Keyword.has_key?(opts, :structures) or Keyword.has_key?(opts, :depth) ->
+        {:error, "diagram structure takes neither --structures nor --depth"}
+
+      Keyword.get(opts, :similar, false) and Keyword.has_key?(opts, :view) ->
+        {:error, "diagram structure --similar takes no --view: it shows the whole map"}
+
+      true ->
+        {:ok, {"diagram", "structure", entry}, opts}
+    end
+  end
+
   defp parse(["diagram" | rest]) do
     case OptionParser.parse(rest, strict: strict("diagram")) do
       {_opts, _args, [{option, _} | _]} ->
         {:error, "unknown or invalid option #{option}"}
 
       {opts, ["sequence", entry], []} ->
-        depth = Keyword.get(opts, :depth, 1)
-
-        if depth in 1..@max_depth,
-          do: {:ok, {"diagram", "sequence", entry}, opts},
-          else: {:error, "--depth must be from 1 to #{@max_depth}"}
+        diagram_sequence(entry, opts)
 
       {opts, ["structure", entry], []} ->
-        if Keyword.has_key?(opts, :structures) or Keyword.has_key?(opts, :depth),
-          do: {:error, "diagram structure takes neither --structures nor --depth"},
-          else: {:ok, {"diagram", "structure", entry}, opts}
+        diagram_structure(entry, opts)
 
       {_opts, [kind | _], []} when kind in ["sequence", "structure"] ->
         {:error, "diagram #{kind} needs exactly one ENTRY"}

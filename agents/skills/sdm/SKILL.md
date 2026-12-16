@@ -45,6 +45,8 @@ sdm query show ELEMENT                    # attributes, parents, link counts
 sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth 1-5]
 sdm query chain ELEMENT [--depth 1-20]     # calls, then across HTTP/Kafka contracts to the other side
 sdm query similar ELEMENT                 # classes, tables, messages with the same data: proven, then estimated (~ 0.83)
+sdm query family ELEMENT                  # the family of such structures, as a matrix of their fields
+sdm diagram structure ELEMENT --similar   # the structure and those with the same data, side by side (Markdown)
 sdm diagram sequence "GET /owners/{id}" --depth 3   # beans and contracts as Mermaid; --view code: every call
 ```
 

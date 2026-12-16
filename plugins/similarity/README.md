@@ -38,6 +38,21 @@ a probability.
 Pairs that facts already join (`maps`, `copies` or `represents` links,
 such as a JPA entity and its table) get no estimate.
 
+It also writes **families**: groups of at least three structures that hold
+the same data, such as an entity, its table, a DTO and a protobuf message.
+The estimated pairs and the pairs that `maps` and `copies` links join
+(value 100) join structures, the strongest first; a family stays at most
+20 structures. A family needs at least one estimated join, and its value
+is that of its weakest join. It is an inference of kind `family` with the
+same method and model and the attribute
+
+- `meanings`: the fields that hold one meaning, one entry per meaning with
+  `name` (the most common field name) and `fields`, each with `element`
+  (an id) and `field`; the meanings with the most fields first
+
+`sdm query family` and the web map show it as a matrix: a column per
+structure, a row per meaning.
+
 ## How
 
 Classical schema matching, without training and without any model file:

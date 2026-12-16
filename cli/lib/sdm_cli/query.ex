@@ -13,9 +13,10 @@ defmodule SdmCli.Query do
       sdm query chain ELEMENT [--depth N] [--limit N]
       sdm query views
       sdm query similar ELEMENT [--limit N]
+      sdm query family ELEMENT [--limit N]
 
   and for all of them `[--format text|json] [--config FILE]`, and but for
-  `views` and `similar` `[--view NAME]`.
+  `views`, `similar` and `family` `[--view NAME]`.
 
   `similar` lists the data structures that hold the same data as ELEMENT
   (a class, a table or a message): first those the facts of the map join
@@ -24,6 +25,11 @@ defmodule SdmCli.Query do
   see the `similarity` inferencer), the highest value first, shown as
   `~ 0.83`. A value is how well the fields of the two structures match,
   not a probability. It looks at the whole map, not a view.
+
+  `family` lists the families of data structures that hold ELEMENT
+  (`inferences` of kind `family`), the highest value first: each with its
+  structures and its meanings, the fields that hold one meaning in each
+  structure (`-` where a structure has none), as a matrix.
 
   `views` lists the views of the map, the default first: their names,
   layers and abstractions.
@@ -53,12 +59,15 @@ defmodule SdmCli.Query do
   alias SdmSpec.CanonicalJson
 
   @format "sdm-query/1"
-  @commands ~w(find show links entries chain views similar)
+  @commands ~w(find show links entries chain views similar family)
   @max_limit 1000
   @max_depth 5
   @max_chain_depth 20
   @chain_depth 8
   @max_text 200
+
+  # The queries of estimates, which read the map cache.
+  @estimates ["similar", "family"]
 
   @doc "The subcommands of `sdm query`, in the order of the usage text."
   @spec commands() :: [String.t()]
@@ -115,7 +124,7 @@ defmodule SdmCli.Query do
   defp default_depth("chain"), do: @chain_depth
   defp default_depth(_command), do: 1
 
-  @with_element ["find", "show", "links", "chain", "similar"]
+  @with_element ["find", "show", "links", "chain", "similar", "family"]
 
   defp command([c, arg]) when c in @with_element, do: {:ok, c, arg}
   defp command([c]) when c in ["entries", "views"], do: {:ok, c, nil}
@@ -135,7 +144,8 @@ defmodule SdmCli.Query do
     "links" => [:technology, :exported],
     "chain" => [:type, :direction, :technology, :exported],
     "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view],
-    "similar" => [:type, :direction, :depth, :technology, :exported, :view]
+    "similar" => [:type, :direction, :depth, :technology, :exported, :view],
+    "family" => [:type, :direction, :depth, :technology, :exported, :view]
   }
 
   defp allowed(command, opts) do
@@ -194,8 +204,8 @@ defmodule SdmCli.Query do
   returns the exit code.
   """
   @spec run(map(), [module()], (SdmSdk.Diagnostic.t() -> :ok)) :: non_neg_integer()
-  def run(%{command: "similar"} = query, plugins, _print) do
-    # The query index keeps no estimates: similar reads the map cache.
+  def run(%{command: command} = query, plugins, _print) when command in @estimates do
+    # The query index keeps no estimates: these read the map cache.
     {code, out, err} = execute(query, direct(plugins))
     IO.write(out)
     IO.write(:stderr, err)
@@ -352,6 +362,7 @@ defmodule SdmCli.Query do
 
   defp respond(%{command: "views"}, found), do: {:ok, found.views, length(found.views)}
   defp respond(%{command: "similar"} = q, found), do: similar(q, found)
+  defp respond(%{command: "family"} = q, found), do: family(q, found)
   defp respond(q, found), do: answer(q, found.elements, found.links)
 
   defp answer(%{command: "find"} = q, elements, _links) do
@@ -387,50 +398,40 @@ defmodule SdmCli.Query do
          do: {:ok, page.items, page.total}
   end
 
-  # Links whose facts say that two structures hold the same data, and the
-  # types of data structures (a bean that represents a class is none).
-  @same_data ~w(maps copies represents)
-  @structures ~w(class dataset data_type)
-
-  # The structures that hold the same data as the element: the proven ones
-  # (by links, sorted by link type and the other element's id), then the
-  # estimated ones (the highest value first, then by inference id).
+  # The structures that hold the same data as the element (see
+  # SdmCli.Similar.partners/4).
   defp similar(q, found) do
-    elements = found.whole.elements
+    with {:ok, element, by_id} <- structure(q, found) do
+      all =
+        SdmCli.Similar.partners(
+          element,
+          by_id,
+          found.whole.links,
+          Map.get(found, :inferences, [])
+        )
 
-    with {:ok, element} <- Query.resolve(elements, q.arg) do
-      by_id = Map.new(elements, &{&1.id, &1})
-
-      proven =
-        for link <- found.whole.links,
-            link.type in @same_data,
-            other = partner(link.from, link.to, element.id),
-            other != nil,
-            other_element = by_id[other],
-            other_element != nil and other_element.type in @structures do
-          %{element: other_element, proven: link.type, inference: nil}
-        end
-        |> Enum.uniq_by(&{&1.proven, &1.element.id})
-        |> Enum.sort_by(&{&1.proven, &1.element.id})
-
-      estimated =
-        for i <- Map.get(found, :inferences, []),
-            i.kind == "similar",
-            element.id in i.elements,
-            [other] = i.elements -- [element.id],
-            Map.has_key?(by_id, other) do
-          %{element: by_id[other], proven: nil, inference: i, swap: other == hd(i.elements)}
-        end
-        |> Enum.sort_by(&{-&1.inference.value, &1.inference.id})
-
-      all = proven ++ estimated
       {:ok, Enum.take(all, q.limit), length(all), no_inferencers_note(found)}
     end
   end
 
-  defp partner(id, other, id), do: other
-  defp partner(other, id, id), do: other
-  defp partner(_from, _to, _id), do: nil
+  # The families that hold the element, each with its structures in the
+  # order of its elements.
+  defp family(q, found) do
+    with {:ok, element, by_id} <- structure(q, found) do
+      all =
+        for i <- SdmCli.Similar.families(element, Map.get(found, :inferences, [])),
+            do: %{inference: i, elements: Enum.map(i.elements, &by_id[&1])}
+
+      {:ok, Enum.take(all, q.limit), length(all), no_inferencers_note(found)}
+    end
+  end
+
+  defp structure(q, found) do
+    elements = found.whole.elements
+
+    with {:ok, element} <- Query.resolve(elements, q.arg),
+         do: {:ok, element, Map.new(elements, &{&1.id, &1})}
+  end
 
   defp no_inferencers_note(%{inferencers: [_ | _]}), do: []
 
@@ -479,7 +480,7 @@ defmodule SdmCli.Query do
 
   defp query_json(q) do
     base =
-      if q.command in ["views", "similar"],
+      if q.command in ["views" | @estimates],
         do: %{"command" => q.command},
         else: %{"command" => q.command, "view" => q.view}
 
@@ -505,7 +506,7 @@ defmodule SdmCli.Query do
         "views" ->
           %{}
 
-        "similar" ->
+        command when command in @estimates ->
           %{"element" => q.arg, "limit" => q.limit}
 
         "links" ->
@@ -574,6 +575,19 @@ defmodule SdmCli.Query do
       "value" => i.value,
       "method" => i.method,
       "model" => i.model,
+      "attributes" => i.attributes
+    }
+  end
+
+  defp result_json("family", f) do
+    i = f.inference
+
+    %{
+      "inference" => i.id,
+      "value" => i.value,
+      "method" => i.method,
+      "model" => i.model,
+      "elements" => Enum.map(f.elements, &Element.to_json/1),
       "attributes" => i.attributes
     }
   end
@@ -667,26 +681,39 @@ defmodule SdmCli.Query do
   end
 
   defp result_text("similar", %{inference: nil} = s),
-    do: "proven\t#{s.proven}\t" <> element_line(s.element)
+    do: "proven\t#{s.proven}\t" <> element_line(s.element) <> field_pairs(s)
 
   defp result_text("similar", %{inference: i} = s),
-    do: "#{approx(i.value)}\t#{i.method}\t" <> element_line(s.element) <> field_pairs(s)
+    do:
+      "#{SdmCli.Similar.approx(i.value)}\t#{i.method}\t" <>
+        element_line(s.element) <> field_pairs(s)
 
-  # A value of 0..100 as it is shown: `~ 0.83`, never as a percentage, so
-  # that it does not read as a probability.
-  defp approx(100), do: "~ 1.00"
-  defp approx(value), do: "~ 0." <> String.pad_leading(Integer.to_string(value), 2, "0")
+  # A family as a matrix: a line with its value, a line per structure, then
+  # a line per meaning with the field of each structure (`-` for none), in
+  # the order of the structures.
+  defp result_text("family", f) do
+    i = f.inference
+    meanings = List.wrap(i.attributes["meanings"])
+
+    [
+      "#{SdmCli.Similar.approx(i.value)}\t#{i.method}\tfamily of #{length(f.elements)}\t#{short(i.id)}"
+    ] ++
+      for(e <- f.elements, do: "  structure\t" <> element_line(e)) ++
+      for m <- meanings do
+        by_element = Enum.group_by(List.wrap(m["fields"]), & &1["element"], & &1["field"])
+        cells = for e <- f.elements, do: meaning_cell(by_element[e.id])
+        Enum.join(["  meaning", text(m["name"]) | cells], "\t")
+      end
+  end
+
+  defp meaning_cell(nil), do: "-"
+  defp meaning_cell(names), do: Enum.map_join(names, ", ", &text/1)
 
   # The field pairs, the asked element's field first.
-  defp field_pairs(%{inference: %{attributes: %{"fields" => [_ | _] = fields}}, swap: swap}) do
-    pairs =
-      for f <- fields do
-        {mine, theirs} = if swap, do: {f["second"], f["first"]}, else: {f["first"], f["second"]}
-        text("#{mine}=#{theirs}")
-      end
-
-    "\tfields " <> Enum.join(pairs, ", ")
-  end
+  defp field_pairs(%{pairs: [_ | _] = pairs}),
+    do:
+      "\tfields " <>
+        Enum.map_join(pairs, ", ", fn {mine, theirs, _} -> text("#{mine}=#{theirs}") end)
 
   defp field_pairs(_similar), do: ""
 

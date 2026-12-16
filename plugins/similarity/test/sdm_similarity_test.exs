@@ -134,7 +134,10 @@ defmodule SdmSimilarityTest do
 
   defp pairs(inferences, elements) do
     labels = labels(elements)
-    for i <- inferences, do: {i.elements |> Enum.map(&labels[&1]) |> Enum.sort(), i.value}
+
+    for i <- inferences,
+        i.kind == "similar",
+        do: {i.elements |> Enum.map(&labels[&1]) |> Enum.sort(), i.value}
   end
 
   test "finds the same data in a class, a DTO, a table and a message" do
@@ -186,6 +189,50 @@ defmodule SdmSimilarityTest do
     proven = [Link.new("copies", ids["Customer"], ids["CustomerDto"])]
     found = pairs(infer(elements, proven), elements)
     refute Enum.any?(found, fn {pair, _} -> pair == ["Customer", "CustomerDto"] end)
+  end
+
+  test "groups the structures of one record into a family with its meanings" do
+    elements = elements()
+    labels = labels(elements)
+    ids = Map.new(labels, fn {id, label} -> {label, id} end)
+
+    assert [family] = for(i <- infer(elements), i.kind == "family", do: i)
+
+    assert Enum.sort(Enum.map(family.elements, &labels[&1])) ==
+             ["Customer", "CustomerDto", "proto Customer", "shop.customers"]
+
+    similar =
+      for i <- infer(elements),
+          i.kind == "similar",
+          i.elements -- family.elements == [],
+          do: i.value
+
+    # The family holds together down to its weakest join.
+    assert family.value in 50..100 and family.value <= Enum.max(similar)
+    assert family.method == "schema_matching" and family.model == SdmSimilarity.model()
+
+    [first | _] = meanings = family.attributes["meanings"]
+    names = Enum.map(meanings, & &1["name"])
+    assert "name" in names and "email" in names
+    assert length(first["fields"]) == 4
+    name = Enum.find(meanings, &(&1["name"] == "name"))
+
+    assert Enum.map(name["fields"], &labels[&1["element"]]) |> Enum.sort() ==
+             ["Customer", "CustomerDto", "proto Customer", "shop.customers"]
+
+    assert name["fields"] == Enum.sort_by(name["fields"], &{&1["element"], &1["field"]})
+
+    # A copies link joins its pair as a fact, with its field pairs.
+    proven = [
+      Link.new("copies", ids["Customer"], ids["CustomerDto"], %{
+        "fields" => [%{"from" => "email", "to" => "mail"}, %{"from" => "name", "to" => "name"}]
+      })
+    ]
+
+    assert [with_fact] = for(i <- infer(elements, proven), i.kind == "family", do: i)
+    assert with_fact.elements == family.elements
+    email = Enum.find(with_fact.attributes["meanings"], &(&1["name"] == "email"))
+    assert %{"element" => ids["CustomerDto"], "field" => "mail"} in email["fields"]
   end
 
   test "rejects options" do

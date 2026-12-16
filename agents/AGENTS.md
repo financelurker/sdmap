@@ -23,6 +23,7 @@ involved.
   methods and the calls between them. Both show only public and protected code.
 - `sdm query chain <element>`: what happens from there on, across HTTP and messaging contracts
 - `sdm query similar <class or table>`: structures that hold the same data, proven by links or estimated (`~ 0.83`, not a probability)
+- `sdm query family <class or table>` and `sdm diagram structure <class or table> --similar`: the fields of these structures side by side
 - `sdm diagram sequence "<endpoint>" --depth 3`: beans and the contracts they use as Mermaid (`--view code`: every call)
 - Add `--format json` when you need ids or attributes.
 
