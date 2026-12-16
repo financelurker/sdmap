@@ -141,6 +141,21 @@ content.
   message and in a `ref` frame under its name; in an activity, in the
   envelope of a gRPC message. Text still too small to read is a grey
   bar.
+- **Data flow:** a table, topic, call or message drawn in an activity is
+  picked as a whole with a click, and so is a class in a data structure;
+  a double click flies to its own box. The details panel then shows who
+  produces it and who consumes it: for a table who writes and reads it,
+  for a topic who publishes to and consumes it, for a call who calls and
+  serves it, for a message who sends and receives it (a response the
+  other way round). Each is listed with the entry it is reached from (an
+  endpoint, a gRPC method, a job, a listener) and the chain of calls from
+  the entry's method down to it, every name a link; "no entry in the
+  map" where no entry reaches it. The search goes at most 12 calls up and
+  stops after 50 entries. A class lists the messages and methods whose
+  data structure it is used in. These come from a file of the element's
+  own (`uml/e/<number>.js`), loaded when it is selected, which also holds
+  the element, so that the panel shows it even where its diagram is not
+  loaded.
 - **Effects outside the application:** what a call takes from outside
   (a table it reads) stands left of its node, what it gives out (a table
   it writes, a message, a request) right of it, in the shape of its

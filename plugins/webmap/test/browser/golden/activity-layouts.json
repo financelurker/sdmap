@@ -306,7 +306,9 @@
       "sql",
       "table",
       "in",
-      1
+      1,
+      null,
+      54
      ]
     },
     "node": 2,
@@ -323,7 +325,9 @@
       "kafka",
       "channel",
       "out",
-      1
+      1,
+      null,
+      20
      ]
     },
     "node": 2,
@@ -626,7 +630,9 @@
       "sql",
       "table",
       "in",
-      0
+      0,
+      null,
+      54
      ]
     },
     "node": 2,
@@ -2282,7 +2288,9 @@
       "sql",
       "table",
       "in",
-      0
+      0,
+      null,
+      54
      ]
     },
     "node": 2,
@@ -2299,7 +2307,9 @@
       "sql",
       "table",
       "in",
-      0
+      0,
+      null,
+      54
      ]
     },
     "node": 32,
@@ -2378,7 +2388,9 @@
       "kafka",
       "channel",
       "out",
-      1
+      1,
+      null,
+      20
      ]
     },
     "node": 1,

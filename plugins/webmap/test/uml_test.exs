@@ -636,15 +636,16 @@ defmodule SdmWebmap.UmlTest do
 
     assert h == box_a["h"]
 
-    # serve() takes the request in on its frame; the file holds its
-    # structure.
+    # serve() takes the request in on its frame, by its number; the file
+    # holds its structure.
     assert activities["#{number.(serve)}"]["messages"] == [
-             ["Req", nil, "message", "in", 0, "grpc x.Req"]
+             ["Req", nil, "message", "in", 0, "grpc x.Req", number.(request)]
            ]
 
     assert %{"grpc x.Req" => req} = structures
     assert req["title"] == "Req"
-    assert [[0, 0, _w, _h, "message", "Req", ["id: string"], 1, []]] = req["boxes"]
+    request_n = number.(request)
+    assert [[0, 0, _w, _h, "message", "Req", ["id: string"], 1, [], ^request_n]] = req["boxes"]
     assert req["edges"] == [] and req["more"] == 0
 
     assert Map.keys(activities) == Enum.sort(["#{number.(serve)}", "#{number.(work)}"])
@@ -659,8 +660,38 @@ defmodule SdmWebmap.UmlTest do
 
     assert xs["title"] == "x"
 
-    assert [[_, _, _, _, "parameters", "x", ["a: A"], 1, [0]], [_, _, _, _, _, "A", _, 0, []]] =
-             xs["boxes"]
+    # A is shown as its bean in this view, so the box names the bean.
+    a_n = number.(bean_a)
+
+    assert [
+             [_, _, _, _, "parameters", "x", ["a: A"], 1, [0], _],
+             [_, _, _, _, _, "A", _, 0, [], ^a_n]
+           ] = xs["boxes"]
+
+    # The data flow of each data element, and where a class is used, in
+    # a file of its own, listed in the map.
+    flow = fn e ->
+      {"element", [n, json]} =
+        files |> List.keyfind("uml/e/#{number.(e)}.js", 0) |> elem(1) |> call()
+
+      assert n == number.(e)
+      json
+    end
+
+    assert map["element_files"] ==
+             Enum.sort([number.(request), number.(endpoint), number.(bean_a)])
+
+    req_flow = flow.(request)
+    assert req_flow["element"]["name"] == "Req"
+    assert req_flow["produced"] == []
+
+    assert req_flow["consumed"] == [
+             ["exposes", [number.(endpoint), "GET /x"], [[number.(serve), "serve()"]]]
+           ]
+
+    refute req_flow["truncated"]
+    assert flow.(endpoint)["consumed"] == req_flow["consumed"]
+    assert flow.(bean_a)["used_in"] == [[number.(x), "x(a: A)"]]
 
     assert [["association", _, ["a 1", _, _]]] = xs["edges"]
     # A method without one has neither.

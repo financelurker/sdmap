@@ -151,11 +151,12 @@
 
   // Data scripts call these.
   window.SDM_UML = {
-    map: function (d) { data = d; if (started) switched(); else start(); },
+    map: function (d) { data = d; flowFiles = null; elementFlows = {}; if (started) switched(); else start(); },
     diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; searchLoaded(); },
     flows: function (h, d, t) { receivedStructures(t); receivedActivities(h, d); },
     structure: function (h, d) { receivedStructure(h, d); },
+    element: function (n, d) { receivedFlow(n, d); },
     // For tests: the class diagram of a data structure by its key.
     structureOf: function (k) { return structures[k] || null; },
     // For tests: the selected element and the node it was picked on.
@@ -165,7 +166,7 @@
     stats: function () {
       // redraw: a redraw is still due, after the last move (idleTimer)
       // or for what has arrived (pending).
-      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length + Object.keys(structureLoading).length, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
+      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length + Object.keys(structureLoading).length + Object.keys(flowLoading).length, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     // The path of the room the camera is in (see enterRoom), or null.
@@ -355,7 +356,11 @@
   function keep() {
     if (!selected) return false;
     var changed = false;
-    if (!kept.element && has(selected.element)) { kept.element = elementOf(selected.element); changed = changed || !!kept.element; }
+    if (!kept.element && has(selected.element)) {
+      var f = elementFlows[selected.element];
+      kept.element = elementOf(selected.element) || (f ? f.element : null);
+      changed = changed || !!kept.element;
+    }
     if (!kept.name) { var b = boxOf(selected.h); if (b) { kept.name = nameOf(b); changed = true; } }
     if (!kept.mermaid && !has(selected.member)) { kept.mermaid = mermaidOf(selected.h); changed = changed || !!kept.mermaid; }
     return changed;
@@ -1700,15 +1705,19 @@
       if (flowNodes >= FLOW_MAX_NODES) return;
       flowNodes += 3;
       var bx = b[0], by = b[1], bw = b[2], bh = b[3], head = 2.4 * f;
-      el("rect", { x: bx, y: by, width: bw, height: bh, rx: 0.2 * f, "class": "struct-box kind-" + (b[4] || "class") + (b[7] ? " root" : "") }, sg);
-      el("rect", { x: bx, y: by, width: bw, height: head, "class": "struct-head kind-" + (b[4] || "class") }, sg);
-      el("line", { x1: bx, y1: by + head, x2: bx + bw, y2: by + head, "class": "struct-sep" }, sg);
-      if (b[4]) structLine(sg, bx + bw / 2, by + 0.95 * f, [["«" + b[4] + "»", ""]], 0.7 * f, "struct-stereotype", q, "middle");
-      structLine(sg, bx + bw / 2, by + 2.0 * f, [[b[5], ""]], 0.95 * f, "struct-name", q, "middle");
+      // A class of the map is picked as itself (see "Data flow").
+      var pick = has(b[9]) ? pickOf("data:" + b[9], b[9], "jump") : null;
+      var bg = el("g", { "class": "struct-class" }, sg);
+      bg.__pick = pick;
+      el("rect", { x: bx, y: by, width: bw, height: bh, rx: 0.2 * f, "class": "struct-box kind-" + (b[4] || "class") + (b[7] ? " root" : "") + mark(pick) }, bg);
+      el("rect", { x: bx, y: by, width: bw, height: head, "class": "struct-head kind-" + (b[4] || "class") }, bg);
+      el("line", { x1: bx, y1: by + head, x2: bx + bw, y2: by + head, "class": "struct-sep" }, bg);
+      if (b[4]) structLine(bg, bx + bw / 2, by + 0.95 * f, [["«" + b[4] + "»", ""]], 0.7 * f, "struct-stereotype", q, "middle");
+      structLine(bg, bx + bw / 2, by + 2.0 * f, [[b[5], ""]], 0.95 * f, "struct-name", q, "middle");
       b[6].forEach(function (m, i) {
         var at = m.indexOf(": "), ref = b[8].indexOf(i) >= 0;
         var parts = at < 0 ? [[m, "struct-member-name"]] : [[m.slice(0, at + 2), "struct-member-name"], [m.slice(at + 2), ref ? "struct-type ref" : "struct-type"]];
-        structLine(sg, bx + 0.5 * f, by + head + lh * (i + 1) - 7, parts, f, "struct-member", q);
+        structLine(bg, bx + 0.5 * f, by + head + lh * (i + 1) - 7, parts, f, "struct-member", q);
       });
     });
     if (s.more) structLine(sg, 0, s.size[1] + 1.4 * f, [["+" + s.more + " more classes not shown", ""]], f, "struct-more", q);
@@ -1737,6 +1746,87 @@
     el("rect", { x: 0, y: 0, width: fw * k, height: fh * k, rx: 6 * k, "class": "struct-frame" }, g);
     structLine(g, STRUCT_PAD * k, 26 * k, [["Data structure of " + s.title, ""]], 18 * k, "struct-title", px);
     if (k * px * metrics.font_size >= STRUCT_BAR_PX) drawStructure(g, s, STRUCT_PAD * k, STRUCT_TITLE * k, k, px);
+  }
+
+  // ---- Data flow ----
+  //
+  // A data element (a dataset, channel, operation or message) is picked
+  // as a whole where an activity draws it, and a class where a structure
+  // shows it. The panel then shows who produces it and who consumes it,
+  // each from the entries they are reached from, and the structures a
+  // class is used in, from a file of the element's own (uml/e/<n>.js,
+  // see SdmWebmap.Lineage), loaded when it is selected. The file also
+  // holds the element, which the page may not have loaded otherwise.
+
+  // The numbers of the elements that have such a file, as a set.
+  var flowFiles = null;
+  var elementFlows = {};
+  var flowLoading = {};
+  var flowFailed = {};
+  var FLOW_TITLES = {
+    dataset: ["Written by", "Read by"],
+    channel: ["Published by", "Consumed by"],
+    operation: ["Called by", "Served by"],
+    data_type: ["Sent by", "Received by"]
+  };
+
+  function hasFlowFile(n) {
+    if (!flowFiles) {
+      flowFiles = {};
+      (data.element_files || []).forEach(function (k) { flowFiles[k] = true; });
+    }
+    return flowFiles.hasOwnProperty(n);
+  }
+
+  function receivedFlow(n, d) { if (flowLoading[n]) elementFlows[n] = d; }
+
+  function loadFlow(n) {
+    if (elementFlows[n] || flowLoading[n] || flowFailed[n]) return;
+    flowLoading[n] = true;
+    var script = document.createElement("script");
+    script.src = base + "e/" + n + ".js";
+    var finish = function () {
+      script.remove();
+      delete flowLoading[n];
+      if (selected && selected.element === n) { keep(); renderPanel(); }
+    };
+    script.onload = finish;
+    script.onerror = function () { flowFailed[n] = true; finish(); };
+    document.head.appendChild(script);
+  }
+
+  // The data flow of element n in the panel.
+  function flowSection(n, e) {
+    if (!has(n) || !hasFlowFile(n)) return "";
+    var f = elementFlows[n];
+    if (!f) return '<h3>Data flow</h3><p class="hint">Loading…</p>';
+    if (!searchIndex) { loadSearch(); return '<h3>Data flow</h3><p class="hint">Loading…</p>'; }
+    var t = FLOW_TITLES[e.type] || ["Produced by", "Consumed by"];
+    var html = flowList(t[0], f.produced, "produced") + flowList(t[1], f.consumed, "consumed");
+    if (f.used_in.length) {
+      html += '<h3 class="flow-used">Used in (' + f.used_in.length + ")</h3><ul>" +
+        f.used_in.map(function (r) { return "<li>" + refLink(r) + "</li>"; }).join("") + "</ul>";
+    }
+    if (f.truncated) html += '<p class="hint">Some are left out: the search stops 12 calls up and after 50 entries.</p>';
+    return html;
+  }
+
+  // Producers or consumers: each entry, how it is linked, and the chain
+  // of calls from the entry's method down to the element.
+  function flowList(title, items, cls) {
+    if (!items.length) return "";
+    return '<h3 class="flow-dir ' + cls + '">' + escapeHtml(title) + " (" + items.length + ')</h3><ul class="flow-items ' + cls + '">' +
+      items.map(function (it) {
+        return "<li>" + (it[1] ? refLink(it[1]) : '<span class="type">no entry in the map</span>') +
+          ' <span class="type">' + escapeHtml(it[0]) + '</span><div class="chain">' +
+          it[2].map(refLink).join(" › ") + "</div></li>";
+      }).join("") + "</ul>";
+  }
+
+  // An element named in a data flow ([number, label]): a link to it, or
+  // its label if the output does not show it.
+  function refLink(r) {
+    return has(r[0]) && searchIndex.entries[r[0]] ? jump(r[1], place(r[0])) : escapeHtml(r[1]);
   }
 
   // An effect beside its node, in the shape of its kind.
@@ -1780,20 +1870,23 @@
       default:
         d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "z";
     }
-    el("path", { d: d, "class": cls }, g);
+    // The element it stands for is picked as a whole (see "Data flow");
+    // a class in its structure as itself.
+    var pick = has(e[6]) ? pickOf("data:" + e[6], e[6], "jump") : null;
+    el("path", { d: d, "class": cls + mark(pick) }, g).__pick = pick;
     // A call has a port on the side of the node that makes it.
-    if (e[2] === "call") el("circle", { cx: o.input ? x + w : x, cy: y + h / 2, r: lh * 0.22, "class": cls + " port" }, g);
+    if (e[2] === "call") el("circle", { cx: o.input ? x + w : x, cy: y + h / 2, r: lh * 0.22, "class": cls + " port" }, g).__pick = pick;
     if (body && px) {
       var sf = STRUCT_SCALE * metrics.font_size, st = structureOf(e);
-      el("rect", { x: x + sf, y: y + top, width: w - 2 * sf, height: body[1] - 0.6 * sf, "class": "struct-body" }, g);
+      el("rect", { x: x + sf, y: y + top, width: w - 2 * sf, height: body[1] - 0.6 * sf, "class": "struct-body" }, g).__pick = pick;
       drawStructure(g, st, x + (w - st.size[0] * STRUCT_SCALE) / 2, y + top + STRUCT_PAD * STRUCT_SCALE, STRUCT_SCALE, px);
     }
     if (!showText) return;
     var tx = x + (e[2] === "records" ? w / 2 - h * 0.12 : e[2] === "channel" ? w / 2 + h * 0.11 : w / 2);
     var ty = y + (e[2] === "table" || e[2] === "folder" ? h * 0.6 : e[2] === "message" ? top * 0.64 : h / 2) + f / 2 - 2;
-    flowText({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS);
+    flowText({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
     var tech = effectTech(e);
-    if (tech) flowText({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS);
+    if (tech) flowText({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS).__pick = pick;
   }
 
   // The size of a node alone ([w, h]) in units of the layout's text.
@@ -3357,6 +3450,7 @@
       return l ? nameOf(l.box) + " (" + l.level.name + ")" : null;
     });
     keep();
+    if (s && has(s.element) && hasFlowFile(s.element)) loadFlow(s.element);
     draw();
     renderPanel();
   }
@@ -3523,6 +3617,7 @@
         });
         html += "</dl>";
       }
+      html += flowSection(selected.element, e);
       html += elsewhere(e);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");

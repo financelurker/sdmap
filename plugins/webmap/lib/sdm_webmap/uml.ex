@@ -176,6 +176,9 @@ defmodule SdmWebmap.Uml do
     builders = SdmUml.Prepare.builders(full_elements)
     resolve = SdmUml.Structure.resolver(full_elements, full_links)
     structures = method_structures(numbers, by_id, resolve)
+    implementations = SdmUml.Sequence.implementations(full_elements, full_links)
+    lineage = SdmWebmap.Lineage.flows(full_elements, full_links, implementations)
+    used_in = used_in(numbers, by_id, resolve, structures)
 
     ctx = %{
       hashes: hashes,
@@ -221,7 +224,8 @@ defmodule SdmWebmap.Uml do
       "activities" => flows != [],
       "levels" => level_names(boxes),
       "elements" => elements(layout.boxes, ctx),
-      "mermaid" => leaf_mermaid(layout.boxes, ctx)
+      "mermaid" => leaf_mermaid(layout.boxes, ctx),
+      "element_files" => element_numbers(lineage, used_in, numbers)
     }
 
     diagrams =
@@ -233,17 +237,25 @@ defmodule SdmWebmap.Uml do
     flow_files =
       for {id, activities} <- flows do
         {"#{others.base}f/#{hashes[id]}.js",
-         script("flows", flows_args(hashes[id], activities, resolve))}
+         script("flows", flows_args(hashes[id], activities, resolve, numbers))}
       end
 
     class_files =
       for {"c-" <> hash = file, activities} <- classes do
-        {"#{others.base}c/#{hash}.js", script("flows", flows_args(file, activities, resolve))}
+        {"#{others.base}c/#{hash}.js",
+         script("flows", flows_args(file, activities, resolve, numbers))}
       end
 
     structure_files =
-      for {_id, {hash, json}} <- structures do
+      for {_id, {hash, json, _elements}} <- structures do
         {"#{others.base}s/#{hash}.js", script("structure", [hash, json])}
+      end
+
+    element_files =
+      for n <- element_numbers(lineage, used_in, numbers) do
+        id = ctx.ids[n]
+        json = element_flow(id, Map.get(lineage, id), Map.get(used_in, id, []), ctx)
+        {"#{others.base}e/#{n}.js", script("element", [n, json])}
       end
 
     search = search(by_id, numbers, locations, level_places(boxes, hashes))
@@ -251,25 +263,26 @@ defmodule SdmWebmap.Uml do
     [
       {"#{others.base}map.js", script("map", [map])},
       {"#{others.base}search.js", script("search", [search])}
-    ] ++ Enum.sort(diagrams ++ flow_files ++ class_files ++ structure_files)
+    ] ++ Enum.sort(diagrams ++ flow_files ++ class_files ++ structure_files ++ element_files)
   end
 
   # The arguments of a file of activities: its name, the activities, and
   # the laid out structures of the data types their effects name, by key,
   # if there are any.
-  defp flows_args(name, activities, resolve) do
+  defp flows_args(name, activities, resolve, numbers) do
     structures =
       for key <- activities |> structure_keys(MapSet.new()) |> Enum.sort(),
           %SdmSdk.Element{type: "data_type"} = e <- [resolve.({:key, key})],
           s = SdmUml.Structure.of(e, resolve),
           into: %{},
-          do: {key, structure_json(s, e.name)}
+          do: {key, structure_json(s, e.name, numbers)}
 
     if structures == %{}, do: [name, activities], else: [name, activities, structures]
   end
 
   # The structures of the methods shown, laid out, by method id, each with
-  # the name of its file (a digest of the method's id).
+  # the name of its file (a digest of the method's id) and the ids of the
+  # elements it shows.
   defp method_structures(numbers, by_id, resolve) do
     for {id, _n} <- numbers,
         %SdmSdk.Element{type: "method"} = method <- [by_id[id]],
@@ -277,21 +290,26 @@ defmodule SdmWebmap.Uml do
         s != nil,
         into: %{} do
       title = method.name |> String.split("(", parts: 2) |> hd()
-      {id, {binary_part(SdmSpec.Id.digest(id), 0, 20), structure_json(s, title)}}
+      elements = for n <- s.nodes, n.element != nil and n.element != id, do: n.element
+
+      {id,
+       {binary_part(SdmSpec.Id.digest(id), 0, 20), structure_json(s, title, numbers), elements}}
     end
   end
 
   @doc """
   A data structure (`SdmUml.Structure`) laid out
   (`SdmUml.Structure.Layout`), as the page draws it: its title, size,
-  boxes as `[x, y, w, h, stereotype, name, members, root, refs]` (each
-  member as its text with visibility, `refs` the indices of the members
-  with an association), edges as `[kind, points, label]` with the points
+  boxes as `[x, y, w, h, stereotype, name, members, root, refs, number]`
+  (each member as its text with visibility, `refs` the indices of the
+  members with an association, `number` that of the box's element in
+  `numbers`, or `nil`), edges as `[kind, points, label]` with the points
   flat and the label as `[text, x, y]` or `nil`, and how many classes were
   left out.
   """
-  @spec structure_json(SdmUml.Structure.t(), String.t()) :: map()
-  def structure_json(%SdmUml.Structure{} = s, title) do
+  @spec structure_json(SdmUml.Structure.t(), String.t(), %{String.t() => non_neg_integer()}) ::
+          map()
+  def structure_json(%SdmUml.Structure{} = s, title, numbers \\ %{}) do
     alias SdmUml.Structure.Layout, as: StructureLayout
     layout = StructureLayout.layout(s)
     nodes = Map.new(s.nodes, &{&1.id, &1})
@@ -316,7 +334,8 @@ defmodule SdmWebmap.Uml do
             n.name,
             Enum.map(n.members, &((&1.visibility || "") <> StructureLayout.member_text(&1))),
             if(b.root, do: 1, else: 0),
-            for({m, i} <- Enum.with_index(n.members), role(m) in own, do: i)
+            for({m, i} <- Enum.with_index(n.members), role(m) in own, do: i),
+            n.element && numbers[n.element]
           ]
         end,
       "edges" =>
@@ -338,6 +357,10 @@ defmodule SdmWebmap.Uml do
   # sixth field of an effect of shape `message`.
   defp structure_keys([_name, _tech, "message", dir, deep, key], acc)
        when dir in ["in", "out"] and deep in [0, 1] and is_binary(key),
+       do: MapSet.put(acc, key)
+
+  defp structure_keys([_name, _tech, "message", dir, deep, key, n], acc)
+       when dir in ["in", "out"] and deep in [0, 1] and is_binary(key) and is_integer(n),
        do: MapSet.put(acc, key)
 
   defp structure_keys(list, acc) when is_list(list), do: Enum.reduce(list, acc, &structure_keys/2)
@@ -801,7 +824,7 @@ defmodule SdmWebmap.Uml do
     json = if label != e.name, do: Map.put(json, "label", label), else: json
 
     case structures[e.id] do
-      {hash, _} -> Map.put(json, "structure", hash)
+      {hash, _, _} -> Map.put(json, "structure", hash)
       nil -> json
     end
   end
@@ -1050,23 +1073,78 @@ defmodule SdmWebmap.Uml do
       end)
 
     for id <- ids, n = ctx.numbers[id], n != nil, into: %{} do
-      e = ctx.by_id[id]
-
-      {Integer.to_string(n),
-       %{
-         "type" => e.type,
-         "name" => e.name,
-         "key" => e.key,
-         "layers" => e.layers,
-         "attributes" => Map.take(e.attributes, ctx.shown),
-         "links" => Map.get(ctx.links, n, [])
-       }
-       |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
-       |> with_signature(e, ctx.structures)
-       |> with_entries(Map.get(ctx.entries, id, []))
-       |> with_cross(Map.get(ctx.cross, id, []))}
+      {Integer.to_string(n), element_json(id, n, ctx)}
     end
   end
+
+  defp element_json(id, n, ctx) do
+    e = ctx.by_id[id]
+
+    %{
+      "type" => e.type,
+      "name" => e.name,
+      "key" => e.key,
+      "layers" => e.layers,
+      "attributes" => Map.take(e.attributes, ctx.shown),
+      "links" => Map.get(ctx.links, n, [])
+    }
+    |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
+    |> with_signature(e, ctx.structures)
+    |> with_entries(Map.get(ctx.entries, id, []))
+    |> with_cross(Map.get(ctx.cross, id, []))
+  end
+
+  # For each class or data type that the structure of a method or of a
+  # data type shows (other than at its top), the ids of those methods and
+  # data types, sorted.
+  defp used_in(numbers, by_id, resolve, structures) do
+    of_methods = for {method, {_, _, ids}} <- structures, id <- ids, do: {id, method}
+
+    of_types =
+      for {id, _} <- numbers,
+          %SdmSdk.Element{type: "data_type"} = e <- [by_id[id]],
+          s = SdmUml.Structure.of(e, resolve),
+          s != nil,
+          node <- s.nodes,
+          node.element != nil and node.element != id,
+          do: {node.element, id}
+
+    (of_methods ++ of_types)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {id, users} -> {id, users |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # The numbers of the elements that have a file of their data flow
+  # (`uml/e/<number>.js`), sorted.
+  defp element_numbers(lineage, used_in, numbers) do
+    (Map.keys(lineage) ++ Map.keys(used_in))
+    |> Enum.map(&numbers[&1])
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  # The file of an element's data flow: the element itself (the page may
+  # not have loaded the diagram that holds it), its producers and
+  # consumers (see `SdmWebmap.Lineage`) as `[link, entry, chain]`, and the
+  # structures it is used in. Each element named is `[number, label]`,
+  # the number `nil` for one the output does not show.
+  defp element_flow(id, flow, used_in, ctx) do
+    ref = fn other -> [ctx.numbers[other], label_of(ctx.by_id[other])] end
+    item = fn i -> [i.link, i.entry && ref.(i.entry), Enum.map(i.chain, ref)] end
+    flow = flow || %{produced: [], consumed: [], truncated: false}
+
+    %{
+      "element" => element_json(id, ctx.numbers[id], ctx),
+      "produced" => Enum.map(flow.produced, item),
+      "consumed" => Enum.map(flow.consumed, item),
+      "truncated" => flow.truncated,
+      "used_in" => Enum.map(used_in, ref)
+    }
+  end
+
+  defp label_of(nil), do: "…"
+  defp label_of(%SdmSdk.Element{} = e), do: SdmUml.Signature.label(e)
 
   # The levels that the boxes of the view have, by the name of their own
   # level (such as spring): that name, then the names below it, in order,
