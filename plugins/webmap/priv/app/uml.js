@@ -752,7 +752,7 @@
     if (!level && b.regions && fontPx >= BEAN_PORT_PX) drawRegions(b, g, s, fontPx >= TEXT_PX, fontPx >= BEHAVIOUR_PX);
     // A bean's lines from its ports to its contracts, in its own units.
     if (!b.inner && b.feeds && fontPx >= BEAN_PORT_PX) {
-      drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), false, false);
+      drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), false, false, squareHalf(b));
     }
     if (fontPx < TEXT_FULL_PX) tinyLabel(b, g, s, textShown);
     var secondary = cam.k / fitZoom >= FIT_ZOOM;
@@ -807,7 +807,7 @@
       }
       // A part's lines from its ports to the contracts of its beans: thin
       // until the names of the beans can be read.
-      if (b.feeds && secondary) drawFeeds(b, ig, innerPx < TEXT_PX, innerPx >= BEAN_PORT_PX);
+      if (b.feeds && secondary) drawFeeds(b, ig, innerPx < TEXT_PX, innerPx >= BEAN_PORT_PX, squareHalf(b) * i[4]);
       // Boxes too small for any text are only outlines, one path for each
       // kind of box instead of an element group each: hundreds of small
       // groups made every redraw slow to lay out and paint.
@@ -838,11 +838,21 @@
   // takes out.
   // A part's line ends at the bean's ball or socket (f[4]) once the bean's
   // ports show (`glyphs`), else at the bean's border.
-  function drawFeeds(b, g, thin, glyphs) {
+  // Half the side of the squares of a box's ports, in the box's units.
+  function squareHalf(b) {
+    var p = (b.ports || []).find(function (p) { return p.bean || p.inner; });
+    return p ? p.circle[2] / 2 : 0;
+  }
+
+  // A line starts at the edge of its port's square, `inset` from where
+  // the port meets the border, so that an arrow there ends at the square.
+  function drawFeeds(b, g, thin, glyphs, inset) {
     var fg = el("g", { "class": "feeds" + (thin ? " hairline" : "") }, g, "feeds");
     b.feeds.forEach(function (f, n) {
       var pts = f[3].slice();
       if (glyphs && f[4]) { pts[pts.length - 2] = f[4][0]; pts[pts.length - 1] = f[4][1]; }
+      var dx = pts[2] - pts[0], dy = pts[3] - pts[1], len = Math.abs(dx) + Math.abs(dy);
+      if (inset && len > inset) { pts[0] += dx / len * inset; pts[1] += dy / len * inset; }
       var d = "M" + pts[0] + "," + pts[1];
       for (var i = 2; i < pts.length; i += 2) d += "L" + pts[i] + "," + pts[i + 1];
       var into = f[0] === "provided" && !f[1];
