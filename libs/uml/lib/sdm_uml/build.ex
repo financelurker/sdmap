@@ -24,9 +24,10 @@ defmodule SdmUml.Build do
       (with the profiles that define them, those that require them from the
       environment, and whether they are secret), a required interface of
       the component
-    * **Environment**: the `config_source` contracts (environment
-      variables, system properties, arguments, files) as attributes of an
-      «interface», the component's required interface to its environment
+    * **Environment**: the `config_source` contracts the environment
+      provides (environment variables, files, system properties; not
+      command-line arguments) as attributes of an «interface», the
+      component's required interface to its environment
     * **Templates**, **Files**: packages per folder with «artifact» nodes,
       merged like Java packages (`src/main/resources`)
     * **Jobs**: a «scheduled» class with the triggers as operations
@@ -35,6 +36,13 @@ defmodule SdmUml.Build do
       `enum`) as stereotype and their fields or values as attributes,
       by file and name and packed (see `SdmUml.Node`)
     * **Libraries**: a package of «library» nodes
+    * **Events**: the `channel` elements inside the artifact (whose
+      namespace is the artifact, such as Spring application events), as
+      «artifact» nodes with their technology as stereotype
+    * **Events API**: the other channels as members of an «interface», in
+      the compartments `publish` and `listen` (see `SdmUml.Node`), the
+      same channel in several namespaces once; a provided interface of
+      the component
     * **Other**: elements of types this module does not know
     * **Web**, **gRPC**, **Services**, **Persistence**, **Setup**, **Components**:
       the map's components (such as Spring beans), framed by their
@@ -101,11 +109,18 @@ defmodule SdmUml.Build do
     # Operations the map serves, as opposed to those it only requests.
     served = for l <- links, l.type == "exposes", into: MapSet.new(), do: l.to
 
+    # How the map uses each channel: publishes to it, listens on it, or both.
+    directions =
+      links
+      |> Enum.filter(&(&1.type in ["publishes", "listens"]))
+      |> Enum.group_by(& &1.to, & &1.type)
+      |> Map.new(fn {id, types} -> {id, types |> Enum.uniq() |> Enum.sort()} end)
+
     roots =
       children
       |> Map.get(nil, [])
       |> Enum.sort_by(&{&1.name, &1.id})
-      |> Enum.map(&root(&1, children, full, served))
+      |> Enum.map(&root(&1, children, full, {served, directions}))
 
     owners = owners(roots)
     relations = relations(elements, by_id, links)
@@ -117,7 +132,7 @@ defmodule SdmUml.Build do
 
   ## Roots
 
-  defp root(%{type: "artifact"} = artifact, children, full, served) do
+  defp root(%{type: "artifact"} = artifact, children, full, {served, directions}) do
     kids = Map.get(children, artifact.id, [])
     of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
     base = artifact.id
@@ -138,6 +153,8 @@ defmodule SdmUml.Build do
           jobs(base, of.("trigger")),
           folders(base <> "/files", "Files", of.("resource_file"), "", :file),
           libraries(base, of.("library")),
+          events(base, of.("channel"), artifact),
+          events_api(base, of.("channel"), artifact, directions),
           other(
             base,
             Enum.reject(kids, &(&1.type in known_types() or MapSet.member?(api_ids, &1.id)))
@@ -154,7 +171,7 @@ defmodule SdmUml.Build do
     }
   end
 
-  defp root(element, children, _full, _served) do
+  defp root(element, children, _full, _uses) do
     %Node{
       id: element.id,
       element: element.id,
@@ -173,7 +190,7 @@ defmodule SdmUml.Build do
 
   defp known_types,
     do:
-      ~w(package dataset config_property config_source template trigger resource_file library component data_type)
+      ~w(package dataset config_property config_source template trigger resource_file library component data_type channel)
 
   defp plain(element) do
     %Node{
@@ -1057,6 +1074,111 @@ defmodule SdmUml.Build do
   defp joined(_prefix, []), do: []
   defp joined(prefix, list), do: [prefix <> Enum.join(list, ", ")]
 
+  ## Events
+
+  # The channels inside the artifact (such as Spring application events,
+  # whose namespace is the artifact itself), each as an artifact with its
+  # technology as a stereotype and its simple name: «spring event»
+  # OrderPlaced.
+  defp events(base, channels, artifact) do
+    nodes =
+      for c <- channels, internal?(c, artifact) do
+        %Node{
+          id: c.id,
+          element: c.id,
+          kind: :artifact,
+          name: event_name(c),
+          stereotypes: [String.replace(event_technology(c), "_", " ")],
+          layers: c.layers
+        }
+      end
+
+    group(base <> "/events", "Events", :package, Enum.sort_by(nodes, &{&1.name, &1.id}), [])
+  end
+
+  # The channels to other systems, as the provided interface "Events API",
+  # with a compartment for those the artifact publishes to and one for
+  # those it listens on; a channel used both ways is in both, one used
+  # neither way in a third. The same channel in several namespaces (such
+  # as a topic on a broker per profile) is one entry: which namespace
+  # applies where is a matter of a runtime view.
+  defp events_api(base, channels, artifact, directions) do
+    case Enum.reject(channels, &internal?(&1, artifact)) do
+      [] ->
+        nil
+
+      list ->
+        %Node{
+          id: base <> "/api/events",
+          kind: :interface,
+          name: "Events API",
+          stereotypes: ["interface"],
+          port: :provided,
+          layers: layers_of(list),
+          sections: event_sections(list, directions),
+          owns: list |> Enum.map(& &1.id) |> Enum.sort()
+        }
+    end
+  end
+
+  defp event_sections(channels, directions) do
+    entries =
+      channels
+      |> Enum.sort_by(&{event_name(&1), event_technology(&1), &1.id})
+      |> Enum.chunk_by(&{event_name(&1), event_technology(&1)})
+      |> Enum.map(&event_entry(&1, directions))
+
+    in_section = fn type -> for {m, uses} <- entries, type in uses, do: m end
+
+    Enum.reject(
+      [
+        {"publish", in_section.("publishes")},
+        {"listen", in_section.("listens")},
+        {"unused", for({m, []} <- entries, do: m)}
+      ],
+      &(elem(&1, 1) == [])
+    )
+  end
+
+  # One entry for the same channel in all its namespaces, and how the map
+  # uses it in any of them.
+  defp event_entry([first | _] = same, directions) do
+    uses = same |> Enum.flat_map(&Map.get(directions, &1.id, [])) |> Enum.uniq()
+
+    member = %Member{
+      element: first.id,
+      name: event_name(first),
+      stereotypes: [event_technology(first)]
+    }
+
+    {member, uses}
+  end
+
+  defp internal?(channel, artifact),
+    do: get_in(channel.attributes, ["contract", "namespace"]) == own_namespace(artifact)
+
+  defp own_namespace(%{attributes: %{"group" => g, "artifact" => a}})
+       when is_binary(g) and is_binary(a),
+       do: g <> ":" <> a
+
+  defp own_namespace(_artifact), do: nil
+
+  defp event_technology(c), do: get_in(c.attributes, ["contract", "technology"]) || "channel"
+
+  # The simple name of an event class (`OrderPlaced`, `Order.Placed` for a
+  # nested class), else the channel's address (the topic `orders`).
+  defp event_name(c) do
+    technology = event_technology(c)
+
+    case c.attributes[technology] do
+      %{"class" => class} when is_binary(class) ->
+        class |> String.split(".") |> List.last() |> String.replace("$", ".")
+
+      _ ->
+        String.replace_prefix(c.name, technology <> " ", "")
+    end
+  end
+
   ## Jobs
 
   defp jobs(_base, []), do: nil
@@ -1231,10 +1353,12 @@ defmodule SdmUml.Build do
     acc = if node.element, do: Map.put(acc, node.element, path), else: acc
 
     acc =
-      Enum.reduce(node.attributes ++ node.operations, acc, fn
+      Enum.reduce(node.attributes ++ node.operations ++ Node.section_members(node), acc, fn
         %Member{element: nil}, acc -> acc
         %Member{element: id}, acc -> Map.put(acc, id, path)
       end)
+
+    acc = Enum.reduce(node.owns, acc, &Map.put_new(&2, &1, path))
 
     Enum.reduce(node.children, acc, &collect_owners(&1, path, &2))
   end

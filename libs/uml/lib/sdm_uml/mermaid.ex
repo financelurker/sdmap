@@ -68,7 +68,10 @@ defmodule SdmUml.Mermaid do
     end
   end
 
-  defp members?(node), do: node.contracts != [] or node.attributes != [] or node.operations != []
+  defp members?(node),
+    do:
+      node.contracts != [] or node.attributes != [] or node.operations != [] or
+        node.sections != []
 
   @doc """
   The type of diagram that shows the inside of a node, or `nil` for a node
@@ -122,9 +125,18 @@ defmodule SdmUml.Mermaid do
       stereotypes ++
         Enum.map(node.contracts, &("    " <> attribute(&1))) ++
         Enum.map(node.attributes, &("    " <> attribute(&1))) ++
-        Enum.map(node.operations, &("    " <> operation(&1)))
+        Enum.map(node.operations, &("    " <> operation(&1))) ++
+        section_lines(node.sections)
 
     if body == [], do: [head], else: [head <> " {"] ++ body ++ ["  }"]
+  end
+
+  # Mermaid has no named compartments: each member of a section names the
+  # section as a property, such as `«kafka» orders {publish}`.
+  defp section_lines(sections) do
+    for {title, members} <- sections, m <- members do
+      "    " <> attribute(%{m | properties: m.properties ++ [title]})
+    end
   end
 
   defp attribute(%Member{} = m) do
@@ -220,7 +232,9 @@ defmodule SdmUml.Mermaid do
 
       count =
         if child.children == [],
-          do: length(child.attributes) + length(child.operations),
+          do:
+            length(child.attributes) + length(child.operations) +
+              length(SdmUml.Node.section_members(child)),
           else: length(child.children)
 
       "  i#{i}((\"#{escape("#{word} #{child.name} (#{count})")}\")) --- #{ids[child.id]}"

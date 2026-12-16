@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The channels of a map are in the package Events and the interface
+  Events API instead of Other (see `sdm_uml`). Mermaid has no named
+  compartments, so each channel of the Events API names its compartment
+  as a property: `«kafka» orders {publish}`.
+
 - Attributes show their stereotypes, as operations do, such as
   `«system property» user.home` in the Environment interface (see
   `sdm_uml`).
