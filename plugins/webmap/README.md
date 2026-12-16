@@ -19,7 +19,10 @@ The component diagram shows the artifact's interfaces in UML notation: the
 HTTP API and the gRPC API it provides as balls on the left border, the database and the
 configuration it requires as sockets on the right, each with its name and
 count. A click on one selects the area inside the component that lists its
-content.
+content. Zooming in, each part that uses an interface shows a ball or
+socket of its own, joined to the component's; zoomed into a part, lines
+lead from it to the contracts beside its beans that the interface lists,
+such as the request a gRPC method takes and the response it gives back.
 
 - **Zoom** goes from one diagram into the next; the more you zoom in, the
   more details become readable. Small boxes show their name as a label,

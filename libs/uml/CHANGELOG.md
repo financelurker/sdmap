@@ -173,6 +173,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Lines from a part's ports into it:** a part of a component with inner
+  ports has `feeds` (`SdmUml.Layout.Box`): from each inner port to each
+  contract beside its beans that the port's interface lists (a request
+  and response message, a topic, an endpoint, a table), along a trunk per
+  port beside the part's inner diagram, a track apart, and round beans
+  that lie in the way. The part gets room beside its inner diagram for
+  the trunks. A contract that a bean only reaches through calls gets no
+  line; the part that uses it itself has one.
+
 - `SdmUml.Node` has `level`: the name of a node's own level among the
   levels an output adds (default: its first layer).
 

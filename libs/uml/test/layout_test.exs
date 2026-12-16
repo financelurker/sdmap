@@ -154,6 +154,7 @@ defmodule SdmUml.LayoutTest do
 
     check_lines(b)
     check_behaviours(b)
+    Enum.each(b.feeds, &check_feed(b, &1))
 
     for s <- b.separators, do: assert(s > 0 and s < b.h, "separator outside #{b.id}")
 
@@ -1307,6 +1308,207 @@ defmodule SdmUml.LayoutTest do
              |> Enum.map(&(&1.share && &1.share.text))
              |> Enum.sort() == [nil, "1 of 4"]
     end
+  end
+
+  describe "the lines from a part's ports into it" do
+    # Web serves GET /a and POST /a; in Services, Shop listens on orders
+    # and Repo writes the table orders, which Shop also reaches through
+    # calls (deep). Audit and Shop lie side by side above Repo, so the line
+    # to Audit's topic goes round Shop.
+    setup do
+      use = fn element, side, opts ->
+        struct(
+          %SdmUml.Use{element: element, name: element, side: side, start: side == :in},
+          opts
+        )
+      end
+
+      bean = fn id, uses ->
+        %Node{
+          id: id,
+          kind: :class,
+          name: id,
+          element: id,
+          behaviours: [%Member{name: "run", parameters: [], element: id <> "-run", uses: uses}],
+          levels: [
+            %{name: "java", children: [%Node{id: id <> "/c", kind: :class, name: "C"}], edges: []}
+          ]
+        }
+      end
+
+      web = %Node{
+        id: "web",
+        kind: :package,
+        name: "Web",
+        row: :entry,
+        children: [
+          bean.("ctrl", [
+            use.("GET /a", :in, []),
+            use.("POST /a", :in, []),
+            use.("other", :in, [])
+          ])
+        ]
+      }
+
+      services = %Node{
+        id: "services",
+        kind: :package,
+        name: "Services",
+        row: :core,
+        children: [
+          bean.("audit", [use.("audit", :in, [])]),
+          bean.("shop", [
+            use.("orders", :in, []),
+            use.("t:orders", :out, shape: "table", deep: true)
+          ]),
+          bean.("repo", [use.("t:orders", :out, shape: "table")])
+        ],
+        edges: [
+          %Edge{from: "shop", to: "repo", kind: :dependency, labels: ["call"]},
+          %Edge{from: "audit", to: "repo", kind: :dependency, labels: ["call"]}
+        ]
+      }
+
+      api = %Node{
+        id: "api",
+        kind: :interface,
+        name: "HTTP API",
+        port: :provided,
+        operations: [
+          %Member{name: "GET /a", element: "GET /a"},
+          %Member{name: "POST /a", element: "POST /a"}
+        ]
+      }
+
+      events = %Node{
+        id: "events",
+        kind: :interface,
+        name: "Listened events",
+        port: :provided,
+        contracts: [
+          %Member{name: "orders", element: "orders"},
+          %Member{name: "audit", element: "audit"}
+        ]
+      }
+
+      table = %Node{id: "t", kind: :table, name: "orders", element: "t:orders"}
+      db = %Node{id: "db", kind: :package, name: "Database", port: :required, children: [table]}
+
+      component = %Node{
+        id: "app",
+        kind: :component,
+        name: "app",
+        element: "app",
+        children: [api, events, web, services, db],
+        edges: [
+          %Edge{from: "web", to: "api", kind: :realization},
+          %Edge{from: "services", to: "events", kind: :dependency, labels: ["listens"]},
+          %Edge{from: "services", to: "db", kind: :dependency, labels: ["writes"]},
+          %Edge{from: "web", to: "services", kind: :dependency, labels: ["call"]}
+        ]
+      }
+
+      %Layout{boxes: [box]} = layout = Layout.layout([component])
+      [box: box, layout: layout]
+    end
+
+    test "lead from each inner port to each contract its interface lists", %{
+      box: box,
+      layout: layout
+    } do
+      check_layout(layout)
+      parts = Map.new(box.children, &{&1.id, &1})
+
+      targets = fn part ->
+        for f <- parts[part].feeds, do: {f.node, f.kind, f.element}
+      end
+
+      assert Enum.sort(targets.("web")) == [
+               {"api", :provided, "GET /a"},
+               {"api", :provided, "POST /a"}
+             ]
+
+      # Shop reaches the table only through calls: Repo has its line.
+      assert Enum.sort(targets.("services")) == [
+               {"db", :required, "t:orders"},
+               {"events", :provided, "audit"},
+               {"events", :provided, "orders"}
+             ]
+
+      for part <- Map.values(parts), f <- part.feeds, do: check_feed(part, f)
+    end
+
+    test "run beside the inner diagram on a trunk per port, and round beans in the way", %{
+      box: box
+    } do
+      services = Enum.find(box.children, &(&1.id == "services"))
+      at = Map.new(services.children, &{&1.id, &1})
+      # Audit and Shop share a layer: one of them lies in the way of the
+      # other's line, which turns into the gap above them.
+      assert at["audit"].y == at["shop"].y
+      [left, right] = Enum.sort_by([at["audit"], at["shop"]], & &1.x)
+
+      feed =
+        Enum.find(
+          services.feeds,
+          &(&1.element == if(right.id == "audit", do: "audit", else: "orders"))
+        )
+
+      assert length(feed.points) > 4
+      assert Enum.any?(feed.points, fn {_, y} -> y < left.y end)
+
+      # Trunks of the two sides lie outside the inner diagram.
+      xs = fn kind ->
+        for f <- services.feeds,
+            f.kind == kind,
+            [{x, y1}, {x, y2}] <- Enum.chunk_every(f.points, 2, 1, :discard),
+            y1 != y2,
+            do: x
+      end
+
+      assert Enum.any?(xs.(:provided), &(&1 < 0))
+      assert Enum.any?(xs.(:required), &(&1 > services.inner.w))
+    end
+  end
+
+  # A line from an inner port of a part: it starts where the port meets
+  # the part's border, runs in horizontal and vertical segments through no
+  # box but, at its end, its own bean, and ends at the side of its contract.
+  defp check_feed(%Box{inner: inner} = part, feed) do
+    port = Enum.find(part.ports, &(&1.node == feed.node))
+    assert hd(feed.points) == {(port.x - inner.x) * inner.scale, (port.y - inner.y) * inner.scale}
+
+    {bean, item} = feed_target(part, feed)
+    {ex, ey} = List.last(feed.points)
+    expected_x = if feed.kind == :provided, do: bean.x + item.x, else: bean.x + item.x + item.w
+    assert ex == expected_x
+    assert ey > bean.y + item.y and ey < bean.y + item.y + item.h
+
+    segments = Enum.chunk_every(feed.points, 2, 1, :discard)
+    assert Enum.all?(segments, fn [{x1, y1}, {x2, y2}] -> x1 == x2 or y1 == y2 end)
+    others = Enum.reject(part.children, &(&1.id == bean.id))
+
+    for [a, b] <- segments, other <- others do
+      refute through?(a, b, other), "the line to #{feed.element} runs through #{other.id}"
+    end
+  end
+
+  # The bean and the contract beside it that a line leads to.
+  defp feed_target(part, feed) do
+    side = if feed.kind == :provided, do: :left, else: :right
+
+    Enum.find_value(part.children, fn b ->
+      region = b.regions && b.regions[side]
+      item = region && Enum.find(region.items, &(&1.element == feed.element and not &1.deep))
+      item && {b, item}
+    end)
+  end
+
+  # Whether a horizontal or vertical segment runs through a box.
+  defp through?({x1, y1}, {x2, y2}, b) do
+    {lx, hx} = Enum.min_max([x1, x2])
+    {ly, hy} = Enum.min_max([y1, y2])
+    not (hx <= b.x or lx >= b.x + b.w or hy <= b.y or ly >= b.y + b.h)
   end
 
   # Whether a horizontal and a vertical segment cross inside both.

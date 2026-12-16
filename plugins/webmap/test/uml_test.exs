@@ -591,6 +591,15 @@ defmodule SdmWebmap.UmlTest do
 
     boxes = for d <- diagrams, box <- d["boxes"], do: box
     box_a = Enum.find(boxes, &(&1["element"] == number.(bean_a)))
+
+    # The part that holds A's bean leads its port of the endpoint's
+    # interface to the request beside the bean, from its border.
+    assert [part] = Enum.filter(boxes, &Map.has_key?(&1, "feeds"))
+    assert [["provided", 0, rn, [x0, _ | _] = points]] = part["feeds"]
+    assert rn == number.(request)
+    [ix, _, _, _, scale] = part["inner"]
+    assert x0 == -ix * scale
+    assert rem(length(points), 2) == 0
     box_b = Enum.find(boxes, &(&1["element"] == number.(bean_b)))
 
     # The method that serves the entry and the operations, by name; the helper and the getter are

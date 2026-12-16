@@ -20,6 +20,10 @@ defmodule SdmUml.Layout.Box do
   (see `SdmUml.Layout.Port`). They lie outside the box's rectangle, in the
   box's coordinates; the layout keeps room for them.
 
+  A part of a component with inner ports has `feeds` (see `t:feed/0`):
+  the lines from each of its inner ports into its inner diagram, to the
+  contracts beside its beans that the port's interface lists.
+
   A box with `levels` shows its own `level` (its name, such as `spring`)
   by default, and may show one of its lower levels in its place. Such a
   box (a bean) shows its `state` compartment (the band from `y` of height
@@ -49,7 +53,8 @@ defmodule SdmUml.Layout.Box do
     state: nil,
     behaviours: nil,
     frame: nil,
-    regions: nil
+    regions: nil,
+    feeds: []
   ]
 
   @type inner :: %{
@@ -81,7 +86,29 @@ defmodule SdmUml.Layout.Box do
           state: %{y: non_neg_integer(), h: non_neg_integer()} | nil,
           behaviours: behaviours() | nil,
           frame: %{x: non_neg_integer(), w: pos_integer()} | nil,
-          regions: %{left: region() | nil, right: region() | nil} | nil
+          regions: %{left: region() | nil, right: region() | nil} | nil,
+          feeds: [feed()]
+        }
+
+  @typedoc """
+  A line from an inner port of a part (see `ports`) to a contract beside
+  one of the part's beans (see `t:region/0`) that the port's interface
+  lists: the interface (`node`) and its `kind`, the contract's `element`,
+  whether it is a response that goes back to the caller (`back`, see
+  `SdmUml.Use`), and the `points` of the line from where the port meets
+  the part's border to the contract's side, in the units of the inner
+  diagram (they start outside it, where they may be negative). The lines
+  of one port share their first segments: from the border they run to a
+  trunk of their own beside the inner diagram, along it, and from it to
+  each contract, through the gaps between the beans where a bean lies in
+  the way.
+  """
+  @type feed :: %{
+          node: String.t(),
+          kind: SdmUml.Node.interface_kind(),
+          element: SdmSpec.Id.t(),
+          back: boolean(),
+          points: [{integer(), integer()}]
         }
 
   @typedoc """
