@@ -40,6 +40,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Diagrams name contracts without what their technology or package
+  already says, written out in full: the gRPC API lists `Greeter/Chat`
+  for `sdm.greeter.v1.Greeter/Chat` (two methods that would then share a
+  name keep their full names), the regions beside a bean list
+  `OrderPlaced`, `orders` and `DB_HOST` (their technology is shown below
+  them), a bean's entries `«kafka» orders`, and Other `Orders/Place`.
+  Field types of data types use the name of the type in the map
+  (`OrderStatus`), unless two types share it; types the map does not hold
+  keep their full names. The map keeps every full name.
+
+- A channel in several namespaces (such as a topic on a broker per
+  profile) is one contract in the regions beside a bean and among its
+  entries.
+
 - Channels have regions of their own instead of **Other**: the package
   **Events** holds those inside the artifact (such as Spring application
   events) as artifacts with their technology as a stereotype and their
