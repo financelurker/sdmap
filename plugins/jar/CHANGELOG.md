@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `copies` links between the artifact's own classes whose field values
+  code copies into each other, with the pairs of fields (`fields`, with
+  `via` for a conversion) and the methods that copy them (`methods`).
+  Getters and setters count only where they are plain accessors.
 - Fields get `generic_type`, methods `generic_parameters` and
   `generic_returns` (such as `java.util.List<com.example.Pet>`), each only
   where it says more than the erased type, and methods get

@@ -281,6 +281,11 @@ entities that map it.
 On an entity class it adds the layer `jpa` and the attribute `jpa` with
 `entity` (the entity name) and `table` (the table's address).
 
+Its `maps` links carry the attribute `fields`: each mapped field of the
+entity and the column it is stored in (for a to-one relation, its join
+column), as objects with `field` and `column`, sorted by `field`, then
+`column`.
+
 ### Attributes of components
 
 | Type | Key | Attributes |
@@ -356,7 +361,8 @@ these.
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
 | `overrides` | method → method with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
 | `implements` | method → method without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
-| `maps` | `class` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization) |
+| `maps` | `class` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |
+| `copies` | `class` → `class` that code copies field values into (see [Copies between classes](#copies-between-classes)) |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); structural, not a realization |
 | `intercepts` | `component` → `component` whose calls it intercepts, such as a gRPC server interceptor → a gRPC service, or a client interceptor → a channel; attributes `global: true` if it applies to all of them, and `order` if the code or configuration fixes its place among the interceptors (lower first) |
@@ -487,6 +493,27 @@ overrides the interface method already, as a method reference to it
 does, there is no second link. Which lambdas reach a given call is not
 known without following the data, so a call of the interface method may
 reach any of them.
+
+### Copies between classes
+
+A `copies` link says that code reads values from objects of one class and
+writes them, unchanged or through one conversion, into objects of another
+class, as a mapper between an entity and a DTO does. It is a fact read
+from the code, not an estimate. Its attributes:
+
+- `fields` (required): the pairs of fields, as objects with `from` (the
+  field of the `from` class), `to` (the field of the `to` class) and
+  `via`, the key of the method that converts the value on the way (as for
+  `calls` links), if there is one; sorted by `from`, `to`, then `via`
+  (a pair without `via` first), without repeats.
+- `methods`: the keys of the methods whose code copies them, sorted,
+  without repeats.
+
+The `jar` analyzer reads copies from the bytecode: a value read by a plain
+getter or from a field, passed to a plain setter, written to a field, or
+passed to a constructor that stores the parameter in a field as it is
+(such as the canonical constructor of a record). Fields belong to the
+class that declares them. Copies within one class are left out.
 
 ## Interaction concepts and contracts
 

@@ -56,7 +56,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   import Bitwise
 
-  alias SdmJavaArchive.{ControlFlow, Descriptor, ModifiedUtf8, Signature}
+  alias SdmJavaArchive.{ControlFlow, Copies, Descriptor, ModifiedUtf8, Signature}
 
   @max_depth 32
   @max_sequence 10_000
@@ -82,6 +82,8 @@ defmodule SdmJavaArchive.ClassFile do
           control_flow: map() | nil,
           property: {:read | :write, String.t()} | nil,
           arguments: [argument()],
+          copies: [Copies.copy()],
+          parameter_fields: [Copies.parameter_field()],
           signature: Signature.method_signature() | nil,
           parameter_names: [String.t()] | nil
         }
@@ -221,6 +223,11 @@ defmodule SdmJavaArchive.ClassFile do
   "publishEvent"}]`; each method with code gets, in `arguments`, the type
   of the last argument of each call of them (see `t:argument/0`).
   Without it, `arguments` is empty.
+
+  With the option `copies: true`, each method with code gets, in `copies`,
+  the values its code copies from one object into another, and in
+  `parameter_fields`, the parameters it stores in fields of its class (see
+  `SdmJavaArchive.Copies`); otherwise both are empty.
   """
   @spec parse(binary(), keyword()) :: {:ok, t()} | {:error, atom()}
   def parse(bytes, opts \\ [])
@@ -229,7 +236,8 @@ defmodule SdmJavaArchive.ClassFile do
     {pool, rest} = constant_pool(rest, 1, count, %{})
 
     options =
-      {Keyword.get(opts, :control_flow, false), MapSet.new(Keyword.get(opts, :arguments, []))}
+      {Keyword.get(opts, :control_flow, false), MapSet.new(Keyword.get(opts, :arguments, [])),
+       Keyword.get(opts, :copies, false)}
 
     {:ok, body(rest, pool, major, options)}
   rescue
@@ -563,8 +571,17 @@ defmodule SdmJavaArchive.ClassFile do
     }
   end
 
-  defp method(m, pool, bootstrap, class, {control_flow?, targets}) do
+  defp method(m, pool, bootstrap, class, {control_flow?, targets, copies?}) do
     access = flags(m.access, @method_flags)
+
+    {copies, parameter_fields} =
+      case Map.fetch(m.attrs, "Code") do
+        {:ok, code} when copies? ->
+          code |> copy_instructions(pool) |> Copies.scan(class, m.descriptor, "static" in access)
+
+        _ ->
+          {[], []}
+      end
 
     arguments =
       case Map.fetch(m.attrs, "Code") do
@@ -610,6 +627,8 @@ defmodule SdmJavaArchive.ClassFile do
       control_flow: control_flow,
       property: property,
       arguments: arguments,
+      copies: copies,
+      parameter_fields: parameter_fields,
       signature: member_signature(m.attrs, pool, &Signature.method/1),
       parameter_names: parameter_names(m, access, pool)
     }
@@ -1206,6 +1225,64 @@ defmodule SdmJavaArchive.ClassFile do
     top = if name == "<init>", do: {:exact, class}, else: declared(return_type(descriptor))
     push(state, top)
   end
+
+  ## Copies
+
+  # The instructions of the Code attribute as SdmJavaArchive.Copies reads
+  # them.
+  defp copy_instructions(
+         <<_stack::16, _locals::16, len::32, code::binary-size(len), _::binary>>,
+         pool
+       ),
+       do: copy_decode(code, 0, pool, [])
+
+  defp copy_instructions(_code, _pool), do: fail(:invalid_bytecode)
+
+  defp copy_decode(<<>>, _pc, _pool, acc), do: Enum.reverse(acc)
+
+  defp copy_decode(<<op, _::binary>> = here, pc, pool, acc) do
+    len = instruction_length(op, here, pc)
+    if len > byte_size(here), do: fail(:invalid_bytecode)
+    copy_decode(skip(here, len), pc + len, pool, [copy_instruction(here, pool) | acc])
+  end
+
+  @invoke_kinds %{0xB6 => :virtual, 0xB7 => :special, 0xB8 => :static, 0xB9 => :interface}
+
+  # Loads: iload…aload with an index, their short forms, and wide ones.
+  defp copy_instruction(<<op, i, _::binary>>, _pool) when op in 0x15..0x19, do: {:load, i}
+
+  defp copy_instruction(<<op, _::binary>>, _pool) when op in 0x1A..0x2D,
+    do: {:load, rem(op - 0x1A, 4)}
+
+  defp copy_instruction(<<0xC4, op, i::16, _::binary>>, _pool) when op in 0x15..0x19,
+    do: {:load, i}
+
+  # Stores: istore…astore with an index, their short forms, and wide ones.
+  defp copy_instruction(<<op, i, _::binary>>, _pool) when op in 0x36..0x3A, do: {:store, i}
+
+  defp copy_instruction(<<op, _::binary>>, _pool) when op in 0x3B..0x4E,
+    do: {:store, rem(op - 0x3B, 4)}
+
+  defp copy_instruction(<<0xC4, op, i::16, _::binary>>, _pool) when op in 0x36..0x3A,
+    do: {:store, i}
+
+  defp copy_instruction(<<0xB4, i::16, _::binary>>, pool), do: {:get, member_ref(pool, i)}
+  defp copy_instruction(<<0xB5, i::16, _::binary>>, pool), do: {:put, member_ref(pool, i)}
+
+  defp copy_instruction(<<op, i::16, _::binary>>, pool) when is_map_key(@invoke_kinds, op),
+    do: {:invoke, member_ref(pool, i), @invoke_kinds[op]}
+
+  defp copy_instruction(<<0xBB, i::16, _::binary>>, pool),
+    do: {:new, Descriptor.class_name(class_ref(pool, i))}
+
+  defp copy_instruction(<<0x59, _::binary>>, _pool), do: :dup
+  # checkcast, and conversions between primitive types (i2l…i2s).
+  defp copy_instruction(<<op, _::binary>>, _pool) when op == 0xC0 or op in 0x85..0x93, do: :cast
+  # Constants (aconst_null, iconst, lconst, fconst, dconst, bipush, sipush,
+  # ldc) and static field reads push a value that is not copied from an
+  # object.
+  defp copy_instruction(<<op, _::binary>>, _pool) when op in 0x01..0x14 or op == 0xB2, do: :push
+  defp copy_instruction(_here, _pool), do: :other
 
   ## Control flow
 

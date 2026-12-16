@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `maps` links carry `fields`: each mapped field of the entity and its
+  column (for a to-one relation, its join column), sorted by field.
 - Analyzer `jpa`: links JPA entities (Jakarta and `javax` Persistence) to
   their tables with `maps` and creates the tables that no earlier analyzer
   found. Table and column names follow the physical naming strategy from

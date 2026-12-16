@@ -25,6 +25,7 @@ defmodule SdmJar.AnalyzerTest do
   @lognet_golden Path.expand("golden/lognet-app.jsonl", __DIR__)
   @lognet Path.expand("fixtures/lognet-app/lognet-app.jar", __DIR__)
   @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
+  @copies Path.expand("fixtures/copies/copies.jar", __DIR__)
   @library Path.expand("fixtures/library/library.jar", __DIR__)
   @library_plain Path.expand("fixtures/library/library-plain.jar", __DIR__)
 
@@ -249,6 +250,47 @@ defmodule SdmJar.AnalyzerTest do
     {:ok, c} = Analyzer.analyze(input(zip(files)))
     assert c.diagnostics == []
     assert {%{"exported" => true}, _} = api(c)["org.sdm.lib.Sealed#size()I"]
+  end
+
+  test "links classes whose fields code copies into each other, with the fields and methods" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@copies)))
+    keys = Map.new(c.elements, &{&1.id, &1.key})
+
+    copies =
+      for %Link{type: "copies"} = l <- c.links,
+          do: {keys[l.from], keys[l.to], l.attributes}
+
+    mapper = "org.sdm.copies.Mapper#"
+
+    assert Enum.sort(copies) == [
+             {"org.sdm.copies.Customer", "org.sdm.copies.CustomerDto",
+              %{
+                "fields" => [
+                  %{
+                    "from" => "created",
+                    "to" => "created",
+                    "via" => "java.lang.String#valueOf(Ljava/lang/Object;)Ljava/lang/String;"
+                  },
+                  %{"from" => "id", "to" => "id"},
+                  %{"from" => "name", "to" => "fullName"},
+                  %{"from" => "total", "to" => "total"},
+                  %{"from" => "visits", "to" => "visits"}
+                ],
+                "methods" => [
+                  mapper <> "conditional(Lorg/sdm/copies/Customer;Lorg/sdm/copies/CustomerDto;)V",
+                  mapper <> "toDto(Lorg/sdm/copies/Customer;)Lorg/sdm/copies/CustomerDto;",
+                  mapper <> "viaVariable(Lorg/sdm/copies/Customer;Lorg/sdm/copies/CustomerDto;)V"
+                ]
+              }},
+             # The canonical constructor of the record stores each parameter.
+             {"org.sdm.copies.Customer", "org.sdm.copies.CustomerView",
+              %{
+                "fields" => [%{"from" => "id", "to" => "id"}, %{"from" => "name", "to" => "name"}],
+                "methods" => [
+                  mapper <> "toView(Lorg/sdm/copies/Customer;)Lorg/sdm/copies/CustomerView;"
+                ]
+              }}
+           ]
   end
 
   # The calls links of a contribution as {from, to, attributes}, by keys.

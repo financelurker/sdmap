@@ -95,12 +95,14 @@ defmodule SdmSpec.Rules do
       realization_errors(elements, links) ++
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
       typed_errors(elements, links, "maps", "class", "dataset") ++
+      typed_errors(elements, links, "copies", "class", "class") ++
       typed_errors(elements, links, "carries", "operation", "data_type") ++
       typed_errors(elements, links, "intercepts", "component", "component") ++
       typed_errors(elements, links, "overrides", "method", "method") ++
       typed_errors(elements, links, "implements", "method", "method") ++
       overrides_errors(links) ++
-      lines_errors(links)
+      lines_errors(links) ++
+      field_pair_errors(links)
   end
 
   defp errors(:snapshot, %{"sources" => sources}) do
@@ -212,6 +214,27 @@ defmodule SdmSpec.Rules do
         lines != Enum.sort(lines),
         do: {"/links/#{index}/attributes/lines", "must be sorted"}
   end
+
+  # The field pairs of `maps` and `copies` links and the methods of
+  # `copies` links are sorted, so that equal maps are equal bytes.
+  defp field_pair_errors(links) do
+    for {link, index} <- Enum.with_index(links),
+        {key, sort_key} <- pair_lists(link["type"]),
+        list = get_in(link, ["attributes", key]),
+        is_list(list),
+        list != Enum.sort_by(list, sort_key),
+        do: {"/links/#{index}/attributes/#{key}", "must be sorted"}
+  end
+
+  defp pair_lists("maps"), do: [{"fields", &pair_sort_key(&1, ["field", "column"])}]
+
+  defp pair_lists("copies"),
+    do: [{"fields", &pair_sort_key(&1, ["from", "to", "via"])}, {"methods", & &1}]
+
+  defp pair_lists(_type), do: []
+
+  defp pair_sort_key(pair, keys) when is_map(pair), do: Enum.map(keys, &(pair[&1] || ""))
+  defp pair_sort_key(pair, _keys), do: pair
 
   defp typed_errors(elements, links, type, from_type, to_type) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
