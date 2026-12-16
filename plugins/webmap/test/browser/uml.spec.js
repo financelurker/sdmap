@@ -282,7 +282,10 @@ for (const name of maps) {
 // Whether each box fully on screen shows a readable name: its small label
 // fully there, or its text fully there and at least READABLE_PX high. A box
 // whose header has faded out over its inner diagram counts as neither.
+// The browser measures text boxes with rounding (a height of 9 can come
+// back as 8.99998), so a height within MEASURE_PX of READABLE_PX counts.
 const READABLE_PX = 9;
+const MEASURE_PX = 0.01;
 async function readableNames(page) {
   return page.evaluate((minPx) => {
     const screen = document.getElementById("uml").getBoundingClientRect();
@@ -298,7 +301,7 @@ async function readableNames(page) {
       else out[g.getAttribute("data-h")] = false;
     }
     return out;
-  }, READABLE_PX);
+  }, READABLE_PX - MEASURE_PX);
 }
 
 for (const name of maps) {
