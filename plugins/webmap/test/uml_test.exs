@@ -645,7 +645,10 @@ defmodule SdmWebmap.UmlTest do
     assert %{"grpc x.Req" => req} = structures
     assert req["title"] == "Req"
     request_n = number.(request)
-    assert [[0, 0, _w, _h, "message", "Req", ["id: string"], 1, [], ^request_n]] = req["boxes"]
+
+    assert [[0, 0, _w, _h, "message", "Req", ["id: string"], 1, [], ^request_n, []]] =
+             req["boxes"]
+
     assert req["edges"] == [] and req["more"] == 0
 
     assert Map.keys(activities) == Enum.sort(["#{number.(serve)}", "#{number.(work)}"])
@@ -664,8 +667,8 @@ defmodule SdmWebmap.UmlTest do
     a_n = number.(bean_a)
 
     assert [
-             [_, _, _, _, "parameters", "x", ["a: A"], 1, [0], _],
-             [_, _, _, _, _, "A", _, 0, [], ^a_n]
+             [_, _, _, _, "parameters", "x", ["a: A"], 1, [0], _, [[0, ^a_n]]],
+             [_, _, _, _, _, "A", _, 0, [], ^a_n, []]
            ] = xs["boxes"]
 
     # The data flow of each data element, and where a class is used, in

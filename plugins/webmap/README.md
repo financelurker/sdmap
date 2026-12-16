@@ -156,6 +156,13 @@ content.
   own (`uml/e/<number>.js`), loaded when it is selected, which also holds
   the element, so that the panel shows it even where its diagram is not
   loaded.
+- **Parameters and results:** a click on a parameter or the result on
+  the frame of an activity shows that value, not every use of its type:
+  the method it belongs to, the entry it comes from or goes to (a path
+  variable of the same name, marked "by name", the request, or the
+  response body), and for a type that is a class of the map, the class
+  and the data structures it is used in. Built-in types (primitives,
+  `String`, dates, collections …) have no list of uses.
 - **Effects outside the application:** what a call takes from outside
   (a table it reads) stands left of its node, what it gives out (a table
   it writes, a message, a request) right of it, in the shape of its

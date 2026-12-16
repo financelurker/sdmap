@@ -1644,7 +1644,7 @@
     structureLoading[h] = true;
     var script = document.createElement("script");
     script.src = base + "s/" + h + ".js";
-    var finish = function () { script.remove(); delete structureLoading[h]; dirty = true; refresh(); };
+    var finish = function () { script.remove(); delete structureLoading[h]; dirty = true; refresh(); if (paramNote && selected) renderPanel(); };
     script.onload = finish;
     script.onerror = function () { structureFailed[h] = true; finish(); };
     document.head.appendChild(script);
@@ -1788,7 +1788,7 @@
     var finish = function () {
       script.remove();
       delete flowLoading[n];
-      if (selected && selected.element === n) { keep(); renderPanel(); }
+      if (selected && (selected.element === n || paramNote)) { keep(); renderPanel(); }
     };
     script.onload = finish;
     script.onerror = function () { flowFailed[n] = true; finish(); };
@@ -1827,6 +1827,86 @@
   // its label if the output does not show it.
   function refLink(r) {
     return has(r[0]) && searchIndex.entries[r[0]] ? jump(r[1], place(r[0])) : escapeHtml(r[1]);
+  }
+
+  // ---- Parameters and results ----
+
+  // Types whose uses the panel does not list: a list of every String in
+  // the project would tell nothing.
+  var BUILT_IN = /^(byte|short|int|long|float|double|boolean|char|void|String|Object|Integer|Long|Short|Byte|Double|Float|Boolean|Character|Number|CharSequence|BigDecimal|BigInteger|UUID|LocalDate|LocalDateTime|LocalTime|Instant|OffsetDateTime|ZonedDateTime|Duration|Period|Date|Optional|List|Set|Map|Collection|Iterable|Stream|Timestamp|string|int32|int64|uint32|uint64|bool|bytes)\b/;
+
+  // The names of the parameters in a method's label ("show(id: long):
+  // String"), in order; [] if it has none.
+  function paramNames(label) {
+    var open = label.indexOf("("), out = [], depth = 0, start = open + 1;
+    if (open < 0) return out;
+    for (var i = open + 1; i < label.length; i++) {
+      var c = label[i];
+      if (c === "<" || c === "(") depth++;
+      else if (c === ">" || (c === ")" && depth > 0)) depth--;
+      else if ((c === "," && depth === 0) || c === ")") {
+        var part = label.slice(start, i).trim(), colon = part.indexOf(":");
+        if (part) out.push(colon > 0 ? part.slice(0, colon).trim() : "");
+        start = i + 1;
+        if (c === ")") break;
+      }
+    }
+    return out;
+  }
+
+  // The element number of the class of a parameter (i) or the result (-1)
+  // of a method, from its structure, or null; loads the structure first.
+  function pinClass(m, i) {
+    if (!m || !m.structure) return null;
+    var s = methodStructures[m.structure];
+    if (!s) { loadStructure(m.structure); return null; }
+    var root = s.boxes.filter(function (b) { return b[7]; })[0];
+    if (!root || !root[10]) return null;
+    var members = root[6], at = i;
+    if (i < 0) at = members.length && members[members.length - 1].indexOf("→ ") === 0 ? members.length - 1 : -1;
+    var hit = root[10].filter(function (t) { return t[0] === at; })[0];
+    return hit ? hit[1] : null;
+  }
+
+  // The panel of a parameter or result: the value at that place, not
+  // every use of its type.
+  function paramPanel(q) {
+    var n = selected.element, f = elementFlows[n];
+    var m = elementOf(n) || (f ? f.element : null);
+    var label = m ? (m.label || m.name) : "…", result = q.i < 0;
+    var name = result ? "result" : (paramNames(label)[q.i] || "parameter " + (q.i + 1));
+    if (!searchIndex) loadSearch();
+    var link = function (num, text) { return searchIndex && searchIndex.entries[num] ? jump(text || searchIndex.entries[num][0], place(num)) : escapeHtml(text || "…"); };
+    var html = '<h2 class="pin">' + escapeHtml(name) + '</h2><div class="type">' + (result ? "result" : "parameter") + " · " + escapeHtml(q.type) + "</div>";
+    html += "<h3>Belongs to</h3><p>" + link(n, label) + "</p>";
+    // The entries the method serves: where the value comes from or goes.
+    var ops = m ? m.links.filter(function (l) { return l[0] === "out" && l[2] === "exposes"; }).map(function (l) { return l[1]; }) : [];
+    if (ops.length) {
+      html += '<h3 class="pin-flow">' + (result ? "Goes to" : "Comes from") + "</h3><ul>";
+      ops.forEach(function (op) {
+        var oe = elementOf(op) || (elementFlows[op] ? elementFlows[op].element : null);
+        if (!oe && hasFlowFile(op)) loadFlow(op);
+        var path = oe && oe.attributes && oe.attributes.http && oe.attributes.http.path;
+        var how = result ? "response body" : path && name && path.indexOf("{" + name + "}") >= 0 ? "path variable {" + name + '} <span class="heuristic">by name</span>' : "request";
+        html += "<li>" + link(op) + ' <span class="type">' + how + "</span></li>";
+      });
+      html += "</ul>";
+    }
+    var cls = pinClass(m, q.i);
+    if (has(cls)) {
+      html += '<h3>Type</h3><p>' + link(cls) + "</p>";
+      if (hasFlowFile(cls)) {
+        var cf = elementFlows[cls];
+        if (!cf) loadFlow(cls);
+        else if (cf.used_in.length) {
+          html += '<h3 class="flow-used">Used in (' + cf.used_in.length + ")</h3><ul>" +
+            cf.used_in.map(function (r) { return "<li>" + (searchIndex ? refLink(r) : escapeHtml(r[1])) + "</li>"; }).join("") + "</ul>";
+        }
+      }
+    } else {
+      html += '<p class="hint pin-type">' + escapeHtml(q.type) + (BUILT_IN.test(q.type) ? " is a built-in type: its uses across the project are not listed." : " is not in the map.") + "</p>";
+    }
+    return html;
   }
 
   // An effect beside its node, in the shape of its kind.
@@ -1911,10 +1991,11 @@
   }
 
   // The lines of an object or parameter, centred in it.
-  function objectText(o, g) {
+  function objectText(o, g, pick) {
     var lh = metrics.line_height, f = metrics.font_size, lines = wrap(o.text, OBJECT_COLS);
     lines.forEach(function (l, q) {
-      flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2 + (q - (lines.length - 1) / 2) * lh, "class": "line act-text", "text-anchor": "middle" }, g, l, OBJECT_COLS);
+      var t = flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2 + (q - (lines.length - 1) / 2) * lh, "class": "line act-text", "text-anchor": "middle" }, g, l, OBJECT_COLS);
+      if (pick) t.__pick = pick;
     });
   }
 
@@ -2533,7 +2614,12 @@
         if (showText) objectText(o, g);
       }
     });
+    // A parameter (left, in order) or the result (right) is picked as
+    // itself: the panel shows that value (see paramPanel).
+    var lefts = 0;
     lay.borders.forEach(function (o) {
+      var isParam = typeof o.text === "string";
+      var index = isParam && o.x + o.w / 2 < fr[0] + fr[2] / 2 ? lefts++ : -1;
       if (!visible(o.x, o.y, o.w, o.h)) return;
       flowNodes += 2;
       if (o.text.effect) { drawEffect(o, g, showText, px); return; }
@@ -2541,8 +2627,9 @@
         if (showText) flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
         return;
       }
-      el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-param" }, g);
-      if (showText) objectText(o, g);
+      var pick = has(owner) ? { node: path + ":" + found.h + ":" + found.m + "/pin" + index, element: owner, go: null, param: { i: index, type: o.text } } : null;
+      el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-param" + mark(pick) }, g).__pick = pick;
+      if (showText) objectText(o, g, pick);
     });
   }
 
@@ -2936,10 +3023,14 @@
   // Why the map ends at the node last picked, if it does: { node, label,
   // reason }, shown in the panel while that node is selected.
   var endNote = null;
+  // The parameter or result last picked: { node, param: { i, type } }, i
+  // -1 for the result, shown in the panel while that node is selected.
+  var paramNote = null;
 
   // Selects a picked element; on a double click, also goes where it says.
   function choose(p, zoom) {
     endNote = p.ends && has(p.node) ? { node: p.node, ends: p.ends } : null;
+    paramNote = p.param && has(p.node) ? { node: p.node, param: p.param } : null;
     if (p.box) select({ h: p.box.h, element: p.element, member: p.element, path: p.path }, p.node);
     else selectElement(p.element, p.node);
     if (!zoom) return;
@@ -3578,6 +3669,7 @@
     locations = [];
     if (!selected) { panel.innerHTML = panel.dataset.hint || panel.innerHTML; writeHash(); return; }
     if (!panel.dataset.hint) panel.dataset.hint = panel.innerHTML;
+    if (paramNote && paramNote.node === picked) { panel.innerHTML = paramPanel(paramNote.param); writeHash(); return; }
     var html = "";
     var e = kept.element;
     if (e) {
