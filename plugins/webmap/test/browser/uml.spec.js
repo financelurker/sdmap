@@ -1322,6 +1322,52 @@ test.describe("messages", () => {
     expect(errors).toEqual([]);
   });
 
+  // The gRPC API's port on Services leads to Invoice, which starts
+  // handle(), and back from Receipt, its response.
+  test("leads a part's port to the messages beside its bean, step by step when zooming out", async ({ page }) => {
+    const errors = await open(page, "messages");
+    expect(await flyTo(page, await numberOf(page, "BillingServer", "component"))).toBe(true);
+    const feeds = page.locator("#uml g.feeds > path.feed");
+    await expect(feeds).toHaveCount(2);
+    await expect(page.locator("#uml g.feeds.hairline")).toHaveCount(0);
+    await shot(page, "messages", "feeds");
+    // Into the request, back from the response.
+    const arrows = await feeds.evaluateAll((ps) => ps.map((p) => [p.classList.contains("back"), !!p.getAttribute("marker-end"), !!p.getAttribute("marker-start")]));
+    expect(arrows.sort()).toEqual([[false, true, false], [true, false, true]]);
+    // World coordinates of the start of each line: where the port meets
+    // the part's border.
+    const starts = async () => page.evaluate(() => {
+      const c = SDM_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
+      return Array.from(document.querySelectorAll("#uml g.feeds > path.feed")).map((p) => {
+        const m = p.getScreenCTM(), q = p.getPointAtLength(0);
+        return [c.x + (m.a * q.x + m.c * q.y + m.e - st.left) / c.k, c.y + (m.b * q.x + m.d * q.y + m.f - st.top) / c.k];
+      });
+    });
+    const first = await starts();
+    // Zooming out: full lines, then hairlines without arrows, then none;
+    // the lines stay where they were.
+    const states = [];
+    for (let i = 0; i < 16 && states[states.length - 1] !== "none"; i++) {
+      await zoomIn(page, 0.7);
+      await expectClean(page, "zooming out of BillingServer, step " + i);
+      const n = await feeds.count();
+      const state = n === 0 ? "none" : (await page.locator("#uml g.feeds.hairline").count()) > 0 ? "hairline" : "full";
+      if (state === "hairline") expect(await page.locator("#uml g.feeds path[marker-end], #uml g.feeds path[marker-start]").count()).toBe(0);
+      if (n > 0) {
+        const now = await starts();
+        now.forEach((p, k) => {
+          expect(Math.abs(p[0] - first[k][0])).toBeLessThan(1);
+          expect(Math.abs(p[1] - first[k][1])).toBeLessThan(1);
+        });
+      }
+      if (states[states.length - 1] !== state) states.push(state);
+    }
+    expect(states).toEqual(["full", "hairline", "none"].slice(["full", "hairline", "none"].indexOf(states[0])));
+    expect(states).toContain("hairline");
+    expect(states[states.length - 1]).toBe("none");
+    expect(errors).toEqual([]);
+  });
+
   test("prepares a message in one step and shows the messages a request carries", async ({ page }) => {
     const errors = await open(page, "messages");
     expect(await flyTo(page, await numberOf(page, "charge()"))).toBe(true);

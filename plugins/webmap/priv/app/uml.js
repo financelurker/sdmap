@@ -414,6 +414,10 @@
     // parts of a component.
     var deleg = el("marker", { id: "m-delegation", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-delegation" }, deleg);
+    // The arrow of a line from a part's port to a contract beside one of
+    // its beans: at the contract, or back at the port (auto-start-reverse).
+    var feed = el("marker", { id: "m-feed", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 24, markerHeight: 24, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, d);
+    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-delegation" }, feed);
     var event = el("marker", { id: "m-event", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
     el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-event" }, event);
     // Arrow of a selected box's edges, sized by the stroke.
@@ -780,6 +784,9 @@
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
       }
+      // A part's lines from its ports to the contracts of its beans: thin
+      // until the names of the beans can be read.
+      if (b.feeds && secondary) drawFeeds(b, ig, innerPx < TEXT_PX);
       // Boxes too small for any text are only outlines, one path for each
       // kind of box instead of an element group each: hundreds of small
       // groups made every redraw slow to lay out and paint.
@@ -801,6 +808,26 @@
         o.selected.forEach(function (r) { el("rect", { x: r[0], y: r[1], width: r[2], height: r[3], "class": "frame selected" }, og); });
       });
     }
+  }
+
+  // The lines from the inner ports of a part to the contracts beside its
+  // beans, in the units of its inner diagram (see drawBox), under the
+  // beans: the arrow at the contract for what comes in through a provided
+  // port, back at the port for a response and for what a required port
+  // takes out.
+  function drawFeeds(b, g, thin) {
+    var fg = el("g", { "class": "feeds" + (thin ? " hairline" : "") }, g, "feeds");
+    b.feeds.forEach(function (f, n) {
+      var pts = f[3], d = "M" + pts[0] + "," + pts[1];
+      for (var i = 2; i < pts.length; i += 2) d += "L" + pts[i] + "," + pts[i + 1];
+      var into = f[0] === "provided" && !f[1];
+      el("path", {
+        d: d,
+        "class": "feed kind-" + f[0] + (f[1] ? " back" : ""),
+        "marker-end": !thin && into ? "url(#m-feed)" : null,
+        "marker-start": !thin && !into ? "url(#m-feed)" : null
+      }, fg, "f" + n);
+    });
   }
 
   // The lines of a box's text as grey bars, one path for the box.

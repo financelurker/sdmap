@@ -1007,10 +1007,32 @@ defmodule SdmWebmap.Uml do
       "layers" => b.layers
     }
     |> with_ports(b.ports, ctx)
+    |> with_feeds(b.feeds, ctx)
     |> with_flows(MapSet.member?(ctx.flow_boxes, b.id))
     |> with_levels(b, ctx)
     |> with_cards(b, ctx)
     |> with_behaviours(b, ctx)
+  end
+
+  # The lines from the inner ports of a part to the contracts beside its
+  # beans (see `SdmUml.Layout.Box`), in the units of its inner diagram,
+  # each as [kind, back (1 for a response), element number, [x, y, ...]]
+  # from the port to the contract. Other boxes leave the key out.
+  defp with_feeds(json, [], _ctx), do: json
+
+  defp with_feeds(json, feeds, ctx) do
+    Map.put(
+      json,
+      "feeds",
+      for f <- feeds do
+        [
+          Atom.to_string(f.kind),
+          if(f.back, do: 1, else: 0),
+          ctx.numbers[f.element],
+          Enum.flat_map(f.points, &Tuple.to_list/1)
+        ]
+      end
+    )
   end
 
   # The cards beside a selected box of a data structure with estimates

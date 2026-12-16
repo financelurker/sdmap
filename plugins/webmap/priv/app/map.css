@@ -264,6 +264,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .port .port-note { fill: #6e7781; }
 #uml .bars { fill: #d0d7de; }
 #uml .hairline { stroke-width: 0.5; }
+#uml .feed { fill: none; stroke: #57606a; stroke-width: 1.3; vector-effect: non-scaling-stroke; }
+#uml .feeds.hairline .feed { stroke-width: 0.5; }
 #uml .port.hairline .stub, #uml .port.hairline .socket, #uml .port.hairline .ball { stroke-width: 0.5; }
 #uml .marker-hollow, #uml-deep .marker-hollow { fill: #fff; stroke: #57606a; stroke-width: 1.5; }
 #uml .marker-open, #uml-deep .marker-open { fill: none; stroke: #57606a; stroke-width: 1.5; }

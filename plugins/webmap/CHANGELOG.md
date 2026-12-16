@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Lines from a part's ports to its beans:** zoomed into a part of a
+  component, a line leads from each of its ports to the contracts beside
+  its beans that the interface lists: a hairline while the beans' names
+  are too small to read, then a full line, with the arrow at the contract
+  for what comes in and back at the port for a response and for what goes
+  out. Nothing moves when they appear. A part box has `feeds`: [kind,
+  back, element number, points].
+
 - **Preview cards:** a box with the levels `similar ≈` or `family` shows
   the edges of cards behind it; selected, the cards lie beside it, one per
   level (fields, partners with `~ 0.83`, family with its findings: missing
