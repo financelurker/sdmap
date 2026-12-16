@@ -30,6 +30,18 @@ function renderProblems(limit) {
     const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
     return { left, top, right, bottom, width: right - left, height: bottom - top };
   };
+  // The lines of a group of paths without their arrows, which Firefox counts
+  // in a bounding box with the whole area of the marker.
+  const pathsRect = (group) => {
+    const ps = Array.from(group.querySelectorAll("path")).flatMap((path) => {
+      const b = path.getBBox(), m = path.getScreenCTM();
+      return [[b.x, b.y], [b.x + b.width, b.y + b.height]].map(([x, y]) => new DOMPoint(x, y).matrixTransform(m));
+    });
+    if (ps.length === 0) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    const xs = ps.map((p) => p.x), ys = ps.map((p) => p.y);
+    const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  };
   const problems = [];
   const report = (what, node) => {
     if (problems.length < limit) problems.push(what + ": " + describe(node));
@@ -89,7 +101,7 @@ function renderProblems(limit) {
     if (inner && inner.childElementCount > 0) {
       const parts = Array.from(inner.children).filter((c) => !c.classList.contains("card"));
       for (const c of parts) {
-        const r = c.tagName === "polyline" ? lineRect(c) : c.getBoundingClientRect();
+        const r = c.tagName === "polyline" ? lineRect(c) : c.classList.contains("feeds") ? pathsRect(c) : c.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) continue;
         if (r.left < frame.left - tol || r.right > frame.right + tol || r.top < frame.top - tol || r.bottom > frame.bottom + tol) {
           report("inner diagram outside its box (" + rectText(r) + " in " + rectText(frame) + ")", g);
