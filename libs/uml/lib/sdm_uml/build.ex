@@ -72,6 +72,9 @@ defmodule SdmUml.Build do
     "intercepts" => "intercept"
   }
 
+  # The realization links that make a method an entry of its bean.
+  @entry_links ["exposes", "handles", "listens"]
+
   @doc """
   The UML root nodes of the map: one per root element, sorted by name and
   id.
@@ -349,15 +352,15 @@ defmodule SdmUml.Build do
     # channels it listens on or sends to, triggers that start it. Every
     # realization link leads from the method to the contract. The public
     # Java API is not among them: the public operations show it.
-    realized =
-      SdmSpec.Contract.realization_links()
-      |> Map.keys()
+    realized_by = fn types ->
+      types
       |> Enum.sort()
       |> Enum.flat_map(pairs)
       |> Enum.filter(fn {m, c} ->
         Map.has_key?(by_id, m) and Map.has_key?(by_id, c) and not java?(by_id[c])
       end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    end
 
     %{
       by_id: by_id,
@@ -367,7 +370,11 @@ defmodule SdmUml.Build do
         |> pairs.()
         |> Enum.filter(fn {_, to} -> Map.has_key?(by_id, to) end)
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
-      realized: realized
+      realized: SdmSpec.Contract.realization_links() |> Map.keys() |> realized_by.(),
+      # Only the contracts a method serves, listens on or is started by make
+      # it an entry of its bean: one that only uses a table, a service or a
+      # value keeps its place among the public operations.
+      offered: realized_by.(@entry_links)
     }
   end
 
@@ -387,11 +394,11 @@ defmodule SdmUml.Build do
       represented ->
         represented = represented |> Enum.map(&full.by_id[&1]) |> Enum.sort_by(&{&1.key, &1.id})
         methods = Enum.flat_map(represented, &methods_of(&1, full))
-        realizing = Enum.filter(methods, &Map.has_key?(full.realized, &1.id))
+        realizing = Enum.filter(methods, &Map.has_key?(full.offered, &1.id))
 
         contracts =
           realizing
-          |> Enum.flat_map(&full.realized[&1.id])
+          |> Enum.flat_map(&full.offered[&1.id])
           |> Enum.uniq()
           |> Enum.map(&full.by_id[&1])
           |> Enum.sort_by(&{&1.name, &1.id})

@@ -471,6 +471,29 @@ defmodule SdmUml.BuildTest do
       assert "check" in names(code.operations)
     end
 
+    test "keep a method that only uses a table or a service as a public operation", ctx do
+      %{owners: owners} = ctx.ids
+      find_m = Enum.find(ctx.elements, &(&1.type == "method" and &1.name == "find()"))
+      table = element("dataset", "sql - owners", parent: owners.parent, name: "owners")
+      api = element("operation", "http - GET /pets", parent: owners.parent, name: "GET /pets")
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [table, api]
+
+      links =
+        ctx.links ++
+          [Link.new("writes", find_m.id, table.id), Link.new("requests", find_m.id, api.id)]
+
+      node = bean_node(elements, links, {elements, links})
+
+      # Only what the bean offers is an entry; find() keeps its place.
+      assert names(node.contracts) == ["GET /owners"]
+      assert names(node.operations) == ["find"]
+
+      # Its class on the code level still names what it uses.
+      [%{children: [code | _]}] = node.levels
+      find_op = Enum.find(code.operations, &(&1.name == "find"))
+      assert find_op.properties == ["GET /pets", "owners"]
+    end
+
     test "carry their levels down a chain of representers", ctx do
       [root] = Build.build(ctx.elements, ctx.links, {ctx.elements, ctx.links})
       service = root |> all_nodes_of() |> Enum.find(&(&1.element == ctx.ids.service.id))

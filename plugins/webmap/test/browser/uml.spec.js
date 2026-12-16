@@ -929,8 +929,9 @@ test.describe("behaviours dispatch", () => {
 
   // importAll() calls Notifier.notify(), which MailNotifier and
   // LogNotifier implement, and Auditor.audit(), which nothing in the map
-  // implements. Both are extension points: each call is an alt frame
-  // named after the called method, one alternative per implementation.
+  // implements. In the sequence both are extension points: each call is
+  // an alt frame named after the called method, one alternative per
+  // implementation.
   test("shows a call of an extension point as alternatives in the sequence", async ({ page }) => {
     const errors = await open(page, "behaviours");
     await page.selectOption("#uml-flow-mode", "sequence");
@@ -973,8 +974,11 @@ test.describe("behaviours dispatch", () => {
     // its class and line, and opens like any lambda.
     expect(words).toContain("[ImportController λ:60]");
     await expect(page.locator(box + " > g.activity > rect.act-node.kind-lambda")).toHaveCount(1);
-    expect(words).toContain("Auditor.audit()");
-    expect(words).toContain("⊣ no implementation in the map");
+    // Auditor.audit(), which nothing in the map implements, is no decision
+    // but a call like any other, here in a step where the map ends.
+    expect(words.join(" ")).toContain("Auditor.audit()");
+    expect(words.join(" ")).not.toContain("no implementation");
+    expect(words.filter((w) => w === "Auditor.audit()")).toEqual([]);
     expect(errors).toEqual([]);
   });
 
@@ -985,7 +989,7 @@ test.describe("behaviours dispatch", () => {
     await shot(page, "behaviours", "dead-end-activity");
     await expectClean(page, "activity of POST /import");
     const words = await texts(page, box + " > g.activity > text.act-ends");
-    expect(words.sort()).toEqual(["⊣ 1 call ends the map", "⊣ no implementation in the map", "⊣ not in the map"]);
+    expect(words.sort()).toEqual(["⊣ 1 call ends the map", "⊣ 2 calls end the map"]);
     // The call where the map ends is hatched; libraries and the JDK are
     // not, nor is the step whose other call opens validate().
     const ends = page.locator(box + " > g.activity > rect.act-node.ends");
@@ -996,7 +1000,9 @@ test.describe("behaviours dispatch", () => {
     await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
     await settle(page);
     await expect(page.locator("#uml-panel h3.ends")).toHaveText("⊣ End of the map");
-    await expect(page.locator("#uml-panel p.ends-detail")).toContainText("Listener.accept()");
+    await expect(page.locator("#uml-panel p.ends-detail")).toHaveCount(2);
+    await expect(page.locator("#uml-panel p.ends-detail").first()).toContainText("Auditor.audit(): The called method has no code in the map");
+    await expect(page.locator("#uml-panel p.ends-detail").last()).toContainText("Listener.accept()");
     await shot(page, "behaviours", "dead-end-panel");
     expect(errors).toEqual([]);
   });

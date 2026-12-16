@@ -1463,22 +1463,19 @@
   // ---- Where the map ends ----
 
   // A call of code of the application that opens nothing and is no
-  // boundary says why the map ends there: as the fourth field of a step,
-  // the third of a lambda's extra, the fourth of an edge (the branch of a
-  // dispatched call that nothing implements). It is drawn hatched, with
+  // boundary says why the map ends there: as the fourth field of a step or
+  // the third of a lambda's extra. It is drawn hatched, with
   // "⊣" and the reason in a line of its own; libraries and the JDK, where
   // the map ends as expected, say nothing.
   var END_TEXT = {
     "unresolved": "⊣ not in the map",
     "no code": "⊣ no code in the map",
-    "not opened": "⊣ not followed",
-    "no implementation": "⊣ no implementation in the map"
+    "not opened": "⊣ not followed"
   };
   var END_DETAIL = {
     "unresolved": "The map does not hold the called method, for example because a library type declares it, so it cannot follow the call.",
     "no code": "The called method has no code in the map (it is abstract or native), so there is nothing to follow.",
-    "not opened": "The map holds the code of the called method, but has no activity for it here.",
-    "no implementation": "Nothing in the map implements the called method."
+    "not opened": "The map holds the code of the called method, but has no activity for it here."
   };
   function endText(reason) { return END_TEXT[reason] || "⊣ " + reason; }
 
@@ -2338,7 +2335,7 @@
       var chain = chains[q];
       if (!chain) return;
       var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]], "e" + q) : chainRoute(chain, cx0 + xs[chain[0]], bottom(chain[0]), 0.5);
-      lay.edges.push({ pts: pts, guard: e[2], ends: e[3] });
+      lay.edges.push({ pts: pts, guard: e[2] });
     });
 
     // A protected region: dashed outlines round its nodes, wider round the
@@ -2580,8 +2577,7 @@
         // Beside the last piece, just above the node it leads to.
         flowNodes++;
         var end = e.pts[e.pts.length - 1];
-        if (has(e.ends)) flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard act-ends" }, g, endText(e.ends), ACTIVITY_GUARD_COLS);
-        else flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
+        flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
       }
     });
     lay.nodes.forEach(function (nn, i) {

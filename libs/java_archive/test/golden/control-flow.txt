@@ -67,6 +67,22 @@ count truncated=false
   5 -> 1
   6 -> 7
 
+counted truncated=false
+  0 initial
+  1 call line=163 method=org.sdm.flow.Owner#count(Ljava/lang/String;)I
+  2 decision condition=count(…) > 0 line=163
+  3 call line=164 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  4 return line=165
+  5 return line=167
+  6 final
+  0 -> 1
+  1 -> 2
+  2 -> 3 true
+  2 -> 5 false
+  3 -> 4
+  4 -> 6
+  5 -> 6
+
 find truncated=false
   0 initial
   1 decision condition=owner == null line=23

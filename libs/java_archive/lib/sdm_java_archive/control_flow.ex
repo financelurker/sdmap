@@ -44,8 +44,10 @@ defmodule SdmJavaArchive.ControlFlow do
   `x instanceof Owner`). Conditions are written as the source most likely
   states them: javac jumps over the `then` part when the condition fails,
   so the condition is the negation of the jump's, and the flow that falls
-  through has the guard `"true"`. String constants never appear in a
-  condition, since they may hold secrets.
+  through has the guard `"true"`. A string constant never appears with its
+  text, since it may hold a secret: it stands as `"…"`, so that a
+  condition on a call with a text argument is still named
+  (`countByStatus(…) > 0`).
 
   The bytecode is only read. Jump targets and exception ranges that do not
   fall on instructions throw `{:class_file, :invalid_bytecode}`, which

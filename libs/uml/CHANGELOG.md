@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Only the contracts a method offers (`exposes`, `listens`, `handles`)
+  make it an entry of its bean. A method that also writes a table, calls
+  another service or needs a value (such as a service that uses
+  JdbcTemplate) was shown as an empty entry named after that table or
+  service, without its flow; it is a public operation again, and the
+  table or service is one of its effects.
+
 - The packages of data types (such as **gRPC messages**) are packed
   (`SdmUml.Node` member `packed`, `SdmUml.Layout.Diagram.arrange/5`
   option `pack`): each class at the highest free place, by file and name,
