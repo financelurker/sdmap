@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm diagram structure ENTRY` prints the Mermaid class diagram of the
+  data structure of a method (its parameters and result), a class or a
+  data type; a method can be named as `Class#method`.
+- `sdm diagram sequence --structures` prints Markdown: the sequence
+  diagram, then the class diagram of each data structure its messages
+  pass, each once, in the order of the messages.
+
 - `sdm diagram sequence` shows calls that only prepare a message (with
   the builder of a gRPC message) as one note "Prepare <message>".
 
@@ -78,6 +85,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `query` object of `--format json` has no `max_visibility`.
 
 ### Changed
+
+- `sdm diagram sequence` labels messages and notes with parameter names
+  and result, such as `findById(id: long): Optional<Owner>`.
 
 - `sdm diagram sequence` in a view with abstractions: a message to a
   synchronous listener (`synchronous: true`, such as a Spring event

@@ -55,7 +55,7 @@ Build the map
 
 Use the map
   query        Query the built map: find, show, links, entries, chain, views
-  diagram      Print the Mermaid sequence diagram of an entry point or a method
+  diagram      Print Mermaid sequence diagrams and data structures
   map-server   Keep the map in memory, so that query and diagram answer at once
 
 Check and maintain
@@ -242,8 +242,38 @@ and the calls that reach no contract are notes over the bean. There,
 without abstractions (`--view code`), the diagram shows every call as
 above.
 
+Messages to methods show the names and types of the parameters and the
+result, such as `findById(id: long): Optional<Owner>`, where the class
+files record them.
+
+With `--structures`, the output is Markdown instead of one Mermaid
+diagram: each sequence diagram under a heading, then, for each method a
+message goes to whose parameters or result refer to classes of the map,
+the class diagram of that data structure, each once, in the order of the
+messages:
+
+```sh
+sdm diagram sequence "GET /owners/{id}" --view code --depth 3 --structures > owner.md
+```
+
+`diagram structure` prints only the class diagram of one data structure:
+of a method (a box «parameters» with its parameters and `→ result`), a
+class or a data type (such as a gRPC message). Every class of the map the
+structure reaches appears once, with its fields, enum constants or message
+fields, and an association for each field that refers to another one,
+with its role and multiplicity: `List`, `Set`, arrays and `repeated` give
+`0..*`, `Map` its value type with `0..*`, `Optional` `0..1`;
+`ResponseEntity`, `Mono` and `CompletableFuture` count as what they hold.
+Library types stay field types. At most 60 classes; a note counts the
+rest. `ENTRY` is the id, key or name of the method, class or data type,
+or a method as `Class#method` (with or without its parameter types):
+
+```sh
+sdm diagram structure "OwnerRepository#findById"
+```
+
 `map-server` keeps the map of one configuration in memory, so that `query`
-and `diagram sequence` answer in milliseconds instead of reading the map
+and `diagram` answer in milliseconds instead of reading the map
 cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
 questions, against about 13 s without the server). It opens the query
 index that `build` wrote, which takes milliseconds, and reads only the

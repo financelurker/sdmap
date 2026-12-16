@@ -5,7 +5,7 @@ defmodule SdmCli.MapServer do
   @moduledoc """
   `sdm map-server start|stop|restart|status`: a background process that
   keeps the map of a project in memory (`SdmCore.MapServer`) and answers
-  `sdm query` and `sdm diagram sequence` from it in milliseconds.
+  `sdm query` and `sdm diagram` from it in milliseconds.
 
   **Files** in the cache directory of the configuration:
 
@@ -23,7 +23,7 @@ defmodule SdmCli.MapServer do
       response: exit-code LF n LF stderr-line-1 LF … stderr-line-n LF stdout…
 
   `config` is the absolute path of the client's configuration file, or `-`
-  for the server's own. The server answers `query` and `diagram sequence`
+  for the server's own. The server answers `query` and `diagram`
   for its own configuration, and `map-server status` and `map-server stop`;
   anything else gets exit code #{125}, and the client runs the command
   itself. Standard output follows the stderr lines until the connection
@@ -430,10 +430,10 @@ defmodule SdmCli.MapServer do
         query = %{query | config: context.config_path}
         SdmCli.Query.execute(query, fn _path, view -> served(context.server, view) end)
 
-      {:diagram, entry, opts} ->
+      {:diagram, kind, entry, opts} ->
         case MapServer.current(context.server) do
           {:ok, answer} ->
-            SdmCli.Diagram.execute(entry, opts, SdmCli.Diagram.served(answer))
+            SdmCli.Diagram.execute(kind, entry, opts, SdmCli.Diagram.served(answer))
 
           {:error, diagnostics} ->
             {2, [], Enum.map(diagnostics, &[SdmCli.format(&1), "\n"])}

@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequence diagrams label messages to methods with parameter names and
+  result (`SdmUml.Signature.label/1`) instead of the parameter types alone.
+
 - Sequence diagrams: a message to a listener whose `listens` link has
   `synchronous: true` (such as a Spring event listener) is a synchronous
   arrow, and so is the message to its channel.
@@ -78,6 +81,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handles it.
 
 ### Added
+
+- `SdmUml.Structure`: the **data structure** of a method (its parameters
+  and result), a class or a gRPC data type as one flat class diagram:
+  every class of the map it reaches, once, with fields, associations with
+  role and multiplicity (containers such as `List`, `Optional` and `Map`
+  unwrapped), enum constants, gRPC message fields and generalizations;
+  at most 60 classes. `SdmUml.Mermaid.structure/1` writes it as a Mermaid
+  `classDiagram`.
+- `SdmUml.Signature.label/1`: a method as the code reads it, with
+  parameter names and result, such as `findById(id: long): Optional<Owner>`.
+- `SdmUml.Sequence.methods/7`: the methods a sequence diagram sends
+  messages to, in order.
 
 - Class boxes show **generic types**: a field's `generic_type`, a method's
   `generic_parameters` and `generic_returns`, where the map has them, such

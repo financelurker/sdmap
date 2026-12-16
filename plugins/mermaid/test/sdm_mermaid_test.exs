@@ -156,9 +156,9 @@ defmodule SdmMermaidTest do
 
     shallow = show.(render(sample()))
     deep = show.(render(sample(), %{"sequence_depth" => 2}))
-    assert shallow =~ "p1->>p2: welcome#40;long#41;\n"
+    assert shallow =~ "p1->>p2: welcome#40;id: long#41;: String\n"
     refute shallow =~ "findById"
-    assert deep =~ "p2->>p3: findById#40;long#41;\n"
+    assert deep =~ "p2->>p3: findById#40;id: long#41;: Optional#60;Owner#62;\n"
   end
 
   test "checks its options" do

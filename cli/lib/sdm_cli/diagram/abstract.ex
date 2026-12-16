@@ -61,7 +61,7 @@ defmodule SdmCli.Diagram.Abstract do
       else
         {to, state} = shown_lifeline(state, shown)
         {inner, state} = uses(tree, to, state)
-        {[message(caller, to, "->>", start.name) | inner], state}
+        {[message(caller, to, "->>", SdmUml.Signature.label(start)) | inner], state}
       end
 
     more = if total > length(steps), do: ["  Note over #{caller}: more steps not shown"], else: []

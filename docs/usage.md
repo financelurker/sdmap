@@ -123,7 +123,7 @@ module descriptor exports.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it
-runs, `sdm query` and `sdm diagram sequence` answer in milliseconds, with
+runs, `sdm query` and `sdm diagram` answer in milliseconds, with
 the same output:
 
 ```sh

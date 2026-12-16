@@ -47,17 +47,37 @@ defmodule SdmUml.SequenceTest do
           d.path == ["Sequences", "GET /owners/#{"{id}"}"],
           do: d
 
-    assert messages(show.text) == ["p0->>p1: show#40;long#41;", "p1->>p2: welcome#40;long#41;"]
+    assert messages(show.text) == [
+             "p0->>p1: show#40;id: long#41;: String",
+             "p1->>p2: welcome#40;id: long#41;: String"
+           ]
 
     [deeper] =
       for d <- SdmUml.sequences(elements, links, 2), d.path == show.path, do: d
 
     # welcome calls findById, then, in its lambda body, Owner.name().
     assert messages(deeper.text) == [
-             "p0->>p1: show#40;long#41;",
-             "p1->>p2: welcome#40;long#41;",
-             "p2->>p3: findById#40;long#41;",
-             "p2->>p4: name#40;#41;"
+             "p0->>p1: show#40;id: long#41;: String",
+             "p1->>p2: welcome#40;id: long#41;: String",
+             "p2->>p3: findById#40;id: long#41;: Optional#60;Owner#62;",
+             "p2->>p4: name#40;#41;: String"
+           ]
+  end
+
+  test "methods/7 lists the methods messaged, in order, each once" do
+    {elements, links} = sample_app()
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    [entry] =
+      for e <- Sequence.entry_points(elements, links), e.element.name == "GET /owners/{id}", do: e
+
+    methods = Sequence.methods(entry, 2, by_id, Sequence.calls(links))
+
+    assert Enum.map(methods, & &1.name) == [
+             "show(long)",
+             "welcome(long)",
+             "findById(long)",
+             "name()"
            ]
   end
 

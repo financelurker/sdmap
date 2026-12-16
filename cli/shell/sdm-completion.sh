@@ -8,7 +8,7 @@
 #   ln -s /path/to/software-documentation-map/cli/shell/sdm-completion.sh ~/.bashrc.d/
 #
 # Completes the commands, their options, and files after --config; after
-# diagram, the kind of diagram (sequence) and its options; after query, its
+# diagram, the kind of diagram (sequence, structure) and its options; after query, its
 # subcommands, its options and the values of --format and --direction; the
 # names of the views after --view (see _sdm_views); after diagnose,
 # what to diagnose (map) and its options, and executables after --browser. After
@@ -28,8 +28,8 @@ _SDM_BUILD_OPTIONS="--config --verbose --no-cache --help"
 # The options of clean.
 _SDM_CLEAN_OPTIONS="--config --help"
 
-# The options of diagram sequence.
-_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --view --help"
+# The options of diagram sequence and structure.
+_SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --view --structures --help"
 
 # The options of query (each subcommand takes a part of them).
 _SDM_QUERY_OPTIONS="--config --format --view --limit --type --technology --exported --direction --depth --help"
@@ -127,7 +127,7 @@ _sdm_complete() {
         *) return ;;
       esac
     done
-    mapfile -t COMPREPLY < <(compgen -W "sequence" -- "$cur")
+    mapfile -t COMPREPLY < <(compgen -W "sequence structure" -- "$cur")
   elif [ "$command" = query ]; then
     # The subcommand, once; then its argument, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
