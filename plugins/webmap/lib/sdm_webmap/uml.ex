@@ -22,6 +22,9 @@ defmodule SdmWebmap.Uml do
       gives classes of the map (`SdmUml.Structure`), laid out, loaded when
       the page draws it under a message to that method
 
+  A data structure with estimates gets the levels `similar ≈` and
+  `family` (see `SdmWebmap.Similar`).
+
   A box with levels (such as a Spring bean, see `SdmUml.Layout.Box`)
   lists them under `levels`, and each level has a `d/<level>.js` of its
   own, named after the level's id, which the page loads only when the box
@@ -64,6 +67,7 @@ defmodule SdmWebmap.Uml do
       for {v, {elements, _}} <- projected, into: %{}, do: {v.name, MapSet.new(elements, & &1.id)}
 
     represents = for %{type: "represents"} = l <- input.links, do: l
+    structure_levels = SdmWebmap.Similar.levels(input)
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     for {v, {elements, links}} <- projected do
@@ -73,6 +77,7 @@ defmodule SdmWebmap.Uml do
         base: Map.new(bases)[v.name],
         cross: cross(v.name, views, shown_in, represents, by_id),
         similar: similar(input.inferences),
+        structure_levels: structure_levels,
         full: {input.elements, input.links}
       }
 
@@ -162,7 +167,12 @@ defmodule SdmWebmap.Uml do
 
   defp view_files(input, shown_attributes, others) do
     {full_elements, full_links} = others.full
-    roots = SdmUml.diagrams(input.elements, input.links, others.full)
+
+    roots =
+      input.elements
+      |> SdmUml.diagrams(input.links, others.full)
+      |> SdmWebmap.Similar.add(others.structure_levels)
+
     layout = Layout.layout(roots)
     mermaid = roots |> SdmUml.mermaid() |> Map.new(&{&1.node, &1.text})
     in_view = Map.new(input.elements, &{&1.id, &1})

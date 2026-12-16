@@ -154,6 +154,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Node` has `level`: the name of a node's own level among the
+  levels an output adds (default: its first layer).
+
 - **Contracts beside a bean:** `SdmUml.Node` has the bean's `behaviours`,
   each a `SdmUml.Member` with the contracts it `uses` (`SdmUml.Use`: the
   element, its name, side, technology, shape, category, whether it starts
