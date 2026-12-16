@@ -46,7 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   part's feed now ends where that port meets the bean, with its ball or
   socket end as `glyph`; the bean has feeds of its own from its port to
   its contracts. Diagrams with such beans keep room for their ports
-  around them.
+  around them, a bean keeps room between its border and a region beside
+  it for those lines and their arrows, and a part keeps a margin between
+  the trunks of its lines and its border.
 
 - Parts in a row are as wide as their content: rows are no longer
   stretched to the widest. Lines between rows now take tracks in an

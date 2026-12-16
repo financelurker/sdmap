@@ -123,6 +123,10 @@ defmodule SdmUml.Layout do
   # behaviour this far apart.
   @region_w 30 * @char_width + 2 * @pad
   @region_gap 4 * @pad
+  # Room in a bean between its border and the regions beside it, for the
+  # lanes of the lines from the bean's ports to its contracts and the
+  # arrows at their ends.
+  @feed_room 4 * @pad
   @region_slot 3 * @line_height
   @port_gap_b @line_height
 
@@ -471,16 +475,21 @@ defmodule SdmUml.Layout do
     if left == [] and right == [] do
       box
     else
-      dx = @region_w + @region_gap
+      # Room for the lines from the bean's ports only on a side with
+      # contracts.
+      {room_l, room_r} =
+        {if(left == [], do: 0, else: @feed_room), if(right == [], do: 0, else: @feed_room)}
+
+      dx = room_l + @region_w + @region_gap
       box = shift(box, dx)
       top = box.behaviours.inner.y
-      {left_r, left_h} = region(left, 0, top, "Triggers")
+      {left_r, left_h} = region(left, room_l, top, "Triggers")
       {right_r, right_h} = region(right, box.w + @region_gap, top, "Uses & effects")
       frame = %{x: dx, w: box.w - dx}
 
       %{
         box
-        | w: box.w + @region_gap + @region_w,
+        | w: box.w + @region_gap + @region_w + room_r,
           h: Enum.max([box.h, top + left_h + @pad, top + right_h + @pad]),
           frame: frame,
           regions: %{left: left_r, right: right_r},
@@ -943,7 +952,8 @@ defmodule SdmUml.Layout do
 
   # A part with lines to the contracts of its beans has room beside its
   # inner diagram, on each side, for a trunk per interface on that side,
-  # a track apart, and a track more.
+  # a track apart, a track more and a margin, so that the trunks keep
+  # clear of the part's border.
   defp room_for_feeds(part_boxes, fed) do
     counts =
       for {{part, _}, [{_, item} | _]} <- fed, reduce: %{} do
@@ -964,7 +974,7 @@ defmodule SdmUml.Layout do
           {id, b}
 
         {left, right} ->
-          need = ceil_div((max(left, right) + 1) * @track, @scale)
+          need = ceil_div((max(left, right) + 1) * @track + @margin, @scale)
           room = min(b.inner.x, b.w - b.inner.x - ceil_div(b.inner.w, @scale))
           {id, widen_box(b, 2 * max(0, need - room))}
       end
@@ -1057,8 +1067,8 @@ defmodule SdmUml.Layout do
   # A bean with a port for each interface that a part's line leads to it
   # (`lines`, with the height of the port in the bean) and the lines from
   # those ports to its contracts that the interfaces list (`items`), in
-  # its own units: from the border along a lane in its padding, a lane per
-  # port on that side, and across to the contract.
+  # its own units: from the border along a lane in the room beside its
+  # regions, a lane per port on that side, and across to the contract.
   defp bean_feeds(%Box{} = bean, lines, items) do
     {left, right} = Enum.split_with(lines, &(&1.kind == :provided))
 
@@ -1088,7 +1098,7 @@ defmodule SdmUml.Layout do
           n = length(group),
           {line, k} <- Enum.with_index(group),
           item <- Map.get(items, line.node, []) do
-        lane = div(@pad * (k + 1), n + 1)
+        lane = div(@feed_room * (k + 1), 2 * (n + 1))
         ay = item.y + contract_middle(item)
 
         points =

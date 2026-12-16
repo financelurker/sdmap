@@ -756,6 +756,8 @@ test.describe("sample-app behaviours", () => {
     const errors = await open(page, "sample-app");
     await page.selectOption("#uml-flow-mode", "sequence");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    // A little closer than the whole bean, for the flow's text.
+    await zoomIn(page, 1.3);
     await shot(page, "sample-app", "behaviour-endpoint");
     await expectClean(page, "behaviour of GET /owners/{id}");
     const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
