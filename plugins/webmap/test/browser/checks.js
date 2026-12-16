@@ -20,6 +20,16 @@ function renderProblems(limit) {
     const a = new DOMPoint(x, y).matrixTransform(m), b = new DOMPoint(x + w, y + h).matrixTransform(m);
     return { left: a.x, top: a.y, right: b.x, bottom: b.y, width: b.x - a.x, height: b.y - a.y };
   };
+  // The screen rect of a line's points, without its stroke and arrow
+  // head: Firefox counts those in a line's bounding rect, Chromium does
+  // not, and a delegation ends right at the frame of its component.
+  const lineRect = (line) => {
+    const m = line.getScreenCTM();
+    const ps = Array.from(line.points, (p) => new DOMPoint(p.x, p.y).matrixTransform(m));
+    const xs = ps.map((p) => p.x), ys = ps.map((p) => p.y);
+    const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  };
   const problems = [];
   const report = (what, node) => {
     if (problems.length < limit) problems.push(what + ": " + describe(node));
@@ -73,12 +83,22 @@ function renderProblems(limit) {
       }
     }
 
-    // An inner diagram, edges and labels included, stays inside its box.
+    // An inner diagram, edges and labels included, stays inside its box;
+    // the cards of a component's interfaces lie outside it, apart from it.
     const inner = g.querySelector(":scope > g.inner");
     if (inner && inner.childElementCount > 0) {
-      const r = inner.getBoundingClientRect();
-      if (r.left < frame.left - tol || r.right > frame.right + tol || r.top < frame.top - tol || r.bottom > frame.bottom + tol) {
-        report("inner diagram outside its box (" + rectText(r) + " in " + rectText(frame) + ")", g);
+      const parts = Array.from(inner.children).filter((c) => !c.classList.contains("card"));
+      for (const c of parts) {
+        const r = c.tagName === "polyline" ? lineRect(c) : c.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        if (r.left < frame.left - tol || r.right > frame.right + tol || r.top < frame.top - tol || r.bottom > frame.bottom + tol) {
+          report("inner diagram outside its box (" + rectText(r) + " in " + rectText(frame) + ")", g);
+          break;
+        }
+      }
+      for (const c of inner.querySelectorAll(":scope > g.card")) {
+        const r = c.querySelector(":scope > rect.frame").getBoundingClientRect();
+        if (overlap(r, frame).w > tol && overlap(r, frame).h > tol) report("card overlaps its component", c);
       }
     }
   }

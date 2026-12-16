@@ -257,6 +257,10 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .edge { fill: none; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 #uml .edge.realization, #uml .edge.dependency { stroke-dasharray: 6 4; }
 #uml .edge.heuristic { stroke: #afb8c1; }
+#uml .edge.event { stroke: #8250df; }
+#uml .marker-delegation { fill: #57606a; }
+#uml .marker-event { fill: #8250df; }
+#uml .port .port-note { fill: #6e7781; }
 #uml .marker-hollow, #uml-deep .marker-hollow { fill: #fff; stroke: #57606a; stroke-width: 1.5; }
 #uml .marker-open, #uml-deep .marker-open { fill: none; stroke: #57606a; stroke-width: 1.5; }
 #uml .xref { stroke: #0969da; opacity: .75; }

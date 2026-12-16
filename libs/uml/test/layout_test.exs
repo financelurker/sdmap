@@ -189,9 +189,73 @@ defmodule SdmUml.LayoutTest do
 
     assert b.children != [], "empty inner diagram in #{b.id}"
 
-    check_siblings(b.children, inner.w, inner.h)
-    Enum.each(b.paths, &check_path(&1, b.children, inner))
+    # The boxes of a component's interfaces lie outside it, beside their
+    # ports (see `check_cards/2`).
+    card_ids = MapSet.new(b.ports, & &1.node)
+    {cards, parts} = Enum.split_with(b.children, &MapSet.member?(card_ids, &1.id))
+    check_cards(b, cards)
+
+    check_siblings(parts, inner.w, inner.h)
+    {delegations, edges} = Enum.split_with(b.paths, &(&1.kind == :delegation))
+    Enum.each(edges, &check_path(&1, parts, inner))
+    Enum.each(delegations, &check_delegation(&1, b, parts))
     1 + (b.children |> Enum.map(&check_box/1) |> Enum.sum())
+  end
+
+  # Each card lies outside the component's frame, on the side of its
+  # port, apart from the others; the main port of its interface knows its
+  # rectangle.
+  defp check_cards(%Box{} = b, cards) do
+    %{x: ix, y: iy, scale: s} = b.inner
+
+    for c <- cards do
+      [port] = for p <- b.ports, p.node == c.id, not p.secondary, do: p
+
+      assert port.card == %{
+               x: ix + div(c.x, s),
+               y: iy + div(c.y, s),
+               w: div(c.w + s - 1, s),
+               h: div(c.h + s - 1, s)
+             }
+
+      case port.kind do
+        :provided ->
+          assert port.card.x + port.card.w < port.label.x, "card of #{c.id} on its port"
+
+        :required ->
+          assert port.card.x > port.label.x + port.label.width, "card of #{c.id} on its port"
+      end
+    end
+
+    for {a, i} <- Enum.with_index(cards), {c, j} <- Enum.with_index(cards), i < j do
+      refute overlap?(rect(a), rect(c)), "cards #{a.id} and #{c.id} overlap"
+    end
+  end
+
+  # A delegation runs at right angles between a part's border and the
+  # component's border at the height of its port.
+  defp check_delegation(%Path{} = p, %Box{inner: inner} = b, parts) do
+    {part_id, outer} =
+      if Enum.any?(parts, &(&1.id == p.from)),
+        do: {p.from, List.last(p.points)},
+        else: {p.to, hd(p.points)}
+
+    part = Enum.find(parts, &(&1.id == part_id))
+    assert part, "delegation without its part"
+    at_part = if part_id == p.from, do: hd(p.points), else: List.last(p.points)
+    assert on_border?(at_part, rect(part)), "delegation does not meet #{part_id}"
+
+    {ox, oy} = outer
+    assert ox in [-inner.x * inner.scale, (b.w - inner.x) * inner.scale]
+
+    assert Enum.any?(
+             b.ports,
+             &(&1.cy == inner.y + div(oy, inner.scale) and &1.secondary == p.secondary)
+           ),
+           "delegation without a port at its height"
+
+    for [{x1, y1}, {x2, y2}] <- Enum.chunk_every(p.points, 2, 1, :discard),
+        do: assert(x1 == x2 or y1 == y2, "delegation not at right angles")
   end
 
   defp check_lines(%Box{} = b) do
@@ -768,6 +832,144 @@ defmodule SdmUml.LayoutTest do
     check_layout(layout)
   end
 
+  describe "a component" do
+    setup do
+      part = fn id, row ->
+        %Node{
+          id: id,
+          kind: :package,
+          name: id,
+          row: row,
+          children: [%Node{id: id <> "/c", kind: :class, name: "C"}]
+        }
+      end
+
+      interface = fn id, port ->
+        %Node{id: id, kind: :interface, name: id, port: port, attributes: [%Member{name: "m"}]}
+      end
+
+      component = %Node{
+        id: "app",
+        kind: :component,
+        name: "app",
+        element: "app",
+        children: [
+          interface.("api", :provided),
+          interface.("events", :provided),
+          part.("web", :entry),
+          part.("services", :core),
+          part.("components", :core),
+          part.("persistence", :data),
+          part.("code", nil),
+          interface.("db", :required),
+          interface.("config", :required),
+          interface.("env", :required)
+        ],
+        edges: [
+          %Edge{from: "web", to: "api", kind: :realization},
+          %Edge{from: "web", to: "services", kind: :dependency, labels: ["call"]},
+          %Edge{from: "services", to: "persistence", kind: :dependency, labels: ["call"]},
+          %Edge{from: "services", to: "components", kind: :event, labels: ["OrderPlaced"]},
+          %Edge{from: "services", to: "events", kind: :dependency, labels: ["publishes"]},
+          %Edge{from: "services", to: "config", kind: :dependency, labels: ["read", "requires"]},
+          %Edge{from: "services", to: "env", kind: :dependency, labels: ["requires"]},
+          %Edge{from: "services", to: "db", kind: :dependency, labels: ["reads"]},
+          %Edge{from: "persistence", to: "db", kind: :dependency, labels: ["reads", "writes"]},
+          %Edge{from: "persistence", to: "config", kind: :dependency, labels: ["read"]},
+          %Edge{from: "web", to: "config", kind: :dependency, labels: ["read"]},
+          %Edge{from: "code", to: "db", kind: :dependency, labels: ["maps"]},
+          %Edge{from: "config", to: "env", kind: :dependency, labels: ["binds"]}
+        ]
+      }
+
+      %Layout{boxes: [box]} = layout = Layout.layout([component])
+      [box: box, layout: layout]
+    end
+
+    test "lays out its parts in rows and its interfaces as ports", %{box: box, layout: layout} do
+      check_layout(layout)
+      at = Map.new(box.children, &{&1.id, &1})
+
+      assert at["web"].y < at["services"].y and at["services"].y == at["components"].y
+      assert at["services"].y < at["persistence"].y and at["persistence"].y < at["code"].y
+      # The parts of the rows form one block; the support row keeps its size.
+      right = fn ids -> ids |> Enum.map(&(at[&1].x + at[&1].w)) |> Enum.max() end
+      assert right.(["web"]) == right.(["services", "components"])
+      assert at["web"].w == at["persistence"].w
+
+      # The interfaces lie outside the frame, as cards beside their ports.
+      for id <- ~w(api events db config env), do: assert(at[id].x < 0 or at[id].x > box.inner.w)
+    end
+
+    test "joins each port to the part that uses its interface most", %{box: box} do
+      main = for p <- box.ports, not p.secondary, into: %{}, do: {p.node, p}
+      delegations = for %Path{kind: :delegation} = p <- box.paths, do: p
+
+      to = fn id, secondary ->
+        for p <- delegations,
+            p.secondary == secondary,
+            p.from == id or p.to == id,
+            do: {p.from, p.to}
+      end
+
+      assert to.("api", false) == [{"api", "web"}]
+      assert to.("events", false) == [{"events", "services"}]
+      assert to.("db", false) == [{"persistence", "db"}]
+      assert to.("db", true) == [{"services", "db"}]
+      assert to.("config", false) == [{"services", "config"}]
+      assert Enum.sort(to.("config", true)) == [{"persistence", "config"}, {"web", "config"}]
+
+      assert main["config"].note.text == "+2 more"
+      assert main["db"].note.text == "+1 more"
+      assert main["env"].note == nil
+      assert length(for p <- box.ports, p.node == "config", do: p) == 3
+    end
+
+    test "draws edges between parts in the rows, the others are relations", %{box: box} do
+      drawn =
+        for %Path{kind: kind} = p <- box.paths, kind != :delegation, do: {p.from, p.to, kind}
+
+      assert Enum.sort(drawn) == [
+               {"services", "components", :event},
+               {"services", "persistence", :dependency},
+               {"web", "services", :dependency}
+             ]
+
+      assert Enum.sort(for r <- box.relations, do: {r.from, r.to}) == [
+               {"code", "db"},
+               {"config", "env"}
+             ]
+    end
+
+    test "nests its lines instead of crossing them", %{box: box} do
+      segments =
+        for p <- box.paths, [a, b] <- Enum.chunk_every(p.points, 2, 1, :discard), do: {p, a, b}
+
+      crossings =
+        for {p, a, b} <- segments,
+            {q, c, d} <- segments,
+            p != q,
+            proper_cross?(a, b, c, d),
+            do: {p.from, p.to, q.from, q.to}
+
+      assert crossings == []
+    end
+  end
+
+  # Whether a horizontal and a vertical segment cross inside both.
+  defp proper_cross?({x1, y1}, {x2, y2}, {x3, y3}, {x4, y4}) do
+    cond do
+      y1 == y2 and x3 == x4 ->
+        x3 > min(x1, x2) and x3 < max(x1, x2) and y1 > min(y3, y4) and y1 < max(y3, y4)
+
+      x1 == x2 and y3 == y4 ->
+        proper_cross?({x3, y3}, {x4, y4}, {x1, y1}, {x2, y2})
+
+      true ->
+        false
+    end
+  end
+
   test "draws the interfaces of a root component on its border" do
     api = %Node{
       id: "api",
@@ -810,7 +1012,8 @@ defmodule SdmUml.LayoutTest do
     assert ball.layers == []
     assert %Port{layers: ["spring"]} = port_of(%{api | layers: ["spring"]})
     {left, right} = Layout.extent(box)
-    assert left == -ball.label.x and right == s2.label.x + s2.label.width - box.w
+    assert left == -ball.card.x
+    assert right == Enum.max([s1.card.x + s1.card.w, s2.card.x + s2.card.w]) - box.w
     assert box.x - left == @margin
     check_layout(layout)
 
@@ -1051,7 +1254,8 @@ defmodule SdmUml.LayoutTest do
           operations <- StreamData.list_of(member(), max_length: 6),
           stereotypes <- StreamData.list_of(name(), max_length: 2),
           abstract <- StreamData.boolean(),
-          port <- StreamData.member_of([nil, nil, :provided, :required])
+          port <- StreamData.member_of([nil, nil, :provided, :required]),
+          row <- StreamData.member_of([nil, :entry, :core, :core, :data])
         ) do
       %Node{
         id: "",
@@ -1062,7 +1266,8 @@ defmodule SdmUml.LayoutTest do
         operations: operations,
         stereotypes: stereotypes,
         abstract: abstract,
-        port: port
+        port: port,
+        row: row
       }
     end
   end
@@ -1102,7 +1307,8 @@ defmodule SdmUml.LayoutTest do
     gen all(
           a <- StreamData.integer(0..20),
           b <- StreamData.integer(0..20),
-          kind <- StreamData.member_of([:generalization, :realization, :dependency, :nesting]),
+          kind <-
+            StreamData.member_of([:generalization, :realization, :dependency, :nesting, :event]),
           labels <- StreamData.list_of(name(), max_length: 3),
           heuristic <- StreamData.boolean()
         ) do

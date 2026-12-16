@@ -1137,6 +1137,9 @@ defmodule SdmWebmap.Uml do
           "label" => line_json(p.label, ctx.numbers),
           "layers" => p.layers
         }
+        |> put_if("secondary", p.secondary, 1)
+        |> put_if("note", p.note, p.note && line_json(p.note, ctx.numbers))
+        |> put_if("card", p.card, p.card && [p.card.x, p.card.y, p.card.w, p.card.h])
       end
     )
   end
@@ -1152,6 +1155,7 @@ defmodule SdmWebmap.Uml do
       l.element && numbers[l.element]
     ]
 
+  # A secondary delegation (see `SdmUml.Layout.Path`) has a 1 at the end.
   defp path_json(%Path{} = p, hashes) do
     [
       hashes[p.from],
@@ -1160,8 +1164,11 @@ defmodule SdmWebmap.Uml do
       if(p.heuristic, do: 1, else: 0),
       Enum.flat_map(p.points, &Tuple.to_list/1),
       p.label && line_json(p.label, %{})
-    ]
+    ] ++ if(p.secondary, do: [1], else: [])
   end
+
+  defp put_if(map, _key, falsy, _value) when falsy in [nil, false], do: map
+  defp put_if(map, key, _truthy, value), do: Map.put(map, key, value)
 
   # An edge of a diagram laid out as a grid, drawn only for a selected box.
   defp relation_json(%Path{} = p, hashes),

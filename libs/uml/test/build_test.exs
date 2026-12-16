@@ -376,6 +376,8 @@ defmodule SdmUml.BuildTest do
       pkg = element("package", "org.sdm.shop", parent: a.id, name: "org.sdm.shop")
       cls = class(pkg, "Orders")
       m = method(cls, "place")
+      audit_cls = class(pkg, "Audit")
+      on_placed = method(audit_cls, "onPlaced")
 
       channel = fn technology, namespace, address, member ->
         element("channel", technology <> " " <> namespace <> " " <> address,
@@ -413,10 +415,11 @@ defmodule SdmUml.BuildTest do
         Link.new("publishes", m.id, placed.id),
         Link.new("publishes", m.id, local.id),
         Link.new("listens", m.id, prod.id),
-        Link.new("publishes", m.id, audit.id)
+        Link.new("publishes", m.id, audit.id),
+        Link.new("listens", on_placed.id, placed.id)
       ]
 
-      elements = [a, pkg, cls, m, placed, nested, local, prod, audit, mail]
+      elements = [a, pkg, cls, m, audit_cls, on_placed, placed, nested, local, prod, audit, mail]
       [root] = Build.build(Enum.reverse(elements), links)
       [root: root, ids: %{local: local.id, prod: prod.id, placed: placed.id}]
     end
@@ -432,30 +435,51 @@ defmodule SdmUml.BuildTest do
       refute Enum.any?(root.children, &(&1.name == "Other"))
     end
 
-    test "to other systems are the provided interface Events API, by use", %{root: root} do
+    test "to other systems are the provided Events API and the required Listened events",
+         %{root: root} do
       api = find(root, "Events API")
+      listened = find(root, "Listened events")
       assert %Node{kind: :interface, port: :provided} = api
+      assert %Node{kind: :interface, port: :required} = listened
 
-      assert Enum.map(api.sections, fn {title, ms} ->
-               {title, Enum.map(ms, &{&1.stereotypes, &1.name})}
-             end) == [
+      sections = fn node ->
+        Enum.map(node.sections, fn {title, ms} ->
+          {title, Enum.map(ms, &{&1.stereotypes, &1.name})}
+        end)
+      end
+
+      assert sections.(api) == [
                {"publish", [{["kafka"], "audit"}, {["kafka"], "orders"}]},
-               {"listen", [{["kafka"], "orders"}]},
                {"unused", [{["jms"], "mail"}]}
              ]
 
+      assert sections.(listened) == [{"listen", [{["kafka"], "orders"}]}]
       assert length(Node.section_members(api)) == 3
     end
 
-    test "edges to every namespace of a channel end at the Events API", %{root: root} do
+    test "edges to every namespace of a channel end at its interface, a listener's at Listened events",
+         %{root: root} do
       api = find(root, "Events API")
+      listened = find(root, "Listened events")
       events = find(root, "Events")
       code = find(root, "Code")
-      ends = for e <- root.edges, e.from == code.id, do: e.to
+      ends = for e <- root.edges, e.from == code.id, do: {e.to, e.labels}
 
-      assert api.id in ends
-      assert events.id in ends
+      assert {api.id, ["publishes"]} in ends
+      assert {listened.id, ["listens"]} in ends
+      assert {events.id, ["listens", "publishes"]} in ends
       assert length(api.owns) == 4
+      assert length(listened.owns) == 2
+    end
+
+    test "an event inside the artifact is an edge from its publisher to its listener",
+         %{root: root} do
+      pkg = find(find(root, "Code"), "org.sdm.shop")
+      orders = find(pkg, "Orders")
+      audit = find(pkg, "Audit")
+
+      assert %Edge{kind: :event, labels: ["OrderPlaced"]} =
+               Enum.find(pkg.edges, &(&1.from == orders.id and &1.to == audit.id))
     end
   end
 

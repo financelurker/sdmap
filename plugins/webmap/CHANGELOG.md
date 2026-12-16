@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first), each with a link to the structure. The element data of the UML
   view gets `similar`: [element number, value, field pairs].
 
+- The UML view draws a component's parts in rows by layer, with
+  delegation paths from its ports to the parts that use them. Secondary
+  ports and paths of further users appear when zoomed in; until then the
+  main port says "+n more". Interface cards lie outside the frame beside
+  their ports. Events between parts of one artifact are purple arrows.
+
 - **Triggers, sources and effects beside a bean:** left of a bean in the
   UML view the contracts that start its behaviours or that they read or
   require ("Triggers & sources"), right of it their effects ("Effects"),
