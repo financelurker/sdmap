@@ -387,6 +387,18 @@ defmodule SdmCore.QueryTest do
     assert Query.chain(index, [], endpoint.id, abstract: owner) == {:ok, endpoint, page}
   end
 
+  test "label names the methods in the abstract chain, from the map and from the index" do
+    {elements, links, owner} = beans()
+    label = &String.upcase(&1.name)
+    opts = [abstract: owner, label: label]
+    {:ok, _, page} = Query.chain(elements, links, "http ns POST /orders", opts)
+    assert Enum.at(page.items, 1).after == ["Orders.VALIDATE()", "Orders.EXPRESS()"]
+
+    index = Index.new(elements, links)
+    endpoint = Enum.find(elements, &(&1.key == "http ns POST /orders"))
+    assert Query.chain(index, [], endpoint.id, opts) == {:ok, endpoint, page}
+  end
+
   test "a use that comes only after another names it, and the chain can start at a method" do
     {elements, links, owner} = beans()
     place = Enum.find(elements, &(&1.key == "shop.Orders#place()V"))

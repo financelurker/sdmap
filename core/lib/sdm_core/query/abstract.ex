@@ -32,7 +32,8 @@ defmodule SdmCore.Query.Abstract do
   element as the plain chain follows them, `reads` the `reads` links of a
   method with the contracts they lead to, `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
-  methods of its class). Everything is sorted by the order of the code,
+  methods of its class), and `label` the text that names a method in
+  `after` and `calls` (its name, or for example its signature). Everything is sorted by the order of the code,
   then by key and id, so the result does not depend on the order of the
   map.
   """
@@ -49,6 +50,7 @@ defmodule SdmCore.Query.Abstract do
           next: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
           element: (String.t() -> Element.t() | nil),
           owner: (String.t() -> Element.t() | nil),
+          label: (Element.t() -> String.t()),
           reads: (Element.t() -> [{Link.t(), Element.t()}])
         }
 
@@ -306,10 +308,12 @@ defmodule SdmCore.Query.Abstract do
   defp combine(p, c), do: p ++ c
 
   defp name(method, access) do
+    label = access.label.(method)
+
     case access.owner.(method.id) do
-      nil -> method.name
-      %Element{id: id} when id == method.id -> method.name
-      owner -> "#{owner.name}.#{method.name}"
+      nil -> label
+      %Element{id: id} when id == method.id -> label
+      owner -> "#{owner.name}.#{label}"
     end
   end
 

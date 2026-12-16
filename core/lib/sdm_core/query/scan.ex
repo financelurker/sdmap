@@ -237,6 +237,7 @@ defmodule SdmCore.Query.Scan do
               next: &next(&1, graph),
               element: &graph.by_id[&1],
               owner: owner,
+              label: Keyword.get(opts, :label, & &1.name),
               reads: &Map.get(graph.reads, &1.id, [])
             }
 

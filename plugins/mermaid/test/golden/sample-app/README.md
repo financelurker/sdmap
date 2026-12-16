@@ -610,8 +610,8 @@ sequenceDiagram
   participant p0 as GET /api/owners
   participant p1 as OwnerApi
   participant p2 as OwnerService
-  p0->>p1: list#40;#41;
-  p1->>p2: all#40;#41;
+  p0->>p1: list#40;#41;: List#60;Owner#62;
+  p1->>p2: all#40;#41;: List#60;Owner#62;
 ```
 
 ## Sequences › GET /api/ping
@@ -623,7 +623,7 @@ sequenceDiagram
   %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as GET /api/ping
   participant p1 as OwnerApi
-  p0->>p1: ping#40;#41;
+  p0->>p1: ping#40;#41;: String
 ```
 
 ## Sequences › GET /owners/\{id\}
@@ -636,8 +636,8 @@ sequenceDiagram
   participant p0 as GET /owners/#123;id#125;
   participant p1 as OwnerController
   participant p2 as OwnerService
-  p0->>p1: show#40;long#41;
-  p1->>p2: welcome#40;long#41;
+  p0->>p1: show#40;id: long#41;: String
+  p1->>p2: welcome#40;id: long#41;: String
 ```
 
 ## Sequences › POST /api/owners/archive
@@ -650,6 +650,6 @@ sequenceDiagram
   participant p0 as POST /api/owners/archive
   participant p1 as OwnerApi
   participant p2 as OwnerService
-  p0->>p1: archive#40;#41;
-  p1->>p2: archive#40;#41;
+  p0->>p1: archive#40;#41;: int
+  p1->>p2: archive#40;#41;: int
 ```

@@ -7,7 +7,7 @@ defmodule SdmCli do
 
       sdm acquire | build | run | clean [options]
       sdm query find TERM | show ELEMENT | links ELEMENT | entries | chain ELEMENT | views [options]
-      sdm diagram sequence ENTRY [options]
+      sdm diagram sequence ENTRY | structure ENTRY [options]
       sdm diagnose map [options]
       sdm update | version
       sdm help [COMMAND]
@@ -23,7 +23,10 @@ defmodule SdmCli do
   found from the map cache (see `SdmCore.MapCache`) when nothing changed.
   `clean` removes what SDM wrote. `query` answers small questions about the
   built map from the cache (see `SdmCli.Query`). `diagram sequence` prints
-  the Mermaid sequence diagram of an entry point (see `SdmUml.Sequence`).
+  the Mermaid sequence diagram of an entry point (see `SdmUml.Sequence`),
+  with `--structures` also the class diagram of each data structure it
+  passes; `diagram structure` the class diagram of one method's, class's or
+  data type's structure (see `SdmUml.Structure`).
   `diagnose map` measures how smoothly the UML view of the web map runs
   (see `SdmWebmap.Fuzz`). `update` only exists for the Bash function in
   `cli/shell/sdm.sh` and prints a hint here.
@@ -140,13 +143,13 @@ defmodule SdmCli do
   # How the map server takes a command line: a query, a sequence diagram,
   # or something it leaves to the client.
   @spec parse_for_server([String.t()]) ::
-          {:query, map()} | {:diagram, String.t(), keyword()} | :unsupported
+          {:query, map()} | {:diagram, String.t(), String.t(), keyword()} | :unsupported
   def parse_for_server(args) do
     case help_request(args) do
       nil ->
         case parse(args) do
           {:ok, {"query", query}} -> {:query, query}
-          {:ok, {"diagram", "sequence", entry}, opts} -> {:diagram, entry, opts}
+          {:ok, {"diagram", kind, entry}, opts} -> {:diagram, kind, entry, opts}
           _ -> :unsupported
         end
 
@@ -197,7 +200,8 @@ defmodule SdmCli do
       verbose: :boolean,
       depth: :integer,
       no_cache: :boolean,
-      view: :string
+      view: :string,
+      structures: :boolean
     ]
 
   def strict("diagnose"),
@@ -228,11 +232,16 @@ defmodule SdmCli do
           do: {:ok, {"diagram", "sequence", entry}, opts},
           else: {:error, "--depth must be from 1 to #{@max_depth}"}
 
-      {_opts, ["sequence" | _], []} ->
-        {:error, "diagram sequence needs exactly one ENTRY"}
+      {opts, ["structure", entry], []} ->
+        if Keyword.has_key?(opts, :structures) or Keyword.has_key?(opts, :depth),
+          do: {:error, "diagram structure takes neither --structures nor --depth"},
+          else: {:ok, {"diagram", "structure", entry}, opts}
+
+      {_opts, [kind | _], []} when kind in ["sequence", "structure"] ->
+        {:error, "diagram #{kind} needs exactly one ENTRY"}
 
       {_opts, _args, []} ->
-        {:error, "diagram needs a kind of diagram: sequence"}
+        {:error, "diagram needs a kind of diagram: sequence or structure"}
     end
   end
 
@@ -409,8 +418,8 @@ defmodule SdmCli do
   end
 
   # The diagram goes to standard output, everything else to standard error.
-  defp diagram("sequence", entry, opts) do
-    {code, out, err} = SdmCli.Diagram.run(entry, opts, plugins())
+  defp diagram(kind, entry, opts) do
+    {code, out, err} = SdmCli.Diagram.run(kind, entry, opts, plugins())
     IO.write(out)
     IO.write(:stderr, err)
     code

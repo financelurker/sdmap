@@ -55,8 +55,9 @@ defmodule SdmCompletionTest do
     assert complete("sdm run --config ", dir) == ["conf", "sdm.json"]
     assert complete("sdm --verbose b", dir) == ["build"]
     assert complete("sdm build --config sdm.json --verbose ", dir) == []
-    assert complete("sdm diagram ", dir) == ["sequence"]
-    assert complete("sdm diagram --depth 2 s", dir) == ["sequence"]
+    assert complete("sdm diagram ", dir) == ["sequence", "structure"]
+    assert complete("sdm diagram --depth 2 s", dir) == ["sequence", "structure"]
+    assert complete("sdm diagram --depth 2 st", dir) == ["structure"]
     assert complete("sdm diagram sequence ", dir) == []
     assert complete("sdm diagram sequence x --d", dir) == ["--depth"]
 
@@ -82,6 +83,7 @@ defmodule SdmCompletionTest do
              "--depth",
              "--help",
              "--no-cache",
+             "--structures",
              "--verbose",
              "--view"
            ]

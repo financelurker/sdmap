@@ -253,7 +253,9 @@ defmodule SdmCore.Query do
   element in a view with abstractions (or `nil`), the chain goes from
   contract to contract instead, with conditions, as
   `SdmCore.Query.Abstract` describes; it reads the whole map, since only
-  the methods hold the control flow.
+  the methods hold the control flow. There the option `label`, a function
+  of a method, gives the text that names it in a step's `after` and
+  `calls` (default: its name).
   """
   @spec chain(map_data(), [Link.t()], String.t(), keyword()) ::
           {:ok, Element.t(), page(step())} | {:error, ref_error()}
@@ -274,6 +276,7 @@ defmodule SdmCore.Query do
               next: &next(&1, index),
               element: &Index.element(index, &1),
               owner: owner,
+              label: Keyword.get(opts, :label, & &1.name),
               reads: &reads(&1, index)
             }
 

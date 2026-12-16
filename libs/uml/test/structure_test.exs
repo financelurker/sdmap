@@ -1,0 +1,317 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.StructureTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmSdk.{Element, Link}
+  alias SdmUml.{Mermaid, Structure}
+
+  doctest Structure
+
+  defp class(key, kind, fields, extra \\ %{}) do
+    %Element{
+      id: "class " <> key,
+      type: "class",
+      key: key,
+      name: key |> String.split([".", "$"]) |> List.last(),
+      source: "s",
+      attributes: Map.merge(%{"kind" => kind, "fields" => fields}, extra)
+    }
+  end
+
+  defp field(name, type, access \\ ["private"], generic \\ nil) do
+    %{"name" => name, "type" => type, "access" => access}
+    |> then(&if(generic, do: Map.put(&1, "generic_type", generic), else: &1))
+  end
+
+  defp method(key, name, attributes),
+    do: %Element{
+      id: "method " <> key,
+      type: "method",
+      key: key,
+      name: name,
+      source: "s",
+      attributes: attributes
+    }
+
+  defp owner_world do
+    owner =
+      class(
+        "a.Owner",
+        "record",
+        [
+          field("id", "long"),
+          field("name", "java.lang.String"),
+          field("status", "a.Owner$Status"),
+          field("pets", "java.util.List", ["private"], "java.util.List<a.Pet>"),
+          field("COUNT", "int", ["static"])
+        ],
+        %{"super" => "java.lang.Record"}
+      )
+
+    status =
+      class("a.Owner$Status", "enum", [
+        field("ACTIVE", "a.Owner$Status", ["public", "static", "final", "enum"]),
+        field("ARCHIVED", "a.Owner$Status", ["public", "static", "final", "enum"]),
+        field("$VALUES", "a.Owner$Status[]", ["private", "static", "synthetic"])
+      ])
+
+    pet =
+      class("a.Pet", "class", [field("owner", "a.Owner"), field("tags", "java.lang.String[]")], %{
+        "super" => "a.Animal"
+      })
+
+    animal =
+      class("a.Animal", "class", [field("name", "java.lang.String", ["protected"])], %{
+        "annotations" => [%{"type" => "jakarta.persistence.Entity"}]
+      })
+
+    find =
+      method("a.Repo#findById(J)Ljava/util/Optional;", "findById(long)", %{
+        "parameters" => ["long"],
+        "parameter_names" => ["id"],
+        "returns" => "java.util.Optional",
+        "generic_returns" => "java.util.Optional<a.Owner>"
+      })
+
+    {[owner, status, pet, animal, find], find}
+  end
+
+  test "a method: parameters box, every reachable class once, associations with multiplicities" do
+    {elements, find} = owner_world()
+    s = Structure.of(find, Structure.resolver(elements, []))
+
+    assert Enum.map(s.nodes, &{&1.name, &1.stereotype}) == [
+             {"findById", "parameters"},
+             {"Owner", "record"},
+             {"Owner.Status", "enumeration"},
+             {"Pet", nil},
+             {"Animal", "entity"}
+           ]
+
+    assert hd(s.nodes).members == [
+             %{name: "id", type: "long", visibility: nil, result: false},
+             %{name: "result", type: "Optional<Owner>", visibility: nil, result: true}
+           ]
+
+    assert Enum.map(Enum.at(s.nodes, 1).members, &{&1.visibility, &1.name, &1.type}) == [
+             {"-", "id", "long"},
+             {"-", "name", "String"},
+             {"-", "status", "Owner.Status"},
+             {"-", "pets", "List<Pet>"}
+           ]
+
+    assert Enum.map(Enum.at(s.nodes, 2).members, & &1.name) == ["ACTIVE", "ARCHIVED"]
+
+    assert Enum.map(s.edges, &{&1.from, &1.to, &1.kind, &1.role, &1.multiplicity}) == [
+             {"parameters method a.Repo#findById(J)Ljava/util/Optional;", "class a.Owner",
+              :association, "result", "0..1"},
+             {"class a.Owner", "class a.Owner$Status", :association, "status", "1"},
+             {"class a.Owner", "class a.Pet", :association, "pets", "0..*"},
+             {"class a.Pet", "class a.Owner", :association, "owner", "1"},
+             {"class a.Pet", "class a.Animal", :generalization, nil, nil}
+           ]
+
+    assert s.omitted == 0
+  end
+
+  test "the Mermaid class diagram" do
+    {elements, find} = owner_world()
+    text = find |> Structure.of(Structure.resolver(elements, [])) |> Mermaid.structure()
+
+    assert text == """
+           classDiagram
+             direction TB
+             class s0["findById"] {
+               <<parameters>>
+               id : long
+               #8594; result : Optional#60;Owner#62;
+             }
+             class s1["Owner"] {
+               <<record>>
+               -id : long
+               -name : String
+               -status : Owner.Status
+               -pets : List#60;Pet#62;
+             }
+             class s2["Owner.Status"] {
+               <<enumeration>>
+               ACTIVE
+               ARCHIVED
+             }
+             class s3["Pet"] {
+               -owner : Owner
+               -tags : String#91;#93;
+             }
+             class s4["Animal"] {
+               <<entity>>
+               #name : String
+             }
+             s0 --> "0..1" s1 : result
+             s1 --> "1" s2 : status
+             s1 --> "0..*" s3 : pets
+             s3 --> "1" s1 : owner
+             s3 --|> s4
+           """
+  end
+
+  test "a method that refers to no class of the map has no structure" do
+    m =
+      method("a.C#ping()Ljava/lang/String;", "ping()", %{
+        "parameters" => [],
+        "returns" => "java.lang.String"
+      })
+
+    assert Structure.of(m, Structure.resolver([], [])) == nil
+  end
+
+  test "a class is its own root; containers unwrap to multiplicities" do
+    pet = class("a.Pet", "class", [])
+
+    holder =
+      class("a.Holder", "class", [
+        field("byName", "java.util.Map", ["private"], "java.util.Map<java.lang.String, a.Pet>"),
+        field(
+          "maybe",
+          "java.util.Optional",
+          ["private"],
+          "java.util.Optional<java.util.List<a.Pet>>"
+        ),
+        field("later", "java.util.Optional", ["private"], "java.util.Optional<a.Pet>"),
+        field(
+          "wrapped",
+          "org.springframework.http.ResponseEntity",
+          ["private"],
+          "org.springframework.http.ResponseEntity<a.Pet>"
+        ),
+        field("any", "java.util.List", ["private"], "java.util.List<? extends a.Pet>"),
+        field("erased", "java.util.List"),
+        field("variable", "java.lang.Object", ["private"], "T")
+      ])
+
+    s = Structure.of(holder, Structure.resolver([pet, holder], []))
+
+    assert Enum.map(s.edges, &{&1.role, &1.multiplicity}) == [
+             {"byName", "0..*"},
+             {"maybe", "0..*"},
+             {"later", "0..1"},
+             {"wrapped", "1"},
+             {"any", "0..*"}
+           ]
+
+    assert length(s.nodes) == 2
+  end
+
+  test "a class that a gRPC data type represents is shown as the message" do
+    order = class("x.Order", "class", [field("bitField0_", "int")])
+    line = class("x.Order$Line", "class", [])
+
+    order_type = %Element{
+      id: "dt order",
+      type: "data_type",
+      key: "grpc p.Order",
+      name: "Order",
+      source: "s",
+      attributes: %{
+        "grpc" => %{
+          "kind" => "message",
+          "name" => "p.Order",
+          "fields" => [
+            %{"name" => "id", "number" => 1, "type" => "string", "label" => "optional"},
+            %{"name" => "lines", "number" => 2, "type" => "p.Order.Line", "label" => "repeated"},
+            %{"name" => "state", "number" => 3, "type" => "p.State", "label" => "optional"},
+            %{
+              "name" => "tags",
+              "number" => 4,
+              "type" => "p.Order.Line",
+              "label" => "map",
+              "key_type" => "string"
+            }
+          ]
+        },
+        "java" => %{"class" => "x.Order"}
+      }
+    }
+
+    line_type = %Element{
+      id: "dt line",
+      type: "data_type",
+      key: "grpc p.Order.Line",
+      name: "Order.Line",
+      source: "s",
+      attributes: %{"grpc" => %{"kind" => "message", "fields" => []}}
+    }
+
+    state_type = %Element{
+      id: "dt state",
+      type: "data_type",
+      key: "grpc p.State",
+      name: "State",
+      source: "s",
+      attributes: %{
+        "grpc" => %{"kind" => "enum", "values" => [%{"name" => "NEW", "number" => 0}]}
+      }
+    }
+
+    elements = [order, line, order_type, line_type, state_type]
+
+    links = [
+      Link.new("represents", "dt order", order.id),
+      Link.new("represents", "dt line", line.id)
+    ]
+
+    s = Structure.of(order, Structure.resolver(elements, links))
+
+    assert Enum.map(s.nodes, &{&1.name, &1.stereotype}) == [
+             {"Order", "message"},
+             {"Order.Line", "message"},
+             {"State", "enumeration"}
+           ]
+
+    assert Enum.map(hd(s.nodes).members, & &1.type) == [
+             "string",
+             "repeated Line",
+             "State",
+             "map<string, Line>"
+           ]
+
+    assert Enum.map(s.edges, &{&1.role, &1.to, &1.multiplicity}) == [
+             {"lines", "dt line", "0..*"},
+             {"state", "dt state", "1"},
+             {"tags", "dt line", "0..*"}
+           ]
+  end
+
+  test "at most #{Structure.max_nodes()} boxes; the rest is counted" do
+    chain =
+      for i <- 0..69 do
+        class("a.C#{i}", "class", [field("next", "a.C#{i + 1}"), field("other", "a.D#{i}")])
+      end
+
+    s = Structure.of(hd(chain), Structure.resolver(chain, []))
+    assert length(s.nodes) == Structure.max_nodes()
+    assert s.omitted == 1
+    assert Mermaid.structure(s) =~ ~s(note "1 more classes not shown")
+  end
+
+  test "type texts that are too long or too deep are not parsed" do
+    assert Structure.parse(String.duplicate("a.B<", 40) <> "C" <> String.duplicate(">", 40)) ==
+             :error
+
+    assert Structure.parse(String.duplicate("x", 5_000)) == :error
+    assert Structure.parse("a.B<") == :error
+    assert Structure.parse("a.B<C>>") == :error
+    assert {:ok, {:type, "int", [], 2}} = Structure.parse("int[][]")
+  end
+
+  property "the order of the elements does not change the structure" do
+    {elements, find} = owner_world()
+    expected = Structure.of(find, Structure.resolver(elements, []))
+
+    check all(shuffled <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1)) do
+      assert Structure.of(find, Structure.resolver(shuffled, [])) == expected
+    end
+  end
+end

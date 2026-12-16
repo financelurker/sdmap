@@ -51,6 +51,10 @@ defmodule SdmUml.Sequence do
   implements, is a plain message. There is no limit on the number of
   alternatives besides the limit on messages.
 
+  **Labels.** A message to a method is labelled with its signature, with
+  parameter names and result (see `SdmUml.Signature.label/1`), such as
+  `findById(id: long): Optional<Owner>`.
+
   **Lambda bodies.** A call to a synthetic method (such as the body of a
   lambda, `lambda$welcome$0`) is not shown as a message: the calls it makes
   appear in its place, as if the caller made them.
@@ -72,7 +76,7 @@ defmodule SdmUml.Sequence do
   map does not contain is not shown.
   """
 
-  alias SdmUml.Mermaid
+  alias SdmUml.{Mermaid, Signature}
 
   @max_messages 500
 
@@ -590,7 +594,7 @@ defmodule SdmUml.Sequence do
         "  participant p0 as #{label(element.name)}"
       ] ++
         Enum.map(lifelines, &"  participant #{ids[&1]} as #{label(name_of(&1, by_id))}") ++
-        ["  p0->>#{ids[first]}: #{label(method.name)}"] ++
+        ["  p0->>#{ids[first]}: #{label(Signature.label(method))}"] ++
         messages(tree, first, ids, by_id) ++
         if(cut?,
           do: ["  Note over #{ids[first]}: more calls not shown"],
@@ -598,6 +602,41 @@ defmodule SdmUml.Sequence do
         )
 
     Enum.map_join(lines, &(&1 <> "\n"))
+  end
+
+  @doc """
+  The methods that the diagram of `mermaid/7` sends messages to, in the
+  order of their first message, the entry method first; each once.
+  """
+  @spec methods(
+          entry(),
+          pos_integer(),
+          map(),
+          map(),
+          crossings(),
+          dispatches(),
+          SdmUml.Prepare.builders()
+        ) :: [SdmSdk.Element.t()]
+  def methods(
+        %{method: method},
+        depth,
+        by_id,
+        calls,
+        crossings \\ %{},
+        dispatches \\ %{},
+        builders \\ %{}
+      ) do
+    {tree, _cut?} = cut_tree(method, depth, by_id, {calls, crossings, dispatches, builders})
+    Enum.uniq_by([method | called(tree)], & &1.id)
+  end
+
+  defp called(tree) do
+    Enum.flat_map(tree, fn
+      %{alternatives: calls} -> called(calls)
+      %{prepare: _} -> []
+      %{contract: _} = use -> called(use.calls)
+      call -> [call.method | called(Map.get(call, :calls, []))]
+    end)
   end
 
   defp messages(tree, from, ids, by_id, arrow \\ "->>") do
@@ -616,7 +655,7 @@ defmodule SdmUml.Sequence do
 
       call ->
         to = class_of(call.method, by_id)
-        line = "  #{ids[from]}#{arrow}#{ids[to]}: #{label(call.method.name)}"
+        line = "  #{ids[from]}#{arrow}#{ids[to]}: #{label(Signature.label(call.method))}"
 
         if call.recursion,
           do: [line, "  Note right of #{ids[to]}: recursion"],

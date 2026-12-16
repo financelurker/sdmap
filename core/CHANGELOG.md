@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Query.chain/4` takes the option `label`: the text that names a
+  method in the steps of the abstract chain (default: its name).
+
 - `SdmCore.QueryStore`: the query index in files. `SdmCore.Build.run/3`
   with option `project` writes the index of the whole map and of each view
   into the cache directory (`index-<id>/`), once per map and views;

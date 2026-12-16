@@ -4,7 +4,16 @@
 defmodule SdmCli.Diagram do
   @moduledoc """
   `sdm diagram sequence ENTRY`: the Mermaid sequence diagram of an entry
-  point or a method, from the built map.
+  point or a method, from the built map. With `--structures`, the output
+  is Markdown instead: each sequence diagram under a heading, then, for
+  each method it sends a message to whose parameters or result refer to
+  classes of the map, the class diagram of that data structure
+  (`SdmUml.Structure`), each once, in the order of their first message.
+
+  `sdm diagram structure ENTRY`: the Mermaid class diagram of the data
+  structure of one method, class or data type, named by id, key or name,
+  or a method as `Class#method` (the class by key or name, the method by
+  name with or without parameter types).
 
   `--view NAME` picks the view, as for `sdm query`; without it, the first
   one. In a view with abstractions (the default `augmented` of a map with
@@ -22,7 +31,8 @@ defmodule SdmCli.Diagram do
   alias SdmCli.Diagram.Abstract
   alias SdmCore.Query
   alias SdmCore.Query.Index
-  alias SdmUml.Sequence
+  alias SdmSdk.Element
+  alias SdmUml.{Mermaid, Sequence, Signature, Structure}
 
   @typedoc """
   Where the diagram gets its map from: the
@@ -41,7 +51,8 @@ defmodule SdmCli.Diagram do
                  stale: boolean(),
                  starts: (String.t() -> {:ok, [Sequence.entry()]} | {:error, String.t()}),
                  graph: ([Sequence.entry()], pos_integer() -> {map(), map(), map(), map(), map()}),
-                 abstract: (String.t() | nil -> {:ok, abstract() | nil} | {:error, String.t()})
+                 abstract: (String.t() | nil -> {:ok, abstract() | nil} | {:error, String.t()}),
+                 structures: (-> structures())
                }}
               | {:error, [SdmSdk.Diagnostic.t()]})
 
@@ -52,6 +63,19 @@ defmodule SdmCli.Diagram do
           owner: (String.t() -> SdmSdk.Element.t() | nil)
         }
 
+  @typedoc """
+  What structures need of the map: the methods, classes and data types an
+  entry names (`find`), the resolver of `SdmUml.Structure`, and an
+  element by id.
+  """
+  @type structures :: %{
+          find: (String.t() -> [Element.t()]),
+          resolve: Structure.resolver(),
+          element: (String.t() -> Element.t() | nil)
+        }
+
+  @structure_types ~w(method class data_type)
+
   @uses ~w(requests publishes)
   @offers ~w(exposes listens)
 
@@ -60,9 +84,10 @@ defmodule SdmCli.Diagram do
   there is one (see `SdmCli.Store`), otherwise as `direct/2` reads the map.
   Returns the exit code, standard output and standard error.
   """
-  @spec run(String.t(), keyword(), [module()]) :: {non_neg_integer(), iodata(), iodata()}
-  def run(entry, opts, plugins) do
-    direct = fn -> execute(entry, opts, direct(plugins, opts)) end
+  @spec run(String.t(), String.t(), keyword(), [module()]) ::
+          {non_neg_integer(), iodata(), iodata()}
+  def run(kind, entry, opts, plugins) do
+    direct = fn -> execute(kind, entry, opts, direct(plugins, opts)) end
 
     if Keyword.get(opts, :no_cache, false) do
       direct.()
@@ -70,7 +95,7 @@ defmodule SdmCli.Diagram do
       SdmCli.Store.answer(
         Keyword.get(opts, :config, "sdm.json"),
         plugins,
-        fn store -> execute(entry, opts, served(%{map: store, stale: false})) end,
+        fn store -> execute(kind, entry, opts, served(%{map: store, stale: false})) end,
         direct
       )
     end
@@ -105,11 +130,58 @@ defmodule SdmCli.Diagram do
               Sequence.crossings(elements, links), Sequence.dispatches(elements, links),
               SdmUml.Prepare.builders(elements)}
            end,
-           abstract: &direct_abstract(config, elements, links, &1)
+           abstract: &direct_abstract(config, elements, links, &1),
+           structures: fn -> direct_structures(elements, links) end
          }}
       end
     end
   end
+
+  defp direct_structures(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    %{
+      find: fn query ->
+        case Enum.filter(elements, &(&1.type in @structure_types and query in names(&1))) do
+          [] ->
+            with {:ok, class_ref, method} <- member_query(query) do
+              classes =
+                for e <- elements,
+                    e.type == "class",
+                    class_ref in names(e),
+                    into: MapSet.new(),
+                    do: e.id
+
+              Enum.filter(
+                elements,
+                &(&1.type == "method" and MapSet.member?(classes, &1.parent) and
+                    method_named?(&1, method))
+              )
+            end
+
+          found ->
+            found
+        end
+        |> List.wrap()
+      end,
+      resolve: Structure.resolver(elements, links),
+      element: &Map.get(by_id, &1)
+    }
+  end
+
+  defp names(element), do: [element.id, element.key, element.name]
+
+  # `Class#method`: the class and the method.
+  defp member_query(query) do
+    case String.split(query, "#") do
+      [class, method] when class != "" and method != "" -> {:ok, class, method}
+      _ -> []
+    end
+  end
+
+  # A method by its name, with or without its parameter types.
+  defp method_named?(method, name),
+    do: name in [method.name, method.name |> String.split("(", parts: 2) |> hd()]
 
   defp direct_abstract(config, elements, links, view_name) do
     views = SdmCore.Build.views(config.views, elements, links)
@@ -169,7 +241,8 @@ defmodule SdmCli.Diagram do
            end)
          end,
          graph: &reachable(index, &1, &2),
-         abstract: &served_abstract(loaded, &1)
+         abstract: &served_abstract(loaded, &1),
+         structures: fn -> served_structures(index) end
        }}
     end
   end
@@ -226,6 +299,56 @@ defmodule SdmCli.Diagram do
     else
       fn _ -> true end
     end
+  end
+
+  # The same as direct_structures/2, from the index: a method by
+  # `Class#method` through the search of keys (`pkg.Class#method(`).
+  defp served_structures(index) do
+    named = fn query ->
+      ([Index.element(index, query)] ++
+         Index.refs(index, :key, query) ++ Index.refs(index, :name, query))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq_by(& &1.id)
+    end
+
+    %{
+      find: fn query ->
+        case Enum.filter(named.(query), &(&1.type in @structure_types)) do
+          [] ->
+            with {:ok, class_ref, method} <- member_query(query) do
+              simple = method |> String.split("(", parts: 2) |> hd()
+
+              for class <- named.(class_ref),
+                  class.type == "class",
+                  {id, _key, _lk, _ln} <-
+                    Index.candidates(index, String.downcase("#{class.key}##{simple}("), ["method"]),
+                  m = Index.element(index, id),
+                  m != nil and m.parent == class.id and method_named?(m, method),
+                  do: m
+            end
+
+          found ->
+            found
+        end
+        |> List.wrap()
+      end,
+      resolve: fn
+        {:key, key} ->
+          index
+          |> Index.refs(:key, key)
+          |> Enum.filter(&(&1.type in ["class", "data_type"]))
+          |> Enum.min_by(& &1.id, fn -> nil end)
+
+        {:represented, id} ->
+          index
+          |> Index.links(:in, id)
+          |> Enum.filter(&(&1.type == "represents"))
+          |> Enum.map(&Index.element(index, &1.from))
+          |> Enum.reject(&is_nil/1)
+          |> Enum.min_by(& &1.id, fn -> nil end)
+      end,
+      element: &Index.element(index, &1)
+    }
   end
 
   defp served_abstract(loaded, view_name) do
@@ -348,13 +471,27 @@ defmodule SdmCli.Diagram do
   Writes the diagram of `entry` with the map from `source`. Returns the
   exit code, what goes to standard output and what goes to standard error.
   """
-  @spec execute(String.t(), keyword(), source()) :: {non_neg_integer(), iodata(), iodata()}
-  def execute(entry, opts, source) do
+  @spec execute(String.t(), String.t(), keyword(), source()) ::
+          {non_neg_integer(), iodata(), iodata()}
+  def execute("structure", entry, _opts, source) do
+    case source.() do
+      {:ok, found} ->
+        draw_structure(found, entry)
+
+      {:error, diagnostics} when is_list(diagnostics) ->
+        {2, [], Enum.map(diagnostics, &[SdmCli.format(&1), "\n"])}
+    end
+  end
+
+  def execute("sequence", entry, opts, source) do
+    depth = Keyword.get(opts, :depth, 1)
+    structures? = Keyword.get(opts, :structures, false)
+
     case source.() do
       {:ok, found} ->
         case found.abstract.(Keyword.get(opts, :view)) do
-          {:ok, nil} -> draw(found, entry, Keyword.get(opts, :depth, 1))
-          {:ok, abstract} -> draw_abstract(found, abstract, entry, Keyword.get(opts, :depth, 1))
+          {:ok, nil} -> draw(found, entry, depth, structures?)
+          {:ok, abstract} -> draw_abstract(found, abstract, entry, depth, structures?)
           {:error, message} -> {2, [], ["error: ", message, "\n"]}
         end
 
@@ -363,19 +500,13 @@ defmodule SdmCli.Diagram do
     end
   end
 
-  defp draw(found, entry, depth) do
+  defp draw(found, entry, depth, structures?) do
     diagnostics = Enum.map(found.diagnostics, &[SdmCli.format(&1), "\n"])
     stale = SdmCli.Query.stale_warning(found.stale)
 
     case found.starts.(entry) do
       {:ok, starts} ->
-        {by_id, calls, crossings, dispatches, builders} = found.graph.(starts, depth)
-
-        out =
-          starts
-          |> Enum.map(&Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches, builders))
-          |> Enum.intersperse("\n")
-
+        out = sequences(found, starts, depth, structures?)
         code = if Enum.any?(found.diagnostics, &(&1.severity == :error)), do: 1, else: 0
         {code, out, [diagnostics, stale]}
 
@@ -384,18 +515,59 @@ defmodule SdmCli.Diagram do
     end
   end
 
+  # The diagrams of the starts; with structures, as Markdown.
+  defp sequences(found, starts, depth, structures?) do
+    {by_id, calls, crossings, dispatches, builders} = graph = found.graph.(starts, depth)
+    sequence = &Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches, builders)
+
+    if structures? do
+      levels = if depth == 1, do: "1 level deep", else: "#{depth} levels deep"
+      methods = Enum.flat_map(starts, &methods(&1, depth, graph))
+
+      starts
+      |> Enum.map(&section("#", &1.element.name, ": sequence, " <> levels, sequence.(&1)))
+      |> Enum.intersperse("\n")
+      |> Enum.concat(structure_sections(methods, found.structures.()))
+    else
+      starts |> Enum.map(sequence) |> Enum.intersperse("\n")
+    end
+  end
+
+  defp methods(start, depth, {by_id, calls, crossings, dispatches, builders}),
+    do: Sequence.methods(start, depth, by_id, calls, crossings, dispatches, builders)
+
   # The chain of `sdm query chain` in the view, drawn: `depth` counts the
   # contracts crossed, so the chain goes two steps (a use and what offers
   # it) further for each.
-  defp draw_abstract(found, abstract, entry, depth) do
+  defp draw_abstract(found, abstract, entry, depth, structures?) do
     diagnostics = Enum.map(found.diagnostics, &[SdmCli.format(&1), "\n"])
     stale = SdmCli.Query.stale_warning(found.stale)
-    opts = [depth: 2 * depth + 2, limit: Sequence.max_messages(), abstract: abstract.owner]
+
+    opts = [
+      depth: 2 * depth + 2,
+      limit: Sequence.max_messages(),
+      abstract: abstract.owner,
+      label: &Signature.label/1
+    ]
 
     case Query.chain(abstract.elements, abstract.links, entry, opts) do
       {:ok, start, page} ->
         shown = abstract.owner.(start.id) || start
         out = Abstract.mermaid(start, shown, page.items, page.total)
+
+        out =
+          if structures? do
+            methods =
+              [start | Enum.flat_map(page.items, &[Map.get(&1, :via), &1.element])]
+              |> Enum.filter(&match?(%Element{type: "method"}, &1))
+              |> Enum.uniq_by(& &1.id)
+
+            [section("#", start.name, ": sequence", out)] ++
+              structure_sections(methods, found.structures.())
+          else
+            out
+          end
+
         code = if Enum.any?(found.diagnostics, &(&1.severity == :error)), do: 1, else: 0
         {code, out, [diagnostics, stale]}
 
@@ -413,6 +585,84 @@ defmodule SdmCli.Diagram do
 
         {2, [], [diagnostics, stale, "error: #{inspect(ref)} names several elements:\n", names]}
     end
+  end
+
+  # The class diagram of the structure that `entry` names.
+  defp draw_structure(found, entry) do
+    diagnostics = Enum.map(found.diagnostics, &[SdmCli.format(&1), "\n"])
+    stale = SdmCli.Query.stale_warning(found.stale)
+    code = if Enum.any?(found.diagnostics, &(&1.severity == :error)), do: 1, else: 0
+    access = found.structures.()
+
+    shown =
+      entry
+      |> access.find.()
+      |> Enum.map(&(represented(&1, access) || &1))
+      |> Enum.uniq_by(& &1.id)
+      |> Enum.sort_by(&{&1.key, &1.id})
+
+    case shown do
+      [] ->
+        {2, [],
+         [
+           diagnostics,
+           stale,
+           "error: no method, class or data type #{inspect(entry)} in the map\n"
+         ]}
+
+      [element] ->
+        case Structure.of(element, access.resolve) do
+          nil ->
+            {2, [],
+             [
+               diagnostics,
+               stale,
+               "error: #{inspect(entry)} takes and gives no class of the map\n"
+             ]}
+
+          structure ->
+            {code, Mermaid.structure(structure), [diagnostics, stale]}
+        end
+
+      several ->
+        names = Enum.map_join(several, "", &"  #{&1.type} #{SdmCli.Query.text(&1.key)}\n")
+        {2, [], [diagnostics, stale, "error: #{inspect(entry)} names several elements:\n", names]}
+    end
+  end
+
+  defp represented(%Element{type: "class", id: id}, access),
+    do: access.resolve.({:represented, id})
+
+  defp represented(_element, _access), do: nil
+
+  # A Markdown section for each method with a structure, each once.
+  defp structure_sections(methods, access) do
+    for method <- Enum.uniq_by(methods, & &1.id),
+        structure = Structure.of(method, access.resolve),
+        structure != nil do
+      class =
+        case method.parent && access.element.(method.parent) do
+          %Element{type: "class"} = class -> class
+          _ -> nil
+        end
+
+      [
+        "\n"
+        | section(
+            "## Structure:",
+            Structure.title(method, class),
+            "",
+            Mermaid.structure(structure)
+          )
+      ]
+    end
+  end
+
+  # A heading, with the name from the map as a code span so that it is not
+  # read as Markdown or HTML, and a fenced Mermaid block.
+  defp section(head, name, tail, mermaid) do
+    name = String.replace(name, ["`", "\n", "\r"], " ")
+    [head, " `", name, "`", tail, "\n\n```mermaid\n", mermaid, "```\n"]
   end
 
   # The entry points whose element has the given name, key or id; else the

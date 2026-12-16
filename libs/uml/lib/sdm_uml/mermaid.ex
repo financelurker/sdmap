@@ -279,6 +279,60 @@ defmodule SdmUml.Mermaid do
   defp join_label(word, ""), do: word
   defp join_label(word, text), do: word <> " " <> text
 
+  ## Structures
+
+  @doc """
+  The `classDiagram` of a data structure (see `SdmUml.Structure`): its
+  boxes as classes `s0`, `s1`, … in their order, the root first, with
+  stereotype and members (the result of a method as `→ result`), then
+  the associations with multiplicity and role and the generalizations; a
+  note says how many classes were left out.
+  """
+  @spec structure(SdmUml.Structure.t()) :: String.t()
+  def structure(%SdmUml.Structure{} = structure) do
+    ids =
+      structure.nodes |> Enum.with_index() |> Map.new(fn {node, i} -> {node.id, "s#{i}"} end)
+
+    more =
+      if structure.omitted > 0,
+        do: ["  note \"#{escape("#{structure.omitted} more classes not shown")}\""],
+        else: []
+
+    lines =
+      ["classDiagram", "  direction TB"] ++
+        Enum.flat_map(structure.nodes, &structure_box(&1, ids)) ++
+        Enum.map(structure.edges, &structure_edge(&1, ids)) ++ more
+
+    Enum.join(lines, "\n") <> "\n"
+  end
+
+  defp structure_box(node, ids) do
+    head = "  class #{ids[node.id]}[\"#{label(node.name)}\"]"
+    stereotype = if node.stereotype, do: ["    <<#{escape(node.stereotype)}>>"], else: []
+    body = stereotype ++ Enum.map(node.members, &("    " <> structure_member(&1)))
+    if body == [], do: [head], else: [head <> " {"] ++ body ++ ["  }"]
+  end
+
+  defp structure_member(%{result: true, type: type}), do: escape("→ result") <> type_text(type)
+
+  defp structure_member(%{visibility: nil, name: name, type: type}),
+    do: escape_member_start(%Member{name: name}, name) <> type_text(type)
+
+  defp structure_member(%{visibility: v, name: name, type: type}),
+    do: v <> escape(name) <> type_text(type)
+
+  defp type_text(nil), do: ""
+  defp type_text(type), do: " : " <> escape(type)
+
+  defp structure_edge(%{kind: :generalization} = e, ids),
+    do: "  #{ids[e.from]} --|> #{ids[e.to]}"
+
+  defp structure_edge(e, ids) do
+    role = if e.role, do: " : " <> escape(e.role), else: ""
+    # Multiplicities are a fixed set (see SdmUml.Structure), written as they are.
+    "  #{ids[e.from]} --> \"#{e.multiplicity}\" #{ids[e.to]}" <> role
+  end
+
   ## Ids and escaping
 
   # Mermaid does not accept an empty label.

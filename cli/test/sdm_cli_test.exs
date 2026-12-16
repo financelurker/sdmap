@@ -413,9 +413,14 @@ defmodule SdmCliTest do
 
     # The diagrams of the Java API from the query index are those from the map.
     diagrams = fn ->
-      for entry <- ["Greeter.greet(String)", "nope"], view <- [[], ["--view", "code"]] do
-        run(["diagram", "sequence", entry] ++ view ++ args)
-      end
+      for(
+        entry <- ["Greeter.greet(String)", "nope"],
+        view <- [[], ["--view", "code"]],
+        structures <- [[], ["--structures"]],
+        do: run(["diagram", "sequence", entry] ++ view ++ structures ++ args)
+      ) ++
+        for entry <- ["Greeter#greet", "Greeter", "nope"],
+            do: run(["diagram", "structure", entry | args])
     end
 
     from_index = diagrams.()
@@ -595,6 +600,29 @@ defmodule SdmCliTest do
     assert err =~ "[missing_snapshot]"
   end
 
+  @find_by_id_structure """
+  classDiagram
+    direction TB
+    class s0["findById"] {
+      <<parameters>>
+      id : long
+      #8594; result : Optional#60;Owner#62;
+    }
+    class s1["Owner"] {
+      <<record>>
+      -id : long
+      -name : String
+      -status : Owner.Status
+    }
+    class s2["Owner.Status"] {
+      <<enumeration>>
+      ACTIVE
+      ARCHIVED
+    }
+    s0 --> "0..1" s1 : result
+    s1 --> "1" s2 : status
+  """
+
   test "diagram sequence prints the sequence of an entry point, offline", %{tmp_dir: dir} do
     config = setup_project(dir)
     assert {0, _, ""} = run(["acquire", "--config", config])
@@ -608,7 +636,7 @@ defmodule SdmCliTest do
              actor p0 as Caller
              participant p1 as OwnerController
              p0->>p1: GET /owners/#123;id#125;
-             Note over p1: OwnerService.welcome#40;long#41;
+             Note over p1: OwnerService.welcome#40;id: long#41;: String
            """
 
     assert {2, "", "error: --view must be one of augmented, code\n"} =
@@ -619,11 +647,11 @@ defmodule SdmCliTest do
 
     assert {0, shallow, ""} = run(args)
     assert shallow =~ "sequenceDiagram\n"
-    assert shallow =~ "  p1->>p2: welcome#40;long#41;\n"
+    assert shallow =~ "  p1->>p2: welcome#40;id: long#41;: String\n"
     refute shallow =~ "findById"
 
     assert {0, deep, ""} = run(args ++ ["--depth", "2"])
-    assert deep =~ "  p2->>p3: findById#40;long#41;\n"
+    assert deep =~ "  p2->>p3: findById#40;id: long#41;: Optional#60;Owner#62;\n"
 
     # The same text as the mermaid output at that depth, and again on a second run.
     assert {0, ^deep, ""} = run(args ++ ["--depth", "2"])
@@ -648,6 +676,43 @@ defmodule SdmCliTest do
 
     assert err =~ "entry points:\n  CleanupJob.run\n  GET /api/owners\n"
 
+    # With --structures, Markdown: the sequence, then each data structure once.
+    assert {0, markdown, ""} = run(args ++ ["--depth", "3", "--structures"])
+    assert {0, sequence, ""} = run(args ++ ["--depth", "3"])
+
+    assert markdown ==
+             "# `GET /owners/{id}`: sequence, 3 levels deep\n\n```mermaid\n" <>
+               sequence <>
+               "```\n\n## Structure: `OwnerRepository.findById(id: long): Optional<Owner>`\n\n" <>
+               "```mermaid\n" <> @find_by_id_structure <> "```\n"
+
+    # In the default view, the structures of the methods of the chain.
+    assert {0, markdown, ""} =
+             run(["diagram", "sequence", "GET /owners/{id}", "--structures", "--config", config])
+
+    assert markdown =~ "# `GET /owners/{id}`: sequence\n\n```mermaid\nsequenceDiagram\n"
+
+    # One structure on its own.
+    assert {0, structure, ""} =
+             run(["diagram", "structure", "OwnerRepository#findById", "--config", config])
+
+    assert structure == @find_by_id_structure
+
+    # The same by key; a class on its own; errors.
+    find_key = "org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"
+    assert {0, ^structure, ""} = run(["diagram", "structure", find_key, "--config", config])
+
+    assert {0, owner, ""} = run(["diagram", "structure", "Owner", "--config", config])
+    assert owner =~ ~s(classDiagram\n  direction TB\n  class s0["Owner"] {\n    <<record>>\n)
+
+    assert {2, "", "error: no method, class or data type \"nope\" in the map\n"} =
+             run(["diagram", "structure", "nope", "--config", config])
+
+    assert {2, "", err} =
+             run(["diagram", "structure", "OwnerService#welcome", "--config", config])
+
+    assert err == "error: \"OwnerService#welcome\" takes and gives no class of the map\n"
+
     # Usage errors.
     for bad <- [
           ["diagram"],
@@ -657,7 +722,10 @@ defmodule SdmCliTest do
           ["diagram", "sequence", "x", "--depth", "0"],
           ["diagram", "sequence", "x", "--depth", "21"],
           ["diagram", "sequence", "x", "--depth", "two"],
-          ["diagram", "sequence", "x", "--nope"]
+          ["diagram", "sequence", "x", "--nope"],
+          ["diagram", "structure"],
+          ["diagram", "structure", "x", "--depth", "2"],
+          ["diagram", "structure", "x", "--structures"]
         ] do
       assert {2, "", err} = run(bad ++ ["--config", config])
       assert err =~ "error: ", inspect(bad)
@@ -785,6 +853,22 @@ defmodule SdmCliTest do
           ["diagram", "sequence", "GET /owners/{id}"],
           ["diagram", "sequence", "GET /owners/{id}", "--view", "code", "--depth", "2"],
           ["diagram", "sequence", "nope", "--depth", "3"],
+          ["diagram", "sequence", "GET /owners/{id}", "--structures"],
+          [
+            "diagram",
+            "sequence",
+            "GET /owners/{id}",
+            "--view",
+            "code",
+            "--depth",
+            "3",
+            "--structures"
+          ],
+          ["diagram", "structure", "OwnerRepository#findById"],
+          ["diagram", "structure", "OwnerRepository#findById(long)"],
+          ["diagram", "structure", "Owner"],
+          ["diagram", "structure", "OwnerService#welcome"],
+          ["diagram", "structure", "nope"],
           ["diagram", "sequence", "nope", "--view", "code"]
         ]
 

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequence diagrams label messages with parameter names and result, such
+  as `findById(id: long): Optional<Owner>`.
+
 - A sequence diagram shows a call of an extension point (an interface
   method, or a method that other methods in the map override) as an
   `alt` fragment named after the called method, also with only one

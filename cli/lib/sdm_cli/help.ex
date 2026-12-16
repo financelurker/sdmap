@@ -163,24 +163,35 @@ defmodule SdmCli.Help do
       ]
     },
     "diagram" => %{
-      summary: "Print the Mermaid sequence diagram of an entry point or a method",
-      usage: ["sdm diagram sequence ENTRY [options]"],
+      summary: "Print Mermaid sequence diagrams and data structures",
+      usage: ["sdm diagram sequence ENTRY [options]", "sdm diagram structure ENTRY [options]"],
       about: [
         "Builds the map from the snapshot like `build`, offline, but writes no outputs: " <>
-          "it prints the Mermaid sequence diagram of one entry point to standard output.",
-        "`ENTRY` is the name, key or id of an entry element (such as an endpoint or a " <>
-          "scheduled job) or the key or id of a method. If an entry element is served by " <>
-          "several methods, their diagrams follow each other, separated by an empty line.",
+          "it prints a Mermaid diagram to standard output.",
+        "`sequence`: the sequence diagram of one entry point. `ENTRY` is the name, key or id " <>
+          "of an entry element (such as an endpoint or a scheduled job) or the key or id of a " <>
+          "method. If an entry element is served by several methods, their diagrams follow " <>
+          "each other, separated by an empty line. Messages to methods show the names and " <>
+          "types of the parameters and the result, such as `findById(id: long): Optional<Owner>`.",
         "In a view with abstractions (the default `augmented` of a map with Spring beans), " <>
           "the diagram shows the beans and the contracts they use, from contract to " <>
           "contract, with `opt` and `alt` for the conditions of each use and notes for the " <>
-          "calls in between. In a view without (`code`), it shows every call."
+          "calls in between. In a view without (`code`), it shows every call.",
+        "With `--structures`, the output is Markdown: each sequence diagram under a heading, " <>
+          "then a class diagram for each data structure a message passes, each once, in the " <>
+          "order of the messages.",
+        "`structure`: the class diagram of the data structure of one method (its parameters " <>
+          "and result), class or data type: every class of the map it reaches, once, with " <>
+          "its fields and associations. `ENTRY` is the id, key or name of the element, or a " <>
+          "method as `Class#method`."
       ],
       options: [
         {"--depth N",
          "How many levels of calls to show, 1 to 20 (default: 1); in a view with " <>
-           "abstractions, how many contracts to follow further"},
+           "abstractions, how many contracts to follow further (sequence only)"},
         {"--view NAME", "The view of the map, as in the web map (default: the first view)"},
+        {"--structures",
+         "Also print the class diagram of each data structure, as Markdown (sequence only)"},
         @config,
         @verbose,
         @no_cache,
@@ -188,7 +199,9 @@ defmodule SdmCli.Help do
       ],
       examples: [
         "sdm diagram sequence 'GET /owners/{id}' --depth 3",
-        "sdm diagram sequence CleanupJob.run > cleanup.mmd"
+        "sdm diagram sequence CleanupJob.run > cleanup.mmd",
+        "sdm diagram sequence 'GET /owners/{id}' --view code --depth 3 --structures > owners.md",
+        "sdm diagram structure 'OwnerRepository#findById'"
       ]
     },
     "map-server" => %{
