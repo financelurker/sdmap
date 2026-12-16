@@ -22,6 +22,7 @@ Each technology defines, for the contracts it implements:
 | [`kafka`](kafka.md) | `message` | `channel` |
 | [`amqp`](amqp.md) | `message` | `channel` |
 | [`jms`](jms.md) | `message` | `channel` |
+| [`spring_event`](spring_event.md) | `message` | `channel` |
 | [`sql`](sql.md) | `data`, `call` | `dataset`, `operation` |
 | [`schedule`](schedule.md) | `trigger` | `trigger` |
 | [`env`](env.md) | `configuration` | `config_source` |

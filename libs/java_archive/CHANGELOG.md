@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.ClassFile.parse/2` takes the option `arguments`: for each
+  call of the named methods, each method's `arguments` gives the type of
+  the last argument, exact for an object just created and declared for a
+  value from a call, a field, a cast, a variable or a parameter.
+
 - `SdmJavaArchive.ClassFile`: each method's `lambdas` lists the lambdas and
   method references it creates with `LambdaMetafactory`, each with the
   method it calls and the interface method it implements.

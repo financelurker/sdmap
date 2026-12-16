@@ -214,6 +214,19 @@ defmodule SdmCli.Diagram.AbstractTest do
            """
   end
 
+  test "a synchronous listener gets synchronous messages" do
+    {elements, links, owner} = shop()
+
+    links =
+      for l <- links do
+        if l.type == "listens", do: %{l | attributes: %{"synchronous" => true}}, else: l
+      end
+
+    text = diagram(elements, links, owner)
+    assert text =~ "    p1->>p4: publish\n"
+    assert text =~ "    p4->>p5: message\n"
+  end
+
   test "the diagram does not depend on the order of elements and links" do
     {elements, links, owner} = shop()
     expected = diagram(elements, links, owner)

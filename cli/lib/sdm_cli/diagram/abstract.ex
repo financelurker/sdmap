@@ -15,7 +15,10 @@ defmodule SdmCli.Diagram.Abstract do
 
     * a request goes from the bean to the bean that serves it, which
       answers after its own uses (a dashed arrow back);
-    * a message goes to its channel, and from there to each listener;
+    * a message goes to its channel, and from there to each listener:
+      asynchronously (an open arrow), but synchronously to a listener whose
+      `listens` link has `synchronous: true` (such as a Spring event
+      listener), and then also to the channel;
     * reading, writing or requiring a stored contract goes to it, also
       where a method further in does it.
 
@@ -202,7 +205,7 @@ defmodule SdmCli.Diagram.Abstract do
       Enum.flat_map_reduce(listeners, state, fn {listener, uses}, state ->
         {to, state} = shown_lifeline(state, listener.shown)
         {inner, state} = uses(uses, to, state, listener.calls)
-        {[message(channel, to, "-)", "message") | inner], state}
+        {[message(channel, to, listen_arrow(listener), "message") | inner], state}
       end)
 
     none =
@@ -210,8 +213,16 @@ defmodule SdmCli.Diagram.Abstract do
         do: ["  Note right of #{channel}: no listener in the map"],
         else: []
 
-    {[message(from, channel, "-)", "publish") | seen_note(use, channel)] ++ none ++ rest, state}
+    arrow =
+      if Enum.any?(listeners, &(listen_arrow(elem(&1, 0)) == "->>")), do: "->>", else: "-)"
+
+    {[message(from, channel, arrow, "publish") | seen_note(use, channel)] ++ none ++ rest, state}
   end
+
+  # A listener that runs before publishing returns (`synchronous: true`
+  # on its `listens` link) gets a synchronous message.
+  defp listen_arrow(%{link: %{attributes: %{"synchronous" => true}}}), do: "->>"
+  defp listen_arrow(_listener), do: "-)"
 
   @verbs %{"reads" => "read", "writes" => "write", "requires" => "require"}
 

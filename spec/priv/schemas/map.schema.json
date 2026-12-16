@@ -226,6 +226,20 @@
           }
         },
         {
+          "if": {"properties": {"type": {"const": "listens"}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "synchronous": {"const": true},
+                  "phase": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "condition": {"$ref": "#/$defs/text"}
+                }
+              }
+            }
+          }
+        },
+        {
           "if": {"properties": {"type": {"enum": ["requests", "publishes"]}}},
           "then": {
             "properties": {
