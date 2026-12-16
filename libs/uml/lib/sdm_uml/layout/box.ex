@@ -86,8 +86,10 @@ defmodule SdmUml.Layout.Box do
 
   `items` are in the units of `inner`: they lie at `inner.x`, `inner.y` in
   the box, drawn `inner.scale` times smaller. Each has its `element`, its
-  `kind` (`:entry` or `:operation`), its rectangle and its name `line`,
-  at the top of the rectangle; the flow goes below the name. Few
+  `kind` (`:entry` or `:operation`), its rectangle and its name: its
+  first `line` and, for a long name, the lines it `continued` in, at the
+  top of the rectangle; the flow goes below the name. All boxes of a bean
+  have room for as many lines of name as the longest needs. Few
   behaviours lie in the box at scale 1 and have no `frame`; many lie in a
   grid inside a `frame` (in the box's units) with a `title` line, such as
   "Behaviour (12)", in the frame's units.
@@ -114,7 +116,8 @@ defmodule SdmUml.Layout.Box do
           y: non_neg_integer(),
           w: pos_integer(),
           h: pos_integer(),
-          line: SdmUml.Layout.Line.t()
+          line: SdmUml.Layout.Line.t(),
+          continued: [SdmUml.Layout.Line.t()]
         }
 
   @typedoc """

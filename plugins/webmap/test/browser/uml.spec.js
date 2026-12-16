@@ -802,10 +802,14 @@ test.describe("behaviours", () => {
     await shot(page, "behaviours", "grid");
     await expectClean(page, "grid");
     expect(await texts(page, "#uml text.behaviours")).toEqual(["Behaviour (23)"]);
-    // Entries first, then the operations by name.
-    const names = await texts(page, "#uml g.behaviour > text.behaviour");
+    // Entries first, then the operations by name. A name too long for one
+    // line goes on in more (here after the comma), in full: no box cuts it
+    // with "…".
+    const names = await page.locator("#uml g.behaviour").evaluateAll((gs) =>
+      gs.map((g) => Array.from(g.querySelectorAll(":scope > text.behaviour")).map((t) => t.textContent).join(" ")));
     expect(names.length).toBe(23);
-    expect(names[0]).toMatch(/^importOwners\(/);
+    expect(names[0]).toBe("importOwners(List, boolean): int");
+    expect(names.filter((n) => n.includes("…"))).toEqual([]);
     expect(names.slice(1)).toEqual(names.slice(1).slice().sort());
 
     await page.selectOption("#uml-flow-mode", "sequence");

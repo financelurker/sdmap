@@ -813,7 +813,8 @@ defmodule SdmWebmap.Uml do
   # `SdmUml.Layout.Box`): "state" is [y, height]; "behaviours" has the
   # frame of a grid of them ([x, y, w, h, title line]) or null, where their
   # units lie in the box ([x, y, scale]), and each one as [x, y, w, h,
-  # name line, kind]. Other boxes leave the keys out.
+  # first name line, kind, further name lines]. Other boxes leave the keys
+  # out.
   defp with_behaviours(json, %Box{} = b, ctx) do
     json
     |> with_state(b.state)
@@ -835,7 +836,15 @@ defmodule SdmWebmap.Uml do
       "items" =>
         Enum.map(
           bs.items,
-          &[&1.x, &1.y, &1.w, &1.h, line_json(&1.line, ctx.numbers), Atom.to_string(&1.kind)]
+          &[
+            &1.x,
+            &1.y,
+            &1.w,
+            &1.h,
+            line_json(&1.line, ctx.numbers),
+            Atom.to_string(&1.kind),
+            Enum.map(&1.continued, fn l -> line_json(l, ctx.numbers) end)
+          ]
         )
     })
   end

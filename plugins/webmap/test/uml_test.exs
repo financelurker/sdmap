@@ -572,10 +572,11 @@ defmodule SdmWebmap.UmlTest do
     # The entry first, then the operations; the helper and the getter are
     # no behaviours. B's getter is its state.
     names =
-      for [_, _, _, _, line, kind] <- box_a["behaviours"]["items"], do: {Enum.at(line, 3), kind}
+      for [_, _, _, _, line, kind, []] <- box_a["behaviours"]["items"],
+          do: {Enum.at(line, 3), kind}
 
     assert names == [{"GET /x", "entry"}, {"work()", "operation"}]
-    assert [_, _, _, _, line, "operation"] = hd(box_b["behaviours"]["items"])
+    assert [_, _, _, _, line, "operation", []] = hd(box_b["behaviours"]["items"])
     assert Enum.at(line, 3) == "x()"
     assert [_, _] = box_b["state"]
     refute Map.has_key?(box_a, "state")
