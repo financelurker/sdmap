@@ -1099,6 +1099,56 @@ test.describe("messages", () => {
     expect(errors).toEqual([]);
   });
 
+  test("selects a message, a call and a class of a structure as themselves, with their data flow", async ({ page }) => {
+    const errors = await open(page, "messages");
+    expect(await flyTo(page, await numberOf(page, "charge()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.act-frame");
+    // Once something else is selected, the activity is found by its title.
+    const charge = "#uml g.activity:has(> text.act-title:text-is(\"act charge()\"))";
+    const panel = (selector) => texts(page, "#uml-panel " + selector);
+    const pickText = async (selector, name) => {
+      await page.locator(selector).filter({ hasText: new RegExp("^" + name.replace(/[.]/g, "\\.") + "$") }).first().click({ force: true });
+      await settle(page);
+      await expect(page.locator("#uml-panel h2")).toHaveText(name);
+    };
+
+    // The envelope of the request: the message, sent by send(), which no
+    // entry of the map reaches, and received by the server's handle().
+    await pickText(charge + " > text.act-effect-text", "Invoice");
+    await expect(page.locator("#uml-panel h3.flow-dir.produced")).toHaveText("Sent by (1)");
+    await expect(page.locator("#uml-panel h3.flow-dir.consumed")).toHaveText("Received by (1)");
+    expect(await panel("ul.produced li")).toEqual(["no entry in the map requestssend()"]);
+    expect(await panel("ul.consumed li")).toEqual(["billing.v1.Billing/Charge exposeshandle()"]);
+    // (The behaviour is no longer the selection, so it is looked for on
+    // the whole page.)
+    await expect(page.locator("path.act-effect.selected")).toHaveCount(1);
+    await shot(page, "messages", "flow-message");
+
+    // The call: the operation, called by send() and served by handle().
+    await pickText(charge + " > text.act-effect-text", "billing.v1.Billing/Charge");
+    await expect(page.locator("#uml-panel h3.flow-dir.produced")).toHaveText("Called by (1)");
+    await expect(page.locator("#uml-panel h3.flow-dir.consumed")).toHaveText("Served by (1)");
+
+    // A class in the envelope's structure: used in the Invoice. A double
+    // click flies to its own box.
+    // The Invoice's envelope is the larger one.
+    const bodies = await page.locator(charge + " rect.struct-body").evaluateAll((all) => all.map((r) => r.getBBox().width * r.getBBox().height));
+    await zoomToNode(page, ":nth-match(" + charge + " rect.struct-body, " + (bodies.indexOf(Math.max(...bodies)) + 1) + ")");
+    for (let i = 0; i < 4 && (await page.locator("text.struct-name").count()) === 0; i++) await zoomIn(page, 2);
+    await pickText("text.struct-name", "Customer");
+    expect(await panel("h3.flow-used")).toEqual(["Used in (1)"]);
+    expect(await panel("h3.flow-used + ul li")).toEqual(["Invoice"]);
+    await expect(page.locator("rect.struct-box.selected")).toHaveCount(1);
+    const before = await page.evaluate(() => SDM_UML.stats().camera);
+    await page.locator("text.struct-name").filter({ hasText: /^Customer$/ }).first().dblclick({ force: true });
+    await settle(page);
+    expect(await page.evaluate(() => SDM_UML.stats().camera)).not.toEqual(before);
+    expect(await page.evaluate(() => SDM_UML.selection().element)).toBe(await numberOf(page, "Customer"));
+    expect(errors).toEqual([]);
+  });
+
   test("shows the messages of a served gRPC method on the frame of its activity", async ({ page }) => {
     const errors = await open(page, "messages");
     expect(await flyTo(page, await numberOf(page, "BillingServer", "component"))).toBe(true);
@@ -1334,6 +1384,30 @@ test.describe("behaviours zoom", () => {
     expect(await texts(page, log + " > text.act-effect-tech")).toEqual(["kafka"]);
     await shot(page, "behaviours", "effect-direct");
     await expectClean(page, "Audit.log() inside operation02()");
+    expect(errors).toEqual([]);
+  });
+
+  test("selects a table as a whole and shows who reads it, from its entry", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await openCheck(page);
+    const check = act("check()");
+    // The table is drawn in the layer of inner activities, which lets
+    // pointer events through to the map, which picks.
+    await page.locator(check + " > text.act-effect-text").filter({ hasText: /^owners$/ }).click({ force: true });
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("owners");
+    await expect(page.locator("#uml-panel h3.flow-dir.consumed")).toHaveText("Read by (1)");
+    await expect(page.locator("#uml-panel h3.flow-dir.produced")).toHaveCount(0);
+    const read = await texts(page, "#uml-panel ul.consumed li");
+    expect(read.length).toBe(1);
+    expect(read[0]).toMatch(/^POST \/import reads/);
+    expect(read[0]).toContain("query2()");
+    await expect(page.locator(check + " > path.act-effect.selected")).toHaveCount(1);
+    await shot(page, "behaviours", "flow-table");
+    // The entry is a link that flies to it.
+    await page.locator("#uml-panel ul.consumed a.jump").first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("POST /import");
     expect(errors).toEqual([]);
   });
 

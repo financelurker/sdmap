@@ -29,6 +29,8 @@ body {
 .panel h3 { font-size: 13px; margin: 16px 0 4px; color: #59636e; text-transform: uppercase; letter-spacing: .04em; }
 .panel .type { color: #59636e; font-size: 12px; }
 .panel .key { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #59636e; word-break: break-all; }
+/* The chain of calls from an entry down to a data element (data flow). */
+.panel .chain { color: #59636e; font-size: 12px; margin: 1px 0 4px; word-break: break-word; }
 .panel dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
 .panel dt { color: #59636e; }
 .panel dd { margin: 0; word-break: break-word; }
@@ -243,3 +245,5 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .selected.act-final, #uml-deep .selected.act-final, #uml .selected.act-object, #uml-deep .selected.act-object,
 #uml .selected.flow-head, #uml .selected.flow-ref { stroke: #0969da; stroke-width: 3; }
 #uml .selected.flow-msg { stroke: #0969da; stroke-width: 3; }
+/* A data element or a class of a structure, picked as a whole. */
+#uml .selected.act-effect, #uml-deep .selected.act-effect, #uml .selected.struct-box, #uml-deep .selected.struct-box { stroke: #0969da; stroke-width: 3; vector-effect: non-scaling-stroke; }

@@ -149,10 +149,13 @@ defmodule SdmWebmap.Activity do
   message it carries), its technology (or `nil`), the shape that draws it
   (`table`, `records`, `file`, `folder`, `call`, `channel`, `message` or
   `other`), whether the code takes from it (`in`) or gives to it
-  (`out`), and for a message whose structure the map knows, the key of
-  its `data_type` element, else `nil`.
+  (`out`), for a message whose structure the map knows, the key of
+  its `data_type` element, else `nil`, and the id of the element (`nil`
+  for one the output does not show).
   """
-  @type effect :: {String.t(), String.t() | nil, String.t(), String.t(), String.t() | nil}
+  @type effect ::
+          {String.t(), String.t() | nil, String.t(), String.t(), String.t() | nil,
+           String.t() | nil}
 
   @typedoc """
   The effects of the methods (see `effects/3`): all effects, sorted, as
@@ -363,11 +366,11 @@ defmodule SdmWebmap.Activity do
 
     case by_id[to] do
       nil ->
-        {@hidden, nil, "other", dir, nil}
+        {@hidden, nil, "other", dir, nil, nil}
 
-      %SdmSdk.Element{name: name, type: t} = element ->
+      %SdmSdk.Element{id: id, name: name, type: t} = element ->
         tech = technology(element)
-        {name, tech, shape(t, tech), dir, nil}
+        {name, tech, shape(t, tech), dir, nil, id}
     end
   end
 
@@ -388,8 +391,8 @@ defmodule SdmWebmap.Activity do
     links
     |> Enum.filter(&(&1.type in ["exposes", "listens"] and Map.has_key?(carried, &1.to)))
     |> Enum.group_by(& &1.from, fn l ->
-      for {name, tech, shape, dir, data} <- carried[l.to],
-          do: {name, tech, shape, opposite(dir), data}
+      for {name, tech, shape, dir, data, id} <- carried[l.to],
+          do: {name, tech, shape, opposite(dir), data, id}
     end)
     |> Map.new(fn {id, lists} -> {id, lists |> Enum.concat() |> Enum.uniq() |> Enum.sort()} end)
   end
@@ -406,7 +409,7 @@ defmodule SdmWebmap.Activity do
       tech = by_id |> Map.get(l.from) |> technology()
       message = by_id[l.to]
       data = if message.type == "data_type", do: message.key
-      {message.name, tech, "message", message_direction(l.attributes), data}
+      {message.name, tech, "message", message_direction(l.attributes), data, message.id}
     end)
     |> Map.new(fn {id, list} -> {id, list |> Enum.uniq() |> Enum.sort()} end)
   end
@@ -478,21 +481,22 @@ defmodule SdmWebmap.Activity do
 
   defp effects_json({direct, all}, env) do
     table = env.effects.all
-    own = lowest(direct, @max_effects, table, 0)
-    more = lowest(all &&& bnot(direct), @max_effects - length(own), table, 1)
+    numbers = env.numbers
+    own = lowest(direct, @max_effects, table, 0, numbers)
+    more = lowest(all &&& bnot(direct), @max_effects - length(own), table, 1, numbers)
     items = own ++ more
     n = count(all)
     if n > length(items), do: items ++ [n], else: items
   end
 
   # The effects of the `n` lowest bits of a bit set, as JSON.
-  defp lowest(0, _n, _all, _deep), do: []
-  defp lowest(_set, 0, _all, _deep), do: []
+  defp lowest(0, _n, _all, _deep, _numbers), do: []
+  defp lowest(_set, 0, _all, _deep, _numbers), do: []
 
-  defp lowest(set, n, all, deep) do
+  defp lowest(set, n, all, deep, numbers) do
     low = set &&& -set
     i = bit_index(low, 0)
-    [effect_json(elem(all, i), deep) | lowest(bxor(set, low), n - 1, all, deep)]
+    [effect_json(elem(all, i), deep, numbers) | lowest(bxor(set, low), n - 1, all, deep, numbers)]
   end
 
   defp bit_index(1, i), do: i
@@ -506,10 +510,16 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  defp effect_json({name, tech, shape, dir, nil}, deep), do: [name, tech, shape, dir, deep]
-
-  defp effect_json({name, tech, shape, dir, data}, deep),
-    do: [name, tech, shape, dir, deep, data]
+  # `[name, technology, shape, direction, deep]`, then the key of the
+  # message's structure (or `nil`) and the element's number, if the
+  # output shows the element.
+  defp effect_json({name, tech, shape, dir, data, id}, deep, numbers) do
+    case {data, id && numbers[id]} do
+      {nil, nil} -> [name, tech, shape, dir, deep]
+      {data, nil} -> [name, tech, shape, dir, deep, data]
+      {data, n} -> [name, tech, shape, dir, deep, data, n]
+    end
+  end
 
   @doc """
   The key of a method's activity in the file of its bean: its element
@@ -536,8 +546,12 @@ defmodule SdmWebmap.Activity do
             else: Map.put(activity, "effects", effects_json({direct, direct}, env))
 
         case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
-          [] -> {activity, helpers}
-          list -> {Map.put(activity, "messages", Enum.map(list, &effect_json(&1, 0))), helpers}
+          [] ->
+            {activity, helpers}
+
+          list ->
+            {Map.put(activity, "messages", Enum.map(list, &effect_json(&1, 0, env.numbers))),
+             helpers}
         end
 
       _ ->

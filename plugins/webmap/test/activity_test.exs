@@ -245,7 +245,7 @@ defmodule SdmWebmap.ActivityTest do
     # A boundary (effects of its own, no further code) shows its effects.
     boundary =
       Map.put(env, :effects, %{
-        all: {{"owners", "sql", "table", "in", nil}},
+        all: {{"owners", "sql", "table", "in", nil, nil}},
         by_method: %{flowing.id => {1, 1}}
       })
 
@@ -629,7 +629,7 @@ defmodule SdmWebmap.ActivityTest do
           by_id: Map.put(e.by_id, body.id, body)
       }
       |> Map.put(:effects, %{
-        all: {{"orders", "kafka", "channel", "out", nil}},
+        all: {{"orders", "kafka", "channel", "out", nil, nil}},
         by_method: %{body.id => {1, 1}}
       })
       |> Map.put(:files, %{save.id => "repofile"})
@@ -710,9 +710,9 @@ defmodule SdmWebmap.ActivityTest do
     ]
 
     effects = Activity.effects(links, by_id, %{})
-    owners = {"owners", "sql", "table", "in", nil}
-    hidden = {"…", nil, "other", "out", nil}
-    get = {"GET /owners", "http", "call", "out", nil}
+    owners = {"owners", "sql", "table", "in", nil, table.id}
+    hidden = {"…", nil, "other", "out", nil, nil}
+    get = {"GET /owners", "http", "call", "out", nil, op.id}
     assert effects.all == {get, owners, hidden}
     assert effects.by_method == %{remote.id => {0b001, 0b001}, save.id => {0b110, 0b110}}
 
@@ -931,9 +931,9 @@ defmodule SdmWebmap.ActivityTest do
     effects = Activity.effects(links, by_id, %{})
 
     assert effects.all == {
-             {"Rep", "grpc", "message", "in", "grpc pkg.Rep"},
-             {"Req", "grpc", "message", "out", "grpc pkg.Req"},
-             {"pkg.Svc/Call", "grpc", "call", "out", nil}
+             {"Rep", "grpc", "message", "in", "grpc pkg.Rep", rep.id},
+             {"Req", "grpc", "message", "out", "grpc pkg.Req", req.id},
+             {"pkg.Svc/Call", "grpc", "call", "out", nil, op.id}
            }
 
     # The side that offers the contract has no effects of it.
@@ -963,8 +963,8 @@ defmodule SdmWebmap.ActivityTest do
 
     assert offered == %{
              serve.id => [
-               {"Rep", "grpc", "message", "out", "grpc pkg.Rep"},
-               {"Req", "grpc", "message", "in", "grpc pkg.Req"}
+               {"Rep", "grpc", "message", "out", "grpc pkg.Rep", rep.id},
+               {"Req", "grpc", "message", "in", "grpc pkg.Req", req.id}
              ]
            }
 
@@ -1124,7 +1124,9 @@ defmodule SdmWebmap.ActivityTest do
     ]
 
     effects = Activity.effects(links, by_id, %{"iface" => [impl]})
-    assert effects.all == {{"t", "sql", "table", "in", nil}, {"t", "sql", "table", "out", nil}}
+
+    assert effects.all ==
+             {{"t", "sql", "table", "in", nil, t.id}, {"t", "sql", "table", "out", nil, t.id}}
 
     assert effects.by_method == %{
              m0 => {0, 0b10},

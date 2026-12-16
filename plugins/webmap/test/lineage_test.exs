@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmWebmap.LineageTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmSdk.{Element, Link}
+  alias SdmWebmap.Lineage
+
+  defp method(key), do: Element.new("method", "s", key, name: key <> "()")
+
+  defp contract(type, key, tech),
+    do:
+      Element.new(type, "s", key, name: key, attributes: %{"contract" => %{"technology" => tech}})
+
+  # Two endpoints: POST /owners saves owners (register → save), POST
+  # /import reads them (import → check → query) and sends an Invoice with
+  # a gRPC call that the map also serves (handle), which answers with a
+  # Receipt; a listener reads the audit topic that save publishes to.
+  defp world do
+    post = contract("operation", "POST /owners", "http")
+    import_op = contract("operation", "POST /import", "http")
+    charge = contract("operation", "billing/Charge", "grpc")
+    owners = contract("dataset", "owners", "sql")
+    audit = contract("channel", "audit", "kafka")
+    invoice = Element.new("data_type", "s", "grpc Invoice", name: "Invoice")
+    receipt = Element.new("data_type", "s", "grpc Receipt", name: "Receipt")
+
+    [register, save, imp, check, query, send, handle, on_audit, orphan] =
+      Enum.map(~w(register save import check query send handle onAudit orphan), &method/1)
+
+    elements = [
+      post,
+      import_op,
+      charge,
+      owners,
+      audit,
+      invoice,
+      receipt,
+      register,
+      save,
+      imp,
+      check,
+      query,
+      send,
+      handle,
+      on_audit,
+      orphan
+    ]
+
+    links = [
+      Link.new("exposes", register.id, post.id),
+      Link.new("exposes", imp.id, import_op.id),
+      Link.new("exposes", handle.id, charge.id),
+      Link.new("listens", on_audit.id, audit.id),
+      Link.new("calls", register.id, save.id),
+      Link.new("calls", imp.id, check.id),
+      Link.new("calls", check.id, query.id),
+      Link.new("calls", check.id, check.id),
+      Link.new("calls", imp.id, send.id),
+      Link.new("writes", save.id, owners.id),
+      Link.new("writes", orphan.id, owners.id),
+      Link.new("publishes", save.id, audit.id),
+      Link.new("reads", query.id, owners.id),
+      Link.new("requests", send.id, charge.id),
+      Link.new("carries", charge.id, invoice.id, %{"role" => "request"}),
+      Link.new("carries", charge.id, receipt.id, %{"role" => "response"})
+    ]
+
+    ids = Map.new(elements, &{&1.key, &1.id})
+    {elements, links, ids}
+  end
+
+  defp items(items, ids) do
+    names = Map.new(ids, fn {k, v} -> {v, k} end)
+    for i <- items, do: {i.link, names[i.entry], Enum.map(i.chain, &names[&1])}
+  end
+
+  test "a dataset is written and read, each by its entries" do
+    {elements, links, ids} = world()
+    flows = Lineage.flows(elements, links, %{})
+    owners = flows[ids["owners"]]
+
+    assert items(owners.produced, ids) == [
+             {"writes", "POST /owners", ["register", "save"]},
+             {"writes", nil, ["orphan"]}
+           ]
+
+    assert items(owners.consumed, ids) == [
+             {"reads", "POST /import", ["import", "check", "query"]}
+           ]
+
+    refute owners.truncated
+  end
+
+  test "a channel is published to and listened on" do
+    {elements, links, ids} = world()
+    audit = Lineage.flows(elements, links, %{})[ids["audit"]]
+    assert items(audit.produced, ids) == [{"publishes", "POST /owners", ["register", "save"]}]
+    assert items(audit.consumed, ids) == [{"listens", "audit", ["onAudit"]}]
+  end
+
+  test "an operation and its messages: the request goes to the server, the response back" do
+    {elements, links, ids} = world()
+    flows = Lineage.flows(elements, links, %{})
+    caller = [{"requests", "POST /import", ["import", "send"]}]
+    server = [{"exposes", "billing/Charge", ["handle"]}]
+
+    assert items(flows[ids["billing/Charge"]].produced, ids) == caller
+    assert items(flows[ids["billing/Charge"]].consumed, ids) == server
+    assert items(flows[ids["grpc Invoice"]].produced, ids) == caller
+    assert items(flows[ids["grpc Invoice"]].consumed, ids) == server
+    assert items(flows[ids["grpc Receipt"]].produced, ids) == server
+    assert items(flows[ids["grpc Receipt"]].consumed, ids) == caller
+  end
+
+  test "follows calls of a method to those that implement it" do
+    {elements, links, ids} = world()
+    iface = method("Repo.query")
+
+    links =
+      Enum.map(links, fn
+        %Link{type: "calls", from: f, to: t} = l ->
+          if t == ids["query"], do: Link.new("calls", f, iface.id), else: l
+
+        l ->
+          l
+      end)
+
+    query = Enum.find(elements, &(&1.key == "query"))
+    flows = Lineage.flows([iface | elements], links, %{iface.id => [query]})
+
+    assert items(flows[ids["owners"]].consumed, ids) == [
+             {"reads", "POST /import", ["import", "check", "query"]}
+           ]
+  end
+
+  test "stops at the limits and says so" do
+    entry = contract("operation", "GET /deep", "http")
+    data = contract("dataset", "t", "sql")
+    ms = for i <- 0..20, do: method("m#{String.pad_leading("#{i}", 2, "0")}")
+    calls = for [a, b] <- Enum.chunk_every(ms, 2, 1, :discard), do: Link.new("calls", a.id, b.id)
+
+    links = [
+      Link.new("exposes", hd(ms).id, entry.id),
+      Link.new("reads", List.last(ms).id, data.id) | calls
+    ]
+
+    flow = Lineage.flows([entry, data | ms], links, %{})[data.id]
+    assert [%{entry: nil}] = flow.consumed
+    assert flow.truncated
+
+    many = for i <- 0..59, do: contract("operation", "GET /e#{i}", "http")
+    callers = for i <- 0..59, do: method("c#{i}")
+    target = method("target")
+
+    links =
+      [Link.new("reads", target.id, data.id)] ++
+        for {e, c} <- Enum.zip(many, callers),
+            l <- [Link.new("exposes", c.id, e.id), Link.new("calls", c.id, target.id)],
+            do: l
+
+    flow = Lineage.flows([data, target | many ++ callers], links, %{})[data.id]
+    assert length(flow.consumed) == 50
+    assert flow.truncated
+  end
+
+  property "the order of the input does not change the result" do
+    {elements, links, _ids} = world()
+    expected = Lineage.flows(elements, links, %{})
+
+    check all(
+            a <- StreamData.list_of(StreamData.integer(), length: length(elements)),
+            b <- StreamData.list_of(StreamData.integer(), length: length(links)),
+            max_runs: 30
+          ) do
+      es = elements |> Enum.zip(a) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
+      ls = links |> Enum.zip(b) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
+      assert Lineage.flows(es, ls, %{}) == expected
+    end
+  end
+end

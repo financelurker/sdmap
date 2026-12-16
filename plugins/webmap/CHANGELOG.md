@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   message names the key of its structure as a sixth field. Those of
   methods are in files of their own (`uml/s/<hash>.js`), loaded when
   needed; a method's element names its file as `structure`.
+- **Data flow of data elements:** a table, topic, call or message in an
+  activity, and a class in a data structure, can be selected as a whole;
+  a double click flies to its box. The details panel shows who produces
+  and who consumes it (writes and reads, publishes and consumes, calls
+  and serves, sends and receives), each with the entry it is reached
+  from and the chain of calls from there, computed by
+  `SdmWebmap.Lineage`, and for a class the structures it is used in.
+  Each such element has a file of its own (`uml/e/<number>.js`), listed
+  in the map as `element_files`. An effect in an activity names the
+  number of its element as a seventh field, a box of a structure as a
+  tenth.
 - Sequence diagrams name a called method by its signature, with
   parameter names and result (`findById(id: long): Optional<Owner>`); a
   method's element has it as `label`.
