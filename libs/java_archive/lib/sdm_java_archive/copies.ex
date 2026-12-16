@@ -155,6 +155,17 @@ defmodule SdmJavaArchive.Copies do
     invoked(state, {name, static, result}, method, arguments, receiver)
   end
 
+  defp step({:new, _class}, state), do: push(state, :new)
+
+  defp step(:dup, state) do
+    {value, state} = pop(state)
+    state |> push(value) |> push(value)
+  end
+
+  defp step(:cast, state), do: state
+  defp step(:push, state), do: push(state, :unknown)
+  defp step(:other, state), do: %{state | stack: []}
+
   # A constructor: each argument read from an object is a copy.
   defp invoked(state, {"<init>", _, _}, method, arguments, _receiver) do
     arguments
@@ -185,17 +196,6 @@ defmodule SdmJavaArchive.Copies do
     do: push(state, {:read, from, method})
 
   defp invoked(state, _shape, _method, _arguments, _receiver), do: push(state, :unknown)
-
-  defp step({:new, _class}, state), do: push(state, :new)
-
-  defp step(:dup, state) do
-    {value, state} = pop(state)
-    state |> push(value) |> push(value)
-  end
-
-  defp step(:cast, state), do: state
-  defp step(:push, state), do: push(state, :unknown)
-  defp step(:other, state), do: %{state | stack: []}
 
   defp push(state, value), do: %{state | stack: [value | state.stack]}
 
