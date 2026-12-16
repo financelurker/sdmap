@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Fields get `generic_type`, methods `generic_parameters` and
+  `generic_returns` (such as `java.util.List<com.example.Pet>`), each only
+  where it says more than the erased type, and methods get
+  `parameter_names` where the class file names every parameter.
+
 - Lambdas and method references implement interface methods of the
   artifact: an `implements` link with `lambda: true` leads from the lambda
   body, or the method referred to, to the interface method, also one

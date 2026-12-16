@@ -79,6 +79,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Class boxes show **generic types**: a field's `generic_type`, a method's
+  `generic_parameters` and `generic_returns`, where the map has them, such
+  as `-owners: List<Owner>` and `+findById(long): Optional<Owner>`.
+  `SdmUml.Build.simple_type/1` shortens every name inside type arguments.
+
 - `SdmUml.Sequence.alternative/2`: the label of an alternative of a
   dispatched call; for the body of a lambda the class, `λ` and its first
   line, such as `Client λ:12`. Sequence diagrams use it.

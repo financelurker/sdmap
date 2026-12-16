@@ -699,6 +699,60 @@ defmodule SdmUml.BuildTest do
     assert Build.simple_type("int[][]") == "int[][]"
     assert Build.simple_type("Plain") == "Plain"
     assert Build.simple_type(nil) == nil
+
+    assert Build.simple_type("com.x.Outer<T>$Inner<java.util.List<?>>") ==
+             "Outer<T>.Inner<List<?>>"
+
+    assert Build.simple_type("java.util.Map$Entry<K, V>[]") == "Map.Entry<K, V>[]"
+  end
+
+  test "shows the generic types of fields, parameters and results" do
+    artifact = element("artifact", "a.jar")
+    package = element("package", "p", parent: artifact.id)
+
+    shelf =
+      class(package, "Shelf",
+        attributes: %{
+          "fields" => [
+            %{
+              "name" => "pets",
+              "type" => "java.util.List",
+              "generic_type" => "java.util.List<p.Pet>"
+            },
+            %{"name" => "size", "type" => "int"}
+          ]
+        }
+      )
+
+    find =
+      method(shelf, "find",
+        attributes: %{
+          "parameters" => ["java.util.Set", "long"],
+          "generic_parameters" => ["java.util.Set<K>", "long"],
+          "returns" => "java.util.Optional",
+          "generic_returns" => "java.util.Optional<p.Pet>"
+        }
+      )
+
+    # Generic parameters that do not line up with the erased ones are
+    # left out.
+    odd =
+      method(shelf, "odd",
+        attributes: %{"parameters" => ["java.lang.String", "int"], "generic_parameters" => ["T"]}
+      )
+
+    roots = Build.build([artifact, package, shelf, find, odd], [])
+    node = Enum.find(all_nodes(roots), &(&1.name == "Shelf"))
+
+    assert Enum.map(node.attributes, &{&1.name, &1.type}) == [
+             {"pets", "List<Pet>"},
+             {"size", "int"}
+           ]
+
+    assert Enum.map(node.operations, &{&1.name, &1.parameters, &1.type}) == [
+             {"find", ["Set<K>", "long"], "Optional<Pet>"},
+             {"odd", ["String", "int"], nil}
+           ]
   end
 
   property "does not depend on the order of elements and links" do

@@ -216,6 +216,140 @@ defmodule SdmJavaArchive.ClassFileTest do
     assert c.signature == nil
   end
 
+  test "reads the generic types of fields and methods from their signatures" do
+    signature = fn text -> {"Signature", [{:utf8, text}]} end
+
+    {:ok, c} =
+      ClassFile.parse(
+        member_class(
+          [
+            {"pets", "Ljava/util/List;", 0x0002, [signature.("Ljava/util/List<Lcom/x/Pet;>;")]},
+            {"broken", "Ljava/util/List;", 0x0002, [signature.("Ljava/util/List<")]},
+            {"plain", "I", 0x0002, []}
+          ],
+          [
+            {"find", "(Ljava/util/Set;J)Ljava/util/Optional;", 0x0401,
+             [signature.("(Ljava/util/Set<TK;>;J)Ljava/util/Optional<Lcom/x/Pet;>;")]},
+            {"run", "()V", 0x0401, []}
+          ]
+        )
+      )
+
+    assert Map.new(c.fields, &{&1.name, &1.signature}) == %{
+             "pets" => "java.util.List<com.x.Pet>",
+             "broken" => nil,
+             "plain" => nil
+           }
+
+    assert Map.new(c.methods, &{&1.name, &1.signature}) == %{
+             "find" => %{
+               parameters: ["java.util.Set<K>", "long"],
+               returns: "java.util.Optional<com.x.Pet>"
+             },
+             "run" => nil
+           }
+  end
+
+  test "reads parameter names from MethodParameters" do
+    parameters = fn names ->
+      {"MethodParameters", [<<length(names)>> | Enum.flat_map(names, &[{:utf8, &1}, <<0::16>>])]}
+    end
+
+    {:ok, c} =
+      ClassFile.parse(
+        member_class([], [
+          {"named", "(Ljava/lang/String;J)V", 0x0401, [parameters.(["name", "size"])]},
+          # Fewer names than parameters, as for some synthetic parameters.
+          {"short", "(II)V", 0x0401, [parameters.(["a"])]},
+          # A parameter without a name: constant 0.
+          {"unnamed", "(I)V", 0x0401, [{"MethodParameters", [<<1, 0::16, 0::16>>]}]},
+          {"truncated", "(I)V", 0x0401, [{"MethodParameters", [<<2, 0::16>>]}]},
+          {"none", "()V", 0x0401, [parameters.([])]}
+        ])
+      )
+
+    assert Map.new(c.methods, &{&1.name, &1.parameter_names}) == %{
+             "named" => ["name", "size"],
+             "short" => nil,
+             "unnamed" => nil,
+             "truncated" => nil,
+             "none" => nil
+           }
+  end
+
+  test "reads parameter names from the local variables at the start of the code" do
+    # {start, length, name, slot} entries of a LocalVariableTable.
+    code = fn entries ->
+      table =
+        Enum.flat_map(entries, fn {start, length, name, slot} ->
+          [<<start::16, length::16>>, {:utf8, name}, {:utf8, "I"}, <<slot::16>>]
+        end)
+
+      {"Code",
+       [
+         <<4::16, 4::16, 1::32, 0xB1, 0::16, 1::16>>,
+         {:utf8, "LocalVariableTable"},
+         <<2 + 10 * length(entries)::32, length(entries)::16>> | table
+       ]}
+    end
+
+    {:ok, c} =
+      ClassFile.parse(
+        member_class([], [
+          # Slot 0 is `this`; a long takes two slots.
+          {"instance", "(JLjava/lang/String;)V", 0x0001,
+           [code.([{0, 1, "this", 0}, {0, 1, "id", 1}, {0, 1, "label", 3}, {0, 1, "x", 4}])]},
+          {"static", "(DI)V", 0x0009, [code.([{0, 1, "rate", 0}, {0, 1, "count", 2}])]},
+          # A variable that starts later is a local, not the parameter.
+          {"later", "(I)V", 0x0009, [code.([{1, 0, "local", 0}])]},
+          {"missing", "(II)V", 0x0009, [code.([{0, 1, "a", 0}])]}
+        ])
+      )
+
+    assert Map.new(c.methods, &{&1.name, &1.parameter_names}) == %{
+             "instance" => ["id", "label"],
+             "static" => ["rate", "count"],
+             "later" => nil,
+             "missing" => nil
+           }
+  end
+
+  test "reads parameter names and generic results of the sample app" do
+    {:ok, c} = ClassFile.parse(class_bytes("org.sdm.sample.owner.OwnerService"))
+    by_name = Map.new(c.methods, &{&1.name, &1})
+
+    assert by_name["welcome"].parameter_names == ["id"]
+    assert by_name["<init>"].parameter_names == ["repository"]
+    assert by_name["all"].parameter_names == nil
+
+    assert by_name["all"].signature == %{
+             parameters: [],
+             returns: "java.util.List<org.sdm.sample.owner.Owner>"
+           }
+
+    assert by_name["welcome"].signature == nil
+  end
+
+  property "a damaged LocalVariableTable gives no names, never an error" do
+    check all(table <- binary(max_length: 40)) do
+      class =
+        member_class([], [
+          {"m", "(I)V", 0x0009,
+           [
+             {"Code",
+              [
+                <<1::16, 1::16, 1::32, 0xB1, 0::16, 1::16>>,
+                {:utf8, "LocalVariableTable"},
+                <<byte_size(table)::32, table::binary>>
+              ]}
+           ]}
+        ])
+
+      assert {:ok, %{methods: [m]}} = ClassFile.parse(class)
+      assert m.parameter_names == nil or is_list(m.parameter_names)
+    end
+  end
+
   test "the strings of a call's statement start after the last call that returns nothing" do
     send = {"org.springframework.kafka.core.KafkaTemplate", "send", "(Ljava/lang/String;)V"}
 
@@ -316,6 +450,54 @@ defmodule SdmJavaArchive.ClassFileTest do
 
     assert ClassFile.call_sites(method, []) == []
   end
+
+  # A class file of class T with the given fields and methods, each
+  # {name, descriptor, access flags, [{attribute name, body}]}. A body is a
+  # list of binaries and `{:utf8, text}`, the 16-bit constant of a text.
+  defp member_class(fields, methods) do
+    members = fields ++ methods
+
+    texts =
+      for {name, descriptor, _, attrs} <- members,
+          text <- [
+            name,
+            descriptor | Enum.flat_map(attrs, &[elem(&1, 0) | utf8_texts(elem(&1, 1))])
+          ],
+          do: text
+
+    strings = Enum.uniq(["T", "java/lang/Object" | texts])
+    k = length(strings)
+    numbers = Map.new(Enum.with_index(strings, 1))
+
+    constant = fn
+      {:utf8, text} -> <<Map.fetch!(numbers, text)::16>>
+      bytes -> bytes
+    end
+
+    render = fn body -> for part <- body, into: <<>>, do: constant.(part) end
+
+    pool =
+      Enum.map(strings, &<<1, byte_size(&1)::16, &1::binary>>) ++
+        [<<7, numbers["T"]::16>>, <<7, numbers["java/lang/Object"]::16>>]
+
+    member = fn {name, descriptor, access, attrs} ->
+      body =
+        for {attr, parts} <- attrs, into: <<>> do
+          b = render.(parts)
+          <<numbers[attr]::16, byte_size(b)::32, b::binary>>
+        end
+
+      <<access::16, numbers[name]::16, numbers[descriptor]::16, length(attrs)::16, body::binary>>
+    end
+
+    <<0xCAFEBABE::32, 0::16, 61::16, k + 3::16>> <>
+      IO.iodata_to_binary(pool) <>
+      <<0x0021::16, k + 1::16, k + 2::16, 0::16, length(fields)::16>> <>
+      IO.iodata_to_binary(Enum.map(fields, member)) <>
+      <<length(methods)::16>> <> IO.iodata_to_binary(Enum.map(methods, member)) <> <<0::16>>
+  end
+
+  defp utf8_texts(body), do: for({:utf8, text} <- body, do: text)
 
   # A class file of class T with the given methods: {name, descriptor,
   # access flags, code}, and class attributes {name, UTF-8 constant}.

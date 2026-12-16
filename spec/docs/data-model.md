@@ -113,8 +113,8 @@ strings, as are integers beyond the range of attribute values.
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
-| `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `access`, `annotations`) |
-| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
+| `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
+| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
 
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class.
@@ -134,6 +134,21 @@ java.lang.Long>`. Type variables are written by name, wildcards as `?`,
 follow the class they belong to (`com.example.Outer<T>$Inner<U>`). Each is
 set only where it differs from `super` or `interfaces`; `generic_interfaces`
 lists all interfaces, in the order of `interfaces`.
+
+In the same way, a field's `generic_type`, and a method's
+`generic_parameters` and `generic_returns`, are the declared types with
+their type arguments, such as `java.util.List<com.example.Pet>`, from the
+generic signature of the field or method; each is set only where it
+differs from `type`, `parameters` or `returns`. `generic_parameters` lists
+all parameters, in the order of `parameters`, and is left out where the
+signature does not name every parameter (javac leaves out the parameters
+it adds to the constructor of an inner class or enum). These are the
+declared types; which types a call passes is not part of them.
+
+`parameter_names` are the names of a method's parameters, in the order of
+`parameters`, where the class file names every one of them: compiled
+with `-parameters`, or with debug information. Otherwise it is left out;
+viewers show the types alone and never make up names such as `arg0`.
 
 `property` marks a plain accessor of a field of the method's own class:
 `{"name": <field>, "access": "read"}` for a getter, such as a record
