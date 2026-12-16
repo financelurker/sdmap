@@ -173,13 +173,15 @@ jobs:
         if: steps.petclinic-jar.outputs.cache-hit != 'true'
         working-directory: petclinic
         run: mvn -B -q -s ../.github/maven-settings.xml package -DskipTests
-      - name: Build the sdm escript
+      - name: Build the sdm release
         working-directory: cli
-        run: mix deps.get --check-locked && mix escript.build
+        run: mix deps.get --check-locked && mix release
+      - name: Check the license list of the release
+        run: .github/scripts/release-licenses.sh cli/_build/prod/rel/sdm
       - name: Build the map twice and compare
-        run: .github/scripts/petclinic-map.sh cli/sdm petclinic/target/spring-petclinic-4.0.0-SNAPSHOT.jar petclinic-sdm
+        run: .github/scripts/petclinic-map.sh cli/_build/prod/rel/sdm/bin/sdm petclinic/target/spring-petclinic-4.0.0-SNAPSHOT.jar petclinic-sdm
       # The container images (Alpine, the default, and Debian) must build the
-      # same map from the same snapshot as the escript above.
+      # same map from the same snapshot as the release above.
       - name: Build the container images
         run: |
           docker build -t sdm:alpine .

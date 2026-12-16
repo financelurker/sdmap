@@ -7,8 +7,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 The `sdm` command line tool.
 
-Status: early development. Packaged as an escript, which needs Erlang/OTP
-(see [`.tool-versions`](../.tool-versions)) on the machine that runs it.
+Status: early development. Packaged as a Mix release with its own Erlang
+runtime: `bin/sdm` in the release is the command line tool.
 
 ## Build
 
@@ -19,7 +19,7 @@ this folder are path dependencies, so `cli/` alone does not build.
 cd cli
 mix local.hex --force            # once per machine; Mix needs Hex
 MIX_ENV=prod mix deps.get
-MIX_ENV=prod mix escript.build   # writes ./sdm
+MIX_ENV=prod mix release         # writes _build/prod/rel/sdm, run bin/sdm in it
 ```
 
 Both Mix commands need `MIX_ENV=prod`; without it the second one checks the
@@ -395,7 +395,7 @@ A path that fails (for example a timeout) is reported and the exit code is 1.
 `update` does nothing in the CLI: it prints a hint and exits with code 2.
 The Bash function `sdm` in [`shell/sdm.sh`](shell/sdm.sh), which runs the
 container image, handles `sdm update` itself (see
-[Installation](../docs/installation.md#shell-function)); if you installed the escript, define your own alias
+[Installation](../docs/installation.md#shell-function)); if you run the release without a container, define your own alias
 or function for updating.
 
 Bash completion for these commands is in

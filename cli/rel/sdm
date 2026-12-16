@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# bin/sdm of the sdm release: runs the command line tool with the release's
+# own Erlang runtime, for example `sdm build` or `sdm query find Owner`.
+# Arguments, standard input and output, and the exit code are those of the
+# command. bin/sdm-release next to it is the start script that Mix generates
+# (eval, start, daemon, ...). See the releases section of cli/mix.exs.
+set -e
+
+# This file, with symbolic links resolved, so that a link to it in a folder
+# on PATH works.
+self=$0
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case "$link" in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+
+exec "$(dirname "$self")/sdm-release" eval 'SdmCli.main(System.argv())' "$@"

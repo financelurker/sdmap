@@ -14,7 +14,7 @@ defmodule SdmCli.MixProject do
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
-      escript: [main_module: SdmCli, name: "sdm"],
+      releases: releases(),
       description: "Command line interface of Software Documentation Map.",
       package: package(),
       docs: docs(),
@@ -46,6 +46,70 @@ defmodule SdmCli.MixProject do
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}
     ]
+  end
+
+  # One release, sdm, with its own Erlang runtime (ERTS). bin/sdm is the
+  # command line tool (rel/sdm); the start script that Mix generates is
+  # renamed to bin/sdm-release, because its commands (version, eval, start,
+  # ...) would clash with those of the CLI. LICENSES/ gets the license texts
+  # and the list of all applications in the release, see SdmCli.Release.
+  defp releases do
+    [
+      sdm: [
+        include_executables_for: [:unix],
+        quiet: true,
+        steps: [:assemble, &finish_release/1]
+      ]
+    ]
+  end
+
+  defp finish_release(release) do
+    bin = Path.join(release.path, "bin")
+    File.rename!(Path.join(bin, "sdm"), Path.join(bin, "sdm-release"))
+    File.cp!("rel/sdm", Path.join(bin, "sdm"))
+    File.chmod!(Path.join(bin, "sdm"), 0o755)
+
+    licenses = Path.join(release.path, "LICENSES")
+    File.rm_rf!(licenses)
+    File.mkdir_p!(licenses)
+
+    for file <- SdmCli.Release.license_files() do
+      File.cp!(Path.join("..", file.source), Path.join(licenses, file.target))
+    end
+
+    applications =
+      for {app, spec} <- release.applications do
+        {app, to_string(spec[:vsn]), app_licenses(app)}
+      end
+
+    applications = [{:erts, to_string(release.erts_version), nil} | applications]
+
+    File.write!(
+      Path.join(licenses, "DEPENDENCIES.md"),
+      SdmCli.Release.dependencies(applications)
+    )
+
+    Mix.shell().info("""
+    Release sdm written to #{Path.relative_to_cwd(release.path)}. Run it with:
+
+        #{Path.relative_to_cwd(Path.join(bin, "sdm"))} help
+    """)
+
+    release
+  end
+
+  # The licenses in the package section of a sibling project's mix.exs, or
+  # nil for applications of Elixir and Erlang/OTP.
+  defp app_licenses(:sdm_cli), do: package()[:licenses]
+
+  defp app_licenses(app) do
+    case Mix.Project.deps_paths()[app] do
+      nil ->
+        nil
+
+      path ->
+        Mix.Project.in_project(app, path, fn _ -> Mix.Project.config()[:package][:licenses] end)
+    end
   end
 
   # Sibling projects in this repository are path dependencies during

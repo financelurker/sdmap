@@ -36,8 +36,8 @@ The first slice works end to end, for one kind of artifact:
   example for coding agents ([`agents/`](agents/) has an Agent Skill).
 - **Principles in place:** the build is offline and deterministic (same
   inputs, byte-identical output).
-- **Delivery:** a CLI, as a container image (Alpine or Debian) or an
-  escript.
+- **Delivery:** a CLI, as a container image (Alpine or Debian) or a Mix
+  release that runs without a container.
 
 Not there yet, among others: other languages and artifact types, Git and
 ticket sources, requirements, tests, third-party licenses, CVE findings,
@@ -76,13 +76,13 @@ docker run --rm -v "$PWD":/work sdm run
 ```
 
 On Fedora or RHEL, use `-v "$PWD":/work:Z`. To type just `sdm`, or to use
-the escript without a container, see [Installation](docs/installation.md).
+the release without a container, see [Installation](docs/installation.md).
 
 ## Documentation
 
 | Topic | Where |
 |---|---|
-| Container image, shell function, escript | [Installation](docs/installation.md) |
+| Container image, shell function, release | [Installation](docs/installation.md) |
 | Configuration, outputs, analyzers, cache, queries | [Usage](docs/usage.md) |
 | Every command and option, exit codes | [CLI reference](cli/README.md) |
 | Data model, configuration format, map references | [Specification](spec/docs/README.md) |

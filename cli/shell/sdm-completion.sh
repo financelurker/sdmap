@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Bash completion for the sdm command. sdm.sh sources it; if you installed
-# the escript instead of using the container image, source this file alone,
+# Bash completion for the sdm command. sdm.sh sources it; if you run
+# the release instead of the container image, source this file alone,
 # for example by linking it into ~/.bashrc.d:
 #
 #   ln -s /path/to/software-documentation-map/cli/shell/sdm-completion.sh ~/.bashrc.d/

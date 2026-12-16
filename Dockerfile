@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Container image of the sdm command line tool, built from this repository.
+# Container image of the sdm command line tool, built from this repository
+# as a Mix release (see cli/mix.exs) in /opt/sdm.
 # Works with Docker and Podman alike.
 #
 #   docker build -t sdm .                                  # Alpine (default)
@@ -41,7 +42,7 @@ WORKDIR /src
 COPY . .
 WORKDIR /src/cli
 RUN MIX_ENV=prod mix deps.get --only prod --check-locked \
- && MIX_ENV=prod mix escript.build
+ && MIX_ENV=prod mix release
 
 FROM runtime-${BASE} AS runtime
 ARG BASE
@@ -58,7 +59,10 @@ RUN if [ "$BROWSER" = chromium ]; then \
     elif [ -n "$BROWSER" ]; then \
       echo "BROWSER must be empty or chromium" >&2; exit 1; \
     fi
-COPY --from=build /src/cli/sdm /usr/local/bin/sdm
+# The release brings its own Erlang runtime; the runtime base provides the
+# system libraries it links against. bin/sdm is the command line tool.
+COPY --from=build /src/cli/_build/prod/rel/sdm /opt/sdm
+ENV PATH=/opt/sdm/bin:$PATH
 WORKDIR /work
 ENTRYPOINT ["sdm"]
 CMD ["help"]

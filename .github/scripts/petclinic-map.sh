@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Builds the web map and the Mermaid diagrams of spring-petclinic with the
-# sdm escript and checks that the build is deterministic: a second build,
+# sdm release and checks that the build is deterministic: a second build,
 # with another time zone, locale and scheduler count, must give
 # byte-identical files.
 #
