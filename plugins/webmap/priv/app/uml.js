@@ -113,6 +113,7 @@
     structureOf: function (k) { return structures[k] || null; },
     // For tests: the selected element and the node it was picked on.
     selection: function () {
+      if (selected && selected.edge) return { edge: { from: selected.edge.from, to: selected.edge.to, kind: selected.edge.kind } };
       return selected ? { h: selected.h, element: has(selected.element) ? selected.element : null, member: has(selected.member) ? selected.member : null, node: picked } : null;
     },
     stats: function () {
@@ -178,7 +179,7 @@
     // What a click on it acts on is set anew by whoever draws it: a node
     // can be reused for another part (a group of ports as the group of a
     // box's text), and a click must not act on what it was before.
-    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__flowSwitch = null;
+    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__flowSwitch = node.__edge = null;
     made.push(node);
     setAttrs(node, attrs);
     var next = parent.__last ? parent.__last.nextSibling : parent.firstChild;
@@ -609,7 +610,7 @@
     // lines from its ports to them, in its own units.
     if (detail.contents) {
       if (b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
-      if (b.regions) drawRegions(b, g, s, detail.readable);
+      if (b.regions) drawRegions(b, g, s, detail.readable, here);
       if (!b.inner && b.feeds) {
         drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), "full", false, squareHalf(b));
       }
@@ -683,7 +684,7 @@
         if (delegation && comp) p = withPoints(p, toSquareEdges(p[4], portSquares(b, i)));
         if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) {
           drawnEdges++;
-          drawPath(p, n, ig, id.readable, ox2, oy2, innerS, view);
+          drawPath(p, n, ig, id.readable, ox2, oy2, innerS, view, here);
           // A line for one event shows the event's class (a line between
           // parts only once it stands for one event).
           if (p[10] && (!p[7] || p[8] === 1)) shownCards.push(p[10]);
@@ -756,7 +757,8 @@
       if (glyphs && f[4]) { pts[pts.length - 2] = f[4][0]; pts[pts.length - 1] = f[4][1]; }
       if (inset) pts = toSquareEdges(pts, [[pts[0], pts[1], inset]]);
       var into = f[0] === "provided" && !f[1];
-      D.path(fg, pts, "feed kind-" + f[0] + (f[1] ? " back" : ""), thin ? null : into ? { end: "m-feed" } : { start: "m-feed" }, "f" + n);
+      // A click on it picks what it carries.
+      D.path(fg, pts, "feed kind-" + f[0] + (f[1] ? " back" : ""), thin ? null : into ? { end: "m-feed" } : { start: "m-feed" }, "f" + n).__pick = pickOf(null, f[2], "jump");
     });
   }
 
@@ -1188,7 +1190,8 @@
   // behaviour; dashed: data or effect; dotted: only deeper in its flow.
   // With a behaviour of the bean selected, the rest is faint. The
   // contracts, the behaviours and the lines between them show together.
-  function drawRegions(b, g, s, textShown) {
+  // A click on a line picks its contract, on a port or a bus the behaviour.
+  function drawRegions(b, g, s, textShown, path) {
     var r = b.rect, bs = b.behaviours, sc = bs.inner[2];
     var p = metrics.padding, lh = metrics.line_height;
     var sel = selected && selected.h === b.h && has(selected.member) ? selected.member : null;
@@ -1213,6 +1216,7 @@
     bs.items.forEach(function (it, n) {
       var faint = anySel && !users[n];
       var bussed = { "in": [], "out": [] };
+      var own = has(it[4][6]) ? { node: null, element: it[4][6], go: null, box: b, path: path } : null;
       (it[7] || []).forEach(function (port) {
         var reg = sides[port[0]], c = reg && reg[5][port[1]];
         if (!c) return;
@@ -1227,11 +1231,11 @@
         var inward = port[0] === "in" && !c[12];
         var from = inward ? [cx, cy] : [px, py], to = inward ? [px, py] : [cx, cy];
         var cls = "region-link cat-" + c[8] + (c[9] && port[0] === "in" ? " start" : "") + (c[10] ? " deep" : "") + (faint ? " faint" : "") + (users[n] ? " selected" : "");
-        el("line", { x1: from[0], y1: from[1], x2: to[0], y2: to[1], "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }, rg);
-        D.dot(rg, px, py, p / 2, "region-port cat-" + c[8] + (faint ? " faint" : ""));
+        el("line", { x1: from[0], y1: from[1], x2: to[0], y2: to[1], "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }, rg).__pick = pickOf(null, c[4], "jump");
+        D.dot(rg, px, py, p / 2, "region-port cat-" + c[8] + (faint ? " faint" : "")).__pick = own;
       });
       ["in", "out"].forEach(function (side) {
-        if (bussed[side].length) drawBus(it, n, side, bussed[side], buses[side]++, faint);
+        if (bussed[side].length) drawBus(it, n, side, bussed[side], buses[side]++, faint, own);
       });
     });
 
@@ -1239,7 +1243,7 @@
     // from each to a bus beside the behaviour, the bus, and one line from
     // it into the port, with their number. The `k`-th bus of a side lies
     // further out, apart from the others.
-    function drawBus(it, n, side, list, k, faint) {
+    function drawBus(it, n, side, list, k, faint, own) {
       var left = side === "in";
       var py = r[1] + bs.inner[1] + list[0][0][2] / sc;
       var px = r[0] + bs.inner[0] + (left ? it[0] : it[0] + it[2]) / sc;
@@ -1258,12 +1262,12 @@
         // for a response that goes back to the caller.
         var toContract = !left || c[12];
         var cls = "region-link cat-" + c[8] + (c[9] && left ? " start" : "") + (c[10] ? " deep" : "") + state;
-        el("line", toContract ? { x1: bx, y1: cy, x2: cx, y2: cy, "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" } : { x1: cx, y1: cy, x2: bx, y2: cy, "class": cls }, rg);
+        el("line", toContract ? { x1: bx, y1: cy, x2: cx, y2: cy, "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" } : { x1: cx, y1: cy, x2: bx, y2: cy, "class": cls }, rg).__pick = pickOf(null, c[4], "jump");
       });
       var bcls = "region-link bus cat-" + cat + (start ? " start" : "") + state;
-      el("line", { x1: bx, y1: Math.min.apply(null, ys), x2: bx, y2: Math.max.apply(null, ys), "class": bcls }, rg);
-      el("line", left ? { x1: bx, y1: py, x2: px, y2: py, "class": bcls, "marker-end": "url(#m-region-" + (cat === "mixed" ? cats[0] : cat) + ")" } : { x1: px, y1: py, x2: bx, y2: py, "class": bcls }, rg);
-      D.dot(rg, px, py, p / 2, "region-port bus cat-" + cat + (faint ? " faint" : ""));
+      el("line", { x1: bx, y1: Math.min.apply(null, ys), x2: bx, y2: Math.max.apply(null, ys), "class": bcls }, rg).__pick = own;
+      el("line", left ? { x1: bx, y1: py, x2: px, y2: py, "class": bcls, "marker-end": "url(#m-region-" + (cat === "mixed" ? cats[0] : cat) + ")" } : { x1: px, y1: py, x2: bx, y2: py, "class": bcls }, rg).__pick = own;
+      D.dot(rg, px, py, p / 2, "region-port bus cat-" + cat + (faint ? " faint" : "")).__pick = own;
       if (textShown) {
         var t = el("text", { x: bx + (left ? 0.4 : -0.4) * p, y: py - 0.4 * p, "class": "line bus-count" + (left ? "" : " end") }, rg);
         setText(t, String(list.length));
@@ -3364,15 +3368,26 @@
   // browser would draw every dash of it, freezing for seconds. Each piece
   // starts its dashes where the whole edge would have them, and only the
   // piece that keeps the edge's end gets the arrow.
-  function drawPath(p, n, parent, labels, ox, oy, s, view) {
+  function selectedEdge(e) {
+    var s = selected && selected.edge;
+    return !!s && s.from === e.from && s.to === e.to && s.kind === e.kind && s.path.join() === e.path.join();
+  }
+
+  // A click on any piece of a line (or its label, ports or head) selects
+  // the line (`__edge`): its ends and what it stands for.
+  function drawPath(p, n, parent, labels, ox, oy, s, view, here) {
     var kind = p[2];
+    var edge = { from: p[0], to: p[1], kind: kind, label: p[5] ? p[5][5] || p[5][3] : null, path: here };
+    var on = selectedEdge(edge);
     var marker = { generalization: "m-triangle", realization: "m-triangle", dependency: "m-arrow", nesting: "m-nest", delegation: "m-delegation", event: "m-event" }[kind];
-    var cls = "edge " + kind + (p[3] ? " heuristic" : "") + (p.thin ? " hairline" : "");
+    var cls = "edge " + kind + (p[3] ? " heuristic" : "") + (p.thin ? " hairline" : "") + (on ? " selected" : "");
     var rect = [(view.x - ox) / s, (view.y - oy) / s, (view.x + view.w - ox) / s, (view.y + view.h - oy) / s];
     // Every line between parts has its ports from the first split level
     // on, also one that still stands for several.
     var withPorts = !!p[7] && p.portsShown && p.portGeo;
     clipPolyline(withPorts ? betweenPorts(p[4], p.portGeo) : p[4], rect).forEach(function (piece, m) {
+      // A wide transparent line under it, so that a thin line is easy to hit.
+      el("polyline", { points: D.points(piece.points), "class": "edge-hit" }, parent, n + "." + m + ".hit").__edge = edge;
       el("polyline", {
         points: D.points(piece.points),
         "class": cls,
@@ -3380,15 +3395,16 @@
         // A hairline has no arrow head, as no hairline has (see LOD.line).
         // A line of a kind without an arrow head (a bundle of events) has none.
         "marker-end": piece.end && marker && !withPorts && !p.thin ? "url(#" + marker + ")" : null
-      }, parent, n + "." + m);
+      }, parent, n + "." + m).__edge = edge;
     });
     // A line per event ends in ports, as the parts' other
     // contracts do: a socket where it is emitted, a ball where it is
     // consumed (an assembly connector, so no arrow).
     // Drawn after the parts, on their borders as the parts' own ports are.
-    if (withPorts) linePorts.push(function () { drawLinePorts(p[4], parent, n, p.portGeo, kind); });
+    if (withPorts) linePorts.push(function () { drawLinePorts(p[4], parent, n, p.portGeo, kind, edge); });
     if (p[5] && labels) {
-      var t = el("text", { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") }, parent, n);
+      var t = el("text", { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") + (on ? " selected" : "") }, parent, n);
+      t.__edge = edge;
       setText(t, p[5][3]);
       if (p[5][5] || p[3]) setText(el("title", {}, t), (p[5][5] || p[5][3]) + (p[3] ? " (heuristic)" : ""));
     }
@@ -3419,16 +3435,18 @@
     return q;
   }
 
-  function drawLinePorts(pts, parent, n, geo, kind) {
+  function drawLinePorts(pts, parent, n, geo, kind, edge) {
     var n2 = pts.length;
     // The arrow at the ball, as large as the ports: a marker of fixed
     // size would be tiny beside ports that grow with the component.
     D.head(parent, betweenPorts(pts, geo), geo.r, kind === "dependency",
-      "line-head " + (kind === "event" ? "marker-event" : kind === "dependency" ? "marker-open" : "marker-delegation"), n + ".head");
+      "line-head " + (kind === "event" ? "marker-event" : kind === "dependency" ? "marker-open" : "marker-delegation"), n + ".head").__edge = edge;
     var u = D.unit(pts[0], pts[1], pts[2], pts[3]);
     var v = D.unit(pts[n2 - 2], pts[n2 - 1], pts[n2 - 4], pts[n2 - 3]);
-    D.port(el("g", { "class": "port required inner" }, parent, n + ".from"), pts[0], pts[1], u, geo.dist, geo.r, "required");
-    D.port(el("g", { "class": "port provided inner" }, parent, n + ".to"), pts[n2 - 2], pts[n2 - 1], v, geo.dist, geo.r, "provided");
+    var from = el("g", { "class": "port required inner" }, parent, n + ".from"), to = el("g", { "class": "port provided inner" }, parent, n + ".to");
+    from.__edge = to.__edge = edge;
+    D.port(from, pts[0], pts[1], u, geo.dist, geo.r, "required");
+    D.port(to, pts[n2 - 2], pts[n2 - 1], v, geo.dist, geo.r, "provided");
   }
 
   // ---- Loading diagrams ----
@@ -3584,9 +3602,10 @@
   function click(e, zoom) {
     if (moving) { moving = false; svg.classList.remove("moving"); }
     var target = deepAt(e.clientX, e.clientY) || document.elementFromPoint(e.clientX, e.clientY);
-    var line = null, boxG = null, port = null, picks = null;
+    var line = null, boxG = null, port = null, picks = null, edge = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
       if (n.__flowSwitch) { switchFlow(n.__flowSwitch.box, n.__flowSwitch.member); return; }
+      if (n.__edge && !line && !picks && !port) { edge = n.__edge; break; }
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
       if (!line && !picks && n.__pick) picks = n.__pick;
       if (n === deepSvg) break;
@@ -3601,6 +3620,7 @@
         break;
       }
     }
+    if (edge) { select({ h: null, element: null, member: null, path: edge.path, edge: edge }); return; }
     if (!picks && !line && !boxG && room) picks = roomPick();
     if (picks) { choose(picks, zoom); return; }
     if (!boxG) { select(null); return; }
@@ -3630,9 +3650,11 @@
   function outlineAt(o, e) {
     var r = svg.parentNode.getBoundingClientRect();
     var x = cam.x + (e.clientX - r.left) / cam.k, y = cam.y + (e.clientY - r.top) / cam.k;
+    // Also on the outer half of the outline's stroke.
+    var t = 2 / cam.k;
     for (var i = 0; i < o.boxes.length; i++) {
       var p = positions[o.boxes[i].h];
-      if (p && x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) return { box: o.boxes[i], path: o.path.concat([o.boxes[i].h]) };
+      if (p && x >= p.x - t && x <= p.x + p.w + t && y >= p.y - t && y <= p.y + p.h + t) return { box: o.boxes[i], path: o.path.concat([o.boxes[i].h]) };
     }
     return null;
   }
@@ -3778,6 +3800,7 @@
     if (!selected) { panel.innerHTML = panel.dataset.hint || panel.innerHTML; writeHash(); return; }
     if (!panel.dataset.hint) panel.dataset.hint = panel.innerHTML;
     if (paramNote && paramNote.node === picked) { panel.innerHTML = paramPanel(paramNote.param); writeHash(); return; }
+    if (selected.edge) { panel.innerHTML = edgePanel(selected.edge); writeHash(); return; }
     var html = "";
     var e = kept.element;
     if (e) {
@@ -3839,6 +3862,16 @@
 
   // The address names the selected element (by type and key, so that it
   // holds for later builds of the map).
+  // A line between two boxes: its ends, each a jump to its box.
+  function edgePanel(edge) {
+    var end = function (h) { return jump(nameOrDots(h), [edge.path.concat([h]), null]); };
+    return "<h2>" + escapeHtml(nameOrDots(edge.from) + " → " + nameOrDots(edge.to)) + '</h2><div class="type">' +
+      escapeHtml(edge.kind + (edge.label ? " · " + edge.label : "")) + "</div>" +
+      "<h3>From</h3>" + end(edge.from) + "<h3>To</h3>" + end(edge.to);
+  }
+
+  function nameOrDots(h) { var b = boxOf(h); return b ? nameOf(b) : "…"; }
+
   function writeHash() {
     if (!started || restoring) return;
     var parts = [];

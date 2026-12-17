@@ -46,8 +46,12 @@ its tables with their columns, types and primary keys.
   nothing represents it. Configured views of the map are ignored here.
   Searching for a represented class finds its bean.
 - **Select** with a click whatever is shown, at every zoom level: a box,
-  a member (anywhere on its row), a port, a behaviour, or a node, step or
-  message of its activity or sequence (see below). The details panel
+  a member (anywhere on its row), a port, a behaviour, a line, or a node,
+  step or message of its activity or sequence (see below). A line between
+  two boxes is selected as a whole, also by its label, its arrow head or
+  the ports at its ends: the panel names its kind and its ends, each a
+  jump to its box. A line between a behaviour and a contract selects the
+  contract. The details panel
   shows where it sits, its details and its links in and out; links to
   what is on screen are drawn as lines. A click only selects; a double
   click goes there: it zooms to a box or member, follows a call, or zooms
@@ -266,7 +270,9 @@ browser (`test/browser/golden/activity-layouts.json`, updated with
 `SDM_UPDATE_GOLDEN=1`), jump from an action and back, and switch to the
 sequence in the link; a map of
 20,000 classes stays under fixed limits of loaded
-diagrams and drawn SVG elements. Playwright is a test tool only and never
+diagrams and drawn SVG elements; at Fit and at several zoom levels, a
+click on every kind of shape that is drawn selects something, and a line
+the line itself. Playwright is a test tool only and never
 part of SDM. To run the tests locally:
 
 ```sh
