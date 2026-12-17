@@ -32,6 +32,8 @@ defmodule SdmWebmap.Activity.Pipeline do
   # are arguments (`Mono.error(…)`) or sources (`Stream.of(…)`), no steps.
   @factories ~w(of just error empty fromIterable fromArray fromStream fromCallable defer zip concat merge range iterate generate never when justOrEmpty create)
 
+  @error_ops ~w(onErrorResume onErrorReturn onErrorMap)
+
   # The collectors of `collect`, in the order they are checked.
   @collectors [
     {~w(toList toUnmodifiableList), "collect into a list"},
@@ -251,6 +253,39 @@ defmodule SdmWebmap.Activity.Pipeline do
   end
 
   # ---- The table: operators in plain words ----
+
+  @doc """
+  The label of a step with the constants it is given (the `arguments` of
+  its call in the control flow: one entry per parameter, `nil` for any
+  other value) put into the fixed words where the table has a place for
+  them: `buffer(100)` is "group into batches of 100", `flatMap(…, 4)` of a
+  Flux "call and wait, up to 4 at once", `onErrorResume(X.class, …)` "on
+  X, instead". Returns the label and the constants that found no place.
+  """
+  @spec with_constants(String.t() | nil, String.t(), family(), [String.t() | nil]) ::
+          {String.t() | nil, [String.t()]}
+  def with_constants(label, op, family, arguments) do
+    case {op, family, Enum.reject(arguments, &is_nil/1)} do
+      {_, _, []} -> {label, []}
+      {"flatMap", :flux, [n]} -> {"call and wait, up to " <> n <> " at once", []}
+      {"buffer", _, [n]} -> {"group into batches of " <> n, []}
+      {op, _, [n]} when op in ["limit", "take"] -> {"take the first " <> n, []}
+      {"skip", _, [n]} -> {"skip the first " <> n, []}
+      {op, _, [c]} when op in @error_ops -> error_label(op, c)
+      {_, _, rest} -> {label, rest}
+    end
+  end
+
+  defp error_label(op, constant) do
+    case String.split(constant, ".class") do
+      [class, ""] -> {"on " <> class <> ", " <> error_tail(op), []}
+      _ -> {Map.get(table(), op), [constant]}
+    end
+  end
+
+  defp error_tail("onErrorResume"), do: "instead"
+  defp error_tail("onErrorReturn"), do: "return"
+  defp error_tail("onErrorMap"), do: "turn into"
 
   @doc """
   What a step does, in plain words, by the operator's name, its family

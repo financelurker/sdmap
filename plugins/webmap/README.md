@@ -141,7 +141,18 @@ its tables with their columns, types and primary keys.
   them, named by the exceptions it catches; loops return in lanes
   right of the whole. The page lays each activity out once, in layers, and
   keeps the layout; the same activity has the same layout in every
-  browser. A lambda is an action of its own. Calls that only prepare a
+  browser. A lambda is an action of its own, unless it is handed straight
+  to a call folded into an internal step: then it is a chip on that call
+  (`TransactionTemplate.execute(λ:59)`), and the step opens its body. A
+  chain of operators of a Java stream or a Reactor Mono or Flux is one
+  node, a tube of steps one below the other joined by object flow: each
+  object node names the element type and how many there are (`Order [*]`,
+  `Price [0..1]`), each step says what it does in fixed words by its
+  operator (see the table in `SdmWebmap.Activity.Pipeline`), with the
+  constants it is given ("group into batches of 100"), its lambda or
+  method reference as a chip, what a step that calls and waits receives
+  as an accept event, and failing steps in red. The tube keeps one
+  geometry at every zoom level. Calls that only prepare a
   message with its generated builder (`newBuilder()`, setters, `build()`
   of a gRPC message that the map knows as a data type) make such a step
   "Prepare <message>", in blue, with the message as its output (or its

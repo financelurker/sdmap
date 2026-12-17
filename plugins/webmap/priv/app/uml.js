@@ -242,8 +242,25 @@
   // the element's children, so it is set before any child (a title).
   function setText(node, text) {
     if (node.__text === text) return;
-    node.textContent = text;
     node.__text = text;
+    if (node.tagName !== "text" || !LAMBDA_CHIP.test(text)) { node.textContent = text; return; }
+    lambdaChips(node, text);
+  }
+
+  // A lambda handed to a call stands in its label as a chip: "λ:59" in
+  // "TransactionTemplate.execute(λ:59)" is drawn as a span of its own.
+  var LAMBDA_CHIP = /λ:\d+/;
+  function lambdaChips(node, text) {
+    node.textContent = "";
+    text.split(/(λ:\d+)/).forEach(function (part, i) {
+      if (!part) return;
+      if (i % 2) {
+        var span = document.createElementNS(SVG, "tspan");
+        span.setAttribute("class", "act-lam");
+        span.textContent = part;
+        node.appendChild(span);
+      } else node.appendChild(document.createTextNode(part));
+    });
   }
 
   // Removes what the last redraw made and this one did not make again.
@@ -2818,11 +2835,11 @@
   // steps one below the other, each a filter, and the data between them
   // as object nodes on an object flow: [header, ins, outs, [in type,
   // steps, effects, family]], each step [label, chips, note, out type,
-  // style, ref, effects, end]. Its geometry depends on the node alone and
+  // style, ref, receive, effects, end]. Its geometry depends on the node alone and
   // is the same at every zoom level: zooming in only fills in what is
   // too small to read before (grey bars), and a lambda's body opens in
   // the room its filter keeps for it.
-  var PIPE_BODY_LINES = 7;
+  var PIPE_BODY_LINES = 7, PIPE_RECEIVE = 2;
 
   function pipelineGeometry(nd) {
     if (nd.__pipe) return nd.__pipe;
@@ -2845,7 +2862,7 @@
     y += objH;
     steps.forEach(function (st, j) {
       y += gap;
-      var fh = 2.9 * lh + (has(st[5]) ? PIPE_BODY_LINES * lh : 0);
+      var fh = 2.9 * lh + (has(st[5]) ? PIPE_BODY_LINES * lh : 0) + (st[6] ? PIPE_RECEIVE * lh : 0);
       parts.filters.push([y, fh, st]);
       y += fh + gap;
       parts.objects.push([y, types[j + 1]]);
@@ -2860,7 +2877,8 @@
   function pipelineBody(nd, nn, f) {
     var lh = metrics.line_height, p = metrics.padding, geo = pipelineGeometry(nd);
     var x0 = nn.x - geo.fw / 2, y0 = nn.y - nn.h / 2 + f[0];
-    return [x0 + p, y0 + 2.7 * lh, geo.fw - 2 * p, f[1] - 2.7 * lh - p];
+    var rh = f[2][6] ? PIPE_RECEIVE * lh : 0;
+    return [x0 + p, y0 + 2.7 * lh, geo.fw - 2 * p, f[1] - 2.7 * lh - p - rh];
   }
 
   function drawPipeline(nd, nn, g, showText, pick) {
@@ -2907,8 +2925,20 @@
         el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p / 2, "class": "pipe-body" }, g).__pick = pick;
         if (!showText) for (var q = 0; q < 3; q++) bar(b[0] + p, b[1] + (q + 1.4) * lh, (geo.fw / cw) * (0.8 - q * 0.2));
       }
+      if (st[6]) drawReceive(st[6], nn.x, fy + fl[1] - p - PIPE_RECEIVE * lh / 2, g, showText, bar, pick);
     });
     if (bars.length) D.bars(g, bars, f, "bars pipe-bars");
+  }
+
+  // What a step that calls and waits receives, as a UML accept event
+  // action (a box with a notch on its left), centred at (cx, cy).
+  function drawReceive(text, cx, cy, g, showText, bar, pick) {
+    var cw = metrics.char_width, lh = metrics.line_height, f = metrics.font_size;
+    var w = (text.length + 4) * cw, h = 1.4 * lh, x = cx - w / 2, y = cy - h / 2, n = h / 2;
+    var d = "M" + x + "," + y + "H" + (x + w) + "V" + (y + h) + "H" + x + "L" + (x + n) + "," + cy + "Z";
+    el("path", { d: d, "class": "act-node kind-accept" }, g).__pick = pick;
+    if (showText) D.text({ x: cx + n / 2, y: cy + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, text, 2 * ACTIVITY_COLS).__pick = pick;
+    else bar(cx - text.length * cw * 0.45, cy + f / 2 - 2, text.length);
   }
 
   // Opens the body of each lambda of a pipeline in the room its filter

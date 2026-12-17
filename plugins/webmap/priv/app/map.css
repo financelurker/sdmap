@@ -161,6 +161,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .pipe-chip.lam, #uml-deep .pipe-chip.lam { fill: #f5f0ff; stroke: #8250df; }
 #uml .pipe-chip.err, #uml-deep .pipe-chip.err { fill: #fff1f0; stroke: #cf222e; }
 #uml text.pipe-chip-text, #uml-deep text.pipe-chip-text { fill: #1f2328; }
+#uml tspan.act-lam, #uml-deep tspan.act-lam { fill: #8250df; font-weight: 600; }
 #uml .pipe-body, #uml-deep .pipe-body { fill: #fbf9ff; stroke: #8250df; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 #uml .act-node.kind-prepare, #uml-deep .act-node.kind-prepare { fill: #eef6ff; stroke: #0969da; stroke-dasharray: 4 3; }
 #uml .act-initial, #uml-deep .act-initial { fill: #1f2328; }
@@ -229,6 +230,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.struct-more, #uml-deep text.struct-more { fill: #8c959f; }
 /* Inside a node: the calls of an internal step, and a recursive call. */
 #uml .act-node.kind-step, #uml-deep .act-node.kind-step { fill: #fff; stroke: #8c959f; }
+#uml .act-node.kind-accept, #uml-deep .act-node.kind-accept { fill: #fff; stroke: #57606a; }
 /* A call where the map ends: hatched, with "⊣" and the reason in red. */
 #uml .hatch-ground { fill: #f6f8fa; }
 #uml .hatch-line { stroke: #d0d7de; stroke-width: 3; }

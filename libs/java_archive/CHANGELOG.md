@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.ControlFlow`: a call node has `"arguments"` when the
+  call is given number constants or class literals, one entry per
+  parameter, the constant or `nil` (`[nil, "4"]` for `flatMap(…, 4)`).
+  Class literals are decoded as constants (`TimeoutException.class`), and
+  `invokedynamic` carries how many values it captures. Strings still
+  never appear.
 - `SdmJavaArchive.Addresses` follows Spring's resources: `new
   ClassPathResource(path)` is `classpath:` and the path, `new
   FileSystemResource`, `PathResource` and `FileUrlResource` are `file:`

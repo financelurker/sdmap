@@ -1480,7 +1480,7 @@ defmodule SdmJavaArchive.ClassFile do
     do: {:call, member_ref(pool, i), if(op == 0xB8, do: :static, else: :instance)}
 
   defp instruction(<<0xBA, i::16, _::binary>>, _pc, pool, bootstrap),
-    do: {:lambda, Enum.map(lambda_targets(pool, i, bootstrap), &elem(&1, 0))}
+    do: {:lambda, Enum.map(lambda_targets(pool, i, bootstrap), &elem(&1, 0)), captured(pool, i)}
 
   defp instruction(<<0xBB, i::16, _::binary>>, _pc, pool, _bootstrap),
     do: {:new, Descriptor.class_name(class_ref(pool, i))}
@@ -1588,7 +1588,33 @@ defmodule SdmJavaArchive.ClassFile do
       {:int, v} -> {:const, Integer.to_string(v), "I"}
       {:long, v} -> {:const, Integer.to_string(v), "J"}
       {:string, _} -> {:const, "\"…\"", "Ljava/lang/String;"}
+      {:class, n} -> class_literal(utf8(pool, n))
       _ -> :other
+    end
+  end
+
+  # How many values an invokedynamic takes from the stack: the parameters
+  # of its call site (the values a lambda captures), or nil if unknown.
+  defp captured(pool, i) do
+    with {:ok, {:invokedynamic, _bsm, nt}} <- Map.fetch(pool, i),
+         {:ok, {:name_and_type, _n, d}} <- Map.fetch(pool, nt),
+         {:ok, {params, _}} <- Descriptor.method(utf8(pool, d)) do
+      length(params)
+    else
+      _ -> nil
+    end
+  end
+
+  # A class literal (`TimeoutException.class`) by the class's simple name,
+  # as the source writes it (`Owner.Status.class`).
+  defp class_literal(internal) do
+    case Descriptor.class_name(internal) do
+      nil ->
+        :other
+
+      name ->
+        simple = name |> String.split(".") |> List.last() |> String.replace("$", ".")
+        {:const, simple <> ".class", "Ljava/lang/Class;"}
     end
   end
 

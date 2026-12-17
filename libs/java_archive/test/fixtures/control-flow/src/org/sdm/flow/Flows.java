@@ -166,4 +166,21 @@ public class Flows {
     }
     return false;
   }
+
+  /** Calls given number constants and a class literal, which show; a text never does. */
+  public List<String> constants(List<String> names, int n) {
+    pick(names, 4);
+    pick(Owner.class, n);
+    log("constant");
+    with(Owner.class, () -> names);
+    return names.subList(1, 2);
+  }
+
+  private void with(Class<?> type, Supplier<List<String>> values) {
+    limit = limit + 1;
+  }
+
+  private void pick(Object value, int count) {
+    limit = limit + count;
+  }
 }

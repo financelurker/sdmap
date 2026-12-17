@@ -19,6 +19,9 @@ defmodule SdmWebmap.BrowserFixturesTest do
     * `similar`: data classes that a `maps` link and estimates of the
       `similarity` inferencer join, with a family, for the panel's "same
       data" sections and the levels `similar ≈` and `family` of their boxes
+    * `pipelines`: the pipeline app of the JAR plugin, with a Java stream,
+      a Reactor Mono and Flux and callbacks, as the JAR and Spring
+      analyzers see it
     * `contracts`: a shop whose event hub listens on 24 Kafka topics in
       one method, with tables, topics it publishes to and configuration,
       for the contracts beside a bean, a bus of many triggers and the cards
@@ -38,6 +41,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
     Path.expand("../../spring/test/golden/sample-app.jsonl", __DIR__)
   ]
 
+  @pipeline_goldens [
+    Path.expand("../../jar/test/golden/pipeline-app.jsonl", __DIR__),
+    Path.expand("../../spring/test/golden/pipeline-app.jsonl", __DIR__)
+  ]
+
   setup do
     case System.get_env("SDM_BROWSER_FIXTURES") do
       nil -> flunk("set SDM_BROWSER_FIXTURES to the directory to write to")
@@ -48,6 +56,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
   test "writes the sample app", %{dir: dir} do
     {elements, links} = sample_app()
     write(Path.join(dir, "sample-app"), "Sample app", elements, links)
+  end
+
+  test "writes the pipeline app", %{dir: dir} do
+    {elements, links} = sample_app(@pipeline_goldens)
+    write(Path.join(dir, "pipelines"), "Pipelines", elements, links)
   end
 
   test "writes a map with hostile names", %{dir: dir} do
@@ -125,9 +138,9 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
   # The golden files of both plugins, with the Spring enrichments applied
   # as the core does.
-  defp sample_app do
+  defp sample_app(goldens \\ @goldens) do
     lines =
-      @goldens
+      goldens
       |> Enum.flat_map(&(&1 |> File.read!() |> String.split("\n", trim: true)))
       |> Enum.map(&JSON.decode!/1)
 

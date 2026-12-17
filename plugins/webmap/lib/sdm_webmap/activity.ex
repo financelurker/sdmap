@@ -597,6 +597,7 @@ defmodule SdmWebmap.Activity do
       |> Enum.with_index()
       |> Map.new(fn {n, i} -> {i, classify(n, env, own)} end)
       |> pipelines(raw_nodes, flow, env, own)
+      |> callbacks(flow)
 
     edges =
       for %{"from" => f, "to" => t} = e <- flow["edges"],
@@ -1069,6 +1070,49 @@ defmodule SdmWebmap.Activity do
     end
   end
 
+  # ---- Callbacks ----
+
+  # A lambda that is handed straight to a call the map does not show
+  # (`tx.execute(λ)`, `executor.submit(λ)`) becomes a chip on that call:
+  # the call's internal step opens the lambda's body, and the lambda node
+  # becomes a return, which `detach/1` takes out of the flow.
+  defp callbacks(nodes, flow) do
+    edges = Map.get(flow, "edges", [])
+    succ = Enum.group_by(edges, & &1["from"], & &1["to"])
+    pred = Enum.group_by(edges, & &1["to"], & &1["from"])
+
+    nodes
+    |> Enum.filter(fn {_i, n} -> elem(n, 0) == :lambda end)
+    |> Enum.sort()
+    |> Enum.reduce(nodes, fn {i, lambda}, nodes ->
+      with [j] <- Enum.uniq(Map.get(succ, i, [])),
+           [^i] <- Enum.uniq(Map.get(pred, j, [])),
+           {:fold, line, _calls, reaches, [{label, nil, effects, nil}], []} <- nodes[j] do
+        {:lambda, at, helper, {d, a}, ends} = lambda
+        {fd, fa} = effects
+        label = callback_label(label, at)
+        step = {label, helper, {fd ||| d, fa ||| a}, ends}
+
+        nodes
+        |> Map.put(j, {:fold, line, [label], reaches, [step], []})
+        |> Map.put(i, {:return, nil})
+      else
+        _ -> nodes
+      end
+    end)
+  end
+
+  # "TransactionTemplate.execute()" with the lambda of line 59 is
+  # "TransactionTemplate.execute(λ:59)".
+  defp callback_label(label, line) do
+    chip = "λ" <> if(line, do: ":#{line}", else: "")
+
+    case String.split(label, "()", parts: 2) do
+      [name, rest] -> name <> "(" <> chip <> ")" <> rest
+      [name] -> name <> "(" <> chip <> ")"
+    end
+  end
+
   defp pipeline_node(chain, raw, env, own) do
     family = chain.family
     steps = Enum.map(chain.steps, &pipeline_step(&1, raw, family, env, own))
@@ -1090,12 +1134,15 @@ defmodule SdmWebmap.Activity do
     parts = Enum.map(nodes, &pipeline_arg(&1, error?, env, own))
     fun = Enum.find(parts, &(&1[:in] != nil or &1[:out] != nil)) || %{}
     lambda = Enum.find(parts, &(&1[:helper] != nil or &1[:ends] != nil)) || %{}
-    label = step_label(op, family, names, error?)
+    arguments = Map.get(elem(raw, op_i), "arguments", [])
+
+    {label, constants} =
+      Pipeline.with_constants(step_label(op, family, names, error?), op, family, arguments)
 
     %{
       op: op,
       label: label || op,
-      chips: for(%{chip: c} <- parts, c != nil, do: c),
+      chips: for(c <- constants, do: {"const", c}) ++ for(%{chip: c} <- parts, c != nil, do: c),
       note: parts |> Enum.map(& &1[:note]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("; "),
       style: step_style(op, label, error?),
       helper: lambda[:helper],
@@ -1104,10 +1151,23 @@ defmodule SdmWebmap.Activity do
       fun_in: fun[:in],
       fun_out: fun[:out],
       inner: fun[:inner],
+      receive: receive(label, fun[:waits]),
       collector: names,
       out: nil
     }
   end
+
+  # What a step that calls and waits receives: "receive Price" from a
+  # Mono<Price>, "receive Item [*]" from a Flux<Item>.
+  defp receive("call and wait" <> _, waits) when is_binary(waits) do
+    case {generic_arg(waits), waits =~ ~r/(^|\.)Flux</} do
+      {nil, _} -> nil
+      {t, true} -> "receive " <> simple_type(t) <> " [*]"
+      {t, false} -> "receive " <> simple_type(t)
+    end
+  end
+
+  defp receive(_label, _waits), do: nil
 
   defp step_label("switchIfEmpty", _family, _names, true), do: "if none, fail with"
   defp step_label(op, family, names, _error?), do: Pipeline.label(op, family, names)
@@ -1145,7 +1205,8 @@ defmodule SdmWebmap.Activity do
         effects: effects,
         in: List.last(params),
         out: ret,
-        inner: inner_type(body, env)
+        inner: generic_arg(inner_type(body, env)),
+        waits: inner_type(body, env)
       }
     else
       {fin, fout} = if params == [], do: {Pipeline.owner(n), ret}, else: {List.last(params), ret}
@@ -1156,7 +1217,8 @@ defmodule SdmWebmap.Activity do
         effects: leaving(body, env),
         in: fin,
         out: fout,
-        inner: generic_arg(body && body.attributes["generic_returns"])
+        inner: generic_arg(body && body.attributes["generic_returns"]),
+        waits: body && body.attributes["generic_returns"]
       }
     end
   end
@@ -1192,8 +1254,8 @@ defmodule SdmWebmap.Activity do
 
   defp body_calls(_body, _env), do: nil
 
-  # The element type that a lambda's body gives as a Mono, Flux or stream:
-  # the type argument of the generic result of the last call it makes.
+  # What a lambda's body gives as a Mono, Flux or stream: the generic
+  # result of the last call it makes, such as `Mono<a.b.Price>`.
   defp inner_type(%SdmSdk.Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, env)
        when is_list(nodes) do
     nodes
@@ -1204,12 +1266,10 @@ defmodule SdmWebmap.Activity do
         nil
 
       n ->
-        generic_arg(
-          get_in(env.by_key[n["method"]] || %{attributes: %{}}, [
-            Access.key(:attributes),
-            "generic_returns"
-          ])
-        )
+        get_in(env.by_key[n["method"]] || %{attributes: %{}}, [
+          Access.key(:attributes),
+          "generic_returns"
+        ])
     end
   end
 
@@ -1638,6 +1698,7 @@ defmodule SdmWebmap.Activity do
             s.out,
             s.style,
             ref(s.helper, env),
+            s.receive,
             effects_json(s.effects, env) | end_json(s.ends)
           ]
         ),
