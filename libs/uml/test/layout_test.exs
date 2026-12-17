@@ -830,6 +830,36 @@ defmodule SdmUml.LayoutTest do
       assert length(save.ports.out) == 2
     end
 
+    test "take many contracts of one side in through one port, over a bus" do
+      contracts =
+        Enum.map(1..8, &{"topic#{&1}", "listen", :in}) ++
+          [{"orders", "listen", :out}, {"audit", "listen", :out}]
+
+      node = bean(contracts, ["listen"])
+      %Layout{boxes: [box]} = layout = Layout.layout([node])
+      check_layout(layout)
+
+      [listen] = box.behaviours.items
+      # More than six on the left share one port in the middle, on a bus.
+      assert length(listen.ports.in) == 8
+      assert listen.ports.in |> Enum.map(& &1.y) |> Enum.uniq() |> length() == 1
+      assert Enum.all?(listen.ports.in, & &1.bus)
+      assert hd(listen.ports.in).y == listen.y + div(listen.h, 2)
+      # Two on the right keep a port each.
+      assert [%{y: y1, bus: false}, %{y: y2, bus: false}] = listen.ports.out
+      assert y1 < y2
+    end
+
+    test "keep the ports of their contracts within their own height" do
+      contracts = Enum.map(1..24, &{"topic#{&1}", "listen", :in})
+      node = bean(contracts, ["listen", "replay"])
+      %Layout{boxes: [box]} = Layout.layout([node])
+
+      for item <- box.behaviours.items, port <- item.ports.in do
+        assert port.y >= item.y and port.y <= item.y + item.h
+      end
+    end
+
     test "lie next to the others that use the same contracts, then by name" do
       contracts = [{"owners", "zap", :in}, {"audit", "bump", :out}, {"owners", "copy", :out}]
       node = bean(contracts, ["apply", "bump", "copy", "zap"])
@@ -1016,6 +1046,14 @@ defmodule SdmUml.LayoutTest do
 
       # The interfaces lie outside the frame, as cards beside their ports.
       for id <- ~w(api events db config env), do: assert(at[id].x < 0 or at[id].x > box.inner.w)
+    end
+
+    test "keeps each part as high as its own content", %{box: box} do
+      at = Map.new(box.children, &{&1.id, &1})
+      # Services and components share a row; the lower one is not
+      # stretched to the height of the other.
+      assert at["services"].y == at["components"].y
+      assert at["services"].h != at["components"].h
     end
 
     test "joins each port to the part that uses its interface most", %{box: box} do

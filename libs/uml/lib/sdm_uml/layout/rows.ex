@@ -99,8 +99,8 @@ defmodule SdmUml.Layout.Rows do
     delegation_plans = Enum.map(delegations, &plan_delegation(&1, rects, rows))
 
     # A box is high enough for the delegations that leave its sides to be
-    # side_spacing apart, and so is its row.
-    rows = grow_for_sides(rows, delegation_plans, side_spacing)
+    # side_spacing apart; its row as high as its highest box.
+    rows = grow_for_sides(rows, delegation_plans)
     heights = for row <- rows, {id, _, h} <- row, into: %{}, do: {id, h}
     rects = Map.new(rects, fn {id, {x, ww, _, r}} -> {id, {x, ww, heights[id], r}} end)
 
@@ -140,8 +140,14 @@ defmodule SdmUml.Layout.Rows do
     end
 
     positions = Map.new(xs, fn {id, {x, _}} -> {id, {x, tops[row_of[id]]}} end)
-    heights = Map.new(rects, fn {id, {_, _, _, r}} -> {id, Enum.at(row_heights, r)} end)
-    geo = %{rects: rects, positions: positions, heights: heights}
+    # Each box keeps its own height, at the top of its row: a box as high
+    # as the highest of its row would be mostly empty.
+    heights = Map.new(rects, fn {id, {_, _, h, _}} -> {id, h} end)
+    # Where the row of each box ends, below its highest box.
+    row_bottoms =
+      Map.new(rects, fn {id, {_, _, _, r}} -> {id, tops[r] + Enum.at(row_heights, r)} end)
+
+    geo = %{rects: rects, positions: positions, heights: heights, row_bottoms: row_bottoms}
 
     %{
       positions: positions,
@@ -184,14 +190,16 @@ defmodule SdmUml.Layout.Rows do
   end
 
   # A box is high enough for the delegations that leave its left or right
-  # side: `spacing` above the first, and each one's room below it.
-  defp grow_for_sides(rows, delegation_plans, spacing) do
+  # side: the room of each, which is at least `side_spacing`; so the first
+  # lies half of that below the top (see `spread/3`) and the last at least
+  # as far above the bottom.
+  defp grow_for_sides(rows, delegation_plans) do
     need =
       delegation_plans
       |> Enum.filter(&(&1.gap == nil))
       |> Enum.group_by(&{&1.box, &1.side}, & &1.room)
       |> Enum.reduce(%{}, fn {{id, _}, rooms}, acc ->
-        Map.update(acc, id, Enum.sum(rooms) + spacing, &max(&1, Enum.sum(rooms) + spacing))
+        Map.update(acc, id, Enum.sum(rooms), &max(&1, Enum.sum(rooms)))
       end)
 
     Enum.map(rows, fn row ->
@@ -241,14 +249,14 @@ defmodule SdmUml.Layout.Rows do
 
   # The positions of the lines that meet one side of a box: on a left or
   # right side where only delegations meet it, one below the other from
-  # `spacing` below the top, each the room of the one before below it; else
-  # evenly spread
-  # along it.
-  defp spread({{id, side}, list}, rects, spacing) do
+  # half of `spacing` below the top, each the room of the one before below
+  # it; else evenly spread along it, on a left or right side no lower than
+  # `limits` allows for the box (the height of a neighbour it is joined to).
+  defp spread({{id, side}, list}, rects, spacing, limits) do
     {x, ww, h, _} = rects[id]
     n = length(list)
     across = side in [:left, :right]
-    span = if across, do: h, else: ww
+    span = if across, do: min(h, Map.get(limits, id, h)), else: ww
 
     sorted =
       list
@@ -260,7 +268,7 @@ defmodule SdmUml.Layout.Rows do
 
     if across and Enum.all?(sorted, &(elem(&1, 3) != nil)) do
       sorted
-      |> Enum.map_reduce(spacing, fn {_, _, key, room}, y -> {{key, y}, y + room} end)
+      |> Enum.map_reduce(div(spacing, 2), fn {_, _, key, room}, y -> {{key, y}, y + room} end)
       |> elem(0)
     else
       sorted
@@ -311,10 +319,20 @@ defmodule SdmUml.Layout.Rows do
           {{p.box, p.from_side}, toward, {:delegation, i, :from}, p.room}
         end)
 
+    # Boxes keep their own heights, so an edge between neighbours spreads
+    # along the shorter of the two sides it joins.
+    limits =
+      for %{pair: {box, _}} = p <- edge_plans, reduce: %{} do
+        acc ->
+          other = if p.from == box, do: p.to, else: p.from
+          {_, _, h, _} = rects[other]
+          Map.update(acc, box, h, &min(&1, h))
+      end
+
     at =
       ends
       |> Enum.group_by(&elem(&1, 0))
-      |> Enum.flat_map(&spread(&1, rects, spacing))
+      |> Enum.flat_map(&spread(&1, rects, spacing, limits))
       |> Map.new()
 
     edge_plans =
@@ -531,6 +549,15 @@ defmodule SdmUml.Layout.Rows do
 
   ## Points
 
+  # The middle of the part of a vertical edge that lies in the gap between
+  # the rows, past the higher boxes beside the box that ends higher up,
+  # where its label goes.
+  defp gap_middle(p, geo, ya, yb) do
+    {upper, top, bottom} = if ya < yb, do: {p.from, ya, yb}, else: {p.to, yb, ya}
+    top = max(top, min(geo.row_bottoms[upper], bottom))
+    div(top + bottom, 2)
+  end
+
   defp edge_points(p, geo, tracked, track_y) do
     a = side_point(geo, p.from, p.from_side, p.from_at)
     b = side_point(geo, p.to, p.to_side, p.to_at)
@@ -549,7 +576,7 @@ defmodule SdmUml.Layout.Rows do
 
         if ya == yb,
           do: %{points: [a, b], label_at: {div(xa + xb, 2), ya}, vertical: :across},
-          else: %{points: [a, b], label_at: {xa, div(ya + yb, 2)}, vertical: true}
+          else: %{points: [a, b], label_at: {xa, gap_middle(p, geo, ya, yb)}, vertical: true}
 
       {gt, nil} ->
         y = track_y.(gt)
