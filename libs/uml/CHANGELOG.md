@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The boxes of a row keep their own heights (`SdmUml.Layout.Rows`): a
+  part was as high as the highest of its row and mostly empty. An edge
+  between neighbours meets them within the shorter one; the label of a
+  vertical edge lies in the gap below the row. The delegations at a
+  part's side start half `side_spacing` below its top, and the part is
+  only as high as their rooms.
+
+- A part widens only on the sides where the lines to its beans run.
+
+- A behaviour with more than six contracts on one side (`@bus_min`), or
+  more than its height holds ports for, gives them one port in its
+  middle: `bus: true` in their `behaviour_port`.
+
+- The card of an interface with children, such as the database, is a
+  packed class diagram of them at full size (inner `scale` 1).
+
 ### Fixed
 
 - Only the contracts a method offers (`exposes`, `listens`, `handles`)

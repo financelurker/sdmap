@@ -185,7 +185,18 @@ defmodule SdmUml.Layout.Box do
           uses: [SdmUml.Use.t()]
         }
 
-  @type behaviour_port :: %{element: SdmSpec.Id.t(), index: non_neg_integer(), y: integer()}
+  @typedoc """
+  Where the line of a contract meets a behaviour: the contract's `element`
+  and `index` in its region, the port's `y` and whether the port is the
+  one that a bus of the behaviour's contracts on that side leads into
+  (`bus`, shared by all of them).
+  """
+  @type behaviour_port :: %{
+          element: SdmSpec.Id.t(),
+          index: non_neg_integer(),
+          y: integer(),
+          bus: boolean()
+        }
 
   @typedoc """
   A lower level of abstraction of a box (see `SdmUml.Node`), drawn in the

@@ -768,6 +768,69 @@ defmodule SdmWebmap.UmlTest do
     assert w["result"] == nil
   end
 
+  test "marks the ports of a behaviour whose many contracts share one, on a bus" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+
+    on =
+      Element.new("method", "s", "com.x.A#on()V",
+        name: "on()",
+        parent: a.id,
+        layers: ["java"],
+        attributes: %{"access" => ["public"]}
+      )
+
+    topics =
+      for i <- 1..8,
+          do:
+            Element.new("channel", "s", "kafka - t#{i}",
+              name: "t#{i}",
+              parent: artifact.id,
+              attributes: %{
+                "contract" => SdmSpec.Contract.attribute("message", "kafka", nil, "t#{i}")
+              }
+            )
+
+    bean =
+      Element.new("component", "s", a.key,
+        name: a.name,
+        parent: artifact.id,
+        layers: ["spring"],
+        attributes: %{"framework" => "spring", "stereotypes" => ["component"]}
+      )
+
+    links =
+      [Link.new("represents", bean.id, a.id)] ++
+        Enum.map(topics, &Link.new("listens", on.id, &1.id))
+
+    all = ["java", "libraries", "spring"]
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([on, bean | topics] ++ base.elements, & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1),
+          views: [
+            %{name: "spring", layers: all, abstractions: ["spring"]},
+            %{name: "code", layers: all, abstractions: []}
+          ]
+      })
+
+    boxes =
+      for {"uml/d/" <> _, content} <- files,
+          {"diagram", [_, d]} = call(content),
+          box <- d["boxes"],
+          box["behaviours"],
+          do: box
+
+    assert [[_, _, _, _, _, _, _, ports]] = hd(boxes)["behaviours"]["items"]
+    # All eight topics come in through one port in the middle, on a bus.
+    assert length(ports) == 8
+    assert Enum.all?(ports, &match?(["in", _, _, 1], &1))
+    assert ports |> Enum.map(&Enum.at(&1, 2)) |> Enum.uniq() |> length() == 1
+  end
+
   test "numbers elements by their place in the search index" do
     files = files(input())
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()

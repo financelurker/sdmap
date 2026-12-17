@@ -157,6 +157,48 @@ function renderProblems(limit) {
     }
   }
 
+  // No line starts or ends inside the square of a port: a delegation
+  // meets a component's port, as a part's line meets its own, at the edge
+  // of the square, so that an arrow there stops at it.
+  for (const comp of boxes) {
+    const squares = Array.from(comp.querySelectorAll(":scope > g.ports > g.port:not(.inner):not(.bean) > rect.square"))
+      .map((q) => q.getBoundingClientRect()).filter((r) => r.width >= 4);
+    if (squares.length === 0) continue;
+    for (const line of comp.querySelectorAll(":scope > g.inner > polyline.edge.delegation")) {
+      const m = line.getScreenCTM();
+      const n = line.points.length;
+      for (const p of [line.points[0], line.points[n - 1]]) {
+        const at = new DOMPoint(p.x, p.y).matrixTransform(m);
+        for (const r of squares) {
+          const tol = Math.max(1, r.width * 0.02);
+          if (at.x > r.left + tol && at.x < r.right - tol && at.y > r.top + tol && at.y < r.bottom - tol) {
+            report("line ends inside a port's square (" + rectText(r) + ")", line);
+          }
+        }
+      }
+    }
+  }
+
+  // The ports of a behaviour lie on its sides, within its height: many
+  // contracts share one port, on a bus, rather than running past it.
+  for (const regions of svg.querySelectorAll("g.regions")) {
+    const bean = regions.parentNode;
+    // Behaviours too small for a box of their own are one outline.
+    if (bean.querySelector(":scope > g.behaviours path.behaviour-frame")) continue;
+    const items = Array.from(bean.querySelectorAll(":scope > g.behaviours g.behaviour > rect.behaviour-frame")).map((r) => r.getBoundingClientRect());
+    if (items.length === 0) continue;
+    const view = svg.parentNode.getBoundingClientRect();
+    for (const port of regions.querySelectorAll(":scope > circle.region-port")) {
+      const r = port.getBoundingClientRect();
+      if (r.bottom < view.top || r.top > view.bottom || r.right < view.left || r.left > view.right) continue;
+      const cy = r.top + r.height / 2, cx = r.left + r.width / 2;
+      const tol = r.height;
+      if (!items.some((b) => cy >= b.top - 1 && cy <= b.bottom + 1 && cx >= b.left - tol && cx <= b.right + tol)) {
+        report("port of a behaviour beside it, off its sides", port);
+      }
+    }
+  }
+
   // Boxes side by side in one diagram do not overlap.
   const groups = new Map();
   for (const g of boxes) {

@@ -129,6 +129,10 @@ defmodule SdmUml.Layout do
   @feed_room 4 * @pad
   @region_slot 3 * @line_height
   @port_gap_b @line_height
+  # A behaviour with more contracts on one side than this, or than its
+  # height holds ports for, takes them in through one port on that side,
+  # where a bus gathers their lines (`bus` in its ports).
+  @bus_min 6
 
   @enforce_keys [:width, :height, :boxes]
   defstruct [:width, :height, :boxes]
@@ -323,10 +327,14 @@ defmodule SdmUml.Layout do
     |> with_levels(node, header_lines)
   end
 
-  defp box(%Node{} = node) do
-    d = inner_diagram(node.children, node.edges, node.packed)
-    inner_w = ceil_div(d.w, @scale)
-    inner_h = ceil_div(d.h, @scale)
+  defp box(%Node{} = node), do: box_of_diagram(node, node.packed, @scale)
+
+  # A box with children: its header above its inner diagram, drawn `scale`
+  # times smaller.
+  defp box_of_diagram(%Node{} = node, packed, scale) do
+    d = inner_diagram(node.children, node.edges, packed)
+    inner_w = ceil_div(d.w, scale)
+    inner_h = ceil_div(d.h, scale)
     header = header(node)
     columns = header |> Enum.map(&Text.columns(Text.clean(&1.text))) |> Enum.max()
     w = max(clamp(columns) * @char_width, inner_w) + 2 * @pad
@@ -345,13 +353,20 @@ defmodule SdmUml.Layout do
         y: y + @pad,
         w: d.w,
         h: d.h,
-        scale: @scale
+        scale: scale
       },
       children: d.children,
       paths: d.paths,
       relations: d.relations
     }
   end
+
+  # The box of an interface beside its port (its card). An interface with
+  # children, such as the tables of a database, is a class diagram of
+  # them, packed and at full size, so that it reads as soon as the card
+  # does; any other is its box.
+  defp card_box(%Node{children: [_ | _]} = node), do: box_of_diagram(node, true, 1)
+  defp card_box(%Node{} = node), do: box(node)
 
   # The levels of a box (see `SdmUml.Node`): each in the box's rectangle,
   # under the box's header, its diagram drawn as many times smaller as it
@@ -601,26 +616,24 @@ defmodule SdmUml.Layout do
   # The ports of a behaviour: where the line of each contract it uses
   # meets it, on its left (sources) or right (effects) side, spread around
   # its middle in the order of the contracts' places, in the behaviour's
-  # units.
+  # units. More contracts on a side than `@bus_min`, or than fit the
+  # behaviour's height, share one port in its middle (`bus: true`): their
+  # lines meet on a bus beside it, which leads into that port.
   defp ports(item, left, right) do
-    place = fn list ->
-      m = length(list)
-
-      list
-      |> Enum.with_index()
-      |> Enum.map(fn {{c, index}, j} ->
-        %{
-          element: c.element,
-          index: index,
-          y: item.y + div(item.h, 2) + div((2 * j - (m - 1)) * @port_gap_b, 2)
-        }
-      end)
-    end
-
     Map.put(item, :ports, %{
-      in: place.(used_in(item, left, :in)),
-      out: place.(used_in(item, right, :out))
+      in: place_ports(item, used_in(item, left, :in)),
+      out: place_ports(item, used_in(item, right, :out))
     })
+  end
+
+  defp place_ports(item, list) do
+    m = length(list)
+    bus = m > 1 and m > min(@bus_min, max(1, div(item.h, @port_gap_b)))
+
+    for {{c, index}, j} <- Enum.with_index(list) do
+      offset = if bus, do: 0, else: div((2 * j - (m - 1)) * @port_gap_b, 2)
+      %{element: c.element, index: index, y: item.y + div(item.h, 2) + offset, bus: bus}
+    end
   end
 
   # The contracts of a region that a behaviour uses on that side, with
@@ -951,9 +964,10 @@ defmodule SdmUml.Layout do
   end
 
   # A part with lines to the contracts of its beans has room beside its
-  # inner diagram, on each side, for a trunk per interface on that side,
-  # a track apart, a track more and a margin, so that the trunks keep
-  # clear of the part's border.
+  # inner diagram, on each side with lines, for a trunk per interface on
+  # that side, a track apart, a track more and a margin, so that the trunks
+  # keep clear of the part's border. A side without lines keeps its own
+  # margin.
   defp room_for_feeds(part_boxes, fed) do
     counts =
       for {{part, _}, [{_, item} | _]} <- fed, reduce: %{} do
@@ -974,12 +988,22 @@ defmodule SdmUml.Layout do
           {id, b}
 
         {left, right} ->
-          need = ceil_div((max(left, right) + 1) * @track + @margin, @scale)
-          room = min(b.inner.x, b.w - b.inner.x - ceil_div(b.inner.w, @scale))
-          {id, widen_box(b, 2 * max(0, need - room))}
+          {id, widen_for_trunks(b, left, right)}
       end
     end)
   end
+
+  # A part widened on each side for `left` and `right` trunks.
+  defp widen_for_trunks(%Box{} = b, left, right) do
+    extra_left = max(0, trunk_room(left) - b.inner.x)
+    right_room = b.w - b.inner.x - ceil_div(b.inner.w, @scale)
+    extra_right = max(0, trunk_room(right) - right_room)
+    widened = widen_box(b, extra_left + extra_right)
+    %{widened | inner: %{b.inner | x: b.inner.x + extra_left}}
+  end
+
+  defp trunk_room(0), do: 0
+  defp trunk_room(n), do: ceil_div((n + 1) * @track + @margin, @scale)
 
   # A part with its lines from its inner ports to the beans behind them,
   # and those beans with a port of their own for each such interface and
@@ -1614,7 +1638,7 @@ defmodule SdmUml.Layout do
   # labels of its side, one below the other; in the inner diagram's units
   # and, on the port, in the box's.
   defp with_cards(ports, interfaces, inner) do
-    boxes = Map.new(interfaces, &{&1.id, box(&1)})
+    boxes = Map.new(interfaces, &{&1.id, card_box(&1)})
     main = Enum.reject(ports, & &1.secondary)
 
     placed =

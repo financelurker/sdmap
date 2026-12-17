@@ -93,6 +93,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .port .ball { fill: #fff; }
 #uml .port .hit { fill: transparent; stroke: none; cursor: pointer; }
 #uml .port .port-label { fill: #1f2328; }
+#uml .port .card-link { fill: none; stroke: #57606a; stroke-width: 1.3; stroke-dasharray: 2 4; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 #uml .port.selected .stub, #uml .port.selected .ball, #uml .port.selected .socket { stroke: #0969da; stroke-width: 3; }
 /* The state of a bean (its properties) and its behaviours, each with its flow. */
 #uml .state { fill: #ecfdf5; stroke: none; }
@@ -119,6 +120,11 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .region-link.start { stroke-dasharray: none; }
 #uml .region-link.deep { stroke-dasharray: 2 4; }
 #uml .region-link.selected { stroke-width: 2.2; }
+#uml .region-link.bus { stroke-width: 2.2; }
+#uml .region-link.bus.selected { stroke-width: 3; }
+#uml .region-link.cat-mixed, #uml .region-port.cat-mixed { stroke: #6e7781; }
+#uml .bus-count { font-size: 0.7em; fill: #57606a; }
+#uml .bus-count.end { text-anchor: end; }
 #uml .region-link.cat-data { stroke: #2fa38c; }
 #uml .region-link.cat-control { stroke: #a374d6; }
 #uml .region-link.cat-configuration { stroke: #d1709e; }

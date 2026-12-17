@@ -19,6 +19,10 @@ defmodule SdmWebmap.BrowserFixturesTest do
     * `similar`: data classes that a `maps` link and estimates of the
       `similarity` inferencer join, with a family, for the panel's "same
       data" sections and the levels `similar ≈` and `family` of their boxes
+    * `contracts`: a shop whose event hub listens on 24 Kafka topics in
+      one method, with tables, topics it publishes to and configuration,
+      for the contracts beside a bean, a bus of many triggers and the cards
+      of a component's interfaces
 
   Run with `SDM_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
@@ -59,6 +63,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
   test "writes a map of a bean that prepares and sends a gRPC message", %{dir: dir} do
     {elements, links} = messages_map()
     write(Path.join(dir, "messages"), "Messages", elements, links)
+  end
+
+  test "writes a map of a bean with many triggers and of tables", %{dir: dir} do
+    {elements, links} = contracts_map()
+    write(Path.join(dir, "contracts"), "Contracts", elements, links)
   end
 
   test "writes a map with long names", %{dir: dir} do
@@ -524,6 +533,146 @@ defmodule SdmWebmap.BrowserFixturesTest do
            )
        }}
     ]
+  end
+
+  # A shop. EventHub.onEvent() listens on 24 Kafka topics and cancels
+  # orders; replay() listens on the first of them and places one. The
+  # controller serves three HTTP operations; OrderService places an order,
+  # writing the table order_lines through itself and orders through
+  # OrderRepository, and publishes order-placed, or cancels one and
+  # publishes order-cancelled. The tables have columns, and three keys of
+  # configuration make the interface Configuration.
+  defp contracts_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
+    package = Element.new("package", "app", "com.shop", parent: artifact.id, layers: ["java"])
+
+    classes =
+      for n <- ~w(OrderController OrderService EventHub OrderRepository),
+          do: shop_class(package, n)
+
+    [controller, service, hub, repository] = classes
+
+    beans =
+      for {c, s} <- Enum.zip(classes, ~w(controller service component repository)),
+          do: fixture_bean(artifact, c, s)
+
+    orders =
+      shop_table(artifact, "orders", [
+        {"id", "BIGINT"},
+        {"customer_id", "BIGINT"},
+        {"status", "VARCHAR(16)"},
+        {"total", "DECIMAL(12,2)"}
+      ])
+
+    lines =
+      shop_table(artifact, "order_lines", [
+        {"id", "BIGINT"},
+        {"order_id", "BIGINT"},
+        {"sku", "VARCHAR(40)"},
+        {"qty", "INT"}
+      ])
+
+    placed = shop_topic(artifact, "order-placed")
+    cancelled = shop_topic(artifact, "order-cancelled")
+
+    inbound =
+      for i <- 1..24,
+          do:
+            shop_topic(artifact, "inbound.events.v1.topic-#{String.pad_leading("#{i}", 2, "0")}")
+
+    http = shop_http(artifact)
+    configs = shop_configs(artifact)
+
+    [place, cancel, list] =
+      for n <- ["place()", "cancel()", "list()"], do: fixture_method(controller, n, "public")
+
+    [s_place, s_cancel] =
+      for n <- ["place()", "cancel()"], do: fixture_method(service, n, "public")
+
+    on_event = fixture_method(hub, "onEvent()", "public")
+    replay = fixture_method(hub, "replay()", "public")
+    [save, find] = for n <- ["save()", "findAll()"], do: fixture_method(repository, n, "public")
+
+    links =
+      Enum.map(Enum.zip([place, cancel, list], http), fn {m, o} ->
+        Link.new("exposes", m.id, o.id)
+      end) ++
+        fixture_calls(place, [s_place]) ++
+        fixture_calls(cancel, [s_cancel]) ++
+        fixture_calls(list, [find]) ++
+        fixture_calls(s_place, [save]) ++
+        fixture_calls(on_event, [s_cancel]) ++
+        fixture_calls(replay, [s_place]) ++
+        [
+          Link.new("writes", s_place.id, lines.id),
+          Link.new("writes", save.id, orders.id),
+          Link.new("reads", find.id, orders.id),
+          Link.new("publishes", s_place.id, placed.id),
+          Link.new("publishes", s_cancel.id, cancelled.id),
+          Link.new("writes", s_cancel.id, orders.id),
+          Link.new("listens", replay.id, hd(inbound).id)
+        ] ++
+        Enum.map(inbound, &Link.new("listens", on_event.id, &1.id)) ++
+        for({b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id))
+
+    elements =
+      [artifact, package, orders, lines, placed, cancelled] ++
+        [place, cancel, list, s_place, s_cancel, on_event, replay, save, find] ++
+        inbound ++ http ++ configs ++ classes ++ beans
+
+    {elements, links}
+  end
+
+  defp shop_http(artifact) do
+    for {m, path} <- [{"POST", "/orders"}, {"DELETE", "/orders/{id}"}, {"GET", "/orders"}],
+        do:
+          Element.new("operation", "app", "http - #{m} #{path}",
+            name: "#{m} #{path}",
+            parent: artifact.id
+          )
+  end
+
+  defp shop_configs(artifact) do
+    for k <- ~w(shop.page-size shop.currency shop.kafka.bootstrap),
+        do:
+          Element.new("config_property", "app", k,
+            name: k,
+            parent: artifact.id,
+            layers: ["config"],
+            attributes: %{"profiles" => ["default"]}
+          )
+  end
+
+  defp shop_class(package, name) do
+    Element.new("class", "app", "com.shop." <> name,
+      name: name,
+      parent: package.id,
+      layers: ["java"],
+      attributes: %{"kind" => "class", "access" => ["public"], "fields" => []}
+    )
+  end
+
+  defp shop_table(artifact, name, columns) do
+    Element.new("dataset", "app", "sql - " <> name,
+      name: name,
+      parent: artifact.id,
+      layers: ["database"],
+      attributes: %{
+        "contract" => SdmSpec.Contract.attribute("data", "sql", nil, name),
+        "sql" => %{
+          "columns" => for({n, t} <- columns, do: %{"name" => n, "type" => t}),
+          "primary_key" => ["id"]
+        }
+      }
+    )
+  end
+
+  defp shop_topic(artifact, name) do
+    Element.new("channel", "app", "kafka - " <> name,
+      name: name,
+      parent: artifact.id,
+      attributes: %{"contract" => SdmSpec.Contract.attribute("message", "kafka", nil, name)}
+    )
   end
 
   # OwnerRegistrationAndAppointmentSchedulingService#registerOwnerWithPets()

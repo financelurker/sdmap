@@ -12,6 +12,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A bean's level opens at once:** its ports, the contracts beside it
+  ("Triggers", "Uses & effects") and its behaviours, wired to them, show
+  together once the bean's text is 8 px large. The behaviours waited for
+  14 px, so there was a zoom with the contracts but no methods.
+
+- **Many contracts on a bus:** a behaviour with more than six contracts on
+  one side, or more than its height holds ports for, takes them in
+  through one port; their lines meet on a bus beside it, which leads into
+  the port with their number. A method that listens on 24 topics had 24
+  ports, far beyond its box. A behaviour's port has a fourth field 1 when
+  it is the bus's.
+
+- **The database card is a class diagram** of its tables, with their
+  columns, types and primary keys, readable with the card; it showed only
+  a package. A dotted line, with no arrow, leads from each port's name to
+  its card.
+
+### Fixed
+
+- A component's delegations start and end at the edge of its ports'
+  squares, as a part's lines do; an arrow ran into the square of a
+  required port, and the line of a provided one started in its middle.
+
 ### Added
 
 - **Ports level by level:** every port has a square on its box's border,
