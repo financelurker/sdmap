@@ -424,12 +424,15 @@ defmodule SdmUml.BuildTest do
       [root: root, ids: %{local: local.id, prod: prod.id, placed: placed.id}]
     end
 
-    test "inside the artifact are artifacts in the package Events", %{root: root} do
+    test "inside the artifact that nothing uses are artifacts in the package Events", %{
+      root: root
+    } do
       events = find(root, "Events")
 
+      # OrderPlaced is published and listened to: it is an edge between
+      # them, not a box of its own.
       assert Enum.map(events.children, &{&1.kind, &1.stereotypes, &1.name}) == [
-               {:artifact, ["spring event"], "Order.Shipped"},
-               {:artifact, ["spring event"], "OrderPlaced"}
+               {:artifact, ["spring event"], "Order.Shipped"}
              ]
 
       refute Enum.any?(root.children, &(&1.name == "Other"))
@@ -455,8 +458,9 @@ defmodule SdmUml.BuildTest do
 
       [root] = Build.build([a, pkg, cls, m, placed], [Link.new("publishes", m.id, placed.id)])
 
-      assert names(find(root, "Events").children) == ["Placed"]
-      refute Enum.any?(root.children, &(&1.name == "Emitted events"))
+      # Published, it shows as a contract of its publisher, not as a box
+      # in Events nor as an entry of Emitted events.
+      refute Enum.any?(root.children, &(&1.name in ["Events", "Emitted events"]))
     end
 
     test "to other systems are the required Emitted events and the provided Consumed events",
@@ -491,7 +495,7 @@ defmodule SdmUml.BuildTest do
 
       assert {api.id, ["publishes"]} in ends
       assert {listened.id, ["listens"]} in ends
-      assert {events.id, ["listens", "publishes"]} in ends
+      refute Enum.any?(ends, fn {to, _} -> to == events.id end)
       assert length(api.owns) == 4
       assert length(listened.owns) == 2
     end

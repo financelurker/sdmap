@@ -602,9 +602,12 @@ defmodule SdmWebmap.Uml do
     chain = chain ++ [box.id]
 
     [{box, chain}] ++
-      Enum.flat_map(box.children, &walk(&1, chain)) ++
+      Enum.flat_map(box.children ++ cards(box), &walk(&1, chain)) ++
       Enum.flat_map(box.levels, &walk(level_box(box, &1), chain))
   end
+
+  # The boxes of the cards of a diagram's lines (see `diagram/2`).
+  defp cards(%Box{paths: paths}), do: for(%Path{card: %{box: b}} <- paths, do: b)
 
   defp level_box(%Box{} = box, level) do
     %Box{
@@ -911,11 +914,21 @@ defmodule SdmWebmap.Uml do
     do: json |> Map.put("calls", calls) |> Map.put("class", class)
 
   defp diagram(%Box{} = box, ctx) do
-    elements = elements(box.children, ctx)
+    elements = elements(box.children ++ cards(box), ctx)
+    # The cards of the events of lines (see `SdmUml.Layout.Path`) follow
+    # the children; a line names its card by its place in "boxes".
+    cards = cards(box)
+    first_card = length(box.children)
+
+    {paths, _} =
+      Enum.map_reduce(box.paths, first_card, fn
+        %Path{card: nil} = p, n -> {path_json(p, ctx.hashes), n}
+        p, n -> {path_json(p, ctx.hashes) ++ [card_json(p.card, n)], n + 1}
+      end)
 
     %{
-      "boxes" => Enum.map(box.children, &box_json(&1, ctx)),
-      "paths" => Enum.map(box.paths, &path_json(&1, ctx.hashes)),
+      "boxes" => Enum.map(box.children ++ cards, &box_json(&1, ctx)),
+      "paths" => paths,
       "relations" => Enum.map(box.relations, &relation_json(&1, ctx.hashes)),
       "mermaid" => Map.get(ctx.mermaid, box.id),
       "elements" => elements,
@@ -1226,7 +1239,9 @@ defmodule SdmWebmap.Uml do
 
   # A secondary delegation (see `SdmUml.Layout.Path`) has a 1 at the end.
   # A line between parts with zoom levels has a 0 there, then its levels
-  # `[first, last]`, 1 if it is `single`, and its `split` if it has one.
+  # `[first, last]`, 1 if it is `single`, and its `split` if it has one;
+  # a line with the card of its event then has that card (see
+  # `card_json/2`).
   defp path_json(%Path{} = p, hashes) do
     [
       hashes[p.from],
@@ -1239,7 +1254,11 @@ defmodule SdmWebmap.Uml do
       cond do
         p.levels ->
           [0, Tuple.to_list(p.levels), if(p.single, do: 1, else: 0)] ++
-            if(p.split, do: [Tuple.to_list(p.split)], else: [])
+            cond do
+              p.card -> [p.split && Tuple.to_list(p.split)]
+              p.split -> [Tuple.to_list(p.split)]
+              true -> []
+            end
 
         p.secondary ->
           [1]
@@ -1248,6 +1267,10 @@ defmodule SdmWebmap.Uml do
           []
       end
   end
+
+  # The card of a line's event: [x, y, w, h, scale, its place in the
+  # diagram's "boxes"].
+  defp card_json(%{x: x, y: y, w: w, h: h, scale: scale}, n), do: [x, y, w, h, scale, n]
 
   defp put_if(map, _key, falsy, _value) when falsy in [nil, false], do: map
   defp put_if(map, key, _truthy, value), do: Map.put(map, key, value)

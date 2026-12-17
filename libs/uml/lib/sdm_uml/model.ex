@@ -258,11 +258,13 @@ defmodule SdmUml.Edge do
       the kinds of links aggregated in it, such as `call`, `inject`, `read`
     * `:nesting`: a nested class and its outer class
     * `:event`: code publishes an event that other code listens on, inside
-      the same artifact, with `labels` naming the events
+      the same artifact, with `labels` naming the events; `types` holds
+      the class of each event the map knows, by its name: its data
+      structure
   """
 
   @enforce_keys [:from, :to, :kind]
-  defstruct [:from, :to, :kind, labels: [], heuristic: false]
+  defstruct [:from, :to, :kind, labels: [], heuristic: false, types: %{}]
 
   @type kind :: :generalization | :realization | :dependency | :nesting | :event
 
@@ -271,6 +273,7 @@ defmodule SdmUml.Edge do
           to: String.t(),
           kind: kind(),
           labels: [String.t()],
-          heuristic: boolean()
+          heuristic: boolean(),
+          types: %{String.t() => SdmUml.Node.t()}
         }
 end

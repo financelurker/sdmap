@@ -362,6 +362,12 @@ defmodule SdmUml.Layout.Path do
   far apart they lie on levels 1 and 2: viewers split them only where
   that is far enough to see. A line without `levels` is drawn on every
   level.
+
+  A `single` line whose event the map knows the class of has that class
+  (its data structure) as a `card`: its `box` lies at `{x, y}`, `w` wide
+  and `h` high in the diagram's units, beside the line's longest segment,
+  and is drawn `scale` times smaller than its own units, so that it reads
+  once one zooms in on the line.
   """
 
   @enforce_keys [:from, :to, :kind, :points]
@@ -375,7 +381,8 @@ defmodule SdmUml.Layout.Path do
     secondary: false,
     levels: nil,
     single: false,
-    split: nil
+    split: nil,
+    card: nil
   ]
 
   @type t :: %__MODULE__{
@@ -387,6 +394,16 @@ defmodule SdmUml.Layout.Path do
           levels: {0..2, 0..2} | nil,
           single: boolean(),
           split: {non_neg_integer(), non_neg_integer()} | nil,
+          card:
+            %{
+              box: SdmUml.Layout.Box.t(),
+              x: integer(),
+              y: integer(),
+              w: pos_integer(),
+              h: pos_integer(),
+              scale: pos_integer()
+            }
+            | nil,
           points: [{integer(), integer()}],
           label: SdmUml.Layout.Line.t() | nil
         }

@@ -1046,8 +1046,45 @@ defmodule SdmUml.Layout do
       path = component_path(e, p, arranged.width)
       # Between neighbours a single event's name does not fit.
       path = if single and p.vertical == :across, do: %{path | label: nil}, else: path
-      %{path | levels: levels, single: single, split: split}
+      path = %{path | levels: levels, single: single, split: split}
+      if single, do: %{path | card: event_card(e, path)}, else: path
     end)
+  end
+
+  # The class of the event a line stands for (its data structure), as a
+  # box beside the line's longest segment, drawn smaller by `scale` so
+  # that it fits between the line and the next one: it reads once one
+  # zooms in on the line. Its box has an id of its own, apart from the
+  # class's box in the code.
+  defp event_card(%Edge{labels: [label], types: types} = e, %Path{points: points, split: split}) do
+    case types[label] do
+      nil ->
+        nil
+
+      node ->
+        b = box(%{node | id: node.id <> "#event:" <> e.from <> ">" <> e.to})
+
+        room =
+          (max(elem(split || {@port_min_spacing, @port_min_spacing}, 1), @track) * 3) |> div(5)
+
+        [{x1, y1}, {x2, y2}] =
+          points
+          |> Enum.chunk_every(2, 1, :discard)
+          |> Enum.max_by(fn [{ax, ay}, {bx, by}] -> abs(bx - ax) + abs(by - ay) end)
+
+        length = abs(x2 - x1) + abs(y2 - y1)
+        {across, along} = if y1 == y2, do: {b.h, b.w}, else: {b.w, b.h}
+        scale = Enum.max([2, ceil_div(across, room), ceil_div(along * 2, max(length, 1))])
+        {w, h} = {ceil_div(b.w, scale), ceil_div(b.h, scale)}
+        {mx, my} = {div(x1 + x2, 2), div(y1 + y2, 2)}
+        gap = div(@pad, 2)
+
+        # Above a horizontal segment, right of a vertical one.
+        {x, y} =
+          if y1 == y2, do: {mx - div(w, 2), my - gap - h}, else: {mx + gap, my - div(h, 2)}
+
+        %{box: %{b | x: 0, y: 0}, x: x, y: y, w: w, h: h, scale: scale}
+    end
   end
 
   # For each end of an event line that stands for one event,

@@ -706,6 +706,10 @@
     if (!id.shown) return;
     var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
     var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
+    // The cards of the events of lines (see drawEventCard) are boxes of
+    // the diagram that only their lines draw.
+    var eventCards = {}, shownCards = [];
+    d.data.paths.forEach(function (p) { if (p[7] && p[10]) eventCards[p[10][5]] = true; });
     if (id.edges !== "none") {
       var thin = id.edges === "hairline";
       var meets = comp && thin ? partBorders(d.data.boxes) : null;
@@ -731,7 +735,11 @@
         // A delegation ends, and starts, at the edge of the square of the
         // component's port, as a part's lines do at their ports.
         if (delegation && comp) p = withPoints(p, toSquareEdges(p[4], portSquares(b, i)));
-        if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, id.readable, ox2, oy2, innerS, view); }
+        if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) {
+          drawnEdges++;
+          drawPath(p, n, ig, id.readable, ox2, oy2, innerS, view);
+          if (p[7] && p[10] && p[8] === 1) shownCards.push(p[10]);
+        }
       });
     }
     // A part's lines from its ports to the contracts of its beans: thin
@@ -745,11 +753,13 @@
     // cards, until their text is readable.
     var cards = {};
     if (comp) b.ports.forEach(function (p) { if (p.card) { cards[p.h] = true; cardBoxes[p.h] = true; } });
-    d.data.boxes.forEach(function (c) {
+    d.data.boxes.forEach(function (c, n) {
+      if (eventCards[n]) return;
       if (cards[c.h] && !id.readable) return;
       if (c.rect[2] * isc.px < T.box.outline) outlineBox(c, ox2, oy2, innerS, view, innerPath, outlines);
       else drawBox(c, ox2, oy2, innerS, ig, view, innerPath, comp);
     });
+    shownCards.forEach(function (c) { drawEventCard(c, d.data.boxes[c[5]], ig, ox2, oy2, innerS, view, innerPath, comp); });
     Object.keys(outlines).sort().forEach(function (kind) {
       var og = el("g", { "class": "outlines kind-" + kind }, ig, kind);
       var o = outlines[kind];
@@ -757,6 +767,16 @@
       opath.__outline = o;
       o.selected.forEach(function (q) { el("rect", { x: q[0], y: q[1], width: q[2], height: q[3], "class": "frame selected" }, og); });
     });
+  }
+
+  // The data structure of the event a line stands for (its card: [x, y,
+  // w, h, scale, box]): the event's class beside the line, drawn `scale`
+  // times smaller, like any box, so that it reads once one zooms in.
+  function drawEventCard(c, card, parent, ox, oy, s, view, path, comp) {
+    if (!card) return;
+    var cs = s / c[4];
+    var g = el("g", { transform: "translate(" + c[0] + "," + c[1] + ") scale(" + (1 / c[4]) + ")", "class": "event-card" }, parent, "card" + card.h);
+    drawBox(card, ox + c[0] * s, oy + c[1] * s, cs, g, view, path, comp);
   }
 
   // The lines from the inner ports of a part to the contracts beside its
