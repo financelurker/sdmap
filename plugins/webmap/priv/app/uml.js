@@ -617,6 +617,21 @@
     positions[b.h] = { x: wx, y: wy, w: ww, h: wh };
     if (has(b.element) && !positions["e:" + b.element]) positions["e:" + b.element] = positions[b.h];
 
+    if (inner) {
+      var i = inner;
+      var innerS = s / i[4];
+      var isc = scaleOf(innerS);
+      var d = diagrams[ih];
+      var part = inComponent || !!(b.ports && b.ports.length && b.ports[0].inner && !b.ports[0].bean);
+      // A component's ports lie on its border; a part's (inner) where
+      // delegations end.
+      var comp = !!(b.ports && !b.ports[0].inner);
+      var id = LOD.inner(isc, i[2] * isc.px, d ? typicalWidth(d) * isc.px : 0, path.length, part, comp, zoom);
+    }
+    // Ghosts of what the box holds go under its text and label (see
+    // LOD.ghost).
+    if (inner && d && id.load && id.ghost) drawInnerGhost(d, r, i, wx + i[0] * s, wy + i[1] * s, innerS, view, g);
+    else if (detail.ghost) drawBeanGhost(b, s, g);
     // A table zoomed in on shows its data model in place of its columns
     // (see drawTableModel).
     var model = b.model && ww * cam.k >= T.structure.table ? methodStructures[b.model] : null;
@@ -645,15 +660,6 @@
     if (b.ports) drawPorts(b, g, here, detail);
 
     if (!inner) return;
-    var i = inner;
-    var innerS = s / i[4];
-    var isc = scaleOf(innerS);
-    var d = diagrams[ih];
-    var part = inComponent || !!(b.ports && b.ports.length && b.ports[0].inner && !b.ports[0].bean);
-    // A component's ports lie on its border; a part's (inner) where
-    // delegations end.
-    var comp = !!(b.ports && !b.ports[0].inner);
-    var id = LOD.inner(isc, i[2] * isc.px, d ? typicalWidth(d) * isc.px : 0, path.length, part, comp, zoom);
     if (!id.load) {
       if (id.prefetch) near.push(ih);
       return;
@@ -784,6 +790,38 @@
       var on = selected && has(f[2]) && selected.member === f[2] ? " selected" : "";
       D.path(fg, pts, "feed kind-" + f[0] + (f[1] ? " back" : "") + on, thin ? null : into ? { end: "m-feed" } : { start: "m-feed" }, "f" + n).__pick = pickOf(null, f[2], "jump");
     });
+  }
+
+  // The boxes of a box's inner diagram, `s` world units per unit of it at
+  // (ox, oy), as ghosts: one shape, without text, lines or ports.
+  function drawInnerGhost(d, r, i, ox, oy, s, view, g) {
+    var shapes = [];
+    d.data.boxes.forEach(function (c) {
+      var q = c.rect;
+      if (!LOD.ghost(q[2] * s * cam.k, q[3] * s * cam.k)) return;
+      if (D.visible(ox + q[0] * s, oy + q[1] * s, q[2] * s, q[3] * s, view)) shapes.push(D.rectPath(q[0], q[1], q[2], q[3]));
+    });
+    if (!shapes.length) return;
+    var gg = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "ghost" }, g, "ghost");
+    el("path", { d: shapes.join("") }, gg);
+  }
+
+  // A bean's own level as ghosts: its behaviours and its contracts, in the
+  // bean's units, at `s` world units per unit.
+  function drawBeanGhost(b, s, g) {
+    var r = b.rect, shapes = [];
+    var add = function (x, y, w, h) {
+      if (LOD.ghost(w * s * cam.k, h * s * cam.k)) shapes.push(D.rectPath(r[0] + x, r[1] + y, w, h));
+    };
+    var bs = b.behaviours;
+    if (bs) bs.items.forEach(function (it) {
+      var k = bs.inner[2];
+      add(bs.inner[0] + it[0] / k, bs.inner[1] + it[1] / k, it[2] / k, it[3] / k);
+    });
+    if (b.regions) [b.regions.left, b.regions.right].forEach(function (reg) {
+      if (reg) reg[5].forEach(function (c) { add(c[0], c[1], c[2], c[3]); });
+    });
+    if (shapes.length) el("path", { d: shapes.join("") }, el("g", { "class": "ghost" }, g, "ghost"));
   }
 
   // The lines of a box's text as grey bars, one path for the box.

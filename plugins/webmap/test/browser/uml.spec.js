@@ -1874,6 +1874,51 @@ test.describe("large", () => {
     expect(errors).toEqual([]);
   });
 
+  test("hints at the classes of a package before they show", async ({ page }) => {
+    const errors = await open(page, "large");
+
+    // Zoom in step by step and note, for each package, the first step at
+    // which it shows its classes as ghosts and the first at which it shows
+    // its own class diagram (boxes of classes right in its inner diagram,
+    // not deeper), and whether any package shows both at once.
+    const ghostAt = {}, classesAt = {};
+    let both = 0;
+    for (let i = 0; i < 12; i++) {
+      await page.evaluate(() => {
+        const c = SDM_UML.stats().camera;
+        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const k = c.k * 1.5;
+        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+      });
+      await settle(page);
+      const step = await page.evaluate(() => {
+        const out = { ghosts: [], classes: [], both: 0 };
+        document.querySelectorAll("#uml g.kind-package").forEach((g) => {
+          const ghost = [...g.children].some((c) => c.matches("g.ghost"));
+          const classes = [...g.children].some((c) => c.matches("g.inner") && [...c.children].some((x) => x.matches("g.kind-class, g.outlines.kind-class")));
+          if (ghost) out.ghosts.push(g.dataset.h);
+          if (classes) out.classes.push(g.dataset.h);
+          if (ghost && classes) out.both++;
+        });
+        return out;
+      });
+      step.ghosts.forEach((h) => { if (!(h in ghostAt)) ghostAt[h] = i; });
+      step.classes.forEach((h) => { if (!(h in classesAt)) classesAt[h] = i; });
+      both += step.both;
+    }
+    // A package that showed its classes showed their ghosts before, at most
+    // two steps of 1.5 before, the span of the ghosts (see LOD.T.ghost);
+    // two for a package seen from the start.
+    const gaps = Object.keys(classesAt).filter((h) => h in ghostAt).map((h) => classesAt[h] - ghostAt[h]);
+    expect(Object.keys(classesAt).length, "packages that showed their classes").toBeGreaterThan(0);
+    expect(gaps.length, "of them with ghosts before").toBe(Object.keys(classesAt).length);
+    expect(gaps.every((g) => g >= 1 && g <= 2), "steps between ghosts and classes: " + gaps.join(",")).toBe(true);
+    expect(gaps, "a package with ghosts two steps before").toContain(2);
+    expect(both, "packages with both").toBe(0);
+    await expectClean(page, "ghosts of classes");
+    expect(errors).toEqual([]);
+  });
+
   test("selects a box drawn as an outline", async ({ page }) => {
     const errors = await open(page, "large");
 

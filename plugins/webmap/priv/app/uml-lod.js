@@ -24,6 +24,11 @@
 // the whole of its own level at once, once its text is BEAN px large: its
 // ports, the lines from them, the contracts beside it and its behaviours.
 // Only the next level, the flow inside a behaviour, waits for more zoom.
+//
+// A level does not appear out of nothing: GHOST.span of zoom before an
+// inner diagram or a bean's own level shows, its boxes show as ghosts,
+// light shapes without text, lines or ports (see ghost), so that a large
+// box is not empty while one zooms towards what it holds.
 (function () {
   "use strict";
 
@@ -69,7 +74,11 @@
     // Data structures: their text reads, and turns to bars, as all text
     // does; a frame under a message is loaded and drawn from FRAME px wide,
     // and a structure only if at least MIN px.
-    structure: { frame: 6, min: 2, table: 600 }
+    structure: { frame: 6, min: 2, table: 600 },
+    // Ghosts: an inner diagram or a bean's own level shows as ghosts from
+    // SPAN of zoom before it shows (two steps of the + key), each of its
+    // boxes only if at least MIN px wide and high.
+    ghost: { span: 2.25, min: 3 }
   };
 
   // The scale of a level: s world units per unit, k pixels per world unit
@@ -100,8 +109,11 @@
   // "hairline" or "full"; the parts have their own ports once "full").
   function component(fit) {
     var lines = line(fit, T.fit.secondary);
-    return { secondary: lines !== "none", lines: lines, partPorts: lines === "full" };
+    return { fit: fit, secondary: lines !== "none", lines: lines, partPorts: lines === "full" };
   }
+
+  // Whether a box of `w` by `h` px on screen shows as a ghost.
+  function ghost(w, h) { return w >= T.ghost.min && h >= T.ghost.min; }
 
   // A box of `w` by `h` px on screen: "none", "outline" or "full".
   function boxForm(w, h) {
@@ -111,8 +123,8 @@
 
   // What a box shows at scale `sc`: its text ("text", "bars", "none"), the
   // small label, its own level's contents (a bean's ports, contracts and
-  // behaviours), its ports' names. `inner` is the box's inner diagram, if
-  // it has one.
+  // behaviours) or their ghosts (see ghost), its ports' names. `inner` is
+  // the box's inner diagram, if it has one.
   function box(sc, inner) {
     var t = text(sc.font);
     if (t === "text" && inner && sc.font >= T.text.headerGone) t = "none";
@@ -120,6 +132,7 @@
       text: t,
       label: sc.font < T.text.full,
       contents: sc.font >= T.bean.contents,
+      ghost: sc.font < T.bean.contents && sc.font * T.ghost.span >= T.bean.contents,
       readable: sc.font >= T.text.read,
       // The cards of a component's interfaces and the lines to them show
       // with the text of its inner diagram.
@@ -130,7 +143,9 @@
   // What the inner diagram of a box shows, at the inner scale `sc`, with
   // its typical box `child` px wide. `depth` is 0 for the top level,
   // `part` whether the box is a part of a component, `comp` whether it is
-  // a component, `zoom` the component level (see component).
+  // a component, `zoom` the component level (see component). `ghost`:
+  // whether its boxes show as ghosts, as it would show at GHOST.span times
+  // the zoom.
   function inner(sc, widthPx, child, depth, part, comp, zoom) {
     var d = {
       load: depth === 0 || sc.font >= T.inner.load,
@@ -141,6 +156,10 @@
     };
     var waits = part ? !zoom.partPorts : !zoom.secondary;
     d.shown = depth === 0 || (child >= T.inner.child && !waits);
+    // The gate of the component level, as a zoom over Fit: the areas wait
+    // for SECONDARY, the parts for their ports (the lines full).
+    var gate = !waits ? 0 : part ? T.fit.secondary * T.hairline.span : T.fit.secondary;
+    d.ghost = !d.shown && child * T.ghost.span >= T.inner.child && zoom.fit * T.ghost.span >= gate;
     // The component's own diagram always shows its lines; they follow the
     // component level. Other diagrams' edges follow the size of their boxes.
     d.edges = comp ? (zoom.lines === "none" ? "hairline" : zoom.lines) : line(child, T.edge.child);
@@ -178,7 +197,7 @@
   function has(v) { return v !== null && v !== undefined; }
 
   window.SDM_LOD = {
-    T: T, scale: scale, text: text, line: line, component: component, boxForm: boxForm,
+    T: T, scale: scale, text: text, line: line, component: component, boxForm: boxForm, ghost: ghost,
     box: box, inner: inner, eventLevel: eventLevel, port: port, rows: rows, area: area
   };
 })();
