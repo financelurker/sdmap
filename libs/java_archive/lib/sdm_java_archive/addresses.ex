@@ -63,12 +63,16 @@ defmodule SdmJavaArchive.Addresses do
   what the scan could follow of a text, path or URI, `[:unknown]` for
   another reference it could not follow, `nil` for a number or an array.
   `occurrence` counts the calls of the same method before this one in the
-  method (from 0), as in `ClassFile.call_site/0`.
+  method (from 0), as in `ClassFile.call_site/0`. `receiver` is the value
+  of the object an instance method is called on, such as the `File` of
+  `file.delete()`, read like an argument; `nil` for a static method or a
+  constructor.
   """
   @type site :: %{
           call: member(),
           occurrence: non_neg_integer(),
-          arguments: [value() | nil]
+          arguments: [value() | nil],
+          receiver: value() | nil
         }
 
   @typedoc """
@@ -233,7 +237,7 @@ defmodule SdmJavaArchive.Addresses do
 
   ## Calls
 
-  defp record(state, {class, name, _} = member, _receiver, args) do
+  defp record(state, {class, name, _} = member, receiver, args) do
     n = Map.get(state.seen, member, 0)
     state = %{state | seen: Map.put(state.seen, member, n + 1)}
 
@@ -243,7 +247,12 @@ defmodule SdmJavaArchive.Addresses do
       arguments =
         args |> Enum.zip(types) |> Enum.map(fn {arg, type} -> argument(state, arg, type) end)
 
-      site = %{call: member, occurrence: n, arguments: arguments}
+      on =
+        if receiver == nil or name == "<init>",
+          do: nil,
+          else: argument(state, receiver, "java.lang.Object")
+
+      site = %{call: member, occurrence: n, arguments: arguments, receiver: on}
       %{state | sites: [site | state.sites]}
     else
       state

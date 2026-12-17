@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the analyzer `java_io` (`sdm_java_io`), which finds the
+  files and folders that Java code reads and writes.
+
 - `LICENSES/` in the release: the license texts of everything it bundles and
   `DEPENDENCIES.md`, every application in the release with version and
   license.

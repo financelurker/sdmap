@@ -108,6 +108,7 @@ defmodule SdmCliTest do
              {"grpc_java", "not_applicable"},
              {"grpc_spring", "not_applicable"},
              {"jar", "ran"},
+             {"java_io", "not_applicable"},
              {"jpa", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
              {"sdm_map", "not_applicable"},
