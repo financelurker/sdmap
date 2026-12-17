@@ -105,7 +105,7 @@ defmodule SdmUml.Layout.Rows do
     rects = Map.new(rects, fn {id, {x, ww, _, r}} -> {id, {x, ww, heights[id], r}} end)
 
     {edge_plans, delegation_plans} =
-      attach(edge_plans, delegation_plans, rects, {w, side_spacing})
+      attach(edge_plans, delegation_plans, rects, {w, side_spacing, track})
 
     drops = drops(edge_plans, delegation_plans)
     edge_plans = Enum.map(edge_plans, &clear_of_drops(&1, drops, rects, track))
@@ -295,7 +295,7 @@ defmodule SdmUml.Layout.Rows do
   # Spreads the lines that meet each side of each box along it, in the
   # order of the x (or, on a left or right side, of the order given) of
   # where they go.
-  defp attach(edge_plans, delegation_plans, rects, {w, spacing}) do
+  defp attach(edge_plans, delegation_plans, rects, {w, spacing, track}) do
     center = fn id ->
       {x, ww, _, _} = rects[id]
       x + div(ww, 2)
@@ -351,8 +351,31 @@ defmodule SdmUml.Layout.Rows do
       |> Enum.with_index()
       |> Enum.map(fn {p, i} -> Map.put(p, :at, at[{:delegation, i, :from}]) end)
 
-    {edge_plans |> Enum.map(&straighten(&1, rects)), delegation_plans}
+    # Straightening moves an end along its side; the ends already there
+    # (with the ends moved before) keep it a track apart from them.
+    sides = ends |> Enum.group_by(&elem(&1, 0), &elem(&1, 2))
+
+    {edge_plans, _} =
+      edge_plans
+      |> Enum.with_index()
+      |> Enum.map_reduce(at, fn {p, i}, at ->
+        clear? = fn box_side, x, own ->
+          sides
+          |> Map.get(box_side, [])
+          |> Enum.all?(&(&1 == own or abs(at[&1] - x) >= track))
+        end
+
+        q = straighten(p, i, rects, clear?)
+        {q, moved(at, p, q, i)}
+      end)
+
+    {edge_plans, delegation_plans}
   end
+
+  defp moved(at, %{pair: _}, _q, _i), do: at
+
+  defp moved(at, _p, q, i),
+    do: at |> Map.put({:edge, i, :from}, q.from_at) |> Map.put({:edge, i, :to}, q.to_at)
 
   # The track of each horizontal segment in its gap, the tracks used in
   # each gap and the room kept above a gap's tracks for ports.
@@ -438,21 +461,29 @@ defmodule SdmUml.Layout.Rows do
 
   # An edge between overlapping boxes of neighbouring rows is one vertical
   # line, at its source's end if that lies over the target, else at its
-  # target's end.
-  defp straighten(%{from_side: s, to_side: t} = p, rects) when s != t do
+  # target's end, where the moved end keeps a track apart from the other
+  # lines on its side (`clear?`); otherwise it runs through the gap.
+  defp straighten(%{from_side: s, to_side: t} = p, i, rects, clear?) when s != t do
     {xa, wa, _, ra} = rects[p.from]
     {xb, wb, _, rb} = rects[p.to]
     over = fn x, bx, bw -> x > bx and x < bx + bw end
 
     cond do
-      abs(ra - rb) != 1 -> p
-      over.(p.from_at, xb, wb) -> Map.merge(p, %{to_at: p.from_at, gap: nil})
-      over.(p.to_at, xa, wa) -> Map.merge(p, %{from_at: p.to_at, gap: nil})
-      true -> p
+      abs(ra - rb) != 1 ->
+        p
+
+      over.(p.from_at, xb, wb) and clear?.({p.to, t}, p.from_at, {:edge, i, :to}) ->
+        Map.merge(p, %{to_at: p.from_at, gap: nil})
+
+      over.(p.to_at, xa, wa) and clear?.({p.from, s}, p.to_at, {:edge, i, :from}) ->
+        Map.merge(p, %{from_at: p.to_at, gap: nil})
+
+      true ->
+        p
     end
   end
 
-  defp straighten(p, _rects), do: p
+  defp straighten(p, _i, _rects, _clear?), do: p
 
   ## Tracks
 

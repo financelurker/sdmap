@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An edge straightened between neighbouring rows no longer moves its end
+  next to another line on the same side of a box (`SdmUml.Layout.Rows`):
+  where that end would come closer than a track to a delegation or edge
+  already there, the other end is tried, else the edge runs through the
+  gap. Found by the random diagram property with seed 10.
+
 - Only the contracts a method offers (`exposes`, `listens`, `handles`)
   make it an entry of its bean. A method that also writes a table, calls
   another service or needs a value (such as a service that uses
