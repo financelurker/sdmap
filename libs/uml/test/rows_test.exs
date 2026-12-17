@@ -19,4 +19,52 @@ defmodule SdmUml.Layout.RowsTest do
     [%{points: [{dx, _} | _], meets: :bottom}] = arranged.delegations
     assert abs(x - dx) >= @opts[:track]
   end
+
+  test "keeps the lines of a gap two tracks from the rows above and below" do
+    rows = [[{"a", 200, 100}, {"x", 200, 100}], [{"y", 200, 100}, {"b", 200, 100}]]
+    arranged = Rows.arrange(rows, [{"a", "b"}], [], @opts)
+
+    [%{points: [_, {_, y}, {_, y}, _]}] = arranged.edges
+    {_, a_top} = arranged.positions["a"]
+    {_, b_top} = arranged.positions["b"]
+    assert y - (a_top + 100) == 2 * @opts[:track]
+    assert b_top - y == 2 * @opts[:track]
+  end
+
+  test "runs a line below the box it leaves, not below a higher box of the row" do
+    rows = [
+      [{"b", 200, 100}, {"e", 200, 100}, {"a", 200, 400}],
+      [{"f", 200, 100}, {"c", 200, 100}]
+    ]
+
+    arranged = Rows.arrange(rows, [{"b", "c"}], [], @opts)
+
+    [%{points: [_, {_, y}, {_, y}, _]}] = arranged.edges
+    {_, top} = arranged.positions["b"]
+    assert y == top + 100 + 2 * @opts[:track]
+    assert y < top + 400
+  end
+
+  test "routes edges that skip a row in lanes on the side nearer their boxes" do
+    rows =
+      for r <- 1..3, do: for(c <- ~w(l m r), do: {c <> Integer.to_string(r), 200, 100})
+
+    arranged = Rows.arrange(rows, [{"l1", "l3"}, {"r1", "r3"}], [], @opts)
+    [left, right] = Enum.map(arranged.edges, fn %{points: [_, _, {x, _} | _]} -> x end)
+
+    {l, _} = arranged.positions["l2"]
+    {r, _} = arranged.positions["r2"]
+    assert l - left == 2 * @opts[:track]
+    assert right - (r + 200) == 2 * @opts[:track]
+  end
+
+  test "keeps lanes on the left while their boxes lie left of the middle" do
+    rows =
+      for r <- 1..3, do: for(c <- ~w(l m r), do: {c <> Integer.to_string(r), 200, 100})
+
+    arranged = Rows.arrange(rows, [{"l1", "l3"}, {"m1", "m3"}], [], @opts)
+    {l, _} = arranged.positions["l2"]
+
+    for %{points: [_, _, {x, _} | _]} <- arranged.edges, do: assert(x < l)
+  end
 end

@@ -3499,7 +3499,7 @@
       var down = cx === p.at[0];
       var isSelected = selected && selected.h === p.h && !has(selected.member);
       var late = !p.bean && (p.secondary || p.inner);
-      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : "") + (p.inner ? " inner" : "") + (p.bean ? " bean" : "") + (late && thin ? " hairline" : ""), "data-h": p.h }, host, p.h + "." + n);
+      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : "") + (p.inner ? " inner" : "") + (p.bean ? " bean" : "") + (late && thin ? " hairline" : ""), "data-h": p.h, "font-size": p.scale ? metrics.font_size * p.scale : null }, host, p.h + "." + n);
       pg.__port = { h: p.h, path: path.concat([p.h]) };
       if (down) {
         el("line", { x1: p.at[0], y1: p.at[1], x2: cx, y2: cy - r, "class": "stub" }, pg);

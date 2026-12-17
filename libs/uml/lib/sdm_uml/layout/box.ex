@@ -249,6 +249,10 @@ defmodule SdmUml.Layout.Port do
   interface and on its right side for a required one, at the height of
   the first contract it leads to; viewers show it with the bean's
   contracts.
+
+  A port of the component grows with its parts: `scale` is the factor
+  its stub, circle and the gaps between ports were multiplied by, and
+  viewers draw its `label`, `note` and `share` that many times as large.
   """
 
   @enforce_keys [:node, :kind, :x, :y, :cx, :cy, :r, :label]
@@ -261,6 +265,7 @@ defmodule SdmUml.Layout.Port do
     :cy,
     :r,
     :label,
+    scale: 1,
     layers: [],
     secondary: false,
     inner: false,
@@ -278,6 +283,7 @@ defmodule SdmUml.Layout.Port do
           cx: integer(),
           cy: integer(),
           r: pos_integer(),
+          scale: pos_integer(),
           label: SdmUml.Layout.Line.t() | nil,
           layers: [String.t()],
           secondary: boolean(),

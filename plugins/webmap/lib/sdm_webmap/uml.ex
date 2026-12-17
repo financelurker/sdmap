@@ -1202,6 +1202,7 @@ defmodule SdmWebmap.Uml do
         |> put_if("note", p.note, p.note && line_json(p.note, ctx.numbers))
         |> put_if("card", p.card, p.card && [p.card.x, p.card.y, p.card.w, p.card.h])
         |> put_if("share", p.share, p.share && line_json(p.share, ctx.numbers))
+        |> put_if("scale", p.scale != 1, p.scale)
       end
     )
   end
