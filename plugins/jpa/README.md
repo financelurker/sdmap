@@ -19,9 +19,24 @@ It applies to an artifact with a class annotated with `@Entity`
 
 | Element or link | From |
 |---|---|
-| `maps` | The entity class → its table (`dataset`, technology `sql`, in the application's namespace like the `flyway` tables) |
-| `dataset` | A table that `flyway` did not find: columns of the mapped fields (`@Column`, `@JoinColumn` of `@ManyToOne`/`@OneToOne`; not static, transient or `@Transient` fields, nor collections), primary key from `@Id`, references to the tables of related entities; attribute `jpa` with its `entities` |
+| `maps` | The entity class → each table its objects are stored in (`dataset`, technology `sql`, in the application's namespace like the `flyway` tables), with `fields` (inherited ones with `declared_in`, embedded ones by path) and, in a hierarchy with a discriminator, `discriminator` |
+| `dataset` | A table that `flyway` did not find: columns of the mapped fields (`@Column`, `@JoinColumn` of `@ManyToOne`/`@OneToOne`; not static, transient or `@Transient` fields, nor collections), primary key from `@Id` or the fields of an `@EmbeddedId`, the discriminator column of a single-table hierarchy, references to the tables of related entities; attribute `jpa` with its `entities` |
 | Layer `jpa`, attribute `jpa` | On the entity class: `entity` (its name) and `table` |
+
+Inherited fields come from super classes of the artifact that are
+entities or `@MappedSuperclass`; `@AttributeOverride(s)` on a class
+renames their columns. The root entity's `@Inheritance` decides the
+tables:
+
+| Strategy | Tables of a class |
+|---|---|
+| `SINGLE_TABLE` (default) | the root's table, with the discriminator column (`@DiscriminatorColumn`, else `DTYPE`) and value (`@DiscriminatorValue`, else the entity name) |
+| `JOINED` | its own table for the fields it declares, joined by the id, and the table of each entity above it |
+| `TABLE_PER_CLASS` | its own table with all fields; an abstract class has none |
+
+An `@Embedded` or `@EmbeddedId` field, or one whose type is an
+`@Embeddable`, stands for the embeddable's fields (`price.amount`), renamed
+by the field's `@AttributeOverride(s)`.
 
 Table names come from `@Table(name, schema)`, else from the entity's name
 (`@Entity(name)`, else the simple class name). Both go through the physical

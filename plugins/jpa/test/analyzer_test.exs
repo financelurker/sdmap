@@ -52,6 +52,18 @@ defmodule SdmJpa.AnalyzerTest do
     c.links |> Enum.filter(&(&1.type == "maps")) |> Enum.map(&{names[&1.from], names[&1.to]})
   end
 
+  # The tables of the order package; the catalog package has its own tests.
+  defp order_tables(c),
+    do:
+      Enum.filter(c.elements, fn e ->
+        Enum.all?(
+          e.attributes["jpa"]["entities"],
+          &String.starts_with?(&1, "org.sdm.shop.order.")
+        )
+      end)
+
+  @catalog ~w(Book CardPayment Gadget Invoice Payment Product StockLevel)
+
   test "matches the golden file for the shop app with the flyway tables" do
     actual = canonical(analyze(with_flyway()))
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
@@ -83,13 +95,16 @@ defmodule SdmJpa.AnalyzerTest do
     input = with_flyway()
     c = analyze(input)
 
-    assert Enum.sort(maps(c, input.elements)) == [
+    assert input.elements
+           |> then(&maps(c, &1))
+           |> Enum.reject(&(elem(&1, 0) in @catalog))
+           |> Enum.sort() == [
              {"CustomerAccount", "customer"},
              {"OrderAudit", "shop.order_audit"},
              {"PurchaseOrder", "shop.orders"}
            ]
 
-    assert [customer] = c.elements
+    assert [customer] = order_tables(c)
     assert customer.type == "dataset"
     assert customer.attributes["jpa"] == %{"entities" => ["org.sdm.shop.order.CustomerAccount"]}
 
@@ -111,7 +126,7 @@ defmodule SdmJpa.AnalyzerTest do
 
   test "creates every table without flyway, with mapped columns only" do
     c = analyze(input())
-    tables = Map.new(c.elements, &{&1.name, &1})
+    tables = Map.new(order_tables(c), &{&1.name, &1})
     assert Map.keys(tables) == ["customer", "shop.order_audit", "shop.orders"]
 
     assert Enum.map(tables["shop.orders"].attributes["sql"]["columns"], & &1["name"]) ==
@@ -139,7 +154,7 @@ defmodule SdmJpa.AnalyzerTest do
   test "the naming strategy comes from the app, then the option, then the platform" do
     standard = %{"naming" => "standard"}
     # The shop app configures snake case, which wins over the option.
-    names = fn c -> c.elements |> Enum.map(& &1.name) |> Enum.sort() end
+    names = fn c -> c |> order_tables() |> Enum.map(& &1.name) |> Enum.sort() end
 
     assert names.(analyze(input(shop(), shop_elements(), standard))) ==
              ["customer", "shop.order_audit", "shop.orders"]
@@ -164,6 +179,104 @@ defmodule SdmJpa.AnalyzerTest do
     assert [%{code: :unknown_naming_strategy} = d] = c.diagnostics
     assert d.location["entry"] == "BOOT-INF/classes/application.properties"
     assert "Customer" in Enum.map(c.elements, & &1.name)
+  end
+
+  # The maps links of a class, by table name, with their attributes.
+  defp maps_of(c, class) do
+    id = Enum.find(shop_elements(), &(&1.key == "org.sdm.shop.catalog." <> class)).id
+    names = Map.new(c.elements, &{&1.id, &1.name})
+    for l <- c.links, l.type == "maps", l.from == id, into: %{}, do: {names[l.to], l.attributes}
+  end
+
+  defp table(c, name), do: Enum.find(c.elements, &(&1.name == name))
+
+  @base "org.sdm.shop.catalog.BaseEntity"
+  @product "org.sdm.shop.catalog.Product"
+
+  test "a single-table hierarchy stores every class in the root's table, with a discriminator" do
+    c = analyze(input())
+
+    assert %{"product" => book} = maps_of(c, "Book")
+    assert book["discriminator"] == %{"column" => "kind", "value" => "BOOK"}
+
+    assert book["fields"] == [
+             %{"field" => "createdAt", "column" => "created_at", "declared_in" => @base},
+             %{"field" => "id", "column" => "id", "declared_in" => @base},
+             %{"field" => "isbn", "column" => "isbn"},
+             %{"field" => "name", "column" => "name", "declared_in" => @product},
+             %{"field" => "price.amount", "column" => "price_amount", "declared_in" => @product},
+             %{"field" => "price.currency", "column" => "currency", "declared_in" => @product}
+           ]
+
+    # Without @DiscriminatorValue, the value is the entity name.
+    assert maps_of(c, "Gadget")["product"]["discriminator"]["value"] == "Gadget"
+    assert maps_of(c, "Product")["product"]["discriminator"]["value"] == "Product"
+
+    product = table(c, "product").attributes
+    columns = Enum.map(product["sql"]["columns"], & &1["name"])
+
+    assert Enum.sort(columns) ==
+             ~w(created_at currency id isbn kind name price_amount warranty_months)
+
+    assert product["sql"]["primary_key"] == ["id"]
+
+    assert product["jpa"]["entities"] ==
+             Enum.map(~w(Book Gadget Product), &("org.sdm.shop.catalog." <> &1))
+  end
+
+  test "a joined hierarchy maps a subclass to its own table and to the root's" do
+    c = analyze(input())
+
+    assert %{"card_payment" => own, "payment" => root} = maps_of(c, "CardPayment")
+
+    assert own["fields"] == [
+             %{"field" => "cardLast4", "column" => "card_last4"},
+             %{"field" => "id", "column" => "id", "declared_in" => @base}
+           ]
+
+    # The root renames a column of its mapped super class with @AttributeOverride.
+    assert %{"field" => "createdAt", "column" => "paid_at", "declared_in" => @base} in root[
+             "fields"
+           ]
+
+    refute Map.has_key?(root, "discriminator")
+
+    assert table(c, "card_payment").attributes["sql"]["references"] == ["payment"]
+    assert table(c, "card_payment").attributes["sql"]["primary_key"] == ["id"]
+  end
+
+  test "a table-per-class hierarchy stores all fields in each concrete class's table" do
+    c = analyze(input())
+
+    assert maps_of(c, "Document") == %{}
+
+    assert maps_of(c, "Invoice")["invoice"]["fields"] == [
+             %{
+               "field" => "id",
+               "column" => "id",
+               "declared_in" => "org.sdm.shop.catalog.Document"
+             },
+             %{"field" => "number", "column" => "number"},
+             %{
+               "field" => "title",
+               "column" => "title",
+               "declared_in" => "org.sdm.shop.catalog.Document"
+             }
+           ]
+
+    refute table(c, "document")
+  end
+
+  test "an embedded id makes the embeddable's columns the primary key" do
+    c = analyze(input())
+
+    assert maps_of(c, "StockLevel")["stock_level"]["fields"] == [
+             %{"field" => "key.productId", "column" => "product_id"},
+             %{"field" => "key.warehouse", "column" => "warehouse"},
+             %{"field" => "quantity", "column" => "quantity"}
+           ]
+
+    assert table(c, "stock_level").attributes["sql"]["primary_key"] == ["product_id", "warehouse"]
   end
 
   test "validates its options" do

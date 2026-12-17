@@ -303,8 +303,18 @@
                       "additionalProperties": false,
                       "properties": {
                         "field": {"type": "string", "minLength": 1},
-                        "column": {"type": "string", "minLength": 1}
+                        "column": {"type": "string", "minLength": 1},
+                        "declared_in": {"type": "string", "minLength": 1}
                       }
+                    }
+                  },
+                  "discriminator": {
+                    "type": "object",
+                    "required": ["column", "value"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "column": {"type": "string", "minLength": 1},
+                      "value": {"type": "string"}
                     }
                   }
                 }
