@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSpec.Pattern.contract_paths/1`: the address patterns that a
+  contract element stands for when contracts are matched (for `file`, the
+  folder with its `file.patterns`; for `http`, the address).
+
 - Matching contracts: a technology may define address patterns, with `{}`
   for a value of the code or a template variable, `*` and `?` for glob
   wildcards and `**` for any number of segments; the technology defines

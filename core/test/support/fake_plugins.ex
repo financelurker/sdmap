@@ -370,3 +370,41 @@ defmodule SdmCore.Test.Broken do
     end
   end
 end
+
+defmodule SdmCore.Test.Files do
+  @moduledoc false
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Element}
+
+  @impl true
+  def type, do: "files"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: []
+  @impl true
+  def validate_options(_), do: :ok
+
+  # Per source, a folder that the source writes and one whose files start
+  # it, mounted under different paths.
+  @impl true
+  def analyze(input) do
+    elements =
+      for s <- input.sources,
+          {type, concept, folder} <- [
+            {"dataset", "data", "/out/#{s.id}/orders/"},
+            {"trigger", "trigger", "/in/orders/"}
+          ] do
+        Element.new(type, s.id, SdmSpec.Contract.key("file", nil, folder),
+          name: folder,
+          layers: [],
+          attributes: %{
+            "contract" => SdmSpec.Contract.attribute(concept, "file", nil, folder),
+            "file" => %{"path" => folder, "patterns" => ["{}.csv"]}
+          }
+        )
+      end
+
+    {:ok, %Contribution{elements: elements}}
+  end
+end

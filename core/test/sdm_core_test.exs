@@ -72,6 +72,39 @@ defmodule SdmCoreTest do
     assert unknown.location["pointer"] == "/views/0/abstractions"
   end
 
+  test "the build joins contracts whose address patterns overlap by matches links", %{
+    tmp_dir: dir
+  } do
+    config = write_config(dir, %{"analyzers" => [%{"type" => "fake"}, %{"type" => "files"}]})
+    plugins = plugins() ++ [SdmCore.Test.Files]
+    {:ok, _} = SdmCore.acquire(config, plugins, now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins)
+    keys = Map.new(report.map["elements"], &{&1["id"], &1["key"]})
+
+    matches =
+      for l <- report.map["links"], l["type"] == "matches" do
+        assert l["from"] < l["to"]
+        {Enum.sort([keys[l["from"]], keys[l["to"]]]), l["attributes"]}
+      end
+
+    # Each written folder meets the trigger folder of both sources by its
+    # end (one trigger per source, same contract id: they meet each other
+    # by id, not by matches), and so do the two written folders.
+    suffix = %{"basis" => "suffix", "heuristic" => true}
+
+    assert Enum.sort(matches) ==
+             Enum.sort([
+               {["file - /out/a/orders/", "file - /out/b/orders/"], suffix},
+               {["file - /in/orders/", "file - /out/a/orders/"], suffix},
+               {["file - /in/orders/", "file - /out/a/orders/"], suffix},
+               {["file - /in/orders/", "file - /out/b/orders/"], suffix},
+               {["file - /in/orders/", "file - /out/b/orders/"], suffix}
+             ])
+
+    assert {:ok, again} = SdmCore.build(config, plugins)
+    assert again.map == report.map
+  end
+
   test "building twice gives byte-identical outputs, and so does a re-acquire at another time", %{
     tmp_dir: dir
   } do

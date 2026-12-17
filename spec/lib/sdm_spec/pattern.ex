@@ -125,6 +125,43 @@ defmodule SdmSpec.Pattern do
     end
   end
 
+  @doc """
+  The address patterns that a contract stands for, for matching, from its
+  element `attributes` (with the `contract` attribute): for `file`, the
+  paths of `file_paths/2` with the folder's `file.patterns`; for `http`,
+  its address. A contract of a technology without patterns, or without a
+  `contract` attribute, stands for none.
+
+      iex> SdmSpec.Pattern.contract_paths(%{
+      ...>   "contract" => %{"technology" => "file", "address" => "/out/orders/"},
+      ...>   "file" => %{"patterns" => ["{}.csv"]}
+      ...> })
+      ["/out/orders/{}.csv"]
+      iex> SdmSpec.Pattern.contract_paths(%{"contract" => %{"technology" => "http", "address" => "GET /a/{}"}})
+      ["GET /a/{}"]
+      iex> SdmSpec.Pattern.contract_paths(%{"contract" => %{"technology" => "kafka", "address" => "orders"}})
+      []
+  """
+  @spec contract_paths(map()) :: [String.t()]
+  def contract_paths(
+        %{"contract" => %{"technology" => "file", "address" => address}} = attributes
+      )
+      when is_binary(address) do
+    patterns =
+      case attributes do
+        %{"file" => %{"patterns" => list}} when is_list(list) -> list
+        _ -> []
+      end
+
+    file_paths(address, patterns)
+  end
+
+  def contract_paths(%{"contract" => %{"technology" => "http", "address" => address}})
+      when is_binary(address),
+      do: [address]
+
+  def contract_paths(attributes) when is_map(attributes), do: []
+
   ## Overlap
 
   @doc """

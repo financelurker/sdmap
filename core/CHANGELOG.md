@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Matches`: after the analyzers, the build joins contracts whose
+  address patterns overlap (the technologies `file` and `http`, by
+  `SdmSpec.Pattern`) with `matches` links, as the specification's
+  "Matching contracts" defines them.
+
 - Outputs get the map's inferencers (`SdmSdk.Output.Input.inferencers`),
   `nil` if the configuration lists none.
 
@@ -84,6 +89,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the index holds the whole map.
 
 ### Changed
+
+- `SdmCore.Query.chain/4` follows the specification's chain rules for
+  patterns: from a contract also to the contracts that a `matches` link
+  joins with it, and from `data` that code writes on to the code that
+  handles a `trigger` of the same address or joined by `matches`, instead
+  of ending there (`SdmCore.Query.Reach`). The abstract chain does the
+  same.
 
 - Queries follow `implements` links like `overrides` links: a dispatched
   call leads to the methods that implement the called method, too.

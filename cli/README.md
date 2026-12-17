@@ -154,9 +154,12 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   first, up to `--depth` steps (1 to 20, default 8): the calls of code (in
   the order of the code), the contracts it uses (`requests`, `publishes`,
   `writes`, `requires`), and from a contract the code that offers a
-  contract with the same contract id (`exposes`, `listens`, `handles`), in
-  any source of the map. A stored `data` or `configuration` contract ends
-  the chain. Each element is followed once; a later step to it is marked
+  contract with the same contract id, or one that a `matches` link joins
+  with it (`exposes`, `listens`, `handles`), in any source of the map. A
+  `configuration` contract ends the chain, and so does stored `data`,
+  unless a `trigger` stands for data arriving there (such as files in a
+  folder that one system writes and another one is started by): then the
+  chain goes on to the code that handles it. Each element is followed once; a later step to it is marked
   `(shown above)`. Text output indents each step by its depth.
 
   In a view with abstractions (the default `augmented`), the chain goes

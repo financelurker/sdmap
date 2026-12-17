@@ -20,7 +20,7 @@ defmodule SdmCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmCore.Query.{Abstract, Index, Scan}
+  alias SdmCore.Query.{Abstract, Index, Reach, Scan}
   alias SdmSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -244,9 +244,11 @@ defmodule SdmCore.Query do
   one, directly or further down (following `overrides` and `implements`
   links backwards, by key), and
   then the contracts it realizes with role `out` (by link type and key); from a contract, the code that
-  realizes a contract with the same contract id with role `in`, in this
-  map (by link type and key). A `data` or `configuration` contract ends
-  the chain. Each element is expanded once; a later step to it is marked
+  realizes a contract with the same contract id, or one that a `matches`
+  link joins with it, with role `in`, in this map (by link type and key).
+  A `configuration` contract ends the chain; so does a `data` contract,
+  unless a `trigger` stands for data arriving there, and then the chain
+  goes on to the code that handles it (`SdmCore.Query.Reach`). Each element is expanded once; a later step to it is marked
   `seen`. Steps deeper than `depth` (default 8) are left out.
 
   With the option `abstract`, a function that gives the element showing an
@@ -277,7 +279,8 @@ defmodule SdmCore.Query do
               element: &Index.element(index, &1),
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
-              reads: &reads(&1, index)
+              reads: &reads(&1, index),
+              ends?: &Reach.ends?(&1, reach(index))
             }
 
             Abstract.chain(start, access, max)
@@ -304,7 +307,9 @@ defmodule SdmCore.Query do
   defp expand(element, depth, max, index, expanded) do
     next(element, index)
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
-      ends = SdmSpec.Contract.concept(target.type) in ["data", "configuration"]
+      ends =
+        SdmSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(index))
+
       seen = MapSet.member?(expanded, target.id)
 
       step = %{
@@ -337,7 +342,9 @@ defmodule SdmCore.Query do
           step <- [{l, Index.element(index, l.to), false} | dispatched(l, index)],
           do: step
     else
-      for c <- Index.contracts(index, Index.contract_id(element)),
+      {_ends, contracts} = Reach.from(element, reach(index))
+
+      for c <- contracts,
           l <- Index.links(index, :offered, c.id),
           m = Index.element(index, l.from),
           SdmSpec.Contract.concept(m.type) == nil do
@@ -346,6 +353,20 @@ defmodule SdmCore.Query do
       |> Enum.uniq_by(fn {l, m, _} -> {l.type, m.id} end)
       |> Enum.sort_by(fn {l, m, _} -> {l.type, m.key, m.id} end)
     end
+  end
+
+  # How `SdmCore.Query.Reach` reads the index.
+  defp reach(index) do
+    %{
+      same: &Index.contracts(index, &1),
+      matched: fn contract ->
+        for l <- Index.links(index, :out, contract.id) ++ Index.links(index, :in, contract.id),
+            l.type == "matches",
+            other = Index.element(index, if(l.from == contract.id, do: l.to, else: l.from)),
+            other != nil,
+            do: other
+      end
+    }
   end
 
   # The methods a call marked `dispatch: true` may reach instead of the one

@@ -10,7 +10,7 @@ defmodule SdmCore.Query.Scan do
   checks it.
   """
 
-  alias SdmCore.Query.Abstract
+  alias SdmCore.Query.{Abstract, Reach}
   alias SdmSdk.{Element, Link}
 
   # Realization links lead from the code to the contract it realizes.
@@ -238,7 +238,8 @@ defmodule SdmCore.Query.Scan do
               element: &graph.by_id[&1],
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
-              reads: &Map.get(graph.reads, &1.id, [])
+              reads: &Map.get(graph.reads, &1.id, []),
+              ends?: &Reach.ends?(&1, reach(graph))
             }
 
             Abstract.chain(start, access, max)
@@ -283,7 +284,20 @@ defmodule SdmCore.Query.Scan do
         present
         |> Enum.filter(&(&1.type in ["overrides", "implements"]))
         |> Enum.group_by(& &1.to, & &1.from),
-      contracts: contracts
+      contracts: contracts,
+      matched:
+        present
+        |> Enum.filter(&(&1.type == "matches"))
+        |> Enum.flat_map(&[{&1.from, &1.to}, {&1.to, &1.from}])
+        |> Enum.group_by(&elem(&1, 0), &by_id[elem(&1, 1)])
+    }
+  end
+
+  # How `SdmCore.Query.Reach` reads the graph.
+  defp reach(graph) do
+    %{
+      same: &Map.get(graph.contracts, &1, []),
+      matched: &Map.get(graph.matched, &1.id, [])
     }
   end
 
@@ -302,7 +316,9 @@ defmodule SdmCore.Query.Scan do
   defp expand(element, depth, max, graph, expanded) do
     next(element, graph)
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
-      ends = SdmSpec.Contract.concept(target.type) in ["data", "configuration"]
+      ends =
+        SdmSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(graph))
+
       seen = MapSet.member?(expanded, target.id)
 
       step = %{
@@ -335,7 +351,9 @@ defmodule SdmCore.Query.Scan do
           step <- [{l, graph.by_id[l.to], false} | dispatched(l, graph)],
           do: step
     else
-      for c <- Map.get(graph.contracts, contract_id(element), []),
+      {_ends, contracts} = Reach.from(element, reach(graph))
+
+      for c <- contracts,
           l <- Map.get(graph.in, c.id, []),
           m = graph.by_id[l.from],
           SdmSpec.Contract.concept(m.type) == nil do

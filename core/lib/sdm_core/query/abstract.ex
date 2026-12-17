@@ -25,12 +25,15 @@ defmodule SdmCore.Query.Abstract do
   Reading a stored contract is a use too, though the plain chain does not
   follow `reads` (its role is `in`), so that a reader sees what a method
   takes in as well as what it gives out. A stored contract (`data`,
-  `configuration`) ends the chain; a contract
+  `configuration`) ends the chain, unless code writes it and a trigger
+  stands for data arriving there (`ends?` says whether one does): then the
+  chain goes on to the code that handles the trigger. A contract
   that no method of the map offers ends it with `end: "no_provider"`.
 
   The functions passed in give the map: `next` the next steps of an
   element as the plain chain follows them, `reads` the `reads` links of a
-  method with the contracts they lead to, `element` an element by id, and
+  method with the contracts they lead to, `ends?` whether the chain ends
+  at a contract (`SdmCore.Query.Reach.ends?/2`), `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
   methods of its class), and `label` the text that names a method in
   `after` and `calls` (its name, or for example its signature). Everything is sorted by the order of the code,
@@ -51,7 +54,8 @@ defmodule SdmCore.Query.Abstract do
           element: (String.t() -> Element.t() | nil),
           owner: (String.t() -> Element.t() | nil),
           label: (Element.t() -> String.t()),
-          reads: (Element.t() -> [{Link.t(), Element.t()}])
+          reads: (Element.t() -> [{Link.t(), Element.t()}]),
+          ends?: (Element.t() -> boolean())
         }
 
   @doc """
@@ -101,7 +105,7 @@ defmodule SdmCore.Query.Abstract do
     |> Enum.reduce({[], expanded}, fn use, {acc, expanded} ->
       contract = use.contract
       seen = MapSet.member?(expanded, contract.id)
-      data = SdmSpec.Contract.concept(contract.type) in ["data", "configuration"]
+      data = stops?(use, contract, access)
       ends = ending(use, seen, data, access)
 
       step =
@@ -123,6 +127,16 @@ defmodule SdmCore.Query.Abstract do
       end
     end)
     |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded, calls} end)
+  end
+
+  # A stored contract ends the chain, unless code writes it and a trigger
+  # stands for data arriving there (`SdmCore.Query.Reach`).
+  defp stops?(use, contract, access) do
+    case SdmSpec.Contract.concept(contract.type) do
+      "configuration" -> true
+      "data" -> use.link.type != "writes" or access.ends?.(contract)
+      _ -> false
+    end
   end
 
   # How the chain ends at a use: at stored data, or at a request or
