@@ -458,7 +458,7 @@ defmodule SdmUml.Layout do
         else:
           {edges
            |> Enum.zip(arranged.paths)
-           |> Enum.map(fn {%Edge{} = e, p} -> path(e, p) end), []}
+           |> Enum.map(fn {%Edge{} = e, p} -> with_event_card(e, path(e, p)) end), []}
 
     # Labels may reach past the boxes: widen the diagram to hold them.
     labels = for %Path{label: %Line{} = l} <- paths, do: l
@@ -610,9 +610,10 @@ defmodule SdmUml.Layout do
     {%{x: x, y: y0, w: @region_w, h: bottom - y0, title: title, items: items}, bottom - top}
   end
 
-  # The height of a contract's slot in a region: a message has a line for
-  # its name and one for each field below a separator.
-  defp slot(%{shape: "message", fields: [_ | _] = fields}),
+  # The height of a contract's slot in a region: a message, or an event
+  # whose class the map knows, has a line for its name and one for each
+  # field below a separator.
+  defp slot(%{fields: [_ | _] = fields}),
     do: @region_slot + length(fields) * @line_height + @pad
 
   defp slot(_use), do: @region_slot
@@ -1050,6 +1051,12 @@ defmodule SdmUml.Layout do
       if single, do: %{path | card: event_card(e, path)}, else: path
     end)
   end
+
+  # A line between boxes for one event carries the event's class.
+  defp with_event_card(%Edge{kind: :event, labels: [_]} = e, %Path{} = p),
+    do: %{p | card: event_card(e, p)}
+
+  defp with_event_card(_e, p), do: p
 
   # The class of the event a line stands for (its data structure), as a
   # box beside the line's longest segment, drawn smaller by `scale` so
@@ -1583,9 +1590,9 @@ defmodule SdmUml.Layout do
     end
   end
 
-  # Where a line meets a contract in a region: a message with fields at
-  # its name, any other in its middle.
-  defp contract_middle(%{shape: "message", fields: [_ | _]}), do: div(3 * @line_height, 4)
+  # Where a line meets a contract in a region: one with fields at its
+  # name, any other in its middle.
+  defp contract_middle(%{fields: [_ | _]}), do: div(3 * @line_height, 4)
   defp contract_middle(item), do: div(item.h, 2)
 
   # Whether no segment of a line of horizontal and vertical segments runs

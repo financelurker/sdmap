@@ -709,7 +709,7 @@
     // The cards of the events of lines (see drawEventCard) are boxes of
     // the diagram that only their lines draw.
     var eventCards = {}, shownCards = [];
-    d.data.paths.forEach(function (p) { if (p[7] && p[10]) eventCards[p[10][5]] = true; });
+    d.data.paths.forEach(function (p) { if (p[10]) eventCards[p[10][5]] = true; });
     if (id.edges !== "none") {
       var thin = id.edges === "hairline";
       var meets = comp && thin ? partBorders(d.data.boxes) : null;
@@ -738,7 +738,9 @@
         if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) {
           drawnEdges++;
           drawPath(p, n, ig, id.readable, ox2, oy2, innerS, view);
-          if (p[7] && p[10] && p[8] === 1) shownCards.push(p[10]);
+          // A line for one event shows the event's class (a line between
+          // parts only once it stands for one event).
+          if (p[10] && (!p[7] || p[8] === 1)) shownCards.push(p[10]);
         }
       });
     }
@@ -1450,9 +1452,14 @@
     // A click selects the contract, a double click goes to it.
     cg.__pick = pickOf(null, c[4], "jump");
     // The same shape as the contract has in an activity (see D.shape).
-    var bh = h - lh, top = y, fields = c[7] === "message" ? c[13] || [] : [];
-    var sh = D.shape(c[7], x, top, w, bh, fields.length ? 1.5 * lh : null);
+    var bh = h - lh, top = y, fields = c[13] || [];
+    // A message is an envelope around its fields; any other contract with
+    // fields (an event and its class) has its shape around its name and
+    // the fields in a box below it.
+    var message = c[7] === "message";
+    var sh = D.shape(c[7], x, top, w, message || !fields.length ? bh : 1.5 * lh, fields.length ? 1.5 * lh : null);
     el("path", { d: sh.d, "class": "contract-shape" }, cg);
+    if (fields.length && !message) el("path", { d: D.rectPath(x, top + 1.5 * lh, w, bh - 1.5 * lh), "class": "contract-shape" }, cg);
     var nx = sh.name[0], ny = sh.name[1] + lh / 4;
     // A message: its name, a separator and a line per field.
     if (fields.length) el("line", { x1: x, y1: top + 1.5 * lh, x2: x + w, y2: top + 1.5 * lh, "class": "contract-shape" }, cg);

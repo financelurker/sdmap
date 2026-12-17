@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Events that are published or listened to no longer have boxes of
+  their own in the package **Events**.
 - What the UML view shows at which zoom level is decided in one place,
   `assets/uml-lod.js`, from one table of thresholds; the lines, texts,
   ports and shapes are drawn by one renderer each, in
@@ -24,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A line for one event shows the event's class beside it, small, so
+  that its fields read once one zooms in on the line; the event beside a
+  bean shows them under its name.
 - Events between the parts of a component are lines with a socket where
   they are emitted and a ball where they are consumed, drawn like the
   parts' other ports and with arrowheads of the same size. From afar all

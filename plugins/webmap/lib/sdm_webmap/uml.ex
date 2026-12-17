@@ -1241,7 +1241,8 @@ defmodule SdmWebmap.Uml do
   # A line between parts with zoom levels has a 0 there, then its levels
   # `[first, last]`, 1 if it is `single`, and its `split` if it has one;
   # a line with the card of its event then has that card (see
-  # `card_json/2`).
+  # `card_json/2`). Any other line with a card has a 2, three nulls and
+  # the card.
   defp path_json(%Path{} = p, hashes) do
     [
       hashes[p.from],
@@ -1250,23 +1251,20 @@ defmodule SdmWebmap.Uml do
       if(p.heuristic, do: 1, else: 0),
       Enum.flat_map(p.points, &Tuple.to_list/1),
       p.label && line_json(p.label, %{})
-    ] ++
-      cond do
-        p.levels ->
-          [0, Tuple.to_list(p.levels), if(p.single, do: 1, else: 0)] ++
-            cond do
-              p.card -> [p.split && Tuple.to_list(p.split)]
-              p.split -> [Tuple.to_list(p.split)]
-              true -> []
-            end
-
-        p.secondary ->
-          [1]
-
-        true ->
-          []
-      end
+    ] ++ path_tail(p)
   end
+
+  defp path_tail(%Path{levels: {_, _} = levels} = p) do
+    split = p.split && Tuple.to_list(p.split)
+
+    [0, Tuple.to_list(levels), if(p.single, do: 1, else: 0)] ++
+      if(p.card || split, do: [split], else: [])
+  end
+
+  defp path_tail(%Path{secondary: true}), do: [1]
+  # Any other line with the card of its event.
+  defp path_tail(%Path{card: %{}}), do: [2, nil, nil, nil]
+  defp path_tail(_path), do: []
 
   # The card of a line's event: [x, y, w, h, scale, its place in the
   # diagram's "boxes"].

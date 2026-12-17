@@ -379,6 +379,11 @@ defmodule SdmUml.BuildTest do
       audit_cls = class(pkg, "Audit")
       on_placed = method(audit_cls, "onPlaced")
 
+      placed_cls =
+        class(pkg, "OrderPlaced",
+          attributes: %{"fields" => [%{"name" => "orderId", "type" => "long"}]}
+        )
+
       channel = fn technology, namespace, address, member ->
         element("channel", technology <> " " <> namespace <> " " <> address,
           name: technology <> " " <> address,
@@ -419,7 +424,10 @@ defmodule SdmUml.BuildTest do
         Link.new("listens", on_placed.id, placed.id)
       ]
 
-      elements = [a, pkg, cls, m, audit_cls, on_placed, placed, nested, local, prod, audit, mail]
+      elements =
+        [a, pkg, cls, m, audit_cls, on_placed, placed_cls] ++
+          [placed, nested, local, prod, audit, mail]
+
       [root] = Build.build(Enum.reverse(elements), links)
       [root: root, ids: %{local: local.id, prod: prod.id, placed: placed.id}]
     end
@@ -520,8 +528,14 @@ defmodule SdmUml.BuildTest do
       orders = find(pkg, "Orders")
       audit = find(pkg, "Audit")
 
-      assert %Edge{kind: :event, labels: ["OrderPlaced"]} =
+      assert %Edge{kind: :event, labels: ["OrderPlaced"], types: types} =
                Enum.find(pkg.edges, &(&1.from == orders.id and &1.to == audit.id))
+
+      # It names the event's class, its data structure.
+      assert %{"OrderPlaced" => %Node{kind: :class, name: "OrderPlaced", attributes: [field]}} =
+               types
+
+      assert field.name == "orderId"
     end
   end
 
@@ -901,6 +915,40 @@ defmodule SdmUml.BuildTest do
              ] = list_b.uses
 
       assert hd(list_b.uses).element == endpoint.id
+    end
+
+    test "show the fields of the class of an event they publish", ctx do
+      %{owners: owners} = ctx.ids
+      list = Enum.find(ctx.elements, &(&1.name == "list()"))
+      package = Enum.find(ctx.elements, &(&1.type == "package"))
+
+      placed =
+        class(package, "Placed",
+          attributes: %{
+            "fields" => [
+              %{"name" => "id", "type" => "java.util.UUID"},
+              %{"name" => "LOG", "type" => "Logger", "access" => ["static"]}
+            ]
+          }
+        )
+
+      event =
+        element("channel", "spring_event p.Placed",
+          parent: owners.parent,
+          name: "spring_event p.Placed",
+          attributes: %{
+            "contract" => %{"technology" => "spring_event"},
+            "spring_event" => %{"class" => placed.key}
+          }
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [placed, event]
+      links = ctx.links ++ [Link.new("publishes", list.id, event.id)]
+      node = bean_node(elements, links, {elements, links})
+      list_b = Enum.find(node.behaviours, &(&1.name == "list"))
+
+      assert [%SdmUml.Use{shape: "channel", fields: ["id: UUID"]}] =
+               Enum.filter(list_b.uses, &(&1.element == event.id))
     end
 
     test "show a gRPC operation they serve by the messages it carries", ctx do

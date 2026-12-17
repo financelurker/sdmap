@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An edge for events names the class of each event (`types` in
+  `SdmUml.Edge`), and a line for one event carries that class as a
+  `card` (`SdmUml.Layout.Path`): its box beside the line, drawn smaller,
+  so that the event's data structure reads once one zooms in on the
+  line. A bean that publishes or listens to an event lists the fields of
+  its class under it (`fields` in `SdmUml.Use`), as it does for a gRPC
+  message.
 - Events between the parts of a component are lines between them, as
   calls are: all lines between two parts are one line (kind `:bundle`)
   from afar, then one per kind, then one per event (`single`); each path
@@ -36,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The package **Events** holds only the events inside an artifact that
+  nothing publishes or listens to; the others show as lines between
+  their publishers and listeners and as contracts of their beans.
 - The event interfaces of a component are called **Emitted events**
   (was **Events API**) and **Consumed events** (was **Listened
   events**).

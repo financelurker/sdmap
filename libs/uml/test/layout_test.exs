@@ -1446,6 +1446,41 @@ defmodule SdmUml.LayoutTest do
       assert paths |> Enum.map(& &1.split) |> Enum.uniq() |> length() == 1
     end
 
+    test "for one event carry its class beside them, smaller, between the parts", %{
+      edges: edges,
+      component: component
+    } do
+      class = %Node{
+        id: "A-class",
+        kind: :class,
+        name: "A",
+        element: "A-class",
+        attributes: [%Member{name: "orderId", type: "long"}]
+      }
+
+      edges =
+        Enum.map(edges, fn
+          %Edge{labels: ["A", "B"]} = e -> %{e | types: %{"A" => class}}
+          e -> e
+        end)
+
+      %Layout{boxes: [box]} = layout = Layout.layout([component.(edges)])
+      check_layout(layout)
+      at = Map.new(box.children, &{&1.id, &1})
+
+      assert [%Path{card: card} = path] = for(p <- box.paths, p.card, do: p)
+      assert path.single and path.levels == {2, 2}
+      assert card.box.id == "A-class#event:services>components"
+      assert card.scale >= 2
+      assert card.w == ceil(card.box.w / card.scale) and card.h == ceil(card.box.h / card.scale)
+
+      # Above its line, in the gap between the two parts.
+      [{_, y} | _] = path.points
+      assert card.y + card.h < y
+      assert card.x >= at["services"].x + at["services"].w
+      assert card.x + card.w <= at["components"].x
+    end
+
     test "do not depend on the order of the edges", %{edges: edges, component: component} do
       layouts =
         for order <- [edges, Enum.reverse(edges), Enum.sort_by(edges, & &1.labels)] do

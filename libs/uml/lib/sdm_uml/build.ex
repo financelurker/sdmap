@@ -501,6 +501,7 @@ defmodule SdmUml.Build do
       callees: callees(elements, links),
       carries: carried(links, by_id),
       same: same_channels(elements),
+      classes: for(e <- elements, e.type == "class", into: %{}, do: {e.key, e}),
       links: links
     }
   end
@@ -662,12 +663,29 @@ defmodule SdmUml.Build do
 
       case type == "exposes" && Map.get(full.carries, contract.id, []) do
         [_ | _] = messages -> Enum.map(messages, &message_use(&1, use, full))
-        _ -> [use]
+        _ -> [%{use | fields: event_fields(contract, full)}]
       end
     end)
     |> Enum.uniq_by(&{&1.side, &1.element, &1.back})
     |> Enum.sort_by(&{&1.side, &1.name, &1.element, &1.back})
   end
+
+  # The fields of the class of an event (its data structure) as `name:
+  # type`, if the map has the class.
+  defp event_fields(%{type: "channel"} = channel, full) do
+    with %{"class" => class} <- channel.attributes[event_technology(channel)],
+         %{} = c <- full.classes[class] do
+      for f <- Map.get(c.attributes, "fields", []),
+          is_binary(f["name"]),
+          "synthetic" not in Map.get(f, "access", []),
+          "static" not in Map.get(f, "access", []),
+          do: f["name"] <> ": " <> (simple_type(f["generic_type"] || f["type"]) || "?")
+    else
+      _ -> []
+    end
+  end
+
+  defp event_fields(_contract, _full), do: []
 
   # A message that an operation a behaviour serves carries, in place of the
   # operation: its request starts the behaviour, its response goes back.
