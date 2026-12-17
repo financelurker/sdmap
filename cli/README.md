@@ -237,6 +237,13 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   results have `"value"`, `"method"`, `"model"`, `"elements"` (in the
   form of the map schema) and `"attributes"` with `"meanings"`. Like
   `similar`, it looks at the whole map and takes no `--view`.
+- `complete WORD`: for the Bash completion (below), the names and keys
+  of the elements in the view that start with `WORD`, ignoring case, each
+  once, sorted, one per line as they are (references with control
+  characters are left out). If there are more than `--limit`, a last line
+  `# N results, showing M; common prefix:` gives, after a tab, the prefix
+  that all of them share. JSON results have `"references"`, `"total"` and
+  `"common"`.
 
 `--view NAME` picks the view of the map a query sees, as in the web map:
 the configuration's `views`, or without them `augmented` (all
@@ -444,6 +451,18 @@ After `--view` it offers the names of the views: `build` and `run` keep
 them in `views.txt` in the cache, so a Tab does not start `sdm`. Before the
 first build, or if the configuration names another `cache` folder, the
 completion asks `sdm query views`.
+
+After `query show`, `links`, `chain`, `impact`, `similar`, `family` and
+`path` (both elements), and after `diagram sequence` and `structure`, a Tab
+completes the element from the map: the names and keys of the elements in
+the view that start with what you typed, ignoring case, as `sdm query
+complete WORD` gives them. With one match it inserts it, quoted for the
+shell (`new\ CleanupJob\(\)`, or inside the quote you opened); with more
+than 50 it completes only as far as they all agree. While the project's
+map server runs, the completion asks it directly and answers at once.
+Without it, `sdm` answers from the cache, which takes a while (the
+function of `shell/sdm.sh` starts a container for each Tab); a hint once
+per shell says to start the map server.
 
 | Exit code | Meaning |
 |---|---|

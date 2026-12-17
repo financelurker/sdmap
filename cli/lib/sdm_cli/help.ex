@@ -109,7 +109,8 @@ defmodule SdmCli.Help do
         "sdm query path FROM TO [options]",
         "sdm query views [options]",
         "sdm query similar ELEMENT [options]",
-        "sdm query family ELEMENT [options]"
+        "sdm query family ELEMENT [options]",
+        "sdm query complete WORD [options]"
       ],
       about: [
         "Answers small questions about the built map, read only from the map cache " <>
@@ -148,7 +149,10 @@ defmodule SdmCli.Help do
               "probability), from the whole map"},
            {"family ELEMENT",
             "The families of structures that hold `ELEMENT`, estimated: their structures and " <>
-              "a matrix of their meanings, the field of each structure in each meaning"}
+              "a matrix of their meanings, the field of each structure in each meaning"},
+           {"complete WORD",
+            "For the Bash completion: the names and keys that start with `WORD`, ignoring " <>
+              "case, as they are; if cut, a last line `#` with, after a tab, their common prefix"}
          ]},
       options: [
         {"--type T",

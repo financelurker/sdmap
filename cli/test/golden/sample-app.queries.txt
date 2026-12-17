@@ -162,3 +162,41 @@ code	layers config, database, java, jobs, libraries, resources, spring, template
 
 $ sdm query views --format json
 {"format":"sdm-query/1","map":"Sample app","query":{"command":"views"},"results":[{"abstractions":["spring"],"layers":["config","database","java","jobs","libraries","resources","spring","templates"],"name":"augmented"},{"abstractions":[],"layers":["config","database","java","jobs","libraries","resources","spring","templates"],"name":"code"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":2,"truncated":false}
+
+$ sdm query complete owner
+Owner
+Owner(long, String, Owner$Status)
+Owner.Status.valueOf(String)
+Owner.Status.values()
+Owner.equals(Object)
+Owner.hashCode()
+Owner.id()
+Owner.name()
+Owner.status()
+Owner.toString()
+OwnerApi
+OwnerApi.archive()
+OwnerApi.list()
+OwnerApi.ping()
+OwnerController
+OwnerController.show(long)
+OwnerRepository
+OwnerRepository.archiveInactive()
+OwnerRepository.findAll()
+OwnerRepository.findById(long)
+OwnerService
+OwnerService.all()
+OwnerService.welcome(long)
+owners
+owners/details
+
+$ sdm query complete org.sdm.sample.owner.o --limit 3
+org.sdm.sample.owner.Owner
+org.sdm.sample.owner.Owner#<init>(JLjava/lang/String;Lorg/sdm/sample/owner/Owner$Status;)V
+org.sdm.sample.owner.Owner#equals(Ljava/lang/Object;)Z
+# 15 results, showing 3; common prefix:	org.sdm.sample.owner.Owner
+
+$ sdm query complete own --view code --format json
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"complete","limit":50,"view":"code","word":"own"},"results":[{"common":"","references":["Owner","Owner(long, String, Owner$Status)","Owner.Status.valueOf(String)","Owner.Status.values()","Owner.equals(Object)","Owner.hashCode()","Owner.id()","Owner.name()","Owner.status()","Owner.toString()","OwnerApi","OwnerApi(OwnerService)","OwnerApi.archive()","OwnerApi.list()","OwnerApi.ping()","OwnerController","OwnerController(OwnerService)","OwnerController.show(long)","OwnerRepository","OwnerRepository()","OwnerRepository.archiveInactive()","OwnerRepository.findAll()","OwnerRepository.findById(long)","OwnerService","OwnerService(OwnerRepository)","OwnerService.all()","OwnerService.welcome(long)","owners","owners/details"],"total":29}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":1,"truncated":false}
+
+$ sdm query complete zzz

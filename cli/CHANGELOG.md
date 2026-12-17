@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Bash completion of elements: after `query show`, `links`, `chain`,
+  `impact`, `similar`, `family` and `path`, and after `diagram sequence`
+  and `structure`, a Tab completes the names and keys of the map that
+  start with the word, ignoring case, quoted for the shell. The project's
+  map server answers at once; without it, `sdm` answers from the cache
+  (slower; the function of `sdm.sh` starts a container for it). A hint once
+  per shell says to start the map server.
+- `sdm query complete WORD [--view NAME] [--limit N]`, for the completion:
+  the names and keys in the view that start with `WORD`, ignoring case,
+  one per line as they are; if cut, a last line `# N results, showing M;
+  common prefix:` with their common prefix after a tab.
+
+### Changed
+
+- `_sdm_served` and `_sdm_cache_dir`, the shell client of the map server,
+  moved from `shell/sdm.sh` to `shell/sdm-completion.sh`, which `sdm.sh`
+  loads, so that the completion of the release can ask the server too.
+
 ### Removed
 
 - The release no longer carries Leaflet's license

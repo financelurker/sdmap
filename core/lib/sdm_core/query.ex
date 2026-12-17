@@ -105,6 +105,42 @@ defmodule SdmCore.Query do
     %{items: Index.elements(index, ids), total: counts |> Tuple.to_list() |> Enum.sum()}
   end
 
+  @typedoc """
+  The references that `complete/3` found: the first `limit` of them, how
+  many there are, and the longest prefix that all of them share.
+  """
+  @type completion :: %{items: [String.t()], total: non_neg_integer(), common: String.t()}
+
+  @doc """
+  The references that start with `word`, ignoring case, for completing a
+  reference on the command line: the names and keys of the elements, each
+  once, sorted by their bytes and cut to `limit`. `common` is the longest
+  prefix that all of them share, even those cut off, so that a shell can
+  complete that far. An empty word, and references with control
+  characters, which a shell cannot complete, give none.
+  """
+  @spec complete(map_data(), String.t(), pos_integer()) :: completion()
+  def complete(elements, word, limit) when is_list(elements),
+    do: Scan.complete(elements, word, limit)
+
+  def complete(%Index{}, "", _limit), do: Scan.completion([], 0)
+
+  def complete(%Index{} = index, word, limit) do
+    needle = String.downcase(word)
+    candidates = Index.candidates(index, needle, [])
+
+    keys = for {_id, key, lk, _ln} <- candidates, String.starts_with?(lk, needle), do: key
+
+    # Names are not in the candidates; only the elements whose name
+    # matches are read.
+    names =
+      index
+      |> Index.elements(for {id, _, _, ln} <- candidates, String.starts_with?(ln, needle), do: id)
+      |> Enum.map(& &1.name)
+
+    Scan.completion(keys ++ names, limit)
+  end
+
   @doc "Resolves a reference to one element."
   @spec resolve(map_data(), String.t()) :: {:ok, Element.t()} | {:error, ref_error()}
   def resolve(elements, ref) when is_list(elements),

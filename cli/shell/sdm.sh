@@ -107,50 +107,8 @@ _sdm_servable() {
   done
 }
 
-# Prints the cache folder of the project whose sdm.json is in folder $1: the
-# "cache" of sdm.json (relative to it), else sdm/cache.
-_sdm_cache_dir() {
-  local cache
-  cache="$(sed -n 's/.*"cache"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1/sdm.json" | head -n 1)"
-  case "$cache" in
-    "") printf '%s\n' "$1/sdm/cache" ;;
-    /*) return 1 ;;
-    *) printf '%s\n' "$1/$cache" ;;
-  esac
-}
-
-# Sends the command line after $1 (the project folder) to the project's map
-# server over 127.0.0.1, with the token of its state file, and prints the
-# answer: standard error line by line, then standard output. Returns the
-# server's exit code, or 125 if there is no server or it leaves the command
-# to the container. See SdmCli.MapServer for the protocol.
-_sdm_served() {
-  local state port="" token="" key value code n line i fd
-  state="$(_sdm_cache_dir "$1")/map-server.state" || return 125
-  [ -r "$state" ] || return 125
-  while IFS='=' read -r key value; do
-    case "$key" in
-      port) port="$value" ;;
-      token) token="$value" ;;
-    esac
-  done <"$state"
-  if [ -z "$port" ] || [ -z "$token" ]; then return 125; fi
-  shift
-  { exec {fd}<>"/dev/tcp/127.0.0.1/$port"; } 2>/dev/null || return 125
-  printf 'SDM1\0%s\0-\0%s\0' "$token" "$#" >&"$fd"
-  if [ "$#" -gt 0 ]; then printf '%s\0' "$@" >&"$fd"; fi
-  if ! IFS= read -r code <&"$fd" || ! IFS= read -r n <&"$fd" || [ "$code" = 125 ]; then
-    exec {fd}>&-
-    return 125
-  fi
-  for ((i = 0; i < n; i++)); do
-    IFS= read -r line <&"$fd"
-    printf '%s\n' "$line" >&2
-  done
-  cat <&"$fd"
-  exec {fd}>&-
-  return "$code"
-}
+# _sdm_cache_dir and _sdm_served, the client of the map server, are in
+# sdm-completion.sh, which completes elements with them.
 
 # sdm map-server start|restart with the container image: runs the map server
 # in a container that stays up (named after the project folder), on the
