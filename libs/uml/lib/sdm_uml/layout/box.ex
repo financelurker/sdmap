@@ -251,6 +251,11 @@ defmodule SdmUml.Layout.Port do
   the first contract it leads to; viewers show it with the bean's
   contracts.
 
+  The ends of a line between two parts (see `SdmUml.Layout`) are inner
+  ports too, marked `line`: a socket where the line starts and a ball
+  where it ends. Their delegations to the beans are for viewers to show
+  only once the beans can be read.
+
   A port of the component grows with its parts: `scale` is the factor
   its stub, circle and the gaps between ports were multiplied by, and
   viewers draw its `label`, `note` and `share` that many times as large.
@@ -271,6 +276,7 @@ defmodule SdmUml.Layout.Port do
     secondary: false,
     inner: false,
     bean: false,
+    line: false,
     note: nil,
     share: nil,
     card: nil
@@ -290,6 +296,7 @@ defmodule SdmUml.Layout.Port do
           secondary: boolean(),
           inner: boolean(),
           bean: boolean(),
+          line: boolean(),
           note: SdmUml.Layout.Line.t() | nil,
           share: SdmUml.Layout.Line.t() | nil,
           card: %{x: integer(), y: integer(), w: pos_integer(), h: pos_integer()} | nil

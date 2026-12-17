@@ -803,7 +803,7 @@
         var geo = partPortGeo(d.data.boxes);
         d.data.paths.forEach(function (p, n) {
           var delegation = p[2] === "delegation";
-          // PROTOTYPE: the events between two parts are one line until
+          // The events between two parts are one line until
           // the lines of each event lie far enough apart to tell them
           // apart (a track of EVENT_SPLIT_PX), then a line each.
           var trackPx = metrics.line_height * 1.46 * innerS * cam.k;
@@ -875,7 +875,7 @@
   function drawFeeds(b, g, thin, glyphs, inset) {
     var fg = el("g", { "class": "feeds" + (thin ? " hairline" : "") }, g, "feeds");
     b.feeds.forEach(function (f, n) {
-      // PROTOTYPE: a line from the end of an event line between parts
+      // A line from the end of an event line between parts
       // shows once the beans can be read; until then the line ends at the
       // part's port.
       if (thin && f[5] === 1) return;
@@ -3758,7 +3758,7 @@
         "marker-end": piece.end && !withPorts ? "url(#" + marker + ")" : null
       }, parent, n + "." + m);
     });
-    // PROTOTYPE: a line per event ends in ports, as the parts' other
+    // A line per event ends in ports, as the parts' other
     // contracts do: a socket where it is emitted, a ball where it is
     // consumed (an assembly connector, so no arrow).
     // Drawn after the parts, on their borders as the parts' own ports are.
@@ -3770,7 +3770,7 @@
     }
   }
 
-  // PROTOTYPE: each end of a line between two parts is a port of its
+  // Each end of a line between two parts is a port of its
   // part, drawn by portGlyph like the part's other ports and as large as
   // they are (partPortGeo): a socket where the line starts, a ball where
   // it ends. The line runs between them.

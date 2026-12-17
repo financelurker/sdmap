@@ -42,7 +42,7 @@ defmodule SdmUml.Build do
     * **File triggers**: the folders whose arriving files start the
       artifact (`trigger` elements of the technology `file`), as members
       of an «interface»; a provided interface of the component, like the
-      Listened events
+      Consumed events
     * **gRPC messages** (and other data types, a package per technology):
       the `data_type` elements as classes, with their kind (`message`,
       `enum`) as stereotype and their fields or values as attributes,
@@ -51,12 +51,12 @@ defmodule SdmUml.Build do
     * **Events**: the `channel` elements inside the artifact (whose
       namespace is the artifact, such as Spring application events), as
       «artifact» nodes with their technology as stereotype
-    * **Events API**: the other channels the artifact publishes (and
+    * **Emitted events**: the other channels the artifact publishes (and
       those it neither publishes nor listens to, under `unused`) as
       members of an «interface», the same channel in several namespaces
       once; a required interface of the component (publishing is something
       the component needs from its environment)
-    * **Listened events**: the other channels the artifact listens to, as
+    * **Consumed events**: the other channels the artifact listens to, as
       members of an «interface» in the compartment `listen`; a provided
       interface of the component (what it receives starts it, as a request
       to its HTTP API does). A channel the artifact both publishes and
@@ -85,7 +85,7 @@ defmodule SdmUml.Build do
   two nodes are merged into one edge. A link inside a single node (such as
   a call between two methods of one class) is not drawn. A link to a
   channel is drawn to the interface that lists it: a `listens` link to
-  Listened events, any other to Events API. A channel inside the artifact
+  Consumed events, any other to Emitted events. A channel inside the artifact
   (such as a Spring application event) also yields an edge of kind
   `:event` from each method that publishes it to each method that listens
   to it, labelled with the channel's name.
@@ -93,8 +93,8 @@ defmodule SdmUml.Build do
   Each interface of a component knows who uses each of its entries
   (`users` in `SdmUml.Node`): the elements of the full map that serve,
   publish, listen on, request, read or write it, or read or require a
-  value, by the way that fits the interface (an Events API is used by
-  what publishes, Listened events by what listens), and for a class also
+  value, by the way that fits the interface (Emitted events are used by
+  what publishes, Consumed events by what listens), and for a class also
   the components that represent it.
 
   Stereotypes come from the class kind (`interface`, `enum`, `record`,
@@ -633,15 +633,15 @@ defmodule SdmUml.Build do
 
   # The contracts a behaviour uses (see `SdmUml.Use`): those of its own
   # realization links, then those of the methods it reaches by calls,
-  # directly or through others (`deep`), except what starts those; each
-  # contract once per side, its own use first; sorted by side, name and id.
+  # directly or through others, except what starts those; a contract
+  # reached through a method of another class is `deep`, one reached
+  # through a method of the same class (such as a private helper) is the
+  # bean's own use. Each contract once per side, the bean's own use first;
+  # sorted by side, name and id.
   defp uses(method, full) do
     own = Map.get(full.uses, method, [])
     reached = reach([method], full.callees, MapSet.new([method])) |> MapSet.delete(method)
 
-    # PROTOTYPE: what a method of the same class uses (such as a private
-    # helper) is the bean's own use; only what another class does for it
-    # is deep.
     class = parent_of(full, method)
 
     reached_uses =
@@ -1296,9 +1296,9 @@ defmodule SdmUml.Build do
   end
 
   # The channels to other systems, as two interfaces of the component: the
-  # required "Events API" with those the artifact publishes to (and, in a
+  # required "Emitted events" with those the artifact publishes to (and, in a
   # compartment of their own, those it uses neither way), and the provided
-  # "Listened events" with those it listens on. A channel used both ways is
+  # "Consumed events" with those it listens on. A channel used both ways is
   # in both. The same channel in several namespaces (such as a topic on a
   # broker per profile) is one entry: which namespace applies where is a
   # matter of a runtime view.
@@ -1398,7 +1398,7 @@ defmodule SdmUml.Build do
   # component: the required "Files" with
   # what it reads or writes, in a compartment per way it uses them, and the
   # provided "File triggers" with the folders whose arriving files start
-  # it. This follows the Database and the Events API: what the component
+  # it. This follows the Database and the Emitted events: what the component
   # needs is a socket, what starts it a ball.
   defp files_apis(base, files, triggers, directions) do
     entries =
@@ -1685,7 +1685,7 @@ defmodule SdmUml.Build do
     Enum.reduce(node.children, acc, &collect_owners(&1, path, &2))
   end
 
-  # For each channel in an interface "Listened events" (see
+  # For each channel in an interface "Consumed events" (see
   # `events_apis/4`): the path of node ids to it.
   defp listened(roots) do
     for root <- roots,

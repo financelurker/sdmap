@@ -105,10 +105,12 @@ defmodule SdmUml.Layout.Rows do
 
     # How each edge and delegation runs, before the tracks are known.
     column = for row <- rows, {{id, _, _}, k} <- Enum.with_index(row), into: %{}, do: {id, k}
+
     edge_plans =
       edges
       |> Enum.with_index()
       |> Enum.map(fn {e, i} -> plan_edge(e, rects, column, lanes[i]) end)
+
     delegation_plans = Enum.map(delegations, &plan_delegation(&1, rects, rows))
 
     # A box is high enough for the delegations that leave its sides to be
@@ -123,11 +125,12 @@ defmodule SdmUml.Layout.Rows do
     drops = drops(edge_plans, delegation_plans)
     edge_plans = Enum.map(edge_plans, &clear_of_drops(&1, drops, rects, track))
 
-    {tracks, used, offset} = route(edge_plans, delegation_plans, w, {track, port_room, edge_port_room})
+    {tracks, used, offset} =
+      route(edge_plans, delegation_plans, w, {track, port_room, edge_port_room})
 
     # A gap keeps @clear tracks free above and below its lines, or the
     # room for the ports where its lines end and half a track more
-    # (PROTOTYPE: above and below alike).
+    # (above and below alike).
     room = fn g -> max(@clear * track, Map.get(offset, g, 0) + div(track, 2)) end
 
     gap_h = fn g ->
@@ -219,7 +222,7 @@ defmodule SdmUml.Layout.Rows do
       |> Enum.reduce({%{}, %{}, margin}, fn {row, r}, {xs, row_of, right} ->
         {xs, x, _} =
           Enum.reduce(row, {xs, margin, nil}, fn {id, w, _h}, {xs, x, prev} ->
-            # PROTOTYPE: neighbours that lines join directly keep the room
+            # Neighbours that lines join directly keep the room
             # those lines ask for.
             x = if prev, do: x + Map.get(pair_gaps, {prev, id}, gap), else: x
             {Map.put(xs, id, {x, w}), x + w, id}
@@ -445,10 +448,14 @@ defmodule SdmUml.Layout.Rows do
     offset =
       for %{gap: g} <- delegation_plans, g != nil, into: %{}, do: {g, port_room}
 
-    # PROTOTYPE: a gap that edges with ports at their ends cross keeps
+    # A gap that edges with ports at their ends cross keeps
     # room for those ports above its tracks too.
     edge_gaps = for p <- edge_plans, g <- [p.gap, Map.get(p, :gap2)], g != nil, uniq: true, do: g
-    offset = Enum.reduce(edge_gaps, offset, fn g, acc -> Map.update(acc, g, edge_port_room, &max(&1, edge_port_room)) end)
+
+    offset =
+      Enum.reduce(edge_gaps, offset, fn g, acc ->
+        Map.update(acc, g, edge_port_room, &max(&1, edge_port_room))
+      end)
 
     {tracks, used, offset}
   end
