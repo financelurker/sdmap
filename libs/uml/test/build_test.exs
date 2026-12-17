@@ -435,10 +435,34 @@ defmodule SdmUml.BuildTest do
       refute Enum.any?(root.children, &(&1.name == "Other"))
     end
 
-    test "to other systems are the required Events API and the provided Listened events",
+    test "inside an artifact without Maven coordinates are those of its source" do
+      a = element("artifact", "a.jar")
+      pkg = element("package", "p", parent: a.id, name: "p")
+      cls = class(pkg, "Orders")
+      m = method(cls, "place")
+
+      # The namespace of a channel inside the artifact is then the
+      # artifact's source.
+      placed =
+        element("channel", "spring_event test p.Placed",
+          name: "spring_event p.Placed",
+          parent: a.id,
+          attributes: %{
+            "contract" => %{"technology" => "spring_event", "namespace" => "test"},
+            "spring_event" => %{"class" => "p.Placed"}
+          }
+        )
+
+      [root] = Build.build([a, pkg, cls, m, placed], [Link.new("publishes", m.id, placed.id)])
+
+      assert names(find(root, "Events").children) == ["Placed"]
+      refute Enum.any?(root.children, &(&1.name == "Emitted events"))
+    end
+
+    test "to other systems are the required Emitted events and the provided Consumed events",
          %{root: root} do
-      api = find(root, "Events API")
-      listened = find(root, "Listened events")
+      api = find(root, "Emitted events")
+      listened = find(root, "Consumed events")
       assert %Node{kind: :interface, port: :required} = api
       assert %Node{kind: :interface, port: :provided} = listened
 
@@ -457,10 +481,10 @@ defmodule SdmUml.BuildTest do
       assert length(Node.section_members(api)) == 3
     end
 
-    test "edges to every namespace of a channel end at its interface, a listener's at Listened events",
+    test "edges to every namespace of a channel end at its interface, a listener's at Consumed events",
          %{root: root} do
-      api = find(root, "Events API")
-      listened = find(root, "Listened events")
+      api = find(root, "Emitted events")
+      listened = find(root, "Consumed events")
       events = find(root, "Events")
       code = find(root, "Code")
       ends = for e <- root.edges, e.from == code.id, do: {e.to, e.labels}
@@ -473,13 +497,13 @@ defmodule SdmUml.BuildTest do
     end
 
     test "each interface knows who uses its entries, by how they use them", %{root: root} do
-      api = find(root, "Events API")
-      listened = find(root, "Listened events")
+      api = find(root, "Emitted events")
+      listened = find(root, "Consumed events")
       m = find(find(find(root, "Code"), "org.sdm.shop"), "Orders").operations |> hd()
       [shown_orders] = for x <- Node.section_members(listened), do: x.element
 
-      # The Events API is used by what publishes to it, Listened events by
-      # what listens on it, also on another namespace of the same channel.
+      # Emitted events are used by what publishes to them, Consumed events
+      # by what listens on them, also on another namespace of the same channel.
       assert api.users |> Map.values() |> Enum.uniq() == [[m.element]]
       assert map_size(api.users) == 2
       assert listened.users == %{shown_orders => [m.element]}
@@ -805,6 +829,9 @@ defmodule SdmUml.BuildTest do
 
     test "list their behaviours with the contracts each uses, also deeper in", ctx do
       %{owners: owners, endpoint: endpoint} = ctx.ids
+      package = Enum.find(ctx.elements, &(&1.type == "package"))
+      mailer = class(package, "Mailer", layers: ["java"])
+      send = method(mailer, "send")
 
       [list, find_m, check] =
         for n <- ["list()", "find()", "check()"], do: Enum.find(ctx.elements, &(&1.name == n))
@@ -823,7 +850,14 @@ defmodule SdmUml.BuildTest do
           attributes: %{"contract" => %{"technology" => "kafka"}}
         )
 
-      elements = (ctx.elements -- [ctx.ids.service]) ++ [table, topic]
+      audit =
+        element("channel", "kafka - audit",
+          parent: owners.parent,
+          name: "audit",
+          attributes: %{"contract" => %{"technology" => "kafka"}}
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [table, topic, audit, mailer, send]
 
       links =
         ctx.links ++
@@ -831,6 +865,8 @@ defmodule SdmUml.BuildTest do
             Link.new("reads", list.id, table.id),
             Link.new("calls", list.id, check.id),
             Link.new("publishes", check.id, topic.id),
+            Link.new("calls", check.id, send.id),
+            Link.new("publishes", send.id, audit.id),
             Link.new("writes", find_m.id, table.id)
           ]
 
@@ -853,7 +889,10 @@ defmodule SdmUml.BuildTest do
                  category: "control",
                  deep: false
                },
-               %SdmUml.Use{name: "events", side: :out, shape: "channel", deep: true},
+               # The private check() of the same class is the bean's own
+               # use, the Mailer that check() calls is another class.
+               %SdmUml.Use{name: "audit", side: :out, shape: "channel", deep: true},
+               %SdmUml.Use{name: "events", side: :out, shape: "channel", deep: false},
                %SdmUml.Use{name: "owners", side: :out, start: false, deep: false}
              ] = list_b.uses
 

@@ -645,6 +645,8 @@
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
     if (room) drawTarget(room.target, [0, 0, room.w, room.h], { h: room.target.h, chain: room.target.chain, path: room.path, unit: 1, at: { x: 0, y: 0 }, view: view });
     else data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
+    // Over all boxes, nested ones too.
+    linePorts.splice(0).forEach(function (draw) { draw(); });
     redrawing = false;
     sweep();
     // An empty layer is not laid out or painted at all.
@@ -798,9 +800,26 @@
       if (childPx >= EDGE_CHILD_PX || comp) {
         var thin = comp ? cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN : childPx < EDGE_CHILD_PX * HAIRLINE_SPAN;
         var meets = comp && thin ? partBorders(d.data.boxes) : null;
+        var geo = partPortGeo(d.data.boxes);
         d.data.paths.forEach(function (p, n) {
           var delegation = p[2] === "delegation";
-          if ((p[6] || delegation) && !secondary) return;
+          // The events between two parts are one line until
+          // the lines of each event lie far enough apart to tell them
+          // apart (a track of EVENT_SPLIT_PX), then a line each.
+          var trackPx = metrics.line_height * 1.46 * innerS * cam.k;
+          var level = !secondary ? 0 : trackPx < EVENT_SPLIT_PX ? 0 : trackPx < 2 * EVENT_SPLIT_PX ? 1 : 2;
+          if (p[7]) {
+            // A corridor splits only once its lines lie SPLIT_GAP_PX apart.
+            var own = level, gapPx = innerS * cam.k;
+            if (p[9] && own >= 2 && p[9][1] * gapPx < SPLIT_GAP_PX) own = 1;
+            if (p[9] && own >= 1 && p[9][0] * gapPx < SPLIT_GAP_PX) own = 0;
+            if (own < p[7][0] || own > p[7][1]) return;
+            p.level = own;
+            // Ports show exactly when the parts' other ports do (see drawPorts).
+            p.portsShown = secondary && !(cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN);
+            p.portGeo = geo;
+          }
+          else if ((p[6] === 1 || delegation) && !secondary) return;
           p.thin = thin && (delegation || !comp);
           // While the parts have no ports, a delegation runs on to the
           // part's border.
@@ -856,6 +875,10 @@
   function drawFeeds(b, g, thin, glyphs, inset) {
     var fg = el("g", { "class": "feeds" + (thin ? " hairline" : "") }, g, "feeds");
     b.feeds.forEach(function (f, n) {
+      // A line from the end of an event line between parts
+      // shows once the beans can be read; until then the line ends at the
+      // part's port.
+      if (thin && f[5] === 1) return;
       var pts = f[3].slice();
       if (glyphs && f[4]) { pts[pts.length - 2] = f[4][0]; pts[pts.length - 1] = f[4][1]; }
       if (inset) pts = toSquareEdges(pts, [[pts[0], pts[1], inset]]);
@@ -3492,6 +3515,27 @@
   // A port has a square where it meets the border, half as wide as its
   // ball. A part's port shows once its delegations are no longer
   // hairlines; a bean's (`bean`) once its contracts show (`beanShown`).
+  var EVENT_SPLIT_PX = 10, SPLIT_GAP_PX = 7;
+  // The ports at the ends of the lines between parts, drawn after the parts.
+  var linePorts = [];
+
+  // A port: a stub from where it meets the border (x, y) out along u to
+  // a ball (provided) or a socket (required) whose centre lies `dist`
+  // from the border, the socket open away from its box; and a square on
+  // the border.
+  function portGlyph(pg, x, y, u, dist, r, kind) {
+    var cx = x + u[0] * dist, cy = y + u[1] * dist;
+    el("line", { x1: x, y1: y, x2: x + u[0] * (dist - r), y2: y + u[1] * (dist - r), "class": "stub" }, pg);
+    if (kind === "provided") el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
+    else {
+      var a0 = Math.atan2(-u[1], -u[0]);
+      var p0 = [cx + r * Math.cos(a0 - Math.PI / 2), cy + r * Math.sin(a0 - Math.PI / 2)];
+      var p1 = [cx + r * Math.cos(a0 + Math.PI / 2), cy + r * Math.sin(a0 + Math.PI / 2)];
+      el("path", { d: "M" + p0[0] + "," + p0[1] + " A" + r + "," + r + " 0 0 1 " + p1[0] + "," + p1[1], "class": "socket" }, pg);
+    }
+    el("rect", { x: x - r / 2, y: y - r / 2, width: r, height: r, "class": "square" }, pg);
+  }
+
   function drawPorts(b, g, path, textShown, secondary, beanShown, cardsShown) {
     var thin = cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN;
     // Ports are placed relative to the box, which has no transform itself.
@@ -3506,23 +3550,11 @@
       var late = !p.bean && (p.secondary || p.inner);
       var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : "") + (p.inner ? " inner" : "") + (p.bean ? " bean" : "") + (late && thin ? " hairline" : ""), "data-h": p.h, "font-size": p.scale ? metrics.font_size * p.scale : null }, host, p.h + "." + n);
       pg.__port = { h: p.h, path: path.concat([p.h]) };
-      if (down) {
-        el("line", { x1: p.at[0], y1: p.at[1], x2: cx, y2: cy - r, "class": "stub" }, pg);
-        if (p.kind === "provided") el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
-        else el("path", { d: "M" + (cx - r) + "," + cy + " A" + r + "," + r + " 0 0 1 " + (cx + r) + "," + cy, "class": "socket" }, pg);
-        el("rect", { x: cx - r, y: p.at[1], width: 2 * r, height: cy + r - p.at[1], "class": "hit" }, pg);
-      } else {
-        if (p.kind === "provided") {
-          el("line", { x1: p.at[0], y1: p.at[1], x2: cx + r, y2: cy, "class": "stub" }, pg);
-          el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
-        } else {
-          el("line", { x1: p.at[0], y1: p.at[1], x2: cx - r, y2: cy, "class": "stub" }, pg);
-          el("path", { d: "M" + cx + "," + (cy - r) + " A" + r + "," + r + " 0 0 0 " + cx + "," + (cy + r), "class": "socket" }, pg);
-        }
-        // A transparent target, so that the thin shapes are easy to hit.
-        el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
-      }
-      el("rect", { x: p.at[0] - r / 2, y: p.at[1] - r / 2, width: r, height: r, "class": "square" }, pg);
+      var dist = Math.sqrt(Math.pow(cx - p.at[0], 2) + Math.pow(cy - p.at[1], 2));
+      portGlyph(pg, p.at[0], p.at[1], unitOf(p.at[0], p.at[1], cx, cy), dist, r, p.kind);
+      // A transparent target, so that the thin shapes are easy to hit.
+      if (down) el("rect", { x: cx - r, y: p.at[1], width: 2 * r, height: cy + r - p.at[1], "class": "hit" }, pg);
+      else el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
       if (textShown && p.label) {
         var l = p.label;
         var t = el("text", { x: l[0], y: l[1], "class": "line label port-label" }, pg);
@@ -3667,7 +3699,8 @@
   // While the text shows as well, a strip in the box's colour covers the
   // top of the box, so the header below does not shine through.
   function tinyLabel(b, g, s, overText) {
-    var unit = s * cam.k, fr = frameOf(b);
+    // Until a bean's regions show, its label may use the bean's whole width.
+    var unit = s * cam.k, fr = metrics.font_size * unit < BEAN_PORT_PX ? b.rect : frameOf(b);
     var wpx = fr[2] * unit, hpx = fr[3] * unit;
     if (wpx < 40 || hpx < LABEL_PX + 6) return;
     var name = nameOf(b);
@@ -3677,8 +3710,11 @@
     var lg = el("g", { "class": "tiny-label" }, g);
     var x0 = fr[0], y0 = fr[1];
     if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: fr[2] - 2 / unit, height: Math.min(LABEL_PX + 6, hpx - 2) / unit, "class": "cover" }, lg);
-    el("rect", { x: x0 + 2 / unit, y: y0 + 2 / unit, width: (name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4) / unit, height: (LABEL_PX + 4) / unit }, lg);
-    var t = el("text", { x: x0 + 4 / unit, y: y0 + (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
+    // Centred, as the name in the box's header is.
+    var lw = name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4;
+    var lx = x0 + (fr[2] - lw / unit) / 2;
+    el("rect", { x: lx, y: y0 + 2 / unit, width: lw / unit, height: (LABEL_PX + 4) / unit }, lg);
+    var t = el("text", { x: lx + 2 / unit, y: y0 + (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
     setText(t, name);
   }
 
@@ -3709,21 +3745,70 @@
     var marker = { generalization: "m-triangle", realization: "m-triangle", dependency: "m-arrow", nesting: "m-nest", delegation: "m-delegation", event: "m-event" }[kind];
     var cls = "edge " + kind + (p[3] ? " heuristic" : "") + (p.thin ? " hairline" : "");
     var rect = [(view.x - ox) / s, (view.y - oy) / s, (view.x + view.w - ox) / s, (view.y + view.h - oy) / s];
-    clipPolyline(p[4], rect).forEach(function (piece, m) {
+    // Every line between parts has its ports from the first split level
+    // on, also one that still stands for several.
+    var withPorts = !!p[7] && p.portsShown && p.portGeo;
+    clipPolyline(withPorts ? betweenPorts(p[4], p.portGeo) : p[4], rect).forEach(function (piece, m) {
       var pts = [];
       for (var i = 0; i < piece.points.length; i += 2) pts.push(piece.points[i] + "," + piece.points[i + 1]);
       el("polyline", {
         points: pts.join(" "),
         "class": cls,
         "stroke-dashoffset": piece.offset > 0 ? piece.offset * s * cam.k : null,
-        "marker-end": piece.end ? "url(#" + marker + ")" : null
+        "marker-end": piece.end && !withPorts ? "url(#" + marker + ")" : null
       }, parent, n + "." + m);
     });
+    // A line per event ends in ports, as the parts' other
+    // contracts do: a socket where it is emitted, a ball where it is
+    // consumed (an assembly connector, so no arrow).
+    // Drawn after the parts, on their borders as the parts' own ports are.
+    if (withPorts) linePorts.push(function () { drawLinePorts(p[4], parent, n, p.portGeo, kind); });
     if (p[5] && labels) {
       var t = el("text", { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") }, parent, n);
       setText(t, p[5][3]);
       if (p[5][5] || p[3]) setText(el("title", {}, t), (p[5][5] || p[5][3]) + (p[3] ? " (heuristic)" : ""));
     }
+  }
+
+  // Each end of a line between two parts is a port of its
+  // part, drawn by portGlyph like the part's other ports and as large as
+  // they are (partPortGeo): a socket where the line starts, a ball where
+  // it ends. The line runs between them.
+  function unitOf(x0, y0, x1, y1) { var dx = x1 - x0, dy = y1 - y0, l = Math.sqrt(dx * dx + dy * dy) || 1; return [dx / l, dy / l]; }
+
+  // The radius of the ports of a component's parts and how far a port's
+  // centre lies from the border.
+  function partPortGeo(boxes) {
+    for (var i = 0; i < boxes.length; i++) {
+      var q = (boxes[i].ports || []).find(function (q) { return q.inner && !q.bean; });
+      if (q) return { r: q.circle[2], dist: Math.sqrt(Math.pow(q.circle[0] - q.at[0], 2) + Math.pow(q.circle[1] - q.at[1], 2)) };
+    }
+    return { r: 16, dist: 64 };
+  }
+
+  // The points of a line between its ports.
+  function betweenPorts(pts, geo) {
+    var q = pts.slice(), n2 = q.length;
+    var u = unitOf(q[0], q[1], q[2], q[3]);
+    q[0] += u[0] * geo.dist; q[1] += u[1] * geo.dist;
+    var v = unitOf(q[n2 - 2], q[n2 - 1], q[n2 - 4], q[n2 - 3]);
+    q[n2 - 2] += v[0] * (geo.dist + geo.r); q[n2 - 1] += v[1] * (geo.dist + geo.r);
+    return q;
+  }
+
+  function drawLinePorts(pts, parent, n, geo, kind) {
+    var n2 = pts.length;
+    // The arrow at the ball, as large as the ports: a marker of fixed
+    // size would be tiny beside ports that grow with the component.
+    var q = betweenPorts(pts, geo), m = q.length;
+    var a = unitOf(q[m - 4], q[m - 3], q[m - 2], q[m - 1]), len = geo.r * 1.4, half = geo.r * 0.55;
+    var tip = [q[m - 2], q[m - 1]], base = [tip[0] - a[0] * len, tip[1] - a[1] * len];
+    var head = "M" + (base[0] - a[1] * half) + "," + (base[1] + a[0] * half) + " L" + tip[0] + "," + tip[1] + " L" + (base[0] + a[1] * half) + "," + (base[1] - a[0] * half);
+    el("path", { d: kind === "dependency" ? head : head + " z", "class": "line-head " + (kind === "event" ? "marker-event" : kind === "dependency" ? "marker-open" : "marker-delegation") }, parent, n + ".head");
+    var u = unitOf(pts[0], pts[1], pts[2], pts[3]);
+    var v = unitOf(pts[n2 - 2], pts[n2 - 1], pts[n2 - 4], pts[n2 - 3]);
+    portGlyph(el("g", { "class": "port required inner" }, parent, n + ".from"), pts[0], pts[1], u, geo.dist, geo.r, "required");
+    portGlyph(el("g", { "class": "port provided inner" }, parent, n + ".to"), pts[n2 - 2], pts[n2 - 1], v, geo.dist, geo.r, "provided");
   }
 
   // ---- Loading diagrams ----

@@ -32,8 +32,8 @@ defmodule SdmUml.Node do
   before its lines wrap.
 
   `sections` are named compartments of an interface (UML), in order, each
-  a title and its members, such as the channels of the Events API that
-  the artifact publishes to and those it listens on; a member can be in
+  a title and its members, such as the channels of the Emitted events
+  that the artifact publishes to and those it uses neither way; a member can be in
   more than one. A node with sections shows them in place of its
   attributes and operations.
 
@@ -205,8 +205,9 @@ defmodule SdmUml.Use do
   the behaviour (`exposes`, `listens`, `handles`), `:out` for everything
   else it uses or brings about (`requests`, `publishes`, `writes`,
   `reads`, `requires`, `provides`). `start` marks what starts it; `deep` a
-  contract that only a method the behaviour calls, directly or through
-  others, uses.
+  contract that only a method of another class uses, which the behaviour
+  calls directly or through others (what a method of the same class uses,
+  such as a private helper, is the behaviour's own).
 
   An operation that a behaviour serves (such as a gRPC method) is shown
   by the messages it carries, if the map knows them: its request, which

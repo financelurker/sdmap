@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Events between the parts of a component are lines between them, as
+  calls are: all lines between two parts are one line (kind `:bundle`)
+  from afar, then one per kind, then one per event (`single`); each path
+  carries the zoom `levels` it is drawn on and the `split` spacing from
+  which its lines lie apart. The lines between two parts share one
+  corridor, side by side, and neighbours keep room between them for the
+  ports at both ends. Each end of a line for one event leads on to the
+  beans of its part that emit or consume the event (feeds marked
+  `line`), so a bean has a socket or ball for an internal event too.
 - A folder that a behaviour reads or writes has the shape `folder` (see
   `SdmUml.Use`), a single file still `file`.
 - Files and folders as interfaces of a component: the files and folders
@@ -27,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The event interfaces of a component are called **Emitted events**
+  (was **Events API**) and **Consumed events** (was **Listened
+  events**).
+- A contract that a behaviour reaches through a method of its own class
+  (such as a private helper) is its own use, no longer `deep`; only what
+  a method of another class uses is `deep`.
+- A part is as wide as the lines that meet it on one zoom level need,
+  not as all lines of every level together, and parts in one row are as
+  high as the lines between them need.
 - The package of the resource files bundled with an artifact is called
   **Resources** (was **Files**). The **Database** no longer lists files
   and the **Jobs** no longer list file triggers; they are in the new
@@ -64,6 +82,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In an artifact without Maven coordinates, a Spring application event
+  is an event inside the artifact (the namespace of such an artifact is
+  its source), and a channel without a namespace (such as a Kafka topic)
+  is one to other systems, in Consumed or Emitted events; before, it
+  counted as inside the artifact.
 - An edge straightened between neighbouring rows no longer moves its end
   next to another line on the same side of a box (`SdmUml.Layout.Rows`):
   where that end would come closer than a track to a delegation or edge

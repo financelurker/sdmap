@@ -1020,7 +1020,8 @@ defmodule SdmWebmap.Uml do
   # [kind, back (1 for a response), element number of the bean or the
   # contract, [x, y, ...]] from the port on, and in a part [x, y] at the
   # end where the line meets the bean's ball or socket once that shows.
-  # Other boxes leave the key out.
+  # A line from the end of a line between parts has that end (or null)
+  # and then a 1. Other boxes leave the key out.
   defp with_feeds(json, [], _ctx), do: json
 
   defp with_feeds(json, feeds, ctx) do
@@ -1033,7 +1034,12 @@ defmodule SdmWebmap.Uml do
           if(f.back, do: 1, else: 0),
           ctx.numbers[f.element],
           Enum.flat_map(f.points, &Tuple.to_list/1)
-        ] ++ if(f.glyph, do: [Tuple.to_list(f.glyph)], else: [])
+        ] ++
+          cond do
+            Map.get(f, :line) -> [f.glyph && Tuple.to_list(f.glyph), 1]
+            f.glyph -> [Tuple.to_list(f.glyph)]
+            true -> []
+          end
       end
     )
   end
@@ -1219,6 +1225,8 @@ defmodule SdmWebmap.Uml do
     ]
 
   # A secondary delegation (see `SdmUml.Layout.Path`) has a 1 at the end.
+  # A line between parts with zoom levels has a 0 there, then its levels
+  # `[first, last]`, 1 if it is `single`, and its `split` if it has one.
   defp path_json(%Path{} = p, hashes) do
     [
       hashes[p.from],
@@ -1227,7 +1235,18 @@ defmodule SdmWebmap.Uml do
       if(p.heuristic, do: 1, else: 0),
       Enum.flat_map(p.points, &Tuple.to_list/1),
       p.label && line_json(p.label, %{})
-    ] ++ if(p.secondary, do: [1], else: [])
+    ] ++
+      cond do
+        p.levels ->
+          [0, Tuple.to_list(p.levels), if(p.single, do: 1, else: 0)] ++
+            if(p.split, do: [Tuple.to_list(p.split)], else: [])
+
+        p.secondary ->
+          [1]
+
+        true ->
+          []
+      end
   end
 
   defp put_if(map, _key, falsy, _value) when falsy in [nil, false], do: map

@@ -143,11 +143,23 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
+  # A bean has ports where a port of its part, or the end of a line
+  # between parts, leads to it.
+  defp check_bean_ports(%Box{} = b) do
+    lines? = Enum.any?(b.feeds, &Map.get(&1, :line, false))
+
+    for c <- b.children,
+        do:
+          assert(
+            b.ports != [] or lines? or c.ports == [],
+            "ports on #{c.id}, which is in no component"
+          )
+  end
+
   defp check_box(%Box{} = b) do
     for v <- [b.x, b.y, b.w, b.h], do: assert(is_integer(v))
 
-    for c <- b.children,
-        do: assert(b.ports != [] or c.ports == [], "ports on #{c.id}, which is in no component")
+    check_bean_ports(b)
 
     for p <- b.ports, do: assert(p.inner == b.ports |> hd() |> Map.get(:inner))
     assert b.w > 0 and b.h > 0
@@ -577,7 +589,7 @@ defmodule SdmUml.LayoutTest do
     node = %Node{
       id: "api",
       kind: :interface,
-      name: "Events API",
+      name: "Emitted events",
       stereotypes: ["interface"],
       sections: [
         {"publish", [%Member{name: "audit", element: "a", stereotypes: ["kafka"]}, orders]},
@@ -589,7 +601,7 @@ defmodule SdmUml.LayoutTest do
 
     assert Enum.map(box.lines, &{&1.style, &1.text}) == [
              {:stereotype, "«interface»"},
-             {:name, "Events API (2)"},
+             {:name, "Emitted events (2)"},
              {:stereotype, "publish"},
              {:member, "«kafka» audit"},
              {:member, "«kafka» orders"},
@@ -1350,6 +1362,165 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
+  describe "the lines between two parts" do
+    # Services emits the events A and B and calls Components, which emits
+    # C back to Services; Web calls Services.
+    setup do
+      part = fn id, row ->
+        %Node{
+          id: id,
+          kind: :package,
+          name: id,
+          row: row,
+          children: [%Node{id: id <> "/c", kind: :class, name: "C"}]
+        }
+      end
+
+      edges = [
+        %Edge{from: "web", to: "services", kind: :dependency, labels: ["call"]},
+        %Edge{from: "services", to: "components", kind: :event, labels: ["A", "B"]},
+        %Edge{from: "components", to: "services", kind: :event, labels: ["C"]},
+        %Edge{from: "services", to: "components", kind: :dependency, labels: ["call"]}
+      ]
+
+      component = fn edges ->
+        %Node{
+          id: "app",
+          kind: :component,
+          name: "app",
+          element: "app",
+          children: [part.("web", :entry), part.("services", :core), part.("components", :core)],
+          edges: edges
+        }
+      end
+
+      %Layout{boxes: [box]} = layout = Layout.layout([component.(edges)])
+      [box: box, layout: layout, edges: edges, component: component]
+    end
+
+    defp between(box, a, b) do
+      for p <- box.paths, Enum.sort([p.from, p.to]) == Enum.sort([a, b]), do: p
+    end
+
+    defp shown_at(paths, level),
+      do: for(%Path{levels: {lo, hi}} = p <- paths, lo <= level, level <= hi, do: p)
+
+    test "are one line from afar, one per kind nearer and one per event nearest", %{
+      box: box,
+      layout: layout
+    } do
+      check_layout(layout)
+      paths = between(box, "services", "components")
+
+      assert paths |> Enum.map(&{&1.from, &1.kind, &1.levels, &1.single}) |> Enum.sort() == [
+               {"components", :bundle, {0, 0}, false},
+               {"components", :event, {1, 2}, true},
+               {"services", :dependency, {1, 2}, false},
+               {"services", :event, {1, 1}, false},
+               {"services", :event, {2, 2}, true},
+               {"services", :event, {2, 2}, true}
+             ]
+
+      [bundle] = for %Path{kind: :bundle} = p <- paths, do: p
+      assert bundle.label.full == "C, call, 2 events"
+
+      # On each level the lines stand for every link between the parts.
+      assert length(shown_at(paths, 0)) == 1
+      assert length(shown_at(paths, 1)) == 3
+      assert length(shown_at(paths, 2)) == 4
+
+      # A line between parts without others between them is drawn on all
+      # levels.
+      assert [%Path{levels: {0, 2}, single: false}] = between(box, "web", "services")
+    end
+
+    test "run side by side in one corridor, a track apart on each level", %{box: box} do
+      paths = between(box, "services", "components")
+
+      for level <- 0..2 do
+        assert close_lines(%{box | paths: shown_at(paths, level)}) == []
+      end
+
+      # Their corridor is one route, and they split where the lines are
+      # at least that far apart.
+      assert paths |> Enum.map(& &1.split) |> Enum.uniq() |> length() == 1
+    end
+
+    test "do not depend on the order of the edges", %{edges: edges, component: component} do
+      layouts =
+        for order <- [edges, Enum.reverse(edges), Enum.sort_by(edges, & &1.labels)] do
+          Layout.layout([component.(order)])
+        end
+
+      assert layouts |> Enum.uniq() |> length() == 1
+    end
+
+    test "end in ports that lead on to the beans with the event's contracts" do
+      use = fn name, side ->
+        %SdmUml.Use{element: name, name: name, side: side, start: side == :in, shape: "channel"}
+      end
+
+      bean = fn id, uses ->
+        %Node{
+          id: id,
+          kind: :class,
+          name: id,
+          element: id,
+          behaviours: [%Member{name: "run", parameters: [], element: id <> "-run", uses: uses}],
+          levels: [
+            %{name: "java", children: [%Node{id: id <> "/c", kind: :class, name: "C"}], edges: []}
+          ]
+        }
+      end
+
+      web = %Node{
+        id: "web",
+        kind: :package,
+        name: "Web",
+        row: :entry,
+        children: [bean.("ctrl", [use.("Placed", :out)])]
+      }
+
+      services = %Node{
+        id: "services",
+        kind: :package,
+        name: "Services",
+        row: :core,
+        children: [bean.("shop", [use.("Placed", :in)]), bean.("other", [use.("x", :in)])]
+      }
+
+      component = %Node{
+        id: "app",
+        kind: :component,
+        name: "app",
+        element: "app",
+        children: [web, services],
+        edges: [%Edge{from: "web", to: "services", kind: :event, labels: ["Placed"]}]
+      }
+
+      %Layout{boxes: [box]} = layout = Layout.layout([component])
+      check_layout(layout)
+      assert [%Path{kind: :event, single: true}] = box.paths
+      parts = Map.new(box.children, &{&1.id, &1})
+
+      # The emitting part leads from its socket to the bean that emits the
+      # event, the consuming part from its ball to the bean that consumes
+      # it; viewers show these lines only once the beans can be read.
+      assert [%{kind: :required, element: "ctrl", line: true} = out] = parts["web"].feeds
+      assert [%{kind: :provided, element: "shop", line: true} = into] = parts["services"].feeds
+
+      # Each starts where the line between the parts ends.
+      [path] = box.paths
+
+      at = fn %Box{inner: i} = part, {x, y} ->
+        {(x - part.x - i.x) * i.scale, (y - part.y - i.y) * i.scale}
+      end
+
+      assert hd(out.points) == at.(parts["web"], hd(path.points))
+      assert hd(into.points) == at.(parts["services"], List.last(path.points))
+    end
+  end
+
   describe "the lines from a part's ports into it" do
     # Web serves GET /a and POST /a; in Services, Shop listens on orders
     # and Repo writes the table orders, which Shop also reaches through
@@ -1424,7 +1595,7 @@ defmodule SdmUml.LayoutTest do
       events = %Node{
         id: "events",
         kind: :interface,
-        name: "Listened events",
+        name: "Consumed events",
         port: :provided,
         contracts: [
           %Member{name: "orders", element: "orders"},
@@ -1542,8 +1713,14 @@ defmodule SdmUml.LayoutTest do
   end
 
   defp check_feed(%Box{inner: inner} = part, feed) do
-    port = Enum.find(part.ports, &(&1.node == feed.node))
-    assert hd(feed.points) == {(port.x - inner.x) * inner.scale, (port.y - inner.y) * inner.scale}
+    # A line from the end of a line between parts starts where that line
+    # ends (see the tests of those lines), any other at the part's port.
+    if not Map.get(feed, :line, false) do
+      port = Enum.find(part.ports, &(&1.node == feed.node))
+
+      assert hd(feed.points) ==
+               {(port.x - inner.x) * inner.scale, (port.y - inner.y) * inner.scale}
+    end
 
     bean = Enum.find(part.children, &(&1.element == feed.element))
     bean_port = Enum.find(bean.ports, &(&1.bean and &1.node == feed.node))

@@ -114,6 +114,7 @@ defmodule SdmUml.Layout.Box do
   the points are in the bean's units and `glyph` is nil.
   """
   @type feed :: %{
+          optional(:line) => boolean(),
           node: String.t(),
           kind: SdmUml.Node.interface_kind(),
           element: SdmSpec.Id.t(),
@@ -250,6 +251,11 @@ defmodule SdmUml.Layout.Port do
   the first contract it leads to; viewers show it with the bean's
   contracts.
 
+  The ends of a line between two parts (see `SdmUml.Layout`) are inner
+  ports too, marked `line`: a socket where the line starts and a ball
+  where it ends. Their delegations to the beans are for viewers to show
+  only once the beans can be read.
+
   A port of the component grows with its parts: `scale` is the factor
   its stub, circle and the gaps between ports were multiplied by, and
   viewers draw its `label`, `note` and `share` that many times as large.
@@ -270,6 +276,7 @@ defmodule SdmUml.Layout.Port do
     secondary: false,
     inner: false,
     bean: false,
+    line: false,
     note: nil,
     share: nil,
     card: nil
@@ -289,6 +296,7 @@ defmodule SdmUml.Layout.Port do
           secondary: boolean(),
           inner: boolean(),
           bean: boolean(),
+          line: boolean(),
           note: SdmUml.Layout.Line.t() | nil,
           share: SdmUml.Layout.Line.t() | nil,
           card: %{x: integer(), y: integer(), w: pos_integer(), h: pos_integer()} | nil
@@ -343,17 +351,42 @@ defmodule SdmUml.Layout.Path do
   runs from the border to the part for a provided interface, from the part
   to the border for a required one, and is `secondary` if its port is
   (see `SdmUml.Layout.Port`).
+
+  Lines between two parts of a component show more the nearer one zooms
+  in: `levels` are the first and last of the zoom levels 0 to 2 a line
+  is drawn on. On level 0 all lines between two parts are one, of kind
+  `:bundle`, labelled with what it stands for ("call, 2 events"); on
+  level 1 there is one line per kind; on level 2 one per event, each
+  `single`, which ends in a socket where the event is emitted and a ball
+  where it is consumed. The lines lie side by side, and `split` is how
+  far apart they lie on levels 1 and 2: viewers split them only where
+  that is far enough to see. A line without `levels` is drawn on every
+  level.
   """
 
   @enforce_keys [:from, :to, :kind, :points]
-  defstruct [:from, :to, :kind, :points, heuristic: false, label: nil, secondary: false]
+  defstruct [
+    :from,
+    :to,
+    :kind,
+    :points,
+    heuristic: false,
+    label: nil,
+    secondary: false,
+    levels: nil,
+    single: false,
+    split: nil
+  ]
 
   @type t :: %__MODULE__{
           from: String.t(),
           to: String.t(),
-          kind: SdmUml.Edge.kind() | :delegation,
+          kind: SdmUml.Edge.kind() | :delegation | :bundle,
           heuristic: boolean(),
           secondary: boolean(),
+          levels: {0..2, 0..2} | nil,
+          single: boolean(),
+          split: {non_neg_integer(), non_neg_integer()} | nil,
           points: [{integer(), integer()}],
           label: SdmUml.Layout.Line.t() | nil
         }
