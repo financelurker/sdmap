@@ -14,7 +14,7 @@ defmodule SdmCli.Query.Impact do
   end gives each one in full, with its method and line. A last line
   starting with `#` sums up the answer.
 
-  The JSON answer holds the same tree: items with a `kind` (`effect`,
+  The JSON answer holds the same tree: items with a `kind` (`start`, `effect`,
   `call`, `handler`, `decision`, `loop`, `must`, `crossing`, `target`,
   `catch`, `cut`), decisions by their number, and the list of
   `conditions`.
@@ -58,10 +58,13 @@ defmodule SdmCli.Query.Impact do
       |> Enum.take(limit)
       |> Enum.flat_map_reduce(st, fn p, st ->
         {lines, st} = path_lines(p.items, "  ", st)
+        from = Map.get(p, :from, result.from)
 
-        if single? or p.handler == nil,
-          do: {lines, st},
-          else: {["  #{p.handler.link.type} #{label.(p.handler.element)}" | indent(lines)], st}
+        cond do
+          single? and from.id == result.from.id -> {lines, st}
+          p.handler == nil -> {["  from #{name(from, st)}" | indent(lines)], st}
+          true -> {["  #{p.handler.link.type} #{label.(p.handler.element)}" | indent(lines)], st}
+        end
       end)
 
     more = more_line(length(result.paths), limit, "  ")
@@ -156,6 +159,17 @@ defmodule SdmCli.Query.Impact do
     {[line | rest], st}
   end
 
+  defp compact_item(%{kind: :loop} = l, prefix, st) do
+    {id, st} = cid(l, st)
+    {inner, st} = compact(l.body, prefix <> "   ", st)
+    {["#{prefix}└─ ↻ #{id} #{loop_text(l)}" | inner], st}
+  end
+
+  defp compact_item(%{kind: :catch} = c, prefix, st) do
+    {inner, st} = compact(c.items, prefix <> "   ", st)
+    {["#{prefix}└─ on exception #{Query.text(c.exception)}" | inner], st}
+  end
+
   # A branch of a decision on a path: where it leaves, or the path on.
   defp compact_row({guard, kind, b}, inner, width, last?, st) do
     branch = inner <> if(last?, do: "└─ ", else: "├─ ") <> pad(Flow.guard_text(guard), width)
@@ -171,17 +185,6 @@ defmodule SdmCli.Query.Impact do
       {:path, {lines, st}} ->
         {[String.trim_trailing(branch) | lines], st}
     end
-  end
-
-  defp compact_item(%{kind: :loop} = l, prefix, st) do
-    {id, st} = cid(l, st)
-    {inner, st} = compact(l.body, prefix <> "   ", st)
-    {["#{prefix}└─ ↻ #{id} #{loop_text(l)}" | inner], st}
-  end
-
-  defp compact_item(%{kind: :catch} = c, prefix, st) do
-    {inner, st} = compact(c.items, prefix <> "   ", st)
-    {["#{prefix}└─ on exception #{Query.text(c.exception)}" | inner], st}
   end
 
   defp guard_order(m, guard) do
@@ -248,6 +251,18 @@ defmodule SdmCli.Query.Impact do
     line = prefix <> effect_line(e, flags, st)
     {rest, st} = receivers_lines(e.receivers, prefix, st)
     {[line | rest], st}
+  end
+
+  defp item_lines(%{kind: :start} = s, _flags, prefix, _more?, st) do
+    items =
+      case {contract?(s.element), s.items} do
+        {true, [%{kind: :handler} = only]} -> only.items
+        _ -> s.items
+      end
+
+    flat = flatten(items, %{possible: false, unknown: false, callee: false})
+    {inner, st} = tree(flat, prefix <> "   ", false, st)
+    {["#{prefix}#{name(s.element, st)}" | inner], st}
   end
 
   defp item_lines(%{kind: :handler} = h, _flags, prefix, _more?, st) do
@@ -572,7 +587,7 @@ defmodule SdmCli.Query.Impact do
   defp effects(items) do
     Enum.flat_map(items, fn
       %{kind: :effect} = e -> [e.element.id | effects(e.receivers)]
-      %{kind: kind} = c when kind in [:call, :handler, :catch] -> effects(c.items)
+      %{kind: kind} = c when kind in [:call, :handler, :catch, :start] -> effects(c.items)
       %{kind: :decision} = d -> Enum.flat_map(d.branches, &effects(&1.items))
       %{kind: :loop} = l -> effects(l.body)
       _ -> []
@@ -585,7 +600,11 @@ defmodule SdmCli.Query.Impact do
   ## Names
 
   defp name(element, st) do
-    if contract?(element), do: contract(element), else: st.label.(element)
+    cond do
+      contract?(element) -> contract(element)
+      element.type == "method" -> st.label.(element)
+      true -> Query.text(element.name)
+    end
   end
 
   @doc "The text of a contract: its technology and address, such as `http POST /orders`."
@@ -627,6 +646,7 @@ defmodule SdmCli.Query.Impact do
 
     %{
       "element" => summary(result.element),
+      "starts" => Enum.map(Map.get(result, :starts, [result.element]), &summary/1),
       "upstream" => up,
       "downstream" => down,
       "conditions" => conditions_json(st),
@@ -652,7 +672,8 @@ defmodule SdmCli.Query.Impact do
   defp path_json(p, st) do
     {items, st} = items_json(p.items, st)
     {handler, st} = if p.handler, do: item_json(p.handler, st), else: {nil, st}
-    {%{"handler" => handler, "items" => items}, st}
+    json = %{"handler" => handler, "items" => items}
+    {if(p[:from], do: Map.put(json, "from", summary(p.from)), else: json), st}
   end
 
   defp items_json(items, st), do: Enum.map_reduce(items, st, &item_json/2)
@@ -681,6 +702,11 @@ defmodule SdmCli.Query.Impact do
        "unknown" => Map.get(c, :unknown, false),
        "items" => items
      }, st}
+  end
+
+  defp item_json(%{kind: :start} = s, st) do
+    {items, st} = items_json(s.items, st)
+    {%{"kind" => "start", "element" => summary(s.element), "items" => items}, st}
   end
 
   defp item_json(%{kind: :decision} = d, st) do

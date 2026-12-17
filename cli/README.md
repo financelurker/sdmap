@@ -193,8 +193,11 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   8) counts the links followed, calls included; a tree cut there says
   `… goes on deeper than --depth`. `--limit` cuts the triggers and the top
   of the tree. It reads the whole map in every view; the view only names
-  the methods. A class or a bean is no start: name one of its methods.
-- `path FROM TO`: what lies between two elements (methods or contracts):
+  the methods. A class or a bean stands for its methods and a data type
+  (such as a gRPC message) for the operations that carry it: the triggers
+  are those of any of them, the effects come per method or operation. A
+  package or an artifact is no start (`[unsupported_start]`).
+- `path FROM TO`: what lies between two elements (as for `impact`):
   the effects on the way, the decisions that `must be` a branch for the
   flow to reach `TO` (`(every pass)` inside a loop), the target (`←
   target`), and under `side exits` the branches that leave the way. If

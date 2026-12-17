@@ -69,7 +69,9 @@ defmodule SdmCore.Query.Impact do
     * `:loop`: as a decision, with `body` (the items that repeat) and
       `stay` (the guards that stay in the loop) instead of branches;
     * `:catch`: `exception`, `items`;
-    * `:cut`: `reason` (`:depth`, `:size` or `:expansions`).
+    * `:cut`: `reason` (`:depth`, `:size` or `:expansions`);
+    * `:start`: `element`, `items`: the tree of one of several starts
+      (`downstream_all/3`).
   """
   @type item :: map()
 
@@ -79,26 +81,46 @@ defmodule SdmCore.Query.Impact do
   `:handler`).
   """
   @spec downstream(Element.t(), access(), pos_integer()) :: [item()]
-  def downstream(start, access, depth) do
-    start |> roots(access, depth, ctx(MapSet.new())) |> elem(0)
+  def downstream(%Element{} = start, access, depth) do
+    start |> roots(access, depth, ctx([])) |> elem(0)
   end
 
   @doc """
-  The entries from which `target` (a method or a contract) can be
-  reached, at most `depth` links away, each with its paths to it:
-  `%{entry: contract, paths: [%{handler: item, items: path}]}`. An entry
-  that is `target` itself comes first, with `self: true` and `called`:
-  whether code of the map requests, sends or writes to it.
+  The downstream trees of several starts, as items of kind `:start`
+  (`element`, `items`), one for each start that sets something off, in
+  their order. They share the bounds of one tree.
   """
-  @spec upstream(Element.t(), access(), pos_integer()) :: [map()]
-  def upstream(target, access, depth) do
-    candidates = backward(target, access, depth)
-    targets = MapSet.new([target.id])
+  @spec downstream_all([Element.t()], access(), pos_integer()) :: [item()]
+  def downstream_all(starts, access, depth) do
+    starts
+    |> Enum.reduce({[], ctx([])}, fn start, {acc, ctx} ->
+      case roots(start, access, depth, ctx) do
+        {[], ctx} -> {acc, ctx}
+        {items, ctx} -> {[%{kind: :start, element: start, items: items, hit: false} | acc], ctx}
+      end
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  @doc """
+  The entries from which `target` (a method or a contract, or a list of
+  them) can be reached, at most `depth` links away, each with its paths to
+  it: `%{entry: contract, paths: [%{handler: item, items: path}]}`. An
+  entry that is a target itself comes first, with `self: true` and
+  `called`: whether code of the map requests, sends or writes to it.
+  """
+  @spec upstream(Element.t() | [Element.t()], access(), pos_integer()) :: [map()]
+  def upstream(%Element{} = target, access, depth), do: upstream([target], access, depth)
+
+  def upstream(starts, access, depth) do
+    candidates = backward(starts, access, depth)
+    targets = MapSet.new(starts, & &1.id)
 
     {found, _ctx} =
       candidates
-      |> Enum.reject(&(&1.id == target.id))
-      |> Enum.reduce({[], ctx(targets)}, fn entry, {acc, ctx} ->
+      |> Enum.reject(&MapSet.member?(targets, &1.id))
+      |> Enum.reduce({[], ctx(Enum.map(starts, & &1.id))}, fn entry, {acc, ctx} ->
         case paths(entry, access, depth, ctx) do
           {[], ctx} -> {acc, ctx}
           {paths, ctx} -> {[%{entry: entry, paths: paths, self: false} | acc], ctx}
@@ -106,9 +128,9 @@ defmodule SdmCore.Query.Impact do
       end)
 
     self =
-      if contract?(target) and access.entry?.(target),
-        do: [%{entry: target, paths: [], self: true, called: access.users.(target) != []}],
-        else: []
+      for t <- Enum.sort_by(starts, &{&1.type, &1.key, &1.id}),
+          contract?(t) and access.entry?.(t),
+          do: %{entry: t, paths: [], self: true, called: access.users.(t) != []}
 
     self ++ Enum.reverse(found)
   end
@@ -119,17 +141,19 @@ defmodule SdmCore.Query.Impact do
   path}]`, one for each receiver of a contract `from`, one for a method.
   A path from an element to itself is just its target.
   """
-  @spec path(Element.t(), Element.t(), access(), pos_integer()) :: [map()]
-  def path(from, to, access, depth) do
-    if from.id == to.id,
-      do: [%{handler: nil, items: [%{kind: :target, element: to, item: nil}]}],
-      else: from |> paths(access, depth, ctx(MapSet.new([to.id]))) |> elem(0)
+  @spec path(Element.t(), Element.t() | [Element.t()], access(), pos_integer()) :: [map()]
+  def path(from, %Element{} = to, access, depth), do: path(from, [to], access, depth)
+
+  def path(from, tos, access, depth) do
+    if Enum.any?(tos, &(&1.id == from.id)),
+      do: [%{handler: nil, items: [%{kind: :target, element: from, item: nil}]}],
+      else: from |> paths(access, depth, ctx(Enum.map(tos, & &1.id))) |> elem(0)
   end
 
   ## Building the tree
 
   defp ctx(targets),
-    do: %{targets: targets, memo: %{}, analyses: %{}, expansions: 0, size: 0}
+    do: %{targets: MapSet.new(targets), memo: %{}, analyses: %{}, expansions: 0, size: 0}
 
   defp roots(start, access, depth, ctx) do
     if contract?(start),
@@ -553,8 +577,8 @@ defmodule SdmCore.Query.Impact do
   # The entries from which the target may be reached: a search backwards
   # over calls (also by dispatch), the contracts the methods offer and
   # the code that uses those, at most `depth` links.
-  defp backward(target, access, depth) do
-    found = walk_back([target], depth, access, MapSet.new([target.id]), [target], 0)
+  defp backward(starts, access, depth) do
+    found = walk_back(starts, depth, access, MapSet.new(starts, & &1.id), starts, 0)
 
     found
     |> Enum.filter(&(contract?(&1) and access.entry?.(&1)))

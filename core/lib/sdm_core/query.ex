@@ -37,8 +37,11 @@ defmodule SdmCore.Query do
   @typedoc "Why a reference names no single element."
   @type ref_error :: {:not_found, String.t()} | {:ambiguous, String.t(), [Element.t()]}
 
-  @typedoc "Why `impact/4` or `path/5` cannot start from an element: it is no method or contract."
-  @type flow_error :: ref_error() | {:not_flow, Element.t()}
+  @typedoc """
+  Why `impact/4` or `path/5` cannot start from an element: it is none of
+  the types they take (see `impact/4`).
+  """
+  @type flow_error :: ref_error() | {:no_start, Element.t()}
 
   @typedoc "One step of `links/4`: how deep, which way, which link, from which element, to which one."
   @type hop :: %{
@@ -396,12 +399,18 @@ defmodule SdmCore.Query do
   end
 
   @doc """
-  What an element (a method or a contract) sets off and what sets it off,
-  as `SdmCore.Query.Impact` describes: `upstream`, the entries from which
-  it can be reached, each with its paths to it; `downstream`, the tree of
-  its effects and the decisions they depend on. Option `depth` (default
-  8): the most links followed, calls included. On a list of elements, the
+  What an element sets off and what sets it off, as
+  `SdmCore.Query.Impact` describes: `upstream`, the entries from which it
+  can be reached, each with its paths to it; `downstream`, the tree of its
+  effects and the decisions they depend on. Option `depth` (default 8):
+  the most links followed, calls included. On a list of elements, the
   query indexes them first, so both give the same result.
+
+  The element is a method or a contract, or stands for several (`starts`):
+  a class for its methods, a component for the methods of the class it
+  `represents`, a data type for the operations that carry it (`carries`
+  links). Then `downstream` holds an item of kind `:start` for each of
+  them, and `upstream` the entries that reach any of them.
   """
   @spec impact(map_data(), [Link.t()], String.t(), keyword()) ::
           {:ok, %{element: Element.t(), upstream: [map()], downstream: [Impact.item()]}}
@@ -410,25 +419,32 @@ defmodule SdmCore.Query do
     do: indexed(elements, links, &impact(&1, [], ref, opts))
 
   def impact(%Index{} = index, _links, ref, opts) do
-    with {:ok, start} <- resolve(index, ref),
-         :ok <- flow_element(start) do
+    with {:ok, element} <- resolve(index, ref),
+         {:ok, starts} <- starts(index, element) do
       access = impact_access(index)
       depth = Keyword.get(opts, :depth, 8)
 
+      downstream =
+        case starts do
+          [^element] -> Impact.downstream(element, access, depth)
+          _ -> Impact.downstream_all(starts, access, depth)
+        end
+
       {:ok,
        %{
-         element: start,
-         upstream: Impact.upstream(start, access, depth),
-         downstream: Impact.downstream(start, access, depth)
+         element: element,
+         starts: starts,
+         upstream: Impact.upstream(starts, access, depth),
+         downstream: downstream
        }}
     end
   end
 
   @doc """
-  The paths from one element to another (each a method or a contract), as
-  `SdmCore.Query.Impact.path/4` describes; `reverse` says, where there is
-  none, whether there is one the other way. Option `depth` as for
-  `impact/4`.
+  The paths from one element to another, as `SdmCore.Query.Impact.path/4`
+  describes, each with the start it begins at (`from`, see `impact/4` for
+  elements that stand for several); `reverse` says, where there is none,
+  whether there is one the other way. Option `depth` as for `impact/4`.
   """
   @spec path(map_data(), [Link.t()], String.t(), String.t(), keyword()) ::
           {:ok, %{from: Element.t(), to: Element.t(), paths: [map()], reverse: boolean()}}
@@ -438,13 +454,13 @@ defmodule SdmCore.Query do
 
   def path(%Index{} = index, _links, from_ref, to_ref, opts) do
     with {:ok, from} <- resolve(index, from_ref),
-         :ok <- flow_element(from),
+         {:ok, froms} <- starts(index, from),
          {:ok, to} <- resolve(index, to_ref),
-         :ok <- flow_element(to) do
+         {:ok, tos} <- starts(index, to) do
       access = impact_access(index)
       depth = Keyword.get(opts, :depth, 8)
-      paths = Impact.path(from, to, access, depth)
-      reverse = paths == [] and Impact.path(to, from, access, depth) != []
+      paths = all_paths(froms, tos, access, depth)
+      reverse = paths == [] and all_paths(tos, froms, access, depth) != []
       {:ok, %{from: from, to: to, paths: paths, reverse: reverse}}
     end
   end
@@ -459,10 +475,59 @@ defmodule SdmCore.Query do
     end
   end
 
-  defp flow_element(element) do
-    if element.type == "method" or SdmSpec.Contract.concept(element.type) != nil,
-      do: :ok,
-      else: {:error, {:not_flow, element}}
+  defp all_paths(froms, tos, access, depth) do
+    for from <- froms, p <- Impact.path(from, tos, access, depth), do: Map.put(p, :from, from)
+  end
+
+  # The methods and contracts an element stands for, sorted by key and id.
+  defp starts(index, element) do
+    cond do
+      element.type == "method" or SdmSpec.Contract.concept(element.type) != nil ->
+        {:ok, [element]}
+
+      element.type == "class" ->
+        {:ok, methods_of(index, element)}
+
+      element.type == "component" ->
+        {:ok,
+         for(
+           l <- Index.links(index, :out, element.id),
+           l.type == "represents",
+           class = Index.element(index, l.to),
+           class != nil and class.type == "class",
+           m <- methods_of(index, class),
+           do: m
+         )
+         |> sort()}
+
+      element.type == "data_type" ->
+        {:ok,
+         for(
+           l <- Index.links(index, :in, element.id),
+           l.type == "carries",
+           op = Index.element(index, l.from),
+           op != nil,
+           do: op
+         )
+         |> Enum.uniq_by(& &1.id)
+         |> sort()}
+
+      true ->
+        {:error, {:no_start, element}}
+    end
+  end
+
+  # The methods of a class: those whose key starts with its key and `#`,
+  # found in the search rows without reading every element.
+  defp methods_of(index, class) do
+    prefix = class.key <> "#"
+
+    ids =
+      for {id, key, _, _} <- Index.candidates(index, String.downcase(prefix), ["method"]),
+          String.starts_with?(key, prefix),
+          do: id
+
+    index |> Index.elements(ids) |> Enum.filter(&(&1.parent == class.id)) |> sort()
   end
 
   @effect_links ~w(requests publishes writes reads)

@@ -91,7 +91,8 @@ id12  via id12`; entries add the realizing methods).
   condition (`if …`, `always`, `(condition unknown)`) and the calls before
   it (`after …`); `--view code` lists every call
 - **Impact of changing a method or a table:** `sdm query impact ELEMENT`
-  (a method key or `TYPE:KEY`, or a contract name such as `"POST /orders"`):
+  (a method key or `TYPE:KEY`, a contract name such as `"POST /orders"` or a
+  table, or a class, bean or message type for all its methods or operations):
   `upstream triggers` are the entries that reach it, with the conditions
   on the way; `downstream effects` the tables, requests and messages it
   sets off, with the decisions (`◇ c1`, full text under `conditions`).

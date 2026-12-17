@@ -164,7 +164,8 @@ only for a map that exposes none of these, as a library, or when asked for
 with `--technology java`; `--exported` keeps the packages that the
 module descriptor exports.
 
-`impact` shows, for a method or a contract, the entries from which it can
+`impact` shows, for a method or a contract (or a class, bean or message
+type, for its methods or the operations that carry it), the entries from which it can
 be reached (`upstream triggers`) and what it sets off (`downstream
 effects`): the tables it reads and writes, the requests it makes and the
 messages it sends, also in the code it calls and on the other side of a

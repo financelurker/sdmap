@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `sdm query impact ELEMENT`: for a method or a contract, the entries
+- `sdm query impact ELEMENT`: for a method, a contract (an endpoint, a
+  channel, a table …), a class or bean (its methods) or a data type (the
+  operations that carry it), the entries
   from which it can be reached (`upstream triggers`) and the tables,
   requests and messages it sets off (`downstream effects`), each as a tree
   with the decisions of the code on the way, numbered and listed in full

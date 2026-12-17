@@ -57,6 +57,8 @@ defmodule SdmCore.QueryImpactTest do
     )
   end
 
+  defp package, do: el("package", "o", name: "o")
+
   defp key(class, name), do: "o.#{class}##{name}(Ljava/lang/String;)V"
 
   def map do
@@ -239,8 +241,20 @@ defmodule SdmCore.QueryImpactTest do
           Link.new("publishes", on_placed.id, placed.id, %{"lines" => [72]})
         ]
 
+    bean = el("component", "o.Service", name: "Service")
+    request = el("data_type", "o.OrderRequest", name: "OrderRequest")
+    service_class = Enum.find(classes, &(&1.key == "o.Service"))
+
+    links =
+      links ++
+        [
+          Link.new("represents", bean.id, service_class.id),
+          Link.new("carries", post.id, request.id, %{"role" => "request"})
+        ]
+
     elements =
-      classes ++
+      [bean, request] ++
+        classes ++
         [post, payments, cart, placed, rejected, customers, orders, inventory, audit, shipments] ++
         [controller, checkout, service, reserve, active, available, take, charge, save] ++
         [on_rejected, on_placed, record, ship]
@@ -435,8 +449,28 @@ defmodule SdmCore.QueryImpactTest do
     {:ok, r} = Query.path(elements, links, "POST /orders", "orders.placed", depth: 2)
     assert r.paths == []
 
-    assert {:error, {:not_flow, %{type: "class"}}} =
-             Query.impact(elements, links, "class:o.Service", [])
+    assert {:error, {:no_start, %{type: "package"}}} =
+             Query.impact(elements ++ [package()], links, "package:o", [])
+  end
+
+  test "a class, a bean and a data type stand for their methods and operations" do
+    {elements, links} = map()
+
+    for ref <- ["class:o.Service", "component:o.Service"] do
+      {:ok, r} = Query.impact(elements, links, ref, [])
+      assert Enum.map(r.starts, & &1.name) == ["place(String)"]
+      assert [%{kind: :start, element: %{name: "place(String)"}, items: [_ | _]}] = r.downstream
+      assert Enum.map(r.upstream, & &1.entry.name) == ["cart.checked-out", "POST /orders"]
+    end
+
+    {:ok, r} = Query.impact(elements, links, "OrderRequest", [])
+    assert Enum.map(r.starts, & &1.name) == ["POST /orders"]
+    assert [%{self: true, entry: %{name: "POST /orders"}}] = r.upstream
+    assert [%{kind: :start, items: [%{kind: :handler}]}] = r.downstream
+
+    {:ok, r} = Query.path(elements, links, "OrderRequest", "component:o.Service", [])
+    assert [%{from: %{name: "POST /orders"}, items: items}] = r.paths
+    assert inspect(shape(items)) =~ "target place(String)"
   end
 
   property "impact and path do not depend on the order of elements and links, nor on an index" do

@@ -33,7 +33,8 @@ defmodule SdmCli.Query do
   structures and its meanings, the fields that hold one meaning in each
   structure (`-` where a structure has none), as a matrix.
 
-  `impact` shows what an element (a method or a contract) sets off and
+  `impact` shows what an element (a method, a contract, or a class, bean
+  or data type for its methods or operations) sets off and
   what sets it off: the `upstream triggers`, the entries of the map from
   which it can be reached, each with the decisions on the way, and the
   `downstream effects`, the tree of the contracts it reads, writes,
@@ -348,10 +349,11 @@ defmodule SdmCli.Query do
         {0, render(query.format, query, found.map, results, total, found.stale),
          [stale_warning(found.stale), note]}
 
-      {:error, {:not_flow, element}} ->
+      {:error, {:no_start, element}} ->
         {2, [],
-         "error: query #{query.command} needs a method or a contract; " <>
-           "#{text(element.key)} is a #{element.type} [not_flow]\n"}
+         "error: query #{query.command} cannot start from #{text(element.key)}, a " <>
+           "#{element.type}; name a method, a contract (such as an endpoint, a channel or " <>
+           "a table), a class, a bean or a data type [unsupported_start]\n"}
 
       {:error, {:not_found, ref}} ->
         {2, [], "error: no element #{text(ref)} in the map [unknown_element]\n"}

@@ -132,7 +132,8 @@ defmodule SdmCli.Help do
               "the other side; in a view with abstractions, from contract to contract, with " <>
               "the conditions under which each is used"},
            {"impact ELEMENT",
-            "What sets off `ELEMENT` (a method or a contract) and what it sets off: the " <>
+            "What sets off `ELEMENT` (a method, a contract, or a class, bean or data type " <>
+              "for its methods or operations) and what it sets off: the " <>
               "entries it is reached from (`upstream triggers`) and the contracts it reads, " <>
               "writes, calls and sends to (`downstream effects`), with the decisions on the way"},
            {"path FROM TO",

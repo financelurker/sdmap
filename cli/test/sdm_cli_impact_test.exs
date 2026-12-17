@@ -70,7 +70,15 @@ defmodule SdmCliImpactTest do
     ["path", "POST /orders", "kafka orders.placed"],
     ["path", "kafka cart.checked-out", "shipments", "--format", "json"],
     ["path", "kafka orders.placed", "POST /orders"],
-    ["path", "POST /orders", "POST /orders"]
+    ["path", "POST /orders", "POST /orders"],
+    ["impact", "component:org.sdm.orders.inventory.Stock"],
+    [
+      "path",
+      "component:org.sdm.orders.checkout.CheckoutListener",
+      "class:org.sdm.orders.inventory.Stock",
+      "--view",
+      "code"
+    ]
   ]
 
   test "impact and path answer as the golden file says, twice alike", %{config: config} do
@@ -120,9 +128,9 @@ defmodule SdmCliImpactTest do
   end
 
   test "impact and path name their errors", %{config: config} do
-    assert {2, "", err} = query(["impact", "class:org.sdm.orders.order.OrderService"], config)
-    assert err =~ "needs a method or a contract"
-    assert err =~ "[not_flow]"
+    assert {2, "", err} = query(["impact", "package:org.sdm.orders.order"], config)
+    assert err =~ "cannot start from org.sdm.orders.order, a package"
+    assert err =~ "[unsupported_start]"
     assert {2, "", err} = query(["path", "POST /orders"], config)
     assert err =~ "query path needs exactly two elements: FROM TO"
     assert {2, "", err} = query(["impact", "POST /orders", "--depth", "21"], config)
