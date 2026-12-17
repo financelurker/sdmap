@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Zooming into a table (in an activity or any diagram that shows
+  tables) shows its data model: the tables it reaches through foreign
+  keys beside the entities that map to them and the projections derived
+  from them, with `maps` and `«derive»` lines between them.
 - A click on a line between two boxes (in a component, package or class
   diagram), on its label, its arrow head or the ports at its ends selects
   the line: it is drawn highlighted, and the panel names its kind and its

@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The data model of a table (`SdmUml.DataModel`): one diagram with the
+  database on the left (the table and the tables it reaches through
+  foreign keys, with their columns, `{PK}` and `{FK}`) and the
+  application on the right (the class diagram of the entity that maps to
+  it, and the projections derived from it, each property as `/name:
+  Type`). A dashed `maps` line leads from each entity to its table, and a
+  `«derive»` line from each projection to its entity. The class diagram
+  shows a JPA `@Embeddable` with the stereotype `embeddable`.
 - An edge for events names the class of each event (`types` in
   `SdmUml.Edge`), and a line for one event carries that class as a
   `card` (`SdmUml.Layout.Path`): its box beside the line, drawn smaller,

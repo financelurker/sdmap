@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Projections (`SdmSpring.Projections`): an interface of the artifact
+  that a repository method returns instead of its entity
+  (`List<OrderSummary>`, `Optional<…>`, `Page<…>`, `Flux<…>` …) gets a
+  `derives` link to the entity, with each property of its getters and
+  the path of entity fields it reads (`customerName` → `customer.name`).
+  The link is marked `heuristic`, since the pairing is by name.
 - Files arriving as triggers (`SdmSpring.FileTriggers`): each folder that
   a Spring Integration file inbound adapter polls (Java DSL
   `Files.inboundAdapter` with `patternFilter`, `FileReadingMessageSource`

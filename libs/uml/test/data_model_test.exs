@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.DataModelTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmSdk.{Element, Link}
+  alias SdmUml.DataModel
+
+  defp table(name, columns, pk, references) do
+    %Element{
+      id: "dataset " <> name,
+      type: "dataset",
+      key: "db/" <> name,
+      name: name,
+      source: "s",
+      attributes: %{
+        "contract" => %{"technology" => "sql", "namespace" => "db", "address" => name},
+        "sql" => %{
+          "columns" => for(c <- columns, do: %{"name" => c, "type" => "varchar"}),
+          "primary_key" => pk,
+          "references" => references
+        }
+      }
+    }
+  end
+
+  defp class(key, kind, fields, annotations \\ []),
+    do: %Element{
+      id: "class " <> key,
+      type: "class",
+      key: key,
+      name: key |> String.split(".") |> List.last(),
+      source: "s",
+      attributes: %{
+        "kind" => kind,
+        "fields" =>
+          for({n, t} <- fields, do: %{"name" => n, "type" => t, "access" => ["private"]}),
+        "annotations" => for(a <- annotations, do: %{"type" => a})
+      }
+    }
+
+  defp world do
+    elements = [
+      table("orders", ["id", "number", "customer_id"], ["id"], ["customers"]),
+      table("customers", ["id", "name"], ["id"], []),
+      table("unrelated", ["id"], ["id"], []),
+      class(
+        "a.Order",
+        "class",
+        [{"id", "long"}, {"number", "java.lang.String"}, {"customer", "a.Customer"}],
+        ["jakarta.persistence.Entity"]
+      ),
+      class("a.Customer", "class", [{"id", "long"}, {"name", "java.lang.String"}], [
+        "jakarta.persistence.Entity"
+      ]),
+      class("a.OrderSummary", "interface", [])
+    ]
+
+    links = [
+      Link.new("maps", "class a.Order", "dataset orders", %{
+        "fields" => [
+          %{"field" => "id", "column" => "id"},
+          %{"field" => "number", "column" => "number"},
+          %{"field" => "customer", "column" => "customer_id"}
+        ]
+      }),
+      Link.new("maps", "class a.Customer", "dataset customers", %{
+        "fields" => [%{"field" => "id", "column" => "id"}, %{"field" => "name", "column" => "name"}]
+      }),
+      Link.new("derives", "class a.OrderSummary", "class a.Order", %{
+        "fields" => [%{"field" => "number", "path" => "number"}],
+        "heuristic" => true
+      })
+    ]
+
+    {elements, links}
+  end
+
+  test "shows the tables a table reaches and the classes that map to them" do
+    {elements, links} = world()
+    model = DataModel.of("dataset orders", DataModel.index(elements, links))
+
+    ids = model.layout.boxes |> Enum.map(& &1.id) |> Enum.sort()
+
+    assert ids == [
+             "class a.Customer",
+             "class a.Order",
+             "class a.OrderSummary",
+             "dataset customers",
+             "dataset orders"
+           ]
+
+    kinds = model.layout.edges |> Enum.map(& &1.kind) |> Enum.frequencies()
+    assert kinds[:derive] == 1
+    assert kinds[:maps] == 2
+
+    # The database is left of the application.
+    x = Map.new(model.layout.boxes, &{&1.id, &1.x})
+    assert x["dataset orders"] < x["class a.Order"]
+    assert x["dataset customers"] < x["class a.Order"]
+  end
+
+  test "is nil for anything but a table" do
+    {elements, links} = world()
+    index = DataModel.index(elements, links)
+    assert DataModel.of("class a.Order", index) == nil
+    assert DataModel.of("nothing", index) == nil
+  end
+
+  test "a table without entities shows only the database" do
+    {elements, links} = world()
+    model = DataModel.of("dataset unrelated", DataModel.index(elements, links))
+    assert Enum.map(model.layout.boxes, & &1.id) == ["dataset unrelated"]
+  end
+
+  property "does not depend on the order of elements and links" do
+    {elements, links} = world()
+    expected = DataModel.of("dataset orders", DataModel.index(elements, links))
+
+    check all(
+            es <- constant(elements) |> map(&Enum.shuffle/1),
+            ls <- constant(links) |> map(&Enum.shuffle/1),
+            max_runs: 25
+          ) do
+      assert DataModel.of("dataset orders", DataModel.index(es, ls)) == expected
+    end
+  end
+end

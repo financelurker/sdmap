@@ -15,7 +15,7 @@ defmodule SdmSpring.Projections do
   `heuristic: true`, since the pairing is by name.
   """
 
-  alias SdmSdk.Link
+  alias SdmSdk.{Element, Link}
   alias SdmSpring.Java
 
   @containers ~w(java.util.List java.util.Collection java.util.Set java.util.Optional
@@ -27,20 +27,22 @@ defmodule SdmSpring.Projections do
 
   @doc """
   The `derives` links of the projections that the `repositories` return:
-  each repository as `%{class: class, entity: entity class name, methods:
-  methods}`.
+  each repository as `%{entity: entity class name, methods: methods}`.
+  `classes` are the artifact's classes by name, and `methods` returns the
+  methods of a class (`SdmSpring.Java.methods/2`).
   """
-  @spec links(Java.t(), [map()]) :: [Link.t()]
-  def links(java, repositories) do
+  @spec links(%{String.t() => Element.t()}, (Element.t() -> [Element.t()]), [map()]) ::
+          [Link.t()]
+  def links(classes, methods, repositories) do
     for repo <- repositories,
-        entity = java.classes[repo.entity],
+        entity = classes[repo.entity],
         entity != nil,
         method <- repo.methods,
         name = projection_type(method),
         name != nil and name != entity.key,
-        projection = java.classes[name],
+        projection = classes[name],
         projection != nil and projection.attributes["kind"] == "interface",
-        fields = fields(java, projection, entity),
+        fields = fields(classes, methods.(projection), entity),
         fields != [],
         uniq: true do
       Link.new("derives", projection.id, entity.id, %{"fields" => fields, "heuristic" => true})
@@ -70,11 +72,11 @@ defmodule SdmSpring.Projections do
   end
 
   # Each getter's property and its path in the entity, sorted by property.
-  defp fields(java, projection, entity) do
-    for m <- Java.methods(java, projection),
+  defp fields(classes, getters, entity) do
+    for m <- getters,
         prop = property(m),
         prop != nil,
-        path = path(java, entity, prop, 0),
+        path = path(classes, entity, prop, 0),
         path != nil,
         uniq: true do
       %{"field" => prop, "path" => Enum.join(path, ".")}
@@ -93,9 +95,9 @@ defmodule SdmSpring.Projections do
 
   # The path of entity fields for a property: the field itself, else a
   # field whose name starts it, followed by the rest in that field's class.
-  defp path(_java, _class, _prop, depth) when depth >= @max_depth, do: nil
+  defp path(_classes, _class, _prop, depth) when depth >= @max_depth, do: nil
 
-  defp path(java, class, prop, depth) do
+  defp path(classes, class, prop, depth) do
     fields = Map.new(class.attributes["fields"] || [], &{&1["name"], &1})
 
     case fields[prop] do
@@ -104,21 +106,27 @@ defmodule SdmSpring.Projections do
 
       nil ->
         fields
-        |> Enum.filter(fn {name, _} ->
-          String.starts_with?(prop, name) and byte_size(prop) > byte_size(name) and
-            String.at(prop, byte_size(name)) =~ ~r/[A-Z]/
-        end)
+        |> Enum.filter(fn {name, _} -> starts_property?(prop, name) end)
         |> Enum.sort_by(fn {name, _} -> {-byte_size(name), name} end)
-        |> Enum.find_value(fn {name, f} ->
-          rest = prop |> binary_part(byte_size(name), byte_size(prop) - byte_size(name))
+        |> Enum.find_value(&prefix_path(classes, &1, prop, depth))
+    end
+  end
 
-          with %{} = target <- java.classes[f["type"]],
-               tail when tail != nil <- path(java, target, decapitalize(rest), depth + 1) do
-            [name | tail]
-          else
-            _ -> nil
-          end
-        end)
+  # Whether a field's name starts a property: `customer` in `customerName`.
+  defp starts_property?(prop, name),
+    do:
+      String.starts_with?(prop, name) and byte_size(prop) > byte_size(name) and
+        String.at(prop, byte_size(name)) =~ ~r/[A-Z]/
+
+  # The path through a field whose name starts the property, or nil.
+  defp prefix_path(classes, {name, field}, prop, depth) do
+    rest = binary_part(prop, byte_size(name), byte_size(prop) - byte_size(name))
+
+    with %{} = target <- classes[field["type"]],
+         tail when tail != nil <- path(classes, target, decapitalize(rest), depth + 1) do
+      [name | tail]
+    else
+      _ -> nil
     end
   end
 

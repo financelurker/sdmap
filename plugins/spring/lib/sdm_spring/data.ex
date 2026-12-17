@@ -109,7 +109,7 @@ defmodule SdmSpring.Data do
         end
       end
 
-    links = links ++ SdmSpring.Projections.links(java, repos)
+    links = links ++ SdmSpring.Projections.links(java.classes, &Java.methods(java, &1), repos)
 
     %{
       elements: new_operations,
