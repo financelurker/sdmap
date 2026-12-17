@@ -54,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In a component, the supporting parts (such as Code or Templates) are
+  drawn with the balls, sockets and lines of their edges, as the other
+  parts are; their panel lists the same incoming and outgoing
+  connections the diagram shows, the lines to and from the part
+  included.
 - Events that are published or listened to no longer have boxes of
   their own in the package **Events**.
 - What the UML view shows at which zoom level is decided in one place,

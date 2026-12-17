@@ -43,6 +43,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The supporting parts of a component (the groups below its layered
+  rows, such as Code or Templates) get their lines like the other parts:
+  each edge to or from one is drawn with its ball, socket and line
+  instead of being listed only in the panel. Only edges between two
+  interfaces stay relations without a line.
+- Lines between parts keep clear of the delegations beside them and of
+  the lines fanned out at the ends of others: a bundle of lines straight
+  down between two rows keeps a track from a delegation that leaves the
+  same border, lines along a top or bottom border are spread with room
+  for the fanned-out lines of each, and a straight line's label lies in
+  the gap below all boxes of the upper row.
 - `SdmUml.Node` marks a node that represents code (a bean) with
   `representer: true` instead of carrying the represented code as
   `levels`; the layout draws such a node without the code it stands for.
