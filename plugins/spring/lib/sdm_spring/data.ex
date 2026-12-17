@@ -109,6 +109,8 @@ defmodule SdmSpring.Data do
         end
       end
 
+    links = links ++ SdmSpring.Projections.links(java, repos)
+
     %{
       elements: new_operations,
       links: links |> Enum.uniq_by(&Link.sort_key/1) |> Enum.sort_by(&Link.sort_key/1)
@@ -169,7 +171,12 @@ defmodule SdmSpring.Data do
         class.attributes["kind"] == "interface",
         entity <- [repository_entity(class)],
         entity != nil,
-        do: %{class: class, table: entity_tables[entity], methods: Java.methods(java, class)}
+        do: %{
+          class: class,
+          entity: entity,
+          table: entity_tables[entity],
+          methods: Java.methods(java, class)
+        }
   end
 
   defp repository_entity(class) do

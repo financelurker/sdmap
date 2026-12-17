@@ -21,7 +21,8 @@ defmodule SdmUml.Structure do
   file records them); an enum its constants. A class that a gRPC
   `data_type` represents is that data type, with the fields of its message
   or the values of its enum. Stereotypes: `record`, `enumeration`,
-  `interface`, `entity` (a JPA `@Entity`) and `message`; none for a plain
+  `interface`, `entity` (a JPA `@Entity`), `embeddable` (a JPA
+  `@Embeddable`) and `message`; none for a plain
   class.
 
   **Associations.** A field's type is unwrapped to the class it refers
@@ -411,15 +412,22 @@ defmodule SdmUml.Structure do
   defp stereotype("interface", _a), do: "interface"
 
   defp stereotype(_kind, a) do
-    entity? =
-      a
-      |> Map.get("annotations", [])
-      |> list()
-      |> Enum.any?(
-        &(is_map(&1) and &1["type"] in ["jakarta.persistence.Entity", "javax.persistence.Entity"])
-      )
+    types =
+      for %{"type" => t} <- a |> Map.get("annotations", []) |> list(), is_binary(t), do: t
 
-    if entity?, do: "entity"
+    cond do
+      Enum.any?(types, &(&1 in ["jakarta.persistence.Entity", "javax.persistence.Entity"])) ->
+        "entity"
+
+      Enum.any?(
+        types,
+        &(&1 in ["jakarta.persistence.Embeddable", "javax.persistence.Embeddable"])
+      ) ->
+        "embeddable"
+
+      true ->
+        nil
+    end
   end
 
   defp visibility(access) do

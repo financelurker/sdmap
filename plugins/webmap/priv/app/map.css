@@ -214,11 +214,20 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .struct-head, #uml-deep .struct-head { fill: #f1f4f8; stroke: none; }
 #uml .struct-head.kind-entity, #uml-deep .struct-head.kind-entity { fill: #eef5ff; }
 #uml .struct-head.kind-message, #uml-deep .struct-head.kind-message { fill: #e6f6f8; }
+#uml .struct-head.kind-table, #uml-deep .struct-head.kind-table { fill: #eef2f7; }
+#uml .struct-head.kind-embeddable, #uml-deep .struct-head.kind-embeddable { fill: #f4f8ff; }
+#uml .struct-box.kind-embeddable, #uml-deep .struct-box.kind-embeddable { stroke-dasharray: 5 3; }
+#uml .struct-head.kind-projection, #uml-deep .struct-head.kind-projection { fill: #fff4e0; }
+#uml .struct-box.kind-projection, #uml-deep .struct-box.kind-projection { stroke: #b45309; stroke-width: 2; }
 #uml .struct-head.kind-parameters, #uml-deep .struct-head.kind-parameters { fill: #f6f0ff; }
 #uml .struct-head.kind-enumeration, #uml-deep .struct-head.kind-enumeration { fill: #f3f4f6; }
 #uml .struct-sep, #uml-deep .struct-sep { stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .struct-edge, #uml-deep .struct-edge { fill: none; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .struct-edge.back, #uml-deep .struct-edge.back { stroke: #6b21a8; stroke-dasharray: 5 3; }
+#uml .struct-edge.maps, #uml-deep .struct-edge.maps { stroke: #0e7490; stroke-dasharray: 6 4; }
+#uml .struct-edge.derive, #uml-deep .struct-edge.derive { stroke: #b45309; stroke-dasharray: 6 4; }
+#uml text.struct-label.maps, #uml-deep text.struct-label.maps { fill: #0e7490; }
+#uml text.struct-label.derive, #uml-deep text.struct-label.derive { fill: #b45309; }
 #uml .struct-bar, #uml-deep .struct-bar { fill: #d0d7de; }
 #uml text.struct-stereotype, #uml-deep text.struct-stereotype { fill: #59636e; }
 #uml text.struct-name, #uml-deep text.struct-name { fill: #0b3d44; font-weight: 700; }

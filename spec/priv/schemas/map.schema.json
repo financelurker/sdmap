@@ -242,7 +242,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "reads_config", "reads_resource", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "copies", "overrides", "implements", "carries", "intercepts", "matches"]
+          "enum": ["calls", "references", "injects", "reads_config", "reads_resource", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "copies", "derives", "overrides", "implements", "carries", "intercepts", "matches"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},

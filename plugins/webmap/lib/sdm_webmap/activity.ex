@@ -368,7 +368,10 @@ defmodule SdmWebmap.Activity do
       %SdmSdk.Element{id: id, name: name, type: t} = element ->
         tech = technology(element)
         name = if tech == "file", do: file_name(element), else: name
-        {name, tech, shape(element, t, tech), dir, nil, id}
+        shape = shape(element, t, tech)
+        # A table names its data model (see SdmWebmap.Uml), by its id.
+        data = if shape == "table", do: "table:" <> id
+        {name, tech, shape, dir, data, id}
     end
   end
 
