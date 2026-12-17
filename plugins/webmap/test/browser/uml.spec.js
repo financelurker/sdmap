@@ -1089,6 +1089,63 @@ test.describe("behaviours regions", () => {
   });
 });
 
+test.describe("contracts", () => {
+  test.skip(!maps.includes("contracts"), "no contracts map");
+
+  // EventHub.onEvent() listens on 24 topics, replay() on one of them.
+  test("shows a bean's contracts and its behaviours at the same zoom, many triggers on one bus", async ({ page }) => {
+    const errors = await open(page, "contracts");
+    expect(await flyTo(page, await numberOf(page, "EventHub", "component"))).toBe(true);
+    const bean = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDM_UML.selection().h)) + "\"]";
+    await page.keyboard.press("Escape");
+    // From far out to close: the contracts never show without the
+    // behaviours they lead to.
+    await zoomIn(page, 0.25);
+    let seen = false;
+    for (let i = 0; i < 8; i++) {
+      const regions = await page.locator(bean + " > g.regions").count();
+      const behaviours = await page.locator(bean + " > g.behaviours").count();
+      expect(behaviours > 0, "behaviours with the contracts, step " + i).toBe(regions > 0);
+      if (regions > 0) seen = true;
+      await zoomIn(page, 1.4);
+    }
+    expect(seen).toBe(true);
+
+    expect(await flyTo(page, await numberOf(page, "EventHub", "component"))).toBe(true);
+    await page.keyboard.press("Escape");
+    await settle(page);
+    await shot(page, "contracts", "bus");
+    await expectClean(page, "a bean with many triggers");
+    const regions = bean + " > g.regions";
+    await expect(page.locator(regions + " g.contract.shape-channel")).toHaveCount(24 + 2);
+    // onEvent() takes its 24 topics in through one port, on a bus with
+    // their number; replay() has a port of its own for its one topic.
+    // Right, a port for each effect: two of onEvent(), three of replay().
+    await expect(page.locator(regions + " > line.region-link.bus")).toHaveCount(2);
+    await expect(page.locator(regions + " > circle.region-port.bus")).toHaveCount(1);
+    expect(await texts(page, regions + " > text.bus-count")).toEqual(["24"]);
+    await expect(page.locator(regions + " > circle.region-port")).toHaveCount(1 + 1 + 2 + 3);
+    expect(errors).toEqual([]);
+  });
+
+  test("shows the tables of the database in its card, with a line from each port's name to its card", async ({ page }) => {
+    const errors = await open(page, "contracts");
+    await zoomToNode(page, "#uml g.box.kind-component");
+    for (let i = 0; i < 8 && (await page.locator("#uml g.box.card.kind-package g.box.kind-table").count()) === 0; i++) await zoomIn(page, 1.4);
+    const card = "#uml g.box.card.kind-package";
+    await zoomToNode(page, card);
+    await zoomIn(page, 0.5);
+    await shot(page, "contracts", "cards");
+    await expectClean(page, "the cards of the interfaces");
+    // A class diagram of the tables, readable with the card.
+    expect((await texts(page, card + " g.box.kind-table > g.text > text")).join(" ")).toContain("id: BIGINT {PK}");
+    expect(await texts(page, card + " g.box.kind-table > g.text > text.name")).toEqual(expect.arrayContaining(["orders", "order_lines"]));
+    // A dotted line from the name of each port that has a card to it.
+    await expect(page.locator("#uml g.port:not(.secondary) path.card-link")).toHaveCount(3);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("behaviours dispatch", () => {
   test.skip(!maps.includes("behaviours"), "no behaviours map");
 

@@ -68,11 +68,12 @@
   // the delegations are hairlines, they run on to the border of their
   // part, which has no port yet and shows no beans; from then on the part
   // has its own ports and shows its beans as boxes, with a line from its
-  // port to each bean behind it. A bean shows its own ports, the lines from
-  // them and the contracts beside it once its text is BEAN_PORT_PX large,
-  // and its behaviours, wired to the contracts, from BEHAVIOUR_PX on.
+  // port to each bean behind it. A bean shows the whole of its own level
+  // at once, once its text is BEAN_PORT_PX large: its ports, the lines
+  // from them, the contracts beside it and its behaviours, wired to the
+  // contracts. Only the next level, the flow inside a behaviour, waits for
+  // more zoom (FLOW_PX).
   var BEAN_PORT_PX = 8;
-  var BEHAVIOUR_PX = 14;
   // A box whose inner diagram is loading is shaded once its inner area is
   // this wide on screen.
   var PENDING_PX = 160;
@@ -748,15 +749,17 @@
     // The small name label goes only once the text is large enough to
     // read, so there is no zoom level without a readable name. For a
     // while both show; the label's background covers the header below it.
-    if (!level && b.behaviours && fontPx >= BEHAVIOUR_PX) drawBehaviours(b, g, wx, wy, s, view, here);
-    if (!level && b.regions && fontPx >= BEAN_PORT_PX) drawRegions(b, g, s, fontPx >= TEXT_PX, fontPx >= BEHAVIOUR_PX);
+    if (!level && b.behaviours && fontPx >= BEAN_PORT_PX) drawBehaviours(b, g, wx, wy, s, view, here);
+    if (!level && b.regions && fontPx >= BEAN_PORT_PX) drawRegions(b, g, s, fontPx >= TEXT_PX);
     // A bean's lines from its ports to its contracts, in its own units.
     if (!b.inner && b.feeds && fontPx >= BEAN_PORT_PX) {
       drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), false, false, squareHalf(b));
     }
     if (fontPx < TEXT_FULL_PX) tinyLabel(b, g, s, textShown);
     var secondary = cam.k / fitZoom >= FIT_ZOOM;
-    if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX, secondary, fontPx >= BEAN_PORT_PX);
+    // The cards of a component's interfaces show with the text of its
+    // inner diagram (see drawBox), and so do the lines to them.
+    if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX, secondary, fontPx >= BEAN_PORT_PX, !!(inner && fontPx / inner[4] >= TEXT_PX));
 
     if (inner) {
       var i = inner;
@@ -802,6 +805,9 @@
           // While the parts have no ports, a delegation runs on to the
           // part's border.
           if (delegation && meets) p = toBorder(p, meets);
+          // A delegation ends, and starts, at the edge of the square of the
+          // component's port, as a part's lines do at their ports.
+          if (delegation && comp) p = withPoints(p, toSquareEdges(p[4], portSquares(b, i)));
           if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
         });
       }
@@ -844,15 +850,15 @@
     return p ? p.circle[2] / 2 : 0;
   }
 
-  // A line starts at the edge of its port's square, `inset` from where
-  // the port meets the border, so that an arrow there ends at the square.
+  // A line starts at the edge of its port's square, `inset` (half its
+  // side) from where the port meets the border, so that an arrow there
+  // ends at the square (see toSquareEdges).
   function drawFeeds(b, g, thin, glyphs, inset) {
     var fg = el("g", { "class": "feeds" + (thin ? " hairline" : "") }, g, "feeds");
     b.feeds.forEach(function (f, n) {
       var pts = f[3].slice();
       if (glyphs && f[4]) { pts[pts.length - 2] = f[4][0]; pts[pts.length - 1] = f[4][1]; }
-      var dx = pts[2] - pts[0], dy = pts[3] - pts[1], len = Math.abs(dx) + Math.abs(dy);
-      if (inset && len > inset) { pts[0] += dx / len * inset; pts[1] += dy / len * inset; }
+      if (inset) pts = toSquareEdges(pts, [[pts[0], pts[1], inset]]);
       var d = "M" + pts[0] + "," + pts[1];
       for (var i = 2; i < pts.length; i += 2) d += "L" + pts[i] + "," + pts[i + 1];
       var into = f[0] === "provided" && !f[1];
@@ -1434,9 +1440,9 @@
   // the number of behaviours that use it if more than one, and a straight
   // line to a port of each behaviour that uses it. Solid: it starts the
   // behaviour; dashed: data or effect; dotted: only deeper in its flow.
-  // With a behaviour of the bean selected, the rest is faint. The lines
-  // to the behaviours show with the behaviours (`linked`).
-  function drawRegions(b, g, s, textShown, linked) {
+  // With a behaviour of the bean selected, the rest is faint. The
+  // contracts, the behaviours and the lines between them show together.
+  function drawRegions(b, g, s, textShown) {
     var r = b.rect, bs = b.behaviours, sc = bs.inner[2];
     var p = metrics.padding, lh = metrics.line_height;
     var sel = selected && selected.h === b.h && has(selected.member) ? selected.member : null;
@@ -1455,11 +1461,16 @@
         drawContract(c, r, rg, textShown, used);
       });
     });
-    if (linked) bs.items.forEach(function (it, n) {
+    // The buses on each side so far, so that those of the behaviours one
+    // above the other lie side by side.
+    var buses = { "in": 0, "out": 0 };
+    bs.items.forEach(function (it, n) {
       var faint = anySel && !users[n];
+      var bussed = { "in": [], "out": [] };
       (it[7] || []).forEach(function (port) {
         var reg = sides[port[0]], c = reg && reg[5][port[1]];
         if (!c) return;
+        if (port[3]) { bussed[port[0]].push([port, c]); return; }
         var py = r[1] + bs.inner[1] + port[2] / sc;
         var px = r[0] + bs.inner[0] + (port[0] === "in" ? it[0] : it[0] + it[2]) / sc;
         // A message's line meets it at its name, above its fields.
@@ -1473,7 +1484,45 @@
         el("line", { x1: from[0], y1: from[1], x2: to[0], y2: to[1], "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }, rg);
         el("circle", { cx: px, cy: py, r: p / 2, "class": "region-port cat-" + c[8] + (faint ? " faint" : "") }, rg);
       });
+      ["in", "out"].forEach(function (side) {
+        if (bussed[side].length) drawBus(it, n, side, bussed[side], buses[side]++, faint);
+      });
     });
+
+    // The contracts of one side of a behaviour that share its port: a line
+    // from each to a bus beside the behaviour, the bus, and one line from
+    // it into the port, with their number. The `k`-th bus of a side lies
+    // further out, apart from the others.
+    function drawBus(it, n, side, list, k, faint) {
+      var left = side === "in";
+      var py = r[1] + bs.inner[1] + list[0][0][2] / sc;
+      var px = r[0] + bs.inner[0] + (left ? it[0] : it[0] + it[2]) / sc;
+      var bx = px + (left ? -1 : 1) * (1.5 + k) * p;
+      var cats = list.map(function (e) { return e[1][8]; });
+      var cat = cats.every(function (c) { return c === cats[0]; }) ? cats[0] : "mixed";
+      var start = left && list.every(function (e) { return e[1][9]; });
+      var state = (faint ? " faint" : "") + (users[n] ? " selected" : "");
+      var ys = [py];
+      list.forEach(function (e) {
+        var c = e[1];
+        var cx = r[0] + c[0] + (left ? c[2] : 0);
+        var cy = r[1] + c[1] + ((c[13] || []).length ? 0.75 * metrics.line_height : c[3] / 2);
+        ys.push(cy);
+        // An arrow at the contract for what the behaviour brings about and
+        // for a response that goes back to the caller.
+        var toContract = !left || c[12];
+        var cls = "region-link cat-" + c[8] + (c[9] && left ? " start" : "") + (c[10] ? " deep" : "") + state;
+        el("line", toContract ? { x1: bx, y1: cy, x2: cx, y2: cy, "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" } : { x1: cx, y1: cy, x2: bx, y2: cy, "class": cls }, rg);
+      });
+      var bcls = "region-link bus cat-" + cat + (start ? " start" : "") + state;
+      el("line", { x1: bx, y1: Math.min.apply(null, ys), x2: bx, y2: Math.max.apply(null, ys), "class": bcls }, rg);
+      el("line", left ? { x1: bx, y1: py, x2: px, y2: py, "class": bcls, "marker-end": "url(#m-region-" + (cat === "mixed" ? cats[0] : cat) + ")" } : { x1: px, y1: py, x2: bx, y2: py, "class": bcls }, rg);
+      el("circle", { cx: px, cy: py, r: p / 2, "class": "region-port bus cat-" + cat + (faint ? " faint" : "") }, rg);
+      if (textShown) {
+        var t = el("text", { x: bx + (left ? 0.4 : -0.4) * p, y: py - 0.4 * p, "class": "line bus-count" + (left ? "" : " end") }, rg);
+        setText(t, String(list.length));
+      }
+    }
   }
 
   // A contract in a region: its shape, its name and its technology, and
@@ -3389,6 +3438,46 @@
     return q;
   }
 
+  // The squares of a component's own ports, as [x, y, half side] in the
+  // units of its inner diagram `i`.
+  function portSquares(b, i) {
+    return b.ports.filter(function (q) { return !q.inner && !q.bean; }).map(function (q) {
+      return [(q.at[0] - i[0]) * i[4], (q.at[1] - i[1]) * i[4], q.circle[2] / 2 * i[4]];
+    });
+  }
+
+  // A line's points with each end that lies in one of the squares ([x, y,
+  // half side]) moved along its segment to the square's edge, so that a
+  // line starts, and its arrow ends, at the edge of a port's square
+  // rather than inside it. A copy; the points are flat [x0, y0, x1, y1, ...].
+  function toSquareEdges(points, squares) {
+    var pts = points.slice(), n = pts.length;
+    if (n < 4) return pts;
+    [[0, 2], [n - 2, n - 4]].forEach(function (e) {
+      var a = e[0], o = e[1], x = pts[a], y = pts[a + 1];
+      squares.forEach(function (q) {
+        var h = q[2] * (1 + 1e-9);
+        if (Math.abs(x - q[0]) > h || Math.abs(y - q[1]) > h) return;
+        var dx = pts[o] - x, dy = pts[o + 1] - y;
+        // How far along the segment (0 to 1) it leaves the square.
+        var t = Infinity;
+        if (dx) t = Math.min(t, ((dx > 0 ? q[0] + q[2] : q[0] - q[2]) - x) / dx);
+        if (dy) t = Math.min(t, ((dy > 0 ? q[1] + q[2] : q[1] - q[2]) - y) / dy);
+        if (!(t > 0 && t < 1)) return;
+        pts[a] = x + dx * t; pts[a + 1] = y + dy * t;
+      });
+    });
+    return pts;
+  }
+
+  // A copy of a path with other points.
+  function withPoints(p, points) {
+    var q = p.slice();
+    q.thin = p.thin;
+    q[4] = points;
+    return q;
+  }
+
   // The interfaces of a component in UML notation: a provided one as a
   // ball on a stub, a required one as a socket (the half circle facing the
   // component). A click selects the box inside that holds its content.
@@ -3398,7 +3487,7 @@
   // A port has a square where it meets the border, half as wide as its
   // ball. A part's port shows once its delegations are no longer
   // hairlines; a bean's (`bean`) once its contracts show (`beanShown`).
-  function drawPorts(b, g, path, textShown, secondary, beanShown) {
+  function drawPorts(b, g, path, textShown, secondary, beanShown, cardsShown) {
     var thin = cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN;
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
@@ -3439,7 +3528,30 @@
         // Its row's share of the entries ("15 of 23") once all show.
         if (p.share && secondary) setText(el("text", { x: p.share[0], y: p.share[1], "class": "line label port-note" }, pg), p.share[3]);
       }
+      // A dotted line, with no arrow, from the port's name to its card,
+      // once the card shows, so that it is plain which interface a card
+      // describes when several ports lie close together.
+      if (cardsShown && p.card && p.label) drawCardLink(p, pg);
     });
+  }
+
+  // The line from a port's name to its card (both in the component's
+  // units): across from the name's end, then up or down to the card if
+  // the card lies higher or lower than the port, and on into its side.
+  function drawCardLink(p, g) {
+    var l = p.label, c = p.card, gap = metrics.padding / 2;
+    var right = c[0] > p.circle[0];
+    var x0 = right ? l[0] + l[2] + gap : l[0] - gap;
+    var x1 = right ? c[0] : c[0] + c[2];
+    var y0 = p.circle[1];
+    var inset = Math.min(metrics.line_height, c[3] / 2);
+    var y1 = y0 >= c[1] && y0 <= c[1] + c[3] ? y0 : Math.max(c[1] + inset, Math.min(c[1] + c[3] - inset, y0));
+    if (right ? x1 <= x0 : x1 >= x0) return;
+    var xm = (x0 + x1) / 2;
+    var pts = y1 === y0 ? [x0, y0, x1, y1] : [x0, y0, xm, y0, xm, y1, x1, y1];
+    var d = "M" + pts[0] + "," + pts[1];
+    for (var i = 2; i < pts.length; i += 2) d += "L" + pts[i] + "," + pts[i + 1];
+    el("path", { d: d, "class": "card-link" }, g);
   }
 
   // The median width of the boxes of a loaded diagram, in its own units.

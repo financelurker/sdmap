@@ -24,11 +24,17 @@ own, a square on its border with a stem and a ball or socket, sized to
 that level, and the levels open one after the other as you zoom in: first
 a line from the component's port to the border of the part that uses it;
 then the part's own ball or socket and its beans as boxes, with a line
-from the part's port to each bean behind it; then the bean's own port and
-a line inside it to the contracts the interface lists, such as the
-request a gRPC method takes and the response it gives back; and closer
-still its methods, wired to those contracts. Parts are as wide as their
-content.
+from the part's port to each bean behind it; then the whole of the bean's
+own level at once: its own port, a line inside it to the contracts the
+interface lists (such as the request a gRPC method takes and the
+response it gives back), the contracts beside it and its methods, wired
+to those contracts. Only the flow inside a method waits for more zoom.
+Parts are as wide and as high as their content, and each line from or to
+a port starts and ends at the edge of the port's square. Beside each
+port lies the box of its interface (its card) once the component's text
+is readable, with a dotted line from the port's name to it: the
+configuration as a list of its keys, the database as a class diagram of
+its tables with their columns, types and primary keys.
 
 - **Zoom** goes from one diagram into the next; the more you zoom in, the
   more details become readable. Small boxes show their name as a label,
@@ -70,7 +76,10 @@ content.
   (data, control, configuration), with its technology, the number of
   behaviours that use it, and a line to a port of each: solid for what
   starts a behaviour, dashed for data and effects, dotted for what lies
-  only deeper in its flow ("deeper"). Behaviours that use the same
+  only deeper in its flow ("deeper"). A behaviour with more than six
+  contracts on one side, or more than its height holds ports for, takes
+  them in through one port: their lines meet on a bus beside it, which
+  leads into the port with their number. Behaviours that use the same
   contracts lie next to each other, and each contract as near them as
   room allows. Selecting a behaviour leaves its own contracts and lines
   strong and fades the others; a click on a contract selects it, a double

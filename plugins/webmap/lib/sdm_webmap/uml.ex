@@ -1146,13 +1146,15 @@ defmodule SdmWebmap.Uml do
   end
 
   # The ports of a behaviour: [side, index of the contract in its region,
-  # y] each, "in" on the left, "out" on the right.
+  # y] each, "in" on the left, "out" on the right, and a fourth field 1 if
+  # the contract's line runs over the bus of that side into one shared
+  # port.
   defp ports_json(nil), do: []
 
   defp ports_json(ports) do
     for {side, list} <- [{"in", ports.in}, {"out", ports.out}],
         p <- list,
-        do: [side, p.index, p.y]
+        do: if(p.bus, do: [side, p.index, p.y, 1], else: [side, p.index, p.y])
   end
 
   # The lower levels of a box, which the page may show in its place: the
