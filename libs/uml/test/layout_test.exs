@@ -1012,6 +1012,7 @@ defmodule SdmUml.LayoutTest do
           %Edge{from: "persistence", to: "config", kind: :dependency, labels: ["read"]},
           %Edge{from: "web", to: "config", kind: :dependency, labels: ["read"]},
           %Edge{from: "code", to: "db", kind: :dependency, labels: ["maps"]},
+          %Edge{from: "services", to: "code", kind: :dependency, labels: ["call"]},
           %Edge{from: "config", to: "env", kind: :dependency, labels: ["binds"]}
         ]
       }
@@ -1057,30 +1058,29 @@ defmodule SdmUml.LayoutTest do
       assert to.("api", false) == [{"api", "web"}]
       assert to.("events", false) == [{"events", "services"}]
       assert to.("db", false) == [{"persistence", "db"}]
-      assert to.("db", true) == [{"services", "db"}]
+      # A supporting part has its delegation as the parts in the rows do.
+      assert Enum.sort(to.("db", true)) == [{"code", "db"}, {"services", "db"}]
       assert to.("config", false) == [{"services", "config"}]
       assert Enum.sort(to.("config", true)) == [{"persistence", "config"}, {"web", "config"}]
 
       assert main["config"].note.text == "+2 more"
-      assert main["db"].note.text == "+1 more"
+      assert main["db"].note.text == "+2 more"
       assert main["env"].note == nil
       assert length(for p <- box.ports, p.node == "config", do: p) == 3
     end
 
-    test "draws edges between parts in the rows, the others are relations", %{box: box} do
+    test "draws edges between parts, those between interfaces are relations", %{box: box} do
       drawn =
         for %Path{kind: kind} = p <- box.paths, kind != :delegation, do: {p.from, p.to, kind}
 
       assert Enum.sort(drawn) == [
+               {"services", "code", :dependency},
                {"services", "components", :event},
                {"services", "persistence", :dependency},
                {"web", "services", :dependency}
              ]
 
-      assert Enum.sort(for r <- box.relations, do: {r.from, r.to}) == [
-               {"code", "db"},
-               {"config", "env"}
-             ]
+      assert Enum.sort(for r <- box.relations, do: {r.from, r.to}) == [{"config", "env"}]
     end
 
     test "nests its lines instead of crossing them", %{box: box} do

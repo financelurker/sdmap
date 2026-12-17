@@ -38,9 +38,9 @@ defmodule SdmUml.Layout do
   `SdmUml.Layout.Rows`): entry, core and data, after the `row` of each
   part, and below them the parts without a row as supporting tiles. Within
   a row, parts used by provided interfaces lie to the left and parts that
-  use required ones to the right. Edges between parts of the rows are
-  drawn with right angles in the gaps between the rows, nested rather
-  than crossed; edges to or from supporting tiles are not drawn.
+  use required ones to the right. Edges between parts, supporting tiles
+  included, are drawn with right angles in the gaps between the rows,
+  nested rather than crossed, with a socket and a ball at their ends.
 
   Its interfaces are ports on its border (see `SdmUml.Layout.Port`):
   provided ones as balls on the left, required ones as sockets on the
@@ -750,16 +750,16 @@ defmodule SdmUml.Layout do
   # and the others are `secondary` (viewers show them from nearer). Each
   # part a delegation reaches has a port of its own there, where the
   # delegation ends. Beside the main port lies the interface's own box (its
-  # card), drawn at the scale of the inner diagram. Edges between parts in
-  # the rows are drawn;
-  # those of the support row and those between interfaces are relations.
+  # card), drawn at the scale of the inner diagram. Edges between parts
+  # are drawn, those of the support row too; edges between interfaces are
+  # relations.
   defp component_box(%Node{} = node) do
     {interfaces, parts} = Enum.split_with(node.children, &(&1.port != nil))
     rows = component_rows(parts, interfaces, node.edges)
-    in_rows = for row <- rows, row != [], n <- row, n.row != nil, into: MapSet.new(), do: n.id
+    part_ids = MapSet.new(parts, & &1.id)
     sides = Map.new(interfaces, &{&1.id, if(&1.port == :provided, do: :left, else: :right)})
 
-    {drawn, uses, relations} = classify_edges(node.edges, in_rows, sides)
+    {drawn, uses, relations} = classify_edges(node.edges, part_ids, sides)
 
     roles = line_roles(drawn)
 
@@ -771,20 +771,7 @@ defmodule SdmUml.Layout do
     carrier_dir =
       Map.new(Enum.reverse(roles), fn {e, _, _} -> {pair_of(e), {e.from, e.to}} end)
 
-    # An interface that no part in the rows uses is joined to the
-    # supporting tile that uses it most: every port has its line.
-    support = MapSet.new(for p <- parts, p.row == nil, do: p.id)
-    used = MapSet.new(uses, &elem(&1, 0))
-
-    support_uses =
-      for {i, _, _} = use <- Enum.map(relations, &edge_use(&1, support, sides)),
-          not MapSet.member?(used, i),
-          do: use
-
-    rows_users =
-      uses
-      |> users(parts)
-      |> Map.merge(Map.new(users(support_uses, parts), fn {i, [part | _]} -> {i, [part]} end))
+    rows_users = users(uses, parts)
 
     shares = shares(interfaces, parts, rows_users)
 
@@ -916,8 +903,8 @@ defmodule SdmUml.Layout do
       |> Enum.max(fn -> 0 end)
 
     part_boxes = wide_for_bottoms(part_boxes, rows, level_lines(roles), delegations, sides)
-    part_boxes = tall_for_sides(part_boxes, rows, roles)
     rows = Enum.flat_map(rows, &wrap(&1, part_boxes, support_w))
+    part_boxes = tall_for_sides(part_boxes, rows, roles)
 
     k = spacing_factor(part_boxes)
     fans = carrier_fans(roles)
@@ -942,6 +929,7 @@ defmodule SdmUml.Layout do
         side_spacing: @port_min_spacing * k * @scale,
         port_room: @inner_port_room,
         edge_port_room: @inner_port_room,
+        label_width: @label_columns * @char_width,
         pair_gaps: pair_gaps(roles, k)
       )
 
@@ -1033,12 +1021,29 @@ defmodule SdmUml.Layout do
   defp corridor_paths(roles, {carriers, carrier_dir}, arranged, k) do
     fans = carrier_fans(roles)
 
+    # The vertical pieces of the delegations, which a straightened line
+    # keeps clear of.
+    drops =
+      for %{points: points} <- arranged.delegations,
+          [{x, y1}, {x, y2}] <- Enum.chunk_every(points, 2, 1, :discard),
+          y1 != y2,
+          do: {x, min(y1, y2), max(y1, y2)}
+
+    bottoms = for {id, {_, y}} <- arranged.positions, do: y + arranged.heights[id]
+
     carrier_paths =
       carriers
       |> Enum.zip(arranged.edges)
       |> Map.new(fn {pair, p} ->
         {from, to} = carrier_dir[pair]
-        {pair, straighten(p, span(arranged, from), span(arranged, to), Map.get(fans, pair, 0))}
+
+        {pair,
+         straighten(
+           p,
+           span(arranged, from),
+           span(arranged, to),
+           {Map.get(fans, pair, 0), drops, bottoms}
+         )}
       end)
 
     across = for {pair, %{vertical: :across}} <- carrier_paths, into: MapSet.new(), do: pair
@@ -1178,24 +1183,31 @@ defmodule SdmUml.Layout do
   end
 
   # A line that steps aside between two parts above each other runs
-  # straight down instead where the parts overlap far enough for it.
-  # A straight line keeps its fanned-out lines (`fan` to either side) on
-  # both parts' borders.
+  # straight down instead where the parts overlap far enough for it. It
+  # keeps its fanned-out lines (`fan` to either side) on both parts'
+  # borders and a track clear of the delegations (`drops`) beside it.
   defp straighten(
-         %{points: [{x0, y0}, {x0, y1}, {x3, y1}, {x3, y3}]} = p,
+         %{points: [{x0, y0}, {x0, _}, {_, _}, {_, y3}]} = p,
          {a0, a1},
          {b0, b1},
-         fan
+         {fan, drops, bottoms}
        ) do
     room = @port_min_spacing + fan
-    lo = max(a0, b0) + room
-    hi = min(a1, b1) - room
+    {top, bottom} = {min(y0, y3), max(y0, y3)}
 
-    if lo <= hi do
-      x = x0 |> max(lo) |> min(hi)
-      %{p | points: [{x, y0}, {x, y3}], label_at: {x, div(y0 + y3, 2)}, vertical: true}
-    else
-      p
+    clear? = fn x ->
+      Enum.all?(drops, fn {dx, d1, d2} ->
+        abs(dx - x) >= @track + fan or d2 <= top or d1 >= bottom
+      end)
+    end
+
+    case straight_x(x0, {max(a0, b0) + room, min(a1, b1) - room}, clear?) do
+      nil ->
+        p
+
+      x ->
+        label_at = {x, label_y(p.label_at, bottoms, bottom)}
+        %{p | points: [{x, y0}, {x, y3}], label_at: label_at, vertical: true}
     end
   end
 
@@ -1210,6 +1222,24 @@ defmodule SdmUml.Layout do
   end
 
   defp straighten(p, _, _, _), do: p
+
+  # The x nearest to `x0` between `lo` and `hi`, a pad at a time, where a
+  # straight line is `clear?`; nil if there is none.
+  defp straight_x(_x0, {lo, hi}, _clear?) when lo > hi, do: nil
+
+  defp straight_x(x0, {lo, hi}, clear?) do
+    start = x0 |> max(lo) |> min(hi)
+    steps = for k <- 1..div(hi - lo, @pad + 1)//1, d <- [k, -k], do: start + d * @pad
+    Enum.find([start | steps], &(&1 >= lo and &1 <= hi and clear?.(&1)))
+  end
+
+  # The label of a straight line stays in the gap below all boxes of the
+  # upper row, not beside a taller one: at the height the rows gave it if
+  # it lies there.
+  defp label_y({_, y}, bottoms, bottom) do
+    gap_top = bottoms |> Enum.filter(&(&1 < bottom)) |> Enum.max()
+    if y > gap_top and y < bottom, do: y, else: div(gap_top + bottom, 2)
+  end
 
   # The two parts a line joins, in a fixed order.
   defp pair_of(%Edge{from: a, to: b}), do: if(a <= b, do: {a, b}, else: {b, a})
@@ -1814,7 +1844,7 @@ defmodule SdmUml.Layout do
   # (see `corridor_slots/3`): each is as high as the most lines between
   # the two on one zoom level need, with a port's room above and below.
   defp tall_for_sides(boxes, rows, roles) do
-    row_of = for row <- rows, n <- row, into: %{}, do: {n.id, hd(row).row}
+    row_of = for {row, i} <- Enum.with_index(rows), n <- row, into: %{}, do: {n.id, i}
 
     needs =
       for level <- 0..2,
@@ -1875,17 +1905,17 @@ defmodule SdmUml.Layout do
 
   defp wrap(row, _boxes, _max_w), do: [row]
 
-  # Edges between parts in the rows are drawn; an edge between such a part
-  # and an interface is a use of the interface by the part, as many times
+  # Edges between parts are drawn; an edge between a part and an
+  # interface is a use of the interface by the part, as many times
   # as it has kinds of links (at least once), unless the part only
   # requests what the component itself provides; every other edge is a
   # relation.
-  defp classify_edges(edges, in_rows, sides) do
+  defp classify_edges(edges, parts, sides) do
     Enum.reduce(Enum.reverse(edges), {[], [], []}, fn e, {drawn, uses, rel} ->
-      use = edge_use(e, in_rows, sides)
+      use = edge_use(e, parts, sides)
 
       cond do
-        MapSet.member?(in_rows, e.from) and MapSet.member?(in_rows, e.to) ->
+        MapSet.member?(parts, e.from) and MapSet.member?(parts, e.to) ->
           {[e | drawn], uses, rel}
 
         use ->
@@ -1899,12 +1929,12 @@ defmodule SdmUml.Layout do
 
   # `{interface, part, weight}` if the edge is a use of an interface by a
   # part, else nil.
-  defp edge_use(e, in_rows, sides) do
+  defp edge_use(e, parts, sides) do
     cond do
-      MapSet.member?(in_rows, e.from) and Map.has_key?(sides, e.to) ->
+      MapSet.member?(parts, e.from) and Map.has_key?(sides, e.to) ->
         use_of(e.from, e.to, e, sides)
 
-      MapSet.member?(in_rows, e.to) and Map.has_key?(sides, e.from) ->
+      MapSet.member?(parts, e.to) and Map.has_key?(sides, e.from) ->
         use_of(e.to, e.from, e, sides)
 
       true ->

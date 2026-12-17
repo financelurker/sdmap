@@ -406,7 +406,7 @@ test.describe("sample-app", () => {
     await expect(page.locator("#uml g.port.provided")).toHaveCount(1);
     await expect(page.locator("#uml g.port.required")).toHaveCount(2);
     await expect(page.locator("#uml g.port.provided text")).toHaveText("HTTP API (4)");
-    expect((await page.locator("#uml g.port.required text").allTextContents()).sort()).toEqual(["Configuration (3)", "Database (1)"]);
+    expect((await page.locator("#uml g.port.required text:not(.port-note)").allTextContents()).sort()).toEqual(["Configuration (3)", "Database (1)"]);
     const portProblems = await page.evaluate(() => {
       const problems = [];
       const frame = document.querySelector("#uml g.kind-component > rect.frame").getBoundingClientRect();

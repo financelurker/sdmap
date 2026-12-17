@@ -3841,13 +3841,17 @@
 
   function center(p) { return { x: p.x + p.w / 2, y: p.y + p.h / 2 }; }
 
-  // The edges of the selected box in a diagram laid out as a grid, which
-  // draws no edges by itself (too many to read): [other box, out?, kind,
-  // heuristic] for each.
-  function relationsOf(s) {
+  // [other box, out?, label, heuristic] of a selected box: its relations
+  // and, with `lines`, the lines of its diagram that it is an end of (one
+  // per kind of link, not the bundles or the lines of single events).
+  function relationsOf(s, lines) {
     if (!s || has(s.member) || s.path.length < 2) return [];
     var parent = diagrams[s.path[s.path.length - 2]];
-    var all = parent ? parent.data.relations : [];
+    var all = parent ? parent.data.relations.slice() : [];
+    if (lines && parent) parent.data.paths.forEach(function (p) {
+      if (p[2] === "bundle" || p[2] === "delegation" || (p[6] === 0 && p[7][0] > 1)) return;
+      all.push([p[0], p[1], p[5] ? p[5][5] || p[5][3] : p[2], p[3]]);
+    });
     var found = [];
     all.forEach(function (r) {
       if (r[0] === s.h) found.push([r[1], true, r[2], r[3]]);
@@ -3942,7 +3946,7 @@
   // The edges of a box in a grid diagram, as links to the boxes at the
   // other end.
   function relationList(title, out) {
-    var rels = relationsOf(selected).filter(function (r) { return r[1] === out; });
+    var rels = relationsOf(selected, true).filter(function (r) { return r[1] === out; });
     if (!rels.length) return "";
     var parentPath = selected.path.slice(0, -1);
     var items = rels.map(function (r) {
