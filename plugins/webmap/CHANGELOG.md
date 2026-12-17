@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The ports of a large component grow with it: their labels are drawn
+  at the port's `scale`, so they stay readable when the component is
+  zoomed out to show it whole.
+
 - **A bean's level opens at once:** its ports, the contracts beside it
   ("Triggers", "Uses & effects") and its behaviours, wired to them, show
   together once the bean's text is 8 px large. The behaviours waited for

@@ -62,7 +62,11 @@ defmodule SdmUml.Layout do
   Each such bean has a port of its own for the interface, one level
   smaller, and lines from it to its contracts: each level of structure
   repeats the one above it. The parts of a row are as wide as their
-  content needs. The interface itself lies outside the frame as a card
+  content needs. The spacing grows with the parts: once the parts are
+  mostly over ten gaps long, the margin, the gaps between parts and rows,
+  the tracks of the lines and the component's ports with their labels
+  are a whole multiple of their usual size, so that they stay visible
+  when the diagram is zoomed out to show it whole. The interface itself lies outside the frame as a card
   beside its main port.
 
   The roots are placed in rows, with room for their ports. The layout is a
@@ -861,6 +865,8 @@ defmodule SdmUml.Layout do
     part_boxes = wide_for_bottoms(part_boxes, rows, drawn, delegations, sides)
     rows = Enum.flat_map(rows, &wrap(&1, part_boxes, support_w))
 
+    k = spacing_factor(part_boxes)
+
     arranged =
       Rows.arrange(
         Enum.map(rows, fn row ->
@@ -869,13 +875,13 @@ defmodule SdmUml.Layout do
         Enum.map(drawn, &{&1.from, &1.to}),
         Enum.map(delegations, fn {i, part, _} ->
           note = if length(users[i.id]) > 1, do: @line_height, else: 0
-          {part, sides[i.id], (@port_min_spacing + note) * @scale}
+          {part, sides[i.id], (@port_min_spacing + note) * k * @scale}
         end),
-        margin: @margin,
-        gap: @gap,
-        row_gap: @layer_gap,
-        track: @track,
-        side_spacing: @port_min_spacing * @scale,
+        margin: @margin * k,
+        gap: @gap * k,
+        row_gap: @layer_gap * k,
+        track: @track * k,
+        side_spacing: @port_min_spacing * k * @scale,
         port_room: @inner_port_room
       )
 
@@ -915,11 +921,16 @@ defmodule SdmUml.Layout do
     {ports, delegation_paths} =
       delegations
       |> Enum.zip(arranged_delegations)
-      |> component_ports(interfaces, {users, shares}, sides, %{inner: inner, w: w, top: y + @pad})
+      |> component_ports(interfaces, {users, shares}, sides, %{
+        inner: inner,
+        w: w,
+        top: y + @pad,
+        k: k
+      })
 
     {ports, cards} = with_cards(ports, interfaces, inner)
 
-    bottom = ports |> Enum.map(&(&1.cy + @port_radius + @pad)) |> Enum.max(fn -> 0 end)
+    bottom = ports |> Enum.map(&(&1.cy + &1.r + @pad)) |> Enum.max(fn -> 0 end)
 
     %Box{
       id: node.id,
@@ -935,6 +946,20 @@ defmodule SdmUml.Layout do
       relations: Enum.map(relations, &relation/1),
       ports: ports
     }
+  end
+
+  # How much the spacing of a component diagram grows with its parts, so
+  # that gaps, lines and ports stay visible beside parts that hold many
+  # beans: the median longer side of its parts over ten gaps, at least 1.
+  # The margin, the gaps between parts and rows, the tracks of the lines
+  # and the component's ports with their labels grow by it.
+  defp spacing_factor(part_boxes) do
+    sides = part_boxes |> Map.values() |> Enum.map(&max(&1.w, &1.h)) |> Enum.sort()
+
+    case sides do
+      [] -> 1
+      _ -> max(1, div(Enum.at(sides, div(length(sides), 2)), 10 * @gap))
+    end
   end
 
   ## Feeds
@@ -1506,7 +1531,7 @@ defmodule SdmUml.Layout do
   # (its delegation then turns at the edge of the inner diagram), then
   # the interfaces that no part in the rows uses, below them.
   defp component_ports(pairs, interfaces, {users, shares}, sides, frame) do
-    %{inner: inner, w: w} = frame
+    %{inner: inner, w: w, k: k} = frame
     left_border = -inner.x * @scale
     right_border = (w - inner.x) * @scale
 
@@ -1524,7 +1549,7 @@ defmodule SdmUml.Layout do
     placed =
       (wanted ++ unused)
       |> Enum.group_by(&sides[&1.i.id])
-      |> Enum.flat_map(fn {_side, list} -> spread(list, frame.top + @port_radius) end)
+      |> Enum.flat_map(fn {_side, list} -> spread(list, frame.top + @port_radius * k, k) end)
 
     ports =
       for p <- placed do
@@ -1534,7 +1559,15 @@ defmodule SdmUml.Layout do
             _ -> nil
           end
 
-        port(p.i, p.i.port, w, p.y, p.secondary, if(p.secondary, do: 0, else: p.users), share)
+        port(
+          p.i,
+          p.i.port,
+          {w, k},
+          p.y,
+          p.secondary,
+          if(p.secondary, do: 0, else: p.users),
+          share
+        )
       end
 
     paths =
@@ -1549,17 +1582,18 @@ defmodule SdmUml.Layout do
     {ports, paths}
   end
 
-  # Ports of one side top to bottom, each at least @port_min_spacing below
-  # the one before (and a line more below one with a note, see `port/6`);
-  # those without a wanted height after the others.
-  defp spread(list, top) do
+  # Ports of one side top to bottom, each at least @port_min_spacing (times
+  # the component's spacing factor `k`) below the one before (and a line
+  # more below one with a note, see `port/7`); those without a wanted
+  # height after the others.
+  defp spread(list, top, k) do
     {with_y, without} = Enum.split_with(list, &(&1.y != nil))
 
     (Enum.sort_by(with_y, &{&1.y, &1.i.id, &1.part}) ++ without)
     |> Enum.map_reduce(top, fn p, next ->
       y = max(p.y || 0, next)
       note = if p.users > 1, do: @line_height, else: 0
-      {%{p | y: y}, y + @port_min_spacing + note}
+      {%{p | y: y}, y + (@port_min_spacing + note) * k}
     end)
     |> elem(0)
   end
@@ -1576,19 +1610,22 @@ defmodule SdmUml.Layout do
     if y0 == y, do: rest ++ [{border, y}], else: rest ++ [{w, y0}, {w, y}, {border, y}]
   end
 
-  defp port(node, kind, w, y, secondary, users, share) do
+  # A port of a component, `k` times its usual size with its label (see
+  # `spacing_factor/1`).
+  defp port(node, kind, {w, k}, y, secondary, users, share) do
     {text, full} = Text.fit(header_name(node), @label_columns)
-    width = Text.columns(text) * @char_width
+    width = Text.columns(text) * @char_width * k
+    {stub, r, gap} = {@port_stub * k, @port_radius * k, @port_gap * k}
 
     {x, cx, label_x} =
       case kind do
         :provided ->
-          cx = -(@port_stub + @port_radius)
-          {0, cx, cx - @port_radius - @port_gap - width}
+          cx = -(stub + r)
+          {0, cx, cx - r - gap - width}
 
         :required ->
-          cx = w + @port_stub + @port_radius
-          {w, cx, cx + @port_radius + @port_gap}
+          cx = w + stub + r
+          {w, cx, cx + r + gap}
       end
 
     note_line = fn
@@ -1596,12 +1633,12 @@ defmodule SdmUml.Layout do
         nil
 
       text ->
-        nw = Text.columns(text) * @char_width
+        nw = Text.columns(text) * @char_width * k
         nx = if kind == :provided, do: label_x + width - nw, else: label_x
 
         %Line{
           x: nx,
-          y: y + div(@baseline, 2) + @line_height,
+          y: y + div(@baseline * k, 2) + @line_height * k,
           width: nw,
           text: text,
           style: :label
@@ -1617,14 +1654,15 @@ defmodule SdmUml.Layout do
       y: y,
       cx: cx,
       cy: y,
-      r: @port_radius,
+      r: r,
+      scale: k,
       layers: node.layers,
       secondary: secondary,
       note: note,
       share: note_line.(share),
       label: %Line{
         x: label_x,
-        y: y + div(@baseline, 2),
+        y: y + div(@baseline * k, 2),
         width: width,
         text: text,
         full: full,

@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The spacing of a component diagram grows with its parts: once the
+  parts are mostly over ten gaps long, the margin, the gaps between
+  parts and rows, the tracks of the lines and the component's ports
+  with their labels are a whole multiple of their usual size (`scale`
+  in `SdmUml.Layout.Port`), so that they stay visible when a large
+  component is zoomed out to show it whole.
+
+- Lines between the rows of a component keep two tracks from the parts
+  (`SdmUml.Layout.Rows`): the lines of a gap lie in its middle, and a
+  line that runs only below lower parts of its row starts two tracks
+  below them, not below the highest part. Edges that skip a row run in
+  lanes on the side nearer to their parts, left or right, two tracks
+  from the parts.
+
 - The boxes of a row keep their own heights (`SdmUml.Layout.Rows`): a
   part was as high as the highest of its row and mostly empty. An edge
   between neighbours meets them within the shorter one; the label of a

@@ -116,7 +116,7 @@ defmodule SdmUml.LayoutTest do
     assert p.y - p.r > b.lines |> Enum.map(& &1.y) |> Enum.max(), "port over the header"
     assert p.y + p.r <= b.h - @pad, "port of #{b.id} below its box"
     l = p.label
-    assert l.width == Text.columns(l.text) * @cw and l.style == :label
+    assert l.width == Text.columns(l.text) * @cw * p.scale and l.style == :label
 
     case p.kind do
       :provided ->
@@ -1589,6 +1589,61 @@ defmodule SdmUml.LayoutTest do
       true ->
         false
     end
+  end
+
+  test "grows the spacing and the ports of a component with its parts" do
+    component = fn classes ->
+      part = fn id, row ->
+        %Node{
+          id: id,
+          kind: :package,
+          name: id,
+          row: row,
+          children: for(i <- 1..classes, do: %Node{id: "#{id}/#{i}", kind: :class, name: "C#{i}"})
+        }
+      end
+
+      interface = fn id, port ->
+        %Node{id: id, kind: :interface, name: id, port: port, attributes: [%Member{name: "m"}]}
+      end
+
+      %Node{
+        id: "app",
+        kind: :component,
+        name: "app",
+        element: "app",
+        children: [
+          interface.("api", :provided),
+          part.("web", :entry),
+          part.("services", :core),
+          interface.("db", :required)
+        ],
+        edges: [
+          %Edge{from: "web", to: "api", kind: :realization},
+          %Edge{from: "web", to: "services", kind: :dependency, labels: ["call"]},
+          %Edge{from: "services", to: "db", kind: :dependency, labels: ["reads"]}
+        ]
+      }
+    end
+
+    gap = fn box ->
+      at = Map.new(box.children, &{&1.id, &1})
+      at["services"].y - (at["web"].y + at["web"].h)
+    end
+
+    %Layout{boxes: [small]} = Layout.layout([component.(1)])
+    %Layout{boxes: [large]} = layout = Layout.layout([component.(400)])
+    check_layout(layout)
+
+    assert Enum.all?(small.ports, &(&1.scale == 1))
+    small_r = hd(small.ports).r
+    assert Enum.all?(large.ports, &(&1.scale == 2 and &1.r == 2 * small_r))
+    assert gap.(large) == 2 * gap.(small)
+
+    [small_label, large_label] =
+      for box <- [small, large], do: Enum.find(box.ports, &(&1.node == "api")).label
+
+    assert large_label.width == 2 * small_label.width
   end
 
   test "draws the interfaces of a root component on its border" do
