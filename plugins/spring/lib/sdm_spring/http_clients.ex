@@ -15,9 +15,18 @@ defmodule SdmSpring.HttpClients do
       are read from the annotations and are exact.
     * **`RestTemplate`** (`getForObject`, `postForEntity`, `exchange` with
       an `HttpMethod` constant, …), **`RestClient`** and **`WebClient`**
-      (`get()`, `post()`, `method(HttpMethod.X)`, then `uri("…")`): found
-      in the bytecode with `SdmJavaArchive.ClassFile.call_sites/2`, from
-      the string constant passed as URL. These requests are heuristic.
+      (`get()`, `post()`, `method(HttpMethod.X)`, then `uri(…)`): found
+      in the bytecode with `SdmJavaArchive.ClassFile.call_sites/2`. The
+      URL is what `SdmJavaArchive.Addresses` reads of how the code
+      assembles it: constants, concatenation, `String.format`,
+      `UriComponentsBuilder`; a value the code computes at run time
+      becomes `{}`. A field stands for its `@Value` expression, or that of
+      the constructor parameter stored in it. A URL that is a parameter of
+      the method is looked up in the callers of the method, up to
+      `SdmJavaArchive.Addresses.default_trace_depth/0` levels, one request
+      per caller. A URL without any constant part (such as one only passed
+      in from outside) gives no request but an `unresolved_url` problem.
+      These requests are heuristic.
 
   A relative URL is joined to the class's base URL: the string passed to
   `RestClient.builder().baseUrl(…)`, `RestClient.create(…)`,
@@ -35,7 +44,7 @@ defmodule SdmSpring.HttpClients do
   (`SdmSpec.ConfigValue.url/1`).
   """
 
-  alias SdmJavaArchive.ClassFile
+  alias SdmJavaArchive.{Addresses, ClassFile}
   alias SdmSpec.ConfigValue
   alias SdmSpring.{Java, Web}
   alias SdmSpringConfig.Values, as: ConfigValues
@@ -98,19 +107,29 @@ defmodule SdmSpring.HttpClients do
   @typedoc "Reads the class file of a class: its bytes, or why not."
   @type read :: (SdmSdk.Element.t() -> {:ok, binary()} | {:error, term()})
 
-  @doc """
-  The requests of the HTTP clients among `classes`, and the placeholders
-  that could not be resolved, each with the class it is in.
+  @typedoc """
+  A request whose URL has no constant part: the requesting method and the
+  line of the call, if known.
   """
-  @spec requests(Java.t(), [SdmSdk.Element.t()], read(), ConfigValues.t()) ::
-          {[request()], [{SdmSdk.Element.t(), String.t(), term()}]}
-  def requests(java, classes, read, values) do
+  @type unresolved :: %{method: SdmSdk.Element.t(), line: pos_integer() | nil}
+
+  @doc """
+  The requests of the HTTP clients among `classes`, the placeholders
+  that could not be resolved, each with the class it is in, and the
+  requests whose URL has no constant part. `links` are the links of the
+  map so far, whose `calls` lead to the callers of a method.
+  """
+  @spec requests(Java.t(), [SdmSdk.Element.t()], read(), ConfigValues.t(), [SdmSdk.Link.t()]) ::
+          {[request()], [{SdmSdk.Element.t(), String.t(), term()}], [unresolved()]}
+  def requests(java, classes, read, values, links \\ []) do
     parsed =
       for class <- classes,
           {:ok, bytes} <- [read.(class)],
           :binary.match(bytes, @markers) != :nomatch,
-          {:ok, c} <- [ClassFile.parse(bytes)],
+          {:ok, c} <- [ClassFile.parse(bytes, addresses: url_targets())],
           do: {class, c}
+
+    context = %{java: java, read: read, callers: callers_of(links)}
 
     bases = Map.new(parsed, fn {class, c} -> {class.id, base_texts(java, class, c)} end)
     shared = bases |> Map.values() |> List.flatten() |> Enum.uniq()
@@ -123,12 +142,28 @@ defmodule SdmSpring.HttpClients do
                [] -> shared
                own -> own
              end),
-          request <- class_requests(java, class, c, texts, values),
+          request <- class_requests(context, class, c, texts, values),
           do: request
 
     {exchanged, problems} = exchange_requests(java, classes, values)
+    {unresolved, code} = Enum.split_with(code, &match?({:unresolved_url, _}, &1))
     {requests, more} = Enum.split_with(code ++ exchanged, &is_map/1)
-    {requests, problems ++ more}
+    {requests, problems ++ more, Enum.uniq(for({_, u} <- unresolved, do: u))}
+  end
+
+  # The methods whose first argument is a URL, and those that set a base
+  # URL.
+  defp url_targets do
+    for(
+      owner <- [@rest_template, @rest_operations],
+      name <- Map.keys(@template_methods),
+      do: {owner, name}
+    ) ++
+      for(
+        owner <- [@rest_client, @web_client],
+        spec <- @uri_specs,
+        do: {owner <> "$" <> spec, "uri"}
+      )
   end
 
   ## Bytecode
@@ -156,18 +191,53 @@ defmodule SdmSpring.HttpClients do
     end
   end
 
-  defp class_requests(java, class, parsed, base_texts, values) do
-    methods = Map.new(Java.methods(java, class), &{&1.key, &1})
+  defp class_requests(context, class, parsed, base_texts, values) do
+    methods = Map.new(Java.methods(context.java, class), &{&1.key, &1})
 
     for m <- parsed.methods,
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
-        {http, url, site} <- template_calls(m) ++ fluent_calls(m),
-        result <- resolve(http, url, base_texts, values, class) do
-      with %{} = r <- result,
-           do:
-             Map.merge(r, %{method: element, heuristic: true, line: Java.call_line(element, site)})
+        {http, site} <- template_calls(m) ++ fluent_calls(m),
+        line = Java.call_line(element, site),
+        url <- urls(context, class, m, element, site),
+        result <- url_requests(http, url, base_texts, values, class, element, line),
+        do: result
+  end
+
+  defp url_requests(_http, :unresolved, _bases, _values, _class, element, line),
+    do: [{:unresolved_url, %{method: element, line: line}}]
+
+  defp url_requests(http, url, base_texts, values, class, element, line) do
+    for result <- resolve(http, url, base_texts, values, class) do
+      with %{} = r <- result, do: Map.merge(r, %{method: element, heuristic: true, line: line})
     end
+  end
+
+  # The URLs that a call requests: what the code assembles as its first
+  # argument, with parameters looked up in the callers; :unresolved for one
+  # without a constant part.
+  defp urls(context, class, m, element, site) do
+    value =
+      Enum.find_value(m.addresses, fn a ->
+        if a.call == site.call and a.occurrence == site.occurrence, do: List.first(a.arguments)
+      end)
+
+    case value do
+      nil ->
+        []
+
+      value ->
+        element
+        |> Addresses.trace(value, callers_fun(context))
+        |> Enum.map(&url_text(context, class, &1))
+        |> Enum.uniq()
+    end
+  end
+
+  defp url_text(context, class, value) do
+    if Addresses.anchored?(value),
+      do: Addresses.render(value, &field_text(context, class, &1)),
+      else: :unresolved
   end
 
   defp template_calls(m) do
@@ -176,8 +246,8 @@ defmodule SdmSpring.HttpClients do
           name <- Map.keys(@template_methods),
           do: {owner, name}
 
-    for %{call: {_, name, _}, strings: [url | _]} = site <- ClassFile.call_sites(m, targets),
-        do: {Map.fetch!(@template_methods, name) || field_method(site.fields), url, site}
+    for %{call: {_, name, _}} = site <- ClassFile.call_sites(m, targets),
+        do: {Map.fetch!(@template_methods, name) || field_method(site.fields), site}
   end
 
   # `client.get().uri("…")`: each `uri` call with the HTTP method of the
@@ -193,8 +263,8 @@ defmodule SdmSpring.HttpClients do
     m
     |> ClassFile.call_sites(verbs ++ uris)
     |> Enum.reduce({nil, []}, fn
-      %{call: {_, "uri", _}, strings: [url | _]} = site, {http, acc} when http != nil ->
-        {nil, [{http, url, site} | acc]}
+      %{call: {_, "uri", _}} = site, {http, acc} when http != nil ->
+        {nil, [{http, site} | acc]}
 
       %{call: {_, "uri", _}}, {_http, acc} ->
         {nil, acc}
@@ -214,6 +284,94 @@ defmodule SdmSpring.HttpClients do
       {"org.springframework.http.HttpMethod", name, _} when name in @http_methods -> name
       _ -> nil
     end)
+  end
+
+  ## Callers and fields
+
+  # The methods that call a method, by its id, from the `calls` links.
+  defp callers_of(links) do
+    links
+    |> Enum.filter(&(&1.type == "calls"))
+    |> Enum.group_by(& &1.to, & &1.from)
+  end
+
+  # For Addresses.trace/4: each method calling `method` with the value it
+  # passes as the parameter at `index`.
+  defp callers_fun(context) do
+    fn method, index ->
+      {callee_name, callee_descriptor} = name_and_descriptor(method)
+
+      for caller_id <- context.callers |> Map.get(method.id, []) |> Enum.sort(),
+          caller = context.java.by_id[caller_id],
+          caller != nil and caller.type == "method",
+          class = context.java.by_id[caller.parent],
+          class != nil,
+          {:ok, bytes} <- [context.read.(class)],
+          {:ok, parsed} <- [
+            ClassFile.parse(bytes, addresses: [{call_class(method), callee_name}])
+          ],
+          m <- parsed.methods,
+          "#{class.key}##{m.name}#{m.descriptor}" == caller.key,
+          %{call: {_, ^callee_name, ^callee_descriptor}, arguments: args} <- m.addresses,
+          value = Enum.at(args, index),
+          value != nil,
+          do: {caller, value}
+    end
+  end
+
+  defp name_and_descriptor(method) do
+    signature = Java.signature(method)
+    [name, rest] = String.split(signature, "(", parts: 2)
+    {name, "(" <> rest}
+  end
+
+  defp call_class(method), do: method.key |> String.split("#", parts: 2) |> hd()
+
+  # A field as text: the `@Value` expression on it, or on the constructor
+  # parameter that is stored in it; nil if neither.
+  defp field_text(context, _class, {owner, name, _descriptor}) do
+    with %{} = class <- context.java.classes[owner] do
+      field_value(context.java, class, name) || parameter_value(context, class, name)
+    end
+  end
+
+  @value "org.springframework.beans.factory.annotation.Value"
+
+  defp field_value(java, class, name) do
+    Enum.find_value(Map.get(class.attributes, "fields", []), fn f ->
+      if f["name"] == name, do: value_of(java, f["annotations"] || [])
+    end)
+  end
+
+  defp parameter_value(context, class, name) do
+    with {:ok, bytes} <- context.read.(class),
+         {:ok, parsed} <- ClassFile.parse(bytes, copies: true) do
+      methods = Map.new(Java.methods(context.java, class), &{&1.key, &1})
+      Enum.find_value(parsed.methods, &constructor_value(context.java, class, methods, &1, name))
+    else
+      _ -> nil
+    end
+  end
+
+  # The `@Value` on the parameter of a constructor that is stored in the
+  # field `name`.
+  defp constructor_value(java, class, methods, m, name) do
+    with true <- m.name == "<init>",
+         {index, ^name} <- List.keyfind(m.parameter_fields, name, 1),
+         %{} = element <- methods["#{class.key}##{m.name}#{m.descriptor}"],
+         annotations when is_list(annotations) <-
+           Enum.at(Map.get(element.attributes, "parameter_annotations", []), index) do
+      value_of(java, annotations)
+    else
+      _ -> nil
+    end
+  end
+
+  defp value_of(java, annotations) do
+    case Java.find(java, annotations, @value) do
+      [a | _] -> Java.string(a, "value")
+      [] -> nil
+    end
   end
 
   ## HTTP interfaces

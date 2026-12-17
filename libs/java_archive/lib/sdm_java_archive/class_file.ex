@@ -56,7 +56,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   import Bitwise
 
-  alias SdmJavaArchive.{ControlFlow, Copies, Descriptor, ModifiedUtf8, Signature}
+  alias SdmJavaArchive.{Addresses, ControlFlow, Copies, Descriptor, ModifiedUtf8, Signature}
 
   @max_depth 32
   @max_sequence 10_000
@@ -84,6 +84,7 @@ defmodule SdmJavaArchive.ClassFile do
           arguments: [argument()],
           copies: [Copies.copy()],
           parameter_fields: [Copies.parameter_field()],
+          addresses: [Addresses.site()],
           signature: Signature.method_signature() | nil,
           parameter_names: [String.t()] | nil
         }
@@ -228,6 +229,12 @@ defmodule SdmJavaArchive.ClassFile do
   the values its code copies from one object into another, and in
   `parameter_fields`, the parameters it stores in fields of its class (see
   `SdmJavaArchive.Copies`); otherwise both are empty.
+
+  The option `addresses` names methods as class and method name, like
+  `arguments`; each method with code gets, in `addresses`, the calls of
+  them with the texts, paths and URIs its code passes, as far as it can
+  follow how they are assembled (see `SdmJavaArchive.Addresses`). Without
+  it, `addresses` is empty.
   """
   @spec parse(binary(), keyword()) :: {:ok, t()} | {:error, atom()}
   def parse(bytes, opts \\ [])
@@ -237,7 +244,7 @@ defmodule SdmJavaArchive.ClassFile do
 
     options =
       {Keyword.get(opts, :control_flow, false), MapSet.new(Keyword.get(opts, :arguments, [])),
-       Keyword.get(opts, :copies, false)}
+       Keyword.get(opts, :copies, false), MapSet.new(Keyword.get(opts, :addresses, []))}
 
     {:ok, body(rest, pool, major, options)}
   rescue
@@ -571,8 +578,10 @@ defmodule SdmJavaArchive.ClassFile do
     }
   end
 
-  defp method(m, pool, bootstrap, class, {control_flow?, targets, copies?}) do
+  defp method(m, pool, bootstrap, class, {control_flow?, targets, copies?, address_targets}) do
     access = flags(m.access, @method_flags)
+
+    addresses = addresses(m, pool, bootstrap, address_targets, "static" in access)
 
     {copies, parameter_fields} =
       case Map.fetch(m.attrs, "Code") do
@@ -629,9 +638,25 @@ defmodule SdmJavaArchive.ClassFile do
       arguments: arguments,
       copies: copies,
       parameter_fields: parameter_fields,
+      addresses: addresses,
       signature: member_signature(m.attrs, pool, &Signature.method/1),
       parameter_names: parameter_names(m, access, pool)
     }
+  end
+
+  defp addresses(m, pool, bootstrap, targets, static?) do
+    case Map.fetch(m.attrs, "Code") do
+      {:ok, code} ->
+        if MapSet.size(targets) == 0,
+          do: [],
+          else:
+            code
+            |> address_instructions(pool, bootstrap)
+            |> Addresses.scan(targets, m.descriptor, static?)
+
+      :error ->
+        []
+    end
   end
 
   defp member_signature(attrs, pool, read) do
@@ -930,7 +955,11 @@ defmodule SdmJavaArchive.ClassFile do
               kind in 5..9,
               do: {member_ref(pool, ref), handle_kind(kind)}
 
-        {%{targets: targets, sam: sam_descriptor(pool, ref, args)}, rest}
+        {%{
+           targets: targets,
+           sam: sam_descriptor(pool, ref, args),
+           concat: concat(pool, ref, args)
+         }, rest}
       end)
 
     entries |> Enum.with_index() |> Map.new(fn {entry, i} -> {i, entry} end)
@@ -951,6 +980,41 @@ defmodule SdmJavaArchive.ClassFile do
   end
 
   defp sam_descriptor(_pool, _bsm, []), do: nil
+
+  # For StringConcatFactory: `{recipe, constants}`, the recipe nil for
+  # `makeConcat` (every argument in order); nil for other bootstrap methods.
+  defp concat(pool, bsm, args) do
+    with {:ok, {:method_handle, 6, ref}} <- Map.fetch(pool, bsm),
+         {"java.lang.invoke.StringConcatFactory", name, _} <- member_ref(pool, ref) do
+      case {name, args} do
+        {"makeConcatWithConstants", [recipe | constants]} ->
+          {string_value(pool, recipe), Enum.map(constants, &constant_value(pool, &1))}
+
+        {"makeConcat", _} ->
+          {nil, []}
+
+        _ ->
+          nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp string_value(pool, i) do
+    case Map.fetch(pool, i) do
+      {:ok, {:string, s}} -> utf8(pool, s)
+      _ -> nil
+    end
+  end
+
+  defp constant_value(pool, i) do
+    case Map.fetch(pool, i) do
+      {:ok, {:string, s}} -> utf8(pool, s)
+      {:ok, {kind, v}} when kind in [:int, :long] -> v
+      _ -> nil
+    end
+  end
 
   defp handle_kind(5), do: :virtual
   defp handle_kind(6), do: :static
@@ -1283,6 +1347,79 @@ defmodule SdmJavaArchive.ClassFile do
   # object.
   defp copy_instruction(<<op, _::binary>>, _pool) when op in 0x01..0x14 or op == 0xB2, do: :push
   defp copy_instruction(_here, _pool), do: :other
+
+  ## Addresses
+
+  # The instructions of the Code attribute as SdmJavaArchive.Addresses
+  # reads them.
+  defp address_instructions(
+         <<_stack::16, _locals::16, len::32, code::binary-size(len), _::binary>>,
+         pool,
+         bootstrap
+       ),
+       do: address_decode(code, 0, pool, bootstrap, [])
+
+  defp address_instructions(_code, _pool, _bootstrap), do: fail(:invalid_bytecode)
+
+  defp address_decode(<<>>, _pc, _pool, _bootstrap, acc), do: Enum.reverse(acc)
+
+  defp address_decode(<<op, _::binary>> = here, pc, pool, bootstrap, acc) do
+    len = instruction_length(op, here, pc)
+    if len > byte_size(here), do: fail(:invalid_bytecode)
+    instr = address_instruction(here, pool, bootstrap)
+    address_decode(skip(here, len), pc + len, pool, bootstrap, [instr | acc])
+  end
+
+  defp address_instruction(<<0x12, i, _::binary>>, pool, _bootstrap), do: ldc(pool, i)
+  defp address_instruction(<<0x13, i::16, _::binary>>, pool, _bootstrap), do: ldc(pool, i)
+
+  defp address_instruction(<<op, _::binary>>, _pool, _bootstrap) when op in 0x02..0x08,
+    do: {:int, op - 0x03}
+
+  defp address_instruction(<<0x10, v::8-signed, _::binary>>, _pool, _bootstrap), do: {:int, v}
+  defp address_instruction(<<0x11, v::16-signed, _::binary>>, _pool, _bootstrap), do: {:int, v}
+
+  defp address_instruction(<<0xB2, i::16, _::binary>>, pool, _bootstrap),
+    do: {:get, member_ref(pool, i), :static}
+
+  defp address_instruction(<<0xB4, i::16, _::binary>>, pool, _bootstrap),
+    do: {:get, member_ref(pool, i), :instance}
+
+  defp address_instruction(<<0xBD, _::binary>>, _pool, _bootstrap), do: :new_array
+  defp address_instruction(<<0x53, _::binary>>, _pool, _bootstrap), do: :array_store
+  defp address_instruction(<<0x57, _::binary>>, _pool, _bootstrap), do: :pop
+
+  defp address_instruction(<<0xBA, i::16, _::binary>>, pool, bootstrap) do
+    {:ok, {:invokedynamic, bsm, nt}} = Map.fetch(pool, i)
+    {:ok, {:name_and_type, _n, d}} = Map.fetch(pool, nt)
+    descriptor = utf8(pool, d)
+
+    case bootstrap |> Map.get(bsm, %{}) |> Map.get(:concat) do
+      {recipe, constants} ->
+        {:concat, recipe || concat_all(descriptor), constants, descriptor}
+
+      nil ->
+        {:indy, descriptor}
+    end
+  end
+
+  defp address_instruction(here, pool, _bootstrap), do: copy_instruction(here, pool)
+
+  defp ldc(pool, i) do
+    case Map.fetch(pool, i) do
+      {:ok, {:string, s}} -> {:string, utf8(pool, s)}
+      {:ok, {:int, v}} -> {:int, v}
+      _ -> :push
+    end
+  end
+
+  # The recipe of `makeConcat`: each argument in order.
+  defp concat_all(descriptor) do
+    case Descriptor.method(descriptor) do
+      {:ok, {params, _}} -> String.duplicate("\u0001", length(params))
+      :error -> ""
+    end
+  end
 
   ## Control flow
 
