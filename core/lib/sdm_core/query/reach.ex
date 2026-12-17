@@ -58,6 +58,25 @@ defmodule SdmCore.Query.Reach do
     end
   end
 
+  @doc """
+  The contracts from which a chain goes on to `contract`, the reverse of
+  `from/2`: those of the same contract id and those a `matches` link joins
+  with one of them, of the same concept, and for a `trigger`, the data
+  contracts it stands for data arriving at. Sorted by id, without repeats.
+  """
+  @spec to(Element.t(), access()) :: [Element.t()]
+  def to(%Element{} = contract, access) do
+    concept = Contract.concept(contract.type)
+    group = with_self(access.same.(contract_id(contract)), contract)
+    joined = group |> Enum.flat_map(access.matched) |> Enum.flat_map(&same_of(&1, access))
+    base = group ++ Enum.filter(joined, &(Contract.concept(&1.type) == concept))
+
+    case concept do
+      "trigger" -> sorted(base ++ data(contract, access) ++ of_concept(joined, "data"))
+      _ -> sorted(base)
+    end
+  end
+
   @doc "Whether the chain ends at `contract`; see `from/2`."
   @spec ends?(Element.t(), access()) :: boolean()
   def ends?(contract, access), do: contract |> from(access) |> elem(0)
@@ -72,6 +91,18 @@ defmodule SdmCore.Query.Reach do
       %{"technology" => technology, "address" => address} = c
       when is_binary(technology) and is_binary(address) ->
         access.same.(Contract.id("trigger", technology, c["namespace"], address))
+
+      _ ->
+        []
+    end
+  end
+
+  # The data contracts of the same technology, namespace and address.
+  defp data(contract, access) do
+    case Map.get(contract.attributes, "contract") do
+      %{"technology" => technology, "address" => address} = c
+      when is_binary(technology) and is_binary(address) ->
+        access.same.(Contract.id("data", technology, c["namespace"], address))
 
       _ ->
         []

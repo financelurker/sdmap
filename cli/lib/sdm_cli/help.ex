@@ -98,13 +98,15 @@ defmodule SdmCli.Help do
       examples: ["sdm clean"]
     },
     "query" => %{
-      summary: "Query the built map: find, links, chain, similar and more",
+      summary: "Query the built map: find, links, chain, impact, path and more",
       usage: [
         "sdm query find TERM [options]",
         "sdm query show ELEMENT [options]",
         "sdm query links ELEMENT [options]",
         "sdm query entries [options]",
         "sdm query chain ELEMENT [options]",
+        "sdm query impact ELEMENT [options]",
+        "sdm query path FROM TO [options]",
         "sdm query views [options]",
         "sdm query similar ELEMENT [options]",
         "sdm query family ELEMENT [options]"
@@ -129,6 +131,13 @@ defmodule SdmCli.Help do
             "What happens from `ELEMENT` on: calls, and across contracts to the code on " <>
               "the other side; in a view with abstractions, from contract to contract, with " <>
               "the conditions under which each is used"},
+           {"impact ELEMENT",
+            "What sets off `ELEMENT` (a method or a contract) and what it sets off: the " <>
+              "entries it is reached from (`upstream triggers`) and the contracts it reads, " <>
+              "writes, calls and sends to (`downstream effects`), with the decisions on the way"},
+           {"path FROM TO",
+            "What lies between two elements: the effects on the way, the decisions that " <>
+              "must hold, and the branches that leave the way"},
            {"views",
             "The views of the map, the default first, with their layers and abstractions"},
            {"similar ELEMENT",
@@ -150,8 +159,8 @@ defmodule SdmCli.Help do
         {"--limit N", "At most `N` results, 1 to 1000 (default: 50); not for `show`"},
         {"--direction in|out|both", "`links`: which links to follow (default: out)"},
         {"--depth N",
-         "`links`: how many steps to follow, 1 to 5 (default: 1); `chain`: 1 to 20 " <>
-           "(default: 8)"},
+         "`links`: how many steps to follow, 1 to 5 (default: 1); `chain`, `impact`, " <>
+           "`path`: how many links to follow, calls included, 1 to 20 (default: 8)"},
         {"--view NAME",
          "The view of the map, as in the web map, such as `augmented` or `code` " <>
            "(default: the first view); only public and protected code is shown; not for `views`, " <>
@@ -169,6 +178,8 @@ defmodule SdmCli.Help do
         "sdm query entries --format json",
         "sdm query entries --technology java --exported",
         "sdm query chain 'GET /owners/{id}'",
+        "sdm query impact 'POST /orders'",
+        "sdm query path 'POST /orders' 'kafka orders.placed'",
         "sdm query views",
         "sdm query similar class:org.example.Owner",
         "sdm query family class:org.example.Owner"

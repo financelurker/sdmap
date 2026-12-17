@@ -20,7 +20,7 @@ defmodule SdmCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmCore.Query.{Abstract, Index, Reach, Scan}
+  alias SdmCore.Query.{Abstract, Impact, Index, Reach, Scan}
   alias SdmSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -36,6 +36,9 @@ defmodule SdmCore.Query do
 
   @typedoc "Why a reference names no single element."
   @type ref_error :: {:not_found, String.t()} | {:ambiguous, String.t(), [Element.t()]}
+
+  @typedoc "Why `impact/4` or `path/5` cannot start from an element: it is no method or contract."
+  @type flow_error :: ref_error() | {:not_flow, Element.t()}
 
   @typedoc "One step of `links/4`: how deep, which way, which link, from which element, to which one."
   @type hop :: %{
@@ -390,6 +393,164 @@ defmodule SdmCore.Query do
         do: seen,
         else: overriders(from, index, MapSet.put(seen, from))
     end)
+  end
+
+  @doc """
+  What an element (a method or a contract) sets off and what sets it off,
+  as `SdmCore.Query.Impact` describes: `upstream`, the entries from which
+  it can be reached, each with its paths to it; `downstream`, the tree of
+  its effects and the decisions they depend on. Option `depth` (default
+  8): the most links followed, calls included. On a list of elements, the
+  query indexes them first, so both give the same result.
+  """
+  @spec impact(map_data(), [Link.t()], String.t(), keyword()) ::
+          {:ok, %{element: Element.t(), upstream: [map()], downstream: [Impact.item()]}}
+          | {:error, flow_error()}
+  def impact(elements, links, ref, opts) when is_list(elements),
+    do: indexed(elements, links, &impact(&1, [], ref, opts))
+
+  def impact(%Index{} = index, _links, ref, opts) do
+    with {:ok, start} <- resolve(index, ref),
+         :ok <- flow_element(start) do
+      access = impact_access(index)
+      depth = Keyword.get(opts, :depth, 8)
+
+      {:ok,
+       %{
+         element: start,
+         upstream: Impact.upstream(start, access, depth),
+         downstream: Impact.downstream(start, access, depth)
+       }}
+    end
+  end
+
+  @doc """
+  The paths from one element to another (each a method or a contract), as
+  `SdmCore.Query.Impact.path/4` describes; `reverse` says, where there is
+  none, whether there is one the other way. Option `depth` as for
+  `impact/4`.
+  """
+  @spec path(map_data(), [Link.t()], String.t(), String.t(), keyword()) ::
+          {:ok, %{from: Element.t(), to: Element.t(), paths: [map()], reverse: boolean()}}
+          | {:error, flow_error()}
+  def path(elements, links, from, to, opts) when is_list(elements),
+    do: indexed(elements, links, &path(&1, [], from, to, opts))
+
+  def path(%Index{} = index, _links, from_ref, to_ref, opts) do
+    with {:ok, from} <- resolve(index, from_ref),
+         :ok <- flow_element(from),
+         {:ok, to} <- resolve(index, to_ref),
+         :ok <- flow_element(to) do
+      access = impact_access(index)
+      depth = Keyword.get(opts, :depth, 8)
+      paths = Impact.path(from, to, access, depth)
+      reverse = paths == [] and Impact.path(to, from, access, depth) != []
+      {:ok, %{from: from, to: to, paths: paths, reverse: reverse}}
+    end
+  end
+
+  defp indexed(elements, links, fun) do
+    index = Index.new(elements, links)
+
+    try do
+      fun.(index)
+    after
+      Index.delete(index)
+    end
+  end
+
+  defp flow_element(element) do
+    if element.type == "method" or SdmSpec.Contract.concept(element.type) != nil,
+      do: :ok,
+      else: {:error, {:not_flow, element}}
+  end
+
+  @effect_links ~w(requests publishes writes reads)
+  @offer_links ~w(exposes listens handles)
+
+  # How `SdmCore.Query.Impact` reads the index.
+  defp impact_access(index) do
+    reach = reach(index)
+    exposed = exposed_entries(index)
+
+    %{
+      element: &Index.element(index, &1),
+      outgoing: fn method ->
+        for {l, t, _} = step <-
+              next(method, index) ++ for({l, t} <- reads(method, index), do: {l, t, false}),
+            l.type == "calls" or l.type in @effect_links,
+            t != nil,
+            do: step
+      end,
+      receivers: fn contract ->
+        {_ends, contracts} = Reach.from(contract, reach)
+        own = Reach.contract_id(contract)
+
+        for c <- contracts,
+            l <- Index.links(index, :offered, c.id),
+            l.type in @offer_links,
+            m = Index.element(index, l.from),
+            m != nil and SdmSpec.Contract.concept(m.type) == nil do
+          {l, m, Reach.contract_id(c) != own}
+        end
+        |> Enum.sort_by(fn {l, m, possible} -> {possible, l.type, m.key, m.id} end)
+        |> Enum.uniq_by(fn {_, m, _} -> m.id end)
+      end,
+      ends?: &Reach.ends?(&1, reach),
+      callers: &callers(&1, index),
+      users: fn contract ->
+        for c <- Reach.to(contract, reach),
+            l <- Index.links(index, :in, c.id),
+            l.type in @effect_links,
+            m = Index.element(index, l.from),
+            m != nil and m.type == "method",
+            do: m
+      end,
+      offered: fn method ->
+        for l <- Index.links(index, :out, method.id),
+            l.type in @offer_links,
+            c = Index.element(index, l.to),
+            c != nil,
+            do: c
+      end,
+      entry?: &MapSet.member?(exposed, &1.id)
+    }
+  end
+
+  # The methods that call a method, directly or by dispatch: through a
+  # `calls` link with `dispatch: true` to a method it overrides or
+  # implements, directly or further up.
+  defp callers(method, index) do
+    direct = for l <- Index.links(index, :in, method.id), l.type == "calls", do: l.from
+
+    dispatched =
+      for up <- overridden(method.id, index, MapSet.new([method.id])),
+          up != method.id,
+          l <- Index.links(index, :in, up),
+          l.type == "calls" and l.attributes["dispatch"] == true,
+          do: l.from
+
+    (direct ++ dispatched)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
+  end
+
+  defp overridden(id, index, seen) do
+    index
+    |> Index.links(:out, id)
+    |> Enum.filter(&(&1.type in ["overrides", "implements"]))
+    |> Enum.reduce(seen, fn l, seen ->
+      if MapSet.member?(seen, l.to),
+        do: seen,
+        else: overridden(l.to, index, MapSet.put(seen, l.to))
+    end)
+  end
+
+  # The ids of the entries that `entries/5` lists by default.
+  defp exposed_entries(index) do
+    {chosen, _fallback} = index |> Index.entry_heads() |> chosen([], false)
+    MapSet.new(chosen, & &1.id)
   end
 
   @doc """

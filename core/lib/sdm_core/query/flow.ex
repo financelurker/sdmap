@@ -79,9 +79,261 @@ defmodule SdmCore.Query.Flow do
   def text(nil), do: nil
   def text(conditions), do: Enum.join(conditions, ", ")
 
+  ## Decisions, for trees of decisions
+
+  @typedoc """
+  The control flow of one method, analyzed once for `dependence/2`,
+  `decision/2` and `decisions/1`. Unlike `condition/2`, it treats a `throw`
+  as a way out of the method, so that a step after a check that throws
+  depends on the check.
+  """
+  @opaque analysis :: map()
+
+  @typedoc """
+  What a node depends on: `[]` if it always runs, the decision edges
+  `{decision node, guard}` on the way to it (outermost first), with
+  `{:catch, exception}` for a node of an exception handler; `nil` if
+  unknown.
+  """
+  @type dependence :: [{non_neg_integer(), String.t()} | {:catch, String.t()}] | nil
+
+  @typedoc """
+  A decision node: its `condition` (or `nil` where the code computes it,
+  then `computed: true`), its `line`, its `guards` in the order of its
+  edges, how each branch `ends` (`:throw` if every way from it ends in an
+  exception, `:return` if it leaves the method before the flows of the
+  decision join again, `nil` otherwise), and for the decision of a loop
+  the guards that stay in the loop (`loop`).
+  """
+  @type decision :: %{
+          node: non_neg_integer(),
+          condition: String.t() | nil,
+          computed: boolean(),
+          line: pos_integer() | nil,
+          guards: [String.t()],
+          ends: %{String.t() => :throw | :return | nil},
+          loop: [String.t()] | nil
+        }
+
+  @doc "Analyzes `control_flow`; `nil` if it is missing, truncated or inconsistent."
+  @spec analyze(map() | nil) :: analysis() | nil
+  def analyze(flow) do
+    case graph(flow, :throw_exits) do
+      nil -> nil
+      g -> g |> Map.put(:dom, dominators(g)) |> then(&Map.put(&1, :loops, loops(&1)))
+    end
+  end
+
+  @doc """
+  What any of `nodes` depends on: `[]` if one of them always runs, else
+  the dependence of the first one that has one; `nil` if unknown.
+  """
+  @spec dependence(analysis() | nil, [non_neg_integer()]) :: dependence()
+  def dependence(nil, _nodes), do: nil
+  def dependence(_a, []), do: nil
+
+  def dependence(a, nodes) do
+    deps = Enum.map(nodes, &node_dependence(a, &1))
+    if [] in deps, do: [], else: Enum.find(deps, &is_list/1)
+  end
+
+  @doc "The decision at node `d`, or `nil` if `d` is no decision."
+  @spec decision(analysis(), non_neg_integer()) :: decision() | nil
+  def decision(a, d) do
+    case elem(a.nodes, d) do
+      %{"kind" => "decision"} = node ->
+        out = for {^d, s, guard} <- a.edges, guard != nil, do: {guard, s}
+        guards = out |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort_by(&guard_rank/1)
+
+        %{
+          node: d,
+          condition: if(is_binary(node["condition"]), do: node["condition"]),
+          computed: node["computed"] == true or not is_binary(node["condition"]),
+          line: if(is_integer(node["line"]), do: node["line"]),
+          guards: guards,
+          ends: Map.new(guards, &{&1, branch_end(a, d, succs(out, &1), others(out, &1))}),
+          loop: Map.get(a.loops, d)
+        }
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc "The text of a guard for people: `yes`, `no`, or the cases of a switch."
+  @spec guard_text(String.t()) :: String.t()
+  def guard_text("true"), do: "yes"
+  def guard_text("false"), do: "no"
+  def guard_text(guard), do: guard
+
+  defp succs(out, guard), do: for({^guard, s} <- out, do: s)
+  defp others(out, guard), do: for({g, s} <- out, g != guard, do: s)
+
+  # `true` before `false`, cases in the order of the code, `default` last.
+  defp guard_rank("true"), do: 0
+  defp guard_rank("false"), do: 1
+  defp guard_rank("default"), do: 3
+  defp guard_rank(_case), do: 2
+
+  defp node_dependence(a, t) do
+    cond do
+      t not in 0..(a.n - 1)//1 ->
+        nil
+
+      not MapSet.member?(a.reach_from_initial, t) ->
+        case handler_condition(a, t) do
+          nil -> nil
+          _ -> [{:catch, handler_exception(a, t)}]
+        end
+
+      postdominates?(a, t, 0) ->
+        []
+
+      true ->
+        case dependence_path(a, t, MapSet.new([t]), 0) do
+          [] -> nil
+          path -> path
+        end
+    end
+  end
+
+  # The decision edges `t` depends on, outermost first: as `guards/4`.
+  defp dependence_path(_a, _t, _seen, depth) when depth > 16, do: []
+
+  defp dependence_path(a, t, seen, depth) do
+    case controlling(a, t) do
+      [] ->
+        []
+
+      [{d, guard} | _] ->
+        if MapSet.member?(seen, d),
+          do: [{d, guard}],
+          else: dependence_path(a, d, MapSet.put(seen, d), depth + 1) ++ [{d, guard}]
+    end
+  end
+
+  defp handler_exception(a, t) do
+    Enum.find_value(a.regions, "any", fn r ->
+      h = r["handler"]
+
+      if is_integer(h) and (h == t or MapSet.member?(reach(a.succ, [h], MapSet.new([h])), t)),
+        do: if(is_binary(r["exception"]), do: r["exception"], else: "any")
+    end)
+  end
+
+  # How a branch from decision `d` through `succs` ends: in an exception
+  # if it reaches no return; leaving the method early if, inside a loop, it
+  # does not come back to `d` while another branch does, and the two share
+  # no node but the final one.
+  defp branch_end(a, d, succs, others) do
+    seen = reach_from(a, succs, d)
+    returns? = Enum.any?(seen, &(elem(a.nodes, &1)["kind"] == "return"))
+    rest = reach_from(a, others, d)
+
+    cond do
+      not returns? and Enum.any?(seen, &(elem(a.nodes, &1)["kind"] == "throw")) ->
+        :throw
+
+      not back?(a, succs, d) and back?(a, others, d) and
+          MapSet.subset?(MapSet.intersection(seen, rest), MapSet.new([a.final])) ->
+        :return
+
+      true ->
+        nil
+    end
+  end
+
+  defp back?(a, starts, d), do: MapSet.member?(reach(a.succ, starts, MapSet.new(starts)), d)
+
+  defp reach_from(a, starts, avoid) do
+    starts = Enum.reject(starts, &(&1 == avoid))
+    reach_avoiding(a.succ, starts, MapSet.new(starts), avoid)
+  end
+
+  # Dominator sets: dom(initial) = {initial}; dom(x) = {x} ∪ ∩ dom(p) over
+  # the predecessors p of x. Nodes not reached from the initial node keep
+  # all nodes.
+  defp dominators(a) do
+    pred = Enum.group_by(a.edges, &elem(&1, 1), &elem(&1, 0))
+    all = MapSet.new(0..(a.n - 1))
+    init = Map.new(0..(a.n - 1), &{&1, if(&1 == 0, do: MapSet.new([0]), else: all)})
+    dominate(init, a.n, pred, all)
+  end
+
+  defp dominate(dom, n, pred, all) do
+    next =
+      Enum.reduce(1..(n - 1)//1, dom, fn x, dom ->
+        meet =
+          case Map.get(pred, x, []) do
+            [] -> all
+            ps -> ps |> Enum.map(&dom[&1]) |> Enum.reduce(&MapSet.intersection/2)
+          end
+
+        Map.put(dom, x, MapSet.put(meet, x))
+      end)
+
+    if next == dom, do: dom, else: dominate(next, n, pred, all)
+  end
+
+  # The decisions of loops, each with the guards that stay in the loop. A
+  # back edge t → h (h dominates t) closes a loop; its decision is t if t
+  # decides, else the first decision after h on a straight way.
+  defp loops(a) do
+    pred = Enum.group_by(a.edges, &elem(&1, 1), &elem(&1, 0))
+
+    for {t, h, _} <- a.edges,
+        MapSet.member?(a.dom[t], h),
+        body = loop_body(pred, t, h),
+        d = loop_decision(a, t, h, body),
+        d != nil,
+        reduce: %{} do
+      acc ->
+        stay = for {^d, s, g} <- a.edges, g != nil, MapSet.member?(body, s), do: g
+        all = for {^d, _s, g} <- a.edges, g != nil, do: g
+
+        if stay == [] or Enum.uniq(stay) == Enum.uniq(all),
+          do: acc,
+          else: Map.update(acc, d, Enum.uniq(stay), &Enum.uniq(&1 ++ stay))
+    end
+  end
+
+  defp loop_body(pred, t, h),
+    do: back(pred, [t], MapSet.new([h, t]))
+
+  defp back(_pred, [], seen), do: seen
+
+  defp back(pred, [x | rest], seen) do
+    new = pred |> Map.get(x, []) |> Enum.reject(&MapSet.member?(seen, &1))
+    back(pred, new ++ rest, Enum.into(new, seen))
+  end
+
+  defp loop_decision(a, t, h, body) do
+    if elem(a.nodes, t)["kind"] == "decision", do: t, else: straight_decision(a, h, body, a.n)
+  end
+
+  defp straight_decision(_a, _x, _body, 0), do: nil
+
+  defp straight_decision(a, x, body, budget) do
+    cond do
+      not MapSet.member?(body, x) ->
+        nil
+
+      elem(a.nodes, x)["kind"] == "decision" ->
+        x
+
+      true ->
+        case Map.get(a.succ, x, []) do
+          [s] -> straight_decision(a, s, body, budget - 1)
+          _ -> nil
+        end
+    end
+  end
+
   ## The graph
 
-  defp graph(%{"nodes" => nodes, "edges" => edges} = flow)
+  defp graph(flow, exits \\ :plain)
+
+  defp graph(%{"nodes" => nodes, "edges" => edges} = flow, exits)
        when is_list(nodes) and is_list(edges) and nodes != [] do
     n = length(nodes)
 
@@ -90,10 +342,30 @@ defmodule SdmCore.Query.Flow do
           is_integer(f) and is_integer(t) and f in 0..(n - 1) and t in 0..(n - 1),
           do: {f, t, e["guard"]}
 
-    if Map.get(flow, "truncated") == true, do: nil, else: build(nodes, edges, flow)
+    cond do
+      Map.get(flow, "truncated") == true -> nil
+      exits == :throw_exits -> build(nodes, edges ++ throw_exits(nodes, edges), flow)
+      true -> build(nodes, edges, flow)
+    end
   end
 
-  defp graph(_flow), do: nil
+  defp graph(_flow, _exits), do: nil
+
+  # An edge from each `throw` without one to the final node, so that a
+  # throw leaves the method like a return.
+  defp throw_exits(nodes, edges) do
+    from = MapSet.new(edges, &elem(&1, 0))
+
+    case Enum.find_index(nodes, &(is_map(&1) and &1["kind"] == "final")) do
+      nil ->
+        []
+
+      final ->
+        for {%{"kind" => "throw"}, i} <- Enum.with_index(nodes),
+            not MapSet.member?(from, i),
+            do: {i, final, nil}
+    end
+  end
 
   defp build(nodes, edges, flow) do
     n = length(nodes)
