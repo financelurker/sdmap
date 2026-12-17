@@ -58,15 +58,23 @@ defmodule SdmCliImpactTest do
 
   defp query(args, config), do: run(["query" | args] ++ ["--config", config])
 
-  # The snapshot id depends on the time of acquire.
-  defp mask(out), do: Regex.replace(~r/"snapshot":"[0-9a-f]{64}"/, out, ~s|"snapshot":"(masked)"|)
+  # The snapshot id depends on the time of acquire. Escapes of colors are
+  # shown as ␛, so that the golden file reads in any editor.
+  defp mask(out) do
+    ~r/"snapshot":"[0-9a-f]{64}"/
+    |> Regex.replace(out, ~s|"snapshot":"(masked)"|)
+    |> String.replace("\e", "␛")
+  end
 
   @queries [
     ["impact", @service],
     ["impact", "POST /orders"],
     ["impact", "kafka orders.placed", "--view", "code"],
     ["impact", "shipments", "--format", "json"],
-    ["impact", @service, "--depth", "2", "--limit", "2"],
+    ["impact", @service, "--limit", "2"],
+    ["impact", "POST /orders", "--color", "always"],
+    ["path", "POST /orders", "kafka orders.placed", "--color", "always"],
+    ["path", "POST /orders", "kafka orders.placed", "--depth", "2"],
     ["path", "POST /orders", "kafka orders.placed"],
     ["path", "kafka cart.checked-out", "shipments", "--format", "json"],
     ["path", "kafka orders.placed", "POST /orders"],
@@ -96,7 +104,7 @@ defmodule SdmCliImpactTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
-  test "both views give the same trees; only the names of methods may differ", %{config: config} do
+  test "both views give the same answers; only the names of methods may differ", %{config: config} do
     for args <- [["impact", @service], ["path", "POST /orders", "shipments"]] do
       {0, augmented, ""} = query(args ++ ["--format", "json"], config)
       {0, code, ""} = query(args ++ ["--format", "json", "--view", "code"], config)
@@ -112,19 +120,25 @@ defmodule SdmCliImpactTest do
     {0, out, ""} = query(["impact", @service, "--format", "json"], config)
     [result] = JSON.decode!(out)["results"]
 
-    # Every downstream contract can be reached by a path.
-    for name <- ~w(customers inventory orders shipments) do
-      assert {0, path, ""} = query(["path", @service, name], config)
+    # Every effect can be reached by a path, every trigger reaches the
+    # element by one: impact lists what path explains.
+    for e <- result["downstream"] do
+      assert {0, path, ""} = query(["path", @service, e["element"]["key"]], config)
       assert path =~ "← target"
     end
 
-    assert result["conditions"] |> Enum.map(& &1["id"]) ==
-             Enum.map(1..length(result["conditions"]), &"c#{&1}")
+    for t <- result["upstream"] do
+      assert {0, path, ""} = query(["path", t["entry"]["key"], @service], config)
+      assert path =~ "← target"
+    end
 
     assert Enum.map(result["upstream"], & &1["entry"]["name"]) == [
              "kafka cart.checked-out",
              "POST /orders"
            ]
+
+    refute result["cut"]
+    refute out =~ "\e["
   end
 
   test "impact and path name their errors", %{config: config} do
@@ -133,8 +147,14 @@ defmodule SdmCliImpactTest do
     assert err =~ "[unsupported_start]"
     assert {2, "", err} = query(["path", "POST /orders"], config)
     assert err =~ "query path needs exactly two elements: FROM TO"
-    assert {2, "", err} = query(["impact", "POST /orders", "--depth", "21"], config)
+    assert {2, "", err} = query(["path", "POST /orders", "shipments", "--depth", "21"], config)
     assert err =~ "--depth must be from 1 to 20"
+    assert {2, "", err} = query(["impact", "POST /orders", "--depth", "2"], config)
+    assert err =~ "query impact has no option --depth"
+    assert {2, "", err} = query(["impact", "POST /orders", "--color", "yes"], config)
+    assert err =~ "--color"
+    assert {2, "", err} = query(["chain", "POST /orders", "--color", "always"], config)
+    assert err =~ "query chain has no option --color"
     assert {2, "", err} = query(["impact", "POST /orders", "--direction", "in"], config)
     assert err =~ "query impact has no option --direction"
     assert {2, "", err} = query(["path", "nope", "POST /orders"], config)
@@ -171,7 +191,10 @@ defmodule SdmCliImpactTest do
     "--technology",
     "--exported",
     "--bogus",
-    "--depth=2"
+    "--depth=2",
+    "--color",
+    "always",
+    "never"
   ]
 
   # A fuzz test without a property library: argument lists drawn with a

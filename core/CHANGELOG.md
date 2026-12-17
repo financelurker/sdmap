@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmCore.Query.impact/4` and `SdmCore.Query.path/5`, built on
   `SdmCore.Query.Impact`: what an element sets off and what sets it off,
-  as trees of effects and the decisions they depend on, and the path
-  between two elements; a class, a component or a data type stands for
-  its methods or the operations that carry it. `SdmCore.Query.Flow.analyze/1`, `dependence/2`
+  as flat lists of triggers and effects over the whole map (searches that
+  visit each method and contract once, without a depth), and the path
+  between two elements with the decisions it depends on; a class, a
+  component or a data type stands for its methods or the operations that
+  carry it. `SdmCore.Query.Flow.analyze/1`, `dependence/2`
   and `decision/2` give the decisions of a method's control flow with
   their branches, how each branch ends (an exception, an early return)
   and which decisions are loops; a `throw` counts as a way out of the

@@ -3,33 +3,37 @@
 
 defmodule SdmCore.Query.Impact do
   @moduledoc """
-  What an element sets off and what sets it off, with the decisions on the
-  way: the trees behind `SdmCore.Query.impact/4` and `SdmCore.Query.path/5`.
+  What an element sets off and what sets it off, and the way from one
+  element to another: the answers behind `SdmCore.Query.impact/4` and
+  `SdmCore.Query.path/5`.
 
-  **Downstream**, from a method, the tree holds its **effects** (`reads`,
-  `writes`, `requests` and `publishes` links to contracts) and those of
-  the code it calls, directly or by dispatch, and the **decisions** of the
-  methods' `control_flow` that the effects depend on, each with its
-  branches; a loop holds the effects that repeat. The methods in between
-  are kept in the tree as calls, but they are no steps for a reader. From
-  a request, a message or written data that the map's code receives, the
-  tree goes on to the methods that receive it (`receivers`), as a chain
-  does (`SdmCore.Query.Reach`). Stored data that no trigger watches and
-  configuration end it.
+  **Effects** (`effects/2`), downstream from methods or contracts: every
+  contract that the code reads, writes, requests or sends to, in the
+  methods themselves or in the code they call, directly or by dispatch.
+  From a request, a message or written data that code of the map
+  receives, the search goes on to the methods that receive it
+  (`receivers`), as a chain does (`SdmCore.Query.Reach`). Stored data
+  that no trigger watches and configuration end it. Each effect comes
+  once, with the methods that make it, without the decisions on the way.
 
-  **Upstream**, the entries of the map (as `SdmCore.Query.entries/5`
-  chooses them) from which the element can be reached, each with the path
-  from the entry to the element.
+  **Triggers** (`triggers/2`), upstream: the entries of the map (as
+  `SdmCore.Query.entries/5` chooses them) from which the elements can be
+  reached, each with the methods that receive it on the way (those that
+  offer it, or else those a `matches` link joins to it).
 
-  A **path** keeps of a tree what lies on the way to the target: the
-  effects before it, the decisions it depends on with the branch it needs
-  (`must`) and the branches that leave (`exits`), and the target itself.
+  Both are searches over the whole graph: each method and contract is
+  visited once, so neither needs a depth. They stop after #{100_000}
+  visits and say so (`cut`).
 
-  `depth` counts the links followed, calls included. Everything is sorted
-  by the order of the code, then by link type, key and id, so the result
-  does not depend on the order of the map. The work is bounded: at most
-  #{100_000} methods expanded and #{5_000} items in a tree; where a bound
-  or the depth cuts the tree, it holds an item of kind `:cut`.
+  A **path** (`path/4`) holds the way from one element to another with
+  its decisions: the effects before the target, the decisions it depends
+  on with the branch it needs (`must`) and the branches that leave
+  (`exits`), and the target itself. Its tree is at most `depth` links
+  deep; the methods expanded and the items of a tree are bounded too
+  (#{100_000} and #{5_000}).
+
+  Everything is sorted by the order of the code, then by link type, key
+  and id, so the result does not depend on the order of the map.
   """
 
   alias SdmCore.Query.Flow
@@ -53,8 +57,8 @@ defmodule SdmCore.Query.Impact do
         }
 
   @typedoc """
-  An item of a tree. Every item has `kind` and `hit` (whether the target
-  of a path is in it). By kind:
+  An item of the tree that `path/4` prunes. Every item has `kind` and
+  `hit` (whether the target of a path is in it). By kind:
 
     * `:effect`: `link`, `via` (the method), `element` (the contract),
       `receivers` (items of kind `:handler`), `unknown` (`true` if the map
@@ -69,70 +73,158 @@ defmodule SdmCore.Query.Impact do
     * `:loop`: as a decision, with `body` (the items that repeat) and
       `stay` (the guards that stay in the loop) instead of branches;
     * `:catch`: `exception`, `items`;
-    * `:cut`: `reason` (`:depth`, `:size` or `:expansions`);
-    * `:start`: `element`, `items`: the tree of one of several starts
-      (`downstream_all/3`).
+    * `:cut`: `reason` (`:depth`, `:size` or `:expansions`).
   """
   @type item :: map()
 
-  @doc """
-  The downstream tree from `start`, a method or a contract, at most
-  `depth` links deep. A contract gives its receivers (items of kind
-  `:handler`).
+  @typedoc """
+  An effect: the first `link` of its kind to `element` (the contract),
+  the methods that make it (`via`, in the order found), the contract it
+  lies behind (`through`: the last request, message or data it was
+  reached across, or nil) and whether it may happen only by dispatch or
+  through a `matches` link (`possible`).
   """
-  @spec downstream(Element.t(), access(), pos_integer()) :: [item()]
-  def downstream(%Element{} = start, access, depth) do
-    start |> roots(access, depth, ctx([])) |> elem(0)
-  end
+  @type effect :: %{
+          link: Link.t(),
+          element: Element.t(),
+          via: [Element.t()],
+          through: Element.t() | nil,
+          possible: boolean()
+        }
+
+  @typedoc """
+  A trigger: an entry of the map (`entry`) and the methods that receive
+  it on the way to the target (`via`). An entry that is a target itself
+  has `self: true` and `called`: whether code of the map requests, sends
+  or writes to it.
+  """
+  @type trigger :: %{
+          entry: Element.t(),
+          via: [Element.t()],
+          self: boolean(),
+          called: boolean()
+        }
 
   @doc """
-  The downstream trees of several starts, as items of kind `:start`
-  (`element`, `items`), one for each start that sets something off, in
-  their order. They share the bounds of one tree.
+  The effects of `starts` (methods and contracts), one for each link type
+  and contract, in the order the code makes them: depth first, by the
+  order of the calls and links of each method. `cut` is `true` if the
+  search stopped at its bound.
   """
-  @spec downstream_all([Element.t()], access(), pos_integer()) :: [item()]
-  def downstream_all(starts, access, depth) do
-    starts
-    |> Enum.reduce({[], ctx([])}, fn start, {acc, ctx} ->
-      case roots(start, access, depth, ctx) do
-        {[], ctx} -> {acc, ctx}
-        {items, ctx} -> {[%{kind: :start, element: start, items: items, hit: false} | acc], ctx}
-      end
-    end)
-    |> elem(0)
-    |> Enum.reverse()
-  end
+  @spec effects([Element.t()], access()) :: %{effects: [effect()], cut: boolean()}
+  def effects(starts, access) do
+    all = search(starts, access, true)
+    sure = search(starts, access, false)
 
-  @doc """
-  The entries from which `target` (a method or a contract, or a list of
-  them) can be reached, at most `depth` links away, each with its paths to
-  it: `%{entry: contract, paths: [%{handler: item, items: path}]}`. An
-  entry that is a target itself comes first, with `self: true` and
-  `called`: whether code of the map requests, sends or writes to it.
-  """
-  @spec upstream(Element.t() | [Element.t()], access(), pos_integer()) :: [map()]
-  def upstream(%Element{} = target, access, depth), do: upstream([target], access, depth)
-
-  def upstream(starts, access, depth) do
-    candidates = backward(starts, access, depth)
-    targets = MapSet.new(starts, & &1.id)
-
-    {found, _ctx} =
-      candidates
-      |> Enum.reject(&MapSet.member?(targets, &1.id))
-      |> Enum.reduce({[], ctx(Enum.map(starts, & &1.id))}, fn entry, {acc, ctx} ->
-        case paths(entry, access, depth, ctx) do
-          {[], ctx} -> {acc, ctx}
-          {paths, ctx} -> {[%{entry: entry, paths: paths, self: false} | acc], ctx}
-        end
+    effects =
+      all.order
+      |> Enum.reverse()
+      |> Enum.map(fn key ->
+        e = all.effects[key]
+        %{e | via: Enum.reverse(e.via), possible: not Map.has_key?(sure.effects, key)}
       end)
 
-    self =
-      for t <- Enum.sort_by(starts, &{&1.type, &1.key, &1.id}),
-          contract?(t) and access.entry?.(t),
-          do: %{entry: t, paths: [], self: true, called: access.users.(t) != []}
+    %{effects: effects, cut: all.cut}
+  end
 
-    self ++ Enum.reverse(found)
+  @doc """
+  The entries from which any of `targets` (methods and contracts) can be
+  reached, sorted by type, key and id; entries that are targets
+  themselves come first. `cut` is `true` if the search stopped at its
+  bound.
+  """
+  @spec triggers([Element.t()], access()) :: %{triggers: [trigger()], cut: boolean()}
+  def triggers(targets, access) do
+    {found, cut} = backward(targets, access)
+    ids = MapSet.new(found, & &1.id)
+    own = MapSet.new(targets, & &1.id)
+
+    others =
+      for entry <- found,
+          contract?(entry) and access.entry?.(entry),
+          not MapSet.member?(own, entry.id) do
+        %{entry: entry, via: receiving(entry, ids, access), self: false, called: false}
+      end
+      |> Enum.sort_by(&{&1.entry.type, &1.entry.key, &1.entry.id})
+
+    self =
+      for t <- Enum.sort_by(targets, &{&1.type, &1.key, &1.id}),
+          contract?(t) and access.entry?.(t),
+          do: %{entry: t, via: [], self: true, called: access.users.(t) != []}
+
+    %{triggers: self ++ others, cut: cut}
+  end
+
+  # The methods on the way that receive an entry: those that offer it
+  # themselves, or else those a `matches` link joins to it.
+  defp receiving(entry, ids, access) do
+    {sure, possible} =
+      for {_link, method, possible} <- access.receivers.(entry),
+          MapSet.member?(ids, method.id) do
+        {method, possible}
+      end
+      |> Enum.split_with(&(not elem(&1, 1)))
+
+    Enum.map(if(sure == [], do: possible, else: sure), &elem(&1, 0))
+  end
+
+  ## Effects
+
+  # A depth-first search from the starts; `possible`: whether to follow
+  # calls by dispatch and receivers through `matches` links.
+  defp search(starts, access, possible) do
+    stack = Enum.map(starts, &{:node, &1, nil})
+    state = %{seen: MapSet.new(), effects: %{}, order: [], visits: 0, cut: false}
+    walk(stack, access, possible, state)
+  end
+
+  defp walk([], _access, _possible, state), do: state
+
+  defp walk(_stack, _access, _possible, %{visits: v} = state) when v >= @max_visits,
+    do: %{state | cut: true}
+
+  defp walk([{:effect, link, contract, method, through} | rest], access, possible, state) do
+    key = {link.type, contract.id}
+
+    state =
+      case Map.fetch(state.effects, key) do
+        {:ok, e} ->
+          via = if method in e.via, do: e.via, else: [method | e.via]
+          put_in(state.effects[key], %{e | via: via})
+
+        :error ->
+          e = %{link: link, element: contract, via: [method], through: through, possible: false}
+          %{state | effects: Map.put(state.effects, key, e), order: [key | state.order]}
+      end
+
+    next = if link.type in @receiving, do: [{:node, contract, contract}], else: []
+    walk(next ++ rest, access, possible, state)
+  end
+
+  defp walk([{:node, element, through} | rest], access, possible, state) do
+    if MapSet.member?(state.seen, element.id) do
+      walk(rest, access, possible, state)
+    else
+      state = %{state | seen: MapSet.put(state.seen, element.id), visits: state.visits + 1}
+      walk(steps(element, through, access, possible) ++ rest, access, possible, state)
+    end
+  end
+
+  defp steps(element, through, access, possible) do
+    cond do
+      not contract?(element) ->
+        for {link, target, dispatch} <- access.outgoing.(element),
+            possible or not dispatch,
+            do: step(link, target, element, through)
+
+      access.ends?.(element) ->
+        []
+
+      true ->
+        for {_link, method, p} <- access.receivers.(element),
+            possible or not p,
+            do: {:node, method, through}
+    end
   end
 
   @doc """
@@ -572,25 +664,27 @@ defmodule SdmCore.Query.Impact do
   defp strip(%{kind: :effect} = e), do: %{e | receivers: []}
   defp strip(%{kind: kind} = c) when kind in [:call, :handler], do: %{c | items: []}
 
-  ## Upstream
-
-  # The entries from which the target may be reached: a search backwards
-  # over calls (also by dispatch), the contracts the methods offer and
-  # the code that uses those, at most `depth` links.
-  defp backward(starts, access, depth) do
-    found = walk_back(starts, depth, access, MapSet.new(starts, & &1.id), starts, 0)
-
-    found
-    |> Enum.filter(&(contract?(&1) and access.entry?.(&1)))
-    |> Enum.uniq_by(& &1.id)
-    |> Enum.sort_by(&{&1.type, &1.key, &1.id})
+  defp step(link, target, method, through) do
+    if contract?(target),
+      do: {:effect, link, target, method, through},
+      else: {:node, target, through}
   end
 
-  defp walk_back([], _left, _access, _seen, acc, _visits), do: acc
-  defp walk_back(_frontier, left, _access, _seen, acc, _visits) when left < 0, do: acc
-  defp walk_back(_frontier, _left, _access, _seen, acc, visits) when visits > @max_visits, do: acc
+  ## Triggers
 
-  defp walk_back(frontier, left, access, seen, acc, visits) do
+  # What the targets can be reached from: a search backwards over calls
+  # (also by dispatch), the contracts the methods offer and the code that
+  # uses those, without a depth. The targets themselves are left in.
+  defp backward(targets, access) do
+    walk_back(targets, access, MapSet.new(targets, & &1.id), targets, 0)
+  end
+
+  defp walk_back([], _access, _seen, acc, _visits), do: {acc, false}
+
+  defp walk_back(_frontier, _access, _seen, acc, visits) when visits > @max_visits,
+    do: {acc, true}
+
+  defp walk_back(frontier, access, seen, acc, visits) do
     next =
       frontier
       |> Enum.flat_map(fn x ->
@@ -601,7 +695,7 @@ defmodule SdmCore.Query.Impact do
       |> Enum.reject(&MapSet.member?(seen, &1.id))
 
     seen = Enum.into(Enum.map(next, & &1.id), seen)
-    walk_back(next, left - 1, access, seen, acc ++ next, visits + length(next))
+    walk_back(next, access, seen, acc ++ next, visits + length(next))
   end
 
   defp target?(%Element{id: id}, ctx), do: MapSet.member?(ctx.targets, id)

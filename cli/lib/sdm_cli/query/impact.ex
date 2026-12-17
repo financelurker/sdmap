@@ -6,18 +6,24 @@ defmodule SdmCli.Query.Impact do
   The answers of `sdm query impact` and `sdm query path` as text and as
   JSON (see `SdmCore.Query.impact/4` and `SdmCore.Query.path/5`).
 
-  The text is a tree: effects and their receivers, decisions (`◇`) with a
-  line per branch, loops (`↻`). The methods in between are not shown;
-  each effect names the method that makes it (`via`). A decision is
-  numbered (`c1`, `c2`, …, in the order of the output) and its condition
-  is cut to #{40} characters in the tree; the `conditions` section at the
-  end gives each one in full, with its method and line. A last line
+  `impact` gives two flat lists: the `upstream triggers`, each with the
+  method that receives it (`via`), and the `downstream effects`, each
+  with the methods that make it and, if it lies behind a request, a
+  message or written data, the contract it comes `after`. A last line
   starting with `#` sums up the answer.
 
-  The JSON answer holds the same tree: items with a `kind` (`start`, `effect`,
-  `call`, `handler`, `decision`, `loop`, `must`, `crossing`, `target`,
-  `catch`, `cut`), decisions by their number, and the list of
-  `conditions`.
+  `path` gives a tree: effects on the way, decisions (`◇`) with the
+  branch they need and their side exits, loops (`↻`) and the target. A
+  decision is numbered (`c1`, `c2`, …, in the order of the output) and its
+  condition is cut to #{40} characters in the tree; the `conditions`
+  section at the end gives each one in full, with its method and line.
+
+  With colors on, the text marks headings, link types, decisions and the
+  target with ANSI colors; without, the bytes are the same as before.
+  The JSON answers never hold colors. The JSON answer of `path` holds the
+  tree: items with a `kind` (`effect`, `call`, `handler`, `decision`,
+  `loop`, `must`, `crossing`, `target`, `catch`, `cut`), decisions by
+  their number, and the list of `conditions`.
   """
 
   alias SdmCli.Query
@@ -31,26 +37,75 @@ defmodule SdmCli.Query.Impact do
 
   ## Text
 
-  @doc "The text of an answer of `impact`, cut to `limit` items at the top of each section."
-  @spec impact_text(map(), label(), pos_integer(), pos_integer()) :: [String.t()]
-  def impact_text(result, label, limit, depth) do
-    st = state(label)
-    {up, st} = upstream_lines(result.upstream, limit, depth, st)
-    {down, st} = downstream_lines(result.element, result.downstream, limit, st)
+  @doc """
+  The text of an answer of `impact`, cut to `limit` items in each
+  section; `color`: whether to use ANSI colors.
+  """
+  @spec impact_text(map(), label(), pos_integer(), boolean()) :: [String.t()]
+  def impact_text(result, label, limit, color \\ false) do
+    st = state(label, color)
 
-    ["upstream triggers"] ++
+    up =
+      case result.upstream do
+        [] -> ["  (none in the map)"]
+        triggers -> Enum.map(Enum.take(triggers, limit), &trigger_line(&1, st))
+      end
+
+    down =
+      case result.downstream do
+        [] -> ["  (none)"]
+        effects -> Enum.map(Enum.take(effects, limit), &effect_entry(&1, st))
+      end
+
+    [paint(st, :heading, "upstream triggers")] ++
       up ++
-      ["", "downstream effects"] ++
-      down ++ conditions_lines(st) ++ ["# " <> impact_summary(result, st)]
+      more_line(length(result.upstream), limit, "  ") ++
+      ["", paint(st, :heading, "downstream effects")] ++
+      down ++
+      more_line(length(result.downstream), limit, "  ") ++
+      [paint(st, :dim, "# " <> impact_summary(result))]
+  end
+
+  defp trigger_line(%{self: true} = t, st) do
+    note =
+      if t.called,
+        do: "(the element itself; code of this map also uses it)",
+        else: "(the element itself; no code of this map uses it)"
+
+    "  #{contract(t.entry)}\t#{paint(st, :dim, note)}"
+  end
+
+  defp trigger_line(t, st),
+    do: "  #{contract(t.entry)}\t#{paint(st, :dim, "via " <> methods(t.via, st))}"
+
+  defp effect_entry(e, st) do
+    notes =
+      [
+        "via " <> methods(e.via, st),
+        if(e.through, do: "after " <> contract(e.through)),
+        if(e.possible, do: "(possible)")
+      ]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.map(&paint(st, :dim, &1))
+
+    Enum.join(["  " <> effect_text(e, st) | notes], "\t")
+  end
+
+  # The methods of an item, at most #{3} by name.
+  defp methods(methods, st) do
+    {shown, rest} = Enum.split(methods, 3)
+    names = Enum.map_join(shown, ", ", st.label)
+    if rest == [], do: names, else: "#{names} and #{length(rest)} more"
   end
 
   @doc "The text of an answer of `path`; no lines if there is no path."
-  @spec path_text(map(), label(), pos_integer()) :: [String.t()]
-  def path_text(%{paths: []}, _label, _limit), do: []
+  @spec path_text(map(), label(), pos_integer(), boolean()) :: [String.t()]
+  def path_text(result, label, limit, color \\ false)
+  def path_text(%{paths: []}, _label, _limit, _color), do: []
 
-  def path_text(result, label, limit) do
-    st = state(label)
-    header = "path\t#{name(result.from, st)} → #{name(result.to, st)}"
+  def path_text(result, label, limit, color) do
+    st = state(label, color)
+    header = paint(st, :heading, "path") <> "\t#{name(result.from, st)} → #{name(result.to, st)}"
     single? = length(result.paths) == 1
 
     {lines, st} =
@@ -71,153 +126,44 @@ defmodule SdmCli.Query.Impact do
     exits = exit_lines(result.paths, st)
 
     [header] ++
-      lines ++ more ++ exits ++ conditions_lines(st) ++ ["# " <> path_summary(result, st)]
+      lines ++
+      more ++ exits ++ conditions_lines(st) ++ [paint(st, :dim, "# " <> path_summary(result, st))]
   end
 
   defp indent(lines), do: Enum.map(lines, &("  " <> &1))
 
-  defp state(label), do: %{label: label, ids: %{}, order: []}
+  defp state(label, color), do: %{label: label, color: color, ids: %{}, order: []}
+
+  # ANSI colors, only the 16 standard ones, so that the terminal's own
+  # scheme decides the shades: headings bold, writes red, reads blue,
+  # requests and messages magenta, decisions and loops yellow, the target
+  # green, notes dim. Text from the map is escaped before (`Query.text/1`),
+  # so it cannot hold escapes of its own.
+  @styles %{
+    heading: "\e[1m",
+    writes: "\e[31m",
+    reads: "\e[34m",
+    sends: "\e[35m",
+    decision: "\e[33m",
+    target: "\e[32m",
+    dim: "\e[2m"
+  }
+
+  defp paint(%{color: true}, style, text), do: @styles[style] <> text <> "\e[0m"
+  defp paint(_st, _style, text), do: text
+
+  defp link_style("writes"), do: :writes
+  defp link_style("reads"), do: :reads
+  defp link_style(_type), do: :sends
+
+  defp pad(text, width), do: String.pad_trailing(text, width)
 
   defp more_line(total, limit, prefix) when total > limit,
     do: ["#{prefix}… #{total - limit} more; raise --limit for more"]
 
   defp more_line(_total, _limit, _prefix), do: []
 
-  ## Upstream
-
-  defp upstream_lines([], _limit, depth, st),
-    do: {["  (none in the map within --depth #{depth})"], st}
-
-  defp upstream_lines(entries, limit, _depth, st) do
-    blocks = for e <- entries, block <- entry_blocks(e), do: block
-    {lines, st} = Enum.flat_map_reduce(Enum.take(blocks, limit), st, &entry_lines/2)
-    {lines ++ more_line(length(blocks), limit, "  "), st}
-  end
-
-  defp entry_blocks(%{self: true} = e), do: [{:self, e}]
-  defp entry_blocks(e), do: for(p <- e.paths, do: {:path, e.entry, p})
-
-  defp entry_lines({:self, e}, st) do
-    note =
-      if e.called,
-        do: "(the element itself; code of this map also uses it)",
-        else: "(the element itself; no code of this map uses it)"
-
-    {["  #{contract(e.entry)}\t#{note}"], st}
-  end
-
-  defp entry_lines({:path, entry, p}, st) do
-    head = "  #{contract(entry)}\tvia #{st.label.(p.handler.element)}"
-    {lines, st} = compact(p.items, "  ", st)
-    {[head | lines], st}
-  end
-
-  # A path with only its decisions, its crossings and its target.
-  defp compact(items, prefix, st) do
-    shown = Enum.filter(items, &(&1.kind in [:must, :crossing, :target, :loop, :catch]))
-    shown = Enum.filter(shown, &(&1.kind != :loop or Map.get(&1, :inside, false)))
-    shown = Enum.reject(shown, &(&1.kind == :must and &1.paths == []))
-
-    case shown do
-      [] -> {[], st}
-      [one] -> compact_item(one, prefix, st)
-      many -> Enum.flat_map_reduce(many, st, &compact_item(&1, prefix, &2))
-    end
-  end
-
-  defp compact_item(%{kind: :target, element: e}, prefix, st),
-    do: {["#{prefix}└─ → #{name(e, st)}"], st}
-
-  defp compact_item(%{kind: :crossing} = c, prefix, st) do
-    line = "#{prefix}└─ #{effect_text(c.effect)}"
-
-    {rest, st} =
-      Enum.flat_map_reduce(c.paths, st, fn p, st ->
-        {inner, st} = compact(p.items, prefix <> "   ", st)
-        {["#{prefix}   #{p.handler.link.type} #{st.label.(p.handler.element)}" | inner], st}
-      end)
-
-    {[line | rest], st}
-  end
-
-  defp compact_item(%{kind: :must} = m, prefix, st) do
-    {id, st} = cid(m, st)
-    line = "#{prefix}└─ ◇ #{id} #{short_condition(m)}"
-    inner = prefix <> "   "
-    exits = Enum.map(m.exits, &{&1.guard, :exit, &1})
-    paths = Enum.map(m.paths, &{&1.guard, :path, &1})
-    rows = Enum.sort_by(exits ++ paths, &guard_order(m, elem(&1, 0)))
-    width = rows |> Enum.map(&String.length(Flow.guard_text(elem(&1, 0)))) |> Enum.max()
-
-    {rest, st} =
-      rows
-      |> Enum.with_index()
-      |> Enum.flat_map_reduce(st, fn {row, i}, st ->
-        compact_row(row, inner, width, i == length(rows) - 1, st)
-      end)
-
-    {[line | rest], st}
-  end
-
-  defp compact_item(%{kind: :loop} = l, prefix, st) do
-    {id, st} = cid(l, st)
-    {inner, st} = compact(l.body, prefix <> "   ", st)
-    {["#{prefix}└─ ↻ #{id} #{loop_text(l)}" | inner], st}
-  end
-
-  defp compact_item(%{kind: :catch} = c, prefix, st) do
-    {inner, st} = compact(c.items, prefix <> "   ", st)
-    {["#{prefix}└─ on exception #{Query.text(c.exception)}" | inner], st}
-  end
-
-  # A branch of a decision on a path: where it leaves, or the path on.
-  defp compact_row({guard, kind, b}, inner, width, last?, st) do
-    branch = inner <> if(last?, do: "└─ ", else: "├─ ") <> pad(Flow.guard_text(guard), width)
-    below = inner <> if(last?, do: "   ", else: "│  ")
-
-    case {kind, kind == :path && compact(b.items, below, st)} do
-      {:exit, _} ->
-        {[branch <> " → " <> exit_summary(b, st)], st}
-
-      {:path, {[only], st}} ->
-        {[branch <> " " <> String.replace_prefix(only, below <> "└─ ", "")], st}
-
-      {:path, {lines, st}} ->
-        {[String.trim_trailing(branch) | lines], st}
-    end
-  end
-
-  defp guard_order(m, guard) do
-    guards = Enum.map(m.exits, & &1.guard) ++ Enum.map(m.paths, & &1.guard)
-    {rank(guard), Enum.find_index(guards, &(&1 == guard))}
-  end
-
-  defp rank("true"), do: 0
-  defp rank("false"), do: 1
-  defp rank("default"), do: 3
-  defp rank(_), do: 2
-
-  defp pad(text, width), do: String.pad_trailing(text, width)
-
   ## Downstream
-
-  defp downstream_lines(_element, [], _limit, st), do: {["  (none)"], st}
-
-  defp downstream_lines(element, items, limit, st) do
-    items =
-      case {contract?(element), items} do
-        {true, [%{kind: :handler} = only]} -> only.items
-        _ -> items
-      end
-
-    flat = flatten(items, %{possible: false, unknown: false, callee: false})
-    {lines, st} = tree(Enum.take(flat, limit), "  ", false, st)
-
-    case {lines, flat} do
-      {[], _} -> {["  (no effects)"], st}
-      _ -> {lines ++ more_line(length(flat), limit, "  "), st}
-    end
-  end
 
   # The items with calls replaced by what happens in them, each with the
   # notes of the calls it came through.
@@ -253,18 +199,6 @@ defmodule SdmCli.Query.Impact do
     {[line | rest], st}
   end
 
-  defp item_lines(%{kind: :start} = s, _flags, prefix, _more?, st) do
-    items =
-      case {contract?(s.element), s.items} do
-        {true, [%{kind: :handler} = only]} -> only.items
-        _ -> s.items
-      end
-
-    flat = flatten(items, %{possible: false, unknown: false, callee: false})
-    {inner, st} = tree(flat, prefix <> "   ", false, st)
-    {["#{prefix}#{name(s.element, st)}" | inner], st}
-  end
-
   defp item_lines(%{kind: :handler} = h, _flags, prefix, _more?, st) do
     flat = flatten(h.items, %{possible: h.possible, unknown: false, callee: false})
     {inner, st} = tree(flat, prefix <> "   ", false, st)
@@ -273,7 +207,7 @@ defmodule SdmCli.Query.Impact do
 
   defp item_lines(%{kind: :decision} = d, flags, prefix, more?, st) do
     {id, st} = cid(d, st)
-    line = "#{prefix}◇ #{id} #{short_condition(d)}"
+    line = "#{prefix}#{paint(st, :decision, "◇ " <> id)} #{short_condition(d)}"
     {rest, st} = branches_lines(d.branches, flags, prefix, more?, st)
     {[line | rest], st}
   end
@@ -281,7 +215,7 @@ defmodule SdmCli.Query.Impact do
   defp item_lines(%{kind: :loop} = l, flags, prefix, _more?, st) do
     {id, st} = cid(l, st)
     {body, st} = tree(flatten(l.body, flags), prefix <> "│  ", true, st)
-    {["#{prefix}↻ #{id} #{loop_text(l)}" | body], st}
+    {["#{prefix}#{paint(st, :decision, "↻ " <> id)} #{loop_text(l)}" | body], st}
   end
 
   defp item_lines(%{kind: :catch} = c, flags, prefix, more?, st) do
@@ -351,16 +285,20 @@ defmodule SdmCli.Query.Impact do
         if(flags.unknown or Map.get(e, :unknown, false), do: "(condition unknown)")
       ]
       |> Enum.reject(&is_nil/1)
+      |> Enum.map(&paint(st, :dim, &1))
 
-    Enum.join([effect_text(e) | notes], "\t")
+    Enum.join([effect_text(e, st) | notes], "\t")
   end
 
-  defp effect_text(e), do: "#{e.link.type} #{contract(e.element)}"
+  defp effect_text(e, st),
+    do: "#{paint(st, link_style(e.link.type), e.link.type)} #{contract(e.element)}"
 
   defp possible_note(true), do: "\t(possible)"
   defp possible_note(false), do: ""
 
   ## Paths
+
+  defp target_mark(st), do: paint(st, :target, "← target")
 
   defp path_lines(items, prefix, st) do
     Enum.flat_map_reduce(items, st, &path_item(&1, prefix, &2))
@@ -370,13 +308,15 @@ defmodule SdmCli.Query.Impact do
     do: {[prefix <> effect_line(e, %{possible: false, unknown: false}, st)], st}
 
   defp path_item(%{kind: :target, item: nil, element: e}, prefix, st),
-    do: {["#{prefix}#{name(e, st)}\t← target"], st}
+    do: {["#{prefix}#{name(e, st)}\t#{target_mark(st)}"], st}
 
-  defp path_item(%{kind: :target, item: %{kind: :effect} = e}, prefix, st),
-    do: {[prefix <> effect_line(e, %{possible: false, unknown: false}, st) <> "\t← target"], st}
+  defp path_item(%{kind: :target, item: %{kind: :effect} = e}, prefix, st) do
+    line = effect_line(e, %{possible: false, unknown: false}, st)
+    {["#{prefix}#{line}\t#{target_mark(st)}"], st}
+  end
 
   defp path_item(%{kind: :target, element: e}, prefix, st),
-    do: {["#{prefix}#{name(e, st)}\t← target"], st}
+    do: {["#{prefix}#{name(e, st)}\t#{target_mark(st)}"], st}
 
   defp path_item(%{kind: :crossing} = c, prefix, st) do
     line = prefix <> effect_line(c.effect, %{possible: false, unknown: false}, st)
@@ -397,7 +337,7 @@ defmodule SdmCli.Query.Impact do
 
   defp path_item(%{kind: :must, paths: [_, _ | _]} = m, prefix, st) do
     {id, st} = cid(m, st)
-    line = "#{prefix}◇ #{id} #{short_condition(m)}\teither way"
+    line = "#{prefix}#{paint(st, :decision, "◇ " <> id)} #{short_condition(m)}\teither way"
 
     {rest, st} =
       Enum.flat_map_reduce(m.paths, st, fn p, st ->
@@ -412,7 +352,8 @@ defmodule SdmCli.Query.Impact do
     {id, st} = cid(m, st)
     guards = Enum.map_join(m.guards, " or ", &Flow.guard_text/1)
     every = if m.every, do: " (every pass)", else: ""
-    line = "#{prefix}◇ #{id} #{short_condition(m)}\tmust be #{guards}#{every}"
+    must = paint(st, :heading, "must be #{guards}#{every}")
+    line = "#{prefix}#{paint(st, :decision, "◇ " <> id)} #{short_condition(m)}\t#{must}"
     {rest, st} = path_lines(Enum.flat_map(m.paths, & &1.items), prefix, st)
     {[line | rest], st}
   end
@@ -421,7 +362,7 @@ defmodule SdmCli.Query.Impact do
     {id, st} = cid(l, st)
     note = if Map.get(l, :inside, false), do: "\tthe target is inside", else: ""
     {body, st} = path_lines(l.body, prefix <> "│  ", st)
-    {["#{prefix}↻ #{id} #{loop_text(l)}#{note}" | body], st}
+    {["#{prefix}#{paint(st, :decision, "↻ " <> id)} #{loop_text(l)}#{note}" | body], st}
   end
 
   defp path_item(%{kind: :catch} = c, prefix, st) do
@@ -442,7 +383,9 @@ defmodule SdmCli.Query.Impact do
       end
       |> Enum.uniq()
 
-    if exits == [], do: [], else: ["", "side exits (do not reach the target)" | exits]
+    if exits == [],
+      do: [],
+      else: ["", paint(st, :heading, "side exits") <> " (do not reach the target)" | exits]
   end
 
   defp musts(items) do
@@ -457,12 +400,12 @@ defmodule SdmCli.Query.Impact do
 
   # What a branch that leaves the way does: its first effects, or how it
   # ends.
-  defp exit_summary(branch, _st) do
+  defp exit_summary(branch, st) do
     effects =
       branch.items
       |> flatten(%{possible: false, unknown: false, callee: false})
       |> Enum.flat_map(fn
-        {%{kind: :effect} = e, _} -> [effect_text(e)]
+        {%{kind: :effect} = e, _} -> [effect_text(e, st)]
         _ -> []
       end)
       |> Enum.uniq()
@@ -502,7 +445,7 @@ defmodule SdmCli.Query.Impact do
         "  #{pad(id, 3)} #{st.label.(d.method)}#{at}\n      #{full_condition(d)}"
       end
 
-    ["", "conditions" | Enum.flat_map(lines, &String.split(&1, "\n"))]
+    ["", paint(st, :heading, "conditions") | Enum.flat_map(lines, &String.split(&1, "\n"))]
   end
 
   defp full_condition(%{kind: :loop} = l), do: loop_text(l, :full)
@@ -530,18 +473,14 @@ defmodule SdmCli.Query.Impact do
 
   ## Summaries
 
-  defp impact_summary(result, st) do
-    triggers = length(result.upstream)
-    effects = result.downstream |> effects() |> Enum.uniq() |> length()
-    {decisions, loops} = Enum.split_with(st.order, &(&1.kind != :loop))
+  defp impact_summary(result) do
+    counts =
+      count(length(result.upstream), "upstream trigger") <>
+        ", " <> count(length(result.downstream), "downstream effect")
 
-    [
-      count(triggers, "upstream trigger"),
-      count(effects, "downstream contract"),
-      count(length(decisions), "decision"),
-      count(length(loops), "loop")
-    ]
-    |> Enum.join(", ")
+    if Map.get(result, :cut, false),
+      do: counts <> "; the search stopped at its bound, the lists may miss some",
+      else: counts <> "; the way with its decisions: sdm query path FROM TO"
   end
 
   defp path_summary(result, st) do
@@ -587,7 +526,7 @@ defmodule SdmCli.Query.Impact do
   defp effects(items) do
     Enum.flat_map(items, fn
       %{kind: :effect} = e -> [e.element.id | effects(e.receivers)]
-      %{kind: kind} = c when kind in [:call, :handler, :catch, :start] -> effects(c.items)
+      %{kind: kind} = c when kind in [:call, :handler, :catch] -> effects(c.items)
       %{kind: :decision} = d -> Enum.flat_map(d.branches, &effects(&1.items))
       %{kind: :loop} = l -> effects(l.body)
       _ -> []
@@ -626,30 +565,33 @@ defmodule SdmCli.Query.Impact do
   @doc "The JSON result of `impact`."
   @spec impact_json(map(), pos_integer()) :: map()
   def impact_json(result, limit) do
-    st = state(nil)
+    up =
+      for t <- Enum.take(result.upstream, limit) do
+        %{
+          "entry" => summary(t.entry),
+          "self" => t.self,
+          "called" => t.called,
+          "via" => Enum.map(t.via, &summary/1)
+        }
+      end
 
-    {up, st} =
-      result.upstream
-      |> Enum.take(limit)
-      |> Enum.map_reduce(st, fn e, st ->
-        {paths, st} = Enum.map_reduce(e.paths, st, &path_json/2)
-
-        {%{
-           "entry" => summary(e.entry),
-           "self" => e.self,
-           "called" => Map.get(e, :called, false),
-           "paths" => paths
-         }, st}
-      end)
-
-    {down, st} = items_json(Enum.take(result.downstream, limit), st)
+    down =
+      for e <- Enum.take(result.downstream, limit) do
+        %{
+          "link" => e.link.type,
+          "element" => summary(e.element),
+          "via" => Enum.map(e.via, &summary/1),
+          "through" => e.through && summary(e.through),
+          "possible" => e.possible
+        }
+      end
 
     %{
       "element" => summary(result.element),
       "starts" => Enum.map(Map.get(result, :starts, [result.element]), &summary/1),
       "upstream" => up,
       "downstream" => down,
-      "conditions" => conditions_json(st),
+      "cut" => Map.get(result, :cut, false),
       "truncated" => length(result.upstream) > limit or length(result.downstream) > limit
     }
   end
@@ -657,7 +599,8 @@ defmodule SdmCli.Query.Impact do
   @doc "The JSON result of `path`."
   @spec path_json_result(map(), pos_integer()) :: map()
   def path_json_result(result, limit) do
-    {paths, st} = Enum.map_reduce(Enum.take(result.paths, limit), state(nil), &path_json/2)
+    {paths, st} =
+      Enum.map_reduce(Enum.take(result.paths, limit), state(nil, false), &path_json/2)
 
     %{
       "from" => summary(result.from),

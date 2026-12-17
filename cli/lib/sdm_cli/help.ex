@@ -133,12 +133,13 @@ defmodule SdmCli.Help do
               "the conditions under which each is used"},
            {"impact ELEMENT",
             "What sets off `ELEMENT` (a method, a contract, or a class, bean or data type " <>
-              "for its methods or operations) and what it sets off: the " <>
-              "entries it is reached from (`upstream triggers`) and the contracts it reads, " <>
-              "writes, calls and sends to (`downstream effects`), with the decisions on the way"},
+              "for its methods or operations) and what it sets off, as two lists over the " <>
+              "whole map: the entries it is reached from (`upstream triggers`) and every " <>
+              "contract it reads, writes, calls and sends to (`downstream effects`)"},
            {"path FROM TO",
-            "What lies between two elements: the effects on the way, the decisions that " <>
-              "must hold, and the branches that leave the way"},
+            "What lies between two elements, such as a trigger and an effect of `impact`: " <>
+              "the effects on the way, the decisions that must hold, and the branches that " <>
+              "leave the way"},
            {"views",
             "The views of the map, the default first, with their layers and abstractions"},
            {"similar ELEMENT",
@@ -160,8 +161,11 @@ defmodule SdmCli.Help do
         {"--limit N", "At most `N` results, 1 to 1000 (default: 50); not for `show`"},
         {"--direction in|out|both", "`links`: which links to follow (default: out)"},
         {"--depth N",
-         "`links`: how many steps to follow, 1 to 5 (default: 1); `chain`, `impact`, " <>
-           "`path`: how many links to follow, calls included, 1 to 20 (default: 8)"},
+         "`links`: how many steps to follow, 1 to 5 (default: 1); `chain`, `path`: how " <>
+           "many links to follow, calls included, 1 to 20 (default: 8)"},
+        {"--color auto|always|never",
+         "`impact`, `path`: ANSI colors in the text; `auto` when standard output is a " <>
+           "terminal, `NO_COLOR` is unset and `TERM` is not `dumb` (default: auto)"},
         {"--view NAME",
          "The view of the map, as in the web map, such as `augmented` or `code` " <>
            "(default: the first view); only public and protected code is shown; not for `views`, " <>
