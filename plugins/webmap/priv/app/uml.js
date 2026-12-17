@@ -22,7 +22,10 @@
   var MAX_DIAGRAMS = 200;
   var MAX_LOADING = 6;
   var MAX_BOXES = 4000;
-  var MIN_BOX_PX = 2;
+  // What shows at which zoom is decided in uml-lod.js (SDM_LOD, its
+  // thresholds in LOD.T); the pieces are drawn by uml-draw.js.
+  var LOD = window.SDM_LOD, T = LOD.T;
+  var D = null;
   // The cards of a data structure with estimates: the offset of each edge
   // behind its box, and the font, line, padding, gap and longest line of
   // the cards beside a selected box, in pixels and characters.
@@ -32,66 +35,6 @@
   var CARD_PAD_PX = 8;
   var CARD_GAP_PX = 10;
   var CARD_MAX_CHARS = 40;
-  // Nothing fades: whatever shows is drawn at full opacity, so that every
-  // zoom level at which the camera rests is crisp. A box's text shows from
-  // TEXT_PX (font size on screen) on. Until TEXT_FULL_PX its name also
-  // shows as a small label of fixed size, which covers the header below:
-  // a name once readable stays readable when zooming in further.
-  var TEXT_PX = 5.5;
-  var TEXT_FULL_PX = 8;
-  // Below TEXT_PX, from BAR_PX on, each line of text is a grey bar of its
-  // width: the box shows how much it holds before it can be read.
-  var BAR_PX = 1.5;
-  // A line that has just appeared is a hairline until the zoom has grown
-  // by HAIRLINE_SPAN over the level at which it appeared.
-  var HAIRLINE_SPAN = 1.5;
-  // An inner diagram loads once its text would be this large on screen
-  // (in pixels), which is shortly before its boxes are large enough to show.
-  var LOAD_PX = 0.2;
-  // A loaded inner diagram shows once its typical box (the median width)
-  // is CHILD_PX wide on screen: smaller boxes are only grey noise and cost
-  // drawing time. The diagram of the component itself (its areas with
-  // names and counts) always shows.
-  var CHILD_PX = 12;
-  // Diagrams inside the component's areas show only from this zoom factor
-  // over Fit on, so that Fit shows the component diagram alone.
-  var FIT_ZOOM = 1.5;
-  // The secondary ports of a component (an interface used by parts in
-  // several rows has a port at each) and their delegations show from the
-  // zoom at which the diagrams inside the component's areas show
-  // (FIT_ZOOM), and so do all delegations and the ports of the parts they
-  // end at: at Fit no line runs from a port into the component. They are
-  // hairlines until the zoom has grown by HAIRLINE_SPAN over FIT_ZOOM. The
-  // interfaces' own boxes show beside their ports once the text of the
-  // component's diagram is readable (TEXT_PX).
-  // Each level of structure takes its turn (component, part, bean): while
-  // the delegations are hairlines, they run on to the border of their
-  // part, which has no port yet and shows no beans; from then on the part
-  // has its own ports and shows its beans as boxes, with a line from its
-  // port to each bean behind it. A bean shows the whole of its own level
-  // at once, once its text is BEAN_PORT_PX large: its ports, the lines
-  // from them, the contracts beside it and its behaviours, wired to the
-  // contracts. Only the next level, the flow inside a behaviour, waits for
-  // more zoom (FLOW_PX).
-  var BEAN_PORT_PX = 8;
-  // A box whose inner diagram is loading is shaded once its inner area is
-  // this wide on screen.
-  var PENDING_PX = 160;
-  // Edges show once the typical box of their diagram is this wide, and an
-  // edge only if it is at least EDGE_MIN_PX long on screen.
-  var EDGE_CHILD_PX = 60;
-  var EDGE_MIN_PX = 12;
-  // Boxes narrower than this on screen are drawn as plain outlines.
-  var OUTLINE_PX = 40;
-  // Boxes more than this many times as large as the drawn area are cut to it.
-  // Deep inside a large component the frames of the outer boxes are about a
-  // thousand times as large as the drawn area; left whole, they stalled the
-  // browser's paint for seconds.
-  var HUGE_BOX = 200;
-  var LABEL_PX = 11;
-  // The header of a box whose inner diagram shows is left out once its
-  // font is this large on screen; the inner diagram's text has taken over.
-  var HEADER_GONE_PX = 100;
   var RENDER_MS = 60;
   var MAX_HITS = 30;
   var MAX_EDGES = 1500;
@@ -107,9 +50,8 @@
   // Whether the camera at rest is the SVG's viewBox (see camera): only in
   // Firefox, recognized by a property that only it supports.
   var VIEWBOX_AT_REST = !!(window.CSS && CSS.supports && CSS.supports("-moz-appearance", "none"));
-  // Inner diagrams start loading a little before they are drawn, while at
-  // most this share of MAX_DIAGRAMS is in memory.
-  var PREFETCH_SHARE_OF_THRESHOLD = 0.4;
+  // Inner diagrams start loading a little before they are drawn (see
+  // LOD.inner), while at most this share of MAX_DIAGRAMS is in memory.
   var PREFETCH_SHARE = 0.75;
   // Prefetching only pays when the camera closes in on a few boxes. When
   // more boxes than this are near, as over many packages at once, none is
@@ -165,6 +107,9 @@
   var near = [];
   // The zoom of Fit, for the current size of the screen.
   var fitZoom = 1;
+  // How the component level stands at the zoom of this redraw (see
+  // LOD.component).
+  var zoom = null;
   var drawn = null;
   var dirty = true;
   var idleTimer = null;
@@ -328,6 +273,7 @@
 
   function start() {
     metrics = data.metrics;
+    D = window.SDM_UML_DRAW({ el: el, setText: setText });
     svg = document.getElementById("uml");
     panel = document.getElementById("uml-panel");
     status = document.getElementById("uml-status");
@@ -414,47 +360,12 @@
 
   function defs() {
     var d = el("defs", {}, svg);
-    // Hollow triangle (generalization, realization), open arrow
-    // (dependency), circle with a cross (nesting, at the outer class).
-    var tri = el("marker", { id: "m-triangle", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-hollow" }, tri);
-    var arrow = el("marker", { id: "m-arrow", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12", "class": "marker-open" }, arrow);
-    // Filled arrows of a delegation from a port and of an event between
-    // parts of a component.
-    var deleg = el("marker", { id: "m-delegation", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-delegation" }, deleg);
-    // The arrow of a line from a part's port to a contract beside one of
-    // its beans: at the contract, or back at the port (auto-start-reverse).
-    var feed = el("marker", { id: "m-feed", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 24, markerHeight: 24, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-delegation" }, feed);
-    var event = el("marker", { id: "m-event", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-event" }, event);
-    // Arrow of a selected box's edges, sized by the stroke.
-    var rel = el("marker", { id: "m-rel", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 6, markerHeight: 6, orient: "auto", markerUnits: "strokeWidth" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-rel" }, rel);
-    // Arrows of the lines between a bean and the regions beside it, one
-    // per category.
-    ["data", "control", "configuration"].forEach(function (cat) {
-      var m = el("marker", { id: "m-region-" + cat, viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 10, markerHeight: 10, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
-      el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-region cat-" + cat }, m);
-    });
-    // Arrow of a call in a flow.
-    var flow = el("marker", { id: "m-flow", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 12, markerHeight: 12, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-flow" }, flow);
-    // Arrow of data flow in an activity.
-    var dataFlow = el("marker", { id: "m-data", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 10, markerHeight: 10, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-data" }, dataFlow);
-    // Arrow of an effect outside the application.
-    var ext = el("marker", { id: "m-ext", viewBox: "0 0 12 12", refX: 12, refY: 6, markerWidth: 10, markerHeight: 10, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
-    el("path", { d: "M0,0 L12,6 L0,12 z", "class": "marker-ext" }, ext);
+    // The arrow heads (see uml-draw.js).
+    D.markers(d);
     // Hatching of a call where the map ends (see "Where the map ends").
     var hatch = el("pattern", { id: "p-ends", width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, d);
     el("rect", { width: 8, height: 8, "class": "hatch-ground" }, hatch);
     el("line", { x1: 0, y1: 0, x2: 0, y2: 8, "class": "hatch-line" }, hatch);
-    var nest = el("marker", { id: "m-nest", viewBox: "0 0 14 14", refX: 14, refY: 7, markerWidth: 14, markerHeight: 14, orient: "auto", markerUnits: "userSpaceOnUse" }, d);
-    el("circle", { cx: 7, cy: 7, r: 6, "class": "marker-hollow" }, nest);
-    el("path", { d: "M1,7 H13 M7,1 V13", "class": "marker-open" }, nest);
   }
 
   // ---- Camera ----
@@ -643,6 +554,7 @@
     camera(w, h);
     near = [];
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
+    zoom = LOD.component(cam.k / fitZoom);
     if (room) drawTarget(room.target, [0, 0, room.w, room.h], { h: room.target.h, chain: room.target.chain, path: room.path, unit: 1, at: { x: 0, y: 0 }, view: view });
     else data.roots.forEach(function (b) { drawBox(b, 0, 0, 1, viewport, view, []); });
     // Over all boxes, nested ones too.
@@ -675,14 +587,17 @@
     status.textContent = loadingCount ? "Loading " + loadingCount + " diagram" + (loadingCount > 1 ? "s" : "") + "…" : "";
   }
 
+  // The scale of a level of the drawing at s world units per unit (see
+  // LOD.scale).
+  function scaleOf(s) { return LOD.scale(s, cam.k, metrics.font_size, fitZoom); }
+
   function drawBox(b, ox, oy, s, parent, view, path, inComponent) {
     var r = b.rect;
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
-    var px = ww * cam.k;
-    if (px < MIN_BOX_PX || r[3] * s * cam.k < MIN_BOX_PX) return;
+    if (LOD.boxForm(ww * cam.k, wh * cam.k) === "none") return;
     // The ports of a component lie left and right of its box.
     var ext = portExtent(b);
-    if (wx - ext[0] * s > view.x + view.w || wy > view.y + view.h || wx + ww + ext[1] * s < view.x || wy + wh < view.y) return;
+    if (!D.visible(wx - ext[0] * s, wy, ww + (ext[0] + ext[1]) * s, wh, view)) return;
     if (drawnBoxes >= MAX_BOXES) return;
     drawnBoxes++;
 
@@ -694,6 +609,8 @@
     var inner = level ? level.inner : b.inner;
     var ih = level ? level.h : b.h;
     var innerPath = level ? here.concat([level.h]) : here;
+    var sc = scaleOf(s);
+    var detail = LOD.box(sc, inner);
     // No transform on the box: each transformed element is a node of its
     // own for the browser's compositing, which made redraws with hundreds
     // of boxes slow. Its parts are placed at the box's offset instead.
@@ -706,18 +623,16 @@
     // Only boxes far larger than the drawn area are cut: cutting all that
     // reach beyond it made the browser's layer work (Layerize) three times
     // slower at ordinary zoom levels.
-    var huge = r[2] > HUGE_BOX * (lv[2] - lv[0]) || r[3] > HUGE_BOX * (lv[3] - lv[1]);
+    var huge = r[2] > T.box.huge * (lv[2] - lv[0]) || r[3] > T.box.huge * (lv[3] - lv[1]);
     var pad = huge ? (lv[2] - lv[0]) * 0.02 : Infinity;
     var fx = Math.max(r[0], lv[0] - pad), fy = Math.max(r[1], lv[1] - pad);
     // A huge box that lies beside the drawn area keeps an empty frame.
     var fx2 = Math.max(fx, Math.min(r[0] + r[2], lv[2] + pad)), fy2 = Math.max(fy, Math.min(r[1] + r[3], lv[3] + pad));
     var clipped = fx > r[0] || fy > r[1] || fx2 < r[0] + r[2] || fy2 < r[1] + r[3];
-    // A bean with regions beside it (see drawRegions) holds them in its
-    // frame, with its ports on the frame's sides.
     // A box with cards shows their edges behind its right side at rest;
     // selected, the cards lie beside it (see drawCards).
     if (b.cards && !clipped) {
-      var edge = CARD_EDGE_PX / (s * cam.k);
+      var edge = CARD_EDGE_PX / sc.px;
       for (var c = Math.min(b.cards.length - 1, 2); c >= 1; c--) {
         el("rect", { x: r[0] + c * edge, y: r[1] + c * edge, width: r[2], height: r[3], "class": "card-edge" }, g, "edge" + c);
       }
@@ -738,122 +653,110 @@
     positions[b.h] = { x: wx, y: wy, w: ww, h: wh };
     if (has(b.element) && !positions["e:" + b.element]) positions["e:" + b.element] = positions[b.h];
 
-    // Text shows once it is readable; the header of a box whose inner
-    // diagram is shown goes again once it is huge.
-    var fontPx = metrics.font_size * s * cam.k;
-    var textShown = fontPx >= TEXT_PX && !(inner && fontPx >= HEADER_GONE_PX);
-    if (textShown) {
+    if (detail.text === "text") {
       var t = el("g", { "class": "text" }, g);
       lines.forEach(function (l, n) { drawLine(l, n, t, b, here, wx, wy, s, view); });
-    } else if (fontPx >= BAR_PX && fontPx < TEXT_PX) {
+    } else if (detail.text === "bars") {
       drawBars(b, lines, g);
+    }
+    // A bean's own level: its behaviours, the contracts beside it and its
+    // lines from its ports to them, in its own units.
+    if (detail.contents) {
+      if (!level && b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
+      if (!level && b.regions) drawRegions(b, g, s, detail.readable);
+      if (!b.inner && b.feeds) {
+        drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), "full", false, squareHalf(b));
+      }
     }
     // The small name label goes only once the text is large enough to
     // read, so there is no zoom level without a readable name. For a
     // while both show; the label's background covers the header below it.
-    if (!level && b.behaviours && fontPx >= BEAN_PORT_PX) drawBehaviours(b, g, wx, wy, s, view, here);
-    if (!level && b.regions && fontPx >= BEAN_PORT_PX) drawRegions(b, g, s, fontPx >= TEXT_PX);
-    // A bean's lines from its ports to its contracts, in its own units.
-    if (!b.inner && b.feeds && fontPx >= BEAN_PORT_PX) {
-      drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), false, false, squareHalf(b));
-    }
-    if (fontPx < TEXT_FULL_PX) tinyLabel(b, g, s, textShown);
-    var secondary = cam.k / fitZoom >= FIT_ZOOM;
-    // The cards of a component's interfaces show with the text of its
-    // inner diagram (see drawBox), and so do the lines to them.
-    if (b.ports) drawPorts(b, g, here, fontPx >= TEXT_PX, secondary, fontPx >= BEAN_PORT_PX, !!(inner && fontPx / inner[4] >= TEXT_PX));
+    if (detail.label) tinyLabel(b, g, sc, detail.text === "text");
+    if (b.ports) drawPorts(b, g, here, detail);
 
-    if (inner) {
-      var i = inner;
-      var innerS = s / i[4];
-      var innerPx = metrics.font_size * innerS * cam.k;
-      if (innerPx < LOAD_PX && path.length > 0) {
-        if (innerPx >= LOAD_PX * PREFETCH_SHARE_OF_THRESHOLD) near.push(ih);
-        return;
+    if (!inner) return;
+    var i = inner;
+    var innerS = s / i[4];
+    var isc = scaleOf(innerS);
+    var d = diagrams[ih];
+    var part = inComponent || !!(b.ports && b.ports.length && b.ports[0].inner && !b.ports[0].bean);
+    // A component's ports lie on its border; a part's (inner) where
+    // delegations end.
+    var comp = !!(b.ports && !b.ports[0].inner);
+    var id = LOD.inner(isc, i[2] * isc.px, d ? typicalWidth(d) * isc.px : 0, path.length, part, comp, zoom);
+    if (!id.load) {
+      if (id.prefetch) near.push(ih);
+      return;
+    }
+    if (!d) {
+      // Shows that something is on its way, in a box large enough to
+      // see it.
+      if (id.pending) {
+        var px0 = Math.max(r[0] + i[0], lv[0] - pad), py0 = Math.max(r[1] + i[1], lv[1] - pad);
+        var px1 = Math.min(r[0] + i[0] + i[2] / i[4], lv[2] + pad), py1 = Math.min(r[1] + i[1] + i[3] / i[4], lv[3] + pad);
+        if (px1 > px0 && py1 > py0) el("rect", { x: px0, y: py0, width: px1 - px0, height: py1 - py0, "class": "pending" }, g);
       }
-      var d = diagrams[ih];
-      if (!d) {
-        // Shows that something is on its way, in a box large enough to
-        // see it.
-        if (i[2] * innerS * cam.k >= PENDING_PX) {
-          var px0 = Math.max(r[0] + i[0], lv[0] - pad), py0 = Math.max(r[1] + i[1], lv[1] - pad);
-          var px1 = Math.min(r[0] + i[0] + i[2] / i[4], lv[2] + pad), py1 = Math.min(r[1] + i[1] + i[3] / i[4], lv[3] + pad);
-          if (px1 > px0 && py1 > py0) el("rect", { x: px0, y: py0, width: px1 - px0, height: py1 - py0, "class": "pending" }, g);
+      wanted.push(ih);
+      return;
+    }
+    d.used = frame;
+    // A part of a component shows its content once the parts that use
+    // its interfaces have their own ports; until then it shows only its
+    // name.
+    if (!id.shown) return;
+    var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
+    var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
+    if (id.edges !== "none") {
+      var thin = id.edges === "hairline";
+      var meets = comp && thin ? partBorders(d.data.boxes) : null;
+      var geo = partPortGeo(d.data.boxes);
+      d.data.paths.forEach(function (p, n) {
+        var delegation = p[2] === "delegation";
+        if (p[7]) {
+          // The events between two parts are one line until the lines of
+          // each event lie far enough apart to tell them apart, then a
+          // line each (see LOD.eventLevel).
+          var own = LOD.eventLevel(isc, metrics.line_height, zoom, p[9]);
+          if (own < p[7][0] || own > p[7][1]) return;
+          p.level = own;
+          // Ports show exactly when the parts' other ports do (see drawPorts).
+          p.portsShown = zoom.partPorts;
+          p.portGeo = geo;
         }
-        wanted.push(ih);
-        return;
-      }
-      d.used = frame;
-      var childPx = typicalWidth(d) * innerS * cam.k;
-      // A part of a component shows its content once the parts that use
-      // its interfaces have their own ports; until then it shows only its
-      // name.
-      var part = inComponent || !!(b.ports && b.ports.length && b.ports[0].inner && !b.ports[0].bean);
-      var from = part ? FIT_ZOOM * HAIRLINE_SPAN : FIT_ZOOM;
-      if (path.length > 0 && (childPx < CHILD_PX || cam.k / fitZoom < from)) return;
-      var ig = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "inner" }, g);
-      var ox2 = wx + i[0] * s, oy2 = wy + i[1] * s;
-      // The component's own diagram always shows its lines.
-      // A component's ports lie on its border; a part's (inner) where
-      // delegations end.
-      var comp = !!(b.ports && !b.ports[0].inner);
-      if (childPx >= EDGE_CHILD_PX || comp) {
-        var thin = comp ? cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN : childPx < EDGE_CHILD_PX * HAIRLINE_SPAN;
-        var meets = comp && thin ? partBorders(d.data.boxes) : null;
-        var geo = partPortGeo(d.data.boxes);
-        d.data.paths.forEach(function (p, n) {
-          var delegation = p[2] === "delegation";
-          // The events between two parts are one line until
-          // the lines of each event lie far enough apart to tell them
-          // apart (a track of EVENT_SPLIT_PX), then a line each.
-          var trackPx = metrics.line_height * 1.46 * innerS * cam.k;
-          var level = !secondary ? 0 : trackPx < EVENT_SPLIT_PX ? 0 : trackPx < 2 * EVENT_SPLIT_PX ? 1 : 2;
-          if (p[7]) {
-            // A corridor splits only once its lines lie SPLIT_GAP_PX apart.
-            var own = level, gapPx = innerS * cam.k;
-            if (p[9] && own >= 2 && p[9][1] * gapPx < SPLIT_GAP_PX) own = 1;
-            if (p[9] && own >= 1 && p[9][0] * gapPx < SPLIT_GAP_PX) own = 0;
-            if (own < p[7][0] || own > p[7][1]) return;
-            p.level = own;
-            // Ports show exactly when the parts' other ports do (see drawPorts).
-            p.portsShown = secondary && !(cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN);
-            p.portGeo = geo;
-          }
-          else if ((p[6] === 1 || delegation) && !secondary) return;
-          p.thin = thin && (delegation || !comp);
-          // While the parts have no ports, a delegation runs on to the
-          // part's border.
-          if (delegation && meets) p = toBorder(p, meets);
-          // A delegation ends, and starts, at the edge of the square of the
-          // component's port, as a part's lines do at their ports.
-          if (delegation && comp) p = withPoints(p, toSquareEdges(p[4], portSquares(b, i)));
-          if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, innerPx >= TEXT_PX, ox2, oy2, innerS, view); }
-        });
-      }
-      // A part's lines from its ports to the contracts of its beans: thin
-      // until the names of the beans can be read.
-      if (b.feeds && secondary) drawFeeds(b, ig, innerPx < TEXT_PX, innerPx >= BEAN_PORT_PX, squareHalf(b) * i[4]);
-      // Boxes too small for any text are only outlines, one path for each
-      // kind of box instead of an element group each: hundreds of small
-      // groups made every redraw slow to lay out and paint.
-      var outlines = {};
-      // The boxes of a component's interfaces lie beside its ports, as
-      // cards, until their text is readable.
-      var cards = {};
-      if (comp) b.ports.forEach(function (p) { if (p.card) { cards[p.h] = true; cardBoxes[p.h] = true; } });
-      d.data.boxes.forEach(function (c) {
-        if (cards[c.h] && innerPx < TEXT_PX) return;
-        if (c.rect[2] * innerS * cam.k < OUTLINE_PX) outlineBox(c, ox2, oy2, innerS, view, innerPath, outlines);
-        else drawBox(c, ox2, oy2, innerS, ig, view, innerPath, comp);
-      });
-      Object.keys(outlines).sort().forEach(function (kind) {
-        var og = el("g", { "class": "outlines kind-" + kind }, ig, kind);
-        var o = outlines[kind];
-        var path = el("path", { d: o.d.join(""), "class": "frame" }, og);
-        path.__outline = o;
-        o.selected.forEach(function (r) { el("rect", { x: r[0], y: r[1], width: r[2], height: r[3], "class": "frame selected" }, og); });
+        else if ((p[6] === 1 || delegation) && !zoom.secondary) return;
+        p.thin = thin && (delegation || !comp);
+        // While the parts have no ports, a delegation runs on to the
+        // part's border.
+        if (delegation && meets) p = toBorder(p, meets);
+        // A delegation ends, and starts, at the edge of the square of the
+        // component's port, as a part's lines do at their ports.
+        if (delegation && comp) p = withPoints(p, toSquareEdges(p[4], portSquares(b, i)));
+        if (drawnEdges < MAX_EDGES && pathShown(p, ox2, oy2, innerS, view)) { drawnEdges++; drawPath(p, n, ig, id.readable, ox2, oy2, innerS, view); }
       });
     }
+    // A part's lines from its ports to the contracts of its beans: thin
+    // until the names of the beans can be read.
+    if (b.feeds && zoom.secondary) drawFeeds(b, ig, id.readable ? "full" : "hairline", id.beans, squareHalf(b) * i[4]);
+    // Boxes too small for any text are only outlines, one path for each
+    // kind of box instead of an element group each: hundreds of small
+    // groups made every redraw slow to lay out and paint.
+    var outlines = {};
+    // The boxes of a component's interfaces lie beside its ports, as
+    // cards, until their text is readable.
+    var cards = {};
+    if (comp) b.ports.forEach(function (p) { if (p.card) { cards[p.h] = true; cardBoxes[p.h] = true; } });
+    d.data.boxes.forEach(function (c) {
+      if (cards[c.h] && !id.readable) return;
+      if (c.rect[2] * isc.px < T.box.outline) outlineBox(c, ox2, oy2, innerS, view, innerPath, outlines);
+      else drawBox(c, ox2, oy2, innerS, ig, view, innerPath, comp);
+    });
+    Object.keys(outlines).sort().forEach(function (kind) {
+      var og = el("g", { "class": "outlines kind-" + kind }, ig, kind);
+      var o = outlines[kind];
+      var opath = el("path", { d: o.d.join(""), "class": "frame" }, og);
+      opath.__outline = o;
+      o.selected.forEach(function (q) { el("rect", { x: q[0], y: q[1], width: q[2], height: q[3], "class": "frame selected" }, og); });
+    });
   }
 
   // The lines from the inner ports of a part to the contracts beside its
@@ -872,7 +775,9 @@
   // A line starts at the edge of its port's square, `inset` (half its
   // side) from where the port meets the border, so that an arrow there
   // ends at the square (see toSquareEdges).
-  function drawFeeds(b, g, thin, glyphs, inset) {
+  // `lines` is "full" or "hairline"; a hairline has no arrow heads.
+  function drawFeeds(b, g, lines, glyphs, inset) {
+    var thin = lines === "hairline";
     var fg = el("g", { "class": "feeds" + (thin ? " hairline" : "") }, g, "feeds");
     b.feeds.forEach(function (f, n) {
       // A line from the end of an event line between parts
@@ -882,40 +787,29 @@
       var pts = f[3].slice();
       if (glyphs && f[4]) { pts[pts.length - 2] = f[4][0]; pts[pts.length - 1] = f[4][1]; }
       if (inset) pts = toSquareEdges(pts, [[pts[0], pts[1], inset]]);
-      var d = "M" + pts[0] + "," + pts[1];
-      for (var i = 2; i < pts.length; i += 2) d += "L" + pts[i] + "," + pts[i + 1];
       var into = f[0] === "provided" && !f[1];
-      el("path", {
-        d: d,
-        "class": "feed kind-" + f[0] + (f[1] ? " back" : ""),
-        "marker-end": !thin && into ? "url(#m-feed)" : null,
-        "marker-start": !thin && !into ? "url(#m-feed)" : null
-      }, fg, "f" + n);
+      D.path(fg, pts, "feed kind-" + f[0] + (f[1] ? " back" : ""), thin ? null : into ? { end: "m-feed" } : { start: "m-feed" }, "f" + n);
     });
   }
 
   // The lines of a box's text as grey bars, one path for the box.
   function drawBars(b, lines, g) {
-    var r = b.rect, f = metrics.font_size, d = [];
-    lines.forEach(function (l) {
-      if (l[4] === "levels" || !(l[2] > 0)) return;
-      d.push("M" + (r[0] + l[0]) + "," + (r[1] + l[1] - 0.7 * f) + "h" + l[2] + "v" + 0.5 * f + "h" + (-l[2]) + "z");
-    });
-    if (d.length) el("path", { d: d.join(""), "class": "bars" }, g, "bars");
+    var r = b.rect;
+    var bars = lines.filter(function (l) { return l[4] !== "levels" && l[2] > 0; }).map(function (l) { return [r[0] + l[0], r[1] + l[1], l[2]]; });
+    D.bars(g, bars, metrics.font_size, "bars", "bars");
   }
 
   // Adds a box to the outlines of its kind, with the same checks as drawBox.
   function outlineBox(c, ox, oy, s, view, path, outlines) {
     var r = c.rect;
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
-    if (ww * cam.k < MIN_BOX_PX || wh * cam.k < MIN_BOX_PX) return;
-    if (wx > view.x + view.w || wy > view.y + view.h || wx + ww < view.x || wy + wh < view.y) return;
+    if (LOD.boxForm(ww * cam.k, wh * cam.k) === "none" || !D.visible(wx, wy, ww, wh, view)) return;
     if (drawnBoxes >= MAX_BOXES) return;
     drawnBoxes++;
     positions[c.h] = { x: wx, y: wy, w: ww, h: wh };
     if (has(c.element) && !positions["e:" + c.element]) positions["e:" + c.element] = positions[c.h];
     var o = outlines[c.kind] = outlines[c.kind] || { d: [], boxes: [], selected: [], path: path };
-    o.d.push("M" + r[0] + "," + r[1] + "h" + r[2] + "v" + r[3] + "h" + (-r[2]) + "z");
+    o.d.push(D.rectPath(r[0], r[1], r[2], r[3]));
     o.boxes.push(c);
     if (selected && selected.h === c.h && !has(selected.member)) o.selected.push(r);
   }
@@ -1057,22 +951,19 @@
   // with a row per method it may reach (a ref, guarded by its class),
   // also of only one. A long flow goes on in sections side by side.
   //
-  // A flow is drawn once its area is FLOW_PX wide on screen; its text, as
-  // all text, once it is readable.
-  var FLOW_PX = 60;
-  // A flow is drawn only once a step of it is FLOW_ROW_PX high on screen:
-  // a long flow in a small box would be hundreds of lines of a pixel. And
-  // a redraw makes at most FLOW_MAX_NODES elements of flows: zoomed into a
-  // long flow, each ref frame on screen draws the flow of its method.
-  var FLOW_ROW_PX = 8;
+  // A flow is drawn once its area is wide enough on screen and a step of
+  // it high enough (see LOD.area and LOD.rows): a long flow in a small box
+  // would be hundreds of lines of a pixel. Its text, as all text, once it
+  // is readable. And a redraw makes at most FLOW_MAX_NODES elements of
+  // flows: zoomed into a long flow, each ref frame on screen draws the
+  // flow of its method.
   var FLOW_MAX_NODES = 6000;
   var flowNodes = 0;
   var FLOW_SECTION = 22;
   var FLOW_MAX = 200;
-  // How deep calls of a bean's own helpers are followed, and refs are
-  // drawn inside refs.
+  // How deep calls of a bean's own helpers are followed (refs inside refs
+  // are drawn LOD.T.flow.refDepth deep).
   var FLOW_INLINE_DEPTH = 4;
-  var FLOW_REF_DEPTH = 3;
   // Columns of a lifeline's name at most, and of a lifeline at least.
   var FLOW_NAME_COLS = 24;
   var FLOW_MIN_COLS = 12;
@@ -1124,7 +1015,7 @@
       lines.push(line === "" ? text.slice(0, at) : line);
       text = text.slice(at).replace(/^ +/, "");
     }
-    if (text !== "" || !lines.length) lines.push(cut(text, cols));
+    if (text !== "" || !lines.length) lines.push(D.cut(text, cols));
     return lines;
   }
 
@@ -1141,20 +1032,6 @@
       }
     }
     return cols;
-  }
-
-  function cut(text, cols) {
-    if (cols < 2) return "";
-    return text.length > cols ? text.slice(0, cols - 1) + "…" : text;
-  }
-
-  // A text of a flow, cut to `cols`, with the full text as its title if cut.
-  function flowText(attrs, parent, text, cols) {
-    var t = el("text", attrs, parent);
-    var shown = cut(text, cols);
-    setText(t, shown);
-    if (shown !== text) setText(el("title", {}, t), text);
-    return t;
   }
 
   // The flow of a method of `own` (a bean number), started by the calls in
@@ -1269,17 +1146,14 @@
     if (!(fs > 0)) return;
     var x0 = area[0] + (area[2] - z.w * fs) / 2, y0 = area[1];
     var k = unit * fs;
-    var px = k * cam.k;
-    if (z.row * px < FLOW_ROW_PX || flowNodes >= FLOW_MAX_NODES) return;
+    var sc = scaleOf(k);
+    if (!LOD.rows(z.row, sc.px) || flowNodes >= FLOW_MAX_NODES) return;
     var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "flow" }, parent);
     g.__pick = pickOf(null, owner, null);
-    var showText = metrics.font_size * px >= TEXT_PX;
+    var showText = LOD.text(sc.font) === "text";
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
-    var visible = function (ux, uy, uw, uh) {
-      var X = wx + ux * k, Y = wy + uy * k;
-      return !(X > view.x + view.w || Y > view.y + view.h || X + uw * k < view.x || Y + uh * k < view.y);
-    };
+    var visible = function (ux, uy, uw, uh) { return D.visible(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
     var names = [null].concat(m.lanes);
     var cx = function (i, ox) { return ox + (i + 0.5) * z.lw; };
     var labelOf = function (n) { return nameFor(n) || "…"; };
@@ -1300,7 +1174,7 @@
         if (showText) {
           var names = wrap(l === null ? "Caller" : labelOf(l), headCols(z.lw));
           names.forEach(function (name, q) {
-            flowText({ x: c, y: top + (z.head - p + f * 0.7) / 2 + (q - (names.length - 1) / 2) * lh, "class": "line flow-head-text", "text-anchor": "middle" }, g,
+            D.text({ x: c, y: top + (z.head - p + f * 0.7) / 2 + (q - (names.length - 1) / 2) * lh, "class": "line flow-head-text", "text-anchor": "middle" }, g,
               name, headCols(z.lw)).__pick = head;
           });
         }
@@ -1320,7 +1194,7 @@
           // to hit.
           el("line", { x1: xa, y1: y, x2: xb, y2: y, "class": "flow-hit" }, g).__pick = call;
           el("line", { x1: xa, y1: y, x2: xb - 2, y2: y, "class": "flow-msg" + mark(call), "marker-end": "url(#m-flow)" }, g).__pick = call;
-          if (showText) flowText({ x: (xa + xb) / 2, y: y - p / 2, "class": "line flow-text", "text-anchor": "middle" }, g,
+          if (showText) D.text({ x: (xa + xb) / 2, y: y - p / 2, "class": "line flow-text", "text-anchor": "middle" }, g,
             labelFor(st.method) || "…", Math.floor((xb - xa - 2 * p) / cw)).__pick = call;
           // The data structure the method takes and gives, under the arrow.
           drawStructureFrame(st.method, [xa + p, y + p / 4, xb - xa - 2 * p, z.row / 2 - p / 2], { x: wx, y: wy, k: k }, here + "/s");
@@ -1328,14 +1202,14 @@
           var pcols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var pw = pcols * cw + 2 * p;
           el("rect", { x: xb - pw / 2, y: y - lh / 2, width: pw, height: lh, rx: p, "class": "flow-prepare" }, g);
-          if (showText) flowText({ x: xb, y: y + f / 2 - 3, "class": "line flow-prepare-text", "text-anchor": "middle" }, g,
+          if (showText) D.text({ x: xb, y: y + f / 2 - 3, "class": "line flow-prepare-text", "text-anchor": "middle" }, g,
             st.text, pcols);
         } else if (st.kind === "get" || st.kind === "set") {
           var cols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var w = cols * cw + 2 * p;
           if (to !== from) el("line", { x1: xa, y1: y, x2: xb - w / 2, y2: y, "class": "flow-state-access" }, g);
           el("rect", { x: xb - w / 2, y: y - lh / 2, width: w, height: lh, rx: lh / 2, "class": "flow-state " + st.kind }, g);
-          if (showText) flowText({ x: xb, y: y + f / 2 - 3, "class": "line flow-state-text", "text-anchor": "middle" }, g,
+          if (showText) D.text({ x: xb, y: y + f / 2 - 3, "class": "line flow-state-text", "text-anchor": "middle" }, g,
             (st.kind === "get" ? "◇ " : "◆ ") + st.text, cols);
         } else {
           if (st.alt) altRow(st, g, ox, y, z, showText, here);
@@ -1367,11 +1241,11 @@
     if (!a.head && !a.first) el("line", { x1: x, y1: top, x2: x + w, y2: top, "class": "flow-alt-sep" }, g);
     if (!showText) return;
     if (a.head) {
-      flowText({ x: x + p / 2, y: top + f, "class": "line flow-alt-text" }, g, "alt " + a.text, Math.floor((w - p) / cw));
-      if (a.none) flowText({ x: x + p / 2, y: top + f + lh, "class": "line flow-alt-guard" }, g, "no implementation in the map", Math.floor((w - p) / cw));
+      D.text({ x: x + p / 2, y: top + f, "class": "line flow-alt-text" }, g, "alt " + a.text, Math.floor((w - p) / cw));
+      if (a.none) D.text({ x: x + p / 2, y: top + f + lh, "class": "line flow-alt-guard" }, g, "no implementation in the map", Math.floor((w - p) / cw));
       return;
     }
-    flowText({ x: x + p / 2, y: y + f / 2 - 3, "class": "line flow-alt-guard" }, g,
+    D.text({ x: x + p / 2, y: y + f / 2 - 3, "class": "line flow-alt-guard" }, g,
       "[" + (nameFor(a.guard) || "…") + "]", Math.floor((z.lw - 2 * p) / cw)).__pick = pick;
   }
 
@@ -1407,7 +1281,7 @@
       setText(rt, "ref");
       rt.__pick = call;
       lines.forEach(function (l, q) {
-        flowText({ x: x + tag + p, y: top + f * 0.8 + q * lh, "class": "line flow-ref-text" }, g, l, cols).__pick = call;
+        D.text({ x: x + tag + p, y: top + f * 0.8 + q * lh, "class": "line flow-ref-text" }, g, l, cols).__pick = call;
       });
     }
     // The data structure the method takes and gives, under its name.
@@ -1415,7 +1289,7 @@
     drawStructureFrame(st.method, [x + tag + p, below, cols * cw, top + h - p / 2 - below], { x: at.x, y: at.y, k: unit }, key + "/s");
     // The nested flow, right of the name.
     var nx = x + tag + p + cols * cw + p, area = [nx, top + 2, x + w - p - nx, h - 4];
-    if (depth >= FLOW_REF_DEPTH || area[2] * unit * cam.k < FLOW_PX) return;
+    if (depth >= T.flow.refDepth || !LOD.area(area[2], unit * cam.k)) return;
     var calls = callsFor(st.method);
     if (calls === null) { fetchFlowCalls(st.method); return; }
     var key = "ref:" + st.to + ":" + st.method, c = flowCache[key];
@@ -1505,7 +1379,7 @@
         var from = inward ? [cx, cy] : [px, py], to = inward ? [px, py] : [cx, cy];
         var cls = "region-link cat-" + c[8] + (c[9] && port[0] === "in" ? " start" : "") + (c[10] ? " deep" : "") + (faint ? " faint" : "") + (users[n] ? " selected" : "");
         el("line", { x1: from[0], y1: from[1], x2: to[0], y2: to[1], "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }, rg);
-        el("circle", { cx: px, cy: py, r: p / 2, "class": "region-port cat-" + c[8] + (faint ? " faint" : "") }, rg);
+        D.dot(rg, px, py, p / 2, "region-port cat-" + c[8] + (faint ? " faint" : ""));
       });
       ["in", "out"].forEach(function (side) {
         if (bussed[side].length) drawBus(it, n, side, bussed[side], buses[side]++, faint);
@@ -1540,7 +1414,7 @@
       var bcls = "region-link bus cat-" + cat + (start ? " start" : "") + state;
       el("line", { x1: bx, y1: Math.min.apply(null, ys), x2: bx, y2: Math.max.apply(null, ys), "class": bcls }, rg);
       el("line", left ? { x1: bx, y1: py, x2: px, y2: py, "class": bcls, "marker-end": "url(#m-region-" + (cat === "mixed" ? cats[0] : cat) + ")" } : { x1: px, y1: py, x2: bx, y2: py, "class": bcls }, rg);
-      el("circle", { cx: px, cy: py, r: p / 2, "class": "region-port bus cat-" + cat + (faint ? " faint" : "") }, rg);
+      D.dot(rg, px, py, p / 2, "region-port bus cat-" + cat + (faint ? " faint" : ""));
       if (textShown) {
         var t = el("text", { x: bx + (left ? 0.4 : -0.4) * p, y: py - 0.4 * p, "class": "line bus-count" + (left ? "" : " end") }, rg);
         setText(t, String(list.length));
@@ -1555,59 +1429,33 @@
     var cg = el("g", { "class": "contract shape-" + c[7] + " cat-" + c[8] + (c[10] ? " deep" : "") + (used ? "" : " faint") }, g);
     // A click selects the contract, a double click goes to it.
     cg.__pick = pickOf(null, c[4], "jump");
-    var bh = h - lh, top = y, mid = top + bh / 2;
-    switch (c[7]) {
-      case "table": case "records":
-        var ry = bh / 6;
-        el("path", { d: "M" + x + "," + (top + ry) + " a" + w / 2 + "," + ry + " 0 0 1 " + w + ",0 v" + (bh - 2 * ry) + " a" + w / 2 + "," + ry + " 0 0 1 " + (-w) + ",0 z M" + x + "," + (top + ry) + " a" + w / 2 + "," + ry + " 0 0 0 " + w + ",0", "class": "contract-shape" }, cg);
-        break;
-      case "channel":
-        el("rect", { x: x, y: top, width: w, height: bh, rx: bh / 2, "class": "contract-shape" }, cg);
-        el("ellipse", { cx: x + bh / 4, cy: mid, rx: bh / 4, ry: bh / 2, "class": "contract-shape" }, cg);
-        break;
-      case "file": case "folder":
-        var k = bh / 3;
-        el("path", { d: "M" + x + "," + top + " h" + (w - k) + " l" + k + "," + k + " v" + (bh - k) + " h" + (-w) + " z", "class": "contract-shape" }, cg);
-        break;
-      case "trigger":
-        el("path", { d: "M" + x + "," + top + " h" + w + " v" + bh + " h" + (-w) + " l" + p + "," + (-bh / 2) + " z", "class": "contract-shape" }, cg);
-        break;
-      case "config":
-        el("rect", { x: x, y: top, width: w, height: bh, rx: p, "class": "contract-shape" }, cg);
-        break;
-      case "message":
-        // A message: its name, a separator and a line per field.
-        el("rect", { x: x, y: top, width: w, height: bh, rx: 2, "class": "contract-shape" }, cg);
-        if ((c[13] || []).length) {
-          el("line", { x1: x, y1: top + 1.5 * lh, x2: x + w, y2: top + 1.5 * lh, "class": "contract-shape" }, cg);
-          mid = top + 0.75 * lh;
-        }
-        break;
-      default:
-        el("rect", { x: x, y: top, width: w, height: bh, rx: 2, "class": "contract-shape" }, cg);
-        if (c[7] === "call") el("circle", { cx: x, cy: mid, r: p / 1.5, "class": "contract-shape" }, cg);
-    }
+    // The same shape as the contract has in an activity (see D.shape).
+    var bh = h - lh, top = y, fields = c[7] === "message" ? c[13] || [] : [];
+    var sh = D.shape(c[7], x, top, w, bh, fields.length ? 1.5 * lh : null);
+    el("path", { d: sh.d, "class": "contract-shape" }, cg);
+    var nx = sh.name[0], ny = sh.name[1] + lh / 4;
+    // A message: its name, a separator and a line per field.
+    if (fields.length) el("line", { x1: x, y1: top + 1.5 * lh, x2: x + w, y2: top + 1.5 * lh, "class": "contract-shape" }, cg);
+    // A call has a port on its side, as in an activity.
+    if (c[7] === "call") D.dot(cg, x, top + bh / 2, p / 1.5, "contract-shape");
     if (c[11].length > 1) {
       el("circle", { cx: x + w, cy: top, r: lh / 2.4, "class": "contract-count" }, cg);
       if (textShown) setText(el("text", { x: x + w, y: top + lh / 6, "class": "line contract-count" }, cg), String(c[11].length));
     }
     var cols = Math.floor((w - 2 * p) / metrics.char_width);
-    var fields = c[7] === "message" ? c[13] || [] : [];
     if (!textShown) {
       // The fields of a message as bars until they can be read.
-      var d = fields.map(function (f, i) {
-        var fy = top + 1.5 * lh + (i + 0.75) * lh, fw = Math.min(f.length, cols) * metrics.char_width;
-        return "M" + (x + p) + "," + (fy - 0.7 * metrics.font_size) + "h" + fw + "v" + 0.5 * metrics.font_size + "h" + (-fw) + "z";
-      });
-      if (d.length) el("path", { d: d.join(""), "class": "bars" }, cg);
+      D.bars(cg, fields.map(function (f, i) {
+        return [x + p, top + 1.5 * lh + (i + 0.75) * lh, Math.min(f.length, cols) * metrics.char_width];
+      }), metrics.font_size, "bars");
       return;
     }
-    setText(el("text", { x: x + w / 2, y: mid + lh / 4, "class": "line contract-name" }, cg), columns(c[5], cols));
+    setText(el("text", { x: nx, y: ny, "class": "line contract-name" }, cg), D.cut(c[5], cols));
     fields.forEach(function (f, i) {
-      setText(el("text", { x: x + p, y: top + 1.5 * lh + (i + 0.75) * lh, "class": "line contract-field" }, cg), columns(f, cols));
+      setText(el("text", { x: x + p, y: top + 1.5 * lh + (i + 0.75) * lh, "class": "line contract-field" }, cg), D.cut(f, cols));
     });
     var tech = [c[6], c[10] ? "deeper" : null].filter(has).join(" · ");
-    if (tech) setText(el("text", { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }, cg), columns(tech, cols));
+    if (tech) setText(el("text", { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }, cg), D.cut(tech, cols));
   }
 
   // How many lines of name the behaviour boxes of a bean have room for.
@@ -1620,30 +1468,30 @@
   function drawBehaviours(b, g, wx, wy, s, view, path) {
     var bs = b.behaviours, r = b.rect, f = bs.frame;
     var bg = el("g", { "class": "behaviours" }, g);
-    var fontPx = metrics.font_size * s * cam.k;
     if (f) {
       var fy = wy + f[1] * s;
       if (fy > view.y + view.h || fy + f[3] * s < view.y) return;
       el("rect", { x: r[0] + f[0], y: r[1] + f[1], width: f[2], height: f[3], rx: metrics.padding, "class": "behaviours-frame" }, bg);
-      if (fontPx >= TEXT_PX) setText(el("text", { x: r[0] + f[0] + f[4][0], y: r[1] + f[1] + f[4][1], "class": "line behaviours" }, bg), f[4][3]);
+      if (LOD.text(scaleOf(s).font) === "text") setText(el("text", { x: r[0] + f[0] + f[4][0], y: r[1] + f[1] + f[4][1], "class": "line behaviours" }, bg), f[4][3]);
     }
     var sc = bs.inner[2], is = s / sc;
     var ox = wx + bs.inner[0] * s, oy = wy + bs.inner[1] * s;
-    var unitPx = is * cam.k;
+    var isc = scaleOf(is);
     var ig = sc === 1 ? bg : null;
     var lx = sc === 1 ? r[0] + bs.inner[0] : 0, ly = sc === 1 ? r[1] + bs.inner[1] : 0;
     var outline = [];
-    var textShown = metrics.font_size * unitPx >= TEXT_PX;
+    var textShown = LOD.text(isc.font) === "text";
     var p = metrics.padding, lh = metrics.line_height;
     bs.items.forEach(function (it, n) {
       var X = ox + it[0] * is, Y = oy + it[1] * is, W = it[2] * is, H = it[3] * is;
-      if (W * cam.k < MIN_BOX_PX) return;
+      var form = LOD.boxForm(W * cam.k, H * cam.k);
+      if (form === "none") return;
       var line = it[4], member = line[6];
       if (has(member) && !positions["e:" + member]) positions["e:" + member] = { x: X, y: Y, w: W, h: H };
-      if (X > view.x + view.w || Y > view.y + view.h || X + W < view.x || Y + H < view.y) return;
+      if (!D.visible(X, Y, W, H, view)) return;
       if (!ig) ig = el("g", { transform: "translate(" + (r[0] + bs.inner[0]) + "," + (r[1] + bs.inner[1]) + ") scale(" + (1 / sc) + ")" }, bg);
       var isSel = has(member) && selected && selected.member === member;
-      if (W * cam.k < OUTLINE_PX && !isSel) { outline.push("M" + (lx + it[0]) + "," + (ly + it[1]) + "h" + it[2] + "v" + it[3] + "h" + (-it[2]) + "z"); return; }
+      if (form === "outline" && !isSel) { outline.push(D.rectPath(lx + it[0], ly + it[1], it[2], it[3])); return; }
       var bx = lx + it[0], by = ly + it[1];
       var ng = el("g", { "class": "behaviour kind-" + it[5] }, ig, "b" + n);
       // A click anywhere in the box picks its method.
@@ -1666,7 +1514,7 @@
       // for as many lines of as the longest needs.
       var top = p + nameLines(bs) * lh + p / 2;
       var area = [bx + p, by + top, it[2] - 2 * p, it[3] - top - p];
-      if (area[2] * unitPx < FLOW_PX || !has(member)) return;
+      if (!LOD.area(area[2], isc.px) || !has(member)) return;
       var at = { x: ox - lx * is, y: oy - ly * is };
       // The dot that switches this box between activity and sequence.
       if (b.flows && textShown) {
@@ -1779,8 +1627,6 @@
   }
 
   // A text cut to `cols` columns, with an ellipsis.
-  function columns(text, cols) { return text.length > cols ? text.slice(0, cols - 1) + "…" : text; }
-
   // ---- Where the map ends ----
 
   // A call of code of the application that opens nothing and is no
@@ -1936,12 +1782,9 @@
   // of …"; it has a file of its own (s/<file>.js, named by the method's
   // element as "structure"), loaded once the frame could be seen.
   var STRUCT_SCALE = 0.45;
-  var STRUCT_BAR_PX = 0.8;
   var STRUCT_PAD = 20;
   var STRUCT_TITLE = 40;
   var STRUCT_LABEL = 0.62;
-  // The smallest a frame under a message is loaded and drawn at, in pixels.
-  var STRUCT_FRAME_PX = 6;
   var structures = {};
   var methodStructures = {};
   var structureLoading = {};
@@ -1989,7 +1832,8 @@
     if (!text) return;
     var w = text.length * metrics.char_width * fs / metrics.font_size;
     var left = anchor === "middle" ? x - w / 2 : x;
-    if (fs * px >= TEXT_PX) {
+    var shows = LOD.text(fs * px);
+    if (shows === "text") {
       var attrs = { x: x, y: y, "font-size": fs, "class": cls };
       if (anchor) attrs["text-anchor"] = anchor;
       var t = el("text", attrs, g);
@@ -2000,8 +1844,8 @@
         setText(t, "");
         parts.forEach(function (q) { if (q[0]) setText(el("tspan", { "class": q[1] }, t), q[0]); });
       }
-    } else if (fs * px >= STRUCT_BAR_PX) {
-      el("rect", { x: left, y: y - 0.62 * fs, width: w, height: 0.45 * fs, "class": "struct-bar" }, g);
+    } else if (shows === "bars") {
+      D.bars(g, [[left, y, w]], fs, "struct-bar");
     }
   }
 
@@ -2009,14 +1853,11 @@
   // unit of the structure, px pixels per unit of g.
   function drawStructure(g, s, x, y, k, px) {
     var q = k * px, f = metrics.font_size, lh = metrics.line_height;
-    if (s.size[0] * q < 2 || flowNodes >= FLOW_MAX_NODES) return;
+    if (s.size[0] * q < T.structure.min || flowNodes >= FLOW_MAX_NODES) return;
     var sg = el("g", { transform: "translate(" + x + "," + y + ") scale(" + k + ")", "class": "struct" }, g);
     s.edges.forEach(function (e) {
       flowNodes++;
-      var pts = [];
-      for (var i = 0; i + 1 < e[1].length; i += 2) pts.push(e[1][i] + "," + e[1][i + 1]);
-      el("polyline", { points: pts.join(" "), "class": "struct-edge " + e[0],
-        "marker-end": e[0] === "generalization" ? "url(#m-triangle)" : "url(#m-arrow)" }, sg);
+      D.line(sg, e[1], "struct-edge " + e[0], { end: e[0] === "generalization" ? "m-triangle" : "m-arrow" });
       if (e[2]) structLine(sg, e[2][1], e[2][2], [[e[2][0], ""]], STRUCT_LABEL * f, "struct-label " + e[0], q);
     });
     s.boxes.forEach(function (b) {
@@ -2052,7 +1893,7 @@
   function drawStructureFrame(n, area, place, key) {
     var px = place.k * cam.k;
     var e = elementOf(n);
-    if (!e || !e.structure || area[2] * px < STRUCT_FRAME_PX || area[3] * px < 2) return;
+    if (!e || !e.structure || area[2] * px < T.structure.frame || area[3] * px < T.structure.min) return;
     var s = methodStructures[e.structure];
     if (!s) { loadStructure(e.structure); return; }
     var fw = s.size[0] + 2 * STRUCT_PAD, fh = s.size[1] + STRUCT_TITLE + STRUCT_PAD;
@@ -2063,7 +1904,7 @@
     flowNodes += 2;
     el("rect", { x: 0, y: 0, width: fw * k, height: fh * k, rx: 6 * k, "class": "struct-frame" }, g);
     structLine(g, STRUCT_PAD * k, 26 * k, [["Data structure of " + s.title, ""]], 18 * k, "struct-title", px);
-    if (k * px * metrics.font_size >= STRUCT_BAR_PX) drawStructure(g, s, STRUCT_PAD * k, STRUCT_TITLE * k, k, px);
+    if (LOD.text(k * px * metrics.font_size) !== "none") drawStructure(g, s, STRUCT_PAD * k, STRUCT_TITLE * k, k, px);
   }
 
   // ---- Data flow ----
@@ -2235,61 +2076,23 @@
     // structureSize); its flap and name stay where they are.
     var body = structureSize(e), top = h;
     if (body) h += body[1];
-    var d;
-    switch (e[2]) {
-      case "table":
-        var ry = h * 0.14;
-        d = "M" + x + "," + (y + ry) + "v" + (h - 2 * ry) + "a" + w / 2 + "," + ry + " 0 0 0 " + w + ",0v" + (-(h - 2 * ry)) +
-          "a" + w / 2 + "," + ry + " 0 0 0 " + (-w) + ",0a" + w / 2 + "," + ry + " 0 0 0 " + w + ",0";
-        break;
-      case "channel":
-        var rx = h * 0.22;
-        d = "M" + (x + rx) + "," + y + "h" + (w - 2 * rx) + "a" + rx + "," + h / 2 + " 0 0 1 0," + h + "h" + (-(w - 2 * rx)) +
-          "a" + rx + "," + h / 2 + " 0 0 1 0," + (-h) + "a" + rx + "," + h / 2 + " 0 0 1 0," + h;
-        break;
-      case "file":
-        var c = h * 0.3;
-        d = "M" + x + "," + y + "h" + (w - c) + "l" + c + "," + c + "v" + (h - c) + "h" + (-w) + "zM" + (x + w - c) + "," + y + "v" + c + "h" + c;
-        break;
-      case "folder":
-        var t = h * 0.2;
-        d = "M" + x + "," + (y + t) + "h" + w * 0.35 + "l" + t + "," + (-t) + "h" + (w * 0.65 - t) + "v" + h + "h" + (-w) + "z";
-        break;
-      case "trigger":
-        // An accept event action: what arrives starts the behaviour.
-        var nt = h * 0.35;
-        d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "l" + nt + "," + (-h / 2) + "z";
-        break;
-      case "records":
-        var s = h * 0.12;
-        d = "M" + (x + 2 * s) + "," + (y + s) + "v" + (-s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-s) +
-          "M" + (x + s) + "," + (y + 2 * s) + "v" + (-s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-s) +
-          "M" + x + "," + (y + 2 * s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-(w - 2 * s)) + "z";
-        break;
-      case "message":
-        // An envelope.
-        d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "zM" + x + "," + y + "l" + w / 2 + "," + top * 0.35 + "l" + w / 2 + "," + (-top * 0.35);
-        break;
-      default:
-        d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "z";
-    }
+    var sh = D.shape(e[2], x, y, w, h, top), d = sh.d;
     // The element it stands for is picked as a whole (see "Data flow");
     // a class in its structure as itself.
     var pick = has(e[6]) ? pickOf("data:" + e[6], e[6], "jump") : null;
     el("path", { d: d, "class": cls + mark(pick) }, g).__pick = pick;
     // A call has a port on the side of the node that makes it.
-    if (e[2] === "call") el("circle", { cx: o.input ? x + w : x, cy: y + h / 2, r: lh * 0.22, "class": cls + " port" }, g).__pick = pick;
+    if (e[2] === "call") D.dot(g, o.input ? x + w : x, y + h / 2, lh * 0.22, cls + " port").__pick = pick;
     if (body && px) {
       var sf = STRUCT_SCALE * metrics.font_size, st = structureOf(e);
       el("rect", { x: x + sf, y: y + top, width: w - 2 * sf, height: body[1] - 0.6 * sf, "class": "struct-body" }, g).__pick = pick;
       drawStructure(g, st, x + (w - st.size[0] * STRUCT_SCALE) / 2, y + top + STRUCT_PAD * STRUCT_SCALE, STRUCT_SCALE, px);
     }
     if (!showText) return;
-    var tx = x + (e[2] === "records" ? w / 2 - h * 0.12 : e[2] === "channel" || e[2] === "trigger" ? w / 2 + h * 0.11 : w / 2);
-    var ty = y + (e[2] === "table" || e[2] === "folder" ? h * 0.6 : e[2] === "message" ? top * 0.64 : h / 2) + f / 2 - 2;
-    flowText({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
+    var tx = sh.name[0], ty = sh.name[1] + f / 2 - 2;
+    D.text({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
     var tech = effectTech(e);
-    if (tech) flowText({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS).__pick = pick;
+    if (tech) D.text({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS).__pick = pick;
   }
 
   // The size of a node alone ([w, h]) in units of the layout's text.
@@ -2317,7 +2120,7 @@
   function objectText(o, g, pick) {
     var lh = metrics.line_height, f = metrics.font_size, lines = wrap(o.text, OBJECT_COLS);
     lines.forEach(function (l, q) {
-      var t = flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2 + (q - (lines.length - 1) / 2) * lh, "class": "line act-text", "text-anchor": "middle" }, g, l, OBJECT_COLS);
+      var t = D.text({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2 + (q - (lines.length - 1) / 2) * lh, "class": "line act-text", "text-anchor": "middle" }, g, l, OBJECT_COLS);
       if (pick) t.__pick = pick;
     });
   }
@@ -2850,29 +2653,23 @@
     var fs = Math.min(area[2] / lay.w, area[3] / lay.h, 1);
     if (!(fs > 0)) return;
     var x0 = area[0] + (area[2] - lay.w * fs) / 2, y0 = area[1];
-    var k = unit * fs, px = k * cam.k;
-    if (2 * lh * px < FLOW_ROW_PX || flowNodes >= FLOW_MAX_NODES) return;
+    var k = unit * fs, sc = scaleOf(k), px = sc.px;
+    if (!LOD.rows(2 * lh, px) || flowNodes >= FLOW_MAX_NODES) return;
     var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "activity" }, parent);
     // A click on the activity outside its nodes picks its method.
     var owner = keyElement(found.m);
     g.__pick = pickOf(null, owner, null);
-    var showText = f * px >= TEXT_PX;
+    var showText = LOD.text(sc.font) === "text";
     var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
-    var visible = function (ux, uy, uw, uh) {
-      var X = wx + ux * k, Y = wy + uy * k;
-      return !(X > view.x + view.w || Y > view.y + view.h || X + uw * k < view.x || Y + uh * k < view.y);
-    };
+    var visible = function (ux, uy, uw, uh) { return D.visible(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
     // Shapes around the whole screen are left out: deep inside, the outer
     // ones are millions of pixels large, and their dashes and strokes cost
     // the browser seconds.
-    var around = function (ux, uy, uw, uh) {
-      var X = wx + ux * k, Y = wy + uy * k;
-      return X <= view.x && Y <= view.y && X + uw * k >= view.x + view.w && Y + uh * k >= view.y + view.h;
-    };
+    var around = function (ux, uy, uw, uh) { return D.covers(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
     var fr = lay.frame;
     if (!around(fr[0], fr[1], fr[2], fr[3])) el("rect", { x: fr[0], y: fr[1], width: fr[2], height: fr[3], rx: p, "class": "act-frame" }, g);
     if (showText && visible(fr[0], fr[1], fr[2], 2 * lh)) {
-      flowText({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title, Math.floor((fr[2] - 2 * p) / cw));
+      D.text({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title, Math.floor((fr[2] - 2 * p) / cw));
     }
     flowNodes += 2;
     lay.regions.forEach(function (r) {
@@ -2882,13 +2679,13 @@
       // The exception's edge, with a zigzag where it leaves the region.
       var q0 = r.pts[0], q1 = r.pts[1], dz = Math.min(q1[1] - q0[1], 2 * lh), my = q0[1] + dz / 2, z = dz / 4;
       var pts = [q0, [q0[0], my - z], [q0[0] + z, my], [q0[0] - z, my], [q0[0], my + z]].concat(r.pts.slice(1));
-      el("polyline", { points: pts.map(function (q) { return q[0] + "," + q[1]; }).join(" "), "class": "act-exception", "marker-end": "url(#m-flow)" }, g);
+      D.line(g, D.flat(pts), "act-exception", { end: "m-flow" });
       // The exceptions beside the last piece, just above the handler.
       var last = r.pts[r.pts.length - 1];
       if (showText) {
         var at = r.left ? { x: last[0] - p - lh / 2, y: last[1] - p, "text-anchor": "end" } : { x: last[0] + p + lh / 2, y: last[1] - p };
         at["class"] = "line act-guard";
-        flowText(at, g, r.text, r.cols);
+        D.text(at, g, r.text, r.cols);
       }
       flowNodes += 3 + r.boxes.length;
     });
@@ -2898,12 +2695,12 @@
       e.pts.forEach(function (q) { x1 = Math.min(x1, q[0]); y1 = Math.min(y1, q[1]); x2 = Math.max(x2, q[0]); y2 = Math.max(y2, q[1]); });
       if (!visible(x1, y1, x2 - x1, y2 - y1)) return;
       flowNodes++;
-      el("polyline", { points: e.pts.map(function (q) { return q[0] + "," + q[1]; }).join(" "), "class": "act-edge", "marker-end": "url(#m-flow)" }, g);
+      D.line(g, D.flat(e.pts), "act-edge", { end: "m-flow" });
       if (e.guard && showText) {
         // Beside the last piece, just above the node it leads to.
         flowNodes++;
         var end = e.pts[e.pts.length - 1];
-        flowText({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
+        D.text({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
       }
     });
     lay.nodes.forEach(function (nn, i) {
@@ -2929,7 +2726,7 @@
         el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" }, g);
         drawEffect(o, g, showText, px);
       } else if (o.text.more) {
-        if (showText) flowText({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
+        if (showText) D.text({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
       } else {
         el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-data", "marker-end": "url(#m-data)" }, g);
         el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-object" }, g);
@@ -2946,7 +2743,7 @@
       flowNodes += 2;
       if (o.text.effect) { drawEffect(o, g, showText, px); return; }
       if (o.text.more) {
-        if (showText) flowText({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
+        if (showText) D.text({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
         return;
       }
       var pick = has(owner) ? { node: path + ":" + found.h + ":" + found.m + "/pin" + index, element: owner, go: null, param: { i: index, type: o.text } } : null;
@@ -2968,7 +2765,7 @@
       el("path", { d: "M" + x + "," + (y - h / 2) + "l" + w / 2 + "," + h / 2 + "l" + (-w / 2) + "," + h / 2 + "l" + (-w / 2) + "," + (-h / 2) + "z", "class": "act-decision" + mark(pick) }, g).__pick = pick;
       if (kind === "decision" && showText) {
         var cond = nd[6] ? "computed" + (has(nd[1]) ? " (line " + nd[1] + ")" : "") : nd[2];
-        flowText({ x: x + w / 2 + p, y: y - p, "class": "line act-guard" + (nd[6] ? " computed" : "") }, g, cond, ACTIVITY_COLS).__pick = pick;
+        D.text({ x: x + w / 2 + p, y: y - p, "class": "line act-guard" + (nd[6] ? " computed" : "") }, g, cond, ACTIVITY_COLS).__pick = pick;
       }
       return;
     }
@@ -2977,7 +2774,7 @@
     var rows = nodeRows(nd);
     if (showText) {
       rows.forEach(function (r, q) {
-        flowText({ x: x, y: y - (rows.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + r.cls, "text-anchor": "middle" }, g, r.text, ACTIVITY_COLS).__pick = pick;
+        D.text({ x: x, y: y - (rows.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + r.cls, "text-anchor": "middle" }, g, r.text, ACTIVITY_COLS).__pick = pick;
       });
     }
     // A call behaviour action has the rake.
@@ -3017,7 +2814,7 @@
   // The world rects of the drawn nodes of activities, by path.
   var nodeRects = {};
   // The tag's text, as a share of the text's size.
-  var TAG_SCALE = 0.4;
+  var TAG_SCALE = T.flow.tag;
 
   // The area of a node below its tag, in its activity's units.
   function openArea(nn) {
@@ -3026,17 +2823,18 @@
     return [nn.x - nn.w / 2 + p / 2, nn.y - nn.h / 2 + top, nn.w - p, nn.h - top - p / 2];
   }
 
-  // Whether a node opens: once its area is FLOW_PX wide on screen and the
-  // tag that its text becomes is readable.
+  // Whether a node opens: once its area is wide enough on screen and the
+  // tag that its text becomes is readable (see LOD.area).
   function bigEnough(area, unit) {
-    return area[2] * unit * cam.k >= FLOW_PX && area[3] > 0 && metrics.font_size * TAG_SCALE * unit * cam.k >= TEXT_PX;
+    var sc = scaleOf(unit);
+    return LOD.area(area[2], sc.px) && area[3] > 0 && LOD.text(TAG_SCALE * sc.font) === "text";
   }
 
-  // Whether something of `size` ([w, h]) fitted into `area` has rows of
-  // FLOW_ROW_PX on screen.
+  // Whether something of `size` ([w, h]) fitted into `area` has rows high
+  // enough on screen (see LOD.rows).
   function rowsShown(size, area, unit) {
     var fs = Math.min(area[2] / size[0], area[3] / size[1], 1);
-    return 2 * metrics.line_height * unit * fs * cam.k >= FLOW_ROW_PX;
+    return LOD.rows(2 * metrics.line_height, unit * fs * cam.k);
   }
 
   // What node `nd` (at `nn`) draws inside: a function that draws it, or
@@ -3079,7 +2877,7 @@
     var local = { h: inner.h, chain: inner.chain, path: inner.path, unit: inner.unit, at: { x: X, y: Y }, view: inner.view };
     if (t.type === "recursive") {
       var f = metrics.font_size;
-      flowText({ x: area[2] / 2, y: Math.min(area[3], f) * 0.9, "class": "line act-recursive", "text-anchor": "middle" }, g, "↻", 2);
+      D.text({ x: area[2] / 2, y: Math.min(area[3], f) * 0.9, "class": "line act-recursive", "text-anchor": "middle" }, g, "↻", 2);
     } else if (t.type === "steps") {
       drawSteps(t.steps, g, [0, 0, area[2], area[3]], local);
     } else {
@@ -3091,7 +2889,7 @@
   // Whether a rect (in the camera's units) covers the whole screen.
   function fillsScreen(x, y, w, h) {
     var s = size();
-    return x <= cam.x && y <= cam.y && x + w >= cam.x + s.w / cam.k && y + h >= cam.y + s.h / cam.k;
+    return D.covers(x, y, w, h, { x: cam.x, y: cam.y, w: s.w / cam.k, h: s.h / cam.k });
   }
 
   // The camera enters a room: its units become the room's.
@@ -3175,7 +2973,7 @@
     var p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
     var cols = Math.floor((nn.w - p) / (cw * TAG_SCALE));
     var tg = el("g", { transform: "translate(" + (nn.x - nn.w / 2 + p / 2) + "," + (nn.y - nn.h / 2) + ") scale(" + TAG_SCALE + ")" }, g);
-    return flowText({ x: 0, y: f, "class": "line act-text act-tag" }, tg, nodeText(nd)[0] || "", cols);
+    return D.text({ x: 0, y: f, "class": "line act-text act-tag" }, tg, nodeText(nd)[0] || "", cols);
   }
 
   // The calls of an internal step, top to bottom: each as wide as the
@@ -3227,10 +3025,10 @@
     var x0 = area[0] + (area[2] - w * fs) / 2, y0 = area[1];
     var sg = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "act-steps" }, g);
     var wx = inner.at.x + x0 * inner.unit, wy = inner.at.y + y0 * inner.unit, view = inner.view;
-    var showText = f * k * cam.k >= TEXT_PX;
+    var showText = LOD.text(scaleOf(k).font) === "text";
     steps.forEach(function (st, q) {
       var bx = z.boxes[q], y = bx.y, sh = bx.h, Y = wy + y * k;
-      var shown = !(wx > view.x + view.w || Y > view.y + view.h || wx + sw * k < view.x || Y + sh * k < view.y);
+      var shown = D.visible(wx, Y, sw * k, sh * k, view);
       if (q > 0 && shown) el("line", { x1: sw / 2, y1: y - gap + 2, x2: sw / 2, y2: y - 2, "class": "act-edge", "marker-end": "url(#m-flow)" }, sg);
       if (shown && flowNodes < FLOW_MAX_NODES) {
         flowNodes += 3;
@@ -3243,7 +3041,7 @@
         var sa = openArea(nn);
         nodeRects[sub.path] = [wx + sa[0] * k, wy + sa[1] * k, sa[2] * k, sa[3] * k];
         var open = showText && has(st[1]) && bigEnough(sa, k) ? activityOpening(refFile(inner.h, st[1]), refKey(st[1]), st[0], sa, sub) : null;
-        var big = wx <= view.x && Y <= view.y && wx + sw * k >= view.x + view.w && Y + sh * k >= view.y + view.h;
+        var big = D.covers(wx, Y, sw * k, sh * k, view);
         if (has(st[3]) && sub.pick) sub.pick.ends = [{ label: st[0], reason: st[3] }];
         if (!big) el("rect", { x: 0, y: y, width: sw, height: sh, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }, sg).__pick = sub.pick;
         if (open) {
@@ -3251,7 +3049,7 @@
           open();
         } else if (showText) {
           bx.rows.forEach(function (r, i) {
-            flowText({ x: sw / 2, y: y + sh / 2 - (bx.rows.length * lh) / 2 + lh * (i + 1) + f * 0.15 - lh / 2, "class": "line act-text" + r.cls, "text-anchor": "middle" }, sg, r.text, ACTIVITY_COLS).__pick = sub.pick;
+            D.text({ x: sw / 2, y: y + sh / 2 - (bx.rows.length * lh) / 2 + lh * (i + 1) + f * 0.15 - lh / 2, "class": "line act-text" + r.cls, "text-anchor": "middle" }, sg, r.text, ACTIVITY_COLS).__pick = sub.pick;
           });
         }
       }
@@ -3515,60 +3313,40 @@
   // A port has a square where it meets the border, half as wide as its
   // ball. A part's port shows once its delegations are no longer
   // hairlines; a bean's (`bean`) once its contracts show (`beanShown`).
-  var EVENT_SPLIT_PX = 10, SPLIT_GAP_PX = 7;
   // The ports at the ends of the lines between parts, drawn after the parts.
   var linePorts = [];
 
-  // A port: a stub from where it meets the border (x, y) out along u to
-  // a ball (provided) or a socket (required) whose centre lies `dist`
-  // from the border, the socket open away from its box; and a square on
-  // the border.
-  function portGlyph(pg, x, y, u, dist, r, kind) {
-    var cx = x + u[0] * dist, cy = y + u[1] * dist;
-    el("line", { x1: x, y1: y, x2: x + u[0] * (dist - r), y2: y + u[1] * (dist - r), "class": "stub" }, pg);
-    if (kind === "provided") el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
-    else {
-      var a0 = Math.atan2(-u[1], -u[0]);
-      var p0 = [cx + r * Math.cos(a0 - Math.PI / 2), cy + r * Math.sin(a0 - Math.PI / 2)];
-      var p1 = [cx + r * Math.cos(a0 + Math.PI / 2), cy + r * Math.sin(a0 + Math.PI / 2)];
-      el("path", { d: "M" + p0[0] + "," + p0[1] + " A" + r + "," + r + " 0 0 1 " + p1[0] + "," + p1[1], "class": "socket" }, pg);
-    }
-    el("rect", { x: x - r / 2, y: y - r / 2, width: r, height: r, "class": "square" }, pg);
-  }
-
-  function drawPorts(b, g, path, textShown, secondary, beanShown, cardsShown) {
-    var thin = cam.k / fitZoom < FIT_ZOOM * HAIRLINE_SPAN;
+  function drawPorts(b, g, path, detail) {
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
     b.ports.forEach(function (p, n) {
       // A bean's port shows with the bean's contents, at its own size;
-      // the others wait for their level.
-      if (p.bean ? !beanShown : ((p.secondary || p.inner) && !secondary) || (p.inner && thin)) return;
+      // the others wait for their level (see LOD.port).
+      var shows = LOD.port(p, zoom, detail.contents);
+      if (shows === "none") return;
       var c = p.circle, cx = c[0], cy = c[1], r = c[2];
       var down = cx === p.at[0];
       var isSelected = selected && selected.h === p.h && !has(selected.member);
-      var late = !p.bean && (p.secondary || p.inner);
-      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : "") + (p.inner ? " inner" : "") + (p.bean ? " bean" : "") + (late && thin ? " hairline" : ""), "data-h": p.h, "font-size": p.scale ? metrics.font_size * p.scale : null }, host, p.h + "." + n);
+      var pg = el("g", { "class": "port " + p.kind + (isSelected ? " selected" : "") + (p.secondary ? " secondary" : "") + (p.inner ? " inner" : "") + (p.bean ? " bean" : "") + (shows === "hairline" ? " hairline" : ""), "data-h": p.h, "font-size": p.scale ? metrics.font_size * p.scale : null }, host, p.h + "." + n);
       pg.__port = { h: p.h, path: path.concat([p.h]) };
       var dist = Math.sqrt(Math.pow(cx - p.at[0], 2) + Math.pow(cy - p.at[1], 2));
-      portGlyph(pg, p.at[0], p.at[1], unitOf(p.at[0], p.at[1], cx, cy), dist, r, p.kind);
+      D.port(pg, p.at[0], p.at[1], D.unit(p.at[0], p.at[1], cx, cy), dist, r, p.kind);
       // A transparent target, so that the thin shapes are easy to hit.
       if (down) el("rect", { x: cx - r, y: p.at[1], width: 2 * r, height: cy + r - p.at[1], "class": "hit" }, pg);
       else el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
-      if (textShown && p.label) {
+      if (detail.readable && p.label) {
         var l = p.label;
-        var t = el("text", { x: l[0], y: l[1], "class": "line label port-label" }, pg);
-        setText(t, l[3]);
+        var t = D.text({ x: l[0], y: l[1], "class": "line label port-label" }, pg, l[3]);
         if (l[5]) setText(el("title", {}, t), l[5]);
         // "+2 more" while the other ports of the interface are hidden.
-        if (p.note && !secondary) setText(el("text", { x: p.note[0], y: p.note[1], "class": "line label port-note" }, pg), p.note[3]);
+        if (p.note && !zoom.secondary) D.text({ x: p.note[0], y: p.note[1], "class": "line label port-note" }, pg, p.note[3]);
         // Its row's share of the entries ("15 of 23") once all show.
-        if (p.share && secondary) setText(el("text", { x: p.share[0], y: p.share[1], "class": "line label port-note" }, pg), p.share[3]);
+        if (p.share && zoom.secondary) D.text({ x: p.share[0], y: p.share[1], "class": "line label port-note" }, pg, p.share[3]);
       }
       // A dotted line, with no arrow, from the port's name to its card,
       // once the card shows, so that it is plain which interface a card
       // describes when several ports lie close together.
-      if (cardsShown && p.card && p.label) drawCardLink(p, pg);
+      if (detail.cards && p.card && p.label) drawCardLink(p, pg);
     });
   }
 
@@ -3586,9 +3364,7 @@
     if (right ? x1 <= x0 : x1 >= x0) return;
     var xm = (x0 + x1) / 2;
     var pts = y1 === y0 ? [x0, y0, x1, y1] : [x0, y0, xm, y0, xm, y1, x1, y1];
-    var d = "M" + pts[0] + "," + pts[1];
-    for (var i = 2; i < pts.length; i += 2) d += "L" + pts[i] + "," + pts[i + 1];
-    el("path", { d: d, "class": "card-link" }, g);
+    D.path(g, pts, "card-link");
   }
 
   // The median width of the boxes of a loaded diagram, in its own units.
@@ -3625,17 +3401,13 @@
     }
     var x0 = ox + p.bounds[0] * s, y0 = oy + p.bounds[1] * s;
     var x1 = ox + p.bounds[2] * s, y1 = oy + p.bounds[3] * s;
-    if (x1 < view.x || y1 < view.y || x0 > view.x + view.w || y0 > view.y + view.h) return false;
-    if ((x1 - x0 + y1 - y0) * cam.k < EDGE_MIN_PX) return false;
+    if (!D.visible(x0, y0, x1 - x0, y1 - y0, view)) return false;
+    if ((x1 - x0 + y1 - y0) * cam.k < T.edge.minLength) return false;
     // An edge that only passes through, with neither of its boxes in the
     // drawn area, is a line without context; deep inside a large diagram
     // there were over a thousand of them, and they made redraws slow.
     var pts2 = p[4], n = pts2.length;
-    return inView(ox + pts2[0] * s, oy + pts2[1] * s, view) || inView(ox + pts2[n - 2] * s, oy + pts2[n - 1] * s, view);
-  }
-
-  function inView(x, y, view) {
-    return x >= view.x && x <= view.x + view.w && y >= view.y && y <= view.y + view.h;
+    return D.inView(ox + pts2[0] * s, oy + pts2[1] * s, view) || D.inView(ox + pts2[n - 2] * s, oy + pts2[n - 1] * s, view);
   }
 
   // The parts of a polyline [x0, y0, x1, y1, ...] inside rect [x0, y0, x1,
@@ -3698,24 +3470,23 @@
   // name at a fixed small size, cut to the box's width, like a map label.
   // While the text shows as well, a strip in the box's colour covers the
   // top of the box, so the header below does not shine through.
-  function tinyLabel(b, g, s, overText) {
+  function tinyLabel(b, g, sc, overText) {
+    var L = T.label, unit = sc.px;
     // Until a bean's regions show, its label may use the bean's whole width.
-    var unit = s * cam.k, fr = metrics.font_size * unit < BEAN_PORT_PX ? b.rect : frameOf(b);
+    var fr = sc.font < T.bean.contents ? b.rect : frameOf(b);
     var wpx = fr[2] * unit, hpx = fr[3] * unit;
-    if (wpx < 40 || hpx < LABEL_PX + 6) return;
-    var name = nameOf(b);
-    var maxChars = Math.floor((wpx - 8) / (LABEL_PX * metrics.char_width / metrics.font_size));
-    if (maxChars < 3) return;
-    if (name.length > maxChars) name = name.slice(0, maxChars - 1) + "…";
+    if (wpx < L.minWidth || hpx < L.px + 6) return;
+    var maxChars = Math.floor((wpx - 8) / (L.px * metrics.char_width / metrics.font_size));
+    if (maxChars < L.minChars) return;
+    var name = D.cut(nameOf(b), maxChars);
     var lg = el("g", { "class": "tiny-label" }, g);
     var x0 = fr[0], y0 = fr[1];
-    if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: fr[2] - 2 / unit, height: Math.min(LABEL_PX + 6, hpx - 2) / unit, "class": "cover" }, lg);
+    if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: fr[2] - 2 / unit, height: Math.min(L.px + 6, hpx - 2) / unit, "class": "cover" }, lg);
     // Centred, as the name in the box's header is.
-    var lw = name.length * LABEL_PX * metrics.char_width / metrics.font_size + 4;
+    var lw = name.length * L.px * metrics.char_width / metrics.font_size + 4;
     var lx = x0 + (fr[2] - lw / unit) / 2;
-    el("rect", { x: lx, y: y0 + 2 / unit, width: lw / unit, height: (LABEL_PX + 4) / unit }, lg);
-    var t = el("text", { x: lx + 2 / unit, y: y0 + (LABEL_PX + 2) / unit, "font-size": LABEL_PX / unit }, lg);
-    setText(t, name);
+    el("rect", { x: lx, y: y0 + 2 / unit, width: lw / unit, height: (L.px + 4) / unit }, lg);
+    setText(el("text", { x: lx + 2 / unit, y: y0 + (L.px + 2) / unit, "font-size": L.px / unit }, lg), name);
   }
 
   // A line outside the drawn area is left out (a class can have hundreds),
@@ -3749,13 +3520,13 @@
     // on, also one that still stands for several.
     var withPorts = !!p[7] && p.portsShown && p.portGeo;
     clipPolyline(withPorts ? betweenPorts(p[4], p.portGeo) : p[4], rect).forEach(function (piece, m) {
-      var pts = [];
-      for (var i = 0; i < piece.points.length; i += 2) pts.push(piece.points[i] + "," + piece.points[i + 1]);
       el("polyline", {
-        points: pts.join(" "),
+        points: D.points(piece.points),
         "class": cls,
         "stroke-dashoffset": piece.offset > 0 ? piece.offset * s * cam.k : null,
-        "marker-end": piece.end && !withPorts ? "url(#" + marker + ")" : null
+        // A hairline has no arrow head, as no hairline has (see LOD.line).
+        // A line of a kind without an arrow head (a bundle of events) has none.
+        "marker-end": piece.end && marker && !withPorts && !p.thin ? "url(#" + marker + ")" : null
       }, parent, n + "." + m);
     });
     // A line per event ends in ports, as the parts' other
@@ -3770,11 +3541,10 @@
     }
   }
 
-  // Each end of a line between two parts is a port of its
-  // part, drawn by portGlyph like the part's other ports and as large as
-  // they are (partPortGeo): a socket where the line starts, a ball where
-  // it ends. The line runs between them.
-  function unitOf(x0, y0, x1, y1) { var dx = x1 - x0, dy = y1 - y0, l = Math.sqrt(dx * dx + dy * dy) || 1; return [dx / l, dy / l]; }
+  // Each end of a line between two parts is a port of its part, drawn
+  // like the part's other ports (D.port) and as large as they are
+  // (partPortGeo): a socket where the line starts, a ball where it ends.
+  // The line runs between them.
 
   // The radius of the ports of a component's parts and how far a port's
   // centre lies from the border.
@@ -3789,9 +3559,9 @@
   // The points of a line between its ports.
   function betweenPorts(pts, geo) {
     var q = pts.slice(), n2 = q.length;
-    var u = unitOf(q[0], q[1], q[2], q[3]);
+    var u = D.unit(q[0], q[1], q[2], q[3]);
     q[0] += u[0] * geo.dist; q[1] += u[1] * geo.dist;
-    var v = unitOf(q[n2 - 2], q[n2 - 1], q[n2 - 4], q[n2 - 3]);
+    var v = D.unit(q[n2 - 2], q[n2 - 1], q[n2 - 4], q[n2 - 3]);
     q[n2 - 2] += v[0] * (geo.dist + geo.r); q[n2 - 1] += v[1] * (geo.dist + geo.r);
     return q;
   }
@@ -3800,15 +3570,12 @@
     var n2 = pts.length;
     // The arrow at the ball, as large as the ports: a marker of fixed
     // size would be tiny beside ports that grow with the component.
-    var q = betweenPorts(pts, geo), m = q.length;
-    var a = unitOf(q[m - 4], q[m - 3], q[m - 2], q[m - 1]), len = geo.r * 1.4, half = geo.r * 0.55;
-    var tip = [q[m - 2], q[m - 1]], base = [tip[0] - a[0] * len, tip[1] - a[1] * len];
-    var head = "M" + (base[0] - a[1] * half) + "," + (base[1] + a[0] * half) + " L" + tip[0] + "," + tip[1] + " L" + (base[0] + a[1] * half) + "," + (base[1] - a[0] * half);
-    el("path", { d: kind === "dependency" ? head : head + " z", "class": "line-head " + (kind === "event" ? "marker-event" : kind === "dependency" ? "marker-open" : "marker-delegation") }, parent, n + ".head");
-    var u = unitOf(pts[0], pts[1], pts[2], pts[3]);
-    var v = unitOf(pts[n2 - 2], pts[n2 - 1], pts[n2 - 4], pts[n2 - 3]);
-    portGlyph(el("g", { "class": "port required inner" }, parent, n + ".from"), pts[0], pts[1], u, geo.dist, geo.r, "required");
-    portGlyph(el("g", { "class": "port provided inner" }, parent, n + ".to"), pts[n2 - 2], pts[n2 - 1], v, geo.dist, geo.r, "provided");
+    D.head(parent, betweenPorts(pts, geo), geo.r, kind === "dependency",
+      "line-head " + (kind === "event" ? "marker-event" : kind === "dependency" ? "marker-open" : "marker-delegation"), n + ".head");
+    var u = D.unit(pts[0], pts[1], pts[2], pts[3]);
+    var v = D.unit(pts[n2 - 2], pts[n2 - 1], pts[n2 - 4], pts[n2 - 3]);
+    D.port(el("g", { "class": "port required inner" }, parent, n + ".from"), pts[0], pts[1], u, geo.dist, geo.r, "required");
+    D.port(el("g", { "class": "port provided inner" }, parent, n + ".to"), pts[n2 - 2], pts[n2 - 1], v, geo.dist, geo.r, "provided");
   }
 
   // ---- Loading diagrams ----
@@ -3916,7 +3683,7 @@
       if (beh) found = { box: found.box, x: beh.x, y: beh.y, w: beh.w, h: beh.h, s: beh.s };
       var target = fitRect(found.x, found.y, found.w, found.h, 40);
       // Zoom in far enough to read the box's text.
-      var readable = TEXT_FULL_PX / (metrics.font_size * found.s);
+      var readable = T.text.full / (metrics.font_size * found.s);
       if (target.k < readable) {
         var sz = size();
         target = { k: readable, x: found.x + found.w / 2 - sz.w / 2 / readable, y: found.y + found.h / 2 - sz.h / 2 / readable };
@@ -4147,7 +3914,7 @@
       setText(el("text", { x: tx, y: ty, "font-size": CARD_FONT_PX * u, "class": "card-title" }, g), c[0]);
       c[1].forEach(function (l, k) {
         var t = el("text", { x: tx, y: ty + (k + 1) * CARD_LINE_PX * u, "font-size": CARD_FONT_PX * u, "class": "card-line" + (l[1] ? " " + l[1] : "") }, g);
-        setText(t, l[0].length > CARD_MAX_CHARS ? l[0].slice(0, CARD_MAX_CHARS - 1) + "…" : l[0]);
+        setText(t, D.cut(l[0], CARD_MAX_CHARS));
       });
       y += h + CARD_GAP_PX * u;
     });

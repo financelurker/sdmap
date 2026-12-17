@@ -45,6 +45,8 @@ defmodule SdmWebmap do
   @priv Path.expand("../priv", __DIR__)
 
   @assets [
+    {"assets/uml-lod.js", "app/uml-lod.js"},
+    {"assets/uml-draw.js", "app/uml-draw.js"},
     {"assets/uml.js", "app/uml.js"},
     {"assets/map.js", "app/map.js"},
     {"assets/map.css", "app/map.css"},

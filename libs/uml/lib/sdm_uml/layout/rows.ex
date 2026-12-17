@@ -42,8 +42,12 @@ defmodule SdmUml.Layout.Rows do
   @typedoc "A box to place: id, width, height."
   @type box :: {term(), pos_integer(), pos_integer()}
 
-  @typedoc "A line between two boxes: the ids of its source and target."
-  @type edge :: {term(), term()}
+  @typedoc """
+  A line between two boxes: the ids of its source and target, and how far
+  the lines it carries fan out to either side of it where it meets a box
+  (else none).
+  """
+  @type edge :: {term(), term()} | {term(), term(), non_neg_integer()}
 
   @typedoc """
   A line from a box to the `:left` or `:right` border of the diagram, with
@@ -89,6 +93,8 @@ defmodule SdmUml.Layout.Rows do
     edge_port_room = Keyword.get(opts, :edge_port_room, 0)
 
     delegations = Enum.map(delegations, &with_room(&1, side_spacing))
+    fans = Enum.map(edges, &fan/1)
+    edges = Enum.map(edges, &{elem(&1, 0), elem(&1, 1)})
 
     room = &port_room(delegations, &1, port_room)
 
@@ -109,7 +115,10 @@ defmodule SdmUml.Layout.Rows do
     edge_plans =
       edges
       |> Enum.with_index()
-      |> Enum.map(fn {e, i} -> plan_edge(e, rects, column, lanes[i]) end)
+      |> Enum.zip(fans)
+      |> Enum.map(fn {{e, i}, fan} ->
+        e |> plan_edge(rects, column, lanes[i]) |> Map.put(:fan, fan)
+      end)
 
     delegation_plans = Enum.map(delegations, &plan_delegation(&1, rects, rows))
 
@@ -124,8 +133,9 @@ defmodule SdmUml.Layout.Rows do
 
     drops = drops(edge_plans, delegation_plans)
     edge_plans = Enum.map(edge_plans, &clear_of_drops(&1, drops, rects, track))
+    delegation_plans = clear_of_tops(delegation_plans, edge_plans, drops, rects, track)
 
-    {tracks, used, offset} =
+    {tracks, used, offset, spans} =
       route(edge_plans, delegation_plans, w, {track, port_room, edge_port_room})
 
     # A gap keeps @clear tracks free above and below its lines, or the
@@ -174,7 +184,7 @@ defmodule SdmUml.Layout.Rows do
     ys =
       (segments_of(edge_plans, :edge, w) ++ segments_of(delegation_plans, :delegation, w))
       |> Enum.filter(&Map.has_key?(tracks, elem(&1, 0)))
-      |> track_ys(tracks, {first, floor}, track)
+      |> track_ys(tracks, {first, floor}, {track, spans})
 
     track_y = &Map.fetch!(ys, &1)
 
@@ -400,8 +410,15 @@ defmodule SdmUml.Layout.Rows do
       |> Enum.map(fn {p, i} -> Map.put(p, :at, at[{:delegation, i, :from}]) end)
 
     # Straightening moves an end along its side; the ends already there
-    # (with the ends moved before) keep it a track apart from them.
+    # (with the ends moved before) keep it a track apart from them, and
+    # from the outer lines where lines fan out.
     sides = ends |> Enum.group_by(&elem(&1, 0), &elem(&1, 2))
+    fans = edge_plans |> Enum.with_index() |> Map.new(fn {p, i} -> {i, p.fan} end)
+
+    fan_of = fn
+      {:edge, j, _} -> fans[j]
+      _ -> 0
+    end
 
     {edge_plans, _} =
       edge_plans
@@ -410,7 +427,7 @@ defmodule SdmUml.Layout.Rows do
         clear? = fn box_side, x, own ->
           sides
           |> Map.get(box_side, [])
-          |> Enum.all?(&(&1 == own or abs(at[&1] - x) >= track))
+          |> Enum.all?(&(&1 == own or abs(at[&1] - x) >= track + p.fan + fan_of.(&1)))
         end
 
         q = straighten(p, i, rects, clear?)
@@ -441,6 +458,15 @@ defmodule SdmUml.Layout.Rows do
           into: %{},
           do: {{:delegation, i}, max(1, div(p.room + track - 1, track))}
 
+    # An edge whose lines fan out takes two tracks and runs between them,
+    # so that its outer lines keep a track from the lines beside it.
+    spans =
+      for {%{fan: fan}, i} <- Enum.with_index(edge_plans),
+          fan > 0,
+          key <- [{:edge, i}, {:edge2, i}],
+          into: spans,
+          do: {key, 2}
+
     {tracks, taken} = assign_tracks(segments, spans)
     used = Map.new(taken, fn {g, on} -> {g, Enum.map(on, &elem(&1, 0))} end)
 
@@ -458,7 +484,7 @@ defmodule SdmUml.Layout.Rows do
         Map.update(acc, g, edge_port_room, &max(&1, edge_port_room))
       end)
 
-    {tracks, used, offset}
+    {tracks, used, offset, spans}
   end
 
   # An edge between rows that are not neighbours runs down (or up) a lane
@@ -493,6 +519,9 @@ defmodule SdmUml.Layout.Rows do
 
   defp centre2({x, w}), do: 2 * x + w
 
+  defp fan({_, _, fan}), do: fan
+  defp fan(_), do: 0
+
   # The room beside the boxes for ports on a side that delegations reach.
   defp port_room(delegations, side, room) do
     if Enum.any?(delegations, &(elem(&1, 1) == side)), do: room, else: 0
@@ -520,7 +549,7 @@ defmodule SdmUml.Layout.Rows do
   # or higher where it runs only below lower boxes of the row (`floor`),
   # but always a track below the segments of upper tracks that it
   # overlaps, so that lines still nest.
-  defp track_ys(segments, tracks, {first, floor}, track) do
+  defp track_ys(segments, tracks, {first, floor}, {track, spans}) do
     segments
     |> Enum.sort_by(fn {key, _, lo, hi, _} -> {elem(tracks[key], 1), lo, hi} end)
     |> Enum.reduce({%{}, []}, fn {key, g, lo, hi, _}, {ys, placed} ->
@@ -533,7 +562,10 @@ defmodule SdmUml.Layout.Rows do
             do: y2 + track
 
       y = min(first.(g) + t * track, Enum.max([floor.(g, lo, hi) | above]))
-      {Map.put(ys, key, y), [{g, lo, hi, y} | placed]}
+      # An edge over two tracks runs between them; the lines below it keep
+      # a track from the second.
+      extra = if elem(key, 0) == :delegation, do: 0, else: (Map.get(spans, key, 1) - 1) * track
+      {Map.put(ys, key, y + div(extra, 2)), [{g, lo, hi, y + extra} | placed]}
     end)
     |> elem(0)
   end
@@ -544,40 +576,86 @@ defmodule SdmUml.Layout.Rows do
   # Where lines leave the bottom of a box above each gap: {gap, x}.
   defp drops(edge_plans, delegation_plans) do
     Enum.flat_map(delegation_plans, fn
-      %{gap: g, at: at} when g != nil -> [{g, at}]
+      %{gap: g, at: at} when g != nil -> [{g, at, 0}]
       _ -> []
     end) ++
       Enum.flat_map(edge_plans, fn
-        %{gap: g, from_side: :bottom, from_at: at} when g != nil -> [{g, at}]
-        %{gap: g, to_side: :bottom, to_at: at} when g != nil -> [{g, at}]
+        %{gap: g, from_side: :bottom, from_at: at, fan: fan} when g != nil -> [{g, at, fan}]
+        %{gap: g, to_side: :bottom, to_at: at, fan: fan} when g != nil -> [{g, at, fan}]
         _ -> []
       end)
   end
 
+  # Where edges enter (or leave) the top of a box in the row below a gap:
+  # {gap, x, fan}.
+  defp tops(edge_plans) do
+    Enum.flat_map(edge_plans, fn
+      %{gap: g, to_side: :top, to_at: at, fan: fan} when g != nil -> [{g, at, fan}]
+      %{gap: g, from_side: :top, from_at: at, fan: fan} when g != nil -> [{g, at, fan}]
+      _ -> []
+    end)
+  end
+
+  # A delegation that leaves the bottom of a box still runs close beside an
+  # edge into the row below where that box was too narrow for the edge to
+  # move aside (see `clear_of_drops/4`): it moves along the bottom of its
+  # own box instead, clear of those edges and of the other lines that
+  # leave the bottoms of the row.
+  defp clear_of_tops(delegation_plans, edge_plans, drops, rects, track) do
+    tops = tops(edge_plans)
+
+    delegation_plans
+    |> Enum.map_reduce(drops, &clear_of_top(&1, &2, tops, rects, track))
+    |> elem(0)
+  end
+
+  defp clear_of_top(%{gap: g, at: at} = p, drops, tops, rects, track) when g != nil do
+    edges = for {^g, x, fan} <- tops, do: {x, track + fan}
+    rest = List.delete(drops, {g, at, 0})
+
+    if Enum.any?(edges, fn {x, apart} -> abs(x - at) < apart end) do
+      others = for {^g, x, fan} <- rest, do: {x, track + fan}
+      moved = clear_x(at, edges ++ others, rects[p.box], track)
+      {%{p | at: moved}, [{g, moved, 0} | rest]}
+    else
+      {p, drops}
+    end
+  end
+
+  defp clear_of_top(p, drops, _tops, _rects, _track), do: {p, drops}
+
   # An edge that enters (or leaves) the top of a box in the row below a gap
   # moves along that top, by a track at a time, while it would run close
-  # beside a line that leaves the bottom of a box above the gap.
+  # beside a line that leaves the bottom of a box above the gap. Lines
+  # that fan out keep the track from their outermost line.
   defp clear_of_drops(%{gap: g} = p, drops, rects, track) when g != nil do
     # Its own drop does not count: it may run straight down.
-    own = if p.from_side == :bottom, do: p.from_at, else: p.to_at
-    taken = List.delete(for({^g, at} <- drops, do: at), own)
+    own = {g, if(p.from_side == :bottom, do: p.from_at, else: p.to_at), p.fan}
+    taken = for {^g, at, fan} <- List.delete(drops, own), do: {at, track + fan + p.fan}
 
     case p do
-      %{to_side: :top, to_at: at} -> %{p | to_at: clear_x(at, taken, rects[p.to], track)}
-      %{from_side: :top, from_at: at} -> %{p | from_at: clear_x(at, taken, rects[p.from], track)}
-      _ -> p
+      %{to_side: :top, to_at: at} ->
+        %{p | to_at: clear_x(at, taken, rects[p.to], track, p.fan)}
+
+      %{from_side: :top, from_at: at} ->
+        %{p | from_at: clear_x(at, taken, rects[p.from], track, p.fan)}
+
+      _ ->
+        p
     end
   end
 
   defp clear_of_drops(p, _drops, _rects, _track), do: p
 
-  defp clear_x(at, taken, {x, ww, _, _}, track) do
-    near? = fn a -> Enum.any?(taken, &(abs(&1 - a) < track)) end
+  # The nearest place to `at`, a track at a time along the box, where a
+  # line with its fan keeps clear of the `taken` places and inside the box.
+  defp clear_x(at, taken, {x, ww, _, _}, track, fan \\ 0) do
+    near? = fn a -> Enum.any?(taken, fn {d, apart} -> abs(d - a) < apart end) end
 
     candidates =
       for k <- 1..(div(ww, track) + 1),
           c <- [at + k * track, at - k * track],
-          c > x and c < x + ww,
+          c - fan > x and c + fan < x + ww,
           do: c
 
     if near?.(at), do: Enum.find(candidates, at, &(not near?.(&1))), else: at

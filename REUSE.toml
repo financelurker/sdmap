@@ -13,7 +13,7 @@ SPDX-FileCopyrightText = "2026 financelurker"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = ["plugins/jar/test/golden/*.jsonl", "plugins/spring/test/golden/*.jsonl", "libs/uml/test/golden/*.jsonl", "libs/java_archive/test/golden/*.txt", "plugins/mermaid/test/golden/**", "plugins/webmap/test/browser/golden/*.json"]
+path = ["plugins/jar/test/golden/*.jsonl", "plugins/spring/test/golden/*.jsonl", "libs/uml/test/golden/*.jsonl", "libs/java_archive/test/golden/*.txt", "plugins/mermaid/test/golden/**", "plugins/webmap/test/browser/golden/*.json", "plugins/webmap/test/browser/golden/lod/*.json"]
 SPDX-FileCopyrightText = "2026 financelurker"
 SPDX-License-Identifier = "AGPL-3.0-only"
 

@@ -275,7 +275,7 @@ every element stays in the same place from build to build.
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
 | `uml/v/<view>/` | `map.js`, `d/`, `f/` and `search.js` of each further view, loaded when it is chosen |
 | `data.js` | The data of the tile view |
-| `assets/uml.js`, `assets/map.js`, `assets/map.css` | The page's scripts and style |
+| `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml.js`, `assets/map.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the UML view, the tile view |
 | `assets/leaflet/` | [Leaflet](https://leafletjs.com) 1.9.4 with its license |
 
 Data files are scripts rather than JSON, because browsers do not let pages

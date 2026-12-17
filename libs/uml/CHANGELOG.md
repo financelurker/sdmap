@@ -82,6 +82,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The lines between two parts of a component that fan out (several
+  kinds or events in one corridor) keep a track from a delegation that
+  leaves the bottom of a part: the corridor runs between two tracks of
+  its gap, its end moves along the part by its whole width, and where the
+  part is too narrow for that the delegation moves instead. Before, its
+  outer lines could run close beside the delegation.
 - In an artifact without Maven coordinates, a Spring application event
   is an event inside the artifact (the namespace of such an artifact is
   its source), and a channel without a namespace (such as a Kafka topic)
