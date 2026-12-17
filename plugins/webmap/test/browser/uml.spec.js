@@ -1144,8 +1144,10 @@ test.describe("contracts", () => {
     // A class diagram of the tables, readable with the card.
     expect((await texts(page, card + " g.box.kind-table > g.text > text")).join(" ")).toContain("id: BIGINT {PK}");
     expect(await texts(page, card + " g.box.kind-table > g.text > text.name")).toEqual(expect.arrayContaining(["orders", "order_lines"]));
-    // A dotted line from the name of each port that has a card to it.
-    await expect(page.locator("#uml g.port:not(.secondary) path.card-link")).toHaveCount(3);
+    // A dotted line from the name of each port that has a card to it: the
+    // HTTP API, the Kafka topics as Consumed and Emitted events, the
+    // Database and the Configuration.
+    await expect(page.locator("#uml g.port:not(.secondary) path.card-link")).toHaveCount(5);
     expect(errors).toEqual([]);
   });
 });

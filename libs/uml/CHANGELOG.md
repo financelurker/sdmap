@@ -82,9 +82,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A Spring application event of an artifact without Maven coordinates
+- In an artifact without Maven coordinates, a Spring application event
   is an event inside the artifact (the namespace of such an artifact is
-  its source), not a channel to other systems.
+  its source), and a channel without a namespace (such as a Kafka topic)
+  is one to other systems, in Consumed or Emitted events; before, it
+  counted as inside the artifact.
 - An edge straightened between neighbouring rows no longer moves its end
   next to another line on the same side of a box (`SdmUml.Layout.Rows`):
   where that end would come closer than a track to a delegation or edge
