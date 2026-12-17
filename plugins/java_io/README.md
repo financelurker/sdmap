@@ -23,10 +23,15 @@ It applies to an artifact with a method that calls one of these:
 | API | Reads | Writes |
 |---|---|---|
 | `java.io` | `FileInputStream`, `FileReader`, `Scanner(File \| Path)`, `RandomAccessFile`; `File.listFiles`, `File.list` (the folder) | `FileOutputStream`, `FileWriter`, `PrintWriter`, `PrintStream`, `RandomAccessFile` (unless its mode is `"r"`); `File.delete`, `createNewFile`, `renameTo` |
-| `java.nio.file.Files` | `readAllBytes`, `readAllLines`, `readString`, `lines`, `newBufferedReader`, `newInputStream`, the source of `copy`; `list`, `walk`, `newDirectoryStream` (the folder, with its glob) | `write`, `writeString`, `newBufferedWriter`, `newOutputStream`, `createFile`, `delete`, `deleteIfExists`, the target of `copy`, both paths of `move` |
+| `java.nio.file.Files` | `readAllBytes`, `readAllLines`, `readString`, `lines`, `newBufferedReader`, `newInputStream`, the source of `copy`; `list`, `walk`, `find`, `newDirectoryStream` (the folder, with its glob) | `write`, `writeString`, `newBufferedWriter`, `newOutputStream`, `createFile`, `delete`, `deleteIfExists`, the target of `copy`, both paths of `move` |
+| Channels: `Files.newByteChannel`, `FileChannel.open`, `AsynchronousFileChannel.open` | With `StandardOpenOption.READ`, or without a writing option | With a writing option (`WRITE`, `APPEND`, `CREATE`, `CREATE_NEW`, `TRUNCATE_EXISTING`, `DELETE_ON_CLOSE`) |
+| Archives: `java.util.zip.ZipFile`, `java.util.jar.JarFile` | Always | |
 
 Only an argument whose declared type can name a file (`String`, `File`,
 `Path`) is taken as a path, so `new PrintWriter(System.out)` is not a file.
+Options of a channel count where the code names them at the call; an
+option set built elsewhere is not seen, and the channel then counts as
+read.
 
 | Element or link | From |
 |---|---|

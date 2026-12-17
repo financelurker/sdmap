@@ -89,6 +89,18 @@ defmodule SdmJavaIo.AnalyzerTest do
     assert {"OrderImport#index", "writes", "file - /var/lib/files/index.db"} in u
   end
 
+  test "channels write with a writing option and read otherwise; archives are read", %{
+    uses: u
+  } do
+    assert {"OrderJournal#append", "writes", "file - /var/lib/files/journal.log"} in u
+    refute {"OrderJournal#append", "reads", "file - /var/lib/files/journal.log"} in u
+    assert {"OrderJournal#batch", "reads", "file - /in/batches/today.bin"} in u
+    assert {"OrderJournal#peek", "reads", "file - /in/orders/"} in u
+    refute {"OrderJournal#peek", "writes", "file - /in/orders/"} in u
+    assert {"OrderJournal#entries", "reads", "file - /in/archives/"} in u
+    assert {"OrderJournal#inbox", "reads", "file - /in/inbox/"} in u
+  end
+
   test "a configured folder gives one contract per profile, with its provenance", %{
     c: c,
     uses: u

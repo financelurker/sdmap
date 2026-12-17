@@ -202,8 +202,9 @@ defmodule SdmJavaIo.Analyzer do
         m <- parsed.methods,
         method = methods["#{key}##{m.name}#{m.descriptor}"],
         method != nil,
+        fields = call_fields(m),
         site <- m.addresses,
-        use <- site_uses(site),
+        use <- site_uses(site, fields),
         value = value_of(site, use.where),
         value != nil,
         traced <- Addresses.trace(method, value, &callers(archive, &1, &2)),
@@ -215,14 +216,27 @@ defmodule SdmJavaIo.Analyzer do
         }
   end
 
-  defp site_uses(%{call: {class, name, descriptor}} = site) do
+  # The static fields loaded for each call of a target, by call and
+  # occurrence.
+  defp call_fields(m) do
+    for site <- ClassFile.call_sites(m, Apis.targets()),
+        into: %{},
+        do: {{site.call, site.occurrence}, site.fields}
+  end
+
+  defp site_uses(%{call: {class, name, descriptor}} = site, fields) do
     types =
       case SdmJavaArchive.Descriptor.method(descriptor) do
         {:ok, {params, _}} -> params
         :error -> []
       end
 
-    Apis.uses(class, name, types, &constant(site, &1))
+    info = %{
+      constant: &constant(site, &1),
+      fields: Map.get(fields, {site.call, site.occurrence}, [])
+    }
+
+    Apis.uses(class, name, types, info)
   end
 
   defp constant(site, index) do

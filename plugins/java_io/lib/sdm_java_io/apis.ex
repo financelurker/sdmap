@@ -23,7 +23,13 @@ defmodule SdmJavaIo.Apis do
       `writeString`, `newBufferedWriter`, `newOutputStream`, `createFile`,
       `delete`, `deleteIfExists` (write); `copy` (reads its source, writes
       its target), `move` (writes both); `list`, `walk` and
-      `newDirectoryStream` with its glob (the folder, read).
+      `newDirectoryStream` with its glob, `find` (the folder, read);
+      `newByteChannel` (read, and write with a writing `StandardOpenOption`
+      such as `WRITE`, `APPEND` or `CREATE`, else read).
+    * `java.nio.channels`: `FileChannel.open` and
+      `AsynchronousFileChannel.open`, by their options like
+      `newByteChannel`.
+    * `java.util.zip.ZipFile` and `java.util.jar.JarFile` (read).
   """
 
   @typedoc "Where the path is: an argument by index, or the receiver."
@@ -42,12 +48,15 @@ defmodule SdmJavaIo.Apis do
   @paths ~w(java.lang.String java.io.File java.nio.file.Path)
   @files_only ~w(java.io.File java.nio.file.Path)
 
-  @read_streams ~w(java.io.FileInputStream java.io.FileReader)
+  @read_streams ~w(java.io.FileInputStream java.io.FileReader java.util.zip.ZipFile
+                   java.util.jar.JarFile)
   @write_streams ~w(java.io.FileOutputStream java.io.FileWriter java.io.PrintWriter
                     java.io.PrintStream)
 
   @files "java.nio.file.Files"
   @files_read ~w(readAllBytes readAllLines readString lines newBufferedReader newInputStream)
+  @channels ~w(java.nio.channels.FileChannel java.nio.channels.AsynchronousFileChannel)
+  @writing_options ~w(WRITE APPEND CREATE CREATE_NEW TRUNCATE_EXISTING DELETE_ON_CLOSE)
   @files_write ~w(write writeString newBufferedWriter newOutputStream createFile delete
                   deleteIfExists)
 
@@ -65,24 +74,35 @@ defmodule SdmJavaIo.Apis do
           {"java.io.File", "listFiles"},
           {"java.io.File", "list"}
         ] ++
+        for(c <- @channels, do: {c, "open"}) ++
         for(
           name <-
-            @files_read ++ @files_write ++ ~w(copy move list walk newDirectoryStream),
+            @files_read ++
+              @files_write ++ ~w(copy move list walk find newDirectoryStream newByteChannel),
           do: {@files, name}
         )
     )
   end
 
+  @typedoc """
+  What else the bytecode says about a call: `constant` gives the constant
+  text of an argument, if the code holds one (for the mode of
+  `RandomAccessFile`); `fields` names the static fields the code loads
+  for the call (for the `StandardOpenOption`s of a channel).
+  """
+  @type call_info :: %{
+          constant: (non_neg_integer() -> String.t() | nil),
+          fields: [{String.t(), String.t(), String.t()}]
+        }
+
   @doc """
   The uses of paths by a call of `class`, `name`, with the declared types
-  of its parameters; `mode` gives the constant text of an argument, if the
-  code holds one (for the mode of `RandomAccessFile`).
+  of its parameters and what else is known of the call.
   """
-  @spec uses(String.t(), String.t(), [String.t()], (non_neg_integer() -> String.t() | nil)) ::
-          [use()]
-  def uses(class, name, types, mode) do
+  @spec uses(String.t(), String.t(), [String.t()], call_info()) :: [use()]
+  def uses(class, name, types, info) do
     class
-    |> raw(name, types, mode)
+    |> raw(name, types, info)
     |> Enum.filter(fn
       %{where: {:arg, i}, types: allowed} -> Enum.at(types, i) in allowed
       %{where: :receiver} -> true
@@ -90,43 +110,46 @@ defmodule SdmJavaIo.Apis do
     |> Enum.map(&Map.delete(&1, :types))
   end
 
-  defp raw(class, "<init>", _types, _mode) when class in @read_streams,
+  defp raw(class, "<init>", _types, _info) when class in @read_streams,
     do: [use({:arg, 0}, :read, :path)]
 
-  defp raw(class, "<init>", _types, _mode) when class in @write_streams,
+  defp raw(class, "<init>", _types, _info) when class in @write_streams,
     do: [use({:arg, 0}, :write, :path)]
 
-  defp raw("java.util.Scanner", "<init>", _types, _mode),
+  defp raw("java.util.Scanner", "<init>", _types, _info),
     do: [%{use({:arg, 0}, :read, :path) | types: @files_only}]
 
-  defp raw("java.io.RandomAccessFile", "<init>", _types, mode) do
-    if mode.(1) == "r",
+  defp raw("java.io.RandomAccessFile", "<init>", _types, info) do
+    if info.constant.(1) == "r",
       do: [use({:arg, 0}, :read, :path)],
       else: [use({:arg, 0}, :read, :path), use({:arg, 0}, :write, :path)]
   end
 
-  defp raw("java.io.File", name, _types, _mode) when name in ~w(delete createNewFile),
+  defp raw("java.io.File", name, _types, _info) when name in ~w(delete createNewFile),
     do: [use(:receiver, :write, :path)]
 
-  defp raw("java.io.File", "renameTo", _types, _mode),
+  defp raw("java.io.File", "renameTo", _types, _info),
     do: [use(:receiver, :write, :path), use({:arg, 0}, :write, :path)]
 
-  defp raw("java.io.File", name, _types, _mode) when name in ~w(listFiles list),
+  defp raw("java.io.File", name, _types, _info) when name in ~w(listFiles list),
     do: [use(:receiver, :read, {:folder, nil})]
 
-  defp raw(@files, name, _types, _mode) when name in @files_read,
+  defp raw(@files, name, _types, _info) when name in @files_read,
     do: [use({:arg, 0}, :read, :path)]
 
-  defp raw(@files, name, _types, _mode) when name in @files_write,
+  defp raw(@files, name, _types, _info) when name in @files_write,
     do: [use({:arg, 0}, :write, :path)]
 
-  defp raw(@files, "copy", _types, _mode),
+  defp raw(@files, "copy", _types, _info),
     do: [use({:arg, 0}, :read, :path), use({:arg, 1}, :write, :path)]
 
-  defp raw(@files, "move", _types, _mode),
+  defp raw(@files, "move", _types, _info),
     do: [use({:arg, 0}, :write, :path), use({:arg, 1}, :write, :path)]
 
-  defp raw(@files, name, _types, _mode) when name in ~w(list walk),
+  defp raw(class, "open", _types, info) when class in @channels, do: by_options(info)
+  defp raw(@files, "newByteChannel", _types, info), do: by_options(info)
+
+  defp raw(@files, name, _types, _info) when name in ~w(list walk find),
     do: [use({:arg, 0}, :read, {:folder, nil})]
 
   defp raw(@files, "newDirectoryStream", types, _mode) do
@@ -134,7 +157,24 @@ defmodule SdmJavaIo.Apis do
     [use({:arg, 0}, :read, {:folder, glob})]
   end
 
-  defp raw(_class, _name, _types, _mode), do: []
+  defp raw(_class, _name, _types, _info), do: []
+
+  # A channel writes with a writing option, and reads with READ or without
+  # a writing option.
+  defp by_options(info) do
+    options =
+      for {"java.nio.file.StandardOpenOption", name, _} <- info.fields,
+          into: MapSet.new(),
+          do: name
+
+    write = Enum.any?(@writing_options, &MapSet.member?(options, &1))
+    read = MapSet.member?(options, "READ") or not write
+
+    Enum.filter(
+      [read && use({:arg, 0}, :read, :path), write && use({:arg, 0}, :write, :path)],
+      & &1
+    )
+  end
 
   defp use(where, access, form), do: %{where: where, access: access, form: form, types: @paths}
 end

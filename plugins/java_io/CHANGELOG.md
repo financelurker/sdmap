@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Analyzer `java_io`: the files and folders that code reads and writes
-  through `java.io` and `java.nio.file.Files`, as `dataset` contracts of
+  through `java.io`, `java.nio.file.Files`, file channels (by their
+  `StandardOpenOption`s) and ZIP and JAR archives, as `dataset` contracts of
   the technology `file` (namespace `null`), linked by `reads` and `writes`
   with `heuristic: true` and the source `lines`. Paths are read from the
   bytecode with `SdmJavaArchive.Addresses`, fields through their `@Value`
