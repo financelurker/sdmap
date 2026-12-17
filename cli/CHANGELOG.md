@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the inferencer `match` (`SdmSimilarity.Match`), which
+  rates how likely two contracts joined by a `matches` link meet at run
+  time; it runs only if the configuration lists it.
+
 - The CLI bundles the analyzer `java_io` (`sdm_java_io`), which finds the
   files and folders that Java code reads and writes.
 

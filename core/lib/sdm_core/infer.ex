@@ -16,7 +16,7 @@ defmodule SdmCore.Infer do
   sorted by id, and its options. Its result is checked before it is taken:
   every estimate must be an `SdmSdk.Inference` of a known kind, with an
   integer value from 0 to 100, the id `SdmSpec.Id.inference_id/3` gives,
-  sorted elements of the map (two for `similar`, at least two for
+  sorted elements of the map (two for `similar` and `match`, at least two for
   `family`), and an id no other estimate has. A failing or crashing
   inferencer, or an invalid result, is reported and left out (`failed`);
   the build goes on. A disabled one is not recorded.
@@ -27,7 +27,7 @@ defmodule SdmCore.Infer do
   alias SdmCore.{Config, Plugins}
   alias SdmSdk.{Diagnostic, Element, Inference, Inferencer, Link}
 
-  @kinds ["similar", "family"]
+  @kinds ["similar", "family", "match"]
 
   @typedoc "What the inference stage gives: the inferencers' status, the estimates, the warnings."
   @type result :: %{
@@ -157,8 +157,8 @@ defmodule SdmCore.Infer do
   defp value?(value), do: is_integer(value) and value in 0..100
   defp text?(text), do: is_binary(text) and text != ""
 
-  # Sorted, without repeats, elements of the map: two for `similar`, at
-  # least two for `family`.
+  # Sorted, without repeats, elements of the map: two for `similar` and
+  # `match`, at least two for `family`.
   defp elements?(kind, elements, element_ids) when is_list(elements) do
     elements == Enum.sort(elements) and length(Enum.uniq(elements)) == length(elements) and
       elements_count?(kind, length(elements)) and
@@ -167,7 +167,7 @@ defmodule SdmCore.Infer do
 
   defp elements?(_kind, _elements, _element_ids), do: false
 
-  defp elements_count?("similar", n), do: n == 2
+  defp elements_count?(kind, n) when kind in ["similar", "match"], do: n == 2
   defp elements_count?("family", n), do: n >= 2
 
   defp name?(method),

@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SdmSdk.Inference` documents the kind `match` (two elements).
+
 ### Removed
 
 - `SdmSdk.Element` has no `visibility` and `SdmSdk.Output.Input` no

@@ -53,6 +53,37 @@ same method and model and the attribute
 `sdm query family` and the web map show it as a matrix: a column per
 structure, a row per meaning.
 
+## Contracts that meet: inferencer `match`
+
+The package also holds the inferencer `match` (`SdmSimilarity.Match`).
+It rates each `matches` link (see the specification's
+[Matching contracts](../../spec/docs/data-model.md#matching-contracts)):
+how likely the two contracts meet at run time, such as a folder that one
+system writes and another one watches. It runs only if the configuration
+lists it:
+
+```json
+"inferencers": [{"type": "match"}]
+```
+
+It has no options. For each `matches` link, it writes an inference of
+kind `match` with method `pattern_rules` and the model `rules 1`. The
+value comes from fixed rules:
+
+| Signal | Points |
+|---|---|
+| `basis` `pattern` (the whole patterns overlap) | 60 |
+| `basis` `suffix` (only their ends do) | 30 |
+| each constant segment both paths have at the same place (from the start for `pattern`, from the end for `suffix`) | +10, at most +30 |
+| both contracts name the same namespace (not `null`) | +10 |
+| each further `matches` link of the busier contract | −5, at most −30 |
+
+The value is kept between 0 and 100, and its attributes `basis`,
+`shared_segments`, `namespace` (`equal` or `none`) and `candidates` say
+what it comes from. `/exchange/invoices/{}.xml` written by one system and
+`/exchange/invoices/*.xml` watched by another get 80; `/out/orders/{}.csv`
+and `/in/orders/*.csv` get 40.
+
 ## How
 
 Classical schema matching, without training and without any model file:
