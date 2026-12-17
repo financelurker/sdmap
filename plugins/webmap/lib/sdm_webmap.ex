@@ -6,30 +6,20 @@ defmodule SdmWebmap do
   Output `webmap`: renders the map as a static web page that works offline,
   opened straight from disk.
 
-  The page has two views:
-
-    * **UML** (the default): nested UML diagrams that can be zoomed like a
-      geographic map, from the component diagram of each artifact over the
-      package diagram of its code to the class diagram of each package and
-      the members of each class (see `SdmUml`). The page loads the diagram
-      inside a box only when it is zoomed in far enough, and forgets
-      diagrams that have long been out of sight, so large maps stay smooth.
-    * **Tiles**: the containment tree of the map as nested tiles, drawn with
-      Leaflet, which the page loads only when this view is opened.
-
-  In both, layers (such as `java`, `spring`, `libraries`) can be shown and
-  hidden; selecting an element shows its details and links, and following a
-  link flies to the linked element. The UML view also shows the Mermaid
-  text of each diagram.
+  The page shows nested UML diagrams that can be zoomed like a geographic
+  map, from the component diagram of each artifact over the package
+  diagram of its code to the class diagram of each package and the
+  members of each class (see `SdmUml`). The page loads the diagram inside
+  a box only when it is zoomed in far enough, and forgets diagrams that
+  have long been out of sight, so large maps stay smooth. Selecting an
+  element shows its details and links, and following a link flies to the
+  linked element. The page also shows the Mermaid text of each diagram.
 
   Files written:
 
     * `index.html`
-    * `uml/`: the UML view's data, one script per diagram (see
-      `SdmWebmap.Uml`)
-    * `data.js`: the tile view's data
-    * `assets/`: the page's scripts and style, and Leaflet 1.9.4
-      (BSD-2-Clause)
+    * `uml/`: the diagrams, one script per diagram (see `SdmWebmap.Uml`)
+    * `assets/`: the page's scripts and style
 
   Data files are scripts because browsers do not let pages opened from disk
   fetch JSON files. Layouts are computed here, in the build, so the page
@@ -39,8 +29,7 @@ defmodule SdmWebmap do
 
   @behaviour SdmSdk.Output
 
-  alias SdmSpec.CanonicalJson
-  alias SdmWebmap.{Data, Uml}
+  alias SdmWebmap.Uml
 
   @priv Path.expand("../priv", __DIR__)
 
@@ -48,13 +37,7 @@ defmodule SdmWebmap do
     {"assets/uml-lod.js", "app/uml-lod.js"},
     {"assets/uml-draw.js", "app/uml-draw.js"},
     {"assets/uml.js", "app/uml.js"},
-    {"assets/map.js", "app/map.js"},
-    {"assets/map.css", "app/map.css"},
-    {"assets/leaflet/leaflet.js", "vendor/leaflet/leaflet.js"},
-    {"assets/leaflet/leaflet.css", "vendor/leaflet/leaflet.css"},
-    {"assets/leaflet/LICENSE", "vendor/leaflet/LICENSE"},
-    {"assets/leaflet/images/layers.png", "vendor/leaflet/images/layers.png"},
-    {"assets/leaflet/images/layers-2x.png", "vendor/leaflet/images/layers-2x.png"}
+    {"assets/map.css", "app/map.css"}
   ]
 
   # The assets are embedded at compile time, so the output works in every
@@ -84,11 +67,8 @@ defmodule SdmWebmap do
 
   @impl true
   def render(input, _options) do
-    data = Data.build(input)
-    script = ["window.SDM_MAP = ", CanonicalJson.encode!(data), ";\n"]
     index = String.replace(@index_template, "{{title}}", html_escape(input.name))
-    uml = Uml.files(input, Data.shown_attributes())
-    {:ok, [{"index.html", index}, {"data.js", script} | uml ++ @asset_contents]}
+    {:ok, [{"index.html", index} | Uml.files(input) ++ @asset_contents]}
   end
 
   defp html_escape(text) do

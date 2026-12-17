@@ -29,10 +29,6 @@ defmodule SdmCli.Release do
     [
       %{source: "LICENSES/AGPL-3.0-only.txt", target: "AGPL-3.0-only.txt"},
       %{source: "LICENSES/Apache-2.0.txt", target: "Apache-2.0.txt"},
-      %{
-        source: "plugins/webmap/priv/vendor/leaflet/LICENSE",
-        target: "BSD-2-Clause-Leaflet.txt"
-      },
       %{source: "LICENSES/CC-BY-4.0.txt", target: "CC-BY-4.0.txt"}
     ]
   end
@@ -63,8 +59,7 @@ defmodule SdmCli.Release do
 
     - SDM projects: AGPL-3.0-only, except the plugin SDK (`sdm_sdk`) and
       the specification (`sdm_spec`, Apache-2.0 for schemas and code,
-      CC-BY-4.0 for text). `sdm_webmap` contains Leaflet
-      (BSD-2-Clause, `BSD-2-Clause-Leaflet.txt`).
+      CC-BY-4.0 for text).
     - Elixir: Apache-2.0, https://github.com/elixir-lang/elixir
     - Erlang/OTP, including the runtime system (`erts`): Apache-2.0,
       https://github.com/erlang/otp; the components it bundles are listed

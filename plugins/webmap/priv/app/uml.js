@@ -12,9 +12,6 @@
 // text once it is readable, and diagrams that have long been out of
 // sight are dropped again (at most MAX_DIAGRAMS are kept).
 // Only boxes in view and larger than a few pixels are drawn.
-//
-// The page also switches to the tile view, loading Leaflet, data.js and
-// map.js the first time.
 (function () {
   "use strict";
 
@@ -300,7 +297,6 @@
     viewControl();
     interaction();
     searchControl();
-    viewSwitch();
     window.addEventListener("resize", function () { stage = null; render(true); });
     window.addEventListener("popstate", function (e) { readHash(e.state && e.state.cam ? (e.state.rooms && e.state.rooms.length ? { cam: e.state.cam, rooms: e.state.rooms } : e.state.cam) : null); });
     var flowSelect = document.getElementById("uml-flow-mode");
@@ -4085,7 +4081,7 @@
   // The address names the view, the selected element (by type and key, so
   // that it holds for later builds of the map) and the levels shown.
   function writeHash() {
-    if (!started || restoring || location.hash === "#tiles") return;
+    if (!started || restoring) return;
     var parts = [];
     if (data.views && data.views.length > 1) parts.push("view=" + encodeURIComponent(data.view));
     // The element's type and key, from its data or, until the file with
@@ -4122,7 +4118,6 @@
       if (done) done();
     };
     var text = location.hash.slice(1);
-    if (text === "tiles") return;
     if (!text) {
       if (back) { select(null); animateTo(back); }
       return;
@@ -4466,50 +4461,5 @@
     searchResults.hidden = true;
     var p = place(hits[Number(li.dataset.hit)]);
     flyTo(p[0], p[1]);
-  }
-
-  // ---- Views ----
-
-  var tiles = null;
-
-  function viewSwitch() {
-    var buttons = document.querySelectorAll("#views button");
-    buttons.forEach(function (b) {
-      b.addEventListener("click", function () { show(b.dataset.view); });
-    });
-    if (location.hash === "#tiles") show("tiles");
-  }
-
-  function show(view) {
-    document.querySelectorAll("[data-view]").forEach(function (n) {
-      if (n.tagName === "BUTTON") n.setAttribute("aria-pressed", String(n.dataset.view === view));
-      else n.hidden = n.dataset.view !== view;
-    });
-    if (view === "tiles") {
-      if (location.hash !== "#tiles") history.replaceState(null, "", "#tiles");
-      if (!tiles) startTiles();
-      else if (tiles.invalidateSize) tiles.invalidateSize();
-    } else {
-      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-      writeHash();
-      stage = null;
-      render(true);
-    }
-  }
-
-  function startTiles() {
-    tiles = "starting";
-    var css = document.createElement("link");
-    css.rel = "stylesheet";
-    css.href = "assets/leaflet/leaflet.css";
-    document.head.appendChild(css);
-    var scripts = ["assets/leaflet/leaflet.js", "data.js", "assets/map.js"];
-    (function next() {
-      if (!scripts.length) { tiles = window.SDM_TILES.start(); return; }
-      var s = document.createElement("script");
-      s.src = scripts.shift();
-      s.onload = next;
-      document.head.appendChild(s);
-    })();
   }
 })();

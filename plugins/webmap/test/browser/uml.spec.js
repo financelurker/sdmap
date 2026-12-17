@@ -6,7 +6,7 @@
 // boxes apart from each other, inner diagrams inside their parents. Some
 // maps get extra checks by name:
 //
-//   * sample-app: search, details, Mermaid text and the switch to tiles
+//   * sample-app: search, details and Mermaid text
 //   * hostile: names that try to break out of HTML, SVG or JavaScript
 //   * large: the page keeps only a bounded part of a huge map in memory
 //   * behaviours: the behaviours of beans, their grid and their flows
@@ -375,7 +375,7 @@ for (const name of maps) {
 test.describe("sample-app", () => {
   test.skip(!maps.includes("sample-app"), "no sample-app map");
 
-  test("searches, shows details and Mermaid text, switches to tiles", async ({ page }) => {
+  test("searches, shows details and Mermaid text", async ({ page }) => {
     const errors = await open(page, "sample-app");
 
     // The page starts in the view augmented, then offers code.
@@ -492,15 +492,6 @@ test.describe("sample-app", () => {
     await expect(page.locator("#uml-panel .type").first()).toContainText("class");
     await expect(page.locator("#uml-panel a.elsewhere")).toHaveText("OwnerService");
     await expectClean(page, "back in view code");
-
-    await page.click("#views button[data-view=tiles]");
-    await expect(page.locator("#map.leaflet-container")).toBeVisible();
-    await expect(page.locator("#uml-view")).toBeHidden();
-    await shot(page, "sample-app", "4-tiles");
-    await page.click("#views button[data-view=uml]");
-    await expect(page.locator("#uml-view")).toBeVisible();
-    await settle(page);
-    await expectClean(page, "back from tiles");
 
     expect(errors).toEqual([]);
   });

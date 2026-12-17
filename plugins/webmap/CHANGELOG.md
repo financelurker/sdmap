@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The tile view (the map as nested tiles, drawn with Leaflet) and with it
+  the switch between views in the header, `data.js` and the bundled
+  Leaflet 1.9.4: the UML view shows everything it showed.
+
 ### Changed
 
 - Events that are published or listened to no longer have boxes of
