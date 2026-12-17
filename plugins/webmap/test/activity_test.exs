@@ -761,7 +761,13 @@ defmodule SdmWebmap.ActivityTest do
                3,
                [],
                [],
-               [nil, [["owners", "sql", "table", "in", 0, "table:" <> _], ["…", nil, "other", "out", 0]]]
+               [
+                 nil,
+                 [
+                   ["owners", "sql", "table", "in", 0, "table:" <> _],
+                   ["…", nil, "other", "out", 0]
+                 ]
+               ]
              ],
              _,
              [

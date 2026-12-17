@@ -209,10 +209,7 @@ defmodule SdmWebmap.Uml do
     structure_files =
       for {_id, {hash, json, _elements}} <- structures do
         {"uml/s/#{hash}.js", script("structure", [hash, json])}
-      end ++
-        for {_id, {hash, json}} <- table_models do
-          {"uml/s/#{hash}.js", script("structure", [hash, json])}
-        end
+      end ++ model_files(table_models)
 
     element_files =
       for n <- element_numbers(lineage, used_in, numbers) do
@@ -270,6 +267,12 @@ defmodule SdmWebmap.Uml do
   def data_model_json(dm, title, numbers \\ %{}) do
     s = %SdmUml.Structure{root: nil, nodes: dm.nodes, edges: dm.edges}
     laid_out_json(s, dm.layout, title, numbers)
+  end
+
+  defp model_files(table_models) do
+    for {_id, {hash, json}} <- table_models do
+      {"uml/s/#{hash}.js", script("structure", [hash, json])}
+    end
   end
 
   # The data models of the tables shown (see SdmUml.DataModel), laid out,
