@@ -617,7 +617,13 @@
     positions[b.h] = { x: wx, y: wy, w: ww, h: wh };
     if (has(b.element) && !positions["e:" + b.element]) positions["e:" + b.element] = positions[b.h];
 
-    if (detail.text === "text") {
+    // A table zoomed in on shows its data model in place of its columns
+    // (see drawTableModel).
+    var model = b.model && ww * cam.k >= T.structure.table ? methodStructures[b.model] : null;
+    if (b.model && ww * cam.k >= T.structure.table && !model) loadStructure(b.model);
+    if (model) {
+      drawTableModel(b, g, model, s * cam.k);
+    } else if (detail.text === "text") {
       var t = el("g", { "class": "text" }, g);
       lines.forEach(function (l, n) { drawLine(l, n, t, b, here, wx, wy, s, view); });
     } else if (detail.text === "bars") {
@@ -1702,7 +1708,7 @@
 
   // The structure an effect names, or null.
   function structureOf(e) {
-    return e && e[2] === "message" && typeof e[5] === "string" && structures[e[5]] || null;
+    return e && (e[2] === "message" || e[2] === "table") && typeof e[5] === "string" && structures[e[5]] || null;
   }
 
   // What a structure adds to the size of its message: [width of the
@@ -1769,6 +1775,23 @@
       });
     });
     if (s.more) structLine(sg, 0, s.size[1] + 1.4 * f, [["+" + s.more + " more classes not shown", ""]], f, "struct-more", q);
+  }
+
+  // The data model of a table (SdmUml.DataModel, see
+  // SdmWebmap.Uml.data_model_json/3), drawn in its box once the box is
+  // wide enough on screen: the tables it reaches through foreign keys on
+  // the left, the entities, embeddables and projections on the right,
+  // joined by maps; it becomes readable by zooming in further.
+  function drawTableModel(b, g, st, px) {
+    var r = b.rect, f = metrics.font_size, pad = 0.03 * r[2];
+    var mg = el("g", { "class": "table-model" }, g);
+    el("rect", { x: r[0] + 1, y: r[1] + 1, width: r[2] - 2, height: r[3] - 2, "class": "struct-body" }, mg);
+    var k0 = Math.min((r[2] - 2 * pad) / st.size[0], (r[3] - 2 * pad) / st.size[1]);
+    var titleH = 2.2 * f * k0;
+    var k = Math.min((r[2] - 2 * pad) / st.size[0], (r[3] - 2 * pad - titleH) / st.size[1]);
+    var x = r[0] + (r[2] - st.size[0] * k) / 2, y = r[1] + pad + titleH;
+    structLine(mg, x, r[1] + pad + 0.75 * titleH, [["Data model of " + st.title, ""]], 1.3 * f * k, "struct-title", px);
+    drawStructure(mg, st, x, y, k, px);
   }
 
   // The frame of a method's structure under a message to it, in the area

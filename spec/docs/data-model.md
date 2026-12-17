@@ -373,6 +373,7 @@ these.
 | `implements` | method → method without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
 | `maps` | `class` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |
 | `copies` | `class` → `class` that code copies field values into (see [Copies between classes](#copies-between-classes)) |
+| `derives` | `class` → `class` it is derived from, such as a Spring Data projection → its entity (UML: abstraction «derive»); attribute `fields`: each derived property (`field`) and the path of fields it comes from (`path`, such as `customer.name`), sorted by `field`; `heuristic: true` where paired by name |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); structural, not a realization |
 | `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern` or `suffix`) |

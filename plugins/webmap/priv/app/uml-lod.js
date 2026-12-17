@@ -69,7 +69,7 @@
     // Data structures: their text reads, and turns to bars, as all text
     // does; a frame under a message is loaded and drawn from FRAME px wide,
     // and a structure only if at least MIN px.
-    structure: { frame: 6, min: 2 }
+    structure: { frame: 6, min: 2, table: 600 }
   };
 
   // The scale of a level: s world units per unit, k pixels per world unit

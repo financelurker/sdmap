@@ -150,11 +150,14 @@ defmodule SdmWebmap.OpeningsTest do
         [_, file, json] =
           Regex.run(~r/\ASDM_UML\.flows\("([^"]+)",(.*)\);\n\z/s, IO.iodata_to_binary(content))
 
+        # The activities, then the structures they name, if any.
+        activities = ("[" <> json <> "]") |> JSON.decode!() |> hd()
+
         Map.update(
           acc,
           base,
-          %{file => JSON.decode!(json)},
-          &Map.put(&1, file, JSON.decode!(json))
+          %{file => activities},
+          &Map.put(&1, file, activities)
         )
     end
   end

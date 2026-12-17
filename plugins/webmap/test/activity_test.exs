@@ -727,7 +727,7 @@ defmodule SdmWebmap.ActivityTest do
     ]
 
     effects = Activity.effects(links, by_id, %{})
-    owners = {"owners", "sql", "table", "in", nil, table.id}
+    owners = {"owners", "sql", "table", "in", "table:" <> table.id, table.id}
     hidden = {"…", nil, "other", "out", nil, nil}
     get = {"GET /owners", "http", "call", "out", nil, op.id}
     assert effects.all == {get, owners, hidden}
@@ -761,7 +761,13 @@ defmodule SdmWebmap.ActivityTest do
                3,
                [],
                [],
-               [nil, [["owners", "sql", "table", "in", 0], ["…", nil, "other", "out", 0]]]
+               [
+                 nil,
+                 [
+                   ["owners", "sql", "table", "in", 0, "table:" <> _],
+                   ["…", nil, "other", "out", 0]
+                 ]
+               ]
              ],
              _,
              [
@@ -1177,7 +1183,8 @@ defmodule SdmWebmap.ActivityTest do
     effects = Activity.effects(links, by_id, %{"iface" => [impl]})
 
     assert effects.all ==
-             {{"t", "sql", "table", "in", nil, t.id}, {"t", "sql", "table", "out", nil, t.id}}
+             {{"t", "sql", "table", "in", "table:" <> t.id, t.id},
+              {"t", "sql", "table", "out", "table:" <> t.id, t.id}}
 
     assert effects.by_method == %{
              m0 => {0, 0b10},
