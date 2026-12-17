@@ -38,18 +38,20 @@ its tables with their columns, types and primary keys.
 - **Zoom** goes from one diagram into the next; the more you zoom in, the
   more details become readable. Small boxes show their name as a label,
   which gives way to the box's own text once that is readable.
-- **Views** of the map (see the spec's
-  [configuration](../../spec/docs/configuration.md#views)) are chosen in
-  the toolbar when there is more than one: for a Spring application
-  `code`, the classes as they are, and `spring`, where each bean stands in
-  place of its class, framed by its stereotype (Web, gRPC, Services,
-  Persistence, Setup, Components), with the links of its class drawn
-  between the beans. Each view has its own layout. A bean's details name
-  the class it represents in the other view, and the class names its bean;
-  a click jumps there.
+- **One view:** the map shows its augmented view only: where code is
+  represented by something more abstract (a class by its Spring bean, its
+  bean framed by its stereotype: Web, gRPC, Services, Persistence, Setup,
+  Components), the abstraction stands in place of the code, with the
+  links of the code drawn between the abstractions. Code shows only where
+  nothing represents it. Configured views of the map are ignored here.
+  Searching for a represented class finds its bean.
 - **Select** with a click whatever is shown, at every zoom level: a box,
-  a member (anywhere on its row), a port, a behaviour, or a node, step or
-  message of its activity or sequence (see below). The details panel
+  a member (anywhere on its row), a port, a behaviour, a line, or a node,
+  step or message of its activity or sequence (see below). A line between
+  two boxes is selected as a whole, also by its label, its arrow head or
+  the ports at its ends: the panel names its kind and its ends, each a
+  jump to its box. A line between a behaviour and a contract selects the
+  contract. The details panel
   shows where it sits, its details and its links in and out; links to
   what is on screen are drawn as lines. A click only selects; a double
   click goes there: it zooms to a box or member, follows a call, or zooms
@@ -60,7 +62,7 @@ its tables with their columns, types and primary keys.
   packages it uses and that use it, and lists both in the details panel.
 - **Mermaid:** a selected diagram shows its Mermaid text, to copy into other
   documents.
-- **Behaviours:** in the `spring` view a bean shows its state (its
+- **Behaviours:** a bean shows its state (its
   properties from plain getters and setters, shaded green) and a box for
   each of its behaviours: the methods that offer its entries (endpoints,
   jobs, …) and its public operations, one below the other, from seven on
@@ -94,29 +96,10 @@ its tables with their columns, types and primary keys.
   read (◇) or write (◆), on the lifeline of their bean, or of the bean
   itself for objects that are no beans. Branches and loops are not shown.
   A flow longer than 22 steps goes on in sections side by side, and stops
-  after 200 steps. The java level of a bean shows its classes instead.
+  after 200 steps.
 - **Same data:** if the map has estimates of the `similarity` inferencer,
-  a class, table or protobuf message that they name gets two more levels
-  beside its own (`fields`), named in its header and chosen there or, for
-  all such boxes, in the toolbar ("fields boxes show"): `similar ≈`
-  ("compare all") draws a table with a column for the structure and for up
-  to two others that hold the same data, proven ones first, then estimated
-  ones by value (`~ 0.83` in the column head and at each field pair), and
-  a row per field; `family` draws the matrix of its family, a column per
-  structure and a row per meaning (`–` where a structure has none). Both
-  are drawn in the box's own rectangle, smaller, like the java level of a
-  bean: zoom in to read them. The panel of such a structure lists "Same
-  data, proven" and "Similar, estimated".
-- **Preview cards:** such a box shows the edges of cards behind its right
-  side. Selected, the cards lie beside it, one per level, the shown one
-  marked: `fields` (the number of fields), `similar ≈` (the partners,
-  proven ones and estimated ones with `~ 0.83`, at most four) and the
-  family with its value, its size and its findings (a meaning that a
-  structure lacks, or a field whose type differs in kind from the others',
-  such as `total: double in OrderPlaced` where the others have a decimal
-  type). A click on a card shows its level; Esc or a click beside the box
-  deselects it. Where the box fills the screen, the cards lie over its
-  right side.
+  the panel of a class, table or protobuf message lists "Same data,
+  proven" and "Similar, estimated", with links to them.
 - **Activities:** the activity of a behaviour is the control flow of its
   method (of an entry: of the method that serves it), as the JAR analyzer
   reads it from bytecode, drawn as a UML activity diagram inside a frame
@@ -272,12 +255,11 @@ every element stays in the same place from build to build.
 | Path | Content |
 |---|---|
 | `index.html` | The page |
-| `uml/map.js` | Start of the UML view (of the first view of the map): the outer boxes, the views and the sources |
+| `uml/map.js` | Start of the UML view: the outer boxes and the sources |
 | `uml/d/<id>.js` | One inner diagram each, loaded when zoomed into |
 | `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn |
 | `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
-| `uml/v/<view>/` | `map.js`, `d/`, `f/` and `search.js` of each further view, loaded when it is chosen |
 | `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the diagrams |
 
 Data files are scripts rather than JSON, because browsers do not let pages
@@ -299,7 +281,9 @@ browser (`test/browser/golden/activity-layouts.json`, updated with
 `SDM_UPDATE_GOLDEN=1`), jump from an action and back, and switch to the
 sequence in the link; a map of
 20,000 classes stays under fixed limits of loaded
-diagrams and drawn SVG elements. Playwright is a test tool only and never
+diagrams and drawn SVG elements; at Fit and at several zoom levels, a
+click on every kind of shape that is drawn selects something, and a line
+the line itself. Playwright is a test tool only and never
 part of SDM. To run the tests locally:
 
 ```sh

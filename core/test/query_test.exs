@@ -234,6 +234,42 @@ defmodule SdmCore.QueryTest do
     if x.id < y.id, do: {x.key, y.key, attributes}, else: {y.key, x.key, attributes}
   end
 
+  test "complete gives the names and keys that start with a word, ignoring case" do
+    {elements, _} = map()
+
+    assert Query.complete(elements, "f", 50) == %{
+             items: ["Foo", "fixed_rate 5"],
+             total: 2,
+             common: ""
+           }
+
+    assert Query.complete(elements, "com.x.foo", 50) == %{
+             items: ["com.x.Foo", "com.x.Foo#helper()V", "com.x.Foo#run()V"],
+             total: 3,
+             common: "com.x.Foo"
+           }
+
+    # The common prefix is that of all, even those cut off.
+    assert Query.complete(elements, "C", 2) == %{
+             items: ["com.x", "com.x.Bar#deep()V"],
+             total: 5,
+             common: "com.x"
+           }
+
+    assert Query.complete(elements, "", 50) == %{items: [], total: 0, common: ""}
+    assert Query.complete(elements, "zzz", 50) == %{items: [], total: 0, common: ""}
+  end
+
+  test "complete leaves out references that a shell cannot complete" do
+    elements = [el("class", "a.B", name: "Bad\nname"), el("class", "a.C", name: "Ä Ö")]
+    assert Query.complete(elements, "b", 50).items == []
+    assert Query.complete(elements, "ä", 50) == %{items: ["Ä Ö"], total: 1, common: "Ä Ö"}
+
+    # A common prefix ends at a whole character.
+    elements = [el("class", "x1", name: "aé"), el("class", "x2", name: "aè")]
+    assert Query.complete(elements, "a", 50).common == "a"
+  end
+
   property "matches do not depend on the order of the elements" do
     {elements, _} = file_services()
     expected = SdmCore.Matches.links(elements)
@@ -745,6 +781,10 @@ defmodule SdmCore.QueryTest do
   defp answers_like_the_lists(index, elements, links, refs, types, limit) do
     for term <- ["o", "fo", "foo", "x.", "GET /", ""], t <- types do
       assert Query.find(index, term, t, limit) == Query.find(elements, term, t, limit)
+    end
+
+    for word <- ["c", "co", "com.x.f", "F", "get /", "run", "", "nope"] do
+      assert Query.complete(index, word, limit) == Query.complete(elements, word, limit)
     end
 
     for t <- types, opts <- [[], [technologies: ["java"]], [exported: true]] do

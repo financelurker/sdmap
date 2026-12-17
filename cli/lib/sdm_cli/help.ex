@@ -109,7 +109,8 @@ defmodule SdmCli.Help do
         "sdm query path FROM TO [options]",
         "sdm query views [options]",
         "sdm query similar ELEMENT [options]",
-        "sdm query family ELEMENT [options]"
+        "sdm query family ELEMENT [options]",
+        "sdm query complete WORD [options]"
       ],
       about: [
         "Answers small questions about the built map, read only from the map cache " <>
@@ -148,7 +149,10 @@ defmodule SdmCli.Help do
               "probability), from the whole map"},
            {"family ELEMENT",
             "The families of structures that hold `ELEMENT`, estimated: their structures and " <>
-              "a matrix of their meanings, the field of each structure in each meaning"}
+              "a matrix of their meanings, the field of each structure in each meaning"},
+           {"complete WORD",
+            "For the Bash completion: the names and keys that start with `WORD`, ignoring " <>
+              "case, as they are; if cut, a last line `#` with, after a tab, their common prefix"}
          ]},
       options: [
         {"--type T",
@@ -279,8 +283,8 @@ defmodule SdmCli.Help do
       usage: ["sdm diagnose map [options]"],
       about: [
         "Drives a headless Chromium, Chrome or Edge along random but repeatable paths " <>
-          "through the UML view of the built web map (zoom, pinch, pan, jumps, levels, " <>
-          "views, Fit) and prints frame times. It changes nothing.",
+          "through the UML view of the built web map (zoom, pinch, pan, jumps, Fit) " <>
+          "and prints frame times. It changes nothing.",
         "The output holds only numbers and step names, nothing of the map's content or " <>
           "paths, so it can be passed on from a confidential project. Frame times depend " <>
           "on the machine: compare runs on the same machine. Needs a POSIX shell (Linux " <>

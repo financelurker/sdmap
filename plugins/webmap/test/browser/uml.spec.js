@@ -49,18 +49,6 @@ async function open(page, name) {
   return errors;
 }
 
-// Opens the map in `view`: the page starts in the first view (augmented,
-// where the map has abstractions), so other views are switched to.
-async function openIn(page, name, view) {
-  const errors = await open(page, name);
-  if (await page.evaluate(() => SDM_UML.view()) !== view) {
-    await page.selectOption("#uml-view-select", view);
-    await page.waitForFunction((v) => SDM_UML.view() === v, view);
-    await settle(page);
-  }
-  return errors;
-}
-
 // Waits until the camera rests, no diagram is loading and no redraw is
 // due. It asks uml.js rather than sleeping for its redraw delay (IDLE_MS):
 // under load, Firefox fires that timer late, and a fixed sleep then read
@@ -379,17 +367,15 @@ test.describe("sample-app", () => {
   test("searches, shows details and Mermaid text", async ({ page }) => {
     const errors = await open(page, "sample-app");
 
-    // The page starts in the view augmented, then offers code.
-    await expect(page.locator("#uml-view-select option")).toHaveText(["augmented", "code"]);
-    await expect(page.locator("#uml-view-select")).toHaveValue("augmented");
-    await page.selectOption("#uml-view-select", "code");
-    await page.waitForFunction(() => SDM_UML.view() === "code");
-    await settle(page);
+    // The page shows the augmented view only: no choice of views or levels.
+    await expect(page.locator("#uml-view-select")).toHaveCount(0);
+    await expect(page.locator("#uml-levels")).toHaveCount(0);
 
-    await page.fill("#uml-search", "findById");
+    // A method of a class that no bean stands for.
+    await page.fill("#uml-search", "toString");
     await page.locator("#uml-results li").first().click();
     await settle(page);
-    await expect(page.locator("#uml-panel h2")).toHaveText("findById(long)");
+    await expect(page.locator("#uml-panel h2")).toHaveText("toString()");
     await expect(page.locator("#uml text.selected")).toHaveCount(1);
     await expectClean(page, "method selected");
     await shot(page, "sample-app", "2-method");
@@ -443,14 +429,7 @@ test.describe("sample-app", () => {
     await expect(page.locator("#uml-panel h2")).toHaveText("HTTP API (4)");
     await expect(page.locator("#uml g.port.provided.selected")).toHaveCount(1);
 
-    // The view augmented shows the beans in frames by stereotype, in place
-    // of their classes; a bean names the class it represents in the view
-    // code, and the link goes there.
-    await expect(page.locator("#uml-viewsel")).toBeVisible();
-    await page.selectOption("#uml-view-select", "augmented");
-    await page.waitForFunction(() => SDM_UML.view() === "augmented");
-    await settle(page);
-    await expectClean(page, "view augmented");
+    // The beans lie in frames by stereotype, in place of their classes.
     // Where the beans lie depends on the layout, so fly to each of them.
     await loadSearch(page);
     for (const [frame, bean] of [["Services (1)", "OwnerService"], ["Persistence (1)", "OwnerRepository"]]) {
@@ -474,7 +453,7 @@ test.describe("sample-app", () => {
       return { at, classes };
     });
     expect(bean.at).toBeGreaterThanOrEqual(0);
-    // The class is there too, on the java level of its bean.
+    // The class is there too, found where its bean is.
     expect(bean.classes).toBe(1);
     await page.fill("#uml-search", "OwnerService");
     await page.locator("#uml-results li").filter({ hasText: "component" }).first().click();
@@ -484,15 +463,13 @@ test.describe("sample-app", () => {
     // The details panel draws no diagrams; flows are in the map.
     await expect(page.locator("#uml-panel h3", { hasText: "Sequence" })).toHaveCount(0);
     await expect(page.locator("#uml-panel svg")).toHaveCount(0);
-    await expect(page.locator("#uml-panel a.elsewhere")).toHaveText("OwnerService");
-    await page.locator("#uml-panel a.elsewhere").click();
-    await page.waitForFunction(() => SDM_UML.view() === "code");
+    // A search hit on the class goes to its bean.
+    await page.fill("#uml-search", "OwnerService");
+    await page.locator("#uml-results li").filter({ hasText: "class" }).first().click();
     await settle(page);
-    await expect(page.locator("#uml-view-select")).toHaveValue("code");
     await expect(page.locator("#uml-panel h2")).toHaveText("OwnerService");
-    await expect(page.locator("#uml-panel .type").first()).toContainText("class");
-    await expect(page.locator("#uml-panel a.elsewhere")).toHaveText("OwnerService");
-    await expectClean(page, "back in view code");
+    await expect(page.locator("#uml-panel .type").first()).toContainText("component");
+    await expectClean(page, "class found at its bean");
 
     expect(errors).toEqual([]);
   });
@@ -502,8 +479,6 @@ test.describe("sample-app", () => {
   // and delegations stay apart on screen.
   test("opens a component's ports step by step when zooming in", async ({ page }) => {
     const errors = await open(page, "sample-app");
-    await page.selectOption("#uml-view-select", "augmented");
-    await page.waitForFunction(() => SDM_UML.view() === "augmented");
     await page.click("#uml-fit");
     await settle(page);
     const delegations = page.locator("#uml polyline.edge.delegation");
@@ -575,129 +550,6 @@ test.describe("sample-app", () => {
     expect(hairlines).toBe(true);
     expect(full).toBe(true);
     await shot(page, "sample-app", "7-component-ports");
-    expect(errors).toEqual([]);
-  });
-});
-
-test.describe("sample-app levels", () => {
-  test.skip(!maps.includes("sample-app"), "no sample-app map");
-
-  test("switches a bean to its java level and back, and finds a class there", async ({ page }) => {
-    const errors = await open(page, "sample-app");
-    await page.fill("#uml-search", "OwnerService");
-    await page.locator("#uml-results li").filter({ hasText: "component" }).first().click();
-    await settle(page);
-    const box = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "OwnerService" }).first();
-    await expect(box.locator("text.levels")).toHaveText(["spring", "java"]);
-    await expect(box.locator("text.levels.shown")).toHaveText("spring");
-    // On its own level the bean shows its public operations as behaviours.
-    await expect(box.locator("text.behaviour").filter({ hasText: "welcome(long)" })).toHaveCount(1);
-    await shot(page, "sample-app", "7-level-spring");
-
-    // The java level: the class with all its members, drawn smaller in the
-    // same box.
-    const rect = await box.locator("rect.frame").first().boundingBox();
-    const h = await box.getAttribute("data-h");
-    await box.locator("text.levels", { hasText: "java" }).click();
-    await page.waitForFunction((h) => SDM_UML.level(h) === 1, h);
-    await settle(page);
-    const again = page.locator('#uml g.box[data-h="' + h + '"]');
-    expect(await again.locator("rect.frame").first().boundingBox()).toEqual(rect);
-    await expect(again.locator("text.levels.shown")).toHaveText("java");
-    await expect(again.locator("> .text text.member")).toHaveCount(0);
-    for (let i = 0; i < 2; i++) { await page.click("#uml-in"); await settle(page); }
-    await expect(again.locator("g.inner text").filter({ hasText: "OwnerService" }).first()).toBeAttached();
-    await expectClean(page, "java level");
-    await shot(page, "sample-app", "8-level-java");
-
-    // Zoomed out again, the header with the names of the levels is back.
-    for (let i = 0; i < 2; i++) { await page.click("#uml-out"); await settle(page); }
-    await again.locator("text.levels", { hasText: "spring" }).click();
-    await page.waitForFunction((h) => SDM_UML.level(h) === 0, h);
-    await settle(page);
-    await expect(again.locator("text.levels.shown")).toHaveText("spring");
-
-    // A search hit on the class switches its bean to the java level.
-    await page.fill("#uml-search", "OwnerService");
-    await page.locator("#uml-results li").filter({ hasText: "class" }).first().click();
-    await settle(page);
-    expect(await page.evaluate((h) => SDM_UML.level(h), h)).toBe(1);
-    await expect(page.locator("#uml-panel h2")).toHaveText("OwnerService");
-    await expect(page.locator("#uml-panel .type").first()).toContainText("class");
-    await expect(page.locator("#uml-panel")).toContainText("OwnerService (java)");
-    await expectClean(page, "class found on the java level");
-    expect(errors).toEqual([]);
-  });
-});
-
-test.describe("sample-app levels for all boxes and links", () => {
-  test.skip(!maps.includes("sample-app"), "no sample-app map");
-
-  test("switches all beans, drops single choices, and keeps the state in the link", async ({ page }) => {
-    const errors = await open(page, "sample-app");
-    const all = page.locator("#uml-levels select");
-    await expect(all).toHaveCount(1);
-    await expect(all.locator("option")).toHaveText(["spring", "java"]);
-    await expect(all).toHaveValue("spring");
-
-    // A bean switched on its own is marked; the panel offers its level for all.
-    await page.fill("#uml-search", "OwnerService");
-    await page.locator("#uml-results li").filter({ hasText: "component" }).first().click();
-    await settle(page);
-    const service = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "OwnerService" }).first();
-    const h = await service.getAttribute("data-h");
-    const bean = page.locator('#uml g.box[data-h="' + h + '"]');
-    await bean.locator("text.levels", { hasText: "java" }).click();
-    await page.waitForFunction((h) => SDM_UML.level(h) === 1, h);
-    await settle(page);
-    await expect(page.locator("#uml .level-own")).toHaveCount(1);
-    await expect(page.locator("#uml-panel button.level-all")).toHaveText("Show java in all spring boxes");
-    expect(await page.evaluate(() => location.hash)).toContain("boxes=" + h + ":1");
-
-    // All beans to java: the single choice is now the same as all.
-    await page.locator("#uml-panel button.level-all").click();
-    await settle(page);
-    await expect(all).toHaveValue("java");
-    await expect(page.locator("#uml .level-own")).toHaveCount(0);
-    await expect(page.locator("#uml-panel")).toContainText("as all spring boxes");
-    expect(await page.evaluate(() => location.hash)).toContain("levels=spring:java");
-
-    // All back to spring; OwnerService alone on java; all to java, then all
-    // back to spring: OwnerService goes along.
-    await page.selectOption("#uml-levels select", "spring");
-    await page.waitForFunction((h) => SDM_UML.level(h) === 0, h);
-    await settle(page);
-    await bean.locator("text.levels", { hasText: "java" }).click();
-    await page.waitForFunction((h) => SDM_UML.level(h) === 1, h);
-    await expect(page.locator("#uml .level-own")).toHaveCount(1);
-    await page.selectOption("#uml-levels select", "java");
-    await page.selectOption("#uml-levels select", "spring");
-    await settle(page);
-    expect(await page.evaluate((h) => SDM_UML.level(h), h)).toBe(0);
-    await expect(page.locator("#uml .level-own")).toHaveCount(0);
-    await expectClean(page, "all beans switched");
-
-    // A search hit on a level says where it lies.
-    await page.fill("#uml-search", "OwnerService");
-    const hit = page.locator("#uml-results li").filter({ hasText: "class" }).first();
-    await expect(hit.locator(".where")).toHaveText("in OwnerService (java)");
-    await hit.click();
-    await settle(page);
-    const link = await page.evaluate(() => location.href);
-    expect(link).toContain("element=class:org.sdm.sample.owner.OwnerService");
-
-    // The link opens the class on its bean's java level in a fresh page.
-    const fresh = await page.context().newPage();
-    const freshErrors = [];
-    fresh.on("pageerror", (e) => freshErrors.push(e.message));
-    await fresh.goto(link);
-    await fresh.waitForFunction(() => window.SDM_UML && SDM_UML.stats().frame > 0);
-    await expect(fresh.locator("#uml-panel h2")).toHaveText("OwnerService", { timeout: 15000 });
-    await expect(fresh.locator("#uml-panel .type").first()).toContainText("class");
-    await settle(fresh);
-    expect(await fresh.evaluate((h) => SDM_UML.level(h), h)).toBe(1);
-    await expectClean(fresh, "opened from a link");
-    expect(freshErrors).toEqual([]);
     expect(errors).toEqual([]);
   });
 });
@@ -774,13 +626,6 @@ test.describe("sample-app behaviours", () => {
     expect((await texts(page, box + " g.flow g.flow > text.flow-ref-text")).join("").replace(/ /g, "")).toContain("OwnerRepository.findById(id:long):Optional<Owner>");
     expect(await texts(page, box + " g.flow g.flow > text.flow-state-text")).toContain("◇ Owner.name");
 
-    // Showing the java level hides the behaviours; spring shows them again.
-    await page.selectOption("#uml-levels select", "java");
-    await settle(page);
-    expect(await page.locator("#uml g.behaviour").count()).toBe(0);
-    await page.selectOption("#uml-levels select", "spring");
-    await settle(page);
-    expect(await page.locator("#uml g.behaviour").count()).toBeGreaterThan(0);
     expect(errors).toEqual([]);
   });
 
@@ -1995,98 +1840,6 @@ test.describe("similar", () => {
     expect(errors).toEqual([]);
   });
 
-  test("switches a structure to compare all and to its family, in the same box", async ({ page }) => {
-    const errors = await open(page, "similar");
-    expect(await flyTo(page, await numberOf(page, "Customer", "class"))).toBe(true);
-    const box = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "Customer" }).first();
-    await expect(box.locator("text.levels")).toHaveText(["fields", "similar ≈", "family"]);
-    await expect(box.locator("text.levels.shown")).toHaveText("fields");
-    const rect = await box.locator("rect.frame").first().boundingBox();
-    const h = await box.getAttribute("data-h");
-    await shot(page, "similar", "2-fields");
-
-    await box.locator("text.levels", { hasText: "similar" }).click();
-    await page.waitForFunction((h) => SDM_UML.level(h) === 1, h);
-    await settle(page);
-    const again = page.locator('#uml g.box[data-h="' + h + '"]');
-    expect(await again.locator("rect.frame").first().boundingBox()).toEqual(rect);
-    await expect(again.locator("text.levels.shown")).toHaveText("similar ≈");
-    await page.click("#uml-in"); await settle(page);
-    const compare = await again.locator("g.inner text").allTextContents();
-    expect(compare.join("\n")).toContain("CustomerDto ~ 0.83");
-    expect(compare.join("\n")).toContain("customers proven");
-    expect(compare.join("\n")).toContain("id: String");
-    await expectClean(page, "similar level");
-    await shot(page, "similar", "3-compare-all");
-
-    await page.click("#uml-out"); await settle(page);
-    await again.locator("text.levels", { hasText: "family" }).click();
-    await page.waitForFunction((h) => SDM_UML.level(h) === 2, h);
-    await settle(page);
-    await page.click("#uml-in"); await settle(page);
-    const family = (await again.locator("g.inner text").allTextContents()).join("\n");
-    expect(family).toContain("family ~ 0.83");
-    expect(family).toContain("customerId");
-    expect(family).toContain("–");
-    await shot(page, "similar", "4-family");
-    expect(errors).toEqual([]);
-  });
-
-  test("shows the cards of a selected structure beside it, and a card switches the level", async ({ page }) => {
-    const errors = await open(page, "similar");
-    expect(await flyTo(page, await numberOf(page, "Customer", "class"))).toBe(true);
-    const box = page.locator("#uml g.box.kind-class").filter({ has: page.locator("text.levels") }).filter({ hasText: "Customer" }).first();
-    const h = await box.getAttribute("data-h");
-    // At rest, the edges of the cards stick out behind the box.
-    await expect(box.locator("rect.card-edge")).toHaveCount(2);
-    // Going to it selected it; Esc deselects, and the cards go.
-    await expect(page.locator("#uml g.level-card")).toHaveCount(3);
-    await page.locator("#uml").focus();
-    await page.keyboard.press("Escape");
-    await settle(page);
-    await expect(page.locator("#uml g.level-card")).toHaveCount(0);
-    await shot(page, "similar", "5-card-edges");
-
-    const frame = await box.locator("rect.frame").first().boundingBox();
-    await page.mouse.click(frame.x + frame.width - 6, frame.y + frame.height - 6);
-    await settle(page);
-    const cards = page.locator("#uml g.level-card");
-    await expect(cards).toHaveCount(3);
-    await expect(cards.locator("text.card-title")).toHaveText(["fields", "similar ≈", "family ~ 0.83"]);
-    await expect(page.locator("#uml g.level-card.shown text.card-title")).toHaveText("fields");
-    await expect(cards.nth(1).locator("text.estimate").first()).toContainText("CustomerDto ~ 0.83");
-    await expect(cards.nth(1).locator("text.proven").first()).toContainText("proven");
-    // The box fills the screen, so the cards lie in the screen's lower
-    // right corner, below the box's header.
-    const stage = await page.locator("#uml").boundingBox();
-    const card = await cards.first().boundingBox();
-    expect(card.x + card.width).toBeLessThanOrEqual(stage.x + stage.width);
-    expect(card.x).toBeGreaterThan(frame.x + frame.width / 2);
-    const header = await box.locator("text.levels", { hasText: "family" }).boundingBox();
-    expect(card.y).toBeGreaterThan(header.y + header.height);
-    await expectClean(page, "cards");
-    await shot(page, "similar", "6-cards");
-
-    await cards.nth(2).click();
-    await page.waitForFunction((h) => SDM_UML.level(h) === 2, h);
-    await settle(page);
-    await expect(page.locator("#uml g.level-card.shown text.card-title")).toHaveText("family ~ 0.83");
-    await expect(page.locator('#uml g.box[data-h="' + h + '"] text.levels.shown')).toHaveText("family");
-    await shot(page, "similar", "7-family-card");
-
-    // Zoomed out, they lie beside the box.
-    await page.click("#uml-out"); await settle(page);
-    const small = await page.locator('#uml g.box[data-h="' + h + '"] rect.frame').first().boundingBox();
-    expect((await page.locator("#uml g.level-card").first().boundingBox()).x).toBeGreaterThan(small.x + small.width);
-    await shot(page, "similar", "8-cards-beside");
-
-    // A click beside the box deselects it; its level stays as switched.
-    await page.mouse.click(stage.x + 20, stage.y + stage.height - 20);
-    await settle(page);
-    await expect(page.locator("#uml g.level-card")).toHaveCount(0);
-    expect(await page.evaluate((h) => SDM_UML.level(h), h)).toBe(2);
-    expect(errors).toEqual([]);
-  });
 });
 
 test.describe("large", () => {

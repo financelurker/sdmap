@@ -803,8 +803,8 @@ defmodule SdmUml.BuildTest do
       find(root, "Web") |> find("owners")
     end
 
-    test "show contracts and public operations, and the code as a level", ctx do
-      %{bean: bean, owners: owners, row: row, endpoint: endpoint} = ctx.ids
+    test "show contracts and public operations", ctx do
+      %{bean: bean, endpoint: endpoint} = ctx.ids
       elements = ctx.elements -- [ctx.ids.service]
       node = bean_node(elements, ctx.links, {elements, ctx.links})
 
@@ -813,13 +813,7 @@ defmodule SdmUml.BuildTest do
       assert [%{element: id, name: "GET /owners"}] = node.contracts
       assert id == endpoint.id
       assert names(node.operations) == ["find"]
-
-      assert [%{name: "java", children: classes, edges: []}] = node.levels
-      assert Enum.map(classes, & &1.element) == [owners.id, row.id]
-      [code | _] = classes
-      list = Enum.find(code.operations, &(&1.name == "list"))
-      assert list.properties == ["GET /owners"]
-      assert "check" in names(code.operations)
+      assert node.representer
     end
 
     test "keep a method that only uses a table or a service as a public operation", ctx do
@@ -838,11 +832,6 @@ defmodule SdmUml.BuildTest do
       # Only what the bean offers is an entry; find() keeps its place.
       assert names(node.contracts) == ["GET /owners"]
       assert names(node.operations) == ["find"]
-
-      # Its class on the code level still names what it uses.
-      [%{children: [code | _]}] = node.levels
-      find_op = Enum.find(code.operations, &(&1.name == "find"))
-      assert find_op.properties == ["GET /pets", "owners"]
     end
 
     test "list their behaviours with the contracts each uses, also deeper in", ctx do
@@ -1129,18 +1118,6 @@ defmodule SdmUml.BuildTest do
       assert %{shape: "folder"} = Enum.find(uses, &(&1.element == out.id))
     end
 
-    test "carry their levels down a chain of representers", ctx do
-      [root] = Build.build(ctx.elements, ctx.links, {ctx.elements, ctx.links})
-      service = root |> all_nodes_of() |> Enum.find(&(&1.element == ctx.ids.service.id))
-
-      assert [spring, java] = service.levels
-      assert spring.name == "spring"
-      assert [%{element: bean, levels: []}] = spring.children
-      assert bean == ctx.ids.bean.id
-      assert java.name == "java"
-      assert hd(java.children).element == ctx.ids.owners.id
-    end
-
     test "a gRPC service that represents a bean is in the frame gRPC, with the bean's contracts",
          ctx do
       %{endpoint: endpoint} = ctx.ids
@@ -1266,7 +1243,7 @@ defmodule SdmUml.BuildTest do
 
     test "show only their name without the full map", ctx do
       node = bean_node(ctx.elements, ctx.links, nil)
-      assert node.contracts == [] and node.operations == [] and node.levels == []
+      assert node.contracts == [] and node.operations == [] and not node.representer
     end
   end
 

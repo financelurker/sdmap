@@ -7,8 +7,8 @@ defmodule SdmWebmap.Uml do
   `SdmUml.Layout`, split into one file per diagram so that the page loads
   only what is on screen.
 
-    * `uml/map.js`: the map's name, sources, views, the root boxes and the
-      text metrics of the layout
+    * `uml/map.js`: the map's name, sources, the root boxes and the text
+      metrics of the layout
     * `uml/d/<box>.js`: the inner diagram of one box: its boxes (without
       their own inner diagrams), the edges between them, the details and
       links of the elements shown in it, and its Mermaid text
@@ -22,22 +22,13 @@ defmodule SdmWebmap.Uml do
       gives classes of the map (`SdmUml.Structure`), laid out, loaded when
       the page draws it under a message to that method
 
-  A data structure with estimates gets the levels `similar ≈` and
-  `family` (see `SdmWebmap.Similar`).
-
-  A box with levels (such as a Spring bean, see `SdmUml.Layout.Box`)
-  lists them under `levels`, and each level has a `d/<level>.js` of its
-  own, named after the level's id, which the page loads only when the box
-  shows that level. Elements shown only on a level (such as the class of a
-  bean) are located through the level's file, and their links are those of
-  the full map.
-
-  These files are written once per view of the map (see `SdmUml.View`):
-  for the first view in `uml/`, for each other one in `uml/v/<view>/`.
-  `map.js` lists all views with their folders, so the page can switch
-  between them. An element that represents another one, or is represented
-  by one, names its counterpart in the other views (`elsewhere`: view,
-  type, key and name), so the page can jump there.
+  The page shows the map's augmented view (see `SdmUml.View`): all layers,
+  and every element that represents code (such as a Spring bean) in place
+  of the code it stands for. Whatever the configuration's views are, the
+  page shows this one. An element that a representer stands for (such as
+  the class of a bean and its methods) is located at its representer, so
+  that the search and links lead there, and its links are those of the
+  full map.
 
   Each file is a script that hands its data to a function of the page
   (`SDM_UML.map`, `SDM_UML.diagram`, `SDM_UML.search`, `SDM_UML.flows`), because pages
@@ -67,73 +58,30 @@ defmodule SdmWebmap.Uml do
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmSdk.Output.Input.t()) :: [{String.t(), iodata()}]
   def files(input) do
-    views = views(input)
-    bases = for {v, i} <- Enum.with_index(views), do: {v.name, base(v, i)}
-    projected = for v <- views, do: {v, SdmUml.view(input.elements, input.links, v)}
+    {elements, links, shadows} =
+      SdmUml.View.project_with_shadows(input.elements, input.links, augmented(input))
 
-    shown_in =
-      for {v, {elements, _}} <- projected, into: %{}, do: {v.name, MapSet.new(elements, & &1.id)}
-
-    represents = for %{type: "represents"} = l <- input.links, do: l
-    structure_levels = SdmWebmap.Similar.levels(input)
-    structure_cards = SdmWebmap.Similar.cards(input)
-    by_id = Map.new(input.elements, &{&1.id, &1})
-
-    for {v, {elements, links}} <- projected do
-      others = %{
-        views: for({name, base} <- bases, do: %{"name" => name, "base" => base}),
-        view: v.name,
-        base: Map.new(bases)[v.name],
-        cross: cross(v.name, views, shown_in, represents, by_id),
-        similar: similar(input.inferences),
-        structure_levels: structure_levels,
-        structure_cards: structure_cards,
-        full: {input.elements, input.links}
-      }
-
-      view_files(%{input | elements: elements, links: links}, others)
-    end
-    |> Enum.concat()
+    view_files(%{input | elements: elements, links: links}, %{
+      shadows: shadows,
+      similar: similar(input.inferences),
+      full: {input.elements, input.links}
+    })
   end
 
-  # Without views from the core (an older core), the code as it is.
-  defp views(%{views: []} = input) do
+  # The augmented view: all layers, and all representing elements in
+  # place of what they represent.
+  defp augmented(input) do
     layers = input.elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
-    [%{name: "code", layers: layers, abstractions: []}]
-  end
+    representing = for %{type: "represents", from: f} <- input.links, into: MapSet.new(), do: f
 
-  defp views(input), do: input.views
+    abstractions =
+      input.elements
+      |> Enum.filter(&MapSet.member?(representing, &1.id))
+      |> Enum.flat_map(& &1.layers)
+      |> Enum.uniq()
+      |> Enum.sort()
 
-  # The first view's files are in uml/, the page loads its map.js; the
-  # others' in uml/v/<name>/.
-  defp base(_view, 0), do: "uml/"
-  defp base(view, _i), do: "uml/v/#{view.name}/"
-
-  # For the elements of this view that represent others or are represented,
-  # the counterpart in another view that shows it: element id → list of
-  # [view, type, key, name], by view order. Counterparts are found along
-  # the whole chain of representers, so a gRPC service names the class
-  # that its bean represents.
-  defp cross(name, views, shown_in, represents, by_id) do
-    here = shown_in[name]
-
-    pairs =
-      represents
-      |> chain_pairs()
-      |> Enum.filter(fn {id, other} ->
-        MapSet.member?(here, id) and Map.has_key?(by_id, other)
-      end)
-
-    for {id, other} <- pairs,
-        v <- views,
-        v.name != name,
-        MapSet.member?(shown_in[v.name], other),
-        not MapSet.member?(here, other) do
-      o = by_id[other]
-      {id, [v.name, o.type, o.key, o.name]}
-    end
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {id, refs} -> {id, refs |> Enum.uniq() |> Enum.take(20)} end)
+    %{name: "augmented", layers: layers, abstractions: abstractions}
   end
 
   # For each element that an inference of kind `similar` names: the other
@@ -153,46 +101,21 @@ defmodule SdmWebmap.Uml do
     |> Map.new(fn {id, list} -> {id, list |> Enum.sort() |> Enum.map(&elem(&1, 1))} end)
   end
 
-  # Each element that is represented, paired with every representer above
-  # it on its chain, both ways round, in the order of the links. The walk
-  # is bounded, so a broken map cannot hang it.
-  defp chain_pairs(represents) do
-    up = Map.new(represents, &{&1.to, &1.from})
-
-    Enum.flat_map(represents, fn l ->
-      for above <- above(l.from, up, [l.from], map_size(up)),
-          pair <- [{l.to, above}, {above, l.to}],
-          do: pair
-    end)
-  end
-
-  defp above(_id, _up, acc, 0), do: Enum.reverse(acc)
-
-  defp above(id, up, acc, steps) do
-    case Map.fetch(up, id) do
-      {:ok, next} -> above(next, up, [next | acc], steps - 1)
-      :error -> Enum.reverse(acc)
-    end
-  end
-
   defp view_files(input, others) do
     {full_elements, full_links} = others.full
 
-    roots =
-      input.elements
-      |> SdmUml.diagrams(input.links, others.full)
-      |> SdmWebmap.Similar.add(others.structure_levels)
+    roots = SdmUml.diagrams(input.elements, input.links, others.full)
 
     layout = Layout.layout(roots)
     mermaid = roots |> SdmUml.mermaid() |> Map.new(&{&1.node, &1.text})
     in_view = Map.new(input.elements, &{&1.id, &1})
-    # Elements shown only on a lower level of a box (such as the class of a
-    # bean) are not in the view, but in the full map.
+    # Elements that a representer stands for (such as the class of a bean)
+    # are not in the view, but in the full map.
     by_id = full_elements |> Map.new(&{&1.id, &1}) |> Map.merge(in_view)
 
     boxes = Enum.flat_map(layout.boxes, &walk(&1, []))
     hashes = hashes(boxes)
-    locations = locations(boxes, hashes)
+    locations = boxes |> locations(hashes) |> at_representers(others.shadows, by_id)
 
     numbers =
       by_id
@@ -203,11 +126,11 @@ defmodule SdmWebmap.Uml do
       |> Map.new(fn {e, i} -> {e.id, i} end)
 
     # Their links are those of the full map.
-    on_levels = for {id, _} <- numbers, not Map.has_key?(in_view, id), into: MapSet.new(), do: id
+    shadowed = for {id, _} <- numbers, not Map.has_key?(in_view, id), into: MapSet.new(), do: id
 
-    level_links =
+    shadowed_links =
       for l <- full_links,
-          MapSet.member?(on_levels, l.from) or MapSet.member?(on_levels, l.to),
+          MapSet.member?(shadowed, l.from) or MapSet.member?(shadowed, l.to),
           do: l
 
     beans = beans(full_links, numbers)
@@ -222,7 +145,7 @@ defmodule SdmWebmap.Uml do
       hashes: hashes,
       by_id: by_id,
       numbers: numbers,
-      links: links(input.links ++ level_links, numbers),
+      links: links(input.links ++ shadowed_links, numbers),
       shown: @shown_attributes,
       mermaid: mermaid,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
@@ -236,9 +159,7 @@ defmodule SdmWebmap.Uml do
           builders
         ),
       entries: entries(full_elements, full_links, numbers, beans),
-      cross: others.cross,
       similar: others.similar,
-      cards: others.structure_cards,
       flow_boxes: MapSet.new(),
       builders: builders,
       structures: structures
@@ -250,8 +171,6 @@ defmodule SdmWebmap.Uml do
     map = %{
       "name" => input.name,
       "sources" => Enum.map(input.sources, &source/1),
-      "views" => others.views,
-      "view" => others.view,
       "world" => [layout.width, layout.height],
       "metrics" => %{
         "font_size" => Layout.font_size(),
@@ -262,7 +181,6 @@ defmodule SdmWebmap.Uml do
       },
       "roots" => Enum.map(layout.boxes, &box_json(&1, ctx)),
       "activities" => flows != [],
-      "levels" => level_names(boxes),
       "elements" => elements(layout.boxes, ctx),
       "mermaid" => leaf_mermaid(layout.boxes, ctx),
       "element_files" => element_numbers(lineage, used_in, numbers)
@@ -270,39 +188,37 @@ defmodule SdmWebmap.Uml do
 
     diagrams =
       for {%Box{inner: inner} = box, _chain} <- boxes, inner != nil do
-        {"#{others.base}d/#{hashes[box.id]}.js",
-         script("diagram", [hashes[box.id], diagram(box, ctx)])}
+        {"uml/d/#{hashes[box.id]}.js", script("diagram", [hashes[box.id], diagram(box, ctx)])}
       end
 
     flow_files =
       for {id, activities} <- flows do
-        {"#{others.base}f/#{hashes[id]}.js",
+        {"uml/f/#{hashes[id]}.js",
          script("flows", flows_args(hashes[id], activities, resolve, numbers))}
       end
 
     class_files =
       for {"c-" <> hash = file, activities} <- classes do
-        {"#{others.base}c/#{hash}.js",
-         script("flows", flows_args(file, activities, resolve, numbers))}
+        {"uml/c/#{hash}.js", script("flows", flows_args(file, activities, resolve, numbers))}
       end
 
     structure_files =
       for {_id, {hash, json, _elements}} <- structures do
-        {"#{others.base}s/#{hash}.js", script("structure", [hash, json])}
+        {"uml/s/#{hash}.js", script("structure", [hash, json])}
       end
 
     element_files =
       for n <- element_numbers(lineage, used_in, numbers) do
         id = ctx.ids[n]
         json = element_flow(id, Map.get(lineage, id), Map.get(used_in, id, []), ctx)
-        {"#{others.base}e/#{n}.js", script("element", [n, json])}
+        {"uml/e/#{n}.js", script("element", [n, json])}
       end
 
-    search = search(by_id, numbers, locations, level_places(boxes, hashes))
+    search = search(by_id, numbers, locations)
 
     [
-      {"#{others.base}map.js", script("map", [map])},
-      {"#{others.base}search.js", script("search", [search])}
+      {"uml/map.js", script("map", [map])},
+      {"uml/search.js", script("search", [search])}
     ] ++ Enum.sort(diagrams ++ flow_files ++ class_files ++ structure_files ++ element_files)
   end
 
@@ -603,37 +519,14 @@ defmodule SdmWebmap.Uml do
       "snapshot" => s.snapshot
     }
 
-  # Every box with the ids of the boxes above it, depth first. Each level
-  # of a box (see `SdmUml.Layout.Box`) is a box of its own below it, with
-  # the box's header and the level's inner diagram, after its children.
+  # Every box with the ids of the boxes above it, depth first.
   defp walk(%Box{} = box, chain) do
     chain = chain ++ [box.id]
-
-    [{box, chain}] ++
-      Enum.flat_map(box.children ++ cards(box), &walk(&1, chain)) ++
-      Enum.flat_map(box.levels, &walk(level_box(box, &1), chain))
+    [{box, chain} | Enum.flat_map(box.children ++ cards(box), &walk(&1, chain))]
   end
 
   # The boxes of the cards of a diagram's lines (see `diagram/2`).
   defp cards(%Box{paths: paths}), do: for(%Path{card: %{box: b}} <- paths, do: b)
-
-  defp level_box(%Box{} = box, level) do
-    %Box{
-      box
-      | id: level.id,
-        element: nil,
-        lines: level.lines,
-        separators: [],
-        inner: level.inner,
-        children: level.children,
-        paths: level.paths,
-        relations: level.relations,
-        ports: [],
-        levels: [],
-        state: nil,
-        behaviours: nil
-    }
-  end
 
   # Digests of box ids as file names; long enough not to collide.
   defp hashes(boxes) do
@@ -647,11 +540,7 @@ defmodule SdmWebmap.Uml do
   end
 
   # Where each element is shown first: the box files down to its box and
-  # whether it is a member line there. A box comes before its children and
-  # its lower levels, so a method that a bean shows as a behaviour, such
-  # as one that serves an entry, and the contracts beside the bean are
-  # found in the bean's box, the highest abstraction, rather than in the
-  # class on a lower level.
+  # whether it is a member line there. A box comes before its children.
   defp locations(boxes, hashes) do
     boxes
     |> Enum.flat_map(fn {box, chain} ->
@@ -665,6 +554,28 @@ defmodule SdmWebmap.Uml do
     |> Enum.reverse()
     |> Map.new()
   end
+
+  # An element that a representer stands for and that no box shows lies
+  # where its representer is: the class of a bean, and the methods its
+  # class box would show (see `SdmUml.Build`) that the bean does not show
+  # as behaviours. Plain getters and setters are accesses of their field,
+  # lambda bodies and static initializers no methods of their own.
+  defp at_representers(locations, shadows, by_id) do
+    for {id, by} <- shadows,
+        not Map.has_key?(locations, id),
+        operation?(by_id[id]),
+        {:ok, {path, _member}} <- [Map.fetch(locations, by)],
+        into: locations,
+        do: {id, {path, 0}}
+  end
+
+  defp operation?(%{type: "method"} = m) do
+    "synthetic" not in Map.get(m.attributes, "access", []) and
+      not String.contains?(m.key, "#<clinit>(") and
+      not match?(%{"name" => _, "access" => _}, m.attributes["property"])
+  end
+
+  defp operation?(_element), do: true
 
   # The contracts in the regions beside a bean.
   defp region_elements(%Box{regions: nil}), do: []
@@ -894,9 +805,6 @@ defmodule SdmWebmap.Uml do
     end
   end
 
-  defp with_cross(json, []), do: json
-  defp with_cross(json, refs), do: Map.put(json, "elsewhere", refs)
-
   # A method says how the code reads it (`label`, if more than its name)
   # and names the file of its data structure, if it has one.
   defp with_signature(json, %SdmSdk.Element{type: "method"} = e, structures) do
@@ -1030,8 +938,6 @@ defmodule SdmWebmap.Uml do
     |> with_ports(b.ports, ctx)
     |> with_feeds(b.feeds, ctx)
     |> with_flows(MapSet.member?(ctx.flow_boxes, b.id))
-    |> with_levels(b, ctx)
-    |> with_cards(b, ctx)
     |> with_behaviours(b, ctx)
   end
 
@@ -1064,20 +970,6 @@ defmodule SdmWebmap.Uml do
       end
     )
   end
-
-  # The cards beside a selected box of a data structure with estimates
-  # (see `SdmWebmap.Similar.cards/1`), one per level, as [title, [[text,
-  # style], ...]]. Other boxes leave the key out.
-  defp with_cards(json, %Box{levels: [_ | _], level: "fields", element: id}, ctx)
-       when is_map_key(ctx.cards, id) do
-    Map.put(
-      json,
-      "cards",
-      for(c <- ctx.cards[id], do: [c.title, for({text, style} <- c.lines, do: [text, style])])
-    )
-  end
-
-  defp with_cards(json, _box, _ctx), do: json
 
   # A bean whose behaviours have activities says so: they are in
   # `f/<box>.js`, which the page loads when it draws them.
@@ -1182,28 +1074,6 @@ defmodule SdmWebmap.Uml do
     for {side, list} <- [{"in", ports.in}, {"out", ports.out}],
         p <- list,
         do: if(p.bus, do: [side, p.index, p.y, 1], else: [side, p.index, p.y])
-  end
-
-  # The lower levels of a box, which the page may show in its place: the
-  # file of each one's inner diagram, its name, how many lines of the box's
-  # header it keeps, and where its diagram lies. Other boxes leave the key
-  # out.
-  defp with_levels(json, %Box{levels: []}, _ctx), do: json
-
-  defp with_levels(json, %Box{} = b, ctx) do
-    json
-    |> Map.put("level", b.level)
-    |> Map.put(
-      "levels",
-      for l <- b.levels do
-        %{
-          "h" => ctx.hashes[l.id],
-          "name" => l.name,
-          "head" => length(l.lines),
-          "inner" => [l.inner.x, l.inner.y, l.inner.w, l.inner.h, l.inner.scale]
-        }
-      end
-    )
   end
 
   # Root components have ports, and their parts where delegations end
@@ -1315,7 +1185,6 @@ defmodule SdmWebmap.Uml do
     |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
     |> with_signature(e, ctx.structures)
     |> with_entries(Map.get(ctx.entries, id, []))
-    |> with_cross(Map.get(ctx.cross, id, []))
     |> with_similar(Map.get(ctx.similar, id, []), ctx.numbers)
   end
 
@@ -1371,44 +1240,15 @@ defmodule SdmWebmap.Uml do
   defp label_of(nil), do: "…"
   defp label_of(%SdmSdk.Element{} = e), do: SdmUml.Signature.label(e)
 
-  # The levels that the boxes of the view have, by the name of their own
-  # level (such as spring): that name, then the names below it, in order,
-  # so that the page can offer to show one level in all of them.
-  defp level_names(boxes) do
-    for {%Box{levels: [_ | _]} = b, _} <- boxes do
-      {b.level, [b.level | Enum.map(b.levels, & &1.name)]}
-    end
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {own, lists} -> {own, lists |> Enum.sort() |> Enum.concat() |> Enum.uniq()} end)
-  end
-
-  # For the file of each level: the name of its box and of the level, as
-  # in "OwnerService (java)", to say where a search hit lies.
-  defp level_places(boxes, hashes) do
-    for {%Box{levels: [_ | _]} = b, _} <- boxes, l <- b.levels, into: %{} do
-      name = Enum.find(b.lines, &(&1.style in [:name, :abstract_name]))
-      {hashes[l.id], "#{name && (name.full || name.text)} (#{l.name})"}
-    end
-  end
-
   # The shown elements in number order: [name, type, key, path, member?],
-  # with each distinct path of box files listed once, and for paths through
-  # a lower level of a box, where they lie (the innermost level).
-  defp search(by_id, numbers, locations, places) do
+  # with each distinct path of box files listed once.
+  defp search(by_id, numbers, locations) do
     entries = numbers |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
     paths = entries |> Enum.map(&elem(locations[&1], 0)) |> Enum.uniq()
     path_index = paths |> Enum.with_index() |> Map.new()
 
-    where =
-      for {path, i} <- Enum.with_index(paths),
-          place = path |> Enum.reverse() |> Enum.find_value(&places[&1]),
-          place != nil,
-          into: %{},
-          do: {Integer.to_string(i), place}
-
     %{
       "paths" => paths,
-      "where" => where,
       "entries" =>
         for id <- entries do
           e = by_id[id]

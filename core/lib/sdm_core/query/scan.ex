@@ -77,6 +77,60 @@ defmodule SdmCore.Query.Scan do
     end
   end
 
+  @doc """
+  The names and keys that start with `word`, ignoring case (see
+  `SdmCore.Query.complete/3`).
+  """
+  @spec complete([Element.t()], String.t(), pos_integer()) :: %{
+          items: [String.t()],
+          total: non_neg_integer(),
+          common: String.t()
+        }
+  def complete(_elements, "", limit), do: completion([], limit)
+
+  def complete(elements, word, limit) do
+    needle = String.downcase(word)
+
+    elements
+    |> Enum.flat_map(&[&1.key, &1.name])
+    |> Enum.filter(&String.starts_with?(String.downcase(&1), needle))
+    |> completion(limit)
+  end
+
+  @doc false
+  # The completion of the matching references, in any order: each once,
+  # without control characters, sorted by bytes; with their common prefix.
+  @spec completion([String.t()], non_neg_integer()) :: %{
+          items: [String.t()],
+          total: non_neg_integer(),
+          common: String.t()
+        }
+  def completion(references, limit) do
+    all =
+      references
+      |> Enum.reject(&String.match?(&1, ~r/[\x00-\x1f\x7f]/))
+      |> Enum.sort()
+      |> Enum.dedup()
+
+    %{items: Enum.take(all, limit), total: length(all), common: common_prefix(all)}
+  end
+
+  # The sorted list's first and last share the prefix that all share; it
+  # ends at a whole character.
+  defp common_prefix([]), do: ""
+
+  defp common_prefix([first | _] = all) do
+    last = List.last(all)
+    n = :binary.longest_common_prefix([first, last])
+    whole_characters(binary_part(first, 0, n))
+  end
+
+  defp whole_characters(prefix) do
+    if String.valid?(prefix),
+      do: prefix,
+      else: whole_characters(binary_part(prefix, 0, byte_size(prefix) - 1))
+  end
+
   @doc "Resolves a reference to one element."
   @spec resolve([Element.t()], String.t()) :: {:ok, Element.t()} | {:error, ref_error()}
   def resolve(elements, ref) do

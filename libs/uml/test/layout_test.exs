@@ -170,25 +170,7 @@ defmodule SdmUml.LayoutTest do
 
     for s <- b.separators, do: assert(s > 0 and s < b.h, "separator outside #{b.id}")
 
-    # Each level is drawn in place of the box's content: as an inner
-    # diagram under the same header.
-    levels =
-      for level <- b.levels do
-        assert level.id == b.id <> "#level:" <> level.name
-        assert level.inner.scale >= Layout.scale()
-
-        check_inner(%Box{
-          b
-          | lines: level.lines,
-            inner: level.inner,
-            children: level.children,
-            paths: level.paths,
-            relations: level.relations,
-            levels: []
-        })
-      end
-
-    check_inner(b) + Enum.sum(levels)
+    check_inner(b)
   end
 
   defp check_inner(%Box{inner: nil} = b) do
@@ -505,6 +487,36 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
+  test "keeps the lines of many events on the border of a narrower part below" do
+    part = fn id, name, row ->
+      %Node{
+        id: id,
+        kind: :package,
+        name: name,
+        row: row,
+        children: [%Node{id: id <> "/c", kind: :class, name: "C"}]
+      }
+    end
+
+    events =
+      for i <- 1..7,
+          do: %Edge{from: "wide", to: "narrow", kind: :event, labels: ["Event#{i}"]}
+
+    component = %Node{
+      id: "app",
+      kind: :component,
+      name: "app",
+      children: [
+        part.("wide", String.duplicate("W", 48), :entry),
+        part.("narrow", "N", :core)
+      ],
+      # An event with no name has no class to show beside its line.
+      edges: [%Edge{from: "narrow", to: "wide", kind: :event, labels: []} | events]
+    }
+
+    check_layout(Layout.layout([component]))
+  end
+
   property "the layout depends only on the map" do
     check all({elements, links} <- hostile_map(), seed <- StreamData.integer(), max_runs: 25) do
       expected = elements |> SdmUml.diagrams(links) |> Layout.layout()
@@ -622,13 +634,7 @@ defmodule SdmUml.LayoutTest do
       name: "Bean",
       element: "b",
       layers: ["spring"],
-      levels: [
-        %{
-          name: "java",
-          children: [%Node{id: "c", kind: :class, name: "C", element: "c"}],
-          edges: []
-        }
-      ],
+      representer: true,
       behaviours: [%Member{name: long, element: "m1"}, %Member{name: "run", element: "m2"}]
     }
 
@@ -683,18 +689,7 @@ defmodule SdmUml.LayoutTest do
     assert a.y > b.y, "the target of an edge is above its source"
   end
 
-  test "draws each level of a box under its header, as small as it must be to fit" do
-    classes =
-      for i <- 1..12 do
-        %Node{
-          id: "c#{i}",
-          kind: :class,
-          name: "SomeRatherLongClassName#{i}",
-          element: "c#{i}",
-          operations: for(j <- 1..8, do: %Member{name: "operation#{j}", type: "void"})
-        }
-      end
-
+  test "shows a bean's behaviours and the contracts beside it, not the code it stands for" do
     bean = %Node{
       id: "bean",
       kind: :class,
@@ -709,17 +704,12 @@ defmodule SdmUml.LayoutTest do
           uses: [%SdmUml.Use{element: "e", name: "GET /owners", side: :in, start: true}]
         }
       ],
-      levels: [%{name: "java", children: classes, edges: []}]
+      representer: true
     }
 
     %Layout{boxes: [box]} = layout = Layout.layout([bean])
-    assert [%{name: "java", id: "bean#level:java"} = level] = box.levels
-    assert box.level == "abstraction"
-    assert level.lines == Enum.filter(box.lines, &(&1.style in [:name, :levels]))
-    assert Enum.find(box.lines, &(&1.style == :levels)).text == "abstraction | java"
-    assert level.inner.scale > Layout.scale(), "a large level is drawn smaller"
-    assert length(level.children) == 12
-    assert check_layout(layout) == 1 + 1 + 12
+    assert Enum.map(box.lines, & &1.style) == [:name]
+    assert check_layout(layout) == 1
 
     # The method is a behaviour of the box, its contract beside the bean,
     # not a line.
@@ -750,7 +740,7 @@ defmodule SdmUml.LayoutTest do
             }
           ),
         attributes: attributes,
-        levels: [%{name: "java", children: [%Node{id: "c", kind: :class, name: "C"}], edges: []}]
+        representer: true
       }
     end
 
@@ -974,21 +964,6 @@ defmodule SdmUml.LayoutTest do
       %Layout{boxes: [box]} = Layout.layout([bean([], [])])
       assert box.behaviours == nil and box.state == nil
     end
-  end
-
-  test "gives a box with levels room for one, even without members" do
-    bean = %Node{
-      id: "bean",
-      kind: :class,
-      name: "bean",
-      element: "bean",
-      levels: [%{name: "java", children: [%Node{id: "c", kind: :class, name: "C"}], edges: []}]
-    }
-
-    %Layout{boxes: [box]} = layout = Layout.layout([bean])
-    [level] = box.levels
-    assert box.h - level.inner.y >= 4 * @lh
-    check_layout(layout)
   end
 
   describe "a component" do
@@ -1502,9 +1477,7 @@ defmodule SdmUml.LayoutTest do
           name: id,
           element: id,
           behaviours: [%Member{name: "run", parameters: [], element: id <> "-run", uses: uses}],
-          levels: [
-            %{name: "java", children: [%Node{id: id <> "/c", kind: :class, name: "C"}], edges: []}
-          ]
+          representer: true
         }
       end
 
@@ -1567,9 +1540,7 @@ defmodule SdmUml.LayoutTest do
           name: id,
           element: id,
           behaviours: [%Member{name: "run", parameters: [], element: id <> "-run", uses: uses}],
-          levels: [
-            %{name: "java", children: [%Node{id: id <> "/c", kind: :class, name: "C"}], edges: []}
-          ]
+          representer: true
         }
       end
 
@@ -1664,9 +1635,7 @@ defmodule SdmUml.LayoutTest do
           name: id,
           element: id,
           behaviours: [%Member{name: "run", parameters: [], element: id <> "-run", uses: uses}],
-          levels: [
-            %{name: "java", children: [%Node{id: id <> "/c", kind: :class, name: "C"}], edges: []}
-          ]
+          representer: true
         }
       end
 

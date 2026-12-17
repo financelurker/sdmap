@@ -12,11 +12,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A click on a line between two boxes (in a component, package or class
+  diagram), on its label, its arrow head or the ports at its ends selects
+  the line: it is drawn highlighted, and the panel names its kind and its
+  two ends, each a jump to its box. Thin lines have a wider invisible
+  target, so they are easy to hit.
+- A browser test clicks every kind of drawn shape at Fit and at several
+  zoom levels of all test maps and checks that each click selects
+  something, and a line the line itself.
+
 ### Removed
 
 - The tile view (the map as nested tiles, drawn with Leaflet) and with it
   the switch between views in the header, `data.js` and the bundled
   Leaflet 1.9.4: the UML view shows everything it showed.
+- The views of the UML view and the levels of its boxes: the page shows
+  the augmented view only, where an abstraction (such as a Spring bean)
+  stands in place of the code it represents and code shows only where
+  nothing represents it. Gone are the view selector, the `uml/v/<view>/`
+  files, the `spring | java` levels of beans, the `fields | similar ≈ |
+  family` levels of structures with their toolbar switch and preview
+  cards, and the `view=`, `levels=` and `boxes=` parts of the link. The
+  panel still lists structures with the same data. Searching for a
+  represented class finds its bean.
+
+### Fixed
+
+- A click on a line between a behaviour and a contract selects the
+  contract, and on the port or bus of a behaviour the behaviour, instead
+  of the bean around them; a click on a line from a part's port to a
+  bean selects that bean.
+- A click on the border of a box drawn as an outline selects that box,
+  not the box around it.
 
 ### Changed
 

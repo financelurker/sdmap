@@ -18,7 +18,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
       has long parameter types, to check that no name is cut
     * `similar`: data classes that a `maps` link and estimates of the
       `similarity` inferencer join, with a family, for the panel's "same
-      data" sections and the levels `similar ≈` and `family` of their boxes
+      data" sections
     * `pipelines`: the pipeline app of the JAR plugin, with a Java stream,
       a Reactor Mono and Flux and callbacks, as the JAR and Spring
       analyzers see it

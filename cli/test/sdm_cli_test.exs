@@ -330,7 +330,11 @@ defmodule SdmCliTest do
     ["chain", "GET /owners/{id}", "--view", "code"],
     ["chain", "GET /api/owners", "--depth", "2", "--format", "json"],
     ~w(views),
-    ~w(views --format json)
+    ~w(views --format json),
+    ~w(complete owner),
+    ~w(complete org.sdm.sample.owner.o --limit 3),
+    ~w(complete own --view code --format json),
+    ~w(complete zzz)
   ]
 
   @queries_golden Path.expand("golden/sample-app.queries.txt", __DIR__)
@@ -969,7 +973,7 @@ defmodule SdmCliTest do
 
     # Every line is one of the known shapes, made of numbers and step names.
     line =
-      ~r/^(sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries, \d+ views|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, \d+ redraws, slower than 20 ms: \d+, 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|view|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
+      ~r/^(sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, \d+ redraws, slower than 20 ms: \d+, 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
 
     for l <- String.split(out, "\n"), do: assert(l =~ line, "unexpected line: " <> l)
 
@@ -1073,6 +1077,13 @@ defmodule SdmCliTest do
       # Commands the server does not answer are left to the container.
       assert shell_served(dir, ["version"]) == {125, "", ""}
 
+      # The completion asks the server for elements, without starting sdm.
+      assert shell_complete(dir, "sdm query impact ownerserv") ==
+               ["OwnerService", "OwnerService.all\\(\\)", "OwnerService.welcome\\(long\\)"]
+
+      assert shell_complete(dir, "sdm diagram sequence 'OwnerService.w") ==
+               ["'OwnerService.welcome(long)"]
+
       # The server answered them all.
       status = await_server(config)
       [_, requests] = Regex.run(~r/requests  (\d+)/, status)
@@ -1133,6 +1144,28 @@ defmodule SdmCliTest do
     sh = Path.expand("../shell/sdm.sh", __DIR__)
     {out, code} = System.cmd("bash", ["-c", script, "bash", sh, dir, err | args])
     {code, out, File.read!(err)}
+  end
+
+  # Completes `line` in `dir` with the Bash completion of sdm.sh, whose sdm
+  # would start a container, and returns the candidates.
+  defp shell_complete(dir, line) do
+    script = """
+    . "$1"
+    sdm() { echo "sdm started" >&2; }
+    COMP_LINE="$2"
+    COMP_POINT=${#COMP_LINE}
+    read -ra COMP_WORDS <<<"$COMP_LINE"
+    COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+    _sdm_complete
+    printf '%s\\n' "${COMPREPLY[@]}"
+    """
+
+    sh = Path.expand("../shell/sdm.sh", __DIR__)
+
+    {out, 0} =
+      System.cmd("bash", ["-c", script, "bash", sh, line], cd: dir, stderr_to_stdout: true)
+
+    String.split(out, "\n", trim: true)
   end
 
   defp wait_for_fresh(args, tries \\ 200) do
