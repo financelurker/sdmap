@@ -16,6 +16,7 @@ defmodule SdmCli.Query do
       sdm query views
       sdm query similar ELEMENT [--limit N]
       sdm query family ELEMENT [--limit N]
+      sdm query complete WORD [--limit N]
 
   and for all of them `[--format text|json] [--config FILE]`, and but for
   `views`, `similar` and `family` `[--view NAME]`.
@@ -47,6 +48,13 @@ defmodule SdmCli.Query do
   always`; never with `--color never`. See `SdmCli.Query.Impact` for
   their output.
 
+  `complete` is for the Bash completion (`cli/shell/sdm-completion.sh`):
+  the names and keys of the elements in the view that start with WORD,
+  ignoring case, one per line as they are, so that the shell can insert
+  them (see `SdmCore.Query.complete/3`). If there are more than `--limit`,
+  a last line `# N results, showing M; common prefix:` gives, after a tab,
+  the prefix they all share.
+
   `views` lists the views of the map, the default first: their names,
   layers and abstractions.
 
@@ -76,7 +84,7 @@ defmodule SdmCli.Query do
   alias SdmSpec.CanonicalJson
 
   @format "sdm-query/1"
-  @commands ~w(find show links entries chain impact path views similar family)
+  @commands ~w(find show links entries chain impact path views similar family complete)
   @max_limit 1000
   @max_depth 5
   @max_chain_depth 20
@@ -167,6 +175,8 @@ defmodule SdmCli.Query do
   defp command(["path", from, to]), do: {:ok, "path", [from, to]}
   defp command(["path" | _]), do: {:error, "query path needs exactly two elements: FROM TO"}
   defp command([c]) when c in ["entries", "views"], do: {:ok, c, nil}
+  defp command(["complete", word]), do: {:ok, "complete", word}
+  defp command(["complete" | _]), do: {:error, "query complete needs exactly one WORD"}
 
   defp command([c | _]) when c in @with_element,
     do: {:error, "query #{c} needs exactly one #{if c == "find", do: "TERM", else: "ELEMENT"}"}
@@ -186,7 +196,8 @@ defmodule SdmCli.Query do
     "path" => [:type, :direction, :technology, :exported],
     "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view, :color],
     "similar" => [:type, :direction, :depth, :technology, :exported, :view, :color],
-    "family" => [:type, :direction, :depth, :technology, :exported, :view, :color]
+    "family" => [:type, :direction, :depth, :technology, :exported, :view, :color],
+    "complete" => [:type, :direction, :depth, :technology, :exported, :color]
   }
 
   defp allowed(command, opts) do
@@ -435,6 +446,12 @@ defmodule SdmCli.Query do
   end
 
   defp respond(%{command: "views"}, found), do: {:ok, found.views, length(found.views)}
+
+  # One result: the references, how many there are and their common
+  # prefix (see SdmCore.Query.complete/3).
+  defp respond(%{command: "complete"} = q, found),
+    do: {:ok, [Query.complete(found.elements, q.arg, q.limit)], 1}
+
   defp respond(%{command: "similar"} = q, found), do: similar(q, found)
   defp respond(%{command: "family"} = q, found), do: family(q, found)
   defp respond(q, found), do: answer(q, found.elements, found.links)
@@ -614,6 +631,8 @@ defmodule SdmCli.Query do
   defp depth_json(%{command: "impact"}), do: %{}
   defp depth_json(q), do: %{"depth" => q.depth}
 
+  defp query_extra(%{command: "complete"} = q), do: %{"word" => q.arg, "limit" => q.limit}
+
   defp query_extra(q) do
     case q.command do
       "find" ->
@@ -654,6 +673,9 @@ defmodule SdmCli.Query do
   end
 
   defp result_json("find", e), do: Element.to_json(e)
+
+  defp result_json("complete", c),
+    do: %{"references" => c.items, "total" => c.total, "common" => c.common}
 
   defp result_json("show", d) do
     %{
@@ -748,6 +770,18 @@ defmodule SdmCli.Query do
   ## Text
 
   defp result_text("find", e), do: element_line(e)
+
+  # The references as they are, without escapes or cuts, so that a shell
+  # can insert them; they hold no control characters. If they were cut, a
+  # last line gives their number and, after a tab, their common prefix.
+  defp result_text("complete", %{items: items, total: total} = c) do
+    footer =
+      if total > length(items),
+        do: ["# #{total} results, showing #{length(items)}; common prefix:\t" <> c.common],
+        else: []
+
+    items ++ footer
+  end
 
   defp result_text("show", d) do
     e = d.element

@@ -188,6 +188,10 @@ sdm query find Owner
 sdm map-server stop
 ```
 
+While it runs, the Bash completion also completes elements:
+`sdm query impact OwnerSe` and a Tab gives `OwnerService`, or lists the
+names that start with it.
+
 See the [CLI reference](../cli/README.md#commands).
 [`agents/`](../agents/) has an Agent Skill and an `AGENTS.md` section that
 teach coding agents to use it (Apache-2.0, so you can copy them into any

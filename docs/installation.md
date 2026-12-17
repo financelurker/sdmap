@@ -68,7 +68,8 @@ for f in ~/.bashrc.d/*.sh; do [ -r "$f" ] && . "$f"; done
 
 It defines the function `sdm` and loads the Bash completion of `sdm` from
 [`cli/shell/sdm-completion.sh`](../cli/shell/sdm-completion.sh) (commands,
-options, and `.json` files after `--config`):
+options, `.json` files after `--config`, and, while the map server runs,
+the elements of `sdm query` and `sdm diagram`):
 
 - `sdm ...` runs the image with the nearest folder, from the current one
   upwards, that holds `sdm.json` mounted at `/work`. It adds `:Z` when

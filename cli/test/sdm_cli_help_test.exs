@@ -125,6 +125,7 @@ defmodule SdmCliHelpTest do
                "       sdm query views [options]\n" <>
                "       sdm query similar ELEMENT [options]\n" <>
                "       sdm query family ELEMENT [options]\n" <>
+               "       sdm query complete WORD [options]\n" <>
                "Run sdm help query for its options.\n"
 
     assert {2, "", err} = run(["frobnicate"])

@@ -21,7 +21,7 @@ defmodule SdmCompletionTest do
     source '#{@completion}'
     COMP_WORDS=(#{quoted})
     COMP_CWORD=#{length(words) - 1}
-    _sdm_complete
+    _sdm_complete 2>/dev/null
     printf '%s\\n' "${COMPREPLY[@]}"
     """
 
@@ -140,6 +140,176 @@ defmodule SdmCompletionTest do
 
     # Without sdm, nothing.
     assert complete("sdm query entries --view ", dir) == []
+  end
+
+  # Completes `line` (the cursor at its end) as Bash would, with COMP_LINE
+  # and COMP_POINT; `words` are COMP_WORDS, split as Bash splits them (at
+  # a colon, for example). Returns the candidates in their order.
+  defp complete_line(line, words, dir, path) do
+    quoted = Enum.map_join(words, " ", &("'" <> String.replace(&1, "'", ~S('\'')) <> "'"))
+
+    script = """
+    source '#{@completion}'
+    COMP_LINE="$1"
+    COMP_POINT=${#COMP_LINE}
+    COMP_WORDS=(#{quoted})
+    COMP_CWORD=#{length(words) - 1}
+    _sdm_complete 2>/dev/null
+    printf '%s\n' "${COMPREPLY[@]}"
+    """
+
+    {out, 0} =
+      System.cmd("bash", ["--norc", "--noprofile", "-c", script, "bash", line],
+        cd: dir,
+        env: [{"PATH", path <> ":/usr/bin:/bin"}]
+      )
+
+    String.split(out, "\n", trim: true)
+  end
+
+  # A stand-in for the installed sdm: it notes its arguments and answers
+  # sdm query complete.
+  defp fake_sdm(dir) do
+    bin = Path.join(dir, "bin")
+    File.mkdir_p!(bin)
+    fake = Path.join(bin, "sdm")
+
+    File.write!(fake, """
+    #!/bin/sh
+    printf '%s\n' "$*" >> "$(dirname "$0")/calls"
+    [ "$1 $2" = "query complete" ] || exit 2
+    case "$3" in
+      own*) printf 'OwnerController\nOwnerService\n' ;;
+      "new C"* | "new c"*) printf 'new CleanupJob()\n' ;;
+      org*) printf 'org.x.A\norg.x.B\n# 300 results, showing 2; common prefix:\torg.x.\n' ;;
+      O) printf 'Owner\n# 300 results, showing 1; common prefix:\to\n' ;;
+      class:*) printf 'class:org.x.Foo\n' ;;
+      it*) printf "it's\n" ;;
+    esac
+    """)
+
+    File.chmod!(fake, 0o755)
+    {bin, Path.join(bin, "calls")}
+  end
+
+  defp calls(file), do: if(File.exists?(file), do: File.read!(file), else: "")
+
+  test "the element of a query or diagram is completed by sdm query complete", %{tmp_dir: dir} do
+    {bin, calls} = fake_sdm(dir)
+    words = &(String.split(&1) ++ if(String.ends_with?(&1, " "), do: [""], else: []))
+    complete = fn line -> complete_line(line, words.(line), dir, bin) end
+
+    assert complete.("sdm query impact own") == ["OwnerController", "OwnerService"]
+    assert calls(calls) == "query complete own\n"
+
+    for line <- [
+          "sdm query show own",
+          "sdm query links own",
+          "sdm query chain own",
+          "sdm query similar own",
+          "sdm query family own",
+          "sdm query path own",
+          "sdm query path own own",
+          "sdm --verbose query --format json impact --depth 2 own",
+          "sdm diagram sequence own",
+          "sdm diagram structure own"
+        ] do
+      assert complete.(line) == ["OwnerController", "OwnerService"], line
+    end
+
+    # --view and --config go with it.
+    File.rm!(calls)
+    assert complete.("sdm query impact --view code own") == ["OwnerController", "OwnerService"]
+
+    assert complete.("sdm --config conf/sdm.json diagram sequence own") ==
+             ["OwnerController", "OwnerService"]
+
+    assert calls(calls) ==
+             "query complete own --view code\nquery complete own --config conf/sdm.json\n"
+
+    # Not where no element goes.
+    File.rm!(calls)
+
+    for line <- [
+          "sdm query find own",
+          "sdm query impact own own",
+          "sdm query path own own own",
+          "sdm query views own",
+          "sdm query impact x --limit own",
+          "sdm diagram own",
+          "sdm build own"
+        ] do
+      assert complete.(line) == [], line
+    end
+
+    assert calls(calls) == ""
+    assert complete.("sdm query impact x --l") == ["--limit"]
+    assert complete.("sdm query impact --format j") == ["json"]
+    assert complete.("sdm query i") == ["impact"]
+  end
+
+  test "references are inserted as the shell needs them", %{tmp_dir: dir} do
+    {bin, _calls} = fake_sdm(dir)
+
+    # Escaped, or in the quotes the word opened.
+    assert complete_line("sdm query show new\\ C", ["sdm", "query", "show", "new\\ C"], dir, bin) ==
+             ["new\\ CleanupJob\\(\\)"]
+
+    assert complete_line("sdm query show 'new C", ["sdm", "query", "show", "'new C"], dir, bin) ==
+             ["'new CleanupJob()"]
+
+    assert complete_line(
+             ~S(sdm query show "new C),
+             ["sdm", "query", "show", ~S("new C)],
+             dir,
+             bin
+           ) ==
+             [~S{"new CleanupJob()}]
+
+    assert complete_line("sdm query show it", ["sdm", "query", "show", "it"], dir, bin) ==
+             [~S(it\'s)]
+
+    # Bash ends a word at a colon: only what follows it is replaced.
+    assert complete_line(
+             "sdm query show class:o",
+             ["sdm", "query", "show", "class", ":", "o"],
+             dir,
+             bin
+           ) ==
+             ["org.x.Foo"]
+
+    # Too many to list: as far as they all agree, if that is further.
+    assert complete_line("sdm query show org", ["sdm", "query", "show", "org"], dir, bin) ==
+             ["org.x."]
+
+    assert complete_line("sdm query show O", ["sdm", "query", "show", "O"], dir, bin) == []
+  end
+
+  test "without the installed sdm, elements are not completed", %{tmp_dir: dir} do
+    empty = Path.join(dir, "empty")
+    File.mkdir_p!(empty)
+    assert complete_line("sdm query show own", ["sdm", "query", "show", "own"], dir, empty) == []
+
+    # The sdm of sdm.sh would start a container: it is not asked.
+    script = """
+    source '#{@completion}'
+    sdm() { echo called >&2; }
+    COMP_LINE='sdm query show own'
+    COMP_POINT=${#COMP_LINE}
+    COMP_WORDS=(sdm query show own)
+    COMP_CWORD=3
+    _sdm_complete
+    _sdm_complete
+    printf '%s\n' "${COMPREPLY[@]}"
+    """
+
+    {out, 0} =
+      System.cmd("bash", ["--norc", "--noprofile", "-c", script], cd: dir, stderr_to_stdout: true)
+
+    # The hint comes once, then the line again.
+    assert out ==
+             "\nsdm: elements are completed only while the map server runs: " <>
+               "sdm map-server start\nsdm query show own\n"
   end
 
   test "help completes the command to explain, once", %{tmp_dir: dir} do

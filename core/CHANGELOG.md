@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Query.complete/3`: the names and keys of the elements that
+  start with a word, ignoring case, each once and sorted, cut to a limit,
+  with the longest prefix that all of them share; the same with an index
+  and without.
+
 - `SdmCore.Query.impact/4` and `SdmCore.Query.path/5`, built on
   `SdmCore.Query.Impact`: what an element sets off and what sets it off,
   as flat lists of triggers and effects over the whole map (searches that
