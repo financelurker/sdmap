@@ -1087,40 +1087,44 @@ defmodule SdmWebmap.Activity do
           do: Pipeline.name(k)
 
     error? = "error" in names
-
     parts = Enum.map(nodes, &pipeline_arg(&1, error?, env, own))
-    chips = for %{chip: c} <- parts, c != nil, do: c
-    notes = for %{note: n} <- parts, n not in [nil, ""], do: n
-    fun = Enum.find(parts, &(&1[:in] != nil or &1[:out] != nil))
-    lambda = Enum.find(parts, &(&1[:helper] != nil or &1[:ends] != nil))
-
-    effects =
-      Enum.reduce(parts, {0, 0}, fn p, {ds, as} ->
-        {d, a} = Map.get(p, :effects, {0, 0})
-        {ds ||| d, as ||| a}
-      end)
-
-    label =
-      if op == "switchIfEmpty" and error?,
-        do: "if none, fail with",
-        else: Pipeline.label(op, family, names)
+    fun = Enum.find(parts, &(&1[:in] != nil or &1[:out] != nil)) || %{}
+    lambda = Enum.find(parts, &(&1[:helper] != nil or &1[:ends] != nil)) || %{}
+    label = step_label(op, family, names, error?)
 
     %{
       op: op,
       label: label || op,
-      chips: chips,
-      note: Enum.join(notes, "; "),
-      style:
-        if(error? or Pipeline.error_step?(op), do: "err", else: if(label, do: nil, else: "code")),
-      helper: lambda && lambda[:helper],
-      ends: lambda && lambda[:ends],
-      effects: effects,
-      fun_in: fun && fun[:in],
-      fun_out: fun && fun[:out],
-      inner: fun && fun[:inner],
+      chips: for(%{chip: c} <- parts, c != nil, do: c),
+      note: parts |> Enum.map(& &1[:note]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("; "),
+      style: step_style(op, label, error?),
+      helper: lambda[:helper],
+      ends: lambda[:ends],
+      effects: step_effects(parts),
+      fun_in: fun[:in],
+      fun_out: fun[:out],
+      inner: fun[:inner],
       collector: names,
       out: nil
     }
+  end
+
+  defp step_label("switchIfEmpty", _family, _names, true), do: "if none, fail with"
+  defp step_label(op, family, names, _error?), do: Pipeline.label(op, family, names)
+
+  defp step_style(op, label, error?) do
+    cond do
+      error? or Pipeline.error_step?(op) -> "err"
+      label == nil -> "code"
+      true -> nil
+    end
+  end
+
+  defp step_effects(parts) do
+    Enum.reduce(parts, {0, 0}, fn p, {ds, as} ->
+      {d, a} = Map.get(p, :effects, {0, 0})
+      {ds ||| d, as ||| a}
+    end)
   end
 
   # What an argument of a step shows: a lambda its line and what its body
@@ -1250,13 +1254,16 @@ defmodule SdmWebmap.Activity do
 
   # What a step gives: its label, the element type after it, and whether
   # there is at most one element.
+  defp step_out(%{op: "switchIfEmpty"}, t, family, one?),
+    do: {pipeline_type(t, family, :exactly_one), t, one?}
+
+  defp step_out(%{op: "buffer"}, t, family, one?) do
+    list = t && "List<" <> simple_type(t) <> ">"
+    {pipeline_type(list, family, nil), list, one?}
+  end
+
   defp step_out(s, t, family, one?) do
-    st = simple_type(t)
-
     cond do
-      s.op == "switchIfEmpty" ->
-        {pipeline_type(t, family, :exactly_one), t, one?}
-
       Pipeline.keeps_type?(s.op) ->
         {pipeline_type(t, family, nil), t, one?}
 
@@ -1264,32 +1271,32 @@ defmodule SdmWebmap.Activity do
         out = object_type(if s.op == "map", do: s.fun_out, else: s.inner)
         {pipeline_type(out, family, nil), out, one?}
 
-      s.op in ["buffer"] ->
-        list = if t, do: "List<" <> st <> ">"
-        {pipeline_type(list, family, nil), list, one?}
-
-      s.op in ["toList", "collectList"] or (s.op == "collect" and "toList" in s.collector) ->
-        {"List<" <> (st || "…") <> ">", nil, true}
-
-      s.op == "collect" and "toSet" in s.collector ->
-        {"Set<" <> (st || "…") <> ">", nil, true}
-
-      s.op in ["findFirst", "findAny", "min", "max"] ->
-        {"Optional<" <> (st || "…") <> ">", nil, true}
-
-      s.op in ["anyMatch", "allMatch", "noneMatch"] ->
-        {"boolean", nil, true}
-
-      s.op == "count" ->
-        {"long", nil, true}
-
-      s.op in ["then", "forEach", "subscribe"] ->
-        {"no result", nil, true}
-
       true ->
-        {"…", nil, one?}
+        case result_of(s, simple_type(t) || "…") do
+          nil -> {"…", nil, one?}
+          result -> {result, nil, true}
+        end
     end
   end
+
+  # What a step that ends the elements gives, or nil.
+  defp result_of(%{op: op}, st) when op in ["toList", "collectList"], do: "List<" <> st <> ">"
+
+  defp result_of(%{op: "collect", collector: names}, st) do
+    cond do
+      "toList" in names -> "List<" <> st <> ">"
+      "toSet" in names -> "Set<" <> st <> ">"
+      true -> nil
+    end
+  end
+
+  defp result_of(%{op: op}, st) when op in ["findFirst", "findAny", "min", "max"],
+    do: "Optional<" <> st <> ">"
+
+  defp result_of(%{op: op}, _st) when op in ["anyMatch", "allMatch", "noneMatch"], do: "boolean"
+  defp result_of(%{op: "count"}, _st), do: "long"
+  defp result_of(%{op: op}, _st) when op in ["then", "forEach", "subscribe"], do: "no result"
+  defp result_of(_s, _st), do: nil
 
   # An element type with how many there are: `Order [*]`, `Order [0..1]`.
   defp pipeline_type(nil, _family, _one), do: "…"

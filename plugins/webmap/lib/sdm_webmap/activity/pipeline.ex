@@ -32,6 +32,16 @@ defmodule SdmWebmap.Activity.Pipeline do
   # are arguments (`Mono.error(…)`) or sources (`Stream.of(…)`), no steps.
   @factories ~w(of just error empty fromIterable fromArray fromStream fromCallable defer zip concat merge range iterate generate never when justOrEmpty create)
 
+  # The collectors of `collect`, in the order they are checked.
+  @collectors [
+    {~w(toList toUnmodifiableList), "collect into a list"},
+    {~w(toSet toUnmodifiableSet), "collect into a set"},
+    {~w(toMap), "collect into a map"},
+    {~w(groupingBy), "group by"},
+    {~w(joining), "join into one text"},
+    {~w(counting), "count"}
+  ]
+
   @typedoc "A family of pipelines: how its elements come."
   @type family :: :stream | :mono | :flux
 
@@ -62,20 +72,22 @@ defmodule SdmWebmap.Activity.Pipeline do
     {chains, _seen} =
       Enum.reduce(0..(n - 1)//1, {[], MapSet.new()}, fn i, {acc, seen} ->
         if MapSet.member?(seen, i) or not member?(elem(raw, i), i, keep?) or
-             continues?(i, succ, pred, raw, keep?) do
-          {acc, seen}
-        else
-          run = walk(i, raw, succ, pred, keep?, [i])
-          seen = Enum.reduce(run, seen, &MapSet.put(&2, &1))
-
-          case cut(run, raw) do
-            nil -> {acc, seen}
-            chain -> {[chain | acc], seen}
-          end
-        end
+             continues?(i, succ, pred, raw, keep?),
+           do: {acc, seen},
+           else: take_run(i, raw, succ, pred, keep?, acc, seen)
       end)
 
     Enum.reverse(chains)
+  end
+
+  defp take_run(i, raw, succ, pred, keep?, acc, seen) do
+    run = walk(i, raw, succ, pred, keep?, [i])
+    seen = Enum.reduce(run, seen, &MapSet.put(&2, &1))
+
+    case cut(run, raw) do
+      nil -> {acc, seen}
+      chain -> {[chain | acc], seen}
+    end
   end
 
   # Whether node `i` continues a run that starts before it.
@@ -106,38 +118,39 @@ defmodule SdmWebmap.Activity.Pipeline do
 
   # A run becomes a pipeline from its source (or start) to its last
   # operator; arguments after it stay outside.
-  defp cut(run, raw) do
-    ops = Enum.filter(run, &op?(elem(raw, &1)))
+  defp cut(run, raw), do: cut(run, raw, Enum.filter(run, &op?(elem(raw, &1))))
 
-    case ops do
-      [] ->
-        nil
+  defp cut(_run, _raw, []), do: nil
 
-      _ ->
-        last = List.last(ops)
-        start = Enum.find(run, &(op?(elem(raw, &1)) or source?(elem(raw, &1))))
-        # Arguments before the first operator belong to it, unless a
-        # source starts the pipeline.
-        first = if source?(elem(raw, start)), do: start, else: hd(run)
-        members = run |> Enum.drop_while(&(&1 != first)) |> Enum.take_while(&(&1 != last))
-        members = members ++ [last]
-        source = if source?(elem(raw, first)), do: first
-        body = if source, do: tl(members), else: members
+  defp cut(run, raw, ops) do
+    last = List.last(ops)
+    start = Enum.find(run, &(op?(elem(raw, &1)) or source?(elem(raw, &1))))
+    # Arguments before the first operator belong to it, unless a source
+    # starts the pipeline.
+    first = if source?(elem(raw, start)), do: start, else: hd(run)
+    members = run |> Enum.drop_while(&(&1 != first)) |> Enum.take_while(&(&1 != last))
+    members = members ++ [last]
+    source = if source?(elem(raw, first)), do: first
+    body = if source, do: tl(members), else: members
 
-        {steps, []} =
-          Enum.reduce(body, {[], []}, fn i, {steps, args} ->
-            if op?(elem(raw, i)),
-              do: {[{i, Enum.reverse(args)} | steps], []},
-              else: {steps, [i | args]}
-          end)
+    %{
+      members: members,
+      source: source,
+      steps: steps(body, raw),
+      family: family(owner(elem(raw, hd(ops))))
+    }
+  end
 
-        %{
-          members: members,
-          source: source,
-          steps: Enum.reverse(steps),
-          family: family(owner(elem(raw, hd(ops))))
-        }
-    end
+  # Each operator with the arguments pushed before it.
+  defp steps(body, raw) do
+    {steps, []} =
+      Enum.reduce(body, {[], []}, fn i, {steps, args} ->
+        if op?(elem(raw, i)),
+          do: {[{i, Enum.reverse(args)} | steps], []},
+          else: {steps, [i | args]}
+      end)
+
+    Enum.reverse(steps)
   end
 
   @doc "Whether a node is a call of an operator of a pipeline type."
@@ -249,15 +262,9 @@ defmodule SdmWebmap.Activity.Pipeline do
   def label(op, family, arg_names)
 
   def label("collect", :stream, args) do
-    cond do
-      "toList" in args or "toUnmodifiableList" in args -> "collect into a list"
-      "toSet" in args or "toUnmodifiableSet" in args -> "collect into a set"
-      "toMap" in args -> "collect into a map"
-      "groupingBy" in args -> "group by"
-      "joining" in args -> "join into one text"
-      "counting" in args -> "count"
-      true -> "collect"
-    end
+    Enum.find_value(@collectors, "collect", fn {names, text} ->
+      if Enum.any?(names, &(&1 in args)), do: text
+    end)
   end
 
   def label("flatMap", :stream, _args), do: "expand each into many with"
