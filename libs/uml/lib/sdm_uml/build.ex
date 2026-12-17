@@ -639,14 +639,19 @@ defmodule SdmUml.Build do
     own = Map.get(full.uses, method, [])
     reached = reach([method], full.callees, MapSet.new([method])) |> MapSet.delete(method)
 
-    deep =
+    # PROTOTYPE: what a method of the same class uses (such as a private
+    # helper) is the bean's own use; only what another class does for it
+    # is deep.
+    class = parent_of(full, method)
+
+    reached_uses =
       for m <- Enum.sort(MapSet.to_list(reached)),
           {type, _} = use <- Map.get(full.uses, m, []),
           type not in @entry_links,
-          do: use
+          do: {use, parent_of(full, m) != class}
 
     Enum.map(own, &{&1, false})
-    |> Enum.concat(Enum.map(deep, &{&1, true}))
+    |> Enum.concat(Enum.sort_by(reached_uses, &elem(&1, 1)))
     |> Enum.flat_map(fn {{type, contract}, deep?} ->
       contract = full.by_id[Map.get(full.same, contract, contract)]
       use = use_of(type, contract, deep?)
@@ -681,6 +686,13 @@ defmodule SdmUml.Build do
             do: f["name"] <> ": " <> (field_type(f, &simple_name/1) || "?")
           )
     }
+  end
+
+  defp parent_of(full, id) do
+    case full.by_id[id] do
+      %{parent: parent} -> parent
+      _ -> nil
+    end
   end
 
   defp reach([], _callees, seen), do: seen
@@ -1306,10 +1318,10 @@ defmodule SdmUml.Build do
 
     Enum.reject(
       [
-        events_api(base <> "/api/events", "Events API", :required, published, entries),
+        events_api(base <> "/api/events", "Emitted events", :required, published, entries),
         events_api(
           base <> "/api/events/listened",
-          "Listened events",
+          "Consumed events",
           :provided,
           listened,
           entries
@@ -1362,7 +1374,7 @@ defmodule SdmUml.Build do
        when is_binary(g) and is_binary(a),
        do: g <> ":" <> a
 
-  defp own_namespace(_artifact), do: nil
+  defp own_namespace(%{source: source}), do: source
 
   defp event_technology(c), do: get_in(c.attributes, ["contract", "technology"]) || "channel"
 

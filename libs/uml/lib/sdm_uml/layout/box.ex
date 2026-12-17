@@ -114,6 +114,7 @@ defmodule SdmUml.Layout.Box do
   the points are in the bean's units and `glyph` is nil.
   """
   @type feed :: %{
+          optional(:line) => boolean(),
           node: String.t(),
           kind: SdmUml.Node.interface_kind(),
           element: SdmSpec.Id.t(),
@@ -346,7 +347,18 @@ defmodule SdmUml.Layout.Path do
   """
 
   @enforce_keys [:from, :to, :kind, :points]
-  defstruct [:from, :to, :kind, :points, heuristic: false, label: nil, secondary: false]
+  defstruct [
+    :from,
+    :to,
+    :kind,
+    :points,
+    heuristic: false,
+    label: nil,
+    secondary: false,
+    levels: nil,
+    single: false,
+    split: nil
+  ]
 
   @type t :: %__MODULE__{
           from: String.t(),
@@ -354,6 +366,9 @@ defmodule SdmUml.Layout.Path do
           kind: SdmUml.Edge.kind() | :delegation,
           heuristic: boolean(),
           secondary: boolean(),
+          levels: {0..2, 0..2} | nil,
+          single: boolean(),
+          split: {non_neg_integer(), non_neg_integer()} | nil,
           points: [{integer(), integer()}],
           label: SdmUml.Layout.Line.t() | nil
         }

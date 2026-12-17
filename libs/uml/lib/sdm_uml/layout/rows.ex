@@ -86,6 +86,7 @@ defmodule SdmUml.Layout.Rows do
     track = Keyword.fetch!(opts, :track)
     side_spacing = Keyword.fetch!(opts, :side_spacing)
     port_room = Keyword.get(opts, :port_room, 0)
+    edge_port_room = Keyword.get(opts, :edge_port_room, 0)
 
     delegations = Enum.map(delegations, &with_room(&1, side_spacing))
 
@@ -94,7 +95,8 @@ defmodule SdmUml.Layout.Rows do
     {sides, left_lanes, right_lanes} = lanes(rows, edges, gap)
     left = margin + lanes_width(left_lanes, track) + room.(:left)
 
-    {xs, row_of, heights, right} = place_x(rows, left, gap)
+    pair_gaps = Keyword.get(opts, :pair_gaps, %{})
+    {xs, row_of, heights, right} = place_x(rows, left, gap, pair_gaps)
     w = right + lanes_width(right_lanes, track) + margin + room.(:right)
 
     lanes = Map.new(sides, fn {e, side} -> {e, lane_x(side, margin, right, track)} end)
@@ -103,7 +105,10 @@ defmodule SdmUml.Layout.Rows do
 
     # How each edge and delegation runs, before the tracks are known.
     column = for row <- rows, {{id, _, _}, k} <- Enum.with_index(row), into: %{}, do: {id, k}
-    edge_plans = Enum.map(edges, &plan_edge(&1, rects, column, lanes[&1]))
+    edge_plans =
+      edges
+      |> Enum.with_index()
+      |> Enum.map(fn {e, i} -> plan_edge(e, rects, column, lanes[i]) end)
     delegation_plans = Enum.map(delegations, &plan_delegation(&1, rects, rows))
 
     # A box is high enough for the delegations that leave its sides to be
@@ -118,13 +123,17 @@ defmodule SdmUml.Layout.Rows do
     drops = drops(edge_plans, delegation_plans)
     edge_plans = Enum.map(edge_plans, &clear_of_drops(&1, drops, rects, track))
 
-    {tracks, used, offset} = route(edge_plans, delegation_plans, w, {track, port_room})
+    {tracks, used, offset} = route(edge_plans, delegation_plans, w, {track, port_room, edge_port_room})
 
-    # A gap keeps @clear tracks free above and below its lines.
+    # A gap keeps @clear tracks free above and below its lines, or the
+    # room for the ports where its lines end and half a track more
+    # (PROTOTYPE: above and below alike).
+    room = fn g -> max(@clear * track, Map.get(offset, g, 0) + div(track, 2)) end
+
     gap_h = fn g ->
       case used[g] do
         nil -> row_gap
-        ts -> max(row_gap, Map.get(offset, g, 0) + (Enum.max(ts) + 2 * @clear) * track)
+        ts -> max(row_gap, 2 * room.(g) + Enum.max(ts) * track)
       end
     end
 
@@ -148,18 +157,15 @@ defmodule SdmUml.Layout.Rows do
     # the highest box of its row (`first`); a line that runs only below
     # lower boxes of the row moves up to @clear tracks below them (`floor`).
     first = fn g ->
-      lines = Enum.max(used[g]) + 1
-      free = gap_h.(g) - Map.get(offset, g, 0) - (lines - 1) * track
-
-      tops[g] + Enum.at(row_heights, g) + Map.get(offset, g, 0) +
-        max(@clear * track, div(free, 2))
+      spread = Enum.max(used[g]) * track
+      tops[g] + Enum.at(row_heights, g) + max(room.(g), div(gap_h.(g) - spread, 2))
     end
 
     floor = fn g, lo, hi ->
       below =
         for {_, {x, ww, h, r}} <- rects, r == g, x < hi + track and x + ww > lo - track, do: h
 
-      tops[g] + Enum.max(below, fn -> 0 end) + Map.get(offset, g, 0) + @clear * track
+      tops[g] + Enum.max(below, fn -> 0 end) + room.(g)
     end
 
     ys =
@@ -206,18 +212,21 @@ defmodule SdmUml.Layout.Rows do
   end
 
   # The x of every box, its row, its height and where the widest row ends.
-  defp place_x(rows, margin, gap) do
+  defp place_x(rows, margin, gap, pair_gaps \\ %{}) do
     {xs, row_of, right} =
       rows
       |> Enum.with_index()
       |> Enum.reduce({%{}, %{}, margin}, fn {row, r}, {xs, row_of, right} ->
-        {xs, x} =
-          Enum.reduce(row, {xs, margin}, fn {id, w, _h}, {xs, x} ->
-            {Map.put(xs, id, {x, w}), x + w + gap}
+        {xs, x, _} =
+          Enum.reduce(row, {xs, margin, nil}, fn {id, w, _h}, {xs, x, prev} ->
+            # PROTOTYPE: neighbours that lines join directly keep the room
+            # those lines ask for.
+            x = if prev, do: x + Map.get(pair_gaps, {prev, id}, gap), else: x
+            {Map.put(xs, id, {x, w}), x + w, id}
           end)
 
         row_of = Enum.reduce(row, row_of, fn {id, _, _}, acc -> Map.put(acc, id, r) end)
-        {xs, row_of, max(right, x - gap)}
+        {xs, row_of, max(right, x)}
       end)
 
     heights = for row <- rows, {id, _, h} <- row, into: %{}, do: {id, h}
@@ -414,7 +423,7 @@ defmodule SdmUml.Layout.Rows do
 
   # The track of each horizontal segment in its gap, the tracks used in
   # each gap and the room kept above a gap's tracks for ports.
-  defp route(edge_plans, delegation_plans, w, {track, port_room}) do
+  defp route(edge_plans, delegation_plans, w, {track, port_room, edge_port_room}) do
     segments =
       Enum.flat_map(Enum.with_index(edge_plans), fn {p, i} -> segments({:edge, i}, p, w) end) ++
         Enum.flat_map(Enum.with_index(delegation_plans), fn {p, i} ->
@@ -436,6 +445,11 @@ defmodule SdmUml.Layout.Rows do
     offset =
       for %{gap: g} <- delegation_plans, g != nil, into: %{}, do: {g, port_room}
 
+    # PROTOTYPE: a gap that edges with ports at their ends cross keeps
+    # room for those ports above its tracks too.
+    edge_gaps = for p <- edge_plans, g <- [p.gap, Map.get(p, :gap2)], g != nil, uniq: true, do: g
+    offset = Enum.reduce(edge_gaps, offset, fn g, acc -> Map.update(acc, g, edge_port_room, &max(&1, edge_port_room)) end)
+
     {tracks, used, offset}
   end
 
@@ -450,11 +464,12 @@ defmodule SdmUml.Layout.Rows do
     {xs, _, _, right} = place_x(rows, 0, gap)
     # Four times the x of the middle between the boxes' centres, against
     # twice the width of the rows: left of their middle or right of it.
-    mid = fn {a, b} -> centre2(xs[a]) + centre2(xs[b]) end
+    mid = fn {{a, b}, _} -> centre2(xs[a]) + centre2(xs[b]) end
 
     long =
       edges
-      |> Enum.filter(fn {a, b} -> abs(row_index[a] - row_index[b]) > 1 end)
+      |> Enum.with_index()
+      |> Enum.filter(fn {{a, b}, _} -> abs(row_index[a] - row_index[b]) > 1 end)
       |> Enum.sort_by(&{mid.(&1), &1})
 
     n = length(long)
@@ -462,8 +477,8 @@ defmodule SdmUml.Layout.Rows do
     {left, right_side} = Enum.split(long, nearer_left |> max(div(n, 3)) |> min(n - div(n, 3)))
 
     sides =
-      Enum.with_index(Enum.reverse(left), &{&1, {:left, &2}}) ++
-        Enum.with_index(right_side, &{&1, {:right, &2}})
+      Enum.with_index(Enum.reverse(left), &{elem(&1, 1), {:left, &2}}) ++
+        Enum.with_index(right_side, &{elem(&1, 1), {:right, &2}})
 
     {Map.new(sides), length(left), length(right_side)}
   end

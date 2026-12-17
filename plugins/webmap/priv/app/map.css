@@ -265,8 +265,12 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .edge.realization, #uml .edge.dependency { stroke-dasharray: 6 4; }
 #uml .edge.heuristic { stroke: #afb8c1; }
 #uml .edge.event { stroke: #8250df; }
+#uml .edge.bundle { stroke: #57606a; stroke-width: 2.5; }
 #uml .marker-delegation { fill: #57606a; }
 #uml .marker-event { fill: #8250df; }
+#uml .event-port { stroke: #8250df; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#uml .event-port.ball { fill: #fff; }
+#uml .event-port.socket { fill: none; }
 #uml .port .port-note { fill: #6e7781; }
 #uml .bars { fill: #d0d7de; }
 #uml .hairline { stroke-width: 0.5; }
@@ -310,3 +314,4 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .level-card .finding { fill: #cf222e; }
 #uml .port .square { fill: #fff; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 #uml .port.hairline .square { stroke-width: 0.5; }
+#uml .line-head.marker-open { vector-effect: non-scaling-stroke; stroke-width: 1.5; }

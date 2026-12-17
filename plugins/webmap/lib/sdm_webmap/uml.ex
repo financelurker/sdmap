@@ -1033,7 +1033,12 @@ defmodule SdmWebmap.Uml do
           if(f.back, do: 1, else: 0),
           ctx.numbers[f.element],
           Enum.flat_map(f.points, &Tuple.to_list/1)
-        ] ++ if(f.glyph, do: [Tuple.to_list(f.glyph)], else: [])
+        ] ++
+          cond do
+            Map.get(f, :line) -> [f.glyph && Tuple.to_list(f.glyph), 1]
+            f.glyph -> [Tuple.to_list(f.glyph)]
+            true -> []
+          end
       end
     )
   end
@@ -1227,7 +1232,14 @@ defmodule SdmWebmap.Uml do
       if(p.heuristic, do: 1, else: 0),
       Enum.flat_map(p.points, &Tuple.to_list/1),
       p.label && line_json(p.label, %{})
-    ] ++ if(p.secondary, do: [1], else: [])
+    ] ++
+      cond do
+        p.levels ->
+          [0, Tuple.to_list(p.levels), if(p.single, do: 1, else: 0)] ++
+            if(p.split, do: [Tuple.to_list(p.split)], else: [])
+        p.secondary -> [1]
+        true -> []
+      end
   end
 
   defp put_if(map, _key, falsy, _value) when falsy in [nil, false], do: map
