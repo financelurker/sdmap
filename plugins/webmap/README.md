@@ -223,11 +223,15 @@ its tables with their columns, types and primary keys.
   it writes, a message, a request) right of it, in the shape of its
   kind: a table a standing cylinder, other datasets a stack of records, a
   topic, queue or channel a lying cylinder, an HTTP operation a box with
-  a port, a file a sheet. A gRPC call also shows the messages it carries
+  a port, a file a sheet, a folder (with the patterns of its files) a
+  folder. A gRPC call also shows the messages it carries
   as envelopes: the request it sends right of it, the response it takes
   left of it. A method that serves a gRPC method has them on the frame of
   its activity the other way round: the request coming in on the left,
-  the response going out on the right. An envelope whose message the
+  the response going out on the right. A method started by files
+  arriving in a folder (a file trigger) has that folder with the
+  patterns of its files on the left of its frame, as an accept event
+  action. An envelope whose message the
   map knows field by field (a gRPC message) holds its data structure
   below its name (see above). Each kind has a solid colour of
   its own: data petrol, messages amber, calls green, channels violet. A

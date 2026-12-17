@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An activity started by files arriving in a folder shows that folder
+  with the patterns of its files on the left of its frame, as an accept
+  event action (`/exchange/invoices/ *.xml`).
+- A folder that code reads or writes is drawn as a folder, not as a
+  sheet.
 - The tile view has an area **Files** with the files, folders and file
   triggers of an artifact.
 

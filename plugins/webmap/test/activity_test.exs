@@ -1114,6 +1114,40 @@ defmodule SdmWebmap.ActivityTest do
            )
   end
 
+  test "a file trigger starts a method, and a folder is drawn as a folder" do
+    file = fn type, concept, path, extra ->
+      Element.new(type, "s", "file - " <> path,
+        name: path,
+        attributes: %{
+          "contract" => SdmSpec.Contract.attribute(concept, "file", nil, path),
+          "file" => Map.merge(%{"path" => path}, extra)
+        }
+      )
+    end
+
+    arrive = file.("trigger", "trigger", "/in/", %{"patterns" => ["*.xml", "{}.csv"]})
+    folder = file.("dataset", "data", "/out/", %{"patterns" => ["{}.xml"]})
+    sheet = file.("dataset", "data", "/etc/rates.csv", %{})
+    by_id = Map.new([arrive, folder, sheet], &{&1.id, &1})
+
+    links = [
+      SdmSdk.Link.new("handles", "m0", arrive.id),
+      SdmSdk.Link.new("writes", "m0", folder.id),
+      SdmSdk.Link.new("reads", "m0", sheet.id)
+    ]
+
+    assert Activity.offered(links, by_id) == %{
+             "m0" => [{"/in/ *.xml, {}.csv", "file", "trigger", "in", nil, arrive.id}]
+           }
+
+    %{all: all} = Activity.effects(links, by_id, %{})
+
+    assert Enum.sort(Tuple.to_list(all)) == [
+             {"/etc/rates.csv", "file", "file", "in", nil, sheet.id},
+             {"/out/ {}.xml", "file", "folder", "out", nil, folder.id}
+           ]
+  end
+
   test "effects reach through calls, cycles and dispatch, each component once" do
     ids = for i <- 0..5, do: "m#{i}"
     [m0, m1, m2, m3, m4, m5] = ids

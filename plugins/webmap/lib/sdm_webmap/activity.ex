@@ -367,31 +367,55 @@ defmodule SdmWebmap.Activity do
 
       %SdmSdk.Element{id: id, name: name, type: t} = element ->
         tech = technology(element)
-        {name, tech, shape(t, tech), dir, nil, id}
+        name = if tech == "file", do: file_name(element), else: name
+        {name, tech, shape(element, t, tech), dir, nil, id}
     end
   end
 
   @doc """
-  The messages that the contracts each method offers carry, by the
-  method's id: for each contract it `exposes` or `listens` on, the
-  messages of the contract's `carries` links, as effects of shape
-  `message`, with the contract's technology. The request comes in
-  (`in`), the response goes out (`out`): the other way round than for
-  the side that requests. They are no effects of the method (see
-  `effects/3`): offering a contract does not leave the application.
+  What starts each method from outside, by the method's id: for each
+  contract it `exposes` or `listens` on, the messages of the contract's
+  `carries` links, as effects of shape `message`, with the contract's
+  technology. The request comes in (`in`), the response goes out
+  (`out`): the other way round than for the side that requests. For each
+  file trigger it `handles` (a folder whose arriving files start it), the
+  folder with the patterns of its files, as an effect of shape `trigger`
+  that comes in: the page draws it as an accept event action. They are
+  no effects of the method (see `effects/3`): offering a contract does
+  not leave the application.
   """
   @spec offered([SdmSdk.Link.t()], %{String.t() => SdmSdk.Element.t()}) ::
           %{String.t() => [effect()]}
   def offered(links, by_id) do
     carried = carried(links, by_id)
 
-    links
-    |> Enum.filter(&(&1.type in ["exposes", "listens"] and Map.has_key?(carried, &1.to)))
-    |> Enum.group_by(& &1.from, fn l ->
-      for {name, tech, shape, dir, data, id} <- carried[l.to],
-          do: {name, tech, shape, opposite(dir), data, id}
-    end)
+    messages =
+      for l <- links, l.type in ["exposes", "listens"], Map.has_key?(carried, l.to) do
+        {l.from,
+         for(
+           {name, tech, shape, dir, data, id} <- carried[l.to],
+           do: {name, tech, shape, opposite(dir), data, id}
+         )}
+      end
+
+    triggers =
+      for %{type: "handles", from: from, to: to} <- links,
+          %SdmSdk.Element{type: "trigger"} = t <- [by_id[to]],
+          technology(t) == "file",
+          do: {from, [{file_name(t), "file", "trigger", "in", nil, t.id}]}
+
+    (messages ++ triggers)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {id, lists} -> {id, lists |> Enum.concat() |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # A file, or a folder with the patterns of its files:
+  # `/exchange/invoices/ *.xml`.
+  defp file_name(%SdmSdk.Element{name: name, attributes: attributes}) do
+    case get_in(attributes, ["file", "patterns"]) do
+      [_ | _] = patterns -> name <> " " <> Enum.join(patterns, ", ")
+      _ -> name
+    end
   end
 
   defp opposite("in"), do: "out"
@@ -426,13 +450,24 @@ defmodule SdmWebmap.Activity do
 
   defp technology(_element), do: nil
 
+  # A file of the technology `file` whose path ends in a slash is a folder.
+  defp shape(element, "dataset", "file") do
+    if folder?(element), do: "folder", else: "file"
+  end
+
+  defp shape(_element, type, tech), do: shape(type, tech)
+
   defp shape("dataset", "sql"), do: "table"
-  defp shape("dataset", "file"), do: "file"
   defp shape("dataset", tech) when tech in ["folder", "directory"], do: "folder"
   defp shape("dataset", _tech), do: "records"
   defp shape("operation", _tech), do: "call"
   defp shape("channel", _tech), do: "channel"
   defp shape(_type, _tech), do: "other"
+
+  defp folder?(%SdmSdk.Element{attributes: attributes}) do
+    path = get_in(attributes, ["file", "path"]) || get_in(attributes, ["contract", "address"])
+    is_binary(path) and String.ends_with?(path, "/")
+  end
 
   defp leaves?(%{type: type}, _by_id) when type in @leaving, do: true
 
