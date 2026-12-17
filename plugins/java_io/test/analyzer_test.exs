@@ -191,6 +191,23 @@ defmodule SdmJavaIo.AnalyzerTest do
     refute Enum.any?(c.elements, &MapSet.member?(known, &1.id))
   end
 
+  test "a watched folder and a folder a scheduled method lists are file triggers", %{
+    c: c,
+    uses: u
+  } do
+    assert {"DropWatcher#watch", "handles", "file - /exchange/drops/"} in u
+    assert {"ManualPoller#poll", "handles", "file - /exchange/manual/"} in u
+    assert {"ManualPoller#poll", "reads", "file - /exchange/manual/"} in u
+
+    drops = Enum.find(c.elements, &(&1.type == "trigger" and &1.name == "/exchange/drops/"))
+
+    assert drops.attributes["contract"] ==
+             SdmSpec.Contract.attribute("trigger", "file", nil, "/exchange/drops/")
+
+    # Listing a folder without a schedule starts nothing.
+    refute Enum.any?(u, &match?({"OrderImport#scan", "handles", _}, &1))
+  end
+
   test "the result does not depend on the order of the input", %{input: input, c: c} do
     shuffled = %{
       input

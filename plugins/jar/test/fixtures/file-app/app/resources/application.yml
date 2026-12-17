@@ -8,6 +8,8 @@ export:
 catalog:
   export-dir: /out/catalog
   template: classpath:catalog/template.txt
+exchange:
+  receipts: /exchange/receipts
 ---
 spring:
   config:

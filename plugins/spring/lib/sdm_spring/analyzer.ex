@@ -48,6 +48,11 @@ defmodule SdmSpring.Analyzer do
       `getResources("classpath*:…")`), and `dataset` elements of the
       technology `file` with `reads` and `writes` links for `file:`
       locations and `FileSystemResource`; see `SdmSpring.Resources`
+    * `trigger` (technology `file`) for each folder that a Spring
+      Integration file inbound adapter polls (Java DSL
+      `Files.inboundAdapter`, `FileReadingMessageSource`, XML
+      `int-file:inbound-channel-adapter`), with heuristic `handles` links
+      from the code it starts; see `SdmSpring.FileTriggers`
 
     * `channel` (technology `kafka`, `amqp` or `jms`) for each Kafka
       topic, RabbitMQ queue or JMS destination that a listener method
@@ -150,6 +155,7 @@ defmodule SdmSpring.Analyzer do
     Data,
     Environment,
     Events,
+    FileTriggers,
     Grpc,
     HttpClients,
     Java,
@@ -360,6 +366,7 @@ defmodule SdmSpring.Analyzer do
     }
 
     file_access = Resources.analyze(java, classes, code, resources, values)
+    file_triggers = FileTriggers.analyze(java, classes, code, files, values)
 
     {remotes, requests} = remotes(java, classes, clients)
     problems = client_problems ++ channel_problems
@@ -392,7 +399,8 @@ defmodule SdmSpring.Analyzer do
           sources ++
           data.elements ++
           grpc_elements ++
-          file_access.elements,
+          file_access.elements ++
+          file_triggers.elements,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++
@@ -402,7 +410,11 @@ defmodule SdmSpring.Analyzer do
           represents ++
           listens ++
           event_links ++
-          requests ++ source_links ++ data.links ++ grpc_links ++ file_access.links,
+          requests ++
+          source_links ++
+          data.links ++
+          grpc_links ++
+          file_access.links ++ file_triggers.links,
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),

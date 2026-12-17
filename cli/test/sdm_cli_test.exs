@@ -472,6 +472,14 @@ defmodule SdmCliTest do
     assert {catalog <> "banner", "reads_resource", "banner.txt"} in found
 
     assert Enum.count(map["elements"], &(&1["name"] == "/etc/catalog/overrides.json")) == 1
+
+    # A writes invoice files into a folder; the file inbound adapter of B
+    # polls it, so the chain goes on from the written data to B's code.
+    writer = "org.sdm.files.exchange.InvoiceWriter#write(JLjava/lang/String;)V"
+    assert {0, chain, ""} = run(["query", "chain", writer, "--config", config])
+    assert [written, started] = String.split(chain, "\n", trim: true)
+    assert written =~ ~r/^writes\tdataset\t.*\t\/exchange\/invoices\/\t/
+    assert started =~ ~r/^  handles\t.*\tInvoiceProcessor\t/
   end
 
   @shop Path.expand("../../plugins/jar/test/fixtures/shop-app/shop-app.jar", __DIR__)

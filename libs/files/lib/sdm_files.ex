@@ -15,7 +15,8 @@ defmodule SdmFiles do
       name is fixed is the contract, a path whose file name varies stands
       for its folder with the file name as one of its patterns, and a
       folder the code lists is the folder.
-    * `dataset/4` builds the `dataset` element of such a contract.
+    * `dataset/4` builds the `dataset` element of such a contract, and
+      `trigger/4` the `trigger` element of files arriving there.
     * `resource_files/2` and `resources/3` find the `resource_file`
       elements a name in the classpath reads.
 
@@ -149,7 +150,19 @@ defmodule SdmFiles do
   (`resolved_from`).
   """
   @spec dataset(Element.t(), String.t(), [String.t()], [source()]) :: Element.t()
-  def dataset(artifact, address, patterns, sources) do
+  def dataset(artifact, address, patterns, sources),
+    do: element("dataset", "data", artifact, address, patterns, sources)
+
+  @doc """
+  The `trigger` element of files arriving at a file contract of an
+  artifact (a folder, with the patterns of the files that start code),
+  like `dataset/4`.
+  """
+  @spec trigger(Element.t(), String.t(), [String.t()], [source()]) :: Element.t()
+  def trigger(artifact, address, patterns, sources),
+    do: element("trigger", "trigger", artifact, address, patterns, sources)
+
+  defp element(type, concept, artifact, address, patterns, sources) do
     patterns = patterns |> Enum.sort() |> Enum.dedup()
 
     resolved_from =
@@ -166,10 +179,10 @@ defmodule SdmFiles do
         else: %{"path" => address, "patterns" => patterns}
 
     attributes =
-      %{"contract" => Contract.attribute("data", "file", nil, address), "file" => file}
+      %{"contract" => Contract.attribute(concept, "file", nil, address), "file" => file}
       |> then(&if(resolved_from == [], do: &1, else: Map.put(&1, "resolved_from", resolved_from)))
 
-    Element.new("dataset", artifact.source, Contract.key("file", nil, address),
+    Element.new(type, artifact.source, Contract.key("file", nil, address),
       name: address,
       parent: artifact.id,
       layers: ["files"],

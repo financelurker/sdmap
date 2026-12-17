@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Files arriving as triggers (`SdmSpring.FileTriggers`): each folder that
+  a Spring Integration file inbound adapter polls (Java DSL
+  `Files.inboundAdapter` with `patternFilter`, `FileReadingMessageSource`
+  with `setDirectory` and `SimplePatternFileListFilter`, XML
+  `int-file:inbound-channel-adapter`) is a `trigger` of the technology
+  `file`, with its file name patterns. The code it starts `handles` it
+  (`heuristic: true`): the `@ServiceActivator`, `@Transformer`,
+  `@Splitter`, `@Router` or `@Filter` methods of its channel, and in the
+  Java DSL the lambdas and method references of the flow.
+
 - Spring's `Resource` (`SdmSpring.Resources`): methods that read a
   resource (`getInputStream`, `getContentAsString`,
   `getContentAsByteArray`, `readableChannel`), write one

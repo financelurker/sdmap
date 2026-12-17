@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:int-file="http://www.springframework.org/schema/integration/file">
+    <int-file:inbound-channel-adapter id="refundAdapter" directory="file:/exchange/refunds"
+                                      channel="refunds" filename-pattern="*.csv"/>
+</beans>
