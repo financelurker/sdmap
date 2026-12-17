@@ -31,6 +31,11 @@ Spring Boot, `server.servlet.context-path` and, for Spring MVC,
 - each path variable is written `{}`: a part in braces, with its name and
   any pattern (`{id}`, `{id:\d+}`), and a segment that starts with `:`
   (`:id`);
+- adjacent `{}` become one; a wildcard `*` within a segment (Spring's
+  path patterns) stays as written, and adjacent ones become one;
+- a segment `**`, and a capture of the rest of the path such as Spring's
+  `{*path}`, are written `**`: any number of segments, including none;
+  repeated `**` become one;
 - a configuration placeholder `${…}` stays as written.
 
 So `@GetMapping("/owners/{ownerId}/")` in Java and
@@ -38,6 +43,15 @@ So `@GetMapping("/owners/{ownerId}/")` in Java and
 the template expression into a variable) both have the address
 `GET /owners/{}`. The method `ANY` stands for a mapping without a method.
 The reference implementation is `SdmSpec.Contract.http_address/2`.
+
+**Matching:** two operations of `http`
+[match](../data-model.md#matching-contracts) by `pattern` if their
+methods are the same (or one is `ANY`) and some path matches both paths,
+with `{}` for a path variable (at least one character within one
+segment), `*` for any text within one segment, also none, and `**` for
+any number of segments (`SdmSpec.Pattern.overlap/3`). So a request of
+`GET /files/{}/{}` matches an operation served as `GET /files/**`. Paths
+do not match by `suffix`.
 
 **Attribute `http`:**
 

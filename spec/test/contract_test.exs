@@ -320,6 +320,100 @@ defmodule SdmSpec.ContractTest do
       assert {"/links/#{j}", "must lead from a component to a component"} in errors
     end
 
+    # The example with two file datasets and a file trigger, and the
+    # given matches links between them (by key); elements and links sorted.
+    defp with_files(map, matches) do
+      artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
+
+      contract = fn type, concept, address, patterns ->
+        key = SdmSpec.Contract.key("file", nil, address)
+
+        %{
+          "id" => SdmSpec.Id.element_id(type, artifact["source"], key),
+          "type" => type,
+          "key" => key,
+          "name" => "file " <> address,
+          "source" => artifact["source"],
+          "parent" => artifact["id"],
+          "layers" => ["files"],
+          "attributes" => %{
+            "contract" => SdmSpec.Contract.attribute(concept, "file", nil, address),
+            "file" => %{"path" => address, "patterns" => patterns}
+          }
+        }
+      end
+
+      files = %{
+        written: contract.("dataset", "data", "/out/orders/", ["{}.csv"]),
+        read: contract.("dataset", "data", "/in/orders/", ["{}.csv"]),
+        arrives: contract.("trigger", "trigger", "/in/orders/", ["{}.csv"])
+      }
+
+      links =
+        for {a, b, attributes} <- matches do
+          [from, to] = Enum.sort([files[a]["id"], files[b]["id"]])
+          %{"type" => "matches", "from" => from, "to" => to, "attributes" => attributes}
+        end
+
+      %{
+        map
+        | "elements" => Enum.sort_by(map["elements"] ++ Map.values(files), & &1["id"]),
+          "links" => Enum.sort_by(map["links"] ++ links, &{&1["from"], &1["type"], &1["to"]})
+      }
+    end
+
+    @suffix %{"basis" => "suffix", "heuristic" => true}
+
+    test "matches links join contracts whose patterns meet" do
+      map = with_files(example(), [{:written, :read, @suffix}, {:written, :arrives, @suffix}])
+      assert SdmSpec.validate(:map, map) == :ok
+    end
+
+    test "a matches link names its basis and is heuristic" do
+      for attributes <- [
+            %{"heuristic" => true},
+            %{"basis" => "guess", "heuristic" => true},
+            %{"basis" => "pattern"}
+          ] do
+        map = with_files(example(), [{:written, :read, attributes}])
+        assert {:error, [_ | _]} = SdmSpec.validate(:map, map)
+      end
+    end
+
+    test "report a matches link against its direction or not between contracts" do
+      map = with_files(example(), [{:written, :read, @suffix}])
+      j = Enum.find_index(map["links"], &(&1["type"] == "matches"))
+      link = Enum.at(map["links"], j)
+
+      turned =
+        put_in(map, ["links", Access.at(j)], %{link | "from" => link["to"], "to" => link["from"]})
+
+      assert {:error, errors} = SdmSpec.validate(:map, turned)
+      assert {"/links/#{j}", "must lead from the contract with the smaller id"} in errors
+
+      artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
+      [from, to] = Enum.sort([artifact["id"], link["to"]])
+      code = put_in(map, ["links", Access.at(j)], %{link | "from" => from, "to" => to})
+
+      assert {:error, errors} = SdmSpec.validate(:map, code)
+      assert Enum.any?(errors, &match?({_, "must lead from a contract to a contract"}, &1))
+    end
+
+    test "report a matches link between contracts of different concepts" do
+      map = with_files(example(), [{:written, :read, @suffix}])
+      operation = Enum.find(map["elements"], &(&1["type"] == "operation"))
+      j = Enum.find_index(map["links"], &(&1["type"] == "matches"))
+      link = Enum.at(map["links"], j)
+      [from, to] = Enum.sort([operation["id"], link["to"]])
+      mixed = put_in(map, ["links", Access.at(j)], %{link | "from" => from, "to" => to})
+
+      assert {:error, errors} = SdmSpec.validate(:map, mixed)
+
+      assert Enum.any?(errors, fn {_, message} ->
+               message == "must join contracts of the same technology and namespace"
+             end)
+    end
+
     test "report a maps link that does not lead from a class to a dataset" do
       map = example()
       j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))

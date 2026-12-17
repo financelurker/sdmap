@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Following a chain: a `data` contract that code writes no longer ends the
+  chain if a `trigger` stands for data arriving there (same technology,
+  namespace and address, or joined by `matches`); the chain goes on to
+  the code that handles it. From a contract, the chain also goes to code
+  of contracts that a `matches` link joins it with.
+- Technology `http`: a segment `**` or a rest capture such as `{*path}`
+  is written `**`, and repeated `*` or `**` become one
+  (`SdmSpec.Contract.http_address/2`). Before, `{*path}` became `{}`.
 - `overrides` is split in two: a method `implements` a method without code
   (an abstract method, or an interface method without a default) and
   `overrides` a method with code (a concrete or default method). Both
@@ -48,6 +56,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error, and writes strings without special characters as they are.
 
 ### Added
+
+- Matching contracts: a technology may define address patterns, with `{}`
+  for a value of the code or a template variable, `*` and `?` for glob
+  wildcards and `**` for any number of segments; the technology defines
+  what each stands for. Two
+  contracts whose patterns overlap, of the same technology and namespace
+  and of the same concept (or `data` and `trigger`), are joined by a
+  `matches` link (from the smaller element id, `heuristic: true`, `basis`
+  `pattern` or `suffix`). `SdmSpec.Pattern` implements the patterns of
+  `file` and `http` and decides exactly whether two of them overlap. The
+  validator checks the ends, direction and kinds of `matches` links.
+- Technology `file` also implements the concepts `data` (`dataset`: a file
+  or a folder of files that code reads or writes) and `trigger` (a file
+  arriving in a folder). Its namespace for them is the storage, `null` if
+  not known; its address is the canonical path pattern, a folder's file
+  name patterns are in `file.patterns`, and paths match by `pattern` or,
+  for storage mounted under different paths, by `suffix`.
+- Technology `http`: operations match by `pattern` (same method or `ANY`,
+  overlapping paths).
+- Inferences of the kind `match` (exactly two elements): how likely two
+  contracts that a `matches` link joins meet at run time.
 
 - Inferences: a map may hold estimates apart from its facts, in the
   optional members `inferencers` (each with `type`, `version` and

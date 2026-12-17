@@ -405,7 +405,16 @@ defmodule SdmSpecTest do
 
       assert SdmSpec.validate(
                :map,
-               with_inferences([inference("similar", [a, b]), inference("family", [a, b, c], 61)])
+               with_inferences(
+                 Enum.sort_by(
+                   [
+                     inference("similar", [a, b]),
+                     inference("family", [a, b, c], 61),
+                     inference("match", [b, c], 40)
+                   ],
+                   & &1["id"]
+                 )
+               )
              ) == :ok
     end
 
@@ -418,6 +427,7 @@ defmodule SdmSpecTest do
       end
 
       assert "/elements" in errors.(inference("similar", [a, b, c]))
+      assert "/elements" in errors.(inference("match", [a, b, c]))
       assert "/value" in errors.(inference("similar", [a, b], 101))
       assert "/value" in errors.(inference("similar", [a, b], 0.83))
       assert "/elements" in errors.(inference("family", [b, a]))

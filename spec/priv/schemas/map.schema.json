@@ -51,7 +51,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "#/$defs/id"},
-        "kind": {"enum": ["similar", "family"]},
+        "kind": {"enum": ["similar", "family", "match"]},
         "elements": {"type": "array", "minItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
         "value": {"type": "integer", "minimum": 0, "maximum": 100},
         "method": {"$ref": "#/$defs/name"},
@@ -237,7 +237,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "copies", "overrides", "implements", "carries", "intercepts"]
+          "enum": ["calls", "references", "injects", "reads_config", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "copies", "overrides", "implements", "carries", "intercepts", "matches"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},
@@ -343,6 +343,21 @@
                 "required": ["role"],
                 "properties": {
                   "role": {"enum": ["request", "response"]}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"type": {"const": "matches"}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "required": ["basis", "heuristic"],
+                "additionalProperties": false,
+                "properties": {
+                  "basis": {"enum": ["pattern", "suffix"]},
+                  "heuristic": {"const": true}
                 }
               }
             }

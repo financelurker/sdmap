@@ -35,6 +35,10 @@ defmodule SdmSpec.Rules do
     * A `copies` link leads from a `class` to a `class`; its `fields` are
       sorted by `from`, `to`, then `via`, and its `methods` are sorted.
     * A `carries` link leads from an `operation` to a `data_type`.
+    * A `matches` link leads from a contract to a contract with a greater
+      id, of the same technology and namespace, and of the same concept or
+      one `data` and one `trigger`; the two do not have the same contract
+      id.
     * An `intercepts` link leads from a `component` to another `component`.
     * An `overrides` or `implements` link leads from a `method` to another
       `method`; its `via`, if given, is sorted. Only an `implements` link
@@ -43,7 +47,7 @@ defmodule SdmSpec.Rules do
     * `inferences` are sorted by `id`, without duplicates; each `id` is the
       inference id of its `kind`, `elements` and `method`
       (`SdmSpec.Id.inference_id/3`), and its `elements` are sorted and are
-      elements of the map, two for a `similar` estimate.
+      elements of the map, two for a `similar` or `match` estimate.
     * In a `control_flow` attribute, the `from` and `to` of each edge and
       the `nodes` and `handler` of each region are numbers of its nodes;
       edges are sorted by `from`, `to` and `guard` without duplicates, and
@@ -105,6 +109,7 @@ defmodule SdmSpec.Rules do
       typed_errors(elements, links, "maps", "class", "dataset") ++
       typed_errors(elements, links, "copies", "class", "class") ++
       typed_errors(elements, links, "carries", "operation", "data_type") ++
+      matches_errors(elements, links) ++
       typed_errors(elements, links, "intercepts", "component", "component") ++
       typed_errors(elements, links, "overrides", "method", "method") ++
       typed_errors(elements, links, "implements", "method", "method") ++
@@ -243,8 +248,8 @@ defmodule SdmSpec.Rules do
 
     order_errors =
       cond do
-        kind == "similar" and length(elements) != 2 ->
-          [{path <> "/elements", "must name two elements for a similar estimate"}]
+        kind in ["similar", "match"] and length(elements) != 2 ->
+          [{path <> "/elements", "must name two elements for a #{kind} estimate"}]
 
         elements != Enum.sort(elements) ->
           [{path <> "/elements", "must be sorted"}]
@@ -281,6 +286,43 @@ defmodule SdmSpec.Rules do
 
   defp pair_sort_key(pair, keys) when is_map(pair), do: Enum.map(keys, &(pair[&1] || ""))
   defp pair_sort_key(pair, _keys), do: pair
+
+  defp matches_errors(elements, links) do
+    contracts =
+      for e <- elements,
+          SdmSpec.Contract.concept(e["type"]) != nil,
+          into: %{},
+          do: {e["id"], e["attributes"]["contract"]}
+
+    for {%{"type" => "matches"} = link, index} <- Enum.with_index(links),
+        from = Map.get(contracts, link["from"], :none),
+        to = Map.get(contracts, link["to"], :none),
+        error <- matches_error(link, from, to),
+        do: {"/links/#{index}", error}
+  end
+
+  defp matches_error(_link, :none, _to), do: ["must lead from a contract to a contract"]
+  defp matches_error(_link, _from, :none), do: ["must lead from a contract to a contract"]
+
+  defp matches_error(link, from, to) do
+    cond do
+      link["from"] >= link["to"] ->
+        ["must lead from the contract with the smaller id"]
+
+      from["technology"] != to["technology"] or from["namespace"] != to["namespace"] ->
+        ["must join contracts of the same technology and namespace"]
+
+      from["concept"] != to["concept"] and
+          Enum.sort([from["concept"], to["concept"]]) != ["data", "trigger"] ->
+        ["must join contracts of the same concept, or data and trigger"]
+
+      from["id"] == to["id"] ->
+        ["must not join contracts with the same contract id"]
+
+      true ->
+        []
+    end
+  end
 
   defp typed_errors(elements, links, type, from_type, to_type) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
