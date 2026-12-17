@@ -246,6 +246,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .edge.heuristic { stroke: #afb8c1; }
 #uml .edge.event { stroke: #8250df; }
 #uml .edge.bundle { stroke: #57606a; stroke-width: 2.5; }
+#uml .edge.selected { stroke: #0969da; stroke-width: 3; }
+#uml .edge-hit { fill: none; stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; cursor: pointer; }
 #uml .marker-delegation { fill: #57606a; }
 #uml .marker-event { fill: #8250df; }
 #uml .port .port-note { fill: #6e7781; }
