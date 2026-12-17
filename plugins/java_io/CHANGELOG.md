@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- File access through Apache Commons IO (`FileUtils`) and Guava
+  (`com.google.common.io.Files`), found in the bytecode like the JDK's.
+
 - Analyzer `java_io`: the files and folders that code reads and writes
   through `java.io`, `java.nio.file.Files`, file channels (by their
   `StandardOpenOption`s) and ZIP and JAR archives, as `dataset` contracts of

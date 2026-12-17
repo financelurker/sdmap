@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Addresses` follows Apache Commons IO's
+  `FileUtils.getFile` (parts joined with `/`, with or without a parent
+  `File`).
+
 - `SdmJavaArchive.Addresses`: each site has the `receiver` of an instance
   call, such as the `File` of `file.delete()`, read like an argument.
 

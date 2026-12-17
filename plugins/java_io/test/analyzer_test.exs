@@ -101,6 +101,22 @@ defmodule SdmJavaIo.AnalyzerTest do
     assert {"OrderJournal#inbox", "reads", "file - /in/inbox/"} in u
   end
 
+  test "Apache Commons IO and Guava read and write files like the JDK", %{uses: u} do
+    # FileUtils.getFile("/data", "invoices", id + ".txt")
+    assert {"LibraryExport#invoice", "writes", "file - /data/invoices/"} in u
+    assert {"LibraryExport#rates", "reads", "file - /etc/shop/rates.csv"} in u
+    # copyFileToDirectory reads its source and writes the target folder.
+    assert {"LibraryExport#publish", "reads", "file - /data/invoices/"} in u
+    assert {"LibraryExport#publish", "writes", "file - /out/invoices/"} in u
+    assert {"LibraryExport#cleanup", "writes", "file - /tmp/export"} in u
+    # Guava's write(data, file) writes its second argument.
+    assert {"LibraryExport#snapshot", "writes", "file - /data/snapshots/"} in u
+    assert {"LibraryExport#latest", "reads", "file - /data/snapshots/latest.bin"} in u
+    # copy(file, stream) reads the file; the stream is no file.
+    assert {"LibraryExport#stream", "reads", "file - /data/snapshots/latest.bin"} in u
+    refute Enum.any?(u, &match?({"LibraryExport#stream", "writes", _}, &1))
+  end
+
   test "a configured folder gives one contract per profile, with its provenance", %{
     c: c,
     uses: u

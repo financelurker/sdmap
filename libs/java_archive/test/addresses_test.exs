@@ -170,6 +170,37 @@ defmodule SdmJavaArchive.AddressesTest do
       assert [%{receiver: nil}] = scan([{:string, "/a"}, {:invoke, @use, :static}])
     end
 
+    test "joins the parts of Commons IO's FileUtils.getFile, with or without a parent" do
+      get = fn descriptor -> {"org.apache.commons.io.FileUtils", "getFile", descriptor} end
+
+      # An array of two parts: a constant and the parameter.
+      array = [
+        {:int, 2},
+        :new_array,
+        :dup,
+        {:int, 0},
+        {:string, "invoices"},
+        :array_store,
+        :dup,
+        {:int, 1},
+        {:load, 0},
+        :array_store
+      ]
+
+      plain = array ++ [{:invoke, get.("([Ljava/lang/String;)Ljava/io/File;"), :static}]
+
+      with_parent =
+        [{:string, "/data"}] ++
+          array ++
+          [{:invoke, get.("(Ljava/io/File;[Ljava/lang/String;)Ljava/io/File;"), :static}]
+
+      assert [%{arguments: [[{:text, "invoices/"}, {:parameter, 0}]]}] =
+               scan(plain ++ [{:invoke, @use, :static}], "(Ljava/lang/String;)V")
+
+      assert [%{arguments: [[{:text, "/data/invoices/"}, {:parameter, 0}]]}] =
+               scan(with_parent ++ [{:invoke, @use, :static}], "(Ljava/lang/String;)V")
+    end
+
     test "keeps at most one site per call within the cap, in order" do
       instructions = for t <- ~w(a b), i <- [{:string, t}, {:invoke, @use, :static}], do: i
 
