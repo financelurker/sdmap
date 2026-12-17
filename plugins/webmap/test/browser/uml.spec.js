@@ -1893,7 +1893,9 @@ test.describe("hostile", () => {
 
     // Nothing in the names became markup.
     expect(await page.locator("img, foreignObject, #uml script, .panel script, iframe").count()).toBe(0);
-    expect(await page.evaluate(() => document.querySelectorAll("script").length)).toBeLessThanOrEqual(3);
+    // Only the page's own scripts (uml-lod.js, uml-draw.js, uml.js, the
+    // map's uml/map.js) and at most one data script still loading.
+    expect(await page.evaluate(() => document.querySelectorAll("script").length)).toBeLessThanOrEqual(5);
     expect(errors).toEqual([]);
   });
 });
