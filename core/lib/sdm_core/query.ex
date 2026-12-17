@@ -489,32 +489,39 @@ defmodule SdmCore.Query do
         {:ok, methods_of(index, element)}
 
       element.type == "component" ->
-        {:ok,
-         for(
-           l <- Index.links(index, :out, element.id),
-           l.type == "represents",
-           class = Index.element(index, l.to),
-           class != nil and class.type == "class",
-           m <- methods_of(index, class),
-           do: m
-         )
-         |> sort()}
+        {:ok, represented_methods(index, element)}
 
       element.type == "data_type" ->
-        {:ok,
-         for(
-           l <- Index.links(index, :in, element.id),
-           l.type == "carries",
-           op = Index.element(index, l.from),
-           op != nil,
-           do: op
-         )
-         |> Enum.uniq_by(& &1.id)
-         |> sort()}
+        {:ok, carriers(index, element)}
 
       true ->
         {:error, {:no_start, element}}
     end
+  end
+
+  defp represented_methods(index, component) do
+    for(
+      l <- Index.links(index, :out, component.id),
+      l.type == "represents",
+      class = Index.element(index, l.to),
+      class != nil and class.type == "class",
+      m <- methods_of(index, class),
+      do: m
+    )
+    |> sort()
+  end
+
+  # The operations that carry a data type (`carries` links).
+  defp carriers(index, data_type) do
+    for(
+      l <- Index.links(index, :in, data_type.id),
+      l.type == "carries",
+      op = Index.element(index, l.from),
+      op != nil,
+      do: op
+    )
+    |> Enum.uniq_by(& &1.id)
+    |> sort()
   end
 
   # The methods of a class: those whose key starts with its key and `#`,
