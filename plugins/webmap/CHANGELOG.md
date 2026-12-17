@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Events between the parts of a component are lines with a socket where
+  they are emitted and a ball where they are consumed, drawn like the
+  parts' other ports and with arrowheads of the same size. From afar all
+  lines between two parts are one line; zooming in, they split by kind
+  and then by event. The lines from their ends to the beans appear once
+  the beans can be read.
 - An activity started by files arriving in a folder shows that folder
   with the patterns of its files on the left of its frame, as an accept
   event action (`/exchange/invoices/ *.xml`).
@@ -24,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The names of parts and beans are centred and show more text when the
+  box is wide enough.
 - The tile view's area of resource files is called **Resources** (was
   **Files**); files and file triggers are no longer in the areas
   **Database** and **Jobs**.

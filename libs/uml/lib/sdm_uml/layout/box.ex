@@ -351,6 +351,17 @@ defmodule SdmUml.Layout.Path do
   runs from the border to the part for a provided interface, from the part
   to the border for a required one, and is `secondary` if its port is
   (see `SdmUml.Layout.Port`).
+
+  Lines between two parts of a component show more the nearer one zooms
+  in: `levels` are the first and last of the zoom levels 0 to 2 a line
+  is drawn on. On level 0 all lines between two parts are one, of kind
+  `:bundle`, labelled with what it stands for ("call, 2 events"); on
+  level 1 there is one line per kind; on level 2 one per event, each
+  `single`, which ends in a socket where the event is emitted and a ball
+  where it is consumed. The lines lie side by side, and `split` is how
+  far apart they lie on levels 1 and 2: viewers split them only where
+  that is far enough to see. A line without `levels` is drawn on every
+  level.
   """
 
   @enforce_keys [:from, :to, :kind, :points]
@@ -370,7 +381,7 @@ defmodule SdmUml.Layout.Path do
   @type t :: %__MODULE__{
           from: String.t(),
           to: String.t(),
-          kind: SdmUml.Edge.kind() | :delegation,
+          kind: SdmUml.Edge.kind() | :delegation | :bundle,
           heuristic: boolean(),
           secondary: boolean(),
           levels: {0..2, 0..2} | nil,

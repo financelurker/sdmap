@@ -143,11 +143,9 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
-  defp check_box(%Box{} = b) do
-    for v <- [b.x, b.y, b.w, b.h], do: assert(is_integer(v))
-
-    # A bean has ports where a port of its part, or the end of a line
-    # between parts, leads to it.
+  # A bean has ports where a port of its part, or the end of a line
+  # between parts, leads to it.
+  defp check_bean_ports(%Box{} = b) do
     lines? = Enum.any?(b.feeds, &Map.get(&1, :line, false))
 
     for c <- b.children,
@@ -156,6 +154,12 @@ defmodule SdmUml.LayoutTest do
             b.ports != [] or lines? or c.ports == [],
             "ports on #{c.id}, which is in no component"
           )
+  end
+
+  defp check_box(%Box{} = b) do
+    for v <- [b.x, b.y, b.w, b.h], do: assert(is_integer(v))
+
+    check_bean_ports(b)
 
     for p <- b.ports, do: assert(p.inner == b.ports |> hd() |> Map.get(:inner))
     assert b.w > 0 and b.h > 0
@@ -585,7 +589,7 @@ defmodule SdmUml.LayoutTest do
     node = %Node{
       id: "api",
       kind: :interface,
-      name: "Events API",
+      name: "Emitted events",
       stereotypes: ["interface"],
       sections: [
         {"publish", [%Member{name: "audit", element: "a", stereotypes: ["kafka"]}, orders]},
@@ -597,7 +601,7 @@ defmodule SdmUml.LayoutTest do
 
     assert Enum.map(box.lines, &{&1.style, &1.text}) == [
              {:stereotype, "«interface»"},
-             {:name, "Events API (2)"},
+             {:name, "Emitted events (2)"},
              {:stereotype, "publish"},
              {:member, "«kafka» audit"},
              {:member, "«kafka» orders"},
@@ -1591,7 +1595,7 @@ defmodule SdmUml.LayoutTest do
       events = %Node{
         id: "events",
         kind: :interface,
-        name: "Listened events",
+        name: "Consumed events",
         port: :provided,
         contracts: [
           %Member{name: "orders", element: "orders"},

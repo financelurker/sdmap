@@ -63,7 +63,7 @@ defmodule SdmUml.MermaidTest do
     api = %SdmUml.Node{
       id: "api",
       kind: :interface,
-      name: "Events API",
+      name: "Emitted events",
       stereotypes: ["interface"],
       sections: [{"publish", [orders]}, {"listen", [orders]}]
     }

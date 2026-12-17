@@ -1020,7 +1020,8 @@ defmodule SdmWebmap.Uml do
   # [kind, back (1 for a response), element number of the bean or the
   # contract, [x, y, ...]] from the port on, and in a part [x, y] at the
   # end where the line meets the bean's ball or socket once that shows.
-  # Other boxes leave the key out.
+  # A line from the end of a line between parts has that end (or null)
+  # and then a 1. Other boxes leave the key out.
   defp with_feeds(json, [], _ctx), do: json
 
   defp with_feeds(json, feeds, ctx) do
@@ -1224,6 +1225,8 @@ defmodule SdmWebmap.Uml do
     ]
 
   # A secondary delegation (see `SdmUml.Layout.Path`) has a 1 at the end.
+  # A line between parts with zoom levels has a 0 there, then its levels
+  # `[first, last]`, 1 if it is `single`, and its `split` if it has one.
   defp path_json(%Path{} = p, hashes) do
     [
       hashes[p.from],
@@ -1237,8 +1240,12 @@ defmodule SdmWebmap.Uml do
         p.levels ->
           [0, Tuple.to_list(p.levels), if(p.single, do: 1, else: 0)] ++
             if(p.split, do: [Tuple.to_list(p.split)], else: [])
-        p.secondary -> [1]
-        true -> []
+
+        p.secondary ->
+          [1]
+
+        true ->
+          []
       end
   end
 

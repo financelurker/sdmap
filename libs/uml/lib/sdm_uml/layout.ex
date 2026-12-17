@@ -812,44 +812,7 @@ defmodule SdmUml.Layout do
 
     {drawn, uses, relations} = classify_edges(node.edges, in_rows, sides)
 
-    # All lines from one part to another are one line from afar
-    # (level 0), a line per kind nearer (level 1, such as calls and
-    # events), and a line per event nearest (level 2). Each line has the
-    # levels it shows on, and whether it stands for one contract.
-    roles =
-      drawn
-      |> Enum.group_by(&Enum.min_max([&1.from, &1.to]))
-      |> Enum.sort_by(fn {pair, _} -> pair end)
-      |> Enum.flat_map(fn {_, edges} ->
-        edges = Enum.sort_by(edges, &{&1.from, &1.to, &1.kind, &1.labels})
-        mixed = length(edges) > 1
-        first = if mixed, do: 1, else: 0
-        %Edge{from: from, to: to} = hd(edges)
-
-        # Both directions between two parts are one line from afar.
-        merged =
-          if mixed,
-            do: [
-              {%Edge{from: from, to: to, kind: :bundle, labels: [summary(edges)]}, {0, 0}, false}
-            ],
-            else: []
-
-        merged ++
-          Enum.flat_map(edges, fn
-            %Edge{kind: :event, labels: [_, _ | _] = labels} = e ->
-              [{%{e | labels: [summary([e])]}, {first, 1}, false}] ++
-                for(l <- labels, do: {%{e | labels: [l]}, {2, 2}, true})
-
-            %Edge{kind: :event} = e ->
-              [{e, {first, 2}, true}]
-
-            e ->
-              [{e, {first, 2}, false}]
-          end)
-      end)
-
-    # Neighbours joined by lines keep room for the ports at their ends.
-    event_pairs = for {%Edge{kind: kind} = e, _, _} <- roles, kind != :bundle, do: {e.from, e.to}
+    roles = line_roles(drawn)
 
     # All lines between two parts run in one corridor, which
     # the rows route as one line (its carrier): side by side in it, and
@@ -912,20 +875,7 @@ defmodule SdmUml.Layout do
       end)
       |> Enum.max(fn -> 0 end)
 
-    # A part is as wide as the lines that meet it on one zoom
-    # level ask for, not as all lines of every level together.
-    level_lines =
-      for level <- 0..2,
-          {e, {lo, hi}, _} <- roles,
-          level >= lo and level <= hi,
-          reduce: %{} do
-        acc ->
-          acc
-          |> Map.update({level, e.from}, 1, &(&1 + 1))
-          |> Map.update({level, e.to}, 1, &(&1 + 1))
-      end
-
-    part_boxes = wide_for_bottoms(part_boxes, rows, level_lines, delegations, sides)
+    part_boxes = wide_for_bottoms(part_boxes, rows, level_lines(roles), delegations, sides)
     part_boxes = tall_for_sides(part_boxes, rows, roles)
     rows = Enum.flat_map(rows, &wrap(&1, part_boxes, support_w))
 
@@ -948,15 +898,7 @@ defmodule SdmUml.Layout do
         side_spacing: @port_min_spacing * k * @scale,
         port_room: @inner_port_room,
         edge_port_room: @inner_port_room,
-        # Room between neighbours for the socket and ball at
-        # both ends of each event line and the line between them.
-        pair_gaps:
-          for(
-            {a, b} <- event_pairs,
-            pair <- [{a, b}, {b, a}],
-            into: %{},
-            do: {pair, (2 * (@port_stub + 2 * @port_radius) + 4 * @track) * k}
-          )
+        pair_gaps: pair_gaps(roles, k)
       )
 
     header = header(node)
@@ -978,29 +920,7 @@ defmodule SdmUml.Layout do
     arranged = %{arranged | delegations: Enum.map(arranged.delegations, &snap/1)}
     {inner_ports, arranged_delegations} = inner_ports(delegations, arranged)
 
-    carrier_paths =
-      carriers
-      |> Enum.zip(arranged.edges)
-      |> Map.new(fn {pair, p} ->
-        {from, to} = carrier_dir[pair]
-        {pair, straighten(p, span(arranged, from), span(arranged, to))}
-      end)
-
-    across = for {pair, %{vertical: :across}} <- carrier_paths, into: MapSet.new(), do: pair
-    slots = corridor_slots(roles, @track * k, across)
-
-    edge_paths =
-      roles
-      |> Enum.with_index()
-      |> Enum.map(fn {{e, levels, single}, i} ->
-        {inner, ends, split} = slots[i]
-        p = carrier_paths[pair_of(e)]
-        p = in_corridor(p, inner, ends, carrier_dir[pair_of(e)] != {e.from, e.to})
-        path = component_path(e, p, arranged.width)
-        # Between neighbours a single event's name does not fit.
-        path = if single and p.vertical == :across, do: %{path | label: nil}, else: path
-        %{path | levels: levels, single: single, split: split}
-      end)
+    edge_paths = corridor_paths(roles, {carriers, carrier_dir}, arranged, k)
 
     line_ports = line_ports(roles, edge_paths, arranged.positions)
 
@@ -1044,6 +964,86 @@ defmodule SdmUml.Layout do
       relations: Enum.map(relations, &relation/1),
       ports: ports
     }
+  end
+
+  # All lines from one part to another are one line from afar (level 0),
+  # a line per kind nearer (level 1, such as calls and events), and a line
+  # per event nearest (level 2). Each line has the levels it shows on, and
+  # whether it stands for one contract.
+  defp line_roles(drawn) do
+    drawn
+    |> Enum.group_by(&Enum.min_max([&1.from, &1.to]))
+    |> Enum.sort_by(fn {pair, _} -> pair end)
+    |> Enum.flat_map(fn {_, edges} ->
+      pair_roles(Enum.sort_by(edges, &{&1.from, &1.to, &1.kind, &1.labels}))
+    end)
+  end
+
+  defp pair_roles([e]), do: edge_roles(e, 0)
+
+  # Both directions between two parts are one line from afar.
+  defp pair_roles([%Edge{from: from, to: to} | _] = edges) do
+    bundle = %Edge{from: from, to: to, kind: :bundle, labels: [summary(edges)]}
+    [{bundle, {0, 0}, false} | Enum.flat_map(edges, &edge_roles(&1, 1))]
+  end
+
+  defp edge_roles(%Edge{kind: :event, labels: [_, _ | _] = labels} = e, first),
+    do: [
+      {%{e | labels: [summary([e])]}, {first, 1}, false}
+      | for(l <- labels, do: {%{e | labels: [l]}, {2, 2}, true})
+    ]
+
+  defp edge_roles(%Edge{kind: :event} = e, first), do: [{e, {first, 2}, true}]
+  defp edge_roles(e, first), do: [{e, {first, 2}, false}]
+
+  # A part is as wide as the lines that meet it on one zoom level ask for,
+  # not as all lines of every level together: their number by level and
+  # part.
+  defp level_lines(roles) do
+    for level <- 0..2, {e, {lo, hi}, _} <- roles, level >= lo and level <= hi, reduce: %{} do
+      acc ->
+        acc
+        |> Map.update({level, e.from}, 1, &(&1 + 1))
+        |> Map.update({level, e.to}, 1, &(&1 + 1))
+    end
+  end
+
+  # Room between neighbours joined by lines for the socket and ball at
+  # both ends of each line and the line between them.
+  defp pair_gaps(roles, k) do
+    for {%Edge{kind: kind} = e, _, _} <- roles,
+        kind != :bundle,
+        pair <- [{e.from, e.to}, {e.to, e.from}],
+        into: %{},
+        do: {pair, (2 * (@port_stub + 2 * @port_radius) + 4 * @track) * k}
+  end
+
+  # The paths of the lines between parts: each carrier as the rows routed
+  # it, straightened where its parts face each other, and its lines side
+  # by side in it.
+  defp corridor_paths(roles, {carriers, carrier_dir}, arranged, k) do
+    carrier_paths =
+      carriers
+      |> Enum.zip(arranged.edges)
+      |> Map.new(fn {pair, p} ->
+        {from, to} = carrier_dir[pair]
+        {pair, straighten(p, span(arranged, from), span(arranged, to))}
+      end)
+
+    across = for {pair, %{vertical: :across}} <- carrier_paths, into: MapSet.new(), do: pair
+    slots = corridor_slots(roles, @track * k, across)
+
+    roles
+    |> Enum.with_index()
+    |> Enum.map(fn {{e, levels, single}, i} ->
+      {inner, ends, split} = slots[i]
+      p = carrier_paths[pair_of(e)]
+      p = in_corridor(p, inner, ends, carrier_dir[pair_of(e)] != {e.from, e.to})
+      path = component_path(e, p, arranged.width)
+      # Between neighbours a single event's name does not fit.
+      path = if single and p.vertical == :across, do: %{path | label: nil}, else: path
+      %{path | levels: levels, single: single, split: split}
+    end)
   end
 
   # For each end of an event line that stands for one event,
@@ -1153,31 +1153,37 @@ defmodule SdmUml.Layout do
     |> Enum.group_by(fn {{e, _, _}, _} -> pair_of(e) end)
     |> Enum.sort()
     |> Enum.flat_map(fn {pair, members} ->
-      on = fn level ->
-        for {{_, {lo, hi}, _}, i} <- members, level >= lo and level <= hi, do: i
-      end
-
-      # Between neighbours the lines lie a port apart all the way.
-      spacing =
-        if MapSet.member?(across, pair),
-          do: fn _ -> @port_min_spacing end,
-          else: fn ids -> if length(ids) > 1, do: div(width, length(ids) - 1), else: width end
-
-      split = {spacing.(on.(1)), spacing.(on.(2))}
-
-      for {{_, {_, hi}, _}, i} <- members do
-        ids = on.(hi)
-        n = length(ids)
-        slot = Enum.find_index(ids, &(&1 == i))
-        # Twice the offset from the middle, in whole steps.
-        twice = 2 * slot - (n - 1)
-        inner = if n > 1, do: div(twice * width, 2 * (n - 1)), else: 0
-        ends = div(twice * @port_min_spacing, 2)
-        {i, {inner, ends, if(length(members) > 1, do: split, else: nil)}}
-      end
+      pair_slots(members, width, MapSet.member?(across, pair))
     end)
     |> Map.new()
   end
+
+  defp pair_slots(members, width, across?) do
+    on = fn level -> for {{_, {lo, hi}, _}, i} <- members, level >= lo and level <= hi, do: i end
+    split = {slot_spacing(on.(1), width, across?), slot_spacing(on.(2), width, across?)}
+
+    for {{_, {_, hi}, _}, i} <- members do
+      {inner, ends} = slot_offsets(on.(hi), i, width)
+      {i, {inner, ends, if(length(members) > 1, do: split, else: nil)}}
+    end
+  end
+
+  # The offset of a line from its corridor's middle, inside and at the
+  # ends, among the lines `ids` shown with it.
+  defp slot_offsets(ids, i, width) do
+    n = length(ids)
+    slot = Enum.find_index(ids, &(&1 == i))
+    # Twice the offset from the middle, in whole steps.
+    twice = 2 * slot - (n - 1)
+    inner = if n > 1, do: div(twice * width, 2 * (n - 1)), else: 0
+    {inner, div(twice * @port_min_spacing, 2)}
+  end
+
+  # How far apart the lines of a corridor lie: between neighbours a port
+  # apart all the way, else spread over its width.
+  defp slot_spacing(_ids, _width, true), do: @port_min_spacing
+  defp slot_spacing([_, _ | _] = ids, width, false), do: div(width, length(ids) - 1)
+  defp slot_spacing(_ids, width, false), do: width
 
   # A carrier's path moved sideways by `inner`, and its first and last
   # segment by `ends`, which run into the parts' borders, so they meet
@@ -1225,14 +1231,12 @@ defmodule SdmUml.Layout do
   defp sign(_), do: -1
 
   defp summary(edges) do
-    edges
-    |> Enum.map(fn
+    Enum.map_join(edges, ", ", fn
       %Edge{kind: :event, labels: [l]} -> l
       %Edge{kind: :event, labels: ls} -> "#{length(ls)} events"
       %Edge{labels: []} = e -> Atom.to_string(e.kind)
       %Edge{labels: ls} -> Enum.join(ls, ", ")
     end)
-    |> Enum.join(", ")
   end
 
   # How much the spacing of a component diagram grows with its parts, so

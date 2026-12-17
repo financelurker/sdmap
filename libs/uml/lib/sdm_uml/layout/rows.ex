@@ -220,13 +220,7 @@ defmodule SdmUml.Layout.Rows do
       rows
       |> Enum.with_index()
       |> Enum.reduce({%{}, %{}, margin}, fn {row, r}, {xs, row_of, right} ->
-        {xs, x, _} =
-          Enum.reduce(row, {xs, margin, nil}, fn {id, w, _h}, {xs, x, prev} ->
-            # Neighbours that lines join directly keep the room
-            # those lines ask for.
-            x = if prev, do: x + Map.get(pair_gaps, {prev, id}, gap), else: x
-            {Map.put(xs, id, {x, w}), x + w, id}
-          end)
+        {xs, x, _} = Enum.reduce(row, {xs, margin, nil}, &place_box(&1, &2, gap, pair_gaps))
 
         row_of = Enum.reduce(row, row_of, fn {id, _, _}, acc -> Map.put(acc, id, r) end)
         {xs, row_of, max(right, x)}
@@ -234,6 +228,13 @@ defmodule SdmUml.Layout.Rows do
 
     heights = for row <- rows, {id, _, h} <- row, into: %{}, do: {id, h}
     {xs, row_of, heights, right}
+  end
+
+  # A box placed after its left neighbour, if any. Neighbours that lines
+  # join directly keep the room those lines ask for.
+  defp place_box({id, w, _h}, {xs, x, prev}, gap, pair_gaps) do
+    x = if prev, do: x + Map.get(pair_gaps, {prev, id}, gap), else: x
+    {Map.put(xs, id, {x, w}), x + w, id}
   end
 
   # A box is high enough for the delegations that leave its left or right
