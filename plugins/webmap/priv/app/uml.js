@@ -23,15 +23,6 @@
   // thresholds in LOD.T); the pieces are drawn by uml-draw.js.
   var LOD = window.SDM_LOD, T = LOD.T;
   var D = null;
-  // The cards of a data structure with estimates: the offset of each edge
-  // behind its box, and the font, line, padding, gap and longest line of
-  // the cards beside a selected box, in pixels and characters.
-  var CARD_EDGE_PX = 4;
-  var CARD_FONT_PX = 12;
-  var CARD_LINE_PX = 16;
-  var CARD_PAD_PX = 8;
-  var CARD_GAP_PX = 10;
-  var CARD_MAX_CHARS = 40;
   var RENDER_MS = 60;
   var MAX_HITS = 30;
   var MAX_EDGES = 1500;
@@ -54,9 +45,6 @@
   // more boxes than this are near, as over many packages at once, none is
   // prefetched and diagrams load once they are drawn.
   var PREFETCH_MAX_NEAR = 12;
-  // Between the names of the levels of a box, in its line of them (as the
-  // layout writes it).
-  var LEVEL_SEPARATOR = " | ";
 
   var data = null;
   var metrics = null;
@@ -70,32 +58,16 @@
   // What a selection shows, kept while it is selected even if the diagram
   // it came from is dropped.
   var kept = { element: null, name: null, mermaid: null, crumbs: [] };
-  // The view shown and the folder of its files; switching views loads the
-  // other view's map.js and starts over.
+  // The folder of the map's files.
   var base = "uml/";
   var started = false;
-  // After a switch, what to do once the view's map has arrived.
-  var afterSwitch = null;
   var searchIndex = null;
   var selected = null;
   // The node of a behaviour (a node of an activity, a step, a message of a
   // sequence) that the selection was picked on, by its path, or null.
   var picked = null;
-  // The level shown in boxes that have lower levels. By default a box
-  // shows the level chosen for all boxes of its own level (levelDefault,
-  // by the name of that level, such as spring: the name of the level to
-  // show; none means the box's own). A box can be switched on its own
-  // (levelChoice, by box file: 0 for its own level, n for its n-th lower
-  // one; levelOwner, by box file: the name of its own level); choosing a
-  // level for all boxes of a kind drops those single choices. Single
-  // choices hold while the view is shown.
-  var levelDefault = {};
-  var levelChoice = {};
-  var levelOwner = {};
   var positions = {};
   var drawnBoxes = 0;
-  // The selected box with cards (see drawCards), found while drawing.
-  var cardsAt = null;
   var drawnEdges = 0;
   // The boxes (by file) that are interfaces shown as cards beside the
   // ports of their component, outside its frame.
@@ -131,7 +103,7 @@
 
   // Data scripts call these.
   window.SDM_UML = {
-    map: function (d) { data = d; flowFiles = null; elementFlows = {}; if (started) switched(); else start(); },
+    map: function (d) { data = d; flowFiles = null; elementFlows = {}; if (!started) start(); },
     diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; searchLoaded(); },
     flows: function (h, d, t) { receivedStructures(t); receivedActivities(h, d); },
@@ -151,14 +123,6 @@
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     // The path of the room the camera is in (see enterRoom), or null.
     room: function () { return room ? room.path : null; },
-    switchView: function (name, done) { switchView(name, done); },
-    view: function () { return data.view; },
-    level: function (h, n) {
-      var b = boxOf(h);
-      if (b && has(n)) { setLevel(b, n); render(true); }
-      return b ? levelIndex(b) : (levelChoice[h] || 0);
-    },
-    levelAll: function (own, name) { setLevelDefault(own, name); },
     zoomTo: function (x, y, k) { cam.x = x; cam.y = y; cam.k = k; render(true); },
     loadSearch: function () { loadSearch(); },
     searchIndex: function () { return searchIndex; },
@@ -214,7 +178,7 @@
     // What a click on it acts on is set anew by whoever draws it: a node
     // can be reused for another part (a group of ports as the group of a
     // box's text), and a click must not act on what it was before.
-    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__level = node.__flowSwitch = null;
+    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__flowSwitch = null;
     made.push(node);
     setAttrs(node, attrs);
     var next = parent.__last ? parent.__last.nextSibling : parent.firstChild;
@@ -294,7 +258,6 @@
     }).join("; ");
 
     started = true;
-    viewControl();
     interaction();
     searchControl();
     window.addEventListener("resize", function () { stage = null; render(true); });
@@ -540,7 +503,6 @@
     nodeRects = {};
     positions = {};
     drawnBoxes = 0;
-    cardsAt = null;
     drawnEdges = 0;
     flowNodes = 0;
     var s = size();
@@ -598,13 +560,10 @@
     drawnBoxes++;
 
     var here = path.concat([b.h]);
-    // A lower level keeps the box's frame and header and shows its own
-    // inner diagram, which has a file of its own, below the box's.
-    var level = levelOf(b);
-    var lines = level ? b.lines.slice(0, level.head) : b.lines;
-    var inner = level ? level.inner : b.inner;
-    var ih = level ? level.h : b.h;
-    var innerPath = level ? here.concat([level.h]) : here;
+    var lines = b.lines;
+    var inner = b.inner;
+    var ih = b.h;
+    var innerPath = here;
     var sc = scaleOf(s);
     var detail = LOD.box(sc, inner);
     // No transform on the box: each transformed element is a node of its
@@ -625,24 +584,15 @@
     // A huge box that lies beside the drawn area keeps an empty frame.
     var fx2 = Math.max(fx, Math.min(r[0] + r[2], lv[2] + pad)), fy2 = Math.max(fy, Math.min(r[1] + r[3], lv[3] + pad));
     var clipped = fx > r[0] || fy > r[1] || fx2 < r[0] + r[2] || fy2 < r[1] + r[3];
-    // A box with cards shows their edges behind its right side at rest;
-    // selected, the cards lie beside it (see drawCards).
-    if (b.cards && !clipped) {
-      var edge = CARD_EDGE_PX / sc.px;
-      for (var c = Math.min(b.cards.length - 1, 2); c >= 1; c--) {
-        el("rect", { x: r[0] + c * edge, y: r[1] + c * edge, width: r[2], height: r[3], "class": "card-edge" }, g, "edge" + c);
-      }
-    }
-    if (isSelected && b.cards) cardsAt = { box: b, x: wx + ww, y: wy };
     el("rect", {
       x: fx, y: fy, width: Math.max(0, fx2 - fx), height: fy2 - fy,
       "class": (isSelected ? "frame selected" : "frame") + (clipped ? " clipped" : ""),
       "data-rect": clipped ? r.join(",") : null
     }, g);
-    if (!level && b.state && r[1] + b.state[0] < fy2 && r[1] + b.state[0] + b.state[1] > fy) {
+    if (b.state && r[1] + b.state[0] < fy2 && r[1] + b.state[0] + b.state[1] > fy) {
       el("rect", { x: fx, y: Math.max(fy, r[1] + b.state[0]), width: fx2 - fx, height: Math.min(fy2, r[1] + b.state[0] + b.state[1]) - Math.max(fy, r[1] + b.state[0]), "class": "state" }, g);
     }
-    (level ? [] : b.separators).forEach(function (y) {
+    b.separators.forEach(function (y) {
       if (r[1] + y >= fy && r[1] + y <= fy2) el("line", { x1: fx, y1: r[1] + y, x2: fx2, y2: r[1] + y, "class": "separator" }, g);
     });
     g.__box = { box: b, path: here };
@@ -655,11 +605,11 @@
     } else if (detail.text === "bars") {
       drawBars(b, lines, g);
     }
-    // A bean's own level: its behaviours, the contracts beside it and its
+    // A bean: its behaviours, the contracts beside it and its
     // lines from its ports to them, in its own units.
     if (detail.contents) {
-      if (!level && b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
-      if (!level && b.regions) drawRegions(b, g, s, detail.readable);
+      if (b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
+      if (b.regions) drawRegions(b, g, s, detail.readable);
       if (!b.inner && b.feeds) {
         drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), "full", false, squareHalf(b));
       }
@@ -813,7 +763,7 @@
   // The lines of a box's text as grey bars, one path for the box.
   function drawBars(b, lines, g) {
     var r = b.rect;
-    var bars = lines.filter(function (l) { return l[4] !== "levels" && l[2] > 0; }).map(function (l) { return [r[0] + l[0], r[1] + l[1], l[2]]; });
+    var bars = lines.filter(function (l) { return l[2] > 0; }).map(function (l) { return [r[0] + l[0], r[1] + l[1], l[2]]; });
     D.bars(g, bars, metrics.font_size, "bars", "bars");
   }
 
@@ -832,125 +782,6 @@
     if (selected && selected.h === c.h && !has(selected.member)) o.selected.push(r);
   }
 
-  // The level a box shows: 0 for its own, n for its n-th lower one.
-  function levelIndex(b) {
-    if (!b.levels) return 0;
-    if (has(levelChoice[b.h])) {
-      // A choice read from a link does not know the box's kind until the
-      // box is seen.
-      levelOwner[b.h] = b.level;
-      return levelChoice[b.h];
-    }
-    return defaultIndex(b);
-  }
-
-  // The level a box shows when it is not switched on its own.
-  function defaultIndex(b) {
-    var name = levelDefault[b.level];
-    if (!name) return 0;
-    for (var k = 0; k < b.levels.length; k++) if (b.levels[k].name === name) return k + 1;
-    return 0;
-  }
-
-  // The lower level a box shows, or null for its own.
-  function levelOf(b) {
-    var n = levelIndex(b);
-    return n > 0 && n <= b.levels.length ? b.levels[n - 1] : null;
-  }
-
-  // Switches one box to a level; the level all its kind shows is no
-  // single choice. Returns whether anything changed.
-  function setLevel(b, n) {
-    if (!b.levels || levelIndex(b) === n) return false;
-    if (n === defaultIndex(b)) { delete levelChoice[b.h]; delete levelOwner[b.h]; }
-    else { levelChoice[b.h] = n; levelOwner[b.h] = b.level; }
-    return true;
-  }
-
-  // Shows a level in all boxes whose own level is `own`, and drops their
-  // single choices.
-  function setLevelDefault(own, name) {
-    if (name === own) delete levelDefault[own]; else levelDefault[own] = name;
-    Object.keys(levelOwner).forEach(function (h) {
-      if (levelOwner[h] === own) { delete levelChoice[h]; delete levelOwner[h]; }
-    });
-    levelControl();
-    if (selected) renderPanel();
-    writeHash();
-    draw();
-  }
-
-  // For each kind of box with levels (by its own level), a choice of the
-  // level that all of them show.
-  function levelControl() {
-    var box = document.getElementById("uml-levels");
-    if (!box) return;
-    box.innerHTML = "";
-    var kinds = Object.keys(data.levels || {}).sort();
-    kinds.forEach(function (own) {
-      var label = document.createElement("label");
-      label.textContent = own + " boxes show ";
-      var select = document.createElement("select");
-      select.dataset.own = own;
-      data.levels[own].forEach(function (name) {
-        var option = document.createElement("option");
-        option.value = name;
-        option.textContent = name;
-        select.appendChild(option);
-      });
-      select.value = levelDefault[own] || own;
-      select.addEventListener("change", function () { setLevelDefault(own, select.value); });
-      label.appendChild(select);
-      box.appendChild(label);
-    });
-    box.hidden = kinds.length === 0;
-  }
-
-  // The lower level of some loaded box that has this file, with its box.
-  function levelByFile(h) {
-    var found = null;
-    function scan(boxes) {
-      boxes.forEach(function (b) {
-        if (b.levels) b.levels.forEach(function (l, n) { if (l.h === h) found = { box: b, level: l, n: n + 1 }; });
-      });
-    }
-    scan(data.roots);
-    for (var d in diagrams) { if (found) break; scan(diagrams[d].data.boxes); }
-    return found;
-  }
-
-  // The names of the levels of a box, its own first, each to switch to:
-  // the names are those of the line, cut where they are separated.
-  function drawLevels(l, n, parent, box, wx, wy, s, view) {
-    var y = wy + (l[1] - metrics.font_size) * s, h = metrics.line_height * s;
-    if (y > view.y + view.h || y + h < view.y) return;
-    var shown = levelIndex(box);
-    var x = l[0];
-    // A box switched on its own is marked by a dot before the names.
-    if (has(levelChoice[box.h])) {
-      el("circle", { cx: box.rect[0] + x - metrics.char_width * 0.7, cy: box.rect[1] + l[1] - metrics.font_size * 0.35, r: metrics.char_width * 0.3, "class": "level-own" }, parent, n + ".dot");
-    }
-    l[3].split(LEVEL_SEPARATOR).forEach(function (name, k) {
-      // The separator is drawn without its spaces, in the middle of its
-      // place: a text of spaces has a box on screen as well, which Firefox
-      // finds overlapping the ink of the next name (the hook of a "j").
-      if (k > 0) {
-        var bar = LEVEL_SEPARATOR.trim();
-        var pad = LEVEL_SEPARATOR.indexOf(bar);
-        setText(el("text", { x: box.rect[0] + x + pad * metrics.char_width, y: box.rect[1] + l[1], "class": "line levels-separator" }, parent, n + ".s" + k), bar);
-        x += LEVEL_SEPARATOR.length * metrics.char_width;
-      }
-      var t = el("text", {
-        x: box.rect[0] + x, y: box.rect[1] + l[1],
-        "class": "line levels" + (k === shown ? " shown" : ""),
-        "data-level": k
-      }, parent, n + "." + k);
-      setText(t, name);
-      t.__level = { box: box, n: k };
-      x += name.length * metrics.char_width;
-    });
-  }
-
   // ---- Behaviours ----
 
   // A bean shows a box for each of its behaviours (the methods that offer
@@ -962,7 +793,7 @@
   // call of another bean's method, or of one of the bean's own behaviours,
   // is a "ref" frame with that method's flow drawn small inside; calls of
   // the bean's other methods (its private helpers) are followed into, and
-  // calls of classes that are not beans are left to the java level. A
+  // calls of classes that are not beans are not shown. A
   // plain getter or setter is a mark of the state it reads (◇) or writes
   // (◆). A dispatched call of an extension point (an interface or
   // overridden method) is an alt fragment that names the called method,
@@ -3515,7 +3346,6 @@
   // A line outside the drawn area is left out (a class can have hundreds),
   // but its member keeps its place for the lines of a selection.
   function drawLine(l, n, parent, box, path, wx, wy, s, view) {
-    if (l[4] === "levels") { drawLevels(l, n, parent, box, wx, wy, s, view); return; }
     var cls = "line " + l[4];
     var member = l[6];
     var y = wy + (l[1] - metrics.font_size) * s, h = metrics.line_height * s;
@@ -3675,18 +3505,10 @@
       if (!b) { cb(null); return; }
       var r = b.rect;
       var x = ox + r[0] * s, y = oy + r[1] * s;
-      // The path goes through the level of the box that it names next,
-      // or the box's own; the box shows that level from now on.
-      var level = null;
-      if (b.levels) {
-        b.levels.forEach(function (l) { if (l.h === path[i + 1]) level = l; });
-        if (setLevel(b, level ? b.levels.indexOf(level) + 1 : 0)) dirty = true;
-        if (level) i++;
-      }
       if (i === path.length - 1) { cb({ box: b, x: x, y: y, w: r[2] * s, h: r[3] * s, s: s }); return; }
-      var inner = level ? level.inner : b.inner, ih = level ? level.h : b.h;
-      whenLoaded(ih, function () {
-        var d = diagrams[ih];
+      var inner = b.inner;
+      whenLoaded(b.h, function () {
+        var d = diagrams[b.h];
         if (!d) { cb(null); return; }
         ox = x + inner[0] * s; oy = y + inner[1] * s; s = s / inner[4];
         boxes = d.data.boxes;
@@ -3702,7 +3524,7 @@
     locate(path, function (found) {
       if (!found) { if (done) done(false); return; }
       // A behaviour of a bean is flown to itself, the box around it.
-      var beh = has(member) && found.box.behaviours && !levelOf(found.box) ? behaviourRect(found, member) : null;
+      var beh = has(member) && found.box.behaviours ? behaviourRect(found, member) : null;
       if (beh) found = { box: found.box, x: beh.x, y: beh.y, w: beh.w, h: beh.h, s: beh.s };
       var target = fitRect(found.x, found.y, found.w, found.h, 40);
       // Zoom in far enough to read the box's text.
@@ -3764,7 +3586,6 @@
     var target = deepAt(e.clientX, e.clientY) || document.elementFromPoint(e.clientX, e.clientY);
     var line = null, boxG = null, port = null, picks = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
-      if (n.__level) { showLevel(n.__level.box, n.__level.n); return; }
       if (n.__flowSwitch) { switchFlow(n.__flowSwitch.box, n.__flowSwitch.member); return; }
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
       if (!line && !picks && n.__pick) picks = n.__pick;
@@ -3791,24 +3612,16 @@
     if (zoom) flyTo(boxG.path, line ? line.member : null);
   }
 
-  // Shows a level of a box (0 for its own) in place of the shown one.
-  function showLevel(b, n) {
-    if (!setLevel(b, n)) return;
-    if (selected) renderPanel();
-    writeHash();
-    draw();
-  }
-
   // The member whose row of a box's text a click is in, or null.
   function rowAt(boxG, g, e) {
     var b = boxG.box, p = positions[b.h];
-    if (!p || levelOf(b) || !g.querySelector(":scope > g.text")) return null;
+    if (!p || !g.querySelector(":scope > g.text")) return null;
     var r = svg.parentNode.getBoundingClientRect(), s = p.w / b.rect[2];
     var x = (cam.x + (e.clientX - r.left) / cam.k - p.x) / s, y = (cam.y + (e.clientY - r.top) / cam.k - p.y) / s;
     if (x < 0 || x > b.rect[2]) return null;
     for (var i = 0; i < b.lines.length; i++) {
       var l = b.lines[i], top = l[1] - metrics.font_size;
-      if (has(l[6]) && l[4] !== "levels" && y >= top && y < top + metrics.line_height) return { member: l[6], box: b, path: boxG.path };
+      if (has(l[6]) && y >= top && y < top + metrics.line_height) return { member: l[6], box: b, path: boxG.path };
     }
     return null;
   }
@@ -3833,9 +3646,7 @@
     kept = { element: null, name: null, mermaid: null, crumbs: [] };
     if (s) kept.crumbs = s.path.map(function (h) {
       var b = boxOf(h);
-      if (b) return nameOf(b);
-      var l = levelByFile(h);
-      return l ? nameOf(l.box) + " (" + l.level.name + ")" : null;
+      return b ? nameOf(b) : null;
     });
     keep();
     if (s && has(s.element) && hasFlowFile(s.element)) loadFlow(s.element);
@@ -3896,7 +3707,6 @@
   function drawSelection() {
     while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
     drawRelations();
-    if (cardsAt) drawCards(cardsAt);
     if (!selected || !has(selected.element)) return;
     var e = kept.element;
     var from = positions["e:" + selected.element];
@@ -3905,41 +3715,6 @@
       var to = positions["e:" + l[1]];
       if (!to) return;
       overlayLine(center(from), center(to), "xref " + l[0] + (l[3] ? " heuristic" : ""), null);
-    });
-  }
-
-  // The cards of a selected box beside its right side, one per level, the
-  // shown one marked; a click on one shows its level. They keep their size
-  // on screen.
-  function drawCards(at) {
-    var u = 1 / cam.k, b = at.box, shown = levelIndex(b);
-    var chars = 0;
-    b.cards.forEach(function (c) {
-      chars = Math.max(chars, c[0].length);
-      c[1].forEach(function (l) { chars = Math.max(chars, l[0].length); });
-    });
-    var w = (Math.min(chars, CARD_MAX_CHARS) * CARD_FONT_PX * 0.6 + 2 * CARD_PAD_PX) * u;
-    var heights = b.cards.map(function (c) { return (2 * CARD_PAD_PX + (c[1].length + 1) * CARD_LINE_PX) * u; });
-    var all = heights.reduce(function (a, h) { return a + h + CARD_GAP_PX * u; }, 0);
-    // Beside the box, from its top (or the screen's, if that is lower),
-    // where they fit on screen; else in the screen's lower right corner,
-    // over the box but away from its header and its level switch.
-    var view = size(), gap = CARD_GAP_PX * u;
-    var right = cam.x + view.w * u - gap, bottom = cam.y + view.h * u;
-    var x = at.x + gap, y = Math.max(at.y, cam.y + gap);
-    if (x + w > right) { x = Math.max(cam.x + gap, right - w); y = Math.max(cam.y + gap, bottom - all); }
-    b.cards.forEach(function (c, n) {
-      var h = heights[n];
-      var g = el("g", { "class": "level-card" + (n === shown ? " shown" : ""), "data-level": n }, overlay);
-      g.__level = { box: b, n: n };
-      el("rect", { x: x, y: y, width: w, height: h, rx: 4 * u }, g);
-      var tx = x + CARD_PAD_PX * u, ty = y + (CARD_PAD_PX + CARD_FONT_PX) * u;
-      setText(el("text", { x: tx, y: ty, "font-size": CARD_FONT_PX * u, "class": "card-title" }, g), c[0]);
-      c[1].forEach(function (l, k) {
-        var t = el("text", { x: tx, y: ty + (k + 1) * CARD_LINE_PX * u, "font-size": CARD_FONT_PX * u, "class": "card-line" + (l[1] ? " " + l[1] : "") }, g);
-        setText(t, D.cut(l[0], CARD_MAX_CHARS));
-      });
-      y += h + CARD_GAP_PX * u;
     });
   }
 
@@ -4027,9 +3802,6 @@
       }).join(" › ");
     }
 
-    var shownBox = has(selected.member) ? null : boxOf(selected.h);
-    if (shownBox && shownBox.levels) html += levelSection(shownBox);
-
     if (e) {
       var keys = Object.keys(e.attributes).sort().filter(function (k) {
         var v = e.attributes[k];
@@ -4043,7 +3815,6 @@
         html += "</dl>";
       }
       html += flowSection(selected.element, e);
-      html += elsewhere(e);
       html += sameData(e);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");
@@ -4061,29 +3832,16 @@
     writeHash();
   }
 
-  // The level a box shows, and the offer to show it in all boxes of its
-  // kind.
-  function levelSection(b) {
-    var names = [b.level].concat(b.levels.map(function (l) { return l.name; }));
-    var name = names[levelIndex(b)];
-    var all = levelDefault[b.level] || b.level;
-    var html = "<h3>Level</h3><p>Shows " + escapeHtml(name);
-    if (name === all) return html + ", as all " + escapeHtml(b.level) + " boxes.</p>";
-    return html + ' <button type="button" class="level-all" data-own="' + escapeHtml(b.level) + '" data-name="' + escapeHtml(name) + '">Show ' +
-      escapeHtml(name) + " in all " + escapeHtml(b.level) + " boxes</button></p>";
-  }
-
   // ---- The link ----
 
   // While a link is being followed, the address is left as it is.
   var restoring = false;
 
-  // The address names the view, the selected element (by type and key, so
-  // that it holds for later builds of the map) and the levels shown.
+  // The address names the selected element (by type and key, so that it
+  // holds for later builds of the map).
   function writeHash() {
     if (!started || restoring) return;
     var parts = [];
-    if (data.views && data.views.length > 1) parts.push("view=" + encodeURIComponent(data.view));
     // The element's type and key, from its data or, until the file with
     // its data has loaded, from the search index: the address names the
     // selection at once, also for a jump (see jumpTo) right after it.
@@ -4091,10 +3849,6 @@
     var entry = !e && selected && has(selected.element) && searchIndex ? searchIndex.entries[selected.element] : null;
     if (e) parts.push("element=" + encodeURIComponent(e.type) + ":" + encodeURIComponent(e.key));
     else if (entry) parts.push("element=" + encodeURIComponent(entry[1]) + ":" + encodeURIComponent(entry[2]));
-    var all = Object.keys(levelDefault).sort().map(function (k) { return encodeURIComponent(k) + ":" + encodeURIComponent(levelDefault[k]); });
-    if (all.length) parts.push("levels=" + all.join(","));
-    var single = Object.keys(levelChoice).sort().map(function (h) { return h + ":" + levelChoice[h]; });
-    if (single.length) parts.push("boxes=" + single.join(","));
     if (flowMode !== "activity") parts.push("behaviours=" + flowMode);
     var switched = Object.keys(flowSwitched).sort();
     if (switched.length) parts.push("switched=" + switched.join(","));
@@ -4103,7 +3857,7 @@
     if (hash !== location.hash) history.replaceState(null, "", location.pathname + location.search + hash);
   }
 
-  // Follows the address of a link: view, levels, then the element.
+  // Follows the address of a link: how behaviours show, then the element.
   // With `back` (the camera of an entry of the history), the camera
   // returns there rather than flying to the element.
   function readHash(back) {
@@ -4135,11 +3889,6 @@
     };
     restoring = true;
     var apply = function () {
-      levelDefault = {};
-      pairs(q.levels).forEach(function (p) { levelDefault[p[0]] = p[1]; });
-      levelChoice = {}; levelOwner = {};
-      pairs(q.boxes).forEach(function (p) { var n = Number(p[1]); if (n >= 0 && n === Math.floor(n)) levelChoice[p[0]] = n; });
-      levelControl();
       flowMode = q.behaviours === "sequence" ? "sequence" : "activity";
       flowSwitched = {};
       (q.switched || "").split(",").forEach(function (k) { if (/^[0-9a-f]+:[0-9]+$/.test(k)) flowSwitched[k] = true; });
@@ -4189,20 +3938,7 @@
         finish();
       });
     };
-    var view = q.view && decodeURIComponent(q.view);
-    if (view && view !== data.view && viewBase(view) !== null) switchView(view, apply);
-    else apply();
-  }
-
-  // What the element stands for, or is shown as, in the map's other views.
-  function elsewhere(e) {
-    if (!e.elsewhere || !e.elsewhere.length) return "";
-    var title = e.type === "component" ? "Represents" : "Represented by";
-    return "<h3>" + title + "</h3><ul>" + e.elsewhere.map(function (r) {
-      return '<li><a href="#" class="elsewhere" data-in-view="' + escapeHtml(r[0]) + '" data-type="' +
-        escapeHtml(r[1]) + '" data-key="' + escapeHtml(r[2]) + '">' + escapeHtml(r[3]) + "</a> " +
-        '<span class="type">' + escapeHtml(r[1]) + " · view " + escapeHtml(r[0]) + "</span></li>";
-    }).join("") + "</ul>";
+    apply();
   }
 
   // Data structures: those that facts join to this one (maps, copies,
@@ -4274,14 +4010,6 @@
   }
 
   function panelClick(e) {
-    var all = e.target.closest("button.level-all");
-    if (all) { setLevelDefault(all.dataset.own, all.dataset.name); return; }
-    var other = e.target.closest("a.elsewhere");
-    if (other) {
-      e.preventDefault();
-      jumpElsewhere(other.dataset.inView, other.dataset.type, other.dataset.key);
-      return;
-    }
     var a = e.target.closest("a.jump");
     if (a) {
       var loc = locations[Number(a.dataset.location)];
@@ -4315,76 +4043,6 @@
     try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
     area.remove();
     return ok;
-  }
-
-  // ---- Views of the map ----
-
-  // A selector of the map's views (such as augmented and code), shown when
-  // there is more than one. Each view has its own diagrams.
-  function viewControl() {
-    var box = document.getElementById("uml-viewsel");
-    var select = document.getElementById("uml-view-select");
-    (data.views || []).forEach(function (v) {
-      var option = document.createElement("option");
-      option.value = v.name;
-      option.textContent = v.name;
-      select.appendChild(option);
-    });
-    select.value = data.view;
-    select.addEventListener("change", function () { switchView(select.value); });
-    box.hidden = !data.views || data.views.length < 2;
-    levelControl();
-  }
-
-  function viewBase(name) {
-    var found = null;
-    (data.views || []).forEach(function (v) { if (v.name === name) found = v.base; });
-    return found;
-  }
-
-  function switchView(name, done) {
-    var next = viewBase(name);
-    if (next === null) { if (done) done(false); return; }
-    if (name === data.view) { if (done) done(true); return; }
-    land();
-    base = next;
-    afterSwitch = done || null;
-    diagrams = {}; diagramCount = 0; loading = {}; loadingCount = 0; queue = [];
-    failed = {}; waiting = {}; searchIndex = null; searchLoading = false; levelChoice = {}; levelOwner = {};
-    activities = {}; activityUsed = {}; activityCount = 0; activityLoading = {}; activityFailed = {};
-    activityLayouts = {}; activityLayoutCount = 0; flowSwitched = {};
-    selected = null; kept = { element: null, name: null, mermaid: null, crumbs: [] };
-    document.getElementById("uml-view-select").value = name;
-    var script = document.createElement("script");
-    script.src = base + "map.js";
-    script.onload = function () { script.remove(); };
-    document.head.appendChild(script);
-  }
-
-  function switched() {
-    metrics = data.metrics;
-    levelControl();
-    flowModeControl();
-    drawn = null;
-    renderPanel();
-    fit();
-    var done = afterSwitch;
-    afterSwitch = null;
-    if (done) done(true);
-  }
-
-  // Jumps to an element in another view, found by type and key in that
-  // view's search index.
-  function jumpElsewhere(view, type, key) {
-    switchView(view, function (ok) {
-      if (!ok) return;
-      whenSearch(function () {
-        var entries = searchIndex.entries;
-        for (var i = 0; i < entries.length; i++) {
-          if (entries[i][1] === type && entries[i][2] === key) { var p = place(i); flyTo(p[0], p[1]); return; }
-        }
-      });
-    });
   }
 
   var searchWaiters = [];
@@ -4448,9 +4106,7 @@
     hits = ranks[0].concat(ranks[1], ranks[2], ranks[3]).slice(0, MAX_HITS);
     searchResults.innerHTML = hits.map(function (n, i) {
       var s = entries[n];
-      var where = searchIndex.where && searchIndex.where[s[3]];
-      return '<li tabindex="0" data-hit="' + i + '">' + escapeHtml(s[0]) + ' <span class="type">' + escapeHtml(s[1]) + "</span>" +
-        (where ? ' <span class="where">in ' + escapeHtml(where) + "</span>" : "") + "</li>";
+      return '<li tabindex="0" data-hit="' + i + '">' + escapeHtml(s[0]) + ' <span class="type">' + escapeHtml(s[1]) + "</span></li>";
     }).join("");
     searchResults.hidden = hits.length === 0;
   }

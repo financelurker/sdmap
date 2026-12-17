@@ -28,9 +28,8 @@ defmodule SdmUml.Layout.Box do
   it that the interface lists, in its own coordinates: each level of
   structure has its own ports, sized by its own scale.
 
-  A box with `levels` shows its own `level` (its name, such as `spring`)
-  by default, and may show one of its lower levels in its place. Such a
-  box (a bean) shows its `state` compartment (the band from `y` of height
+  A box of a node that represents code (a bean) shows its `state`
+  compartment (the band from `y` of height
   `h`, if it has properties) and its `behaviours` (see `t:behaviours/0`)
   in place of lists of its contracts and operations.
   """
@@ -52,8 +51,6 @@ defmodule SdmUml.Layout.Box do
     paths: [],
     relations: [],
     ports: [],
-    level: nil,
-    levels: [],
     state: nil,
     behaviours: nil,
     frame: nil,
@@ -85,8 +82,6 @@ defmodule SdmUml.Layout.Box do
           paths: [SdmUml.Layout.Path.t()],
           relations: [SdmUml.Layout.Path.t()],
           ports: [SdmUml.Layout.Port.t()],
-          level: String.t() | nil,
-          levels: [level()],
           state: %{y: non_neg_integer(), h: non_neg_integer()} | nil,
           behaviours: behaviours() | nil,
           frame: %{x: non_neg_integer(), w: pos_integer()} | nil,
@@ -198,22 +193,6 @@ defmodule SdmUml.Layout.Box do
           y: integer(),
           bus: boolean()
         }
-
-  @typedoc """
-  A lower level of abstraction of a box (see `SdmUml.Node`), drawn in the
-  same rectangle in place of the box's own content: its `id` (the box's id,
-  `#level:` and the level's name), its header `lines`, and its diagram in
-  `inner`, `children`, `paths` and `relations` as for a box with children.
-  """
-  @type level :: %{
-          id: String.t(),
-          name: String.t(),
-          lines: [SdmUml.Layout.Line.t()],
-          inner: inner(),
-          children: [t()],
-          paths: [SdmUml.Layout.Path.t()],
-          relations: [SdmUml.Layout.Path.t()]
-        }
 end
 
 defmodule SdmUml.Layout.Port do
@@ -310,8 +289,7 @@ defmodule SdmUml.Layout.Line do
 
   `style` is `:stereotype`, `:name`, `:abstract_name` (italic),
   `:member`, `:static_member` (underlined), `:label` (of an edge or a
-  port), `:levels` (the names of the levels of a box, its own first,
-  separated by `" | "`), `:behaviour` (the name of a behaviour box) or
+  port), `:behaviour` (the name of a behaviour box) or
   `:behaviours` (the title of the box round many of them).
   `element` is the map element of a member line.
   """
@@ -326,7 +304,6 @@ defmodule SdmUml.Layout.Line do
           | :member
           | :static_member
           | :label
-          | :levels
           | :behaviour
           | :behaviours
 

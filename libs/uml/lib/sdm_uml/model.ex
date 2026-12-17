@@ -54,14 +54,9 @@ defmodule SdmUml.Node do
   read or write it, the classes that read a value, and the components
   that represent those classes; entries nobody uses are left out.
 
-  `levels` are the lower levels of abstraction of a node that represents
-  code (see the specification's "Representation and views"), most
-  abstract first: each a name (such as `"java"`) and the diagram of what
-  the node stands for on that level. A viewer shows the node itself by
-  default and may show one of its levels in its place, in the same box.
-  Outputs may add levels of their own to a node, such as other views of a
-  data structure. `level` names the node's own level among them; without
-  it, the first of its layers (or `"abstraction"`).
+  `representer: true` marks a node that represents code (such as a Spring
+  bean, see the specification's "Representation and views"): it shows its
+  state and a box per behaviour, not the code it stands for.
   """
 
   @enforce_keys [:id, :kind, :name]
@@ -81,8 +76,7 @@ defmodule SdmUml.Node do
     layers: [],
     port: nil,
     row: nil,
-    levels: [],
-    level: nil,
+    representer: false,
     packed: false,
     wide: false,
     sections: [],
@@ -109,8 +103,7 @@ defmodule SdmUml.Node do
           layers: [String.t()],
           port: interface_kind() | nil,
           row: row() | nil,
-          levels: [level()],
-          level: String.t() | nil,
+          representer: boolean(),
           packed: boolean(),
           wide: boolean(),
           sections: [section()],
@@ -121,9 +114,6 @@ defmodule SdmUml.Node do
 
   @typedoc "A named compartment: its title and its members."
   @type section :: {String.t(), [SdmUml.Member.t()]}
-
-  @typedoc "A lower level of abstraction of a node: its name and its diagram."
-  @type level :: %{name: String.t(), children: [t()], edges: [SdmUml.Edge.t()]}
 
   @type interface_kind :: :provided | :required
 

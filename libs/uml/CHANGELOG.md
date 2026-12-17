@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmUml.Node` marks a node that represents code (a bean) with
+  `representer: true` instead of carrying the represented code as
+  `levels`; the layout draws such a node without the code it stands for.
 - The package **Events** holds only the events inside an artifact that
   nothing publishes or listens to; the others show as lines between
   their publishers and listeners and as contracts of their beans.
@@ -143,6 +146,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to a class implementing `Handler<String>`), the method it calls and the
   methods that override that one. A dispatched call through a generic
   interface no longer ends at the synthetic bridge.
+
+### Removed
+
+- `SdmUml.Node` fields `levels` and `level`, `SdmUml.Layout.Box` fields
+  `levels` and `level`, and the `:levels` line style: outputs no longer
+  draw several levels in one box.
 
 ### Changed
 
