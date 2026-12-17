@@ -165,6 +165,120 @@ defmodule SdmCore.QueryTest do
            ]
   end
 
+  # A file contract (namespace unknown) with the file name patterns of its
+  # folder.
+  defp file_contract(type, concept, folder, patterns, source) do
+    Element.new(type, source, SdmSpec.Contract.key("file", nil, folder),
+      name: folder,
+      attributes: %{
+        "contract" => SdmSpec.Contract.attribute(concept, "file", nil, folder),
+        "file" => %{"path" => folder, "patterns" => patterns}
+      }
+    )
+  end
+
+  # The exporter writes CSV files into a folder; the importer is started by
+  # files arriving in a folder of the same name, mounted elsewhere, and
+  # stores them. It also requests the archive, whose server takes any path
+  # below /files. A log folder that nobody watches ends the chain.
+  defp file_services do
+    export = el("method", "exp.Export#run()V", name: "run()")
+    written = file_contract("dataset", "data", "/out/orders/", ["{}.csv"], "app")
+    log = file_contract("dataset", "data", "/var/log/exp/", [], "app")
+    arrived = file_contract("trigger", "trigger", "/in/orders/", ["{}.csv"], "imp")
+    import = Element.new("method", "imp", "imp.Import#on()V", name: "on()")
+    table = contract("dataset", "data", "sql", "orders", source: "imp")
+    requested = contract("operation", "call", "http", "GET /files/{}/{}", source: "imp")
+    served = contract("operation", "call", "http", "GET /files/**", source: "arc")
+    archive = Element.new("method", "arc", "arc.Files#get()V", name: "get()")
+
+    elements = [export, written, log, arrived, import, table, requested, served, archive]
+
+    links =
+      [
+        Link.new("writes", export.id, written.id),
+        Link.new("writes", export.id, log.id),
+        Link.new("handles", import.id, arrived.id),
+        Link.new("writes", import.id, table.id),
+        Link.new("requests", import.id, requested.id),
+        Link.new("exposes", archive.id, served.id)
+      ] ++ SdmCore.Matches.links(elements)
+
+    {elements, links}
+  end
+
+  test "matches join contracts whose patterns overlap, by pattern or by suffix" do
+    {elements, links} = file_services()
+    key = Map.new(elements, &{&1.id, &1.key})
+
+    matches =
+      for l <- links, l.type == "matches", do: {key[l.from], key[l.to], l.attributes}
+
+    assert Enum.sort(matches) ==
+             Enum.sort([
+               ordered(elements, "file - /out/orders/", "file - /in/orders/", %{
+                 "heuristic" => true,
+                 "basis" => "suffix"
+               }),
+               ordered(elements, "http ns GET /files/{}/{}", "http ns GET /files/**", %{
+                 "heuristic" => true,
+                 "basis" => "pattern"
+               })
+             ])
+
+    for l <- links, l.type == "matches", do: assert(l.from < l.to)
+  end
+
+  defp ordered(elements, a, b, attributes) do
+    [x, y] = Enum.map([a, b], fn k -> Enum.find(elements, &(&1.key == k)) end)
+    if x.id < y.id, do: {x.key, y.key, attributes}, else: {y.key, x.key, attributes}
+  end
+
+  property "matches do not depend on the order of the elements" do
+    {elements, _} = file_services()
+    expected = SdmCore.Matches.links(elements)
+
+    check all(e <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1)) do
+      assert SdmCore.Matches.links(e) == expected
+    end
+  end
+
+  test "chain goes from written data to the code that a matching trigger starts" do
+    {elements, links} = file_services()
+    {:ok, _, page} = Query.chain(elements, links, "exp.Export#run()V", [])
+
+    assert steps(page) == [
+             {1, "writes", "file - /out/orders/", false, false},
+             {2, "handles", "imp.Import#on()V", false, false},
+             {3, "requests", "http ns GET /files/{}/{}", false, false},
+             {4, "exposes", "arc.Files#get()V", false, false},
+             {3, "writes", "sql ns orders", false, true},
+             {1, "writes", "file - /var/log/exp/", false, true}
+           ]
+
+    index = Index.new(elements, links)
+    {:ok, _, from_index} = Query.chain(index, [], "exp.Export#run()V", [])
+    assert from_index == page
+  end
+
+  test "the chain with abstractions also goes on from written data to its trigger" do
+    {elements, links} = file_services()
+    owner = fn _ -> nil end
+    {:ok, _, page} = Query.chain(elements, links, "exp.Export#run()V", abstract: owner)
+
+    assert Enum.map(page.items, &{&1.depth, &1.link.type, &1.element.key, &1.end}) == [
+             {1, "writes", "file - /out/orders/", nil},
+             {2, "handles", "imp.Import#on()V", nil},
+             {3, "requests", "http ns GET /files/{}/{}", nil},
+             {4, "exposes", "arc.Files#get()V", nil},
+             {3, "writes", "sql ns orders", "data"},
+             {1, "writes", "file - /var/log/exp/", "data"}
+           ]
+
+    index = Index.new(elements, links)
+    assert {:ok, _, ^page} = Query.chain(index, [], "exp.Export#run()V", abstract: owner)
+  end
+
   # A call marked dispatch to an abstract method, implemented twice, and
   # overridden once more further down.
   defp dispatching do

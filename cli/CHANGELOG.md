@@ -105,6 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query chain` and `diagram sequence` go on through `matches` links and
+  from written data to the code that a matching `trigger` starts.
+
 - `sdm` is built as a Mix release instead of an escript
   (`MIX_ENV=prod mix release`, then `_build/prod/rel/sdm/bin/sdm`). The
   release brings its own Erlang runtime; `bin/sdm` is the command line tool

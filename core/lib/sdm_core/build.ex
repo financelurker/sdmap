@@ -32,6 +32,9 @@ defmodule SdmCore.Build do
      and left out; the build goes on. Analyzers that require it are
      skipped.
 
+     Then the contracts whose address patterns overlap are joined by
+     `matches` links (`SdmCore.Matches`).
+
      Steps 2 and 3 are skipped if the map cache (`SdmCore.MapCache`) has
      their result for the same snapshot, configuration and code; otherwise
      their result is put into the cache. Either way the map is the same.
@@ -55,6 +58,7 @@ defmodule SdmCore.Build do
     Config,
     Infer,
     MapCache,
+    Matches,
     OutputCache,
     Plugins,
     QueryStore,
@@ -395,7 +399,12 @@ defmodule SdmCore.Build do
         %{type: type, version: version(Map.fetch!(plugins.analyzers, type)), status: status}
       end
 
-    {elements, sorted_links(state), analyzers, state.diagnostics}
+    links =
+      (sorted_links(state) ++ Matches.links(elements))
+      |> Enum.uniq_by(&Link.sort_key/1)
+      |> Enum.sort_by(&Link.sort_key/1)
+
+    {elements, links, analyzers, state.diagnostics}
   end
 
   # Runs, one at a time, the first candidate by type whose requirements have
