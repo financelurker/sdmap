@@ -33,6 +33,21 @@ defmodule SdmFilesTest do
            ]
   end
 
+  test "a trigger is the trigger contract of the same address" do
+    artifact = SdmSdk.Element.new("artifact", "app", "artifact")
+    t = SdmFiles.trigger(artifact, "/in/orders/", ["*.csv"], [])
+    d = SdmFiles.dataset(artifact, "/in/orders/", ["{}.csv"], [])
+
+    assert t.type == "trigger"
+    assert t.key == d.key
+    assert t.id != d.id
+
+    assert t.attributes["contract"] ==
+             SdmSpec.Contract.attribute("trigger", "file", nil, "/in/orders/")
+
+    assert t.attributes["file"] == %{"path" => "/in/orders/", "patterns" => ["*.csv"]}
+  end
+
   test "a relative name is read in the package first, then anywhere" do
     files = %{"org/sdm/a/x.json" => "a", "org/sdm/b/x.json" => "b", "x.json" => "root"}
     assert SdmFiles.resources(files, "x.json", "org/sdm/a") == {:ok, ["a"]}

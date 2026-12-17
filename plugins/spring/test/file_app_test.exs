@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.ResourcesTest do
+defmodule SdmSpring.FileAppTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
@@ -70,6 +70,61 @@ defmodule SdmSpring.ResourcesTest do
     refute Enum.any?(u, fn {method, _, _} ->
              method in ["Catalog#defaults", "Catalog#banner", "CatalogExport#export"]
            end)
+  end
+
+  # Each handles link to a file trigger as {method name, folder}.
+  defp starts(c) do
+    names = Map.new(file_app_elements() ++ c.elements, &{&1.id, &1})
+
+    for l <- c.links,
+        l.type == "handles",
+        names[l.to].attributes["contract"]["technology"] == "file",
+        into: MapSet.new() do
+      key = names[l.from].key
+      class = key |> String.split("#") |> hd() |> String.split(".") |> List.last()
+      method = key |> String.split("#") |> List.last() |> String.split("(") |> hd()
+      {class <> "#" <> method, names[l.to].name}
+    end
+  end
+
+  test "a file inbound adapter is a file trigger with the patterns it polls for", %{c: c} do
+    triggers =
+      for e <- c.elements,
+          e.type == "trigger",
+          e.attributes["contract"]["technology"] == "file",
+          into: %{},
+          do: {e.name, e.attributes["file"]}
+
+    assert triggers == %{
+             "/exchange/invoices/" => %{"path" => "/exchange/invoices/", "patterns" => ["*.xml"]},
+             "/exchange/receipts/" => %{"path" => "/exchange/receipts/", "patterns" => ["*.json"]},
+             "/exchange/refunds/" => %{"path" => "/exchange/refunds/", "patterns" => ["*.csv"]}
+           }
+
+    receipts = Enum.find(c.elements, &(&1.name == "/exchange/receipts/" and &1.type == "trigger"))
+    assert [%{"key" => "exchange.receipts"}] = receipts.attributes["resolved_from"]
+
+    assert receipts.attributes["contract"] ==
+             SdmSpec.Contract.attribute("trigger", "file", nil, "/exchange/receipts/")
+  end
+
+  test "the adapter starts the code of its channel or the handler of its flow", %{c: c} do
+    assert starts(c) ==
+             MapSet.new([
+               # Java DSL: the method reference passed to handle, not the
+               # lambda that configures the endpoint.
+               {"InvoiceProcessor#process", "/exchange/invoices/"},
+               # @InboundChannelAdapter("receipts") → @ServiceActivator.
+               {"ReceiptHandler#receipt", "/exchange/receipts/"},
+               # XML adapter with channel refunds → @ServiceActivator.
+               {"ReceiptHandler#refund", "/exchange/refunds/"}
+             ])
+
+    assert Enum.all?(
+             c.links,
+             &(&1.type != "handles" or &1.attributes == %{} or
+                 &1.attributes == %{"heuristic" => true})
+           )
   end
 
   defp canonical(c) do

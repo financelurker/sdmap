@@ -46,6 +46,11 @@ defmodule SdmJavaIo.Apis do
       (write); `copy` (reads its source, writes a `File` target), `move`
       (write both).
 
+  Files arriving (`:trigger`, the folder):
+
+    * `Path.register` of a `WatchService`, with
+      `StandardWatchEventKinds.ENTRY_CREATE` or `ENTRY_MODIFY`.
+
   Resources in the classpath (`{:classpath, :class}` for a name relative
   to the package of a class unless it starts with `/`,
   `{:classpath, :loader}` for a name from the root):
@@ -69,7 +74,7 @@ defmodule SdmJavaIo.Apis do
   @type form :: :path | {:folder, non_neg_integer() | nil} | {:classpath, :class | :loader}
 
   @typedoc "One use of a path by a call."
-  @type use :: %{where: where(), access: :read | :write, form: form()}
+  @type use :: %{where: where(), access: :read | :write | :trigger, form: form()}
 
   @paths ~w(java.lang.String java.io.File java.nio.file.Path)
   @files_only ~w(java.io.File java.nio.file.Path)
@@ -125,6 +130,7 @@ defmodule SdmJavaIo.Apis do
         ) ++
         for(name <- @utils_read ++ @utils_write ++ @utils_other, do: {@file_utils, name}) ++
         for(name <- @guava_read ++ @guava_write ++ ~w(write copy move), do: {@guava, name}) ++
+        [{"java.nio.file.Path", "register"}] ++
         for(name <- @class_resources, do: {"java.lang.Class", name}) ++
         for(name <- @loader_resources, do: {"java.lang.ClassLoader", name})
     )
@@ -154,6 +160,15 @@ defmodule SdmJavaIo.Apis do
       %{where: :receiver} -> true
     end)
     |> Enum.map(&Map.delete(&1, :types))
+  end
+
+  # A folder watched for files that are created or changed.
+  defp raw("java.nio.file.Path", "register", _types, info) do
+    kinds = for {"java.nio.file.StandardWatchEventKinds", kind, _} <- info.fields, do: kind
+
+    if Enum.any?(kinds, &(&1 in ~w(ENTRY_CREATE ENTRY_MODIFY))),
+      do: [use(:receiver, :trigger, {:folder, nil})],
+      else: []
   end
 
   defp raw("java.lang.Class", name, _types, _info) when name in @class_resources,

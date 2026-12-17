@@ -40,6 +40,7 @@ read.
 |---|---|
 | `dataset` (technology `file`, namespace `null`) | The canonical path: a file with a fixed name, such as `/var/reports/daily.txt`; for a varying file name, its folder, such as `/out/orders/`, with the file names in `file.patterns` (`{}.csv`); for a listed folder, the folder with the glob of `newDirectoryStream`. `resolved_from` names the configuration values a path was resolved from |
 | `reads`, `writes` | The calling method → the dataset, `heuristic: true`, with the source `lines` of the calls. A dataset that the `spring` analyzer already found (through Spring's `Resource`) is linked to, not added again |
+| `trigger` (technology `file`), `handles` | A folder that a method registers with a `WatchService` for `ENTRY_CREATE` or `ENTRY_MODIFY`, or that a scheduled method (`@Scheduled`, found by the `spring` analyzer) lists: files arriving there start the method, `heuristic: true` |
 | `reads_resource` | The calling method → each `resource_file` of the artifact (found by the `spring` analyzer) that a classpath name reads, `heuristic: true`, with the `lines`. A relative name is looked up in the package of the calling class first, then in any package; a name may hold wildcards |
 | Warning `unresolved_file_path` | A path without any segment free of wildcards, such as one only passed in from outside |
 

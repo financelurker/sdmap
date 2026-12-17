@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmFiles.trigger/4`: the `trigger` element of files arriving at a
+  folder, with the same address and attributes as a dataset.
+
 - `SdmFiles`: locations (`file:`, `classpath:`, `classpath*:`), file
   contracts and their `dataset` elements, and the resource files a
   classpath name reads, shared by the `java_io` and `spring` analyzers.

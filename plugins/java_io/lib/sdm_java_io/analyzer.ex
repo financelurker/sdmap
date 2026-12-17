@@ -49,6 +49,14 @@ defmodule SdmJavaIo.Analyzer do
   left out. A dataset that an earlier analyzer (`spring`) already added
   is linked to, not added again.
 
+  Files arriving in a folder start code: a method that registers a folder
+  with a `WatchService` for `ENTRY_CREATE` or `ENTRY_MODIFY`, and a method
+  that a schedule starts (the `spring` analyzer's `handles` link to a
+  `schedule` trigger) and that lists a folder, `handles` a `trigger` of
+  the technology `file` for that folder, with `heuristic: true`. Its
+  address is the folder, as for a dataset, so that a file one system
+  writes there continues the chain to the code it starts.
+
   Besides `@Value`, a field or getter (or a record's accessor) of a
   `@ConfigurationProperties` class stands for its key, such as
   `${app.export-dir}` for `getExportDir()` under the prefix `app`.
@@ -151,6 +159,7 @@ defmodule SdmJavaIo.Analyzer do
         values: Values.read(config_files(bytes, entries, prefix)),
         classes: own_classes(input.elements, artifact),
         resources: SdmFiles.resource_files(input.elements, artifact),
+        scheduled: scheduled(input, by_id),
         known: MapSet.new(input.elements, & &1.id)
       }
 
@@ -186,6 +195,16 @@ defmodule SdmJavaIo.Analyzer do
     Map.new(classes, fn {id, c} ->
       {c.key, %{class: c, methods: Map.new(Map.get(methods, id, []), &{&1.key, &1})}}
     end)
+  end
+
+  # The methods that a schedule starts (the `spring` analyzer's `handles`
+  # links to `schedule` triggers).
+  defp scheduled(input, by_id) do
+    for l <- input.links,
+        l.type == "handles",
+        match?(%{attributes: %{"contract" => %{"technology" => "schedule"}}}, by_id[l.to]),
+        into: MapSet.new(),
+        do: l.from
   end
 
   defp classpath_root(artifact) do
@@ -231,13 +250,22 @@ defmodule SdmJavaIo.Analyzer do
         value = value_of(site, use.where),
         value != nil,
         traced <- Addresses.trace(method, value, &callers(archive, &1, &2)),
+        access <- accesses(archive, method, use),
         do: %{
           method: method,
           line: call_line(method, site),
-          access: use.access,
+          access: access,
           paths: paths(archive, key, traced, use.form, site)
         }
   end
+
+  # A folder that a scheduled method lists is also where files arrive that
+  # start it.
+  defp accesses(archive, method, %{access: :read, form: {:folder, _}}) do
+    if MapSet.member?(archive.scheduled, method.id), do: [:read, :trigger], else: [:read]
+  end
+
+  defp accesses(_archive, _method, use), do: [use.access]
 
   # The static fields loaded for each call of a target, by call and
   # occurrence.
@@ -468,6 +496,19 @@ defmodule SdmJavaIo.Analyzer do
         Link.new("reads_resource", method_id, id, link_attributes(rs))
       end)
 
+    {triggered, resolved} = Enum.split_with(resolved, &(&1.access == :trigger))
+
+    triggers =
+      triggered
+      |> Enum.group_by(& &1.address)
+      |> Enum.sort()
+      |> Enum.map(fn {address, group} -> trigger(archive.artifact, address, group) end)
+
+    handles =
+      for {element, group} <- triggers,
+          method_id <- group |> Enum.map(& &1.method.id) |> Enum.uniq() |> Enum.sort(),
+          do: Link.new("handles", method_id, element.id, %{"heuristic" => true})
+
     datasets =
       resolved
       |> Enum.group_by(& &1.address)
@@ -481,8 +522,9 @@ defmodule SdmJavaIo.Analyzer do
           do: Link.new(link_type(access), method_id, element.id, link_attributes(rs))
 
     %{
-      elements: for({e, _} <- datasets, not MapSet.member?(archive.known, e.id), do: e),
-      links: links ++ resource_links,
+      elements:
+        for({e, _} <- datasets ++ triggers, not MapSet.member?(archive.known, e.id), do: e),
+      links: links ++ resource_links ++ handles,
       diagnostics: warnings(unresolved, loc)
     }
   end
@@ -496,6 +538,12 @@ defmodule SdmJavaIo.Analyzer do
     patterns = Enum.flat_map(group, & &1.patterns)
     sources = Enum.flat_map(group, & &1.sources)
     {SdmFiles.dataset(artifact, address, patterns, sources), group}
+  end
+
+  defp trigger(artifact, address, group) do
+    patterns = Enum.flat_map(group, & &1.patterns)
+    sources = Enum.flat_map(group, & &1.sources)
+    {SdmFiles.trigger(artifact, address, patterns, sources), group}
   end
 
   defp warnings(unresolved, loc) do

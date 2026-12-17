@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Files arriving as triggers: a folder registered with a `WatchService`
+  for `ENTRY_CREATE` or `ENTRY_MODIFY`, and a folder that a scheduled
+  method (with the `spring` analyzer's schedule trigger) lists, are
+  `trigger` contracts of the technology `file`, with heuristic `handles`
+  links from the method.
+
 - Resources in the classpath: `Class.getResource`, `getResourceAsStream`
   and `ClassLoader.getResource`, `getResourceAsStream`, `getResources`
   (and `getSystemResource*`), and paths with the prefix `classpath:`, link
