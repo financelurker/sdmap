@@ -17,8 +17,8 @@ defmodule SdmUml.Build do
       each a diagram of its classes (fields as attributes, methods as
       operations) and the packages below it; a path that holds nothing but
       one path below it is merged with it (`com.example.utils`)
-    * **Database**: the `dataset` elements, as tables with their columns, in
-      a package per schema file if there are several,
+    * **Database**: the `dataset` elements that are not files, as tables
+      with their columns, in a package per schema file if there are several,
       a required interface of the component
     * **Configuration**: a «properties» class with the keys as attributes
       (with the profiles that define them, those that require them from the
@@ -28,9 +28,21 @@ defmodule SdmUml.Build do
       provides (environment variables, files, system properties; not
       command-line arguments) as attributes of an «interface», the
       component's required interface to its environment
-    * **Templates**, **Files**: packages per folder with «artifact» nodes,
+    * **Templates**, **Resources**: packages per folder with «artifact»
+      nodes (templates and the resource files bundled with the artifact),
       merged like Java packages (`src/main/resources`)
-    * **Jobs**: a «scheduled» class with the triggers as operations
+    * **Jobs**: a «scheduled» class with the triggers that are not file
+      triggers as operations
+    * **Files**: the files and folders (`dataset` elements of the
+      technology `file`) the artifact reads or writes, as members of an
+      «interface» in the compartments `read`, `write` and `read/write`
+      (and `unused` for those it uses neither way), each by its path and
+      the patterns of the files in a folder; a required interface of the
+      component, like the Database
+    * **File triggers**: the folders whose arriving files start the
+      artifact (`trigger` elements of the technology `file`), as members
+      of an «interface»; a provided interface of the component, like the
+      Listened events
     * **gRPC messages** (and other data types, a package per technology):
       the `data_type` elements as classes, with their kind (`message`,
       `enum`) as stereotype and their fields or values as attributes,
@@ -154,10 +166,11 @@ defmodule SdmUml.Build do
     # Operations the map serves, as opposed to those it only requests.
     served = for l <- links, l.type == "exposes", into: MapSet.new(), do: l.to
 
-    # How the map uses each channel: publishes to it, listens on it, or both.
+    # How the map uses each channel: publishes to it, listens on it, or
+    # both; and each file: reads it, writes it, or both.
     directions =
       links
-      |> Enum.filter(&(&1.type in ["publishes", "listens"]))
+      |> Enum.filter(&(&1.type in ["publishes", "listens", "reads", "writes"]))
       |> Enum.group_by(& &1.to, & &1.type)
       |> Map.new(fn {id, types} -> {id, types |> Enum.uniq() |> Enum.sort()} end)
 
@@ -189,6 +202,8 @@ defmodule SdmUml.Build do
     {java_api, operations} = Enum.split_with(of.("operation"), &java?/1)
     api = Enum.filter(operations, &MapSet.member?(served, &1.id))
     api_ids = MapSet.new(api ++ java_api, & &1.id)
+    {files, datasets} = Enum.split_with(of.("dataset"), &file?/1)
+    {file_triggers, triggers} = Enum.split_with(of.("trigger"), &file?/1)
 
     groups =
       apis(base, api) ++
@@ -196,19 +211,21 @@ defmodule SdmUml.Build do
         data_types(base, of.("data_type")) ++
         [
           code(base, of.("package"), children),
-          database(base, of.("dataset")),
+          database(base, datasets),
           configuration(base, of.("config_property")),
           environment(base, of.("config_source")),
           folders(base <> "/templates", "Templates", of.("template"), "templates/", :template),
-          jobs(base, of.("trigger")),
-          folders(base <> "/files", "Files", of.("resource_file"), "", :file),
+          jobs(base, triggers),
+          folders(base <> "/resources", "Resources", of.("resource_file"), "", :file),
           libraries(base, of.("library")),
           events(base, of.("channel"), artifact),
           other(
             base,
             Enum.reject(kids, &(&1.type in known_types() or MapSet.member?(api_ids, &1.id)))
           )
-        ] ++ events_apis(base, of.("channel"), artifact, directions)
+        ] ++
+        events_apis(base, of.("channel"), artifact, directions) ++
+        files_apis(base, files, file_triggers, directions)
 
     %Node{
       id: artifact.id,
@@ -236,6 +253,8 @@ defmodule SdmUml.Build do
   end
 
   defp java?(e), do: get_in(e.attributes, ["contract", "technology"]) == "java"
+
+  defp file?(e), do: get_in(e.attributes, ["contract", "technology"]) == "file"
 
   defp known_types,
     do:
@@ -530,9 +549,13 @@ defmodule SdmUml.Build do
   defp contract_name(c), do: c.name
 
   # A contract's name with its technology as a stereotype where the short
-  # name leaves it out: «kafka» orders.
+  # name leaves it out: «kafka» orders, «file» /exchange/invoices/ *.xml.
   defp contract_label(%{type: type} = c) when type in ["channel", "config_source"],
     do: "«" <> String.replace(event_technology(c), "_", " ") <> "» " <> contract_name(c)
+
+  defp contract_label(%{type: "trigger"} = c) do
+    if file?(c), do: "«file» " <> file_member(c).name, else: contract_name(c)
+  end
 
   defp contract_label(c), do: contract_name(c)
 
@@ -1350,6 +1373,77 @@ defmodule SdmUml.Build do
       _ ->
         String.replace_prefix(c.name, technology <> " ", "")
     end
+  end
+
+  ## Files
+
+  # The files and folders the artifact uses, as two interfaces of the
+  # component: the required "Files" with
+  # what it reads or writes, in a compartment per way it uses them, and the
+  # provided "File triggers" with the folders whose arriving files start
+  # it. This follows the Database and the Events API: what the component
+  # needs is a socket, what starts it a ball.
+  defp files_apis(base, files, triggers, directions) do
+    entries =
+      for f <- Enum.sort_by(files, &{&1.key, &1.id}),
+          do:
+            {file_member(f),
+             Enum.filter(Map.get(directions, f.id, []), &(&1 in ["reads", "writes"]))}
+
+    section = fn uses -> for {m, ^uses} <- entries, do: m end
+
+    sections =
+      Enum.reject(
+        [
+          {"read", section.(["reads"])},
+          {"write", section.(["writes"])},
+          {"read/write", section.(["reads", "writes"])},
+          {"unused", section.([])}
+        ],
+        &(elem(&1, 1) == [])
+      )
+
+    Enum.reject(
+      [
+        files_api(base <> "/api/files", "Files", :required, files, sections: sections),
+        files_api(base <> "/api/files/triggers", "File triggers", :provided, triggers,
+          attributes: Enum.map(Enum.sort_by(triggers, &{&1.key, &1.id}), &file_member/1)
+        )
+      ],
+      &is_nil/1
+    )
+  end
+
+  defp files_api(_id, _name, _port, [], _members), do: nil
+
+  defp files_api(id, name, port, elements, members) do
+    struct!(
+      %Node{
+        id: id,
+        kind: :interface,
+        name: name,
+        stereotypes: ["interface"],
+        port: port,
+        wide: true,
+        layers: layers_of(elements)
+      },
+      members
+    )
+  end
+
+  # A file or folder by its path, with the patterns of the files in a
+  # folder: `/exchange/invoices/ *.xml`, `/in/orders/ *.csv, {}.csv`; «folder» or «file» as stereotype.
+  defp file_member(e) do
+    file = Map.get(e.attributes, "file", %{})
+    path = file["path"] || get_in(e.attributes, ["contract", "address"]) || e.name
+    patterns = List.wrap(file["patterns"])
+
+    %Member{
+      element: e.id,
+      name:
+        Enum.join([path | if(patterns == [], do: [], else: [Enum.join(patterns, ", ")])], " "),
+      stereotypes: [if(String.ends_with?(path, "/"), do: "folder", else: "file")]
+    }
   end
 
   ## Jobs

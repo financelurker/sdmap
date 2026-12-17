@@ -12,7 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Files and folders as interfaces of a component: the files and folders
+  (datasets of the technology `file`) the artifact reads or writes are
+  the required interface **Files**, in the compartments `read`, `write`,
+  `read/write` and `unused`, each by its path and the patterns of the
+  files in a folder (`/exchange/invoices/ {}.xml`); the folders whose
+  arriving files start the artifact (triggers of the technology `file`)
+  are the provided interface **File triggers**. A bean names a file
+  trigger it handles `«file» /exchange/invoices/ *.xml`.
+
 ### Changed
+
+- The package of the resource files bundled with an artifact is called
+  **Resources** (was **Files**). The **Database** no longer lists files
+  and the **Jobs** no longer list file triggers; they are in the new
+  interfaces **Files** and **File triggers**.
 
 - The spacing of a component diagram grows with its parts: once the
   parts are mostly over ten gaps long, the margin, the gaps between

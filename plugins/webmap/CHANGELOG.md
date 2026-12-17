@@ -12,7 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The tile view has an area **Files** with the files, folders and file
+  triggers of an artifact.
+
 ### Changed
+
+- The tile view's area of resource files is called **Resources** (was
+  **Files**); files and file triggers are no longer in the areas
+  **Database** and **Jobs**.
 
 - The ports of a large component grow with it: their labels are drawn
   at the port's `scale`, so they stay readable when the component is

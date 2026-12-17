@@ -7,7 +7,8 @@ defmodule SdmWebmap.Data do
 
   The containment tree of the map becomes the zoom levels. Directly below
   each root element (an artifact), the children are grouped into areas:
-  the outer surface (API, configuration, database, templates, jobs, files),
+  the outer surface (API, configuration, database, templates, jobs, files,
+  resources),
   the bundled libraries, and the code. Areas are drawn like elements, but
   are not elements of the map. Components (such as Spring beans) are left
   out, since the classes they represent are shown in the code.
@@ -30,7 +31,8 @@ defmodule SdmWebmap.Data do
     {"database", "Database", ["dataset", "db_routine"]},
     {"templates", "Templates", ["template"]},
     {"jobs", "Jobs", ["trigger"]},
-    {"files", "Files", ["resource_file"]},
+    {"files", "Files", ["dataset", "trigger"]},
+    {"resources", "Resources", ["resource_file"]},
     {"libraries", "Libraries", ["library"]},
     {"code", "Code", ["package", "class", "method"]}
   ]
@@ -166,6 +168,13 @@ defmodule SdmWebmap.Data do
   defp in_area?(%{type: "operation"} = e, _key, types, served),
     do: "operation" in types and MapSet.member?(served, e.id) and not java?(e)
 
+  # Files and folders (the technology `file`) are in the area Files, not
+  # in the Database or the Jobs.
+  defp in_area?(e, "files", types, _served), do: e.type in types and file?(e)
+
+  defp in_area?(e, key, types, _served) when key in ["database", "jobs"],
+    do: e.type in types and not file?(e)
+
   defp in_area?(e, _key, types, _served), do: e.type in types
 
   defp in_any_area?(e, served),
@@ -174,6 +183,8 @@ defmodule SdmWebmap.Data do
   defp technology(e), do: get_in(e.attributes, ["contract", "technology"])
 
   defp java?(e), do: e.type == "operation" and technology(e) == "java"
+
+  defp file?(e), do: technology(e) == "file"
 
   # Pre-order, so that parents come before their children.
   defp flatten(tree, parent, depth) do

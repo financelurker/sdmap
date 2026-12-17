@@ -21,7 +21,7 @@ flowchart TB
     n10["owners"]
   end
   n5["«scheduled»<br/>Jobs"]
-  subgraph n6["Files"]
+  subgraph n6["Resources"]
     n11["static/css"]
     n12["«file»<br/>application.properties"]
     n13["«file»<br/>schema.sql"]
@@ -267,9 +267,9 @@ classDiagram
   }
 ```
 
-## code › sample-app 0.1.0 › Files
+## code › sample-app 0.1.0 › Resources
 
-[files-26027c668033.mmd](diagrams/code/files-26027c668033.mmd)
+[resources-00750e0596fa.mmd](diagrams/code/resources-00750e0596fa.mmd)
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
@@ -281,9 +281,9 @@ flowchart TB
   n2["«file»<br/>schema.sql"]
 ```
 
-## code › sample-app 0.1.0 › Files › static/css
+## code › sample-app 0.1.0 › Resources › static/css
 
-[static-css-8c32a33da31f.mmd](diagrams/code/static-css-8c32a33da31f.mmd)
+[static-css-b7603352e342.mmd](diagrams/code/static-css-b7603352e342.mmd)
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
@@ -337,7 +337,7 @@ flowchart TB
     n22["owners"]
   end
   n10["«scheduled»<br/>Jobs"]
-  subgraph n11["Files"]
+  subgraph n11["Resources"]
     n23["static/css"]
     n24["«file»<br/>application.properties"]
     n25["«file»<br/>schema.sql"]
@@ -554,9 +554,9 @@ classDiagram
   }
 ```
 
-## spring › sample-app 0.1.0 › Files
+## spring › sample-app 0.1.0 › Resources
 
-[files-ffdee390e9d0.mmd](diagrams/spring/files-ffdee390e9d0.mmd)
+[resources-90bacf3108c6.mmd](diagrams/spring/resources-90bacf3108c6.mmd)
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
@@ -568,9 +568,9 @@ flowchart TB
   n2["«file»<br/>schema.sql"]
 ```
 
-## spring › sample-app 0.1.0 › Files › static/css
+## spring › sample-app 0.1.0 › Resources › static/css
 
-[static-css-6d21cfcd09ef.mmd](diagrams/spring/static-css-6d21cfcd09ef.mmd)
+[static-css-67109e6d67a0.mmd](diagrams/spring/static-css-67109e6d67a0.mmd)
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.

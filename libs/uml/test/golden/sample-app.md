@@ -24,7 +24,7 @@ flowchart TB
     n10["owners"]
   end
   n5["«scheduled»<br/>Jobs"]
-  subgraph n6["Files"]
+  subgraph n6["Resources"]
     n11["static/css"]
     n12["«file»<br/>application.properties"]
     n13["«file»<br/>schema.sql"]
@@ -246,7 +246,7 @@ classDiagram
   }
 ```
 
-## sample-app 0.1.0 / Files
+## sample-app 0.1.0 / Resources
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
@@ -258,7 +258,7 @@ flowchart TB
   n2["«file»<br/>schema.sql"]
 ```
 
-## sample-app 0.1.0 / Files / static/css
+## sample-app 0.1.0 / Resources / static/css
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
