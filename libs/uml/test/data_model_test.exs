@@ -67,7 +67,10 @@ defmodule SdmUml.DataModelTest do
         ]
       }),
       Link.new("maps", "class a.Customer", "dataset customers", %{
-        "fields" => [%{"field" => "id", "column" => "id"}, %{"field" => "name", "column" => "name"}]
+        "fields" => [
+          %{"field" => "id", "column" => "id"},
+          %{"field" => "name", "column" => "name"}
+        ]
       }),
       Link.new("derives", "class a.OrderSummary", "class a.Order", %{
         "fields" => [%{"field" => "number", "path" => "number"}],
