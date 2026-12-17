@@ -20,6 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Addresses` follows Spring's resources: `new
+  ClassPathResource(path)` is `classpath:` and the path, `new
+  FileSystemResource`, `PathResource` and `FileUrlResource` are `file:`
+  and the path, `new UrlResource(url)` and `ResourceLoader.getResource`
+  and `ResourceUtils.getFile` / `getURL` keep the location as written;
+  `getFile`, `getURL` and `getURI` keep the value.
+- `SdmJavaArchive.Addresses`: a call without arguments that returns a
+  text, path, URI, URL or Spring resource, outside the Java platform, is
+  the part `{:property, member}`, named without `get` (`getExportDir()`
+  is `exportDir`). `render/2` writes it like a field, and adjacent parts
+  that are not known give one `{}`.
+
 - `SdmJavaArchive.Addresses` follows Apache Commons IO's
   `FileUtils.getFile` (parts joined with `/`, with or without a parent
   `File`).

@@ -430,6 +430,50 @@ defmodule SdmCliTest do
     assert diagrams.() == from_index
   end
 
+  @files Path.expand("../../plugins/jar/test/fixtures/file-app/file-app.jar", __DIR__)
+
+  test "spring and java_io find files and resources together, each dataset once", %{
+    tmp_dir: dir
+  } do
+    File.cp!(@files, Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config = Path.join(dir, "sdm.json")
+    File.write!(config, JSON.encode!(project_config("Files", [source], [%{"type" => "jar"}])))
+    assert {0, _, _} = run(["run", "--config", config])
+
+    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    status = Map.new(map["analyzers"], &{&1["type"], &1["status"]})
+    assert status["spring"] == "ran"
+    assert status["java_io"] == "ran"
+
+    by_id = Map.new(map["elements"], &{&1["id"], &1})
+
+    found =
+      for l <- map["links"],
+          l["type"] in ["reads", "writes", "reads_resource"],
+          into: MapSet.new() do
+        method = by_id[l["from"]]["key"] |> String.split("(") |> hd()
+        {method, l["type"], by_id[l["to"]]["name"]}
+      end
+
+    catalog = "org.sdm.files.catalog.Catalog#"
+    # Spring's Resource, and the JDK, on the same file.
+    assert {catalog <> "overrides", "reads", "/etc/catalog/overrides.json"} in found
+    assert {catalog <> "localOverrides", "reads", "/etc/catalog/overrides.json"} in found
+    # Resources in the classpath.
+    assert {catalog <> "euroRates", "reads_resource", "rates/eur.csv"} in found
+    assert {catalog <> "banner", "reads_resource", "banner.txt"} in found
+
+    assert Enum.count(map["elements"], &(&1["name"] == "/etc/catalog/overrides.json")) == 1
+  end
+
   @shop Path.expand("../../plugins/jar/test/fixtures/shop-app/shop-app.jar", __DIR__)
 
   test "query similar lists proven structures, then estimated ones", %{tmp_dir: dir} do

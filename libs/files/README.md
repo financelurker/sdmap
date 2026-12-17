@@ -1,0 +1,26 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Files and classpath resources (`sdm_files`)
+
+Turns the files and classpath resources that code reads and writes into
+what the map holds, shared by the Software Documentation Map analyzers
+`java_io` (the JDK, Apache Commons IO, Guava) and `spring` (Spring's
+`Resource`), so that both find the same contract for the same path:
+
+| Function | Does |
+|---|---|
+| `SdmFiles.location/2` | Tells a file (`file:`) from a resource in the classpath (`classpath:`, `classpath*:`) and from other locations (`https:`), and reads a location without a prefix as a file or a classpath resource |
+| `SdmFiles.contract/3` | The contract of a file path, as the specification's technology [`file`](../../spec/docs/technologies/file.md) defines it: a fixed file name is the contract, a varying one stands for its folder with the name as a pattern, a listed folder is the folder |
+| `SdmFiles.dataset/4` | The `dataset` element of such a contract |
+| `SdmFiles.resource_files/2`, `SdmFiles.resources/3` | The `resource_file` elements that a classpath name, which may hold wildcards, reads |
+| `SdmFiles.link_attributes/1` | `heuristic: true` and the source `lines` of a link found in code |
+
+Everything is a pure function of its arguments; nothing is read or
+executed.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

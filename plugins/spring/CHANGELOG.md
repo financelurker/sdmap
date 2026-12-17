@@ -14,6 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring's `Resource` (`SdmSpring.Resources`): methods that read a
+  resource (`getInputStream`, `getContentAsString`,
+  `getContentAsByteArray`, `readableChannel`), write one
+  (`getOutputStream`, `writableChannel`) or read a pattern
+  (`getResources`). The location comes from `new ClassPathResource`,
+  `new FileSystemResource`, `ResourceLoader.getResource`, a `@Value`
+  field, a `@ConfigurationProperties` getter or the callers. `classpath:`
+  (also without a prefix) links with `reads_resource` to the matching
+  `resource_file` elements; `file:` gives a `dataset` of the technology
+  `file` with `reads` or `writes` (`heuristic: true`, `lines`). A
+  resource whose location is not known is left out without a warning.
+- HTTP clients: a field or getter of a `@ConfigurationProperties` class
+  in a URL stands for its key (`SdmSpring.CodeValues`, shared with
+  `SdmSpring.Resources`).
+
 - HTTP clients: a URL that the code assembles keeps its constant parts
   (concatenation, `StringBuilder`, `String.format`, `UriComponentsBuilder`);
   what it computes at run time becomes `{}`, a field stands for its

@@ -32,7 +32,21 @@ defmodule SdmJavaArchive.Addresses do
       and conversions such as `toFile`, `toPath`, `toString`, `toURI`;
     * URIs: `URI.create`, `new URI(text)`, and Spring's
       `UriComponentsBuilder` (`fromUriString`, `fromPath`, `fromHttpUrl`,
-      `path`, `pathSegment`, `build`, `toUriString`).
+      `path`, `pathSegment`, `build`, `toUriString`);
+    * Spring's resources, as their location with the prefix Spring gives
+      it: `new ClassPathResource(path)` is `classpath:` and the path,
+      `new FileSystemResource(path)`, `PathResource` and `FileUrlResource`
+      are `file:` and the path, `new UrlResource(url)` is the URL, and
+      `getResource(location)` of a `ResourceLoader` (an application
+      context, for example) and `ResourceUtils.getFile` / `getURL` are
+      the location as written; `getFile`, `getURL` and `getURI` keep the
+      value;
+    * properties: a call without arguments that returns a text, path,
+      URI, URL or Spring resource, such as a getter or a record's
+      accessor, is the property of the class it is called on
+      (`{:property, member}`), named without `get` (`getDir()` and
+      `dir()` are both `dir`), unless that class belongs to the Java
+      platform (`java.*`, `javax.*`, `jakarta.*` and the like).
 
   A value is a list of parts (`t:part/0`). A part that is a parameter of
   the method can be traced to the callers of the method with `trace/4`, up
@@ -50,11 +64,17 @@ defmodule SdmJavaArchive.Addresses do
 
   @typedoc """
   A part of a value: a `{:text, text}` the code holds as a constant, a
-  `{:field, member}` whose value the code reads, a `{:parameter, index}`
-  (from 0) of the method, or `:unknown`, a value computed at run time.
+  `{:field, member}` whose value the code reads, a `{:property, member}`
+  that a getter or accessor returns (the member names the property and
+  the type it returns), a `{:parameter, index}` (from 0) of the method,
+  or `:unknown`, a value computed at run time.
   """
   @type part ::
-          {:text, String.t()} | {:field, member()} | {:parameter, non_neg_integer()} | :unknown
+          {:text, String.t()}
+          | {:field, member()}
+          | {:property, member()}
+          | {:parameter, non_neg_integer()}
+          | :unknown
 
   @typedoc "A value: its parts in order, adjacent texts joined."
   @type value :: [part()]
@@ -118,9 +138,22 @@ defmodule SdmJavaArchive.Addresses do
   @uri_builder "org.springframework.web.util.UriComponentsBuilder"
   @uri_components "org.springframework.web.util.UriComponents"
   @file_utils "org.apache.commons.io.FileUtils"
-  @objects ["java.io.File", "java.net.URI" | @builders]
+  @class_path_resource "org.springframework.core.io.ClassPathResource"
+  @file_resources ~w(org.springframework.core.io.FileSystemResource
+                     org.springframework.core.io.PathResource
+                     org.springframework.core.io.FileUrlResource)
+  @url_resource "org.springframework.core.io.UrlResource"
+  @resources [@class_path_resource, @url_resource | @file_resources]
+  @resource_utils "org.springframework.util.ResourceUtils"
+  @objects ["java.io.File", "java.net.URI" | @builders ++ @resources]
   @identity ~w(toString toFile toPath toURI toUri toUriString toAbsolutePath normalize
-               getPath getAbsolutePath getAbsoluteFile intern trim strip encode expand)
+               getPath getAbsolutePath getAbsoluteFile intern trim strip encode expand
+               getFile getURL getURI)
+  # Classes of the platform, whose methods are not properties of the code.
+  @platform ~w(java. javax. jakarta. jdk. sun. com.sun.)
+  # What a property can hold, as the return type in a descriptor.
+  @property_types ~w(Ljava/lang/String; Ljava/io/File; Ljava/nio/file/Path; Ljava/net/URI;
+                     Ljava/net/URL; Lorg/springframework/core/io/Resource;)
 
   @doc """
   The calls of `targets` (class and method name) in a method's
@@ -269,6 +302,9 @@ defmodule SdmJavaArchive.Addresses do
     value =
       case {class, texts} do
         {"java.io.File", [parent, child]} -> join_path(parent, child)
+        {@class_path_resource, [text | _]} -> join([{:text, "classpath:"}], text)
+        {class, [text | _]} when class in @file_resources -> join([{:text, "file:"}], text)
+        {@url_resource, [text]} -> text
         {_class, [text]} -> text
         {_class, []} -> []
         _other -> [:unknown]
@@ -339,6 +375,20 @@ defmodule SdmJavaArchive.Addresses do
   defp invoke(state, {"java.nio.file.Path", "resolve", _}, receiver, [arg]),
     do: push(state, {:value, join_path(text_of(state, receiver), text_of(state, arg))})
 
+  # A ResourceLoader's location, as written.
+  defp invoke(
+         state,
+         {_class, "getResource", "(Ljava/lang/String;)Lorg/springframework/core/io/Resource;"},
+         receiver,
+         [arg]
+       )
+       when receiver != nil,
+       do: push(state, {:value, text_of(state, arg)})
+
+  defp invoke(state, {@resource_utils, name, "(Ljava/lang/String;)" <> _}, nil, [arg])
+       when name in ~w(getFile getURL),
+       do: push(state, {:value, text_of(state, arg)})
+
   defp invoke(state, {_class, name, descriptor}, receiver, [])
        when name in @identity and receiver != nil do
     if String.ends_with?(descriptor, ")V"),
@@ -352,8 +402,27 @@ defmodule SdmJavaArchive.Addresses do
   defp invoke(state, {_class, "buildAndExpand", _}, {:ref, _} = receiver, _args),
     do: push(state, receiver)
 
+  defp invoke(state, {class, name, "()" <> returns}, receiver, [])
+       when receiver != nil and returns in @property_types and name != "<init>" do
+    if String.starts_with?(class, @platform),
+      do: push(state, :unknown),
+      else: push(state, {:value, [{:property, {class, property_name(name), "()" <> returns}}]})
+  end
+
   defp invoke(state, {_class, _name, descriptor}, _receiver, _args),
     do: push_result(state, descriptor)
+
+  # `getDir` is the property `dir`, `getCSVPath` the property `CSVPath` (as
+  # `java.beans.Introspector.decapitalize` does); other names stay.
+  defp property_name("get" <> <<c::utf8, rest::binary>> = name) do
+    cond do
+      c not in ?A..?Z -> name
+      match?(<<d::utf8, _::binary>> when d in ?A..?Z, rest) -> <<c::utf8>> <> rest
+      true -> String.downcase(<<c::utf8>>) <> rest
+    end
+  end
+
+  defp property_name(name), do: name
 
   defp join_parts([]), do: [:unknown]
   defp join_parts([first | rest]), do: Enum.reduce(rest, first, &join_path(&2, &1))
@@ -553,20 +622,30 @@ defmodule SdmJavaArchive.Addresses do
 
   @doc """
   Writes a value as text: texts as they are, `{}` for unknown parts and
-  parameters, and for a field what `field_text` gives (such as the
-  `${…}` expression of its `@Value` annotation), or `{}` if it gives nil.
+  parameters, and for a field or property what `field_text` gives (such
+  as the `${…}` expression of its `@Value` annotation), or `{}` if it
+  gives nil. Adjacent parts that are not known give one `{}`.
 
       iex> SdmJavaArchive.Addresses.render([{:text, "/orders/"}, :unknown, {:text, "/items"}], fn _ -> nil end)
       "/orders/{}/items"
   """
   @spec render(value(), (member() -> String.t() | nil)) :: String.t()
   def render(value, field_text) do
-    Enum.map_join(value, fn
+    value
+    |> Enum.map(fn
+      {:text, _} = text -> [text]
+      {kind, f} when kind in [:field, :property] -> known(field_text.(f))
+      _unknown -> [:unknown]
+    end)
+    |> Enum.reduce([], &join(&2, &1))
+    |> Enum.map_join(fn
       {:text, t} -> t
-      {:field, f} -> field_text.(f) || "{}"
-      _unknown -> "{}"
+      :unknown -> "{}"
     end)
   end
+
+  defp known(nil), do: [:unknown]
+  defp known(text), do: [{:text, text}]
 
   @doc """
   Whether a value has a constant part to anchor it: a text other than

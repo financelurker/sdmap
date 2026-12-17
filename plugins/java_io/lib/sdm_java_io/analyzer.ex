@@ -21,7 +21,7 @@ defmodule SdmJavaIo.Analyzer do
 
   The path, in its canonical form (`SdmSpec.Pattern.file_path/1`), gives
   a `dataset` of the technology `file` with the namespace `null`, as the
-  specification's technology `file` defines it:
+  specification's technology `file` defines it (`SdmFiles.contract/3`):
 
     * a path whose file name is fixed is the contract, such as
       `/var/reports/daily.txt`;
@@ -35,6 +35,23 @@ defmodule SdmJavaIo.Analyzer do
   `heuristic: true` and the source `lines` of the calls. A path without
   any segment free of wildcards (such as one only passed in from outside)
   gives no contract but the warning `unresolved_file_path`.
+
+  A path with the prefix `file:` is a file as above. A resource in the
+  classpath (`Class.getResourceAsStream`, `ClassLoader.getResource`, or a
+  path with the prefix `classpath:`, such as one that Spring's
+  `ResourceUtils.getFile` reads) is no contract of its own: the method
+  `reads` the `resource_file` that the `spring` analyzer found for it, if
+  that analyzer ran first, with `heuristic: true` and the `lines`
+  (`SdmFiles.resources/3`). Its name may hold wildcards, and then it
+  reads each resource file that matches. A name that `Class.getResource`
+  reads relative to a class is looked up in the package of the calling
+  class, and else in any package. Other locations (`https:`, `jar:`) are
+  left out. A dataset that an earlier analyzer (`spring`) already added
+  is linked to, not added again.
+
+  Besides `@Value`, a field or getter (or a record's accessor) of a
+  `@ConfigurationProperties` class stands for its key, such as
+  `${app.export-dir}` for `getExportDir()` under the prefix `app`.
   """
 
   @behaviour SdmSdk.Analyzer
@@ -42,10 +59,10 @@ defmodule SdmJavaIo.Analyzer do
   alias SdmJavaArchive.{Addresses, ClassFile, Zip}
   alias SdmJavaIo.Apis
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
-  alias SdmSpec.{Contract, Pattern}
   alias SdmSpringConfig.Values
 
   @value "org.springframework.beans.factory.annotation.Value"
+  @configuration_properties "org.springframework.boot.context.properties.ConfigurationProperties"
 
   @impl true
   def type, do: "java_io"
@@ -55,6 +72,10 @@ defmodule SdmJavaIo.Analyzer do
 
   @impl true
   def requires, do: ["jar"]
+
+  @doc "Runs after `spring`, whose resource files it links to."
+  @impl true
+  def runs_after, do: ["spring"]
 
   @doc "Applies if a method of the artifact calls one of the JDK's file methods."
   @impl true
@@ -128,7 +149,9 @@ defmodule SdmJavaIo.Analyzer do
         by_id: by_id,
         callers: callers,
         values: Values.read(config_files(bytes, entries, prefix)),
-        classes: own_classes(input.elements, artifact)
+        classes: own_classes(input.elements, artifact),
+        resources: SdmFiles.resource_files(input.elements, artifact),
+        known: MapSet.new(input.elements, & &1.id)
       }
 
       archive
@@ -267,19 +290,49 @@ defmodule SdmJavaIo.Analyzer do
     end
   end
 
-  # The contracts a traced value stands for: {address, patterns, sources}
-  # per distinct resolved value, or :unresolved.
+  # What a traced value stands for, per distinct resolved value: a file
+  # contract {address, patterns, sources}, the resource files it reads
+  # {:resources, ids}, :unresolved if no part is known, or :skip for a
+  # location elsewhere (such as `https:`).
   defp paths(archive, class_key, value, form, site) do
     text = Addresses.render(value, &field_text(archive, class_key, &1))
 
     archive.values
     |> resolve(text)
     |> Enum.map(fn {resolved, sources} ->
-      case contract(Pattern.file_path(resolved), form, site) do
-        nil -> :unresolved
-        {address, patterns} -> {address, patterns, sources}
+      case SdmFiles.location(resolved, default(form, class_key)) do
+        {:file, path} -> file(path, form, site, sources)
+        {:classpath, name, package} -> resources(archive, name, package)
+        :other -> :skip
       end
     end)
+  end
+
+  defp default({:classpath, :class}, class_key) do
+    {:classpath, class_key |> String.split(".") |> Enum.drop(-1) |> Enum.join("/")}
+  end
+
+  defp default({:classpath, :loader}, _class_key), do: :classpath
+  defp default(_form, _class_key), do: :file
+
+  defp file(path, form, site, sources) do
+    contract =
+      case form do
+        {:folder, glob} -> SdmFiles.contract(path, :folder, glob_patterns(site, glob))
+        _ -> SdmFiles.contract(path, :file, [])
+      end
+
+    case contract do
+      nil -> :unresolved
+      {address, patterns} -> {address, patterns, sources}
+    end
+  end
+
+  defp resources(archive, name, package) do
+    case SdmFiles.resources(archive.resources, name, package) do
+      {:ok, ids} -> {:resources, ids}
+      :unresolved -> :unresolved
+    end
   end
 
   defp resolve(values, text) do
@@ -289,49 +342,14 @@ defmodule SdmJavaIo.Analyzer do
     end
   end
 
-  # The address and file name patterns of a canonical path, or nil if no
-  # segment is free of wildcards.
-  defp contract(path, form, site) do
-    segments = path |> String.trim_trailing("/") |> String.split("/", trim: true)
-
-    cond do
-      not Enum.any?(segments, &constant_segment?/1) ->
-        nil
-
-      match?({:folder, _}, form) ->
-        {:folder, glob} = form
-        {String.trim_trailing(path, "/") <> "/", glob_patterns(site, glob)}
-
-      String.ends_with?(path, "/") ->
-        {path, []}
-
-      wildcard?(List.last(segments)) ->
-        {folder, [name]} = Enum.split(segments, -1)
-        {rebuild(path, folder), [name]}
-
-      true ->
-        {path, []}
-    end
-  end
-
   defp glob_patterns(_site, nil), do: []
 
   defp glob_patterns(site, index) do
     case Enum.at(site.arguments, index) do
-      [{:text, glob}] -> [Pattern.file_path(glob)]
+      [{:text, glob}] -> [glob]
       _ -> []
     end
   end
-
-  # The folder of a path whose segments are `folder`, keeping its root.
-  defp rebuild(path, folder) do
-    root = if String.starts_with?(path, "/"), do: "/", else: ""
-    root <> Enum.join(folder, "/") <> "/"
-  end
-
-  defp constant_segment?(segment), do: segment not in ["", "**", ".."] and not wildcard?(segment)
-
-  defp wildcard?(segment), do: String.contains?(segment, ["{}", "*", "?", "${"])
 
   ## Callers and fields
 
@@ -357,13 +375,36 @@ defmodule SdmJavaIo.Analyzer do
         do: {caller, value}
   end
 
-  # A field as text: the `@Value` expression on it, or on the constructor
-  # parameter that is stored in it; nil if neither.
+  # A field or property as text: the `@Value` expression on it, or on the
+  # constructor parameter that is stored in it, or its key in a
+  # `@ConfigurationProperties` class; nil if none.
   defp field_text(archive, _class_key, {owner, name, _descriptor}) do
     with %{class: class, methods: methods} <- archive.classes[owner] do
-      field_value(class, name) || parameter_value(archive, class, methods, name)
+      field_value(class, name) || parameter_value(archive, class, methods, name) ||
+        property_value(class, name)
     end
   end
+
+  defp property_value(class, name) do
+    prefix =
+      Enum.find_value(Map.get(class.attributes, "annotations", []), fn
+        %{"type" => @configuration_properties, "values" => values} ->
+          text(values["prefix"]) || text(values["value"])
+
+        _ ->
+          nil
+      end)
+
+    field? =
+      Enum.any?(Map.get(class.attributes, "fields", []), fn f ->
+        f["name"] == name and "static" not in Map.get(f, "access", [])
+      end)
+
+    if prefix && field?, do: "${" <> SdmSpringConfig.property_key(prefix, name) <> "}"
+  end
+
+  defp text(value) when is_binary(value) and value != "", do: value
+  defp text(_value), do: nil
 
   defp field_value(class, name) do
     Enum.find_value(Map.get(class.attributes, "fields", []), fn f ->
@@ -404,14 +445,27 @@ defmodule SdmJavaIo.Analyzer do
   defp contribution(uses, archive, loc) do
     {resolved, unresolved} =
       Enum.reduce(uses, {[], []}, fn use, {ok, bad} ->
-        {paths, missing} = Enum.split_with(use.paths, &is_tuple/1)
-
         ok =
-          for({a, p, s} <- paths, do: Map.merge(use, %{address: a, patterns: p, sources: s})) ++
+          for({a, p, s} <- use.paths, do: Map.merge(use, %{address: a, patterns: p, sources: s})) ++
             ok
 
-        bad = if missing != [], do: [use | bad], else: bad
+        bad = if :unresolved in use.paths, do: [use | bad], else: bad
         {ok, bad}
+      end)
+
+    # Resources in the classpath are only read.
+    resource_links =
+      for(
+        use <- uses,
+        use.access == :read,
+        {:resources, ids} <- use.paths,
+        id <- ids,
+        do: {id, use}
+      )
+      |> Enum.group_by(fn {id, use} -> {use.method.id, id} end, &elem(&1, 1))
+      |> Enum.sort()
+      |> Enum.map(fn {{method_id, id}, rs} ->
+        Link.new("reads_resource", method_id, id, link_attributes(rs))
       end)
 
     datasets =
@@ -427,8 +481,8 @@ defmodule SdmJavaIo.Analyzer do
           do: Link.new(link_type(access), method_id, element.id, link_attributes(rs))
 
     %{
-      elements: Enum.map(datasets, &elem(&1, 0)),
-      links: links,
+      elements: for({e, _} <- datasets, not MapSet.member?(archive.known, e.id), do: e),
+      links: links ++ resource_links,
       diagnostics: warnings(unresolved, loc)
     }
   end
@@ -436,43 +490,12 @@ defmodule SdmJavaIo.Analyzer do
   defp link_type(:read), do: "reads"
   defp link_type(:write), do: "writes"
 
-  defp link_attributes(uses) do
-    lines =
-      uses |> Enum.map(& &1.line) |> Enum.filter(&is_integer/1) |> Enum.sort() |> Enum.dedup()
-
-    if lines == [], do: %{"heuristic" => true}, else: %{"heuristic" => true, "lines" => lines}
-  end
+  defp link_attributes(uses), do: SdmFiles.link_attributes(Enum.map(uses, & &1.line))
 
   defp dataset(artifact, address, group) do
-    patterns = group |> Enum.flat_map(& &1.patterns) |> Enum.sort() |> Enum.dedup()
-
-    resolved_from =
-      group
-      |> Enum.flat_map(& &1.sources)
-      |> Enum.map(
-        &%{"part" => "address", "key" => &1.key, "file" => &1.file, "profile" => &1.profile}
-      )
-      |> Enum.uniq()
-      |> Enum.sort_by(&{&1["key"], &1["file"], &1["profile"]})
-
-    file =
-      if patterns == [],
-        do: %{"path" => address},
-        else: %{"path" => address, "patterns" => patterns}
-
-    attributes =
-      %{"contract" => Contract.attribute("data", "file", nil, address), "file" => file}
-      |> then(&if(resolved_from == [], do: &1, else: Map.put(&1, "resolved_from", resolved_from)))
-
-    element =
-      Element.new("dataset", artifact.source, Contract.key("file", nil, address),
-        name: address,
-        parent: artifact.id,
-        layers: ["files"],
-        attributes: attributes
-      )
-
-    {element, group}
+    patterns = Enum.flat_map(group, & &1.patterns)
+    sources = Enum.flat_map(group, & &1.sources)
+    {SdmFiles.dataset(artifact, address, patterns, sources), group}
   end
 
   defp warnings(unresolved, loc) do

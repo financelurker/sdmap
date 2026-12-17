@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Link `reads_resource`: method → `resource_file` of its artifact that it
+  reads from the classpath (structural, not a realization, since the
+  file is part of the artifact and no interface to another system).
+- The attribute `lines` is also allowed on `reads`, `writes` and
+  `reads_resource` links.
+
 - `SdmSpec.Pattern.contract_paths/1`: the address patterns that a
   contract element stands for when contracts are matched (for `file`, the
   folder with its `file.patterns`; for `http`, the address).

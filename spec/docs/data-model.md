@@ -351,6 +351,7 @@ these.
 | `references` | class → class it uses |
 | `injects` | class → class injected into it by a framework |
 | `reads_config` | class or method → `config_property` |
+| `reads_resource` | method → `resource_file` of its artifact that it reads from the classpath, such as through `getResourceAsStream` or a `classpath:` location (structural, not a realization: the file is part of the artifact, not an interface to another system) |
 | `renders` | method → `template` |
 | `exposes` | method or `db_routine` → `operation` it serves (realization, role `in`) |
 | `requests` | method → `operation` it calls (realization, role `out`) |
@@ -380,14 +381,17 @@ name appears as a string constant in the method. So are its `exposes`
 links of functional routes, read from the bytecode of the methods that
 declare them.
 
-A `requests` or `publishes` link may carry the attribute `lines`: the
-source lines of the calls in the method's code that make the request or
-send the message, sorted, without repeats, each from 1 to 65535. With the
+A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link
+may carry the attribute `lines`: the source lines of the calls in the
+method's code that make the request, send the message or access the
+file, sorted, without repeats, each from 1 to 65535. With the
 method's [`control_flow`](#control-flow), they place the use among the
 method's steps, so that a reader can tell under which conditions it
 happens. The `spring` analyzer sets it for the requests and messages it
 finds at calls in the bytecode (`RestTemplate`, `RestClient`, `WebClient`,
-`KafkaTemplate`, `ApplicationEventPublisher`), from the `call` node of the control flow; a use that is
+`KafkaTemplate`, `ApplicationEventPublisher`), and the `java_io` and
+`spring` analyzers for the files and resources code reads and writes,
+from the `call` node of the control flow; a use that is
 not made at a call of the method (an HTTP interface method, a reply by
 `@SendTo`) or whose method has no control flow has none.
 

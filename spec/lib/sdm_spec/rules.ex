@@ -107,6 +107,7 @@ defmodule SdmSpec.Rules do
       realization_errors(elements, links) ++
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
       typed_errors(elements, links, "maps", "class", "dataset") ++
+      typed_errors(elements, links, "reads_resource", "method", "resource_file") ++
       typed_errors(elements, links, "copies", "class", "class") ++
       typed_errors(elements, links, "carries", "operation", "data_type") ++
       matches_errors(elements, links) ++

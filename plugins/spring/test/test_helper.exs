@@ -32,6 +32,20 @@ defmodule SdmSpring.TestHelper do
   @doc "What the jar analyzer finds in the events app."
   def events_elements, do: golden_elements(@events_golden)
 
+  @files Path.expand("../../jar/test/fixtures/file-app/file-app.jar", __DIR__)
+  @files_golden Path.expand("../../jar/test/golden/file-app.jsonl", __DIR__)
+
+  @doc """
+  The file app: files and classpath resources read and written through
+  the JDK and Spring's `Resource`, with the jar analyzer's elements and
+  `calls` links.
+  """
+  def file_app(elements \\ golden_elements(@files_golden)),
+    do: %{input(File.read!(@files), elements) | links: golden_links(@files_golden)}
+
+  @doc "What the jar analyzer finds in the file app."
+  def file_app_elements, do: golden_elements(@files_golden)
+
   @contracts ~w(operation channel dataset trigger)
 
   @doc "How tests name an element: a contract by its name, any other element by its key."

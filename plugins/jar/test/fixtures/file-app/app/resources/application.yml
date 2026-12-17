@@ -5,6 +5,9 @@ spring:
     name: files
 export:
   dir: /data/export/orders
+catalog:
+  export-dir: /out/catalog
+  template: classpath:catalog/template.txt
 ---
 spring:
   config:

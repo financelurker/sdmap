@@ -101,6 +101,7 @@ lockfile, license and changelog, and is released on its own.
 | [`core/`](core/) | `sdm_core` | Builds the map from a snapshot | AGPL-3.0-only |
 | [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
 | [`libs/java_archive/`](libs/java_archive/) | `sdm_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
+| [`libs/files/`](libs/files/) | `sdm_files` | Files and classpath resources as contracts, shared by plugins | AGPL-3.0-only |
 | [`libs/protobuf_wire/`](libs/protobuf_wire/) | `sdm_protobuf_wire` | Reader of the Protocol Buffers wire format and of file descriptors, shared by plugins | AGPL-3.0-only |
 | [`libs/sql/`](libs/sql/) | `sdm_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
 | [`libs/spring_config/`](libs/spring_config/) | `sdm_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
@@ -109,7 +110,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
 | [`plugins/flyway/`](plugins/flyway/) | `sdm_flyway` | Analyzer for Flyway database migrations | AGPL-3.0-only |
 | [`plugins/jpa/`](plugins/jpa/) | `sdm_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
-| [`plugins/java_io/`](plugins/java_io/) | `sdm_java_io` | Analyzer for the files that Java code reads and writes (`java.io`, `java.nio.file`) | AGPL-3.0-only |
+| [`plugins/java_io/`](plugins/java_io/) | `sdm_java_io` | Analyzer for the files and classpath resources that Java code reads and writes (`java.io`, `java.nio.file`, `Class.getResource`) | AGPL-3.0-only |
 | [`plugins/grpc_java/`](plugins/grpc_java/) | `sdm_grpc_java` | Analyzer for gRPC services and clients in Java code (grpc-java) | AGPL-3.0-only |
 | [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdm_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
 | [`plugins/lognet_grpc/`](plugins/lognet_grpc/) | `sdm_lognet_grpc` | Analyzer for gRPC services of LogNet's grpc-spring-boot-starter | AGPL-3.0-only |

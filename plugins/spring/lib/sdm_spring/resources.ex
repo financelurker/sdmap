@@ -1,0 +1,197 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.Resources do
+  @moduledoc """
+  Files and classpath resources that an artifact's methods read or write
+  through Spring's `Resource`.
+
+  A method reads a resource when it calls `getInputStream`,
+  `getContentAsString`, `getContentAsByteArray` or `readableChannel` on
+  it, and writes one with `getOutputStream` or `writableChannel`; it
+  reads every resource of a pattern it passes to `getResources` of a
+  `ResourcePatternResolver` or an application context. The location of
+  the resource is what `SdmJavaArchive.Addresses` reads of how the code
+  makes it: `new ClassPathResource(path)`, `new FileSystemResource(path)`,
+  `new PathResource(path)`, `ResourceLoader.getResource(location)`, a
+  field with `@Value("classpath:…")` (or `file:`), a field or getter of a
+  `@ConfigurationProperties` class (`SdmSpring.CodeValues`), and a
+  parameter, looked up in the callers of the method, up to
+  `SdmJavaArchive.Addresses.default_trace_depth/0` levels. Placeholders
+  are resolved per profile with `SdmSpringConfig.Values`.
+
+  The location's prefix says where it is (`SdmFiles.location/2`); without
+  one, Spring's application context reads it from the classpath:
+
+    * `file:` gives a `dataset` of the technology `file`, as the
+      specification defines it (`SdmFiles.contract/3`), and a `reads` or
+      `writes` link to it;
+    * `classpath:` and `classpath*:` give a `reads_resource` link to each
+      of the artifact's resource files whose name matches
+      (`SdmFiles.resources/3`);
+    * other locations (`https:`, `jar:`) are left out.
+
+  The links carry `heuristic: true` and the source `lines` of the calls.
+  A resource whose location is not known may hold anything (bytes, an
+  upload, a stream), so it is left out without a warning.
+  """
+
+  alias SdmJavaArchive.{Addresses, ClassFile}
+  alias SdmSdk.{Element, Link}
+  alias SdmSpring.{CodeValues, Java}
+  alias SdmSpringConfig.Values, as: ConfigValues
+
+  @io "org.springframework.core.io."
+  @resources for name <- ~w(Resource InputStreamSource WritableResource AbstractResource
+                            AbstractFileResolvingResource ClassPathResource FileSystemResource
+                            PathResource UrlResource FileUrlResource),
+                 do: @io <> name
+  @read ~w(getInputStream getContentAsString getContentAsByteArray readableChannel)
+  @write ~w(getOutputStream writableChannel)
+  @resolvers ~w(org.springframework.core.io.support.ResourcePatternResolver
+                org.springframework.core.io.support.PathMatchingResourcePatternResolver
+                org.springframework.context.ApplicationContext
+                org.springframework.context.ConfigurableApplicationContext
+                org.springframework.context.support.AbstractApplicationContext
+                org.springframework.context.support.GenericApplicationContext
+                org.springframework.web.context.WebApplicationContext)
+
+  # Bytes that a class file using Spring's resources contains.
+  @marker "org/springframework/core/io/"
+
+  @typedoc "The datasets of files and the links of the methods to them and to resource files."
+  @type result :: %{elements: [Element.t()], links: [Link.t()]}
+
+  @doc """
+  The files and resources that the methods of `classes` read and write.
+  `resource_files` are the artifact's resource files, `values` its
+  configuration, and `links` the links of the map so far, whose `calls`
+  lead to the callers of a method.
+  """
+  @spec analyze(
+          Java.t(),
+          [Element.t()],
+          CodeValues.context(),
+          [Element.t()],
+          ConfigValues.t()
+        ) :: result()
+  def analyze(java, classes, context, resource_files, values) do
+    index = SdmFiles.resource_files(resource_files, java.artifact)
+
+    uses =
+      for class <- classes,
+          {:ok, bytes} <- [context.read.(class)],
+          :binary.match(bytes, @marker) != :nomatch,
+          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: targets())],
+          methods = Map.new(Java.methods(java, class), &{&1.key, &1}),
+          m <- parsed.methods,
+          method = methods["#{class.key}##{m.name}#{m.descriptor}"],
+          method != nil,
+          site <- m.addresses,
+          {access, value} <- access(site),
+          value != nil,
+          traced <- Addresses.trace(method, value, CodeValues.callers(context)),
+          text = Addresses.render(traced, &CodeValues.field_text(context, &1)),
+          {resolved, sources} <- resolve(values, text),
+          target <- target(resolved, index),
+          do: %{
+            method: method,
+            access: access,
+            line: Java.call_line(method, site),
+            target: target,
+            sources: sources
+          }
+
+    contribution(java.artifact, uses)
+  end
+
+  @doc "The methods whose calls are looked for, as class and method name."
+  @spec targets() :: [{String.t(), String.t()}]
+  def targets do
+    Enum.sort(
+      for(c <- @resources, name <- @read ++ @write, do: {c, name}) ++
+        for(c <- @resolvers, do: {c, "getResources"})
+    )
+  end
+
+  defp access(%{call: {_, "getResources", "(Ljava/lang/String;)" <> _}, arguments: [value]}),
+    do: [{:read, value}]
+
+  defp access(%{call: {_, name, _}, receiver: receiver}) when name in @read,
+    do: [{:read, receiver}]
+
+  defp access(%{call: {_, name, _}, receiver: receiver}) when name in @write,
+    do: [{:write, receiver}]
+
+  defp access(_site), do: []
+
+  defp resolve(values, text) do
+    case ConfigValues.resolve(values, text) do
+      {:ok, candidates} -> Enum.map(candidates, &{&1.value, &1.sources})
+      {:error, _reason} -> [{text, []}]
+    end
+  end
+
+  # What a location stands for: a file contract or the resource files it
+  # reads; nothing if it is not known or elsewhere.
+  defp target(location, index) do
+    case SdmFiles.location(location, :classpath) do
+      {:file, path} -> file_target(path)
+      {:classpath, name, package} -> resource_targets(index, name, package)
+      :other -> []
+    end
+  end
+
+  defp file_target(path) do
+    case SdmFiles.contract(path, :file, []) do
+      nil -> []
+      {address, patterns} -> [{:file, address, patterns}]
+    end
+  end
+
+  defp resource_targets(index, name, package) do
+    case SdmFiles.resources(index, name, package) do
+      {:ok, ids} -> for id <- ids, do: {:resource, id}
+      :unresolved -> []
+    end
+  end
+
+  defp contribution(artifact, uses) do
+    datasets =
+      for(%{target: {:file, address, patterns}} = u <- uses, do: {address, {patterns, u.sources}})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.sort()
+      |> Enum.map(fn {address, found} ->
+        patterns = Enum.flat_map(found, &elem(&1, 0))
+        sources = Enum.flat_map(found, &elem(&1, 1))
+        {address, SdmFiles.dataset(artifact, address, patterns, sources)}
+      end)
+
+    ids = Map.new(datasets, fn {address, d} -> {address, d.id} end)
+
+    links =
+      uses
+      |> Enum.flat_map(fn u ->
+        case u.target do
+          {:file, address, _} ->
+            [{{link_type(u.access), u.method.id, ids[address]}, u.line}]
+
+          {:resource, id} when u.access == :read ->
+            [{{"reads_resource", u.method.id, id}, u.line}]
+
+          {:resource, _id} ->
+            []
+        end
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.sort()
+      |> Enum.map(fn {{type, from, to}, lines} ->
+        Link.new(type, from, to, SdmFiles.link_attributes(lines))
+      end)
+
+    %{elements: Enum.map(datasets, &elem(&1, 1)), links: links}
+  end
+
+  defp link_type(:read), do: "reads"
+  defp link_type(:write), do: "writes"
+end

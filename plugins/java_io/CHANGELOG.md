@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Resources in the classpath: `Class.getResource`, `getResourceAsStream`
+  and `ClassLoader.getResource`, `getResourceAsStream`, `getResources`
+  (and `getSystemResource*`), and paths with the prefix `classpath:`, link
+  with `reads_resource` to the `resource_file` elements the `spring`
+  analyzer found, which now runs first if it runs. A name relative to a
+  class is looked up in the calling class's package first. A path with
+  `file:` is a file; other schemes are left out.
+- A field or getter of a `@ConfigurationProperties` class stands for its
+  key, like a `@Value` field: `Files.write(props.getExportDir()…)`.
+- A dataset that an earlier analyzer added (`spring`) is linked to, not
+  added again.
+
 - File access through Apache Commons IO (`FileUtils`) and Guava
   (`com.google.common.io.Files`), found in the bytecode like the JDK's.
 
