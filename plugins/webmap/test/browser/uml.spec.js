@@ -1877,10 +1877,12 @@ test.describe("large", () => {
   test("hints at the classes of a package before they show", async ({ page }) => {
     const errors = await open(page, "large");
 
-    // Zoom in step by step and note, at each step, how many packages show
-    // their classes as ghosts and how many their class diagram, and whether
-    // any package shows both.
-    const steps = [];
+    // Zoom in step by step and note, for each package, the first step at
+    // which it shows its classes as ghosts and the first at which it shows
+    // its own class diagram (boxes of classes right in its inner diagram,
+    // not deeper), and whether any package shows both at once.
+    const ghostAt = {}, classesAt = {};
+    let both = 0;
     for (let i = 0; i < 12; i++) {
       await page.evaluate(() => {
         const c = SDM_UML.stats().camera;
@@ -1889,24 +1891,30 @@ test.describe("large", () => {
         SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       });
       await settle(page);
-      steps.push(await page.evaluate(() => {
-        const packages = [...document.querySelectorAll("#uml g.kind-package")];
-        const ghost = (g) => [...g.children].some((c) => c.matches("g.ghost"));
-        const inner = (g) => [...g.children].some((c) => c.matches("g.inner") && c.querySelector("g.kind-class, g.outlines.kind-class"));
-        return {
-          ghosts: packages.filter(ghost).length,
-          classes: packages.filter(inner).length,
-          both: packages.filter((g) => ghost(g) && inner(g)).length
-        };
-      }));
+      const step = await page.evaluate(() => {
+        const out = { ghosts: [], classes: [], both: 0 };
+        document.querySelectorAll("#uml g.kind-package").forEach((g) => {
+          const ghost = [...g.children].some((c) => c.matches("g.ghost"));
+          const classes = [...g.children].some((c) => c.matches("g.inner") && [...c.children].some((x) => x.matches("g.kind-class, g.outlines.kind-class")));
+          if (ghost) out.ghosts.push(g.dataset.h);
+          if (classes) out.classes.push(g.dataset.h);
+          if (ghost && classes) out.both++;
+        });
+        return out;
+      });
+      step.ghosts.forEach((h) => { if (!(h in ghostAt)) ghostAt[h] = i; });
+      step.classes.forEach((h) => { if (!(h in classesAt)) classesAt[h] = i; });
+      both += step.both;
     }
-    const firstGhost = steps.findIndex((s) => s.ghosts > 0);
-    const firstClasses = steps.findIndex((s) => s.classes > 0);
-    expect(firstGhost, "a step with ghosts").toBeGreaterThanOrEqual(0);
-    expect(firstClasses, "a step with classes").toBeGreaterThanOrEqual(0);
-    // Two steps of 1.5 make the span of the ghosts (see LOD.T.ghost).
-    expect(firstClasses - firstGhost, "steps between ghosts and classes").toBe(2);
-    expect(steps.every((s) => s.both === 0), "a package with both").toBe(true);
+    // A package that showed its classes showed their ghosts before, at most
+    // two steps of 1.5 before, the span of the ghosts (see LOD.T.ghost);
+    // two for a package seen from the start.
+    const gaps = Object.keys(classesAt).filter((h) => h in ghostAt).map((h) => classesAt[h] - ghostAt[h]);
+    expect(Object.keys(classesAt).length, "packages that showed their classes").toBeGreaterThan(0);
+    expect(gaps.length, "of them with ghosts before").toBe(Object.keys(classesAt).length);
+    expect(gaps.every((g) => g >= 1 && g <= 2), "steps between ghosts and classes: " + gaps.join(",")).toBe(true);
+    expect(gaps, "a package with ghosts two steps before").toContain(2);
+    expect(both, "packages with both").toBe(0);
     await expectClean(page, "ghosts of classes");
     expect(errors).toEqual([]);
   });
