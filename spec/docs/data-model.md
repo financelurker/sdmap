@@ -283,6 +283,12 @@ The `jpa` analyzer links each JPA entity to its table with `maps`. A table
 that no earlier analyzer (such as `flyway`) found is created from the
 entities that map it.
 
+Tables are in the namespace of the application. For a module, an artifact
+that applications of the map bundle as a library (same Maven group,
+artifact and version), that is each application that bundles it: its
+tables are elements of the application's source, below the application's
+artifact.
+
 | Type | Key | Attributes |
 |---|---|---|
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema`, `columns` (each with `name` and the Java `type` of its field), `primary_key`, `references`; `jpa`: `entities` (the class names, sorted) |

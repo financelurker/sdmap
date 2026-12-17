@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The tables of JPA entities in a module (an artifact that applications
+  bundle as a library) are in the namespace of each such application.
 - `maps` links of JPA entities: a field of `fields` may have
   `declared_in`, the class that declares an inherited field, and the link
   may have `discriminator` (`column`, `value`) in an inheritance

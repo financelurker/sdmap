@@ -884,6 +884,65 @@ defmodule SdmSpring.AnalyzerTest do
       refute Enum.any?(c.elements, &(&1.type == "operation" and &1.layers == ["database"]))
     end
 
+    test "a module's repositories use the tables of the application that bundles it" do
+      input = shop_with_tables()
+
+      boot =
+        Element.new("artifact", "boot", "artifact",
+          name: "boot",
+          attributes: %{"group" => "org.sdm", "artifact" => "boot-app", "version" => "1.0.0"}
+        )
+
+      library =
+        Element.new("library", "boot", "pkg:maven/org.sdm/shop-app@1.0.0",
+          name: "shop-app 1.0.0",
+          parent: boot.id,
+          attributes: %{"group" => "org.sdm", "artifact" => "shop-app", "version" => "1.0.0"}
+        )
+
+      # The tables and routines move to the application, as the flyway and
+      # jpa analyzers would put them there.
+      moved =
+        for e <- input.elements,
+            e.type in ["dataset", "operation"],
+            %{"technology" => "sql"} = contract <- [e.attributes["contract"]],
+            into: %{} do
+          ns = "org.sdm:boot-app"
+          contract = %{contract | "namespace" => ns}
+          key = SdmSpec.Contract.key("sql", ns, contract["address"])
+
+          {e.id,
+           %{
+             e
+             | id: SdmSpec.Id.element_id(e.type, "boot", key),
+               source: "boot",
+               key: key,
+               parent: boot.id,
+               attributes: %{e.attributes | "contract" => contract}
+           }}
+        end
+
+      elements = [boot, library | Enum.map(input.elements, &Map.get(moved, &1.id, &1))]
+      links = Enum.map(input.links, &%{&1 | to: Map.get(moved, &1.to, %{id: &1.to}).id})
+      bundled = %{input | elements: elements, links: links}
+      c = analyze(bundled)
+
+      repo = "OrderRepository#"
+      reads = data_links(c, bundled, "reads")
+
+      assert {repo <> "findByStatus(Ljava/lang/String;)Ljava/util/List;", "shop.orders", %{}} in reads
+
+      assert {repo <> "auditEntries()J", "shop.order_audit", %{}} in reads
+
+      targets = for l <- c.links, l.type in ["reads", "writes"], uniq: true, do: l.to
+      assert targets != []
+      assert Enum.all?(targets, &Enum.any?(Map.values(moved), fn e -> e.id == &1 end))
+
+      requests = for {from, to, _} <- data_links(c, bundled, "requests"), do: {from, to}
+      assert {"OrderRepository#archive()V", "shop.archive_orders"} in requests
+      refute Enum.any?(c.elements, &(&1.type == "operation" and &1.layers == ["database"]))
+    end
+
     test "without the jpa and flyway analyzers, nothing is linked to tables" do
       c = analyze(input(shop(), shop_elements()))
       assert data_links(c, input(shop(), shop_elements()), "writes") == []

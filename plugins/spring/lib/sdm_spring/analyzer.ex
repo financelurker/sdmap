@@ -280,7 +280,7 @@ defmodule SdmSpring.Analyzer do
           artifact = artifacts[source.id],
           artifact != nil do
         java = Java.index(artifact, input.elements)
-        analyze_artifact(java, input.read, limits, input.links)
+        analyze_artifact(java, input.read, limits, input.links, input.elements)
       end
 
     {:ok,
@@ -292,7 +292,7 @@ defmodule SdmSpring.Analyzer do
      }}
   end
 
-  defp analyze_artifact(java, read, limits, links) do
+  defp analyze_artifact(java, read, limits, links, elements) do
     source = java.artifact.source
     loc = %{"source" => source, "item" => "artifact"}
 
@@ -303,7 +303,8 @@ defmodule SdmSpring.Analyzer do
         entries: entries,
         prefix: classpath_root(java.artifact),
         loc: loc,
-        links: links
+        links: links,
+        elements: elements
       }
 
       build(java, archive)
@@ -380,7 +381,15 @@ defmodule SdmSpring.Analyzer do
     {sources, source_links} =
       Environment.contracts(java, environment, values, Map.new(properties, &{&1.key, &1}))
 
-    data = Data.analyze(java, classes, tables, archive.links, &class_bytes(archive, &1))
+    data =
+      Data.analyze(
+        java,
+        classes,
+        tables,
+        archive.links,
+        &class_bytes(archive, &1),
+        archive.elements
+      )
 
     {grpc_elements, grpc_links} =
       grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)

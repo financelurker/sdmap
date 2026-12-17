@@ -59,6 +59,58 @@ defmodule SdmSql do
   def namespace(%{source: source}), do: source
 
   @doc ~S"""
+  The applications whose databases an artifact's tables belong to, each as
+  `{application, namespace}`: a module (a library JAR with entities or
+  repositories) is used through the applications that bundle it, so its
+  tables are theirs. An application bundles the artifact if one of its
+  `library` elements has the artifact's Maven group and artifact id (and
+  its version, if both have one). Without such an application, the
+  artifact is its own, with `namespace/1`. Sorted by namespace, then
+  source.
+
+      iex> lib = %{type: "library", parent: "boot", attributes: %{"group" => "g", "artifact" => "core"}}
+      iex> boot = %{id: "boot", type: "artifact", source: "boot", attributes: %{"group" => "g", "artifact" => "app"}}
+      iex> core = %{id: "core", type: "artifact", source: "core", attributes: %{"group" => "g", "artifact" => "core"}}
+      iex> SdmSql.homes(core, [boot, core, lib]) |> Enum.map(fn {a, ns} -> {a.id, ns} end)
+      [{"boot", "g:app"}]
+      iex> SdmSql.homes(boot, [boot, core, lib]) |> Enum.map(fn {a, ns} -> {a.id, ns} end)
+      [{"boot", "g:app"}]
+  """
+  @spec homes(map(), [map()]) :: [{map(), String.t()}]
+  def homes(artifact, elements) do
+    homes =
+      case coordinates(artifact.attributes) do
+        nil -> []
+        coordinates -> bundling(artifact, coordinates, elements)
+      end
+
+    if homes == [],
+      do: [{artifact, namespace(artifact)}],
+      else: Enum.sort_by(homes, fn {home, ns} -> {ns, home.source} end)
+  end
+
+  # The other artifacts with a library of these coordinates.
+  defp bundling(artifact, {group, name, version}, elements) do
+    artifacts = for %{type: "artifact"} = a <- elements, into: %{}, do: {a.id, a}
+
+    for %{type: "library", parent: parent, attributes: attributes} <- elements,
+        {^group, ^name, v} <- [coordinates(attributes)],
+        v == nil or version == nil or v == version,
+        home = artifacts[parent],
+        home != nil and home.id != artifact.id,
+        uniq: true,
+        do: {home, namespace(home)}
+  end
+
+  defp coordinates(%{"group" => g, "artifact" => a} = attributes)
+       when is_binary(g) and is_binary(a) and g != "" and a != "" do
+    v = attributes["version"]
+    {g, a, if(is_binary(v) and v != "", do: v)}
+  end
+
+  defp coordinates(_), do: nil
+
+  @doc ~S"""
   The tables that a statement or query reads and writes, as names split at
   dots (as written, without duplicates, in order): `FROM` and `JOIN` read,
   `INSERT INTO`, `MERGE INTO`, `UPDATE` and `DELETE FROM` write. It also

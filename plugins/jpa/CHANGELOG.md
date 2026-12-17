@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Entities of a module: the tables of an artifact that applications bundle
+  as a library (such as a JAR of entities in a Spring Boot application)
+  are created in, and mapped to, the namespace of each such application,
+  below its artifact, so that a module's entities and the application's
+  repositories meet at the same tables.
 - Inheritance and embedded objects: super classes that are entities or
   `@MappedSuperclass` pass on their fields (`declared_in` on the `maps`
   link), `@AttributeOverride(s)` rename columns, and the root's
