@@ -880,13 +880,17 @@ defmodule SdmUml.Layout do
     rows = Enum.flat_map(rows, &wrap(&1, part_boxes, support_w))
 
     k = spacing_factor(part_boxes)
+    fans = carrier_fans(roles)
 
     arranged =
       Rows.arrange(
         Enum.map(rows, fn row ->
           Enum.map(row, &{&1.id, part_boxes[&1.id].w, part_boxes[&1.id].h})
         end),
-        Enum.map(carriers, &carrier_dir[&1]),
+        Enum.map(carriers, fn pair ->
+          {from, to} = carrier_dir[pair]
+          {from, to, Map.get(fans, pair, 0)}
+        end),
         Enum.map(delegations, fn {i, part, _} ->
           note = if length(users[i.id]) > 1, do: @line_height, else: 0
           {part, sides[i.id], (@port_min_spacing + note) * k * @scale}
@@ -1156,6 +1160,17 @@ defmodule SdmUml.Layout do
       pair_slots(members, width, MapSet.member?(across, pair))
     end)
     |> Map.new()
+  end
+
+  # How far the lines of each carrier fan out to either side of it where
+  # they meet a part: the largest offset of their ends.
+  defp carrier_fans(roles) do
+    roles
+    |> corridor_slots(0, MapSet.new())
+    |> Enum.group_by(fn {i, _} -> pair_of(elem(Enum.at(roles, i), 0)) end, fn {_, {_, ends, _}} ->
+      abs(ends)
+    end)
+    |> Map.new(fn {pair, ends} -> {pair, Enum.max(ends)} end)
   end
 
   defp pair_slots(members, width, across?) do

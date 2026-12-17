@@ -20,6 +20,27 @@ defmodule SdmUml.Layout.RowsTest do
     assert abs(x - dx) >= @opts[:track]
   end
 
+  test "keeps the outer lines of a fanned-out edge a track apart from a delegation" do
+    # The edge from "c" enters the gap below "a" and "b" near where the
+    # delegation leaves the bottom of "a"; "c" is too narrow for the edge's
+    # lines, which fan out 40 to either side, to move aside, so the
+    # delegation moves along the bottom of "a" instead.
+    rows = [[{"a", 400, 76}, {"b", 648, 438}], [{"s", 100, 50}, {"c", 100, 50}]]
+    fan = 40
+    track = @opts[:track]
+    arranged = Rows.arrange(rows, [{"c", "b", fan}], [{"a", :right, 256}], @opts)
+
+    [%{points: [{x, _}, {_, y}, {_, y}, _]}] = arranged.edges
+    [%{points: [{dx, _}, {dx, dy}, _], meets: :bottom}] = arranged.delegations
+    {cx, _} = arranged.positions["c"]
+
+    assert x - fan > cx and x + fan < cx + 100
+    assert abs(x - dx) >= track + fan
+    # The edge runs between two tracks of the gap, so its outer lines keep
+    # a track from the delegation's.
+    assert abs(y - dy) >= track + div(track, 2)
+  end
+
   test "keeps the lines of a gap two tracks from the rows above and below" do
     rows = [[{"a", 200, 100}, {"x", 200, 100}], [{"y", 200, 100}, {"b", 200, 100}]]
     arranged = Rows.arrange(rows, [{"a", "b"}], [], @opts)
