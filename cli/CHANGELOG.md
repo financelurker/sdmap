@@ -263,5 +263,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdm` writes UTF-8 in any locale; with a locale that is not UTF-8, the
+  release wrote characters such as `…` and `→` as `\x{…}` escapes.
+
 - `--help` after a command (such as `sdm build --help`) no longer runs the
   command.
