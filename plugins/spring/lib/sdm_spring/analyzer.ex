@@ -43,6 +43,11 @@ defmodule SdmSpring.Analyzer do
     * `resource_file` for every other file; in a WAR also the files of the
       web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and
       `META-INF/`, keyed by `/` and their path in the WAR
+    * `reads_resource` links from methods to the resource files they read through
+      Spring's `Resource` (`classpath:` locations, `ClassPathResource`,
+      `getResources("classpath*:…")`), and `dataset` elements of the
+      technology `file` with `reads` and `writes` links for `file:`
+      locations and `FileSystemResource`; see `SdmSpring.Resources`
 
     * `channel` (technology `kafka`, `amqp` or `jms`) for each Kafka
       topic, RabbitMQ queue or JMS destination that a listener method
@@ -141,6 +146,7 @@ defmodule SdmSpring.Analyzer do
   alias SdmSpring.{
     Beans,
     Clients,
+    CodeValues,
     Data,
     Environment,
     Events,
@@ -149,6 +155,7 @@ defmodule SdmSpring.Analyzer do
     Java,
     JaxRs,
     Messaging,
+    Resources,
     Routes,
     War,
     Web
@@ -346,6 +353,14 @@ defmodule SdmSpring.Analyzer do
     {clients, client_problems, unresolved_urls} =
       HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
 
+    code = %{
+      java: java,
+      read: &class_bytes(archive, &1),
+      callers: CodeValues.callers_of(archive.links)
+    }
+
+    file_access = Resources.analyze(java, classes, code, resources, values)
+
     {remotes, requests} = remotes(java, classes, clients)
     problems = client_problems ++ channel_problems
     unresolved = for {class, text, {:unresolved, _}} <- problems, uniq: true, do: {class, text}
@@ -376,7 +391,8 @@ defmodule SdmSpring.Analyzer do
           events ++
           sources ++
           data.elements ++
-          grpc_elements,
+          grpc_elements ++
+          file_access.elements,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++
@@ -385,7 +401,8 @@ defmodule SdmSpring.Analyzer do
           renders ++
           represents ++
           listens ++
-          event_links ++ requests ++ source_links ++ data.links ++ grpc_links,
+          event_links ++
+          requests ++ source_links ++ data.links ++ grpc_links ++ file_access.links,
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),

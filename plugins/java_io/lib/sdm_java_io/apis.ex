@@ -3,7 +3,8 @@
 
 defmodule SdmJavaIo.Apis do
   @moduledoc """
-  The JDK methods that read or write files, and where their path is.
+  The methods that read or write files or classpath resources: of the
+  JDK, Apache Commons IO and Guava, and where their path is.
 
   Each use says which value names the path (an argument by index, or the
   object the method is called on), whether the code reads or writes it,
@@ -44,6 +45,15 @@ defmodule SdmJavaIo.Apis do
       second argument), `asCharSink`, `asByteSink`, `newWriter`, `touch`
       (write); `copy` (reads its source, writes a `File` target), `move`
       (write both).
+
+  Resources in the classpath (`{:classpath, :class}` for a name relative
+  to the package of a class unless it starts with `/`,
+  `{:classpath, :loader}` for a name from the root):
+
+    * `Class.getResource`, `getResourceAsStream` and
+      `ClassLoader.getResource`, `getResourceAsStream`, `getResources`,
+      `getSystemResource`, `getSystemResourceAsStream`,
+      `getSystemResources` (read).
   """
 
   @typedoc "Where the path is: an argument by index, or the receiver."
@@ -52,15 +62,18 @@ defmodule SdmJavaIo.Apis do
   @typedoc """
   What the code does with the path: `:path` for a file or the folder of
   varying files, `{:folder, glob}` for a folder it lists (`glob` the index
-  of a glob argument, or `nil`).
+  of a glob argument, or `nil`), and `{:classpath, :class | :loader}`
+  for a resource in the classpath. A path or folder with the prefix
+  `classpath:` is a resource too, and one with `file:` a file.
   """
-  @type form :: :path | {:folder, non_neg_integer() | nil}
+  @type form :: :path | {:folder, non_neg_integer() | nil} | {:classpath, :class | :loader}
 
   @typedoc "One use of a path by a call."
   @type use :: %{where: where(), access: :read | :write, form: form()}
 
   @paths ~w(java.lang.String java.io.File java.nio.file.Path)
   @files_only ~w(java.io.File java.nio.file.Path)
+  @names ~w(java.lang.String)
 
   @read_streams ~w(java.io.FileInputStream java.io.FileReader java.util.zip.ZipFile
                    java.util.jar.JarFile)
@@ -85,6 +98,10 @@ defmodule SdmJavaIo.Apis do
   @files_write ~w(write writeString newBufferedWriter newOutputStream createFile delete
                   deleteIfExists)
 
+  @class_resources ~w(getResource getResourceAsStream)
+  @loader_resources ~w(getResource getResourceAsStream getResources getSystemResource
+                       getSystemResourceAsStream getSystemResources)
+
   @doc "The methods to look for, as class and method name."
   @spec targets() :: [{String.t(), String.t()}]
   def targets do
@@ -107,7 +124,9 @@ defmodule SdmJavaIo.Apis do
           do: {@files, name}
         ) ++
         for(name <- @utils_read ++ @utils_write ++ @utils_other, do: {@file_utils, name}) ++
-        for(name <- @guava_read ++ @guava_write ++ ~w(write copy move), do: {@guava, name})
+        for(name <- @guava_read ++ @guava_write ++ ~w(write copy move), do: {@guava, name}) ++
+        for(name <- @class_resources, do: {"java.lang.Class", name}) ++
+        for(name <- @loader_resources, do: {"java.lang.ClassLoader", name})
     )
   end
 
@@ -136,6 +155,12 @@ defmodule SdmJavaIo.Apis do
     end)
     |> Enum.map(&Map.delete(&1, :types))
   end
+
+  defp raw("java.lang.Class", name, _types, _info) when name in @class_resources,
+    do: [%{use({:arg, 0}, :read, {:classpath, :class}) | types: @names}]
+
+  defp raw("java.lang.ClassLoader", name, _types, _info) when name in @loader_resources,
+    do: [%{use({:arg, 0}, :read, {:classpath, :loader}) | types: @names}]
 
   defp raw(class, "<init>", _types, _info) when class in @read_streams,
     do: [use({:arg, 0}, :read, :path)]
@@ -238,5 +263,6 @@ defmodule SdmJavaIo.Apis do
     )
   end
 
-  defp use(where, access, form), do: %{where: where, access: access, form: form, types: @paths}
+  defp use(where, access, form),
+    do: %{where: where, access: access, form: form, types: @paths}
 end

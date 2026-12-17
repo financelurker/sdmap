@@ -28,6 +28,7 @@ It applies to an artifact with a method that calls one of these:
 | Archives: `java.util.zip.ZipFile`, `java.util.jar.JarFile` | Always | |
 | Apache Commons IO: `org.apache.commons.io.FileUtils` | `readFileToString`, `readFileToByteArray`, `readLines`, `lineIterator`, `openInputStream`, the source of `copyFile`, `copyDirectory`, `copyFileToDirectory`; `listFiles`, `iterateFiles` (the folder) | `writeStringToFile`, `writeByteArrayToFile`, `writeLines`, `write`, `openOutputStream`, `touch`, `forceDelete`, `deleteQuietly`, the target of `copyFile`, `copyDirectory`, both of `moveFile`; the target folder of `copyFileToDirectory`, `moveFileToDirectory` |
 | Guava: `com.google.common.io.Files` | `readLines`, `asCharSource`, `asByteSource`, `toByteArray`, `newReader`, the source of `copy` | `write` (its file), `asCharSink`, `asByteSink`, `newWriter`, `touch`, a `File` target of `copy`, both of `move` |
+| Classpath: `Class`, `ClassLoader` | `Class.getResource`, `getResourceAsStream` (relative to the class's package unless the name starts with `/`); `ClassLoader.getResource`, `getResourceAsStream`, `getResources`, `getSystemResource*` | |
 
 Only an argument whose declared type can name a file (`String`, `File`,
 `Path`) is taken as a path, so `new PrintWriter(System.out)` is not a file.
@@ -38,7 +39,8 @@ read.
 | Element or link | From |
 |---|---|
 | `dataset` (technology `file`, namespace `null`) | The canonical path: a file with a fixed name, such as `/var/reports/daily.txt`; for a varying file name, its folder, such as `/out/orders/`, with the file names in `file.patterns` (`{}.csv`); for a listed folder, the folder with the glob of `newDirectoryStream`. `resolved_from` names the configuration values a path was resolved from |
-| `reads`, `writes` | The calling method → the dataset, `heuristic: true`, with the source `lines` of the calls |
+| `reads`, `writes` | The calling method → the dataset, `heuristic: true`, with the source `lines` of the calls. A dataset that the `spring` analyzer already found (through Spring's `Resource`) is linked to, not added again |
+| `reads_resource` | The calling method → each `resource_file` of the artifact (found by the `spring` analyzer) that a classpath name reads, `heuristic: true`, with the `lines`. A relative name is looked up in the package of the calling class first, then in any package; a name may hold wildcards |
 | Warning `unresolved_file_path` | A path without any segment free of wildcards, such as one only passed in from outside |
 
 The path is what the code assembles (`SdmJavaArchive.Addresses`):
@@ -46,11 +48,17 @@ constants stay, concatenation, `String.format`, `Path.of`, `Paths.get`,
 `Path.resolve`, `new File(parent, child)` and Commons IO's
 `FileUtils.getFile` are followed, and a value
 computed at run time becomes `{}`. A field stands for its `@Value`
-expression (or that of the constructor parameter stored in it); its
+expression (or that of the constructor parameter stored in it), and a
+field or getter of a `@ConfigurationProperties` class for its key, such
+as `${catalog.export-dir}` for `getExportDir()`; their
 placeholders are resolved with the application's configuration, one
 contract per distinct value over the profiles, and stay as written where
 they cannot be resolved. A path that a method gets as a parameter is
-looked up in its callers, up to three levels.
+looked up in its callers, up to three levels. A path with the prefix
+`file:` is a file, one with `classpath:` a resource in the classpath, and
+one with another scheme (`https:`) is left out. Turning a path into a
+contract, and a classpath name into resource files, is shared with the
+`spring` analyzer through [`sdm_files`](../../libs/files/).
 
 Files that one system writes and another one reads meet by their
 patterns: the build joins such contracts with `matches` links.

@@ -164,6 +164,33 @@ defmodule SdmJavaIo.AnalyzerTest do
     refute Enum.any?(u, fn {method, _, _} -> method == "OrderImport#print" end)
   end
 
+  test "a classpath resource reads the resource file, a relative name in the package first",
+       %{uses: u} do
+    assert {"Catalog#defaults", "reads_resource", "org/sdm/files/catalog/defaults.properties"} in u
+    assert {"Catalog#banner", "reads_resource", "banner.txt"} in u
+  end
+
+  test "a getter of a @ConfigurationProperties class stands for its key", %{c: c, uses: u} do
+    assert {"CatalogExport#export", "writes", "file - /out/catalog/catalog.json"} in u
+
+    export = Enum.find(c.elements, &(&1.key == "file - /out/catalog/catalog.json"))
+
+    assert [%{"key" => "catalog.export-dir", "part" => "address"}] =
+             export.attributes["resolved_from"]
+  end
+
+  test "a dataset an earlier analyzer added is linked to, not added again", %{
+    input: input,
+    c: c,
+    uses: u
+  } do
+    # The spring analyzer found the file through Spring's Resource.
+    assert Enum.any?(input.elements, &(&1.key == "file - /etc/catalog/overrides.json"))
+    assert {"Catalog#localOverrides", "reads", "file - /etc/catalog/overrides.json"} in u
+    known = MapSet.new(input.elements, & &1.id)
+    refute Enum.any?(c.elements, &MapSet.member?(known, &1.id))
+  end
+
   test "the result does not depend on the order of the input", %{input: input, c: c} do
     shuffled = %{
       input

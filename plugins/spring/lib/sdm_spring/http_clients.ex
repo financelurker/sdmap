@@ -21,7 +21,8 @@ defmodule SdmSpring.HttpClients do
       assembles it: constants, concatenation, `String.format`,
       `UriComponentsBuilder`; a value the code computes at run time
       becomes `{}`. A field stands for its `@Value` expression, or that of
-      the constructor parameter stored in it. A URL that is a parameter of
+      the constructor parameter stored in it, and a field or getter of a
+      `@ConfigurationProperties` class for its key (`SdmSpring.CodeValues`). A URL that is a parameter of
       the method is looked up in the callers of the method, up to
       `SdmJavaArchive.Addresses.default_trace_depth/0` levels, one request
       per caller. A URL without any constant part (such as one only passed
@@ -46,7 +47,7 @@ defmodule SdmSpring.HttpClients do
 
   alias SdmJavaArchive.{Addresses, ClassFile}
   alias SdmSpec.ConfigValue
-  alias SdmSpring.{Java, Web}
+  alias SdmSpring.{CodeValues, Java, Web}
   alias SdmSpringConfig.Values, as: ConfigValues
 
   @rest_client "org.springframework.web.client.RestClient"
@@ -129,7 +130,7 @@ defmodule SdmSpring.HttpClients do
           {:ok, c} <- [ClassFile.parse(bytes, addresses: url_targets())],
           do: {class, c}
 
-    context = %{java: java, read: read, callers: callers_of(links)}
+    context = %{java: java, read: read, callers: CodeValues.callers_of(links)}
 
     bases = Map.new(parsed, fn {class, c} -> {class.id, base_texts(java, class, c)} end)
     shared = bases |> Map.values() |> List.flatten() |> Enum.uniq()
@@ -228,15 +229,15 @@ defmodule SdmSpring.HttpClients do
 
       value ->
         element
-        |> Addresses.trace(value, callers_fun(context))
+        |> Addresses.trace(value, CodeValues.callers(context))
         |> Enum.map(&url_text(context, class, &1))
         |> Enum.uniq()
     end
   end
 
-  defp url_text(context, class, value) do
+  defp url_text(context, _class, value) do
     if Addresses.anchored?(value),
-      do: Addresses.render(value, &field_text(context, class, &1)),
+      do: Addresses.render(value, &CodeValues.field_text(context, &1)),
       else: :unresolved
   end
 
@@ -284,94 +285,6 @@ defmodule SdmSpring.HttpClients do
       {"org.springframework.http.HttpMethod", name, _} when name in @http_methods -> name
       _ -> nil
     end)
-  end
-
-  ## Callers and fields
-
-  # The methods that call a method, by its id, from the `calls` links.
-  defp callers_of(links) do
-    links
-    |> Enum.filter(&(&1.type == "calls"))
-    |> Enum.group_by(& &1.to, & &1.from)
-  end
-
-  # For Addresses.trace/4: each method calling `method` with the value it
-  # passes as the parameter at `index`.
-  defp callers_fun(context) do
-    fn method, index ->
-      {callee_name, callee_descriptor} = name_and_descriptor(method)
-
-      for caller_id <- context.callers |> Map.get(method.id, []) |> Enum.sort(),
-          caller = context.java.by_id[caller_id],
-          caller != nil and caller.type == "method",
-          class = context.java.by_id[caller.parent],
-          class != nil,
-          {:ok, bytes} <- [context.read.(class)],
-          {:ok, parsed} <- [
-            ClassFile.parse(bytes, addresses: [{call_class(method), callee_name}])
-          ],
-          m <- parsed.methods,
-          "#{class.key}##{m.name}#{m.descriptor}" == caller.key,
-          %{call: {_, ^callee_name, ^callee_descriptor}, arguments: args} <- m.addresses,
-          value = Enum.at(args, index),
-          value != nil,
-          do: {caller, value}
-    end
-  end
-
-  defp name_and_descriptor(method) do
-    signature = Java.signature(method)
-    [name, rest] = String.split(signature, "(", parts: 2)
-    {name, "(" <> rest}
-  end
-
-  defp call_class(method), do: method.key |> String.split("#", parts: 2) |> hd()
-
-  # A field as text: the `@Value` expression on it, or on the constructor
-  # parameter that is stored in it; nil if neither.
-  defp field_text(context, _class, {owner, name, _descriptor}) do
-    with %{} = class <- context.java.classes[owner] do
-      field_value(context.java, class, name) || parameter_value(context, class, name)
-    end
-  end
-
-  @value "org.springframework.beans.factory.annotation.Value"
-
-  defp field_value(java, class, name) do
-    Enum.find_value(Map.get(class.attributes, "fields", []), fn f ->
-      if f["name"] == name, do: value_of(java, f["annotations"] || [])
-    end)
-  end
-
-  defp parameter_value(context, class, name) do
-    with {:ok, bytes} <- context.read.(class),
-         {:ok, parsed} <- ClassFile.parse(bytes, copies: true) do
-      methods = Map.new(Java.methods(context.java, class), &{&1.key, &1})
-      Enum.find_value(parsed.methods, &constructor_value(context.java, class, methods, &1, name))
-    else
-      _ -> nil
-    end
-  end
-
-  # The `@Value` on the parameter of a constructor that is stored in the
-  # field `name`.
-  defp constructor_value(java, class, methods, m, name) do
-    with true <- m.name == "<init>",
-         {index, ^name} <- List.keyfind(m.parameter_fields, name, 1),
-         %{} = element <- methods["#{class.key}##{m.name}#{m.descriptor}"],
-         annotations when is_list(annotations) <-
-           Enum.at(Map.get(element.attributes, "parameter_annotations", []), index) do
-      value_of(java, annotations)
-    else
-      _ -> nil
-    end
-  end
-
-  defp value_of(java, annotations) do
-    case Java.find(java, annotations, @value) do
-      [a | _] -> Java.string(a, "value")
-      [] -> nil
-    end
   end
 
   ## HTTP interfaces

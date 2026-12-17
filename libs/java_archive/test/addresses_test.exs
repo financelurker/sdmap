@@ -201,6 +201,102 @@ defmodule SdmJavaArchive.AddressesTest do
                scan(with_parent ++ [{:invoke, @use, :static}], "(Ljava/lang/String;)V")
     end
 
+    test "gives Spring's resources their location, with the prefix Spring gives it" do
+      new = fn class, descriptor, arg ->
+        [
+          {:new, class},
+          :dup,
+          arg,
+          {:invoke, {class, "<init>", descriptor}, :special},
+          {:invoke, @use, :static}
+        ]
+      end
+
+      string = "(Ljava/lang/String;)V"
+      io = "org.springframework.core.io."
+
+      assert [%{arguments: [[{:text, "classpath:data/rates.csv"}]]}] =
+               scan(new.(io <> "ClassPathResource", string, {:string, "data/rates.csv"}))
+
+      assert [%{arguments: [[{:text, "file:/var/in/"}, {:parameter, 0}]]}] =
+               scan(
+                 new.(io <> "FileSystemResource", string, {:load, 0})
+                 |> List.insert_at(2, {:string, "/var/in/"})
+                 |> List.replace_at(3, {:load, 0})
+                 |> List.insert_at(
+                   4,
+                   {:concat, "\u0001\u0001", [],
+                    "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"}
+                 ),
+                 "(Ljava/lang/String;)V"
+               )
+
+      assert [%{arguments: [[{:text, "https://example.org/a"}]]}] =
+               scan(new.(io <> "UrlResource", string, {:string, "https://example.org/a"}))
+
+      get =
+        {"org.springframework.context.ApplicationContext", "getResource",
+         "(Ljava/lang/String;)Lorg/springframework/core/io/Resource;"}
+
+      file = {"org.springframework.core.io.Resource", "getFile", "()Ljava/io/File;"}
+
+      assert [%{arguments: [[{:text, "file:/etc/app.conf"}]]}] =
+               scan([
+                 {:load, 0},
+                 {:string, "file:/etc/app.conf"},
+                 {:invoke, get, :interface},
+                 {:invoke, file, :interface},
+                 {:invoke, @use, :static}
+               ])
+
+      utils =
+        {"org.springframework.util.ResourceUtils", "getFile",
+         "(Ljava/lang/String;)Ljava/io/File;"}
+
+      assert [%{arguments: [[{:text, "classpath:keys/public.pem"}]]}] =
+               scan([
+                 {:string, "classpath:keys/public.pem"},
+                 {:invoke, utils, :static},
+                 {:invoke, @use, :static}
+               ])
+    end
+
+    test "a getter or accessor is a property of its class, a platform method is not" do
+      props = "org.sdm.AppProperties"
+
+      call = fn name, returns ->
+        [
+          {:load, 0},
+          {:invoke, {props, name, "()" <> returns}, :virtual},
+          {:invoke, @use, :static}
+        ]
+      end
+
+      assert [%{arguments: [[{:property, {^props, "exportDir", "()Ljava/nio/file/Path;"}}]]}] =
+               scan(call.("getExportDir", "Ljava/nio/file/Path;"), "(Lorg/sdm/AppProperties;)V")
+
+      assert [%{arguments: [[{:property, {^props, "CSVPath", _}}]]}] =
+               scan(call.("getCSVPath", "Ljava/lang/String;"), "(Lorg/sdm/AppProperties;)V")
+
+      assert [%{arguments: [[{:property, {^props, "template", _}}]]}] =
+               scan(
+                 call.("template", "Lorg/springframework/core/io/Resource;"),
+                 "(Lorg/sdm/AppProperties;)V"
+               )
+
+      # Not a property: a platform method, a number, or a call with arguments.
+      lower = [
+        {:load, 0},
+        {:invoke, {"java.lang.String", "toLowerCase", "()Ljava/lang/String;"}, :virtual},
+        {:invoke, @use, :static}
+      ]
+
+      assert [%{arguments: [[:unknown]]}] = scan(lower, "(Ljava/lang/String;)V")
+
+      assert [%{arguments: [[:unknown]]}] =
+               scan(call.("getSize", "I"), "(Lorg/sdm/AppProperties;)V")
+    end
+
     test "keeps at most one site per call within the cap, in order" do
       instructions = for t <- ~w(a b), i <- [{:string, t}, {:invoke, @use, :static}], do: i
 
@@ -209,6 +305,21 @@ defmodule SdmJavaArchive.AddressesTest do
                %{occurrence: 1, arguments: [[{:text, "b"}]]}
              ] =
                scan(instructions)
+    end
+  end
+
+  describe "render/2" do
+    test "writes a field or property by the given function, and one {} for unknown parts" do
+      field = {"org.sdm.A", "dir", "Ljava/lang/String;"}
+      property = {"org.sdm.B", "name", "()Ljava/lang/String;"}
+
+      text = fn
+        ^field -> "${export.dir}"
+        _ -> nil
+      end
+
+      value = [{:field, field}, {:text, "/"}, {:property, property}, :unknown, {:text, ".csv"}]
+      assert Addresses.render(value, text) == "${export.dir}/{}.csv"
     end
   end
 

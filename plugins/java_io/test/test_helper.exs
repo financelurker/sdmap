@@ -6,19 +6,27 @@ ExUnit.start()
 defmodule SdmJavaIo.TestHelper do
   @moduledoc false
 
-  # The file app of the JAR plugin's tests, and what the jar analyzer finds
-  # in it (its golden file). Plugins do not depend on each other, so the
-  # jar analyzer's result is read from that file instead of computed.
+  # The file app of the JAR plugin's tests, and what the jar and spring
+  # analyzers find in it (their golden files). Plugins do not depend on
+  # each other, so their results are read from those files instead of
+  # computed.
   @app Path.expand("../../jar/test/fixtures/file-app/file-app.jar", __DIR__)
   @golden Path.expand("../../jar/test/golden/file-app.jsonl", __DIR__)
+  @spring_golden Path.expand("../../spring/test/golden/file-app.jsonl", __DIR__)
 
   @doc "The file app: reads and writes files through java.io and java.nio.file."
   def app, do: File.read!(@app)
 
-  @doc "What the jar analyzer finds in the file app: its elements and links."
+  @doc """
+  What the jar analyzer finds in the file app, and the elements the spring
+  analyzer adds (its resource files and datasets): their elements and
+  links.
+  """
   def jar_result do
     lines =
-      for line <- String.split(File.read!(@golden), "\n", trim: true), do: JSON.decode!(line)
+      for path <- [@golden, @spring_golden],
+          line <- String.split(File.read!(path), "\n", trim: true),
+          do: JSON.decode!(line)
 
     elements =
       for json <- lines, Map.has_key?(json, "key") do

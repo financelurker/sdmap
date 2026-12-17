@@ -320,6 +320,43 @@ defmodule SdmSpec.ContractTest do
       assert {"/links/#{j}", "must lead from a component to a component"} in errors
     end
 
+    test "a reads_resource link leads from a method to a resource file of the artifact" do
+      map = example()
+      artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
+      j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
+      method = Enum.at(map["links"], j)["from"]
+
+      file = %{
+        "id" => SdmSpec.Id.element_id("resource_file", artifact["source"], "rates/eur.csv"),
+        "type" => "resource_file",
+        "key" => "rates/eur.csv",
+        "name" => "rates/eur.csv",
+        "source" => artifact["source"],
+        "parent" => artifact["id"],
+        "layers" => ["resources"],
+        "attributes" => %{}
+      }
+
+      reads = %{
+        "type" => "reads_resource",
+        "from" => method,
+        "to" => file["id"],
+        "attributes" => %{"heuristic" => true, "lines" => [12]}
+      }
+
+      valid = %{
+        map
+        | "elements" => Enum.sort_by(map["elements"] ++ [file], & &1["id"]),
+          "links" => Enum.sort_by(map["links"] ++ [reads], &{&1["from"], &1["type"], &1["to"]})
+      }
+
+      assert SdmSpec.validate(:map, valid) == :ok
+
+      wrong = put_in(map, ["links", Access.at(j), "type"], "reads_resource")
+      assert {:error, errors} = SdmSpec.validate(:map, wrong)
+      assert {"/links/#{j}", "must lead from a method to a resource_file"} in errors
+    end
+
     # The example with two file datasets and a file trigger, and the
     # given matches links between them (by key); elements and links sorted.
     defp with_files(map, matches) do
