@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An edge for events names the class of each event (`types` in
+  `SdmUml.Edge`), and a line for one event carries that class as a
+  `card` (`SdmUml.Layout.Path`): its box beside the line, drawn smaller,
+  so that the event's data structure reads once one zooms in on the
+  line. A bean that publishes or listens to an event lists the fields of
+  its class under it (`fields` in `SdmUml.Use`), as it does for a gRPC
+  message.
 - Events between the parts of a component are lines between them, as
   calls are: all lines between two parts are one line (kind `:bundle`)
   from afar, then one per kind, then one per event (`single`); each path
@@ -36,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The package **Events** holds only the events inside an artifact that
+  nothing publishes or listens to; the others show as lines between
+  their publishers and listeners and as contracts of their beans.
 - The event interfaces of a component are called **Emitted events**
   (was **Events API**) and **Consumed events** (was **Listened
   events**).
@@ -82,6 +92,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A line between two parts that ends on the side of a part away from the
+  trunk of its lines to the beans (an event emitted to a part on its
+  left, or consumed from one on its right) crosses over within the part:
+  the part is wider by a lane per such line on that side, the upper the
+  line the further out its lane. Before, those lines ran outside the
+  part's border and came back in over its top.
+- A line from a part's port that goes around a box in its way shares
+  the actual gaps above and beside its bean with the other lines that go
+  around it there, a lane each and at least two paddings clear of the
+  boxes. Before, its lanes were fixed shares of a nominal gap, so lines
+  ran right beside the next bean or along the top of the beans in a row.
 - The lines between two parts of a component that fan out (several
   kinds or events in one corridor) keep a track from a delegation that
   leaves the bottom of a part: the corridor runs between two tracks of

@@ -49,8 +49,10 @@ defmodule SdmUml.Build do
       by file and name and packed (see `SdmUml.Node`)
     * **Libraries**: a package of «library» nodes
     * **Events**: the `channel` elements inside the artifact (whose
-      namespace is the artifact, such as Spring application events), as
-      «artifact» nodes with their technology as stereotype
+      namespace is the artifact, such as Spring application events) that
+      nothing publishes or listens to, as «artifact» nodes with their
+      technology as stereotype; the others show as `:event` edges and as
+      contracts of the beans that publish or listen to them
     * **Emitted events**: the other channels the artifact publishes (and
       those it neither publishes nor listens to, under `unused`) as
       members of an «interface», the same channel in several namespaces
@@ -187,8 +189,10 @@ defmodule SdmUml.Build do
 
     entry_users = entry_users(links, full, elements)
 
+    types = event_types(elements, roots)
+
     roots
-    |> Enum.map(&add_edges(&1, owners, listened, relations))
+    |> Enum.map(&add_edges(&1, owners, listened, relations, types))
     |> Enum.map(&with_layers/1)
     |> Enum.map(&with_users(&1, entry_users))
   end
@@ -218,7 +222,7 @@ defmodule SdmUml.Build do
           jobs(base, triggers),
           folders(base <> "/resources", "Resources", of.("resource_file"), "", :file),
           libraries(base, of.("library")),
-          events(base, of.("channel"), artifact),
+          events(base, of.("channel"), artifact, directions),
           other(
             base,
             Enum.reject(kids, &(&1.type in known_types() or MapSet.member?(api_ids, &1.id)))
@@ -497,6 +501,7 @@ defmodule SdmUml.Build do
       callees: callees(elements, links),
       carries: carried(links, by_id),
       same: same_channels(elements),
+      classes: for(e <- elements, e.type == "class", into: %{}, do: {e.key, e}),
       links: links
     }
   end
@@ -658,12 +663,29 @@ defmodule SdmUml.Build do
 
       case type == "exposes" && Map.get(full.carries, contract.id, []) do
         [_ | _] = messages -> Enum.map(messages, &message_use(&1, use, full))
-        _ -> [use]
+        _ -> [%{use | fields: event_fields(contract, full)}]
       end
     end)
     |> Enum.uniq_by(&{&1.side, &1.element, &1.back})
     |> Enum.sort_by(&{&1.side, &1.name, &1.element, &1.back})
   end
+
+  # The fields of the class of an event (its data structure) as `name:
+  # type`, if the map has the class.
+  defp event_fields(%{type: "channel"} = channel, full) do
+    with %{"class" => class} <- channel.attributes[event_technology(channel)],
+         %{} = c <- full.classes[class] do
+      for f <- Map.get(c.attributes, "fields", []),
+          is_binary(f["name"]),
+          "synthetic" not in Map.get(f, "access", []),
+          "static" not in Map.get(f, "access", []),
+          do: f["name"] <> ": " <> (simple_type(f["generic_type"] || f["type"]) || "?")
+    else
+      _ -> []
+    end
+  end
+
+  defp event_fields(_contract, _full), do: []
 
   # A message that an operation a behaviour serves carries, in place of the
   # operation: its request starts the behaviour, its response goes back.
@@ -1276,12 +1298,14 @@ defmodule SdmUml.Build do
   ## Events
 
   # The channels inside the artifact (such as Spring application events,
-  # whose namespace is the artifact itself), each as an artifact with its
-  # technology as a stereotype and its simple name: «spring event»
-  # OrderPlaced.
-  defp events(base, channels, artifact) do
+  # whose namespace is the artifact itself) that nothing publishes or
+  # listens to, each as an artifact with its technology as a stereotype
+  # and its simple name: «spring event» OrderPlaced. One that is published
+  # or listened to shows as an edge between its publishers and listeners
+  # and as a contract of their beans instead.
+  defp events(base, channels, artifact, directions) do
     nodes =
-      for c <- channels, internal?(c, artifact) do
+      for c <- channels, internal?(c, artifact), not Map.has_key?(directions, c.id) do
         %Node{
           id: c.id,
           element: c.id,
@@ -1719,7 +1743,36 @@ defmodule SdmUml.Build do
     from_links ++ from_classes
   end
 
-  # An event inside an artifact (see `events/3`) as an edge from each
+  # An edge for events names the class of each event it carries, if the
+  # map has it: the event's data structure.
+  defp with_types(%Edge{kind: :event, labels: labels} = e, types),
+    do: %{e | types: Map.take(types, labels)}
+
+  defp with_types(e, _types), do: e
+
+  # The class of each event inside an artifact, by the event's name (see
+  # `event_name/1`), as its node in the artifact's code: the event's data
+  # structure. Of events of the same name, the one of the first class.
+  defp event_types(elements, roots) do
+    class_ids = for e <- elements, e.type == "class", into: %{}, do: {e.key, e.id}
+
+    nodes =
+      roots |> all_nodes() |> Enum.filter(&(&1.kind == :class)) |> Map.new(&{&1.element, &1})
+
+    for c <- elements,
+        c.type == "channel",
+        %{"class" => class} <- [c.attributes[event_technology(c)]],
+        id = class_ids[class],
+        nodes[id] != nil,
+        reduce: %{} do
+      acc ->
+        Map.update(acc, event_name(c), nodes[id], &Enum.min_by([&1, nodes[id]], fn n -> n.id end))
+    end
+  end
+
+  defp all_nodes(nodes), do: Enum.flat_map(nodes, &[&1 | all_nodes(&1.children)])
+
+  # An event inside an artifact (see `events/4`) as an edge from each
   # method that publishes it to each that listens on it, labelled with the
   # event's name.
   defp events_between(elements, by_id, links) do
@@ -1769,7 +1822,7 @@ defmodule SdmUml.Build do
     supers ++ interfaces ++ nesting
   end
 
-  defp add_edges(root, owners, listened, relations) do
+  defp add_edges(root, owners, listened, relations, types) do
     by_container =
       relations
       |> Enum.flat_map(fn {from, to, kind, label, heuristic} ->
@@ -1786,7 +1839,7 @@ defmodule SdmUml.Build do
       end)
       |> Enum.group_by(&elem(&1, 0))
 
-    put_edges(root, by_container)
+    put_edges(root, by_container, types)
   end
 
   # The innermost common node of two paths and the two nodes below it.
@@ -1798,7 +1851,7 @@ defmodule SdmUml.Build do
       else: :error
   end
 
-  defp put_edges(node, by_container) do
+  defp put_edges(node, by_container, types) do
     edges =
       by_container
       |> Map.get(node.id, [])
@@ -1817,9 +1870,10 @@ defmodule SdmUml.Build do
           heuristic: Enum.all?(group, &elem(&1, 3))
         }
       end)
+      |> Enum.map(&with_types(&1, types))
       |> Enum.sort_by(&{&1.from, &1.to, &1.kind})
 
-    %{node | edges: edges, children: Enum.map(node.children, &put_edges(&1, by_container))}
+    %{node | edges: edges, children: Enum.map(node.children, &put_edges(&1, by_container, types))}
   end
 
   ## Users of interface entries

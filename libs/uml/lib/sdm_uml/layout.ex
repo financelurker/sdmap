@@ -131,6 +131,9 @@ defmodule SdmUml.Layout do
   # lanes of the lines from the bean's ports to its contracts and the
   # arrows at their ends.
   @feed_room 4 * @pad
+  # At least this far from the boxes it passes, a line from a part's port
+  # runs around them where it can.
+  @clearance 2 * @pad
   @region_slot 3 * @line_height
   @port_gap_b @line_height
   # A behaviour with more contracts on one side than this, or than its
@@ -458,7 +461,7 @@ defmodule SdmUml.Layout do
         else:
           {edges
            |> Enum.zip(arranged.paths)
-           |> Enum.map(fn {%Edge{} = e, p} -> path(e, p) end), []}
+           |> Enum.map(fn {%Edge{} = e, p} -> with_event_card(e, path(e, p)) end), []}
 
     # Labels may reach past the boxes: widen the diagram to hold them.
     labels = for %Path{label: %Line{} = l} <- paths, do: l
@@ -610,9 +613,10 @@ defmodule SdmUml.Layout do
     {%{x: x, y: y0, w: @region_w, h: bottom - y0, title: title, items: items}, bottom - top}
   end
 
-  # The height of a contract's slot in a region: a message has a line for
-  # its name and one for each field below a separator.
-  defp slot(%{shape: "message", fields: [_ | _] = fields}),
+  # The height of a contract's slot in a region: a message, or an event
+  # whose class the map knows, has a line for its name and one for each
+  # field below a separator.
+  defp slot(%{fields: [_ | _] = fields}),
     do: @region_slot + length(fields) * @line_height + @pad
 
   defp slot(_use), do: @region_slot
@@ -861,49 +865,28 @@ defmodule SdmUml.Layout do
     # An event line between parts leads on to the beans that
     # emit or consume the event, as a delegation leads to its beans.
     fed = Map.merge(fed, line_fed(roles, part_boxes))
-    part_boxes = room_for_feeds(part_boxes, fed)
 
-    # The support row breaks where it would be wider than the widest other
-    # row, or than half its own width if that is more.
-    widths = Enum.map(rows, &{hd(&1).row, row_width(&1, part_boxes)})
+    ctx = %{
+      rows: rows,
+      roles: roles,
+      carriers: {carriers, carrier_dir},
+      delegations: delegations,
+      users: users,
+      sides: sides
+    }
 
-    support_w =
-      widths
-      |> Enum.map(fn
-        {nil, w} -> div(w, 2)
-        {_, w} -> w
-      end)
-      |> Enum.max(fn -> 0 end)
+    # A line between parts may end on the side of a part away from the
+    # trunk of its lines to the beans (an event emitted to a part on its
+    # left); the part then has lanes on that side too, so that those
+    # lines cross over within it. Where the lines end is known once the
+    # parts are arranged: arranged once more with that room.
+    first = arrange_parts(room_for_feeds(part_boxes, fed, %{}), ctx)
 
-    part_boxes = wide_for_bottoms(part_boxes, rows, level_lines(roles), delegations, sides)
-    part_boxes = tall_for_sides(part_boxes, rows, roles)
-    rows = Enum.flat_map(rows, &wrap(&1, part_boxes, support_w))
-
-    k = spacing_factor(part_boxes)
-    fans = carrier_fans(roles)
-
-    arranged =
-      Rows.arrange(
-        Enum.map(rows, fn row ->
-          Enum.map(row, &{&1.id, part_boxes[&1.id].w, part_boxes[&1.id].h})
-        end),
-        Enum.map(carriers, fn pair ->
-          {from, to} = carrier_dir[pair]
-          {from, to, Map.get(fans, pair, 0)}
-        end),
-        Enum.map(delegations, fn {i, part, _} ->
-          note = if length(users[i.id]) > 1, do: @line_height, else: 0
-          {part, sides[i.id], (@port_min_spacing + note) * k * @scale}
-        end),
-        margin: @margin * k,
-        gap: @gap * k,
-        row_gap: @layer_gap * k,
-        track: @track * k,
-        side_spacing: @port_min_spacing * k * @scale,
-        port_room: @inner_port_room,
-        edge_port_room: @inner_port_room,
-        pair_gaps: pair_gaps(roles, k)
-      )
+    {_rows, part_boxes, k, arranged, edge_paths} =
+      case away_lanes(roles, first, fed) do
+        none when none == %{} -> first
+        away -> arrange_parts(room_for_feeds(part_boxes, fed, away), ctx)
+      end
 
     header = header(node)
     columns = header |> Enum.map(&Text.columns(Text.clean(&1.text))) |> Enum.max()
@@ -923,8 +906,6 @@ defmodule SdmUml.Layout do
     # can hold, so that it runs straight on to its port.
     arranged = %{arranged | delegations: Enum.map(arranged.delegations, &snap/1)}
     {inner_ports, arranged_delegations} = inner_ports(delegations, arranged)
-
-    edge_paths = corridor_paths(roles, {carriers, carrier_dir}, arranged, k)
 
     line_ports = line_ports(roles, edge_paths, arranged.positions)
 
@@ -969,6 +950,85 @@ defmodule SdmUml.Layout do
       ports: ports
     }
   end
+
+  # The parts of a component in their rows and how they lie: the rows
+  # wrapped, the parts widened and made taller for their lines, the
+  # spacing factor, the arrangement and the lines between the parts.
+  defp arrange_parts(part_boxes, ctx) do
+    %{rows: rows, roles: roles, delegations: delegations, users: users, sides: sides} = ctx
+    {carriers, carrier_dir} = ctx.carriers
+
+    # The support row breaks where it would be wider than the widest other
+    # row, or than half its own width if that is more.
+    widths = Enum.map(rows, &{hd(&1).row, row_width(&1, part_boxes)})
+
+    support_w =
+      widths
+      |> Enum.map(fn
+        {nil, w} -> div(w, 2)
+        {_, w} -> w
+      end)
+      |> Enum.max(fn -> 0 end)
+
+    part_boxes = wide_for_bottoms(part_boxes, rows, level_lines(roles), delegations, sides)
+    part_boxes = tall_for_sides(part_boxes, rows, roles)
+    rows = Enum.flat_map(rows, &wrap(&1, part_boxes, support_w))
+
+    k = spacing_factor(part_boxes)
+    fans = carrier_fans(roles)
+
+    arranged =
+      Rows.arrange(
+        Enum.map(rows, fn row ->
+          Enum.map(row, &{&1.id, part_boxes[&1.id].w, part_boxes[&1.id].h})
+        end),
+        Enum.map(carriers, fn pair ->
+          {from, to} = carrier_dir[pair]
+          {from, to, Map.get(fans, pair, 0)}
+        end),
+        Enum.map(delegations, fn {i, part, _} ->
+          note = if length(users[i.id]) > 1, do: @line_height, else: 0
+          {part, sides[i.id], (@port_min_spacing + note) * k * @scale}
+        end),
+        margin: @margin * k,
+        gap: @gap * k,
+        row_gap: @layer_gap * k,
+        track: @track * k,
+        side_spacing: @port_min_spacing * k * @scale,
+        port_room: @inner_port_room,
+        edge_port_room: @inner_port_room,
+        pair_gaps: pair_gaps(roles, k)
+      )
+
+    edge_paths = corridor_paths(roles, ctx.carriers, arranged, k)
+    {rows, part_boxes, k, arranged, edge_paths}
+  end
+
+  # The number of lines between parts, by part, that end on its left and
+  # on its right border away from the trunk of their lines to the beans:
+  # `%{part => {left, right}}`, only parts with such lines.
+  defp away_lanes(roles, {_, _, _, arranged, edge_paths}, fed) do
+    for {part, ports} <- line_ports(roles, edge_paths, arranged.positions),
+        %Port{} = p <- ports,
+        Map.get(fed, {part, p.node}, []) != [],
+        side = away_side(p),
+        side != nil,
+        reduce: %{} do
+      acc ->
+        i = if side == :left, do: 0, else: 1
+        Map.update(acc, part, put_elem({0, 0}, i, 1), &put_elem(&1, i, elem(&1, i) + 1))
+    end
+  end
+
+  # The side of a port that lies away from its trunk: a required one (its
+  # trunk on the right) on the left border, a provided one on the right.
+  defp away_side(%Port{kind: :required, cx: cx, x: x, cy: cy, y: y}) when cx < x and cy == y,
+    do: :left
+
+  defp away_side(%Port{kind: :provided, cx: cx, x: x, cy: cy, y: y}) when cx > x and cy == y,
+    do: :right
+
+  defp away_side(_), do: nil
 
   # All lines from one part to another are one line from afar (level 0),
   # a line per kind nearer (level 1, such as calls and events), and a line
@@ -1046,8 +1106,51 @@ defmodule SdmUml.Layout do
       path = component_path(e, p, arranged.width)
       # Between neighbours a single event's name does not fit.
       path = if single and p.vertical == :across, do: %{path | label: nil}, else: path
-      %{path | levels: levels, single: single, split: split}
+      path = %{path | levels: levels, single: single, split: split}
+      if single, do: %{path | card: event_card(e, path)}, else: path
     end)
+  end
+
+  # A line between boxes for one event carries the event's class.
+  defp with_event_card(%Edge{kind: :event, labels: [_]} = e, %Path{} = p),
+    do: %{p | card: event_card(e, p)}
+
+  defp with_event_card(_e, p), do: p
+
+  # The class of the event a line stands for (its data structure), as a
+  # box beside the line's longest segment, drawn smaller by `scale` so
+  # that it fits between the line and the next one: it reads once one
+  # zooms in on the line. Its box has an id of its own, apart from the
+  # class's box in the code.
+  defp event_card(%Edge{labels: [label], types: types} = e, %Path{points: points, split: split}) do
+    case types[label] do
+      nil ->
+        nil
+
+      node ->
+        b = box(%{node | id: node.id <> "#event:" <> e.from <> ">" <> e.to})
+
+        room =
+          (max(elem(split || {@port_min_spacing, @port_min_spacing}, 1), @track) * 3) |> div(5)
+
+        [{x1, y1}, {x2, y2}] =
+          points
+          |> Enum.chunk_every(2, 1, :discard)
+          |> Enum.max_by(fn [{ax, ay}, {bx, by}] -> abs(bx - ax) + abs(by - ay) end)
+
+        length = abs(x2 - x1) + abs(y2 - y1)
+        {across, along} = if y1 == y2, do: {b.h, b.w}, else: {b.w, b.h}
+        scale = Enum.max([2, ceil_div(across, room), ceil_div(along * 2, max(length, 1))])
+        {w, h} = {ceil_div(b.w, scale), ceil_div(b.h, scale)}
+        {mx, my} = {div(x1 + x2, 2), div(y1 + y2, 2)}
+        gap = div(@pad, 2)
+
+        # Above a horizontal segment, right of a vertical one.
+        {x, y} =
+          if y1 == y2, do: {mx - div(w, 2), my - gap - h}, else: {mx + gap, my - div(h, 2)}
+
+        %{box: %{b | x: 0, y: 0}, x: x, y: y, w: w, h: h, scale: scale}
+    end
   end
 
   # For each end of an event line that stands for one event,
@@ -1298,8 +1401,9 @@ defmodule SdmUml.Layout do
   # inner diagram, on each side with lines, for a trunk per interface on
   # that side, a track apart, a track more and a margin, so that the trunks
   # keep clear of the part's border. A side without lines keeps its own
-  # margin.
-  defp room_for_feeds(part_boxes, fed) do
+  # margin. Lines that end on the side away from their trunk
+  # (`away`, by part) have a lane each beyond the trunks on that side.
+  defp room_for_feeds(part_boxes, fed, away) do
     counts =
       for {{part, _}, [{_, item} | _]} <- fed, reduce: %{} do
         acc ->
@@ -1319,7 +1423,8 @@ defmodule SdmUml.Layout do
           {id, b}
 
         {left, right} ->
-          {id, widen_for_trunks(b, left, right)}
+          {away_left, away_right} = Map.get(away, id, {0, 0})
+          {id, widen_for_trunks(b, left + away_left, right + away_right)}
       end
     end)
   end
@@ -1377,7 +1482,9 @@ defmodule SdmUml.Layout do
   # line from the border to a trunk crosses only the trunks further out,
   # and short ones cross it less often. A line ends where the bean's port
   # for the interface meets the bean, at the height of the first contract
-  # of the bean that the interface lists.
+  # of the bean that the interface lists. A port on the side away from its
+  # trunk has a lane beyond the trunks on its own side (see
+  # `away_lanes/3`).
   defp part_feeds(%Box{ports: ports} = b, fed) do
     with_targets =
       for p <- ports, targets = Map.get(fed, {b.id, p.node}, []), targets != [], do: {p, targets}
@@ -1385,18 +1492,55 @@ defmodule SdmUml.Layout do
     {provided, required} = Enum.split_with(with_targets, fn {p, _} -> p.kind == :provided end)
     beans = Map.new(b.children, &{&1.id, &1})
 
-    for {group, side} <- [{provided, :left}, {required, :right}],
-        n = length(group),
-        {{p, targets}, k} <-
-          group
-          |> Enum.sort_by(fn {p, t} -> {-trunk_span(b, p, t, beans), p.y, p.x, p.node} end)
-          |> Enum.with_index(),
-        {bean_id, item} <- first_per_bean(targets) do
-      bean = beans[bean_id]
-      y = contract_middle(item) + item.y
-      trunk = if side == :left, do: -(k + 1) * @track, else: b.inner.w + (k + 1) * @track
-      entry = feed_entry(b, p, trunk, {k, n})
-      branch = feed_branch(b.children, bean, y, side, trunk, {k, n})
+    lanes =
+      Map.merge(away_x(b, required, length(provided)), away_x(b, provided, length(required)))
+
+    lines =
+      for {group, side} <- [{provided, :left}, {required, :right}],
+          n = length(group),
+          {{p, targets}, k} <-
+            group
+            |> Enum.sort_by(fn {p, t} -> {-trunk_span(b, p, t, beans), p.y, p.x, p.node} end)
+            |> Enum.with_index(),
+          {bean_id, item} <- first_per_bean(targets) do
+        bean = beans[bean_id]
+        y = contract_middle(item) + item.y
+        trunk = if side == :left, do: -(k + 1) * @track, else: b.inner.w + (k + 1) * @track
+        entry = feed_entry(b, p, {trunk, lanes[p.node]}, {k, n})
+        others = Enum.reject(b.children, &(&1.id == bean.id))
+        ax = if side == :left, do: bean.x, else: bean.x + bean.w
+
+        %{
+          p: p,
+          k: k,
+          bean: bean,
+          y: y,
+          side: side,
+          trunk: trunk,
+          entry: entry,
+          others: others,
+          straight: clear?([{trunk, bean.y + y}, {ax, bean.y + y}], others)
+        }
+      end
+
+    # The lines that go around boxes in the way share the gaps above and
+    # beside their bean: a lane each, in the order of their trunks.
+    around =
+      lines
+      |> Enum.reject(& &1.straight)
+      |> Enum.group_by(&{&1.bean.id, &1.side})
+      |> Enum.flat_map(fn {_, list} ->
+        m = length(list)
+
+        list
+        |> Enum.sort_by(& &1.k)
+        |> Enum.with_index(fn l, j -> {{l.p.node, l.bean.id}, {j, m}} end)
+      end)
+      |> Map.new()
+
+    for l <- lines do
+      %{p: p, bean: bean, y: y, side: side} = l
+      branch = feed_branch(l, around[{p.node, bean.id}])
 
       glyph =
         if side == :left,
@@ -1408,7 +1552,7 @@ defmodule SdmUml.Layout do
         kind: p.kind,
         element: bean.element,
         back: false,
-        points: straight(entry ++ branch),
+        points: straight(l.entry ++ branch),
         # Viewers show the delegations from line ends only once the beans
         # can be read.
         line: p.line,
@@ -1496,7 +1640,7 @@ defmodule SdmUml.Layout do
   # From where a port meets the part's border to its trunk: straight
   # across from the left or right border; from the bottom border up into
   # the inner diagram's margin below the beans and across to the trunk.
-  defp feed_entry(%Box{inner: inner}, %Port{} = p, trunk, {k, n}) do
+  defp feed_entry(%Box{inner: inner}, %Port{} = p, {trunk, lane}, {k, n}) do
     ex = (p.x - inner.x) * inner.scale
     ey = (p.y - inner.y) * inner.scale
 
@@ -1512,43 +1656,103 @@ defmodule SdmUml.Layout do
       p.cy < p.y ->
         [{ex, ey}, {ex, top}, {trunk, top}]
 
-      # One on the side away from its trunk runs along that margin too.
-      (p.cx > p.x and trunk < 0) or (p.cx < p.x and trunk > 0) ->
-        x_in = if trunk < 0, do: inner.w + (k + 1) * @track, else: -(k + 1) * @track
-        [{ex, ey}, {x_in, ey}, {x_in, top}, {trunk, top}]
+      # One on the side away from its trunk runs up its lane and along
+      # that margin too.
+      lane != nil ->
+        [{ex, ey}, {lane, ey}, {lane, top}, {trunk, top}]
 
       true ->
         [{ex, ey}, {trunk, ey}]
     end
   end
 
+  # The lanes of the ports of `group` on the side away from their trunks,
+  # by port, beyond the `trunks` on that side: the upper a port, the
+  # further out its lane, so that the lines do not cross on their way up.
+  defp away_x(%Box{inner: inner}, group, trunks) do
+    away = for {p, _} <- group, away_side(p) != nil, do: p
+    a = length(away)
+
+    away
+    |> Enum.sort_by(&{&1.y, &1.node})
+    |> Enum.with_index()
+    |> Map.new(fn {p, j} ->
+      out = (trunks + a - j) * @track
+      {p.node, if(away_side(p) == :left, do: -out, else: inner.w + out)}
+    end)
+  end
+
   # From the trunk to the side of a bean, at `y` in the bean: straight
   # across where no other box lies in the way; else along the gap above the
-  # bean and down the gap beside it, a share of each gap per port on that
-  # side.
-  defp feed_branch(boxes, bean, y, side, trunk, {k, n}) do
+  # bean and down the gap beside it, the `j`th of `m` lanes in each, spread
+  # over the room the gaps leave: below what lies above and above what the
+  # line passes over, and between the ball of the bean's port and the next
+  # box beside it. A line with a trunk further out comes down nearer to the
+  # bean and runs higher above it, so that the lines do not cross there.
+  defp feed_branch(%{straight: true, bean: bean, y: y, side: side, trunk: trunk}, _) do
+    ax = if side == :left, do: bean.x, else: bean.x + bean.w
+    [{trunk, bean.y + y}, {ax, bean.y + y}]
+  end
+
+  defp feed_branch(%{bean: bean, y: y, side: side, trunk: trunk, others: others}, {j, m}) do
     ay = bean.y + y
     ax = if side == :left, do: bean.x, else: bean.x + bean.w
-    others = Enum.reject(boxes, &(&1.id == bean.id))
-    straight = [{trunk, ay}, {ax, ay}]
-
-    # The line comes down beside the bean's port, not between the port
-    # and the bean, a track per line on that side clear of the ball.
-    gy = bean.y - div(@layer_gap * (k + 1), n + 1)
-    beside = @port_stub + 2 * @port_radius + @track * (k + 1)
-    gx = if side == :left, do: bean.x - beside, else: bean.x + bean.w + beside
+    {top, bottom} = gap_above(bean, ax, trunk, others)
+    {near, far} = gap_beside(bean, ax, ay, side, trunk, others)
+    gy = bottom - div((bottom - top) * (j + 1), m + 1)
+    gx = far + div((near - far) * (j + 1), m + 1)
     around = [{trunk, gy}, {gx, gy}, {gx, ay}, {ax, ay}]
 
-    cond do
-      clear?(straight, others) -> straight
-      clear?(around, others) -> around
-      true -> straight
+    if clear?(around, others), do: around, else: [{trunk, ay}, {ax, ay}]
+  end
+
+  # The room above a bean for lines from `ax` to a trunk: below the boxes
+  # above it there (or the margin of the inner diagram, where lines from
+  # the top run) and above the bean and the boxes beside it there.
+  defp gap_above(bean, ax, trunk, others) do
+    {lx, hx} = Enum.min_max([ax, trunk])
+    passed = Enum.filter(others, &(&1.x < hx and &1.x + &1.w > lx))
+    {above, level} = Enum.split_with(passed, &(&1.y + &1.h <= bean.y))
+    top = Enum.reduce(above, @margin, &max(&1.y + &1.h, &2)) + @pad
+
+    bottom =
+      level
+      |> Enum.filter(&(&1.y < bean.y + bean.h))
+      |> Enum.reduce(bean.y, &min(&1.y, &2))
+      |> Kernel.-(@clearance)
+
+    {top, max(top, bottom)}
+  end
+
+  # The room beside a bean on `side` for a line down to `ay`: from beyond
+  # the ball of its port (`near`) to before the next box there or the
+  # trunk (`far`).
+  defp gap_beside(bean, ax, ay, side, trunk, others) do
+    beside = Enum.filter(others, &(&1.y < ay and &1.y + &1.h > bean.y - @pad))
+    ball = @port_stub + 2 * @port_radius + @pad
+
+    case side do
+      :right ->
+        limit =
+          beside |> Enum.filter(&(&1.x >= ax)) |> Enum.reduce(trunk, &min(&1.x, &2))
+
+        near = ax + ball
+        {near, max(near, limit - @clearance)}
+
+      :left ->
+        limit =
+          beside
+          |> Enum.filter(&(&1.x + &1.w <= ax))
+          |> Enum.reduce(trunk, &max(&1.x + &1.w, &2))
+
+        near = ax - ball
+        {near, min(near, limit + @clearance)}
     end
   end
 
-  # Where a line meets a contract in a region: a message with fields at
-  # its name, any other in its middle.
-  defp contract_middle(%{shape: "message", fields: [_ | _]}), do: div(3 * @line_height, 4)
+  # Where a line meets a contract in a region: one with fields at its
+  # name, any other in its middle.
+  defp contract_middle(%{fields: [_ | _]}), do: div(3 * @line_height, 4)
   defp contract_middle(item), do: div(item.h, 2)
 
   # Whether no segment of a line of horizontal and vertical segments runs
