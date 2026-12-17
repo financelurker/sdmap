@@ -123,7 +123,7 @@ defmodule SdmWebmap.Activity do
       any: the request coming in, the response going out
   """
 
-  alias SdmWebmap.Activity.Closure
+  alias SdmWebmap.Activity.{Closure, Pipeline}
 
   @type env :: %{
           optional(:files) => %{String.t() => String.t()},
@@ -596,6 +596,8 @@ defmodule SdmWebmap.Activity do
       raw_nodes
       |> Enum.with_index()
       |> Map.new(fn {n, i} -> {i, classify(n, env, own)} end)
+      |> pipelines(raw_nodes, flow, env, own)
+      |> callbacks(flow)
 
     edges =
       for %{"from" => f, "to" => t} = e <- flow["edges"],
@@ -642,6 +644,10 @@ defmodule SdmWebmap.Activity do
     do: for({_label, h, _effects, _end} <- steps, h != nil, do: h)
 
   defp called({:lambda, _, h, _effects, _end}) when h != nil, do: [h]
+
+  defp called({:pipeline, _, _, _, steps}),
+    do: for(%{helper: h} <- steps, h != nil, do: h)
+
   defp called(_node), do: []
 
   defp guard(%{"guard" => g}) when is_binary(g), do: g
@@ -1044,6 +1050,340 @@ defmodule SdmWebmap.Activity do
     walk(next, env, own, depth - 1, MapSet.union(seen, MapSet.new(next)), acc ++ names)
   end
 
+  # ---- Pipelines ----
+
+  # Replaces each pipeline in the flow (see `Pipeline.chains/3`) by one
+  # node at its first member; the other members become returns, which
+  # `detach/1` takes out of the flow.
+  defp pipelines(nodes, raw_nodes, flow, env, own) do
+    raw = List.to_tuple(raw_nodes)
+
+    keep? = fn i ->
+      elem(raw, i)["lambda"] == true or elem(nodes[i], 0) not in [:action, :dispatch]
+    end
+
+    for chain <- Pipeline.chains(raw, Map.get(flow, "edges", []), keep?), reduce: nodes do
+      nodes ->
+        [first | rest] = chain.members
+        node = pipeline_node(chain, raw, env, own)
+        Enum.reduce(rest, Map.put(nodes, first, node), &Map.put(&2, &1, {:return, nil}))
+    end
+  end
+
+  # ---- Callbacks ----
+
+  # A lambda that is handed straight to a call the map does not show
+  # (`tx.execute(λ)`, `executor.submit(λ)`) becomes a chip on that call:
+  # the call's internal step opens the lambda's body, and the lambda node
+  # becomes a return, which `detach/1` takes out of the flow.
+  defp callbacks(nodes, flow) do
+    edges = Map.get(flow, "edges", [])
+    succ = Enum.group_by(edges, & &1["from"], & &1["to"])
+    pred = Enum.group_by(edges, & &1["to"], & &1["from"])
+
+    nodes
+    |> Enum.filter(fn {_i, n} -> elem(n, 0) == :lambda end)
+    |> Enum.sort()
+    |> Enum.reduce(nodes, fn {i, lambda}, nodes ->
+      with [j] <- Enum.uniq(Map.get(succ, i, [])),
+           [^i] <- Enum.uniq(Map.get(pred, j, [])),
+           {:fold, line, _calls, reaches, [{label, nil, effects, nil}], []} <- nodes[j] do
+        {:lambda, at, helper, {d, a}, ends} = lambda
+        {fd, fa} = effects
+        label = callback_label(label, at)
+        step = {label, helper, {fd ||| d, fa ||| a}, ends}
+
+        nodes
+        |> Map.put(j, {:fold, line, [label], reaches, [step], []})
+        |> Map.put(i, {:return, nil})
+      else
+        _ -> nodes
+      end
+    end)
+  end
+
+  # "TransactionTemplate.execute()" with the lambda of line 59 is
+  # "TransactionTemplate.execute(λ:59)".
+  defp callback_label(label, line) do
+    chip = "λ" <> if(line, do: ":#{line}", else: "")
+
+    case String.split(label, "()", parts: 2) do
+      [name, rest] -> name <> "(" <> chip <> ")" <> rest
+      [name] -> name <> "(" <> chip <> ")"
+    end
+  end
+
+  defp pipeline_node(chain, raw, env, own) do
+    family = chain.family
+    steps = Enum.map(chain.steps, &pipeline_step(&1, raw, family, env, own))
+    {intype, steps} = pipeline_types(steps, family)
+    line = chain.members |> Enum.map(&line(elem(raw, &1))) |> Enum.find(&(&1 != nil))
+    {:pipeline, line, family, intype, steps}
+  end
+
+  defp pipeline_step({op_i, args}, raw, family, env, own) do
+    op = Pipeline.name(text(elem(raw, op_i)["method"]))
+    nodes = Enum.map(args, &elem(raw, &1))
+
+    names =
+      for %{"kind" => "call", "method" => k} = n <- nodes,
+          n["lambda"] != true,
+          do: Pipeline.name(k)
+
+    error? = "error" in names
+    parts = Enum.map(nodes, &pipeline_arg(&1, error?, env, own))
+    fun = Enum.find(parts, &(&1[:in] != nil or &1[:out] != nil)) || %{}
+    lambda = Enum.find(parts, &(&1[:helper] != nil or &1[:ends] != nil)) || %{}
+    arguments = Map.get(elem(raw, op_i), "arguments", [])
+
+    {label, constants} =
+      Pipeline.with_constants(step_label(op, family, names, error?), op, family, arguments)
+
+    %{
+      op: op,
+      label: label || op,
+      chips: for(c <- constants, do: {"const", c}) ++ for(%{chip: c} <- parts, c != nil, do: c),
+      note: parts |> Enum.map(& &1[:note]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("; "),
+      style: step_style(op, label, error?),
+      helper: lambda[:helper],
+      ends: lambda[:ends],
+      effects: step_effects(parts),
+      fun_in: fun[:in],
+      fun_out: fun[:out],
+      inner: fun[:inner],
+      receive: receive(label, fun[:waits]),
+      collector: names,
+      out: nil
+    }
+  end
+
+  # What a step that calls and waits receives: "receive Price" from a
+  # Mono<Price>, "receive Item [*]" from a Flux<Item>.
+  defp receive("call and wait" <> _, waits) when is_binary(waits) do
+    case {generic_arg(waits), waits =~ ~r/(^|\.)Flux</} do
+      {nil, _} -> nil
+      {t, true} -> "receive " <> simple_type(t) <> " [*]"
+      {t, false} -> "receive " <> simple_type(t)
+    end
+  end
+
+  defp receive(_label, _waits), do: nil
+
+  defp step_label("switchIfEmpty", _family, _names, true), do: "if none, fail with"
+  defp step_label(op, family, names, _error?), do: Pipeline.label(op, family, names)
+
+  defp step_style(op, label, error?) do
+    cond do
+      error? or Pipeline.error_step?(op) -> "err"
+      label == nil -> "code"
+      true -> nil
+    end
+  end
+
+  defp step_effects(parts) do
+    Enum.reduce(parts, {0, 0}, fn p, {ds, as} ->
+      {d, a} = Map.get(p, :effects, {0, 0})
+      {ds ||| d, as ||| a}
+    end)
+  end
+
+  # What an argument of a step shows: a lambda its line and what its body
+  # calls, a method reference the method, a creation the class.
+  defp pipeline_arg(%{"kind" => "call", "lambda" => true} = n, _error?, env, own) do
+    key = text(n["method"])
+    body = env.by_key[key]
+    {params, ret} = Pipeline.types(key)
+
+    if lambda_body?(key, body) do
+      {:lambda, line, helper, effects, ends} = lambda(line(n), body, env, own)
+
+      %{
+        chip: {"lam", "λ" <> if(line, do: ":#{line}", else: "")},
+        note: body_calls(body, env),
+        helper: helper,
+        ends: ends,
+        effects: effects,
+        in: List.last(params),
+        out: ret,
+        inner: generic_arg(inner_type(body, env)),
+        waits: inner_type(body, env)
+      }
+    else
+      {fin, fout} = if params == [], do: {Pipeline.owner(n), ret}, else: {List.last(params), ret}
+
+      %{
+        chip: {"ref", Pipeline.name(key) <> "()"},
+        note: ref_note(body, env, own),
+        effects: leaving(body, env),
+        in: fin,
+        out: fout,
+        inner: generic_arg(body && body.attributes["generic_returns"]),
+        waits: body && body.attributes["generic_returns"]
+      }
+    end
+  end
+
+  defp pipeline_arg(%{"kind" => "create", "class" => class}, error?, _env, _own),
+    do: %{chip: {if(error?, do: "err", else: "ref"), simple(class)}}
+
+  defp pipeline_arg(_node, _error?, _env, _own), do: %{}
+
+  # A method reference to a method of another bean names it.
+  defp ref_note(nil, _env, _own), do: nil
+
+  defp ref_note(target, env, own) do
+    case bean_of(target, env) do
+      nil -> nil
+      ^own -> nil
+      bean -> name_of(bean, env) <> "." <> target.name <> "()"
+    end
+  end
+
+  # The calls of code of the application in a lambda's body, at most three.
+  defp body_calls(%SdmSdk.Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, env)
+       when is_list(nodes) do
+    nodes
+    |> Enum.filter(&(&1["kind"] == "call" and &1["lambda"] != true and is_binary(&1["method"])))
+    |> Enum.map(& &1["method"])
+    |> Enum.filter(&own_code?(&1 |> String.split("#") |> hd(), env))
+    |> Enum.map(&call_label(&1, env.by_key[&1], env))
+    |> Enum.uniq()
+    |> Enum.take(3)
+    |> Enum.join(", ")
+  end
+
+  defp body_calls(_body, _env), do: nil
+
+  # What a lambda's body gives as a Mono, Flux or stream: the generic
+  # result of the last call it makes, such as `Mono<a.b.Price>`.
+  defp inner_type(%SdmSdk.Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, env)
+       when is_list(nodes) do
+    nodes
+    |> Enum.filter(&(&1["kind"] == "call" and &1["lambda"] != true and is_binary(&1["method"])))
+    |> List.last()
+    |> case do
+      nil ->
+        nil
+
+      n ->
+        get_in(env.by_key[n["method"]] || %{attributes: %{}}, [
+          Access.key(:attributes),
+          "generic_returns"
+        ])
+    end
+  end
+
+  defp inner_type(_body, _env), do: nil
+
+  # "reactor.core.publisher.Mono<a.b.Price>" -> "a.b.Price".
+  defp generic_arg(type) when is_binary(type) do
+    case Regex.run(~r/<([^<>,]+)>/, type) do
+      [_, arg] -> arg
+      _ -> nil
+    end
+  end
+
+  defp generic_arg(_type), do: nil
+
+  # The type of the elements before and after each step, from the
+  # descriptors of the lambdas and method references.
+  defp pipeline_types(steps, family) do
+    start =
+      steps
+      |> Enum.reduce_while(nil, fn s, _ ->
+        cond do
+          s.fun_in != nil and (Pipeline.keeps_type?(s.op) or Pipeline.maps?(s.op)) ->
+            {:halt, object_type(s.fun_in)}
+
+          Pipeline.keeps_type?(s.op) ->
+            {:cont, nil}
+
+          true ->
+            {:halt, nil}
+        end
+      end)
+
+    {steps, _t, _one} =
+      Enum.reduce(steps, {[], start, family == :mono}, fn s, {acc, t, one?} ->
+        {out, next, one?} = step_out(s, t, family, one?)
+        {[%{s | out: out} | acc], next, one?}
+      end)
+
+    {start, Enum.reverse(steps)}
+  end
+
+  # What a step gives: its label, the element type after it, and whether
+  # there is at most one element.
+  defp step_out(%{op: "switchIfEmpty"}, t, family, one?),
+    do: {pipeline_type(t, family, :exactly_one), t, one?}
+
+  defp step_out(%{op: "buffer"}, t, family, one?) do
+    list = t && "List<" <> simple_type(t) <> ">"
+    {pipeline_type(list, family, nil), list, one?}
+  end
+
+  defp step_out(s, t, family, one?) do
+    cond do
+      Pipeline.keeps_type?(s.op) ->
+        {pipeline_type(t, family, nil), t, one?}
+
+      Pipeline.maps?(s.op) ->
+        out = object_type(if s.op == "map", do: s.fun_out, else: s.inner)
+        {pipeline_type(out, family, nil), out, one?}
+
+      true ->
+        case result_of(s, simple_type(t) || "…") do
+          nil -> {"…", nil, one?}
+          result -> {result, nil, true}
+        end
+    end
+  end
+
+  # What a step that ends the elements gives, or nil.
+  defp result_of(%{op: op}, st) when op in ["toList", "collectList"], do: "List<" <> st <> ">"
+
+  defp result_of(%{op: "collect", collector: names}, st) do
+    cond do
+      "toList" in names -> "List<" <> st <> ">"
+      "toSet" in names -> "Set<" <> st <> ">"
+      true -> nil
+    end
+  end
+
+  defp result_of(%{op: op}, st) when op in ["findFirst", "findAny", "min", "max"],
+    do: "Optional<" <> st <> ">"
+
+  defp result_of(%{op: op}, _st) when op in ["anyMatch", "allMatch", "noneMatch"], do: "boolean"
+  defp result_of(%{op: "count"}, _st), do: "long"
+  defp result_of(%{op: op}, _st) when op in ["then", "forEach", "subscribe"], do: "no result"
+  defp result_of(_s, _st), do: nil
+
+  # An element type with how many there are: `Order [*]`, `Order [0..1]`.
+  defp pipeline_type(nil, _family, _one), do: "…"
+  defp pipeline_type(t, :mono, :exactly_one), do: simple_type(t) <> " [1]"
+  defp pipeline_type(t, :mono, _one), do: simple_type(t) <> " [0..1]"
+  defp pipeline_type(t, _family, _one), do: simple_type(t) <> " [*]"
+
+  defp pipeline_header(:stream, t), do: "↻ for each " <> (simple_type(t) || "element")
+
+  defp pipeline_header(:flux, t),
+    do: "↻ for each " <> (simple_type(t) || "element") <> ", as it arrives"
+
+  defp pipeline_header(:mono, t), do: "one " <> (simple_type(t) || "element") <> " or none, later"
+
+  # Erased types say nothing about the elements.
+  defp object_type(t) when t in [nil, "java.lang.Object", "boolean"], do: nil
+  defp object_type(t), do: t
+
+  defp simple_type(nil), do: nil
+
+  defp simple_type(t) do
+    case String.split(t, "<", parts: 2) do
+      [base, rest] -> simple(base) <> "<" <> rest
+      [base] -> simple(base)
+    end
+  end
+
   # ---- Dispatch ----
 
   # Turns each dispatched call into a decision with one branch per method
@@ -1334,6 +1674,38 @@ defmodule SdmWebmap.Activity do
       node ->
         calling_json(node, ins, outs, env)
     end
+  end
+
+  defp calling_json({:pipeline, line, family, intype, steps}, ins, outs, env) do
+    effects =
+      Enum.reduce(steps, {0, 0}, fn %{effects: {d, a}}, {ds, as} -> {ds ||| d, as ||| a} end)
+
+    [
+      "pipeline",
+      line,
+      pipeline_header(family, intype),
+      nil,
+      ins,
+      outs,
+      [
+        pipeline_type(intype, family, nil),
+        for(
+          s <- steps,
+          do: [
+            s.label,
+            Enum.map(s.chips, &Tuple.to_list/1),
+            s.note,
+            s.out,
+            s.style,
+            ref(s.helper, env),
+            s.receive,
+            effects_json(s.effects, env) | end_json(s.ends)
+          ]
+        ),
+        effects_json(effects, env),
+        Atom.to_string(family)
+      ]
+    ]
   end
 
   defp calling_json({:lambda, line, helper, effects, ends}, ins, outs, env),

@@ -175,7 +175,7 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true` |
+  | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true`; `arguments` (see below) |
   | `create` | create object action | `class`; `method`: the constructor, if known |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
   | `decision` | decision node | `condition`, or `computed: true` |
@@ -194,6 +194,12 @@ activity diagram. It holds:
   `finally`.
 - `truncated`: `true` if the graph was cut after its first 500 nodes. Then
   edges and regions to the nodes left out are left out too.
+
+`arguments` lists, for a call that is given a number constant or a class
+literal, what each parameter of the called method is given, in order: the
+constant (`100`, `TimeoutException.class`, a class by its simple name) or
+`null` for any other value. A call without such constants has no
+`arguments`. String constants never appear, since they may hold secrets.
 
 A call of a plain getter or setter stays a `call`; viewers can show it as
 data flow through the called method's `property`. Arithmetic, local

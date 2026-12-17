@@ -34,7 +34,10 @@ defmodule SdmJavaArchive.ControlFlowTest do
           n
           |> Map.delete("kind")
           |> Enum.sort()
-          |> Enum.map_join(" ", fn {k, v} -> "#{k}=#{v}" end)
+          |> Enum.map_join(" ", fn
+            {k, v} when is_list(v) -> "#{k}=#{Enum.map_join(v, ",", &(&1 || "_"))}"
+            {k, v} -> "#{k}=#{v}"
+          end)
 
         "  #{i} #{n["kind"]} #{attrs}"
       end)
@@ -80,6 +83,16 @@ defmodule SdmJavaArchive.ControlFlowTest do
     assert %{"computed" => true, "line" => line} = decision.("computed")
     assert is_integer(line)
     refute Map.has_key?(decision.("computed"), "condition")
+  end
+
+  test "gives the number constants and class literals of a call, never a text" do
+    calls = for %{"kind" => "call"} = n <- flows()["constants"]["nodes"], do: n
+
+    assert [[nil, "4"], ["Owner.class", nil], ["Owner.class", nil], ["1", "2"]] =
+             for(%{"arguments" => a} <- calls, do: a)
+
+    log = Enum.find(calls, &(&1["method"] =~ "#log("))
+    refute Map.has_key?(log, "arguments")
   end
 
   test "joins flows in merges, loops back, and guards the edges of a decision" do

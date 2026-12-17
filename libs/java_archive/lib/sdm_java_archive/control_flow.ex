@@ -15,7 +15,10 @@ defmodule SdmJavaArchive.ControlFlow do
       * `"initial"` and `"final"`: the start and end of the activity,
         first and last;
       * `"call"`: a call of the method `"method"` (its map key), with
-        `"lambda": true` for the body of a lambda or method reference;
+        `"lambda": true` for the body of a lambda or method reference, and
+        `"arguments"` when it is given number constants or class literals
+        (`buffer(100)`, `onErrorResume(TimeoutException.class, …)`): one
+        entry per parameter, the constant's text or `null`;
       * `"create"`: a `new` of `"class"`, with `"method"`, the constructor,
         when the call of the constructor follows in the same block;
       * `"read"` and `"write"`: a `getfield` or `putfield` of the field
@@ -67,7 +70,7 @@ defmodule SdmJavaArchive.ControlFlow do
   @typedoc "A decoded instruction, reduced to what the control flow needs."
   @type instruction ::
           {:call, ref(), :static | :instance}
-          | {:lambda, [ref()]}
+          | {:lambda, [ref()], non_neg_integer() | nil}
           | {:new, String.t()}
           | {:get, ref()}
           | {:put, ref()}
@@ -226,10 +229,10 @@ defmodule SdmJavaArchive.ControlFlow do
     end
   end
 
-  defp node({:call, ref, _}, pc, _before, nodes, pending, _locals),
-    do: {[{pc, call(ref)} | nodes], pending}
+  defp node({:call, ref, _}, pc, before, nodes, pending, locals),
+    do: {[{pc, ref |> call() |> with_arguments(ref, before, locals)} | nodes], pending}
 
-  defp node({:lambda, refs}, pc, _before, nodes, pending, _locals) do
+  defp node({:lambda, refs, _captured}, pc, _before, nodes, pending, _locals) do
     lambdas = for ref <- Enum.reverse(refs), do: {pc, Map.put(call(ref), "lambda", true)}
     {lambdas ++ nodes, pending}
   end
@@ -274,6 +277,44 @@ defmodule SdmJavaArchive.ControlFlow do
 
   defp call({class, name, descriptor}),
     do: %{"kind" => "call", "method" => class <> "#" <> name <> descriptor}
+
+  # The constant arguments of a call, if it has any: for each parameter
+  # in order, the number or class literal it is given, or nil. Strings
+  # never appear, since they may hold secrets.
+  defp with_arguments(node, {_class, _name, descriptor}, before, locals) do
+    with {:ok, {[_ | _] = params, _}} <- SdmJavaArchive.Descriptor.method(descriptor),
+         args = constants(before, length(params), locals, []),
+         true <- Enum.any?(args, &(&1 != nil)) do
+      Map.put(node, "arguments", args)
+    else
+      _ -> node
+    end
+  end
+
+  # The constants among the values pushed last, the last parameter first.
+  # A value that is no constant is skipped where `operand/4` can read it;
+  # where it cannot, the parameters before it count as unknown.
+  defp constants(_before, 0, _locals, acc), do: acc
+
+  defp constants([{_, {:const, text, type}} | rest], n, locals, acc)
+       when type not in ["Ljava/lang/String;", "null"],
+       do: constants(rest, n - 1, locals, [text | acc])
+
+  # A lambda or method reference, made from the values it captures.
+  defp constants([{_, {:lambda, _refs, captured}} | rest], n, locals, acc)
+       when is_integer(captured) do
+    case skip_operands(rest, captured, locals, 1) do
+      {:ok, rest} -> constants(rest, n - 1, locals, [nil | acc])
+      :error -> List.duplicate(nil, n) ++ acc
+    end
+  end
+
+  defp constants(before, n, locals, acc) do
+    case operand(before, locals, 0, false) do
+      {:ok, _, _, rest} -> constants(rest, n - 1, locals, [nil | acc])
+      :error -> List.duplicate(nil, n) ++ acc
+    end
+  end
 
   defp put_constructor({pc, node}, {class, name, descriptor}),
     do: {pc, Map.put(node, "method", class <> "#" <> name <> descriptor)}

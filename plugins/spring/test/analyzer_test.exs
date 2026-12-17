@@ -17,6 +17,7 @@ defmodule SdmSpring.AnalyzerTest do
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
   @grpc_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
+  @pipelines_golden Path.expand("golden/pipeline-app.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -89,6 +90,14 @@ defmodule SdmSpring.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_golden, actual)
 
     assert actual == File.read!(@grpc_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the pipeline app" do
+    actual = canonical(analyze(pipeline_app()))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@pipelines_golden, actual)
+
+    assert actual == File.read!(@pipelines_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

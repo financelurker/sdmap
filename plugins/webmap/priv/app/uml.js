@@ -207,8 +207,25 @@
   // the element's children, so it is set before any child (a title).
   function setText(node, text) {
     if (node.__text === text) return;
-    node.textContent = text;
     node.__text = text;
+    if (node.tagName !== "text" || !LAMBDA_CHIP.test(text)) { node.textContent = text; return; }
+    lambdaChips(node, text);
+  }
+
+  // A lambda handed to a call stands in its label as a chip: "λ:59" in
+  // "TransactionTemplate.execute(λ:59)" is drawn as a span of its own.
+  var LAMBDA_CHIP = /λ:\d+/;
+  function lambdaChips(node, text) {
+    node.textContent = "";
+    text.split(/(λ:\d+)/).forEach(function (part, i) {
+      if (!part) return;
+      if (i % 2) {
+        var span = document.createElementNS(SVG, "tspan");
+        span.setAttribute("class", "act-lam");
+        span.textContent = part;
+        node.appendChild(span);
+      } else node.appendChild(document.createTextNode(part));
+    });
   }
 
   // Removes what the last redraw made and this one did not make again.
@@ -1551,6 +1568,7 @@
       case "create": case "object": case "step": return [nd[2] || ""];
       case "action": return [nd[2] || ""];
       case "lambda": return ["λ"];
+      case "pipeline": return [nd[2] || ""];
       case "throw": return ["throw"];
       case "internal":
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
@@ -1580,6 +1598,7 @@
   function effectsOf(nd) {
     var x = nd[6];
     if (nd[0] === "action" || nd[0] === "lambda") return x && x[1];
+    if (nd[0] === "pipeline") return x && x[2];
     if (nd[0] === "internal" || nd[0] === "prepare") return x && x[3];
     return null;
   }
@@ -1959,6 +1978,7 @@
     switch (nd[0]) {
       case "initial": case "final": case "merge": return [lh, lh];
       case "decision": return [1.6 * lh, 1.6 * lh];
+      case "pipeline": return pipelineGeometry(nd).size;
       default:
         var cols = 4;
         nodeLines(nd).forEach(function (l) { cols = Math.max(cols, Math.min(ACTIVITY_COLS, l.length)); });
@@ -2574,6 +2594,7 @@
         if (open) drawTag(a.nodes[i], nn, g).__pick = inner.pick;
       }
       if (open) open();
+      if (a.nodes[i][0] === "pipeline" && showText) pipelineOpenings(a.nodes[i], nn, inner);
     });
     lay.objects.forEach(function (o) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(o.x, o.y, o.w, o.h)) return;
@@ -2613,6 +2634,7 @@
   function drawActivityNode(nd, nn, g, showText, pick) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var x = nn.x, y = nn.y, w = nn.w, h = nn.h, kind = nd[0];
+    if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick); return; }
     if (kind === "initial") { el("circle", { cx: x, cy: y, r: h / 2, "class": "act-initial" }, g).__pick = pick; return; }
     if (kind === "final") {
       el("circle", { cx: x, cy: y, r: h / 2, "class": "act-final" + mark(pick) }, g).__pick = pick;
@@ -2640,6 +2662,135 @@
       var rx = x + w / 2 - p, ry = y + h / 2 - p;
       el("path", { d: "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", "class": "act-rake" }, g).__pick = pick;
     }
+  }
+
+  // ---- Pipelines ----
+
+  // A pipeline (a Java stream, a Reactor Mono or Flux) is a tube with its
+  // steps one below the other, each a filter, and the data between them
+  // as object nodes on an object flow: [header, ins, outs, [in type,
+  // steps, effects, family]], each step [label, chips, note, out type,
+  // style, ref, receive, effects, end]. Its geometry depends on the node alone and
+  // is the same at every zoom level: zooming in only fills in what is
+  // too small to read before (grey bars), and a lambda's body opens in
+  // the room its filter keeps for it.
+  var PIPE_BODY_LINES = 7, PIPE_RECEIVE = 2;
+
+  function pipelineGeometry(nd) {
+    if (nd.__pipe) return nd.__pipe;
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
+    var x = nd[6], steps = x[1];
+    var cols = Math.max(24, (nd[2] || "").length + 4);
+    steps.forEach(function (st) {
+      var line = st[0].length + 2;
+      st[1].forEach(function (c) { line += c[1].length + 3; });
+      cols = Math.max(cols, line, (st[2] || "").length + 2);
+    });
+    cols = Math.min(cols, 2 * ACTIVITY_COLS);
+    var fw = cols * cw + 2 * p, tw = fw + 6 * cw;
+    var objH = 1.5 * lh, gap = 1.1 * lh, head = 2 * lh, foot = 1.2 * lh;
+    var types = [x[0]].concat(steps.map(function (st) { return st[3] || "…"; }));
+    var ow = 0;
+    types.forEach(function (t) { ow = Math.max(ow, (t.length + 3) * cw); });
+    var y = head, parts = { objects: [], filters: [] };
+    parts.objects.push([y, types[0]]);
+    y += objH;
+    steps.forEach(function (st, j) {
+      y += gap;
+      var fh = 2.9 * lh + (has(st[5]) ? PIPE_BODY_LINES * lh : 0) + (st[6] ? PIPE_RECEIVE * lh : 0);
+      parts.filters.push([y, fh, st]);
+      y += fh + gap;
+      parts.objects.push([y, types[j + 1]]);
+      y += objH;
+    });
+    var g = { size: [tw, y + foot], fw: fw, ow: ow, objH: objH, gap: gap, parts: parts };
+    nd.__pipe = g;
+    return g;
+  }
+
+  // The area of step `j`'s lambda body, in the activity's units.
+  function pipelineBody(nd, nn, f) {
+    var lh = metrics.line_height, p = metrics.padding, geo = pipelineGeometry(nd);
+    var x0 = nn.x - geo.fw / 2, y0 = nn.y - nn.h / 2 + f[0];
+    var rh = f[2][6] ? PIPE_RECEIVE * lh : 0;
+    return [x0 + p, y0 + 2.7 * lh, geo.fw - 2 * p, f[1] - 2.7 * lh - p - rh];
+  }
+
+  function drawPipeline(nd, nn, g, showText, pick) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
+    var geo = pipelineGeometry(nd), top = nn.y - nn.h / 2, left = nn.x - nn.w / 2;
+    var bars = [], bar = function (bx, by, n) { bars.push([bx, by, Math.max(2, n) * cw * 0.9]); };
+    el("rect", { x: left, y: top, width: nn.w, height: nn.h, rx: 2 * p, "class": "act-node kind-pipeline" + mark(pick) }, g).__pick = pick;
+    if (showText) D.text({ x: left + p, y: top + 1.25 * lh, "class": "line act-text pipe-head" }, g, nd[2] || "", Math.floor((nn.w - 2 * p) / cw)).__pick = pick;
+    else bar(left + p, top + 1.25 * lh, (nd[2] || "").length);
+    var objs = geo.parts.objects, fx = nn.x - geo.fw / 2;
+    objs.forEach(function (o, j) {
+      var oy = top + o[0];
+      if (j > 0) {
+        var prev = geo.parts.filters[j - 1];
+        el("line", { x1: nn.x, y1: top + prev[0] + prev[1], x2: nn.x, y2: oy, "class": "act-data", "marker-end": "url(#m-data)" }, g);
+      }
+      if (j < geo.parts.filters.length) {
+        el("line", { x1: nn.x, y1: oy + geo.objH, x2: nn.x, y2: top + geo.parts.filters[j][0], "class": "act-data", "marker-end": "url(#m-data)" }, g);
+      }
+      el("rect", { x: nn.x - geo.ow / 2, y: oy, width: geo.ow, height: geo.objH, "class": "act-object" }, g).__pick = pick;
+      if (showText) D.text({ x: nn.x, y: oy + geo.objH / 2 + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o[1], OBJECT_COLS).__pick = pick;
+      else bar(nn.x - o[1].length * cw * 0.45, oy + geo.objH / 2 + f / 2 - 2, o[1].length);
+    });
+    geo.parts.filters.forEach(function (fl) {
+      var st = fl[2], fy = top + fl[0], style = st[4] ? " " + st[4] : "";
+      el("rect", { x: fx, y: fy, width: geo.fw, height: fl[1], rx: p, "class": "pipe-filter" + style }, g).__pick = pick;
+      var ty = fy + 1.15 * lh, tx = fx + p;
+      if (showText) {
+        D.text({ x: tx, y: ty, "class": "line act-text pipe-label" + style }, g, st[0], 2 * ACTIVITY_COLS).__pick = pick;
+        tx += (st[0].length + 1.5) * cw;
+        st[1].forEach(function (c) {
+          var w = (c[1].length + 2) * cw;
+          el("rect", { x: tx, y: ty - 0.95 * lh, width: w, height: 1.3 * lh, rx: 0.65 * lh, "class": "pipe-chip " + c[0] }, g).__pick = pick;
+          D.text({ x: tx + w / 2, y: ty, "class": "line act-text pipe-chip-text", "text-anchor": "middle" }, g, c[1], 2 * ACTIVITY_COLS).__pick = pick;
+          tx += w + cw;
+        });
+        if (st[2]) D.text({ x: fx + p, y: fy + 2.3 * lh, "class": "line act-reaches" }, g, st[2], Math.floor((geo.fw - 2 * p) / cw)).__pick = pick;
+      } else {
+        bar(tx, ty, st[0].length);
+        if (st[2]) bar(tx, fy + 2.3 * lh, st[2].length);
+      }
+      if (has(st[5])) {
+        var b = pipelineBody(nd, nn, fl);
+        el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p / 2, "class": "pipe-body" }, g).__pick = pick;
+        if (!showText) for (var q = 0; q < 3; q++) bar(b[0] + p, b[1] + (q + 1.4) * lh, (geo.fw / cw) * (0.8 - q * 0.2));
+      }
+      if (st[6]) drawReceive(st[6], nn.x, fy + fl[1] - p - PIPE_RECEIVE * lh / 2, g, showText, bar, pick);
+    });
+    if (bars.length) D.bars(g, bars, f, "bars pipe-bars");
+  }
+
+  // What a step that calls and waits receives, as a UML accept event
+  // action (a box with a notch on its left), centred at (cx, cy).
+  function drawReceive(text, cx, cy, g, showText, bar, pick) {
+    var cw = metrics.char_width, lh = metrics.line_height, f = metrics.font_size;
+    var w = (text.length + 4) * cw, h = 1.4 * lh, x = cx - w / 2, y = cy - h / 2, n = h / 2;
+    var d = "M" + x + "," + y + "H" + (x + w) + "V" + (y + h) + "H" + x + "L" + (x + n) + "," + cy + "Z";
+    el("path", { d: d, "class": "act-node kind-accept" }, g).__pick = pick;
+    if (showText) D.text({ x: cx + n / 2, y: cy + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, text, 2 * ACTIVITY_COLS).__pick = pick;
+    else bar(cx - text.length * cw * 0.45, cy + f / 2 - 2, text.length);
+  }
+
+  // Opens the body of each lambda of a pipeline in the room its filter
+  // keeps for it, once that room is large enough (see activityOpening).
+  function pipelineOpenings(nd, nn, inner) {
+    pipelineGeometry(nd).parts.filters.forEach(function (fl, j) {
+      var st = fl[2];
+      if (!has(st[5])) return;
+      var area = pipelineBody(nd, nn, fl);
+      if (!bigEnough(area, inner.unit)) return;
+      var sub = { h: inner.h, chain: inner.chain, path: inner.path + "/s" + j, unit: inner.unit, at: inner.at, view: inner.view };
+      var body = keyElement(refKey(st[5]));
+      sub.pick = pickOf(sub.path, has(body) ? body : inner.pick && inner.pick.element, "zoom");
+      nodeRects[sub.path] = [inner.at.x + area[0] * inner.unit, inner.at.y + area[1] * inner.unit, area[2] * inner.unit, area[3] * inner.unit];
+      var open = activityOpening(refFile(inner.h, st[5]), refKey(st[5]), "λ", area, sub);
+      if (open) open();
+    });
   }
 
   // ---- Zooming into calls ----

@@ -49,6 +49,25 @@ computed truncated=false
   3 -> 5
   4 -> 5
 
+constants truncated=false
+  0 initial
+  1 call arguments=_,4 line=172 method=org.sdm.flow.Flows#pick(Ljava/lang/Object;I)V
+  2 call arguments=Owner.class,_ line=173 method=org.sdm.flow.Flows#pick(Ljava/lang/Object;I)V
+  3 call line=174 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  4 call lambda=true line=175 method=org.sdm.flow.Flows#lambda$constants$1(Ljava/util/List;)Ljava/util/List;
+  5 call arguments=Owner.class,_ line=175 method=org.sdm.flow.Flows#with(Ljava/lang/Class;Ljava/util/function/Supplier;)V
+  6 call arguments=1,2 line=176 method=java.util.List#subList(II)Ljava/util/List;
+  7 return line=176
+  8 final
+  0 -> 1
+  1 -> 2
+  2 -> 3
+  3 -> 4
+  4 -> 5
+  5 -> 6
+  6 -> 7
+  7 -> 8
+
 count truncated=false
   0 initial
   1 merge
@@ -149,6 +168,13 @@ kind truncated=false
   3 -> 5
   4 -> 5
 
+lambda$constants$1 truncated=false
+  0 initial
+  1 return line=175
+  2 final
+  0 -> 1
+  1 -> 2
+
 lambda$later$0 truncated=false
   0 initial
   1 call line=97 method=org.sdm.flow.Owner#getName()Ljava/lang/String;
@@ -180,6 +206,17 @@ log truncated=false
   3 -> 4
   4 -> 5
 
+pick truncated=false
+  0 initial
+  1 read class=org.sdm.flow.Flows field=limit line=184
+  2 write class=org.sdm.flow.Flows field=limit line=184
+  3 return line=185
+  4 final
+  0 -> 1
+  1 -> 2
+  2 -> 3
+  3 -> 4
+
 straight truncated=false
   0 initial
   1 call line=16 method=org.sdm.flow.Owner#setName(Ljava/lang/String;)V
@@ -194,3 +231,14 @@ straight truncated=false
   3 -> 4
   4 -> 5
   5 -> 6
+
+with truncated=false
+  0 initial
+  1 read class=org.sdm.flow.Flows field=limit line=180
+  2 write class=org.sdm.flow.Flows field=limit line=180
+  3 return line=181
+  4 final
+  0 -> 1
+  1 -> 2
+  2 -> 3
+  3 -> 4

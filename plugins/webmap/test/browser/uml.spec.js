@@ -10,6 +10,7 @@
 //   * hostile: names that try to break out of HTML, SVG or JavaScript
 //   * large: the page keeps only a bounded part of a huge map in memory
 //   * behaviours: the behaviours of beans, their grid and their flows
+//   * pipelines: Java streams, Reactor Mono and Flux, and callbacks
 //
 // Screenshots of every step go to SDM_BROWSER_SCREENSHOTS.
 
@@ -1197,6 +1198,84 @@ test.describe("behaviours activities", () => {
       fs.writeFileSync(golden, JSON.stringify(layouts, null, 1) + "\n");
     }
     expect(layouts).toEqual(JSON.parse(fs.readFileSync(golden, "utf8")));
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("pipelines", () => {
+  test.skip(!maps.includes("pipelines"), "no pipelines map");
+
+  // The words of the pipeline in the method's activity, zoomed in until
+  // its filters are readable.
+  async function pipelineWords(page, method, nth) {
+    expect(await flyTo(page, await numberOf(page, method, "method"))).toBe(true);
+    const tube = page.locator("rect.act-node.kind-pipeline");
+    for (let i = 0; i < 6 && (await tube.count()) <= nth; i++) await zoomIn(page, 2);
+    await zoomToNode(page, "rect.act-node.kind-pipeline >> nth=" + nth);
+    return texts(page, "text");
+  }
+
+  test("draws a Flux as a tube of filters with object flow, constants and what a step receives", async ({ page }) => {
+    const errors = await open(page, "pipelines");
+    const words = await pipelineWords(page, "importAll(Flux)", 0);
+    await shot(page, "pipelines", "flux");
+    await expectClean(page, "pipeline of importAll()");
+    expect(words).toContain("↻ for each String, as it arrives");
+    expect(words).toContain("String [*]");
+    expect(words).toContain("call and wait, up to 4 at once");
+    expect(words).toContain("CatalogClient.fetch()");
+    expect(words).toContain("receive Item");
+    expect(words).toContain("keep if");
+    expect(words).toContain("isActive()");
+    expect(words).toContain("group into batches of 100");
+    expect(words).toContain("List<Item> [*]");
+    expect(words).toContain("call and wait, one after another");
+    expect(words).toContain("receive Item [*]");
+    expect(words).toContain("when all are done");
+    expect(words).toContain("no result");
+    // Each step feeds the next by object flow, through its object node.
+    expect(await page.locator("line.act-data").count()).toBeGreaterThanOrEqual(10);
+    expect(await page.locator("path.act-node.kind-accept").count()).toBe(2);
+    expect(errors).toEqual([]);
+  });
+
+  test("draws a Mono with its failing steps and the exception it handles", async ({ page }) => {
+    const errors = await open(page, "pipelines");
+    const words = await pipelineWords(page, "pricedOrder(long)", 1);
+    await shot(page, "pipelines", "mono");
+    await expectClean(page, "pipeline of pricedOrder()");
+    expect(words).toContain("one Order or none, later");
+    expect(words).toContain("if none, fail with");
+    expect(words).toContain("OrderNotFound");
+    expect(words).toContain("Order [1]");
+    expect(words).toContain("call and wait");
+    expect(words).toContain("receive Price");
+    expect(words).toContain("transform with");
+    expect(words).toContain("toDto()");
+    expect(words).toContain("on TimeoutException, instead");
+    expect(await page.locator("rect.pipe-filter.err").count()).toBe(2);
+    expect(errors).toEqual([]);
+  });
+
+  test("shows a lambda handed to a call as a chip on that call, whose body opens there", async ({ page }) => {
+    const errors = await open(page, "pipelines");
+    expect(await flyTo(page, await numberOf(page, "confirm(Order)", "method"))).toBe(true);
+    const step = "rect.act-node.kind-internal";
+    for (let i = 0; i < 6 && (await page.locator(step).count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, step);
+    await shot(page, "pipelines", "callbacks");
+    await expectClean(page, "activity of confirm()");
+    const words = await texts(page, "text");
+    expect(words.some((w) => /^TransactionTemplate\.execute\(λ:\d+\)$/.test(w))).toBe(true);
+    expect(words.some((w) => /^ExecutorService\.submit\(λ:\d+\)$/.test(w))).toBe(true);
+    // No lambda node of its own any more; the chip is a span of its own.
+    expect(await page.locator("rect.act-node.kind-lambda").count()).toBe(0);
+    expect(await page.locator("tspan.act-lam").count()).toBeGreaterThanOrEqual(2);
+    // Zoomed in on a step, it opens the lambda's body.
+    await zoomIn(page, 2.5);
+    await shot(page, "pipelines", "callback-body");
+    await expectClean(page, "opened lambda of confirm()");
+    expect(await page.locator("g.act-inner").count()).toBeGreaterThanOrEqual(2);
     expect(errors).toEqual([]);
   });
 });

@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls in a method's `control_flow` carry the number constants and class
+  literals they are given as `arguments` (see the spec).
 - `copies` links between the artifact's own classes whose field values
   code copies into each other, with the pairs of fields (`fields`, with
   `via` for a conversion) and the methods that copy them (`methods`).

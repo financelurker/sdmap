@@ -61,6 +61,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Pipelines in activities:** a chain of operators of a Java stream or
+  a Reactor Mono or Flux is one node, a tube of steps one below the other,
+  joined by object flow through object nodes that name the element type
+  and how many there are (`Order [*]`, `Price [0..1]`, `Order [1]`). Each
+  step says what it does in fixed words by its operator ("keep if",
+  "transform with", "call and wait, up to 4 at once", "group into batches
+  of 100", "on TimeoutException, instead"), with its lambda (`λ:52`) or
+  method reference as a chip and the calls of the application in the
+  lambda's body. Failing steps are red; a step that calls and waits shows
+  what it receives ("receive Price") as an accept event. The node has one
+  geometry at every zoom level: text too small to read is grey bars, and
+  a lambda's body opens in the room its step keeps for it.
+- **Callbacks:** a lambda handed straight to a call that is folded into
+  an internal step (`TransactionTemplate.execute(λ:59)`) is a chip on
+  that call instead of a node of its own; the step opens the lambda's
+  body.
 - A line for one event shows the event's class beside it, small, so
   that its fields read once one zooms in on the line; the event beside a
   bean shows them under its name.

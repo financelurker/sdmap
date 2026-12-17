@@ -46,6 +46,16 @@ defmodule SdmSpring.TestHelper do
   @doc "What the jar analyzer finds in the file app."
   def file_app_elements, do: golden_elements(@files_golden)
 
+  @pipelines Path.expand("../../jar/test/fixtures/pipeline-app/pipeline-app.jar", __DIR__)
+  @pipelines_golden Path.expand("../../jar/test/golden/pipeline-app.jsonl", __DIR__)
+
+  @doc "The pipeline app: Java streams, Reactor Mono and Flux, and callbacks."
+  def pipeline_app,
+    do: %{
+      input(File.read!(@pipelines), golden_elements(@pipelines_golden))
+      | links: golden_links(@pipelines_golden)
+    }
+
   @contracts ~w(operation channel dataset trigger)
 
   @doc "How tests name an element: a contract by its name, any other element by its key."

@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Control flow: a `call` node may have `arguments`, the number constants
+  and class literals the call is given, one entry per parameter (`null`
+  for any other value), such as `[null, "4"]` for `flatMap(…, 4)`.
+
 ### Removed
 
 
