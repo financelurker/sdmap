@@ -150,6 +150,18 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .act-node.kind-internal, #uml-deep .act-node.kind-internal { fill: #f6f8fa; stroke: #8c959f; stroke-dasharray: 4 3; }
 #uml .act-node.kind-throw, #uml-deep .act-node.kind-throw { fill: #fff1f0; stroke: #cf222e; }
 #uml .act-node.kind-lambda, #uml-deep .act-node.kind-lambda { fill: #f5f0ff; stroke: #8250df; }
+/* A pipeline: a tube with its steps (filters) one below the other and the data between them. */
+#uml .act-node.kind-pipeline, #uml-deep .act-node.kind-pipeline { fill: #fafbfc; stroke: #57606a; stroke-width: 1.4; }
+#uml text.pipe-head, #uml-deep text.pipe-head { font-weight: 700; }
+#uml .pipe-filter, #uml-deep .pipe-filter { fill: #fff; stroke: #57606a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .pipe-filter.err, #uml-deep .pipe-filter.err { fill: #fff1f0; stroke: #cf222e; }
+#uml text.pipe-label, #uml-deep text.pipe-label { font-style: italic; }
+#uml text.pipe-label.code, #uml-deep text.pipe-label.code { font-style: normal; }
+#uml .pipe-chip, #uml-deep .pipe-chip { fill: #f6f8fa; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .pipe-chip.lam, #uml-deep .pipe-chip.lam { fill: #f5f0ff; stroke: #8250df; }
+#uml .pipe-chip.err, #uml-deep .pipe-chip.err { fill: #fff1f0; stroke: #cf222e; }
+#uml text.pipe-chip-text, #uml-deep text.pipe-chip-text { fill: #1f2328; }
+#uml .pipe-body, #uml-deep .pipe-body { fill: #fbf9ff; stroke: #8250df; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 #uml .act-node.kind-prepare, #uml-deep .act-node.kind-prepare { fill: #eef6ff; stroke: #0969da; stroke-dasharray: 4 3; }
 #uml .act-initial, #uml-deep .act-initial { fill: #1f2328; }
 #uml .act-final, #uml-deep .act-final { fill: #fff; stroke: #1f2328; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
