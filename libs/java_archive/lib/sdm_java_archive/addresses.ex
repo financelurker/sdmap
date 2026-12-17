@@ -27,7 +27,8 @@ defmodule SdmJavaArchive.Addresses do
       `String.valueOf` and `String.format` / `formatted` (each format
       specifier is a value it cannot know);
     * paths: `Path.of` and `Paths.get` with several parts (joined with
-      `/`), `Path.resolve`, `new File(path)`, `new File(parent, child)`,
+      `/`), Apache Commons IO's `FileUtils.getFile` (with or without a
+      parent `File`), `Path.resolve`, `new File(path)`, `new File(parent, child)`,
       and conversions such as `toFile`, `toPath`, `toString`, `toURI`;
     * URIs: `URI.create`, `new URI(text)`, and Spring's
       `UriComponentsBuilder` (`fromUriString`, `fromPath`, `fromHttpUrl`,
@@ -116,6 +117,7 @@ defmodule SdmJavaArchive.Addresses do
   @builders ~w(java.lang.StringBuilder java.lang.StringBuffer)
   @uri_builder "org.springframework.web.util.UriComponentsBuilder"
   @uri_components "org.springframework.web.util.UriComponents"
+  @file_utils "org.apache.commons.io.FileUtils"
   @objects ["java.io.File", "java.net.URI" | @builders]
   @identity ~w(toString toFile toPath toURI toUri toUriString toAbsolutePath normalize
                getPath getAbsolutePath getAbsoluteFile intern trim strip encode expand)
@@ -328,6 +330,12 @@ defmodule SdmJavaArchive.Addresses do
     push(state, {:value, Enum.reduce(tl(texts), hd(texts), &join_path(&2, &1))})
   end
 
+  defp invoke(state, {@file_utils, "getFile", _}, nil, [parts]),
+    do: push(state, {:value, join_parts(array_texts(state, parts))})
+
+  defp invoke(state, {@file_utils, "getFile", _}, nil, [directory, parts]),
+    do: push(state, {:value, join_parts([text_of(state, directory) | array_texts(state, parts)])})
+
   defp invoke(state, {"java.nio.file.Path", "resolve", _}, receiver, [arg]),
     do: push(state, {:value, join_path(text_of(state, receiver), text_of(state, arg))})
 
@@ -346,6 +354,9 @@ defmodule SdmJavaArchive.Addresses do
 
   defp invoke(state, {_class, _name, descriptor}, _receiver, _args),
     do: push_result(state, descriptor)
+
+  defp join_parts([]), do: [:unknown]
+  defp join_parts([first | rest]), do: Enum.reduce(rest, first, &join_path(&2, &1))
 
   ## Values
 

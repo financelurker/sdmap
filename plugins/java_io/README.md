@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Java I/O plugin (`sdm_java_io`)
 
 Finds the files and folders that Java code reads and writes through the
-JDK, as `dataset` contracts of the technology
+JDK and common libraries, as `dataset` contracts of the technology
 [`file`](../../spec/docs/technologies/file.md). It builds on the `jar`
 analyzer and reads the bytecode of the artifact's own classes; the
 application's configuration files are read through
@@ -26,6 +26,8 @@ It applies to an artifact with a method that calls one of these:
 | `java.nio.file.Files` | `readAllBytes`, `readAllLines`, `readString`, `lines`, `newBufferedReader`, `newInputStream`, the source of `copy`; `list`, `walk`, `find`, `newDirectoryStream` (the folder, with its glob) | `write`, `writeString`, `newBufferedWriter`, `newOutputStream`, `createFile`, `delete`, `deleteIfExists`, the target of `copy`, both paths of `move` |
 | Channels: `Files.newByteChannel`, `FileChannel.open`, `AsynchronousFileChannel.open` | With `StandardOpenOption.READ`, or without a writing option | With a writing option (`WRITE`, `APPEND`, `CREATE`, `CREATE_NEW`, `TRUNCATE_EXISTING`, `DELETE_ON_CLOSE`) |
 | Archives: `java.util.zip.ZipFile`, `java.util.jar.JarFile` | Always | |
+| Apache Commons IO: `org.apache.commons.io.FileUtils` | `readFileToString`, `readFileToByteArray`, `readLines`, `lineIterator`, `openInputStream`, the source of `copyFile`, `copyDirectory`, `copyFileToDirectory`; `listFiles`, `iterateFiles` (the folder) | `writeStringToFile`, `writeByteArrayToFile`, `writeLines`, `write`, `openOutputStream`, `touch`, `forceDelete`, `deleteQuietly`, the target of `copyFile`, `copyDirectory`, both of `moveFile`; the target folder of `copyFileToDirectory`, `moveFileToDirectory` |
+| Guava: `com.google.common.io.Files` | `readLines`, `asCharSource`, `asByteSource`, `toByteArray`, `newReader`, the source of `copy` | `write` (its file), `asCharSink`, `asByteSink`, `newWriter`, `touch`, a `File` target of `copy`, both of `move` |
 
 Only an argument whose declared type can name a file (`String`, `File`,
 `Path`) is taken as a path, so `new PrintWriter(System.out)` is not a file.
@@ -41,7 +43,8 @@ read.
 
 The path is what the code assembles (`SdmJavaArchive.Addresses`):
 constants stay, concatenation, `String.format`, `Path.of`, `Paths.get`,
-`Path.resolve` and `new File(parent, child)` are followed, and a value
+`Path.resolve`, `new File(parent, child)` and Commons IO's
+`FileUtils.getFile` are followed, and a value
 computed at run time becomes `{}`. A field stands for its `@Value`
 expression (or that of the constructor parameter stored in it); its
 placeholders are resolved with the application's configuration, one

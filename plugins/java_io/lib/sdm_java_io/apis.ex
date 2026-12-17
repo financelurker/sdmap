@@ -30,6 +30,20 @@ defmodule SdmJavaIo.Apis do
       `AsynchronousFileChannel.open`, by their options like
       `newByteChannel`.
     * `java.util.zip.ZipFile` and `java.util.jar.JarFile` (read).
+    * Apache Commons IO, `org.apache.commons.io.FileUtils`:
+      `readFileToString`, `readFileToByteArray`, `readLines`,
+      `lineIterator`, `openInputStream` (read); `writeStringToFile`,
+      `writeByteArrayToFile`, `writeLines`, `write`, `openOutputStream`,
+      `touch`, `forceDelete`, `deleteQuietly` (write); `copyFile`,
+      `copyDirectory` (read the source, write the target), `moveFile`
+      (write both), `copyFileToDirectory`, `moveFileToDirectory` (the
+      target folder, written); `listFiles`, `iterateFiles` (the folder,
+      read).
+    * Guava, `com.google.common.io.Files`: `readLines`, `asCharSource`,
+      `asByteSource`, `toByteArray`, `newReader` (read); `write` (its
+      second argument), `asCharSink`, `asByteSink`, `newWriter`, `touch`
+      (write); `copy` (reads its source, writes a `File` target), `move`
+      (write both).
   """
 
   @typedoc "Where the path is: an argument by index, or the receiver."
@@ -55,6 +69,17 @@ defmodule SdmJavaIo.Apis do
 
   @files "java.nio.file.Files"
   @files_read ~w(readAllBytes readAllLines readString lines newBufferedReader newInputStream)
+  @file_utils "org.apache.commons.io.FileUtils"
+  @utils_read ~w(readFileToString readFileToByteArray readLines lineIterator openInputStream)
+  @utils_write ~w(writeStringToFile writeByteArrayToFile writeLines write openOutputStream touch
+                  forceDelete deleteQuietly)
+  @utils_other ~w(copyFile copyDirectory moveFile copyFileToDirectory moveFileToDirectory
+                  listFiles iterateFiles)
+
+  @guava "com.google.common.io.Files"
+  @guava_read ~w(readLines asCharSource asByteSource toByteArray newReader)
+  @guava_write ~w(asCharSink asByteSink newWriter touch)
+
   @channels ~w(java.nio.channels.FileChannel java.nio.channels.AsynchronousFileChannel)
   @writing_options ~w(WRITE APPEND CREATE CREATE_NEW TRUNCATE_EXISTING DELETE_ON_CLOSE)
   @files_write ~w(write writeString newBufferedWriter newOutputStream createFile delete
@@ -80,7 +105,9 @@ defmodule SdmJavaIo.Apis do
             @files_read ++
               @files_write ++ ~w(copy move list walk find newDirectoryStream newByteChannel),
           do: {@files, name}
-        )
+        ) ++
+        for(name <- @utils_read ++ @utils_write ++ @utils_other, do: {@file_utils, name}) ++
+        for(name <- @guava_read ++ @guava_write ++ ~w(write copy move), do: {@guava, name})
     )
   end
 
@@ -156,6 +183,41 @@ defmodule SdmJavaIo.Apis do
     glob = if Enum.at(types, 1) == "java.lang.String", do: 1
     [use({:arg, 0}, :read, {:folder, glob})]
   end
+
+  defp raw(@file_utils, name, _types, _info) when name in @utils_read,
+    do: [use({:arg, 0}, :read, :path)]
+
+  defp raw(@file_utils, name, _types, _info) when name in @utils_write,
+    do: [use({:arg, 0}, :write, :path)]
+
+  defp raw(@file_utils, name, _types, _info) when name in ~w(copyFile copyDirectory),
+    do: [use({:arg, 0}, :read, :path), use({:arg, 1}, :write, :path)]
+
+  defp raw(@file_utils, "moveFile", _types, _info),
+    do: [use({:arg, 0}, :write, :path), use({:arg, 1}, :write, :path)]
+
+  defp raw(@file_utils, "copyFileToDirectory", _types, _info),
+    do: [use({:arg, 0}, :read, :path), use({:arg, 1}, :write, {:folder, nil})]
+
+  defp raw(@file_utils, "moveFileToDirectory", _types, _info),
+    do: [use({:arg, 0}, :write, :path), use({:arg, 1}, :write, {:folder, nil})]
+
+  defp raw(@file_utils, name, _types, _info) when name in ~w(listFiles iterateFiles),
+    do: [use({:arg, 0}, :read, {:folder, nil})]
+
+  defp raw(@guava, name, _types, _info) when name in @guava_read,
+    do: [use({:arg, 0}, :read, :path)]
+
+  defp raw(@guava, name, _types, _info) when name in @guava_write,
+    do: [use({:arg, 0}, :write, :path)]
+
+  defp raw(@guava, "write", _types, _info), do: [use({:arg, 1}, :write, :path)]
+
+  defp raw(@guava, "copy", _types, _info),
+    do: [use({:arg, 0}, :read, :path), use({:arg, 1}, :write, :path)]
+
+  defp raw(@guava, "move", _types, _info),
+    do: [use({:arg, 0}, :write, :path), use({:arg, 1}, :write, :path)]
 
   defp raw(_class, _name, _types, _info), do: []
 
