@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inferencers may return estimates of kind `match` (two contracts that a
+  `matches` link joins), as the specification defines them.
+
 - `SdmCore.Matches`: after the analyzers, the build joins contracts whose
   address patterns overlap (the technologies `file` and `http`, by
   `SdmSpec.Pattern`) with `matches` links, as the specification's

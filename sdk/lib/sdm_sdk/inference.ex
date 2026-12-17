@@ -15,7 +15,7 @@ defmodule SdmSdk.Inference do
   @enforce_keys [:id, :kind, :elements, :value, :method, :model]
   defstruct [:id, :kind, :elements, :value, :method, :model, attributes: %{}]
 
-  @typedoc "`similar` (two elements) or `family` (two or more)."
+  @typedoc "`similar` or `match` (two elements), or `family` (two or more)."
   @type kind :: String.t()
 
   @type t :: %__MODULE__{

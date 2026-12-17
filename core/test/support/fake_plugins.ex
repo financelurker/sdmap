@@ -354,6 +354,20 @@ defmodule SdmCore.Test.Broken do
       "twice" ->
         {:ok, %Result{inferences: [ok, ok]}}
 
+      "match_three" ->
+        {:ok,
+         %Result{
+           inferences: [
+             Inference.new(
+               "match",
+               Enum.take(Enum.map(input.elements, & &1.id), 3),
+               50,
+               "broken",
+               "fake 1"
+             )
+           ]
+         }}
+
       "three" ->
         {:ok,
          %Result{
