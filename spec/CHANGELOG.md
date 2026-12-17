@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `maps` links of JPA entities: a field of `fields` may have
+  `declared_in`, the class that declares an inherited field, and the link
+  may have `discriminator` (`column`, `value`) in an inheritance
+  hierarchy. Each class of a hierarchy has links of its own, to the
+  tables its objects are stored in; embedded fields are named by path.
 - Link type `derives`: a class derived from another class (UML: an
   abstraction «derive»), such as a Spring Data projection of an entity.
   Its attribute `fields` lists each derived property (`field`) and the

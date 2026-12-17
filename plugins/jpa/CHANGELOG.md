@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inheritance and embedded objects: super classes that are entities or
+  `@MappedSuperclass` pass on their fields (`declared_in` on the `maps`
+  link), `@AttributeOverride(s)` rename columns, and the root's
+  `@Inheritance` decides the tables (`SINGLE_TABLE` with a
+  `discriminator`, `JOINED` with a link to each table, `TABLE_PER_CLASS`).
+  `@Embedded`, `@EmbeddedId` and `@Embeddable` fields map their fields by
+  path (`price.amount`); an embedded id is the primary key.
 - `maps` links carry `fields`: each mapped field of the entity and its
   column (for a to-one relation, its join column), sorted by field.
 - Analyzer `jpa`: links JPA entities (Jakarta and `javax` Persistence) to

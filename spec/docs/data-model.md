@@ -293,7 +293,24 @@ On an entity class it adds the layer `jpa` and the attribute `jpa` with
 Its `maps` links carry the attribute `fields`: each mapped field of the
 entity and the column it is stored in (for a to-one relation, its join
 column), as objects with `field` and `column`, sorted by `field`, then
-`column`.
+`column`. A field of an embedded object (`@Embedded`, `@EmbeddedId`) is
+named by its path (`price.amount`). A field the entity inherits, from an
+entity or a `@MappedSuperclass` above it, has `declared_in`: the class
+that declares it.
+
+A `maps` link lists every field that objects of the class store in that
+table, inherited ones included, so each class of a hierarchy has links of
+its own:
+
+| Inheritance | Links of a class |
+|---|---|
+| `SINGLE_TABLE` (the default) | one, to the table of the root entity |
+| `JOINED` | one to the table of each entity of its lineage, each with the fields declared there (and the id) |
+| `TABLE_PER_CLASS` | one, to its own table, with all fields; none for an abstract class |
+
+In a hierarchy with a discriminator column (`SINGLE_TABLE`, or `JOINED`
+with `@DiscriminatorColumn`), the link has the attribute `discriminator`:
+the `column` and the `value` that marks the class's rows.
 
 ### Attributes of components
 

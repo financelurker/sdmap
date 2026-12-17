@@ -7,9 +7,11 @@ defmodule SdmJpa.Analyzer do
   analyzer found to the tables they map.
 
   It reads the annotations of the artifact's own classes (Jakarta and
-  `javax` Persistence): `@Entity`, `@Table(name, schema)`, and on fields
-  `@Id`, `@Column(name)`, `@JoinColumn(name)` with `@ManyToOne` or
-  `@OneToOne`, and `@Transient`. Static and transient fields are not
+  `javax` Persistence): `@Entity`, `@Table(name, schema)`,
+  `@MappedSuperclass`, `@Inheritance`, `@DiscriminatorColumn`,
+  `@DiscriminatorValue`, `@Embeddable`, `@AttributeOverride(s)`, and on
+  fields `@Id`, `@EmbeddedId`, `@Embedded`, `@Column(name)`,
+  `@JoinColumn(name)` with `@ManyToOne` or `@OneToOne`, and `@Transient`. Static and transient fields are not
   mapped. Nothing is executed.
 
   The table of an entity is the name of `@Table`, else the entity's name
@@ -24,12 +26,28 @@ defmodule SdmJpa.Analyzer do
   without a name is the field's name, `_`, and the referenced entity's id
   column.
 
+  Inheritance follows the super classes of the artifact that are entities
+  or `@MappedSuperclass`: their fields are inherited, and
+  `@AttributeOverride(s)` on a class renames inherited columns. The root
+  entity's `@Inheritance(strategy)` decides the tables: `SINGLE_TABLE`
+  (the default) stores every class in the root's table, with the
+  discriminator column of `@DiscriminatorColumn` (else `DTYPE`) and the
+  value of `@DiscriminatorValue` (else the entity name); `JOINED` stores
+  each entity's own fields in its own table, joined by the id;
+  `TABLE_PER_CLASS` stores all fields in the table of each concrete
+  class. An `@Embedded` or `@EmbeddedId` field, or a field whose type is
+  an `@Embeddable`, stands for the embeddable's fields (`price.amount`),
+  renamed by the field's `@AttributeOverride(s)`.
+
   For each entity:
 
-    * a `maps` link from the class to the table (`dataset`, technology
-      `sql`, in the namespace of the application, `SdmSql.namespace/1`),
-      with the attribute `fields`: each mapped field and its column (for
-      a to-one relation, its join column), sorted by field
+    * a `maps` link from the class to each table its objects are stored
+      in (`dataset`, technology `sql`, in the namespace of the
+      application, `SdmSql.namespace/1`), with the attribute `fields`:
+      each mapped field (by path for embedded ones) and its column (for a
+      to-one relation, its join column), sorted by field, with
+      `declared_in` for inherited fields; in a hierarchy with a
+      discriminator, the attribute `discriminator` (`column`, `value`)
     * if no earlier analyzer (such as `flyway`) found the table, a new
       `dataset` with the columns, primary key and referenced tables the
       entities declare, and the attribute `jpa` with its `entities`
@@ -53,6 +71,8 @@ defmodule SdmJpa.Analyzer do
 
   @packages ["jakarta.persistence.", "javax.persistence."]
   @to_one ["ManyToOne", "OneToOne"]
+  @max_lineage 16
+  @max_embedding 4
 
   @impl true
   def type, do: "jpa"
@@ -112,18 +132,24 @@ defmodule SdmJpa.Analyzer do
     {strategy, diagnostics} = strategy(artifact, input)
     ns = SdmSql.namespace(artifact)
 
-    entities =
+    classes =
       for e <- input.elements,
           e.source == artifact.source,
+          e.type == "class",
           not Map.has_key?(e.attributes, "origin"),
-          entity?(e),
           into: %{},
           do: {e.key, e}
 
-    mapped =
+    entities = for {key, e} <- classes, entity?(e), into: %{}, do: {key, e}
+    ctx = %{classes: classes, entities: entities, strategy: strategy}
+
+    by_class =
       entities
       |> Enum.sort()
-      |> Enum.map(fn {_key, class} -> entity(class, entities, strategy) end)
+      |> Enum.map(fn {_key, class} -> {class, entity(class, ctx)} end)
+
+    mapped = Enum.flat_map(by_class, fn {_class, mappings} -> mappings end)
+    addresses = for {class, [first | _]} <- by_class, into: %{}, do: {class.key, first.address}
 
     tables =
       mapped
@@ -131,13 +157,11 @@ defmodule SdmJpa.Analyzer do
       |> Enum.sort()
       |> Enum.map(fn {address, list} -> {address, Enum.sort_by(list, & &1.class.key)} end)
 
-    addresses = Map.new(mapped, &{&1.class.key, &1.address})
-
     new_tables =
-      for {address, [first | _] = list} <- tables,
+      for {address, list} <- tables,
           id = Element.new("dataset", artifact.source, Contract.key("sql", ns, address)).id,
           not Map.has_key?(by_id, id),
-          do: dataset(artifact, ns, {address, addresses}, first, list)
+          do: dataset(artifact, ns, {address, addresses}, list)
 
     %{
       elements: new_tables,
@@ -149,19 +173,28 @@ defmodule SdmJpa.Analyzer do
               "maps",
               m.class.id,
               Element.new("dataset", artifact.source, Contract.key("sql", ns, m.address)).id,
-              compact(%{"fields" => m.field_columns})
+              compact(%{"fields" => m.field_columns, "discriminator" => m.discriminator})
             )
         ),
       enrichments:
-        for m <- mapped do
-          Enrichment.new(m.class.id,
+        for {class, mappings} <- by_class do
+          Enrichment.new(class.id,
             layers: ["jpa"],
-            attributes: %{"jpa" => %{"entity" => m.entity, "table" => m.address}}
+            attributes: %{
+              "jpa" =>
+                compact(%{
+                  "entity" => entity_name(class),
+                  "table" => table_of(mappings)
+                })
+            }
           )
         end,
       diagnostics: diagnostics
     }
   end
+
+  defp table_of([m | _]), do: m.address
+  defp table_of([]), do: nil
 
   ## Naming strategy
 
@@ -240,37 +273,246 @@ defmodule SdmJpa.Analyzer do
 
   ## Entities
 
-  defp entity(class, entities, strategy) do
-    annotations = class.attributes["annotations"]
-    entity_name = value(annotation(annotations, "Entity"), "name") || simple_name(class.key)
+  # The tables an entity's objects are stored in, each with the fields
+  # stored there: one table, except for `JOINED`, where each entity of the
+  # hierarchy has a table of its own for the fields it declares.
+  defp entity(class, ctx) do
+    lineage = lineage(class, ctx)
+    root = lineage |> Enum.filter(&entity?/1) |> List.last()
+    strategy = inheritance(root)
+    overrides = class_overrides(lineage)
+
+    case strategy do
+      "JOINED" ->
+        joined(class, lineage, root, overrides, ctx)
+
+      "TABLE_PER_CLASS" ->
+        if abstract?(class),
+          do: [],
+          else: [mapping(class, class, fields_of(lineage, overrides, ctx), ctx)]
+
+      _single_table ->
+        [
+          mapping(class, root, fields_of(lineage, overrides, ctx), ctx,
+            discriminator: discriminator(class, root, strategy, ctx)
+          )
+        ]
+    end
+  end
+
+  # A table for each entity of the lineage, with the fields declared there;
+  # the tables below the root repeat its id and refer to its table.
+  defp joined(class, lineage, root, overrides, ctx) do
+    id_fields = root_ids(lineage, root, overrides, ctx)
+    discriminator = discriminator(class, root, "JOINED", ctx)
+
+    for {owner, members} <- segments(lineage) do
+      own = fields_of(members, overrides, ctx)
+
+      if owner == root,
+        do: mapping(class, owner, own, ctx, discriminator: discriminator),
+        else:
+          mapping(class, owner, id_fields ++ own, ctx,
+            references: [root],
+            discriminator: discriminator
+          )
+    end
+  end
+
+  # The class, then its super classes that are entities or mapped super
+  # classes of the artifact, nearest first.
+  defp lineage(class, ctx), do: lineage(class, ctx, [], 0)
+
+  defp lineage(class, ctx, acc, depth) do
+    acc = [class | acc]
+    parent = ctx.classes[class.attributes["super"]]
+
+    if depth < @max_lineage and parent != nil and parent not in acc and
+         (entity?(parent) or mapped_superclass?(parent)),
+       do: lineage(parent, ctx, acc, depth + 1),
+       else: Enum.reverse(acc)
+  end
+
+  # The lineage cut into one part per entity: the entity and the mapped
+  # super classes between it and the next entity above.
+  defp segments(lineage) do
+    lineage
+    |> Enum.chunk_while(
+      nil,
+      fn c, acc ->
+        cond do
+          acc == nil -> {:cont, {c, [c]}}
+          entity?(c) -> {:cont, {elem(acc, 0), Enum.reverse(elem(acc, 1))}, {c, [c]}}
+          true -> {:cont, {elem(acc, 0), [c | elem(acc, 1)]}}
+        end
+      end,
+      fn
+        nil -> {:cont, nil}
+        {owner, members} -> {:cont, {owner, Enum.reverse(members)}, nil}
+      end
+    )
+    |> Enum.map(fn {owner, members} -> {owner, Enum.reverse(members)} end)
+  end
+
+  defp inheritance(root) do
+    case raw(annotation(root.attributes["annotations"], "Inheritance"), "strategy") do
+      %{"constant" => c} when c in ["JOINED", "TABLE_PER_CLASS"] -> c
+      _ -> "SINGLE_TABLE"
+    end
+  end
+
+  # The id fields of the root, which every table of a `JOINED` hierarchy
+  # repeats as its primary key.
+  defp root_ids(lineage, root, overrides, ctx) do
+    {_owner, members} = Enum.find(segments(lineage), fn {owner, _} -> owner == root end)
+    members |> fields_of(overrides, ctx) |> Enum.filter(& &1.id)
+  end
+
+  defp mapping(class, owner, fields, ctx, opts \\ []) do
+    annotations = owner.attributes["annotations"]
     table = annotation(annotations, "Table")
-    name = Naming.apply(strategy, value(table, "name") || entity_name)
-    schema = with s when is_binary(s) <- value(table, "schema"), do: Naming.apply(strategy, s)
-    fields = mapped_fields(class)
-    columns = Enum.map(fields, &column(&1, entities, strategy))
+    name = Naming.apply(ctx.strategy, value(table, "name") || entity_name(owner))
+
+    schema =
+      with s when is_binary(s) <- value(table, "schema"), do: Naming.apply(ctx.strategy, s)
+
+    discriminator = opts[:discriminator]
+
+    extra =
+      if discriminator,
+        do: [%{"name" => discriminator["column"], "type" => "java.lang.String"}],
+        else: []
 
     %{
       class: class,
-      entity: entity_name,
       name: name,
       schema: schema,
       address: SdmSql.Schema.key(List.wrap(schema) ++ [name]),
-      columns: columns,
+      columns: Enum.map(fields, &%{"name" => &1.column, "type" => &1.type}) ++ extra,
       field_columns:
-        Enum.zip_with(fields, columns, &%{"field" => &1["name"], "column" => &2["name"]})
+        fields
+        |> Enum.map(fn f ->
+          compact(%{
+            "field" => f.field,
+            "column" => f.column,
+            "declared_in" => if(f.declared_in != class.key, do: f.declared_in)
+          })
+        end)
         |> Enum.sort_by(&{&1["field"], &1["column"]}),
-      primary_key:
-        for(f <- fields, annotation(f["annotations"], "Id"), do: column_name(f, strategy)),
+      primary_key: for(f <- fields, f.id, do: f.column),
       references:
-        for(
-          f <- fields,
-          target = entities[f["type"]],
-          target != nil,
-          to_one?(f),
-          uniq: true,
-          do: target
-        )
+        Enum.uniq(for(f <- fields, f.target != nil, do: f.target) ++ (opts[:references] || [])),
+      discriminator: discriminator
     }
+  end
+
+  # The discriminator of a class in a hierarchy: its column (from the
+  # root's `@DiscriminatorColumn`, else `DTYPE`) and its value (from
+  # `@DiscriminatorValue`, else the entity name). `SINGLE_TABLE` always
+  # has one if the hierarchy has more than one entity; `JOINED` only with
+  # `@DiscriminatorColumn`.
+  defp discriminator(class, root, strategy, ctx) do
+    column_annotation = annotation(root.attributes["annotations"], "DiscriminatorColumn")
+
+    if (strategy == "SINGLE_TABLE" and hierarchy?(root, ctx)) or
+         (strategy == "JOINED" and column_annotation != nil) do
+      %{
+        "column" => Naming.apply(ctx.strategy, value(column_annotation, "name") || "DTYPE"),
+        "value" =>
+          value(annotation(class.attributes["annotations"], "DiscriminatorValue"), "value") ||
+            entity_name(class)
+      }
+    end
+  end
+
+  defp hierarchy?(root, ctx),
+    do:
+      Enum.any?(ctx.entities, fn {_, e} ->
+        e != root and root in lineage(e, ctx)
+      end)
+
+  ## Fields
+
+  # The mapped fields of the classes, each with its path, column, Java
+  # type, the class that declares it, whether it is part of the id, and
+  # the entity a to-one relation refers to. An embedded field stands for
+  # the fields of its embeddable (`price.amount`).
+  defp fields_of(classes, overrides, ctx) do
+    for c <- classes,
+        f <- mapped_fields(c),
+        field <- expand(f, f["name"], c.key, overrides, ctx, 0),
+        do: field
+  end
+
+  defp expand(f, path, owner, overrides, ctx, depth) do
+    embeddable = ctx.classes[f["type"]]
+
+    if embeddable != nil and depth < @max_embedding and
+         (embedded?(f) or embeddable?(embeddable)),
+       do: embedded_fields(f, embeddable, path, owner, overrides, ctx, depth),
+       else: [column_field(f, path, owner, overrides, ctx)]
+  end
+
+  # The fields of an embeddable, by path; all part of the id for an
+  # `@EmbeddedId`. Overrides from outside win over the field's own.
+  defp embedded_fields(f, embeddable, path, owner, overrides, ctx, depth) do
+    nested = Map.merge(field_overrides(f, path), overrides)
+    id? = annotation(f["annotations"], "EmbeddedId") != nil
+
+    for g <- mapped_fields(embeddable),
+        field <- expand(g, path <> "." <> g["name"], owner, nested, ctx, depth + 1),
+        do: %{field | id: field.id or id?}
+  end
+
+  defp column_field(f, path, owner, overrides, ctx) do
+    to_one? = to_one?(f)
+
+    column =
+      if to_one?, do: join_column(f, ctx), else: column_name(f, ctx.strategy)
+
+    %{
+      field: path,
+      column: overrides[path] || column,
+      type: f["type"],
+      declared_in: owner,
+      id: annotation(f["annotations"], "Id") != nil,
+      target: if(to_one?, do: ctx.entities[f["type"]])
+    }
+  end
+
+  defp embedded?(f),
+    do:
+      annotation(f["annotations"], "Embedded") != nil or
+        annotation(f["annotations"], "EmbeddedId") != nil
+
+  # `@AttributeOverride(s)` on the classes of the lineage, nearest first:
+  # inherited fields by name. Column names are already physical.
+  defp class_overrides(lineage) do
+    lineage
+    |> Enum.reverse()
+    |> Enum.reduce(%{}, fn c, acc ->
+      Map.merge(acc, overrides_in(c.attributes["annotations"], ""))
+    end)
+  end
+
+  # `@AttributeOverride(s)` on an embedded field: its fields by path.
+  defp field_overrides(f, path), do: overrides_in(f["annotations"], path <> ".")
+
+  defp overrides_in(annotations, prefix) do
+    single = List.wrap(annotation(annotations, "AttributeOverride"))
+
+    many =
+      case raw(annotation(annotations, "AttributeOverrides"), "value") do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    for %{"values" => %{"name" => name, "column" => column}} <- single ++ many,
+        is_binary(name),
+        column_name = value(column, "name"),
+        is_binary(column_name),
+        into: %{},
+        do: {prefix <> name, column_name}
   end
 
   defp mapped_fields(class) do
@@ -290,46 +532,46 @@ defmodule SdmJpa.Analyzer do
 
   defp to_one?(f), do: Enum.any?(@to_one, &annotation(f["annotations"], &1))
 
-  defp column(f, entities, strategy) do
-    if to_one?(f) do
-      %{"name" => join_column(f, entities, strategy), "type" => f["type"]}
-    else
-      %{"name" => column_name(f, strategy), "type" => f["type"]}
-    end
-  end
-
   defp column_name(f, strategy),
     do: Naming.apply(strategy, value(annotation(f["annotations"], "Column"), "name") || f["name"])
 
   # A join column without a name: the field, `_`, and the referenced
   # entity's id column.
-  defp join_column(f, entities, strategy) do
+  defp join_column(f, ctx) do
     case value(annotation(f["annotations"], "JoinColumn"), "name") do
       name when is_binary(name) ->
-        Naming.apply(strategy, name)
+        Naming.apply(ctx.strategy, name)
 
       nil ->
         id =
-          case entities[f["type"]] do
+          case ctx.entities[f["type"]] do
             nil -> "id"
-            target -> target |> mapped_fields() |> id_column(strategy)
+            target -> id_column(target, ctx)
           end
 
-        Naming.apply(strategy, f["name"] <> "_" <> id)
+        Naming.apply(ctx.strategy, f["name"] <> "_" <> id)
     end
   end
 
-  defp id_column(fields, strategy) do
-    case Enum.find(fields, &annotation(&1["annotations"], "Id")) do
+  # The id column of an entity, from it or its super classes.
+  defp id_column(target, ctx) do
+    target
+    |> lineage(ctx)
+    |> Enum.flat_map(&mapped_fields/1)
+    |> Enum.find(&annotation(&1["annotations"], "Id"))
+    |> case do
       nil -> "id"
-      f -> column_name(f, strategy)
+      f -> column_name(f, ctx.strategy)
     end
   end
 
-  defp dataset(artifact, ns, {address, addresses}, first, list) do
+  defp dataset(artifact, ns, {address, addresses}, [first | _] = list) do
     references =
       for(m <- list, target <- m.references, uniq: true, do: addresses[target.key])
+      |> Enum.reject(&(&1 in [nil, address]))
       |> Enum.sort()
+
+    primary_key = Enum.find_value(list, [], &if(&1.primary_key != [], do: &1.primary_key))
 
     Element.new("dataset", artifact.source, Contract.key("sql", ns, address),
       name: if(first.schema, do: first.schema <> "." <> first.name, else: first.name),
@@ -342,13 +584,30 @@ defmodule SdmJpa.Analyzer do
             "schema" => first.schema,
             "columns" =>
               list |> Enum.flat_map(& &1.columns) |> Enum.uniq_by(&String.downcase(&1["name"])),
-            "primary_key" => first.primary_key,
+            "primary_key" => primary_key,
             "references" => references
           }),
-        "jpa" => %{"entities" => Enum.map(list, & &1.class.key)}
+        "jpa" => %{"entities" => list |> Enum.map(& &1.class.key) |> Enum.uniq()}
       }
     )
   end
+
+  defp entity_name(class),
+    do:
+      value(annotation(class.attributes["annotations"], "Entity"), "name") ||
+        simple_name(class.key)
+
+  defp abstract?(class), do: "abstract" in List.wrap(class.attributes["access"])
+
+  defp mapped_superclass?(%{attributes: %{"annotations" => annotations}}),
+    do: annotation(annotations, "MappedSuperclass") != nil
+
+  defp mapped_superclass?(_), do: false
+
+  defp embeddable?(%{attributes: %{"annotations" => annotations}}),
+    do: annotation(annotations, "Embeddable") != nil
+
+  defp embeddable?(_), do: false
 
   ## Annotations
 
@@ -371,6 +630,10 @@ defmodule SdmJpa.Analyzer do
   end
 
   defp value(_, _), do: nil
+
+  # A value of any kind: an enum constant, a nested annotation, an array.
+  defp raw(%{"values" => values}, key) when is_map(values), do: values[key]
+  defp raw(_, _key), do: nil
 
   defp simple_name(class_name), do: class_name |> String.split([".", "$"]) |> List.last()
 

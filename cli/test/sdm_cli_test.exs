@@ -551,16 +551,17 @@ defmodule SdmCliTest do
 
     assert proven =~ ~r/\tfields customer=customer_name, id=id, status=status$/
 
-    # The family of the order, as a matrix: a column per structure.
+    # The family of the order, as a matrix: a column per structure. The
+    # catalog's payment table (id, status) joins it.
     assert {0, out, ""} = run(["query", "family", "PurchaseOrder" | args])
     assert [head | lines] = String.split(out, "\n", trim: true)
-    assert head =~ ~r/^~ 0\.\d\d\tschema_matching\tfamily of 4\t/
-    assert length(for "  structure\t" <> _ <- lines, do: 1) == 4
-    assert "  meaning\tid\tid\tid\tid\tid" in lines
+    assert head =~ ~r/^~ 0\.\d\d\tschema_matching\tfamily of 5\t/
+    assert length(for "  structure\t" <> _ <- lines, do: 1) == 5
+    assert "  meaning\tid\tid\tid\tid\tid\tid" in lines
 
     assert {0, json, ""} = run(["query", "family", "PurchaseOrder", "--format", "json" | args])
 
-    assert [%{"elements" => [_, _, _, _], "attributes" => %{"meanings" => [_ | _]}}] =
+    assert [%{"elements" => [_, _, _, _, _], "attributes" => %{"meanings" => [_ | _]}}] =
              JSON.decode!(json)["results"]
 
     # Compare all: the order, then its table (proven), then the estimates.
