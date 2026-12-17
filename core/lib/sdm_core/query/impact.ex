@@ -168,25 +168,30 @@ defmodule SdmCore.Query.Impact do
     else
       contract
       |> access.receivers.()
-      |> Enum.reduce({[], ctx}, fn {link, method, possible}, {acc, ctx} ->
-        {items, ctx} =
-          if method.id in stack,
-            do: {[], ctx},
-            else: method_items(method, access, left - 1, [method.id | stack], ctx)
-
-        item = %{
-          kind: :handler,
-          link: link,
-          element: method,
-          possible: possible,
-          items: items,
-          hit: target?(method, ctx) or Enum.any?(items, & &1.hit)
-        }
-
-        {[item | acc], grow(ctx, 1)}
+      |> Enum.reduce({[], ctx}, fn receiver, {acc, ctx} ->
+        {item, ctx} = handler(receiver, access, left, stack, ctx)
+        {[item | acc], ctx}
       end)
       |> then(fn {acc, ctx} -> {Enum.reverse(acc), ctx} end)
     end
+  end
+
+  defp handler({link, method, possible}, access, left, stack, ctx) do
+    {items, ctx} =
+      if method.id in stack,
+        do: {[], ctx},
+        else: method_items(method, access, left - 1, [method.id | stack], ctx)
+
+    item = %{
+      kind: :handler,
+      link: link,
+      element: method,
+      possible: possible,
+      items: items,
+      hit: target?(method, ctx) or Enum.any?(items, & &1.hit)
+    }
+
+    {item, grow(ctx, 1)}
   end
 
   defp method_items(method, access, left, stack, ctx) do
@@ -229,12 +234,21 @@ defmodule SdmCore.Query.Impact do
     flow = method.attributes["control_flow"]
     {analysis, ctx} = analysis(method, flow, ctx)
 
+    here = %{
+      method: method,
+      flow: flow,
+      analysis: analysis,
+      access: access,
+      left: left,
+      stack: stack
+    }
+
     {events, ctx} =
       method
       |> access.outgoing.()
       |> Enum.with_index()
-      |> Enum.reduce({[], ctx}, fn {{link, target, dispatch}, rank}, {acc, ctx} ->
-        case event(method, flow, analysis, link, target, dispatch, rank, access, left, stack, ctx) do
+      |> Enum.reduce({[], ctx}, fn {step, rank}, {acc, ctx} ->
+        case event(here, step, rank, ctx) do
           {nil, ctx} -> {acc, ctx}
           {event, ctx} -> {[event | acc], ctx}
         end
@@ -260,11 +274,13 @@ defmodule SdmCore.Query.Impact do
     end
   end
 
-  defp event(method, flow, analysis, link, target, dispatch, rank, access, left, stack, ctx) do
+  # One step out of a method, with where it happens in the method
+  # (`dependence`, `pos`) and its order among the steps (`rank`).
+  defp event(here, {link, target, dispatch}, rank, ctx) do
     if contract?(target) do
-      {nodes, whole?} = use_nodes(link, flow)
-      dependence = if whole?, do: [], else: Flow.dependence(analysis, nodes)
-      {item, ctx} = effect(link, method, target, access, left, stack, ctx)
+      {nodes, whole?} = use_nodes(link, here.flow)
+      dependence = if whole?, do: [], else: Flow.dependence(here.analysis, nodes)
+      {item, ctx} = effect(link, here, target, ctx)
 
       {%{
          dependence: dependence,
@@ -273,19 +289,19 @@ defmodule SdmCore.Query.Impact do
          item: item
        }, ctx}
     else
-      call(method, flow, analysis, link, target, dispatch, rank, access, left, stack, ctx)
+      call(here, link, target, dispatch, rank, ctx)
     end
   end
 
-  defp call(_method, flow, analysis, link, target, dispatch, rank, access, left, stack, ctx) do
-    declared = if link.to == target.id, do: target, else: access.element.(link.to) || target
-    nodes = Flow.calls_to(flow, declared.key)
+  defp call(here, link, target, dispatch, rank, ctx) do
+    declared = if link.to == target.id, do: target, else: here.access.element.(link.to) || target
+    nodes = Flow.calls_to(here.flow, declared.key)
     hit_self = target?(target, ctx)
 
     {items, ctx} =
-      if target.id in stack,
+      if target.id in here.stack,
         do: {[], ctx},
-        else: method_items(target, access, left - 1, [target.id | stack], ctx)
+        else: method_items(target, here.access, here.left - 1, [target.id | here.stack], ctx)
 
     if items == [] and not hit_self do
       {nil, ctx}
@@ -300,21 +316,25 @@ defmodule SdmCore.Query.Impact do
         hit: hit_self or Enum.any?(items, & &1.hit)
       }
 
-      {%{dependence: Flow.dependence(analysis, nodes), pos: first(nodes), rank: rank, item: item},
-       grow(ctx, 1)}
+      {%{
+         dependence: Flow.dependence(here.analysis, nodes),
+         pos: first(nodes),
+         rank: rank,
+         item: item
+       }, grow(ctx, 1)}
     end
   end
 
-  defp effect(link, method, contract, access, left, stack, ctx) do
+  defp effect(link, here, contract, ctx) do
     {receivers, ctx} =
-      if link.type in @receiving and left > 1 and contract.id not in stack,
-        do: handlers(contract, access, left - 1, [contract.id | stack], ctx),
+      if link.type in @receiving and here.left > 1 and contract.id not in here.stack,
+        do: handlers(contract, here.access, here.left - 1, [contract.id | here.stack], ctx),
         else: {[], ctx}
 
     item = %{
       kind: :effect,
       link: link,
-      via: method,
+      via: here.method,
       element: contract,
       receivers: receivers,
       unknown: false,

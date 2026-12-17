@@ -149,24 +149,28 @@ defmodule SdmCli.Query.Impact do
     {rest, st} =
       rows
       |> Enum.with_index()
-      |> Enum.flat_map_reduce(st, fn {{guard, kind, b}, i}, st ->
-        last? = i == length(rows) - 1
-        branch = inner <> if(last?, do: "└─ ", else: "├─ ") <> pad(Flow.guard_text(guard), width)
-        below = inner <> if(last?, do: "   ", else: "│  ")
-
-        case kind do
-          :exit ->
-            {[branch <> " → " <> exit_summary(b, st)], st}
-
-          :path ->
-            case compact(b.items, below, st) do
-              {[only], st} -> {[branch <> " " <> String.replace_prefix(only, below <> "└─ ", "")], st}
-              {lines, st} -> {[String.trim_trailing(branch) | lines], st}
-            end
-        end
+      |> Enum.flat_map_reduce(st, fn {row, i}, st ->
+        compact_row(row, inner, width, i == length(rows) - 1, st)
       end)
 
     {[line | rest], st}
+  end
+
+  # A branch of a decision on a path: where it leaves, or the path on.
+  defp compact_row({guard, kind, b}, inner, width, last?, st) do
+    branch = inner <> if(last?, do: "└─ ", else: "├─ ") <> pad(Flow.guard_text(guard), width)
+    below = inner <> if(last?, do: "   ", else: "│  ")
+
+    case {kind, kind == :path && compact(b.items, below, st)} do
+      {:exit, _} ->
+        {[branch <> " → " <> exit_summary(b, st)], st}
+
+      {:path, {[only], st}} ->
+        {[branch <> " " <> String.replace_prefix(only, below <> "└─ ", "")], st}
+
+      {:path, {lines, st}} ->
+        {[String.trim_trailing(branch) | lines], st}
+    end
   end
 
   defp compact_item(%{kind: :loop} = l, prefix, st) do
@@ -366,9 +370,11 @@ defmodule SdmCli.Query.Impact do
       Enum.flat_map_reduce(c.paths, st, fn p, st ->
         {inner, st} = path_lines(p.items, prefix, st)
 
-        {["#{prefix}#{p.handler.link.type} #{st.label.(p.handler.element)}" <>
-            possible_note(p.handler.possible)
-          | inner], st}
+        {[
+           "#{prefix}#{p.handler.link.type} #{st.label.(p.handler.element)}" <>
+             possible_note(p.handler.possible)
+           | inner
+         ], st}
       end)
 
     {[line | rest], st}
@@ -540,13 +546,26 @@ defmodule SdmCli.Query.Impact do
   # The effects on the way of a path, the target's own left out.
   defp way_effects(items) do
     Enum.flat_map(items, fn
-      %{kind: :effect} = e -> [e.element.id]
-      %{kind: :crossing} = c -> [c.effect.element.id | Enum.flat_map(c.paths, &way_effects(&1.items))]
-      %{kind: :must} = m -> Enum.flat_map(m.paths, &way_effects(&1.items))
-      %{kind: :loop} = l -> way_effects(l.body)
-      %{kind: :catch} = c -> way_effects(c.items)
-      %{kind: :decision} = d -> effects([d])
-      _ -> []
+      %{kind: :effect} = e ->
+        [e.element.id]
+
+      %{kind: :crossing} = c ->
+        [c.effect.element.id | Enum.flat_map(c.paths, &way_effects(&1.items))]
+
+      %{kind: :must} = m ->
+        Enum.flat_map(m.paths, &way_effects(&1.items))
+
+      %{kind: :loop} = l ->
+        way_effects(l.body)
+
+      %{kind: :catch} = c ->
+        way_effects(c.items)
+
+      %{kind: :decision} = d ->
+        effects([d])
+
+      _ ->
+        []
     end)
   end
 

@@ -65,6 +65,7 @@ defmodule SdmCli.Query do
   schema.
   """
 
+  alias SdmCli.Query.Impact, as: ImpactOutput
   alias SdmCore.Query
   alias SdmCore.Query.{Flow, Index}
   alias SdmSdk.{Element, Link}
@@ -453,7 +454,9 @@ defmodule SdmCli.Query do
   end
 
   defp quote_arg(arg) do
-    if String.match?(arg, ~r/^[A-Za-z0-9_.:#\/{}$<>;\[-]+$/), do: text(arg), else: "\"" <> text(arg) <> "\""
+    if String.match?(arg, ~r/^[A-Za-z0-9_.:#\/{}$<>;\[-]+$/),
+      do: text(arg),
+      else: "\"" <> text(arg) <> "\""
   end
 
   # Names a method by the element that shows it in the view (a bean) or
@@ -571,45 +574,46 @@ defmodule SdmCli.Query do
         do: %{"command" => q.command},
         else: %{"command" => q.command, "view" => q.view}
 
-    extra =
-      case q.command do
-        "find" ->
-          %{"term" => q.arg, "types" => q.types, "limit" => q.limit}
+    Map.merge(base, query_extra(q))
+  end
 
-        "show" ->
-          %{"element" => q.arg}
+  defp query_extra(q) do
+    case q.command do
+      "find" ->
+        %{"term" => q.arg, "types" => q.types, "limit" => q.limit}
 
-        "entries" ->
-          %{
-            "types" => q.types,
-            "technologies" => q.technologies,
-            "exported" => q.exported,
-            "limit" => q.limit
-          }
+      "show" ->
+        %{"element" => q.arg}
 
-        command when command in ["chain", "impact"] ->
-          %{"element" => q.arg, "limit" => q.limit, "depth" => q.depth}
+      "entries" ->
+        %{
+          "types" => q.types,
+          "technologies" => q.technologies,
+          "exported" => q.exported,
+          "limit" => q.limit
+        }
 
-        "path" ->
-          %{"from" => hd(q.arg), "to" => List.last(q.arg), "limit" => q.limit, "depth" => q.depth}
+      command when command in ["chain", "impact"] ->
+        %{"element" => q.arg, "limit" => q.limit, "depth" => q.depth}
 
-        "views" ->
-          %{}
+      "path" ->
+        %{"from" => hd(q.arg), "to" => List.last(q.arg), "limit" => q.limit, "depth" => q.depth}
 
-        command when command in @estimates ->
-          %{"element" => q.arg, "limit" => q.limit}
+      "views" ->
+        %{}
 
-        "links" ->
-          %{
-            "element" => q.arg,
-            "types" => q.types,
-            "limit" => q.limit,
-            "direction" => Atom.to_string(q.direction),
-            "depth" => q.depth
-          }
-      end
+      command when command in @estimates ->
+        %{"element" => q.arg, "limit" => q.limit}
 
-    Map.merge(base, extra)
+      "links" ->
+        %{
+          "element" => q.arg,
+          "types" => q.types,
+          "limit" => q.limit,
+          "direction" => Atom.to_string(q.direction),
+          "depth" => q.depth
+        }
+    end
   end
 
   defp result_json("find", e), do: Element.to_json(e)
@@ -645,8 +649,8 @@ defmodule SdmCli.Query do
     |> Map.merge(abstract_json(step))
   end
 
-  defp result_json("impact", r), do: SdmCli.Query.Impact.impact_json(r, r.limit)
-  defp result_json("path", r), do: SdmCli.Query.Impact.path_json_result(r, r.limit)
+  defp result_json("impact", r), do: ImpactOutput.impact_json(r, r.limit)
+  defp result_json("path", r), do: ImpactOutput.path_json_result(r, r.limit)
 
   defp result_json("views", view),
     do: %{"name" => view.name, "layers" => view.layers, "abstractions" => view.abstractions}
@@ -762,8 +766,8 @@ defmodule SdmCli.Query do
     )
   end
 
-  defp result_text("impact", r), do: SdmCli.Query.Impact.impact_text(r, r.label, r.limit, r.depth)
-  defp result_text("path", r), do: SdmCli.Query.Impact.path_text(r, r.label, r.limit)
+  defp result_text("impact", r), do: ImpactOutput.impact_text(r, r.label, r.limit, r.depth)
+  defp result_text("path", r), do: ImpactOutput.path_text(r, r.label, r.limit)
 
   defp result_text("views", view) do
     Enum.join(

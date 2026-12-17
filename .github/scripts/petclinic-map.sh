@@ -5,7 +5,7 @@
 # Builds the web map and the Mermaid diagrams of spring-petclinic with the
 # sdm release and checks that the build is deterministic: a second build,
 # with another time zone, locale and scheduler count, must give
-# byte-identical files.
+# byte-identical files, and the queries impact and path the same answers.
 #
 #   .github/scripts/petclinic-map.sh SDM PETCLINIC_JAR WORK_DIR
 set -eu
@@ -48,3 +48,20 @@ diff -r first-mermaid sdm/mermaid
 diff -r first-json sdm/json
 echo "second build is byte-identical"
 rm -rf first-build first-mermaid first-json
+
+# impact and path read the whole map: they must answer alike in another
+# time zone, locale and scheduler count, too.
+set -f
+for args in 'impact|owners' 'impact|POST /owners/new' 'path|POST /owners/new|owners'; do
+  IFS='|'
+  # shellcheck disable=SC2086
+  set -- $args
+  unset IFS
+  "$SDM" query "$@" --format json > first-query.json
+  "$SDM" query "$@"
+  TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDM" query "$@" --format json > second-query.json
+  cmp first-query.json second-query.json
+done
+set +f
+rm -f first-query.json second-query.json
+echo "impact and path answer alike"

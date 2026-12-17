@@ -1,0 +1,189 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCliImpactTest do
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureIO
+
+  # An order flow: POST /orders and the Kafka topic cart.checked-out start
+  # OrderService.place, which reads customers, may reject the order,
+  # reserves each item in a loop, requests a payment, throws if it fails,
+  # writes the order and announces express orders, which a listener ships.
+  @fixture Path.expand("../../plugins/jar/test/fixtures/order-app/order-app.jar", __DIR__)
+  @golden Path.expand("golden/order-app.queries.txt", __DIR__)
+  @service "method:org.sdm.orders.order.OrderService#place(Ljava/lang/String;)Z"
+
+  setup_all do
+    dir = Path.join(System.tmp_dir!(), "sdm-impact-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    File.cp!(@fixture, Path.join(dir, "app.jar"))
+
+    config = %{
+      "config_version" => "0.1.0",
+      "name" => "Orders",
+      "snapshot" => "sdm/snapshot",
+      "sources" => [
+        %{
+          "id" => "app",
+          "type" => "jar",
+          "mode" => "refreshed",
+          "options" => %{"path" => "app.jar"}
+        }
+      ],
+      "outputs" => [%{"type" => "json", "path" => "sdm/json"}]
+    }
+
+    path = Path.join(dir, "sdm.json")
+    File.write!(path, JSON.encode!(config))
+    {0, _, _} = run(["acquire", "--config", path])
+    {0, _, _} = run(["build", "--config", path])
+    on_exit(fn -> File.rm_rf!(dir) end)
+    %{config: path}
+  end
+
+  defp run(args) do
+    parent = self()
+
+    stderr =
+      capture_io(:stderr, fn ->
+        stdout = capture_io(fn -> send(parent, {:code, SdmCli.run(args)}) end)
+        send(parent, {:stdout, stdout})
+      end)
+
+    assert_received {:code, code}
+    assert_received {:stdout, stdout}
+    {code, stdout, stderr}
+  end
+
+  defp query(args, config), do: run(["query" | args] ++ ["--config", config])
+
+  # The snapshot id depends on the time of acquire.
+  defp mask(out), do: Regex.replace(~r/"snapshot":"[0-9a-f]{64}"/, out, ~s|"snapshot":"(masked)"|)
+
+  @queries [
+    ["impact", @service],
+    ["impact", "POST /orders"],
+    ["impact", "kafka orders.placed", "--view", "code"],
+    ["impact", "shipments", "--format", "json"],
+    ["impact", @service, "--depth", "2", "--limit", "2"],
+    ["path", "POST /orders", "kafka orders.placed"],
+    ["path", "kafka cart.checked-out", "shipments", "--format", "json"],
+    ["path", "kafka orders.placed", "POST /orders"],
+    ["path", "POST /orders", "POST /orders"]
+  ]
+
+  test "impact and path answer as the golden file says, twice alike", %{config: config} do
+    actual =
+      Enum.map_join(@queries, "\n", fn args ->
+        assert {0, out, err} = query(args, config)
+        assert {0, ^out, ^err} = query(args, config)
+        stderr = if err == "", do: "", else: "[stderr] " <> err
+        "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask(out) <> stderr
+      end)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "both views give the same trees; only the names of methods may differ", %{config: config} do
+    for args <- [["impact", @service], ["path", "POST /orders", "shipments"]] do
+      {0, augmented, ""} = query(args ++ ["--format", "json"], config)
+      {0, code, ""} = query(args ++ ["--format", "json", "--view", "code"], config)
+
+      drop_view =
+        &(&1 |> JSON.decode!() |> Map.update!("query", fn q -> Map.delete(q, "view") end))
+
+      assert drop_view.(augmented) == drop_view.(code)
+    end
+  end
+
+  test "the answers of impact hold together", %{config: config} do
+    {0, out, ""} = query(["impact", @service, "--format", "json"], config)
+    [result] = JSON.decode!(out)["results"]
+
+    # Every downstream contract can be reached by a path.
+    for name <- ~w(customers inventory orders shipments) do
+      assert {0, path, ""} = query(["path", @service, name], config)
+      assert path =~ "← target"
+    end
+
+    assert result["conditions"] |> Enum.map(& &1["id"]) ==
+             Enum.map(1..length(result["conditions"]), &"c#{&1}")
+
+    assert Enum.map(result["upstream"], & &1["entry"]["name"]) == [
+             "kafka cart.checked-out",
+             "POST /orders"
+           ]
+  end
+
+  test "impact and path name their errors", %{config: config} do
+    assert {2, "", err} = query(["impact", "class:org.sdm.orders.order.OrderService"], config)
+    assert err =~ "needs a method or a contract"
+    assert err =~ "[not_flow]"
+    assert {2, "", err} = query(["path", "POST /orders"], config)
+    assert err =~ "query path needs exactly two elements: FROM TO"
+    assert {2, "", err} = query(["impact", "POST /orders", "--depth", "21"], config)
+    assert err =~ "--depth must be from 1 to 20"
+    assert {2, "", err} = query(["impact", "POST /orders", "--direction", "in"], config)
+    assert err =~ "query impact has no option --direction"
+    assert {2, "", err} = query(["path", "nope", "POST /orders"], config)
+    assert err =~ "[unknown_element]"
+  end
+
+  @words [
+    "impact",
+    "path",
+    "POST /orders",
+    "kafka orders.placed",
+    "shipments",
+    @service,
+    "nope",
+    "-",
+    "--",
+    "",
+    "--depth",
+    "0",
+    "1",
+    "20",
+    "21",
+    "-3",
+    "x",
+    "--limit",
+    "--format",
+    "json",
+    "xml",
+    "--view",
+    "code",
+    "augmented",
+    "--type",
+    "--direction",
+    "--technology",
+    "--exported",
+    "--bogus",
+    "--depth=2"
+  ]
+
+  # A fuzz test without a property library: argument lists drawn with a
+  # fixed seed from words that the parser and the queries treat specially.
+  test "impact and path never crash: they answer, or name the problem", %{config: config} do
+    :rand.seed(:exsss, {20, 26, 12})
+
+    for _ <- 1..80 do
+      command = Enum.random(["impact", "path"])
+      words = for _ <- 1..:rand.uniform(7)//1, do: Enum.random(@words)
+      words = Enum.drop(words, 1)
+      {code, out, err} = query([command | words], config)
+      assert code in [0, 2], inspect([command | words])
+
+      if code == 2 do
+        assert out == ""
+        assert err =~ ~r/^error: /, inspect({[command | words], err})
+      else
+        assert out != "" or err =~ "[no_path]", inspect([command | words])
+      end
+    end
+  end
+end

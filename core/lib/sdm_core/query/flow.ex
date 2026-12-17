@@ -213,12 +213,16 @@ defmodule SdmCore.Query.Flow do
   end
 
   defp handler_exception(a, t) do
-    Enum.find_value(a.regions, "any", fn r ->
-      h = r["handler"]
+    case Enum.find(a.regions, &handles?(a, &1, t)) do
+      %{"exception" => e} when is_binary(e) -> e
+      _ -> "any"
+    end
+  end
 
-      if is_integer(h) and (h == t or MapSet.member?(reach(a.succ, [h], MapSet.new([h])), t)),
-        do: if(is_binary(r["exception"]), do: r["exception"], else: "any")
-    end)
+  # Whether node `t` belongs to the exception handler of region `r`.
+  defp handles?(g, r, t) do
+    h = r["handler"]
+    is_integer(h) and (h == t or MapSet.member?(reach(g.succ, [h], MapSet.new([h])), t))
   end
 
   # How a branch from decision `d` through `succs` ends: in an exception
@@ -335,12 +339,7 @@ defmodule SdmCore.Query.Flow do
 
   defp graph(%{"nodes" => nodes, "edges" => edges} = flow, exits)
        when is_list(nodes) and is_list(edges) and nodes != [] do
-    n = length(nodes)
-
-    edges =
-      for %{"from" => f, "to" => t} = e <- edges,
-          is_integer(f) and is_integer(t) and f in 0..(n - 1) and t in 0..(n - 1),
-          do: {f, t, e["guard"]}
+    edges = edges(edges, length(nodes))
 
     cond do
       Map.get(flow, "truncated") == true -> nil
@@ -350,6 +349,12 @@ defmodule SdmCore.Query.Flow do
   end
 
   defp graph(_flow, _exits), do: nil
+
+  defp edges(edges, n) do
+    for %{"from" => f, "to" => t} = e <- edges,
+        is_integer(f) and is_integer(t) and f in 0..(n - 1) and t in 0..(n - 1),
+        do: {f, t, e["guard"]}
+  end
 
   # An edge from each `throw` without one to the final node, so that a
   # throw leaves the method like a return.
@@ -522,10 +527,7 @@ defmodule SdmCore.Query.Flow do
 
   defp handler_condition(g, t) do
     Enum.find_value(g.regions, fn r ->
-      h = r["handler"]
-
-      if is_integer(h) and (h == t or MapSet.member?(reach(g.succ, [h], MapSet.new([h])), t)),
-        do: ["if #{r["exception"] || "an exception"} is thrown"]
+      if handles?(g, r, t), do: ["if #{r["exception"] || "an exception"} is thrown"]
     end)
   end
 end
