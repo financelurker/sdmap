@@ -1,0 +1,169 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJavaIo.AnalyzerTest do
+  use ExUnit.Case, async: true
+
+  import SdmJavaIo.TestHelper
+
+  alias SdmJavaIo.Analyzer
+  alias SdmSdk.{Element, Link}
+  alias SdmSpec.CanonicalJson
+
+  @golden Path.expand("golden/file-app.jsonl", __DIR__)
+
+  defp canonical(c) do
+    elements = c.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
+    links = c.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+
+    diagnostics =
+      for d <- c.diagnostics,
+          do: %{
+            "code" => Atom.to_string(d.code),
+            "message" => d.message,
+            "location" => d.location
+          }
+
+    Enum.map_join(elements ++ links ++ diagnostics, &(CanonicalJson.encode!(&1) <> "\n"))
+  end
+
+  defp analyze(input) do
+    {:ok, c} = Analyzer.analyze(input)
+    c
+  end
+
+  # Each link as {method, type, dataset}, by keys.
+  defp uses(input, c) do
+    names = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+
+    for l <- c.links, into: MapSet.new() do
+      method = names[l.from] |> String.split(".") |> List.last() |> String.split("(") |> hd()
+      {method, l.type, names[l.to]}
+    end
+  end
+
+  setup_all do
+    input = input()
+    c = analyze(input)
+    %{input: input, c: c, uses: uses(input, c)}
+  end
+
+  test "matches the golden file for the file app", %{c: c} do
+    actual = canonical(c)
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "a fixed file name is the contract, a varying one its folder with patterns", %{
+    c: c,
+    uses: u
+  } do
+    assert {"OrderExport#report", "writes", "file - /var/reports/daily.txt"} in u
+    assert {"OrderImport#backup", "writes", "file - /data/backup/"} in u
+    assert {"OrderImport#legacy", "reads", "file - /in/{}/orders.csv"} in u
+
+    backup = Enum.find(c.elements, &(&1.key == "file - /data/backup/"))
+    assert backup.type == "dataset"
+    assert backup.attributes["file"] == %{"path" => "/data/backup/", "patterns" => ["{}.csv"]}
+
+    assert backup.attributes["contract"] ==
+             SdmSpec.Contract.attribute("data", "file", nil, "/data/backup/")
+  end
+
+  test "a listed folder carries the glob it is listed with", %{c: c, uses: u} do
+    assert {"OrderImport#scan", "reads", "file - /in/orders/"} in u
+    assert {"OrderImport#manual", "reads", "file - /in/manual/"} in u
+    assert {"OrderImport#count", "reads", "file - data/"} in u
+
+    orders = Enum.find(c.elements, &(&1.key == "file - /in/orders/"))
+    assert orders.attributes["file"]["patterns"] == ["*.csv", "{}", "{}.csv"]
+  end
+
+  test "copy reads its source and writes its target; RandomAccessFile reads and writes", %{
+    uses: u
+  } do
+    assert {"OrderImport#backup", "reads", "file - /in/orders/"} in u
+    assert {"OrderImport#index", "reads", "file - /var/lib/files/index.db"} in u
+    assert {"OrderImport#index", "writes", "file - /var/lib/files/index.db"} in u
+  end
+
+  test "a configured folder gives one contract per profile, with its provenance", %{
+    c: c,
+    uses: u
+  } do
+    assert {"OrderExport#export", "writes", "file - /data/export/orders/"} in u
+    assert {"OrderExport#export", "writes", "file - export/orders/"} in u
+
+    local = Enum.find(c.elements, &(&1.key == "file - export/orders/"))
+
+    assert local.attributes["resolved_from"] == [
+             %{
+               "part" => "address",
+               "key" => "export.dir",
+               "file" => "BOOT-INF/classes/application.yml",
+               "profile" => "local"
+             }
+           ]
+  end
+
+  test "a path passed as a parameter is looked up in the callers", %{uses: u} do
+    # archive(file) is called from archiveAll(name) with /data/export/orders/<name>.
+    assert {"OrderExport#archive", "writes", "file - /data/export/orders/"} in u
+    assert {"OrderExport#archive", "writes", "file - /data/archive/"} in u
+  end
+
+  test "links are heuristic and carry the lines of the calls", %{input: input, c: c} do
+    names = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+    assert Enum.all?(c.links, &(&1.attributes["heuristic"] == true))
+
+    [report] =
+      for l <- c.links, names[l.to] == "file - /var/reports/daily.txt", do: l
+
+    assert report.attributes["lines"] == [25]
+  end
+
+  test "a path without a constant part is a warning, not a contract", %{c: c} do
+    assert [warning] = c.diagnostics
+    assert warning.code == :unresolved_file_path
+    assert warning.severity == :warning
+    assert warning.message =~ "OrderExport#discard"
+    assert warning.location["element"] != nil
+  end
+
+  test "a writer of something other than a file is not a file access", %{uses: u} do
+    refute Enum.any?(u, fn {method, _, _} -> method == "OrderImport#print" end)
+  end
+
+  test "the result does not depend on the order of the input", %{input: input, c: c} do
+    shuffled = %{
+      input
+      | elements: Enum.shuffle(input.elements),
+        links: Enum.shuffle(input.links)
+    }
+
+    assert canonical(analyze(shuffled)) == canonical(c)
+  end
+
+  test "applies only where a method calls a file method", %{input: input} do
+    assert Analyzer.applies?(input)
+
+    refute Analyzer.applies?(%{
+             input
+             | elements: Enum.reject(input.elements, &(&1.type == "method"))
+           })
+  end
+
+  test "a broken JAR is reported, not fatal", %{input: input} do
+    broken = %{input | read: fn "app", "artifact" -> {:ok, "not a zip"} end}
+    assert {:ok, c} = Analyzer.analyze(broken)
+    assert [%{code: :invalid_jar, severity: :error}] = c.diagnostics
+    assert c.elements == []
+  end
+
+  test "has no options" do
+    assert Analyzer.validate_options(%{}) == :ok
+    assert {:error, [{"/depth", _}]} = Analyzer.validate_options(%{"depth" => 3})
+  end
+end

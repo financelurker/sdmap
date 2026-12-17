@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJavaIo do
+  @moduledoc """
+  Java I/O plugin of the Software Documentation Map (SDM).
+
+    * `SdmJavaIo.Analyzer` (type `java_io`) builds on the `jar` analyzer
+      and finds the files and folders that the code reads and writes
+      through `java.io` and `java.nio.file.Files`, as `dataset` contracts
+      of the technology `file`.
+
+  It reads the bytecode and only parses it; nothing is executed. It needs
+  no framework: plain Java programs are covered as well as Spring
+  applications.
+  """
+
+  @doc "The plugin modules of this package."
+  @spec plugins() :: [module()]
+  def plugins, do: [SdmJavaIo.Analyzer]
+end

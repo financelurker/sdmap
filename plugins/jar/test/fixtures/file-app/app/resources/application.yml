@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+spring:
+  application:
+    name: files
+export:
+  dir: /data/export/orders
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+export:
+  dir: ./export/orders

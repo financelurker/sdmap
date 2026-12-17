@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Addresses`: each site has the `receiver` of an instance
+  call, such as the `File` of `file.delete()`, read like an argument.
+
 - `SdmJavaArchive.Addresses` and the option `addresses:` of
   `SdmJavaArchive.ClassFile.parse/2`: for calls of the named methods, how
   the code assembles each argument from constants, fields, parameters and

@@ -147,6 +147,29 @@ defmodule SdmJavaArchive.AddressesTest do
                scan(instructions, "(Ljava/lang/String;)V")
     end
 
+    test "gives the receiver of an instance call, not of a static call or a constructor" do
+      delete = {"java.io.File", "delete", "()Z"}
+      targets = MapSet.new([{"java.io.File", "delete"}, {"java.io.File", "<init>"}])
+      init = {"java.io.File", "<init>", "(Ljava/lang/String;)V"}
+
+      instructions = [
+        {:new, "java.io.File"},
+        :dup,
+        {:string, "/out/"},
+        {:load, 0},
+        {:concat, "\u0001\u0001", [], "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
+        {:invoke, init, :special},
+        {:invoke, delete, :virtual}
+      ]
+
+      assert [
+               %{call: ^init, receiver: nil, arguments: [[{:text, "/out/"}, {:parameter, 0}]]},
+               %{call: ^delete, receiver: [{:text, "/out/"}, {:parameter, 0}], arguments: []}
+             ] = Addresses.scan(instructions, targets, "(Ljava/lang/String;)V", true)
+
+      assert [%{receiver: nil}] = scan([{:string, "/a"}, {:invoke, @use, :static}])
+    end
+
     test "keeps at most one site per call within the cap, in order" do
       instructions = for t <- ~w(a b), i <- [{:string, t}, {:invoke, @use, :static}], do: i
 
