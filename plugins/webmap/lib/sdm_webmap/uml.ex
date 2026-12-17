@@ -56,9 +56,17 @@ defmodule SdmWebmap.Uml do
   alias SdmUml.Layout.{Box, Line, Path}
   alias SdmWebmap.Activity
 
+  # The element attributes that the page shows; any other attribute an
+  # analyzer recorded stays out of the page.
+  @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
+                       returns layout purl group artifact version main_class start_class path size
+                       view_name media_type defined_in profiles contract http java sql schedule kafka
+                       amqp jms grpc spring flyway jpa required secret env jvm_property
+                       argument file)
+
   @doc "The files of the UML view, as `{path, iodata}` pairs."
-  @spec files(SdmSdk.Output.Input.t(), [String.t()]) :: [{String.t(), iodata()}]
-  def files(input, shown_attributes) do
+  @spec files(SdmSdk.Output.Input.t()) :: [{String.t(), iodata()}]
+  def files(input) do
     views = views(input)
     bases = for {v, i} <- Enum.with_index(views), do: {v.name, base(v, i)}
     projected = for v <- views, do: {v, SdmUml.view(input.elements, input.links, v)}
@@ -83,7 +91,7 @@ defmodule SdmWebmap.Uml do
         full: {input.elements, input.links}
       }
 
-      view_files(%{input | elements: elements, links: links}, shown_attributes, others)
+      view_files(%{input | elements: elements, links: links}, others)
     end
     |> Enum.concat()
   end
@@ -167,7 +175,7 @@ defmodule SdmWebmap.Uml do
     end
   end
 
-  defp view_files(input, shown_attributes, others) do
+  defp view_files(input, others) do
     {full_elements, full_links} = others.full
 
     roots =
@@ -215,7 +223,7 @@ defmodule SdmWebmap.Uml do
       by_id: by_id,
       numbers: numbers,
       links: links(input.links ++ level_links, numbers),
-      shown: shown_attributes,
+      shown: @shown_attributes,
       mermaid: mermaid,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
       calls:

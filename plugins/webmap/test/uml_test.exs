@@ -51,7 +51,7 @@ defmodule SdmWebmap.UmlTest do
 
   defp files(input) do
     input
-    |> SdmWebmap.Uml.files(SdmWebmap.Data.shown_attributes())
+    |> SdmWebmap.Uml.files()
     |> Enum.map(fn {path, content} -> {path, IO.iodata_to_binary(content)} end)
   end
 

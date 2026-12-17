@@ -63,20 +63,22 @@ defmodule SdmCliTest do
     end
   end
 
-  # The map data of the web page, one JSON value per line, for a readable
-  # golden file. The snapshot id depends on the time of acquire, so it is
-  # masked.
+  # The map as the json output writes it, one JSON value per line, for a
+  # readable golden file: name and sources, then elements and links. The
+  # snapshot id depends on the time of acquire, so it is masked; versions
+  # of analyzers and spec are left out, so that a release does not change
+  # the file.
   defp map_lines(dir) do
-    "window.SDM_MAP = " <> json = File.read!(Path.join(dir, "sdm/map/data.js"))
-    data = json |> String.trim_trailing(";\n") |> JSON.decode!()
+    data = dir |> Path.join("sdm/json/map.json") |> File.read!() |> JSON.decode!()
 
     data =
       update_in(data["sources"], fn sources ->
         Enum.map(sources, &%{&1 | "snapshot" => "(masked)"})
       end)
 
-    {nodes, data} = Map.pop(data, "nodes")
+    {nodes, data} = Map.pop(data, "elements")
     {links, data} = Map.pop(data, "links")
+    data = Map.take(data, ["name", "sources"])
     Enum.map_join([data | nodes] ++ links, &(SdmSpec.CanonicalJson.encode!(&1) <> "\n"))
   end
 

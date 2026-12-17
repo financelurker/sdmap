@@ -14,7 +14,7 @@ REL=$1
 LICENSES="$REL/LICENSES"
 status=0
 
-for text in AGPL-3.0-only.txt Apache-2.0.txt BSD-2-Clause-Leaflet.txt CC-BY-4.0.txt; do
+for text in AGPL-3.0-only.txt Apache-2.0.txt CC-BY-4.0.txt; do
   if [ ! -s "$LICENSES/$text" ]; then
     echo "missing license text: $text" >&2
     status=1

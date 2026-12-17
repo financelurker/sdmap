@@ -143,7 +143,7 @@ defmodule SdmWebmap.OpeningsTest do
   # The activities of each file of a view (f/ and c/), by the name the
   # page loads it by.
   defp activities(input) do
-    for {path, content} <- SdmWebmap.Uml.files(input, SdmWebmap.Data.shown_attributes()),
+    for {path, content} <- SdmWebmap.Uml.files(input),
         [_, base] <- [Regex.run(~r{^(uml/(?:v/[^/]+/)?)(?:f|c)/}, path)],
         reduce: %{} do
       acc ->

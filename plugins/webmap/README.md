@@ -6,10 +6,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Web map output (`sdm_webmap`)
 
 Output `webmap`: renders the map as a static web page that works offline,
-opened straight from disk. No server and no network access are needed. The
-page has two views.
+opened straight from disk. No server and no network access are needed.
 
-## UML view (default)
+## UML view
 
 The map as nested UML diagrams (built by [`sdm_uml`](../../libs/uml)): a
 component diagram of the artifact, a package diagram of its code, a class
@@ -254,13 +253,7 @@ more than 1.6 times, or the view comes to rest. When you close in on a few
 boxes, their inner diagrams load ahead of time; over many boxes at once,
 such as a long row of packages, only the diagrams actually drawn load.
 
-## Tile view
-
-The map like a geographic map (a squarified treemap of the containment
-tree, drawn with Leaflet), from the artifact over its areas and packages
-down to classes and methods. Its files load only when you switch to it.
-
-Both layouts are computed during the build with integer coordinates, so
+The layout is computed during the build with integer coordinates, so
 every element stays in the same place from build to build.
 
 ## Files
@@ -274,9 +267,7 @@ every element stays in the same place from build to build.
 | `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
 | `uml/v/<view>/` | `map.js`, `d/`, `f/` and `search.js` of each further view, loaded when it is chosen |
-| `data.js` | The data of the tile view |
-| `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml.js`, `assets/map.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the UML view, the tile view |
-| `assets/leaflet/` | [Leaflet](https://leafletjs.com) 1.9.4 with its license |
+| `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the diagrams |
 
 Data files are scripts rather than JSON, because browsers do not let pages
 opened from disk fetch files. Only attributes meant for display reach the
@@ -314,15 +305,6 @@ browsers to run in (default `chromium,firefox`), and `SDM_BROWSER_WORKERS`
 how many tests run side by side (default half the CPU cores; CI uses 4,
 one per core).
 
-## Third-party code
-
-`priv/vendor/leaflet/` holds Leaflet 1.9.4 (BSD-2-Clause, © 2010-2023
-Volodymyr Agafonkin, © 2010-2011 CloudMade), unchanged, from the npm package
-`leaflet-1.9.4.tgz` (sha1 `23fae724e282fa25745aff82ca4d394748db7d8d`):
-`dist/leaflet.js`, `dist/leaflet.css`, `LICENSE` and the layer control
-images.
-
 ## License
 
-[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt) for this package; Leaflet keeps
-its BSD-2-Clause license.
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt).

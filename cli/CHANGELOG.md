@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The release no longer carries Leaflet's license
+  (`BSD-2-Clause-Leaflet.txt`): the web map no longer bundles Leaflet.
+
 ### Added
 
 - `sdm query impact ELEMENT`: for a method, a contract (an endpoint, a
