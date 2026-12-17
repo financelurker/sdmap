@@ -705,15 +705,20 @@ defmodule SdmUml.Build do
       name: contract_name(contract),
       side: if(type in @entry_links, do: :in, else: :out),
       technology: if(is_binary(technology), do: technology),
-      shape: use_shape(contract.type, technology),
+      shape: use_shape(contract, technology),
       category: SdmSpec.Contract.category(concept),
       start: type in @entry_links,
       deep: deep?
     }
   end
 
+  # A file whose path ends in a slash is a folder.
+  defp use_shape(%{type: "dataset"} = c, "file"),
+    do: if(String.ends_with?(file_path(c), "/"), do: "folder", else: "file")
+
+  defp use_shape(%{type: type}, technology), do: use_shape(type, technology)
+
   defp use_shape("dataset", "sql"), do: "table"
-  defp use_shape("dataset", "file"), do: "file"
   defp use_shape("dataset", tech) when tech in ["folder", "directory"], do: "folder"
   defp use_shape("dataset", _tech), do: "records"
   defp use_shape("operation", _tech), do: "call"
@@ -1434,9 +1439,8 @@ defmodule SdmUml.Build do
   # A file or folder by its path, with the patterns of the files in a
   # folder: `/exchange/invoices/ *.xml`, `/in/orders/ *.csv, {}.csv`; «folder» or «file» as stereotype.
   defp file_member(e) do
-    file = Map.get(e.attributes, "file", %{})
-    path = file["path"] || get_in(e.attributes, ["contract", "address"]) || e.name
-    patterns = List.wrap(file["patterns"])
+    path = file_path(e)
+    patterns = List.wrap(get_in(e.attributes, ["file", "patterns"]))
 
     %Member{
       element: e.id,
@@ -1445,6 +1449,11 @@ defmodule SdmUml.Build do
       stereotypes: [if(String.ends_with?(path, "/"), do: "folder", else: "file")]
     }
   end
+
+  defp file_path(e),
+    do:
+      get_in(e.attributes, ["file", "path"]) || get_in(e.attributes, ["contract", "address"]) ||
+        e.name
 
   ## Jobs
 

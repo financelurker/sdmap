@@ -1001,7 +1001,8 @@ defmodule SdmUml.BuildTest do
       assert ["GET /owners", "«kafka» orders"] = Enum.map(node.contracts, & &1.name)
     end
 
-    test "name a file trigger they handle by its folder and patterns", ctx do
+    test "name a file trigger they handle by its folder and patterns, and draw a folder as one",
+         ctx do
       [find_m] = for n <- ["find()"], do: Enum.find(ctx.elements, &(&1.name == n))
 
       arrive =
@@ -1014,11 +1015,27 @@ defmodule SdmUml.BuildTest do
           }
         )
 
-      elements = (ctx.elements -- [ctx.ids.service]) ++ [arrive]
-      links = ctx.links ++ [Link.new("handles", find_m.id, arrive.id)]
+      out =
+        element("dataset", "file - /out/",
+          parent: ctx.ids.owners.parent,
+          name: "/out/",
+          attributes: %{
+            "contract" => %{"concept" => "data", "technology" => "file", "address" => "/out/"},
+            "file" => %{"path" => "/out/"}
+          }
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [arrive, out]
+
+      links =
+        ctx.links ++
+          [Link.new("handles", find_m.id, arrive.id), Link.new("writes", find_m.id, out.id)]
+
       node = bean_node(elements, links, {elements, links})
 
       assert "«file» /in/ *.csv" in Enum.map(node.contracts, & &1.name)
+      uses = Enum.flat_map(node.behaviours, & &1.uses)
+      assert %{shape: "folder"} = Enum.find(uses, &(&1.element == out.id))
     end
 
     test "carry their levels down a chain of representers", ctx do

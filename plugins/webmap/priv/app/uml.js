@@ -2232,6 +2232,11 @@
         var t = h * 0.2;
         d = "M" + x + "," + (y + t) + "h" + w * 0.35 + "l" + t + "," + (-t) + "h" + (w * 0.65 - t) + "v" + h + "h" + (-w) + "z";
         break;
+      case "trigger":
+        // An accept event action: what arrives starts the behaviour.
+        var nt = h * 0.35;
+        d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "l" + nt + "," + (-h / 2) + "z";
+        break;
       case "records":
         var s = h * 0.12;
         d = "M" + (x + 2 * s) + "," + (y + s) + "v" + (-s) + "h" + (w - 2 * s) + "v" + (h - 2 * s) + "h" + (-s) +
@@ -2257,7 +2262,7 @@
       drawStructure(g, st, x + (w - st.size[0] * STRUCT_SCALE) / 2, y + top + STRUCT_PAD * STRUCT_SCALE, STRUCT_SCALE, px);
     }
     if (!showText) return;
-    var tx = x + (e[2] === "records" ? w / 2 - h * 0.12 : e[2] === "channel" ? w / 2 + h * 0.11 : w / 2);
+    var tx = x + (e[2] === "records" ? w / 2 - h * 0.12 : e[2] === "channel" || e[2] === "trigger" ? w / 2 + h * 0.11 : w / 2);
     var ty = y + (e[2] === "table" || e[2] === "folder" ? h * 0.6 : e[2] === "message" ? top * 0.64 : h / 2) + f / 2 - 2;
     flowText({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
     var tech = effectTech(e);

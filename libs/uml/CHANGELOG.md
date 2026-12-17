@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A folder that a behaviour reads or writes has the shape `folder` (see
+  `SdmUml.Use`), a single file still `file`.
 - Files and folders as interfaces of a component: the files and folders
   (datasets of the technology `file`) the artifact reads or writes are
   the required interface **Files**, in the compartments `read`, `write`,
