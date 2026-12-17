@@ -18,9 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `impact`, `similar`, `family` and `path`, and after `diagram sequence`
   and `structure`, a Tab completes the names and keys of the map that
   start with the word, ignoring case, quoted for the shell. The project's
-  map server answers at once; without it, the installed `sdm` answers from
-  the cache (slower), and the container function of `sdm.sh` completes no
-  elements. A hint once per shell says to start the map server.
+  map server answers at once; without it, `sdm` answers from the cache
+  (slower; the function of `sdm.sh` starts a container for it). A hint once
+  per shell says to start the map server.
 - `sdm query complete WORD [--view NAME] [--limit N]`, for the completion:
   the names and keys in the view that start with `WORD`, ignoring case,
   one per line as they are; if cut, a last line `# N results, showing M;

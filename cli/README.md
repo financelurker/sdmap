@@ -460,10 +460,9 @@ complete WORD` gives them. With one match it inserts it, quoted for the
 shell (`new\ CleanupJob\(\)`, or inside the quote you opened); with more
 than 50 it completes only as far as they all agree. While the project's
 map server runs, the completion asks it directly and answers at once.
-Without it, the installed `sdm` answers from the cache, which takes a
-while; the function of `shell/sdm.sh`, which would start a container for
-each Tab, completes no elements. In both cases a hint once per shell says
-to start the map server.
+Without it, `sdm` answers from the cache, which takes a while (the
+function of `shell/sdm.sh` starts a container for each Tab); a hint once
+per shell says to start the map server.
 
 | Exit code | Meaning |
 |---|---|

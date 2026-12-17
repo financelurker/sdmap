@@ -285,15 +285,17 @@ defmodule SdmCompletionTest do
     assert complete_line("sdm query show O", ["sdm", "query", "show", "O"], dir, bin) == []
   end
 
-  test "without the installed sdm, elements are not completed", %{tmp_dir: dir} do
+  test "without sdm, elements are not completed", %{tmp_dir: dir} do
     empty = Path.join(dir, "empty")
     File.mkdir_p!(empty)
     assert complete_line("sdm query show own", ["sdm", "query", "show", "own"], dir, empty) == []
+  end
 
-    # The sdm of sdm.sh would start a container: it is not asked.
+  test "the function of sdm.sh answers too, with a hint once", %{tmp_dir: dir} do
+    # Without a map server, the function of sdm.sh starts a container.
     script = """
     source '#{@completion}'
-    sdm() { echo called >&2; }
+    sdm() { echo "started: $*" >&2; [ "$1 $2 $3" = "query complete own" ] && echo OwnerService; }
     COMP_LINE='sdm query show own'
     COMP_POINT=${#COMP_LINE}
     COMP_WORDS=(sdm query show own)
@@ -306,10 +308,11 @@ defmodule SdmCompletionTest do
     {out, 0} =
       System.cmd("bash", ["--norc", "--noprofile", "-c", script], cd: dir, stderr_to_stdout: true)
 
-    # The hint comes once, then the line again.
+    # The hint comes once, then the line again; what sdm writes to standard
+    # error stays off the terminal.
     assert out ==
-             "\nsdm: elements are completed only while the map server runs: " <>
-               "sdm map-server start\nsdm query show own\n"
+             "\nsdm: without the map server, completing elements is slow: " <>
+               "sdm map-server start\nsdm query show own" <> "OwnerService\n"
   end
 
   test "help completes the command to explain, once", %{tmp_dir: dir} do

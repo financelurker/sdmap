@@ -21,10 +21,9 @@
 # completed from the map: the names and keys that start with the word,
 # ignoring case (sdm query complete). The project's map server answers at
 # once; the client for it (_sdm_served) is here, so that sdm.sh and a Tab
-# need no start of sdm. Without the server, the installed sdm answers, which
-# takes a while; with sdm.sh, which would start a container for each Tab,
-# there is no completion of elements. Either way a hint says once per shell
-# to start the server.
+# need no start of sdm. Without the server, sdm answers, which takes a
+# while (with sdm.sh, it starts a container for each Tab); a hint says once
+# per shell to start the server.
 
 # The commands of sdm; a test checks that they match the CLI.
 _SDM_COMMANDS="acquire build run clean query diagram map-server diagnose update version help"
@@ -182,8 +181,8 @@ _sdm_hint() {
 # The elements that start with $1, for the element of query and diagram,
 # in COMPREPLY. $2 is the value of --config, $3 that of --view, if any. The
 # project's map server answers at once (sdm query complete); without one,
-# the installed sdm answers from the cache, which takes a while. The sdm
-# of sdm.sh, which would start a container each time, does not.
+# sdm answers from the cache, which takes a while: the installed one, or
+# the function of sdm.sh, which starts a container for it.
 _sdm_references() {
   local word="$1" config="$2" view="$3" dir out="" code=125 last common
   local -a args=(query complete "$word") lines=()
@@ -197,16 +196,16 @@ _sdm_references() {
     fi
   fi
   if [ "$code" = 125 ]; then
-    if [ "$(type -t sdm)" != file ]; then
-      _sdm_hint "sdm: elements are completed only while the map server runs: sdm map-server start"
-      return
-    fi
+    case "$(type -t sdm)" in
+      file | function) ;;
+      *) return ;;
+    esac
     if [ -n "$config" ]; then
       args+=(--config "${config/#\~/$HOME}")
     else
       _sdm_hint "sdm: without the map server, completing elements is slow: sdm map-server start"
     fi
-    out="$(command sdm "${args[@]}" </dev/null 2>/dev/null)"
+    out="$(sdm "${args[@]}" </dev/null 2>/dev/null)"
     code=$?
   fi
   if [ "$code" != 0 ] || [ -z "$out" ]; then return; fi
