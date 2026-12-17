@@ -73,6 +73,48 @@ defmodule SdmWebmapTest do
     assert d["links"] == [[6, 5, 0]]
   end
 
+  test "puts files and file triggers in the area Files, resource files in Resources" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+
+    contract = fn type, concept, tech, address ->
+      Element.new(type, "s", SdmSpec.Contract.key(tech, nil, address),
+        name: address,
+        parent: artifact.id,
+        attributes: %{"contract" => SdmSpec.Contract.attribute(concept, tech, nil, address)}
+      )
+    end
+
+    extra = [
+      contract.("dataset", "data", "file", "/out/"),
+      contract.("trigger", "trigger", "file", "/in/"),
+      contract.("dataset", "data", "sql", "orders"),
+      contract.("trigger", "trigger", "schedule", "cron 0 * * * *"),
+      Element.new("resource_file", "s", "banner.txt", name: "banner.txt", parent: artifact.id)
+    ]
+
+    {:ok, files} = SdmWebmap.render(%{base | elements: base.elements ++ extra}, %{})
+
+    areas =
+      data(files)["nodes"]
+      |> Enum.chunk_while(
+        nil,
+        fn
+          %{"type" => "area", "name" => n}, acc -> {:cont, acc, {n, []}}
+          %{"depth" => 2, "name" => n}, {a, ns} -> {:cont, {a, ns ++ [n]}}
+          _, acc -> {:cont, acc}
+        end,
+        &{:cont, &1, nil}
+      )
+      |> Enum.reject(&is_nil/1)
+      |> Map.new()
+
+    assert areas["Database"] == ["orders"]
+    assert areas["Jobs"] == ["cron 0 * * * *"]
+    assert Enum.sort(areas["Files"]) == ["/in/", "/out/"]
+    assert areas["Resources"] == ["banner.txt"]
+  end
+
   # The input with the public Java API of the method and, if `endpoint?`,
   # an HTTP endpoint that the method serves.
   defp with_api(endpoint?) do

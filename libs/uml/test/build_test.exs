@@ -69,7 +69,7 @@ defmodule SdmUml.BuildTest do
                  "Configuration",
                  "Templates",
                  "Jobs",
-                 "Files",
+                 "Resources",
                  "Libraries"
                ]
 
@@ -156,7 +156,7 @@ defmodule SdmUml.BuildTest do
 
       assert [%{properties: ["cron = 0 0 3 * * *"]}] = find(app, "Jobs").operations
 
-      assert names(find(app, "Files").children) == [
+      assert names(find(app, "Resources").children) == [
                "static/css",
                "application.properties",
                "schema.sql"
@@ -497,6 +497,134 @@ defmodule SdmUml.BuildTest do
     end
   end
 
+  describe "files" do
+    setup do
+      a = element("artifact", "a.jar", name: "billing 1.0.0")
+      pkg = element("package", "org.sdm.billing", parent: a.id, name: "org.sdm.billing")
+      cls = class(pkg, "Invoices")
+      write = method(cls, "write")
+      read = method(cls, "read")
+      index = method(cls, "index")
+      process = method(cls, "process")
+
+      file = fn type, concept, path, patterns ->
+        element(type, "file - " <> path,
+          name: path,
+          parent: a.id,
+          attributes: %{
+            "contract" => %{
+              "concept" => concept,
+              "technology" => "file",
+              "namespace" => nil,
+              "address" => path
+            },
+            "file" =>
+              Map.merge(%{"path" => path}, if(patterns, do: %{"patterns" => patterns}, else: %{}))
+          }
+        )
+      end
+
+      out = file.("dataset", "data", "/exchange/invoices/", ["{}.xml"])
+      rates = file.("dataset", "data", "/etc/rates.csv", nil)
+      db = file.("dataset", "data", "/var/lib/index.db", nil)
+      inbox = file.("dataset", "data", "/in/orders/", ["*.csv", "{}.csv"])
+      spare = file.("dataset", "data", "/tmp/spare", nil)
+      arrive = file.("trigger", "trigger", "/exchange/invoices/", ["*.xml"])
+
+      table =
+        element("dataset", "sql - orders",
+          name: "orders",
+          parent: a.id,
+          attributes: %{"contract" => %{"technology" => "sql"}}
+        )
+
+      job =
+        element("trigger", "schedule - cron",
+          name: "Invoices.nightly",
+          parent: a.id,
+          attributes: %{"contract" => %{"technology" => "schedule"}}
+        )
+
+      links = [
+        Link.new("writes", write.id, out.id),
+        Link.new("reads", read.id, rates.id),
+        Link.new("reads", read.id, inbox.id),
+        Link.new("reads", index.id, db.id),
+        Link.new("writes", index.id, db.id),
+        Link.new("handles", process.id, arrive.id)
+      ]
+
+      elements = [
+        a,
+        pkg,
+        cls,
+        write,
+        read,
+        index,
+        process,
+        out,
+        rates,
+        db,
+        inbox,
+        spare,
+        arrive,
+        table,
+        job
+      ]
+
+      [root] = Build.build(Enum.reverse(elements), links)
+
+      [
+        root: root,
+        ids: %{
+          write: write.id,
+          read: read.id,
+          process: process.id,
+          out: out.id,
+          arrive: arrive.id
+        }
+      ]
+    end
+
+    test "what the artifact reads or writes is the required interface Files", %{root: root} do
+      files = find(root, "Files")
+      assert %Node{kind: :interface, port: :required} = files
+
+      assert Enum.map(files.sections, fn {title, ms} ->
+               {title, Enum.map(ms, &{&1.stereotypes, &1.name})}
+             end) == [
+               {"read",
+                [{["file"], "/etc/rates.csv"}, {["folder"], "/in/orders/ *.csv, {}.csv"}]},
+               {"write", [{["folder"], "/exchange/invoices/ {}.xml"}]},
+               {"read/write", [{["file"], "/var/lib/index.db"}]},
+               {"unused", [{["file"], "/tmp/spare"}]}
+             ]
+    end
+
+    test "folders whose arriving files start the artifact are the provided File triggers",
+         %{root: root, ids: ids} do
+      triggers = find(root, "File triggers")
+      assert %Node{kind: :interface, port: :provided} = triggers
+
+      assert Enum.map(triggers.attributes, &{&1.element, &1.stereotypes, &1.name}) == [
+               {ids.arrive, ["folder"], "/exchange/invoices/ *.xml"}
+             ]
+
+      assert triggers.users == %{ids.arrive => [ids.process]}
+    end
+
+    test "the Database keeps the other datasets, the Jobs the other triggers", %{root: root} do
+      assert names(find(root, "Database").children) == ["orders"]
+      assert Enum.map(find(root, "Jobs").operations, & &1.name) == ["Invoices.nightly"]
+    end
+
+    test "Files is used by what reads or writes it", %{root: root, ids: ids} do
+      files = find(root, "Files")
+      assert files.users[ids.out] == [ids.write]
+      refute Map.has_key?(files.users, ids.arrive)
+    end
+  end
+
   describe "packages and folders" do
     setup do
       artifact = element("artifact", "a.jar")
@@ -565,7 +693,7 @@ defmodule SdmUml.BuildTest do
         end
 
       [root] = Build.build([a | files], [])
-      folders = find(root, "Files")
+      folders = find(root, "Resources")
       assert names(folders.children) == ["src/main/resources/static", "top.txt"]
       static = find(folders, "src/main/resources/static")
       assert static.id == folders.id <> "/src/main/resources/static"
@@ -871,6 +999,26 @@ defmodule SdmUml.BuildTest do
 
       assert Enum.find(list_b.uses, &(&1.name == "orders")).element == first
       assert ["GET /owners", "«kafka» orders"] = Enum.map(node.contracts, & &1.name)
+    end
+
+    test "name a file trigger they handle by its folder and patterns", ctx do
+      [find_m] = for n <- ["find()"], do: Enum.find(ctx.elements, &(&1.name == n))
+
+      arrive =
+        element("trigger", "file - /in/",
+          parent: ctx.ids.owners.parent,
+          name: "/in/",
+          attributes: %{
+            "contract" => %{"concept" => "trigger", "technology" => "file", "address" => "/in/"},
+            "file" => %{"path" => "/in/", "patterns" => ["*.csv"]}
+          }
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [arrive]
+      links = ctx.links ++ [Link.new("handles", find_m.id, arrive.id)]
+      node = bean_node(elements, links, {elements, links})
+
+      assert "«file» /in/ *.csv" in Enum.map(node.contracts, & &1.name)
     end
 
     test "carry their levels down a chain of representers", ctx do
