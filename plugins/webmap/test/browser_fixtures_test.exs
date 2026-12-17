@@ -18,7 +18,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
       has long parameter types, to check that no name is cut
     * `similar`: data classes that a `maps` link and estimates of the
       `similarity` inferencer join, with a family, for the panel's "same
-      data" sections and the levels `similar ≈` and `family` of their boxes
+      data" sections
     * `contracts`: a shop whose event hub listens on 24 Kafka topics in
       one method, with tables, topics it publishes to and configuration,
       for the contracts beside a bean, a bus of many triggers and the cards

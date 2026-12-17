@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmUml.Node` marks a node that represents code (a bean) with
+  `representer: true` instead of carrying the represented code as
+  `levels`; the layout draws such a node without the code it stands for.
 - The package **Events** holds only the events inside an artifact that
   nothing publishes or listens to; the others show as lines between
   their publishers and listeners and as contracts of their beans.
@@ -92,6 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A component no longer fails to lay out when an event between two of
+  its parts has no name; such a line has no class beside it.
+- The lines of many events between a wide part and a narrower one that
+  run straight from one to the other stay on both parts' borders where
+  they fan out, instead of ending beside the narrower part.
 - A line between two parts that ends on the side of a part away from the
   trunk of its lines to the beans (an event emitted to a part on its
   left, or consumed from one on its right) crosses over within the part:
@@ -143,6 +151,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to a class implementing `Handler<String>`), the method it calls and the
   methods that override that one. A dispatched call through a generic
   interface no longer ends at the synthetic bridge.
+
+### Removed
+
+- `SdmUml.Node` fields `levels` and `level`, `SdmUml.Layout.Box` fields
+  `levels` and `level`, and the `:levels` line style: outputs no longer
+  draw several levels in one box.
 
 ### Changed
 

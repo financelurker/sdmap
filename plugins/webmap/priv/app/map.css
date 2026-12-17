@@ -57,11 +57,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
   background: rgba(255,255,255,.92); border: 1px solid #d0d7de; border-radius: 6px; padding: 6px; font-size: 12px;
 }
 #uml-tools button { font: inherit; padding: 2px 8px; border: 1px solid #d0d7de; border-radius: 4px; background: #fff; cursor: pointer; }
-#uml-viewsel { margin: 4px 0 0; color: #59636e; display: flex; flex-direction: column; gap: 2px; }
-#uml-levels label, #uml-flows { margin: 4px 0 0; color: #59636e; display: flex; flex-direction: column; gap: 2px; }
+#uml-flows { margin: 4px 0 0; color: #59636e; display: flex; flex-direction: column; gap: 2px; }
 #uml-flows[hidden] { display: none; }
-#uml .level-own { fill: #d1700e; }
-#uml-results .where { color: #59636e; font-size: 12px; }
 #uml-status { position: absolute; bottom: 8px; left: 8px; margin: 0; padding: 2px 8px; font-size: 12px; background: #fff8c5; border-radius: 4px; }
 #uml .pending { fill: #d8dee4; opacity: .5; stroke: none; }
 /* Between redraws the SVG element is moved by a CSS transform, so its own
@@ -243,9 +240,6 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.label { fill: #8250df; }
 #uml text.heuristic { fill: #8c959f; }
 #uml text.selected { fill: #0969da; font-weight: 700; }
-#uml text.levels { fill: #0969da; cursor: pointer; }
-#uml text.levels.shown { fill: #1f2328; font-weight: 700; cursor: default; }
-#uml text.levels-separator { fill: #8c959f; }
 #uml text[data-element] { cursor: pointer; }
 #uml .edge { fill: none; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 #uml .edge.realization, #uml .edge.dependency { stroke-dasharray: 6 4; }
@@ -284,17 +278,6 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .selected.flow-msg { stroke: #0969da; stroke-width: 3; }
 /* A data element or a class of a structure, picked as a whole. */
 #uml .selected.act-param, #uml-deep .selected.act-param, #uml .selected.act-effect, #uml-deep .selected.act-effect, #uml .selected.struct-box, #uml-deep .selected.struct-box { stroke: #0969da; stroke-width: 3; vector-effect: non-scaling-stroke; }
-#uml .card-edge { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml .level-card { cursor: pointer; }
-#uml .level-card > rect { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml .level-card.shown { cursor: default; }
-#uml .level-card.shown > rect { stroke: #0969da; stroke-width: 2; }
-#uml .level-card text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; fill: #1f2328; }
-#uml .level-card .card-title { font-weight: 700; fill: #0969da; }
-#uml .level-card.shown .card-title { fill: #1f2328; }
-#uml .level-card .estimate { fill: #8250df; }
-#uml .level-card .proven { fill: #1a7f37; }
-#uml .level-card .finding { fill: #cf222e; }
 #uml .port .square { fill: #fff; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 #uml .port.hairline .square { stroke-width: 0.5; }
 #uml .line-head.marker-open { vector-effect: non-scaling-stroke; stroke-width: 1.5; }

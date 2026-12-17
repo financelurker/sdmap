@@ -969,7 +969,7 @@ defmodule SdmCliTest do
 
     # Every line is one of the known shapes, made of numbers and step names.
     line =
-      ~r/^(sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries, \d+ views|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, \d+ redraws, slower than 20 ms: \d+, 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|view|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
+      ~r/^(sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, \d+ redraws, slower than 20 ms: \d+, 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
 
     for l <- String.split(out, "\n"), do: assert(l =~ line, "unexpected line: " <> l)
 

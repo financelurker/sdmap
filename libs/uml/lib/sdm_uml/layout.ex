@@ -21,7 +21,7 @@ defmodule SdmUml.Layout do
   with "…" and keeps its full text. Every line has its position: `x` of
   its left end and `y` of its baseline.
 
-  A bean (a node with levels) shows its state compartment and a box for
+  A bean (a node that represents code) shows its state compartment and a box for
   each of its behaviours, the methods that offer an entry and its public
   operations, in which viewers draw the behaviour's flow (see
   `SdmUml.Layout.Box`). They lie one below the other, those that use the
@@ -82,11 +82,6 @@ defmodule SdmUml.Layout do
   @line_height 26
   @baseline 20
   @pad 12
-  # Lines of height that a box with levels (see `with_levels/3`) has at least
-  # below its header.
-  @min_level_lines 4
-  # Between the names of the levels of a box, in its header line of them.
-  @level_separator " | "
   @max_columns 48
   # For a box whose lines are entries of a list (`wide: true` in `SdmUml.Node`).
   @max_wide_columns 80
@@ -240,9 +235,9 @@ defmodule SdmUml.Layout do
 
   ## Boxes
 
-  # A bean (a box with levels) shows its state, then a box for each of its
-  # behaviours: its entries and its public operations.
-  defp box(%Node{children: [], levels: [_ | _]} = node) do
+  # A bean (a node that represents code) shows its state, then a box for
+  # each of its behaviours: its entries and its public operations.
+  defp box(%Node{children: [], representer: true} = node) do
     header = header(node)
     state = Enum.map(node.attributes, &attribute/1)
     items = behaviour_items(node)
@@ -297,7 +292,6 @@ defmodule SdmUml.Layout do
       state: state_band,
       behaviours: behaviours
     }
-    |> with_levels(node, header_lines)
     |> with_regions(node)
   end
 
@@ -331,7 +325,6 @@ defmodule SdmUml.Layout do
       lines: header_lines ++ compartment_lines,
       separators: separators
     }
-    |> with_levels(node, header_lines)
   end
 
   defp box(%Node{} = node), do: box_of_diagram(node, node.packed, @scale)
@@ -374,50 +367,6 @@ defmodule SdmUml.Layout do
   # does; any other is its box.
   defp card_box(%Node{children: [_ | _]} = node), do: box_of_diagram(node, true, 1)
   defp card_box(%Node{} = node), do: box(node)
-
-  # The levels of a box (see `SdmUml.Node`): each in the box's rectangle,
-  # under the box's header, its diagram drawn as many times smaller as it
-  # needs to fit, but at least `scale/0` times, as any inner diagram.
-  defp with_levels(%Box{} = box, %Node{levels: []}, _header_lines), do: box
-
-  defp with_levels(%Box{} = box, %Node{levels: levels} = node, header_lines) do
-    top = (header_lines |> Enum.map(& &1.y) |> Enum.max()) + @line_height - @baseline + @pad
-    # A box with levels is tall enough to show one: a bean with no
-    # contracts or public operations would otherwise be its header alone.
-    box = %{
-      box
-      | h: max(box.h, top + @min_level_lines * @line_height + @pad),
-        level: own_level(node)
-    }
-
-    avail_w = box.w - 2 * @pad
-    avail_h = box.h - top - @pad
-
-    %{
-      box
-      | levels:
-          for level <- levels do
-            d = inner_diagram(level.children, level.edges, false)
-            scale = Enum.max([@scale, ceil_div(d.w, avail_w), ceil_div(d.h, avail_h)])
-
-            %{
-              id: box.id <> "#level:" <> level.name,
-              name: level.name,
-              lines: header_lines,
-              inner: %{
-                x: div(box.w - ceil_div(d.w, scale), 2),
-                y: top,
-                w: d.w,
-                h: d.h,
-                scale: scale
-              },
-              children: d.children,
-              paths: d.paths,
-              relations: d.relations
-            }
-          end
-    }
-  end
 
   # The diagram of laid-out children and the edges between them, in its
   # own units, with a margin all around. A packed diagram (see
@@ -668,11 +617,7 @@ defmodule SdmUml.Layout do
       box
       | w: box.w + dx,
         lines: Enum.map(box.lines, move),
-        behaviours: bs,
-        levels:
-          Enum.map(box.levels, fn l ->
-            %{l | lines: Enum.map(l.lines, move), inner: %{l.inner | x: l.inner.x + dx}}
-          end)
+        behaviours: bs
     }
   end
 
@@ -1086,12 +1031,14 @@ defmodule SdmUml.Layout do
   # it, straightened where its parts face each other, and its lines side
   # by side in it.
   defp corridor_paths(roles, {carriers, carrier_dir}, arranged, k) do
+    fans = carrier_fans(roles)
+
     carrier_paths =
       carriers
       |> Enum.zip(arranged.edges)
       |> Map.new(fn {pair, p} ->
         {from, to} = carrier_dir[pair]
-        {pair, straighten(p, span(arranged, from), span(arranged, to))}
+        {pair, straighten(p, span(arranged, from), span(arranged, to), Map.get(fans, pair, 0))}
       end)
 
     across = for {pair, %{vertical: :across}} <- carrier_paths, into: MapSet.new(), do: pair
@@ -1152,6 +1099,9 @@ defmodule SdmUml.Layout do
         %{box: %{b | x: 0, y: 0}, x: x, y: y, w: w, h: h, scale: scale}
     end
   end
+
+  # An event with no name has no class to show.
+  defp event_card(%Edge{}, %Path{}), do: nil
 
   # For each end of an event line that stands for one event,
   # the contracts of that event in the beans of its part: where the part
@@ -1229,8 +1179,15 @@ defmodule SdmUml.Layout do
 
   # A line that steps aside between two parts above each other runs
   # straight down instead where the parts overlap far enough for it.
-  defp straighten(%{points: [{x0, y0}, {x0, y1}, {x3, y1}, {x3, y3}]} = p, {a0, a1}, {b0, b1}) do
-    room = @port_min_spacing
+  # A straight line keeps its fanned-out lines (`fan` to either side) on
+  # both parts' borders.
+  defp straighten(
+         %{points: [{x0, y0}, {x0, y1}, {x3, y1}, {x3, y3}]} = p,
+         {a0, a1},
+         {b0, b1},
+         fan
+       ) do
+    room = @port_min_spacing + fan
     lo = max(a0, b0) + room
     hi = min(a1, b1) - room
 
@@ -1242,7 +1199,17 @@ defmodule SdmUml.Layout do
     end
   end
 
-  defp straighten(p, _, _), do: p
+  # A line the rows routed straight keeps them there too.
+  defp straighten(%{points: [{x0, y0}, {x0, y3}]} = p, a, b, fan) do
+    ym = div(y0 + y3, 2)
+
+    case straighten(%{p | points: [{x0, y0}, {x0, ym}, {x0, ym}, {x0, y3}]}, a, b, fan) do
+      %{points: [_, _]} = straight -> straight
+      _ -> p
+    end
+  end
+
+  defp straighten(p, _, _, _), do: p
 
   # The two parts a line joins, in a fixed order.
   defp pair_of(%Edge{from: a, to: b}), do: if(a <= b, do: {a, b}, else: {b, a})
@@ -1876,7 +1843,7 @@ defmodule SdmUml.Layout do
 
   defp widen_box(%Box{} = b, extra) do
     dx = div(extra, 2)
-    centred = [:stereotype, :name, :abstract_name, :levels]
+    centred = [:stereotype, :name, :abstract_name]
 
     %{
       b
@@ -1995,15 +1962,14 @@ defmodule SdmUml.Layout do
     end)
   end
 
-  # The elements a node shows, on any level: its own, its members' and
-  # its behaviours', and those of the nodes inside it.
+  # The elements a node shows: its own, its members' and its
+  # behaviours', and those of the nodes inside it.
   defp elements_below(%Node{} = node) do
     members = node.contracts ++ node.attributes ++ node.operations ++ node.behaviours
-    nested = node.children ++ Enum.flat_map(node.levels, & &1.children)
 
     [node.element | Enum.map(members, & &1.element)]
     |> Enum.reject(&is_nil/1)
-    |> Kernel.++(Enum.flat_map(nested, &elements_below/1))
+    |> Kernel.++(Enum.flat_map(node.children, &elements_below/1))
   end
 
   defp snap(%{y: y, points: points} = d) do
@@ -2328,7 +2294,7 @@ defmodule SdmUml.Layout do
   # (see `compartments/1`).
   defp without_empty_compartment(%Box{} = box, %Node{} = node) do
     if node.kind == :class and node.element != nil and node.contracts == [] and
-         node.operations == [] and node.levels == [] and length(box.separators) == 2,
+         node.operations == [] and not node.representer and length(box.separators) == 2,
        do: %{box | h: box.h - @pad, separators: Enum.drop(box.separators, -1)},
        else: box
   end
@@ -2362,21 +2328,8 @@ defmodule SdmUml.Layout do
       end
 
     style = if node.abstract, do: :abstract_name, else: :name
-    stereotypes ++ [%{text: header_name(node), style: style, element: nil}] ++ level_names(node)
+    stereotypes ++ [%{text: header_name(node), style: style, element: nil}]
   end
-
-  # A box with levels names them under its name, its own level first, so
-  # that a viewer can offer to switch between them.
-  defp level_names(%Node{levels: []}), do: []
-
-  defp level_names(%Node{} = node) do
-    text = Enum.join([own_level(node) | Enum.map(node.levels, & &1.name)], @level_separator)
-    [%{text: text, style: :levels, element: nil}]
-  end
-
-  # The name of a node's own level: its first layer.
-  defp own_level(%Node{level: name}) when is_binary(name), do: name
-  defp own_level(node), do: Enum.min(node.layers, fn -> "abstraction" end)
 
   defp header_name(node),
     do: if(count(node), do: "#{node.name} (#{count(node)})", else: node.name)
@@ -2398,12 +2351,10 @@ defmodule SdmUml.Layout do
   # Classes, interfaces and tables show their compartments even when empty,
   # as UML does; grouping nodes (such as the HTTP API) only those with
   # content.
-  # A node that represents code with contracts, but without levels of its
-  # own (such as a bean shown on a level of another one), shows its
-  # contracts first, then its state (the properties of its code, from
-  # plain getters and setters), then its operations, each only if there
-  # are any. A bean with levels shows behaviour boxes instead (see
-  # `behaviours/2`).
+  # A node with contracts that does not represent code shows its contracts
+  # first, then its state (the properties of its code, from plain getters
+  # and setters), then its operations, each only if there are any. A bean
+  # shows behaviour boxes instead (see `behaviours/2`).
   defp compartments(%Node{} = node) when node.contracts != [] do
     [
       Enum.map(node.contracts, &%{text: &1.name, style: :member, element: &1.element}),
@@ -2459,8 +2410,7 @@ defmodule SdmUml.Layout do
   # Places lines from `top` down; returns them and the y below the last.
   # A text too wide for the box goes on in more lines (see `Text.wrap/3`),
   # left-aligned ones indented by @wrap_indent columns, so that the first
-  # line of a member stands out. The names of the levels stay on one line,
-  # as viewers draw them as switches.
+  # line of a member stands out.
   defp lines(specs, top, w, align) do
     max = div(w - 2 * @pad, @char_width)
     indent = if align == :left, do: @wrap_indent, else: 0
@@ -2487,11 +2437,6 @@ defmodule SdmUml.Layout do
         {line, y + @line_height}
       end)
     end)
-  end
-
-  defp break_text(%{style: :levels, text: text}, max, _indent) do
-    {text, full} = Text.fit(text, max)
-    {[text], full}
   end
 
   defp break_text(%{text: text}, max, indent),

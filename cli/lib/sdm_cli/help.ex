@@ -279,8 +279,8 @@ defmodule SdmCli.Help do
       usage: ["sdm diagnose map [options]"],
       about: [
         "Drives a headless Chromium, Chrome or Edge along random but repeatable paths " <>
-          "through the UML view of the built web map (zoom, pinch, pan, jumps, levels, " <>
-          "views, Fit) and prints frame times. It changes nothing.",
+          "through the UML view of the built web map (zoom, pinch, pan, jumps, Fit) " <>
+          "and prints frame times. It changes nothing.",
         "The output holds only numbers and step names, nothing of the map's content or " <>
           "paths, so it can be passed on from a confidential project. Frame times depend " <>
           "on the machine: compare runs on the same machine. Needs a POSIX shell (Linux " <>

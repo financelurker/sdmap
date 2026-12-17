@@ -150,8 +150,8 @@ defmodule SdmUml.Build do
 
   `full` is the map before it was projected onto a view (see
   `SdmUml.View`), if it was: the elements and links that components (such
-  as Spring beans) take their contracts, public operations and lower
-  levels from (see `SdmUml.Node`). Without it, components show only their
+  as Spring beans) take their contracts, public operations and
+  behaviours from (see `SdmUml.Node`). Without it, components show only their
   name and stereotypes.
   """
   @spec build(
@@ -451,7 +451,7 @@ defmodule SdmUml.Build do
 
   defp http(operation), do: Map.get(operation.attributes, "http", %{})
 
-  ## Representers and their levels
+  ## Representers
 
   # The full map, indexed: what representers take their contents from.
   defp full_context(nil), do: nil
@@ -482,7 +482,6 @@ defmodule SdmUml.Build do
         |> pairs.()
         |> Enum.filter(fn {_, to} -> Map.has_key?(by_id, to) end)
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
-      realized: SdmSpec.Contract.realization_links() |> Map.keys() |> realized_by.(),
       # Only the contracts a method serves, listens on or is started by make
       # it an entry of its bean: one that only uses a table, a service or a
       # value keeps its place among the public operations.
@@ -566,7 +565,7 @@ defmodule SdmUml.Build do
 
   # A representing element (such as a Spring bean) as a node: its name,
   # and, with the full map, the contracts and public operations of the
-  # code it represents and the levels below it.
+  # code it represents.
   defp representer(c, full) do
     node = %Node{id: c.id, element: c.id, kind: :class, name: c.name, layers: c.layers}
 
@@ -615,7 +614,7 @@ defmodule SdmUml.Build do
           | contracts: contracts,
             attributes: state_of(represented, methods),
             operations: Enum.sort_by(public, &operation_order/1),
-            levels: levels(c, represented, full),
+            representer: true,
             behaviours: behaviours
         }
     end
@@ -760,80 +759,6 @@ defmodule SdmUml.Build do
   defp use_shape("trigger", _tech), do: "trigger"
   defp use_shape("config_source", _tech), do: "config"
   defp use_shape(_type, _tech), do: "other"
-
-  # The levels below a representer, down its chain of represented
-  # elements: on each, what it represents there, as nodes.
-  defp levels(above, represented, full) do
-    name = level_name(represented, above)
-
-    nodes =
-      represented
-      |> Enum.flat_map(fn e ->
-        case e.type do
-          "class" -> Enum.map([e | nested_classes(e, full)], &level_class(&1, full))
-          "method" -> [e.parent && full.by_id[e.parent]]
-          _ -> [representer(e, full) |> Map.put(:levels, [])]
-        end
-      end)
-      |> Enum.flat_map(fn
-        %Node{} = node -> [node]
-        %{type: "class"} = class -> [level_class(class, full)]
-        _ -> []
-      end)
-      |> Enum.uniq_by(& &1.id)
-
-    below =
-      represented
-      |> Enum.flat_map(&Map.get(full.represents, &1.id, []))
-      |> Enum.uniq()
-      |> Enum.map(&full.by_id[&1])
-      |> Enum.sort_by(&{&1.key, &1.id})
-
-    [
-      %{name: name, children: nodes, edges: []}
-      | if(below == [], do: [], else: levels(hd(represented), below, full))
-    ]
-  end
-
-  # A level is named after the layers its elements have and the element
-  # above does not, such as "java" below a Spring bean.
-  defp level_name(represented, above) do
-    own = MapSet.new(above.layers)
-
-    represented
-    |> Enum.flat_map(& &1.layers)
-    |> Enum.reject(&MapSet.member?(own, &1))
-    |> Enum.sort()
-    |> List.first(hd(represented).type)
-  end
-
-  defp nested_classes(class, full) do
-    for c <- Map.get(full.children, class.id, []), c.type == "class" do
-      [c | nested_classes(c, full)]
-    end
-    |> List.flatten()
-    |> Enum.sort_by(&{&1.key, &1.id})
-  end
-
-  # A class on a lower level: as in the code, with the contracts that its
-  # methods realize as properties of their operations.
-  defp level_class(c, full) do
-    node = class(c, package_of(c, full), full.children)
-
-    ops =
-      for op <- node.operations do
-        case Map.get(full.realized, op.element, []) do
-          [] ->
-            op
-
-          contracts ->
-            names = contracts |> Enum.map(&full.by_id[&1].name) |> Enum.sort()
-            %{op | properties: op.properties ++ names}
-        end
-      end
-
-    %{node | operations: ops}
-  end
 
   defp methods_of(%{type: "class"} = c, full) do
     for m <- Map.get(full.children, c.id, []),

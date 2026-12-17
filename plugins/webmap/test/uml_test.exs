@@ -70,8 +70,7 @@ defmodule SdmWebmap.UmlTest do
 
     {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
     assert map["name"] == "Demo"
-    assert map["views"] == [%{"name" => "code", "base" => "uml/"}]
-    assert map["view"] == "code"
+    refute Map.has_key?(map, "views") or Map.has_key?(map, "levels")
 
     diagrams =
       for {"uml/d/" <> _ = path, content} <- files, into: %{} do
@@ -87,100 +86,9 @@ defmodule SdmWebmap.UmlTest do
     assert Enum.sort(with_inner) == Enum.sort(Map.keys(diagrams))
   end
 
-  test "writes each view on its own and links beans and classes across views" do
-    base = input()
-    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
-    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
-
-    bean =
-      Element.new("component", "s", "com.x.A",
-        name: "A",
-        parent: artifact.id,
-        layers: ["spring"],
-        attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
-      )
-
-    all = ["java", "libraries", "spring"]
-
-    input = %{
-      base
-      | elements: Enum.sort_by([bean | base.elements], & &1.id),
-        links:
-          Enum.sort_by([Link.new("represents", bean.id, a.id) | base.links], &Link.sort_key/1),
-        views: [
-          %{name: "code", layers: all, abstractions: []},
-          %{name: "spring", layers: all, abstractions: ["spring"]}
-        ]
-    }
-
-    files = files(input)
-    paths = Enum.map(files, &elem(&1, 0))
-    assert "uml/map.js" in paths
-    assert "uml/v/spring/map.js" in paths
-    assert "uml/v/spring/search.js" in paths
-    assert Enum.any?(paths, &String.starts_with?(&1, "uml/v/spring/d/"))
-
-    {"map", [code]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
-    {"map", [spring]} = files |> List.keyfind("uml/v/spring/map.js", 0) |> elem(1) |> call()
-
-    views = [
-      %{"name" => "code", "base" => "uml/"},
-      %{"name" => "spring", "base" => "uml/v/spring/"}
-    ]
-
-    assert code["views"] == views and spring["views"] == views
-    assert spring["view"] == "spring"
-
-    details = fn prefix ->
-      for {path, content} <- files,
-          String.starts_with?(path, prefix <> "d/") or path == prefix <> "map.js",
-          {_, args} = call(content),
-          d = List.last(args),
-          {_, e} <- d["elements"],
-          do: e
-    end
-
-    spring_bean = Enum.find(details.("uml/v/spring/"), &(&1["type"] == "component"))
-    assert spring_bean["elsewhere"] == [["code", "class", "com.x.A", "A"]]
-
-    code_class = Enum.find(details.("uml/"), &(&1["key"] == "com.x.A" and &1["type"] == "class"))
-    assert code_class["elsewhere"] == [["spring", "component", "com.x.A", "A"]]
-
-    # The class is shown in the view spring only on the lower level of its
-    # bean, which has a diagram file of its own.
-    level_file = "uml/v/spring/d/#{level_hash(bean.id, "java")}.js"
-    {"diagram", [_, level]} = files |> List.keyfind(level_file, 0) |> elem(1) |> call()
-    assert Enum.any?(Map.values(level["elements"]), &(&1["key"] == "com.x.A"))
-
-    # Its bean names the level: «service», its name and the names of its
-    # levels stay at the top.
-    [levels] =
-      for {path, content} <- files,
-          String.starts_with?(path, "uml/v/spring/d/"),
-          {"diagram", [_, d]} = call(content),
-          b <- d["boxes"],
-          b["levels"] != nil,
-          do: b["levels"]
-
-    assert [%{"name" => "java", "h" => h, "head" => 3}] = levels
-
-    # The map lists the levels by kind of box, and the search says where
-    # an element on a level lies.
-    assert spring["levels"] == %{"spring" => ["spring", "java"]}
-    assert code["levels"] == %{}
-
-    {"search", [search]} =
-      files |> List.keyfind("uml/v/spring/search.js", 0) |> elem(1) |> call()
-
-    [class_entry] = for [_, "class", "com.x.A", path, _] <- search["entries"], do: path
-    assert search["where"][Integer.to_string(class_entry)] == "A (java)"
-    assert h == level_hash(bean.id, "java")
-  end
-
-  defp level_hash(box_id, level),
-    do: binary_part(SdmSpec.Id.digest(box_id <> "#level:" <> level), 0, 20)
-
-  test "links the top of a chain of representers to the class at its bottom" do
+  # The input with a bean A that represents the class com.x.A and, if
+  # `service?`, a gRPC service that represents the bean.
+  defp with_representers(service?) do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))
     a = Enum.find(base.elements, &(&1.key == "com.x.A"))
@@ -200,49 +108,55 @@ defmodule SdmWebmap.UmlTest do
         layers: ["grpc"]
       )
 
-    all = ["grpc", "java", "libraries", "spring"]
+    {extra, links} =
+      if service?,
+        do: {[bean, service], [Link.new("represents", service.id, bean.id)]},
+        else: {[bean], []}
 
-    input = %{
+    %{
       base
-      | elements: Enum.sort_by([bean, service | base.elements], & &1.id),
+      | elements: Enum.sort_by(extra ++ base.elements, & &1.id),
         links:
           Enum.sort_by(
-            [
-              Link.new("represents", bean.id, a.id),
-              Link.new("represents", service.id, bean.id) | base.links
-            ],
+            [Link.new("represents", bean.id, a.id) | links] ++ base.links,
             &Link.sort_key/1
           ),
-        views: [
-          %{name: "augmented", layers: all, abstractions: ["grpc", "spring"]},
-          %{name: "code", layers: all, abstractions: []}
-        ]
+        views: [%{name: "code", layers: ["java", "libraries", "spring"], abstractions: []}]
     }
+  end
 
+  # The search entry of the element with this type and key, and the
+  # path of box files of the box that shows the element with that key.
+  defp entry_and_box(files, type, key) do
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    [entry] = for [_, ^type, ^key, path, member] <- search["entries"], do: {path, member}
+    {entry, search}
+  end
+
+  test "shows only the augmented view, whatever views are configured" do
+    input = with_representers(false)
     files = files(input)
+    paths = Enum.map(files, &elem(&1, 0))
+    assert Enum.all?(paths, &String.starts_with?(&1, "uml/"))
+    refute Enum.any?(paths, &String.starts_with?(&1, "uml/v/"))
 
-    details = fn prefix ->
-      for {path, content} <- files,
-          String.starts_with?(path, prefix <> "d/") or path == prefix <> "map.js",
-          {_, args} = call(content),
-          d = List.last(args),
-          {_, e} <- d["elements"],
-          do: e
-    end
+    # The bean is shown in place of its class; the search finds the class
+    # where the bean is.
+    {{class_path, 0}, _} = entry_and_box(files, "class", "com.x.A")
+    {{bean_path, 0}, _} = entry_and_box(files, "component", "com.x.A")
+    assert class_path == bean_path
 
-    augmented = details.("uml/")
-    top = Enum.find(augmented, &(&1["key"] == "grpc:A"))
-    assert top["elsewhere"] == [["code", "class", "com.x.A", "A"]]
+    refute Enum.any?(files, fn {_p, content} -> content =~ "elsewhere" or content =~ "#level:" end)
+  end
 
-    # The bean and the class are on the levels of the service.
-    for {level, key} <- [{"spring", "com.x.A"}, {"java", "com.x.A"}] do
-      file = "uml/d/#{level_hash(service.id, level)}.js"
-      {"diagram", [_, d]} = files |> List.keyfind(file, 0) |> elem(1) |> call()
-      assert Enum.any?(Map.values(d["elements"]), &(&1["key"] == key))
-    end
-
-    class = Enum.find(details.("uml/v/code/"), &(&1["key"] == "com.x.A"))
-    assert class["elsewhere"] == [["augmented", "component", "grpc:A", "AService"]]
+  test "locates the class at the top of a chain of representers" do
+    files = files(with_representers(true))
+    {{class_path, 0}, _} = entry_and_box(files, "class", "com.x.A")
+    {{service_path, 0}, search} = entry_and_box(files, "component", "grpc:A")
+    assert class_path == service_path
+    # The bean in the middle lies there too.
+    assert [{^service_path, 0}] =
+             for([_, "component", "com.x.A", path, m] <- search["entries"], do: {path, m})
   end
 
   test "writes the interfaces of a component as ports of its root box" do
@@ -902,74 +816,6 @@ defmodule SdmWebmap.UmlTest do
     assert elements["B"]["similar"] == [[number.(a), 83, [["b", "a", 90]]]]
     refute Enum.any?(files(base), fn {_path, content} -> content =~ "\"similar\"" end)
     assert files(%{base | inferences: inferences}) == files
-  end
-
-  test "gives a structure with estimates the levels similar and family" do
-    base = input()
-    [a, b, c] = for name <- ~w(A B C), do: Enum.find(base.elements, &(&1.name == name))
-
-    with_fields = fn e, fields ->
-      put_in(e.attributes["fields"], for(f <- fields, do: %{"name" => f, "type" => "long"}))
-    end
-
-    a = with_fields.(a, ~w(id total))
-    b = with_fields.(b, ~w(orderId total))
-    elements = Enum.map(base.elements, &(%{a.id => a, b.id => b}[&1.id] || &1))
-    [first, _] = Enum.sort([a.id, b.id])
-    pairs = [{"id", "orderId"}, {"total", "total"}]
-    pairs = if first == a.id, do: pairs, else: Enum.map(pairs, fn {x, y} -> {y, x} end)
-
-    similar =
-      SdmSdk.Inference.new("similar", [a.id, b.id], 83, "schema_matching", "rules 1", %{
-        "fields" => for({x, y} <- pairs, do: %{"first" => x, "second" => y, "value" => 90})
-      })
-
-    family =
-      SdmSdk.Inference.new("family", [a.id, b.id, c.id], 61, "schema_matching", "rules 1", %{
-        "meanings" => [
-          %{
-            "name" => "id",
-            "fields" =>
-              Enum.sort_by(
-                [
-                  %{"element" => a.id, "field" => "id"},
-                  %{"element" => b.id, "field" => "orderId"}
-                ],
-                & &1["element"]
-              )
-          }
-        ]
-      })
-
-    input = %{base | elements: elements, inferences: Enum.sort_by([similar, family], & &1.id)}
-    files = files(input)
-    {"map", [map]} = files |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
-    assert map["levels"]["fields"] |> Enum.sort() == Enum.sort(["fields", "similar ≈", "family"])
-
-    texts =
-      for {_path, content} <- files, String.contains?(content, "compare all"), do: content
-
-    assert [_, _] = texts
-    compare = Enum.find(texts, &(&1 =~ "B ~ 0.83"))
-    assert compare =~ "A           │ B ~ 0.83"
-    assert compare =~ "id: long"
-    assert compare =~ "orderId: long ~ 0.90"
-    assert Enum.any?(files, fn {_p, content} -> content =~ "family ~ 0.61" end)
-
-    # The cards beside a selected box: fields, partners and the family with
-    # its findings, here the meaning id that C lacks.
-    assert [card] = for({_p, content} <- files, content =~ "\"cards\"", do: content)
-    assert card =~ ~s(["fields",[["2 fields",""]]])
-    assert card =~ ~s(["B ~ 0.83","estimate"])
-
-    assert card =~
-             ~s(["family ~ 0.61",[["3 structures · 1 technology",""],["1 finding","finding"])
-
-    assert card =~ ~s(["no id in C","finding"])
-
-    # Without estimates, no box gets levels.
-    refute files(base) |> List.keyfind("uml/map.js", 0) |> elem(1) |> Kernel.=~("similar ≈")
-    assert files(input) == files
   end
 
   test "rendering twice gives the same bytes" do

@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The tile view (the map as nested tiles, drawn with Leaflet) and with it
   the switch between views in the header, `data.js` and the bundled
   Leaflet 1.9.4: the UML view shows everything it showed.
+- The views of the UML view and the levels of its boxes: the page shows
+  the augmented view only, where an abstraction (such as a Spring bean)
+  stands in place of the code it represents and code shows only where
+  nothing represents it. Gone are the view selector, the `uml/v/<view>/`
+  files, the `spring | java` levels of beans, the `fields | similar ≈ |
+  family` levels of structures with their toolbar switch and preview
+  cards, and the `view=`, `levels=` and `boxes=` parts of the link. The
+  panel still lists structures with the same data. Searching for a
+  represented class finds its bean.
 
 ### Changed
 
