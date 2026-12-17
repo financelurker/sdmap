@@ -11,8 +11,8 @@ defmodule SdmCli.Query do
       sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
       sdm query entries [--type T]... [--technology T]... [--exported] [--limit N]
       sdm query chain ELEMENT [--depth N] [--limit N]
-      sdm query impact ELEMENT [--depth N] [--limit N]
-      sdm query path FROM TO [--depth N] [--limit N]
+      sdm query impact ELEMENT [--limit N] [--color auto|always|never]
+      sdm query path FROM TO [--depth N] [--limit N] [--color auto|always|never]
       sdm query views
       sdm query similar ELEMENT [--limit N]
       sdm query family ELEMENT [--limit N]
@@ -34,14 +34,17 @@ defmodule SdmCli.Query do
   structure (`-` where a structure has none), as a matrix.
 
   `impact` shows what an element (a method, a contract, or a class, bean
-  or data type for its methods or operations) sets off and
-  what sets it off: the `upstream triggers`, the entries of the map from
-  which it can be reached, each with the decisions on the way, and the
-  `downstream effects`, the tree of the contracts it reads, writes,
-  requests and sends to and the decisions they depend on. `path` shows
-  what lies between two elements: the effects on the way, the decisions
-  that must hold, and the side exits. Both read the whole map, in any
-  view; the view names the methods only. See `SdmCli.Query.Impact` for
+  or data type for its methods or operations) sets off and what sets it
+  off, as two flat lists over the whole map, without a depth: the
+  `upstream triggers`, the entries of the map from which it can be
+  reached, and the `downstream effects`, every contract it reads, writes,
+  requests and sends to, directly or further on. `path` shows what lies
+  between two elements, such as a trigger and an effect of `impact`: the
+  effects on the way, the decisions that must hold, and the side exits.
+  Both read the whole map, in any view; the view names the methods only.
+  Their text has ANSI colors on a terminal that takes them (`--color
+  auto`, the default; see `SdmCli.Help.terminal/1`), or with `--color
+  always`; never with `--color never`. See `SdmCli.Query.Impact` for
   their output.
 
   `views` lists the views of the map, the default first: their names,
@@ -99,7 +102,8 @@ defmodule SdmCli.Query do
       exported: :boolean,
       direction: :string,
       depth: :integer,
-      view: :string
+      view: :string,
+      color: :string
     ]
 
   @doc """
@@ -113,6 +117,8 @@ defmodule SdmCli.Query do
          {:ok, format} <- one_of(Keyword.get(opts, :format, "text"), ~w(text json), "--format"),
          {:ok, direction} <-
            one_of(Keyword.get(opts, :direction, "out"), ~w(in out both), "--direction"),
+         {:ok, color} <-
+           one_of(Keyword.get(opts, :color, "auto"), ~w(auto always never), "--color"),
          :ok <- in_range(Keyword.get(opts, :limit, 50), @max_limit, "--limit"),
          :ok <- in_range(Keyword.get(opts, :depth, 1), max_depth(command), "--depth") do
       {:ok,
@@ -127,12 +133,27 @@ defmodule SdmCli.Query do
          technologies: opts |> Keyword.get_values(:technology) |> Enum.sort() |> Enum.uniq(),
          exported: Keyword.get(opts, :exported, false),
          view: opts[:view],
+         color: color,
          config: Keyword.get(opts, :config, "sdm.json")
        }}
     end
   end
 
-  @deep ["chain", "impact", "path"]
+  @doc """
+  Resolves `--color auto` of `impact` and `path` for the terminal of
+  standard output (see `SdmCli.Help.terminal/1`): returns the arguments
+  with the answer added as `--color always|never`, for the map server,
+  and the query with it. Other queries are returned as they are.
+  """
+  @spec with_color([String.t()], map()) :: {[String.t()], map()}
+  def with_color(args, %{command: c, color: "auto"} = query) when c in ["impact", "path"] do
+    color = if SdmCli.Help.terminal(:stdio).color, do: "always", else: "never"
+    {args ++ ["--color", color], %{query | color: color}}
+  end
+
+  def with_color(args, query), do: {args, query}
+
+  @deep ["chain", "path"]
 
   defp max_depth(c) when c in @deep, do: @max_chain_depth
   defp max_depth(_command), do: @max_depth
@@ -156,16 +177,16 @@ defmodule SdmCli.Query do
   defp command(_), do: {:error, "query needs one of: #{Enum.join(@commands, ", ")}"}
 
   @only %{
-    "show" => [:limit, :type, :direction, :depth, :technology, :exported],
-    "find" => [:direction, :depth, :technology, :exported],
-    "entries" => [:direction, :depth],
-    "links" => [:technology, :exported],
-    "chain" => [:type, :direction, :technology, :exported],
-    "impact" => [:type, :direction, :technology, :exported],
+    "show" => [:limit, :type, :direction, :depth, :technology, :exported, :color],
+    "find" => [:direction, :depth, :technology, :exported, :color],
+    "entries" => [:direction, :depth, :color],
+    "links" => [:technology, :exported, :color],
+    "chain" => [:type, :direction, :technology, :exported, :color],
+    "impact" => [:type, :direction, :depth, :technology, :exported],
     "path" => [:type, :direction, :technology, :exported],
-    "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view],
-    "similar" => [:type, :direction, :depth, :technology, :exported, :view],
-    "family" => [:type, :direction, :depth, :technology, :exported, :view]
+    "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view, :color],
+    "similar" => [:type, :direction, :depth, :technology, :exported, :view, :color],
+    "family" => [:type, :direction, :depth, :technology, :exported, :view, :color]
   }
 
   defp allowed(command, opts) do
@@ -392,8 +413,8 @@ defmodule SdmCli.Query do
   defp respond(%{command: "impact"} = q, found) do
     whole = found.whole
 
-    with {:ok, result} <- Query.impact(whole.elements, whole.links, q.arg, depth: q.depth) do
-      {:ok, [Map.merge(result, %{label: labeler(found), limit: q.limit, depth: q.depth})], 1}
+    with {:ok, result} <- Query.impact(whole.elements, whole.links, q.arg, []) do
+      {:ok, [Map.merge(result, %{label: labeler(found), limit: q.limit, color: color?(q)})], 1}
     end
   end
 
@@ -401,7 +422,14 @@ defmodule SdmCli.Query do
     whole = found.whole
 
     with {:ok, result} <- Query.path(whole.elements, whole.links, from, to, depth: q.depth) do
-      result = Map.merge(result, %{label: labeler(found), limit: q.limit, depth: q.depth})
+      result =
+        Map.merge(result, %{
+          label: labeler(found),
+          limit: q.limit,
+          depth: q.depth,
+          color: color?(q)
+        })
+
       {:ok, [result], 1, no_path_note(result, from, to)}
     end
   end
@@ -443,6 +471,10 @@ defmodule SdmCli.Query do
            Query.chain(elements, links, q.arg, depth: q.depth, limit: q.limit),
          do: {:ok, page.items, page.total}
   end
+
+  # `--color auto` is resolved by the client (`with_color/2`), so that a
+  # map server, which has no terminal, paints only what the client asked.
+  defp color?(q), do: q.color == "always"
 
   defp no_path_note(%{paths: [_ | _]}, _from, _to), do: []
 
@@ -579,6 +611,9 @@ defmodule SdmCli.Query do
     Map.merge(base, query_extra(q))
   end
 
+  defp depth_json(%{command: "impact"}), do: %{}
+  defp depth_json(q), do: %{"depth" => q.depth}
+
   defp query_extra(q) do
     case q.command do
       "find" ->
@@ -596,7 +631,7 @@ defmodule SdmCli.Query do
         }
 
       command when command in ["chain", "impact"] ->
-        %{"element" => q.arg, "limit" => q.limit, "depth" => q.depth}
+        Map.merge(%{"element" => q.arg, "limit" => q.limit}, depth_json(q))
 
       "path" ->
         %{"from" => hd(q.arg), "to" => List.last(q.arg), "limit" => q.limit, "depth" => q.depth}
@@ -768,8 +803,8 @@ defmodule SdmCli.Query do
     )
   end
 
-  defp result_text("impact", r), do: ImpactOutput.impact_text(r, r.label, r.limit, r.depth)
-  defp result_text("path", r), do: ImpactOutput.path_text(r, r.label, r.limit)
+  defp result_text("impact", r), do: ImpactOutput.impact_text(r, r.label, r.limit, r.color)
+  defp result_text("path", r), do: ImpactOutput.path_text(r, r.label, r.limit, r.color)
 
   defp result_text("views", view) do
     Enum.join(

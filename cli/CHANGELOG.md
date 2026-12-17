@@ -16,15 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `sdm query impact ELEMENT`: for a method, a contract (an endpoint, a
   channel, a table …), a class or bean (its methods) or a data type (the
-  operations that carry it), the entries
-  from which it can be reached (`upstream triggers`) and the tables,
-  requests and messages it sets off (`downstream effects`), each as a tree
-  with the decisions of the code on the way, numbered and listed in full
-  under `conditions`.
+  operations that carry it), every entry from which it can be reached
+  (`upstream triggers`) and every table, request and message it sets off
+  (`downstream effects`), as two flat lists over the whole map, without a
+  depth.
 - `sdm query path FROM TO`: the effects on the way from one element to
-  another, the decisions that must hold, and the branches that leave the
-  way (`side exits`); `[no_path]` says if there is none, and whether there
-  is one the other way.
+  another, the decisions that must hold, numbered and listed in full
+  under `conditions`, and the branches that leave the way (`side exits`);
+  `[no_path]` says if there is none, and whether there is one the other
+  way.
+- `--color auto|always|never` for `sdm query impact` and `path`: ANSI
+  colors in the text, by default when standard output is a terminal that
+  takes them, as `sdm help` does.
 
 - The CLI bundles the inferencer `match` (`SdmSimilarity.Match`), which
   rates how likely two contracts joined by a `matches` link meet at run

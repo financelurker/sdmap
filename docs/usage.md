@@ -169,12 +169,13 @@ type, for its methods or the operations that carry it), the entries from which i
 be reached (`upstream triggers`) and what it sets off (`downstream
 effects`): the tables it reads and writes, the requests it makes and the
 messages it sends, also in the code it calls and on the other side of a
-request or message that the map's code receives. Both come with the
-decisions of the code on the way, as a tree; the steps in between are left
-out. `path FROM TO` shows what lies between two elements: the effects on
-the way, the decisions that must hold, and the branches that leave the
-way. Neither changes the map or the cache: they read the control flow that
-the map already holds.
+request or message that the map's code receives. Both are flat lists over
+the whole map, without the decisions, so they are complete and quick.
+`path FROM TO` then shows what lies between two elements, such as a
+trigger and an effect from `impact`: the effects on the way, the decisions
+that must hold, and the branches that leave the way. On a terminal, both
+are colored. Neither changes the map or the cache: they read the calls and
+the control flow that the map already holds.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it

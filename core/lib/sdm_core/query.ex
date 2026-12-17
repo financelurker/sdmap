@@ -401,41 +401,45 @@ defmodule SdmCore.Query do
   @doc """
   What an element sets off and what sets it off, as
   `SdmCore.Query.Impact` describes: `upstream`, the entries from which it
-  can be reached, each with its paths to it; `downstream`, the tree of its
-  effects and the decisions they depend on. Option `depth` (default 8):
-  the most links followed, calls included. On a list of elements, the
-  query indexes them first, so both give the same result.
+  can be reached (`SdmCore.Query.Impact.triggers/2`); `downstream`, the
+  contracts it reads, writes, requests and sends to, directly or further
+  on (`SdmCore.Query.Impact.effects/2`). Both cover the whole map, without
+  a depth; `cut` is `true` if a search stopped at its bound. On a list of
+  elements, the query indexes them first, so both give the same result.
 
   The element is a method or a contract, or stands for several (`starts`):
   a class for its methods, a component for the methods of the class it
   `represents`, a data type for the operations that carry it (`carries`
-  links). Then `downstream` holds an item of kind `:start` for each of
-  them, and `upstream` the entries that reach any of them.
+  links). Then both lists hold what any of them sets off or is set off
+  by.
   """
   @spec impact(map_data(), [Link.t()], String.t(), keyword()) ::
-          {:ok, %{element: Element.t(), upstream: [map()], downstream: [Impact.item()]}}
+          {:ok,
+           %{
+             element: Element.t(),
+             starts: [Element.t()],
+             upstream: [Impact.trigger()],
+             downstream: [Impact.effect()],
+             cut: boolean()
+           }}
           | {:error, flow_error()}
   def impact(elements, links, ref, opts) when is_list(elements),
     do: indexed(elements, links, &impact(&1, [], ref, opts))
 
-  def impact(%Index{} = index, _links, ref, opts) do
+  def impact(%Index{} = index, _links, ref, _opts) do
     with {:ok, element} <- resolve(index, ref),
          {:ok, starts} <- starts(index, element) do
       access = impact_access(index)
-      depth = Keyword.get(opts, :depth, 8)
-
-      downstream =
-        case starts do
-          [^element] -> Impact.downstream(element, access, depth)
-          _ -> Impact.downstream_all(starts, access, depth)
-        end
+      up = Impact.triggers(starts, access)
+      down = Impact.effects(starts, access)
 
       {:ok,
        %{
          element: element,
          starts: starts,
-         upstream: Impact.upstream(starts, access, depth),
-         downstream: downstream
+         upstream: up.triggers,
+         downstream: down.effects,
+         cut: up.cut or down.cut
        }}
     end
   end
@@ -444,7 +448,8 @@ defmodule SdmCore.Query do
   The paths from one element to another, as `SdmCore.Query.Impact.path/4`
   describes, each with the start it begins at (`from`, see `impact/4` for
   elements that stand for several); `reverse` says, where there is none,
-  whether there is one the other way. Option `depth` as for `impact/4`.
+  whether there is one the other way. Option `depth` (default 8): the
+  most links followed, calls included.
   """
   @spec path(map_data(), [Link.t()], String.t(), String.t(), keyword()) ::
           {:ok, %{from: Element.t(), to: Element.t(), paths: [map()], reverse: boolean()}}

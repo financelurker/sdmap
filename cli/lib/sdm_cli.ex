@@ -126,6 +126,7 @@ defmodule SdmCli do
 
       {:ok, {"query", query}} ->
         Logger.configure(level: :warning)
+        {args, query} = SdmCli.Query.with_color(args, query)
         served_or(args, query.config, fn -> SdmCli.Query.run(query, plugins(), &print/1) end)
 
       {:ok, {"map-server", command}, opts} ->

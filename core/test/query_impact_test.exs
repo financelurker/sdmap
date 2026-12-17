@@ -301,87 +301,53 @@ defmodule SdmCore.QueryImpactTest do
 
   defp service_key, do: key("Service", "place")
 
-  test "downstream: effects under the decisions they depend on, a loop, a throw, receivers" do
+  defp flat(effects) do
+    for e <- effects do
+      through = if e.through, do: " after #{e.through.name}", else: ""
+      possible = if e.possible, do: " (possible)", else: ""
+      via = Enum.map_join(e.via, ",", & &1.name)
+      "#{e.link.type} #{e.element.name} via #{via}#{through}#{possible}"
+    end
+  end
+
+  test "downstream: every effect once, in the order of the code, across contracts" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, service_key(), [])
 
-    assert shape(r.downstream) == [
-             {"call active(String)", ["reads customers"]},
-             {"if !active",
-              [
-                {"true", nil, [{"call rejected(String)", ["publishes orders.rejected"]}]},
-                {"false", nil,
-                 [
-                   {"loop 35",
-                    [
-                      {"call reserve(String)",
-                       [
-                         {"call available(String)", ["reads inventory"]},
-                         {"if available(…)",
-                          [
-                            {"true", nil, [{"call take(String)", ["writes inventory"]}]},
-                            {"false", nil,
-                             [{"call rejected(String)", ["publishes orders.rejected"]}]}
-                          ]}
-                       ]}
-                    ]},
-                   {"call charge(String)", ["requests POST /payments"]},
-                   {"if status == null",
-                    [
-                      {"true", :throw, []},
-                      {"false", nil,
-                       [
-                         {"call save(String)", ["writes orders"]},
-                         {"if express()",
-                          [
-                            {"true", nil,
-                             [
-                               {"call placed(String)",
-                                [
-                                  {"publishes orders.placed",
-                                   [{"listens on(String)", ["writes shipments"]}]}
-                                ]}
-                             ]},
-                            {"false", nil, []}
-                          ]}
-                       ]}
-                    ]}
-                 ]}
-              ]}
+    assert flat(r.downstream) == [
+             "reads customers via active(String)",
+             "publishes orders.rejected via rejected(String)",
+             "reads inventory via available(String)",
+             "writes inventory via take(String)",
+             "requests POST /payments via charge(String)",
+             "writes orders via save(String)",
+             "publishes orders.placed via placed(String)",
+             "writes shipments via on(String) after orders.placed"
            ]
+
+    refute r.cut
   end
 
-  test "upstream: the entries that reach the element, with the decisions on the way" do
+  test "upstream: the entries that reach the element, with the methods that receive them" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, service_key(), [])
 
     assert [
-             %{entry: %{name: "cart.checked-out"}} = cart,
-             %{entry: %{name: "POST /orders"}} = post
-           ] =
-             r.upstream
-
-    assert [%{handler: %{element: %{name: "on(String)"}}, items: items}] = cart.paths
-    assert shape(items) == [{"must complete() true", ["false"], [["target place(String)"]]}]
-
-    assert [%{items: items}] = post.paths
-
-    assert shape(items) == [
-             "writes audit_log",
-             {"must isEmpty() false", ["true"], [["target place(String)"]]}
-           ]
+             %{entry: %{name: "cart.checked-out"}, via: [%{name: "on(String)"}], self: false},
+             %{entry: %{name: "POST /orders"}, via: [%{name: "place(String)"}], self: false}
+           ] = r.upstream
   end
 
   test "an entry that is the element itself comes first, with whether code uses it" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, "POST /orders", [])
     assert [%{self: true, called: false}] = r.upstream
-    assert [%{kind: :handler, element: %{name: "place(String)"}}] = r.downstream
+    assert hd(flat(r.downstream)) == "writes audit_log via record(String)"
 
     {:ok, r} = Query.impact(elements, links, "orders.placed", [])
     assert [%{self: true, called: true} | rest] = r.upstream
     assert Enum.map(rest, & &1.entry.name) == ["cart.checked-out", "POST /orders"]
-    assert shape(r.downstream) == [{"listens on(String)", ["writes shipments"]}]
+    assert flat(r.downstream) == ["writes shipments via on(String)"]
   end
 
   test "path: the effects on the way, the decisions that must hold, the target" do
@@ -441,10 +407,10 @@ defmodule SdmCore.QueryImpactTest do
     assert r.paths == [] and r.reverse == false
   end
 
-  test "depth bounds the tree; a class is no start" do
+  test "depth bounds a path, not impact; a package is no start" do
     {elements, links} = map()
-    {:ok, r} = Query.impact(elements, links, service_key(), depth: 1)
-    assert inspect(shape(r.downstream)) =~ "cut depth"
+    {:ok, deep} = Query.impact(elements, links, service_key(), [])
+    assert Query.impact(elements, links, service_key(), depth: 1) == {:ok, deep}
 
     {:ok, r} = Query.path(elements, links, "POST /orders", "orders.placed", depth: 2)
     assert r.paths == []
@@ -455,18 +421,19 @@ defmodule SdmCore.QueryImpactTest do
 
   test "a class, a bean and a data type stand for their methods and operations" do
     {elements, links} = map()
+    {:ok, method} = Query.impact(elements, links, service_key(), [])
 
     for ref <- ["class:o.Service", "component:o.Service"] do
       {:ok, r} = Query.impact(elements, links, ref, [])
       assert Enum.map(r.starts, & &1.name) == ["place(String)"]
-      assert [%{kind: :start, element: %{name: "place(String)"}, items: [_ | _]}] = r.downstream
+      assert r.downstream == method.downstream
       assert Enum.map(r.upstream, & &1.entry.name) == ["cart.checked-out", "POST /orders"]
     end
 
     {:ok, r} = Query.impact(elements, links, "OrderRequest", [])
     assert Enum.map(r.starts, & &1.name) == ["POST /orders"]
     assert [%{self: true, entry: %{name: "POST /orders"}}] = r.upstream
-    assert [%{kind: :start, items: [%{kind: :handler}]}] = r.downstream
+    assert hd(flat(r.downstream)) == "writes audit_log via record(String)"
 
     {:ok, r} = Query.path(elements, links, "OrderRequest", "component:o.Service", [])
     assert [%{from: %{name: "POST /orders"}, items: items}] = r.paths
@@ -496,17 +463,21 @@ defmodule SdmCore.QueryImpactTest do
     end
   end
 
-  test "every effect downstream is on some path to it, and paths keep within impact" do
+  test "every effect downstream has a path to it, every trigger a path from it" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, service_key(), [])
 
-    for name <- ~w(customers orders.rejected inventory orders orders.placed shipments) do
-      {:ok, p} = Query.path(elements, links, service_key(), name, [])
-      assert p.paths != [], "no path to #{name}"
+    for e <- r.downstream do
+      {:ok, p} = Query.path(elements, links, service_key(), e.element.key, [])
+      assert p.paths != [], "no path to #{e.element.name}"
+    end
+
+    for t <- r.upstream do
+      {:ok, p} = Query.path(elements, links, t.entry.key, service_key(), [])
+      assert p.paths != [], "no path from #{t.entry.name}"
     end
 
     assert {:ok, %{paths: []}} = Query.path(elements, links, service_key(), "audit_log", [])
-    assert r.downstream != []
   end
 
   describe "Flow" do
