@@ -103,6 +103,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .region-link.start { stroke-dasharray: none; }
 #uml .region-link.deep { stroke-dasharray: 2 4; }
 #uml .region-link.selected { stroke-width: 2.2; }
+#uml .contract.selected .contract-shape, #uml .feed.selected { stroke: #0969da; stroke-width: 3; }
 #uml .region-link.bus { stroke-width: 2.2; }
 #uml .region-link.bus.selected { stroke-width: 3; }
 #uml .region-link.cat-mixed, #uml .region-port.cat-mixed { stroke: #6e7781; }
@@ -122,6 +123,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.behaviours { fill: #9a3412; font-weight: 700; }
 #uml .flow-head, #uml-deep .flow-head { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .lifeline { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+#uml .lifeline.selected { stroke: #0969da; stroke-width: 2; }
 #uml .flow-msg, #uml-deep .flow-msg { stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 /* A wide line under a message, so that a click hits it easily. */
 #uml .flow-hit, #uml-deep .flow-hit { stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; }

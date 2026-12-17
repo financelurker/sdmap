@@ -11,7 +11,8 @@
 // - a click on a line between two boxes, its label, its arrow head or the
 //   ports at its ends selects that line, not the box it is drawn in;
 // - a click on a line between a behaviour and a contract selects an
-//   element (the contract), not the bean it is drawn in.
+//   element (the contract), not the bean it is drawn in;
+// - what a click selects is marked on the screen.
 
 const fs = require("fs");
 const path = require("path");
@@ -77,6 +78,16 @@ function shapes(perKind) {
   return out;
 }
 
+// How many shapes drawn on the screen are marked as selected.
+function marked() {
+  const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
+  return [...document.querySelectorAll("#uml .selected, #uml-deep .selected")].filter((e) => {
+    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    return r.width + r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" &&
+      r.right > stage.left && r.left < stage.right && r.bottom > stage.top && r.top < stage.bottom;
+  }).length;
+}
+
 // Whether the shape is still the topmost one at its point.
 function still(c) {
   const svg = document.getElementById("uml"), deep = document.getElementById("uml-deep");
@@ -95,7 +106,7 @@ test.describe("clicks", () => {
   const present = MAPS.filter((name) => fs.existsSync(path.join(mapsDir, name, "index.html")));
 
   for (const name of present) {
-    test(name + ": every drawn shape selects something, a line itself", async ({ page }) => {
+    test(name + ": every drawn shape selects something, a line itself, and marks it", async ({ page }) => {
       const errors = [];
       page.on("pageerror", (e) => errors.push(String(e)));
       await page.goto("file://" + path.join(path.resolve(mapsDir), name, "index.html"));
@@ -111,6 +122,9 @@ test.describe("clicks", () => {
           clicked++;
           const ok = s && (c.expect === "any" || (c.expect === "edge" ? !!s.edge : !s.edge && s.element !== null));
           if (!ok) wrong.push(stop + ": " + c.kind + " selects " + JSON.stringify(s));
+          // What a click selects is marked where it was clicked.
+          await settle(page);
+          if (s && !(await page.evaluate(marked))) wrong.push(stop + ": " + c.kind + " marks nothing");
           await page.keyboard.press("Escape");
         }
       };
