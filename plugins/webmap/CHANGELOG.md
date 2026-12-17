@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- What the UML view shows at which zoom level is decided in one place,
+  `assets/uml-lod.js`, from one table of thresholds; the lines, texts,
+  ports and shapes are drawn by one renderer each, in
+  `assets/uml-draw.js`. A contract beside a bean has the same shape as in
+  an activity (a channel is a pipe, records a stack of sheets, a folder a
+  folder), hairlines carry no arrowheads, and the text of data
+  structures turns to grey bars at the same size as all other text.
+
 ### Added
 
 - Events between the parts of a component are lines with a socket where
