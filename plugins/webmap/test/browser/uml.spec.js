@@ -1874,6 +1874,43 @@ test.describe("large", () => {
     expect(errors).toEqual([]);
   });
 
+  test("hints at the classes of a package before they show", async ({ page }) => {
+    const errors = await open(page, "large");
+
+    // Zoom in step by step and note, at each step, how many packages show
+    // their classes as ghosts and how many their class diagram, and whether
+    // any package shows both.
+    const steps = [];
+    for (let i = 0; i < 12; i++) {
+      await page.evaluate(() => {
+        const c = SDM_UML.stats().camera;
+        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const k = c.k * 1.5;
+        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+      });
+      await settle(page);
+      steps.push(await page.evaluate(() => {
+        const packages = [...document.querySelectorAll("#uml g.kind-package")];
+        const ghost = (g) => [...g.children].some((c) => c.matches("g.ghost"));
+        const inner = (g) => [...g.children].some((c) => c.matches("g.inner") && c.querySelector("g.kind-class, g.outlines.kind-class"));
+        return {
+          ghosts: packages.filter(ghost).length,
+          classes: packages.filter(inner).length,
+          both: packages.filter((g) => ghost(g) && inner(g)).length
+        };
+      }));
+    }
+    const firstGhost = steps.findIndex((s) => s.ghosts > 0);
+    const firstClasses = steps.findIndex((s) => s.classes > 0);
+    expect(firstGhost, "a step with ghosts").toBeGreaterThanOrEqual(0);
+    expect(firstClasses, "a step with classes").toBeGreaterThanOrEqual(0);
+    // Two steps of 1.5 make the span of the ghosts (see LOD.T.ghost).
+    expect(firstClasses - firstGhost, "steps between ghosts and classes").toBe(2);
+    expect(steps.every((s) => s.both === 0), "a package with both").toBe(true);
+    await expectClean(page, "ghosts of classes");
+    expect(errors).toEqual([]);
+  });
+
   test("selects a box drawn as an outline", async ({ page }) => {
     const errors = await open(page, "large");
 

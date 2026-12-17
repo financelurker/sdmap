@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tables) shows its data model: the tables it reaches through foreign
   keys beside the entities that map to them and the projections derived
   from them, with `maps` and `«derive»` lines between them.
+- The UML view hints at what a box holds two zoom steps before it shows:
+  the boxes of its inner diagram, or the behaviours and contracts of a
+  bean, appear as light shapes without text, lines or ports, so a large
+  box is no longer empty while one zooms towards its contents.
 - A click on a line between two boxes (in a component, package or class
   diagram), on its label, its arrow head or the ports at its ends selects
   the line: it is drawn highlighted, and the panel names its kind and its

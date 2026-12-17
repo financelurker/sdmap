@@ -277,6 +277,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .marker-event { fill: #8250df; }
 #uml .port .port-note { fill: #6e7781; }
 #uml .bars { fill: #d0d7de; }
+/* What a box holds, before it shows: light shapes, at full opacity (see uml-lod.js). */
+#uml .ghost path { fill: #e3e8ee; stroke: none; }
 #uml .hairline { stroke-width: 0.5; }
 #uml .feed { fill: none; stroke: #57606a; stroke-width: 1.3; vector-effect: non-scaling-stroke; }
 #uml .feeds.hairline .feed { stroke-width: 0.5; }
