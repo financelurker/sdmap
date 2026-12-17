@@ -1575,20 +1575,31 @@ defmodule SdmUml.LayoutTest do
 
       events = for i <- 1..6, do: "E#{i}"
 
-      part = fn id, beans ->
-        %Node{id: id, kind: :package, name: id, row: :core, children: beans}
+      # The third bean calls the other two, which lie side by side.
+      part = fn id, [one, two, three] = beans ->
+        calls = for b <- [one, two], do: %Edge{from: three.id, to: b.id, kind: :call}
+        %Node{id: id, kind: :package, name: id, row: :core, children: beans, edges: calls}
       end
 
       # B emits six events to A, both in one row: whichever lies left, one
-      # of them meets the line on the side away from its trunk.
+      # of them meets the line on the side away from its trunk. Other beans
+      # in each part lie in the way of some of the lines.
       component = %Node{
         id: "app",
         kind: :component,
         name: "app",
         element: "app",
         children: [
-          part.("a", [bean.("in", Enum.map(events, &use.(&1, :in)))]),
-          part.("b", [bean.("out", Enum.map(events, &use.(&1, :out)))])
+          part.("a", [
+            bean.("in", Enum.map(events, &use.(&1, :in))),
+            bean.("a2", [use.("x", :in)]),
+            bean.("a3", [use.("y", :in)])
+          ]),
+          part.("b", [
+            bean.("out", Enum.map(events, &use.(&1, :out))),
+            bean.("b2", [use.("x", :out)]),
+            bean.("b3", [use.("y", :out)])
+          ])
         ],
         edges: [%Edge{from: "b", to: "a", kind: :event, labels: events}]
       }
@@ -1603,6 +1614,32 @@ defmodule SdmUml.LayoutTest do
         lanes = for f <- parts[id].feeds, {x, _} = Enum.at(f.points, 1), do: x
         assert lanes |> Enum.uniq() |> length() == 6
       end
+
+      # Some go around the bean beside theirs, a lane each in the gaps and
+      # well clear of the beans.
+      around =
+        for id <- ["a", "b"], f <- parts[id].feeds, length(f.points) > 6, do: {parts[id], f}
+
+      assert length(around) >= 2
+
+      for {part, f} <- around,
+          [a, b] <- Enum.chunk_every(f.points, 2, 1, :discard),
+          other <- part.children,
+          other.element != f.element do
+        clear = 2 * @pad
+
+        near = %{
+          x: other.x - clear,
+          y: other.y - clear,
+          w: other.w + 2 * clear,
+          h: other.h + 2 * clear
+        }
+
+        refute through?(a, b, near), "the line to #{f.element} runs close by #{other.id}"
+      end
+
+      corners = for {_, f} <- around, do: Enum.at(f.points, -3)
+      assert corners |> Enum.uniq() |> length() == length(around)
     end
   end
 
@@ -1821,8 +1858,10 @@ defmodule SdmUml.LayoutTest do
 
     check_in_part(feed, part)
 
+    # It keeps clear of the other beans: a padding away from them.
     for [a, b] <- segments, other <- others do
-      refute through?(a, b, other), "the line to #{feed.element} runs through #{other.id}"
+      near = %{x: other.x - @pad, y: other.y - @pad, w: other.w + 2 * @pad, h: other.h + 2 * @pad}
+      refute through?(a, b, near), "the line to #{feed.element} runs through or by #{other.id}"
     end
   end
 

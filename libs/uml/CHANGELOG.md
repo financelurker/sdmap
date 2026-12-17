@@ -98,6 +98,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the part is wider by a lane per such line on that side, the upper the
   line the further out its lane. Before, those lines ran outside the
   part's border and came back in over its top.
+- A line from a part's port that goes around a box in its way shares
+  the actual gaps above and beside its bean with the other lines that go
+  around it there, a lane each and at least two paddings clear of the
+  boxes. Before, its lanes were fixed shares of a nominal gap, so lines
+  ran right beside the next bean or along the top of the beans in a row.
 - The lines between two parts of a component that fan out (several
   kinds or events in one corridor) keep a track from a delegation that
   leaves the bottom of a part: the corridor runs between two tracks of
