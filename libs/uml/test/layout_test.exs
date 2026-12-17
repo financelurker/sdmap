@@ -1554,6 +1554,56 @@ defmodule SdmUml.LayoutTest do
       assert hd(out.points) == at.(parts["web"], hd(path.points))
       assert hd(into.points) == at.(parts["services"], List.last(path.points))
     end
+
+    test "that end on the side of a part away from its beans' ports cross over within it" do
+      use = fn name, side ->
+        %SdmUml.Use{element: name, name: name, side: side, start: side == :in, shape: "channel"}
+      end
+
+      bean = fn id, uses ->
+        %Node{
+          id: id,
+          kind: :class,
+          name: id,
+          element: id,
+          behaviours: [%Member{name: "run", parameters: [], element: id <> "-run", uses: uses}],
+          levels: [
+            %{name: "java", children: [%Node{id: id <> "/c", kind: :class, name: "C"}], edges: []}
+          ]
+        }
+      end
+
+      events = for i <- 1..6, do: "E#{i}"
+
+      part = fn id, beans ->
+        %Node{id: id, kind: :package, name: id, row: :core, children: beans}
+      end
+
+      # B emits six events to A, both in one row: whichever lies left, one
+      # of them meets the line on the side away from its trunk.
+      component = %Node{
+        id: "app",
+        kind: :component,
+        name: "app",
+        element: "app",
+        children: [
+          part.("a", [bean.("in", Enum.map(events, &use.(&1, :in)))]),
+          part.("b", [bean.("out", Enum.map(events, &use.(&1, :out)))])
+        ],
+        edges: [%Edge{from: "b", to: "a", kind: :event, labels: events}]
+      }
+
+      %Layout{boxes: [box]} = layout = Layout.layout([component])
+      check_layout(layout)
+      parts = Map.new(box.children, &{&1.id, &1})
+      assert length(parts["a"].feeds) == 6 and length(parts["b"].feeds) == 6
+
+      # Each line takes a lane of its own up the side it meets the part on.
+      for id <- ["a", "b"] do
+        lanes = for f <- parts[id].feeds, {x, _} = Enum.at(f.points, 1), do: x
+        assert lanes |> Enum.uniq() |> length() == 6
+      end
+    end
   end
 
   describe "the lines from a part's ports into it" do
@@ -1769,8 +1819,21 @@ defmodule SdmUml.LayoutTest do
     assert Enum.all?(segments, fn [{x1, y1}, {x2, y2}] -> x1 == x2 or y1 == y2 end)
     others = Enum.reject(part.children, &(&1.id == bean.id))
 
+    check_in_part(feed, part)
+
     for [a, b] <- segments, other <- others do
       refute through?(a, b, other), "the line to #{feed.element} runs through #{other.id}"
+    end
+  end
+
+  # A line from a part's port to a bean stays inside the part.
+  defp check_in_part(feed, %Box{inner: inner} = part) do
+    {left, top} = {-inner.x * inner.scale, -inner.y * inner.scale}
+    {right, bottom} = {(part.w - inner.x) * inner.scale, (part.h - inner.y) * inner.scale}
+
+    for {x, y} <- feed.points do
+      assert x >= left and x <= right and y >= top and y <= bottom,
+             "the line to #{feed.element} leaves #{part.id}"
     end
   end
 

@@ -92,6 +92,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A line between two parts that ends on the side of a part away from the
+  trunk of its lines to the beans (an event emitted to a part on its
+  left, or consumed from one on its right) crosses over within the part:
+  the part is wider by a lane per such line on that side, the upper the
+  line the further out its lane. Before, those lines ran outside the
+  part's border and came back in over its top.
 - The lines between two parts of a component that fan out (several
   kinds or events in one corridor) keep a track from a delegation that
   leaves the bottom of a part: the corridor runs between two tracks of
