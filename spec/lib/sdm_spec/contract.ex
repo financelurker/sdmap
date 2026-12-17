@@ -156,11 +156,19 @@ defmodule SdmSpec.Contract do
   The canonical path starts with `/`, has no `/` at the end (unless it is
   `/`), no empty segments, and no query or fragment. A path variable is
   written `{}`: a `{…}` part (with its name and any pattern, such as
-  `{id:\\d+}`) and a segment that starts with `:` (such as `:id`). A
-  configuration placeholder `${…}` stays as written.
+  `{id:\\d+}`) and a segment that starts with `:` (such as `:id`); adjacent
+  `{}` become one. A wildcard `*` within a segment stays (repeated `*`
+  become one). A segment `**` and a capture of the rest of the path
+  (`{*path}`) are written `**`, and repeated `**` segments become one. A
+  configuration placeholder `${…}` stays as written. See
+  `SdmSpec.Pattern` for how such paths overlap.
 
       iex> SdmSpec.Contract.http_address("get", "owners/{ownerId:\\\\d+}/pets/:petId/")
       "GET /owners/{}/pets/{}"
+      iex> SdmSpec.Contract.http_address("GET", "/files/*.png")
+      "GET /files/*.png"
+      iex> SdmSpec.Contract.http_address("GET", "/static/**/{*rest}")
+      "GET /static/**"
   """
   @spec http_address(String.t(), String.t()) :: String.t()
   def http_address(method, path) when is_binary(method) and is_binary(path) do
@@ -314,10 +322,21 @@ defmodule SdmSpec.Contract do
       |> String.split("/", trim: true)
       |> Enum.map(fn
         ":" <> _ -> "{}"
-        segment -> segment
+        "**" -> "**"
+        segment -> merge_variables(segment)
+      end)
+      |> Enum.chunk_by(&(&1 == "**"))
+      |> Enum.flat_map(fn
+        ["**" | _] -> ["**"]
+        other -> other
       end)
 
     "/" <> Enum.join(segments, "/")
+  end
+
+  defp merge_variables(segment) do
+    merged = segment |> String.replace("{}{}", "{}") |> String.replace("**", "*")
+    if merged == segment, do: segment, else: merge_variables(merged)
   end
 
   # Replaces each `{…}` (balanced, so patterns with braces stay inside)
@@ -325,6 +344,10 @@ defmodule SdmSpec.Contract do
   defp erase_variables(path), do: erase(path, [], nil)
 
   defp erase(<<>>, acc, _prev), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp erase(<<?{, ?*, rest::binary>>, acc, prev) when prev != ?$ do
+    erase(skip_braces(rest, 1), ["**" | acc], ?*)
+  end
 
   defp erase(<<?{, rest::binary>>, acc, prev) when prev != ?$ do
     erase(skip_braces(rest, 1), ["{}" | acc], ?})

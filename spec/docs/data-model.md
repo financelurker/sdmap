@@ -83,8 +83,8 @@ leads in a circle.
 | `component` | A unit of the application that a framework manages, such as a Spring bean; it [represents](#representation-and-views) the code it is made of | `artifact` |
 | `operation` | A [contract](#interaction-concepts-and-contracts) of the concept `call`: something code calls and gets an answer from, such as an HTTP method and path, served or requested by the artifact | `artifact` |
 | `channel` | A contract of the concept `message`: a channel of a messaging system, such as a Kafka topic or a JMS queue | `artifact` |
-| `dataset` | A contract of the concept `data`: stored data, such as a database table | `artifact` |
-| `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule | `artifact` |
+| `dataset` | A contract of the concept `data`: stored data, such as a database table, a file or a folder of files | `artifact` |
+| `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule or a file arriving in a folder | `artifact` |
 | `db_routine` | A function or procedure stored in a database, as code: it `exposes` the `operation` through which it is called and `reads` and `writes` the tables its body uses | `artifact` |
 | `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
 | `data_type` | A data structure that an interface description defines, such as a Protocol Buffers message or enum (later also an OpenAPI or JSON schema); it [represents](#representation-and-views) the code generated for it, and contracts [carry](#links) it | `artifact` |
@@ -368,6 +368,7 @@ these.
 | `copies` | `class` → `class` that code copies field values into (see [Copies between classes](#copies-between-classes)) |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); structural, not a realization |
+| `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern` or `suffix`) |
 | `intercepts` | `component` → `component` whose calls it intercepts, such as a gRPC server interceptor → a gRPC service, or a client interceptor → a channel; attributes `global: true` if it applies to all of them, and `order` if the code or configuration fixes its place among the interceptors (lower first) |
 
 There is at most one link of a type between two elements.
@@ -547,8 +548,8 @@ and what became of it. Entries are sorted by `type`.
 | Member | Meaning |
 |---|---|
 | `id` | The inference id: the [value id](encoding-and-ids.md#identifiers) of the array `[kind, elements, method]` |
-| `kind` | `similar`: two elements are alike, such as a JPA entity and a DTO, or a table and a gRPC message. `family`: a group of elements that are alike, such as the versions of one record across technologies |
-| `elements` | The ids of the elements, sorted, without repeats; exactly two for `similar`, at least two for `family` |
+| `kind` | `similar`: two elements are alike, such as a JPA entity and a DTO, or a table and a gRPC message. `family`: a group of elements that are alike, such as the versions of one record across technologies. `match`: two contracts that a [`matches`](#matching-contracts) link joins meet at run time, such as a folder that one system writes and another one reads |
+| `elements` | The ids of the elements, sorted, without repeats; exactly two for `similar` and `match`, at least two for `family` |
 | `value` | How strongly the method rates it, as an integer from `0` to `100`: hundredths of 1, shown as `~ 0.83` for `83`. It is a score of the method, not a probability, unless the method says it is calibrated. |
 | `method` | The method that estimated it, as a name, such as `schema_matching` |
 | `model` | The model or rule set the method used, with its version, so that a reader can tell estimates of different models apart |
@@ -607,6 +608,44 @@ configuration values (see [Configuration values](#configuration-values))
 has the attribute `resolved_from`: an array of `{"part": <"namespace" or
 "address">, "key": <configuration key>, "file": <file>, "profile":
 <profile>}`, sorted, one for each configuration value used.
+
+### Matching contracts
+
+Two contracts **meet** when code on one side can reach code on the other
+through them. They meet for certain if they have the same contract id.
+
+Some addresses are **patterns** that stand for many concrete addresses,
+such as a folder whose file names vary or an HTTP path with a wildcard.
+Their canonical syntax keeps apart where a variable part comes from: `{}`
+for a value that the code computes or a variable of a path template, `*`
+and `?` for the wildcards of a glob or path pattern, and a segment `**`
+for any number of segments, including none. What each of them stands for
+depends on the technology. A technology that allows patterns defines how
+the spellings of frameworks map to this syntax, what its wildcards stand
+for, and when two of its addresses **overlap**: some concrete address
+matches both. The technologies [`file`](technologies/file.md) and
+[`http`](technologies/http.md) do; `SdmSpec.Pattern` implements their
+rules.
+
+Two contracts with different contract ids, of the same technology and the
+same namespace (both `null`, or equal), and of the same concept or one
+`data` and one `trigger`, whose addresses overlap by the rules of their
+technology, are joined by a `matches` link:
+
+- it leads from the contract with the smaller element id to the one with
+  the greater, so that one pair has one link;
+- it carries `heuristic: true`, since the patterns only say that the
+  contracts may meet;
+- it carries `basis`: `pattern` if the whole patterns overlap, or
+  `suffix` if only their ends do, as the technology defines it (for
+  files, which systems mount under different paths).
+
+How likely two such contracts are to meet at run time is an estimate: an
+[inference](#inferences) of the kind `match`, not a fact of the link.
+
+The `matches` links of a map are found after its analyzers have run, by
+the rules of the technologies, so that every map decides the same way
+whichever analyzer found the contracts.
 
 ### Configuration values
 
@@ -686,12 +725,18 @@ A chain of interactions is followed like this:
    links backwards, transitively: any of them may run instead.
 2. At a realization link with role `out`, go to its contract.
 3. From the contract, go to the code of every realization link with role
-   `in` that leads to a contract with the same contract id, and go on
-   there.
+   `in` that leads to a contract with the same contract id, or to one
+   that a `matches` link joins it with, and go on there.
 4. A `call` returns along the same way; a `message` does not (an answer is
-   a message on a channel of its own); a `data` or `configuration`
-   contract ends the chain.
-5. A `trigger` starts a chain.
+   a message on a channel of its own); a `configuration` contract ends the
+   chain.
+5. A `data` contract ends the chain too, unless code `writes` it and a
+   `trigger` stands for data arriving there: a `trigger` of the same
+   technology, namespace and address, or one that a `matches` link joins
+   it with. Then go on to the code that `handles` that trigger, as with
+   a file that one system writes into a folder and another one is started
+   by.
+6. A `trigger` starts a chain.
 
 ## Representation and views
 
