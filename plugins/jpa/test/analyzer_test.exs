@@ -62,7 +62,7 @@ defmodule SdmJpa.AnalyzerTest do
         )
       end)
 
-  @catalog ~w(Book CardPayment Gadget Invoice Payment Product StockLevel)
+  @catalog ~w(Attachment Book CardPayment Gadget Invoice Payment Product StockLevel Tag)
 
   test "matches the golden file for the shop app with the flyway tables" do
     actual = canonical(analyze(with_flyway()))
@@ -305,6 +305,62 @@ defmodule SdmJpa.AnalyzerTest do
     assert Enum.all?(c.elements, &(&1.source == "boot"))
     targets = for l <- c.links, l.type == "maps", uniq: true, do: l.to
     assert Enum.sort(targets) == c.elements |> Enum.map(& &1.id) |> Enum.sort()
+  end
+
+  test "a to-many field maps to its join table, its collection table or the target's table" do
+    c = analyze(input())
+
+    # @JoinTable with its columns; the inverse side (mappedBy) maps nothing.
+    assert maps_of(c, "Product")["product_tag"]["fields"] == [
+             %{"field" => "tags", "column" => "product_id"},
+             %{"field" => "tags", "column" => "tag_id"}
+           ]
+
+    assert table(c, "product_tag").attributes["sql"]["primary_key"] == ["product_id", "tag_id"]
+    assert table(c, "product_tag").attributes["sql"]["references"] == ["product", "tag"]
+    assert Map.keys(maps_of(c, "Tag")) == ["tag"]
+
+    # Spring Boot names an implicit join table after the owner's table and the field.
+    assert maps_of(c, "Invoice")["invoice_labels"]["fields"] == [
+             %{"field" => "labels", "column" => "invoice_id"},
+             %{"field" => "labels", "column" => "labels_id"}
+           ]
+
+    # @ElementCollection: a collection table with the owner's id and the values.
+    assert %{"field" => "images", "column" => "images", "declared_in" => @product} in maps_of(
+             c,
+             "Book"
+           )["product_images"]["fields"]
+
+    # @OneToMany with @JoinColumn: the foreign key is in the target's table.
+    assert maps_of(c, "Invoice")["attachment"]["fields"] == [
+             %{
+               "field" => "attachments",
+               "column" => "document_id",
+               "declared_in" => "org.sdm.shop.catalog.Document"
+             }
+           ]
+
+    assert "document_id" in Enum.map(
+             table(c, "attachment").attributes["sql"]["columns"],
+             & &1["name"]
+           )
+  end
+
+  test "names the named queries of an entity" do
+    c = analyze(input())
+
+    jpa = fn class ->
+      id = Enum.find(shop_elements(), &(&1.key == "org.sdm.shop.catalog." <> class)).id
+      Enum.find(c.enrichments, &(&1.element == id)).attributes["jpa"]["named_queries"]
+    end
+
+    assert jpa.("Tag") == [
+             %{"name" => "Tag.byName", "query" => "select t from Tag t where t.name = :name"}
+           ]
+
+    assert [%{"name" => "Attachment.large", "native" => true}] = jpa.("Attachment")
+    assert jpa.("Invoice") == [%{"name" => "Invoice.close", "procedure" => "close_invoice"}]
   end
 
   test "validates its options" do

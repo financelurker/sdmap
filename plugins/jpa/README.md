@@ -21,7 +21,7 @@ It applies to an artifact with a class annotated with `@Entity`
 |---|---|
 | `maps` | The entity class → each table its objects are stored in (`dataset`, technology `sql`, in the application's namespace like the `flyway` tables), with `fields` (inherited ones with `declared_in`, embedded ones by path) and, in a hierarchy with a discriminator, `discriminator` |
 | `dataset` | A table that `flyway` did not find: columns of the mapped fields (`@Column`, `@JoinColumn` of `@ManyToOne`/`@OneToOne`; not static, transient or `@Transient` fields, nor collections), primary key from `@Id` or the fields of an `@EmbeddedId`, the discriminator column of a single-table hierarchy, references to the tables of related entities; attribute `jpa` with its `entities` |
-| Layer `jpa`, attribute `jpa` | On the entity class: `entity` (its name) and `table` |
+| Layer `jpa`, attribute `jpa` | On the entity class: `entity` (its name), `table`, and `named_queries`: each `@NamedQuery` (`name`, `query`), `@NamedNativeQuery` (also `native: true`) and `@NamedStoredProcedureQuery` (`name`, `procedure`), sorted by name |
 
 Inherited fields come from super classes of the artifact that are
 entities or `@MappedSuperclass`; `@AttributeOverride(s)` on a class
@@ -37,6 +37,15 @@ tables:
 An `@Embedded` or `@EmbeddedId` field, or one whose type is an
 `@Embeddable`, stands for the embeddable's fields (`price.amount`), renamed
 by the field's `@AttributeOverride(s)`.
+
+To-many fields map to more tables; the inverse side (`mappedBy`) maps
+nothing:
+
+| Field | Table and columns |
+|---|---|
+| `@ManyToMany`, `@OneToMany` | the join table of `@JoinTable` (`name`, `schema`, the first of `joinColumns` and `inverseJoinColumns`), else the owner's table and the field (`snake`, Spring Boot) or the owner's and the target's table (`standard`, Hibernate), joined by `<entity>_<id>` and `<field>_<target id>`; its primary key is both columns |
+| `@OneToMany` with `@JoinColumn` | the foreign key column in the target's table |
+| `@ElementCollection` | the table of `@CollectionTable`, else the owner's table and the field (`snake`) or the entity and the field (`standard`), with the owner's id and the values (the field's column, or the fields of an embeddable) |
 
 The tables of a module, an artifact that other artifacts of the map bundle
 as a library (same Maven group, artifact and version, such as a JAR of

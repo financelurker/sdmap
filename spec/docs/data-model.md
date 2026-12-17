@@ -294,7 +294,10 @@ artifact.
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema`, `columns` (each with `name` and the Java `type` of its field), `primary_key`, `references`; `jpa`: `entities` (the class names, sorted) |
 
 On an entity class it adds the layer `jpa` and the attribute `jpa` with
-`entity` (the entity name) and `table` (the table's address).
+`entity` (the entity name), `table` (the table's address) and
+`named_queries`: its named queries, each with `name` and either `query`
+(JPQL, or SQL with `native: true`) or `procedure` (a stored procedure),
+sorted by name.
 
 Its `maps` links carry the attribute `fields`: each mapped field of the
 entity and the column it is stored in (for a to-one relation, its join
@@ -313,6 +316,12 @@ its own:
 | `SINGLE_TABLE` (the default) | one, to the table of the root entity |
 | `JOINED` | one to the table of each entity of its lineage, each with the fields declared there (and the id) |
 | `TABLE_PER_CLASS` | one, to its own table, with all fields; none for an abstract class |
+
+A to-many field that owns its relation maps the class to more tables: to
+a join table (`@ManyToMany`, `@OneToMany`), with the field and both of its
+columns; to the target's table where the foreign key is (`@OneToMany`
+with `@JoinColumn`); or to a collection table (`@ElementCollection`), with
+the owner's id and the values (by path for an embeddable).
 
 In a hierarchy with a discriminator column (`SINGLE_TABLE`, or `JOINED`
 with `@DiscriminatorColumn`), the link has the attribute `discriminator`:

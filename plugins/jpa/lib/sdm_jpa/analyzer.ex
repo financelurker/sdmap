@@ -39,6 +39,14 @@ defmodule SdmJpa.Analyzer do
   an `@Embeddable`, stands for the embeddable's fields (`price.amount`),
   renamed by the field's `@AttributeOverride(s)`.
 
+  A to-many field that owns its relation (no `mappedBy`) maps its class to
+  more tables: `@ManyToMany` and `@OneToMany` to their join table
+  (`@JoinTable`, else an implicit name: Spring Boot's owner table and
+  field with `snake`, Hibernate's owner and target table with `standard`),
+  `@OneToMany` with `@JoinColumn` to the foreign key in the target's
+  table, and `@ElementCollection` to its collection table
+  (`@CollectionTable`, else an implicit name).
+
   For each entity:
 
     * a `maps` link from the class to each table its objects are stored
@@ -54,7 +62,8 @@ defmodule SdmJpa.Analyzer do
       `dataset` with the columns, primary key and referenced tables the
       entities declare, and the attribute `jpa` with its `entities`
     * an enrichment of the class: layer `jpa` and attribute `jpa` with
-      `entity` (its name) and `table`
+      `entity` (its name), `table`, and `named_queries` (`@NamedQuery`,
+      `@NamedNativeQuery`, `@NamedStoredProcedureQuery`)
 
   ## Options
 
@@ -168,12 +177,18 @@ defmodule SdmJpa.Analyzer do
       |> Enum.sort()
       |> Enum.map(fn {_key, class} -> {class, entity(class, ctx)} end)
 
-    addresses = for {class, [first | _]} <- by_class, into: %{}, do: {class.key, first.address}
+    primary = for {class, [first | _]} <- by_class, into: %{}, do: {class.key, first}
+    addresses = Map.new(primary, fn {key, m} -> {key, m.address} end)
+
+    collections =
+      for {class, [_ | _]} <- by_class,
+          m <- collection_mappings(class, primary, ctx),
+          do: m
 
     mapped =
-      for {_class, mappings} <- by_class,
-          m <- mappings,
-          do: %{m | references: for(t <- m.references, a = addresses[t.key], do: a)}
+      (Enum.flat_map(by_class, &elem(&1, 1)) ++ collections)
+      |> Enum.map(&%{&1 | references: for(t <- &1.references, a = addresses[t.key], do: a)})
+      |> merge_mappings()
 
     %{
       tables: for(m <- mapped, {home, ns} <- homes, do: {home, ns, m.address, m}),
@@ -197,7 +212,8 @@ defmodule SdmJpa.Analyzer do
               "jpa" =>
                 compact(%{
                   "entity" => entity_name(class),
-                  "table" => table_of(mappings)
+                  "table" => table_of(mappings),
+                  "named_queries" => named_queries(class)
                 })
             }
           )
@@ -211,6 +227,29 @@ defmodule SdmJpa.Analyzer do
 
   defp table_of([m | _]), do: m.address
   defp table_of([]), do: nil
+
+  # Mappings of one class to one table, such as a class whose to-many
+  # field has its foreign key in the table of its own entity, are one.
+  defp merge_mappings(mapped) do
+    mapped
+    |> Enum.group_by(&{&1.class.id, &1.address})
+    |> Enum.sort()
+    |> Enum.map(fn {_, [first | rest]} ->
+      Enum.reduce(rest, first, fn m, acc ->
+        %{
+          acc
+          | columns: acc.columns ++ m.columns,
+            field_columns:
+              Enum.sort_by(
+                Enum.uniq(acc.field_columns ++ m.field_columns),
+                &{&1["field"], &1["column"]}
+              ),
+            references: Enum.uniq(acc.references ++ m.references),
+            primary_key: if(acc.primary_key == [], do: m.primary_key, else: acc.primary_key)
+        }
+      end)
+    end)
+  end
 
   ## Naming strategy
 
@@ -446,6 +485,227 @@ defmodule SdmJpa.Analyzer do
       Enum.any?(ctx.entities, fn {_, e} ->
         e != root and root in lineage(e, ctx)
       end)
+
+  ## Collections
+
+  # The tables of an entity's to-many fields: a join table for
+  # `@ManyToMany` and for `@OneToMany` without `mappedBy` (unless a
+  # `@JoinColumn` puts the foreign key into the target's table), and a
+  # collection table for `@ElementCollection`. The inverse side
+  # (`mappedBy`) maps nothing.
+  defp collection_mappings(class, primary, ctx) do
+    owner = primary[class.key]
+
+    for c <- lineage(class, ctx),
+        f <- List.wrap(c.attributes["fields"]),
+        not Enum.any?(f["access"] || [], &(&1 in ["static", "transient"])),
+        m <- collection_mapping(f, {class, c}, owner, primary, ctx),
+        do: m
+  end
+
+  # `declarer` is the class of the lineage that declares the field; join
+  # columns, and join and collection tables, are named after it if it is
+  # an entity.
+  defp collection_mapping(f, {class, declarer}, owner, primary, ctx) do
+    named = if entity?(declarer), do: declarer, else: class
+    class = %{class: class, declarer: declarer, named: named}
+    owner = primary[named.key] || owner
+    annotations = f["annotations"]
+    element = element_type(f)
+
+    if annotation(annotations, "ElementCollection"),
+      do: [element_collection(f, class, owner, element, ctx)],
+      else: to_many_mapping(f, class, owner, primary[element], ctx)
+  end
+
+  defp to_many_mapping(_f, _class, _owner, nil = _target, _ctx), do: []
+
+  defp to_many_mapping(f, class, owner, target, ctx) do
+    annotations = f["annotations"]
+    one_to_many = annotation(annotations, "OneToMany")
+    to_many = annotation(annotations, "ManyToMany") || one_to_many
+    join_column = join_column_name(annotations)
+
+    cond do
+      to_many == nil or value(to_many, "mappedBy") != nil ->
+        []
+
+      one_to_many && annotation(annotations, "JoinTable") == nil && join_column != nil ->
+        [
+          table_mapping(class, target.name, target.schema,
+            fields: [
+              %{
+                field: f["name"],
+                column: Naming.apply(ctx.strategy, join_column),
+                type: class.named.key
+              }
+            ],
+            references: [class.class]
+          )
+        ]
+
+      true ->
+        [join_table(f, class, owner, target, ctx)]
+    end
+  end
+
+  defp join_table(f, class, owner, target, ctx) do
+    join_table = annotation(f["annotations"], "JoinTable")
+
+    name =
+      value(join_table, "name") ||
+        implicit_table(ctx, owner, f["name"], target.name)
+
+    join = first_column(join_table, "joinColumns") || entity_name(class.named) <> "_" <> pk(owner)
+    inverse = first_column(join_table, "inverseJoinColumns") || f["name"] <> "_" <> pk(target)
+    join = Naming.apply(ctx.strategy, join)
+    inverse = Naming.apply(ctx.strategy, inverse)
+
+    table_mapping(class, Naming.apply(ctx.strategy, name), schema_of(join_table, ctx),
+      fields: [
+        %{field: f["name"], column: join, type: class.named.key},
+        %{field: f["name"], column: inverse, type: target.class.key}
+      ],
+      primary_key: [join, inverse],
+      references: [class.class, target.class]
+    )
+  end
+
+  defp element_collection(f, class, owner, element, ctx) do
+    table = annotation(f["annotations"], "CollectionTable")
+    name = value(table, "name") || implicit_collection_table(ctx, owner, f["name"])
+
+    join =
+      Naming.apply(
+        ctx.strategy,
+        first_column(table, "joinColumns") || entity_name(class.named) <> "_" <> pk(owner)
+      )
+
+    values =
+      case ctx.classes[element] do
+        nil ->
+          [%{field: f["name"], column: column_name(f, ctx.strategy), type: element || f["type"]}]
+
+        embeddable ->
+          for g <- mapped_fields(embeddable),
+              field <- expand(g, f["name"] <> "." <> g["name"], class.declarer.key, %{}, ctx, 1),
+              do: %{field: field.field, column: field.column, type: field.type}
+      end
+
+    table_mapping(class, Naming.apply(ctx.strategy, name), schema_of(table, ctx),
+      fields: [%{field: f["name"], column: join, type: class.named.key} | values],
+      references: [class.class]
+    )
+  end
+
+  # The names JPA derives for a join table and a collection table. Spring
+  # Boot's implicit naming (with `snake`) takes the owner's table and the
+  # field for both; Hibernate's (with `standard`) takes the owner's table
+  # and the target's table for a join table, the entity and the field for
+  # a collection table.
+  defp implicit_table(%{strategy: :snake}, owner, field, _target), do: owner.name <> "_" <> field
+  defp implicit_table(_ctx, owner, _field, target), do: owner.name <> "_" <> target
+
+  defp implicit_collection_table(%{strategy: :snake}, owner, field),
+    do: owner.name <> "_" <> field
+
+  defp implicit_collection_table(_ctx, owner, field),
+    do: entity_name(owner.class) <> "_" <> field
+
+  # `class` names the mapped class and the class that declares the field.
+  defp table_mapping(class, name, schema, opts) do
+    fields = opts[:fields]
+    declared_in = if class.declarer.key != class.class.key, do: class.declarer.key
+
+    %{
+      class: class.class,
+      name: name,
+      schema: schema,
+      address: SdmSql.Schema.key(List.wrap(schema) ++ [name]),
+      columns: Enum.map(fields, &%{"name" => &1.column, "type" => &1.type}),
+      field_columns:
+        fields
+        |> Enum.map(
+          &compact(%{"field" => &1.field, "column" => &1.column, "declared_in" => declared_in})
+        )
+        |> Enum.sort_by(&{&1["field"], &1["column"]}),
+      primary_key: opts[:primary_key] || [],
+      references: opts[:references] || [],
+      discriminator: nil
+    }
+  end
+
+  defp schema_of(annotation, ctx),
+    do:
+      with(s when is_binary(s) <- value(annotation, "schema"), do: Naming.apply(ctx.strategy, s))
+
+  defp pk(%{primary_key: [first | _]}), do: first
+  defp pk(_), do: "id"
+
+  # The class of a collection's elements, from its generic type.
+  defp element_type(f) do
+    case Regex.run(~r/<([\w.$]+)>\z/, f["generic_type"] || "") do
+      [_, type] -> type
+      _ -> nil
+    end
+  end
+
+  defp join_column_name(annotations) do
+    value(annotation(annotations, "JoinColumn"), "name") ||
+      case raw(annotation(annotations, "JoinColumns"), "value") do
+        [first | _] -> value(first, "name")
+        _ -> nil
+      end
+  end
+
+  defp first_column(annotation, key) do
+    case raw(annotation, key) do
+      [first | _] -> value(first, "name")
+      _ -> nil
+    end
+  end
+
+  ## Named queries
+
+  # The named queries of an entity: `@NamedQuery` (JPQL),
+  # `@NamedNativeQuery` (SQL, `native: true`) and
+  # `@NamedStoredProcedureQuery` (`procedure`), also in their plural
+  # containers, sorted by name.
+  defp named_queries(class) do
+    annotations = class.attributes["annotations"]
+
+    for {single, plural, kind} <- [
+          {"NamedQuery", "NamedQueries", :jpql},
+          {"NamedNativeQuery", "NamedNativeQueries", :native},
+          {"NamedStoredProcedureQuery", "NamedStoredProcedureQueries", :procedure}
+        ],
+        a <-
+          List.wrap(annotation(annotations, single)) ++
+            list_value(annotation(annotations, plural)),
+        name = value(a, "name"),
+        name != nil,
+        query = named_query(a, kind),
+        query != nil do
+      Map.put(query, "name", name)
+    end
+    |> Enum.sort_by(&{&1["name"], &1["query"] || "", &1["procedure"] || ""})
+  end
+
+  defp named_query(a, :jpql),
+    do: with(q when is_binary(q) <- value(a, "query"), do: %{"query" => q})
+
+  defp named_query(a, :native),
+    do: with(q when is_binary(q) <- value(a, "query"), do: %{"query" => q, "native" => true})
+
+  defp named_query(a, :procedure),
+    do: with(p when is_binary(p) <- value(a, "procedureName"), do: %{"procedure" => p})
+
+  defp list_value(annotation) do
+    case raw(annotation, "value") do
+      list when is_list(list) -> list
+      _ -> []
+    end
+  end
 
   ## Fields
 
