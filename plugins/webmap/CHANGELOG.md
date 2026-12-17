@@ -46,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bean selects that bean.
 - A click on the border of a box drawn as an outline selects that box,
   not the box around it.
+- What a click selects is always marked: a contract beside a bean (its
+  shape and its lines to the behaviours that use it, which stay in full
+  while the others fade), the line from a part's port to a bean, and a
+  lifeline of a sequence diagram (which selects its bean) are drawn
+  highlighted like a selected box.
 
 ### Changed
 

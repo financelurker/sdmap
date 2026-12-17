@@ -775,7 +775,8 @@
       if (inset) pts = toSquareEdges(pts, [[pts[0], pts[1], inset]]);
       var into = f[0] === "provided" && !f[1];
       // A click on it picks what it carries.
-      D.path(fg, pts, "feed kind-" + f[0] + (f[1] ? " back" : ""), thin ? null : into ? { end: "m-feed" } : { start: "m-feed" }, "f" + n).__pick = pickOf(null, f[2], "jump");
+      var on = selected && has(f[2]) && selected.member === f[2] ? " selected" : "";
+      D.path(fg, pts, "feed kind-" + f[0] + (f[1] ? " back" : "") + on, thin ? null : into ? { end: "m-feed" } : { start: "m-feed" }, "f" + n).__pick = pickOf(null, f[2], "jump");
     });
   }
 
@@ -1038,7 +1039,7 @@
         // A head stands for its bean; the caller's for the flow's method.
         var head = pickOf(key + "/h" + s + "." + i, has(l) ? l : owner, has(l) ? "jump" : null);
         el("rect", { x: c - z.lw / 2 + p, y: top, width: z.lw - 2 * p, height: z.head - p, "class": "flow-head" + mark(head) }, g).__pick = head;
-        el("line", { x1: c, y1: top + z.head - p, x2: c, y2: z.h, "class": "lifeline" }, g);
+        el("line", { x1: c, y1: top + z.head - p, x2: c, y2: z.h, "class": "lifeline" + mark(head) }, g).__pick = head;
         if (showText) {
           var names = wrap(l === null ? "Caller" : labelOf(l), headCols(z.lw));
           names.forEach(function (name, q) {
@@ -1205,15 +1206,25 @@
   // the number of behaviours that use it if more than one, and a straight
   // line to a port of each behaviour that uses it. Solid: it starts the
   // behaviour; dashed: data or effect; dotted: only deeper in its flow.
-  // With a behaviour of the bean selected, the rest is faint. The
-  // contracts, the behaviours and the lines between them show together.
+  // With a behaviour or a contract of the bean selected, the rest is
+  // faint. The contracts, the behaviours and the lines between them show
+  // together.
   // A click on a line picks its contract, on a port or a bus the behaviour.
   function drawRegions(b, g, s, textShown, path) {
     var r = b.rect, bs = b.behaviours, sc = bs.inner[2];
     var p = metrics.padding, lh = metrics.line_height;
     var sel = selected && selected.h === b.h && has(selected.member) ? selected.member : null;
     var users = {};
-    if (sel !== null) bs.items.forEach(function (it, n) { if (it[4][6] === sel) users[n] = true; });
+    // A selected contract, wherever it was picked, and the behaviours
+    // that use it.
+    var member = selected && has(selected.member) ? selected.member : null;
+    var chosen = member === null ? null : [b.regions.left, b.regions.right].reduce(function (found, reg) {
+      return found || (reg && reg[5].find(function (c) { return c[4] === member; })) || null;
+    }, null);
+    if (chosen) chosen[11].forEach(function (n) { users[n] = true; });
+    else if (sel !== null) bs.items.forEach(function (it, n) { if (it[4][6] === sel) users[n] = true; });
+    // Whether the line of a behaviour to the contract `c` is selected.
+    var lit = function (n, c) { return users[n] && (!chosen || c === chosen); };
     var anySel = Object.keys(users).length > 0;
     var rg = el("g", { "class": "regions" }, g);
     var sides = { "in": b.regions.left, "out": b.regions.right };
@@ -1224,7 +1235,7 @@
       if (textShown) setText(el("text", { x: r[0] + reg[0] + reg[2] / 2, y: r[1] + reg[1] + lh, "class": "line region-title" }, rg), reg[4]);
       reg[5].forEach(function (c) {
         var used = !anySel || c[11].some(function (n) { return users[n]; });
-        drawContract(c, r, rg, textShown, used);
+        drawContract(c, r, rg, textShown, used, c === chosen);
       });
     });
     // The buses on each side so far, so that those of the behaviours one
@@ -1247,7 +1258,7 @@
         // uses, and to the response that goes back to the caller.
         var inward = port[0] === "in" && !c[12];
         var from = inward ? [cx, cy] : [px, py], to = inward ? [px, py] : [cx, cy];
-        var cls = "region-link cat-" + c[8] + (c[9] && port[0] === "in" ? " start" : "") + (c[10] ? " deep" : "") + (faint ? " faint" : "") + (users[n] ? " selected" : "");
+        var cls = "region-link cat-" + c[8] + (c[9] && port[0] === "in" ? " start" : "") + (c[10] ? " deep" : "") + (faint ? " faint" : "") + (lit(n, c) ? " selected" : "");
         el("line", { x1: from[0], y1: from[1], x2: to[0], y2: to[1], "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }, rg).__pick = pickOf(null, c[4], "jump");
         D.dot(rg, px, py, p / 2, "region-port cat-" + c[8] + (faint ? " faint" : "")).__pick = own;
       });
@@ -1268,7 +1279,8 @@
       var cats = list.map(function (e) { return e[1][8]; });
       var cat = cats.every(function (c) { return c === cats[0]; }) ? cats[0] : "mixed";
       var start = left && list.every(function (e) { return e[1][9]; });
-      var state = (faint ? " faint" : "") + (users[n] ? " selected" : "");
+      var faintness = faint ? " faint" : "";
+      var state = faintness + (list.some(function (e) { return lit(n, e[1]); }) ? " selected" : "");
       var ys = [py];
       list.forEach(function (e) {
         var c = e[1];
@@ -1278,7 +1290,7 @@
         // An arrow at the contract for what the behaviour brings about and
         // for a response that goes back to the caller.
         var toContract = !left || c[12];
-        var cls = "region-link cat-" + c[8] + (c[9] && left ? " start" : "") + (c[10] ? " deep" : "") + state;
+        var cls = "region-link cat-" + c[8] + (c[9] && left ? " start" : "") + (c[10] ? " deep" : "") + faintness + (lit(n, c) ? " selected" : "");
         el("line", toContract ? { x1: bx, y1: cy, x2: cx, y2: cy, "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" } : { x1: cx, y1: cy, x2: bx, y2: cy, "class": cls }, rg).__pick = pickOf(null, c[4], "jump");
       });
       var bcls = "region-link bus cat-" + cat + (start ? " start" : "") + state;
@@ -1294,9 +1306,9 @@
 
   // A contract in a region: its shape, its name and its technology, and
   // how many behaviours use it.
-  function drawContract(c, r, g, textShown, used) {
+  function drawContract(c, r, g, textShown, used, chosen) {
     var x = r[0] + c[0], y = r[1] + c[1], w = c[2], h = c[3], lh = metrics.line_height, p = metrics.padding;
-    var cg = el("g", { "class": "contract shape-" + c[7] + " cat-" + c[8] + (c[10] ? " deep" : "") + (used ? "" : " faint") }, g);
+    var cg = el("g", { "class": "contract shape-" + c[7] + " cat-" + c[8] + (c[10] ? " deep" : "") + (used ? "" : " faint") + (chosen ? " selected" : "") }, g);
     // A click selects the contract, a double click goes to it.
     cg.__pick = pickOf(null, c[4], "jump");
     // The same shape as the contract has in an activity (see D.shape).
