@@ -45,11 +45,15 @@ defmodule SdmSpring.TestHelper do
 
   @doc """
   The shop app as the `jar`, `flyway` and `jpa` analyzers leave it: their
-  elements and links (from their golden files), as input for Spring Data.
+  elements and links (from their golden files), as input for Spring Data
+  and for the callers of a method (the jar analyzer's `calls` links).
   """
   def shop_with_tables do
     elements = shop_elements() ++ golden_elements(@flyway_golden) ++ golden_elements(@jpa_golden)
-    links = golden_links(@flyway_golden) ++ golden_links(@jpa_golden)
+
+    links =
+      golden_links(@shop_golden) ++ golden_links(@flyway_golden) ++ golden_links(@jpa_golden)
+
     %{input(shop(), elements) | links: links}
   end
 

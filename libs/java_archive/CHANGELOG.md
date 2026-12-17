@@ -20,6 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Addresses` and the option `addresses:` of
+  `SdmJavaArchive.ClassFile.parse/2`: for calls of the named methods, how
+  the code assembles each argument from constants, fields, parameters and
+  values it does not know: string concatenation (both `invokedynamic` and
+  `StringBuilder`/`StringBuffer`), `String.format`, `formatted`, `concat`,
+  `valueOf`, `Path.of`, `Paths.get`, `Path.resolve`, `new File`,
+  `URI.create`, `new URI` and `UriComponentsBuilder`. `trace/4` looks up
+  parameters in the callers, up to `default_trace_depth/0` (3) levels;
+  `render/2` writes a value as a pattern with `{}` for what is not known.
+  The scan is conservative: any instruction it does not model forgets
+  what it knows.
+
 - `SdmJavaArchive.Copies` and the option `copies: true` of
   `SdmJavaArchive.ClassFile.parse/2`: each method gets the values its code
   copies from one object into another (`copies`: from a getter call or

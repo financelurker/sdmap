@@ -343,8 +343,8 @@ defmodule SdmSpring.Analyzer do
 
     {events, event_links, event_warnings} = events(java, classes, &class_bytes(archive, &1))
 
-    {clients, client_problems} =
-      HttpClients.requests(java, classes, &class_bytes(archive, &1), values)
+    {clients, client_problems, unresolved_urls} =
+      HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
 
     {remotes, requests} = remotes(java, classes, clients)
     problems = client_problems ++ channel_problems
@@ -396,7 +396,8 @@ defmodule SdmSpring.Analyzer do
           route_warnings ++
           summary_warnings(java, classes, endpoints) ++
           config_warnings(java, files) ++
-          placeholder_warnings(java, problems) ++ event_warnings ++ war_warnings
+          placeholder_warnings(java, problems) ++
+          url_warnings(java, unresolved_urls) ++ event_warnings ++ war_warnings
     }
   end
 
@@ -1331,6 +1332,18 @@ defmodule SdmSpring.Analyzer do
         :unresolved_placeholder,
         "#{class.key}: the address #{inspect(text)} stays as written: #{placeholder_reason(reason)}",
         %{"source" => java.artifact.source, "item" => "artifact", "element" => class.id}
+      )
+    end
+  end
+
+  defp url_warnings(java, unresolved) do
+    for u <- Enum.sort_by(unresolved, &{&1.method.key, &1.line}) do
+      at = if u.line, do: " (line #{u.line})", else: ""
+
+      Diagnostic.warning(
+        :unresolved_url,
+        "#{u.method.key}#{at}: the URL of an HTTP request has no constant part, so its operation is not known",
+        %{"source" => java.artifact.source, "item" => "artifact", "element" => u.method.id}
       )
     end
   end

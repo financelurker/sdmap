@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- HTTP clients: a URL that the code assembles keeps its constant parts
+  (concatenation, `StringBuilder`, `String.format`, `UriComponentsBuilder`);
+  what it computes at run time becomes `{}`, a field stands for its
+  `@Value` expression, and a URL passed in as a parameter is looked up in
+  the callers (from the `jar` analyzer's `calls` links). A URL without any
+  constant part gives the warning `unresolved_url`.
+
 - Spring event listeners that decide in code which events they take
   (`SmartApplicationListener`, `GenericApplicationListener`): their
   `onApplicationEvent` listens to each class that `supportsEventType` names
@@ -104,6 +111,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedules are `trigger` elements (technology `schedule`) with `handles`
   links from their methods. Each carries the attribute `contract` with its
   canonical address, so `/api/owners` and `/api/owners/` are one operation.
+
+### Fixed
+
+- `RestTemplate`, `RestClient` and `WebClient` calls whose URL was not a
+  single string constant, such as `"/orders/" + id + "/items"`, were
+  silently left out.
 
 ### Added
 

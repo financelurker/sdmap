@@ -491,7 +491,11 @@ defmodule SdmCliTest do
              JSON.decode!(json)["results"]
 
     # Compare all: the order, then its table (proven), then the estimates.
-    assert {0, table, ""} = run(["diagram", "structure", "PurchaseOrder", "--similar" | args])
+    # The diagram repeats the build's warnings: the shop app has one HTTP
+    # request whose URL has no constant part.
+    assert {0, table, err} = run(["diagram", "structure", "PurchaseOrder", "--similar" | args])
+    assert [warning] = String.split(err, "\n", trim: true)
+    assert warning =~ "OrderHistory#forward" and warning =~ "[unresolved_url]"
 
     assert [
              "| PurchaseOrder (class) | shop.orders (dataset, proven: maps) | " <>

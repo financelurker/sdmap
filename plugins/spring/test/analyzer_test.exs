@@ -523,8 +523,10 @@ defmodule SdmSpring.AnalyzerTest do
 
   describe "HTTP clients of the shop app" do
     setup do
-      c = analyze(input(shop(), shop_elements()))
-      names = Map.new(shop_elements() ++ c.elements, &{&1.id, &1.key})
+      # With the jar analyzer's links, whose `calls` lead to the callers.
+      input = shop_with_tables()
+      c = analyze(input)
+      names = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
 
       requests =
         for l <- c.links, l.type == "requests", into: MapSet.new() do
@@ -573,6 +575,31 @@ defmodule SdmSpring.AnalyzerTest do
 
     test "an absolute URL in the code loses its query", %{requests: r} do
       assert {"OrderSelfCheck", "http audit.example POST /entries", true} in r
+    end
+
+    test "URLs that the code assembles keep their constant parts", %{requests: r} do
+      # Concatenation, StringBuilder and String.format: the id becomes {}.
+      for {method, path} <- [items: "items", notes: "notes", invoice: "invoice"] do
+        assert {"OrderHistory", "http shop GET /api/orders/{}/#{path}", true} in r,
+               "#{method}"
+      end
+
+      # A field stands for its @Value expression, here its default.
+      assert {"OrderHistory", "http shop GET /api/archive/{}", true} in r
+    end
+
+    test "a URL passed in as a parameter is looked up in the callers", %{c: c, requests: r} do
+      # fetch(path) is called from history(id) with "/orders/" + id + "/history".
+      assert {"OrderHistory", "http shop GET /api/orders/{}/history", true} in r
+
+      refute Enum.any?(c.diagnostics, &(&1.message =~ "OrderHistory#fetch"))
+    end
+
+    test "a URL without any constant part gives a warning, not a request", %{c: c} do
+      assert [warning] = for(d <- c.diagnostics, d.code == :unresolved_url, do: d)
+      assert warning.severity == :warning
+      assert warning.message =~ "OrderHistory#forward"
+      assert warning.message =~ "has no constant part"
     end
 
     test "no secret, user info or query of a configured URL reaches the result", %{c: c} do
