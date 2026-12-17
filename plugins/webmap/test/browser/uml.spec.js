@@ -989,10 +989,14 @@ test.describe("behaviours", () => {
     // its header is off screen.
     const key = await page.evaluate(() => SDM_UML.selection().h);
     const clinic = "#uml g.box[data-h=\"" + key + "\"]";
-    // The flight shows the whole long bean, with its name readable; its
-    // behaviours show from a closer look on, with its ports.
+    // The flight shows the whole long bean, with its name readable. Its
+    // behaviours open with its ports, at the bean level: farther out they
+    // are hidden, a closer look shows them. The flight's own zoom sits near
+    // that level, where browsers' text sizes differ, so look from either
+    // side of it.
+    await zoomIn(page, 1 / 2);
     expect(await page.locator(clinic + " g.behaviours").count()).toBe(0);
-    await zoomIn(page, 2.5);
+    await zoomIn(page, 5);
     expect(await texts(page, clinic + " text.behaviours")).toEqual(["Behaviour (23)"]);
     // The methods one below the other. A name too long for one
     // line goes on in more (here after the comma), in full: no box cuts it
