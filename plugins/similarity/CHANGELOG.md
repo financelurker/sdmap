@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inferencer `match` (`SdmSimilarity.Match`): rates each `matches` link
+  with a value from 0 to 100 by fixed rules (its basis, the constant
+  segments both paths share, a shared namespace, how many candidates the
+  contracts have), as inferences of kind `match` with method
+  `pattern_rules`.
 - Families: groups of at least three structures that hold the same data,
   joined by the estimated pairs and by `maps` and `copies` links, as
   inferences of kind `family` with their `meanings` (the fields of each

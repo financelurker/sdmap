@@ -114,6 +114,14 @@ sdm diagram structure org.example.Customer --similar > customer.md
 with a matrix of their fields; `diagram structure --similar` puts a
 structure and its partners side by side as a Markdown table.
 
+`match` rates how likely two contracts whose address patterns overlap
+(a `matches` link, such as a folder that one system writes and another
+one watches) meet at run time, from 0 to 100 by fixed rules:
+
+```json
+"inferencers": [{"type": "match"}]
+```
+
 See [`plugins/similarity`](../plugins/similarity/).
 
 ## Bundled modules

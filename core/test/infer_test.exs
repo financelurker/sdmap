@@ -108,7 +108,7 @@ defmodule SdmCore.InferTest do
     assert [%{value: 4}] = for(i <- result.inferences, i.method == "summary", do: i)
   end
 
-  for how <- ~w(crash error unknown_element wrong_id value twice three) do
+  for how <- ~w(crash error unknown_element wrong_id value twice three match_three) do
     test "a broken inferencer (#{how}) is reported and left out" do
       config =
         config([
@@ -126,6 +126,14 @@ defmodule SdmCore.InferTest do
       assert Enum.all?(result.inferences, &(&1.method == "pairs"))
       assert [%{severity: :error, location: %{"inferencer" => "broken"}} | _] = result.diagnostics
     end
+  end
+
+  test "a match joins exactly two contracts" do
+    config = config([%{"type" => "broken", "options" => %{"how" => "match_three"}}])
+    plugins = Plugins.new([SdmCore.Test.Broken])
+    elements = Enum.map(~w(x.A x.B x.C), &Element.new("class", "s", &1))
+    assert [%{status: :failed}] = Infer.run(config, plugins, elements, []).inferencers
+    assert [%{status: :ran}] = Infer.run(config, plugins, Enum.take(elements, 2), []).inferencers
   end
 
   property "estimates do not depend on the order of elements and links" do

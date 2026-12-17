@@ -445,7 +445,8 @@ defmodule SdmCliTest do
     }
 
     config = Path.join(dir, "sdm.json")
-    File.write!(config, JSON.encode!(project_config("Files", [source], [%{"type" => "jar"}])))
+    plain = project_config("Files", [source], [%{"type" => "jar"}])
+    File.write!(config, JSON.encode!(Map.put(plain, "inferencers", [%{"type" => "match"}])))
     assert {0, _, _} = run(["run", "--config", config])
 
     map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
@@ -480,6 +481,19 @@ defmodule SdmCliTest do
     assert [written, started] = String.split(chain, "\n", trim: true)
     assert written =~ ~r/^writes\tdataset\t.*\t\/exchange\/invoices\/\t/
     assert started =~ ~r/^  handles\t.*\tInvoiceProcessor\t/
+
+    # The inferencer match rates each matches link: the folder that A
+    # writes and the one that B watches share their whole pattern.
+    matches = Enum.count(map["links"], &(&1["type"] == "matches"))
+    assert length(map["inferences"]) == matches
+
+    rated =
+      for i <- map["inferences"], into: %{} do
+        {i["elements"] |> Enum.map(&{by_id[&1]["type"], by_id[&1]["name"]}) |> Enum.sort(),
+         i["value"]}
+      end
+
+    assert rated[[{"dataset", "/exchange/invoices/"}, {"trigger", "/exchange/invoices/"}]] >= 70
   end
 
   @shop Path.expand("../../plugins/jar/test/fixtures/shop-app/shop-app.jar", __DIR__)

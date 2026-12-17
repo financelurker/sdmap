@@ -48,8 +48,9 @@ defmodule SdmCli do
   `jpa` (`SdmJpa`), `java_io` (`SdmJavaIo`), `grpc_java` (`SdmGrpcJava`), `grpc_spring`
   (`SdmGrpcSpring`), `lognet_grpc` (`SdmLognetGrpc`),
   connector and analyzer
-  `sdm_map` (`SdmMap`), inferencer `similarity` (`SdmSimilarity`, runs
-  only if the configuration lists it) and outputs `webmap`
+  `sdm_map` (`SdmMap`), inferencers `similarity` (`SdmSimilarity`) and
+  `match` (`SdmSimilarity.Match`), which run only if the configuration
+  lists them, and outputs `webmap`
   (`SdmWebmap`), `mermaid` (`SdmMermaid`) and `json` (`SdmJson`).
   """
 
@@ -80,7 +81,7 @@ defmodule SdmCli do
         SdmGrpcJava.plugins() ++
         SdmGrpcSpring.plugins() ++
         SdmLognetGrpc.plugins() ++
-        SdmMap.plugins() ++ [SdmSimilarity, SdmWebmap, SdmMermaid, SdmJson]
+        SdmMap.plugins() ++ [SdmSimilarity, SdmSimilarity.Match, SdmWebmap, SdmMermaid, SdmJson]
 
   @doc """
   Entry point of the `sdm` command of the release (`bin/sdm`, see
