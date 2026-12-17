@@ -54,7 +54,7 @@ Build the map
   clean        Remove the outputs, the map cache and the snapshot
 
 Use the map
-  query        Query the built map: find, links, chain, similar and more
+  query        Query the built map: find, links, chain, impact, path and more
   diagram      Print Mermaid sequence diagrams and data structures
   map-server   Keep the map in memory, so that query and diagram answer at once
 
@@ -175,6 +175,34 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   contract; `then, after …` an earlier use it always follows; and `(no
   provider in the map)` for a request or message that no source of the map
   serves. `--view code` keeps the chain of every call.
+- `impact ELEMENT`: what a method or a contract sets off and what sets it
+  off, with the decisions on the way. `upstream triggers` are the entries
+  of the map (those `entries` lists) from which the element can be
+  reached, each with the decisions that lead to it (`yes → …`) and away
+  from it (`no → ends`); an entry that is the element itself says whether
+  code of the map uses it. `downstream effects` is the tree of the
+  contracts the element and the code it calls read, write, request and
+  send to, with the decisions of the methods' control flow they depend on
+  (`◇ c1 …`, a branch per line, `→ ends (exception)` for a branch that
+  throws) and loops (`↻`), and on the other side of a request, message or
+  watched data that code of the map receives, what that code does. Each
+  effect names the method that makes it (`via OrderService.place`); the
+  methods in between are not shown. Decisions are numbered in the order
+  of the output, cut to 40 characters in the tree, and given in full with
+  their method and line under `conditions`. `--depth` (1 to 20, default
+  8) counts the links followed, calls included; a tree cut there says
+  `… goes on deeper than --depth`. `--limit` cuts the triggers and the top
+  of the tree. It reads the whole map in every view; the view only names
+  the methods. A class or a bean stands for its methods and a data type
+  (such as a gRPC message) for the operations that carry it: the triggers
+  are those of any of them, the effects come per method or operation. A
+  package or an artifact is no start (`[unsupported_start]`).
+- `path FROM TO`: what lies between two elements (as for `impact`):
+  the effects on the way, the decisions that `must be` a branch for the
+  flow to reach `TO` (`(every pass)` inside a loop), the target (`←
+  target`), and under `side exits` the branches that leave the way. If
+  there is no path, standard output is empty and standard error says so
+  (`[no_path]`), and whether there is one the other way.
 - `views`: the views of the map, the default first, one per line with its
   layers and abstractions (`none` if it has none). It takes no `--view`.
 - `similar ELEMENT`: the data structures (classes, tables, messages) that

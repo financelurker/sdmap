@@ -51,7 +51,9 @@ defmodule SdmCompletionTest do
              "entries",
              "family",
              "find",
+             "impact",
              "links",
+             "path",
              "show",
              "similar",
              "views"

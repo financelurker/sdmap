@@ -120,6 +120,8 @@ defmodule SdmCliHelpTest do
                "       sdm query links ELEMENT [options]\n" <>
                "       sdm query entries [options]\n" <>
                "       sdm query chain ELEMENT [options]\n" <>
+               "       sdm query impact ELEMENT [options]\n" <>
+               "       sdm query path FROM TO [options]\n" <>
                "       sdm query views [options]\n" <>
                "       sdm query similar ELEMENT [options]\n" <>
                "       sdm query family ELEMENT [options]\n" <>

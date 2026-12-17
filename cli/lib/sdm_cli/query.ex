@@ -11,6 +11,8 @@ defmodule SdmCli.Query do
       sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
       sdm query entries [--type T]... [--technology T]... [--exported] [--limit N]
       sdm query chain ELEMENT [--depth N] [--limit N]
+      sdm query impact ELEMENT [--depth N] [--limit N]
+      sdm query path FROM TO [--depth N] [--limit N]
       sdm query views
       sdm query similar ELEMENT [--limit N]
       sdm query family ELEMENT [--limit N]
@@ -30,6 +32,17 @@ defmodule SdmCli.Query do
   (`inferences` of kind `family`), the highest value first: each with its
   structures and its meanings, the fields that hold one meaning in each
   structure (`-` where a structure has none), as a matrix.
+
+  `impact` shows what an element (a method, a contract, or a class, bean
+  or data type for its methods or operations) sets off and
+  what sets it off: the `upstream triggers`, the entries of the map from
+  which it can be reached, each with the decisions on the way, and the
+  `downstream effects`, the tree of the contracts it reads, writes,
+  requests and sends to and the decisions they depend on. `path` shows
+  what lies between two elements: the effects on the way, the decisions
+  that must hold, and the side exits. Both read the whole map, in any
+  view; the view names the methods only. See `SdmCli.Query.Impact` for
+  their output.
 
   `views` lists the views of the map, the default first: their names,
   layers and abstractions.
@@ -53,13 +66,14 @@ defmodule SdmCli.Query do
   schema.
   """
 
+  alias SdmCli.Query.Impact, as: ImpactOutput
   alias SdmCore.Query
   alias SdmCore.Query.{Flow, Index}
   alias SdmSdk.{Element, Link}
   alias SdmSpec.CanonicalJson
 
   @format "sdm-query/1"
-  @commands ~w(find show links entries chain views similar family)
+  @commands ~w(find show links entries chain impact path views similar family)
   @max_limit 1000
   @max_depth 5
   @max_chain_depth 20
@@ -118,15 +132,19 @@ defmodule SdmCli.Query do
     end
   end
 
-  defp max_depth("chain"), do: @max_chain_depth
+  @deep ["chain", "impact", "path"]
+
+  defp max_depth(c) when c in @deep, do: @max_chain_depth
   defp max_depth(_command), do: @max_depth
 
-  defp default_depth("chain"), do: @chain_depth
+  defp default_depth(c) when c in @deep, do: @chain_depth
   defp default_depth(_command), do: 1
 
-  @with_element ["find", "show", "links", "chain", "similar", "family"]
+  @with_element ["find", "show", "links", "chain", "impact", "similar", "family"]
 
   defp command([c, arg]) when c in @with_element, do: {:ok, c, arg}
+  defp command(["path", from, to]), do: {:ok, "path", [from, to]}
+  defp command(["path" | _]), do: {:error, "query path needs exactly two elements: FROM TO"}
   defp command([c]) when c in ["entries", "views"], do: {:ok, c, nil}
 
   defp command([c | _]) when c in @with_element,
@@ -143,6 +161,8 @@ defmodule SdmCli.Query do
     "entries" => [:direction, :depth],
     "links" => [:technology, :exported],
     "chain" => [:type, :direction, :technology, :exported],
+    "impact" => [:type, :direction, :technology, :exported],
+    "path" => [:type, :direction, :technology, :exported],
     "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view],
     "similar" => [:type, :direction, :depth, :technology, :exported, :view],
     "family" => [:type, :direction, :depth, :technology, :exported, :view]
@@ -329,6 +349,12 @@ defmodule SdmCli.Query do
         {0, render(query.format, query, found.map, results, total, found.stale),
          [stale_warning(found.stale), note]}
 
+      {:error, {:no_start, element}} ->
+        {2, [],
+         "error: query #{query.command} cannot start from #{text(element.key)}, a " <>
+           "#{element.type}; name a method, a contract (such as an endpoint, a channel or " <>
+           "a table), a class, a bean or a data type [unsupported_start]\n"}
+
       {:error, {:not_found, ref}} ->
         {2, [], "error: no element #{text(ref)} in the map [unknown_element]\n"}
 
@@ -358,6 +384,26 @@ defmodule SdmCli.Query do
 
     with {:ok, _start, page} <- Query.chain(whole.elements, whole.links, q.arg, opts),
          do: {:ok, page.items, page.total}
+  end
+
+  # Impact and path read the whole map, in any view: the methods that hold
+  # the control flow may be shadowed or left out of the view. The view
+  # names the methods only.
+  defp respond(%{command: "impact"} = q, found) do
+    whole = found.whole
+
+    with {:ok, result} <- Query.impact(whole.elements, whole.links, q.arg, depth: q.depth) do
+      {:ok, [Map.merge(result, %{label: labeler(found), limit: q.limit, depth: q.depth})], 1}
+    end
+  end
+
+  defp respond(%{command: "path", arg: [from, to]} = q, found) do
+    whole = found.whole
+
+    with {:ok, result} <- Query.path(whole.elements, whole.links, from, to, depth: q.depth) do
+      result = Map.merge(result, %{label: labeler(found), limit: q.limit, depth: q.depth})
+      {:ok, [result], 1, no_path_note(result, from, to)}
+    end
   end
 
   defp respond(%{command: "views"}, found), do: {:ok, found.views, length(found.views)}
@@ -396,6 +442,52 @@ defmodule SdmCli.Query do
     with {:ok, _start, page} <-
            Query.chain(elements, links, q.arg, depth: q.depth, limit: q.limit),
          do: {:ok, page.items, page.total}
+  end
+
+  defp no_path_note(%{paths: [_ | _]}, _from, _to), do: []
+
+  defp no_path_note(result, from, to) do
+    reverse =
+      if result.reverse,
+        do: "; there is one the other way (sdm query path #{quote_arg(to)} #{quote_arg(from)})",
+        else: ""
+
+    "note: no path from #{text(from)} to #{text(to)} within --depth #{result.depth}#{reverse} [no_path]\n"
+  end
+
+  defp quote_arg(arg) do
+    if String.match?(arg, ~r/^[A-Za-z0-9_.:#\/{}$<>;\[-]+$/),
+      do: text(arg),
+      else: "\"" <> text(arg) <> "\""
+  end
+
+  # Names a method by the element that shows it in the view (a bean) or
+  # its class, and its name without parameters: `OrderService.place`.
+  defp labeler(found) do
+    whole = found.whole
+
+    element =
+      case whole.elements do
+        %Index{} = index ->
+          &Index.element(index, &1)
+
+        list ->
+          by_id = Map.new(list, &{&1.id, &1})
+          &Map.get(by_id, &1)
+      end
+
+    fn method ->
+      owner = whole.owner.(method.id)
+
+      base =
+        cond do
+          owner != nil and owner.id != method.id and owner.type != "method" -> owner.name
+          method.parent != nil and element.(method.parent) != nil -> element.(method.parent).name
+          true -> "?"
+        end
+
+      text(base <> "." <> (method.name |> String.split("(") |> hd()))
+    end
   end
 
   # The structures that hold the same data as the element (see
@@ -484,42 +576,46 @@ defmodule SdmCli.Query do
         do: %{"command" => q.command},
         else: %{"command" => q.command, "view" => q.view}
 
-    extra =
-      case q.command do
-        "find" ->
-          %{"term" => q.arg, "types" => q.types, "limit" => q.limit}
+    Map.merge(base, query_extra(q))
+  end
 
-        "show" ->
-          %{"element" => q.arg}
+  defp query_extra(q) do
+    case q.command do
+      "find" ->
+        %{"term" => q.arg, "types" => q.types, "limit" => q.limit}
 
-        "entries" ->
-          %{
-            "types" => q.types,
-            "technologies" => q.technologies,
-            "exported" => q.exported,
-            "limit" => q.limit
-          }
+      "show" ->
+        %{"element" => q.arg}
 
-        "chain" ->
-          %{"element" => q.arg, "limit" => q.limit, "depth" => q.depth}
+      "entries" ->
+        %{
+          "types" => q.types,
+          "technologies" => q.technologies,
+          "exported" => q.exported,
+          "limit" => q.limit
+        }
 
-        "views" ->
-          %{}
+      command when command in ["chain", "impact"] ->
+        %{"element" => q.arg, "limit" => q.limit, "depth" => q.depth}
 
-        command when command in @estimates ->
-          %{"element" => q.arg, "limit" => q.limit}
+      "path" ->
+        %{"from" => hd(q.arg), "to" => List.last(q.arg), "limit" => q.limit, "depth" => q.depth}
 
-        "links" ->
-          %{
-            "element" => q.arg,
-            "types" => q.types,
-            "limit" => q.limit,
-            "direction" => Atom.to_string(q.direction),
-            "depth" => q.depth
-          }
-      end
+      "views" ->
+        %{}
 
-    Map.merge(base, extra)
+      command when command in @estimates ->
+        %{"element" => q.arg, "limit" => q.limit}
+
+      "links" ->
+        %{
+          "element" => q.arg,
+          "types" => q.types,
+          "limit" => q.limit,
+          "direction" => Atom.to_string(q.direction),
+          "depth" => q.depth
+        }
+    end
   end
 
   defp result_json("find", e), do: Element.to_json(e)
@@ -554,6 +650,9 @@ defmodule SdmCli.Query do
     }
     |> Map.merge(abstract_json(step))
   end
+
+  defp result_json("impact", r), do: ImpactOutput.impact_json(r, r.limit)
+  defp result_json("path", r), do: ImpactOutput.path_json_result(r, r.limit)
 
   defp result_json("views", view),
     do: %{"name" => view.name, "layers" => view.layers, "abstractions" => view.abstractions}
@@ -668,6 +767,9 @@ defmodule SdmCli.Query do
       "\t"
     )
   end
+
+  defp result_text("impact", r), do: ImpactOutput.impact_text(r, r.label, r.limit, r.depth)
+  defp result_text("path", r), do: ImpactOutput.path_text(r, r.label, r.limit)
 
   defp result_text("views", view) do
     Enum.join(

@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm query impact ELEMENT`: for a method, a contract (an endpoint, a
+  channel, a table …), a class or bean (its methods) or a data type (the
+  operations that carry it), the entries
+  from which it can be reached (`upstream triggers`) and the tables,
+  requests and messages it sets off (`downstream effects`), each as a tree
+  with the decisions of the code on the way, numbered and listed in full
+  under `conditions`.
+- `sdm query path FROM TO`: the effects on the way from one element to
+  another, the decisions that must hold, and the branches that leave the
+  way (`side exits`); `[no_path]` says if there is none, and whether there
+  is one the other way.
+
 - The CLI bundles the inferencer `match` (`SdmSimilarity.Match`), which
   rates how likely two contracts joined by a `matches` link meet at run
   time; it runs only if the configuration lists it.
@@ -250,6 +262,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   find its help, instead of the whole help.
 
 ### Fixed
+
+- `sdm` writes UTF-8 in any locale; with a locale that is not UTF-8, the
+  release wrote characters such as `…` and `→` as `\x{…}` escapes.
 
 - `--help` after a command (such as `sdm build --help`) no longer runs the
   command.

@@ -89,10 +89,15 @@ defmodule SdmCli do
   the VM with its exit code.
 
   The release evaluates this on a VM that has loaded the applications but
-  started none, so they are started first.
+  started none, so they are started first. Standard output and standard
+  error take UTF-8 in any locale.
   """
   @spec main([String.t()]) :: no_return()
   def main(args) do
+    # Text is UTF-8 whatever the locale: with a locale that is not, the VM
+    # would write characters above U+00FF as `\x{…}` escapes.
+    :ok = :io.setopts(:standard_io, encoding: :unicode)
+    :ok = :io.setopts(:standard_error, encoding: :unicode)
     {:ok, _} = Application.ensure_all_started(:sdm_cli)
     args |> run() |> System.halt()
   end

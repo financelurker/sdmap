@@ -154,6 +154,8 @@ sdm query entries --technology java
 sdm query find Owner
 sdm query links "GET /owners/{id}" --direction in --depth 2
 sdm query similar Owner
+sdm query impact "POST /orders"
+sdm query path "POST /orders" "kafka orders.placed"
 ```
 
 `entries` lists what the map exposes: HTTP endpoints, channels, jobs. The
@@ -161,6 +163,18 @@ public Java API (public and protected methods of public classes) is listed
 only for a map that exposes none of these, as a library, or when asked for
 with `--technology java`; `--exported` keeps the packages that the
 module descriptor exports.
+
+`impact` shows, for a method or a contract (or a class, bean or message
+type, for its methods or the operations that carry it), the entries from which it can
+be reached (`upstream triggers`) and what it sets off (`downstream
+effects`): the tables it reads and writes, the requests it makes and the
+messages it sends, also in the code it calls and on the other side of a
+request or message that the map's code receives. Both come with the
+decisions of the code on the way, as a tree; the steps in between are left
+out. `path FROM TO` shows what lies between two elements: the effects on
+the way, the decisions that must hold, and the branches that leave the
+way. Neither changes the map or the cache: they read the control flow that
+the map already holds.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it
