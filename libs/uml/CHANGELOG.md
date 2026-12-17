@@ -95,6 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A component no longer fails to lay out when an event between two of
+  its parts has no name; such a line has no class beside it.
+- The lines of many events between a wide part and a narrower one that
+  run straight from one to the other stay on both parts' borders where
+  they fan out, instead of ending beside the narrower part.
 - A line between two parts that ends on the side of a part away from the
   trunk of its lines to the beans (an event emitted to a part on its
   left, or consumed from one on its right) crosses over within the part:

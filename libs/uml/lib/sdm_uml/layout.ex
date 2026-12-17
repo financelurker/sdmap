@@ -1031,12 +1031,14 @@ defmodule SdmUml.Layout do
   # it, straightened where its parts face each other, and its lines side
   # by side in it.
   defp corridor_paths(roles, {carriers, carrier_dir}, arranged, k) do
+    fans = carrier_fans(roles)
+
     carrier_paths =
       carriers
       |> Enum.zip(arranged.edges)
       |> Map.new(fn {pair, p} ->
         {from, to} = carrier_dir[pair]
-        {pair, straighten(p, span(arranged, from), span(arranged, to))}
+        {pair, straighten(p, span(arranged, from), span(arranged, to), Map.get(fans, pair, 0))}
       end)
 
     across = for {pair, %{vertical: :across}} <- carrier_paths, into: MapSet.new(), do: pair
@@ -1097,6 +1099,9 @@ defmodule SdmUml.Layout do
         %{box: %{b | x: 0, y: 0}, x: x, y: y, w: w, h: h, scale: scale}
     end
   end
+
+  # An event with no name has no class to show.
+  defp event_card(%Edge{}, %Path{}), do: nil
 
   # For each end of an event line that stands for one event,
   # the contracts of that event in the beans of its part: where the part
@@ -1174,8 +1179,15 @@ defmodule SdmUml.Layout do
 
   # A line that steps aside between two parts above each other runs
   # straight down instead where the parts overlap far enough for it.
-  defp straighten(%{points: [{x0, y0}, {x0, y1}, {x3, y1}, {x3, y3}]} = p, {a0, a1}, {b0, b1}) do
-    room = @port_min_spacing
+  # A straight line keeps its fanned-out lines (`fan` to either side) on
+  # both parts' borders.
+  defp straighten(
+         %{points: [{x0, y0}, {x0, y1}, {x3, y1}, {x3, y3}]} = p,
+         {a0, a1},
+         {b0, b1},
+         fan
+       ) do
+    room = @port_min_spacing + fan
     lo = max(a0, b0) + room
     hi = min(a1, b1) - room
 
@@ -1187,7 +1199,17 @@ defmodule SdmUml.Layout do
     end
   end
 
-  defp straighten(p, _, _), do: p
+  # A line the rows routed straight keeps them there too.
+  defp straighten(%{points: [{x0, y0}, {x0, y3}]} = p, a, b, fan) do
+    ym = div(y0 + y3, 2)
+
+    case straighten(%{p | points: [{x0, y0}, {x0, ym}, {x0, ym}, {x0, y3}]}, a, b, fan) do
+      %{points: [_, _]} = straight -> straight
+      _ -> p
+    end
+  end
+
+  defp straighten(p, _, _, _), do: p
 
   # The two parts a line joins, in a fixed order.
   defp pair_of(%Edge{from: a, to: b}), do: if(a <= b, do: {a, b}, else: {b, a})

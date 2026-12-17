@@ -487,6 +487,36 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
+  test "keeps the lines of many events on the border of a narrower part below" do
+    part = fn id, name, row ->
+      %Node{
+        id: id,
+        kind: :package,
+        name: name,
+        row: row,
+        children: [%Node{id: id <> "/c", kind: :class, name: "C"}]
+      }
+    end
+
+    events =
+      for i <- 1..7,
+          do: %Edge{from: "wide", to: "narrow", kind: :event, labels: ["Event#{i}"]}
+
+    component = %Node{
+      id: "app",
+      kind: :component,
+      name: "app",
+      children: [
+        part.("wide", String.duplicate("W", 48), :entry),
+        part.("narrow", "N", :core)
+      ],
+      # An event with no name has no class to show beside its line.
+      edges: [%Edge{from: "narrow", to: "wide", kind: :event, labels: []} | events]
+    }
+
+    check_layout(Layout.layout([component]))
+  end
+
   property "the layout depends only on the map" do
     check all({elements, links} <- hostile_map(), seed <- StreamData.integer(), max_runs: 25) do
       expected = elements |> SdmUml.diagrams(links) |> Layout.layout()
