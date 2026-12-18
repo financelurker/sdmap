@@ -175,6 +175,13 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   contract; `then, after …` an earlier use it always follows; and `(no
   provider in the map)` for a request or message that no source of the map
   serves. `--view code` keeps the chain of every call.
+
+  Before a method or a contract, the chain passes the code that
+  intercepts it (filters, interceptors, aspects, framework behaviour
+  such as transactions), from the outside in, as `intercepts` steps with
+  their stage and phase (`(transport, before)`, `(invocation,
+  after_throwing, only on failure)`); a call within one class passes no
+  proxy.
 - `impact ELEMENT`: what a method or a contract sets off and what sets it
   off, as two flat lists over the whole map, without the decisions and
   without a depth. `upstream triggers` are the entries of the map (those
@@ -194,7 +201,10 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   reads the whole map in every view; the view only names the methods. A
   class or a bean stands for its methods and a data type (such as a gRPC
   message) for the operations that carry it. A package or an artifact is
-  no start (`[unsupported_start]`).
+  no start (`[unsupported_start]`). The effects of code that intercepts a
+  method (such as an audit aspect that writes a table) are the method's
+  effects too, and such code is set off by the entries of the places it
+  intercepts.
 - `path FROM TO`: what lies between two elements (as for `impact`),
   such as a trigger and an effect that `impact` lists: the effects on the
   way, the decisions that `must be` a branch for the flow to reach `TO`
@@ -212,6 +222,14 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   default) when standard output is a terminal, `NO_COLOR` is unset and
   `TERM` is not `dumb`. `--color never` and output to a pipe or a file
   give the same bytes as before. With the map server, the client decides.
+- `aspects ELEMENT`: cross-cutting behaviour, from the whole map. For a
+  method or a contract (a class or a bean for its methods), what
+  intercepts it, one line per place and interceptor from the outside in
+  (by stage, then order): `intercepted`, the place, the code that runs,
+  stage and phase, mechanism, binding, pattern and order. For code that
+  intercepts (an advice method, a framework interceptor such as `aspect
+  spring transaction`), where it runs, one `intercepts` line per method
+  or contract. `--limit` cuts each list; a last line says how many more.
 - `views`: the views of the map, the default first, one per line with its
   layers and abstractions (`none` if it has none). It takes no `--view`.
 - `similar ELEMENT`: the data structures (classes, tables, messages) that

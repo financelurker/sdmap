@@ -122,6 +122,7 @@ defmodule SdmCliHelpTest do
                "       sdm query chain ELEMENT [options]\n" <>
                "       sdm query impact ELEMENT [options]\n" <>
                "       sdm query path FROM TO [options]\n" <>
+               "       sdm query aspects ELEMENT [options]\n" <>
                "       sdm query views [options]\n" <>
                "       sdm query similar ELEMENT [options]\n" <>
                "       sdm query family ELEMENT [options]\n" <>

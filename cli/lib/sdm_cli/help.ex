@@ -107,6 +107,7 @@ defmodule SdmCli.Help do
         "sdm query chain ELEMENT [options]",
         "sdm query impact ELEMENT [options]",
         "sdm query path FROM TO [options]",
+        "sdm query aspects ELEMENT [options]",
         "sdm query views [options]",
         "sdm query similar ELEMENT [options]",
         "sdm query family ELEMENT [options]",
@@ -141,6 +142,12 @@ defmodule SdmCli.Help do
             "What lies between two elements, such as a trigger and an effect of `impact`: " <>
               "the effects on the way, the decisions that must hold, and the branches that " <>
               "leave the way"},
+           {"aspects ELEMENT",
+            "Cross-cutting behaviour, from the whole map: what intercepts `ELEMENT` (a " <>
+              "method, a contract, or a class or bean for its methods), from the outside in " <>
+              "with stage and phase, and where `ELEMENT` intercepts if it is such code (an " <>
+              "advice method or a framework interceptor). `chain`, `impact` and `path` pass " <>
+              "this code too"},
            {"views",
             "The views of the map, the default first, with their layers and abstractions"},
            {"similar ELEMENT",
@@ -189,6 +196,7 @@ defmodule SdmCli.Help do
         "sdm query chain 'GET /owners/{id}'",
         "sdm query impact 'POST /orders'",
         "sdm query path 'POST /orders' 'kafka orders.placed'",
+        "sdm query aspects class:org.example.OrderService",
         "sdm query views",
         "sdm query similar class:org.example.Owner",
         "sdm query family class:org.example.Owner"

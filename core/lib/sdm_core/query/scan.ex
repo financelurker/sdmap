@@ -10,7 +10,7 @@ defmodule SdmCore.Query.Scan do
   checks it.
   """
 
-  alias SdmCore.Query.{Abstract, Reach}
+  alias SdmCore.Query.{Abstract, Aspects, Reach}
   alias SdmSdk.{Element, Link}
 
   # Realization links lead from the code to the contract it realizes.
@@ -288,7 +288,7 @@ defmodule SdmCore.Query.Scan do
 
           owner ->
             access = %{
-              next: &next(&1, graph),
+              next: &Aspects.around(next(&1, graph), &1, aspect_access(graph)),
               element: &graph.by_id[&1],
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
@@ -339,11 +339,25 @@ defmodule SdmCore.Query.Scan do
         |> Enum.filter(&(&1.type in ["overrides", "implements"]))
         |> Enum.group_by(& &1.to, & &1.from),
       contracts: contracts,
+      intercepts: present |> Enum.filter(&(&1.type == "intercepts")) |> Enum.group_by(& &1.to),
+      represented_by:
+        present
+        |> Enum.filter(&(&1.type == "represents"))
+        |> Enum.group_by(& &1.to, & &1.from),
       matched:
         present
         |> Enum.filter(&(&1.type == "matches"))
         |> Enum.flat_map(&[{&1.from, &1.to}, {&1.to, &1.from}])
         |> Enum.group_by(&elem(&1, 0), &by_id[elem(&1, 1)])
+    }
+  end
+
+  # How `SdmSdk.Aspect.Index.resolve/2` reads the graph.
+  defp aspect_access(graph) do
+    %{
+      element: &graph.by_id[&1],
+      intercepts_to: &Map.get(graph.intercepts, &1, []),
+      represented_by: &Map.get(graph.represented_by, &1, [])
     }
   end
 
@@ -369,6 +383,7 @@ defmodule SdmCore.Query.Scan do
 
   defp expand(element, depth, max, graph, expanded) do
     next(element, graph)
+    |> Aspects.around(element, aspect_access(graph))
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
       ends =
         SdmSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(graph))

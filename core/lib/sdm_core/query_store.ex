@@ -39,7 +39,7 @@ defmodule SdmCore.QueryStore do
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.{CanonicalJson, Id}
 
-  @format 2
+  @format 3
   @dir ~r/\A\.?index-[0-9a-f]{64}(\.\d+\.tmp)?\z/
 
   @typedoc """

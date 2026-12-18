@@ -20,7 +20,7 @@ defmodule SdmCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmCore.Query.{Abstract, Impact, Index, Reach, Scan}
+  alias SdmCore.Query.{Abstract, Aspects, Impact, Index, Reach, Scan}
   alias SdmSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -317,7 +317,7 @@ defmodule SdmCore.Query do
 
           owner ->
             access = %{
-              next: &next(&1, index),
+              next: &Aspects.around(next(&1, index), &1, Index.aspect_access(index)),
               element: &Index.element(index, &1),
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
@@ -348,6 +348,7 @@ defmodule SdmCore.Query do
 
   defp expand(element, depth, max, index, expanded) do
     next(element, index)
+    |> Aspects.around(element, Index.aspect_access(index))
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
       ends =
         SdmSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(index))
@@ -467,7 +468,7 @@ defmodule SdmCore.Query do
          {:ok, starts} <- starts(index, element) do
       access = impact_access(index)
       up = Impact.triggers(starts, access)
-      down = Impact.effects(starts, access)
+      down = Impact.effects(starts ++ advice(starts, index), access)
 
       {:ok,
        %{
@@ -478,6 +479,73 @@ defmodule SdmCore.Query do
          cut: up.cut or down.cut
        }}
     end
+  end
+
+  @typedoc """
+  One piece of cross-cutting behaviour at a place (see `aspects/4`): the
+  method or contract it runs at, the `intercepts` link that applies there
+  (to the place itself or to an element the place is within) and the
+  code that runs (`nil` if the map does not hold it).
+  """
+  @type interceptor :: %{place: Element.t(), link: Link.t(), code: Element.t() | nil}
+
+  @doc """
+  The cross-cutting behaviour of an element (see the specification's
+  "Cross-cutting behaviour"), both ways:
+
+    * `interceptors`: what intercepts it, by place: for a method or a
+      contract, itself; for a class, its methods; for a component, the
+      methods of the class it `represents`. Places are sorted by key and
+      id, the interceptors of each from the outside in
+      (`SdmSdk.Aspect.Index.outside_in/1`), as
+      `SdmSdk.Aspect.Index.resolve/2` finds them;
+    * `places`: where it intercepts, if it is the code that runs (the
+      `from` of `intercepts` links): the methods and contracts, sorted by
+      key and id.
+
+  Both are cut to the option `limit` (default 50) and give their total.
+  """
+  @spec aspects(map_data(), [Link.t()], String.t(), keyword()) ::
+          {:ok,
+           %{element: Element.t(), interceptors: page(interceptor()), places: page(Element.t())}}
+          | {:error, ref_error()}
+  def aspects(elements, links, ref, opts) when is_list(elements),
+    do: indexed(elements, links, &aspects(&1, [], ref, opts))
+
+  def aspects(%Index{} = index, _links, ref, opts) do
+    with {:ok, element} <- resolve(index, ref) do
+      access = Index.aspect_access(index)
+      limit = Keyword.get(opts, :limit, 50)
+
+      interceptors =
+        for place <- aspect_places(index, element),
+            l <- SdmSdk.Aspect.Index.resolve(access, place.id),
+            do: %{place: place, link: l, code: Index.element(index, l.from)}
+
+      places = index |> Index.elements(Index.places(index, element.id)) |> sort()
+
+      {:ok,
+       %{element: element, interceptors: page(interceptors, limit), places: page(places, limit)}}
+    end
+  end
+
+  defp aspect_places(index, element) do
+    case starts(index, element) do
+      {:ok, starts} when element.type != "data_type" -> sort(starts)
+      _ -> []
+    end
+  end
+
+  # The methods that intercept the methods among `starts` when they are
+  # called from outside (rule 7): their effects are the starts' too.
+  defp advice(starts, index) do
+    access = Index.aspect_access(index)
+
+    for %Element{type: "method"} = m <- starts,
+        l <- SdmSdk.Aspect.Index.resolve(access, m.id),
+        %Element{type: "method"} = code <- [Index.element(index, l.from)],
+        uniq: true,
+        do: code
   end
 
   @doc """
@@ -584,31 +652,20 @@ defmodule SdmCore.Query do
   # How `SdmCore.Query.Impact` reads the index.
   defp impact_access(index) do
     reach = reach(index)
+    aspects = Index.aspect_access(index)
     exposed = exposed_entries(index)
 
     %{
       element: &Index.element(index, &1),
       outgoing: fn method ->
         for {l, t, _} = step <-
-              next(method, index) ++ for({l, t} <- reads(method, index), do: {l, t, false}),
-            l.type == "calls" or l.type in @effect_links,
+              Aspects.around(next(method, index), method, aspects) ++
+                for({l, t} <- reads(method, index), do: {l, t, false}),
+            l.type in ["calls", "intercepts"] or l.type in @effect_links,
             t != nil,
             do: step
       end,
-      receivers: fn contract ->
-        {_ends, contracts} = Reach.from(contract, reach)
-        own = Reach.contract_id(contract)
-
-        for c <- contracts,
-            l <- Index.links(index, :offered, c.id),
-            l.type in @offer_links,
-            m = Index.element(index, l.from),
-            m != nil and SdmSpec.Contract.concept(m.type) == nil do
-          {l, m, Reach.contract_id(c) != own}
-        end
-        |> Enum.sort_by(fn {l, m, possible} -> {possible, l.type, m.key, m.id} end)
-        |> Enum.uniq_by(fn {_, m, _} -> m.id end)
-      end,
+      receivers: &receivers(&1, index, reach, aspects),
       ends?: &Reach.ends?(&1, reach),
       callers: &callers(&1, index),
       users: fn contract ->
@@ -630,6 +687,31 @@ defmodule SdmCore.Query do
     }
   end
 
+  # The methods that receive a contract, each preceded by the code that
+  # intercepts it there, which runs first (rule 7).
+  defp receivers(contract, index, reach, aspects) do
+    {_ends, contracts} = Reach.from(contract, reach)
+    own = Reach.contract_id(contract)
+
+    for c <- contracts,
+        l <- Index.links(index, :offered, c.id),
+        l.type in @offer_links,
+        m = Index.element(index, l.from),
+        m != nil and SdmSpec.Contract.concept(m.type) == nil do
+      {l, m, Reach.contract_id(c) != own}
+    end
+    |> Enum.sort_by(fn {l, m, possible} -> {possible, l.type, m.key, m.id} end)
+    |> Enum.uniq_by(fn {_, m, _} -> m.id end)
+    |> Enum.flat_map(fn {l, m, possible} = receiver ->
+      for(
+        {il, code, _} <- Aspects.around([receiver], contract, aspects),
+        il.type == "intercepts",
+        code.type == "method",
+        do: {il, code, possible}
+      ) ++ [{l, m, possible}]
+    end)
+  end
+
   # The methods that call a method, directly or by dispatch: through a
   # `calls` link with `dispatch: true` to a method it overrides or
   # implements, directly or further up.
@@ -643,7 +725,9 @@ defmodule SdmCore.Query do
           l.type == "calls" and l.attributes["dispatch"] == true,
           do: l.from
 
-    (direct ++ dispatched)
+    # Code that intercepts runs where it intercepts (rule 7), so those
+    # places lead to it as a call would.
+    (direct ++ dispatched ++ Index.places(index, method.id))
     |> Enum.uniq()
     |> Enum.sort()
     |> Enum.flat_map(&List.wrap(Index.element(index, &1)))

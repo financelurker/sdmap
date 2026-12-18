@@ -18,6 +18,7 @@ defmodule SdmCore.Query.Index do
   """
 
   alias SdmCore.Query.Index.Files
+  alias SdmSdk.Aspect.Index, as: Resolver
   alias SdmSdk.{Element, Link}
 
   @enforce_keys [:table, :ids, :search]
@@ -40,6 +41,8 @@ defmodule SdmCore.Query.Index do
         `implements` link to the method,
       * `{{:contract, contract_id}, ids}`: contracts of the contract id,
         sorted by id,
+      * `{{:places, id}, ids}`: where the code `id` intercepts (see
+        `places/2`),
       * `{:entries, entries}`: every entry of `SdmCore.Query.entries/5`
         as `{id, method ids, type, technology, exported}`, sorted, so that
         entries can be chosen without reading their elements;
@@ -119,6 +122,7 @@ defmodule SdmCore.Query.Index do
       refs(elements),
       chain(elements, known, by_id),
       {:entries, entries(elements, known, by_id)},
+      place_rows(known, by_id),
       {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
     ]
 
@@ -170,6 +174,28 @@ defmodule SdmCore.Query.Index do
   end
 
   defp groups(kind, groups), do: for({id, list} <- groups, do: {{kind, id}, list})
+
+  # Where the code of each `intercepts` link runs, as
+  # `SdmSdk.Aspect.Index.places/2` resolves it: by the id it runs from.
+  defp place_rows(known, by_id) do
+    intercepts = Enum.filter(known, &(&1.type == "intercepts"))
+
+    if intercepts == [] do
+      []
+    else
+      aspects = Resolver.new(by_id, known)
+
+      intercepts
+      |> Enum.group_by(& &1.from)
+      |> Enum.map(fn {from, ls} ->
+        {{:places, from},
+         ls
+         |> Enum.flat_map(&Resolver.places(aspects, &1))
+         |> Enum.uniq()
+         |> Enum.sort()}
+      end)
+    end
+  end
 
   defp refs(elements) do
     rows =
@@ -272,6 +298,29 @@ defmodule SdmCore.Query.Index do
   """
   @spec links(t(), :out | :in | :calls | :uses | :offered, String.t()) :: [Link.t()]
   def links(index, kind, id), do: lookup(index, {kind, id}, [])
+
+  @doc """
+  The ids of the methods and contracts where the code `id` intercepts
+  (the `from` of `intercepts` links), sorted: the places that
+  `SdmSdk.Aspect.Index.places/2` gives for its links.
+  """
+  @spec places(t(), String.t()) :: [String.t()]
+  def places(index, id), do: lookup(index, {:places, id}, [])
+
+  @doc """
+  How `SdmSdk.Aspect.Index.resolve/2` reads the index: what intercepts a
+  method or a contract, by the same rules as in memory.
+  """
+  @spec aspect_access(t()) :: Resolver.access()
+  def aspect_access(index) do
+    %{
+      element: &element(index, &1),
+      intercepts_to: fn id -> for l <- links(index, :in, id), l.type == "intercepts", do: l end,
+      represented_by: fn id ->
+        for l <- links(index, :in, id), l.type == "represents", do: l.from
+      end
+    }
+  end
 
   @doc """
   The ids of the methods that override or implement the method `id`
