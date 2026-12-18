@@ -193,12 +193,12 @@
     // activity): a table a cylinder, records a stack of sheets, a channel
     // a pipe, a file a page with a folded corner, a folder a folder, a
     // trigger an accept event action, a message an envelope, anything
-    // else a rect. A table or a message whose body holds more below its
-    // name (a data structure) has its lid or flap and its name in the top
-    // `flap` of it. `name` is where the middle of its name's baseline
+    // else a rect. A table, a message or a rect whose body holds more
+    // below its name (a data structure) has its lid or flap and its name
+    // in the top `flap` of it. `name` is where the middle of its name's baseline
     // sits, before the text's own offset.
     function shape(kind, x, y, w, h, flap) {
-      var d, tx = x + w / 2, ty = y + h / 2, top = has(flap) ? flap : h;
+      var top = has(flap) ? flap : h, d, tx = x + w / 2, ty = y + top / 2;
       switch (kind) {
         case "table":
           var ry = top * 0.14;

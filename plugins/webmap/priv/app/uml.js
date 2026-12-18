@@ -1691,7 +1691,7 @@
 
   function effectTech(e) { return (e[1] || "") + (e[4] ? (e[1] ? " · " : "") + "deeper" : ""); }
 
-  // The size of what stands beside a node. A message or table whose
+  // The size of what stands beside a node. A message, table or call whose
   // structure the map knows has a body for it below its name (see
   // bodyHeight).
   function sideSize(t) {
@@ -1759,7 +1759,7 @@
 
   // The structure an effect names, or null.
   function structureOf(e) {
-    return e && (e[2] === "message" || e[2] === "table") && typeof e[5] === "string" && structures[e[5]] || null;
+    return e && (e[2] === "message" || e[2] === "table" || e[2] === "call") && typeof e[5] === "string" && structures[e[5]] || null;
   }
 
   // The height of the body below the name of a shape `w` units wide that

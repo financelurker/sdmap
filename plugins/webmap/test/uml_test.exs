@@ -368,6 +368,63 @@ defmodule SdmWebmap.UmlTest do
            ]
   end
 
+  test "a call to an operation of the map names the parameters of the method that serves it" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    [a, b] = for k <- ["com.x.A", "com.x.B"], do: Enum.find(base.elements, &(&1.key == k))
+
+    method = fn class, key, name, attributes ->
+      Element.new("method", "s", key,
+        name: name,
+        parent: class.id,
+        layers: ["java"],
+        attributes: Map.merge(%{"access" => ["public"]}, attributes)
+      )
+    end
+
+    flow = %{
+      "nodes" => [%{"kind" => "initial"}, %{"kind" => "final"}],
+      "edges" => [%{"from" => 0, "to" => 1}],
+      "regions" => [],
+      "truncated" => false
+    }
+
+    serve = method.(a, "com.x.A#serve()V", "serve()", %{"control_flow" => flow})
+    # y() takes an A: the call of its operation shows A as its parameters.
+    y =
+      method.(b, "com.x.B#y()V", "y()", %{"parameters" => ["com.x.A"], "parameter_names" => ["a"]})
+
+    bean =
+      Element.new("component", "s", a.key, name: "A", parent: artifact.id, layers: ["spring"])
+
+    entry = Element.new("operation", "s", "http - GET /a", name: "GET /a", parent: artifact.id)
+    remote = Element.new("operation", "s", "http - POST /y", name: "POST /y", parent: artifact.id)
+
+    links = [
+      Link.new("represents", bean.id, a.id),
+      Link.new("exposes", serve.id, entry.id),
+      Link.new("requests", serve.id, remote.id),
+      Link.new("exposes", y.id, remote.id)
+    ]
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([serve, y, bean, entry, remote | base.elements], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+      })
+
+    assert [{"flows", [_, activities, structures]}] =
+             for({"uml/f/" <> _, content} <- files, do: call(content))
+
+    key = "method:" <> y.id
+
+    assert [["POST /y", nil, "call", "out", 0, ^key | _]] =
+             Enum.flat_map(Map.values(activities), & &1["effects"])
+
+    assert %{^key => %{"title" => "y", "boxes" => [_, _ | _]}} = structures
+  end
+
   test "writes the behaviours and state of beans, with what their flows need" do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))
