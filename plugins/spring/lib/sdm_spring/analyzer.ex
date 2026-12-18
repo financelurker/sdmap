@@ -164,6 +164,7 @@ defmodule SdmSpring.Analyzer do
     Messaging,
     Resources,
     Routes,
+    SecurityRules,
     War,
     Web,
     WebAspects
@@ -394,7 +395,15 @@ defmodule SdmSpring.Analyzer do
         archive.elements
       )
 
-    aspects = Aspects.analyze(java, classes, values)
+    security =
+      SecurityRules.analyze(
+        java,
+        classes,
+        &class_bytes(archive, &1),
+        Enum.map(served, &elem(&1, 2))
+      )
+
+    aspects = Aspects.analyze(java, classes, values, security.targets)
 
     web_aspects =
       WebAspects.analyze(
@@ -451,7 +460,10 @@ defmodule SdmSpring.Analyzer do
           placeholder_warnings(java, problems) ++
           url_warnings(java, unresolved_urls) ++
           event_warnings ++
-          war_warnings ++ data.diagnostics ++ aspects.diagnostics ++ web_aspects.diagnostics
+          war_warnings ++
+          data.diagnostics ++
+          aspects.diagnostics ++
+          security.diagnostics ++ web_aspects.diagnostics
     }
   end
 

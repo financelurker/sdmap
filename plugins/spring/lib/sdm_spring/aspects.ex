@@ -179,10 +179,14 @@ defmodule SdmSpring.Aspects do
   The interceptors, links and warnings of the declarative cross-cutting
   behaviour of the artifact's `classes`, with `values` the configuration
   of the application (for `spring.aop.proxy-target-class` and
-  `spring.autoconfigure.exclude`).
+  `spring.autoconfigure.exclude`). `extra` adds links that other readers
+  found, as `{concern, target id, options}` (such as the URL rules of
+  `SdmSpring.SecurityRules`), so that each concern has one interceptor.
   """
-  @spec analyze(Java.t(), [Element.t()], ConfigValues.t()) :: result()
-  def analyze(java, classes, values) do
+  @spec analyze(Java.t(), [Element.t()], ConfigValues.t(), [
+          {String.t(), SdmSpec.Id.t(), keyword()}
+        ]) :: result()
+  def analyze(java, classes, values, extra \\ []) do
     beans = bean_classes(java, classes)
     setups = setups(java, classes, values)
 
@@ -207,7 +211,7 @@ defmodule SdmSpring.Aspects do
           uniq: true,
           do: not_enabled(java, class, concern, rule)
 
-    result(java, found ++ repository_links, diagnostics)
+    result(java, found ++ repository_links ++ extra, diagnostics)
   end
 
   defp result(java, targets, diagnostics) do
@@ -282,7 +286,7 @@ defmodule SdmSpring.Aspects do
       },
       %{
         concern: "security",
-        name: "Method security",
+        name: "Security",
         phase: &security_phase/1,
         rules: [
           %{switch: :pre_post, label: "@PreAuthorize", read: rule(@prepost <> "PreAuthorize")},

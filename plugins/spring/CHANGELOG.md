@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring Security's URL rules as cross-cutting behaviour
+  (`SdmSpring.SecurityRules`): `intercepts` links from the interceptor
+  `aspect spring security` to each HTTP endpoint, with the rule that
+  guards it (`access`, `roles`, `authorities`, `rule`, `method`, `chain`)
+  as Spring picks it: the first filter chain by `@Order` and its first
+  matching rule; rules that may apply instead are listed in
+  `candidates`. Read from `SecurityFilterChain` beans (lambda DSL and
+  chained calls), `WebSecurityConfigurerAdapter` (Spring Security 5) and
+  `SecurityWebFilterChain` beans in reactive applications; paths of
+  `web.ignoring()` get no link, and Spring Boot's default chain guards
+  every endpoint (`default: true`) when the application defines none.
+  Warning `unresolved_pattern` for computed request matchers.
 - Spring Web as cross-cutting behaviour (`SdmSpring.WebAspects`):
   `intercepts` links with `mechanism: pipeline` from servlet filters
   (filter beans, `FilterRegistrationBean`, `@WebFilter`, `web.xml`),
@@ -51,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The interceptor `aspect spring security` is named `Security` (was
+  `Method security`), since it now carries the URL rules as well.
 - A JDK proxy of a class without an interface is a class proxy, as in
   Spring, and `proxyTargetClass` on any switch of Spring's shared
   auto-proxy creator (transactions, caching, Spring Retry, method

@@ -33,6 +33,10 @@ defmodule SdmJar.AnalyzerTest do
   @aspects_golden Path.expand("golden/aspects-app.jsonl", __DIR__)
   @web_aspects Path.expand("fixtures/web-aspects-app/web-aspects-app.jar", __DIR__)
   @web_aspects_golden Path.expand("golden/web-aspects-app.jsonl", __DIR__)
+  @security Path.expand("fixtures/security-app/security-app.jar", __DIR__)
+  @security_golden Path.expand("golden/security-app.jsonl", __DIR__)
+  @security5 Path.expand("fixtures/security5-app/security5-app.jar", __DIR__)
+  @security5_golden Path.expand("golden/security5-app.jsonl", __DIR__)
   @copies Path.expand("fixtures/copies/copies.jar", __DIR__)
   @library Path.expand("fixtures/library/library.jar", __DIR__)
   @library_plain Path.expand("fixtures/library/library-plain.jar", __DIR__)
@@ -103,6 +107,26 @@ defmodule SdmJar.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@web_aspects_golden, actual)
 
     assert actual == File.read!(@web_aspects_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the security app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@security)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@security_golden, actual)
+
+    assert actual == File.read!(@security_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the Spring Security 5 app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@security5)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@security5_golden, actual)
+
+    assert actual == File.read!(@security5_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
