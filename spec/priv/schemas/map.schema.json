@@ -483,6 +483,23 @@
           }
         },
         {
+          "if": {"properties": {"type": {"enum": ["requests", "publishes"]}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "clients": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {"type": "string", "minLength": 1}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
           "if": {"properties": {"type": {"enum": ["reads", "writes"]}}},
           "then": {
             "properties": {

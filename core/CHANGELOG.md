@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `chain` passes, on a call that leaves code along a link with `clients`,
+  the code that intercepts those clients (such as a gRPC channel's
+  client interceptor) before that of the contract.
 - Analyzers get the types of the analyzers of the build
   (`SdmSdk.Analyzer.Input.analyzers`): every analyzer SDM knows that the
   configuration does not exclude, sorted.

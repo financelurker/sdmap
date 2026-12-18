@@ -164,6 +164,26 @@ defmodule SdmSdk.Aspect.Index do
     end
   end
 
+  @doc """
+  The `intercepts` links that apply where a call along `link` (such as a
+  `requests` or `publishes` link) leaves code for the contract it leads
+  to: those to each of its `clients` (the setup components the call goes
+  through), then those to the contract with `side: "out"`, each group
+  from the outside in.
+  """
+  @spec outgoing(access(), Link.t()) :: [Link.t()]
+  def outgoing(access, %Link{to: to, attributes: attributes}) do
+    clients =
+      (attributes["clients"] || [])
+      |> Enum.flat_map(access.intercepts_to)
+      |> Enum.reject(&Map.has_key?(&1.attributes, "side"))
+      |> Enum.uniq_by(&Link.sort_key/1)
+      |> outside_in()
+
+    contract = access |> resolve(to) |> Enum.filter(&(&1.attributes["side"] == "out"))
+    clients ++ contract
+  end
+
   # Every element a method is within: its ancestors, what represents any
   # of them, and so on, with the method itself.
   defp above([], _access, seen), do: seen |> Map.keys() |> Enum.sort()

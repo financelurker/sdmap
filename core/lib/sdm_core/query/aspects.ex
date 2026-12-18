@@ -26,8 +26,9 @@ defmodule SdmCore.Query.Aspects do
   The steps from `from`, each preceded by the code that intercepts the
   place it reaches: for a method, the links to it (and, where the step
   comes from a contract, those to the contract it offers with
-  `side: "in"`); for a contract that code uses, those to the contract
-  with `side: "out"`. Each is a step along its `intercepts` link to the
+  `side: "in"`); for a contract that code uses, those to the clients the
+  call goes through (`clients`), then those to the contract with
+  `side: "out"` (`SdmSdk.Aspect.Index.outgoing/2`). Each is a step along its `intercepts` link to the
   code that runs (a method, or an interceptor's component), not by
   dispatch.
   """
@@ -64,9 +65,9 @@ defmodule SdmCore.Query.Aspects do
     Resolver.outside_in(offered ++ own)
   end
 
-  def interceptors(_link, %Element{} = target, from, access) do
+  def interceptors(link, %Element{} = target, from, access) do
     if contract?(target) and not contract?(from),
-      do: access |> Resolver.resolve(target.id) |> side("out"),
+      do: Resolver.outgoing(access, %{link | to: target.id}),
       else: []
   end
 

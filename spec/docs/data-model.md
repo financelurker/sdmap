@@ -612,6 +612,15 @@ the events cascaded to them. Readers run the
 callbacks of an access only from its `lifecycle`; an access without it
 sets off none.
 
+A `requests` or `publishes` link may have the attribute `clients`: the
+ids of the `component`s of the [setup](#setup) that the call goes
+through, such as a gRPC channel, an HTTP client bean or a message
+template (sorted, each once). More than one means the analyzer cannot
+tell which of them the call uses; such a link is `heuristic`. Code that
+[intercepts](#cross-cutting-behaviour) such a client runs where a chain
+leaves code along the link (rule 7 of [Following a
+chain](#following-a-chain)).
+
 A `reads` or `writes` link from code that runs as a callback (rule 8 of
 [Following a chain](#following-a-chain)) may have the attribute
 `entities`: the class names of the entities (sorted, each once) for
@@ -1021,7 +1030,9 @@ A chain of interactions is followed like this:
    [intercepts](#cross-cutting-behaviour) that place: the `from` of each
    `intercepts` link to it or to an ancestor of it (for a contract, with
    the matching `side`; for a link with `scope`, only if the method is
-   within that scope). They run from the outside in: by `stage`, then by
+   within that scope). Leaving code along a link with `clients`, it
+   passes the code that intercepts each of those clients first, then
+   that of the contract with `side: out`. They run from the outside in: by `stage`, then by
    `order`, then by element id; `before` and `around` before the place, the others after
    it, `after_throwing` only if it fails. Their code is followed like any
    other. With `mechanism: proxy`, this holds only for a call from another
@@ -1389,7 +1400,10 @@ A **view** shows a selection of layers and of abstractions (see the
 configuration's [`views`](configuration.md#views)). An element is in a view
 if one of its layers is selected, or if it has no layers; a representing
 element is in it only if, in addition, one of its layers is a selected
-abstraction. Representing elements in the view **shadow** what they
+abstraction. A client that a link names in `clients` is in every view
+that selects one of its layers, so that what intercepts it still runs on
+the calls through it; unless it is in the view by the rule before, it
+shadows nothing. Representing elements in the view **shadow** what they
 represent:
 
 1. The **shadower** of an element that is the `to` of a `represents` link

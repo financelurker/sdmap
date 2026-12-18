@@ -137,6 +137,42 @@ defmodule SdmCore.QueryAspectsTest do
            ]
   end
 
+  test "a call leaves code through the code that intercepts its client, then its contract" do
+    m = map()
+    client_class = el("class", "o.Client", name: "Client")
+    sign = method(client_class, "sign")
+    trace = method(client_class, "trace")
+    channel = el("component", "grpc_java channel payments", name: "payments")
+    pay = contract("operation", "http", "payments", "POST /pay")
+
+    links =
+      m.links ++
+        [
+          Link.new("requests", m.check.id, pay.id, %{"clients" => [channel.id]}),
+          Link.new("requests", m.hidden.id, pay.id),
+          Aspect.intercepts(sign.id, channel.id,
+            phase: "around",
+            mechanism: "pipeline",
+            stage: "transport"
+          ),
+          Aspect.intercepts(trace.id, pay.id, phase: "before", mechanism: "pipeline", side: "out")
+        ]
+
+    m = %{m | elements: m.elements ++ [client_class, sign, trace, channel, pay], links: links}
+    {:ok, _, page} = both(m, &Query.chain(&1, &2, "o.Service#place()V", []))
+
+    assert labels(page.items) == [
+             {1, "calls", "check()"},
+             {2, "intercepts", "sign()"},
+             {2, "intercepts", "trace()"},
+             {2, "requests", "POST /pay"},
+             {1, "calls", "hidden()"},
+             # Without clients, only the code at the contract runs.
+             {2, "intercepts", "trace()"},
+             {2, "requests", "POST /pay"}
+           ]
+  end
+
   test "with abstractions, the chain reaches the contracts of the code that intercepts" do
     m = map()
     owner = fn _ -> nil end

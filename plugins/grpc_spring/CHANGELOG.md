@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `requests` links of `@GrpcClient` fields name the channel they go
+  through (`clients`, the setup component `grpc_spring channel <name>`),
+  so that the channel's client interceptors run on its calls; a link that
+  stands for several channels is heuristic.
 - Each gRPC operation that the analyzer creates for grpc-spring `carries`
   its request and response message, as the `grpc_java` analyzer recorded
   them.

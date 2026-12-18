@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `requests` links of gRPC stubs name the channels they go through
+  (`clients`, the setup component `grpc_java channel <target>`), so that
+  the client interceptors of a channel run on its calls.
 - gRPC messages: the analyzer reads the `FileDescriptorProto` that each
   generated outer class (`…Proto`) embeds, with `sdm_protobuf_wire`, and
   adds a `data_type` for each message and enum (key `grpc <full name>`,

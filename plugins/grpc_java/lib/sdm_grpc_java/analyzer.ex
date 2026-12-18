@@ -45,7 +45,8 @@ defmodule SdmGrpcJava.Analyzer do
       in a class that also builds the channel with a constant target
       (`forTarget("dns:///orders:443")`); the namespace is the host of the
       target (`SdmSpec.Contract.grpc_namespace/1`), and `lines` holds the
-      source lines of the stub calls. Several hosts give several links.
+      source lines of the stub calls, and `clients` the channels to that
+      host that the class builds. Several hosts give several links.
 
   For each class with exposing methods, a gRPC service `component`
   (`SdmSdk.Grpc.services/4`) that represents the class (its bean, if a
@@ -557,18 +558,22 @@ defmodule SdmGrpcJava.Analyzer do
 
     rpcs =
       (exposed ++ requested)
-      |> Enum.map(fn {_type, _method, ns, rpc} -> {ns, rpc} end)
+      |> Enum.map(fn {_type, _method, ns, rpc, _channels} -> {ns, rpc} end)
       |> Enum.uniq_by(fn {ns, rpc} -> {ns, rpc.address} end)
 
     operations =
       Map.new(rpcs, fn {ns, rpc} -> {{ns, rpc.address}, operation(artifact, ns, rpc)} end)
 
     links =
-      for {type, method, ns, rpc} <- exposed ++ requested,
+      for {type, method, ns, rpc, channels} <- exposed ++ requested,
           element = facts.by_key[method_key(method)],
           element != nil,
           uniq: true do
-        attributes = Map.merge(%{"heuristic" => true}, lines(type, element, rpc, facts.calls))
+        attributes =
+          %{"heuristic" => true}
+          |> Map.merge(lines(type, element, rpc, facts.calls))
+          |> Map.merge(clients(artifact, channels))
+
         Link.new(type, element.id, operations[{ns, rpc.address}].id, attributes)
       end
 
@@ -616,27 +621,41 @@ defmodule SdmGrpcJava.Analyzer do
 
     for {{class, _m} = method, rpc} <- facts.implementations,
         MapSet.member?(served, class),
-        do: {"exposes", method, nil, rpc}
+        do: {"exposes", method, nil, rpc, []}
   end
 
   # Calls of stubs that the code builds itself on a channel that it builds
   # itself, one per host. A stub built on a channel from elsewhere (a
   # parameter, a framework's channel factory) gets no link here, so that
   # the framework's analyzer is the only one to say where it goes.
+  # Each with the keys of the channels to that host that the stub may be
+  # built on.
   defp requested(facts) do
     for {method, rpc, outer, _call} <- facts.calls,
         builders = Map.get(facts.factories, outer, []),
-        ns <- namespaces(builders, facts.targets),
-        do: {"requests", method, ns, rpc}
+        {ns, channels} <- namespaces(builders, facts.targets),
+        do: {"requests", method, ns, rpc, channels}
   end
 
   defp namespaces(builders, targets) do
     builders
     |> Enum.flat_map(&Map.get(targets, &1, []))
-    |> Enum.map(&Contract.grpc_namespace/1)
-    |> Enum.uniq()
-    |> Enum.sort_by(&(&1 || ""))
+    |> Enum.group_by(&Contract.grpc_namespace/1, &channel_key/1)
+    |> Enum.map(fn {ns, keys} -> {ns, keys |> Enum.uniq() |> Enum.sort()} end)
+    |> Enum.sort_by(fn {ns, _} -> ns || "" end)
   end
+
+  # The `clients` of a request: the ids of the channels it goes through.
+  defp clients(_artifact, []), do: %{}
+
+  defp clients(artifact, keys),
+    do: %{
+      "clients" =>
+        keys |> Enum.map(&SdmSpec.Id.element_id("component", artifact.source, &1)) |> Enum.sort()
+    }
+
+  defp channel_key(target),
+    do: "grpc_java channel " <> (SdmSdk.Grpc.channel_members(nil, target)["target"] || target)
 
   defp operation(artifact, ns, rpc) do
     Element.new("operation", artifact.source, Contract.key("grpc", ns, rpc.address),
@@ -679,7 +698,7 @@ defmodule SdmGrpcJava.Analyzer do
         members = SdmSdk.Grpc.channel_members(nil, target)
         name = members["target"] || target
 
-        thing("grpc_java channel " <> name, name, "channel", members, elements.(located))
+        thing(channel_key(target), name, "channel", members, elements.(located))
       end
 
     stubs =
