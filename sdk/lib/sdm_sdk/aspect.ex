@@ -171,18 +171,7 @@ defmodule SdmSdk.Aspect do
     if opts[:event] && opts[:mechanism] != "callback",
       do: raise(ArgumentError, "an event needs mechanism callback")
 
-    event =
-      case opts[:event] do
-        events when is_list(events) ->
-          case events |> Enum.uniq() |> Enum.sort() do
-            [] -> nil
-            [event] -> event
-            events -> events
-          end
-
-        event ->
-          event
-      end
+    event = event(opts[:event])
 
     attributes =
       for {k, v} <- [
@@ -204,6 +193,17 @@ defmodule SdmSdk.Aspect do
 
     Link.new("intercepts", from, to, attributes)
   end
+
+  # One event stays a name; a list is sorted without duplicates.
+  defp event(events) when is_list(events) do
+    case events |> Enum.uniq() |> Enum.sort() do
+      [] -> nil
+      [event] -> event
+      events -> events
+    end
+  end
+
+  defp event(event), do: event
 
   defp check!(_name, nil, _allowed), do: :ok
 
