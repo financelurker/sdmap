@@ -596,7 +596,17 @@
                   "stage": {"enum": ["transport", "dispatch", "invocation", "handling"]},
                   "binding": {"enum": ["annotation", "registration", "pattern", "global"]},
                   "side": {"enum": ["in", "out"]},
-                  "event": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "event": {
+                    "oneOf": [
+                      {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                      {
+                        "type": "array",
+                        "minItems": 2,
+                        "uniqueItems": true,
+                        "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
+                      }
+                    ]
+                  },
                   "pattern": {"$ref": "#/$defs/text"},
                   "global": {"const": true},
                   "order": {"type": "integer"},

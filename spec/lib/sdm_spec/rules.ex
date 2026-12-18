@@ -47,7 +47,8 @@ defmodule SdmSpec.Rules do
       `method`, `artifact`, `library`, `package`, `class` or `component`,
       or to a contract other than a `config_source`; it has a `side` if
       and only if it leads to a contract, an `event` only with
-      `mechanism: callback`, and a `scope` that names `represented_by` (at
+      `mechanism: callback` (one name, or a sorted list of names without
+      duplicates), and a `scope` that names `represented_by` (at
       least one attribute; only when it leads to an `artifact`, `library`
       or `package`) or `methods` (at least one rule, with sorted access
       lists; also when it leads to a `class`).
@@ -403,10 +404,18 @@ defmodule SdmSpec.Rules do
       (side? and not contract?) && "must have a side only when it leads to a contract",
       (Map.has_key?(attributes, "event") and attributes["mechanism"] != "callback") &&
         "must have an event only with mechanism callback",
+      event_error(attributes["event"]),
       scope_error(to, attributes["scope"])
     ]
     |> Enum.filter(&is_binary/1)
   end
+
+  defp event_error(events) when is_list(events) do
+    if events != events |> Enum.uniq() |> Enum.sort(),
+      do: "must sort the events in event without duplicates"
+  end
+
+  defp event_error(_event), do: nil
 
   defp scope_error(_to, nil), do: nil
 

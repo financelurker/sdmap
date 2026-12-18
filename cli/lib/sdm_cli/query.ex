@@ -992,10 +992,13 @@ defmodule SdmCli.Query do
 
   defp intercept_note(_link), do: []
 
-  # The mechanism, binding, pattern and order of an intercepts link.
-  defp settings(%Link{attributes: a}) do
+  # The mechanism, events, binding, pattern and order of an intercepts link.
+  defp settings(%Link{attributes: a} = link) do
+    events = if a["event"], do: link |> SdmSdk.Aspect.events() |> Enum.join(", ")
+
     for {k, v} <- [
           {"mechanism", a["mechanism"]},
+          {"event", events},
           {"binding", a["binding"]},
           {"pattern", a["pattern"]},
           {"order", a["order"]}

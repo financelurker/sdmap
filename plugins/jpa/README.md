@@ -79,6 +79,32 @@ written.
 
 Properties accessed through getters (`@Id` on a method) are not read yet.
 
+## Lifecycle callbacks
+
+Code that JPA runs at an event in the life of an entity's objects is
+cross-cutting behaviour: an `intercepts` link with `mechanism: callback`
+from the code to each concrete entity it runs for. A class stands for its
+objects here, not for its methods.
+
+| Code | Link |
+|---|---|
+| A method of the entity or of a super class (entity or `@MappedSuperclass`) with `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PreRemove`, `@PostRemove` or `@PostLoad`, unless a nearer class overrides it | `binding: annotation` |
+| Such a method of a listener class of `@EntityListeners` on the entity or a super class, unless `@ExcludeSuperclassListeners` on a nearer class excludes it | `binding: registration` |
+| Spring Data's `AuditingEntityListener` as a listener | from the component `aspect spring_data audit`, `persist` and `update`, `before`, `binding: registration` |
+| `@Audited` (Hibernate Envers) on the entity or a super class | from the component `aspect hibernate_envers audit`, `persist`, `remove` and `update`, `after_returning`, `binding: annotation` |
+
+`event` is `persist`, `update`, `remove` or `load`, or a sorted list for
+code that runs at several. `phase` is `before` for `Pre` and
+`after_returning` for `Post` callbacks, and `around` for a method with
+both. `order` is the order JPA fixes: listeners first, most general class
+first, then callback methods, most general class first; Envers has none.
+A listener class that is not in the artifact and not known is reported
+(`listener_not_found`). Default listeners of `orm.xml` are not read.
+
+```sh
+sdm query aspects class:org.sdm.cb.Order
+```
+
 ## License
 
 [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

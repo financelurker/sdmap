@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Aspect.intercepts/3` takes a list of events (sorted without
+  duplicates; one event stays a name), and `SdmSdk.Aspect.events/1`
+  reads the events of a link in either form.
+- `SdmSdk.Aspect.Index`: an `intercepts` link with `mechanism: callback`
+  to a class stands for the objects of the class, not its methods:
+  `places/2` gives the class, `interceptors/2` and `resolve/2` give the
+  callbacks of a class, and methods of the class do not get them.
+
 - An `SdmSdk.Enrichment` may add entries to the attribute `diagnostics`
   of a screen or area that has it already; SDM joins them without repeats
   and sorted. `SdmSdk.Ui.contribute/4` turns the diagnostics an existing

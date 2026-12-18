@@ -220,6 +220,27 @@ defmodule SdmSdk.Aspect.IndexTest do
     assert Index.resolve(access, "missing") == []
   end
 
+  test "a callback to a class stands for its objects, not its methods, both ways" do
+    f = fixture()
+
+    callback =
+      Aspect.intercepts(f.m.time.id, f.order.id,
+        phase: "before",
+        mechanism: "callback",
+        event: ~w(persist update)
+      )
+
+    links = [callback, link(f, f.order.id)] ++ f.represents
+    index = Index.new(f.by_id, links)
+    access = access(f.by_id, links)
+
+    assert Index.places(index, callback) == [f.order.id]
+    assert Index.interceptors(index, f.order.id) == [callback]
+    assert Index.resolve(access, f.order.id) == [callback]
+    assert Index.interceptors(index, f.m.place.id) == [link(f, f.order.id)]
+    assert Index.resolve(access, f.m.place.id) == [link(f, f.order.id)]
+  end
+
   test "interceptors run from the outside in: by stage, then order, then code" do
     f = fixture()
     to = f.m.place.id

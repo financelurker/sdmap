@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The output `mermaid` documents user interfaces: their flow, screens and
   interactions (see `sdm_mermaid`). A test builds the pet clinic fixture
   `petclinic-app` (plain HTML pages) end to end.
+- `sdm query aspects` lists the callbacks of an entity class, such as
+  JPA lifecycle callbacks, with their events (`event persist, update`).
 
 - The CLI bundles the analyzer `ui` (`sdm_ui`): where the interactions
   of a user interface lead, from the templates that the code serving

@@ -52,7 +52,7 @@ defmodule SdmSdk.Aspect do
           | {:binding, String.t()}
           | {:side, String.t()}
           | {:stage, String.t()}
-          | {:event, String.t()}
+          | {:event, String.t() | [String.t()]}
           | {:pattern, String.t()}
           | {:order, integer()}
           | {:global, boolean()}
@@ -129,10 +129,27 @@ defmodule SdmSdk.Aspect do
   end
 
   @doc """
+  The events of an `intercepts` link with `mechanism: callback` (its
+  `event`, one name or a list), sorted; `[]` for a link without one.
+
+      iex> SdmSdk.Aspect.events(SdmSdk.Aspect.intercepts("a", "b",
+      ...>   mechanism: "callback", event: ["update", "persist"]))
+      ["persist", "update"]
+      iex> SdmSdk.Aspect.events(SdmSdk.Aspect.intercepts("a", "b",
+      ...>   mechanism: "callback", event: "load"))
+      ["load"]
+  """
+  @spec events(Link.t()) :: [String.t()]
+  def events(%Link{attributes: %{"event" => events}}) when is_list(events), do: events
+  def events(%Link{attributes: %{"event" => event}}) when is_binary(event), do: [event]
+  def events(%Link{}), do: []
+
+  @doc """
   An `intercepts` link from the code that runs (`from`, the id of a
   method or of an interceptor's component) to the place where it runs
   (`to`), with the attributes that `opts` give. Options that are `nil` or
-  `false` are left out.
+  `false` are left out. `event` may be a list: it is sorted without
+  duplicates, and a list of one name gives that name.
 
   Raises `ArgumentError` for a value that the specification does not
   allow, since that is an error of the analyzer.
@@ -154,6 +171,8 @@ defmodule SdmSdk.Aspect do
     if opts[:event] && opts[:mechanism] != "callback",
       do: raise(ArgumentError, "an event needs mechanism callback")
 
+    event = event(opts[:event])
+
     attributes =
       for {k, v} <- [
             {"phase", opts[:phase]},
@@ -161,7 +180,7 @@ defmodule SdmSdk.Aspect do
             {"binding", opts[:binding]},
             {"side", opts[:side]},
             {"stage", opts[:stage]},
-            {"event", opts[:event]},
+            {"event", event},
             {"pattern", opts[:pattern]},
             {"order", opts[:order]},
             {"global", Keyword.get(opts, :global) && true},
@@ -174,6 +193,17 @@ defmodule SdmSdk.Aspect do
 
     Link.new("intercepts", from, to, attributes)
   end
+
+  # One event stays a name; a list is sorted without duplicates.
+  defp event(events) when is_list(events) do
+    case events |> Enum.uniq() |> Enum.sort() do
+      [] -> nil
+      [event] -> event
+      events -> events
+    end
+  end
+
+  defp event(event), do: event
 
   defp check!(_name, nil, _allowed), do: :ok
 

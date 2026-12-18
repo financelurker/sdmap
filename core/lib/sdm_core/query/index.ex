@@ -300,8 +300,8 @@ defmodule SdmCore.Query.Index do
   def links(index, kind, id), do: lookup(index, {kind, id}, [])
 
   @doc """
-  The ids of the methods and contracts where the code `id` intercepts
-  (the `from` of `intercepts` links), sorted: the places that
+  The ids of the methods, contracts and classes (for callbacks) where the
+  code `id` intercepts (the `from` of `intercepts` links), sorted: the places that
   `SdmSdk.Aspect.Index.places/2` gives for its links.
   """
   @spec places(t(), String.t()) :: [String.t()]
