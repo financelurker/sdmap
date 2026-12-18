@@ -50,6 +50,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
     Path.expand("../../spring/test/golden/pipeline-app.jsonl", __DIR__)
   ]
 
+  @shop_goldens for(
+                  p <- ~w(jar jpa flyway spring),
+                  do: Path.expand("../../#{p}/test/golden/shop-app.jsonl", __DIR__)
+                )
+
   setup do
     case System.get_env("SDM_BROWSER_FIXTURES") do
       nil -> flunk("set SDM_BROWSER_FIXTURES to the directory to write to")
@@ -85,6 +90,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
   test "writes a map of a bean that prepares and sends a gRPC message", %{dir: dir} do
     {elements, links} = messages_map()
     write(Path.join(dir, "messages"), "Messages", elements, links)
+  end
+
+  test "writes the shop app, with entities, tables and projections", %{dir: dir} do
+    {elements, links} = sample_app(@shop_goldens)
+    write(Path.join(dir, "shop"), "Shop", elements, links)
   end
 
   test "writes a map of a bean with many triggers and of tables", %{dir: dir} do

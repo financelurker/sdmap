@@ -111,6 +111,13 @@
     element: function (n, d) { receivedFlow(n, d); },
     // For tests: the class diagram of a data structure by its key.
     structureOf: function (k) { return structures[k] || null; },
+    // For tests: the members of the chains picked last, as [box, member].
+    chain: function () {
+      if (!chainSel) return null;
+      var all = {};
+      chainSel.chains.forEach(function (n) { chainSel.s.chains[n].forEach(function (p) { all[p.join(":")] = p; }); });
+      return Object.keys(all).map(function (k) { return all[k]; }).sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    },
     // For tests: the selected element and the node it was picked on.
     selection: function () {
       if (selected && selected.edge) return { edge: { from: selected.edge.from, to: selected.edge.to, kind: selected.edge.kind } };
@@ -179,7 +186,7 @@
     // What a click on it acts on is set anew by whoever draws it: a node
     // can be reused for another part (a group of ports as the group of a
     // box's text), and a click must not act on what it was before.
-    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__flowSwitch = node.__edge = null;
+    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__flowSwitch = node.__edge = node.__member = null;
     made.push(node);
     setAttrs(node, attrs);
     var next = parent.__last ? parent.__last.nextSibling : parent.firstChild;
@@ -1894,7 +1901,7 @@
   // px pixels per unit, or nothing.
   function structLine(g, x, y, parts, fs, cls, px, anchor) {
     var text = parts.map(function (q) { return q[0]; }).join("");
-    if (!text) return;
+    if (!text) return null;
     var w = text.length * metrics.char_width * fs / metrics.font_size;
     var left = anchor === "middle" ? x - w / 2 : x;
     var shows = LOD.text(fs * px);
@@ -1909,9 +1916,40 @@
         setText(t, "");
         parts.forEach(function (q) { if (q[0]) setText(el("tspan", { "class": q[1] }, t), q[0]); });
       }
+      return t;
     } else if (shows === "bars") {
       D.bars(g, [[left, y, w]], fs, "struct-bar");
     }
+    return null;
+  }
+
+  // ---- Chains of a data model ----
+  //
+  // In a table's data model, a column, the field that maps to it and the
+  // properties derived from that field stand for the same data (the
+  // structure's `chains`, see SdmUml.DataModel). A click on one of them
+  // highlights all of them, until the next click elsewhere. A property
+  // computed from several fields is in the chain of each, and a click on
+  // it highlights them all.
+
+  // The chains picked last: { s: the structure, chains: their indices }.
+  var chainSel = null;
+
+  // The indices of the chains that member i of box b of structure s is in.
+  function chainsOf(s, b, i) {
+    if (!s.chains) return [];
+    if (!s.__chains) {
+      s.__chains = {};
+      s.chains.forEach(function (c, n) {
+        c.forEach(function (p) { (s.__chains[p[0] + ":" + p[1]] = s.__chains[p[0] + ":" + p[1]] || []).push(n); });
+      });
+    }
+    return s.__chains[b + ":" + i] || [];
+  }
+
+  // Whether member i of box b of structure s is in a chain picked last.
+  function chained(s, b, i) {
+    return !!chainSel && chainSel.s === s && chainsOf(s, b, i).some(function (n) { return chainSel.chains.indexOf(n) >= 0; });
   }
 
   // A laid out structure, its top left at (x, y) of g, k units of g per
@@ -1925,7 +1963,7 @@
       D.line(sg, e[1], "struct-edge " + e[0], { end: e[0] === "generalization" ? "m-triangle" : "m-arrow" });
       if (e[2]) structLine(sg, e[2][1], e[2][2], [[e[2][0], ""]], STRUCT_LABEL * f, "struct-label " + e[0], q);
     });
-    s.boxes.forEach(function (b) {
+    s.boxes.forEach(function (b, bi) {
       if (flowNodes >= FLOW_MAX_NODES) return;
       flowNodes += 3;
       var bx = b[0], by = b[1], bw = b[2], bh = b[3], head = 2.4 * f;
@@ -1941,7 +1979,10 @@
       b[6].forEach(function (m, i) {
         var at = m.indexOf(": "), ref = b[8].indexOf(i) >= 0;
         var parts = at < 0 ? [[m, "struct-member-name"]] : [[m.slice(0, at + 2), "struct-member-name"], [m.slice(at + 2), ref ? "struct-type ref" : "struct-type"]];
-        structLine(bg, bx + 0.5 * f, by + head + lh * (i + 1) - 7, parts, f, "struct-member", q);
+        var on = chained(s, bi, i), top = by + head + lh * i;
+        if (on) el("rect", { x: bx + 1, y: top + 2, width: bw - 2, height: lh, "class": "struct-chain" }, bg);
+        var t = structLine(bg, bx + 0.5 * f, top + lh - 7, parts, f, "struct-member" + (on ? " chained" : ""), q);
+        if (t && chainsOf(s, bi, i).length) t.__member = { s: s, box: bi, member: i };
       });
     });
     if (s.more) structLine(sg, 0, s.size[1] + 1.4 * f, [["+" + s.more + " more classes not shown", ""]], f, "struct-more", q);
@@ -4012,9 +4053,10 @@
   function click(e, zoom) {
     if (moving) { moving = false; svg.classList.remove("moving"); }
     var target = deepAt(e.clientX, e.clientY) || document.elementFromPoint(e.clientX, e.clientY);
-    var line = null, boxG = null, port = null, picks = null, edge = null;
+    var line = null, boxG = null, port = null, picks = null, edge = null, member = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
       if (n.__flowSwitch) { switchFlow(n.__flowSwitch.box, n.__flowSwitch.member); return; }
+      if (!member && n.__member) member = n.__member;
       if (n.__edge && !line && !picks && !port) { edge = n.__edge; break; }
       if (!line && n.__line && has(n.__line.member)) line = n.__line;
       if (!line && !picks && n.__pick) picks = n.__pick;
@@ -4030,6 +4072,9 @@
         break;
       }
     }
+    // A member of a chain highlights the chain; the click then selects
+    // what holds it, as any click there would.
+    chainSel = member ? { s: member.s, chains: chainsOf(member.s, member.box, member.member) } : null;
     if (edge) { select({ h: null, element: null, member: null, path: edge.path, edge: edge }); return; }
     if (!picks && !line && !boxG && room) picks = roomPick();
     if (picks) { choose(picks, zoom); return; }

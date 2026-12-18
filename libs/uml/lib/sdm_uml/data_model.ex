@@ -24,6 +24,11 @@ defmodule SdmUml.DataModel do
   projection's edge to its entity has the kind `derive` and points to
   the entity.
 
+  Its `chains` join the members that stand for the same data: a column
+  and the field that maps to it, and the properties derived from that
+  field (a computed property is in the chain of each field it reads), for
+  the page to highlight together.
+
   Each side is laid out by `SdmUml.Structure.Layout`; the right side is
   placed right of the left one. The result is a pure function of the
   elements and links.
@@ -46,12 +51,21 @@ defmodule SdmUml.DataModel do
           maps_to: %{String.t() => String.t()},
           mapped_by: %{String.t() => [String.t()]},
           map_fields: %{String.t() => [map()]},
+          map_links: %{String.t() => [{String.t(), [map()]}]},
           derived: %{String.t() => [{String.t(), [map()]}]},
           resolve: Structure.resolver()
         }
 
-  @typedoc "The boxes of both sides and their layout."
-  @type t :: %{nodes: [Node.t()], edges: [map()], layout: Layout.t()}
+  @typedoc """
+  The boxes of both sides, their layout, and the chains of members that
+  stand for the same data: each a list of `{node id, member index}`.
+  """
+  @type t :: %{
+          nodes: [Node.t()],
+          edges: [map()],
+          layout: Layout.t(),
+          chains: [[{String.t(), non_neg_integer()}]]
+        }
 
   @doc "Indexes the elements and links of a map for `of/2`."
   @spec index([Element.t()], [SdmSdk.Link.t()]) :: index()
@@ -77,6 +91,7 @@ defmodule SdmUml.DataModel do
       maps_to: Map.new(maps, &{&1.from, &1.to}),
       mapped_by: maps |> Enum.group_by(& &1.to, & &1.from),
       map_fields: Map.new(maps, &{&1.from, List.wrap(&1.attributes["fields"])}),
+      map_links: Enum.group_by(maps, & &1.from, &{&1.to, List.wrap(&1.attributes["fields"])}),
       derived: Enum.group_by(derives, & &1.to, &{&1.from, List.wrap(&1.attributes["fields"])}),
       resolve: Structure.resolver(elements, links)
     }
@@ -103,7 +118,130 @@ defmodule SdmUml.DataModel do
   defp build(table, index) do
     left = database(table, index)
     right = application(table, index)
-    compose(left, right, index)
+    model = compose(left, right, index)
+    Map.put(model, :chains, chains(model.nodes, index))
+  end
+
+  ## Chains
+
+  # The members that stand for the same data, joined: a column and the
+  # field that `maps` to it (an embedded one by its path, `price.amount`:
+  # `amount` of the embeddable), and a derived property and the field at
+  # the end of its path (`customer.name`: `name` of the customer, not
+  # `customer`, which would join every column and property that goes
+  # through it). A property computed by an expression from several fields
+  # joins the chain of each, without joining them to each other: it is in
+  # all of them. Each chain has at least two members; chains and their
+  # members are sorted.
+  defp chains(nodes, index) do
+    members =
+      for n <- nodes,
+          {m, i} <- Enum.with_index(n.members),
+          into: %{},
+          do: {{n.id, String.trim_leading(m.name, "/")}, {n.id, i}}
+
+    ids = MapSet.new(nodes, & &1.id)
+    keys = for n <- nodes, e = index.by_id[n.id], e != nil, into: %{}, do: {e.key, n.id}
+
+    {computed, plain} =
+      derived_pairs(nodes, ids, members, index) |> Enum.split_with(&match?({:computed, _}, &1))
+
+    joined = components(mapped_pairs(nodes, ids, keys, members, index) ++ plain)
+    chain_of = for {c, i} <- Enum.with_index(joined), p <- c, into: %{}, do: {p, i}
+
+    # A source in no chain yet starts one of its own.
+    {joined, chain_of} =
+      Enum.reduce(computed, {joined, chain_of}, fn {:computed, [_own, source]}, {js, co} ->
+        if Map.has_key?(co, source),
+          do: {js, co},
+          else: {js ++ [[source]], Map.put(co, source, length(js))}
+      end)
+
+    extra =
+      Enum.group_by(computed, fn {:computed, [_, source]} -> chain_of[source] end, fn
+        {:computed, [own, _]} -> own
+      end)
+
+    joined
+    |> Enum.with_index()
+    |> Enum.map(fn {c, i} -> Enum.sort(Enum.uniq(c ++ Map.get(extra, i, []))) end)
+    |> Enum.filter(&(length(&1) > 1))
+    |> Enum.sort()
+  end
+
+  defp mapped_pairs(nodes, ids, keys, members, index) do
+    for n <- nodes,
+        {table, fields} <- Map.get(index.map_links, n.id, []),
+        MapSet.member?(ids, table),
+        %{"field" => field, "column" => column} = f <- fields,
+        column_point = members[{table, column}],
+        column_point != nil,
+        owner = (f["declared_in"] && keys[f["declared_in"]]) || n.id,
+        point = last_member(owner, field, members, index),
+        point != nil,
+        do: [column_point, point]
+  end
+
+  defp derived_pairs(nodes, ids, members, index) do
+    for n <- nodes,
+        {projection, fields} <- Map.get(index.derived, n.id, []),
+        MapSet.member?(ids, projection),
+        %{"field" => field, "path" => path} = f <- fields,
+        own = members[{projection, field}],
+        own != nil,
+        point = last_member(n.id, path, members, index),
+        point != nil,
+        do: if(f["expression"], do: {:computed, [own, point]}, else: [own, point])
+  end
+
+  # The member at the end of a path of fields from a class's box, or nil
+  # if a field on the way has no member.
+  defp last_member(class, path, members, index),
+    do: walk(class, String.split(path, "."), members, index)
+
+  defp walk(class, [field], members, _index), do: members[{class, field}]
+
+  defp walk(class, [field | rest], members, index) do
+    if Map.has_key?(members, {class, field}),
+      do: walk(field_class(class, field, index), rest, members, index)
+  end
+
+  defp field_class(class_id, field, index) do
+    with %Element{} = class <- index.by_id[class_id],
+         %{"type" => type} <- Enum.find(class.attributes["fields"] || [], &(&1["name"] == field)),
+         %Element{id: id} <- index.resolve.({:key, type}) do
+      id
+    else
+      _ -> nil
+    end
+  end
+
+  # The connected components of the graph of the pairs.
+  defp components(pairs) do
+    graph =
+      Enum.reduce(pairs, %{}, fn [a, b], g ->
+        g |> Map.update(a, [b], &[b | &1]) |> Map.update(b, [a], &[a | &1])
+      end)
+
+    graph
+    |> Map.keys()
+    |> Enum.sort()
+    |> Enum.reduce({[], MapSet.new()}, fn p, {acc, seen} ->
+      if MapSet.member?(seen, p) do
+        {acc, seen}
+      else
+        component = reach_points([p], graph, MapSet.new([p]))
+        {[MapSet.to_list(component) | acc], MapSet.union(seen, component)}
+      end
+    end)
+    |> elem(0)
+  end
+
+  defp reach_points([], _graph, seen), do: seen
+
+  defp reach_points([p | rest], graph, seen) do
+    new = graph |> Map.get(p, []) |> Enum.reject(&MapSet.member?(seen, &1))
+    reach_points(rest ++ new, graph, Enum.into(new, seen))
   end
 
   # The tables, breadth first through foreign keys both ways.

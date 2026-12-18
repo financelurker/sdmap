@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In a table's data model, a click on a column, a field or a derived
+  property highlights the members that stand for the same data: the
+  column, the field that maps to it and the properties derived from it.
+  Structure files of data models hold them as `chains`.
 - A call in an activity to an operation that a method of the map serves
   shows that method's parameters in its body, when they refer to
   classes of the map, like a message or a table shows its structure (a
