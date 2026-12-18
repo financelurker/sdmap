@@ -405,7 +405,7 @@ defmodule SdmSpec.ContractTest do
       assert {:error, errors} = SdmSpec.validate(:map, scoped)
 
       assert {"/links/#{j}",
-              "must have a scope only when it leads to an artifact, a library or a package"} in errors
+              "must have scope.represented_by only when it leads to an artifact, a library or a package"} in errors
 
       package = Enum.find(map["elements"], &(&1["type"] == "package"))
 
@@ -422,6 +422,40 @@ defmodule SdmSpec.ContractTest do
         invalid = put_in(to_package, ["links", Access.at(k), "attributes", "scope"], bad)
         assert {:error, _} = SdmSpec.validate(:map, invalid), inspect(bad)
       end
+    end
+
+    test "scope.methods names the methods an intercepts link to a container stands for" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))
+      class = Enum.find(map["elements"], &(&1["type"] == "class"))
+      methods = %{"access_none" => ["final", "private", "static"], "initializers" => false}
+
+      to_class =
+        map
+        |> update_in(["links", Access.at(j)], &%{&1 | "to" => class["id"]})
+        |> put_in(["links", Access.at(j), "attributes", "scope"], %{"methods" => methods})
+        |> resort()
+
+      assert SdmSpec.validate(:map, to_class) == :ok
+
+      k = Enum.find_index(to_class["links"], &(&1["attributes"]["scope"] != nil))
+      at = ["links", Access.at(k), "attributes", "scope"]
+
+      assert {:error, [{_, "must have scope.represented_by only when it leads to" <> _}]} =
+               SdmSpec.validate(:map, put_in(to_class, at, %{"represented_by" => %{"a" => "b"}}))
+
+      for {bad, message} <- [
+            {%{}, "must name a rule in scope.methods"},
+            {%{"access_any" => []}, "must name at least one value in scope.methods.access_any"},
+            {%{"access_none" => ["static", "final"]},
+             "must sort scope.methods.access_none without duplicates"}
+          ] do
+        assert {:error, [{_, ^message}]} =
+                 SdmSpec.validate(:map, put_in(to_class, at, %{"methods" => bad}))
+      end
+
+      assert {:error, _} =
+               SdmSpec.validate(:map, put_in(to_class, at ++ ["methods"], %{"other" => true}))
     end
 
     test "the concerns of an interceptor are sorted" do

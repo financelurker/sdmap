@@ -7,6 +7,7 @@ defmodule SdmSpring.AopTest do
 
   import SdmSpring.TestHelper
 
+  alias SdmSdk.Aspect.Index
   alias SdmSdk.Link
   alias SdmSpec.CanonicalJson
   alias SdmSpring.Analyzer
@@ -59,8 +60,28 @@ defmodule SdmSpring.AopTest do
              "binding" => "pattern",
              "pattern" => "execution(* org.sdm.aop.service..*(..))",
              "order" => 1,
-             "scope" => %{"represented_by" => %{"framework" => "spring"}}
+             "scope" => %{
+               "represented_by" => %{"framework" => "spring"},
+               "methods" => %{
+                 "access_none" => ~w(abstract final private static),
+                 "initializers" => false
+               }
+             }
            }
+
+    # Read back, the link stands for the methods the proxy reaches in the
+    # two service beans: not the private, final or static ones, not the
+    # constructors, not MoneyUtil, which is no bean.
+    [link] = for l <- c.links, n[l.to] == @a <> "service", do: l
+    represents = for l <- c.links, l.type == "represents", do: l
+    by_id = Map.new(aop_app_elements() ++ c.elements, &{&1.id, &1})
+    index = Index.new(by_id, [link | represents])
+
+    assert link |> then(&Index.places(index, &1)) |> Enum.map(&n[&1]) |> Enum.sort() == [
+             @a <> "service.OrderService#find(Ljava/lang/String;)Ljava/lang/String;",
+             @a <> "service.OrderService#place(Ljava/lang/String;I)Ljava/lang/String;",
+             @a <> "service.PaymentService#pay(Ljava/lang/String;)V"
+           ]
   end
 
   test "named pointcuts with an annotation binding link the annotated method only" do

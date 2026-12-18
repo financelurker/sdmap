@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or packages their AspectJ pointcut selects, matched with the new
   library `sdm_aspectj`; a package link carries
   `scope: {represented_by: {framework: spring}}` and stands for the
-  package's Spring components. AOP is on with `@EnableAspectJAutoProxy`,
+  package's Spring components; package and class links name the methods
+  the proxy reaches in `scope.methods`. AOP is on with `@EnableAspectJAutoProxy`,
   `<aop:aspectj-autoproxy>` or Spring Boot with `aspectjweaver`.
   Run-time designators give heuristic links. Warnings
   `unresolved_pointcut` (for example `cflow`), `aspect_not_enabled` and
@@ -74,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A link of declarative cross-cutting behaviour (such as `@Transactional`)
+  to a class carries `scope.methods` with the methods its proxy reaches,
+  so that readers no longer count constructors and `private`, `static`,
+  `abstract` or `final` methods as intercepted.
 - The interceptor `aspect spring security` is named `Security` (was
   `Method security`), since it now carries the URL rules as well.
 - A JDK proxy of a class without an interface is a class proxy, as in

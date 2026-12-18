@@ -41,6 +41,7 @@ defmodule SdmSpring.Aop do
   alias SdmAspectJ.Pointcut
   alias SdmJavaArchive.{ClassFile, Descriptor}
   alias SdmSdk.{Aspect, Diagnostic, Element, Link}
+  alias SdmSdk.Aspect.Index
   alias SdmSpring.{Aspects, Beans, Java, WebAspects}
 
   @aspectj "org.aspectj.lang.annotation."
@@ -208,11 +209,12 @@ defmodule SdmSpring.Aop do
     names = parameter_names(java, classes, read)
     named = named_pointcuts(java, classes, names)
     targets = targets(java, beans, aspect_keys, setup)
+    index = Index.new(java.by_id, [])
 
     {links, warnings} =
       bean_aspects
       |> Enum.flat_map(fn aspect -> advices(java, aspect, names) end)
-      |> Enum.map(&advice_links(java, &1, named, targets, setup))
+      |> Enum.map(&advice_links(java, index, &1, named, targets, setup))
       |> Enum.unzip()
 
     {Enum.sort_by(List.flatten(links), &Link.sort_key/1), not_beans ++ List.flatten(warnings)}
@@ -382,7 +384,7 @@ defmodule SdmSpring.Aop do
 
   ## Links
 
-  defp advice_links(java, advice, named, targets, setup) do
+  defp advice_links(java, index, advice, named, targets, setup) do
     case Pointcut.parse(advice.expression) do
       {:error, reason} ->
         {[], [unresolved(advice, "does not parse: #{reason}")]}
@@ -401,72 +403,83 @@ defmodule SdmSpring.Aop do
 
         reasons = for {_, _, {:unresolved, reason}} <- outcomes, uniq: true, do: reason
         warnings = Enum.map(reasons, &unresolved(advice, &1))
-        {links(java, advice, outcomes, targets, setup), warnings}
+        {links(java, index, advice, outcomes, setup), warnings}
     end
   end
 
-  defp links(java, advice, outcomes, targets, setup) do
+  # A link to a package (its Spring components) or a class where the
+  # pointcut surely selects exactly the methods that the link stands for
+  # (see `Aspects.covers?/4`), else a link to each selected method.
+  defp links(java, index, advice, outcomes, setup) do
     selected = for {class, m, o} <- outcomes, o in [:yes, :maybe], do: {class, m, o}
-    by_class = Enum.group_by(selected, fn {class, _, _} -> class.key end)
-    reachable = Map.new(targets, fn {class, jps} -> {class.key, length(jps)} end)
+    by_class = Enum.group_by(selected, fn {class, _, _} -> class end)
 
     whole =
-      for {key, entries} <- by_class,
+      for {class, entries} <- by_class,
           Enum.all?(entries, fn {_, _, o} -> o == :yes end),
-          length(entries) == reachable[key],
+          Aspects.covers?(index, class.id, for({_, m, _} <- entries, do: m.id), setup),
           into: MapSet.new(),
-          do: key
+          do: class.id
 
-    packages = packages(java, targets, whole)
-
-    # A package link stands for the Spring components of the package.
-    in_package = fn class ->
-      Map.has_key?(packages, class.parent) and Beans.stereotypes(java, class) != []
-    end
+    packages = packages(java, index, by_class, whole, setup)
+    methods = %{"methods" => Aspects.method_scope(setup)}
+    in_package? = &(MapSet.member?(packages, &1.parent) and component?(java, &1))
 
     package_links =
-      for {package_id, _} <- packages,
-          do: link(advice, package_id, setup, scope: @spring_scope)
+      for p <- packages, do: link(advice, p, setup, scope: Map.merge(@spring_scope, methods))
 
     class_links =
-      for {class, _} <- targets,
-          MapSet.member?(whole, class.key),
-          not in_package.(class),
-          do: link(advice, class.id, setup)
+      for {class, _} <- by_class,
+          MapSet.member?(whole, class.id),
+          not in_package?.(class),
+          do: link(advice, class.id, setup, scope: methods)
 
     method_links =
       for {class, m, o} <- selected,
-          not MapSet.member?(whole, class.key),
+          not MapSet.member?(whole, class.id),
           do: link(advice, m.id, setup, heuristic: o == :maybe)
 
     package_links ++ class_links ++ method_links
   end
 
-  # The packages whose Spring components (at least two) are all wholly
-  # selected, by id.
-  defp packages(java, targets, whole) do
-    components =
-      for {class, _} <- targets, Beans.stereotypes(java, class) != [], do: class
+  # The packages whose link with `@spring_scope` stands for exactly the
+  # methods of wholly selected classes: every method it stands for is in
+  # a Spring component (at least two) that is wholly selected, by id.
+  defp packages(java, index, by_class, whole, setup) do
+    scope = %{"methods" => Aspects.method_scope(setup)}
 
-    all_components =
-      for c <- Map.values(java.classes),
-          Beans.stereotypes(java, c) != [],
-          c.attributes["kind"] == "class",
-          do: c
-
-    by_package = Enum.group_by(all_components, & &1.parent)
-
-    for {package_id, members} <- by_package,
-        package_id != nil,
-        match?(%{type: "package"}, java.by_id[package_id]),
-        length(members) >= 2,
-        Enum.all?(members, &MapSet.member?(whole, &1.key)),
-        Enum.all?(members, &(&1 in components)),
-        into: %{},
-        do: {package_id, true}
+    for {class, _} <- by_class,
+        MapSet.member?(whole, class.id),
+        component?(java, class),
+        uniq: true do
+      class.parent
+    end
+    |> Enum.filter(fn package_id ->
+      match?(%{type: "package"}, java.by_id[package_id]) and
+        package?(java, index, package_id, scope, whole)
+    end)
+    |> MapSet.new()
   end
 
-  defp link(advice, to, setup, opts \\ []) do
+  defp package?(java, index, package_id, scope, whole) do
+    classes =
+      index
+      |> Index.places(Link.new("intercepts", "", package_id, %{"scope" => scope}))
+      |> Enum.map(&java.by_id[&1].parent)
+      |> Enum.uniq()
+      |> Enum.map(&java.by_id[&1])
+      |> Enum.filter(&component?(java, &1))
+
+    length(classes) >= 2 and Enum.all?(classes, &MapSet.member?(whole, &1.id))
+  end
+
+  # A class that a Spring component represents: a stereotype bean.
+  defp component?(java, %Element{type: "class"} = class),
+    do: class.attributes["kind"] == "class" and Beans.stereotypes(java, class) != []
+
+  defp component?(_java, _element), do: false
+
+  defp link(advice, to, setup, opts) do
     Aspect.intercepts(advice.method.id, to,
       phase: advice.phase,
       mechanism: if(setup.proxy == :woven, do: "weaving", else: "proxy"),

@@ -14,11 +14,11 @@ defmodule SdmSdk.Aspect.Index do
 
   A link to a method or a contract stands for itself. A link to any other
   element stands for the methods within it (its descendants) and within
-  what it `represents`, as `represents` does. With a `scope`, a link to
-  an artifact, library or package stands only for the methods of classes
-  that a component with all the attribute values of
-  `scope.represented_by` represents, such as the Spring beans in a
-  package.
+  what it `represents`, as `represents` does. A `scope` narrows that:
+  with `represented_by`, to the methods of classes that a component with
+  all these attribute values represents, such as the Spring beans in a
+  package; with `methods`, to the methods that `counts?/2` keeps, such as
+  those a proxy reaches.
 
   The index holds no order of its own: `interceptors/2` gives links sorted
   by `SdmSdk.Link.sort_key/1`, `places/2` ids sorted.
@@ -120,7 +120,18 @@ defmodule SdmSdk.Aspect.Index do
 
   defp in_scope?(_index, _method, nil), do: true
 
-  defp in_scope?(index, method, %{"represented_by" => wanted}) when map_size(wanted) > 0 do
+  defp in_scope?(index, method, scope) when is_map(scope) do
+    represented_by = scope["represented_by"]
+    methods = scope["methods"]
+
+    (represented_by != nil or methods != nil) and
+      (represented_by == nil or represented?(index, method, represented_by)) and
+      (methods == nil or counts?(index.by_id[method], methods))
+  end
+
+  defp in_scope?(_index, _method, _scope), do: false
+
+  defp represented?(index, method, wanted) when map_size(wanted) > 0 do
     case index.by_id[method] do
       %{parent: class} when class != nil ->
         index.represented_by
@@ -132,7 +143,41 @@ defmodule SdmSdk.Aspect.Index do
     end
   end
 
-  defp in_scope?(_index, _method, _scope), do: false
+  defp represented?(_index, _method, _wanted), do: false
+
+  @doc """
+  Whether a method counts under the rules of `scope.methods`: its
+  `access` has none of `access_none` and, if given, one of `access_any`;
+  with `initializers: false` it is no constructor or static initializer.
+  """
+  @spec counts?(Element.t(), map()) :: boolean()
+  def counts?(%Element{type: "method"} = method, rules) when is_map(rules) do
+    access = method.attributes["access"]
+
+    rules != %{} and
+      not (rules["initializers"] == false and initializer?(method)) and
+      none?(access, rules["access_none"]) and
+      any?(access, rules["access_any"])
+  end
+
+  def counts?(_element, _rules), do: false
+
+  defp none?(_access, nil), do: true
+  defp none?(nil, _values), do: true
+  defp none?(access, values), do: not Enum.any?(values, &(&1 in access))
+
+  defp any?(_access, nil), do: true
+  defp any?(nil, _values), do: false
+  defp any?(access, values), do: Enum.any?(values, &(&1 in access))
+
+  # A constructor or static initializer: for Java, `<init>` or `<clinit>`.
+  defp initializer?(%Element{key: key}) do
+    case String.split(key, "#", parts: 2) do
+      [_, "<init>" <> _] -> true
+      [_, "<clinit>" <> _] -> true
+      _ -> false
+    end
+  end
 
   defp matches?(%Element{type: "component", attributes: a}, wanted),
     do: Enum.all?(wanted, fn {k, v} -> a[k] == v end)

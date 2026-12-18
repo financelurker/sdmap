@@ -602,12 +602,20 @@
                   "heuristic": {"const": true},
                   "scope": {
                     "type": "object",
-                    "required": ["represented_by"],
                     "additionalProperties": false,
                     "properties": {
                       "represented_by": {
                         "type": "object",
                         "additionalProperties": {"type": "string"}
+                      },
+                      "methods": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "access_any": {"type": "array", "items": {"type": "string"}},
+                          "access_none": {"type": "array", "items": {"type": "string"}},
+                          "initializers": {"type": "boolean"}
+                        }
                       }
                     }
                   }

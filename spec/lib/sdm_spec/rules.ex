@@ -47,8 +47,10 @@ defmodule SdmSpec.Rules do
       `method`, `artifact`, `library`, `package`, `class` or `component`,
       or to a contract other than a `config_source`; it has a `side` if
       and only if it leads to a contract, an `event` only with
-      `mechanism: callback`, and a `scope` only when it leads to an
-      `artifact`, `library` or `package`, naming at least one attribute.
+      `mechanism: callback`, and a `scope` that names `represented_by` (at
+      least one attribute; only when it leads to an `artifact`, `library`
+      or `package`) or `methods` (at least one rule, with sorted access
+      lists; also when it leads to a `class`).
     * The `concerns` of an element's `aspect` attribute are sorted.
     * An `offers` link leads from a `screen`, `area`, `ui_element` or
       `method`; an `includes` link from a `screen` or `area` to an `area`,
@@ -375,6 +377,7 @@ defmodule SdmSpec.Rules do
   @intercepts_to ~w(method artifact library package class component operation channel dataset trigger)
   @contract_types ~w(operation channel dataset trigger)
   @scoped ~w(artifact library package)
+  @method_scoped ~w(artifact library package class)
 
   defp intercepts_errors(elements, links) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
@@ -406,13 +409,43 @@ defmodule SdmSpec.Rules do
 
   defp scope_error(_to, nil), do: nil
 
-  defp scope_error(to, _scope) when to not in @scoped,
-    do: "must have a scope only when it leads to an artifact, a library or a package"
+  defp scope_error(to, scope) do
+    represented_by = scope["represented_by"]
+    methods = scope["methods"]
 
-  defp scope_error(_to, %{"represented_by" => r}) when map_size(r) == 0,
+    cond do
+      represented_by == nil and methods == nil ->
+        "must name scope.represented_by or scope.methods"
+
+      represented_by != nil and to not in @scoped ->
+        "must have scope.represented_by only when it leads to an artifact, a library or a package"
+
+      methods != nil and to not in @method_scoped ->
+        "must have scope.methods only when it leads to an artifact, a library, a package or a class"
+
+      true ->
+        represented_by_error(represented_by) || methods_error(methods)
+    end
+  end
+
+  defp represented_by_error(r) when is_map(r) and map_size(r) == 0,
     do: "must name at least one attribute in scope.represented_by"
 
-  defp scope_error(_to, _scope), do: nil
+  defp represented_by_error(_r), do: nil
+
+  defp methods_error(nil), do: nil
+  defp methods_error(methods) when map_size(methods) == 0, do: "must name a rule in scope.methods"
+
+  defp methods_error(methods),
+    do: Enum.find_value(~w(access_any access_none), &access_error(&1, methods[&1]))
+
+  defp access_error(_key, nil), do: nil
+  defp access_error(key, []), do: "must name at least one value in scope.methods.#{key}"
+
+  defp access_error(key, list) do
+    if list != list |> Enum.uniq() |> Enum.sort(),
+      do: "must sort scope.methods.#{key} without duplicates"
+  end
 
   defp aspect_errors(elements) do
     for {%{"attributes" => %{"aspect" => %{"concerns" => concerns}}}, index} <-
