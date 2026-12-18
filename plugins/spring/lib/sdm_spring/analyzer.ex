@@ -149,6 +149,7 @@ defmodule SdmSpring.Analyzer do
   alias SdmSpec.Contract
 
   alias SdmSpring.{
+    Aspects,
     Beans,
     Clients,
     CodeValues,
@@ -391,6 +392,8 @@ defmodule SdmSpring.Analyzer do
         archive.elements
       )
 
+    aspects = Aspects.analyze(java, classes, values)
+
     {grpc_elements, grpc_links} =
       grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
 
@@ -409,7 +412,7 @@ defmodule SdmSpring.Analyzer do
           data.elements ++
           grpc_elements ++
           file_access.elements ++
-          file_triggers.elements,
+          file_triggers.elements ++ aspects.elements,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++
@@ -423,7 +426,7 @@ defmodule SdmSpring.Analyzer do
           source_links ++
           data.links ++
           grpc_links ++
-          file_access.links ++ file_triggers.links,
+          file_access.links ++ file_triggers.links ++ aspects.links,
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),
@@ -436,7 +439,7 @@ defmodule SdmSpring.Analyzer do
           config_warnings(java, files) ++
           placeholder_warnings(java, problems) ++
           url_warnings(java, unresolved_urls) ++
-          event_warnings ++ war_warnings ++ data.diagnostics
+          event_warnings ++ war_warnings ++ data.diagnostics ++ aspects.diagnostics
     }
   end
 

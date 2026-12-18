@@ -321,6 +321,22 @@ defmodule SdmSpring.Data do
     end
   end
 
+  @doc """
+  Whether `class` is a Spring Data repository of JPA: a repository whose
+  entity is known and whose store is no other one (see `repository?/2`).
+  """
+  @spec jpa_repository?(Java.t(), Element.t()) :: boolean()
+  def jpa_repository?(java, class) do
+    repository?(java, class) and
+      case repository_entity(java, class) do
+        {data, entity} when is_binary(data) and is_binary(entity) ->
+          store(java, data, entity) == nil
+
+        _ ->
+          false
+      end
+  end
+
   defp no_repository_bean?(class), do: find(Java.annotations(class), @no_repository_bean) != nil
 
   defp raw_repository?(class) do
