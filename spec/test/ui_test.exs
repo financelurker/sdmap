@@ -271,6 +271,19 @@ defmodule SdmSpec.UiTest do
                ["must lead to a contract of the concept interaction"]
     end
 
+    test "offers may say how the element starts the interaction" do
+      hints = %{
+        "event" => "click",
+        "target" => "#visits",
+        "swap" => "outerHTML",
+        "heuristic" => true
+      }
+
+      assert errors(add_link(:nav, "offers", :find_owners, hints)) == []
+      assert errors(add_link(:nav, "offers", :find_owners, %{"code" => "x()"})) != []
+      assert errors(add_link(:nav, "offers", :find_owners, %{"event" => ""})) != []
+    end
+
     test "uses leads from anything but a contract to an interaction" do
       assert errors(add_link(:artifact, "uses", :find_owners)) == []
 

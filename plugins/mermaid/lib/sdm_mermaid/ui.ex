@@ -112,7 +112,7 @@ defmodule SdmMermaid.Ui do
       label(node),
       if(node.conditional, do: " (conditional)", else: ""),
       if(node.repeated, do: " (repeated)", else: ""),
-      targets(" → ", node.offers),
+      offers(node),
       targets(" → requests ", node.requests),
       presented(node.presents),
       "\n",
@@ -127,6 +127,31 @@ defmodule SdmMermaid.Ui do
     if String.ends_with?(String.downcase(name), " " <> String.downcase(label)),
       do: "",
       else: [" “", Markdown.escape(label), "”"]
+  end
+
+  defp offers(%{offers: []}), do: ""
+
+  defp offers(node) do
+    [
+      " → ",
+      Enum.map_intersperse(node.offers, ", ", fn address ->
+        [Markdown.escape(address), hints(Map.get(node.hints, address, %{}))]
+      end)
+    ]
+  end
+
+  # How the element starts the interaction: `(on click, target #visits,
+  # swap outerHTML)`.
+  defp hints(hints) when hints == %{}, do: ""
+
+  defp hints(hints) do
+    parts =
+      for {key, prefix} <- [{"event", "on "}, {"target", "target "}, {"swap", "swap "}],
+          value = hints[key],
+          value != nil,
+          do: prefix <> Markdown.escape(value)
+
+    [" (", Enum.join(parts, ", "), ")"]
   end
 
   defp targets(_prefix, []), do: ""
@@ -200,7 +225,7 @@ defmodule SdmMermaid.Ui do
       Markdown.escape(interaction.address),
       list(interaction.offered_at, &Markdown.escape/1),
       list(interaction.requests, &request/1),
-      list(interaction.requests, &served_by/1),
+      served(interaction),
       list(interaction.carries, &carried/1),
       outcomes(interaction.outcomes)
     ]
@@ -216,6 +241,12 @@ defmodule SdmMermaid.Ui do
     |> Enum.reject(&is_nil/1)
     |> Enum.map_join(" ", &Markdown.escape/1)
   end
+
+  # A script in the browser handles an interaction that requests nothing.
+  defp served(%{requests: [], address: "script " <> _}),
+    do: "a script in the browser (its body is not analyzed)"
+
+  defp served(interaction), do: list(interaction.requests, &served_by/1)
 
   defp served_by(%{served_by: []}), do: "not served by code of the map"
 

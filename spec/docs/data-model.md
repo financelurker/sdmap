@@ -335,6 +335,7 @@ Each document is a `screen` whose key is the document's key as for
 | `screen` | `page` | the document; `label` from its `<title>` |
 | `area` | `form`, `navigation`, `menu`, `toolbar`, `dialog` | `form`, `nav`, `menu`, `dialog`, and the ARIA roles `navigation`, `menu`, `menubar`, `toolbar`, `dialog` |
 | `ui_element` | `link`, `button`, `field`, `select`, `checkbox`, `radio` | `a` and `area` with `href`; `button` and `input` of the types `submit`, `image`, `button`, `reset`; other `input`s except `hidden`, and `textarea`; `select`; checkboxes; radio buttons |
+| `ui_element` | `element` | any other element with a handler of an event that a human causes (`onclick`, `ondblclick`, `onchange`, `oninput`, `onkeydown`, `onkeyup`, `onkeypress`, `oncontextmenu`, `onsubmit`), except `html`, `head` and `body`, and any other element that a dialect names |
 
 The local name of an area or UI element uses, in this order, its `id`,
 its `name`, a field binding of a dialect, the message key of its label
@@ -365,10 +366,45 @@ Embedded code: `script` (a `<script>` of JavaScript), `external_script`
 `javascript:` URL), `style`, `style_attribute`, `external_style`
 (`<link rel="stylesheet">`); scripts of other types, such as JSON data,
 are not code. Each causes a `script_not_analyzed` or `style_not_analyzed`
-diagnostic, and a reference outside the artifact an `external_resource`
-one. Problems of the parser are `malformed_markup` diagnostics, and its
+diagnostic if the build has no analyzer of its language (`js`, `css`; see
+[Embedded code](#embedded-code)), and a reference outside the artifact an
+`external_resource` one. Problems of the parser are `malformed_markup` diagnostics, and its
 limits `limit_exceeded` ones, with the parser's code (such as
 `eof_in_tag` or `depth_limit_exceeded`) as `detail`.
+
+### JavaScript in HTML
+
+The `js` analyzer reads the JavaScript that an earlier analyzer marked as
+`embedded_code` of the language `js`. In this version it reads the code
+of event handlers (`handler`: an `on…` attribute or a `javascript:` URL)
+as a list of statements, and reports a `script_not_analyzed` diagnostic
+for scripts (`script`, `external_script`) and for each handler it cannot
+read, with the attribute's name as `detail`. The code is parsed, never
+run. In a handler it recognizes, after `return`, `void`, `!`, `&&`, `||`
+and `?:`:
+
+- a navigation to a constant path of the application, such as
+  `location.href = '/owners/new'`, `location.assign('/owners')` or
+  `window.open('/vets')`: the element offers the `web` interaction
+  `GET` and that path, and requests the `http` operation, as a link to it
+  would. Another URL is an `unresolved_address` diagnostic;
+- a call of a function of the page, whose name is a dotted path of names
+  that does not start at a browser object (`window`, `document`,
+  `event`, `this`, `console`, `history`, `location` and the like): the
+  element offers the `web` interaction `script` and that name (see
+  [`web`](technologies/web.md)). Its body is not read. If the element, or
+  one inside it, already offers an interaction that the markup sends
+  (such as a link or a submit button), the handler goes with that one and
+  offers nothing of its own, unless it cancels it (`return false`,
+  `event.preventDefault()`): `onsubmit="return validate()"` checks a form
+  before it is sent;
+- calls of browser objects, such as `confirm(…)`, `alert(…)` or
+  `event.preventDefault()`, and `return` with a constant: nothing.
+
+Anything else in a handler is a `script_not_analyzed` diagnostic. The
+`offers` link has the handler's event as `event` (`click` for `onclick`
+and for a `javascript:` URL). Diagnostics are recorded at the nearest
+screen or area of the element.
 
 ### UI flow
 
@@ -1286,6 +1322,15 @@ it were a file of its own:
 
 The code itself is never copied into the map. Entries are sorted by
 `path`, `offset`, then `kind`.
+
+The analyzer of a language has the language's name as its type, such as
+`js`. It reports what it cannot analyze of the code marked in its
+language, with `script_not_analyzed` or `style_not_analyzed` and its own
+type as `analyzer`. The analyzer that marks the code reports these only
+if the build has no analyzer of that language (one that SDM knows and the
+configuration does not exclude), so that a diagnostic never stays behind
+for code that was analyzed, and code that no analyzer reads never goes
+unreported.
 
 ### Diagnostics
 

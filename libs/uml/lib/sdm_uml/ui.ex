@@ -50,7 +50,9 @@ defmodule SdmUml.Ui do
   A node of the structure of a screen or area, in source order: an area
   (with `children`) or a UI element. `offers` are the addresses of the
   interactions it offers, `requests` those of the operations it requests
-  without offering an interaction.
+  without offering an interaction. `hints` say, by address of an offered
+  interaction, how the element starts it: the attributes `event`,
+  `target` and `swap` of the `offers` link, if it has any.
   """
   @type structure_node :: %{
           type: String.t(),
@@ -61,6 +63,7 @@ defmodule SdmUml.Ui do
           repeated: boolean(),
           offers: [String.t()],
           requests: [String.t()],
+          hints: %{String.t() => %{String.t() => String.t()}},
           presents: [presented()],
           children: [structure_node()]
         }
@@ -374,6 +377,7 @@ defmodule SdmUml.Ui do
         repeated: ui["repeated"] == true,
         offers: offers,
         requests: if(offers == [], do: requests, else: []),
+        hints: hints(child, ctx),
         presents: presents(child, ctx),
         children: if(child.type == "area", do: structure(child, ctx), else: [])
       }
@@ -394,6 +398,17 @@ defmodule SdmUml.Ui do
     |> Enum.map(&ctx.by_id[&1.to])
     |> Enum.reject(&is_nil/1)
     |> Enum.sort_by(&{address(&1), &1.id})
+  end
+
+  # The hints of the element's offers links, by the offered address.
+  defp hints(element, ctx) do
+    for l <- Map.get(ctx.offers, element.id, []),
+        interaction = ctx.by_id[l.to],
+        interaction != nil,
+        hints = Map.take(l.attributes, ["event", "target", "swap"]),
+        hints != %{},
+        into: %{},
+        do: {address(interaction), hints}
   end
 
   defp requested(element, ctx) do

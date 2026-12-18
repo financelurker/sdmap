@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The UI structure diagrams record the hints of an element's offers
+  (`event`, `target`, `swap`) per address.
 - User interfaces: members and structure nodes carry what they present
   (`presents`, with the fields shown, edited and whose errors are shown),
   interactions what they carry (`carries`), and outcomes their feedback.

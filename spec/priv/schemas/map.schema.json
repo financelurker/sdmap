@@ -645,6 +645,22 @@
           }
         },
         {
+          "if": {"properties": {"type": {"const": "offers"}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "additionalProperties": false,
+                "properties": {
+                  "event": {"$ref": "#/$defs/text"},
+                  "target": {"$ref": "#/$defs/text"},
+                  "swap": {"$ref": "#/$defs/text"},
+                  "heuristic": {"const": true}
+                }
+              }
+            }
+          }
+        },
+        {
           "if": {"properties": {"type": {"const": "includes"}}},
           "then": {
             "properties": {

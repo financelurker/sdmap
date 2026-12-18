@@ -515,7 +515,10 @@ defmodule SdmCore.Test.Hosting do
     enrichments =
       for e <- input.elements,
           e.type == "class",
-          do: Enrichment.new(e.id, attributes: %{"dialects" => got})
+          do:
+            Enrichment.new(e.id,
+              attributes: %{"dialects" => got, "analyzers" => input.analyzers}
+            )
 
     {:ok, %Contribution{enrichments: enrichments}}
   end

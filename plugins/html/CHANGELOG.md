@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An element with an event handler that a human triggers (`onclick`,
+  `onchange`, `onsubmit` and others) is a UI element of the kind
+  `element`, so that the `js` analyzer can add what the handler offers.
+- `embedded_code` is reported as `script_not_analyzed` or
+  `style_not_analyzed` only if the build has no analyzer of its language
+  (`SdmSdk.Analyzer.Input` `analyzers`); with the `js` analyzer, that
+  analyzer reports what it cannot read.
+- Addresses of dialects carry hints (`event`, `target`, `swap`) for their
+  `offers` links, and may be requested without being offered
+  (`SdmSdk.Dialect.Address` `offer: false`).
 - Information of dialects: a node that `presents` fields becomes a
   `presents` link of its element (or of the screen or area around it),
   and a node that carries a class makes each interaction offered by it,

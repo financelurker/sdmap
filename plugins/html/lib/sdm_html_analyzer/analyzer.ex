@@ -43,10 +43,15 @@ defmodule SdmHtmlAnalyzer.Analyzer do
       requested, in that host's namespace;
     * `embedded_code` for `<script>`, `<style>`, stylesheet links,
       `on…` and `style` attributes and `javascript:` URLs, with
-      positions only, never the code;
+      positions only, never the code; an element with a handler of an
+      event that a human causes (`onclick`, `onchange`, `onsubmit` …)
+      that is nothing else is a `ui_element` of the kind `element`, so
+      that the `js` analyzer can attach what the handler offers to it;
     * `diagnostics`: `malformed_markup` and `limit_exceeded` from the
-      parser (the parser's code as `detail`), `script_not_analyzed`,
-      `style_not_analyzed`, `external_resource`, `unresolved_address`
+      parser (the parser's code as `detail`), `script_not_analyzed` and
+      `style_not_analyzed` (only if the build has no analyzer of the
+      code's language, such as `js`: that one reports what it cannot
+      analyze), `external_resource`, `unresolved_address`
       (a relative URL, or a form without `action`, which sends to the
       page's own URL that the document does not know),
       `unknown_dialect_attribute` and `unresolved_fragment`.
@@ -66,7 +71,11 @@ defmodule SdmHtmlAnalyzer.Analyzer do
   of their own; a node whose address a dialect reports as
   `unresolved_address` sends none from the markup either), field
   bindings (local names), marks and diagnostics become part of the
-  elements above; their enrichments and warnings are passed on.
+  elements above; the hints of offers and addresses (`event`, `target`,
+  `swap`) become attributes of the `offers` links, and an address that
+  is no offer (`offer: false`, such as a request htmx sends when the
+  page loads) is only requested; their enrichments and warnings are
+  passed on.
 
   Fragments that dialects name become shared areas
   (`SdmSdk.Ui.shared_area/5`, keyed by the document's key and the
@@ -182,7 +191,8 @@ defmodule SdmHtmlAnalyzer.Analyzer do
       limits: limits,
       dialects: dialects,
       context: context,
-      read: input.read
+      read: input.read,
+      analyzers: input.analyzers
     }
 
     results =
@@ -418,7 +428,8 @@ defmodule SdmHtmlAnalyzer.Analyzer do
                 tree: tree,
                 results: results,
                 dialects: run.dialects,
-                namespaces: namespaces
+                namespaces: namespaces,
+                analyzers: run.analyzers
               })
 
             %{built | warnings: warnings ++ built.warnings}

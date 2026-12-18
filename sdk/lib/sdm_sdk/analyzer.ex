@@ -110,9 +110,15 @@ defmodule SdmSdk.Analyzer do
       an analyzer that hosts them, such as `html`; empty otherwise. The
       analyzer passes them to `SdmSdk.Dialect.run/3`, which picks those of
       a document's language.
+    * `analyzers`: the types of the analyzers of this build, sorted: those
+      that SDM knows and the configuration does not exclude, whether or
+      not they apply. It follows from the configuration alone. An analyzer
+      that marks code of another language (`embedded_code`) reads it to
+      leave what that language's analyzer reports to it: the analyzer of
+      a language has the language's name as its type, such as `js`.
     """
     @enforce_keys [:sources, :read, :elements, :links, :options]
-    defstruct [:sources, :read, :elements, :links, :options, dialects: []]
+    defstruct [:sources, :read, :elements, :links, :options, dialects: [], analyzers: []]
 
     @type t :: %__MODULE__{
             sources: [SnapshotSource.t()],
@@ -120,7 +126,8 @@ defmodule SdmSdk.Analyzer do
             elements: [SdmSdk.Element.t()],
             links: [SdmSdk.Link.t()],
             options: map(),
-            dialects: [SdmSdk.Dialect.entry()]
+            dialects: [SdmSdk.Dialect.entry()],
+            analyzers: [String.t()]
           }
   end
 

@@ -26,6 +26,8 @@ defmodule SdmSdk.Ui do
 
   @layer "ui"
   @word ~r/^[a-z][a-z0-9_]*$/
+  @hint_keys ~w(event target swap)
+  @script_name ~r/^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$/
 
   @typedoc """
   The members of the attribute `ui` as an analyzer found them; `nil`
@@ -48,6 +50,16 @@ defmodule SdmSdk.Ui do
           optional(:conditional) => boolean() | nil,
           optional(:repeated) => boolean() | nil
         }
+
+  @typedoc """
+  How an element starts an interaction it offers, as the attributes of
+  the `offers` link: `"event"`, the event that starts it, such as
+  `click`, `submit` or `change`; `"target"`, where the answer is shown,
+  as written (such as htmx's `hx-target`, `#visits`); `"swap"`, how it is
+  shown (such as htmx's `hx-swap`, `outerHTML`). Constant texts from the
+  source, never code. Other keys are left out.
+  """
+  @type hints :: %{optional(String.t()) => String.t()}
 
   @typedoc """
   A child of a screen or area as `siblings/1` takes it, in source order:
@@ -134,6 +146,37 @@ defmodule SdmSdk.Ui do
   """
   @spec child_key(String.t(), String.t()) :: String.t()
   def child_key(parent_key, local_name), do: parent_key <> " > " <> local_name
+
+  @doc """
+  The address of an interaction of the technology `web` that sends no
+  request and is handled by a script in the browser: `script` and the
+  name of the function it calls, as written, a dotted path of names (see
+  `spec/docs/technologies/web.md`). Raises `ArgumentError` for another
+  name.
+
+      iex> SdmSdk.Ui.script_address("owners.remove")
+      "script owners.remove"
+  """
+  @spec script_address(String.t()) :: String.t()
+  def script_address(function) do
+    unless is_binary(function) and Regex.match?(@script_name, function),
+      do: raise(ArgumentError, "not a dotted path of names: #{inspect(function)}")
+
+    "script " <> function
+  end
+
+  @doc """
+  Whether `address` is the address of an interaction that a script
+  handles in the browser (`script_address/1`).
+
+      iex> SdmSdk.Ui.script_address?("script confirmDelete")
+      true
+      iex> SdmSdk.Ui.script_address?("GET /owners")
+      false
+  """
+  @spec script_address?(String.t()) :: boolean()
+  def script_address?("script " <> function), do: Regex.match?(@script_name, function)
+  def script_address?(_address), do: false
 
   ## Attributes
 
@@ -363,9 +406,33 @@ defmodule SdmSdk.Ui do
 
   ## Links
 
-  @doc "An `offers` link: `from` (a screen, area, UI element or method) offers `interaction`."
-  @spec offers(Element.t() | SdmSpec.Id.t(), Element.t() | SdmSpec.Id.t()) :: Link.t()
-  def offers(from, interaction), do: Link.new("offers", id(from), id(interaction))
+  @doc """
+  An `offers` link: `from` (a screen, area, UI element or method) offers
+  `interaction`. Options: `:hints` (`t:hints/0`; empty values and other
+  keys are left out, texts are cut to 200 characters) and `:heuristic`.
+
+      iex> SdmSdk.Ui.offers("e", "i", hints: %{"event" => "click", "x" => "y"}).attributes
+      %{"event" => "click"}
+  """
+  @spec offers(Element.t() | SdmSpec.Id.t(), Element.t() | SdmSpec.Id.t(), keyword()) ::
+          Link.t()
+  def offers(from, interaction, opts \\ []) do
+    attributes =
+      for {key, value} <- Keyword.get(opts, :hints, %{}),
+          key in @hint_keys,
+          is_binary(value),
+          value = String.slice(String.trim(value), 0, 200),
+          value != "",
+          into: %{},
+          do: {key, value}
+
+    Link.new(
+      "offers",
+      id(from),
+      id(interaction),
+      put_if(attributes, Keyword.get(opts, :heuristic, false), "heuristic", true)
+    )
+  end
 
   @doc """
   An `includes` link: the screen or area `from` shows the shared `area`.

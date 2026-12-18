@@ -13,6 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- [`web`](docs/technologies/web.md): an interaction that a script handles
+  in the browser, without a request, has the address `script` and the
+  name of the function it calls, such as `script confirmDelete`.
+- `offers` links may say how the element starts the interaction:
+  `event`, `target` and `swap` (constant texts, such as htmx's
+  `hx-target`); the schema checks the attributes of `offers` links.
+- "Embedded code": the analyzer of a language (type = language, such as
+  `js`) reports what it cannot analyze; the analyzer that marks the code
+  reports `script_not_analyzed` and `style_not_analyzed` only if the
+  build has no analyzer of that language. No diagnostic stays behind for
+  code that was analyzed.
+- "Attributes of HTML elements": an element with a handler of an event
+  that a human causes, such as `onclick`, is a `ui_element` of the kind
+  `element`.
+- "JavaScript in HTML": what the `js` analyzer reads in event handlers
+  (navigations and calls of the page's functions) and reports.
 - `presents` links may name `errors`: the fields whose validation errors
   an element shows, such as Thymeleaf's `th:errors`. A `presents` link
   has a non-empty `shows`, `edits` or `errors`.

@@ -25,8 +25,23 @@ an `unresolved_address` diagnostic reported.
 The UI element that sends the request also `requests` the `http`
 operation, so that a chain goes on to the code that serves it.
 
-Interactions that send no request, such as those handled only by scripts
-in the browser, have no address in this version; their analyzers report
-a `script_not_analyzed` diagnostic instead.
+An interaction that sends no request and is handled by a script in the
+browser has the address `script` and the name of the function that the
+script calls, as written: a dotted path of names, such as
+`script confirmDelete` for `onclick="confirmDelete(this.dataset.id)"`,
+or `script owners.remove`. Calls of the same function are the same
+interaction, from whatever element and event. What the function does is
+not part of the address; an analyzer that does not read its body says so
+in its documentation. Such an interaction `requests` nothing. Script code
+that an analyzer cannot read is reported as a `script_not_analyzed`
+diagnostic instead (see [Embedded code](../data-model.md#embedded-code)).
+
+**Offers:** an `offers` link of a `web` interaction may say how the
+element starts it, with the attributes `event` (the browser event, such
+as `click`, `submit` or `change`), `target` (where the answer is shown,
+as written, such as htmx's `hx-target="#visits"`) and `swap` (how it is
+shown, such as htmx's `hx-swap="outerHTML"`), each a constant text of at
+most 200 characters from the source. They are hints for readers; they do
+not change the interaction.
 
 **Attribute `web`:** none in this version.

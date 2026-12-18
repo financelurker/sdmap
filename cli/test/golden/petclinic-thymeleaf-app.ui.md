@@ -73,7 +73,7 @@ Diagnostics:
 stateDiagram-v2
   state "«screen»<br/>Edit owner<br/>+ layout" as s0
   state "«screen»<br/>Find owners<br/>+ layout" as s1
-  state "«screen»<br/>Owner details<br/>+ layout<br/>#9888; 2" as s2
+  state "«screen»<br/>Owner details<br/>+ layout<br/>#9888; 1" as s2
   state "«screen»<br/>Owners<br/>+ layout<br/>#9888; 1" as s3
   state "«area»<br/>layout<br/>#9888; 3<br/>in templates/fragments" as s4
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s5
@@ -123,7 +123,7 @@ Structure:
 
 ### Screen Owner details ⚠
 
-templates/owners/ownerDetails.html · page · includes layout · ⚠ 2 diagnostics
+templates/owners/ownerDetails.html · page · includes layout · ⚠ 1 diagnostic
 
 Information:
 
@@ -138,7 +138,6 @@ Structure:
 Diagnostics:
 
 - ⚠ unserved\_request: GET /owners/\{\}/pets/new at BOOT-INF/classes/templates/owners/ownerDetails.html:18:1 (ui)
-- ⚠ script\_not\_analyzed: onclick at BOOT-INF/classes/templates/owners/ownerDetails.html:19:32 (html)
 
 ### Screen Owners ⚠
 

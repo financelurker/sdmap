@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtmlAnalyzer.Urls do
+defmodule SdmHtml.Url do
   @moduledoc """
-  What a URL in an HTML document says about the request it sends, read
-  without resolving anything outside the document:
+  What a URL in an HTML attribute (`href`, `action`, `src`, …) says
+  about the request it sends, read without resolving anything outside
+  the document; shared by the analyzers and dialects of HTML:
 
     * `{:local, path}`: a path from the root of the application, such as
       `/owners/find`; query and fragment are left out
@@ -32,13 +33,13 @@ defmodule SdmHtmlAnalyzer.Urls do
   @doc """
   Classifies a URL as written in an attribute.
 
-      iex> SdmHtmlAnalyzer.Urls.classify(" /owners/find?lastName=x#top ")
+      iex> SdmHtml.Url.classify(" /owners/find?lastName=x#top ")
       {:local, "/owners/find"}
-      iex> SdmHtmlAnalyzer.Urls.classify("https://user:pw@Example.com:8443/a?b")
+      iex> SdmHtml.Url.classify("https://user:pw@Example.com:8443/a?b")
       {:external, "example.com", "/a"}
-      iex> SdmHtmlAnalyzer.Urls.classify("JavaScript:void(0)")
+      iex> SdmHtml.Url.classify("JavaScript:void(0)")
       :script
-      iex> SdmHtmlAnalyzer.Urls.classify("new")
+      iex> SdmHtml.Url.classify("new")
       {:relative, "new"}
   """
   @spec classify(String.t() | nil) :: t()
@@ -97,9 +98,9 @@ defmodule SdmHtmlAnalyzer.Urls do
   @doc """
   A URL as it may be recorded: without user info, query and fragment.
 
-      iex> SdmHtmlAnalyzer.Urls.clean("https://u:secret@cdn.example.com/lib.js?token=x#a")
+      iex> SdmHtml.Url.clean("https://u:secret@cdn.example.com/lib.js?token=x#a")
       "https://cdn.example.com/lib.js"
-      iex> SdmHtmlAnalyzer.Urls.clean("/js/app.js?v=3")
+      iex> SdmHtml.Url.clean("/js/app.js?v=3")
       "/js/app.js"
   """
   @spec clean(String.t()) :: String.t()

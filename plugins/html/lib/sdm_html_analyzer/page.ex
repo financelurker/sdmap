@@ -13,13 +13,14 @@ defmodule SdmHtmlAnalyzer.Page do
   interaction or operation twice, which `SdmSdk.Ui.contribute/4` merges.
   """
 
-  alias SdmHtml.{Element, Text, Tree}
-  alias SdmHtmlAnalyzer.Urls
+  alias SdmHtml.{Element, Text, Tree, Url}
   alias SdmSdk.{Diagnostic, Link, Ui}
   alias SdmSdk.Dialect.{Address, Mark}
   alias SdmSpec.Contract
 
   @analyzer "html"
+  @human_events ~w(onclick ondblclick onchange oninput onkeydown onkeyup onkeypress
+                   oncontextmenu onsubmit)
   @word ~r/^[a-z][a-z0-9_]*$/
   @max_label 200
   @js_types ~w(text/javascript application/javascript application/ecmascript text/ecmascript
@@ -36,7 +37,8 @@ defmodule SdmHtmlAnalyzer.Page do
     :tree,
     results: [],
     dialects: [],
-    namespaces: [nil]
+    namespaces: [nil],
+    analyzers: []
   ]
 
   @typedoc """
@@ -52,6 +54,9 @@ defmodule SdmHtmlAnalyzer.Page do
     * `dialects`: the dialects of the run, for the owners of prefixes
     * `namespaces`: the namespaces of the application, sorted; `[nil]`
       if it has none
+    * `analyzers`: the types of the analyzers of the build; the code of a
+      language that has an analyzer of its own is left to it, and gets no
+      `script_not_analyzed` or `style_not_analyzed` here
   """
   @type t :: %__MODULE__{
           artifact: SdmSdk.Element.t(),
@@ -61,7 +66,8 @@ defmodule SdmHtmlAnalyzer.Page do
           tree: SdmHtml.Document.t(),
           results: [{String.t(), SdmSdk.Dialect.Result.t()}],
           dialects: [SdmSdk.Dialect.entry()],
-          namespaces: [String.t() | nil]
+          namespaces: [String.t() | nil],
+          analyzers: [String.t()]
         }
 
   @typedoc """
@@ -409,8 +415,16 @@ defmodule SdmHtmlAnalyzer.Page do
     end
   end
 
-  defp natural(%Element{namespace: :html} = el), do: role(el)
+  defp natural(%Element{namespace: :html} = el), do: role(el) || handled(el)
   defp natural(_), do: nil
+
+  # An element with a handler of an event that a human causes, such as a
+  # `div` with `onclick`; not the document's own elements.
+  defp handled(%Element{name: name}) when name in ["html", "head", "body"], do: nil
+
+  defp handled(el) do
+    if Enum.any?(el.attributes, &(&1.name in @human_events)), do: {:ui, "element"}
+  end
 
   defp input_kind(el) do
     case type(el) do
@@ -907,10 +921,10 @@ defmodule SdmHtmlAnalyzer.Page do
   end
 
   defp markup(method, url, el, written) do
-    case Urls.classify(url) do
+    case Url.classify(url) do
       {:local, path} -> {:http, method, path, nil}
       {:external, host, path} -> {:http, method, path, host}
-      {:relative, path} -> {:unresolved, written, Urls.clean(path)}
+      {:relative, path} -> {:unresolved, written, Url.clean(path)}
       :empty -> {:unresolved, el, nil}
       _ -> :none
     end
@@ -948,9 +962,9 @@ defmodule SdmHtmlAnalyzer.Page do
         op = operation(page.artifact, a.technology, ns, a.address, method, path)
         request = Link.new("requests", from.id, op.id, attributes)
 
-        if a.technology == "http" and ns in page.namespaces do
+        if a.offer and a.technology == "http" and ns in page.namespaces do
           interaction = Ui.interaction(page.artifact, "web", ns, a.address)
-          offer = Link.new("offers", from.id, interaction.id, attributes)
+          offer = Ui.offers(from, interaction, hints: a.hints, heuristic: a.heuristic)
           {[op, interaction | es], [request, offer | ls]}
         else
           {[op | es], [request | ls]}
@@ -959,14 +973,13 @@ defmodule SdmHtmlAnalyzer.Page do
   end
 
   defp targets({:offer, offer}, from, page) do
-    attributes = if offer.heuristic, do: %{"heuristic" => true}, else: %{}
-
     interaction =
       Ui.interaction(page.artifact, offer.technology, offer.namespace, offer.address,
         name: offer.name
       )
 
-    {[interaction], [Link.new("offers", from.id, interaction.id, attributes)]}
+    {[interaction],
+     [Ui.offers(from, interaction, hints: offer.hints, heuristic: offer.heuristic)]}
   end
 
   defp targets(_other, _from, _page), do: {[], []}
@@ -1014,7 +1027,7 @@ defmodule SdmHtmlAnalyzer.Page do
 
     diagnostics =
       for {el, entry} <- found,
-          d <- code_diagnostics(entry, ctx.page.path),
+          d <- code_diagnostics(entry, ctx.page),
           do: {area_holder(el.id, ctx), d}
 
     {entries, diagnostics}
@@ -1045,7 +1058,7 @@ defmodule SdmHtmlAnalyzer.Page do
     href = attribute(el, "href")
 
     script =
-      if href && Urls.classify(href.value) == :script,
+      if href && Url.classify(href.value) == :script,
         do: [attribute_code("js", "handler", href, ctx)],
         else: []
 
@@ -1093,7 +1106,7 @@ defmodule SdmHtmlAnalyzer.Page do
   defp reference(_language, _kind, %{value_offset: nil}, _ctx), do: []
 
   defp reference(language, kind, a, ctx) do
-    [Map.put(attribute_code(language, kind, a, ctx), "src", Urls.clean(a.value))]
+    [Map.put(attribute_code(language, kind, a, ctx), "src", Url.clean(a.value))]
   end
 
   defp text_code(language, kind, el, ctx) do
@@ -1110,14 +1123,22 @@ defmodule SdmHtmlAnalyzer.Page do
     end
   end
 
-  defp code_diagnostics(entry, path) do
+  # `script_not_analyzed` or `style_not_analyzed`, unless the build has
+  # an analyzer of the code's language, which reports what it cannot
+  # analyze itself; and `external_resource` for a reference outside the
+  # artifact.
+  defp code_diagnostics(entry, page) do
     code = if entry["language"] == "css", do: "style_not_analyzed", else: "script_not_analyzed"
-    at = [path: path, line: entry["line"], column: entry["column"]]
-    analyzed = Ui.diagnostic(code, @analyzer, at ++ [detail: entry["attribute"]])
+    at = [path: page.path, line: entry["line"], column: entry["column"]]
 
-    if entry["src"] && Urls.external?(entry["src"]),
-      do: [analyzed, Ui.diagnostic("external_resource", @analyzer, at)],
-      else: [analyzed]
+    analyzed =
+      if entry["language"] in page.analyzers,
+        do: [],
+        else: [Ui.diagnostic(code, @analyzer, at ++ [detail: entry["attribute"]])]
+
+    if entry["src"] && Url.external?(entry["src"]),
+      do: analyzed ++ [Ui.diagnostic("external_resource", @analyzer, at)],
+      else: analyzed
   end
 
   # Line and column of an attribute's value, counted from the attribute's

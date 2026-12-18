@@ -466,6 +466,30 @@ defmodule SdmCoreTest do
     assert class["attributes"]["dialects"] == [%{"type" => "zeta", "options" => %{}}]
   end
 
+  test "analyzers get the types of the analyzers of the build", %{tmp_dir: dir} do
+    config = write_config(dir, %{"analyzers" => [%{"type" => "fake"}, %{"type" => "hosting"}]})
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    [class | _] = for e <- report.map["elements"], e["type"] == "class", do: e
+    all = class["attributes"]["analyzers"]
+    assert all == Enum.sort(all)
+    assert "crashing" in all and "hosting" in all and "fake" in all
+
+    # An excluded analyzer is not one of the build.
+    config =
+      write_config(dir, %{
+        "analyzers" => [
+          %{"type" => "fake"},
+          %{"type" => "hosting"},
+          %{"type" => "crashing", "enabled" => false}
+        ]
+      })
+
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    [class | _] = for e <- report.map["elements"], e["type"] == "class", do: e
+    assert class["attributes"]["analyzers"] == all -- ["crashing"]
+  end
+
   test "unknown dialects and invalid dialect options are configuration errors", %{
     tmp_dir: dir
   } do

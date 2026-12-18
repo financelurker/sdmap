@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmJs.Tree do
+  @moduledoc """
+  Reads a tree of `SdmJs.Node`s: walks it and names what a chain of
+  names refers to.
+  """
+
+  alias SdmJs.Node
+
+  @doc """
+  The nodes of a tree in preorder, `nil` holes left out.
+
+      iex> {:ok, node} = SdmJs.parse_expression("a + f(b)")
+      iex> node |> SdmJs.Tree.preorder() |> Enum.map(& &1.kind)
+      [:binary, :identifier, :call, :identifier, :identifier]
+  """
+  @spec preorder(Node.t()) :: [Node.t()]
+  def preorder(%Node{} = node),
+    do: [node | Enum.flat_map(node.children, &if(&1, do: preorder(&1), else: []))]
+
+  @doc """
+  The dotted name of a chain of plain names, such as `owners.remove` for
+  `owners.remove`, or `nil` for anything else: a computed or optional
+  access, a call in the chain, `this` (`this.x` is `nil`).
+
+      iex> {:ok, node} = SdmJs.parse_expression("window.app.save")
+      iex> SdmJs.Tree.path(node)
+      "window.app.save"
+
+      iex> {:ok, node} = SdmJs.parse_expression("a[0].b")
+      iex> SdmJs.Tree.path(node)
+      nil
+  """
+  @spec path(Node.t()) :: String.t() | nil
+  def path(%Node{kind: :identifier, value: name}), do: name
+
+  def path(%Node{kind: :member, value: name, optional: false, children: [object]}) do
+    case path(object) do
+      nil -> nil
+      prefix -> prefix <> "." <> name
+    end
+  end
+
+  def path(%Node{}), do: nil
+
+  @doc """
+  The dotted name of what a call or `new` calls (`path/1` of its
+  callee), or `nil` if the node is no such call or the callee is no
+  chain of plain names.
+
+      iex> {:ok, node} = SdmJs.parse_expression("location.assign('/owners')")
+      iex> SdmJs.Tree.callee(node)
+      "location.assign"
+  """
+  @spec callee(Node.t()) :: String.t() | nil
+  def callee(%Node{kind: kind, children: [callee | _]}) when kind in [:call, :new],
+    do: path(callee)
+
+  def callee(%Node{}), do: nil
+
+  @doc """
+  The arguments of a call or `new`, `[]` for any other node.
+  """
+  @spec arguments(Node.t()) :: [Node.t()]
+  def arguments(%Node{kind: kind, children: [_ | args]}) when kind in [:call, :new], do: args
+  def arguments(%Node{}), do: []
+
+  @doc """
+  The text of a string literal, or of a template literal without
+  substitutions, or `nil` for any other node.
+
+      iex> {:ok, node} = SdmJs.parse_expression("`/owners/new`")
+      iex> SdmJs.Tree.constant_string(node)
+      "/owners/new"
+  """
+  @spec constant_string(Node.t()) :: String.t() | nil
+  def constant_string(%Node{kind: :string, value: s}), do: s
+  def constant_string(%Node{kind: :template, value: [s], children: []}), do: s
+  def constant_string(%Node{}), do: nil
+end

@@ -391,6 +391,7 @@ defmodule SdmCore.Build do
 
     initial = %{
       dialects: dialects(config, plugins),
+      analyzers: Enum.map(candidates, & &1.type),
       elements: %{},
       links: [],
       diagnostics: [],
@@ -487,7 +488,8 @@ defmodule SdmCore.Build do
       elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
       links: sorted_links(state),
       options: options,
-      dialects: state.dialects
+      dialects: state.dialects,
+      analyzers: state.analyzers
     }
   end
 

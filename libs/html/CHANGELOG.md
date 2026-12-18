@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmHtml.Url`: splits URLs into scheme, host and path and resolves
+  paths of the application, moved here from the HTML analyzer so that the
+  analyzers of the dialects and of JavaScript share it.
 - `SdmHtml.parse/2`: a tolerant HTML parser with a tokenizer following
   the WHATWG HTML standard and a simplified tree (void and raw text
   elements, implied end tags, end tag scopes, SVG and MathML), with line,

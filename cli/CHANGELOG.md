@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `query aspects`, `chain`, `impact` and `path` and sequence diagrams
   include the default entity listeners and callbacks of JPA's
   `orm.xml`.
-
+- The built-in dialect `htmx` and analyzer `js`: htmx requests and the
+  functions and navigations of HTML event handlers are interactions of
+  the map.
 - The CLI bundles the dialect `thymeleaf_spring` (`sdm_thymeleaf_spring`):
   Thymeleaf templates of Spring MVC get the URL of their page, the
   classes and fields their forms carry and show, the validation errors

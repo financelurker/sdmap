@@ -5,6 +5,7 @@ defmodule SdmHtml.TreeTest do
   use ExUnit.Case, async: true
 
   doctest SdmHtml
+  doctest SdmHtml.Url
 
   alias SdmHtml.{Element, Text, Tree}
 

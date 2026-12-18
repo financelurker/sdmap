@@ -204,6 +204,35 @@ defmodule SdmSdk.UiTest do
       assert %Link{type: "offers", from: "e", to: "i"} = Ui.offers("e", "i")
     end
 
+    test "offers keeps the hints it knows, trimmed and cut" do
+      link =
+        Ui.offers("e", "i",
+          hints: %{
+            "event" => " click ",
+            "target" => "",
+            "swap" => String.duplicate("x", 300),
+            "code" => "x()"
+          },
+          heuristic: true
+        )
+
+      assert link.attributes == %{
+               "event" => "click",
+               "swap" => String.duplicate("x", 200),
+               "heuristic" => true
+             }
+    end
+
+    test "script addresses" do
+      assert Ui.script_address("confirmDelete") == "script confirmDelete"
+      assert Ui.script_address("$.app._save1") == "script $.app._save1"
+      assert_raise ArgumentError, fn -> Ui.script_address("a b") end
+      assert_raise ArgumentError, fn -> Ui.script_address("a.") end
+      assert_raise ArgumentError, fn -> Ui.script_address("f()") end
+      refute Ui.script_address?("script a()")
+      refute Ui.script_address?("POST /a")
+    end
+
     test "reject kinds, codes and outcome names that are not words" do
       assert_raise ArgumentError, fn -> Ui.ui(%{kind: "Button"}) end
       assert_raise ArgumentError, fn -> Ui.diagnostic("bad code", "html") end
