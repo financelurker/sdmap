@@ -1,0 +1,574 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule SdmSdk.Ui do
+  @moduledoc """
+  Helpers for user interfaces (`spec/docs/data-model.md`, "User
+  interfaces"): the elements `screen`, `area` and `ui_element`, the
+  contract `interaction`, and the links `offers`, `includes` and
+  `leads_to`, with the keys, attributes and orders that the specification
+  defines.
+
+  Every analyzer and dialect that finds a part of a user interface builds
+  it with these helpers, so that the same thing gets the same id whichever
+  analyzer comes first: ids derive only from type, source and key
+  (`SdmSdk.Element.new/4`), and keys only from what the source declares,
+  never from the order in which it was read. `contribute/4` then leaves out
+  what the map already has, merges what one contribution has twice, and
+  turns what is new about an existing element into an enrichment.
+
+  Everything here is a pure function, and every list it returns is sorted,
+  whatever order its input lists are in.
+  """
+
+  alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
+  alias SdmSpec.Contract
+
+  @layer "ui"
+  @word ~r/^[a-z][a-z0-9_]*$/
+
+  @typedoc """
+  The members of the attribute `ui` as an analyzer found them; `nil`
+  members are left out:
+
+    * `kind`: what it is, such as `page`, `form` or `button` (required)
+    * `label`: a constant label; never one that the code computes
+    * `label_key`: the message key of its label
+    * `source_order`: its rank among the children of its parent, from 0
+      (see `siblings/1`)
+    * `location`: where it is declared (see `location/3`)
+    * `conditional`, `repeated`: `true` if so; `false` is left out
+  """
+  @type ui :: %{
+          required(:kind) => String.t(),
+          optional(:label) => String.t() | nil,
+          optional(:label_key) => String.t() | nil,
+          optional(:source_order) => non_neg_integer() | nil,
+          optional(:location) => map() | nil,
+          optional(:conditional) => boolean() | nil,
+          optional(:repeated) => boolean() | nil
+        }
+
+  @typedoc """
+  A child of a screen or area as `siblings/1` takes it, in source order:
+  its `kind` and its most stable `name` (an id, a name, a field binding or
+  a constant label), or `nil` if it has none.
+  """
+  @type sibling :: {kind :: String.t(), name :: String.t() | nil}
+
+  @doc "The layer of user interfaces: `ui`."
+  @spec layer() :: String.t()
+  def layer, do: @layer
+
+  ## Keys and names
+
+  @doc """
+  The local name of an element of a screen or area: its kind and its name,
+  such as `button save`, or without a name its kind and its rank among the
+  siblings of the same kind, from 1, such as `button 2`.
+
+      iex> SdmSdk.Ui.local_name("button", "save")
+      "button save"
+      iex> SdmSdk.Ui.local_name("button", 2)
+      "button 2"
+  """
+  @spec local_name(String.t(), String.t() | pos_integer()) :: String.t()
+  def local_name(kind, name_or_rank) do
+    check_word!(kind, "kind")
+    "#{kind} #{name_or_rank}"
+  end
+
+  @doc """
+  The local names and source orders of the children of one screen or
+  area, given in source order: `{local name, source_order}` for each, in
+  the same order.
+
+  A child with a name is `kind name`; one without is `kind rank`, its rank
+  among all siblings of the same kind, from 1. If two siblings would have
+  the same local name, the later ones take the rank form instead, and if
+  that is taken as well, the rank in parentheses is added, such as
+  `button save (2)`. The result depends only on the list, so every
+  analyzer that sees the same children arrives at the same keys.
+
+      iex> SdmSdk.Ui.siblings([{"field", "lastName"}, {"button", nil}, {"button", "save"}, {"button", "save"}])
+      [{"field lastName", 0}, {"button 1", 1}, {"button save", 2}, {"button 3", 3}]
+  """
+  @spec siblings([sibling()]) :: [{String.t(), non_neg_integer()}]
+  def siblings(children) do
+    {ranked, _} =
+      Enum.map_reduce(children, %{}, fn {kind, name}, counts ->
+        rank = Map.get(counts, kind, 0) + 1
+        {{kind, name, rank}, Map.put(counts, kind, rank)}
+      end)
+
+    {names, _} =
+      Enum.map_reduce(ranked, MapSet.new(), fn {kind, name, rank}, taken ->
+        candidates =
+          if name in [nil, ""],
+            do: [local_name(kind, rank)],
+            else: [local_name(kind, name), local_name(kind, rank)]
+
+        chosen =
+          Enum.find(candidates, &(not MapSet.member?(taken, &1))) ||
+            unique(hd(candidates), rank, taken)
+
+        {chosen, MapSet.put(taken, chosen)}
+      end)
+
+    Enum.with_index(names)
+  end
+
+  defp unique(base, rank, taken) do
+    Stream.iterate(rank, &(&1 + 1))
+    |> Stream.map(&"#{base} (#{&1})")
+    |> Enum.find(&(not MapSet.member?(taken, &1)))
+  end
+
+  @doc """
+  The key of an area or UI element: the key of its screen or area, ` > `
+  and its local name.
+
+      iex> SdmSdk.Ui.child_key("templates/owners/edit.html", "form owner")
+      "templates/owners/edit.html > form owner"
+  """
+  @spec child_key(String.t(), String.t()) :: String.t()
+  def child_key(parent_key, local_name), do: parent_key <> " > " <> local_name
+
+  ## Attributes
+
+  @doc """
+  The attribute `ui`: string keys, `nil` and `false` members left out.
+  Raises `ArgumentError` if `kind` is not a word (`^[a-z][a-z0-9_]*$`).
+
+      iex> SdmSdk.Ui.ui(%{kind: "button", label: "Save", conditional: false, label_key: nil})
+      %{"kind" => "button", "label" => "Save"}
+  """
+  @spec ui(ui()) :: map()
+  def ui(%{kind: kind} = members) do
+    check_word!(kind, "kind")
+
+    for {k, v} <- members, v not in [nil, false], into: %{}, do: {Atom.to_string(k), v}
+  end
+
+  @doc """
+  Where an element is declared: `path` in the artifact, `line` and
+  `column` from 1.
+
+      iex> SdmSdk.Ui.location("templates/a.html", 3, 5)
+      %{"path" => "templates/a.html", "line" => 3, "column" => 5}
+  """
+  @spec location(String.t(), pos_integer(), pos_integer()) :: map()
+  def location(path, line, column), do: %{"path" => path, "line" => line, "column" => column}
+
+  @doc """
+  The entries of the attribute `embedded_code` (string keys, as the
+  specification defines them), without repeats and sorted by `path`,
+  `offset`, then `kind`.
+  """
+  @spec embedded_code([map()]) :: [map()]
+  def embedded_code(entries),
+    do: entries |> Enum.uniq() |> Enum.sort_by(&{&1["path"], &1["offset"], &1["kind"], &1})
+
+  @doc """
+  A diagnostic of a screen or area: `code` (a word, such as
+  `unresolved_address`), the `analyzer` that reports it, and the options
+  `:path`, `:line`, `:column` and `:detail` (`nil` left out). The detail is
+  a short constant text as written, never code or a configuration value.
+
+      iex> SdmSdk.Ui.diagnostic("script_not_analyzed", "html", line: 4, path: "a.html")
+      %{"code" => "script_not_analyzed", "analyzer" => "html", "path" => "a.html", "line" => 4}
+  """
+  @spec diagnostic(String.t(), String.t(), keyword()) :: map()
+  def diagnostic(code, analyzer, opts \\ []) do
+    check_word!(code, "code")
+
+    for {k, v} <-
+          [code: code, analyzer: analyzer] ++ Keyword.take(opts, ~w(path line column detail)a),
+        v != nil,
+        into: %{},
+        do: {Atom.to_string(k), v}
+  end
+
+  @doc """
+  The entries of the attribute `diagnostics`, without repeats and sorted
+  by `path`, `line`, `column`, `code`, `analyzer`, then `detail`.
+  """
+  @spec diagnostics([map()]) :: [map()]
+  def diagnostics(entries), do: entries |> Enum.uniq() |> Enum.sort_by(&diagnostic_key/1)
+
+  defp diagnostic_key(d) do
+    {d["path"] || "", d["line"] || 0, d["column"] || 0, d["code"], d["analyzer"],
+     d["detail"] || ""}
+  end
+
+  @doc """
+  A feedback entry of an outcome: `kind` (such as `message` or
+  `validation`) and the options `:side` (`"frontend"` or `"backend"`),
+  `:text` (a constant text), `:key` (a message key) and `:heuristic`.
+
+      iex> SdmSdk.Ui.feedback("validation", side: "backend", heuristic: true)
+      %{"kind" => "validation", "side" => "backend", "heuristic" => true}
+  """
+  @spec feedback(String.t(), keyword()) :: map()
+  def feedback(kind, opts \\ []) do
+    check_word!(kind, "feedback kind")
+
+    for {k, v} <- [kind: kind] ++ Keyword.take(opts, ~w(side text key heuristic)a),
+        v not in [nil, false],
+        into: %{},
+        do: {Atom.to_string(k), v}
+  end
+
+  @doc """
+  An outcome of an interaction: its `name` (`ok`, `error`, `cancelled` or
+  another word) and the options `:feedback` (a list of `feedback/2`) and
+  `:heuristic`.
+
+      iex> SdmSdk.Ui.outcome("ok")
+      %{"name" => "ok"}
+  """
+  @spec outcome(String.t(), keyword()) :: map()
+  def outcome(name, opts \\ []) do
+    check_word!(name, "outcome name")
+    feedback = opts |> Keyword.get(:feedback, []) |> sort_feedback()
+
+    %{"name" => name}
+    |> put_if(feedback != [], "feedback", feedback)
+    |> put_if(Keyword.get(opts, :heuristic, false), "heuristic", true)
+  end
+
+  @doc """
+  The attribute `outcomes`: sorted by name, each name once. Outcomes with
+  the same name are merged: their feedback is joined and sorted, and the
+  outcome is heuristic only if all of them are.
+  """
+  @spec outcomes([map()]) :: [map()]
+  def outcomes(outcomes) do
+    outcomes
+    |> Enum.group_by(& &1["name"])
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(fn {name, same} ->
+      feedback = same |> Enum.flat_map(&Map.get(&1, "feedback", [])) |> sort_feedback()
+
+      %{"name" => name}
+      |> put_if(feedback != [], "feedback", feedback)
+      |> put_if(Enum.all?(same, &(&1["heuristic"] == true)), "heuristic", true)
+    end)
+  end
+
+  defp sort_feedback(feedback) do
+    feedback
+    |> Enum.uniq()
+    |> Enum.sort_by(&{&1["kind"], &1["side"] || "", &1["key"] || "", &1["text"] || "", &1})
+  end
+
+  ## Elements
+
+  @doc """
+  A screen of `artifact`, with the key that its analyzer defines (for a
+  screen that one document describes, the document's path, such as
+  `templates/owners/ownerDetails.html`). Options: `:name` (defaults to the
+  label or the key) and `:attributes`, further attributes such as
+  `embedded_code` and `diagnostics`.
+  """
+  @spec screen(Element.t(), String.t(), ui(), keyword()) :: Element.t()
+  def screen(artifact, key, ui, opts \\ []),
+    do: structure("screen", artifact.source, key, artifact.id, ui, opts)
+
+  @doc """
+  An area of a screen or area `parent`, with its local name (see
+  `local_name/2`), such as `form owner`. Options as for `screen/4`.
+  """
+  @spec area(Element.t(), String.t(), ui(), keyword()) :: Element.t()
+  def area(parent, local_name, ui, opts \\ []),
+    do: structure("area", parent.source, child_key(parent.key, local_name), parent.id, ui, opts)
+
+  @doc """
+  A shared area, which several screens `include` (see `includes/3`): its
+  key is the path of the file that defines it, ` > ` and its name, such as
+  `templates/fragments/layout.html > nav`, and its parent is the artifact.
+  Options as for `screen/4`.
+  """
+  @spec shared_area(Element.t(), String.t(), String.t(), ui(), keyword()) :: Element.t()
+  def shared_area(artifact, path, name, ui, opts \\ []),
+    do: structure("area", artifact.source, child_key(path, name), artifact.id, ui, opts)
+
+  @doc """
+  A UI element of a screen or area `parent`, with its local name, such as
+  `button save`. Options as for `screen/4`.
+  """
+  @spec ui_element(Element.t(), String.t(), ui(), keyword()) :: Element.t()
+  def ui_element(parent, local_name, ui, opts \\ []),
+    do:
+      structure(
+        "ui_element",
+        parent.source,
+        child_key(parent.key, local_name),
+        parent.id,
+        ui,
+        opts
+      )
+
+  defp structure(type, source, key, parent, ui, opts) do
+    ui = ui(ui)
+
+    attributes =
+      opts
+      |> Keyword.get(:attributes, %{})
+      |> Map.put("ui", ui)
+      |> sort_lists()
+
+    Element.new(type, source, key,
+      name: Keyword.get(opts, :name) || ui["label"] || key,
+      parent: parent,
+      layers: [@layer],
+      attributes: attributes
+    )
+  end
+
+  @doc """
+  The interaction that `technology` (such as `web`) defines by `namespace`
+  (the application, or `nil` if unknown) and `address` (for `web`, the
+  canonical HTTP address of the request it sends), in `artifact`.
+
+  Its key is the contract key (`SdmSpec.Contract.key/3`) and its attribute
+  `contract` has the concept `interaction`, so its contract id is the same
+  in every map. Options: `:name` (defaults to the address), `:outcomes`
+  (see `outcome/2`) and `:attributes`.
+  """
+  @spec interaction(Element.t(), String.t(), String.t() | nil, String.t(), keyword()) ::
+          Element.t()
+  def interaction(artifact, technology, namespace, address, opts \\ []) do
+    namespace = Contract.namespace(namespace)
+
+    attributes =
+      opts
+      |> Keyword.get(:attributes, %{})
+      |> Map.put("contract", Contract.attribute("interaction", technology, namespace, address))
+      |> then(fn a ->
+        case Keyword.get(opts, :outcomes, []) do
+          [] -> a
+          outcomes -> Map.put(a, "outcomes", outcomes(outcomes))
+        end
+      end)
+
+    Element.new("interaction", artifact.source, Contract.key(technology, namespace, address),
+      name: Keyword.get(opts, :name) || address,
+      parent: artifact.id,
+      layers: [@layer],
+      attributes: attributes
+    )
+  end
+
+  ## Links
+
+  @doc "An `offers` link: `from` (a screen, area, UI element or method) offers `interaction`."
+  @spec offers(Element.t() | SdmSpec.Id.t(), Element.t() | SdmSpec.Id.t()) :: Link.t()
+  def offers(from, interaction), do: Link.new("offers", id(from), id(interaction))
+
+  @doc """
+  An `includes` link: the screen or area `from` shows the shared `area`.
+  Option `:conditional`: `true` if it is shown only under a condition.
+  """
+  @spec includes(Element.t() | SdmSpec.Id.t(), Element.t() | SdmSpec.Id.t(), keyword()) ::
+          Link.t()
+  def includes(from, area, opts \\ []) do
+    attributes = put_if(%{}, Keyword.get(opts, :conditional, false), "conditional", true)
+    Link.new("includes", id(from), id(area), attributes)
+  end
+
+  @doc """
+  A `leads_to` link: after `interaction` ends with one of `outcomes`
+  (names, sorted and deduplicated here), a human is on the screen or area
+  `state`. Option `:heuristic`: `true` if it is inferred, such as from a
+  redirect.
+  """
+  @spec leads_to(
+          Element.t() | SdmSpec.Id.t(),
+          Element.t() | SdmSpec.Id.t(),
+          [String.t()],
+          keyword()
+        ) ::
+          Link.t()
+  def leads_to(interaction, state, outcomes, opts \\ []) do
+    Enum.each(outcomes, &check_word!(&1, "outcome name"))
+
+    attributes =
+      %{"outcomes" => outcomes |> Enum.uniq() |> Enum.sort()}
+      |> put_if(Keyword.get(opts, :heuristic, false), "heuristic", true)
+
+    Link.new("leads_to", id(interaction), id(state), attributes)
+  end
+
+  ## Contributions
+
+  @doc """
+  What a contribution adds to the map, given the user interface elements
+  and links an analyzer built, `by_id` (the elements of the map so far,
+  by id) and `existing` (the links of the map so far):
+  `{elements, links, enrichments, warnings}`, each sorted.
+
+    * An element that the map does not have is new. If the list has it
+      more than once, the copies are merged: layers are joined, the lists
+      `embedded_code` and `diagnostics` are joined and sorted, `outcomes`
+      are merged by name (`outcomes/1`), maps such as `ui` are merged by
+      member. Where the copies disagree (name, parent, or a value), the
+      smallest value in Erlang term order wins, so that the result does
+      not depend on the order of the list, and a warning
+      `:conflicting_ui_element` is reported.
+    * An element that the map already has is not created again. Layers
+      and attributes it does not have yet become an `SdmSdk.Enrichment`.
+      An attribute that it has with another value cannot be changed; a
+      warning `:conflicting_ui_element` is reported.
+    * A link that the map already has, with the same attributes, is left
+      out. Links that the list has twice are kept once; where their
+      attributes differ, they are merged as above.
+  """
+  @spec contribute([Element.t()], [Link.t()], %{SdmSpec.Id.t() => Element.t()}, [Link.t()]) ::
+          {[Element.t()], [Link.t()], [Enrichment.t()], [Diagnostic.t()]}
+  def contribute(elements, links, by_id, existing) do
+    {merged, merge_warnings} =
+      elements
+      |> Enum.group_by(& &1.id)
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.map_reduce([], fn {id, copies}, warnings ->
+        {element, conflicts} = merge_elements(copies)
+        {element, warnings ++ conflict_warnings(id, conflicts)}
+      end)
+
+    {new, old} = Enum.split_with(merged, &(not Map.has_key?(by_id, &1.id)))
+
+    {enrichments, enrich_warnings} =
+      old
+      |> Enum.map(&enrichment(by_id[&1.id], &1))
+      |> Enum.unzip()
+
+    existing_links = MapSet.new(existing, &{Link.sort_key(&1), &1.attributes})
+
+    {links, link_warnings} =
+      links
+      |> Enum.group_by(&Link.sort_key/1)
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.map_reduce([], fn {{from, type, to}, copies}, warnings ->
+        {attributes, conflicts} = merge_maps(Enum.map(copies, & &1.attributes))
+        link = Link.new(type, from, to, attributes)
+        {link, warnings ++ conflict_warnings("#{type} #{from} #{to}", conflicts)}
+      end)
+
+    links =
+      Enum.reject(links, &MapSet.member?(existing_links, {Link.sort_key(&1), &1.attributes}))
+
+    warnings =
+      (merge_warnings ++ List.flatten(enrich_warnings) ++ link_warnings)
+      |> Enum.uniq()
+      |> Enum.sort_by(&{&1.location, &1.message})
+
+    {new, links, Enum.reject(enrichments, &is_nil/1), warnings}
+  end
+
+  defp merge_elements([one]), do: {one, []}
+
+  defp merge_elements(copies) do
+    [first | _] = copies
+    {name, c1} = pick(Enum.map(copies, & &1.name), "name")
+    {parent, c2} = pick(Enum.map(copies, & &1.parent), "parent")
+    {attributes, c3} = merge_maps(Enum.map(copies, & &1.attributes))
+    layers = copies |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+
+    {%{first | name: name, parent: parent, layers: layers, attributes: attributes},
+     c1 ++ c2 ++ c3}
+  end
+
+  defp pick(values, what) do
+    case Enum.uniq(values) do
+      [one] -> {one, []}
+      many -> {Enum.min(many), [what]}
+    end
+  end
+
+  # Merges attribute maps key by key; returns the names of the keys whose
+  # values disagree.
+  defp merge_maps(maps) do
+    maps
+    |> Enum.flat_map(&Map.to_list/1)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map_reduce([], fn {key, values}, conflicts ->
+      {value, c} = merge_value(key, Enum.uniq(values))
+      {{key, value}, conflicts ++ c}
+    end)
+    |> then(fn {pairs, conflicts} -> {Map.new(pairs), Enum.sort(conflicts)} end)
+  end
+
+  defp merge_value(_key, [one]), do: {one, []}
+  defp merge_value("embedded_code", lists), do: {embedded_code(Enum.concat(lists)), []}
+  defp merge_value("diagnostics", lists), do: {diagnostics(Enum.concat(lists)), []}
+  defp merge_value("outcomes", lists), do: {outcomes(Enum.concat(lists)), []}
+
+  defp merge_value(key, values) do
+    if Enum.all?(values, &is_map/1) do
+      {merged, conflicts} = merge_maps(values)
+      {merged, Enum.map(conflicts, &"#{key}.#{&1}")}
+    else
+      {Enum.min(values), [key]}
+    end
+  end
+
+  defp enrichment(existing, element) do
+    layers = element.layers -- existing.layers
+    new = Map.drop(element.attributes, Map.keys(existing.attributes))
+
+    conflicts =
+      for {k, v} <- element.attributes,
+          Map.has_key?(existing.attributes, k),
+          existing.attributes[k] != v,
+          do: k
+
+    enrichment =
+      if layers == [] and new == %{},
+        do: nil,
+        else: Enrichment.new(element.id, layers: layers, attributes: new)
+
+    {enrichment, conflict_warnings(element.id, Enum.sort(conflicts))}
+  end
+
+  defp conflict_warnings(_what, []), do: []
+
+  defp conflict_warnings(what, conflicts) do
+    [
+      Diagnostic.warning(
+        :conflicting_ui_element,
+        "Analyzers disagree about #{Enum.join(conflicts, ", ")}; the smallest value is kept",
+        %{"element" => what}
+      )
+    ]
+  end
+
+  ## Helpers
+
+  defp sort_lists(attributes) do
+    attributes
+    |> update_present("embedded_code", &embedded_code/1)
+    |> update_present("diagnostics", &diagnostics/1)
+  end
+
+  defp update_present(map, key, fun) do
+    case map do
+      %{^key => []} -> Map.delete(map, key)
+      %{^key => list} -> Map.put(map, key, fun.(list))
+      _ -> map
+    end
+  end
+
+  defp put_if(map, true, key, value), do: Map.put(map, key, value)
+  defp put_if(map, _, _key, _value), do: map
+
+  defp id(%Element{id: id}), do: id
+  defp id(id) when is_binary(id), do: id
+
+  defp check_word!(word, what) do
+    unless is_binary(word) and Regex.match?(@word, word),
+      do: raise(ArgumentError, "#{what} must match ^[a-z][a-z0-9_]*$, got: #{inspect(word)}")
+
+    :ok
+  end
+end

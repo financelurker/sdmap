@@ -14,10 +14,16 @@ Status: version 0.1.0 of the behaviours, draft and unreleased.
 |---|---|---|
 | `SdmSdk.Connector` | Reads a source and delivers items for the snapshot | acquire |
 | `SdmSdk.Analyzer` | Turns snapshot items and earlier findings into elements and links | build |
+| `SdmSdk.Dialect` | A hook inside the analyzer of its base language (such as Thymeleaf or htmx in `html`): reads a parsed document and returns offers, addresses, bindings and diagnostics | build |
 | `SdmSdk.Output` | Renders the map into files | build |
 
-Analyzers and outputs are pure functions of their input: no file system,
-network, clock or environment, and byte-identical results for equal input.
+Helpers such as `SdmSdk.Ui` (screens, areas, UI elements, interactions
+and their links), `SdmSdk.Setup` and `SdmSdk.Grpc` build the parts that
+the specification defines with fixed keys, so that every plugin arrives at
+the same ids.
+
+Analyzers, dialects and outputs are pure functions of their input: no
+file system, network, clock or environment, and byte-identical results for equal input.
 See the module documentation of `SdmSdk` for details and versioning.
 
 ## License
