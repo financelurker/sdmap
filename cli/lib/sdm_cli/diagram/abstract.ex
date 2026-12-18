@@ -47,7 +47,8 @@ defmodule SdmCli.Diagram.Abstract do
   """
   @spec mermaid(Element.t(), Element.t(), [step()], non_neg_integer()) :: String.t()
   def mermaid(start, shown, steps, total) do
-    tree = tree(steps, 1)
+    # Steps that intercept are not drawn yet.
+    tree = steps |> tree(1) |> drop_intercepts()
     state = %{lifelines: [], ids: %{}}
     {caller, state} = lifeline(state, :caller, "Caller")
 
@@ -88,6 +89,10 @@ defmodule SdmCli.Diagram.Abstract do
       end
     )
     |> Enum.map(fn [step | below] -> {step, tree(below, depth + 1)} end)
+  end
+
+  defp drop_intercepts(nodes) do
+    for {step, below} <- nodes, step.link.type != "intercepts", do: {step, drop_intercepts(below)}
   end
 
   ## Uses of a bean
