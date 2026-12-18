@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A table that a query reaches only through joins of associations is
+  shown as a join of its root's table in the effects of an activity
+  step, where that table is shown too: one effect such as "PRODUCT"
+  with "sql · +16 joins" instead of one per table. Zooming in shows the
+  root table's data model as before. A table that is not joined from a
+  table shown, or that the query also names, stays an effect of its own.
 - The "Read by" list of a table says for each read how it reaches the
   table: "direct", "via Product.availabilities.prices" (the joins), or
   both, from the link attributes `via` and `named`.

@@ -395,6 +395,17 @@ defmodule SdmWebmap.BrowserFixturesTest do
         }
       )
 
+    # It also joins the owners' visits, which counts as a join of the
+    # owners rather than an effect of its own.
+    visits =
+      Element.new("dataset", "app", "sql - visits",
+        name: "visits",
+        parent: artifact.id,
+        attributes: %{
+          "contract" => SdmSpec.Contract.attribute("data", "sql", nil, "visits")
+        }
+      )
+
     targets = import_targets(helper, ops, accessors ++ owner_accessors, owner_methods)
 
     links =
@@ -415,12 +426,16 @@ defmodule SdmWebmap.BrowserFixturesTest do
         [
           Link.new("publishes", audit_send.id, topic.id),
           Link.new("exposes", handler.id, endpoint.id),
-          Link.new("reads", Enum.at(owner_methods, 1).id, table.id)
+          Link.new("reads", Enum.at(owner_methods, 1).id, table.id),
+          Link.new("reads", Enum.at(owner_methods, 1).id, visits.id, %{
+            "via" => [%{"entity" => owner.key, "path" => "visits"}]
+          }),
+          Link.new("maps", owner.id, table.id)
         ] ++
         for({b, c} <- beans_of ++ notifier_beans, do: Link.new("represents", b.id, c.id))
 
     elements =
-      [artifact, package, endpoint, table, topic, import, helper, lambda, handler] ++
+      [artifact, package, endpoint, table, visits, topic, import, helper, lambda, handler] ++
         [clinic, owners, pets, settings, owner, controller, audit_class, audit_log, audit_send] ++
         Enum.map(beans_of, &elem(&1, 0)) ++
         [notifier, auditor, listener, mail, log, notify, audit, mail_notify, log_notify] ++

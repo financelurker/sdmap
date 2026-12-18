@@ -1780,7 +1780,12 @@
     return { ins: ins, outs: outs };
   }
 
-  function effectTech(e) { return (e[1] || "") + (e[4] ? (e[1] ? " · " : "") + "deeper" : ""); }
+  // The technology of an effect, then how many tables it joins and
+  // whether it is deeper in the flow: "sql · +16 joins · deeper".
+  function effectTech(e) {
+    var joins = e[7] ? "+" + e[7] + (e[7] === 1 ? " join" : " joins") : null;
+    return [e[1], joins, e[4] ? "deeper" : null].filter(function (t) { return t; }).join(" · ");
+  }
 
   // The size of what stands beside a node. A message, table or call whose
   // structure the map knows has a body for it below its name (see

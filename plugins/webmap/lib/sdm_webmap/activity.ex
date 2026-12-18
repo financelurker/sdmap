@@ -108,7 +108,11 @@ defmodule SdmWebmap.Activity do
       `[name, technology, shape, direction, deep]` each (see `effect()`),
       with the key of the message's structure as a sixth field if the map
       knows it (see `SdmWebmap.Uml.structure_json/4`), `deep` 1 for those further in, the direct ones first, then each
-      sorted; at most six, then the number of all if there are more
+      sorted; at most six, then the number of all if there are more. A
+      table that a query only joins counts as a join of the effect of its
+      root's table where that is among them: that effect has the number of
+      tables it joins as an eighth field (after the element's number, or
+      `nil`)
     * `edges`: `[from, to, guard]`, sorted
     * `regions`: `[nodes, handler, exception]`: the protected nodes, the
       node where the handler starts and the simple names of the exceptions
@@ -163,13 +167,24 @@ defmodule SdmWebmap.Activity do
            String.t() | nil}
 
   @typedoc """
+  A table that a query reaches only through joins (a `reads` link with
+  `via` and without `named`): its effect and the tables of the root
+  entities of the joins, sorted.
+  """
+  @type joined :: {:joined, effect(), [String.t()]}
+
+  @typedoc """
   The effects of the methods (see `effects/3`): all effects, sorted, as
   a tuple, and for each method with any, its direct ones and all it
-  reaches as bit sets over that tuple.
+  reaches as bit sets over that tuple. `joined` is the bit set of the
+  joined tables (see `t:joined/0`), `roots` the bits of the effects of
+  each one's root tables, in order.
   """
   @type effects :: %{
           all: tuple(),
-          by_method: %{String.t() => {non_neg_integer(), pos_integer()}}
+          by_method: %{String.t() => {non_neg_integer(), pos_integer()}},
+          joined: non_neg_integer(),
+          roots: %{non_neg_integer() => [pos_integer()]}
         }
 
   # How deep the helpers of a bean are followed for what an internal step
@@ -293,6 +308,11 @@ defmodule SdmWebmap.Activity do
   direct ones (`all`); each sorted. Contracts that the output does not
   show are named "…". Methods without any are left out.
 
+  A table that a query reaches only through joins of associations is a
+  joined effect (see `t:joined/0`): where the effect of its root's table
+  is shown too, the page shows it as one of that effect's joins
+  (`effects_json/2`).
+
   The calls form a graph that may have cycles: the effects are those of
   its strongly connected components, each computed once, in the order
   in which Tarjan's algorithm finds them, so that a component comes after
@@ -307,15 +327,16 @@ defmodule SdmWebmap.Activity do
 
     callbacks = SdmUml.Aspects.callbacks(by_id, links)
     runs = runs_for(callbacks)
+    entity_tables = entity_tables(links, by_id)
 
     found =
       for l <- links,
           leaves?(l, by_id),
-          e <- [effect(l, by_id, served) | messages(l, carried)],
+          e <- [joined(l, effect(l, by_id, served), entity_tables) | messages(l, carried)],
           from <- accessing(l, runs),
           do: {from, e}
 
-    all = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
+    all = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort_by(&effect_order/1)
     bit = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, 1 <<< i} end)
 
     direct =
@@ -349,10 +370,60 @@ defmodule SdmWebmap.Activity do
         Closure.closure(succ, direct)
       end
 
+    {joined, roots} = join_roots(all)
+
     %{
       all: List.to_tuple(all),
-      by_method: Map.new(reached, fn {id, mask} -> {id, {Map.get(direct, id, 0), mask}} end)
+      by_method: Map.new(reached, fn {id, mask} -> {id, {Map.get(direct, id, 0), mask}} end),
+      joined: joined,
+      roots: roots
     }
+  end
+
+  # Effects in the order of their names, a joined table after the same
+  # table read directly.
+  defp effect_order({:joined, effect, roots}), do: {effect, 1, roots}
+  defp effect_order(effect), do: {effect, 0, []}
+
+  # The tables that each entity class `maps` to, by the class's key.
+  defp entity_tables(links, by_id) do
+    for %{type: "maps", from: from, to: to} <- links,
+        %SdmSdk.Element{key: key} <- [by_id[from]],
+        Map.has_key?(by_id, to),
+        reduce: %{} do
+      acc -> Map.update(acc, key, [to], &[to | &1])
+    end
+  end
+
+  # A read of a table that only joins reach, as a joined effect with the
+  # tables of the joins' root entities; any other effect as it is.
+  defp joined(%{type: "reads", attributes: %{"via" => [_ | _] = via} = attrs}, effect, tables)
+       when not is_map_key(attrs, "named") do
+    roots =
+      via
+      |> Enum.flat_map(&Map.get(tables, &1["entity"], []))
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    if roots == [], do: effect, else: {:joined, effect, roots}
+  end
+
+  defp joined(_link, effect, _tables), do: effect
+
+  # The bit set of the joined effects among `all`, and for each one's
+  # index the bits of the effects of its root tables, in order.
+  defp join_roots(all) do
+    indexed = Enum.with_index(all)
+
+    tables =
+      for {{_, _, "table", _, _, id}, i} <- indexed, reduce: %{} do
+        acc -> Map.update(acc, id, [1 <<< i], &(&1 ++ [1 <<< i]))
+      end
+
+    for {{:joined, _effect, roots}, i} <- indexed, reduce: {0, %{}} do
+      {mask, acc} ->
+        {mask ||| 1 <<< i, Map.put(acc, i, Enum.flat_map(roots, &Map.get(tables, &1, [])))}
+    end
   end
 
   # A method that accesses data through the life of entity objects runs
@@ -580,27 +651,61 @@ defmodule SdmWebmap.Activity do
 
   # Effects as JSON: `[name, technology, shape, direction, deep]` each,
   # the direct ones first (`deep` 0), then the others (`deep` 1); at most
-  # @max_effects, then the number of all of them if there are more.
+  # @max_effects, then the number of all of them if there are more. A
+  # joined table whose root's table is among them is one of its joins.
   defp effects_json({0, 0}, _env), do: []
 
   defp effects_json({direct, all}, env) do
     table = env.effects.all
-    numbers = env.numbers
-    own = lowest(direct, @max_effects, table, 0, numbers)
-    more = lowest(all &&& bnot(direct), @max_effects - length(own), table, 1, numbers)
+    {hidden, joins} = fold_joins(all, env.effects)
+    ctx = {table, env.numbers, joins}
+    own = lowest(direct &&& bnot(hidden), @max_effects, 0, ctx)
+    more = lowest(all &&& bnot(direct ||| hidden), @max_effects - length(own), 1, ctx)
     items = own ++ more
-    n = count(all)
+    n = count(all &&& bnot(hidden))
     if n > length(items), do: items ++ [n], else: items
   end
 
-  # The effects of the `n` lowest bits of a bit set, as JSON.
-  defp lowest(0, _n, _all, _deep, _numbers), do: []
-  defp lowest(_set, 0, _all, _deep, _numbers), do: []
+  # The joined effects of a bit set that join a root table of the set (to
+  # the first such root), and for each root's index the number of tables
+  # it joins.
+  defp fold_joins(set, effects) do
+    joined = set &&& Map.get(effects, :joined, 0)
 
-  defp lowest(set, n, all, deep, numbers) do
+    {hidden, by_root} =
+      for i <- bit_indexes(joined, 0),
+          root = Enum.find(effects.roots[i], &((set &&& &1) != 0)),
+          root != nil,
+          reduce: {0, %{}} do
+        {hidden, acc} ->
+          {:joined, {_, _, _, _, _, id}, _} = elem(effects.all, i)
+          r = bit_index(root, 0)
+          {hidden ||| 1 <<< i, Map.update(acc, r, MapSet.new([id]), &MapSet.put(&1, id))}
+      end
+
+    {hidden, Map.new(by_root, fn {r, ids} -> {r, MapSet.size(ids)} end)}
+  end
+
+  defp bit_indexes(0, _i), do: []
+
+  defp bit_indexes(set, i) do
+    low = set &&& -set
+    at = bit_index(low, i)
+    [at | bit_indexes(bxor(set, low) >>> (at - i + 1), at + 1)]
+  end
+
+  # The effects of the `n` lowest bits of a bit set, as JSON.
+  defp lowest(0, _n, _deep, _ctx), do: []
+  defp lowest(_set, 0, _deep, _ctx), do: []
+
+  defp lowest(set, n, deep, {all, numbers, joins} = ctx) do
     low = set &&& -set
     i = bit_index(low, 0)
-    [effect_json(elem(all, i), deep, numbers) | lowest(bxor(set, low), n - 1, all, deep, numbers)]
+
+    [
+      effect_json(elem(all, i), deep, numbers, Map.get(joins, i, 0))
+      | lowest(bxor(set, low), n - 1, deep, ctx)
+    ]
   end
 
   defp bit_index(1, i), do: i
@@ -616,14 +721,22 @@ defmodule SdmWebmap.Activity do
 
   # `[name, technology, shape, direction, deep]`, then the key of the
   # message's structure (or `nil`) and the element's number, if the
-  # output shows the element.
-  defp effect_json({name, tech, shape, dir, data, id}, deep, numbers) do
+  # output shows the element, then the number of tables it joins, if any.
+  defp effect_json(effect, deep, numbers, joins \\ 0)
+
+  defp effect_json({:joined, effect, _roots}, deep, numbers, joins),
+    do: effect_json(effect, deep, numbers, joins)
+
+  defp effect_json({name, tech, shape, dir, data, id}, deep, numbers, 0) do
     case {data, id && numbers[id]} do
       {nil, nil} -> [name, tech, shape, dir, deep]
       {data, nil} -> [name, tech, shape, dir, deep, data]
       {data, n} -> [name, tech, shape, dir, deep, data, n]
     end
   end
+
+  defp effect_json({name, tech, shape, dir, data, id}, deep, numbers, joins),
+    do: [name, tech, shape, dir, deep, data, id && numbers[id], joins]
 
   @doc """
   The key of a method's activity in the file of its bean: its element
