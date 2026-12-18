@@ -2203,7 +2203,8 @@ test.describe("shop data model", () => {
   // The members of the data models shown: zoomed in, the product's.
   const members = "#uml g.table-model text.struct-member";
   const member = (page, text) => page.locator(members).filter({ hasText: new RegExp("^" + text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "$") }).first();
-  const chained = (page) => texts(page, members + ".chained");
+  // The members highlighted, sorted, once the redraw after a click is done.
+  const chained = async (page) => (await texts(page, members + ".chained")).sort();
 
   // Zooms into the product table, in the card of the database, until its
   // data model shows.
@@ -2236,21 +2237,21 @@ test.describe("shop data model", () => {
   test("highlights a column, the field that maps to it and what is derived from it", async ({ page }) => {
     const errors = await openProduct(page);
     await clickMember(page, "price_amount: BigDecimal");
-    expect((await chained(page)).sort()).toEqual(["-amount: BigDecimal", "/priceAmount: BigDecimal", "price_amount: BigDecimal"]);
+    await expect.poll(() => chained(page)).toEqual(["-amount: BigDecimal", "/priceAmount: BigDecimal", "price_amount: BigDecimal"]);
     await expect(page.locator("#uml g.table-model rect.struct-chain")).toHaveCount(3);
     expect((await page.evaluate(() => SDM_UML.chain())).length).toBe(3);
     await shot(page, "shop", "data-model-chain");
     // A computed property highlights every field it is computed from, and
     // what stands for them, but not what the fields have in common.
     await clickMember(page, "/label: String");
+    await expect.poll(() => chained(page)).toEqual(expect.arrayContaining(["/label: String", "name: String", "-name: String", "currency: String", "-currency: String"]));
     const label = await chained(page);
-    expect(label).toEqual(expect.arrayContaining(["/label: String", "name: String", "-name: String", "currency: String", "-currency: String"]));
     expect(label).not.toContain("price_amount: BigDecimal");
     await expectClean(page, "the product's data model");
     // A click elsewhere ends the highlight.
     await page.mouse.click(5, 300);
     await settle(page);
-    expect(await chained(page)).toEqual([]);
+    await expect.poll(() => chained(page)).toEqual([]);
     expect(await page.evaluate(() => SDM_UML.chain())).toBe(null);
     expect(errors).toEqual([]);
   });
