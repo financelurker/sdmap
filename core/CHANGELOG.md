@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   errors with JSON Pointers), and every analyzer gets the dialects of the
   run, sorted by type, in `SdmSdk.Analyzer.Input.dialects`. The map
   cache's key includes them.
+- Cross-cutting behaviour in the queries, as the specification's chain
+  rule 7 says (`SdmCore.Query.Aspects`, through
+  `SdmSdk.Aspect.Index.resolve/2`): `chain` (also with abstractions)
+  passes the code that intercepts a method or a contract, from the
+  outside in, and no proxy within one class; `impact` counts the effects
+  of that code and finds its triggers through the places it intercepts;
+  `path` leads through it. New `SdmCore.Query.aspects/4`: what intercepts
+  an element and where code intercepts. The query index holds where each
+  piece of code intercepts (rows `places`); the store format is 3, so
+  older stores are rebuilt.
 - `SdmCore.Query.complete/3`: the names and keys of the elements that
   start with a word, ignoring case, each once and sorted, cut to a limit,
   with the longest prefix that all of them share; the same with an index

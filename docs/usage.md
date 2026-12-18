@@ -165,6 +165,7 @@ sdm query links "GET /owners/{id}" --direction in --depth 2
 sdm query similar Owner
 sdm query impact "POST /orders"
 sdm query path "POST /orders" "kafka orders.placed"
+sdm query aspects class:org.example.OrderService
 ```
 
 `entries` lists what the map exposes: HTTP endpoints, channels, jobs. The
@@ -185,6 +186,15 @@ trigger and an effect from `impact`: the effects on the way, the decisions
 that must hold, and the branches that leave the way. On a terminal, both
 are colored. Neither changes the map or the cache: they read the calls and
 the control flow that the map already holds.
+
+Cross-cutting behaviour, such as a servlet filter, a transaction or an
+aspect, runs where a method is called without a call in the code.
+`chain`, `impact` and `path` pass it as the specification's chain rule
+says: before a method or a contract, the code that intercepts it runs,
+from the outside in (by stage, then order). A call within one class does
+not pass a proxy. `aspects ELEMENT` lists what intercepts a method,
+contract or class, with stage, phase and pattern, and, for an advice
+method or a framework interceptor, where it runs.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it

@@ -159,7 +159,8 @@ defmodule SdmCore.Query.Impact do
   # themselves, or else those a `matches` link joins to it.
   defp receiving(entry, ids, access) do
     {sure, possible} =
-      for {_link, method, possible} <- access.receivers.(entry),
+      for {link, method, possible} <- access.receivers.(entry),
+          link.type != "intercepts",
           MapSet.member?(ids, method.id) do
         {method, possible}
       end

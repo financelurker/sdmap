@@ -84,7 +84,7 @@ defmodule SdmCli.Query do
   alias SdmSpec.CanonicalJson
 
   @format "sdm-query/1"
-  @commands ~w(find show links entries chain impact path views similar family complete)
+  @commands ~w(find show links entries chain impact path aspects views similar family complete)
   @max_limit 1000
   @max_depth 5
   @max_chain_depth 20
@@ -169,7 +169,7 @@ defmodule SdmCli.Query do
   defp default_depth(c) when c in @deep, do: @chain_depth
   defp default_depth(_command), do: 1
 
-  @with_element ["find", "show", "links", "chain", "impact", "similar", "family"]
+  @with_element ["find", "show", "links", "chain", "impact", "aspects", "similar", "family"]
 
   defp command([c, arg]) when c in @with_element, do: {:ok, c, arg}
   defp command(["path", from, to]), do: {:ok, "path", [from, to]}
@@ -194,6 +194,7 @@ defmodule SdmCli.Query do
     "chain" => [:type, :direction, :technology, :exported, :color],
     "impact" => [:type, :direction, :depth, :technology, :exported],
     "path" => [:type, :direction, :technology, :exported],
+    "aspects" => [:type, :direction, :depth, :technology, :exported, :color],
     "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view, :color],
     "similar" => [:type, :direction, :depth, :technology, :exported, :view, :color],
     "family" => [:type, :direction, :depth, :technology, :exported, :view, :color],
@@ -429,6 +430,16 @@ defmodule SdmCli.Query do
     end
   end
 
+  # Cross-cutting behaviour comes from the whole map too: what intercepts
+  # a place may be linked to a package or a component the view leaves out.
+  defp respond(%{command: "aspects"} = q, found) do
+    whole = found.whole
+
+    with {:ok, result} <- Query.aspects(whole.elements, whole.links, q.arg, limit: q.limit) do
+      {:ok, [result], 1}
+    end
+  end
+
   defp respond(%{command: "path", arg: [from, to]} = q, found) do
     whole = found.whole
 
@@ -628,7 +639,7 @@ defmodule SdmCli.Query do
     Map.merge(base, query_extra(q))
   end
 
-  defp depth_json(%{command: "impact"}), do: %{}
+  defp depth_json(%{command: c}) when c in ["impact", "aspects"], do: %{}
   defp depth_json(q), do: %{"depth" => q.depth}
 
   defp query_extra(%{command: "complete"} = q), do: %{"word" => q.arg, "limit" => q.limit}
@@ -649,7 +660,7 @@ defmodule SdmCli.Query do
           "limit" => q.limit
         }
 
-      command when command in ["chain", "impact"] ->
+      command when command in ["chain", "impact", "aspects"] ->
         Map.merge(%{"element" => q.arg, "limit" => q.limit}, depth_json(q))
 
       "path" ->
@@ -710,6 +721,23 @@ defmodule SdmCli.Query do
 
   defp result_json("impact", r), do: ImpactOutput.impact_json(r, r.limit)
   defp result_json("path", r), do: ImpactOutput.path_json_result(r, r.limit)
+
+  defp result_json("aspects", r) do
+    %{
+      "element" => summary(r.element),
+      "interceptors" =>
+        Enum.map(r.interceptors.items, fn i ->
+          %{
+            "place" => summary(i.place),
+            "link" => Link.to_json(i.link),
+            "code" => i.code && summary(i.code)
+          }
+        end),
+      "interceptors_total" => r.interceptors.total,
+      "places" => Enum.map(r.places.items, &summary/1),
+      "places_total" => r.places.total
+    }
+  end
 
   defp result_json("views", view),
     do: %{"name" => view.name, "layers" => view.layers, "abstractions" => view.abstractions}
@@ -824,6 +852,7 @@ defmodule SdmCli.Query do
   defp result_text("chain", step) do
     note =
       if(step.dispatch, do: ["(by dispatch)"], else: []) ++
+        intercept_note(step.link) ++
         cond do
           step.seen -> ["(shown above)"]
           step.ends -> ["(ends the chain)"]
@@ -838,6 +867,29 @@ defmodule SdmCli.Query do
   end
 
   defp result_text("impact", r), do: ImpactOutput.impact_text(r, r.label, r.limit, r.color)
+
+  # What intercepts, one line per place and interceptor, from the outside
+  # in; then where the element intercepts, one line each.
+  defp result_text("aspects", r) do
+    intercepted =
+      for i <- r.interceptors.items do
+        code = if i.code, do: element_line(i.code), else: short(i.link.from)
+
+        Enum.join(
+          ["intercepted", text(i.place.key), code] ++ intercept_note(i.link) ++ settings(i.link),
+          "\t"
+        )
+      end
+
+    places = for p <- r.places.items, do: "intercepts\t" <> element_line(p)
+
+    lines =
+      intercepted ++
+        more(r.interceptors, "interceptors") ++ places ++ more(r.places, "places")
+
+    if lines == [], do: "no cross-cutting behaviour", else: Enum.join(lines, "\n")
+  end
+
   defp result_text("path", r), do: ImpactOutput.path_text(r, r.label, r.limit, r.color)
 
   defp result_text("views", view) do
@@ -928,6 +980,34 @@ defmodule SdmCli.Query do
   defp names(names), do: Enum.join(names, ", ")
 
   defp element_line(e), do: Enum.join([e.type, text(e.key), text(e.name), short(e.id)], "\t")
+
+  # How an intercepts link runs: its stage and phase, and whether the
+  # analyzer could not tell for sure.
+  defp intercept_note(%Link{type: "intercepts", attributes: a} = link) do
+    phase = a["phase"] || "around"
+    only = if phase == "after_throwing", do: ", only on failure", else: ""
+    sure = if a["heuristic"], do: ", heuristic", else: ""
+    ["(#{SdmSdk.Aspect.Index.stage(link)}, #{phase}#{only}#{sure})"]
+  end
+
+  defp intercept_note(_link), do: []
+
+  # The mechanism, binding, pattern and order of an intercepts link.
+  defp settings(%Link{attributes: a}) do
+    for {k, v} <- [
+          {"mechanism", a["mechanism"]},
+          {"binding", a["binding"]},
+          {"pattern", a["pattern"]},
+          {"order", a["order"]}
+        ],
+        v != nil,
+        do: "#{k} #{text(to_string(v))}"
+  end
+
+  defp more(%{items: items, total: total}, what) when total > length(items),
+    do: ["… #{total - length(items)} more #{what}"]
+
+  defp more(_page, _what), do: []
 
   defp short(id), do: binary_part(id, 0, 12)
 

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the interactions they offer and the requests they send. The
   configuration's `dialects` member gives dialects options or excludes
   one.
+- `sdm query aspects ELEMENT`: what intercepts a method, contract or
+  class, from the outside in with stage, phase and pattern, and where code
+  that intercepts runs. `sdm query chain` shows the code that intercepts a
+  place as `intercepts` steps with stage and phase.
 - Bash completion of elements: after `query show`, `links`, `chain`,
   `impact`, `similar`, `family` and `path`, and after `diagram sequence`
   and `structure`, a Tab completes the names and keys of the map that
