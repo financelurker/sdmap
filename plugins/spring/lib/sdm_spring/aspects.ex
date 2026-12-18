@@ -786,7 +786,8 @@ defmodule SdmSpring.Aspects do
     [
       phase: phase,
       mechanism: if(setup.proxy == :woven, do: "weaving", else: "proxy"),
-      binding: "annotation"
+      binding: "annotation",
+      stage: "invocation"
     ] ++
       if(setup.order, do: [order: setup.order], else: []) ++
       if(setup.heuristic, do: [heuristic: true], else: []) ++

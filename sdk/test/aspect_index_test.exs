@@ -55,6 +55,7 @@ defmodule SdmSdk.Aspect.IndexTest do
       pkg: pkg,
       order: order,
       operation: operation,
+      aspect_class: aspect.id,
       m: methods
     }
   end
@@ -184,6 +185,88 @@ defmodule SdmSdk.Aspect.IndexTest do
 
     assert Index.interceptors(index, f.m.place.id) ==
              Enum.sort_by([to_class, to_method], &Link.sort_key/1)
+  end
+
+  # An access over the elements and links in memory, as a reader on disk
+  # would give it.
+  defp access(by_id, links) do
+    %{
+      element: &by_id[&1],
+      intercepts_to: fn id -> for %Link{type: "intercepts", to: ^id} = l <- links, do: l end,
+      represented_by: fn id -> for %Link{type: "represents", to: ^id, from: f} <- links, do: f end
+    }
+  end
+
+  test "resolve/2 through an access answers as interceptors/2 does" do
+    f = stock(fixture())
+    proxied = %{"methods" => @proxied}
+
+    links =
+      [
+        link(f, f.pkg.id, binding: "pattern", scope: Map.put(@spring, "methods", @proxied)),
+        link(f, f.stock.id, scope: proxied),
+        link(f, f.order.id),
+        Aspect.intercepts(f.m.pay.id, f.m.place.id, phase: "before"),
+        Aspect.intercepts(f.m.time.id, f.operation.id, phase: "before", side: "in")
+      ] ++ f.represents
+
+    index = Index.new(f.by_id, links)
+    access = access(f.by_id, links)
+
+    for id <- Map.keys(f.by_id) do
+      assert Index.resolve(access, id) == Index.interceptors(index, id), id
+    end
+
+    assert Index.resolve(access, "missing") == []
+  end
+
+  test "interceptors run from the outside in: by stage, then order, then code" do
+    f = fixture()
+    to = f.m.place.id
+
+    filter =
+      Aspect.intercepts(f.m.time.id, to,
+        phase: "around",
+        mechanism: "pipeline",
+        stage: "transport"
+      )
+
+    handler =
+      Aspect.intercepts(f.m.pay.id, to,
+        phase: "after_throwing",
+        mechanism: "pipeline",
+        stage: "handling"
+      )
+
+    pipeline = Aspect.intercepts(f.m.round.id, to, phase: "before", mechanism: "pipeline")
+    late = Aspect.intercepts(f.m.audit.id, to, phase: "around", mechanism: "proxy")
+
+    early =
+      Aspect.intercepts(f.m.time.id <> "x", to, phase: "around", mechanism: "proxy", order: 5)
+
+    assert Index.stage(pipeline) == "dispatch"
+    assert Index.stage(late) == "invocation"
+
+    assert Index.outside_in([late, handler, early, pipeline, filter]) == [
+             filter,
+             pipeline,
+             early,
+             late,
+             handler
+           ]
+  end
+
+  test "a call within one class does not pass a proxy" do
+    f = fixture()
+    proxy = link(f, f.m.place.id)
+
+    pipeline =
+      Aspect.intercepts(f.m.time.id, f.m.place.id, phase: "before", mechanism: "pipeline")
+
+    refute Index.passes?(proxy, f.order.id, f.order.id)
+    assert Index.passes?(proxy, nil, f.order.id)
+    assert Index.passes?(proxy, f.aspect_class, f.order.id)
+    assert Index.passes?(pipeline, f.order.id, f.order.id)
   end
 
   test "the order of the links does not change the result" do

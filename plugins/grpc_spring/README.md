@@ -35,7 +35,7 @@ grpc-spring builds, with the configuration without a profile: the
 `channel` per client name, with its address as `target` and its
 `namespace`. It also holds an `interceptor` (with `side`) for each class
 or bean method annotated `@GrpcGlobalServerInterceptor` or
-`@GrpcGlobalClientInterceptor`, linked with `intercepts` (`global: true`)
+`@GrpcGlobalClientInterceptor`, linked with `intercepts` (`stage: transport`, `global: true`)
 to every service or client channel, and for each class that
 `@GrpcService(interceptors = …)` or `@GrpcClient(interceptors = …)` names,
 linked to that service or channel; `order` comes from `@Order`.

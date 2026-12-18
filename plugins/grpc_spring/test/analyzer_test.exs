@@ -284,10 +284,12 @@ defmodule SdmGrpcSpring.AnalyzerTest do
              "tracing" => "client"
            }
 
+    # Every gRPC interceptor runs at the transport stage.
     intercepts =
-      for l <- c.links,
-          l.type == "intercepts",
-          do: {short.(l.from), by_id[l.to].key, l.attributes}
+      for l <- c.links, l.type == "intercepts" do
+        assert l.attributes["stage"] == "transport"
+        {short.(l.from), by_id[l.to].key, Map.delete(l.attributes, "stage")}
+      end
 
     assert Enum.sort(intercepts) == [
              {"AuditInterceptor", "grpc org.sdm.dgrpc.GreeterService", %{}},

@@ -46,3 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   code sets up itself to `operation` contracts of the technology `grpc`.
   Each recorded stub call names its stub class (`grpc.requests[].stub`),
   so that framework analyzers can tell which channel the stub uses.
+
+### Changed
+
+- Interceptor `intercepts` links carry `stage: transport`.

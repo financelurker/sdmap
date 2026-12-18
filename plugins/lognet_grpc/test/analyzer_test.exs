@@ -273,10 +273,12 @@ defmodule SdmLognetGrpc.AnalyzerTest do
              }
            }
 
+    # Every gRPC interceptor runs at the transport stage.
     intercepts =
-      for l <- c.links,
-          l.type == "intercepts",
-          do: {by_id[l.from].name, by_id[l.to].key, l.attributes}
+      for l <- c.links, l.type == "intercepts" do
+        assert l.attributes["stage"] == "transport"
+        {by_id[l.from].name, by_id[l.to].key, Map.delete(l.attributes, "stage")}
+      end
 
     # InternalGreeter turns the global interceptors off.
     assert Enum.sort(intercepts) == [

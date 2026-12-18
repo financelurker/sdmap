@@ -184,13 +184,15 @@ defmodule SdmSdk.Grpc do
   An `intercepts` link from the interceptor's component (by framework and
   class) to a component of `artifact` with type `component` and key
   `to_key` (a service's, `service_key/1`, or a channel's), with
-  `global: true` if the interceptor applies to all of them, `order` if one
-  is known, and `heuristic: true` if it was found by a heuristic.
+  `stage: transport`, `global: true` if the interceptor applies to all of
+  them, `order` if one is known, and `heuristic: true` if it was found by
+  a heuristic.
   """
   @spec intercepts(Element.t(), String.t(), String.t(), String.t(), keyword()) :: Link.t()
   def intercepts(artifact, framework, class, to_key, opts \\ []) do
     attributes =
       for {k, v} <- [
+            {"stage", "transport"},
             {"global", Keyword.get(opts, :global) && true},
             {"order", opts[:order]},
             {"heuristic", Keyword.get(opts, :heuristic) && true}

@@ -484,6 +484,7 @@ defmodule SdmSpring.Aop do
       phase: advice.phase,
       mechanism: if(setup.proxy == :woven, do: "weaving", else: "proxy"),
       binding: "pattern",
+      stage: "invocation",
       pattern: advice.expression,
       order: order(advice.aspect),
       heuristic: opts[:heuristic] || setup.heuristic,

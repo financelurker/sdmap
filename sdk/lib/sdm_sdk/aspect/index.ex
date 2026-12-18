@@ -20,8 +20,11 @@ defmodule SdmSdk.Aspect.Index do
   package; with `methods`, to the methods that `counts?/2` keeps, such as
   those a proxy reaches.
 
-  The index holds no order of its own: `interceptors/2` gives links sorted
-  by `SdmSdk.Link.sort_key/1`, `places/2` ids sorted.
+  `resolve/2` answers the backward question through an `t:access/0`, for
+  readers that do not hold the whole map, the same as `interceptors/2`.
+
+  The index holds no order of its own: `interceptors/2` and `resolve/2`
+  give links from the outside in (`outside_in/1`), `places/2` ids sorted.
   """
 
   alias SdmSdk.{Element, Link}
@@ -94,12 +97,142 @@ defmodule SdmSdk.Aspect.Index do
   end
 
   @doc """
-  The `intercepts` links that apply to a method or a contract, sorted by
-  `SdmSdk.Link.sort_key/1`.
+  The `intercepts` links that apply to a method or a contract, from the
+  outside in (`outside_in/1`).
   """
   @spec interceptors(t(), String.t()) :: [Link.t()]
   def interceptors(%__MODULE__{} = index, id),
     do: Map.get(index.methods, id) || Map.get(index.contracts, id, [])
+
+  @typedoc """
+  How `resolve/2` reads a map, so that a reader that does not hold the
+  whole map in memory (such as an index on disk) gets the same answers:
+
+    * `element`: the element with an id, or `nil`;
+    * `intercepts_to`: the `intercepts` links that lead to an id;
+    * `represented_by`: the ids of the elements that `represents` an id.
+  """
+  @type access :: %{
+          element: (String.t() -> Element.t() | nil),
+          intercepts_to: (String.t() -> [Link.t()]),
+          represented_by: (String.t() -> [String.t()])
+        }
+
+  @doc """
+  The `intercepts` links that apply to a method or a contract, as
+  `interceptors/2` gives them, read through `access`: the links to the
+  element itself and, for a method, to every element it is within (its
+  ancestors, and what represents any of them, and their ancestors), that
+  stand for the method under their `scope`.
+  """
+  @spec resolve(access(), String.t()) :: [Link.t()]
+  def resolve(access, id) do
+    case access.element.(id) do
+      nil ->
+        []
+
+      %Element{type: type} when type in @contracts ->
+        id |> access.intercepts_to.() |> outside_in()
+
+      %Element{type: "method"} = method ->
+        [id]
+        |> above(access, %{})
+        |> Enum.flat_map(access.intercepts_to)
+        |> Enum.filter(&covers?(access, method, &1))
+        |> outside_in()
+
+      _ ->
+        []
+    end
+  end
+
+  # Every element a method is within: its ancestors, what represents any
+  # of them, and so on, with the method itself.
+  defp above([], _access, seen), do: seen |> Map.keys() |> Enum.sort()
+
+  defp above([id | rest], access, seen) do
+    if Map.has_key?(seen, id) do
+      above(rest, access, seen)
+    else
+      parent =
+        case access.element.(id) do
+          %Element{parent: p} when p != nil -> [p]
+          _ -> []
+        end
+
+      above(parent ++ access.represented_by.(id) ++ rest, access, Map.put(seen, id, true))
+    end
+  end
+
+  defp covers?(_access, _method, %Link{attributes: %{"side" => _}}), do: false
+
+  defp covers?(access, method, %Link{attributes: a}) do
+    case a["scope"] do
+      nil -> true
+      scope -> scope_holds?(access.element, access, method, scope)
+    end
+  end
+
+  defp scope_holds?(lookup, access, method, scope) when is_map(scope) do
+    represented_by = scope["represented_by"]
+    methods = scope["methods"]
+
+    (represented_by != nil or methods != nil) and
+      (represented_by == nil or
+         represented_via?(lookup, access.represented_by, method, represented_by)) and
+      (methods == nil or counts?(method, methods))
+  end
+
+  defp scope_holds?(_lookup, _access, _method, _scope), do: false
+
+  defp represented_via?(lookup, represented_by, %Element{parent: class}, wanted)
+       when class != nil and map_size(wanted) > 0,
+       do: class |> represented_by.() |> Enum.any?(&matches?(lookup.(&1), wanted))
+
+  defp represented_via?(_lookup, _represented_by, _method, _wanted), do: false
+
+  @stages %{"transport" => 0, "dispatch" => 1, "invocation" => 2, "handling" => 3}
+
+  @doc """
+  The stage of an `intercepts` link (see the specification): its `stage`,
+  or without one `dispatch` for `mechanism: pipeline` and `invocation`
+  otherwise.
+  """
+  @spec stage(Link.t()) :: String.t()
+  def stage(%Link{attributes: a}) do
+    cond do
+      Map.has_key?(@stages, a["stage"]) -> a["stage"]
+      a["mechanism"] == "pipeline" -> "dispatch"
+      true -> "invocation"
+    end
+  end
+
+  @doc """
+  `intercepts` links from the outside in, as they run round a place: by
+  stage (`stage/1`), then by `order` (links without one last), then by
+  the id of the code that runs, then by `SdmSdk.Link.sort_key/1`.
+  """
+  @spec outside_in([Link.t()]) :: [Link.t()]
+  def outside_in(links) do
+    links
+    |> Enum.uniq()
+    |> Enum.sort_by(fn l ->
+      order = l.attributes["order"]
+      {@stages[stage(l)], if(is_integer(order), do: {0, order}, else: {1, 0}), Link.sort_key(l)}
+    end)
+  end
+
+  @doc """
+  Whether a call passes an `intercepts` link: a call from code of the
+  class `caller_class` to a method of the class `callee_class`. A call
+  within one class does not pass a proxy (`mechanism: proxy`); `nil`
+  stands for an unknown class, such as a call from outside the map.
+  """
+  @spec passes?(Link.t(), String.t() | nil, String.t() | nil) :: boolean()
+  def passes?(%Link{attributes: %{"mechanism" => "proxy"}}, class, class) when class != nil,
+    do: false
+
+  def passes?(%Link{}, _caller_class, _callee_class), do: true
 
   ## Walking
 
@@ -189,6 +322,5 @@ defmodule SdmSdk.Aspect.Index do
 
   defp add(map, key, value), do: Map.update(map, key, [value], &[value | &1])
 
-  defp sort_links(map),
-    do: Map.new(map, fn {k, ls} -> {k, ls |> Enum.uniq() |> Enum.sort_by(&Link.sort_key/1)} end)
+  defp sort_links(map), do: Map.new(map, fn {k, ls} -> {k, outside_in(ls)} end)
 end

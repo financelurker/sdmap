@@ -830,8 +830,8 @@ A chain of interactions is followed like this:
    [intercepts](#cross-cutting-behaviour) that place: the `from` of each
    `intercepts` link to it or to an ancestor of it (for a contract, with
    the matching `side`; for a link with `scope`, only if the method is
-   within that scope). They run in the order of `order`, then of
-   element id; `before` and `around` before the place, the others after
+   within that scope). They run from the outside in: by `stage`, then by
+   `order`, then by element id; `before` and `around` before the place, the others after
    it, `after_throwing` only if it fails. Their code is followed like any
    other. With `mechanism: proxy`, this holds only for a call from another
    class.
@@ -861,9 +861,21 @@ Further attributes of the link:
 - `pattern`: with `binding: pattern`, the pattern as written, such as a
   pointcut expression or a path pattern. Secret detection runs on it; a
   pattern it flags is left out.
-- `order`: the place among the interceptors of the same place, where the
-  code or configuration fixes it (lower first). It is never derived from
-  the order in which an analyzer found them.
+- `stage`: where in the course of a request or call it runs, from the
+  outside in: `transport` (at the request itself, before a framework
+  dispatches it, such as a servlet filter, a security filter chain or a
+  gRPC server interceptor), `dispatch` (in the dispatcher, before and
+  after the handler, such as a Spring `HandlerInterceptor`), `invocation`
+  (at the call of the method, through a proxy or weaving, such as a
+  transaction or an aspect) and `handling` (in the dispatcher, after an
+  error or a result of the handler, such as an exception handler; shown
+  innermost, next to the place it handles). Without `stage`, a link with
+  `mechanism: pipeline` is at `dispatch`, any other at `invocation`.
+  Readers put interceptors of an earlier stage outside those of a later
+  one.
+- `order`: the place among the interceptors of the same place and stage,
+  where the code or configuration fixes it (lower first). It is never
+  derived from the order in which an analyzer found them.
 - `global: true`: as `binding: global`; kept for maps that use it alone.
 - `heuristic: true`: the analyzer cannot tell statically whether it runs,
   such as for a pointcut that depends on the values passed.

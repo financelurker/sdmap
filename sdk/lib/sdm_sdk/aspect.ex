@@ -22,6 +22,7 @@ defmodule SdmSdk.Aspect do
   @mechanisms ~w(proxy weaving pipeline callback)
   @bindings ~w(annotation registration pattern global)
   @sides ~w(in out)
+  @stages ~w(transport dispatch invocation handling)
 
   @typedoc """
   An interceptor that a framework provides, as an analyzer found it:
@@ -50,6 +51,7 @@ defmodule SdmSdk.Aspect do
           | {:mechanism, String.t()}
           | {:binding, String.t()}
           | {:side, String.t()}
+          | {:stage, String.t()}
           | {:event, String.t()}
           | {:pattern, String.t()}
           | {:order, integer()}
@@ -147,6 +149,7 @@ defmodule SdmSdk.Aspect do
     check!(:mechanism, opts[:mechanism], @mechanisms)
     check!(:binding, opts[:binding], @bindings)
     check!(:side, opts[:side], @sides)
+    check!(:stage, opts[:stage], @stages)
 
     if opts[:event] && opts[:mechanism] != "callback",
       do: raise(ArgumentError, "an event needs mechanism callback")
@@ -157,6 +160,7 @@ defmodule SdmSdk.Aspect do
             {"mechanism", opts[:mechanism]},
             {"binding", opts[:binding]},
             {"side", opts[:side]},
+            {"stage", opts[:stage]},
             {"event", opts[:event]},
             {"pattern", opts[:pattern]},
             {"order", opts[:order]},
