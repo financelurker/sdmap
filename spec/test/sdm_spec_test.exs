@@ -233,6 +233,18 @@ defmodule SdmSpecTest do
       assert [_ | _] = errors.("derives", %{})
       assert [_ | _] = errors.("derives", %{"fields" => [%{"field" => "label"}]})
       assert [_ | _] = errors.("derives", %{"fields" => [Map.put(derived, "expression", "")]})
+
+      tags = %{"entity" => "x.Product", "path" => "tags"}
+      prices = %{"entity" => "x.Product", "path" => "availabilities.prices"}
+
+      assert errors.("reads", %{"via" => [prices, tags], "heuristic" => true}) == []
+
+      assert [{"/links/0/attributes/via", "must be sorted"}] =
+               errors.("reads", %{"via" => [tags, prices]})
+
+      assert [_ | _] = errors.("reads", %{"via" => []})
+      assert [_ | _] = errors.("reads", %{"via" => [%{"entity" => "x.Product"}]})
+      assert [_ | _] = errors.("reads", %{"via" => [%{tags | "path" => "a..b"}]})
     end
 
     test "check when a listens link runs" do

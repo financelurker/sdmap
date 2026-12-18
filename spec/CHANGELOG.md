@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The attribute `via` of `reads` links: how joins of associations reach
+  a table, as the root entity of the query and the path of fields from it
+  (`entity`, `path`), sorted; `SdmSpec.Rules` checks the order.
 - User interfaces as a contract between the application and a human
   (decision 0023): the concept and contract type `interaction` with the
   realization links `offers` (role `in`, from a `screen`, `area`,

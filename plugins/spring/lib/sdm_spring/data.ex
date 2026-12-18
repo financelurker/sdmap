@@ -217,7 +217,7 @@ defmodule SdmSpring.Data do
     found = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
     {code_access, unresolved, calls, projections} = split_found(found)
     dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
-    access = repo_access ++ code_access ++ dao_access
+    access = merge_access(repo_access ++ code_access ++ dao_access)
 
     new_operations =
       for {:requests, _method, routine, kind} <- access,
@@ -331,6 +331,13 @@ defmodule SdmSpring.Data do
     |> Map.new(fn {key, ids} -> {key, ids |> Enum.uniq() |> Enum.sort()} end)
   end
 
+  defp entity_name_of(java, key) do
+    case java.types[key] do
+      nil -> key |> String.split([".", "$"]) |> List.last()
+      class -> entity_name(class)
+    end
+  end
+
   defp entity_name(class) do
     explicit =
       for %{"type" => t, "values" => %{"name" => n}} <- Java.annotations(class),
@@ -401,6 +408,7 @@ defmodule SdmSpring.Data do
         do: %{
           class: class,
           entity: entity,
+          entity_name: entity_name_of(java, entity),
           store: store(java, data, entity),
           tables: Map.get(entity_tables, entity, []),
           methods: Java.methods(java, class),
@@ -509,18 +517,26 @@ defmodule SdmSpring.Data do
   defp query_access(ctx, repo, method, annotation, modifying?) do
     text = Java.string(annotation, "value") || ""
     native? = true in Java.values(annotation, "nativeQuery")
+    text = String.replace(text, "\#{#entityName}", repo.entity_name)
+    query_text_access(ctx, repo, method, text, native?, modifying?)
+  end
+
+  defp query_text_access(ctx, repo, method, text, native?, modifying?) do
     uses = SdmSql.uses(text)
-    reads = Enum.uniq(resolve(ctx, uses.reads, native?) ++ joined(ctx, text, native?))
+    reads = read_tables(ctx, uses, text, native?)
     writes = resolve(ctx, uses.writes, native?)
 
     # A query that names no known table uses the entity's tables.
     {reads, writes} =
       case {reads, writes} do
-        {[], []} -> if modifying?, do: {[], repo.tables}, else: {repo.tables, []}
-        found -> found
+        {[], []} ->
+          if modifying?, do: {[], repo.tables}, else: {Enum.map(repo.tables, &{&1, []}), []}
+
+        found ->
+          found
       end
 
-    for(t <- reads, do: {"reads", method, t, %{}}) ++
+    for(t <- reads, do: {"reads", method, elem(t, 0), via(%{}, elem(t, 1))}) ++
       for t <- writes, do: {"writes", method, t, %{}}
   end
 
@@ -542,11 +558,64 @@ defmodule SdmSpring.Data do
     ctx.entity_java
     |> SdmSpring.Joins.reached(ctx.keys, text)
     |> Enum.flat_map(fn
-      {:entity, key} -> Map.get(ctx.entities, key, [])
-      {:collection, key, field} -> Map.get(ctx.collections, {key, field}, [])
+      {:entity, key, via} ->
+        for t <- Map.get(ctx.entities, key, []), do: {t, via}
+
+      {:collection, key, field, via} ->
+        for t <- Map.get(ctx.collections, {key, field}, []), do: {t, via}
     end)
-    |> Enum.uniq()
   end
+
+  # The tables a query reads, each with how its joins reach it: `[]` for a
+  # table it names itself, else `{root class, path}` for each join.
+  defp read_tables(ctx, uses, text, native?) do
+    direct = for t <- resolve(ctx, uses.reads, native?), do: {t, nil}
+
+    (direct ++ joined(ctx, text, native?))
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {t, vias} ->
+      {t, vias |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort()}
+    end)
+    |> Enum.sort()
+  end
+
+  # The attribute `via` of a link: how joins reach the table.
+  defp via(attrs, []), do: attrs
+
+  defp via(attrs, vias),
+    do: Map.put(attrs, "via", for({root, path} <- vias, do: %{"entity" => root, "path" => path}))
+
+  # One access per kind, method and table, in the order found: the ways
+  # joins reach the table joined, heuristic only if each is.
+  defp merge_access(access) do
+    {order, groups} =
+      Enum.reduce(access, {[], %{}}, fn a, {order, groups} ->
+        key = access_key(a)
+
+        case groups do
+          %{^key => prev} -> {order, Map.put(groups, key, merge_attrs(prev, a))}
+          _ -> {[key | order], Map.put(groups, key, a)}
+        end
+      end)
+
+    order |> Enum.reverse() |> Enum.map(&groups[&1])
+  end
+
+  defp access_key({type, method, table, attrs}) when is_map(attrs), do: {type, method.id, table}
+  defp access_key(other), do: other
+
+  defp merge_attrs({type, method, table, a}, {_, _, _, b}) when is_map(a) do
+    vias =
+      Enum.uniq((a["via"] || []) ++ (b["via"] || [])) |> Enum.sort_by(&{&1["entity"], &1["path"]})
+
+    heuristic? = a["heuristic"] == true and b["heuristic"] == true
+    attrs = a |> Map.delete("via") |> Map.delete("heuristic")
+    attrs = if heuristic?, do: Map.put(attrs, "heuristic", true), else: attrs
+    attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
+    {type, method, table, attrs}
+  end
+
+  defp merge_attrs(first, _other), do: first
 
   defp derived_access(repo, method) do
     case kind(method_name(method)) do
@@ -755,12 +824,14 @@ defmodule SdmSpring.Data do
 
   defp jpa_use(ctx, element, {:query, text, native?}) do
     uses = SdmSql.uses(text)
-    reads = Enum.uniq(resolve(ctx, uses.reads, native?) ++ joined(ctx, text, native?))
+    h = %{"heuristic" => true}
 
     access =
-      for {type, tables} <- [{"reads", reads}, {"writes", resolve(ctx, uses.writes, native?)}],
-          table <- tables,
-          do: {type, element, table, %{"heuristic" => true}}
+      for(
+        {table, vias} <- read_tables(ctx, uses, text, native?),
+        do: {"reads", element, table, via(h, vias)}
+      ) ++
+        for table <- resolve(ctx, uses.writes, native?), do: {"writes", element, table, h}
 
     if native?, do: access, else: [{:projection, {:query, text}} | access]
   end

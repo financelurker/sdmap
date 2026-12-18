@@ -74,10 +74,28 @@ defmodule SdmSql.QueryTest do
     assert Query.select("") == nil
   end
 
+  test "sources of every select, sub-queries included" do
+    assert Query.sources(
+             "delete from Order o where o.id in (select i.order from Item i join fetch i.tags)"
+           ) ==
+             [
+               %{
+                 from: [%{name: ["Item"], alias: "i"}],
+                 joins: [%{path: ["i", "tags"], alias: nil}]
+               }
+             ]
+
+    assert [%{from: [%{name: ["Post"], alias: "p"}]}, %{from: [%{name: ["p", "comments"]}]}] =
+             Query.sources("select p, (select count(c) from p.comments c) from Post p")
+
+    assert Query.sources("") == []
+  end
+
   property "never raises on arbitrary input" do
     check all(bin <- one_of([binary(), string(:printable)])) do
       for text <- [bin, "SELECT " <> bin, "select new x(" <> bin, "SELECT a FROM " <> bin] do
         assert Query.select(text) == nil or is_map(Query.select(text))
+        assert is_list(Query.sources(text))
       end
     end
   end

@@ -1035,8 +1035,16 @@ defmodule SdmSpring.AnalyzerTest do
       # collection table.
       tagged = dao <> "tagged(Ljava/lang/String;)Ljava/util/List;"
 
-      assert for({^tagged, table, ^h} <- reads, do: table) |> Enum.sort() ==
-               ["product", "product_images", "product_tag", "tag"]
+      via = fn path ->
+        Map.put(h, "via", [%{"entity" => "org.sdm.shop.catalog.Product", "path" => path}])
+      end
+
+      assert for({^tagged, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() == [
+               {"product", h},
+               {"product_images", via.("images")},
+               {"product_tag", via.("tags")},
+               {"tag", via.("tags")}
+             ]
 
       legacy = "LegacyDao#"
 
