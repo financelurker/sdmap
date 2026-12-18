@@ -151,7 +151,8 @@ defmodule SdmSpring.Data do
     class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
     known = elements ++ tables
     named = named_queries(class_by_id)
-    projection_ctx = projection_context(java, class_by_id, links)
+    entity_java = with_all_classes(java, class_by_id)
+    projection_ctx = projection_context(entity_java, class_by_id, links)
     values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
     bases = RepositoryBase.bases(java, read)
 
@@ -169,6 +170,7 @@ defmodule SdmSpring.Data do
           operations: operations(known, ns),
           entities: entity_tables,
           keys: projection_ctx.entities,
+          entity_java: entity_java,
           collections: collection_tables(class_by_id, links, table_ids),
           values: values,
           bases: bases,
@@ -537,7 +539,7 @@ defmodule SdmSpring.Data do
   defp joined(_ctx, _text, true = _native?), do: []
 
   defp joined(ctx, text, false) do
-    ctx.java
+    ctx.entity_java
     |> SdmSpring.Joins.reached(ctx.keys, text)
     |> Enum.flat_map(fn
       {:entity, key} -> Map.get(ctx.entities, key, [])
@@ -795,6 +797,20 @@ defmodule SdmSpring.Data do
       nil -> [{:unresolved, element, type}]
       tables -> for table <- tables, do: {type, element, table, attrs}
     end
+  end
+
+  # The artifact's code with the classes of the whole map as types, by
+  # name (the artifact's own first, else the first by id): entities and
+  # their super classes may be in other artifacts, such as a module of
+  # entities that the artifact depends on but does not bundle.
+  defp with_all_classes(java, class_by_id) do
+    all =
+      class_by_id
+      |> Map.values()
+      |> Enum.sort_by(& &1.id, :desc)
+      |> Map.new(&{&1.key, &1})
+
+    %{java | types: Map.merge(all, java.types)}
   end
 
   # What `SdmSpring.Projections` needs: entity classes by entity and class

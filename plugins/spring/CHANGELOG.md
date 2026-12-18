@@ -111,7 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pass them; an unknown part is no table.
 - JPQL and HQL joins of associations (`join o.customer c`, `join fetch
   o.lines`) read the target entity's tables and the join or collection
-  table of the field (`SdmSpring.Joins`).
+  table of the field (`SdmSpring.Joins`). Joins and projections find
+  entity classes and their fields in any artifact of the map, such as a
+  module of entities that the artifact depends on.
 - A custom base class of Spring Data JPA repositories
   (`@EnableJpaRepositories(repositoryBaseClass = …)`, in the annotation's
   base packages, else its class's package): a call of one of its methods

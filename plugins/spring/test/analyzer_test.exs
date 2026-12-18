@@ -1050,6 +1050,27 @@ defmodule SdmSpring.AnalyzerTest do
       assert {legacy <> "drop(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
     end
 
+    test "joins reach entities whose classes are in another artifact" do
+      input = shop_with_tables()
+
+      # The entity classes come from a module of entities that the
+      # artifact does not bundle: not of the artifact's own code.
+      model =
+        ~w(org.sdm.shop.catalog.Product org.sdm.shop.catalog.Tag org.sdm.shop.catalog.BaseEntity)
+
+      elements =
+        for e <- input.elements do
+          if e.type == "class" and e.key in model, do: %{e | source: "model"}, else: e
+        end
+
+      moved = %{input | elements: elements}
+      reads = data_links(analyze(moved), moved, "reads")
+      tagged = "CatalogDao#tagged(Ljava/lang/String;)Ljava/util/List;"
+
+      assert for({^tagged, table, _} <- reads, do: table) |> Enum.sort() ==
+               ["product", "product_images", "product_tag", "tag"]
+    end
+
     test "methods of a custom repository base class act on the repository's entity" do
       input = shop_with_tables()
       c = analyze(input)
