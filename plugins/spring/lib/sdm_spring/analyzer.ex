@@ -149,6 +149,7 @@ defmodule SdmSpring.Analyzer do
   alias SdmSpec.Contract
 
   alias SdmSpring.{
+    Aop,
     Aspects,
     Beans,
     Clients,
@@ -405,6 +406,7 @@ defmodule SdmSpring.Analyzer do
       )
 
     aspects = Aspects.analyze(java, classes, values, security.targets)
+    aop = Aop.analyze(java, classes, &class_bytes(archive, &1), files, values)
 
     web_aspects =
       WebAspects.analyze(
@@ -447,7 +449,8 @@ defmodule SdmSpring.Analyzer do
           source_links ++
           data.links ++
           grpc_links ++
-          file_access.links ++ file_triggers.links ++ aspects.links ++ web_aspects.links,
+          file_access.links ++
+          file_triggers.links ++ aspects.links ++ aop.links ++ web_aspects.links,
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),
@@ -464,6 +467,7 @@ defmodule SdmSpring.Analyzer do
           war_warnings ++
           data.diagnostics ++
           aspects.diagnostics ++
+          aop.diagnostics ++
           security.diagnostics ++ web_aspects.diagnostics
     }
   end

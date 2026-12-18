@@ -116,6 +116,20 @@ defmodule SdmSpring.TestHelper do
   @doc "What the jar analyzer finds in the Spring Security 5 app."
   def security5_app_elements, do: golden_elements(@security5_golden)
 
+  @aop_app Path.expand("../../jar/test/fixtures/aop-app/aop-app.jar", __DIR__)
+  @aop_golden Path.expand("../../jar/test/golden/aop-app.jsonl", __DIR__)
+
+  @doc """
+  The Spring AOP app: two `@Aspect` beans with named, combined and
+  unsupported pointcuts over services, a repository and a controller, an
+  advisor bean and an XML `<aop:config>` that SDM does not read yet.
+  """
+  def aop_app(elements \\ aop_app_elements()),
+    do: %{input(File.read!(@aop_app), elements) | links: golden_links(@aop_golden)}
+
+  @doc "What the jar analyzer finds in the Spring AOP app."
+  def aop_app_elements, do: golden_elements(@aop_golden)
+
   @contracts ~w(operation channel dataset trigger)
 
   @doc "How tests name an element: a contract by its name, any other element by its key."

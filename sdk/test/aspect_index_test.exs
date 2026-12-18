@@ -97,6 +97,76 @@ defmodule SdmSdk.Aspect.IndexTest do
     assert Index.places(index, l) == []
   end
 
+  # A bean class with methods of every kind, added to the fixture's package.
+  defp stock(f) do
+    stock = Element.new("class", "s", "org.shop.service.StockService", parent: f.pkg.id)
+
+    method = fn name, access ->
+      attributes = if access, do: %{"access" => access}, else: %{}
+
+      Element.new("method", "s", stock.key <> "#" <> name,
+        parent: stock.id,
+        attributes: attributes
+      )
+    end
+
+    m = %{
+      init: method.("<init>()V", ["public"]),
+      clinit: method.("<clinit>()V", ["static"]),
+      take: method.("take()V", ["public"]),
+      check: method.("check()V", ["protected"]),
+      helper: method.("helper()V", ["private"]),
+      locked: method.("locked()V", ["final", "public"]),
+      inherited: method.("hashCode()I", nil)
+    }
+
+    bean = Element.new("component", "s", stock.key, attributes: %{"framework" => "spring"})
+    by_id = Map.merge(f.by_id, Map.new([stock, bean | Map.values(m)], &{&1.id, &1}))
+
+    %{f | by_id: by_id, represents: [Link.new("represents", bean.id, stock.id) | f.represents]}
+    |> Map.merge(%{stock: stock, s: m})
+  end
+
+  @proxied %{"access_none" => ["abstract", "final", "private", "static"], "initializers" => false}
+
+  test "scope.methods narrows a class link to the methods its rules keep, both ways" do
+    f = stock(fixture())
+    l = link(f, f.stock.id, binding: "annotation", scope: %{"methods" => @proxied})
+    index = Index.new(f.by_id, [l | f.represents])
+
+    assert Index.places(index, l) ==
+             Enum.sort(for k <- [:take, :check, :inherited], do: f.s[k].id)
+
+    for k <- [:init, :clinit, :helper, :locked],
+        do: assert(Index.interceptors(index, f.s[k].id) == [])
+
+    assert Index.interceptors(index, f.s.take.id) == [l]
+
+    public = %{"access_any" => ["public"], "initializers" => false}
+    only_public = link(f, f.stock.id, scope: %{"methods" => public})
+
+    assert Index.places(Index.new(f.by_id, [only_public]), only_public) ==
+             [f.s.locked.id, f.s.take.id] |> Enum.sort()
+  end
+
+  test "scope.methods and represented_by together narrow a package link" do
+    f = stock(fixture())
+    scope = Map.put(@spring, "methods", @proxied)
+    l = link(f, f.pkg.id, binding: "pattern", scope: scope)
+    index = Index.new(f.by_id, [l | f.represents])
+
+    expected = [f.m.place, f.m.pay, f.m.audit, f.s.take, f.s.check, f.s.inherited]
+    assert Index.places(index, l) == expected |> Enum.map(& &1.id) |> Enum.sort()
+    assert Index.interceptors(index, f.m.round.id) == []
+    assert Index.interceptors(index, f.s.helper.id) == []
+  end
+
+  test "an empty scope stands for nothing" do
+    f = fixture()
+    l = link(f, f.pkg.id, scope: %{})
+    assert Index.places(Index.new(f.by_id, [l | f.represents]), l) == []
+  end
+
   test "links to methods, classes and contracts; backward links sorted" do
     f = fixture()
     to_class = link(f, f.order.id, binding: "annotation")

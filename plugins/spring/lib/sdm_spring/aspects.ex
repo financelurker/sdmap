@@ -90,6 +90,7 @@ defmodule SdmSpring.Aspects do
   """
 
   alias SdmSdk.{Aspect, Diagnostic, Element, Link}
+  alias SdmSdk.Aspect.Index
   alias SdmSpring.{Beans, Data, Java}
   alias SdmSpringConfig.Values, as: ConfigValues
 
@@ -97,6 +98,8 @@ defmodule SdmSpring.Aspects do
   @jakarta_tx "jakarta.transaction.Transactional"
   @javax_tx "javax.transaction.Transactional"
   @enable_tx "org.springframework.transaction.annotation.EnableTransactionManagement"
+  @enable_aop "org.springframework.context.annotation.EnableAspectJAutoProxy"
+  @aop_auto_config "org.springframework.boot.autoconfigure.aop.AopAutoConfiguration"
   @tx_auto_config "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration"
 
   @async "org.springframework.scheduling.annotation.Async"
@@ -329,6 +332,7 @@ defmodule SdmSpring.Aspects do
     # makes all of them use class proxies.
     shared = [
       @enable_tx,
+      @enable_aop,
       @enable_caching,
       @enable_retry,
       @method_security <> "EnableMethodSecurity",
@@ -358,9 +362,41 @@ defmodule SdmSpring.Aspects do
       jsr250: security_switch(shared_ctx, "jsr250Enabled"),
       validation:
         boot_switch(ctx, library?(java, "hibernate-validator"), @validation_auto_config) ||
-          bean_switch(ctx, @method_validation)
+          bean_switch(ctx, @method_validation),
+      aop:
+        switch(shared_ctx, @enable_aop) ||
+          if(not every_profile?(values, "spring.aop.auto", &(&1 == "false")),
+            do: boot_switch(shared_ctx, library?(java, "aspectjweaver"), @aop_auto_config)
+          )
     }
   end
+
+  @typedoc """
+  How a switch reaches methods: the kind of proxy (`:class`, `:jdk`, or
+  `:woven` for AspectJ weaving), its `order`, whether it is only
+  heuristically on, and the major version of Spring.
+  """
+  @type reach :: setup()
+
+  @doc """
+  How `@Aspect` beans reach methods: through `@EnableAspectJAutoProxy`, or
+  Spring Boot's AOP auto-configuration (with `aspectjweaver` bundled,
+  unless `spring.aop.auto` is `false` or the auto-configuration is
+  excluded); nil if neither switches it on.
+  """
+  @spec aop_setup(Java.t(), [Element.t()], ConfigValues.t()) :: reach() | nil
+  def aop_setup(java, classes, values), do: setups(java, classes, values).aop
+
+  @doc "The classes among `classes` that are beans."
+  @spec beans(Java.t(), [Element.t()]) :: [Element.t()]
+  def beans(java, classes), do: bean_classes(java, classes)
+
+  @doc """
+  Whether a proxy as `setup` says reaches `method` of `class`: not a
+  constructor, not `static` or `abstract`, and visible to the proxy.
+  """
+  @spec reachable?(Java.t(), Element.t(), Element.t(), reach()) :: boolean()
+  def reachable?(java, class, method, setup), do: reachable?(java, class, method, setup, [])
 
   # The setup of the first class with the switch annotation `type` whose
   # attribute `flag` (if any) is on, by default if `default`.
@@ -565,14 +601,16 @@ defmodule SdmSpring.Aspects do
   defp concern_links(java, beans, concern, setups) do
     rules = Enum.filter(concern.rules, &(setups[&1.switch] != nil))
 
+    index = if rules != [], do: Index.new(java.by_id, [])
+
     for class <- beans,
         rules != [],
         Enum.any?(rules, &annotated?(java, class, &1)),
-        {to, settings, setup} <- class_links(java, class, rules, setups),
-        do: {concern.concern, to, options(concern, settings, setup)}
+        {to, settings, setup} <- class_links(java, index, class, rules, setups),
+        do: {concern.concern, to, options(concern, settings, setup, to == class.id)}
   end
 
-  defp class_links(java, class, rules, setups) do
+  defp class_links(java, index, class, rules, setups) do
     found =
       for m <- Java.methods(java, class),
           {settings, setup} = effective(java, class, m, rules, setups),
@@ -581,14 +619,21 @@ defmodule SdmSpring.Aspects do
 
     own? = Enum.any?(rules, &(&1.read.(java, Java.annotations(class)) != nil))
 
+    ids = for {m, _, _} <- found, do: m.id
+
     case Enum.uniq_by(found, fn {_m, settings, setup} -> {settings, setup} end) do
       [{_m, settings, setup}] when own? and settings != nil ->
-        [{class.id, settings, setup}]
+        if covers?(index, class.id, ids, setup),
+          do: [{class.id, settings, setup}],
+          else: per_method(found)
 
       _ ->
-        for {m, settings, setup} <- found, settings != nil, do: {m.id, settings, setup}
+        per_method(found)
     end
   end
+
+  defp per_method(found),
+    do: for({m, settings, setup} <- found, settings != nil, do: {m.id, settings, setup})
 
   # The settings of a method by every rule, merged, and the setup of the
   # first rule that gives some (of the first rule if none gives any).
@@ -701,7 +746,41 @@ defmodule SdmSpring.Aspects do
     |> Enum.any?(fn i -> Enum.any?(Java.methods(java, i), &(Java.signature(&1) == signature)) end)
   end
 
-  defp options(concern, settings, setup) do
+  @doc """
+  The rules of `scope.methods` for the methods that the proxy of `setup`
+  reaches in a class: never constructors, `abstract` or `static` methods;
+  a class proxy from Spring 6 every other method that is neither
+  `private` nor `final`, before Spring 6 and woven only public ones. A
+  JDK proxy reaches at most what a class proxy reaches.
+  """
+  @spec method_scope(setup()) :: map()
+  def method_scope(%{proxy: proxy, version: version}) when proxy in [:class, :jdk] do
+    if (version || 0) >= 6,
+      do: %{"access_none" => ~w(abstract final private static), "initializers" => false},
+      else: public_scope()
+  end
+
+  def method_scope(_setup), do: public_scope()
+
+  defp public_scope,
+    do: %{
+      "access_any" => ["public"],
+      "access_none" => ~w(abstract final static),
+      "initializers" => false
+    }
+
+  @doc """
+  Whether a link to the class `class_id` with the `scope.methods` of
+  `setup` stands for exactly the methods `ids`, as
+  `SdmSdk.Aspect.Index` reads it.
+  """
+  @spec covers?(Index.t(), String.t(), [String.t()], setup()) :: boolean()
+  def covers?(index, class_id, ids, setup) do
+    link = Link.new("intercepts", "", class_id, %{"scope" => %{"methods" => method_scope(setup)}})
+    Index.places(index, link) == Enum.sort(ids)
+  end
+
+  defp options(concern, settings, setup, class?) do
     phase = if concern[:phase], do: concern.phase.(settings), else: "around"
 
     [
@@ -711,7 +790,8 @@ defmodule SdmSpring.Aspects do
     ] ++
       if(setup.order, do: [order: setup.order], else: []) ++
       if(setup.heuristic, do: [heuristic: true], else: []) ++
-      if(settings == %{}, do: [], else: [settings: %{concern.concern => settings}])
+      if(settings == %{}, do: [], else: [settings: %{concern.concern => settings}]) ++
+      if(class?, do: [scope: %{"methods" => method_scope(setup)}], else: [])
   end
 
   ## Reading annotations: each returns the settings (a map) or nil
@@ -1012,7 +1092,7 @@ defmodule SdmSpring.Aspects do
     for m <- Java.methods(java, repository),
         settings = tx(java, Java.annotations(m)) || own || implicit(m),
         settings != nil,
-        do: {"transaction", m.id, options(transaction, settings, setup)}
+        do: {"transaction", m.id, options(transaction, settings, setup, false)}
   end
 
   defp implicit(method) do

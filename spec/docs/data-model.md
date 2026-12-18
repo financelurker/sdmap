@@ -829,8 +829,8 @@ A chain of interactions is followed like this:
    contract or client with role `out`, it first passes the code that
    [intercepts](#cross-cutting-behaviour) that place: the `from` of each
    `intercepts` link to it or to an ancestor of it (for a contract, with
-   the matching `side`; for a link with `scope`, only if the method's
-   class is within that scope). They run in the order of `order`, then of
+   the matching `side`; for a link with `scope`, only if the method is
+   within that scope). They run in the order of `order`, then of
    element id; `before` and `around` before the place, the others after
    it, `after_throwing` only if it fails. Their code is followed like any
    other. With `mechanism: proxy`, this holds only for a call from another
@@ -867,13 +867,26 @@ Further attributes of the link:
 - `global: true`: as `binding: global`; kept for maps that use it alone.
 - `heuristic: true`: the analyzer cannot tell statically whether it runs,
   such as for a pointcut that depends on the values passed.
-- `scope`: with `to` an `artifact`, `library` or `package`, which classes
-  within it the link stands for. `represented_by` names attributes of a
-  `component`: the link stands only for the methods of classes that a
-  component with all these attribute values `represents`, such as
-  `{"represented_by": {"framework": "spring"}}` for the Spring beans in a
-  package, where a proxy reaches beans only. Without `scope`, the link
-  stands for every class within it.
+- `scope`: with `to` a container, which of the methods within it the
+  link stands for. It names one or both of:
+  - `represented_by` (with `to` an `artifact`, `library` or `package`):
+    attributes of a `component`; the link stands only for the methods of
+    classes that a component with all these attribute values
+    `represents`, such as `{"represented_by": {"framework": "spring"}}`
+    for the Spring beans in a package, where a proxy reaches beans only.
+  - `methods` (with `to` an `artifact`, `library`, `package` or `class`):
+    which methods count, by their `access`: `access_none` (sorted) leaves
+    out a method with any of these values, `access_any` (sorted) keeps
+    only a method with at least one of them, and `initializers: false`
+    leaves out constructors and static initializers (for Java, the
+    methods named `<init>` and `<clinit>`). A method without `access`
+    (such as an `inherited` one) counts only without `access_any`. For
+    example, a Spring class proxy reaches neither constructors nor
+    `abstract`, `final`, `private` or `static` methods:
+    `{"methods": {"access_none": ["abstract", "final", "private",
+    "static"], "initializers": false}}`.
+
+  Without `scope`, the link stands for every method within it.
 - Settings that hold for this place only, named after the framework or
   the concern, such as `transaction: {"propagation": "requires_new",
   "read_only": true}`.
@@ -890,11 +903,13 @@ Analyzers follow these rules:
    that the mechanism reaches, as `represents` does. `@Transactional` on a
    class gives one link to the class, a pointcut over a package one link
    to the package, with a `scope` where the mechanism reaches only some of
-   its classes. Contracts are always linked one by one. With
+   its classes or methods. Contracts are always linked one by one. With
    `mechanism: callback`, a class stands for its objects, not its methods.
 3. **Only reachable places.** With `mechanism: proxy`, a method that the
    proxy cannot reach (for Spring: `private` or `static` methods, and
-   `final` methods of class-based proxies) gets no link. A call within the
+   `final` methods of class-based proxies) gets no link. A link to a
+   container that holds such methods names the ones it stands for in
+   `scope.methods`, so that every reader counts the same methods. A call within the
    same class does not pass the proxy; readers apply this when following
    a chain (rule 7 there).
 4. **Never guessed.** A pattern, bean name or expression that an analyzer

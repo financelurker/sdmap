@@ -29,6 +29,13 @@ defmodule SdmSpring.AspectsTest do
     end
   end
 
+  # What a link to a class stands for: the methods a Spring 6 proxy reaches.
+  @class_scope %{
+    "scope" => %{
+      "methods" => %{"access_none" => ~w(abstract final private static), "initializers" => false}
+    }
+  }
+
   defp proxy(settings, extra \\ %{}) do
     %{"phase" => "around", "mechanism" => "proxy", "binding" => "annotation"}
     |> Map.merge(extra)
@@ -79,7 +86,7 @@ defmodule SdmSpring.AspectsTest do
 
     assert intercepts(c, n) == %{
              # Every method of the class alike: the class.
-             (@a <> "AccountService") => proxy(%{}, ordered),
+             (@a <> "AccountService") => proxy(%{}, Map.merge(ordered, @class_scope)),
              # A class default and a method of its own: each method that a
              # proxy reaches, none of the final, static and private ones.
              (@a <> "OrderService#find(J)Ljava/util/Optional;") =>
@@ -135,7 +142,7 @@ defmodule SdmSpring.AspectsTest do
     {c, n} = analyze(without_switch(aspects_app_elements()))
     links = intercepts(c, n)
 
-    assert links[@a <> "AccountService"] == proxy(%{})
+    assert links[@a <> "AccountService"] == proxy(%{}, @class_scope)
     assert map_size(links) == 9
   end
 

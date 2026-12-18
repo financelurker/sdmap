@@ -37,8 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmSdk.Aspect.Index`: where cross-cutting behaviour runs, forward (the
   methods or contract an `intercepts` link stands for, `places/2`) and
   backward (the links that apply to a method or contract,
-  `interceptors/2`), with the link attribute `scope`; and the option
-  `scope` of `SdmSdk.Aspect.intercepts/3`.
+  `interceptors/2`), with the link attribute `scope` (`represented_by`
+  and `methods`; `counts?/2` tells whether a method counts under
+  `scope.methods`); and the option `scope` of
+  `SdmSdk.Aspect.intercepts/3`.
 
 - `SdmSdk.Aspect`: the components of interceptors that frameworks provide
   (`framework_interceptors/3`, below the component `aspects` of an

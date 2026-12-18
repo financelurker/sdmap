@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that such a component represents (such as the Spring beans in a
   package, `{"represented_by": {"framework": "spring"}}`). Readers apply
   it when they follow a chain. Schema and rules check it.
+- `scope.methods` of an `intercepts` link to an `artifact`, `library`,
+  `package` or `class`: which methods within it the link stands for, by
+  their `access` (`access_none`, `access_any`) and whether constructors
+  count (`initializers`), such as the methods a Spring proxy reaches.
+  Without it, a link still stands for every method within it.
 - User interfaces as a contract between the application and a human
   (decision 0023): the concept and contract type `interaction` with the
   realization links `offers` (role `in`, from a `screen`, `area`,
