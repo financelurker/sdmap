@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- "Model attributes and views": the members `model` and `views` of the
+  `spring` attribute of handler methods of view controllers: the
+  attributes of the model with their types and where they come from, and
+  the views, redirects and forwards each path returns, with a heuristic
+  `outcome` (`ok` or `error`) and the `condition` that tells an error.
 - The diagnostic code `unresolved_fragment` of user interfaces: an
   included part, such as a template's fragment, that cannot be resolved
   statically or that no document of the artifact defines.

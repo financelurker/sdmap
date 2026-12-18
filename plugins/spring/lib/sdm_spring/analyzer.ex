@@ -167,6 +167,7 @@ defmodule SdmSpring.Analyzer do
     Routes,
     SecurityRules,
     War,
+    Views,
     Web,
     WebAspects
   }
@@ -452,7 +453,7 @@ defmodule SdmSpring.Analyzer do
           file_access.links ++
           file_triggers.links ++ aspects.links ++ aop.links ++ web_aspects.links,
       enrichments:
-        enrichments(java, classes, endpoints, requests, listens ++ event_links) ++
+        enrichments(java, classes, endpoints, requests, listens ++ event_links, archive) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),
       diagnostics:
         file_warnings ++
@@ -1746,9 +1747,11 @@ defmodule SdmSpring.Analyzer do
 
   ## Enrichments
 
-  defp enrichments(java, classes, endpoints, requests, channel_links) do
+  defp enrichments(java, classes, endpoints, requests, channel_links, archive) do
     handler_ids =
       for {_, links} <- endpoints, l <- links, into: MapSet.new(), do: l.from
+
+    views = Views.facts(java, classes, handler_ids, &class_bytes(archive, &1))
 
     listener_ids = for l <- channel_links, l.type == "listens", into: MapSet.new(), do: l.from
 
@@ -1776,7 +1779,7 @@ defmodule SdmSpring.Analyzer do
             do:
               Enrichment.new(m.id,
                 layers: ["spring"],
-                attributes: %{"spring" => %{"roles" => roles}}
+                attributes: %{"spring" => Map.put(Map.get(views, m.id, %{}), "roles", roles)}
               )
 
       class_enrichment ++ method_enrichments

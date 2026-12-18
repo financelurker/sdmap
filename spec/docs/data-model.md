@@ -256,13 +256,50 @@ The `spring` analyzer also adds the layer `spring` and the attribute
 `controller_advice`, `configuration_properties` and `xml_bean` (declared in
 a Spring XML file); on methods
 `{"roles": [...]}` with `handler`, `listener`, `client`, `scheduled` and
-`bean`; on the artifact,
+`bean`, and on the handler methods of view controllers also `model` and
+`views` (see [Model attributes and views](#model-attributes-and-views));
+on the artifact,
 if it bundles Spring libraries or has Spring classes,
 `{"libraries": <number of bundled libraries of the Maven group
 org.springframework or below>, "classes": <number of its classes with a
 stereotype>}`. Attributes that
 later analyzers add to elements of other analyzers are named after the
 analyzer's type, so that analyzers for different frameworks cannot collide.
+
+#### Model attributes and views
+
+A handler method of a controller whose methods return views (a
+`@Controller` without `@ResponseBody`) has, in its attribute `spring`,
+what it hands to its views, read from its bytecode and from that of the
+helpers of its class that it calls. These are facts of the code, not of
+a user interface; analyzers of user interfaces build on them.
+
+`model` lists the attributes of the model, sorted by `name`, `source`,
+`type` and `line`:
+
+| Member | Meaning |
+|---|---|
+| `name` | The name of the attribute |
+| `type`, `generic_type` | Its static type, if known (not `java.lang.Object`); `generic_type` with type arguments, where the code declares them, such as `java.util.Collection<org.example.PetType>` |
+| `source` | `method`: a `@ModelAttribute` method of the controller, which Spring calls before each of its handlers, named in `method` (its key); `parameter`: a parameter of the handler bound as a model attribute, with `@ModelAttribute` or, for a type that is neither simple nor one Spring resolves otherwise, without it (then `heuristic: true`); `code`: a call in the code, such as `model.addAttribute(name, value)`, `put` on a model or a `Map` parameter, or `addObject` of a `ModelAndView` |
+| `flash` | `true` for a flash attribute (`RedirectAttributes.addFlashAttribute`), which the model of the redirect's target receives |
+| `line` | For `source: code`, the source line of the call in the method (for a call in a helper, the line of the call of the helper) |
+| `heuristic` | `true` if the name is derived from the static type, as Spring derives it from the type at run time (`owner` for `Owner`, `petTypeList` for a `List<PetType>`), or if the binding has no annotation |
+
+`views` lists what the method returns as a view, one entry per path
+through its code that returns one, sorted by `line`, `kind`, `target` and
+`outcome`:
+
+| Member | Meaning |
+|---|---|
+| `kind` | `view` (a view name), `redirect` or `forward` (a `redirect:` or `forward:` URL, or a `RedirectView`) |
+| `target` | The view name or URL as written, without the prefix; a part that the code computes is `{}`, such as `/owners/{}` for `"redirect:/owners/" + owner.getId()` |
+| `outcome` | `ok` or `error`: whether the path ends a success or an error, always with `heuristic: true`. It is told by the last of these on the path: a branch on `hasErrors()`, `hasFieldErrors()` or `hasGlobalErrors()` of Spring's `Errors` or `BindingResult` (the true branch is an error, the false one a success) and a call of their `reject` or `rejectValue` (an error). A path through an exception handler is an error; any other path a success |
+| `condition` | For an `error`, what tells it: `hasErrors()` (or the other checks), `rejectValue(…)`, `reject(…)`, or `catch` and the exception's class |
+| `line` | The source line of the return in the method |
+
+A view name is a text of the code, as a template's `view_name` is; values
+of attributes and other texts are never recorded.
 
 ### Attributes of Flyway elements
 

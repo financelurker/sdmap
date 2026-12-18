@@ -55,7 +55,15 @@ defmodule SdmJavaArchive.ClassFile do
 
   import Bitwise
 
-  alias SdmJavaArchive.{Addresses, ControlFlow, Copies, Descriptor, ModifiedUtf8, Signature}
+  alias SdmJavaArchive.{
+    Addresses,
+    ControlFlow,
+    Copies,
+    Descriptor,
+    ModifiedUtf8,
+    Paths,
+    Signature
+  }
 
   @max_depth 32
   @max_sequence 10_000
@@ -84,6 +92,7 @@ defmodule SdmJavaArchive.ClassFile do
           copies: [Copies.copy()],
           parameter_fields: [Copies.parameter_field()],
           addresses: [Addresses.site()],
+          paths: Paths.t() | nil,
           signature: Signature.method_signature() | nil,
           parameter_names: [String.t()] | nil
         }
@@ -236,6 +245,11 @@ defmodule SdmJavaArchive.ClassFile do
   them with the texts, paths and URIs its code passes, as far as it can
   follow how they are assembled (see `SdmJavaArchive.Addresses`). Without
   it, `addresses` is empty.
+
+  The option `paths` names methods as class and method name, like
+  `arguments`; each method with code gets, in `paths`, what it returns on
+  each path through its code and the calls of them on the way (see
+  `SdmJavaArchive.Paths`). Without it, `paths` is nil.
   """
   @spec parse(binary(), keyword()) :: {:ok, t()} | {:error, atom()}
   def parse(bytes, opts \\ [])
@@ -247,7 +261,8 @@ defmodule SdmJavaArchive.ClassFile do
       {Keyword.get(opts, :control_flow, false), MapSet.new(Keyword.get(opts, :arguments, [])),
        Keyword.get(opts, :copies, false), MapSet.new(Keyword.get(opts, :addresses, []))}
 
-    {:ok, body(rest, pool, major, options)}
+    paths = if Keyword.has_key?(opts, :paths), do: MapSet.new(Keyword.get(opts, :paths))
+    {:ok, body(rest, pool, major, options, paths)}
   rescue
     # Structural mismatches in untrusted bytes surface as match errors.
     _ in [MatchError, CaseClauseError, FunctionClauseError, KeyError, ArgumentError] ->
@@ -476,7 +491,7 @@ defmodule SdmJavaArchive.ClassFile do
 
   ## Class body
 
-  defp body(bin, pool, major, options) do
+  defp body(bin, pool, major, options, paths) do
     <<access::16, this::16, super::16, icount::16, ifaces::binary-size(icount * 2), rest::binary>> =
       bin
 
@@ -491,7 +506,8 @@ defmodule SdmJavaArchive.ClassFile do
     interfaces = for <<i::16 <- ifaces>>, do: declared_class(pool, i)
 
     fields = Enum.map(fields, &field(&1, pool))
-    methods = Enum.map(methods, &method(&1, pool, bootstrap, name, options))
+    parsed = Enum.map(methods, &method(&1, pool, bootstrap, name, options))
+    methods = with_paths(parsed, methods, pool, bootstrap, name, paths)
 
     %{
       name: name,
@@ -656,6 +672,7 @@ defmodule SdmJavaArchive.ClassFile do
       copies: copies,
       parameter_fields: parameter_fields,
       addresses: addresses,
+      paths: nil,
       signature: member_signature(m.attrs, pool, &Signature.method/1),
       parameter_names: parameter_names(m, access, pool)
     }
@@ -1437,6 +1454,190 @@ defmodule SdmJavaArchive.ClassFile do
       :error -> ""
     end
   end
+
+  ## Paths
+
+  defp with_paths(parsed, _raw, _pool, _bootstrap, _class, nil), do: parsed
+
+  defp with_paths(parsed, raw, pool, bootstrap, class, targets) do
+    codes =
+      for m <- raw, {:ok, code} <- [Map.fetch(m.attrs, "Code")], into: %{} do
+        static? = (m.access &&& 0x0008) != 0
+        {{m.name, m.descriptor}, path_code(code, pool, bootstrap, m.descriptor, static?)}
+      end
+
+    Enum.map(parsed, fn m ->
+      key = {m.name, m.descriptor}
+
+      if Map.has_key?(codes, key),
+        do: %{m | paths: Paths.scan(codes, class, key, targets)},
+        else: m
+    end)
+  end
+
+  # The Code attribute as SdmJavaArchive.Paths reads it.
+  defp path_code(
+         <<_stack::16, _locals::16, len::32, code::binary-size(len), n::16,
+           table::binary-size(n * 8), acount::16, rest::binary>>,
+         pool,
+         bootstrap,
+         descriptor,
+         static?
+       ) do
+    {attrs, _} = attributes(rest, acount, pool, [])
+
+    handlers =
+      for <<start::16, stop::16, handler::16, type::16 <- table>>,
+        do: {start, stop, handler, catch_type(pool, type)}
+
+    %{
+      code: path_decode(code, 0, pool, bootstrap, %{}),
+      handlers: handlers,
+      lines: line_numbers(Map.get(attrs, "LineNumberTable")),
+      descriptor: descriptor,
+      static: static?
+    }
+  end
+
+  defp path_code(_code, _pool, _bootstrap, _descriptor, _static?), do: fail(:invalid_bytecode)
+
+  defp path_decode(<<>>, _pc, _pool, _bootstrap, acc), do: acc
+
+  defp path_decode(<<op, _::binary>> = here, pc, pool, bootstrap, acc) do
+    len = instruction_length(op, here, pc)
+    if len > byte_size(here), do: fail(:invalid_bytecode)
+    instr = path_instruction(here, pc, pool, bootstrap)
+    path_decode(skip(here, len), pc + len, pool, bootstrap, Map.put(acc, pc, {instr, pc + len}))
+  end
+
+  defp path_instruction(<<0x01, _::binary>>, _pc, _pool, _bootstrap), do: :null
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x02..0x08,
+    do: {:int, op - 0x03}
+
+  defp path_instruction(<<0x10, v::8-signed, _::binary>>, _pc, _pool, _bootstrap), do: {:int, v}
+  defp path_instruction(<<0x11, v::16-signed, _::binary>>, _pc, _pool, _bootstrap), do: {:int, v}
+  defp path_instruction(<<0x12, i, _::binary>>, _pc, pool, _bootstrap), do: ldc(pool, i)
+  defp path_instruction(<<0x13, i::16, _::binary>>, _pc, pool, _bootstrap), do: ldc(pool, i)
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap)
+       when op in 0x00..0x00 or op in 0x09..0x0F or op == 0x14,
+       do: if(op == 0x00, do: {:stack, 0, 0}, else: :push)
+
+  defp path_instruction(<<op, i, _::binary>>, _pc, _pool, _bootstrap) when op in 0x15..0x19,
+    do: {:load, i}
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x1A..0x2D,
+    do: {:load, rem(op - 0x1A, 4)}
+
+  defp path_instruction(<<op, i, _::binary>>, _pc, _pool, _bootstrap) when op in 0x36..0x3A,
+    do: {:store, i}
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x3B..0x4E,
+    do: {:store, rem(op - 0x3B, 4)}
+
+  defp path_instruction(<<0xC4, op, i::16, _::binary>>, _pc, _pool, _bootstrap)
+       when op in 0x15..0x19,
+       do: {:load, i}
+
+  defp path_instruction(<<0xC4, op, i::16, _::binary>>, _pc, _pool, _bootstrap)
+       when op in 0x36..0x3A,
+       do: {:store, i}
+
+  defp path_instruction(<<0xC4, 0x84, i::16, _::binary>>, _pc, _pool, _bootstrap), do: {:iinc, i}
+  defp path_instruction(<<0x84, i, _::binary>>, _pc, _pool, _bootstrap), do: {:iinc, i}
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x2E..0x35,
+    do: {:stack, 2, 1}
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x4F..0x56,
+    do: {:stack, 3, 0}
+
+  defp path_instruction(<<0x57, _::binary>>, _pc, _pool, _bootstrap), do: :pop
+  defp path_instruction(<<0x59, _::binary>>, _pc, _pool, _bootstrap), do: :dup
+  defp path_instruction(<<0x5A, _::binary>>, _pc, _pool, _bootstrap), do: :dup_x1
+  defp path_instruction(<<0x5F, _::binary>>, _pc, _pool, _bootstrap), do: :swap
+
+  # pop2, dup_x2, dup2 and its variants: their effect depends on the size
+  # of the values.
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x58..0x5E,
+    do: :forget
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap)
+       when op in 0x60..0x73 or op in 0x78..0x83 or op in 0x94..0x98,
+       do: {:stack, 2, 1}
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap)
+       when op in 0x74..0x77 or op in 0x85..0x93 or op in [0xBC, 0xBD, 0xBE, 0xC1],
+       do: {:stack, 1, 1}
+
+  defp path_instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in 0x99..0x9E,
+       do: {:if, 1, Enum.at([:eq, :ne, nil, nil, nil, nil], op - 0x99), pc + off}
+
+  defp path_instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in 0x9F..0xA6,
+       do: {:if, 2, nil, pc + off}
+
+  defp path_instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)
+       when op in 0xC6..0xC7,
+       do: {:if, 1, nil, pc + off}
+
+  defp path_instruction(<<0xA7, off::16-signed, _::binary>>, pc, _pool, _bootstrap),
+    do: {:goto, pc + off}
+
+  defp path_instruction(<<0xC8, off::32-signed, _::binary>>, pc, _pool, _bootstrap),
+    do: {:goto, pc + off}
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in [0xA8, 0xA9, 0xC9],
+    do: :stop
+
+  defp path_instruction(<<0xC4, 0xA9, _::binary>>, _pc, _pool, _bootstrap), do: :stop
+
+  defp path_instruction(<<op, _::binary>> = here, pc, pool, bootstrap) when op in [0xAA, 0xAB] do
+    {:switch, default, cases} = instruction(here, pc, pool, bootstrap)
+    {:switch, default, Enum.map(cases, &elem(&1, 1))}
+  end
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0xAC..0xB0,
+    do: {:return, :value}
+
+  defp path_instruction(<<0xB1, _::binary>>, _pc, _pool, _bootstrap), do: {:return, :void}
+
+  defp path_instruction(<<0xB2, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:get, member_ref(pool, i), :static}
+
+  defp path_instruction(<<0xB3, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:put, member_ref(pool, i), :static}
+
+  defp path_instruction(<<0xB4, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:get, member_ref(pool, i), :instance}
+
+  defp path_instruction(<<0xB5, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:put, member_ref(pool, i), :instance}
+
+  defp path_instruction(<<op, i::16, _::binary>>, _pc, pool, _bootstrap)
+       when is_map_key(@invoke_kinds, op),
+       do: {:invoke, member_ref(pool, i), @invoke_kinds[op]}
+
+  defp path_instruction(<<0xBA, _::binary>> = here, _pc, pool, bootstrap),
+    do: address_instruction(here, pool, bootstrap)
+
+  defp path_instruction(<<0xBB, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:new, Descriptor.class_name(class_ref(pool, i))}
+
+  defp path_instruction(<<0xBF, _::binary>>, _pc, _pool, _bootstrap), do: :throw
+
+  defp path_instruction(<<0xC0, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:cast, Descriptor.class_name(class_ref(pool, i))}
+
+  defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in [0xC2, 0xC3],
+    do: {:stack, 1, 0}
+
+  defp path_instruction(<<0xC5, _i::16, dims, _::binary>>, _pc, _pool, _bootstrap),
+    do: {:stack, dims, 1}
+
+  defp path_instruction(_here, _pc, _pool, _bootstrap), do: :forget
 
   ## Control flow
 
