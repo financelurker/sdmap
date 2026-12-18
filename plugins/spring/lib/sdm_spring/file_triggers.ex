@@ -41,7 +41,7 @@ defmodule SdmSpring.FileTriggers do
 
   alias SdmJavaArchive.{Addresses, ClassFile}
   alias SdmSdk.{Element, Link}
-  alias SdmSpring.{CodeValues, Java, Xml}
+  alias SdmSpring.{CodeValues, Java}
   alias SdmSpringConfig.Values, as: ConfigValues
 
   @dsl_files "org.springframework.integration.file.dsl.Files"
@@ -226,7 +226,7 @@ defmodule SdmSpring.FileTriggers do
   defp xml_adapters(files, handlers) do
     for f <- files,
         String.ends_with?(String.downcase(f.path), ".xml"),
-        {:ok, root} <- [Xml.parse(f.content)],
+        {:ok, root} <- [SdmXml.parse(f.content)],
         adapter <- find_adapters(root),
         directory = adapter.attrs["directory"],
         is_binary(directory),

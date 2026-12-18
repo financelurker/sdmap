@@ -1,12 +1,13 @@
 $ sdm query aspects class:org.sdm.cb.Order
-intercepted	org.sdm.cb.Order	component	aspect spring_data audit	Spring Data auditing	d8932c2eed8d	(invocation, before)	mechanism callback	event persist, update	binding registration	order 0
-intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#check(Lorg/sdm/cb/Order;)V	check(Order)	5619dec8442c	(invocation, before)	mechanism callback	event persist, update	binding registration	order 1
-intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#created(Lorg/sdm/cb/Order;)V	created(Order)	266de37f6805	(invocation, after_returning)	mechanism callback	event persist	binding registration	order 2
-intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#mixed(Lorg/sdm/cb/Order;)V	mixed(Order)	5839cc511468	(invocation, around)	mechanism callback	event persist, update	binding registration	order 3
-intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#removing(Ljava/lang/Object;)V	removing(Object)	f4ce7def64a9	(invocation, before)	mechanism callback	event remove	binding registration	order 4
-intercepted	org.sdm.cb.Order	method	org.sdm.cb.Stamped#touch()V	touch()	7a5f06b21460	(invocation, before)	mechanism callback	event update	binding annotation	order 5
-intercepted	org.sdm.cb.Order	method	org.sdm.cb.Order#loaded()V	loaded()	eff6fa757837	(invocation, after_returning)	mechanism callback	event load	binding annotation	order 6
-intercepted	org.sdm.cb.Order	method	org.sdm.cb.Order#number()V	number()	9e994317eb5c	(invocation, before)	mechanism callback	event persist	binding annotation	order 7
+intercepted	org.sdm.cb.Order	method	org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V	stamp(Object)	1af80e0c0bfd	(invocation, after_returning)	mechanism callback	event persist	binding registration	order 0
+intercepted	org.sdm.cb.Order	component	aspect spring_data audit	Spring Data auditing	d8932c2eed8d	(invocation, before)	mechanism callback	event persist, update	binding registration	order 1
+intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#check(Lorg/sdm/cb/Order;)V	check(Order)	5619dec8442c	(invocation, before)	mechanism callback	event persist, update	binding registration	order 2
+intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#created(Lorg/sdm/cb/Order;)V	created(Order)	266de37f6805	(invocation, after_returning)	mechanism callback	event persist	binding registration	order 3
+intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#mixed(Lorg/sdm/cb/Order;)V	mixed(Order)	5839cc511468	(invocation, around)	mechanism callback	event persist, update	binding registration	order 4
+intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#removing(Ljava/lang/Object;)V	removing(Object)	f4ce7def64a9	(invocation, before)	mechanism callback	event remove	binding registration	order 5
+intercepted	org.sdm.cb.Order	method	org.sdm.cb.Stamped#touch()V	touch()	7a5f06b21460	(invocation, before)	mechanism callback	event update	binding annotation	order 6
+intercepted	org.sdm.cb.Order	method	org.sdm.cb.Order#loaded()V	loaded()	eff6fa757837	(invocation, after_returning)	mechanism callback	event load	binding annotation	order 7
+intercepted	org.sdm.cb.Order	method	org.sdm.cb.Order#number()V	number()	9e994317eb5c	(invocation, before)	mechanism callback	event persist	binding annotation	order 8
 intercepted	org.sdm.cb.Order	component	aspect hibernate_envers audit	Hibernate Envers	2b4f1df61eab	(invocation, after_returning)	mechanism callback	event persist, remove, update	binding annotation
 
 $ sdm query aspects org.sdm.cb.Stamped#touch()V
@@ -32,6 +33,7 @@ calls	method	org.sdm.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Objec
   intercepts	method	org.sdm.cb.Stamped#touch()V	touch()	7a5f06b21460	(invocation, before)
   intercepts	method	org.sdm.cb.Order#number()V	number()	9e994317eb5c	(invocation, before)
   writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	(ends the chain)
+  intercepts	method	org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V	stamp(Object)	1af80e0c0bfd	(invocation, after_returning)
   intercepts	method	org.sdm.cb.OrderListener#created(Lorg/sdm/cb/Order;)V	created(Order)	266de37f6805	(invocation, after_returning)
     calls	method	org.sdm.cb.Order#getStatus()Ljava/lang/String;	getStatus()	de8783eb2425
     writes	dataset	sql org.sdm:callbacks-app order_log	order_log	585ec9d9be79	(ends the chain)
@@ -93,6 +95,7 @@ sequenceDiagram
   participant p4 as Stamped
   participant p5 as OrderLine
   participant p6 as OrderRepository
+  participant p7 as AuditTrail
   p0->>p1: place#40;#41;: Order
   p1->>p2: Order#40;#41;
   rect rgba(127, 127, 127, 0.12)
@@ -106,6 +109,7 @@ sequenceDiagram
   p1->>p5: priced#40;#41;
   p1->>p6: save#40;Object#41;: Object
   end
+  p1->>p7: stamp#40;entity: Object#41;
   p1->>p3: created#40;order: Order#41;
   end
 

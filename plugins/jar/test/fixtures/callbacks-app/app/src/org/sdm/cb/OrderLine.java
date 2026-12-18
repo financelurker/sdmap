@@ -4,14 +4,17 @@
 package org.sdm.cb;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.ExcludeDefaultListeners;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 
-/** A line of an order: stored and removed with its order, priced before it is stored. */
+/** A line of an order: stored and removed with its order, priced before it is stored;
+ * without the default listener of orm.xml. */
 @Entity
 @Table(name = "order_lines")
+@ExcludeDefaultListeners
 public class OrderLine {
     @Id
     private long id;

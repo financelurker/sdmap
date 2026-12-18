@@ -6,9 +6,8 @@ defmodule SdmSpring.WarTest do
 
   alias SdmSdk.Analyzer.{Input, SnapshotSource}
   alias SdmSdk.Element
-  alias SdmSpring.{Analyzer, Xml}
+  alias SdmSpring.Analyzer
 
-  doctest SdmSpring.Xml
   doctest SdmSpring.War
 
   @web_xml """
@@ -423,24 +422,5 @@ defmodule SdmSpring.WarTest do
       ])
 
     assert for(e <- c.elements, e.type in ["template", "resource_file"], do: e) == []
-  end
-
-  describe "XML reader" do
-    test "refuses entity declarations and never loads external DTDs" do
-      assert {:error, :entity_declaration} = Xml.parse(~s(<!DOCTYPE a [<!ELEMENT a ANY>]><a/>))
-
-      external =
-        ~s(<!DOCTYPE web-app PUBLIC "-//Sun Microsystems, Inc.//DTD Web Application 2.3//EN" ) <>
-          ~s("http://java.sun.com/dtd/web-app_2_3.dtd"><web-app><x>1</x></web-app>)
-
-      assert {:ok, %{name: "web-app", children: [%{name: "x", text: "1"}]}} = Xml.parse(external)
-    end
-
-    test "limits depth and reports malformed documents" do
-      deep = String.duplicate("<a>", 100) <> String.duplicate("</a>", 100)
-      assert {:error, :too_deep} = Xml.parse(deep)
-      assert {:error, :malformed} = Xml.parse("<a><b></a>")
-      assert {:error, :malformed} = Xml.parse("")
-    end
   end
 end

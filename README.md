@@ -106,6 +106,7 @@ lockfile, license and changelog, and is released on its own.
 | [`libs/aspectj/`](libs/aspectj/) | `sdm_aspectj` | Parser and matcher of AspectJ pointcut expressions, shared by plugins | AGPL-3.0-only |
 | [`libs/sql/`](libs/sql/) | `sdm_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
 | [`libs/html/`](libs/html/) | `sdm_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
+| [`libs/xml/`](libs/xml/) | `sdm_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
 | [`libs/spel/`](libs/spel/) | `sdm_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/spring_config/`](libs/spring_config/) | `sdm_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
 | [`libs/uml/`](libs/uml/) | `sdm_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |

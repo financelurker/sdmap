@@ -43,12 +43,11 @@ defmodule SdmSpring.War do
   of a JSP. A resolver whose prefix or suffix holds a `${…}` placeholder is
   left out: configuration values are not read.
 
-  All files are untrusted and read with `SdmSpring.Xml`; a file that cannot
+  All files are untrusted and read with `SdmXml`; a file that cannot
   be read is reported as a warning and skipped.
   """
 
   alias SdmJavaArchive.Zip
-  alias SdmSpring.Xml
   alias SdmSpringConfig, as: Config
 
   @dispatcher "org.springframework.web.servlet.DispatcherServlet"
@@ -147,7 +146,7 @@ defmodule SdmSpring.War do
   end
 
   defp parse(content, name, loc) do
-    case Xml.parse(content) do
+    case SdmXml.parse(content) do
       {:ok, root} -> {:ok, root}
       {:error, problem} -> {:error, warning(:skipped_xml, xml_message(problem), loc, name)}
     end
@@ -167,23 +166,28 @@ defmodule SdmSpring.War do
 
   defp filters(web) do
     dispatchers = web |> dispatchers() |> Enum.map(&elem(&1, 0))
-    mappings = Xml.children(web, "filter-mapping")
+    mappings = SdmXml.children(web, "filter-mapping")
 
-    for f <- Xml.children(web, "filter"),
-        name = Xml.child_text(f, "filter-name"),
-        class = Xml.child_text(f, "filter-class"),
+    for f <- SdmXml.children(web, "filter"),
+        name = SdmXml.child_text(f, "filter-name"),
+        class = SdmXml.child_text(f, "filter-class"),
         is_binary(name) and is_binary(class) do
-      own = Enum.filter(mappings, &(Xml.child_text(&1, "filter-name") == name))
+      own = Enum.filter(mappings, &(SdmXml.child_text(&1, "filter-name") == name))
 
       %{
         class: String.trim(class),
         name: name,
         patterns:
-          for(m <- own, p <- Xml.children(m, "url-pattern"), uniq: true, do: String.trim(p.text))
+          for(
+            m <- own,
+            p <- SdmXml.children(m, "url-pattern"),
+            uniq: true,
+            do: String.trim(p.text)
+          )
           |> Enum.sort(),
         dispatcher:
           Enum.any?(own, fn m ->
-            Enum.any?(Xml.children(m, "servlet-name"), &(String.trim(&1.text) in dispatchers))
+            Enum.any?(SdmXml.children(m, "servlet-name"), &(String.trim(&1.text) in dispatchers))
           end)
       }
     end
@@ -193,9 +197,9 @@ defmodule SdmSpring.War do
   ## Servlet prefix
 
   defp dispatchers(web) do
-    for s <- Xml.children(web, "servlet"),
-        Xml.child_text(s, "servlet-class") == @dispatcher,
-        name = Xml.child_text(s, "servlet-name"),
+    for s <- SdmXml.children(web, "servlet"),
+        SdmXml.child_text(s, "servlet-class") == @dispatcher,
+        name = SdmXml.child_text(s, "servlet-name"),
         is_binary(name),
         do: {name, s}
   end
@@ -204,9 +208,9 @@ defmodule SdmSpring.War do
     names = web |> dispatchers() |> Enum.map(&elem(&1, 0))
 
     patterns =
-      for m <- Xml.children(web, "servlet-mapping"),
-          Xml.child_text(m, "servlet-name") in names,
-          p <- Xml.children(m, "url-pattern"),
+      for m <- SdmXml.children(web, "servlet-mapping"),
+          SdmXml.child_text(m, "servlet-name") in names,
+          p <- SdmXml.children(m, "url-pattern"),
           do: p.text
 
     case patterns do
@@ -251,7 +255,7 @@ defmodule SdmSpring.War do
 
   defp context_files(web, bytes, by_name, loc) do
     root_locations =
-      case param(Xml.children(web, "context-param"), "contextConfigLocation") do
+      case param(SdmXml.children(web, "context-param"), "contextConfigLocation") do
         nil -> if loader?(web), do: ["/WEB-INF/applicationContext.xml"], else: []
         value -> split(value)
       end
@@ -259,7 +263,7 @@ defmodule SdmSpring.War do
     servlet_locations =
       for {name, servlet} <- dispatchers(web),
           location <-
-            (case param(Xml.children(servlet, "init-param"), "contextConfigLocation") do
+            (case param(SdmXml.children(servlet, "init-param"), "contextConfigLocation") do
                nil -> ["/WEB-INF/#{name}-servlet.xml"]
                value -> split(value)
              end),
@@ -275,11 +279,14 @@ defmodule SdmSpring.War do
 
   defp loader?(web),
     do:
-      Enum.any?(Xml.children(web, "listener"), &(Xml.child_text(&1, "listener-class") == @loader))
+      Enum.any?(
+        SdmXml.children(web, "listener"),
+        &(SdmXml.child_text(&1, "listener-class") == @loader)
+      )
 
   defp param(params, name) do
     Enum.find_value(params, fn p ->
-      if Xml.child_text(p, "param-name") == name, do: Xml.child_text(p, "param-value")
+      if SdmXml.child_text(p, "param-name") == name, do: SdmXml.child_text(p, "param-value")
     end)
   end
 
@@ -439,7 +446,7 @@ defmodule SdmSpring.War do
     jsps =
       for r <- descendants(root, "view-resolvers"),
           r.ns == @mvc_ns,
-          j <- Xml.children(r, "jsp"),
+          j <- SdmXml.children(r, "jsp"),
           do: {Map.get(j.attrs, "prefix", "/WEB-INF/"), Map.get(j.attrs, "suffix", ".jsp")}
 
     for {prefix, suffix} <- beans ++ jsps,
@@ -457,7 +464,7 @@ defmodule SdmSpring.War do
       :error ->
         bean.children
         |> Enum.filter(&(&1.name == "property" and &1.attrs["name"] == name))
-        |> Enum.find_value(&(&1.attrs["value"] || Xml.child_text(&1, "value")))
+        |> Enum.find_value(&(&1.attrs["value"] || SdmXml.child_text(&1, "value")))
     end
   end
 
