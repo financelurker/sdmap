@@ -88,4 +88,38 @@ defmodule SdmSdk.GrpcTest do
     assert Grpc.services(e.artifact, [Link.new("exposes", say.id, http.id)], by_id, []) ==
              {[], []}
   end
+
+  test "an interceptor's interceptCall runs where the map holds it, else its component" do
+    artifact = Element.new("artifact", "s", "app")
+
+    call =
+      Element.new(
+        "method",
+        "s",
+        "p.Auth#interceptCall(Lio/grpc/ServerCall;Lio/grpc/Metadata;" <>
+          "Lio/grpc/ServerCallHandler;)Lio/grpc/ServerCall$Listener;"
+      )
+
+    by_id = %{call.id => call}
+    assert Grpc.intercept_call(artifact, "p.Auth", by_id) == call.id
+    assert Grpc.intercept_call(artifact, "p.Other", by_id) == nil
+
+    service = Grpc.service_key("p.Greeter")
+    from_code = Grpc.intercepts(artifact, "x", "p.Auth", service, from: call.id, global: true)
+    assert from_code.from == call.id
+
+    assert from_code.attributes == %{
+             "stage" => "transport",
+             "mechanism" => "pipeline",
+             "phase" => "around",
+             "binding" => "global",
+             "global" => true
+           }
+
+    named = Grpc.intercepts(artifact, "x", "p.Other", service, order: 2)
+    assert named.from == SdmSpec.Id.element_id("component", "s", "x interceptor p.Other")
+    assert named.attributes["binding"] == "registration"
+    assert named.attributes["order"] == 2
+    refute Map.has_key?(named.attributes, "global")
+  end
 end

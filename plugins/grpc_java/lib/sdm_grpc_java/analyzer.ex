@@ -335,7 +335,7 @@ defmodule SdmGrpcJava.Analyzer do
         existing ++ represents ++ type_links
       )
 
-    intercepts = intercepts(artifact, interceptions, code, services, by_key)
+    intercepts = intercepts(artifact, interceptions, code, services, by_key, by_id)
 
     %{
       elements: operations ++ data_types ++ services ++ setup,
@@ -708,7 +708,7 @@ defmodule SdmGrpcJava.Analyzer do
   # The intercepts links: to the services constructed with the interceptor,
   # to every service of the code's server, or to the channels that the
   # applying method builds.
-  defp intercepts(artifact, interceptions, code, services, by_key) do
+  defp intercepts(artifact, interceptions, code, services, by_key, by_id) do
     service_keys = MapSet.new(services, & &1.key)
     targets = Enum.group_by(Code.channels(code), &method_key(elem(&1, 0)), &elem(&1, 1))
 
@@ -718,6 +718,7 @@ defmodule SdmGrpcJava.Analyzer do
         uniq: true,
         do:
           SdmSdk.Grpc.intercepts(artifact, "grpc_java", i.interceptor, to_key,
+            from: SdmSdk.Grpc.intercept_call(artifact, i.interceptor, by_id),
             global: global,
             order: i.order,
             heuristic: true

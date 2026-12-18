@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and sorted. `SdmSdk.Ui.contribute/4` turns the diagnostics an existing
   element does not have yet into such an enrichment instead of a
   conflict.
+- `SdmSdk.Grpc.intercept_call/3`: the id of an interceptor class's
+  `interceptCall` method, server or client, where the map holds it.
 - Run order and shared reading of cross-cutting behaviour in
   `SdmSdk.Aspect.Index`: `resolve/2` answers the backward question
   through an `access` (element, `intercepts` links to an id, what
@@ -62,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmSdk.Grpc.intercepts/5` takes the code that runs (`from:`, such as
+  the method `SdmSdk.Grpc.intercept_call/3` finds) and sets
+  `mechanism: pipeline`, `phase: around` and `binding` (`global` or
+  `registration`) on every link.
 - `SdmSdk.Aspect.Index.interceptors/2` gives links from the outside in
   (`outside_in/1`) instead of by `SdmSdk.Link.sort_key/1`.
 - `SdmSdk.Grpc.intercepts/5` links carry `stage: transport`.

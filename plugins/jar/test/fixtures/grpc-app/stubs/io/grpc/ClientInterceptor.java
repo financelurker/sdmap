@@ -4,4 +4,7 @@
 package io.grpc;
 
 /** Placeholder with the real name. */
-public interface ClientInterceptor {}
+public interface ClientInterceptor {
+    <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
+            MethodDescriptor<ReqT, RespT> method, CallOptions callOptions, Channel next);
+}

@@ -1211,7 +1211,7 @@ defmodule SdmSpring.Analyzer do
         archive.links ++ represents
       )
 
-    intercepts = grpc_intercepts(java.artifact, interceptors, uses, values)
+    intercepts = grpc_intercepts(java.artifact, interceptors, uses, values, by_id)
     {new ++ services ++ setup, links ++ carries ++ represents ++ builds ++ intercepts}
   end
 
@@ -1242,7 +1242,7 @@ defmodule SdmSpring.Analyzer do
   # Global server interceptors apply to every Spring gRPC service, global
   # client interceptors to every channel of Spring gRPC, the others to the
   # services that name them.
-  defp grpc_intercepts(artifact, interceptors, uses, values) do
+  defp grpc_intercepts(artifact, interceptors, uses, values, by_id) do
     services =
       for u <- uses, u.link == "exposes", uniq: true, do: class_key(u.method)
 
@@ -1253,7 +1253,11 @@ defmodule SdmSpring.Analyzer do
         {to_key, global} <- intercepted(i, services, channels),
         uniq: true,
         do:
-          SdmSdk.Grpc.intercepts(artifact, "spring", i.id, to_key, global: global, order: i.order)
+          SdmSdk.Grpc.intercepts(artifact, "spring", i.id, to_key,
+            from: SdmSdk.Grpc.intercept_call(artifact, i.id, by_id),
+            global: global,
+            order: i.order
+          )
   end
 
   defp intercepted(%{applies: :all, side: "server"}, services, _channels),

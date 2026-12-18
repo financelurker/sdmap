@@ -180,20 +180,47 @@ defmodule SdmSdk.Grpc do
   @spec interceptor_key(String.t(), String.t()) :: String.t()
   def interceptor_key(framework, class), do: framework <> " interceptor " <> class
 
+  @server_call "(Lio/grpc/ServerCall;Lio/grpc/Metadata;Lio/grpc/ServerCallHandler;)Lio/grpc/ServerCall$Listener;"
+  @client_call "(Lio/grpc/MethodDescriptor;Lio/grpc/CallOptions;Lio/grpc/Channel;)Lio/grpc/ClientCall;"
+
   @doc """
-  An `intercepts` link from the interceptor's component (by framework and
-  class) to a component of `artifact` with type `component` and key
-  `to_key` (a service's, `service_key/1`, or a channel's), with
-  `stage: transport`, `global: true` if the interceptor applies to all of
-  them, `order` if one is known, and `heuristic: true` if it was found by
-  a heuristic.
+  The id of the method `interceptCall` of an interceptor class, as a server
+  interceptor (`io.grpc.ServerInterceptor`) or a client interceptor
+  (`io.grpc.ClientInterceptor`) declares it, if `by_id` holds it among the
+  elements of `artifact`'s source; else `nil`, such as when the class
+  inherits the method.
+  """
+  @spec intercept_call(Element.t(), String.t(), %{String.t() => Element.t()}) :: String.t() | nil
+  def intercept_call(artifact, class, by_id) do
+    [@server_call, @client_call]
+    |> Enum.map(
+      &SdmSpec.Id.element_id("method", artifact.source, class <> "#interceptCall" <> &1)
+    )
+    |> Enum.find(&match?(%Element{type: "method"}, by_id[&1]))
+  end
+
+  @doc """
+  An `intercepts` link from the code of an interceptor to a component of
+  `artifact` with type `component` and key `to_key` (a service's,
+  `service_key/1`, or a channel's). The code is the method `from`
+  (`intercept_call/3`) if given, else the interceptor's component (by
+  framework and class). The link has `stage: transport`,
+  `mechanism: pipeline`, `phase: around`, `binding: global` and
+  `global: true` if the interceptor applies to all of them (else
+  `binding: registration`), `order` if one is known, and
+  `heuristic: true` if it was found by a heuristic.
   """
   @spec intercepts(Element.t(), String.t(), String.t(), String.t(), keyword()) :: Link.t()
   def intercepts(artifact, framework, class, to_key, opts \\ []) do
+    global = Keyword.get(opts, :global) && true
+
     attributes =
       for {k, v} <- [
             {"stage", "transport"},
-            {"global", Keyword.get(opts, :global) && true},
+            {"mechanism", "pipeline"},
+            {"phase", "around"},
+            {"binding", if(global, do: "global", else: "registration")},
+            {"global", global},
             {"order", opts[:order]},
             {"heuristic", Keyword.get(opts, :heuristic) && true}
           ],
@@ -201,9 +228,13 @@ defmodule SdmSdk.Grpc do
           into: %{},
           do: {k, v}
 
+    from =
+      opts[:from] ||
+        SdmSpec.Id.element_id("component", artifact.source, interceptor_key(framework, class))
+
     Link.new(
       "intercepts",
-      SdmSpec.Id.element_id("component", artifact.source, interceptor_key(framework, class)),
+      from,
       SdmSpec.Id.element_id("component", artifact.source, to_key),
       attributes
     )
