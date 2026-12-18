@@ -11,7 +11,8 @@ defmodule SdmWebmap.Activity.Aspects do
   `index/2` gathers, from the map's `intercepts` links, what intercepts
   each method: the links to the method itself and to the elements it is
   in (its class, package, artifact, and the components that represent
-  them), and, for the activity of a method, the links to the contracts
+  them), as `SdmSdk.Aspect.Index` resolves them (with a link's `scope`),
+  and, for the activity of a method, the links to the contracts
   that it offers (`exposes`, `listens`, `handles`) with `side: "in"`.
 
   Each frame is `[label, kind, detail]`: the label names the code that
@@ -21,6 +22,8 @@ defmodule SdmWebmap.Activity.Aspects do
   are sorted from outside in: by `order` (links without one last), then
   by the id of the code that runs.
   """
+
+  alias SdmSdk.Aspect.Index
 
   @typedoc "What intercepts methods and contracts, by element id."
   @type t :: %{
@@ -48,16 +51,7 @@ defmodule SdmWebmap.Activity.Aspects do
   end
 
   defp build(intercepts, links, by_id) do
-    represents =
-      for %SdmSdk.Link{type: "represents", from: f, to: t} <- links,
-          reduce: %{},
-          do: (acc -> Map.update(acc, f, [t], &[t | &1]))
-
-    children =
-      by_id
-      |> Map.values()
-      |> Enum.reject(&is_nil(&1.parent))
-      |> Enum.group_by(& &1.parent, & &1.id)
+    places = Index.new(by_id, links)
 
     {to_contracts, to_code} =
       Enum.split_with(intercepts, fn l ->
@@ -67,7 +61,7 @@ defmodule SdmWebmap.Activity.Aspects do
     methods =
       for l <- to_code,
           entry = entry(l, by_id),
-          m <- methods_in(l.to, by_id, children, represents),
+          m <- Index.places(places, l),
           reduce: %{},
           do: (acc -> Map.update(acc, m, [entry], &[entry | &1]))
 
@@ -86,25 +80,6 @@ defmodule SdmWebmap.Activity.Aspects do
           do: (acc -> Map.update(acc, f, [c], &[c | &1]))
 
     %{methods: methods, contracts: contracts, offered: offered}
-  end
-
-  # The methods within an element: itself if it is one, else those below
-  # it and below what it represents.
-  defp methods_in(id, by_id, children, represents) do
-    walk([id], by_id, children, represents, %{}, [])
-  end
-
-  defp walk([], _by_id, _children, _represents, _seen, acc), do: acc
-
-  defp walk([id | rest], by_id, children, represents, seen, acc) do
-    if Map.has_key?(seen, id) do
-      walk(rest, by_id, children, represents, seen, acc)
-    else
-      seen = Map.put(seen, id, true)
-      next = Map.get(children, id, []) ++ Map.get(represents, id, [])
-      acc = if match?(%{type: "method"}, by_id[id]), do: [id | acc], else: acc
-      walk(next ++ rest, by_id, children, represents, seen, acc)
-    end
   end
 
   defp entry(%SdmSdk.Link{from: from, attributes: a}, by_id) do
@@ -136,7 +111,7 @@ defmodule SdmWebmap.Activity.Aspects do
 
   # The settings of a link: its pattern, and the values of the attributes
   # named after a framework or concern, in the order of their names.
-  @known ~w(phase mechanism binding side event order global heuristic pattern)
+  @known ~w(phase mechanism binding side event order global heuristic pattern scope)
   defp settings(a) do
     pattern = if a["pattern"], do: [a["pattern"]], else: []
 

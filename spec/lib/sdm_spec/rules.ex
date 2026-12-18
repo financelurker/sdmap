@@ -46,8 +46,9 @@ defmodule SdmSpec.Rules do
     * An `intercepts` link leads from a `method` or `component` to a
       `method`, `artifact`, `library`, `package`, `class` or `component`,
       or to a contract other than a `config_source`; it has a `side` if
-      and only if it leads to a contract, and an `event` only with
-      `mechanism: callback`.
+      and only if it leads to a contract, an `event` only with
+      `mechanism: callback`, and a `scope` only when it leads to an
+      `artifact`, `library` or `package`, naming at least one attribute.
     * The `concerns` of an element's `aspect` attribute are sorted.
     * An `offers` link leads from a `screen`, `area`, `ui_element` or
       `method`; an `includes` link from a `screen` or `area` to an `area`,
@@ -373,6 +374,7 @@ defmodule SdmSpec.Rules do
   @intercepts_from ~w(method component)
   @intercepts_to ~w(method artifact library package class component operation channel dataset trigger)
   @contract_types ~w(operation channel dataset trigger)
+  @scoped ~w(artifact library package)
 
   defp intercepts_errors(elements, links) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
@@ -396,10 +398,21 @@ defmodule SdmSpec.Rules do
       (contract? and not side?) && "must have a side when it leads to a contract",
       (side? and not contract?) && "must have a side only when it leads to a contract",
       (Map.has_key?(attributes, "event") and attributes["mechanism"] != "callback") &&
-        "must have an event only with mechanism callback"
+        "must have an event only with mechanism callback",
+      scope_error(to, attributes["scope"])
     ]
     |> Enum.filter(&is_binary/1)
   end
+
+  defp scope_error(_to, nil), do: nil
+
+  defp scope_error(to, _scope) when to not in @scoped,
+    do: "must have a scope only when it leads to an artifact, a library or a package"
+
+  defp scope_error(_to, %{"represented_by" => r}) when map_size(r) == 0,
+    do: "must name at least one attribute in scope.represented_by"
+
+  defp scope_error(_to, _scope), do: nil
 
   defp aspect_errors(elements) do
     for {%{"attributes" => %{"aspect" => %{"concerns" => concerns}}}, index} <-

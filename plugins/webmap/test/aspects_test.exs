@@ -89,6 +89,28 @@ defmodule SdmWebmap.Activity.AspectsTest do
     assert Aspects.own(index, c.filter.id) == []
   end
 
+  test "a scoped link to a package frames only the methods of matching classes", c do
+    package = c.by_id[c.class.parent]
+    bean = Element.new("component", "app", "Service", attributes: %{"framework" => "spring"})
+    by_id = Map.put(c.by_id, bean.id, bean)
+
+    advice =
+      Aspect.intercepts(c.filter.id, package.id,
+        phase: "around",
+        mechanism: "proxy",
+        binding: "pattern",
+        pattern: "execution(* com.shop..*(..))",
+        scope: %{"represented_by" => %{"framework" => "spring"}}
+      )
+
+    index = Aspects.index([advice, Link.new("represents", bean.id, c.class.id)], by_id)
+    frame = ["Filter.doFilter", "code", "around · execution(* com.shop..*(..))"]
+
+    # Service is a Spring bean, Filter is not.
+    assert Aspects.own(index, c.run.id) == [frame]
+    assert Aspects.own(index, c.filter.id) == []
+  end
+
   test "a proxy frames calls from other classes only", c do
     tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy")
     index = Aspects.index([tx], c.by_id)
