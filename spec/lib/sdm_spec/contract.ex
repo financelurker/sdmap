@@ -9,8 +9,10 @@ defmodule SdmSpec.Contract do
   A **contract** is an element through which code interacts with
   something outside itself: an `operation` it calls or offers, a `channel`
   it sends to or listens on, a `dataset` it reads or writes, a `trigger`
-  that starts it, a `config_source` it requires a value from. Each contract type stands for one **concept**; a
-  **technology** (such as `http` or `kafka`) implements the concept.
+  that starts it, a `config_source` it requires a value from, an
+  `interaction` it offers a human. Each contract type stands for one
+  **concept**; a **technology** (such as `http` or `kafka`) implements the
+  concept.
 
   The **contract id** is the value id of `[concept, technology, namespace,
   address]`. It does not depend on the source, so independent analyzers,
@@ -18,8 +20,8 @@ defmodule SdmSpec.Contract do
 
   Realization links lead from code to a contract and have a **role**:
   `out` when the code uses or sends (`requests`, `publishes`, `writes`,
-  `requires`), `in` when it offers or receives (`exposes`, `listens`,
-  `reads`, `handles`, `provides`).
+  `requires`, `uses`), `in` when it offers or receives (`exposes`,
+  `listens`, `reads`, `handles`, `provides`, `offers`).
   """
 
   alias SdmSpec.Id
@@ -29,7 +31,8 @@ defmodule SdmSpec.Contract do
     "channel" => "message",
     "dataset" => "data",
     "trigger" => "trigger",
-    "config_source" => "configuration"
+    "config_source" => "configuration",
+    "interaction" => "interaction"
   }
 
   @links %{
@@ -41,7 +44,9 @@ defmodule SdmSpec.Contract do
     "reads" => {"data", :in},
     "handles" => {"trigger", :in},
     "requires" => {"configuration", :out},
-    "provides" => {"configuration", :in}
+    "provides" => {"configuration", :in},
+    "uses" => {"interaction", :out},
+    "offers" => {"interaction", :in}
   }
 
   @returns %{
@@ -49,10 +54,14 @@ defmodule SdmSpec.Contract do
     "message" => false,
     "data" => false,
     "trigger" => false,
-    "configuration" => false
+    "configuration" => false,
+    "interaction" => true
   }
 
-  @typedoc "An interaction concept: `call`, `message`, `data`, `trigger` or `configuration`."
+  @typedoc """
+  An interaction concept: `call`, `message`, `data`, `trigger`,
+  `configuration` or `interaction`.
+  """
   @type concept :: String.t()
 
   @typedoc "The role of a realization link."
@@ -80,16 +89,19 @@ defmodule SdmSpec.Contract do
     "call" => "control",
     "message" => "control",
     "trigger" => "control",
-    "configuration" => "configuration"
+    "configuration" => "configuration",
+    "interaction" => "human"
   }
 
-  @typedoc "A category of concepts: `data`, `control` or `configuration`."
+  @typedoc "A category of concepts: `data`, `control`, `configuration` or `human`."
   @type category :: String.t()
 
   @doc """
   The category of a concept, for readers that group contracts coarser
   than by concept: `data` (data), `control` (call, message, trigger: what
-  starts or drives code) or `configuration` (configuration).
+  starts or drives code), `configuration` (configuration) or `human`
+  (interaction: what a human, or a test or script in a human's place, does
+  with the application).
 
       iex> SdmSpec.Contract.category("message")
       "control"

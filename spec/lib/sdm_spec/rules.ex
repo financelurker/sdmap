@@ -47,6 +47,20 @@ defmodule SdmSpec.Rules do
       and only if it leads to a contract, and an `event` only with
       `mechanism: callback`.
     * The `concerns` of an element's `aspect` attribute are sorted.
+    * An `offers` link leads from a `screen`, `area`, `ui_element` or
+      `method`; an `includes` link from a `screen` or `area` to an `area`,
+      and following `includes` links never leads in a circle; a
+      `leads_to` link from an `interaction` to a `screen` or `area`, with
+      `outcomes` that are sorted and named in the interaction's
+      `outcomes`.
+    * The `outcomes` of an interaction are sorted by `name`, and the
+      `feedback` of each by `kind`, `side`, `key`, then `text`.
+    * Only a `screen`, `area` or `ui_element` has the attributes `ui` and
+      `embedded_code`, and only a `screen` or `area` has `diagnostics`.
+      `embedded_code` is sorted by `path`, `offset` and `kind`;
+      `diagnostics` by `path`, `line`, `column`, `code`, `analyzer`, then
+      `detail`. The `source_order` of the `ui` attributes of the children
+      of one element are `0`, `1`, `2`, … without gaps or repeats.
     * An `overrides` or `implements` link leads from a `method` to another
       `method`; its `via`, if given, is sorted. Only an `implements` link
       may be a lambda's (`lambda: true`), and then has no `via`.
@@ -76,6 +90,8 @@ defmodule SdmSpec.Rules do
 
   Sorting compares strings by their UTF-8 bytes.
   """
+
+  alias SdmSpec.Rules.Ui
 
   @doc "Checks the rules for a document of the given kind."
   @spec check(SdmSpec.kind(), map()) :: :ok | {:error, [SdmSpec.error()]}
@@ -121,6 +137,7 @@ defmodule SdmSpec.Rules do
       matches_errors(elements, links) ++
       intercepts_errors(elements, links) ++
       aspect_errors(elements) ++
+      Ui.errors(elements, links) ++
       typed_errors(elements, links, "overrides", "method", "method") ++
       typed_errors(elements, links, "implements", "method", "method") ++
       overrides_errors(links) ++

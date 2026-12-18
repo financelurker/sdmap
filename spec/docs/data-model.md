@@ -88,6 +88,10 @@ leads in a circle.
 | `db_routine` | A function or procedure stored in a database, as code: it `exposes` the `operation` through which it is called and `reads` and `writes` the tables its body uses | `artifact` |
 | `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
 | `data_type` | A data structure that an interface description defines, such as a Protocol Buffers message or enum (later also an OpenAPI or JSON schema); it [represents](#representation-and-views) the code generated for it, and contracts [carry](#links) it | `artifact` |
+| `interaction` | A contract of the concept `interaction`: something a human can do with the application, such as "save owner" or "view owner details" (see [User interfaces](#user-interfaces)) | `artifact` |
+| `screen` | A place of a user interface that a human is on, such as a web page, a window, a dialog or a terminal screen; a state of the [flow](#flow) | `artifact` |
+| `area` | A part of a screen, such as a form, a navigation bar, a menu or a wizard step; an area that several screens [include](#structure) is shared | `screen`, `area`, or `artifact` if shared |
+| `ui_element` | An element of a screen or area, such as a button, a link, an input field or a key binding | `screen` or `area` |
 
 The attributes of each type are specified together with the first analyzer
 that produces them; see [Attributes of Java elements](#attributes-of-java-elements)
@@ -393,7 +397,7 @@ same ids. The interceptors of gRPC are part of its [setup](#setup).
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `setup` and `aspects`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `setup`, `aspects` and `ui`. Other names MAY be used by plugins.
 
 ### Bundled elements
 
@@ -423,7 +427,7 @@ these.
 | `reads_resource` | method → `resource_file` of its artifact that it reads from the classpath, such as through `getResourceAsStream` or a `classpath:` location (structural, not a realization: the file is part of the artifact, not an interface to another system) |
 | `renders` | method → `template` |
 | `exposes` | method or `db_routine` → `operation` it serves (realization, role `in`) |
-| `requests` | method → `operation` it calls (realization, role `out`) |
+| `requests` | method → `operation` it calls (realization, role `out`); also a `ui_element` or `screen` → the `operation` that the browser or toolkit calls for it, such as the HTTP request of a form or a link |
 | `listens` | method → `channel` it receives messages from (realization, role `in`) |
 | `publishes` | method → `channel` it sends messages to (realization, role `out`) |
 | `reads` | method or `db_routine` → `dataset` it reads (realization, role `in`) |
@@ -431,6 +435,10 @@ these.
 | `handles` | method → `trigger` that starts it (realization, role `in`) |
 | `requires` | method, class or `config_property` → `config_source` it needs a value from (realization, role `out`) |
 | `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
+| `offers` | `screen`, `area`, `ui_element` or `method` → `interaction` that it lets a human start (realization, role `in`; see [User interfaces](#user-interfaces)) |
+| `uses` | element that stands in for a human, such as the method of a UI test or a script → `interaction` it starts (realization, role `out`) |
+| `includes` | `screen` or `area` → shared `area` that it shows, such as the navigation bar of a layout (structural); attribute `conditional: true` if it is shown only under a condition; never in a circle |
+| `leads_to` | `interaction` → `screen` or `area` that a human is on after it ends with one of the `outcomes` (structural); see [Flow](#flow) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
 | `overrides` | method → method with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
 | `implements` | method → method without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
@@ -646,12 +654,14 @@ need nothing in this specification beyond the technology they use.
 | `call` | a request that gets an answer | yes | `operation` | `requests` | `exposes` |
 | `message` | a one-way message, to any number of receivers | no | `channel` | `publishes` | `listens` |
 | `data` | stored data, shared through reading and writing | no | `dataset` | `writes` | `reads` |
-| `trigger` | something outside the code starts it, such as a user or a clock | no | `trigger` | (the actor) | `handles` |
+| `trigger` | something outside the code starts it, such as a clock (what a human does is an `interaction`) | no | `trigger` | (the actor) | `handles` |
 | `configuration` | the environment gives the code a value it needs | no | `config_source` | `requires` | `provides` |
+| `interaction` | a human does something with the application, such as saving a form or viewing a page | yes | `interaction` | `uses` (a UI test or script in a human's place) | `offers` |
 
 An element of a contract type is a **contract**. The links in the last two
 columns are the **realization** links: each leads from code (usually a
-method) to a contract of its concept, never from a contract. A contract
+method; for an `interaction`, also the element of a user interface that
+offers it) to a contract of its concept, never from a contract. A contract
 realized with role `out` and role `in` is a **bridge** between the code on
 both sides, in one map or in several.
 
@@ -810,7 +820,10 @@ A chain of interactions is followed like this:
    it with. Then go on to the code that `handles` that trigger, as with
    a file that one system writes into a folder and another one is started
    by.
-6. A `trigger` starts a chain.
+6. A `trigger` starts a chain, and so does an `interaction`: from it, go
+   to the elements that `offer` it, and from them along their realization
+   links with role `out`, such as the `requests` of a form. An
+   interaction is also reached from what `uses` it, such as a UI test.
 7. Where a chain reaches a method (at a `calls` link, or from a contract
    with a realization link with role `in`), or leaves code through a
    contract or client with role `out`, it first passes the code that
@@ -884,6 +897,165 @@ The concern of an interceptor names what it is for. The list is open;
 version 0.1.0 names: `transaction`, `security`, `caching`, `retry`,
 `async`, `validation`, `error_handling`, `observability`, `rate_limit`
 and `lifecycle`. Other names match `^[a-z][a-z0-9_]*$`.
+
+## User interfaces
+
+A user interface is a contract between the application and a human. The
+contract is the **interaction**, something a human can do: "save owner",
+"find owners", "view owner details". Viewing is an interaction as well.
+Screens, areas and their elements are **structure**: the places where an
+interaction is offered. The same model holds for graphical (GUI),
+terminal (TUI) and command-line (CLI) interfaces.
+
+| Aspect | Where it is recorded |
+|---|---|
+| Structure: where an interaction is offered | `screen` › `area` › `ui_element`, `includes`, `offers` |
+| Interaction: what a human can do | the `interaction` contract |
+| Flow: where the human is afterwards | the interaction's `outcomes` and its `leads_to` links |
+| Feedback: success, validation errors, messages | the `feedback` of each outcome |
+
+Out of scope are permissions and roles (the human is a general actor),
+appearance (layout, position, size, colours, CSS, themes), language
+variants and accessibility. SDM does not know appearance statically and
+does not pretend to: structure is recorded abstractly, never as a
+wireframe.
+
+### Interactions
+
+An `interaction` is a contract of the concept `interaction`. The
+application offers it (`offers`, role `in`); a human uses it, and so may a
+UI test or a script in a human's place (`uses`, role `out`). Its
+namespace is the application, and its address is the most stable
+declaration that the technology has, as each [technology](technologies/README.md)
+defines it (for [`web`](technologies/web.md), the request it sends).
+Offers with the same address are one interaction: the same form on two
+screens, or a button and a key binding that do the same.
+
+An interaction has the attribute `outcomes`: how it can end, sorted by
+`name`, each name once.
+
+| Member | Meaning |
+|---|---|
+| `name` | `ok`, `error` or `cancelled`, or another name that matches `^[a-z][a-z0-9_]*$` |
+| `feedback` | What the human is told, sorted by `kind`, `side`, `key`, then `text`: `kind` (`message` or `validation`, or another name of the same form), `side` (`frontend` if the interface itself gives it, such as an HTML5 `required` field; `backend` if the code behind it does), `text` (a constant text, never one that the code computes), `key` (a message key, such as `owner.saved`), `heuristic: true` |
+| `heuristic` | `true` if the outcome is inferred, such as a controller method that returns the same view when validation fails |
+
+Whether two interactions of different technologies or maps are
+equivalent (the same core or the same effects) is not identity; it may
+later be recorded as an estimate.
+
+### Structure
+
+| Element | Key | Parent |
+|---|---|---|
+| `screen` | defined by the analyzer that finds it; for a screen that one document of the artifact describes, the document's path as for `template`, such as `templates/owners/ownerDetails.html` | the artifact |
+| `area` | the key of its screen or area, ` > ` and its local name; for a shared area, the path of the file that defines it, ` > ` and its name, such as `templates/fragments/layout.html > nav` | its screen or area; the artifact for a shared area |
+| `ui_element` | the key of its screen or area, ` > ` and its local name | its screen or area |
+
+A **local name** is the most stable name the technology gives: an id, a
+name, a field binding or a constant label, prefixed by the element's
+kind, such as `button save`. Without one, it is the kind and its rank
+among the siblings of the same kind, from 1, such as `button 2`. Keys
+never contain counters of the analysis, such as the order in which files
+were read.
+
+Screens, areas and UI elements have the attribute `ui`:
+
+| Member | Meaning |
+|---|---|
+| `kind` | What it is, matching `^[a-z][a-z0-9_]*$`, such as `page`, `window`, `dialog` (screens); `form`, `navigation`, `menu`, `toolbar`, `step`, `fragment` (areas); `button`, `link`, `field`, `select`, `checkbox`, `menu_item`, `key_binding` (UI elements) |
+| `label` | Its label, only where it is a constant text. Secret detection runs on it; a label it flags is left out |
+| `label_key` | The message key of its label, such as `owner.lastName` |
+| `source_order` | Its rank among the children of its parent in the source, from `0`, without gaps or repeats. It is the order of the source, not the order on screen |
+| `location` | Where it is declared: `path` (in the artifact), `line` and `column` (from 1) |
+| `conditional` | `true` if it is shown only under a condition, such as `th:if` |
+| `repeated` | `true` if it is repeated for the items of a list, such as `th:each`; it is recorded once |
+
+The structure is a superset: an element that is conditional, repeated or
+hidden by a style is recorded as offered.
+
+A part that several screens show, such as the navigation bar of a
+layout, is one **shared area**, recorded once; each screen that shows it
+`includes` it, and its offers exist once. A screen `represents` the
+template it is made of (see [Representation and views](#representation-and-views)),
+so that a `renders` link of a controller method leads to the screen in a
+view of the layer `ui`; the templates of layouts and fragments are shown
+through the areas they define.
+
+### Flow
+
+Screens are the states of the flow, and interactions its transitions. An
+`interaction` `leads_to` the `screen` or `area` that a human is on after
+it ends with one of the link's `outcomes` (sorted, each one of the
+interaction's outcomes). A link inferred from code, such as from a
+controller's redirect, has `heuristic: true`. An outcome with no
+`leads_to` link leaves the human where they are, or its next state is not
+known.
+
+The flow is nested: an area can be a state of its own, such as a step of
+a wizard, and an outcome may lead to it. A viewer that zooms into a
+screen shows the flow within it, as with composite states in UML. The
+flow holds only what analyzers recognize.
+
+### Embedded code
+
+A document of a user interface can contain code of another language, such
+as a `<script>` block, an `onclick` attribute or a `<style>` block in
+HTML. The analyzer of the document does not interpret it; it marks it
+with the attribute `embedded_code` of the screen, area or UI element that
+holds it, so that an analyzer of that language can parse it later as if
+it were a file of its own:
+
+| Member | Meaning |
+|---|---|
+| `language` | The language of the code, such as `js` or `css` |
+| `kind` | `script` (a block of code), `handler` (an event attribute, such as `onclick`), `style` (a block of style rules), `style_attribute` (a `style` attribute), `external_script` or `external_style` (a reference to a file) |
+| `attribute` | For `handler` and `style_attribute`, the attribute's name |
+| `path`, `offset`, `length` | The file and the bytes of the code in it, as they are in the file (for an attribute, its value without quotes and before character references are decoded); for a reference, the bytes of the reference |
+| `line`, `column` | Where the code starts, from 1 |
+| `src` | For a reference, its target as written, without user info, query and fragment. A target outside the artifact is never loaded |
+
+The code itself is never copied into the map. Entries are sorted by
+`path`, `offset`, then `kind`.
+
+### Diagnostics
+
+What an analyzer cannot recognize in a user interface must not vanish
+silently: an interaction that only a script creates would be missing
+without a trace. Screens and areas therefore have the attribute
+`diagnostics`, sorted by `path`, `line`, `column`, `code`, `analyzer`,
+then `detail`:
+
+| Member | Meaning |
+|---|---|
+| `code` | What it is, matching `^[a-z][a-z0-9_]*$`: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), or another code |
+| `analyzer` | The analyzer that reports it |
+| `path`, `line`, `column` | Where, if known |
+| `detail` | A short constant text, such as the name of the attribute or an expression as written. Secret detection runs on it; a detail it flags is left out |
+
+A diagnostic in a shared area is recorded once, at the area. Diagnostics
+are facts about the input, the same for every build of it; problems of a
+run, such as a failing analyzer, are reported apart from the map.
+
+### Recognition
+
+Analyzers answer, for each technology, the same three questions: what can
+be operated (an element with an event: a click, a key, a submit, a
+command), where (on which screen, in which area, under which command), and
+what it is bound to (a request, a method, a command handler). Plugins
+deliver these **offers**; the interactions, their outcomes and the flow
+are built from them in the same way for every technology. The answers
+come from one of four sources:
+
+- a declaration, such as markup, an annotation or a routing table
+  (exact);
+- a registration in code of the form "on event X, call Y" (usually
+  exact);
+- a convention or a switch over strings (heuristic, marked
+  `heuristic: true`);
+- an interface built at run time from data or configuration: this cannot
+  be recognized, and the analyzer reports a `runtime_ui` diagnostic
+  instead of inventing it.
 
 ## Representation and views
 

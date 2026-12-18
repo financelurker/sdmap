@@ -13,6 +13,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- User interfaces as a contract between the application and a human
+  (decision 0023): the concept and contract type `interaction` with the
+  realization links `offers` (role `in`, from a `screen`, `area`,
+  `ui_element` or `method`) and `uses` (role `out`, such as a UI test),
+  and the category `human`; the element types `screen`, `area` and
+  `ui_element` with the attribute `ui` (`kind`, `label`, `label_key`,
+  `source_order`, `location`, `conditional`, `repeated`); the link
+  `includes` from a screen or area to a shared area; the attribute
+  `outcomes` of an interaction (`name`, `feedback`, `heuristic`) and the
+  link `leads_to` from an interaction to the screen or area that each
+  outcome leads to; the attribute `embedded_code`, which marks scripts,
+  event attributes and styles by file and position without copying them;
+  the attribute `diagnostics` of screens and areas; the layer `ui`; the
+  technology `web`, whose address is the request an interaction sends. A
+  screen represents its template, and a UI element may `request` an
+  operation. Following a chain starts at an interaction (rule 6).
+  `SdmSpec.Rules` checks the new links, orders and placements.
 - Cross-cutting behaviour: interceptors, filters, aspects and what a
   framework does for annotations such as `@Transactional` are recorded as
   `intercepts` links from the code that runs to each place where it runs,

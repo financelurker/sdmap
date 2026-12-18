@@ -25,13 +25,24 @@ defmodule SdmSpec.ContractTest do
     concepts = Contract.realization_links() |> Map.values() |> Enum.map(&elem(&1, 0))
 
     for concept <- Enum.uniq(concepts ++ Map.values(Contract.concepts())) do
-      assert Contract.category(concept) in ["data", "control", "configuration"]
+      assert Contract.category(concept) in ["data", "control", "configuration", "human"]
     end
 
     assert Contract.category("data") == "data"
     assert Contract.category("call") == "control"
     assert Contract.category("trigger") == "control"
     assert Contract.category("configuration") == "configuration"
+    assert Contract.category("interaction") == "human"
+  end
+
+  test "an interaction is a contract that the application offers and a human uses" do
+    assert Contract.concept("interaction") == "interaction"
+    assert Contract.realization_links()["offers"] == {"interaction", :in}
+    assert Contract.realization_links()["uses"] == {"interaction", :out}
+    assert Contract.returns?("interaction")
+
+    assert Contract.key("web", "petclinic", "POST /owners/{}/edit") ==
+             "web petclinic POST /owners/{}/edit"
   end
 
   test "gRPC namespaces name the host of a channel target" do
