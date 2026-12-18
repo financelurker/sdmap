@@ -106,16 +106,21 @@ defmodule SdmSdk.Analyzer do
     * `read`: reads an item's bytes, given source id and item key
     * `elements`, `links`: what earlier analyzers found, in map order
     * `options`: the analyzer's options from the configuration
+    * `dialects`: the dialects (`SdmSdk.Dialect`) with their options, for
+      an analyzer that hosts them, such as `html`; empty otherwise. The
+      analyzer passes them to `SdmSdk.Dialect.run/3`, which picks those of
+      a document's language.
     """
     @enforce_keys [:sources, :read, :elements, :links, :options]
-    defstruct [:sources, :read, :elements, :links, :options]
+    defstruct [:sources, :read, :elements, :links, :options, dialects: []]
 
     @type t :: %__MODULE__{
             sources: [SnapshotSource.t()],
             read: (String.t(), String.t() -> {:ok, binary()} | {:error, SdmSdk.Diagnostic.t()}),
             elements: [SdmSdk.Element.t()],
             links: [SdmSdk.Link.t()],
-            options: map()
+            options: map(),
+            dialects: [SdmSdk.Dialect.entry()]
           }
   end
 

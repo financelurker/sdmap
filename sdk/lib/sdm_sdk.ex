@@ -11,6 +11,9 @@ defmodule SdmSdk do
       (the acquire step)
     * `SdmSdk.Analyzer` turns snapshot items and the elements other analyzers
       found into elements and links (the build step)
+    * `SdmSdk.Dialect` is a hook inside the analyzer of its base language,
+      such as Thymeleaf inside `html`: it reads each parsed document and
+      returns what its dialect means (the build step)
     * `SdmSdk.Inferencer` estimates, after the analyzers, what the sources
       do not say for certain (`SdmSdk.Inference`), apart from the facts
       (the build step, only if configured)
