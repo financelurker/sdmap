@@ -362,12 +362,38 @@ their class, when the class also does other work (such as a Spring
 representer shadows them, and the class's representer keeps the rest (see
 [Representation and views](#representation-and-views), rule 2).
 
+#### Aspects
+
+Code that the framework runs around other code, without a call there (see
+[Cross-cutting behaviour](#cross-cutting-behaviour)), is an **interceptor**:
+a `component` with the layer `aspects` and the attribute `aspect`:
+
+| Member | Meaning |
+|---|---|
+| `concerns` | What it is for, sorted, from the list of [concerns](#concerns); only where the mechanism says so (such as `@Transactional`), never guessed from a name |
+| `mechanism` | How it is attached, as for the `intercepts` link, if the same for all its links |
+
+An interceptor with code of its own (a Spring `@Aspect` bean, a servlet
+filter, an interceptor class) is the component that represents that code,
+such as its bean. An analyzer that finds a class with no component yet
+creates one that represents the class. An interceptor that the framework
+provides, with no code in the map (such as Spring's transactions behind
+`@Transactional`), is a component of its own:
+
+| Component | Key | Attributes |
+|---|---|---|
+| The aspects of the artifact | `aspects` | `framework: "sdm"`; layer `aspects`; its `parent` is the artifact |
+| An interceptor that a framework provides | `aspect <framework> <concern>`, such as `aspect spring transaction` | `framework` (the analyzer's type), `aspect`; layer `aspects`; its `parent` is the aspects of the artifact; it represents nothing |
+
+As for the setup, their keys are fixed, so every analyzer arrives at the
+same ids. The interceptors of gRPC are part of its [setup](#setup).
+
 ### Layers
 
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc` and `setup`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `setup` and `aspects`. Other names MAY be used by plugins.
 
 ### Bundled elements
 
@@ -414,7 +440,7 @@ these.
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); structural, not a realization |
 | `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern` or `suffix`) |
-| `intercepts` | `component` → `component` whose calls it intercepts, such as a gRPC server interceptor → a gRPC service, or a client interceptor → a channel; attributes `global: true` if it applies to all of them, and `order` if the code or configuration fixes its place among the interceptors (lower first) |
+| `intercepts` | the code that runs (a `method`, or else the interceptor's `component`) → the place where it runs: a `method`; an `artifact`, `library`, `package`, `class` or `component` for all the methods within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; see [Cross-cutting behaviour](#cross-cutting-behaviour) |
 
 There is at most one link of a type between two elements.
 
@@ -785,6 +811,79 @@ A chain of interactions is followed like this:
    a file that one system writes into a folder and another one is started
    by.
 6. A `trigger` starts a chain.
+7. Where a chain reaches a method (at a `calls` link, or from a contract
+   with a realization link with role `in`), or leaves code through a
+   contract or client with role `out`, it first passes the code that
+   [intercepts](#cross-cutting-behaviour) that place: the `from` of each
+   `intercepts` link to it or to an ancestor of it (for a contract, with
+   the matching `side`). They run in the order of `order`, then of
+   element id; `before` and `around` before the place, the others after
+   it, `after_throwing` only if it fails. Their code is followed like any
+   other. With `mechanism: proxy`, this holds only for a call from another
+   class.
+
+## Cross-cutting behaviour
+
+Some code runs at many places without being called there: an interceptor,
+a filter, an aspect, or what a framework does for an annotation such as
+`@Transactional`. SDM calls it **cross-cutting behaviour** and records
+each place where it runs as an `intercepts` link. It is neither identity
+(`represents`) nor realization: it is inserted into a flow that the code
+of that place does not show.
+
+Each `intercepts` link answers four questions:
+
+| Question | Where it is recorded | Values |
+|---|---|---|
+| What runs? | `from` | the **advice**: the method that runs (an `@Around` method, `doFilter`, `preHandle` …), or, where it is not in the map, the interceptor's [component](#aspects) |
+| Where? | `to`, and `side` for a contract | the **join point**: the execution of a method (the method, or a container for every method within it that the mechanism reaches); handling or using a contract (`side`: `in` or `out`); everything that goes through a client of the setup; an event in the life of objects of a class (`event`) |
+| When? | `phase` | `before`, `after_returning`, `after_throwing`, `after` (in any case, as `finally`), `around` |
+| How is it attached? | `mechanism`, `binding` | `mechanism`: `proxy` (the framework wraps the object; only calls from another class pass it), `weaving` (woven into the code; every call passes it), `pipeline` (a chain of filters or interceptors at a contract or client), `callback` (the framework calls it at an event). `binding`: `annotation` (a mark at the place), `registration` (code or configuration names the place), `pattern` (a pointcut or path pattern), `global` (every place the mechanism reaches) |
+
+Further attributes of the link:
+
+- `event`: with `mechanism: callback`, the event, such as `persist`,
+  `update`, `remove` or `load`.
+- `pattern`: with `binding: pattern`, the pattern as written, such as a
+  pointcut expression or a path pattern. Secret detection runs on it; a
+  pattern it flags is left out.
+- `order`: the place among the interceptors of the same place, where the
+  code or configuration fixes it (lower first). It is never derived from
+  the order in which an analyzer found them.
+- `global: true`: as `binding: global`; kept for maps that use it alone.
+- `heuristic: true`: the analyzer cannot tell statically whether it runs,
+  such as for a pointcut that depends on the values passed.
+- Settings that hold for this place only, named after the framework or
+  the concern, such as `transaction: {"propagation": "requires_new",
+  "read_only": true}`.
+
+A link without `phase` is read as `around`.
+
+Analyzers follow these rules:
+
+1. **Resolved, not evaluated.** A link names a place where the behaviour
+   runs. Analyzers resolve patterns and global rules into links; readers
+   never evaluate a pattern. The pattern is kept only as provenance.
+2. **The coarsest place that is fully covered.** For the execution of
+   methods, `to` may be a container: it stands for every method within it
+   that the mechanism reaches, as `represents` does. `@Transactional` on a
+   class gives one link to the class, a pointcut over a package one link
+   to the package. Contracts are always linked one by one. With
+   `mechanism: callback`, a class stands for its objects, not its methods.
+3. **Only reachable places.** With `mechanism: proxy`, a method that the
+   proxy cannot reach (for Spring: `private` or `static` methods, and
+   `final` methods of class-based proxies) gets no link. A call within the
+   same class does not pass the proxy; readers apply this when following
+   a chain (rule 7 there).
+4. **Never guessed.** A pattern, bean name or expression that an analyzer
+   cannot resolve gives a warning, not a link.
+
+### Concerns
+
+The concern of an interceptor names what it is for. The list is open;
+version 0.1.0 names: `transaction`, `security`, `caching`, `retry`,
+`async`, `validation`, `error_handling`, `observability`, `rate_limit`
+and `lifecycle`. Other names match `^[a-z][a-z0-9_]*$`.
 
 ## Representation and views
 

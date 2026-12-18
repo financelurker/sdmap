@@ -118,12 +118,15 @@ defmodule SdmWebmap.Activity do
     * `result`: the simple name of the return type, `nil` for `void`
     * `truncated`: whether the analysis cut the method's flow
     * `effects`: the effects of the method's own code (as above), if any
+    * `aspects`: the frames of cross-cutting behaviour, if any (see
+      `SdmWebmap.Activity.Aspects`): `own` around the whole activity, and
+      `nodes` as `[node, frames]` around calls, each list outermost first
     * `messages`: the messages that the contracts the method offers
       (`exposes` or `listens` on) carry, as effects (see `offered/2`), if
       any: the request coming in, the response going out
   """
 
-  alias SdmWebmap.Activity.{Closure, Pipeline}
+  alias SdmWebmap.Activity.{Aspects, Closure, Pipeline}
 
   @type env :: %{
           optional(:files) => %{String.t() => String.t()},
@@ -134,6 +137,7 @@ defmodule SdmWebmap.Activity do
           optional(:calling) => MapSet.t(String.t()),
           optional(:builders) => SdmUml.Prepare.builders(),
           optional(:offered) => %{String.t() => [effect()]},
+          optional(:aspects) => Aspects.t(),
           by_key: %{String.t() => SdmSdk.Element.t()},
           by_id: %{String.t() => SdmSdk.Element.t()},
           numbers: %{String.t() => non_neg_integer()},
@@ -606,6 +610,8 @@ defmodule SdmWebmap.Activity do
             do: activity,
             else: Map.put(activity, "effects", effects_json({direct, direct}, env))
 
+        activity = with_aspects(activity, method, env)
+
         case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
           [] ->
             {activity, helpers}
@@ -617,6 +623,39 @@ defmodule SdmWebmap.Activity do
 
       _ ->
         nil
+    end
+  end
+
+  # The frames of cross-cutting behaviour (see `SdmWebmap.Activity.Aspects`):
+  # `aspects` holds `own`, those around the whole activity, and `nodes`,
+  # `[node, frames]` for each call with any. Left out where there are none.
+  defp with_aspects(activity, method, env) do
+    case Map.get(env, :aspects) do
+      %{methods: m, contracts: c} = index when map_size(m) > 0 or map_size(c) > 0 ->
+        own = Aspects.own(index, method.id)
+
+        nodes =
+          for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
+              kind == "action" and is_integer(target),
+              callee = env.ids[target],
+              callee != nil,
+              frames = Aspects.call(index, callee, parent_of(callee, env), method.parent),
+              frames != [],
+              do: [i, frames]
+
+        if own == [] and nodes == [],
+          do: activity,
+          else: Map.put(activity, "aspects", %{"own" => own, "nodes" => nodes})
+
+      _ ->
+        activity
+    end
+  end
+
+  defp parent_of(id, env) do
+    case env.by_id[id] do
+      %SdmSdk.Element{parent: parent} -> parent
+      _ -> nil
     end
   end
 

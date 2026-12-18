@@ -142,6 +142,19 @@
       "additionalProperties": {"$ref": "#/$defs/value"},
       "properties": {
         "control_flow": {"$ref": "#/$defs/control_flow"},
+        "aspect": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "concerns": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
+            },
+            "mechanism": {"enum": ["proxy", "weaving", "pipeline", "callback"]}
+          }
+        },
         "inherited": {
           "type": "array",
           "minItems": 1,
@@ -385,8 +398,15 @@
             "properties": {
               "attributes": {
                 "properties": {
+                  "phase": {"enum": ["before", "after_returning", "after_throwing", "after", "around"]},
+                  "mechanism": {"enum": ["proxy", "weaving", "pipeline", "callback"]},
+                  "binding": {"enum": ["annotation", "registration", "pattern", "global"]},
+                  "side": {"enum": ["in", "out"]},
+                  "event": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+                  "pattern": {"$ref": "#/$defs/text"},
                   "global": {"const": true},
-                  "order": {"type": "integer"}
+                  "order": {"type": "integer"},
+                  "heuristic": {"const": true}
                 }
               }
             }

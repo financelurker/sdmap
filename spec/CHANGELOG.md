@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Cross-cutting behaviour: interceptors, filters, aspects and what a
+  framework does for annotations such as `@Transactional` are recorded as
+  `intercepts` links from the code that runs to each place where it runs,
+  with `phase`, `mechanism`, `binding`, `side`, `event`, `pattern`,
+  `order`, `global` and `heuristic`; the list of concerns; the component
+  `aspects` of an artifact and the components `aspect <framework>
+  <concern>` of interceptors that a framework provides; the element
+  attribute `aspect` (`concerns`, `mechanism`) and the layer `aspects`.
+  Following a chain passes the code that intercepts a place (rule 7).
 
 - Class attribute `type_parameters`: the names of a generic class's type
   parameters, in their order.
@@ -47,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `intercepts` links may lead from a `method` (the code that runs) and to
+  a method, a container (artifact, library, package, class, component)
+  for every method within it, or a contract other than a `config_source`
+  (with `side`); before, only from a `component` to a `component`. Maps
+  with gRPC interceptors stay valid.
 - Following a chain: a `data` contract that code writes no longer ends the
   chain if a `trigger` stands for data arriving there (same technology,
   namespace and address, or joined by `matches`); the chain goes on to

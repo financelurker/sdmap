@@ -432,7 +432,8 @@ defmodule SdmWebmap.Uml do
       calling: calling(full_links, ctx.by_id),
       implementations: implementations,
       effects: Activity.effects(full_links, ctx.by_id, implementations),
-      offered: Activity.offered(full_links, ctx.by_id)
+      offered: Activity.offered(full_links, ctx.by_id),
+      aspects: SdmWebmap.Activity.Aspects.index(full_links, ctx.by_id)
     }
 
     found =
