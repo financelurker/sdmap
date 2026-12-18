@@ -906,7 +906,7 @@ defmodule SdmUml.BuildTest do
       assert hd(list_b.uses).element == endpoint.id
     end
 
-    test "show the fields of the class of an event they publish", ctx do
+    test "name the class of an event they publish as its structure", ctx do
       %{owners: owners} = ctx.ids
       list = Enum.find(ctx.elements, &(&1.name == "list()"))
       package = Enum.find(ctx.elements, &(&1.type == "package"))
@@ -936,8 +936,10 @@ defmodule SdmUml.BuildTest do
       node = bean_node(elements, links, {elements, links})
       list_b = Enum.find(node.behaviours, &(&1.name == "list"))
 
-      assert [%SdmUml.Use{shape: "channel", fields: ["id: UUID"]}] =
+      assert [%SdmUml.Use{shape: "channel", structure: structure}] =
                Enum.filter(list_b.uses, &(&1.element == event.id))
+
+      assert structure == placed.key
     end
 
     test "show a gRPC operation they serve by the messages it carries", ctx do
@@ -997,7 +999,7 @@ defmodule SdmUml.BuildTest do
                  side: :in,
                  start: false,
                  back: true,
-                 fields: ["names: repeated Name", "owner: Owner"]
+                 structure: "grpc p.GetReply"
                } = r,
                %SdmUml.Use{
                  name: "GetRequest",
@@ -1005,7 +1007,7 @@ defmodule SdmUml.BuildTest do
                  side: :in,
                  start: true,
                  back: false,
-                 fields: ["id: string"]
+                 structure: "grpc p.GetRequest"
                } = q
              ] = list_b.uses
 

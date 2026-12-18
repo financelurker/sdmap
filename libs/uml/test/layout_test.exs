@@ -895,8 +895,8 @@ defmodule SdmUml.LayoutTest do
       assert {box.regions.left.title, box.regions.right.title} == {"Triggers", "Uses & effects"}
     end
 
-    test "show the response of an operation right below its request, with its fields" do
-      message = fn op, name, back, fields ->
+    test "show the response of an operation right below its request, with its structure" do
+      message = fn op, name, back, structure ->
         %SdmUml.Use{
           element: "e:" <> name,
           name: name,
@@ -905,18 +905,18 @@ defmodule SdmUml.LayoutTest do
           start: not back,
           back: back,
           operation: "op:" <> op,
-          fields: fields
+          structure: structure
         }
       end
 
       uses = %{
         "find" => [
-          message.("find", "AReply", true, ["a: string", "b: int", "c: Owner"]),
-          message.("find", "FindRequest", false, ["id: long"])
+          message.("find", "AReply", true, "p.AReply"),
+          message.("find", "FindRequest", false, "p.FindRequest")
         ],
         "save" => [
-          message.("save", "SaveReply", true, []),
-          message.("save", "SaveRequest", false, ["owner: Owner"])
+          message.("save", "SaveReply", true, nil),
+          message.("save", "SaveRequest", false, "p.SaveRequest")
         ]
       }
 
@@ -935,10 +935,11 @@ defmodule SdmUml.LayoutTest do
 
       assert Enum.map(items, & &1.name) == ["FindRequest", "AReply", "SaveRequest", "SaveReply"]
 
-      # Each response right below its request, a line higher for each field.
+      # Each response right below its request, higher by a body for its
+      # structure.
       [find_q, find_r, save_q, save_r] = items
       assert find_r.y > find_q.y + find_q.h and save_r.y > save_q.y + save_q.h
-      assert find_r.h - save_r.h == 3 * @lh + @pad
+      assert find_r.h - save_r.h == 2 * @lh + @pad
       assert find_q.h == save_q.h
 
       # Each behaviour has a port for each of its messages.

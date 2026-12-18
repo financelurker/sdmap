@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmUml.Use` names the data structure a contract carries by its
+  `structure` (the key of the message's data type or of the event's
+  class) in place of `fields`, a list of `name: type` lines; a contract
+  with a structure has a slot of a fixed height in its region.
 - The supporting parts of a component (the groups below its layered
   rows, such as Code or Templates) get their lines like the other parts:
   each edge to or from one is drawn with its ball, socket and line

@@ -662,35 +662,28 @@ defmodule SdmUml.Build do
 
       case type == "exposes" && Map.get(full.carries, contract.id, []) do
         [_ | _] = messages -> Enum.map(messages, &message_use(&1, use, full))
-        _ -> [%{use | fields: event_fields(contract, full)}]
+        _ -> [%{use | structure: event_class(contract, full)}]
       end
     end)
     |> Enum.uniq_by(&{&1.side, &1.element, &1.back})
     |> Enum.sort_by(&{&1.side, &1.name, &1.element, &1.back})
   end
 
-  # The fields of the class of an event (its data structure) as `name:
-  # type`, if the map has the class.
-  defp event_fields(%{type: "channel"} = channel, full) do
+  # The key of the class of an event (its data structure), if the map
+  # has the class.
+  defp event_class(%{type: "channel"} = channel, full) do
     with %{"class" => class} <- channel.attributes[event_technology(channel)],
-         %{} = c <- full.classes[class] do
-      for f <- Map.get(c.attributes, "fields", []),
-          is_binary(f["name"]),
-          "synthetic" not in Map.get(f, "access", []),
-          "static" not in Map.get(f, "access", []),
-          do: f["name"] <> ": " <> (simple_type(f["generic_type"] || f["type"]) || "?")
-    else
-      _ -> []
-    end
+         %{} <- full.classes[class],
+         do: class,
+         else: (_ -> nil)
   end
 
-  defp event_fields(_contract, _full), do: []
+  defp event_class(_contract, _full), do: nil
 
   # A message that an operation a behaviour serves carries, in place of the
   # operation: its request starts the behaviour, its response goes back.
   defp message_use({rank, id}, %SdmUml.Use{} = op, full) do
     message = full.by_id[id]
-    described = Map.get(message.attributes, "grpc", %{})
 
     %{
       op
@@ -700,12 +693,7 @@ defmodule SdmUml.Build do
         start: op.start and rank == 0,
         back: rank == 1,
         operation: op.element,
-        fields:
-          for(
-            f <- List.wrap(described["fields"]),
-            is_map(f) and is_binary(f["name"]),
-            do: f["name"] <> ": " <> (field_type(f, &simple_name/1) || "?")
-          )
+        structure: if(message.type == "data_type", do: message.key)
     }
   end
 
