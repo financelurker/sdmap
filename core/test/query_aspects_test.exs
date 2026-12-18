@@ -15,7 +15,7 @@ defmodule SdmCore.QueryAspectsTest do
   ## AuditAspect.audit, which writes audit_log, runs round every public
   ## method of Service, as a proxy.
 
-  defp el(type, key, opts \\ []), do: Element.new(type, "app", key, opts)
+  defp el(type, key, opts), do: Element.new(type, "app", key, opts)
 
   defp contract(type, technology, namespace, address) do
     el(type, Contract.key(technology, namespace, address),
