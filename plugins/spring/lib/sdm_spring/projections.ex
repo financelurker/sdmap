@@ -477,15 +477,7 @@ defmodule SdmSpring.Projections do
     end
   end
 
-  # The fields of a class and of its super classes, by name.
-  defp fields(ctx, class) do
-    ctx.java
-    |> Java.super_classes(class)
-    |> Enum.reverse()
-    |> Enum.flat_map(&(&1.attributes["fields"] || []))
-    |> Enum.reject(&("static" in (&1["access"] || [])))
-    |> Map.new(&{&1["name"], &1})
-  end
+  defp fields(ctx, class), do: Java.fields(ctx.java, class)
 
   defp field?(ctx, class, name), do: Map.has_key?(fields(ctx, class), name)
 

@@ -62,10 +62,10 @@ defmodule SdmSpring.Data do
   the map; a routine that does not exist gets an `operation`.
   """
 
-  alias SdmJavaArchive.ClassFile
+  alias SdmJavaArchive.{Addresses, ClassFile}
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.Contract
-  alias SdmSpring.{Daos, EntityManager, Java}
+  alias SdmSpring.{CodeValues, Daos, EntityManager, Java}
 
   @query "org.springframework.data.jpa.repository.Query"
   @modifying "org.springframework.data.jpa.repository.Modifying"
@@ -78,6 +78,8 @@ defmodule SdmSpring.Data do
   @jdbc_methods ~w(query queryForObject queryForList queryForMap queryForRowSet queryForStream
                    queryForInt queryForLong update batchUpdate execute)
   @jdbc_client "org.springframework.jdbc.core.simple.JdbcClient"
+  # Bytes of the package of the JDBC classes above, to skip other classes.
+  @jdbc_marker "org/springframework/jdbc/core"
 
   @reads ~w(find read get query search stream exists count)
   @writes ~w(delete remove save)
@@ -137,11 +139,14 @@ defmodule SdmSpring.Data do
     class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
     known = elements ++ tables
     named = named_queries(class_by_id)
+    projection_ctx = projection_context(java, class_by_id, links)
+    values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
 
     results =
       for {home, ns} <- SdmSql.homes(java.artifact, elements) do
         datasets = datasets(known, ns)
-        entity_tables = entity_tables(class_by_id, links, MapSet.new(Map.values(datasets)))
+        table_ids = MapSet.new(Map.values(datasets))
+        entity_tables = entity_tables(class_by_id, links, table_ids)
 
         ctx = %{
           java: java,
@@ -150,6 +155,9 @@ defmodule SdmSpring.Data do
           datasets: datasets,
           operations: operations(known, ns),
           entities: entity_tables,
+          keys: projection_ctx.entities,
+          collections: collection_tables(class_by_id, links, table_ids),
+          values: values,
           named: named
         }
 
@@ -164,7 +172,7 @@ defmodule SdmSpring.Data do
 
     projections =
       SdmSpring.Projections.links(
-        projection_context(java, class_by_id, links),
+        projection_ctx,
         Enum.uniq(sources)
       )
 
@@ -288,6 +296,23 @@ defmodule SdmSpring.Data do
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {name, ids} -> {name, ids |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # The join and collection tables of the entities' collection fields, by
+  # class name and field (the `maps` links with `collection`).
+  defp collection_tables(class_by_id, links, tables) do
+    for(
+      l <- links,
+      l.type == "maps",
+      l.attributes["collection"] == true,
+      MapSet.member?(tables, l.to),
+      class = class_by_id[l.from],
+      class != nil,
+      field <- Enum.uniq(for f <- l.attributes["fields"] || [], do: f["field"]),
+      do: {{class.key, field}, l.to}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {key, ids} -> {key, ids |> Enum.uniq() |> Enum.sort()} end)
   end
 
   defp entity_name(class) do
@@ -469,7 +494,7 @@ defmodule SdmSpring.Data do
     text = Java.string(annotation, "value") || ""
     native? = true in Java.values(annotation, "nativeQuery")
     uses = SdmSql.uses(text)
-    reads = resolve(ctx, uses.reads, native?)
+    reads = Enum.uniq(resolve(ctx, uses.reads, native?) ++ joined(ctx, text, native?))
     writes = resolve(ctx, uses.writes, native?)
 
     # A query that names no known table uses the entity's tables.
@@ -492,6 +517,20 @@ defmodule SdmSpring.Data do
       paths
       |> Enum.flat_map(&Map.get(ctx.entities, Enum.join(&1, "."), []))
       |> Enum.uniq()
+
+  # Tables of the entities that the joins of a JPQL query reach through
+  # associations (`SdmSpring.Joins`).
+  defp joined(_ctx, _text, true = _native?), do: []
+
+  defp joined(ctx, text, false) do
+    ctx.java
+    |> SdmSpring.Joins.reached(ctx.keys, text)
+    |> Enum.flat_map(fn
+      {:entity, key} -> Map.get(ctx.entities, key, [])
+      {:collection, key, field} -> Map.get(ctx.collections, {key, field}, [])
+    end)
+    |> Enum.uniq()
+  end
 
   defp derived_access(repo, method) do
     case kind(method_name(method)) do
@@ -516,8 +555,8 @@ defmodule SdmSpring.Data do
     with true <- class.attributes["kind"] != "interface",
          {:ok, bytes} <- read.(class),
          jpa? = EntityManager.candidate?(bytes),
-         opts = if(jpa?, do: [arguments: EntityManager.argument_targets()], else: []),
-         {:ok, parsed} <- ClassFile.parse(bytes, opts) do
+         jdbc? = :binary.match(bytes, @jdbc_marker) != :nomatch,
+         {:ok, parsed} <- ClassFile.parse(bytes, parse_options(jpa?, jdbc?)) do
       methods = Map.new(Java.methods(ctx.java, class), &{&1.key, &1})
 
       for m <- parsed.methods,
@@ -533,6 +572,31 @@ defmodule SdmSpring.Data do
     else
       _ -> []
     end
+  end
+
+  # The EntityManager's calls need the types of their arguments, queries
+  # the values the code assembles.
+  defp parse_options(jpa?, jdbc?) do
+    addresses =
+      if(jpa?, do: EntityManager.query_targets(), else: []) ++
+        if jdbc?, do: jdbc_targets(), else: []
+
+    if(jpa?, do: [arguments: EntityManager.argument_targets()], else: []) ++
+      if addresses == [], do: [], else: [addresses: addresses]
+  end
+
+  defp jdbc_targets,
+    do: for(t <- @jdbc_templates, n <- @jdbc_methods, do: {t, n}) ++ [{@jdbc_client, "sql"}]
+
+  # The texts of a query that the code assembles, with its parameters
+  # followed into the callers (`SdmJavaArchive.Addresses.trace/4`) and
+  # unknown parts as `{}`; none without a constant part.
+  defp assembled_texts(ctx, element, value) do
+    element
+    |> Addresses.trace(value, CodeValues.callers(ctx.values))
+    |> Enum.filter(&Addresses.anchored?/1)
+    |> Enum.map(&Addresses.render(&1, fn _ -> nil end))
+    |> Enum.uniq()
   end
 
   # Calls of a repository's methods that it does not declare itself.
@@ -572,10 +636,8 @@ defmodule SdmSpring.Data do
   end
 
   defp jdbc_queries(ctx, m, element) do
-    targets =
-      for(t <- @jdbc_templates, n <- @jdbc_methods, do: {t, n}) ++ [{@jdbc_client, "sql"}]
-
-    for %{strings: [sql | _]} <- ClassFile.call_sites(m, targets),
+    for site <- ClassFile.call_sites(m, jdbc_targets()),
+        sql <- jdbc_texts(ctx, m, element, site),
         uses = SdmSql.uses(sql),
         {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
         path <- paths,
@@ -583,6 +645,16 @@ defmodule SdmSpring.Data do
         table != nil,
         uniq: true,
         do: {type, element, table, %{"heuristic" => true}}
+  end
+
+  # The SQL of a JDBC call: a constant, else what the code assembles.
+  defp jdbc_texts(_ctx, _m, _element, %{strings: [sql | _]}), do: [sql]
+
+  defp jdbc_texts(ctx, m, element, site) do
+    case EntityManager.assembled(m, site) do
+      nil -> []
+      value -> assembled_texts(ctx, element, value)
+    end
   end
 
   # Access, access whose entity the class does not know, calls, and the
@@ -654,13 +726,23 @@ defmodule SdmSpring.Data do
 
   defp jpa_use(ctx, element, {:query, text, native?}) do
     uses = SdmSql.uses(text)
+    reads = Enum.uniq(resolve(ctx, uses.reads, native?) ++ joined(ctx, text, native?))
 
     access =
-      for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
-          table <- resolve(ctx, paths, native?),
+      for {type, tables} <- [{"reads", reads}, {"writes", resolve(ctx, uses.writes, native?)}],
+          table <- tables,
           do: {type, element, table, %{"heuristic" => true}}
 
     if native?, do: access, else: [{:projection, {:query, text}} | access]
+  end
+
+  # An assembled query is no source of projections: its selection may be
+  # one of its unknown parts.
+  defp jpa_use(ctx, element, {:assembled, value, native?}) do
+    for text <- assembled_texts(ctx, element, value),
+        use <- jpa_use(ctx, element, {:query, text, native?}),
+        not match?({:projection, _}, use),
+        do: use
   end
 
   defp jpa_use(ctx, element, {:named, name}) do

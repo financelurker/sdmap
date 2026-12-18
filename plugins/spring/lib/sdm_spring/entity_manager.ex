@@ -28,7 +28,11 @@ defmodule SdmSpring.EntityManager do
       (`new X()`); no class if the type is not known. The type comes from `SdmJavaArchive.ClassFile.parse/2`
       with the option `arguments: argument_targets()`.
 
-  A query given as a variable is not followed.
+  A query that the code assembles (`"select p from Product p where " +
+  condition`, a `StringBuilder`, `String.format`) or passes in as a
+  parameter is `{:assembled, value, native?}`, with the value that
+  `SdmJavaArchive.Addresses` reads of it; this needs `ClassFile.parse/2`
+  with the option `addresses: query_targets()`.
   """
 
   alias SdmJavaArchive.ClassFile
@@ -71,6 +75,7 @@ defmodule SdmSpring.EntityManager do
           | {:named, String.t()}
           | {:procedure, String.t()}
           | {:entity, String.t(), [String.t()], boolean()}
+          | {:assembled, SdmJavaArchive.Addresses.value(), boolean()}
 
   @doc """
   Whether the bytes of a class may call any of the APIs: a cheap test
@@ -88,13 +93,24 @@ defmodule SdmSpring.EntityManager do
   end
 
   @doc """
+  The calls whose query `uses/1` reads when the code assembles it, for
+  `ClassFile.parse/2` with the option `addresses`.
+  """
+  @spec query_targets() :: [{String.t(), String.t()}]
+  def query_targets do
+    for owner <- @entity_managers ++ @sessions ++ @templates,
+        name <- Map.keys(@queries),
+        do: {owner, name}
+  end
+
+  @doc """
   What the calls of a parsed method (`SdmJavaArchive.ClassFile`) use, with
   the call each comes from, in bytecode order.
   """
   @spec uses(map()) :: [{use(), {String.t(), String.t(), String.t()}}]
   def uses(m) do
     sites = ClassFile.call_sites(m, site_targets())
-    Enum.flat_map(sites, &site_uses/1) ++ Enum.flat_map(m.arguments, &argument_uses/1)
+    Enum.flat_map(sites, &site_uses(m, &1)) ++ Enum.flat_map(m.arguments, &argument_uses/1)
   end
 
   defp site_targets do
@@ -107,12 +123,12 @@ defmodule SdmSpring.EntityManager do
       for owner <- @criteria, do: {owner, "from"}
   end
 
-  defp site_uses(%{call: {owner, name, descriptor} = call} = site) do
+  defp site_uses(m, %{call: {owner, name, descriptor} = call} = site) do
     found =
       cond do
         owner in @builders -> entity("writes", site)
         owner in @criteria -> entity("reads", site)
-        String.starts_with?(descriptor, "(Ljava/lang/String;") -> by_name(name, site)
+        String.starts_with?(descriptor, "(Ljava/lang/String;") -> by_name(m, name, site)
         name in @class_reads -> entity("reads", site)
         true -> nil
       end
@@ -121,14 +137,36 @@ defmodule SdmSpring.EntityManager do
   end
 
   # A call whose first parameter is a string: a query, a named query or a
-  # procedure, if it is a constant; else the entity of its class constant.
-  defp by_name(name, %{strings: [first | _]}) when is_map_key(@queries, name),
+  # procedure, if it is a constant; a query the code assembles; else the
+  # entity of its class constant.
+  defp by_name(_m, name, %{strings: [first | _]}) when is_map_key(@queries, name),
     do: {:query, first, @queries[name]}
 
-  defp by_name(name, %{strings: [first | _]}) when name in @named, do: {:named, first}
-  defp by_name(name, %{strings: [first | _]}) when name in @procedures, do: {:procedure, first}
-  defp by_name(name, site) when name in @class_reads, do: entity("reads", site)
-  defp by_name(_name, _site), do: nil
+  defp by_name(_m, name, %{strings: [first | _]}) when name in @named, do: {:named, first}
+
+  defp by_name(_m, name, %{strings: [first | _]}) when name in @procedures,
+    do: {:procedure, first}
+
+  defp by_name(m, name, site) when is_map_key(@queries, name) do
+    case assembled(m, site) do
+      nil -> if name in @class_reads, do: entity("reads", site)
+      value -> {:assembled, value, @queries[name]}
+    end
+  end
+
+  defp by_name(_m, name, site) when name in @class_reads, do: entity("reads", site)
+  defp by_name(_m, _name, _site), do: nil
+
+  @doc """
+  The value that the code passes as the first argument of a call site
+  (`ClassFile.call_sites/2`), from the method's `addresses`, or nil.
+  """
+  @spec assembled(map(), map()) :: SdmJavaArchive.Addresses.value() | nil
+  def assembled(m, site) do
+    Enum.find_value(Map.get(m, :addresses, []), fn a ->
+      if a.call == site.call and a.occurrence == site.occurrence, do: List.first(a.arguments)
+    end)
+  end
 
   defp entity(type, %{classes: classes}), do: {:entity, type, Enum.reverse(classes), false}
 
