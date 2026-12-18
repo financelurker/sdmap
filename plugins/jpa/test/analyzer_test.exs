@@ -139,35 +139,54 @@ defmodule SdmJpa.AnalyzerTest do
     elements = callbacks_elements()
     c = analyze(input(callbacks(), elements))
 
-    # Customer is audited as well.
+    # Customer is audited as well; orm.xml adds a default listener and
+    # names renamed() as a callback.
     assert [
+             {"org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "org.sdm.cb.Customer", trail},
              {"org.sdm.cb.Stamped#touch()V", "org.sdm.cb.Customer", customer},
+             {"org.sdm.cb.Customer#renamed()V", "org.sdm.cb.Customer", renamed},
              {"aspect hibernate_envers audit", "org.sdm.cb.Customer", _}
            ] = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Customer"))
+
+    assert trail == %{
+             "mechanism" => "callback",
+             "binding" => "registration",
+             "event" => "persist",
+             "phase" => "after_returning",
+             "order" => 0
+           }
 
     assert customer == %{
              "mechanism" => "callback",
              "binding" => "annotation",
              "event" => "update",
              "phase" => "before",
-             "order" => 0
+             "order" => 1
            }
+
+    assert %{"binding" => "registration", "event" => "update", "order" => 2} = renamed
+
+    # OrderLine excludes the default listener.
+    assert [{"org.sdm.cb.OrderLine#priced()V", _, %{"event" => "persist", "order" => 0}}] =
+             Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.OrderLine"))
 
     order = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Order"))
 
     assert Enum.map(order, fn {code, _, a} -> {code, a["event"], a["phase"], a["order"]} end) ==
              [
-               {"aspect spring_data audit", ~w(persist update), "before", 0},
+               {"org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "persist", "after_returning",
+                0},
+               {"aspect spring_data audit", ~w(persist update), "before", 1},
                {"org.sdm.cb.OrderListener#check(Lorg/sdm/cb/Order;)V", ~w(persist update),
-                "before", 1},
+                "before", 2},
                {"org.sdm.cb.OrderListener#created(Lorg/sdm/cb/Order;)V", "persist",
-                "after_returning", 2},
+                "after_returning", 3},
                {"org.sdm.cb.OrderListener#mixed(Lorg/sdm/cb/Order;)V", ~w(persist update),
-                "around", 3},
-               {"org.sdm.cb.OrderListener#removing(Ljava/lang/Object;)V", "remove", "before", 4},
-               {"org.sdm.cb.Stamped#touch()V", "update", "before", 5},
-               {"org.sdm.cb.Order#loaded()V", "load", "after_returning", 6},
-               {"org.sdm.cb.Order#number()V", "persist", "before", 7},
+                "around", 4},
+               {"org.sdm.cb.OrderListener#removing(Ljava/lang/Object;)V", "remove", "before", 5},
+               {"org.sdm.cb.Stamped#touch()V", "update", "before", 6},
+               {"org.sdm.cb.Order#loaded()V", "load", "after_returning", 7},
+               {"org.sdm.cb.Order#number()V", "persist", "before", 8},
                {"aspect hibernate_envers audit", ~w(persist remove update), "after_returning",
                 nil}
              ]
@@ -206,8 +225,10 @@ defmodule SdmJpa.AnalyzerTest do
 
     assert Enum.map(customer, fn {code, _, a} -> {code, a["event"], a["binding"], a["order"]} end) ==
              [
-               {"aspect spring_data audit", ~w(persist update), "registration", 0},
-               {"org.sdm.cb.Stamped#touch()V", "update", "annotation", 1},
+               {"org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "persist", "registration", 0},
+               {"aspect spring_data audit", ~w(persist update), "registration", 1},
+               {"org.sdm.cb.Stamped#touch()V", "update", "annotation", 2},
+               {"org.sdm.cb.Customer#renamed()V", "update", "registration", 3},
                {"aspect hibernate_envers audit", ~w(persist remove update), "annotation", nil}
              ]
 

@@ -106,6 +106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The XML reader moved to the shared library `sdm_xml` (`SdmXml`, before
+  `SdmSpring.Xml`), which `sdm_jpa` uses as well; it reads as before.
 - gRPC interceptors are linked from their own `interceptCall` method
   where the class declares it (else from the interceptor as before), with
   `mechanism: pipeline`, `phase: around` and `binding`, so chains follow

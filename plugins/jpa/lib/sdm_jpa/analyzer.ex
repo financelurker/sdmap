@@ -66,7 +66,8 @@ defmodule SdmJpa.Analyzer do
       `@NamedNativeQuery`, `@NamedStoredProcedureQuery`)
 
   Lifecycle callbacks, entity listeners, Spring Data auditing and Envers
-  `@Audited` are linked as cross-cutting behaviour (`SdmJpa.Callbacks`).
+  `@Audited` are linked as cross-cutting behaviour (`SdmJpa.Callbacks`),
+  with what the XML mapping files say about them (`SdmJpa.OrmXml`).
 
   ## Options
 
@@ -76,7 +77,7 @@ defmodule SdmJpa.Analyzer do
   @behaviour SdmSdk.Analyzer
 
   alias SdmJavaArchive.Zip
-  alias SdmJpa.{Callbacks, Envers, Naming}
+  alias SdmJpa.{Callbacks, Envers, Naming, OrmXml}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
   alias SdmSpringConfig.Values
@@ -191,7 +192,9 @@ defmodule SdmJpa.Analyzer do
   end
 
   defp analyze_entities(artifact, input, classes, entities) do
-    config = config(artifact, input.read)
+    archive = archive(artifact, input.read)
+    config = config(archive)
+    {orm, orm_diagnostics} = orm(artifact, archive)
     {strategy, diagnostics} = strategy(artifact, input, config)
     homes = SdmSql.homes(artifact, input.elements)
     ctx = %{classes: classes, entities: entities, strategy: strategy}
@@ -215,7 +218,7 @@ defmodule SdmJpa.Analyzer do
       |> merge_mappings()
 
     lineages = for {_key, e} <- Enum.sort(entities), not abstract?(e), do: {e, lineage(e, ctx)}
-    callbacks = Callbacks.analyze(artifact, lineages, classes, input.elements)
+    callbacks = Callbacks.analyze(artifact, lineages, classes, input.elements, orm)
     audit = audit_tables(artifact, by_class, callbacks.links, config)
 
     %{
@@ -244,7 +247,7 @@ defmodule SdmJpa.Analyzer do
             }
           )
         end,
-      diagnostics: diagnostics ++ callbacks.diagnostics
+      diagnostics: diagnostics ++ orm_diagnostics ++ callbacks.diagnostics
     }
   end
 
@@ -357,17 +360,41 @@ defmodule SdmJpa.Analyzer do
       is_binary(artifact.attributes["spring_boot_version"]) or
         artifact.attributes["layout"] == "spring-boot"
 
-  # The strategy in the application's configuration files, in the default
-  # profile.
-  # The application's configuration in the artifact, or nil.
-  defp config(artifact, read) do
+  # The artifact's bytes, entries and classpath root, or nil.
+  defp archive(artifact, read) do
     with prefix when is_binary(prefix) <- classpath_root(artifact),
          {:ok, bytes} <- read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes) do
-      Values.read(config_files(bytes, entries, prefix))
+      %{bytes: bytes, entries: entries, prefix: prefix}
     else
       _ -> nil
     end
+  end
+
+  # The application's configuration in the artifact, or nil.
+  defp config(nil), do: nil
+  defp config(a), do: Values.read(config_files(a.bytes, a.entries, a.prefix))
+
+  # What the XML mapping files of the artifact say about callbacks.
+  defp orm(_artifact, nil), do: {OrmXml.empty(), []}
+
+  defp orm(artifact, a) do
+    by_name = Map.new(a.entries, &{&1.name, &1})
+    content = &with(%{} = e <- by_name[a.prefix <> &1], {:ok, c} <- Zip.read(a.bytes, e), do: c)
+
+    persistence =
+      case content.("META-INF/persistence.xml") do
+        c when is_binary(c) -> c
+        _ -> nil
+      end
+
+    files =
+      for path <- OrmXml.paths(persistence),
+          c = content.(path),
+          is_binary(c),
+          do: %{entry: a.prefix <> path, content: c}
+
+    OrmXml.read(files, %{"source" => artifact.source, "item" => "artifact"})
   end
 
   defp configured_strategy(nil), do: :none

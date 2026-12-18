@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.Xml do
+defmodule SdmXml do
   @moduledoc """
-  Reads an XML document of the analyzed artifact, such as `web.xml` or a
-  Spring bean definition file, into a tree of elements, with OTP's
-  `xmerl_sax_parser`.
+  Reads an XML document of an analyzed artifact, such as `web.xml`, a
+  Spring bean definition file or JPA's `orm.xml`, into a tree of
+  elements, with OTP's `xmerl_sax_parser`.
 
   The document is untrusted, so before parsing:
 
@@ -39,11 +39,11 @@ defmodule SdmSpring.Xml do
   @doc """
   Parses `bytes` and returns the root element.
 
-      iex> {:ok, root} = SdmSpring.Xml.parse(~s(<a x="1"><b>hi</b></a>))
+      iex> {:ok, root} = SdmXml.parse(~s(<a x="1"><b>hi</b></a>))
       iex> {root.name, root.attrs, hd(root.children).text}
       {"a", %{"x" => "1"}, "hi"}
 
-      iex> SdmSpring.Xml.parse(~s(<!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>))
+      iex> SdmXml.parse(~s(<!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>))
       {:error, :entity_declaration}
   """
   @spec parse(binary()) :: {:ok, element()} | {:error, problem()}

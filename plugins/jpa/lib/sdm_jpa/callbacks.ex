@@ -34,12 +34,20 @@ defmodule SdmJpa.Callbacks do
   names them, then the callback methods, most general class first. Envers
   runs as a Hibernate event listener and has no `order`.
 
+  The XML mapping files (`SdmJpa.OrmXml`) add to this: their default
+  listeners run for every entity before its other listeners, unless
+  `@ExcludeDefaultListeners` (or `<exclude-default-listeners/>`) on the
+  entity or its lineage excludes them, `binding: registration`; an
+  `<entity-listeners>` of a class replaces its `@EntityListeners`;
+  `<exclude-superclass-listeners/>` acts as the annotation; and callback
+  methods named there count as if annotated (only named there:
+  `binding: registration`).
+
   A listener that is neither a class of the artifact nor known gives the
-  warning `listener_not_found` and no link. Default listeners of
-  `orm.xml` are not read; `@ExcludeDefaultListeners` therefore changes
-  nothing.
+  warning `listener_not_found` and no link.
   """
 
+  alias SdmJpa.OrmXml
   alias SdmSdk.{Aspect, Diagnostic, Element, Link}
 
   @packages ["jakarta.persistence.", "javax.persistence."]
@@ -83,18 +91,23 @@ defmodule SdmJpa.Callbacks do
   The callbacks of the concrete entities of `artifact`. `lineages` holds
   each concrete entity with its lineage, nearest first (the entity
   itself first); `classes` the artifact's own classes by key; `elements`
-  the map so far.
+  the map so far; `orm` what the XML mapping files say.
   """
-  @spec analyze(Element.t(), [{Element.t(), [Element.t()]}], %{String.t() => Element.t()}, [
-          Element.t()
-        ]) :: result()
-  def analyze(artifact, lineages, classes, elements) do
+  @spec analyze(
+          Element.t(),
+          [{Element.t(), [Element.t()]}],
+          %{String.t() => Element.t()},
+          [Element.t()],
+          OrmXml.t()
+        ) :: result()
+  def analyze(artifact, lineages, classes, elements, orm \\ OrmXml.empty()) do
     methods = methods_by_class(elements, classes)
+    ctx = %{artifact: artifact, classes: classes, methods: methods, orm: orm}
 
     {links, used, diagnostics} =
       lineages
       |> Enum.sort_by(fn {entity, _} -> entity.key end)
-      |> Enum.map(&entity_callbacks(&1, artifact, classes, methods))
+      |> Enum.map(&entity_callbacks(&1, ctx))
       |> Enum.reduce({[], [], []}, fn {l, u, d}, {ls, us, ds} -> {l ++ ls, u ++ us, d ++ ds} end)
 
     by_id = Map.new(elements, &{&1.id, &1})
@@ -114,17 +127,25 @@ defmodule SdmJpa.Callbacks do
     }
   end
 
-  defp entity_callbacks({entity, lineage}, artifact, classes, methods) do
+  defp entity_callbacks({entity, lineage}, ctx) do
+    %{artifact: artifact, methods: methods} = ctx
     top_down = Enum.reverse(lineage)
 
-    {listeners, diagnostics} =
-      top_down
-      |> Enum.reduce([], fn class, acc ->
-        acc = if annotation(class, "ExcludeSuperclassListeners"), do: [], else: acc
-        acc ++ Enum.map(listener_classes(class), &{class, &1})
+    defaults =
+      if Enum.any?(lineage, &excludes_defaults?(&1, ctx.orm)),
+        do: [],
+        else: Enum.map(ctx.orm.defaults, &{entity, &1})
+
+    declared =
+      Enum.reduce(top_down, [], fn class, acc ->
+        acc = if excludes_superclass?(class, ctx.orm), do: [], else: acc
+        acc ++ Enum.map(listener_classes(class, ctx.orm), &{class, &1})
       end)
-      |> Enum.uniq_by(&elem(&1, 1))
-      |> Enum.map(&listener(&1, artifact, classes, methods))
+
+    {listeners, diagnostics} =
+      (defaults ++ declared)
+      |> Enum.uniq_by(fn {_, l} -> l.class end)
+      |> Enum.map(&listener(&1, ctx))
       |> Enum.reduce({[], []}, fn
         {:ok, item}, {items, ds} -> {[item | items], ds}
         {:error, d}, {items, ds} -> {items, [d | ds]}
@@ -134,8 +155,8 @@ defmodule SdmJpa.Callbacks do
       for {class, nearer} <- with_nearer(top_down),
           m <- Map.get(methods, class.id, []),
           not overridden?(m, nearer, methods),
-          callback = callback(m),
-          do: {:method, m, callback, "annotation"}
+          callback = callback(m, xml_callbacks(ctx.orm.classes[class.key])),
+          do: {:method, m, callback, if(callback(m, []), do: "annotation", else: "registration")}
 
     ordered = (listeners |> Enum.reverse() |> List.flatten()) ++ own
 
@@ -161,14 +182,16 @@ defmodule SdmJpa.Callbacks do
     |> Enum.map(fn {class, i} -> {class, Enum.drop(top_down, i + 1)} end)
   end
 
-  defp listener({declarer, key}, artifact, classes, methods) do
+  defp listener({declarer, %{class: key} = spec}, ctx) do
+    %{artifact: artifact, classes: classes, methods: methods} = ctx
+
     cond do
       Map.has_key?(classes, key) ->
         listener_class = classes[key]
 
         items =
           for m <- Map.get(methods, listener_class.id, []),
-              callback = callback(m),
+              callback = callback(m, spec.callbacks),
               do: {:method, m, callback, "registration"}
 
         {:ok, items}
@@ -200,13 +223,18 @@ defmodule SdmJpa.Callbacks do
     Aspect.intercepts(from, entity.id, if(order, do: [{:order, order} | opts], else: opts))
   end
 
-  # The events and the phase of a callback method, or nil.
-  defp callback(method) do
+  # The events and the phase of a callback method, or nil: by its
+  # annotations and by the callbacks that XML names for its name.
+  defp callback(method, xml) do
+    name = method_name(method)
+
     found =
-      for a <- List.wrap(method.attributes["annotations"]),
-          {simple, callback} <- @callbacks,
-          annotated_as?(a, simple),
-          do: callback
+      for(
+        a <- List.wrap(method.attributes["annotations"]),
+        {simple, callback} <- @callbacks,
+        annotated_as?(a, simple),
+        do: callback
+      ) ++ for({^name, simple} <- xml, do: @callbacks[simple])
 
     case found do
       [] ->
@@ -229,6 +257,21 @@ defmodule SdmJpa.Callbacks do
 
   defp signature(%Element{key: key}), do: key |> String.split("#", parts: 2) |> List.last()
 
+  defp method_name(method), do: method |> signature() |> String.split("(", parts: 2) |> hd()
+
+  defp xml_callbacks(nil), do: []
+  defp xml_callbacks(info), do: info.callbacks
+
+  defp excludes_defaults?(class, orm),
+    do:
+      annotation(class, "ExcludeDefaultListeners") != nil or
+        match?(%{exclude_default: true}, orm.classes[class.key])
+
+  defp excludes_superclass?(class, orm),
+    do:
+      annotation(class, "ExcludeSuperclassListeners") != nil or
+        match?(%{exclude_superclass: true}, orm.classes[class.key])
+
   defp methods_by_class(elements, classes) do
     ids = for {_key, c} <- classes, into: %{}, do: {c.id, true}
 
@@ -238,7 +281,16 @@ defmodule SdmJpa.Callbacks do
     |> Enum.group_by(& &1.parent)
   end
 
-  defp listener_classes(class) do
+  # The listeners of a class: those its XML names, else those of
+  # `@EntityListeners`.
+  defp listener_classes(class, orm) do
+    case orm.classes[class.key] do
+      %{listeners: listeners} when is_list(listeners) -> listeners
+      _ -> Enum.map(annotated_listeners(class), &%{class: &1, callbacks: []})
+    end
+  end
+
+  defp annotated_listeners(class) do
     case annotation(class, "EntityListeners") do
       %{"values" => %{"value" => values}} when is_list(values) ->
         for %{"class" => key} when is_binary(key) <- values, do: key

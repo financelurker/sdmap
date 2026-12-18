@@ -6,7 +6,8 @@
 # entities whose lifecycle callbacks, entity listeners, Spring Data
 # auditing and Envers auditing run when they are stored, changed, removed
 # or loaded, an order whose lines are stored and removed with it
-# (cascades), and a repository and a service that store, find, remove and
+# (cascades), a default listener and a callback in META-INF/orm.xml,
+# and a repository and a service that store, find, remove and
 # close orders. The Jakarta Persistence, Spring and Envers classes in
 # stubs/ are placeholders with the real names; they are compiled but not
 # packaged.
@@ -44,6 +45,7 @@ APP="$WORK/app"
 mkdir -p "$APP/BOOT-INF/classes" "$APP/META-INF"
 $JAVAC -cp "$WORK/stubs" -d "$APP/BOOT-INF/classes" $(sources app/src)
 cp -R app/resources/META-INF/maven "$APP/META-INF/maven"
+cp -R app/classpath/. "$APP/BOOT-INF/classes/"
 cat > "$WORK/app.mf" <<MF
 Manifest-Version: 1.0
 Created-By: SDM test fixture

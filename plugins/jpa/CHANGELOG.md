@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- JPA's XML mapping files (`META-INF/orm.xml` and the `<mapping-file>`s
+  of `persistence.xml`): default entity listeners run first for every
+  entity unless `@ExcludeDefaultListeners` or
+  `<exclude-default-listeners/>` excludes them; `<entity-listeners>` of
+  an entity or mapped super class replaces its `@EntityListeners`;
+  `<exclude-superclass-listeners/>` and callback methods named in XML
+  count like the annotations (`SdmJpa.OrmXml`). A file that cannot be
+  read gives the warning `mapping_file_unreadable`.
+
 - Hibernate Envers' tables: for each table of an audited entity an audit
   table (`<table>_AUD`, or the prefix and suffix that
   `spring.jpa.properties.org.hibernate.envers.audit_table_prefix` and

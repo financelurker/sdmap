@@ -217,7 +217,8 @@ not pass a proxy. `aspects ELEMENT` lists what intercepts a method,
 contract or class, with stage, phase and pattern, and, for an advice
 method or a framework interceptor, where it runs. For an entity class it
 lists first its callbacks, such as JPA's `@PrePersist` methods and entity
-listeners, with the events they run at. Where code saves, removes or
+listeners (also the default listeners and callbacks of `orm.xml`), with
+the events they run at. Where code saves, removes or
 finds an entity through its life (a Spring Data repository, an
 `EntityManager`), `chain`, `impact` and `path` run those callbacks too,
 so that what a listener writes counts as an effect; a bulk update or
