@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Declarative transactions as cross-cutting behaviour (`SdmSpring.Aspects`):
+  `intercepts` links from the interceptor `aspect spring transaction` to
+  the beans' classes or methods that Spring's `@Transactional`, Jakarta's
+  or `javax`'s `Transactional` make transactional, also through composed
+  annotations, interfaces and super classes, and only where the proxy
+  reaches (class proxy, JDK proxy or AspectJ weaving), with the settings
+  of the annotation; the inherited methods of Spring Data JPA
+  repositories are transactional without annotation (`implicit`). Warning
+  `aspect_not_enabled` where transactions are not switched on.
 - Generic DAOs and services (`SdmSpring.Daos`): a method that calls a
   method of a generic class, such as `GenericDao<T>` or
   `EntityService<K, E>`, whose entity the class does not know (the

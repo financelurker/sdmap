@@ -56,6 +56,20 @@ defmodule SdmSpring.TestHelper do
       | links: golden_links(@pipelines_golden)
     }
 
+  @aspects_app Path.expand("../../jar/test/fixtures/aspects-app/aspects-app.jar", __DIR__)
+  @aspects_golden Path.expand("../../jar/test/golden/aspects-app.jsonl", __DIR__)
+
+  @doc """
+  The aspects app: declarative transactions on beans, an interface, a
+  composed annotation, the Jakarta annotation and a Spring Data
+  repository, with the jar analyzer's elements and `calls` links.
+  """
+  def aspects_app(elements \\ golden_elements(@aspects_golden)),
+    do: %{input(File.read!(@aspects_app), elements) | links: golden_links(@aspects_golden)}
+
+  @doc "What the jar analyzer finds in the aspects app."
+  def aspects_app_elements, do: golden_elements(@aspects_golden)
+
   @contracts ~w(operation channel dataset trigger)
 
   @doc "How tests name an element: a contract by its name, any other element by its key."
