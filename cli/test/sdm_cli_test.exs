@@ -566,10 +566,14 @@ defmodule SdmCliTest do
 
     # Compare all: the order, then its table (proven), then the estimates.
     # The diagram repeats the build's warnings: the shop app has one HTTP
-    # request whose URL has no constant part.
+    # request whose URL has no constant part, a MongoDB repository and a
+    # repository whose entity maps to no table.
     assert {0, table, err} = run(["diagram", "structure", "PurchaseOrder", "--similar" | args])
-    assert [warning] = String.split(err, "\n", trim: true)
-    assert warning =~ "OrderHistory#forward" and warning =~ "[unresolved_url]"
+    warnings = String.split(err, "\n", trim: true)
+    assert length(warnings) == 3
+    assert Enum.any?(warnings, &(&1 =~ "OrderHistory#forward" and &1 =~ "[unresolved_url]"))
+    assert Enum.any?(warnings, &(&1 =~ "ReviewRepository" and &1 =~ "[unsupported_data_store]"))
+    assert Enum.any?(warnings, &(&1 =~ "NoteRepository" and &1 =~ "[unresolved_entity]"))
 
     assert [
              "| PurchaseOrder (class) | shop.orders (dataset, proven: maps) | " <>

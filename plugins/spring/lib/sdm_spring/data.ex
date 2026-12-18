@@ -9,8 +9,18 @@ defmodule SdmSpring.Data do
 
   A Spring Data repository is an interface of the artifact that extends a
   repository interface of `org.springframework.data` with type arguments
-  (attribute `generic_interfaces`); the first is its entity. The entity's
-  table is the one its class `maps` to (links of the `jpa` analyzer).
+  (attribute `generic_interfaces`); the first is its entity. It may extend
+  it through base interfaces of its own (`BaseRepository<T, ID>`), whose
+  type parameters (`type_parameters`) it binds, up to five levels deep. An
+  interface with `@NoRepositoryBean`, or whose entity is a type variable
+  of its own, is such a base and no repository. The entity's table is the
+  one its class `maps` to (links of the `jpa` analyzer).
+
+  A repository of another store than JPA (MongoDB, Elasticsearch,
+  Cassandra, Neo4j, Redis, R2DBC, Spring Data JDBC …) gets the warning
+  `unsupported_data_store` and no links; a JPA repository whose entity
+  maps to no table while other entities of the namespace do gets the
+  warning `unresolved_entity`.
 
     * Methods of the repository: `@Procedure` (`procedureName`, `value`,
       else the method's name) `requests` the routine; `@Query` reads and
@@ -42,7 +52,7 @@ defmodule SdmSpring.Data do
   """
 
   alias SdmJavaArchive.ClassFile
-  alias SdmSdk.{Element, Link}
+  alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.Contract
   alias SdmSpring.Java
 
@@ -61,8 +71,38 @@ defmodule SdmSpring.Data do
   @reads ~w(find read get query search stream exists count)
   @writes ~w(delete remove save)
 
-  @typedoc "What the analysis adds: new operations and links."
-  @type result :: %{elements: [Element.t()], links: [Link.t()]}
+  @no_repository_bean "org.springframework.data.repository.NoRepositoryBean"
+  @max_base_depth 5
+  # Spring Data's modules other than JPA, by their package below
+  # `org.springframework.data`, and the annotations of their entities.
+  @stores %{
+    "mongodb" => "MongoDB",
+    "elasticsearch" => "Elasticsearch",
+    "cassandra" => "Cassandra",
+    "neo4j" => "Neo4j",
+    "redis" => "Redis",
+    "keyvalue" => "key-value",
+    "r2dbc" => "R2DBC",
+    "jdbc" => "Spring Data JDBC",
+    "couchbase" => "Couchbase",
+    "solr" => "Solr",
+    "gemfire" => "GemFire"
+  }
+  @store_entities %{
+    "org.springframework.data.mongodb.core.mapping.Document" => "MongoDB",
+    "org.springframework.data.elasticsearch.annotations.Document" => "Elasticsearch",
+    "org.springframework.data.cassandra.core.mapping.Table" => "Cassandra",
+    "org.springframework.data.neo4j.core.schema.Node" => "Neo4j",
+    "org.springframework.data.redis.core.RedisHash" => "Redis",
+    "org.springframework.data.relational.core.mapping.Table" => "Spring Data JDBC or R2DBC"
+  }
+
+  @typedoc "What the analysis adds: new operations, links and warnings."
+  @type result :: %{
+          elements: [Element.t()],
+          links: [Link.t()],
+          diagnostics: [Diagnostic.t()]
+        }
 
   @doc """
   Finds the database access of the artifact's `classes`. `tables` are the
@@ -106,18 +146,26 @@ defmodule SdmSpring.Data do
     repos = repositories(java, classes, %{})
     projections = SdmSpring.Projections.links(java.classes, &Java.methods(java, &1), repos)
 
+    diagnostics =
+      results
+      |> Enum.flat_map(& &1.diagnostics)
+      |> Enum.uniq()
+      |> Enum.sort_by(&{&1.location["element"], &1.code})
+
     %{
       elements:
         results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id),
       links:
         (Enum.flat_map(results, & &1.links) ++ projections)
         |> Enum.uniq_by(&Link.sort_key/1)
-        |> Enum.sort_by(&Link.sort_key/1)
+        |> Enum.sort_by(&Link.sort_key/1),
+      diagnostics: diagnostics
     }
   end
 
   defp analyze_home(ctx, classes, read) do
-    repos = repositories(ctx.java, classes, ctx.entities)
+    all = repositories(ctx.java, classes, ctx.entities)
+    repos = Enum.filter(all, &(&1.store == nil))
     repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
     code_access = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
     access = repo_access ++ code_access
@@ -143,8 +191,37 @@ defmodule SdmSpring.Data do
         end
       end
 
-    %{elements: new_operations, links: links}
+    %{elements: new_operations, links: links, diagnostics: repository_warnings(ctx, all)}
   end
+
+  defp repository_warnings(ctx, repos) do
+    for repo <- repos,
+        warning = repository_warning(ctx, repo),
+        warning != nil,
+        do: warning
+  end
+
+  defp repository_warning(ctx, %{store: store} = repo) when store != nil do
+    Diagnostic.warning(
+      :unsupported_data_store,
+      "#{repo.class.key}: a #{store} repository; its data access is not analyzed",
+      location(ctx, repo)
+    )
+  end
+
+  defp repository_warning(%{entities: entities} = ctx, %{tables: []} = repo)
+       when map_size(entities) > 0 do
+    Diagnostic.warning(
+      :unresolved_entity,
+      "#{repo.class.key}: its entity #{repo.entity} maps to no table",
+      location(ctx, repo)
+    )
+  end
+
+  defp repository_warning(_ctx, _repo), do: nil
+
+  defp location(ctx, repo),
+    do: %{"source" => ctx.java.artifact.source, "item" => "artifact", "element" => repo.class.id}
 
   ## The map so far
 
@@ -196,28 +273,112 @@ defmodule SdmSpring.Data do
     end
   end
 
-  # Repositories with the table of their entity.
+  @doc """
+  Whether the class is a Spring Data repository: an interface without
+  `@NoRepositoryBean` that binds the entity of a Spring Data repository
+  interface, directly or through base interfaces, or that extends one
+  without type arguments. A base whose entity is a type variable is none.
+  """
+  @spec repository?(Java.t(), Element.t()) :: boolean()
+  def repository?(java, class) do
+    base? = class.attributes["kind"] != "interface" or no_repository_bean?(class)
+
+    case repository_entity(java, class) do
+      _ when base? -> false
+      {_, entity} when entity != nil -> true
+      {nil, nil} -> raw_repository?(class)
+      _ -> false
+    end
+  end
+
+  defp no_repository_bean?(class), do: find(Java.annotations(class), @no_repository_bean) != nil
+
+  defp raw_repository?(class) do
+    (class.attributes["type_parameters"] || []) == [] and
+      Enum.any?(class.attributes["interfaces"] || [], &data_interface?/1)
+  end
+
+  defp data_interface?(name),
+    do: Regex.match?(~r/\Aorg\.springframework\.data\.[\w.$]*Repository\z/, name)
+
+  # Repositories with their entity, its tables, and their store if it is
+  # not JPA.
   defp repositories(java, classes, entity_tables) do
     for class <- classes,
         class.attributes["kind"] == "interface",
-        entity <- [repository_entity(class)],
+        not no_repository_bean?(class),
+        {data, entity} <- [repository_entity(java, class)],
         entity != nil,
         do: %{
           class: class,
           entity: entity,
+          store: store(java, data, entity),
           tables: Map.get(entity_tables, entity, []),
           methods: Java.methods(java, class)
         }
   end
 
-  defp repository_entity(class) do
-    Enum.find_value(class.attributes["generic_interfaces"] || [], fn generic ->
-      case Regex.run(~r/\A(org\.springframework\.data\.[\w.$]*Repository)<([^,<>]+)/, generic) do
-        [_, _, entity] -> String.trim(entity)
-        _ -> nil
-      end
+  # The Spring Data interface a repository extends and its entity, the
+  # first type argument, followed through the base interfaces the map
+  # knows; the entity is nil if it is a type variable left open.
+  defp repository_entity(java, class) do
+    open = Map.new(class.attributes["type_parameters"] || [], &{&1, nil})
+    data_entity(java, super_interfaces(class), open, 0)
+  end
+
+  defp data_entity(java, generics, bound, depth) do
+    Enum.find_value(generics, {nil, nil}, fn generic ->
+      {raw, args} = Java.type_arguments(generic)
+      super_entity(java, raw, Enum.map(args, &Map.get(bound, &1, &1)), depth)
     end)
   end
+
+  defp super_entity(java, raw, args, depth) do
+    cond do
+      data_interface?(raw) and args != [] ->
+        {raw, hd(args)}
+
+      data_interface?(raw) ->
+        nil
+
+      depth < @max_base_depth and java.types[raw] != nil ->
+        base_entity(java, java.types[raw], args, depth)
+
+      true ->
+        nil
+    end
+  end
+
+  # A base interface's type parameters are bound to the arguments; those
+  # it is not given stay open (nil).
+  defp base_entity(java, base, args, depth) do
+    params = base.attributes["type_parameters"] || []
+    bound = Map.new(params, &{&1, nil}) |> Map.merge(Map.new(Enum.zip(params, args)))
+
+    case data_entity(java, super_interfaces(base), bound, depth + 1) do
+      {nil, nil} -> nil
+      found -> found
+    end
+  end
+
+  defp super_interfaces(class),
+    do: class.attributes["generic_interfaces"] || class.attributes["interfaces"] || []
+
+  # The store of a repository other than JPA: by the package of its Spring
+  # Data interface, or else by the annotations of its entity.
+  defp store(java, data, entity) do
+    module = data |> String.split(".") |> Enum.at(3)
+
+    case @stores[module] do
+      nil -> entity_store(java.types[entity])
+      store -> store
+    end
+  end
+
+  defp entity_store(nil), do: nil
+
+  defp entity_store(entity),
+    do: Enum.find_value(Java.annotations(entity), &@store_entities[&1["type"]])
 
   ## Repositories
 

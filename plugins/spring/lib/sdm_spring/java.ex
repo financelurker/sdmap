@@ -186,6 +186,44 @@ defmodule SdmSpring.Java do
   @spec methods(t(), Element.t()) :: [Element.t()]
   def methods(java, class), do: Map.get(java.methods_of, class.id, [])
 
+  @doc """
+  A generic type as written in the map (`generic_interfaces`,
+  `generic_type` …), `Raw<A, B<C>>`, as its raw class and its type
+  arguments as written; a type without arguments has none.
+
+      iex> SdmSpring.Java.type_arguments("com.x.Repo<com.x.Owner, java.util.List<java.lang.Long>>")
+      {"com.x.Repo", ["com.x.Owner", "java.util.List<java.lang.Long>"]}
+
+      iex> SdmSpring.Java.type_arguments("java.lang.String")
+      {"java.lang.String", []}
+  """
+  @spec type_arguments(String.t()) :: {String.t(), [String.t()]}
+  def type_arguments(type) do
+    case String.split(type, "<", parts: 2) do
+      [raw, rest] ->
+        if String.ends_with?(rest, ">"),
+          do: {raw, split_arguments(String.slice(rest, 0..-2//1))},
+          else: {raw, []}
+
+      [raw] ->
+        {raw, []}
+    end
+  end
+
+  defp split_arguments(text) do
+    {parts, current, _depth} =
+      text
+      |> String.graphemes()
+      |> Enum.reduce({[], "", 0}, fn
+        ",", {parts, current, 0} -> {[current | parts], "", 0}
+        "<", {parts, current, d} -> {parts, current <> "<", d + 1}
+        ">", {parts, current, d} -> {parts, current <> ">", d - 1}
+        c, {parts, current, d} -> {parts, current <> c, d}
+      end)
+
+    [current | parts] |> Enum.reverse() |> Enum.map(&String.trim/1)
+  end
+
   @doc "The method's name, from its key `Class#name(descriptor)`."
   @spec method_name(Element.t()) :: String.t()
   def method_name(method) do
