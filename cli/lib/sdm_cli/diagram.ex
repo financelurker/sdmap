@@ -439,6 +439,19 @@ defmodule SdmCli.Diagram do
     access = Index.aspect_access(index)
     {links, _budgets} = walk(queue, {index, access}, budgets, [])
 
+    # The accesses through the life of entity objects of every method
+    # called, also below the depth: their callbacks frame the call.
+    {accesses, callbacks} =
+      links
+      |> Enum.filter(&(&1.type == "calls"))
+      |> Enum.map(& &1.to)
+      |> Enum.concat(Enum.map(starts, & &1.method.id))
+      |> Enum.uniq()
+      |> Enum.flat_map(&Index.links(index, :out, &1))
+      |> lifecycle(access)
+
+    links = Enum.uniq(links ++ callbacks)
+
     # What intercepts the methods reached and the elements that start.
     interceptors =
       links
@@ -449,7 +462,6 @@ defmodule SdmCli.Diagram do
       |> Map.reject(fn {_, l} -> l == [] end)
 
     links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)))
-    aspects = if interceptors == %{}, do: nil, else: &Map.get(interceptors, &1, [])
 
     ends =
       links |> Enum.flat_map(&[&1.from, &1.to]) |> Enum.concat(Enum.map(starts, & &1.method.id))
@@ -474,8 +486,15 @@ defmodule SdmCli.Diagram do
 
     elements = Enum.uniq_by(elements ++ classes, & &1.id)
     links = Enum.sort_by(links, &{&1.from, &1.type, &1.to})
+    by_id = Map.new(elements, &{&1.id, &1})
+    callbacks = SdmUml.Aspects.callbacks(by_id, accesses, access)
 
-    {Map.new(elements, &{&1.id, &1}), Sequence.calls(links), Sequence.crossings(elements, links),
+    aspects =
+      if interceptors == %{} and callbacks == %{},
+        do: nil,
+        else: %{interceptors: &Map.get(interceptors, &1, []), callbacks: callbacks}
+
+    {by_id, Sequence.calls(links), Sequence.crossings(elements, links),
      Sequence.dispatches(elements, links), SdmUml.Prepare.builders(data_types), aspects}
   end
 
@@ -487,6 +506,7 @@ defmodule SdmCli.Diagram do
     advice = advice(index, access, method.id)
 
     out = Index.links(index, :out, method.id)
+    {_accesses, callbacks} = lifecycle(out, access)
     calls = Enum.filter(out, &(&1.type == "calls"))
     uses = Enum.filter(out, &(&1.type in @uses))
 
@@ -508,7 +528,9 @@ defmodule SdmCli.Diagram do
 
     next =
       for(
-        id <- Enum.map(calls, & &1.to) ++ Enum.map(overrides, & &1.from) ++ advice,
+        id <-
+          Enum.map(calls, & &1.to) ++
+            Enum.map(overrides, & &1.from) ++ advice ++ callback_methods(index, callbacks),
         target = Index.element(index, id),
         do: {target, if(synthetic?(target), do: budget, else: budget - 1)}
       ) ++
@@ -525,6 +547,30 @@ defmodule SdmCli.Diagram do
       end)
 
     walk(queue, read, budgets, calls ++ overrides ++ uses ++ offers ++ acc)
+  end
+
+  # The accesses through the life of entity objects among links, and the
+  # callbacks that run there.
+  defp lifecycle(out, access) do
+    accesses =
+      Enum.filter(out, &(&1.type in ["reads", "writes"] and is_list(&1.attributes["lifecycle"])))
+
+    callbacks =
+      Enum.flat_map(accesses, fn l ->
+        {before, later} = SdmSdk.Aspect.Index.lifecycle(access, l)
+        before ++ later
+      end)
+
+    if callbacks == [], do: {[], []}, else: {accesses, Enum.uniq(callbacks)}
+  end
+
+  # The callback methods among callbacks: they run at the level of the
+  # method that accesses.
+  defp callback_methods(index, callbacks) do
+    for l <- callbacks,
+        target = Index.element(index, l.from),
+        target != nil and target.type == "method",
+        do: target.id
   end
 
   # The methods that intercept the method `id`: they run at its level.

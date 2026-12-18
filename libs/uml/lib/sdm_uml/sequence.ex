@@ -81,6 +81,12 @@ defmodule SdmUml.Sequence do
   framework runs asynchronously (concern `async`) is an open arrow.
   Frames hold no message of their own: a cut keeps them.
 
+  A call of a method that reads or writes through the life of entity
+  objects has, innermost, a frame of the callbacks that run there
+  (`SdmUml.Aspects.callbacks/3`): its note names the entities, the
+  events and the callbacks that a framework provides; the callback
+  methods are messages in it like advice.
+
   **Size.** At most #{500} messages per diagram; a note says when more were
   left out.
 
@@ -131,6 +137,16 @@ defmodule SdmUml.Sequence do
   `SdmSdk.Aspect.Index.resolve/2` give them.
   """
   @type interceptors :: (String.t() -> [SdmSdk.Link.t()])
+
+  @typedoc """
+  The cross-cutting behaviour of a map, as `aspects/2` gives it: the
+  `interceptors` and the callbacks round the accesses of each method
+  through the life of entity objects (`SdmUml.Aspects.callbacks/2`). The
+  interceptors alone stand for a map without callbacks.
+  """
+  @type aspects ::
+          interceptors()
+          | %{interceptors: interceptors(), callbacks: %{String.t() => [Aspects.callbacks()]}}
 
   @typedoc """
   The methods that calls may be dispatched to: a map from `{caller id,
@@ -438,17 +454,31 @@ defmodule SdmUml.Sequence do
   end
 
   @doc """
-  What intercepts the methods and contracts of a map, for `mermaid/8`:
-  the `intercepts` links that apply to an id, from the outside in
-  (`SdmSdk.Aspect.Index.interceptors/2`), or `nil` if the map has none.
+  The cross-cutting behaviour of a map, for `mermaid/8`: what intercepts
+  its methods and contracts (the `intercepts` links that apply to an id,
+  from the outside in, `SdmSdk.Aspect.Index.interceptors/2`) and the
+  callbacks round accesses through the life of entity objects
+  (`SdmUml.Aspects.callbacks/2`), or `nil` if the map has no `intercepts`
+  links.
   """
-  @spec aspects([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: interceptors() | nil
+  @spec aspects([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: aspects() | nil
   def aspects(elements, links) do
     if Enum.any?(links, &(&1.type == "intercepts")) do
-      index = Index.new(Map.new(elements, &{&1.id, &1}), links)
-      &Index.interceptors(index, &1)
+      by_id = Map.new(elements, &{&1.id, &1})
+      index = Index.new(by_id, links)
+
+      %{
+        interceptors: &Index.interceptors(index, &1),
+        callbacks: Aspects.callbacks(by_id, links)
+      }
     end
   end
+
+  defp interceptors(%{interceptors: interceptors}), do: interceptors
+  defp interceptors(interceptors) when is_function(interceptors, 1), do: interceptors
+
+  defp callbacks_of(%{callbacks: callbacks}, id), do: Map.get(callbacks, id, [])
+  defp callbacks_of(_interceptors, _id), do: []
 
   @doc """
   The calls below a method, `depth` levels deep, with lambda bodies
@@ -626,17 +656,36 @@ defmodule SdmUml.Sequence do
 
     links =
       node.method.id
-      |> aspects.()
+      |> interceptors(aspects).()
       |> Enum.filter(&Index.passes?(&1, caller_class, callee_class))
 
-    case links do
-      [] ->
-        {node, count}
+    callbacks = callbacks_of(aspects, node.method.id)
 
-      links ->
-        {frames, count} = frames(links, depth, path, by_id, graph, count)
-        {Map.merge(node, %{frames: frames, async: async?(links, by_id)}), count}
+    if links == [] and callbacks == [] do
+      {node, count}
+    else
+      {frames, count} = frames(links, depth, path, by_id, graph, count)
+      {inner, count} = callback_frames(callbacks, depth, path, by_id, graph, count)
+      {Map.merge(node, %{frames: frames ++ inner, async: async?(links, by_id)}), count}
     end
+  end
+
+  # Frames of the callbacks round a call, inside those of what intercepts
+  # it: the entities and events, with the callbacks that a framework
+  # provides and their phases, then the calls of the callback methods.
+  defp callback_frames(callbacks, depth, path, by_id, graph, count) do
+    Enum.map_reduce(callbacks, count, fn cb, count ->
+      {before, count} = advice(cb.before, depth, path, by_id, graph, count)
+      {later, count} = advice(cb.after, depth, path, by_id, graph, count)
+
+      framework =
+        for e <- cb.before ++ cb.after,
+            match?([_, "framework", _], e.json),
+            do: hd(e.json) <> " " <> Aspects.phase(e.link.attributes)
+
+      note = Enum.join([cb.label, Enum.join(cb.events, ", ") | framework], " · ")
+      {%{note: note, before: before, after: later}, count}
+    end)
   end
 
   # Frames of intercepts links, from the outside in, each with the calls of
@@ -727,7 +776,7 @@ defmodule SdmUml.Sequence do
           crossings(),
           dispatches(),
           SdmUml.Prepare.builders(),
-          interceptors() | nil
+          aspects() | nil
         ) :: String.t()
   def mermaid(
         %{element: element, method: method},
@@ -787,7 +836,7 @@ defmodule SdmUml.Sequence do
           crossings(),
           dispatches(),
           SdmUml.Prepare.builders(),
-          interceptors() | nil
+          aspects() | nil
         ) :: [SdmSdk.Element.t()]
   def methods(
         %{element: element, method: method},
@@ -811,8 +860,9 @@ defmodule SdmUml.Sequence do
   defp entry_frames(_element, _method, _depth, _by_id, {_, _, _, _, nil}), do: {[], 0}
 
   defp entry_frames(element, method, depth, by_id, {_, _, _, _, aspects} = graph) do
-    contract = element.id |> aspects.() |> Enum.filter(&(&1.attributes["side"] == "in"))
-    links = aspects.(method.id) ++ contract
+    interceptors = interceptors(aspects)
+    contract = element.id |> interceptors.() |> Enum.filter(&(&1.attributes["side"] == "in"))
+    links = interceptors.(method.id) ++ contract
     if links == [], do: {[], 0}, else: frames(links, depth, [method.id], by_id, graph, 0)
   end
 

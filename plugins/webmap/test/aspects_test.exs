@@ -69,7 +69,7 @@ defmodule SdmWebmap.Activity.AspectsTest do
 
   test "a map without intercepts links has no frames", c do
     index = Aspects.index([c.exposes], c.by_id)
-    assert index == %{methods: %{}, contracts: %{}, offered: %{}}
+    assert index == %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}}
     assert Aspects.own(index, c.run.id) == []
   end
 
@@ -190,5 +190,46 @@ defmodule SdmWebmap.Activity.AspectsTest do
 
     assert Aspects.own(Aspects.index(links, by_id), c.run.id) == expected
     assert Aspects.own(Aspects.index(Enum.reverse(links), by_id), c.run.id) == expected
+  end
+
+  # Service.run writes the table orders through the life of an Order
+  # (persist), which Service.helper, a callback after persist, logs to the
+  # table order_log; a bulk write has no callbacks.
+  test "a call that accesses through the life of objects has a frame of its callbacks", c do
+    order = Element.new("class", "app", "com.shop.Order", name: "Order", parent: c.class.parent)
+    orders = Element.new("dataset", "app", "sql app orders", name: "orders")
+    log = Element.new("dataset", "app", "sql app order_log", name: "order_log")
+
+    bulk =
+      Element.new("method", "app", "com.shop.Service#bulk()V", name: "bulk()", parent: c.class.id)
+
+    by_id = Map.merge(c.by_id, Map.new([order, orders, log, bulk], &{&1.id, &1}))
+    lifecycle = [%{"entity" => "com.shop.Order", "events" => ["persist"]}]
+
+    links = [
+      Link.new("maps", order.id, orders.id),
+      Link.new("writes", c.run.id, orders.id, %{"lifecycle" => lifecycle}),
+      Link.new("writes", bulk.id, orders.id),
+      Link.new("writes", c.helper.id, log.id),
+      Aspect.intercepts(c.helper.id, order.id,
+        phase: "after_returning",
+        mechanism: "callback",
+        binding: "annotation",
+        event: "persist"
+      )
+    ]
+
+    frame = ["Callbacks · Order", "callbacks", "persist", "", "Service.helper"]
+    index = Aspects.index(links, by_id)
+    assert Aspects.call(index, c.run.id, c.class.id, c.filter.parent) == [frame]
+    assert Aspects.call(index, bulk.id, c.class.id, c.filter.parent) == []
+    assert Aspects.index(Enum.reverse(links), by_id) == index
+
+    # What the callback writes is an effect of the call that runs it.
+    effects = SdmWebmap.Activity.effects(links, by_id, %{})
+    names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
+    assert names == ["order_log", "orders"]
+    assert effects.by_method[c.run.id] == {0b10, 0b11}
+    assert effects.by_method[bulk.id] == {0b10, 0b10}
   end
 end

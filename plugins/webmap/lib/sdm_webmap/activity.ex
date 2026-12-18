@@ -288,7 +288,8 @@ defmodule SdmWebmap.Activity do
   specification): a request goes out with the call, a response comes in
   (shape `message`); and those of all the methods it calls,
   directly or through others, also through dispatch to the methods in
-  `implementations` (see `SdmUml.Sequence.implementations/2`), with its
+  `implementations` (see `SdmUml.Sequence.implementations/2`) and through
+  the callbacks of its accesses (see `SdmUml.Aspects.callbacks/2`), with its
   direct ones (`all`); each sorted. Contracts that the output does not
   show are named "…". Methods without any are left out.
 
@@ -323,9 +324,11 @@ defmodule SdmWebmap.Activity do
         %{}
       else
         edges =
-          for %{type: "calls", from: f, to: t} <- links,
-              to <- [t | Enum.map(Map.get(implementations, t, []), & &1.id)],
-              do: {f, to}
+          for(
+            %{type: "calls", from: f, to: t} <- links,
+            to <- [t | Enum.map(Map.get(implementations, t, []), & &1.id)],
+            do: {f, to}
+          ) ++ callback_edges(links, by_id)
 
         # Only the methods that reach one with effects matter.
         callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
@@ -346,6 +349,17 @@ defmodule SdmWebmap.Activity do
       all: List.to_tuple(all),
       by_method: Map.new(reached, fn {id, mask} -> {id, {Map.get(direct, id, 0), mask}} end)
     }
+  end
+
+  # A method that accesses data through the life of entity objects runs
+  # the callback methods there, as if it called them.
+  defp callback_edges(links, by_id) do
+    for {from, frames} <- SdmUml.Aspects.callbacks(by_id, links),
+        %{before: before, after: later} <- frames,
+        %{link: %{from: callback}} <- before ++ later,
+        match?(%SdmSdk.Element{type: "method"}, by_id[callback]),
+        uniq: true,
+        do: {from, callback}
   end
 
   # The methods that call those in `ids`, directly or through others,

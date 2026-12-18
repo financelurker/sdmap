@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call of a method that reads or writes through the life of entity
+  objects (such as `OrderRepository.save`) has a green frame in
+  activities and sequences: "Callbacks · Order · persist, update", with
+  the callbacks before the call under its label and those after it at
+  its bottom. What the callbacks write counts as an effect of the call.
+
 - The methods of one interceptor class that intercept the same place
   alike (such as `preHandle` and `afterCompletion`) are one frame, named
   after the class, with each method's phase.

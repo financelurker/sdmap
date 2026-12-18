@@ -209,7 +209,9 @@ listeners, with the events they run at. Where code saves, removes or
 finds an entity through its life (a Spring Data repository, an
 `EntityManager`), `chain`, `impact` and `path` run those callbacks too,
 so that what a listener writes counts as an effect; a bulk update or
-JDBC runs none.
+JDBC runs none. Sequence diagrams and the activities and sequences of
+the web map frame such a call with "Callbacks · Order · persist,
+update": the callbacks before it, then those after it.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it
