@@ -6,19 +6,22 @@ defmodule SdmCore.Plugins do
   The plugins a run may use, by kind and type.
 
   The core knows no plugin itself; the caller (for example the CLI) passes
-  the plugin modules. A module is a connector, analyzer, inferencer or
-  output by the `SdmSdk` behaviour it declares.
+  the plugin modules. A module is a connector, analyzer, inferencer,
+  dialect or output by the `SdmSdk` behaviour it declares. Dialects
+  (`SdmSdk.Dialect`) are hooks that the analyzer of their base language
+  runs, such as Thymeleaf inside `html`.
   """
 
   alias SdmCore.Config
   alias SdmSdk.Diagnostic
 
-  defstruct connectors: %{}, analyzers: %{}, inferencers: %{}, outputs: %{}
+  defstruct connectors: %{}, analyzers: %{}, inferencers: %{}, dialects: %{}, outputs: %{}
 
   @type t :: %__MODULE__{
           connectors: %{String.t() => module()},
           analyzers: %{String.t() => module()},
           inferencers: %{String.t() => module()},
+          dialects: %{String.t() => module()},
           outputs: %{String.t() => module()}
         }
 
@@ -26,6 +29,7 @@ defmodule SdmCore.Plugins do
     {SdmSdk.Connector, :connectors},
     {SdmSdk.Analyzer, :analyzers},
     {SdmSdk.Inferencer, :inferencers},
+    {SdmSdk.Dialect, :dialects},
     {SdmSdk.Output, :outputs}
   ]
 
@@ -67,7 +71,7 @@ defmodule SdmCore.Plugins do
   plugin accepts its options. `kinds` selects what to check: a run of
   acquire needs connectors only.
   """
-  @spec check(t(), Config.t(), [:connectors | :analyzers | :inferencers | :outputs]) ::
+  @spec check(t(), Config.t(), [:connectors | :analyzers | :inferencers | :dialects | :outputs]) ::
           :ok | {:error, [Diagnostic.t()]}
   def check(plugins, config, kinds) do
     entries =
@@ -82,6 +86,9 @@ defmodule SdmCore.Plugins do
 
         :inferencers ->
           for i <- config.inferencers, do: {:inferencers, i.type, i.options, i.pointer}
+
+        :dialects ->
+          for d <- config.dialects, do: {:dialects, d.type, d.options, d.pointer}
 
         :outputs ->
           for o <- config.outputs, do: {:outputs, o.type, o.options, o.pointer}
@@ -131,5 +138,6 @@ defmodule SdmCore.Plugins do
   defp singular(:connectors), do: "connector"
   defp singular(:analyzers), do: "analyzer"
   defp singular(:inferencers), do: "inferencer"
+  defp singular(:dialects), do: "dialect"
   defp singular(:outputs), do: "output"
 end

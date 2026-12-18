@@ -1,0 +1,24 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html xmlns:th="https://www.thymeleaf.org" th:replace="~{fragments/layout :: layout (~{::body},'owners')}">
+<body>
+<h2 id="top">Owner Information</h2>
+<a th:href="@{__${owner.id}__/edit}" href="/owners/1/edit?from=details" class="btn">Edit Owner</a>
+<a th:href="@{__${owner.id}__/pets/new}" href="pets/new" class="btn">Add New Pet</a>
+<a href="#top">Top</a>
+<a href="javascript:window.print()">Print</a>
+<a href="mailto:owner@example.com">Mail</a>
+<a href="https://www.example.org/help/owners">Help</a>
+<form action="/owners/1" method="post" name="delete">
+  <input type="hidden" name="_method" value="delete">
+  <input type="submit" value="Delete owner">
+  <button formaction="/owners/1/archive" formmethod="post">Archive</button>
+  <input type="image" src="/images/x.png" alt="Archive too" formaction="/owners/1/archive">
+</form>
+<form method="dialog"><button>Close</button></form>
+<menu><li><button aria-label="Save as PDF" onclick="save()">PDF</button></li></menu>
+<button>Save</button>
+</body>
+</html>

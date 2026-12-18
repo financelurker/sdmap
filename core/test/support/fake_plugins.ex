@@ -422,3 +422,72 @@ defmodule SdmCore.Test.Files do
     {:ok, %Contribution{elements: elements}}
   end
 end
+
+defmodule SdmCore.Test.Hosting do
+  @moduledoc false
+  # Hosts dialects, as the `html` analyzer does: records on each class the
+  # dialects it got, with their options. Runs only if listed.
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Enrichment}
+
+  @impl true
+  def type, do: "hosting"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    got = for {m, options} <- input.dialects, do: %{"type" => m.type(), "options" => options}
+
+    enrichments =
+      for e <- input.elements,
+          e.type == "class",
+          do: Enrichment.new(e.id, attributes: %{"dialects" => got})
+
+    {:ok, %Contribution{enrichments: enrichments}}
+  end
+end
+
+defmodule SdmCore.Test.Dialect do
+  @moduledoc false
+  @behaviour SdmSdk.Dialect
+
+  @impl true
+  def type, do: "zeta"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "fake"
+  @impl true
+  def prefixes, do: ["z-"]
+
+  @impl true
+  def validate_options(options) do
+    if Map.has_key?(options, "bad"), do: {:error, [{"/bad", "is not an option"}]}, else: :ok
+  end
+
+  @impl true
+  def analyze(_document, _context), do: {:ok, %SdmSdk.Dialect.Result{}}
+end
+
+defmodule SdmCore.Test.OtherDialect do
+  @moduledoc false
+  @behaviour SdmSdk.Dialect
+
+  @impl true
+  def type, do: "alpha"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "fake"
+  @impl true
+  def prefixes, do: []
+  @impl true
+  def validate_options(_), do: :ok
+  @impl true
+  def analyze(_document, _context), do: {:ok, %SdmSdk.Dialect.Result{}}
+end

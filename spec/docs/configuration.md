@@ -42,6 +42,7 @@ must not start with `/` or contain `..` segments.
 | `sources` | What to acquire. `type` selects the connector, `options` are passed to it. `revision` is required in mode `pinned`. |
 | `analyzers` | Optional. Analyzers start on their own when they apply to the input; an entry here makes an analyzer run in any case and passes it `options`. `"enabled": false` excludes an analyzer; the map then records it as `excluded`. |
 | `inferencers` | Optional. Inferencers estimate, after the analyzers, what the sources do not say for certain, such as which data structures are alike; their estimates go into the map apart from the facts (see [Inferences](data-model.md#inferences)). Only the inferencers listed here run, each with its `options`; `"enabled": false` leaves one out. Without this member, nothing is estimated. |
+| `dialects` | Optional. Dialects are hooks that run inside the analyzer of their base language, such as Thymeleaf inside the `html` analyzer (see the SDK behaviour `SdmSdk.Dialect`). Every dialect that the implementation knows runs where it applies to a document, as analyzers do; an entry here passes it `options`, and `"enabled": false` excludes it. |
 | `outputs` | What to render and where |
 | `views` | Optional: the [views](#views) that outputs offer |
 
@@ -49,8 +50,8 @@ The meaning of `options` is defined by each plugin.
 
 Besides the schema, a configuration follows these rules:
 
-- source ids, analyzer types, inferencer types, output paths and view
-  names are unique;
+- source ids, analyzer types, inferencer types, dialect types, output
+  paths and view names are unique;
 - output paths, the snapshot path and the cache path do not contain each
   other.
 

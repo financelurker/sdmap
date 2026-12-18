@@ -229,7 +229,8 @@ defmodule SdmCoreTest do
              %{"type" => "crashing", "version" => version, "status" => "failed"},
              %{"type" => "dependent", "version" => version, "status" => "skipped"},
              %{"type" => "enricher", "version" => version, "status" => "not_applicable"},
-             %{"type" => "fake", "version" => version, "status" => "excluded"}
+             %{"type" => "fake", "version" => version, "status" => "excluded"},
+             %{"type" => "hosting", "version" => version, "status" => "not_applicable"}
            ]
 
     assert Enum.any?(
@@ -390,6 +391,54 @@ defmodule SdmCoreTest do
 
     {:error, errors} = SdmCore.build(config, plugins())
     assert [%{code: :unknown_plugin, location: %{"pointer" => "/outputs/0/type"}}] = errors
+  end
+
+  test "analyzers get the dialects SDM knows, sorted, with their options", %{tmp_dir: dir} do
+    config =
+      write_config(dir, %{
+        "analyzers" => [%{"type" => "fake"}, %{"type" => "hosting"}],
+        "dialects" => [%{"type" => "zeta", "options" => %{"x" => 1}}]
+      })
+
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmCore.build(config, plugins())
+
+    [class | _] = for e <- report.map["elements"], e["type"] == "class", do: e
+
+    assert class["attributes"]["dialects"] == [
+             %{"type" => "alpha", "options" => %{}},
+             %{"type" => "zeta", "options" => %{"x" => 1}}
+           ]
+
+    # An excluded dialect is left out.
+    config =
+      write_config(dir, %{
+        "analyzers" => [%{"type" => "fake"}, %{"type" => "hosting"}],
+        "dialects" => [%{"type" => "alpha", "enabled" => false}]
+      })
+
+    assert {:ok, report} = SdmCore.build(config, plugins())
+    [class | _] = for e <- report.map["elements"], e["type"] == "class", do: e
+    assert class["attributes"]["dialects"] == [%{"type" => "zeta", "options" => %{}}]
+  end
+
+  test "unknown dialects and invalid dialect options are configuration errors", %{
+    tmp_dir: dir
+  } do
+    config =
+      write_config(dir, %{
+        "dialects" => [%{"type" => "nope"}, %{"type" => "zeta", "options" => %{"bad" => 1}}]
+      })
+
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now())
+    assert {:error, errors} = SdmCore.build(config, plugins())
+
+    assert Enum.map(errors, &{&1.code, &1.location["pointer"]}) == [
+             {:unknown_plugin, "/dialects/0/type"},
+             {:invalid_options, "/dialects/1/options/bad"}
+           ]
+
+    assert hd(errors).message =~ "no dialect of type \"nope\" (known: alpha, zeta)"
   end
 
   test "invalid configurations are reported with pointers", %{tmp_dir: dir} do

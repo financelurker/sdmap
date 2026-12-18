@@ -285,6 +285,53 @@ Data repositories and Spring JDBC with `reads`, `writes` (to tables) and
 `operation` whose `sql.routine` is `function` or `procedure`, as the call
 says.
 
+### Attributes of HTML elements
+
+The `html` analyzer reads the HTML documents and templates of an artifact
+(files ending in `.html` or `.htm` below its classpath root, and the web
+files of a WAR) and records their [user interfaces](#user-interfaces).
+Each document is a `screen` whose key is the document's key as for
+`template`; it `represents` the `template` or `resource_file` of that key.
+
+| Type | `ui.kind` | From |
+|---|---|---|
+| `screen` | `page` | the document; `label` from its `<title>` |
+| `area` | `form`, `navigation`, `menu`, `toolbar`, `dialog` | `form`, `nav`, `menu`, `dialog`, and the ARIA roles `navigation`, `menu`, `menubar`, `toolbar`, `dialog` |
+| `ui_element` | `link`, `button`, `field`, `select`, `checkbox`, `radio` | `a` and `area` with `href`; `button` and `input` of the types `submit`, `image`, `button`, `reset`; other `input`s except `hidden`, and `textarea`; `select`; checkboxes; radio buttons |
+
+The local name of an area or UI element uses, in this order, its `id`,
+its `name`, a field binding of a dialect, or its constant label: an
+`aria-label`, the text of a link or button, the `value` of an input
+button (`alt` for an image), or the text of the field's `<label>`. The
+values of fields are never recorded.
+
+A link sends `GET` to its `href`; a form sends through each of its
+submit buttons, whose `formaction` and `formmethod` win, or through
+itself if it has none, with its `method` (`GET` unless `post`; a form
+with `method="dialog"` sends nothing). A hidden input `_method` with
+`PUT`, `PATCH` or `DELETE` in a `POST` form gives that method. A
+request to a path of the application (`/…`) is the address of a `web`
+interaction that the element `offers` and of the `http` operation it
+`requests`, in each namespace of the `http` operations that the
+artifact exposes (`null` if it exposes none); the operation is recorded
+with the attribute `http` (`method`, `path` as written) only if no
+other analyzer found it. A URL of another host is only requested, in
+the namespace of that host. A form without `action`, and a relative
+URL, depend on the address of the page, which the document does not
+say: they get an `unresolved_address` diagnostic unless a dialect
+resolves them. Fragments (`#…`) and other schemes, such as `mailto:`,
+send nothing; `javascript:` URLs are embedded code.
+
+Embedded code: `script` (a `<script>` of JavaScript), `external_script`
+(`<script src>`), `handler` (an `on…` attribute, or `href` of a
+`javascript:` URL), `style`, `style_attribute`, `external_style`
+(`<link rel="stylesheet">`); scripts of other types, such as JSON data,
+are not code. Each causes a `script_not_analyzed` or `style_not_analyzed`
+diagnostic, and a reference outside the artifact an `external_resource`
+one. Problems of the parser are `malformed_markup` diagnostics, and its
+limits `limit_exceeded` ones, with the parser's code (such as
+`eof_in_tag` or `depth_limit_exceeded`) as `detail`.
+
 ### Attributes of JPA elements
 
 The `jpa` analyzer links each JPA entity to its table with `maps`. A table

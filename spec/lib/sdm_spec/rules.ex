@@ -86,8 +86,8 @@ defmodule SdmSpec.Rules do
 
   **Configuration**
 
-    * Source `id`s, analyzer `type`s, inferencer `type`s, output `path`s
-      and view `name`s are unique.
+    * Source `id`s, analyzer `type`s, inferencer `type`s, dialect
+      `type`s, output `path`s and view `name`s are unique.
     * No output path equals the snapshot path or contains it, and the
       snapshot path does not contain an output path.
     * The same holds between the `cache` path, if given, and the snapshot
@@ -181,6 +181,7 @@ defmodule SdmSpec.Rules do
     unique(sources, "/sources", "id") ++
       unique(Map.get(doc, "analyzers", []), "/analyzers", "type") ++
       unique(Map.get(doc, "inferencers", []), "/inferencers", "type") ++
+      unique(Map.get(doc, "dialects", []), "/dialects", "type") ++
       unique(outputs, "/outputs", "path") ++
       unique(Map.get(doc, "views", []), "/views", "name") ++ path_errors
   end

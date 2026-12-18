@@ -1,0 +1,704 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmHtmlAnalyzer.Test.Thymeleaf do
+  @moduledoc false
+  # A stand-in for a dialect: recognizes a few `th:` attributes.
+  @behaviour SdmSdk.Dialect
+
+  alias SdmHtml.{Element, Tree}
+  alias SdmSdk.Dialect.{Address, Binding, Mark, Offer, Result, UiDiagnostic}
+
+  @impl true
+  def type, do: "thymeleaf"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "html"
+  @impl true
+  def prefixes, do: ["th:"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(document, context) do
+    elements = for %Element{} = e <- Tree.nodes(document.tree), do: e
+
+    {:ok,
+     %Result{
+       addresses: addresses(elements),
+       bindings: bindings(elements),
+       marks: marks(elements),
+       offers: offers(elements),
+       diagnostics: diagnostics(elements),
+       enrichments: enrichments(document, context)
+     }}
+  end
+
+  defp addresses(elements) do
+    for e <- elements, address = address(e), address != nil, do: address
+  end
+
+  defp address(e) do
+    cond do
+      e.name == "form" and Tree.attribute(e, "id") == "add-owner-form" ->
+        %Address{
+          node: e.id,
+          technology: "http",
+          address: "POST /owners/{}/edit",
+          mode: :replaces,
+          heuristic: true
+        }
+
+      Tree.attribute(e, "th:href") == "@{/owners/new}" ->
+        %Address{node: e.id, technology: "http", address: "GET /owners/new/x"}
+
+      true ->
+        nil
+    end
+  end
+
+  defp bindings(elements) do
+    for e <- elements,
+        v = Tree.attribute(e, "th:field"),
+        v != nil,
+        do: %Binding{node: e.id, kind: "field", name: String.trim(v, "*{}"), expression: v}
+  end
+
+  defp marks(elements) do
+    for e <- elements, mark = mark(e), mark != nil, do: mark
+  end
+
+  defp mark(e) do
+    cond do
+      Tree.attribute(e, "th:text") != nil ->
+        %Mark{node: e.id, label_key: "owner.save", conditional: true}
+
+      e.name == "h2" ->
+        %Mark{node: e.id, kind: "heading", label: "Heading"}
+
+      true ->
+        nil
+    end
+  end
+
+  defp offers(elements) do
+    for e <- elements,
+        e.name == "h2",
+        do: %Offer{node: e.id, technology: "web", namespace: "petclinic", address: "GET /x"}
+  end
+
+  defp diagnostics(elements) do
+    for e <- elements,
+        Tree.attribute(e, "th:replace") != nil,
+        do: %UiDiagnostic{node: e.id, code: "unresolved_fragment", detail: "th:replace"}
+  end
+
+  defp enrichments(document, context) do
+    template = Enum.find(context.elements, &(&1.type == "template" and &1.key =~ "findOwners"))
+
+    if template && document.path =~ "findOwners",
+      do: [SdmSdk.Enrichment.new(template.id, attributes: %{"thymeleaf" => %{"ok" => true}})],
+      else: []
+  end
+end
+
+defmodule SdmHtmlAnalyzer.Test.Failing do
+  @moduledoc false
+  @behaviour SdmSdk.Dialect
+
+  @impl true
+  def type, do: "zz_failing"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "html"
+  @impl true
+  def prefixes, do: ["data-zz-"]
+  @impl true
+  def validate_options(_), do: :ok
+  @impl true
+  def analyze(_document, _context), do: raise("broken")
+end
+
+defmodule SdmHtmlAnalyzer.Test.Claims do
+  @moduledoc false
+  # Claims `th:` as well, but does not apply.
+  @behaviour SdmSdk.Dialect
+
+  @impl true
+  def type, do: "zz_claims"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "html"
+  @impl true
+  def prefixes, do: ["th:", "hx-"]
+  @impl true
+  def validate_options(_), do: :ok
+  @impl true
+  def applies?(_context), do: false
+  @impl true
+  def analyze(_document, _context), do: {:ok, %SdmSdk.Dialect.Result{}}
+end
+
+defmodule SdmHtmlAnalyzer.AnalyzerTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmHtmlAnalyzer.TestHelper
+
+  alias SdmHtmlAnalyzer.Analyzer
+  alias SdmHtmlAnalyzer.Test.{Claims, Failing, Thymeleaf}
+  alias SdmSdk.{Element, Link, Ui}
+  alias SdmSpec.{CanonicalJson, Contract}
+
+  doctest SdmHtmlAnalyzer
+  doctest SdmHtmlAnalyzer.Glob
+  doctest SdmHtmlAnalyzer.Urls
+
+  @golden Path.expand("golden/petclinic.jsonl", __DIR__)
+  @golden_dialects Path.expand("golden/petclinic-dialects.jsonl", __DIR__)
+  @classes "BOOT-INF/classes/"
+  @edit "templates/owners/createOrUpdateOwnerForm.html"
+  @details "templates/owners/ownerDetails.html"
+  @layout "templates/fragments/layout.html"
+
+  # The contribution in a canonical, diff-friendly form: one JSON value per
+  # line, elements by id, links by from, type and to, enrichments, then
+  # diagnostics.
+  defp canonical(c) do
+    elements = c.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
+    links = c.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+
+    enrichments =
+      for e <- Enum.sort_by(c.enrichments, & &1.element),
+          do: %{"enrich" => e.element, "layers" => e.layers, "attributes" => e.attributes}
+
+    diagnostics =
+      for d <- c.diagnostics,
+          do: %{
+            "code" => Atom.to_string(d.code),
+            "message" => d.message,
+            "location" => d.location
+          }
+
+    Enum.map_join(
+      elements ++ links ++ enrichments ++ diagnostics,
+      &(CanonicalJson.encode!(&1) <> "\n")
+    )
+  end
+
+  defp analyze(input) do
+    {:ok, c} = Analyzer.analyze(input)
+    c
+  end
+
+  defp by_key(c), do: Map.new(c.elements, &{&1.key, &1})
+
+  defp linked(c, type, from) do
+    keys = Map.new(c.elements ++ input().elements, &{&1.id, &1.key})
+    for l <- c.links, l.type == type, l.from == from.id, do: keys[l.to]
+  end
+
+  defp golden(path, actual) do
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(path, actual)
+
+    assert actual == File.read!(path),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  defp dialects, do: [{Thymeleaf, %{}}, {Failing, %{}}, {Claims, %{}}]
+
+  # The map of the input and the contribution, as SDM would write it.
+  defp map_document(input, c) do
+    enriched =
+      Enum.reduce(c.enrichments, Map.new(input.elements, &{&1.id, &1}), fn en, acc ->
+        Map.update!(acc, en.element, fn e ->
+          %{
+            e
+            | layers: Enum.sort(e.layers ++ en.layers),
+              attributes: Map.merge(e.attributes, en.attributes)
+          }
+        end)
+      end)
+
+    elements = Map.values(enriched) ++ c.elements
+
+    %{
+      "spec_version" => "0.1.0",
+      "name" => "Pet clinic",
+      "sources" => [
+        %{
+          "id" => "app",
+          "type" => "jar",
+          "mode" => "frozen",
+          "snapshot" => String.duplicate("0", 64)
+        }
+      ],
+      "analyzers" => [],
+      "elements" => elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1),
+      "links" =>
+        (input.links ++ c.links) |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+    }
+  end
+
+  describe "the pet clinic" do
+    test "matches the golden files, without and with dialects" do
+      golden(@golden, canonical(analyze(input())))
+      golden(@golden_dialects, canonical(analyze(input(dialects: dialects()))))
+    end
+
+    test "makes a map that the specification accepts" do
+      for opts <- [[], [dialects: dialects()]] do
+        input = input(opts)
+        assert SdmSpec.validate(:map, map_document(input, analyze(input))) == :ok
+      end
+    end
+
+    test "is the same when built twice" do
+      assert canonical(analyze(input(dialects: dialects()))) ==
+               canonical(analyze(input(dialects: dialects())))
+    end
+
+    test "has a screen per document, which represents its template, without WebJars" do
+      c = analyze(input())
+      screens = for e <- c.elements, e.type == "screen", do: e.key
+
+      assert Enum.sort(screens) == [
+               "static/index.html",
+               @layout,
+               @edit,
+               "templates/owners/findOwners.html",
+               @details
+             ]
+
+      layout = by_key(c)[@layout]
+      assert layout.attributes["ui"]["label"] == "PetClinic :: a Spring Framework demonstration"
+      assert layout.attributes["ui"]["location"] == Ui.location(@classes <> @layout, 1, 1)
+      assert layout.layers == ["ui"]
+      assert linked(c, "represents", layout) == [@layout]
+      assert linked(c, "represents", by_key(c)["static/index.html"]) == ["static/index.html"]
+    end
+
+    test "nests areas and elements with local names and source orders" do
+      keys = by_key(analyze(input()))
+      form = keys[@edit <> " > form add-owner-form"]
+      assert form.type == "area"
+      assert form.parent == keys[@edit].id
+      assert form.attributes["ui"]["kind"] == "form"
+
+      children =
+        for e <- Map.values(keys), e.parent == form.id, into: %{} do
+          {String.replace_prefix(e.key, form.key <> " > ", ""),
+           {e.attributes["ui"]["kind"], e.attributes["ui"]["source_order"],
+            e.attributes["ui"]["label"]}}
+        end
+
+      assert children == %{
+               "field firstName" => {"field", 0, "First Name"},
+               "field telephone" => {"field", 1, "Telephone"},
+               "select city" => {"select", 2, nil},
+               "field notes" => {"field", 3, nil},
+               "checkbox newsletter" => {"checkbox", 4, nil},
+               "radio contact" => {"radio", 5, nil},
+               "button Add Owner" => {"button", 6, "Add Owner"},
+               "button Help" => {"button", 7, "Help"},
+               "button Reset" => {"button", 8, "Reset"}
+             }
+
+      assert keys["static/index.html > dialog about > form 1 > button Send"].type == "ui_element"
+      assert keys["#{@layout} > navigation 1 > link Find owners"]
+      assert keys["#{@details} > menu 1 > button Save as PDF"]
+      assert keys["#{@details} > form delete > button Archive too"]
+    end
+
+    test "never records the values of fields" do
+      text = canonical(analyze(input()))
+      refute text =~ "George"
+      refute text =~ "s3cr3tvalue"
+    end
+  end
+
+  describe "offers and requests" do
+    test "links and forms offer web interactions and request the http operations" do
+      c = analyze(input())
+      keys = by_key(c)
+
+      find = keys["#{@layout} > navigation 1 > link Find owners"]
+      assert linked(c, "offers", find) == ["web petclinic GET /owners/find"]
+      assert linked(c, "requests", find) == ["http petclinic GET /owners/find"]
+
+      # The operation that spring found is linked, not changed.
+      refute Map.has_key?(keys, "http petclinic GET /owners/find")
+      assert c.enrichments == []
+
+      search =
+        keys["templates/owners/findOwners.html > form search-owner-form > button Find Owner"]
+
+      assert linked(c, "offers", search) == ["web petclinic GET /owners"]
+
+      interaction = keys["web petclinic GET /owners"]
+      assert interaction.type == "interaction"
+      assert interaction.layers == ["ui"]
+
+      assert interaction.attributes["contract"] ==
+               Contract.attribute("interaction", "web", "petclinic", "GET /owners")
+
+      operation = keys["http petclinic GET /owners"]
+      assert operation.attributes["http"] == %{"method" => "GET", "path" => "/owners"}
+    end
+
+    test "a hidden _method, formaction and formmethod change the request" do
+      c = analyze(input())
+      keys = by_key(c)
+      form = "#{@details} > form delete"
+
+      assert linked(c, "offers", keys[form <> " > button Delete owner"]) ==
+               ["web petclinic DELETE /owners/1"]
+
+      assert linked(c, "offers", keys[form <> " > button Archive"]) ==
+               ["web petclinic DELETE /owners/1/archive"]
+
+      assert linked(c, "offers", keys[form <> " > button Archive too"]) ==
+               ["web petclinic DELETE /owners/1/archive"]
+
+      # A dialog form sends nothing; a button outside a form neither.
+      assert linked(c, "offers", keys["#{@details} > form 2 > button Close"]) == []
+      assert linked(c, "offers", keys["#{@details} > button Save"]) == []
+    end
+
+    test "other hosts are requested only; fragments and other schemes send nothing" do
+      c = analyze(input())
+      keys = by_key(c)
+
+      help = keys["#{@details} > link Help"]
+      assert linked(c, "offers", help) == []
+      assert linked(c, "requests", help) == ["http www.example.org GET /help/owners"]
+
+      for name <- ["Top", "Mail", "Print"] do
+        link = keys["#{@details} > link #{name}"]
+        assert linked(c, "offers", link) == [] and linked(c, "requests", link) == []
+      end
+
+      edit = keys["#{@details} > link Edit Owner"]
+      assert linked(c, "offers", edit) == ["web petclinic GET /owners/1/edit"]
+    end
+
+    test "without exposed operations, the namespace is unknown" do
+      c = analyze(input(links: []))
+      keys = by_key(c)
+      find = keys["#{@layout} > navigation 1 > link Find owners"]
+      assert linked(c, "offers", find) == ["web - GET /owners/find"]
+      assert linked(c, "requests", find) == ["http - GET /owners/find"]
+    end
+
+    test "each namespace of the application gets an offer" do
+      elements = input().elements
+
+      [method | _] = for e <- elements, e.type == "method", do: e
+      artifact = Enum.find(elements, &(&1.type == "artifact"))
+
+      other =
+        Element.new("operation", "app", Contract.key("http", "clinic-eu", "GET /owners/find"),
+          parent: artifact.id,
+          attributes: %{
+            "contract" => Contract.attribute("call", "http", "clinic-eu", "GET /owners/find")
+          }
+        )
+
+      elements = elements ++ [other]
+
+      c =
+        analyze(
+          input(
+            elements: elements,
+            links: links(elements) ++ [Link.new("exposes", method.id, other.id)]
+          )
+        )
+
+      find = by_key(c)["#{@layout} > navigation 1 > link Find owners"]
+
+      assert linked(c, "offers", find) ==
+               ["web clinic-eu GET /owners/find", "web petclinic GET /owners/find"]
+    end
+  end
+
+  describe "embedded code" do
+    test "is marked with its place in the file, never copied" do
+      [{_, layout_bytes}] = Enum.filter(files(), &(elem(&1, 0) == @layout))
+      c = analyze(input())
+      keys = by_key(c)
+
+      code = keys[@layout].attributes["embedded_code"]
+
+      assert Enum.map(code, &{&1["kind"], &1["language"], &1["src"]}) == [
+               {"external_style", "css", "/resources/css/petclinic.css"},
+               {"external_style", "css", "https://cdn.example.com/bootstrap.min.css"},
+               {"style", "css", nil},
+               {"external_script", "js", "https://cdn.example.com/lib.js"},
+               {"script", "js", nil}
+             ]
+
+      style = Enum.find(code, &(&1["kind"] == "style"))
+
+      assert binary_part(layout_bytes, style["offset"], style["length"]) ==
+               ".navbar { margin: 0 }"
+
+      error = keys["#{@layout} > navigation 1 > link Error"]
+
+      assert [%{"kind" => "handler", "attribute" => "onclick"} = handler] =
+               error.attributes["embedded_code"]
+
+      assert binary_part(layout_bytes, handler["offset"], handler["length"]) ==
+               "return confirm('Sure?')"
+
+      line = layout_bytes |> String.split("\n") |> Enum.at(handler["line"] - 1)
+
+      assert String.slice(line, handler["column"] - 1, 23) == "return confirm('Sure?')"
+
+      print = keys["#{@details} > link Print"]
+      assert [%{"kind" => "handler", "attribute" => "href"}] = print.attributes["embedded_code"]
+
+      notes = keys["#{@edit} > form add-owner-form > field notes"]
+
+      assert [%{"kind" => "style_attribute", "attribute" => "style", "language" => "css"}] =
+               notes.attributes["embedded_code"]
+
+      refute canonical(c) =~ "confirm"
+      refute canonical(c) =~ "margin"
+    end
+
+    test "causes diagnostics at the screen or area" do
+      keys = by_key(analyze(input()))
+      diagnostics = keys[@layout].attributes["diagnostics"]
+      codes = Enum.frequencies_by(diagnostics, & &1["code"])
+
+      assert codes == %{
+               "external_resource" => 2,
+               "script_not_analyzed" => 2,
+               "style_not_analyzed" => 3
+             }
+
+      assert Enum.all?(
+               diagnostics,
+               &(&1["analyzer"] == "html" and &1["path"] == @classes <> @layout)
+             )
+
+      nav = keys["#{@layout} > navigation 1"]
+
+      assert [%{"code" => "script_not_analyzed", "detail" => "onclick"}] =
+               nav.attributes["diagnostics"]
+    end
+  end
+
+  describe "diagnostics" do
+    test "a form without action and relative URLs are unresolved addresses" do
+      keys = by_key(analyze(input()))
+
+      assert [%{"code" => "unresolved_address"} = d] =
+               keys[@edit <> " > form add-owner-form"].attributes["diagnostics"]
+               |> Enum.filter(&(&1["code"] == "unresolved_address"))
+
+      refute Map.has_key?(d, "detail")
+
+      assert [%{"detail" => "pets/new"}] =
+               keys[@details].attributes["diagnostics"]
+               |> Enum.filter(&(&1["code"] == "unresolved_address"))
+
+      assert [%{"detail" => "welcome"}] =
+               keys["static/index.html > toolbar 1"].attributes["diagnostics"]
+               |> Enum.filter(&(&1["code"] == "unresolved_address"))
+    end
+
+    test "parser diagnostics are malformed markup with their code as detail" do
+      keys = by_key(analyze(input()))
+
+      malformed =
+        for d <- keys["static/index.html"].attributes["diagnostics"],
+            d["code"] == "malformed_markup",
+            do: d["detail"]
+
+      assert "unclosed_element" in malformed
+    end
+
+    test "limits are reported as limit_exceeded" do
+      deep =
+        String.duplicate("<div>", 600) <>
+          "<a href=\"/deep\">Deep</a>" <> String.duplicate("</div>", 600)
+
+      huge = String.duplicate("a", 8 * 1024 * 1024 + 1)
+      files = [{"static/deep.html", deep}, {"static/huge.html", huge}]
+      keys = by_key(analyze(input(files: files)))
+
+      assert [%{"code" => "limit_exceeded", "detail" => "depth_limit_exceeded"}] =
+               Enum.filter(
+                 keys["static/deep.html"].attributes["diagnostics"],
+                 &(&1["code"] == "limit_exceeded")
+               )
+
+      assert [%{"code" => "limit_exceeded", "detail" => "input_too_large"}] =
+               keys["static/huge.html"].attributes["diagnostics"]
+
+      # At the depth limit, the text of the link is added beside it.
+      assert keys["static/deep.html > link 1"]
+    end
+  end
+
+  describe "dialects" do
+    test "replace and add requests, name, mark and diagnose nodes, and enrich" do
+      c = analyze(input(dialects: dialects()))
+      keys = by_key(c)
+      form = keys[@edit <> " > form add-owner-form"]
+
+      # The form's own address, from the dialect: no unresolved address.
+      refute Enum.any?(
+               form.attributes["diagnostics"] || [],
+               &(&1["code"] == "unresolved_address")
+             )
+
+      save = keys[form.key <> " > button Add Owner"]
+      assert linked(c, "offers", save) == ["web petclinic POST /owners/{}/edit"]
+      assert linked(c, "requests", save) == ["http petclinic POST /owners/{}/edit"]
+      assert Enum.all?(c.links, &(&1.from != save.id or &1.attributes == %{"heuristic" => true}))
+      assert save.attributes["ui"]["label_key"] == "owner.save"
+      assert save.attributes["ui"]["conditional"] == true
+
+      # A field binding names the field.
+      assert keys["templates/owners/findOwners.html > form search-owner-form > field lastName"]
+
+      # An address the dialect adds.
+      add = keys["templates/owners/findOwners.html > link Add Owner"]
+
+      assert linked(c, "offers", add) == [
+               "web petclinic GET /owners/new",
+               "web petclinic GET /owners/new/x"
+             ]
+
+      # A node the dialect marks as an element of its own, with an offer.
+      heading = keys["#{@details} > heading top"]
+      assert heading.attributes["ui"]["kind"] == "heading"
+      assert heading.attributes["ui"]["label"] == "Heading"
+      assert linked(c, "offers", heading) == ["web petclinic GET /x"]
+
+      # Diagnostics of the dialect, with its type.
+      assert Enum.any?(
+               keys["templates/owners/findOwners.html"].attributes["diagnostics"],
+               &(&1["code"] == "unresolved_fragment" and &1["analyzer"] == "thymeleaf")
+             )
+
+      assert [%{attributes: %{"thymeleaf" => %{"ok" => true}}}] = c.enrichments
+    end
+
+    test "a failing dialect is reported and its attributes are unknown" do
+      c = analyze(input(dialects: dialects()))
+      codes = c.diagnostics |> Enum.map(& &1.code) |> Enum.frequencies()
+      assert codes[:dialect_failed] == 5
+      assert codes[:dialect_prefix_conflict] == 1
+
+      unknown =
+        for e <- c.elements,
+            d <- e.attributes["diagnostics"] || [],
+            d["code"] == "unknown_dialect_attribute",
+            do: {e.key, d["detail"]}
+
+      assert unknown == [{"#{@layout} > navigation 1", "data-zz-track"}]
+      # `th:` belongs to thymeleaf, which ran; `hx-` to a dialect that did not apply.
+      refute Enum.any?(unknown, fn {_, name} -> String.starts_with?(name, "th:") end)
+    end
+
+    test "dialects of other languages are not run" do
+      defmodule Js do
+        @moduledoc false
+        @behaviour SdmSdk.Dialect
+        def type, do: "react"
+        def sdk_version, do: "0.1.0"
+        def language, do: "js"
+        def prefixes, do: []
+        def validate_options(_), do: :ok
+        def analyze(_, _), do: raise("never")
+      end
+
+      assert canonical(analyze(input(dialects: [{Js, %{}}]))) == canonical(analyze(input()))
+    end
+  end
+
+  describe "options" do
+    test "exclude replaces the default" do
+      c = analyze(input(options: %{"exclude" => ["static/**", "templates/*/find*.html"]}))
+      screens = for e <- c.elements, e.type == "screen", into: MapSet.new(), do: e.key
+      assert MapSet.member?(screens, "static/webjars/demo/demo.html") == false
+      refute MapSet.member?(screens, "static/index.html")
+      refute MapSet.member?(screens, "templates/owners/findOwners.html")
+      assert MapSet.member?(screens, @edit)
+
+      c = analyze(input(options: %{"exclude" => []}))
+      assert by_key(c)["static/webjars/demo/demo.html"]
+    end
+
+    test "are validated with pointers" do
+      assert Analyzer.validate_options(%{"exclude" => ["**/vendor/**"], "max_entries" => 5}) ==
+               :ok
+
+      assert {:error, errors} =
+               Analyzer.validate_options(%{
+                 "exclude" => ["ok/**", "../x", 3],
+                 "colour" => 1,
+                 "max_ratio" => 0
+               })
+
+      assert Enum.map(errors, &elem(&1, 0)) == [
+               "/colour",
+               "/exclude/1",
+               "/exclude/2",
+               "/max_ratio"
+             ]
+
+      assert {:error, [{"/exclude", _}]} = Analyzer.validate_options(%{"exclude" => "x"})
+    end
+  end
+
+  test "applies to an artifact with HTML files" do
+    assert Analyzer.applies?(input())
+    refute Analyzer.applies?(input(elements: Enum.take(input().elements, 2)))
+  end
+
+  test "reports a JAR it cannot read" do
+    c = analyze(input(jar: "not a zip"))
+    assert [%{code: :invalid_jar}] = c.diagnostics
+    assert c.elements == []
+  end
+
+  test "reads the web application of a WAR, keyed like templates" do
+    entries = [
+      {~c"index.html", "<a href=\"/x\">X</a>"},
+      {~c"WEB-INF/views/a.html", "<a href=\"/y\">Y</a>"},
+      {~c"WEB-INF/classes/templates/b.html", "<a href=\"/z\">Z</a>"}
+    ]
+
+    {:ok, {_, bytes}} = :zip.create(~c"app.war", entries, [:memory])
+    [artifact | _] = input().elements
+    artifact = %{artifact | attributes: %{"layout" => "war"}}
+    c = analyze(input(jar: bytes, elements: [artifact], links: []))
+    screens = for e <- c.elements, e.type == "screen", do: e.key
+    assert Enum.sort(screens) == ["/index.html", "templates/b.html"]
+  end
+
+  property "the result does not depend on the order of files, elements, links or dialects" do
+    expected = canonical(analyze(input(dialects: dialects())))
+    files = files()
+    elements = elements(files)
+    links = links(elements)
+
+    check all(
+            f <- StreamData.constant(files) |> StreamData.map(&Enum.shuffle/1),
+            e <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
+            l <- StreamData.constant(links) |> StreamData.map(&Enum.shuffle/1),
+            d <- StreamData.constant(dialects()) |> StreamData.map(&Enum.shuffle/1),
+            max_runs: 8
+          ) do
+      assert canonical(analyze(input(jar: jar(f), elements: e, links: l, dialects: d))) ==
+               expected
+    end
+  end
+end

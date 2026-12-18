@@ -23,6 +23,10 @@
       "type": "array",
       "items": {"$ref": "#/$defs/analyzer"}
     },
+    "dialects": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/analyzer"}
+    },
     "outputs": {
       "type": "array",
       "items": {"$ref": "#/$defs/output"}

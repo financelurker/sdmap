@@ -478,6 +478,26 @@ defmodule SdmSpecTest do
       twice = Map.update!(config, "inferencers", &(&1 ++ &1))
       assert {:error, [{"/inferencers/1" <> _, _}]} = SdmSpec.validate(:config, twice)
     end
+
+    test "a configuration may list dialects, each type once" do
+      config =
+        Map.put(example(:config), "dialects", [
+          %{"type" => "thymeleaf", "options" => %{}},
+          %{"type" => "htmx", "enabled" => false}
+        ])
+
+      assert SdmSpec.validate(:config, config) == :ok
+
+      twice = Map.update!(config, "dialects", &(&1 ++ &1))
+      assert {:error, errors} = SdmSpec.validate(:config, twice)
+      assert Enum.map(errors, &elem(&1, 0)) == ["/dialects/2/type", "/dialects/3/type"]
+
+      assert {:error, [{"/dialects/0/colour", _}]} =
+               SdmSpec.validate(
+                 :config,
+                 Map.put(config, "dialects", [%{"type" => "x", "colour" => 1}])
+               )
+    end
   end
 
   describe "snapshot rules" do

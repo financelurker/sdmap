@@ -111,6 +111,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
 | [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
 | [`plugins/flyway/`](plugins/flyway/) | `sdm_flyway` | Analyzer for Flyway database migrations | AGPL-3.0-only |
+| [`plugins/html/`](plugins/html/) | `sdm_html_analyzer` | Analyzer for HTML documents and templates: screens, forms, links, buttons and the requests they send; hosts the dialects of HTML | AGPL-3.0-only |
 | [`plugins/jpa/`](plugins/jpa/) | `sdm_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
 | [`plugins/java_io/`](plugins/java_io/) | `sdm_java_io` | Analyzer for the files and classpath resources that Java code reads and writes (`java.io`, `java.nio.file`, `Class.getResource`) | AGPL-3.0-only |
 | [`plugins/grpc_java/`](plugins/grpc_java/) | `sdm_grpc_java` | Analyzer for gRPC services and clients in Java code (grpc-java) | AGPL-3.0-only |

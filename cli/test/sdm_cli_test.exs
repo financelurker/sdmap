@@ -109,6 +109,7 @@ defmodule SdmCliTest do
              {"flyway", "not_applicable"},
              {"grpc_java", "not_applicable"},
              {"grpc_spring", "not_applicable"},
+             {"html", "ran"},
              {"jar", "ran"},
              {"java_io", "not_applicable"},
              {"jpa", "not_applicable"},

@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Dialects (`SdmSdk.Dialect`) are a kind of plugin: `SdmCore.Plugins`
+  registers them, the configuration's `dialects` gives them options or
+  excludes one (unknown types and invalid options are configuration
+  errors with JSON Pointers), and every analyzer gets the dialects of the
+  run, sorted by type, in `SdmSdk.Analyzer.Input.dialects`. The map
+  cache's key includes them.
 - `SdmCore.Query.complete/3`: the names and keys of the elements that
   start with a word, ignoring case, each once and sorted, cut to a limit,
   with the longest prefix that all of them share; the same with an index

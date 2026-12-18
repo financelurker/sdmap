@@ -149,6 +149,9 @@ defmodule SdmCore.MapCacheTest do
 
     assert key(path) != base
 
+    write_config(dir, %{"dialects" => [%{"type" => "zeta", "options" => %{"x" => 1}}]})
+    assert key(path) != base
+
     path = write_config(dir)
     assert key(path) == base
 

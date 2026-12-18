@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The configuration member `dialects`: the options of dialects (hooks
+  inside the analyzer of their base language, such as Thymeleaf inside
+  `html`) and `"enabled": false` to exclude one; dialect types are
+  unique.
+- The attributes of the `html` analyzer's screens, areas, UI elements,
+  interactions and requests, in "Attributes of HTML elements".
 - The attribute `via` of `reads` links: how joins of associations reach
   a table, as the root entity of the query and the path of fields from it
   (`entity`, `path`), sorted; `SdmSpec.Rules` checks the order.

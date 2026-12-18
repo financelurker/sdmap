@@ -17,7 +17,10 @@ defmodule SdmCore.TestHelper do
     SdmCore.Test.Pairs,
     SdmCore.Test.Summary,
     SdmCore.Test.Broken,
-    SdmCore.Test.Output
+    SdmCore.Test.Output,
+    SdmCore.Test.Hosting,
+    SdmCore.Test.Dialect,
+    SdmCore.Test.OtherDialect
   ]
 
   def plugins, do: @plugins
