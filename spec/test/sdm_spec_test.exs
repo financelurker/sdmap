@@ -245,6 +245,27 @@ defmodule SdmSpecTest do
       assert [_ | _] = errors.("reads", %{"via" => []})
       assert [_ | _] = errors.("reads", %{"via" => [%{"entity" => "x.Product"}]})
       assert [_ | _] = errors.("reads", %{"via" => [%{tags | "path" => "a..b"}]})
+
+      order = %{"entity" => "x.Order", "events" => ~w(persist update)}
+      item = %{"entity" => "x.Item", "events" => ["load"]}
+
+      for type <- ~w(reads writes) do
+        assert errors.(type, %{"lifecycle" => [item, order]}) == []
+
+        assert [{"/links/0/attributes/lifecycle", _}] =
+                 errors.(type, %{"lifecycle" => [order, item]})
+
+        assert [{"/links/0/attributes/lifecycle", _}] =
+                 errors.(type, %{"lifecycle" => [item, item]})
+
+        assert [{"/links/0/attributes/lifecycle", _}] =
+                 errors.(type, %{"lifecycle" => [%{order | "events" => ~w(update persist)}]})
+
+        assert [_ | _] = errors.(type, %{"lifecycle" => []})
+        assert [_ | _] = errors.(type, %{"lifecycle" => [%{order | "events" => ["save"]}]})
+        assert [_ | _] = errors.(type, %{"lifecycle" => [%{order | "events" => []}]})
+        assert [_ | _] = errors.(type, %{"lifecycle" => [%{"entity" => "x.Order"}]})
+      end
     end
 
     test "check when a listens link runs" do

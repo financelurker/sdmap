@@ -834,6 +834,13 @@ defmodule SdmSpring.AnalyzerTest do
       for l <- c.links, l.type == type, do: {n[l.from], n[l.to], l.attributes}
     end
 
+    # The lifecycle of an access to the entities (class names) with events.
+    defp lifecycle(entities, events),
+      do: %{"lifecycle" => for(e <- entities, do: %{"entity" => e, "events" => events})}
+
+    @order ["org.sdm.shop.order.PurchaseOrder"]
+    @products for c <- ~w(Book Gadget Product), do: "org.sdm.shop.catalog." <> c
+
     test "repository methods read and write the tables of their entity or query" do
       input = shop_with_tables()
       c = analyze(input)
@@ -842,8 +849,14 @@ defmodule SdmSpring.AnalyzerTest do
 
       repo = "OrderRepository#"
 
-      assert {repo <> "findByStatus(Ljava/lang/String;)Ljava/util/List;", "shop.orders", %{}} in reads
+      # A finder loads entities, a count does not; a projection loads none.
+      assert {repo <> "findByStatus(Ljava/lang/String;)Ljava/util/List;", "shop.orders",
+              lifecycle(@order, ["load"])} in reads
+
       assert {repo <> "countByStatus(Ljava/lang/String;)J", "shop.orders", %{}} in reads
+
+      assert {"ProductRepository#findByName(Ljava/lang/String;)Ljava/util/List;", "product", %{}} in reads
+
       assert {repo <> "deleteDone()I", "shop.orders", %{}} in writes
       assert {repo <> "auditEntries()J", "shop.order_audit", %{}} in reads
       refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ ~r/#archive\(/ end)
@@ -859,9 +872,11 @@ defmodule SdmSpring.AnalyzerTest do
 
       # The map holds the inherited methods that the code calls (see the
       # jar analyzer), like the repository's own: the calls are calls links.
-      assert {repo <> "save(Ljava/lang/Object;)Ljava/lang/Object;", "shop.orders", %{}} in writes
+      assert {repo <> "save(Ljava/lang/Object;)Ljava/lang/Object;", "shop.orders",
+              lifecycle(@order, ~w(persist update))} in writes
 
-      assert {repo <> "findById(Ljava/lang/Object;)Ljava/util/Optional;", "shop.orders", %{}} in reads
+      assert {repo <> "findById(Ljava/lang/Object;)Ljava/util/Optional;", "shop.orders",
+              lifecycle(@order, ["load"])} in reads
 
       # The service itself reads and writes only by its own SQL (heuristic).
       assert for({"OrderService#" <> _, _, attributes} <- reads ++ writes, do: attributes)
@@ -943,7 +958,8 @@ defmodule SdmSpring.AnalyzerTest do
       repo = "OrderRepository#"
       reads = data_links(c, bundled, "reads")
 
-      assert {repo <> "findByStatus(Ljava/lang/String;)Ljava/util/List;", "shop.orders", %{}} in reads
+      assert {repo <> "findByStatus(Ljava/lang/String;)Ljava/util/List;", "shop.orders",
+              lifecycle(@order, ["load"])} in reads
 
       assert {repo <> "auditEntries()J", "shop.order_audit", %{}} in reads
 
@@ -974,10 +990,17 @@ defmodule SdmSpring.AnalyzerTest do
       # bases from the calling method, Spring Data's (which the map holds
       # as inherited methods of the repository) from that method.
       calls = "CatalogService#"
-      assert {calls <> "recent(J)I", "product", %{}} in reads
+      # The entity of the repository and each concrete entity below it.
+      assert {calls <> "recent(J)I", "product", lifecycle(@products, ["load"])} in reads
 
-      assert {calls <> "tag(Ljava/lang/String;)Lorg/sdm/shop/catalog/Tag;", "tag", %{}} in reads
-      assert {"TagRepository#deleteById(Ljava/lang/Object;)V", "tag", %{}} in writes
+      tag = ["org.sdm.shop.catalog.Tag"]
+
+      assert {calls <> "tag(Ljava/lang/String;)Lorg/sdm/shop/catalog/Tag;", "tag",
+              lifecycle(tag, ["load"])} in reads
+
+      # deleteById finds what it removes.
+      assert {"TagRepository#deleteById(Ljava/lang/Object;)V", "tag",
+              lifecycle(tag, ~w(load remove))} in writes
 
       # Only the entity's own table, not its join and collection tables
       # (which only a query's joins read).
@@ -1013,8 +1036,10 @@ defmodule SdmSpring.AnalyzerTest do
       assert {dao <> "purgeTags()I", "tag", h} in writes
       assert {dao <> "audit()Ljava/util/List;", "shop.order_audit", h} in reads
 
-      # Class constants: find, getReference and Criteria.
-      assert {dao <> "product(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Product;", "product", %{}} in reads
+      # Class constants: find (which loads), getReference (which does
+      # not) and Criteria. A query string goes past the life of objects.
+      assert {dao <> "product(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Product;", "product",
+              lifecycle(@products, ["load"])} in reads
 
       assert {dao <> "tagReference(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Tag;",
               "tag", %{}} in reads
@@ -1022,9 +1047,11 @@ defmodule SdmSpring.AnalyzerTest do
       assert {dao <> "criteria()Ljakarta/persistence/criteria/CriteriaQuery;", "product", %{}} in reads
       assert {dao <> "criteriaDelete()V", "tag", %{}} in writes
 
-      # The type of the object: declared (heuristic) or created right there.
-      assert {dao <> "add(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
-      assert {dao <> "addNew()V", "tag", %{}} in writes
+      # The type of the object: declared (heuristic) or created right there;
+      # persisting it goes through the life of a Tag.
+      persisted = lifecycle(["org.sdm.shop.catalog.Tag"], ["persist"])
+      assert {dao <> "add(Lorg/sdm/shop/catalog/Tag;)V", "tag", Map.merge(h, persisted)} in writes
+      assert {dao <> "addNew()V", "tag", persisted} in writes
 
       # Named queries and procedures.
       assert {dao <> "named()Ljava/util/List;", "tag", h} in reads
@@ -1057,14 +1084,21 @@ defmodule SdmSpring.AnalyzerTest do
 
       legacy = "LegacyDao#"
 
-      assert {legacy <> "product(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Product;", "product", %{}} in reads
+      # Hibernate's Session goes through the life of objects too.
+      assert {legacy <> "product(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Product;", "product",
+              lifecycle(@products, ["load"])} in reads
 
-      assert {legacy <> "store(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
+      assert {legacy <> "store(Lorg/sdm/shop/catalog/Tag;)V", "tag", Map.merge(h, persisted)} in writes
       assert {legacy <> "tags()Ljava/util/List;", "tag", h} in reads
       assert {legacy <> "products(Ljava/lang/String;)Ljava/util/List;", "product", h} in reads
       assert {legacy <> "clearTags()I", "tag", h} in writes
-      assert {legacy <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag", %{}} in reads
-      assert {legacy <> "drop(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
+      tag = ["org.sdm.shop.catalog.Tag"]
+
+      assert {legacy <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag",
+              lifecycle(tag, ["load"])} in reads
+
+      assert {legacy <> "drop(Lorg/sdm/shop/catalog/Tag;)V", "tag",
+              Map.merge(h, lifecycle(tag, ["remove"]))} in writes
     end
 
     test "joins reach entities whose classes are in another artifact" do
@@ -1088,6 +1122,31 @@ defmodule SdmSpring.AnalyzerTest do
                ["product", "product_images", "product_tag", "tag"]
     end
 
+    test "accesses through the life of objects name the entities and events" do
+      input = callbacks_app()
+      c = analyze(input)
+      order = ["org.sdm.cb.Order"]
+      repo = "OrderRepository#"
+
+      assert {repo <> "save(Ljava/lang/Object;)Ljava/lang/Object;", "orders",
+              lifecycle(order, ~w(persist update))} in data_links(c, input, "writes")
+
+      assert {repo <> "deleteById(Ljava/lang/Object;)V", "orders",
+              lifecycle(order, ~w(load remove))} in data_links(c, input, "writes")
+
+      assert {repo <> "findByStatus(Ljava/lang/String;)Ljava/util/List;", "orders",
+              lifecycle(order, ["load"])} in data_links(c, input, "reads")
+
+      # A bulk update and JDBC go past the life of objects.
+      assert {repo <> "closeAll()I", "orders", %{}} in data_links(c, input, "writes")
+
+      assert {"OrderListener#created(Lorg/sdm/cb/Order;)V", "order_log", %{"heuristic" => true}} in data_links(
+               c,
+               input,
+               "writes"
+             )
+    end
+
     test "derived queries read the tables their associations reach" do
       input = shop_with_tables()
       reads = data_links(analyze(input), input, "reads")
@@ -1097,7 +1156,7 @@ defmodule SdmSpring.AnalyzerTest do
       tags = repo <> "findByTags_NameOrderByNameAsc(Ljava/lang/String;)Ljava/util/List;"
 
       assert for({^tags, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() ==
-               [{"product", %{}}, {"product_tag", via}, {"tag", via}]
+               [{"product", lifecycle(@products, ["load"])}, {"product_tag", via}, {"tag", via}]
 
       # An embedded field is no association.
       price = repo <> "countByPriceAmountGreaterThan(Ljava/math/BigDecimal;)J"

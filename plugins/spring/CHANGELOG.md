@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `reads` and `writes` links of accesses that go through the life of an
+  entity's objects (Spring Data `save…`, `delete…` and finders that
+  return entities; `EntityManager` and Hibernate `Session` `persist`,
+  `merge`, `remove`, `find` …) carry `lifecycle`: the concrete entities
+  and the events (`persist`, `update`, `remove`, `load`), so that readers
+  run their JPA callbacks. Queries, batch deletes, JDBC and
+  `StatelessSession` carry none (`SdmSpring.Lifecycle`).
 - Spring AOP as cross-cutting behaviour (`SdmSpring.Aop`): `intercepts`
   links from the advice methods of `@Aspect` beans to the methods, classes
   or packages their AspectJ pointcut selects, matched with the new

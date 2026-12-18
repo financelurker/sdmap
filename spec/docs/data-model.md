@@ -509,6 +509,17 @@ these.
 | `publishes` | method → `channel` it sends messages to (realization, role `out`) |
 | `reads` | method or `db_routine` → `dataset` it reads (realization, role `in`); attribute `via` for a table that a query reaches through joins of associations: each root entity of the query (`entity`, its class name) with the path of fields from it (`path`, such as `availabilities.prices`), sorted by `entity`, then `path`; a table without `via` is one the query names itself |
 | `writes` | method or `db_routine` → `dataset` it writes (realization, role `out`) |
+
+A `reads` or `writes` link may have the attribute `lifecycle` where the
+access surely goes through the life of objects of an entity, so that the
+persistence framework runs their callbacks (see [Cross-cutting
+behaviour](#cross-cutting-behaviour)): each concrete entity (`entity`,
+its class name) with the `events` that the access sets off (`persist`,
+`update`, `remove`, `load`, sorted), sorted by `entity`, each once. For
+JPA, saving an entity through a repository or `EntityManager.persist`
+has it, a bulk update, native SQL or JDBC does not. Readers run the
+callbacks of an access only from its `lifecycle`; an access without it
+sets off none.
 | `handles` | method → `trigger` that starts it (realization, role `in`) |
 | `requires` | method, class or `config_property` → `config_source` it needs a value from (realization, role `out`) |
 | `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
@@ -912,6 +923,12 @@ A chain of interactions is followed like this:
    it, `after_throwing` only if it fails. Their code is followed like any
    other. With `mechanism: proxy`, this holds only for a call from another
    class.
+8. Where code `reads` or `writes` data with a `lifecycle`, the callbacks
+   of each entity it names run there: the `from` of each `intercepts`
+   link with `mechanism: callback` to that entity's class whose `event`
+   is among the access's `events`. They run in their `order`; `before`
+   and `around` before the access, the others after it. Their code is
+   followed like any other.
 
 ## Cross-cutting behaviour
 

@@ -163,6 +163,81 @@ defmodule SdmCore.QueryAspectsTest do
     assert [%{element: %{name: "audit_log"}}] = r.downstream
   end
 
+  ## Store.save writes orders through the life of an Order; Store.bulk
+  ## writes it with SQL. Order.stamp runs before an Order is stored,
+  ## Listener.logged after, and logged writes order_log.
+  defp callbacks_map do
+    package = el("package", "o", name: "o")
+    class = &el("class", "o." <> &1, name: &1, parent: package.id)
+    [store, order, listener] = Enum.map(~w(Store Order Listener), class)
+
+    save = method(store, "save")
+    bulk = method(store, "bulk")
+    stamp = method(order, "stamp")
+    logged = method(listener, "logged")
+    orders = contract("dataset", "sql", "app", "orders")
+    order_log = contract("dataset", "sql", "app", "order_log")
+    lifecycle = %{"lifecycle" => [%{"entity" => "o.Order", "events" => ["persist"]}]}
+
+    links = [
+      Link.new("maps", order.id, orders.id),
+      Link.new("writes", save.id, orders.id, lifecycle),
+      Link.new("writes", bulk.id, orders.id),
+      Link.new("writes", logged.id, order_log.id),
+      Aspect.intercepts(stamp.id, order.id,
+        phase: "before",
+        mechanism: "callback",
+        event: ~w(persist update),
+        order: 1
+      ),
+      Aspect.intercepts(logged.id, order.id,
+        phase: "after_returning",
+        mechanism: "callback",
+        event: "persist",
+        order: 0
+      )
+    ]
+
+    %{
+      elements: [package, store, order, listener, save, bulk, stamp, logged, orders, order_log],
+      links: links
+    }
+  end
+
+  test "a chain runs the callbacks of the entities a write goes through" do
+    m = callbacks_map()
+
+    {:ok, _, page} = both(m, &Query.chain(&1, &2, "o.Store#save()V", []))
+
+    assert labels(page.items) == [
+             {1, "intercepts", "stamp()"},
+             {1, "writes", "orders"},
+             {1, "intercepts", "logged()"},
+             {2, "writes", "order_log"}
+           ]
+
+    # The order of the map does not change it.
+    shuffled = %{m | elements: Enum.reverse(m.elements), links: Enum.reverse(m.links)}
+    assert {:ok, _, ^page} = both(shuffled, &Query.chain(&1, &2, "o.Store#save()V", []))
+
+    # A write past the life of objects runs none.
+    {:ok, _, page} = both(m, &Query.chain(&1, &2, "o.Store#bulk()V", []))
+    assert labels(page.items) == [{1, "writes", "orders"}]
+  end
+
+  test "the effects of a write include those of its callbacks" do
+    m = callbacks_map()
+
+    {:ok, r} = both(m, &Query.impact(&1, &2, "o.Store#save()V", []))
+    assert Enum.map(r.downstream, & &1.element.name) == ["orders", "order_log"]
+
+    {:ok, r} = both(m, &Query.impact(&1, &2, "o.Store#bulk()V", []))
+    assert Enum.map(r.downstream, & &1.element.name) == ["orders"]
+
+    {:ok, r} = both(m, &Query.path(&1, &2, "o.Store#save()V", "order_log", []))
+    assert r.paths != []
+  end
+
   test "the code that intercepts is set off by the entries of its places" do
     m = map()
     {:ok, r} = both(m, &Query.impact(&1, &2, "o.AuditAspect#audit()V", []))

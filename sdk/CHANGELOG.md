@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Aspect.Index.lifecycle/2`: the callbacks that run where a
+  `reads` or `writes` link with `lifecycle` accesses data, before and
+  after the access; the access map takes `mapped_by` for it.
 - `SdmSdk.Aspect.intercepts/3` takes a list of events (sorted without
   duplicates; one event stays a name), and `SdmSdk.Aspect.events/1`
   reads the events of a link in either form.

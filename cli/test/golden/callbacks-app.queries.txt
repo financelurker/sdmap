@@ -12,3 +12,42 @@ intercepted	org.sdm.cb.Order	component	aspect hibernate_envers audit	Hibernate E
 $ sdm query aspects org.sdm.cb.Stamped#touch()V
 intercepts	class	org.sdm.cb.Customer	Customer	b57b9a327d81
 intercepts	class	org.sdm.cb.Order	Order	18ee69e493c4
+
+$ sdm query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
+writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	always	(ends the chain)
+writes	dataset	sql org.sdm:callbacks-app order_log	order_log	585ec9d9be79	(condition unknown)	(ends the chain)
+
+$ sdm query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
+calls	method	org.sdm.cb.Order#<init>()V	Order()	5fead319588c
+  calls	method	org.sdm.cb.Stamped#<init>()V	Stamped()	edee6bebbaee
+calls	method	org.sdm.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;	save(Object)	ad7dc188d772
+  intercepts	component	aspect spring_data audit	Spring Data auditing	d8932c2eed8d	(invocation, before)
+  intercepts	method	org.sdm.cb.OrderListener#check(Lorg/sdm/cb/Order;)V	check(Order)	5619dec8442c	(invocation, before)
+  intercepts	method	org.sdm.cb.OrderListener#mixed(Lorg/sdm/cb/Order;)V	mixed(Order)	5839cc511468	(invocation, around)
+  intercepts	method	org.sdm.cb.Stamped#touch()V	touch()	7a5f06b21460	(invocation, before)
+  intercepts	method	org.sdm.cb.Order#number()V	number()	9e994317eb5c	(invocation, before)
+  writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	(ends the chain)
+  intercepts	method	org.sdm.cb.OrderListener#created(Lorg/sdm/cb/Order;)V	created(Order)	266de37f6805	(invocation, after_returning)
+    calls	method	org.sdm.cb.Order#getStatus()Ljava/lang/String;	getStatus()	de8783eb2425
+    writes	dataset	sql org.sdm:callbacks-app order_log	order_log	585ec9d9be79	(ends the chain)
+  intercepts	component	aspect hibernate_envers audit	Hibernate Envers	2b4f1df61eab	(invocation, after_returning)
+
+$ sdm query chain org.sdm.cb.OrderService#closeAll()I
+writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	always	(ends the chain)
+
+$ sdm query impact org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
+upstream triggers
+  java org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;	via OrderService.place
+
+downstream effects
+  writes sql orders	via OrderRepository.save
+  writes sql order_log	via OrderListener.created
+# 1 upstream trigger, 2 downstream effects; the way with its decisions: sdm query path FROM TO
+
+$ sdm query impact org.sdm.cb.OrderService#cancel(J)V
+upstream triggers
+  java org.sdm.cb.OrderService#cancel(J)V	via OrderService.cancel
+
+downstream effects
+  writes sql orders	via OrderRepository.deleteById
+# 1 upstream trigger, 1 downstream effect; the way with its decisions: sdm query path FROM TO

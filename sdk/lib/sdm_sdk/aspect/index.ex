@@ -29,7 +29,7 @@ defmodule SdmSdk.Aspect.Index do
   give links from the outside in (`outside_in/1`), `places/2` ids sorted.
   """
 
-  alias SdmSdk.{Element, Link}
+  alias SdmSdk.{Aspect, Element, Link}
 
   @contracts ~w(operation channel dataset trigger)
 
@@ -121,12 +121,15 @@ defmodule SdmSdk.Aspect.Index do
 
     * `element`: the element with an id, or `nil`;
     * `intercepts_to`: the `intercepts` links that lead to an id;
-    * `represented_by`: the ids of the elements that `represents` an id.
+    * `represented_by`: the ids of the elements that `represents` an id;
+    * `mapped_by` (for `lifecycle/2`): the ids of the elements with a
+      `maps` link to an id.
   """
   @type access :: %{
-          element: (String.t() -> Element.t() | nil),
-          intercepts_to: (String.t() -> [Link.t()]),
-          represented_by: (String.t() -> [String.t()])
+          required(:element) => (String.t() -> Element.t() | nil),
+          required(:intercepts_to) => (String.t() -> [Link.t()]),
+          required(:represented_by) => (String.t() -> [String.t()]),
+          optional(:mapped_by) => (String.t() -> [String.t()])
         }
 
   @doc """
@@ -213,11 +216,51 @@ defmodule SdmSdk.Aspect.Index do
   @stages %{"transport" => 0, "dispatch" => 1, "invocation" => 2, "handling" => 3}
 
   @doc """
+  The callbacks that run where a `reads` or `writes` link with
+  `lifecycle` accesses data (rule 8 of the specification's "Following a
+  chain"), split into those before the access (`before`, `around`) and
+  those after it, each from the outside in: the callbacks of the classes
+  that map the data (`mapped_by`) and that the `lifecycle` names, whose
+  events meet the events it names. Any other link has none.
+  """
+  @spec lifecycle(access(), Link.t()) :: {[Link.t()], [Link.t()]}
+  def lifecycle(access, %Link{type: type, to: to, attributes: %{"lifecycle" => entries}})
+      when type in ["reads", "writes"] and is_list(entries) do
+    events = Map.new(entries, &{&1["entity"], &1["events"] || []})
+    mapped_by = Map.get(access, :mapped_by, fn _ -> [] end)
+
+    to
+    |> mapped_by.()
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.flat_map(&callbacks(access, &1, events))
+    |> Enum.uniq_by(&Link.sort_key/1)
+    |> outside_in()
+    |> Enum.split_with(&((&1.attributes["phase"] || "around") in ["before", "around"]))
+  end
+
+  def lifecycle(_access, _link), do: {[], []}
+
+  # The callbacks of a class that the lifecycle names, at its events.
+  defp callbacks(access, id, events) do
+    case access.element.(id) do
+      %Element{type: "class", key: key} when is_map_key(events, key) ->
+        access |> resolve(id) |> Enum.filter(&at?(&1, events[key]))
+
+      _ ->
+        []
+    end
+  end
+
+  defp at?(link, events), do: Enum.any?(Aspect.events(link), &(&1 in events))
+
+  @doc """
   The stage of an `intercepts` link (see the specification): its `stage`,
   or without one `dispatch` for `mechanism: pipeline` and `invocation`
   otherwise.
   """
   @spec stage(Link.t()) :: String.t()
+
   def stage(%Link{attributes: a}) do
     cond do
       Map.has_key?(@stages, a["stage"]) -> a["stage"]

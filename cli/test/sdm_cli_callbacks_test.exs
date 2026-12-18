@@ -8,7 +8,8 @@ defmodule SdmCliCallbacksTest do
 
   # JPA callbacks: Order has callback methods of its own and of its mapped
   # super class Stamped, a listener, Spring Data auditing and Envers. The
-  # queries show what runs at the events in the life of an Order.
+  # queries show what runs at the events in the life of an Order, and that
+  # saving or removing one runs them while a bulk update does not.
   @fixture Path.expand("../../plugins/jar/test/fixtures/callbacks-app/callbacks-app.jar", __DIR__)
   @golden Path.expand("golden/callbacks-app.queries.txt", __DIR__)
 
@@ -29,7 +30,7 @@ defmodule SdmCliCallbacksTest do
           "options" => %{"path" => "app.jar"}
         }
       ],
-      "analyzers" => [%{"type" => "jar"}, %{"type" => "jpa"}],
+      "analyzers" => [%{"type" => "jar"}, %{"type" => "jpa"}, %{"type" => "spring"}],
       "outputs" => [%{"type" => "json", "path" => "sdm/json"}]
     }
 
@@ -59,10 +60,15 @@ defmodule SdmCliCallbacksTest do
 
   @queries [
     ["aspects", "class:org.sdm.cb.Order"],
-    ["aspects", "org.sdm.cb.Stamped#touch()V"]
+    ["aspects", "org.sdm.cb.Stamped#touch()V"],
+    ["chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    ["chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;", "--view", "code"],
+    ["chain", "org.sdm.cb.OrderService#closeAll()I"],
+    ["impact", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    ["impact", "org.sdm.cb.OrderService#cancel(J)V"]
   ]
 
-  test "aspects lists the callbacks of an entity, twice alike", %{config: config} do
+  test "aspects, chain and impact show the callbacks of an entity, twice alike", %{config: config} do
     actual =
       Enum.map_join(@queries, "\n", fn args ->
         assert {0, out, err} = query(args, config)

@@ -38,6 +38,8 @@ defmodule SdmSpec.Rules do
       sorted by `field`, `path`, then `expression`.
     * The `via` of a `reads` link, if given, is sorted by `entity`, then
       `path`.
+    * The `lifecycle` of a `reads` or `writes` link, if given, is sorted
+      by `entity`, each once, and the `events` of each are sorted.
     * A `carries` link leads from an `operation` to a `data_type`.
     * A `matches` link leads from a contract to a contract with a greater
       id, of the same technology and namespace, and of the same concept or
@@ -149,6 +151,7 @@ defmodule SdmSpec.Rules do
       overrides_errors(links) ++
       lines_errors(links) ++
       field_pair_errors(links) ++
+      lifecycle_errors(links) ++
       sorted(Map.get(doc, "inferencers", []), "/inferencers", & &1["type"]) ++
       inference_errors(Map.get(doc, "inferences", []), element_ids)
   end
@@ -323,6 +326,29 @@ defmodule SdmSpec.Rules do
   defp pair_lists("reads"), do: [{"via", &pair_sort_key(&1, ["entity", "path"])}]
 
   defp pair_lists(_type), do: []
+
+  # The `lifecycle` of a `reads` or `writes` link: sorted by entity, each
+  # once, with sorted events.
+  defp lifecycle_errors(links) do
+    for {%{"type" => type, "attributes" => %{"lifecycle" => list}}, index} <-
+          Enum.with_index(links),
+        type in ["reads", "writes"],
+        is_list(list),
+        not lifecycle_sorted?(list),
+        do:
+          {"/links/#{index}/attributes/lifecycle",
+           "must be sorted by entity, each once, with sorted events"}
+  end
+
+  defp lifecycle_sorted?(list) do
+    entities = Enum.map(list, &(is_map(&1) && &1["entity"]))
+
+    entities == entities |> Enum.uniq() |> Enum.sort() and
+      Enum.all?(list, fn
+        %{"events" => events} when is_list(events) -> events == Enum.sort(events)
+        _ -> true
+      end)
+  end
 
   defp pair_sort_key(pair, keys) when is_map(pair), do: Enum.map(keys, &(pair[&1] || ""))
   defp pair_sort_key(pair, _keys), do: pair

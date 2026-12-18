@@ -318,7 +318,8 @@ defmodule SdmCore.Query.Index do
       intercepts_to: fn id -> for l <- links(index, :in, id), l.type == "intercepts", do: l end,
       represented_by: fn id ->
         for l <- links(index, :in, id), l.type == "represents", do: l.from
-      end
+      end,
+      mapped_by: fn id -> for l <- links(index, :in, id), l.type == "maps", do: l.from end
     }
   end
 

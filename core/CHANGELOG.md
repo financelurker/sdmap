@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `chain`, `impact` and `path` run the callbacks of the entities that a
+  read or write with `lifecycle` goes through (chain rule 8): before the
+  access or after it, with their code followed, so that what a JPA
+  listener writes is an effect of the method that saves the entity.
 - `SdmCore.Query.aspects/4` for a class names its callbacks (the
   objects of the class as a place) before what intercepts its methods.
 

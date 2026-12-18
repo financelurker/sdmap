@@ -8,12 +8,15 @@ import jakarta.persistence.PostUpdate;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreRemove;
 import jakarta.persistence.PreUpdate;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Tells others about orders that were stored, and checks those to be removed. */
 public class OrderListener {
+    private static final JdbcTemplate JDBC = new JdbcTemplate();
+
     @PostPersist
     void created(Order order) {
-        order.getStatus();
+        JDBC.update("insert into order_log (text) values (?)", order.getStatus());
     }
 
     @PreRemove

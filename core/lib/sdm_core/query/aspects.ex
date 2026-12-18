@@ -70,6 +70,24 @@ defmodule SdmCore.Query.Aspects do
       else: []
   end
 
+  @doc """
+  The steps with the callbacks that run where a step reads or writes data
+  with a `lifecycle` (rule 8): those before the access in front of its
+  step, the others after it, each a step along its `intercepts` link to
+  the code that runs, as likely as the access itself.
+  """
+  @spec lifecycle([step()], Resolver.access()) :: [step()]
+  def lifecycle(steps, access) do
+    Enum.flat_map(steps, fn {link, _target, possible} = step ->
+      {before, later} = Resolver.lifecycle(access, link)
+      code(before, access, possible) ++ [step] ++ code(later, access, possible)
+    end)
+  end
+
+  defp code(links, access, possible) do
+    for l <- links, code = access.element.(l.from), code != nil, do: {l, code, possible}
+  end
+
   defp side(links, side), do: Enum.filter(links, &(&1.attributes["side"] == side))
 
   defp contract?(%Element{type: type}), do: SdmSpec.Contract.concept(type) != nil

@@ -241,6 +241,53 @@ defmodule SdmSdk.Aspect.IndexTest do
     assert Index.resolve(access, f.m.place.id) == [link(f, f.order.id)]
   end
 
+  test "lifecycle/2 gives the callbacks of the entities an access names, by event and phase" do
+    f = fixture()
+    table = Element.new("dataset", "s", "sql orders")
+    other = Element.new("class", "s", "org.shop.service.Other", parent: f.pkg.id)
+    by_id = f.by_id |> Map.put(table.id, table) |> Map.put(other.id, other)
+
+    callback = fn method, phase, events, order ->
+      Aspect.intercepts(method.id, f.order.id,
+        phase: phase,
+        mechanism: "callback",
+        event: events,
+        order: order
+      )
+    end
+
+    stamp = callback.(f.m.time, "before", ~w(persist update), 1)
+    created = callback.(f.m.pay, "after_returning", "persist", 0)
+    loaded = callback.(f.m.round, "after_returning", "load", 2)
+
+    links =
+      [stamp, created, loaded, Link.new("maps", f.order.id, table.id)] ++
+        [Link.new("maps", other.id, table.id)] ++ f.represents
+
+    access =
+      Map.put(access(by_id, links), :mapped_by, fn id ->
+        for %Link{type: "maps", to: ^id, from: from} <- links, do: from
+      end)
+
+    write = fn entries ->
+      Link.new("writes", f.m.place.id, table.id, %{"lifecycle" => entries})
+    end
+
+    order = f.order.key
+
+    assert Index.lifecycle(access, write.([%{"entity" => order, "events" => ["persist"]}])) ==
+             {[stamp], [created]}
+
+    assert Index.lifecycle(access, write.([%{"entity" => order, "events" => ["load"]}])) ==
+             {[], [loaded]}
+
+    # Another entity of the same table, or no lifecycle, runs nothing.
+    assert Index.lifecycle(access, write.([%{"entity" => other.key, "events" => ["persist"]}])) ==
+             {[], []}
+
+    assert Index.lifecycle(access, Link.new("writes", f.m.place.id, table.id)) == {[], []}
+  end
+
   test "interceptors run from the outside in: by stage, then order, then code" do
     f = fixture()
     to = f.m.place.id
