@@ -633,8 +633,10 @@
     if (inner && d && id.load && id.ghost) drawInnerGhost(d, r, i, wx + i[0] * s, wy + i[1] * s, innerS, view, g);
     else if (detail.ghost) drawBeanGhost(b, s, g);
     // A table zoomed in on shows its data model in place of its columns,
-    // below its name, once the model reads (see drawStructureBody).
+    // below its name, once the model reads (see drawStructureBody), if the
+    // model holds more than the table itself.
     var model = b.model && detail.text === "text" ? methodStructures[b.model] : null;
+    if (model && model.boxes.length < 2) model = null;
     if (b.model && detail.text === "text" && !model) loadStructure(b.model);
     var head = b.separators.length ? b.separators[0] : 0;
     var body = model && [r[0], r[1] + head, r[2], r[3] - head];
