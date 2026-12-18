@@ -50,7 +50,7 @@ mkdir -p "$APP/BOOT-INF/classes" "$APP/BOOT-INF/lib" "$APP/META-INF"
 $JAVAC -cp "$WORK/stubs" -d "$APP/BOOT-INF/classes" $(sources app/src)
 cp -R app/resources/. "$APP/BOOT-INF/classes/"
 mv "$APP/BOOT-INF/classes/META-INF/maven" "$APP/META-INF/maven"
-rmdir "$APP/BOOT-INF/classes/META-INF"
+rmdir "$APP/BOOT-INF/classes/META-INF" 2>/dev/null || true
 cp "$WORK/flyway-core-10.0.0.jar" "$APP/BOOT-INF/lib/"
 cat > "$WORK/app.mf" <<MF
 Manifest-Version: 1.0

@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The attribute `via` of `reads` links: how joins of associations reach
+  a table, as the root entity of the query and the path of fields from it
+  (`entity`, `path`), sorted; `SdmSpec.Rules` checks the order.
 - The attribute `scope` of an `intercepts` link to an `artifact`,
   `library` or `package`: `represented_by` names attributes of a
   component, and the link then stands only for the methods of classes

@@ -77,6 +77,51 @@ defmodule SdmSql.Query do
     end
   end
 
+  @typedoc "The names of a `FROM` clause and its joins, with their aliases."
+  @type sources :: %{
+          from: [%{name: SdmSql.path(), alias: String.t() | nil}],
+          joins: [%{path: SdmSql.path(), alias: String.t() | nil}]
+        }
+
+  @doc ~S"""
+  The `FROM` clause and joins of every `SELECT` of a query, also of its
+  sub-queries, in the order the `SELECT`s appear.
+
+      iex> SdmSql.Query.sources("select o from Order o where exists (select 1 from Item i join i.tags t where i.order = o)")
+      [
+        %{from: [%{name: ["Order"], alias: "o"}], joins: []},
+        %{from: [%{name: ["Item"], alias: "i"}], joins: [%{path: ["i", "tags"], alias: "t"}]}
+      ]
+  """
+  @spec sources(binary()) :: [sources()]
+  def sources(text) when is_binary(text) do
+    text
+    |> SdmSql.tokens()
+    |> selects([])
+    |> Enum.map(fn scope ->
+      {_list, rest} = top_level_until(scope, ["FROM"], [])
+      {from, joins} = from_clause(rest)
+      %{from: from, joins: joins}
+    end)
+  end
+
+  # The tokens of each SELECT up to the end of its parentheses.
+  defp selects([], acc), do: Enum.reverse(acc)
+
+  defp selects([{:word, w} | rest], acc) do
+    if String.upcase(w) == "SELECT",
+      do: selects(rest, [scope(rest, 0, []) | acc]),
+      else: selects(rest, acc)
+  end
+
+  defp selects([_ | rest], acc), do: selects(rest, acc)
+
+  defp scope([], _d, acc), do: Enum.reverse(acc)
+  defp scope([{:punct, ?)} | _], 0, acc), do: Enum.reverse(acc)
+  defp scope([{:punct, ?)} = t | rest], d, acc), do: scope(rest, d - 1, [t | acc])
+  defp scope([{:punct, ?(} = t | rest], d, acc), do: scope(rest, d + 1, [t | acc])
+  defp scope([t | rest], d, acc), do: scope(rest, d, [t | acc])
+
   # The tokens after the first SELECT outside parentheses.
   defp after_select([], _depth), do: nil
   defp after_select([{:punct, ?(} | rest], d), do: after_select(rest, d + 1)

@@ -117,6 +117,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their expression, which is recorded, not evaluated; and the class
   constant passed to a dynamic projection (`findByStatus(s,
   OrderSummary.class)`). Inherited fields of entities count.
+- Derived query methods read the tables that the associations of their
+  properties reach (`findByCustomerName`, `findByItems_Sku`, also in
+  `OrderBy`; `SdmSpring.DerivedQueries`); joins of sub-queries are
+  followed; tables reached through joins carry the attribute `via`
+  (root entity and path of fields). `@Query` with `#{#entityName}`, and
+  named queries `Entity.method` (`@NamedQuery`, `@NamedNativeQuery`,
+  `META-INF/jpa-named-queries.properties`) for repository methods without
+  `@Query`. A getter of a projection interface that returns another
+  projection interface for an association makes that one derive from the
+  association's entity.
 - Queries that the code assembles (string concatenation,
   `StringBuilder`, `String.format`) for the `EntityManager`, Hibernate's
   `Session`, `HibernateTemplate`, `JdbcTemplate`,

@@ -2,6 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package org.sdm.shop.catalog;
 
-/** Tags, through a base that binds the ID and leaves the entity open, and a fragment. */
+import java.util.List;
+import org.springframework.data.jpa.repository.Query;
+
+/**
+ * Tags, through a base that binds the ID and leaves the entity open, and a fragment; queries with
+ * the entity name as SpEL and named queries for its methods.
+ */
 public interface TagRepository extends NamedRepository<Tag>, TagRepositoryCustom {
+  @Query("select t from #{#entityName} t where t.name like :prefix")
+  List<Tag> byPrefix(String prefix);
+
+  List<Tag> byName(String name);
+
+  List<Tag> trending();
 }

@@ -36,6 +36,8 @@ defmodule SdmSpec.Rules do
       sorted by `from`, `to`, then `via`, and its `methods` are sorted.
     * A `derives` link leads from a `class` to a `class`; its `fields` are
       sorted by `field`, `path`, then `expression`.
+    * The `via` of a `reads` link, if given, is sorted by `entity`, then
+      `path`.
     * A `carries` link leads from an `operation` to a `data_type`.
     * A `matches` link leads from a contract to a contract with a greater
       id, of the same technology and namespace, and of the same concept or
@@ -294,9 +296,9 @@ defmodule SdmSpec.Rules do
     id_errors ++ order_errors ++ element_errors
   end
 
-  # The field pairs of `maps`, `copies` and `derives` links and the
-  # methods of `copies` links are sorted, so that equal maps are equal
-  # bytes.
+  # The field pairs of `maps`, `copies` and `derives` links, the methods
+  # of `copies` links and the `via` of `reads` links are sorted, so that
+  # equal maps are equal bytes.
   defp field_pair_errors(links) do
     for {link, index} <- Enum.with_index(links),
         {key, sort_key} <- pair_lists(link["type"]),
@@ -313,6 +315,8 @@ defmodule SdmSpec.Rules do
 
   defp pair_lists("derives"),
     do: [{"fields", &pair_sort_key(&1, ["field", "path", "expression"])}]
+
+  defp pair_lists("reads"), do: [{"via", &pair_sort_key(&1, ["entity", "path"])}]
 
   defp pair_lists(_type), do: []
 

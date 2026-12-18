@@ -25,10 +25,19 @@ defmodule SdmSpring.Data do
     * Methods of the repository: `@Procedure` (`procedureName`, `value`,
       else the method's name) `requests` the routine; `@Query` reads and
       writes the tables it names (native SQL: table names; JPQL: entity
-      names), and with `@Modifying` it writes the entity's table if it names
-      none; a derived query reads (`find…`, `read…`, `get…`, `query…`,
+      names; `\#{#entityName}` stands for the repository's entity), and
+      with `@Modifying` it writes the entity's table if it names none; a
+      method without `@Query` runs the named query `Entity.method`, if
+      there is one (`@NamedQuery`, `@NamedNativeQuery` or
+      `META-INF/jpa-named-queries.properties`), like `@Query`; else a
+      derived query reads (`find…`, `read…`, `get…`, `query…`,
       `search…`, `stream…`, `exists…`, `count…`) or writes (`delete…`,
-      `remove…`, `save…`) the entity's table.
+      `remove…`, `save…`) the entity's table, and reads the tables that
+      the associations of its properties reach (`findByCustomerName`,
+      also in `OrderBy`; `SdmSpring.DerivedQueries`).
+    * A table that joins of associations reach, rather than the query
+      naming it, has the attribute `via`: the root entity and the path
+      of fields from it (`SdmSpring.Joins`).
     * Inherited methods (`save`, `findById`, `deleteById` …, which are not
       in the artifact's bytecode): those that the map holds, because the
       code calls them (see the `jar` analyzer, attribute `inherited`), read
@@ -132,8 +141,9 @@ defmodule SdmSpring.Data do
   @doc """
   Finds the database access of the artifact's `classes`. `tables` are the
   datasets the `spring` analyzer creates itself, `links` the links of the
-  map so far (for `maps`), `read` returns a class's bytes, and `elements`
-  are the elements of the map so far.
+  map so far (for `maps`), `read` returns a class's bytes, `elements`
+  are the elements of the map so far, and `named_file` is the content of
+  the artifact's `META-INF/jpa-named-queries.properties`, if any.
 
   Tables and routines are those of the applications that bundle the
   artifact (`SdmSql.homes/2`), else its own; with several, the access
@@ -145,12 +155,13 @@ defmodule SdmSpring.Data do
           [Element.t()],
           [Link.t()],
           (Element.t() -> {:ok, binary()} | {:error, term()}),
-          [Element.t()]
+          [Element.t()],
+          binary() | nil
         ) :: result()
-  def analyze(java, classes, tables, links, read, elements) do
+  def analyze(java, classes, tables, links, read, elements, named_file \\ nil) do
     class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
     known = elements ++ tables
-    named = named_queries(class_by_id)
+    named = Map.merge(file_queries(named_file), named_queries(class_by_id))
     entity_java = with_all_classes(java, class_by_id)
     projection_ctx = projection_context(entity_java, class_by_id, links)
     values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
@@ -217,7 +228,7 @@ defmodule SdmSpring.Data do
     found = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
     {code_access, unresolved, calls, projections} = split_found(found)
     dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
-    access = repo_access ++ code_access ++ dao_access
+    access = merge_access(repo_access ++ code_access ++ dao_access)
 
     new_operations =
       for {:requests, _method, routine, kind} <- access,
@@ -331,6 +342,13 @@ defmodule SdmSpring.Data do
     |> Map.new(fn {key, ids} -> {key, ids |> Enum.uniq() |> Enum.sort()} end)
   end
 
+  defp entity_name_of(java, key) do
+    case java.types[key] do
+      nil -> key |> String.split([".", "$"]) |> List.last()
+      class -> entity_name(class)
+    end
+  end
+
   defp entity_name(class) do
     explicit =
       for %{"type" => t, "values" => %{"name" => n}} <- Java.annotations(class),
@@ -401,6 +419,7 @@ defmodule SdmSpring.Data do
         do: %{
           class: class,
           entity: entity,
+          entity_name: entity_name_of(java, entity),
           store: store(java, data, entity),
           tables: Map.get(entity_tables, entity, []),
           methods: Java.methods(java, class),
@@ -501,26 +520,45 @@ defmodule SdmSpring.Data do
       a = find(annotations, @query) ->
         query_access(ctx, repo, method, a, find(annotations, @modifying) != nil)
 
+      named = ctx.named["#{repo.entity_name}.#{method_name(method)}"] ->
+        named_access(ctx, repo, method, named, find(annotations, @modifying) != nil)
+
       true ->
-        derived_access(repo, method)
+        derived_access(ctx, repo, method)
     end
   end
 
   defp query_access(ctx, repo, method, annotation, modifying?) do
     text = Java.string(annotation, "value") || ""
     native? = true in Java.values(annotation, "nativeQuery")
+    text = String.replace(text, "\#{#entityName}", repo.entity_name)
+    query_text_access(ctx, repo, method, text, native?, modifying?)
+  end
+
+  # A named query `Entity.method`, which Spring Data runs for the method
+  # before it derives one from the name.
+  defp named_access(ctx, repo, method, %{"query" => text} = named, modifying?)
+       when is_binary(text),
+       do: query_text_access(ctx, repo, method, text, named["native"] == true, modifying?)
+
+  defp named_access(ctx, repo, method, _named, _modifying?), do: derived_access(ctx, repo, method)
+
+  defp query_text_access(ctx, repo, method, text, native?, modifying?) do
     uses = SdmSql.uses(text)
-    reads = Enum.uniq(resolve(ctx, uses.reads, native?) ++ joined(ctx, text, native?))
+    reads = read_tables(ctx, uses, text, native?)
     writes = resolve(ctx, uses.writes, native?)
 
     # A query that names no known table uses the entity's tables.
     {reads, writes} =
       case {reads, writes} do
-        {[], []} -> if modifying?, do: {[], repo.tables}, else: {repo.tables, []}
-        found -> found
+        {[], []} ->
+          if modifying?, do: {[], repo.tables}, else: {Enum.map(repo.tables, &{&1, []}), []}
+
+        found ->
+          found
       end
 
-    for(t <- reads, do: {"reads", method, t, %{}}) ++
+    for(t <- reads, do: {"reads", method, elem(t, 0), via(%{}, elem(t, 1))}) ++
       for t <- writes, do: {"writes", method, t, %{}}
   end
 
@@ -538,21 +576,95 @@ defmodule SdmSpring.Data do
   # associations (`SdmSpring.Joins`).
   defp joined(_ctx, _text, true = _native?), do: []
 
-  defp joined(ctx, text, false) do
-    ctx.entity_java
-    |> SdmSpring.Joins.reached(ctx.keys, text)
-    |> Enum.flat_map(fn
-      {:entity, key} -> Map.get(ctx.entities, key, [])
-      {:collection, key, field} -> Map.get(ctx.collections, {key, field}, [])
+  defp joined(ctx, text, false),
+    do: ctx.entity_java |> SdmSpring.Joins.reached(ctx.keys, text) |> reached_tables(ctx)
+
+  defp reached_tables(found, ctx) do
+    Enum.flat_map(found, fn
+      {:entity, key, via} ->
+        for t <- Map.get(ctx.entities, key, []), do: {t, via}
+
+      {:collection, key, field, via} ->
+        for t <- Map.get(ctx.collections, {key, field}, []), do: {t, via}
     end)
-    |> Enum.uniq()
   end
 
-  defp derived_access(repo, method) do
-    case kind(method_name(method)) do
-      nil -> []
-      type -> for table <- repo.tables, do: {type, method, table, %{}}
+  # The tables a query reads, each with how its joins reach it: `[]` for a
+  # table it names itself, else `{root class, path}` for each join.
+  defp read_tables(ctx, uses, text, native?) do
+    direct = for t <- resolve(ctx, uses.reads, native?), do: {t, nil}
+
+    (direct ++ joined(ctx, text, native?))
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {t, vias} ->
+      {t, vias |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort()}
+    end)
+    |> Enum.sort()
+  end
+
+  # The attribute `via` of a link: how joins reach the table.
+  defp via(attrs, []), do: attrs
+
+  defp via(attrs, vias),
+    do: Map.put(attrs, "via", for({root, path} <- vias, do: %{"entity" => root, "path" => path}))
+
+  # One access per kind, method and table, in the order found: the ways
+  # joins reach the table joined, heuristic only if each is.
+  defp merge_access(access) do
+    {order, groups} =
+      Enum.reduce(access, {[], %{}}, fn a, {order, groups} ->
+        key = access_key(a)
+
+        case groups do
+          %{^key => prev} -> {order, Map.put(groups, key, merge_attrs(prev, a))}
+          _ -> {[key | order], Map.put(groups, key, a)}
+        end
+      end)
+
+    order |> Enum.reverse() |> Enum.map(&groups[&1])
+  end
+
+  defp access_key({type, method, table, attrs}) when is_map(attrs), do: {type, method.id, table}
+  defp access_key(other), do: other
+
+  defp merge_attrs({type, method, table, a}, {_, _, _, b}) when is_map(a) do
+    vias =
+      Enum.uniq((a["via"] || []) ++ (b["via"] || [])) |> Enum.sort_by(&{&1["entity"], &1["path"]})
+
+    heuristic? = a["heuristic"] == true and b["heuristic"] == true
+    attrs = a |> Map.delete("via") |> Map.delete("heuristic")
+    attrs = if heuristic?, do: Map.put(attrs, "heuristic", true), else: attrs
+    attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
+    {type, method, table, attrs}
+  end
+
+  defp merge_attrs(first, _other), do: first
+
+  # A derived query reads or writes the entity's tables by its name, and
+  # reads the tables that the associations of its properties reach
+  # (`findByCustomerName` reads the customer's), as joins would.
+  defp derived_access(ctx, repo, method) do
+    name = method_name(method)
+
+    case kind(name) do
+      nil ->
+        []
+
+      type ->
+        for(table <- repo.tables, do: {type, method, table, %{}}) ++
+          property_reads(ctx, repo, method, name)
     end
+  end
+
+  defp property_reads(ctx, repo, method, name) do
+    for prop <- SdmSpring.DerivedQueries.properties(name),
+        fields = SdmSpring.DerivedQueries.path(ctx.entity_java, repo.entity, prop),
+        fields != nil,
+        {table, via} <-
+          ctx.entity_java
+          |> SdmSpring.Joins.along(ctx.keys, repo.entity, fields)
+          |> reached_tables(ctx),
+        do: {"reads", method, table, via(%{}, [via])}
   end
 
   defp kind(name) do
@@ -755,12 +867,14 @@ defmodule SdmSpring.Data do
 
   defp jpa_use(ctx, element, {:query, text, native?}) do
     uses = SdmSql.uses(text)
-    reads = Enum.uniq(resolve(ctx, uses.reads, native?) ++ joined(ctx, text, native?))
+    h = %{"heuristic" => true}
 
     access =
-      for {type, tables} <- [{"reads", reads}, {"writes", resolve(ctx, uses.writes, native?)}],
-          table <- tables,
-          do: {type, element, table, %{"heuristic" => true}}
+      for(
+        {table, vias} <- read_tables(ctx, uses, text, native?),
+        do: {"reads", element, table, via(h, vias)}
+      ) ++
+        for table <- resolve(ctx, uses.writes, native?), do: {"writes", element, table, h}
 
     if native?, do: access, else: [{:projection, {:query, text}} | access]
   end
@@ -845,6 +959,15 @@ defmodule SdmSpring.Data do
       end)
 
     %{java: java, entities: entities, columns: columns}
+  end
+
+  # The queries of `META-INF/jpa-named-queries.properties` by name (JPQL).
+  defp file_queries(nil), do: %{}
+
+  defp file_queries(content) do
+    for {name, query} <- SdmJavaArchive.Properties.parse_properties(content),
+        into: %{},
+        do: {name, %{"name" => name, "query" => query}}
   end
 
   # The named queries of the entities (`jpa.named_queries`) by name; the

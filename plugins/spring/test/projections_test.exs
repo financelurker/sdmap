@@ -116,6 +116,28 @@ defmodule SdmSpring.ProjectionsTest do
              }
     end
 
+    test "a getter that returns a projection of an association derives it from that entity" do
+      extra = [
+        class("a.OrderCard", "interface", []),
+        class("a.CustomerCard", "interface", []),
+        method("a.OrderCard", "getNumber()Ljava/lang/String;"),
+        method("a.OrderCard", "getCustomer()La/CustomerCard;", %{"returns" => "a.CustomerCard"}),
+        method("a.CustomerCard", "getName()Ljava/lang/String;")
+      ]
+
+      {ctx, sources} = world("java.util.List<a.OrderCard>", %{}, extra)
+      links = Projections.links(ctx, sources) |> Map.new(&{{&1.from, &1.to}, fields(&1)})
+
+      assert links[{"class a.OrderCard", "class a.Order"}] == [
+               %{"field" => "customer", "path" => "customer"},
+               %{"field" => "number", "path" => "number"}
+             ]
+
+      assert links[{"class a.CustomerCard", "class a.Customer"}] == [
+               %{"field" => "name", "path" => "name"}
+             ]
+    end
+
     test "unwrap nested containers" do
       {ctx, sources} =
         world("org.springframework.data.domain.Page<java.util.Optional<a.OrderSummary>>")
