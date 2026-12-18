@@ -305,11 +305,15 @@ defmodule SdmWebmap.Activity do
     carried = carried(links, by_id)
     served = served(links, by_id, carried)
 
+    callbacks = SdmUml.Aspects.callbacks(by_id, links)
+    runs = runs_for(callbacks)
+
     found =
       for l <- links,
           leaves?(l, by_id),
           e <- [effect(l, by_id, served) | messages(l, carried)],
-          do: {l.from, e}
+          from <- accessing(l, runs),
+          do: {from, e}
 
     all = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
     bit = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, 1 <<< i} end)
@@ -328,7 +332,7 @@ defmodule SdmWebmap.Activity do
             %{type: "calls", from: f, to: t} <- links,
             to <- [t | Enum.map(Map.get(implementations, t, []), & &1.id)],
             do: {f, to}
-          ) ++ callback_edges(links, by_id)
+          ) ++ callback_edges(callbacks)
 
         # Only the methods that reach one with effects matter.
         callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
@@ -353,14 +357,35 @@ defmodule SdmWebmap.Activity do
 
   # A method that accesses data through the life of entity objects runs
   # the callback methods there, as if it called them.
-  defp callback_edges(links, by_id) do
-    for {from, frames} <- SdmUml.Aspects.callbacks(by_id, links),
+  defp callback_edges(callbacks) do
+    for {from, frames} <- callbacks,
         %{before: before, after: later} <- frames,
         %{link: %{from: callback}} <- before ++ later,
-        match?(%SdmSdk.Element{type: "method"}, by_id[callback]),
         uniq: true,
         do: {from, callback}
   end
+
+  # For the code of each callback, the methods it runs for, each with the
+  # entities of the access.
+  defp runs_for(callbacks) do
+    for {method, frames} <- callbacks,
+        %{before: before, after: later, entities: entities} <- frames,
+        %{link: %{from: code}} <- before ++ later,
+        reduce: %{} do
+      acc -> Map.update(acc, code, [{method, entities}], &[{method, entities} | &1])
+    end
+  end
+
+  # Who accesses along a link: its code, or, for an access of a callback
+  # for some entities alone (`entities`), the methods it runs for there.
+  defp accessing(%{from: from, attributes: %{"entities" => scoped}}, runs) do
+    for {method, entities} <- Map.get(runs, from, []),
+        Enum.any?(scoped, &(&1 in entities)),
+        uniq: true,
+        do: method
+  end
+
+  defp accessing(%{from: from}, _runs), do: [from]
 
   # The methods that call those in `ids`, directly or through others,
   # with `seen`.

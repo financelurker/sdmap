@@ -165,11 +165,13 @@ defmodule SdmUml.Aspects do
   @typedoc """
   The callbacks round an access through the life of entity objects: the
   label (`Callbacks · Order`), the events the access goes through
-  (`persist`, `update`, `remove`, `load`, sorted), and the entries of the
-  callbacks that run before and after it, each from the outside in.
+  (`persist`, `update`, `remove`, `load`, sorted), the class names of the
+  entities the access names (sorted), and the entries of the callbacks
+  that run before and after it, each from the outside in.
   """
   @type callbacks :: %{
           label: String.t(),
+          entities: [String.t()],
           events: [String.t()],
           before: [entry()],
           after: [entry()]
@@ -250,6 +252,7 @@ defmodule SdmUml.Aspects do
 
         %{
           label: "Callbacks · " <> (names |> Enum.uniq() |> Enum.sort() |> Enum.join(", ")),
+          entities: lifecycle |> Enum.map(& &1["entity"]) |> Enum.uniq() |> Enum.sort(),
           events: Enum.sort(events),
           before: Enum.map(before, &callback(&1, by_id)),
           after: Enum.map(later, &callback(&1, by_id))

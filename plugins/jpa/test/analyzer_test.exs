@@ -93,12 +93,56 @@ defmodule SdmJpa.AnalyzerTest do
     |> Enum.sort_by(fn {code, to, a} -> {to, a["order"] || 99, code} end)
   end
 
+  test "Envers writes the audit table of each audited entity's table and REVINFO" do
+    elements = callbacks_elements()
+    c = analyze(input(callbacks(), elements))
+    keys = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+
+    writes =
+      for %{type: "writes", from: from, to: to, attributes: a} <- c.links,
+          keys[from] == "aspect hibernate_envers audit",
+          do: {keys[to] |> String.split(" ") |> List.last(), a}
+
+    assert Enum.sort(writes) == [
+             {"customer_aud", %{"entities" => ["org.sdm.cb.Customer"]}},
+             {"orders_aud", %{"entities" => ["org.sdm.cb.Order"]}},
+             {"revinfo", %{}}
+           ]
+
+    orders_aud = Enum.find(c.elements, &(&1.name == "orders_AUD"))
+    assert orders_aud.attributes["sql"]["primary_key"] == ["id", "REV"]
+    assert orders_aud.attributes["jpa"] == %{"audits" => ["org.sdm.cb.Order"]}
+  end
+
+  test "audit tables take the configured prefix and suffix and join entities of one table" do
+    class = fn key -> SdmSdk.Element.new("class", "app", key, name: key) end
+    book = class.("p.Book")
+    gadget = class.("p.Gadget")
+    product = %{name: "product", schema: nil, columns: [], primary_key: ["id"]}
+
+    tables =
+      SdmJpa.Envers.tables(
+        [{book, [product]}, {gadget, [product]}],
+        MapSet.new([book.id, gadget.id]),
+        {"log_", "_history"}
+      )
+
+    assert Enum.map(tables, &{&1.name, &1.address, &1.audits}) == [
+             {"log_product_history", "log_product_history", ["p.Book", "p.Gadget"]},
+             {"REVINFO", "revinfo", []}
+           ]
+
+    assert SdmJpa.Envers.tables([{book, [product]}], MapSet.new(), {"", "_AUD"}) == []
+  end
+
   test "links callbacks, listeners, auditing and Envers to each concrete entity in JPA order" do
     elements = callbacks_elements()
     c = analyze(input(callbacks(), elements))
 
+    # Customer is audited as well.
     assert [
-             {"org.sdm.cb.Stamped#touch()V", "org.sdm.cb.Customer", customer}
+             {"org.sdm.cb.Stamped#touch()V", "org.sdm.cb.Customer", customer},
+             {"aspect hibernate_envers audit", "org.sdm.cb.Customer", _}
            ] = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Customer"))
 
     assert customer == %{
@@ -163,7 +207,8 @@ defmodule SdmJpa.AnalyzerTest do
     assert Enum.map(customer, fn {code, _, a} -> {code, a["event"], a["binding"], a["order"]} end) ==
              [
                {"aspect spring_data audit", ~w(persist update), "registration", 0},
-               {"org.sdm.cb.Stamped#touch()V", "update", "annotation", 1}
+               {"org.sdm.cb.Stamped#touch()V", "update", "annotation", 1},
+               {"aspect hibernate_envers audit", ~w(persist remove update), "annotation", nil}
              ]
 
     assert [%{code: :listener_not_found, message: message}] = c.diagnostics

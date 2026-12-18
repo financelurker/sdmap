@@ -558,6 +558,14 @@ JPA, saving an entity through a repository or `EntityManager.persist`
 has it, a bulk update, native SQL or JDBC does not. Readers run the
 callbacks of an access only from its `lifecycle`; an access without it
 sets off none.
+
+A `reads` or `writes` link from code that runs as a callback (rule 8 of
+[Following a chain](#following-a-chain)) may have the attribute
+`entities`: the class names of the entities (sorted, each once) for
+whose objects alone it accesses the data, such as Hibernate Envers
+writing the audit table of an entity's table. Such an access happens
+only where that code runs as a callback for one of them; readers that
+follow the code otherwise leave it out.
 | `handles` | method → `trigger` that starts it (realization, role `in`) |
 | `requires` | method, class or `config_property` → `config_source` it needs a value from (realization, role `out`) |
 | `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
@@ -967,7 +975,9 @@ A chain of interactions is followed like this:
    link with `mechanism: callback` to that entity's class whose `event`
    is among the access's `events`. They run in their `order`; `before`
    and `around` before the access, the others after it. Their code is
-   followed like any other.
+   followed like any other, except that a `reads` or `writes` link of it
+   with `entities` is followed only if they include an entity that the
+   access names, and never where the code is reached otherwise.
 
 ## Cross-cutting behaviour
 

@@ -238,6 +238,69 @@ defmodule SdmCore.QueryAspectsTest do
     assert r.paths != []
   end
 
+  # Envers audits Order and Customer: after a write of an Order it writes
+  # the audit table of orders and REVINFO, not that of customers.
+  defp envers_map do
+    m = callbacks_map()
+    [package | _] = m.elements
+    customer = el("class", "o.Customer", name: "Customer", parent: package.id)
+    envers = el("component", "aspect hibernate_envers audit", name: "Hibernate Envers")
+    order = Enum.find(m.elements, &(&1.key == "o.Order"))
+
+    [orders_aud, customer_aud, revinfo] =
+      for t <- ~w(orders_aud customer_aud revinfo), do: contract("dataset", "sql", "app", t)
+
+    audits =
+      for entity <- [order, customer] do
+        Aspect.intercepts(envers.id, entity.id,
+          phase: "after_returning",
+          mechanism: "callback",
+          event: ~w(persist remove update)
+        )
+      end
+
+    links =
+      audits ++
+        [
+          Link.new("writes", envers.id, orders_aud.id, %{"entities" => ["o.Order"]}),
+          Link.new("writes", envers.id, customer_aud.id, %{"entities" => ["o.Customer"]}),
+          Link.new("writes", envers.id, revinfo.id)
+        ]
+
+    %{
+      elements: m.elements ++ [customer, envers, orders_aud, customer_aud, revinfo],
+      links: m.links ++ links
+    }
+  end
+
+  test "a callback accesses the data of the entities it runs for alone" do
+    m = envers_map()
+
+    {:ok, _, page} = both(m, &Query.chain(&1, &2, "o.Store#save()V", []))
+
+    assert labels(page.items) == [
+             {1, "intercepts", "stamp()"},
+             {1, "writes", "orders"},
+             {1, "intercepts", "logged()"},
+             {2, "writes", "order_log"},
+             {1, "intercepts", "Hibernate Envers"},
+             {2, "writes", "revinfo"},
+             {1, "writes", "orders_aud"}
+           ]
+
+    shuffled = %{m | elements: Enum.reverse(m.elements), links: Enum.reverse(m.links)}
+    assert {:ok, _, ^page} = both(shuffled, &Query.chain(&1, &2, "o.Store#save()V", []))
+
+    {:ok, r} = both(m, &Query.impact(&1, &2, "o.Store#save()V", []))
+    names = Enum.map(r.downstream, & &1.element.name)
+    assert "orders_aud" in names and "revinfo" in names
+    refute "customer_aud" in names
+
+    # A bulk write runs no callbacks, so no audit.
+    {:ok, r} = both(m, &Query.impact(&1, &2, "o.Store#bulk()V", []))
+    assert Enum.map(r.downstream, & &1.element.name) == ["orders"]
+  end
+
   test "the code that intercepts is set off by the entries of its places" do
     m = map()
     {:ok, r} = both(m, &Query.impact(&1, &2, "o.AuditAspect#audit()V", []))

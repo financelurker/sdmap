@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What a callback that a framework provides writes, such as Envers'
+  `REVINFO`, counts as an effect of the call that runs it; what it writes
+  for some entities alone (`entities`) only where it runs for them.
+
 - A call of a method that reads or writes through the life of entity
   objects (such as `OrderRepository.save`) has a green frame in
   activities and sequences: "Callbacks · Order · persist, update", with

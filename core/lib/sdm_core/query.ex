@@ -386,8 +386,16 @@ defmodule SdmCore.Query do
 
     element
     |> next(index)
+    |> Aspects.unscoped()
     |> Aspects.around(element, access)
-    |> Aspects.lifecycle(access)
+    |> Aspects.lifecycle(access, &scoped(&1, index))
+  end
+
+  # The steps of code along `reads` and `writes` links with `entities`.
+  defp scoped(id, index) do
+    for l <- Index.links(index, :uses, id),
+        Map.has_key?(l.attributes, "entities"),
+        do: {l, Index.element(index, l.to), false}
   end
 
   defp next(element, index) do
@@ -677,9 +685,10 @@ defmodule SdmCore.Query do
       outgoing: fn method ->
         for {l, t, _} = step <-
               Aspects.lifecycle(
-                Aspects.around(next(method, index), method, aspects) ++
+                Aspects.around(Aspects.unscoped(next(method, index)), method, aspects) ++
                   for({l, t} <- reads(method, index), do: {l, t, false}),
-                aspects
+                aspects,
+                &scoped(&1, index)
               ),
             l.type in ["calls", "intercepts"] or l.type in @effect_links,
             t != nil,

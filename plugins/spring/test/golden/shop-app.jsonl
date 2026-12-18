@@ -163,8 +163,8 @@
 {"attributes":{},"from":"51b7857f31703d9024759d338831ddb9b23e79c3ecd07084769c44f273ec0b0c","to":"98b6de2f6b0b348740246b71e756c7db76636921d1ad3a16e4ae88c5d4532519","type":"binds"}
 {"attributes":{},"from":"51b7857f31703d9024759d338831ddb9b23e79c3ecd07084769c44f273ec0b0c","to":"84794443e65280339384007e0a6e854459561b0f37bc1d67d462f8469b0eb385","type":"requires"}
 {"attributes":{"heuristic":true,"lines":[38]},"from":"5267a24ba35110034e7564e36ee3bee05d3314c74af6e58296f3d6d5e205c5ef","to":"34a05fe22b4ad1e2c5fc1e7e451ff88a7144f4db5a71d8ba9d65ff80ecceba1d","type":"requests"}
-{"attributes":{"via":[{"entity":"org.sdm.shop.catalog.Tag","path":"products"}]},"from":"52a037b8f4bd56bef329f550f62f06801bf3978dfa1c59175ec492eda79849ee","to":"d46db524553f16776cccd8169e9b844af9972c988ce98f9cc72be8a16bd195e0","type":"reads"}
-{"attributes":{},"from":"52a037b8f4bd56bef329f550f62f06801bf3978dfa1c59175ec492eda79849ee","to":"e05e965d434920bd410405dcf91952d5641306af570bccfe763fe7d0648a435d","type":"reads"}
+{"attributes":{"lifecycle":[{"entity":"org.sdm.shop.catalog.Tag","events":["load"]}],"via":[{"entity":"org.sdm.shop.catalog.Tag","path":"products"}]},"from":"52a037b8f4bd56bef329f550f62f06801bf3978dfa1c59175ec492eda79849ee","to":"d46db524553f16776cccd8169e9b844af9972c988ce98f9cc72be8a16bd195e0","type":"reads"}
+{"attributes":{"lifecycle":[{"entity":"org.sdm.shop.catalog.Tag","events":["load"]}]},"from":"52a037b8f4bd56bef329f550f62f06801bf3978dfa1c59175ec492eda79849ee","to":"e05e965d434920bd410405dcf91952d5641306af570bccfe763fe7d0648a435d","type":"reads"}
 {"attributes":{"heuristic":true,"lines":[29]},"from":"52d90ff9fda5da51e51ef8f7775ba771b6773d61141c489801980e90652f0ff3","to":"b8068b35da5b59e2f3e5233a27e5b1d941e81e28df44b80233f467bcb7201134","type":"requests"}
 {"attributes":{"heuristic":true,"lifecycle":[{"entity":"org.sdm.shop.catalog.Tag","events":["persist"]}]},"from":"57a6ba244088b50b1b6957d2e090455cbf10c9e3081363da36f17b17add18751","to":"e05e965d434920bd410405dcf91952d5641306af570bccfe763fe7d0648a435d","type":"writes"}
 {"attributes":{"heuristic":true,"lines":[20]},"from":"5861690e06128e5f26fef0f62abb2d83b11bbf91e5af95ad0a0e4c179828d0a4","to":"89e9584083305818fa685459e9fc7b9590d77b9d17445d89c5bfa2e5f585d57b","type":"requests"}
@@ -224,7 +224,7 @@
 {"attributes":{"heuristic":true},"from":"be5657471707adbbe0bb066a8c61dc22ff90b34ce72b0f968840c3e27e49b873","to":"d46db524553f16776cccd8169e9b844af9972c988ce98f9cc72be8a16bd195e0","type":"reads"}
 {"attributes":{"heuristic":true,"lines":[22]},"from":"be73fc3dff3d4856188d72c1eee109bb9b3146bccc38d272241333ff9f949f61","to":"8be9cacfb902b2fe93ab8771bacb3859264986f420473f6765072a983155610a","type":"publishes"}
 {"attributes":{"heuristic":true,"lines":[22]},"from":"be73fc3dff3d4856188d72c1eee109bb9b3146bccc38d272241333ff9f949f61","to":"fd9c74ba0abb7f32aa34a5d4a6a68ae328af073f9b927097d65220901ef115c8","type":"publishes"}
-{"attributes":{},"from":"c03b9ac5da6abc5a142858b40f3c337bfb43483ffdc75b28bc38a4d6e6ef1775","to":"e05e965d434920bd410405dcf91952d5641306af570bccfe763fe7d0648a435d","type":"reads"}
+{"attributes":{"lifecycle":[{"entity":"org.sdm.shop.catalog.Tag","events":["load"]}]},"from":"c03b9ac5da6abc5a142858b40f3c337bfb43483ffdc75b28bc38a4d6e6ef1775","to":"e05e965d434920bd410405dcf91952d5641306af570bccfe763fe7d0648a435d","type":"reads"}
 {"attributes":{},"from":"c3893d532f8cbd9a9cb6217f0a653747027ea21bed02a9c9d811e034393df680","to":"1805e841114826ce4f8ca0e3a704874ae9d5896dccc4a231cd2ac3f58c35ac86","type":"requests"}
 {"attributes":{},"from":"c3af8c668bcc97f3176f9e405cf555c7d67799f0b6046d963f1df1b01fbcc0f9","to":"8f85e1fae4e920ba2719023f715b3353c52ede2321ffac58b548c16bca049b07","type":"represents"}
 {"attributes":{},"from":"c61b610c1388aadacaf8cae26e3fa2665a030f556731eeb73d66bdcb7db527a3","to":"d46db524553f16776cccd8169e9b844af9972c988ce98f9cc72be8a16bd195e0","type":"reads"}
@@ -241,7 +241,7 @@
 {"attributes":{},"from":"cf0342f5d48b9de0d2e9c340f1aadb9b5a7281d758e9661154c8bf54da512999","to":"0eee1c6272a832cef9b2b51a4ccb8046b0663e10867d87f51353579a1fcf5967","type":"requires"}
 {"attributes":{"heuristic":true,"lines":[26]},"from":"d530ba0200e4f2ac865aa7fac83b38d043af3636a3796d9d24cca01976a6684b","to":"b7a7ab747d7374a9806946bd259c4ed39e908a7cc3c3865eddde9d2763d39fbf","type":"publishes"}
 {"attributes":{"heuristic":true,"lines":[26]},"from":"d530ba0200e4f2ac865aa7fac83b38d043af3636a3796d9d24cca01976a6684b","to":"b9fcafb7e61280f2272ba2858005a13905e235c8718dd419180d42e7a5759377","type":"publishes"}
-{"attributes":{},"from":"d6c55a88026638e72846abbcb2f939748f7319ed47174379fb30123308abb0f1","to":"e05e965d434920bd410405dcf91952d5641306af570bccfe763fe7d0648a435d","type":"reads"}
+{"attributes":{"lifecycle":[{"entity":"org.sdm.shop.catalog.Tag","events":["load"]}]},"from":"d6c55a88026638e72846abbcb2f939748f7319ed47174379fb30123308abb0f1","to":"e05e965d434920bd410405dcf91952d5641306af570bccfe763fe7d0648a435d","type":"reads"}
 {"attributes":{},"from":"dd4c3e22bc13e1d4b31ff9ba7494736ed7a34ad9e563f0358f2f2b68a3ce893e","to":"d46db524553f16776cccd8169e9b844af9972c988ce98f9cc72be8a16bd195e0","type":"reads"}
 {"attributes":{"heuristic":true,"lifecycle":[{"entity":"org.sdm.shop.catalog.Tag","events":["remove"]}]},"from":"deb961033b19b5f1e587261ee27271a14f464b19c61043aef6adf5af2e9f73e6","to":"e05e965d434920bd410405dcf91952d5641306af570bccfe763fe7d0648a435d","type":"writes"}
 {"attributes":{},"from":"df2a7b5006cd8edbf47525b0e20e7eb36ee004081ac298b228f5e8c36d04ad4c","to":"a1c336caf557c79c66bb60ccb93eb91f2586ef97e4200dbc12f266b382e26a6e","type":"reads_config"}

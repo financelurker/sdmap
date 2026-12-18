@@ -122,7 +122,11 @@ defmodule SdmUml.Sequence do
               synchronous: MapSet.t(String.t()),
               calls: [call()]
             }
-          | %{alternatives: [call()], called: SdmSdk.Element.t()}
+          | %{
+              required(:alternatives) => [call()],
+              required(:called) => SdmSdk.Element.t(),
+              optional(:frames) => [frame()]
+            }
           | %{prepare: [SdmUml.Prepare.prepared()]}
 
   @typedoc """
@@ -584,8 +588,8 @@ defmodule SdmUml.Sequence do
           prepare(prepared, acc, count)
 
         {methods, %SdmSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
-          {alternatives, count} = alternatives(methods, depth, path, by_id, graph, count + 1)
-          {[%{alternatives: alternatives, called: called} | acc], count}
+          {node, count} = dispatched(methods, called, depth, path, by_id, graph, count + 1)
+          {[node | acc], count}
 
         _ ->
           call(to, depth, path, by_id, graph, acc, count)
@@ -670,6 +674,23 @@ defmodule SdmUml.Sequence do
     end
   end
 
+  # A dispatched call: one alternative per method it may reach, framed by
+  # the callbacks of the called method.
+  defp dispatched(methods, called, depth, path, by_id, graph, count) do
+    {alternatives, count} = alternatives(methods, depth, path, by_id, graph, count)
+    {frames, count} = called_callbacks(called, depth, path, by_id, graph, count)
+    node = %{alternatives: alternatives, called: called}
+    {if(frames == [], do: node, else: Map.put(node, :frames, frames)), count}
+  end
+
+  # The callback frames round a dispatched call, such as of a repository
+  # method that a framework implements.
+  defp called_callbacks(_called, _depth, _path, _by_id, {_, _, _, _, nil}, count),
+    do: {[], count}
+
+  defp called_callbacks(called, depth, path, by_id, {_, _, _, _, aspects} = graph, count),
+    do: callback_frames(callbacks_of(aspects, called.id), depth, path, by_id, graph, count)
+
   # Frames of the callbacks round a call, inside those of what intercepts
   # it: the entities and events, with the callbacks that a framework
   # provides and their phases, then the calls of the callback methods.
@@ -753,7 +774,7 @@ defmodule SdmUml.Sequence do
   @spec size([call()]) :: non_neg_integer()
   def size(tree) do
     Enum.reduce(tree, 0, fn
-      %{alternatives: calls}, acc -> acc + 1 + size(calls)
+      %{alternatives: calls} = alt, acc -> acc + 1 + size(calls) + framed_size(alt)
       %{prepare: _}, acc -> acc + 1
       call, acc -> acc + 1 + size(call.calls) + framed_size(call)
     end)
@@ -868,8 +889,11 @@ defmodule SdmUml.Sequence do
 
   defp called(tree) do
     Enum.flat_map(tree, fn
-      %{alternatives: calls} ->
-        called(calls)
+      %{alternatives: calls} = alt ->
+        frames = Map.get(alt, :frames, [])
+
+        Enum.flat_map(frames, &called(&1.before)) ++
+          called(calls) ++ Enum.flat_map(Enum.reverse(frames), &called(&1.after))
 
       %{prepare: _} ->
         []
@@ -888,8 +912,9 @@ defmodule SdmUml.Sequence do
 
   defp messages(tree, from, ids, by_id, arrow \\ "->>") do
     Enum.flat_map(tree, fn
-      %{alternatives: calls, called: called} ->
-        alternatives_messages(calls, called, from, ids, by_id, arrow)
+      %{alternatives: calls, called: called} = alt ->
+        inner = alternatives_messages(calls, called, from, ids, by_id, arrow)
+        frame_lines(Map.get(alt, :frames, []), ids[from], from, ids, by_id, inner)
 
       %{prepare: prepared} ->
         ["  Note over #{ids[from]}: #{label(SdmUml.Prepare.label(prepared))}"]
@@ -1012,8 +1037,11 @@ defmodule SdmUml.Sequence do
 
   defp classes(tree, by_id) do
     Enum.flat_map(tree, fn
-      %{alternatives: calls} ->
-        classes(calls, by_id)
+      %{alternatives: calls} = alt ->
+        frames = Map.get(alt, :frames, [])
+
+        Enum.flat_map(frames, &classes(&1.before, by_id)) ++
+          classes(calls, by_id) ++ Enum.flat_map(Enum.reverse(frames), &classes(&1.after, by_id))
 
       %{prepare: _} ->
         []

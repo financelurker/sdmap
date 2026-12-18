@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attributes of the model with their types and where they come from, and
   the views, redirects and forwards each path returns, with a heuristic
   `outcome` (`ok` or `error`) and the `condition` that tells an error.
+- The attribute `entities` of `reads` and `writes` links from code that
+  runs as a callback: the entities for whose objects alone it accesses
+  the data, such as Hibernate Envers writing an entity's audit table.
+  Rule 8 of "Following a chain" follows such a link only where the
+  callback runs for one of them.
 - The diagnostic code `unresolved_fragment` of user interfaces: an
   included part, such as a template's fragment, that cannot be resolved
   statically or that no document of the artifact defines.

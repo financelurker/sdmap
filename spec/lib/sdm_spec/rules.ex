@@ -40,6 +40,8 @@ defmodule SdmSpec.Rules do
       `path`.
     * The `lifecycle` of a `reads` or `writes` link, if given, is sorted
       by `entity`, each once, and the `events` of each are sorted.
+    * The `entities` of a `reads` or `writes` link, if given, are sorted,
+      each once.
     * A `carries` link leads from an `operation` to a `data_type`, with a
       `role`, or from an `interaction` to a `class` or `data_type`, with
       `input` or `output` (sorted field paths) and no `role`.
@@ -155,6 +157,7 @@ defmodule SdmSpec.Rules do
       lines_errors(links) ++
       field_pair_errors(links) ++
       lifecycle_errors(links) ++
+      entities_errors(links) ++
       sorted(Map.get(doc, "inferencers", []), "/inferencers", & &1["type"]) ++
       inference_errors(Map.get(doc, "inferences", []), element_ids)
   end
@@ -343,6 +346,15 @@ defmodule SdmSpec.Rules do
         do:
           {"/links/#{index}/attributes/lifecycle",
            "must be sorted by entity, each once, with sorted events"}
+  end
+
+  defp entities_errors(links) do
+    for {%{"type" => type, "attributes" => %{"entities" => list}}, index} <-
+          Enum.with_index(links),
+        type in ["reads", "writes"],
+        is_list(list),
+        list != list |> Enum.uniq() |> Enum.sort(),
+        do: {"/links/#{index}/attributes/entities", "must be sorted, each once"}
   end
 
   defp lifecycle_sorted?(list) do

@@ -143,4 +143,33 @@ defmodule SdmUml.SequenceCallbacksTest do
 
     assert Aspects.callbacks(by_id, Enum.reject(links, &(&1.type == "maps"))) == %{}
   end
+
+  test "a dispatched call that nothing in the map implements has the frame too" do
+    {elements, links, save} = shop()
+    handle = Enum.find(elements, &(&1.name == "handle()"))
+    by_id = Map.new(elements, &{&1.id, &1})
+    [entry] = Sequence.entry_points(elements, links)
+
+    text =
+      Sequence.mermaid(
+        entry,
+        2,
+        by_id,
+        Sequence.calls(links),
+        %{},
+        %{{handle.id, save.id} => []},
+        %{},
+        Sequence.aspects(elements, links)
+      )
+
+    assert text =~
+             "  rect rgba(127, 127, 127, 0.12)\n" <>
+               "  Note over p1: Callbacks #183; Order #183; persist, update #183; " <>
+               "Envers after_returning\n" <>
+               "  p1->>p2: check#40;#41;\n" <>
+               "  alt Repo.save#40;#41;\n" <>
+               "  Note over p1: no implementation in the map\n" <>
+               "  end\n" <>
+               "  p1->>p2: created#40;#41;\n"
+  end
 end

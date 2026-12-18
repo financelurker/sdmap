@@ -571,7 +571,16 @@ defmodule SdmSpring.Data do
           found
       end
 
-    for(t <- reads, do: {"reads", method, elem(t, 0), via(%{}, elem(t, 1))}) ++
+    # A query that selects loads the entities it returns.
+    loads =
+      if modifying?,
+        do: %{},
+        else:
+          method
+          |> Lifecycle.query_entities(ctx.entities, ctx.java.classes, repo.entity)
+          |> Enum.reduce(%{}, &Lifecycle.put(&2, ctx.lifecycles, &1, ["load"]))
+
+    for(t <- reads, do: {"reads", method, elem(t, 0), via(loads, elem(t, 1))}) ++
       for t <- writes, do: {"writes", method, t, %{}}
   end
 

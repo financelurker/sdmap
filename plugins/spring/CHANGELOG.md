@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A repository method with `@Query` or a named query that selects
+  entities, not `@Modifying`, reads with `lifecycle` `load` for the
+  entities its return type names (the repository's entity if it names
+  none but may hold one), so that `@PostLoad` callbacks run there. A
+  count or a projection loads none.
+
 - `reads` and `writes` links of accesses that go through the life of an
   entity's objects (Spring Data `save…`, `delete…` and finders that
   return entities; `EntityManager` and Hibernate `Session` `persist`,

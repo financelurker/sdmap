@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `chain`, `impact` and `path` follow a callback's `reads` and `writes`
+  with `entities` only where it runs for one of them (rule 8), and never
+  where its code is reached otherwise: saving an Order reaches the audit
+  table of orders, not that of customers.
+
 - `chain`, `impact` and `path` run the callbacks of the entities that a
   read or write with `lifecycle` goes through (chain rule 8): before the
   access or after it, with their code followed, so that what a JPA

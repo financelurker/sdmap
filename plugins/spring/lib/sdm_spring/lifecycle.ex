@@ -110,13 +110,32 @@ defmodule SdmSpring.Lifecycle do
       else: events
   end
 
+  @doc """
+  The entities that a query method (`@Query` or a named query that
+  selects, not `@Modifying`) loads: the entities its return type names
+  (`generic_returns`, else `returns`), sorted; `default` (the entity of
+  its repository) if the type may hold entities but names none, such as
+  `Object`; none for a projection, a value of `java.lang` or a primitive.
+  """
+  @spec query_entities(Element.t(), %{String.t() => term()}, %{String.t() => term()}, term()) ::
+          [String.t()]
+  def query_entities(%Element{attributes: a}, entities, classes, default) do
+    case a |> types() |> Enum.filter(&Map.has_key?(entities, &1)) do
+      [] -> if returns_entities?(a, entities, classes) and default, do: [default], else: []
+      named -> named |> Enum.uniq() |> Enum.sort()
+    end
+  end
+
+  defp types(a) do
+    Regex.scan(
+      ~r/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/,
+      a["generic_returns"] || a["returns"] || ""
+    )
+    |> List.flatten()
+  end
+
   defp returns_entities?(a, entities, classes) do
-    types =
-      Regex.scan(
-        ~r/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/,
-        a["generic_returns"] || a["returns"] || ""
-      )
-      |> List.flatten()
+    types = types(a)
 
     cond do
       Enum.any?(types, &Map.has_key?(entities, &1)) ->

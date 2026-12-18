@@ -73,7 +73,9 @@ defmodule SdmCliCallbacksTest do
       "--view",
       "code"
     ],
-    ["diagram", "sequence", "org.sdm.cb.OrderService#closeAll()I", "--view", "code"]
+    ["diagram", "sequence", "org.sdm.cb.OrderService#closeAll()I", "--view", "code"],
+    ["diagram", "sequence", "org.sdm.cb.OrderService#late()Ljava/util/List;", "--view", "code"],
+    ["diagram", "sequence", "org.sdm.cb.OrderService#total()J", "--view", "code"]
   ]
 
   test "aspects, chain, impact and sequence diagrams show the callbacks of an entity, twice alike",

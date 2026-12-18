@@ -232,4 +232,55 @@ defmodule SdmWebmap.Activity.AspectsTest do
     assert effects.by_method[c.run.id] == {0b10, 0b11}
     assert effects.by_method[bulk.id] == {0b10, 0b10}
   end
+
+  # Envers runs after an Order or a Customer is persisted: a write of an
+  # Order reaches the audit table of orders and REVINFO, not that of
+  # customers.
+  test "a callback's access for some entities alone is an effect where it runs for them", c do
+    parent = c.class.parent
+    order = Element.new("class", "app", "com.shop.Order", name: "Order", parent: parent)
+    customer = Element.new("class", "app", "com.shop.Customer", name: "Customer", parent: parent)
+
+    [orders, orders_aud, customer_aud, revinfo] =
+      for t <- ~w(orders orders_aud customer_aud revinfo),
+          do: Element.new("dataset", "app", "sql app " <> t, name: t)
+
+    envers = Element.new("component", "app", "aspect hibernate_envers audit", name: "Envers")
+
+    by_id =
+      Map.merge(
+        c.by_id,
+        Map.new(
+          [order, customer, orders, orders_aud, customer_aud, revinfo, envers],
+          &{&1.id, &1}
+        )
+      )
+
+    audit = fn entity ->
+      Aspect.intercepts(envers.id, entity.id,
+        phase: "after_returning",
+        mechanism: "callback",
+        binding: "annotation",
+        event: "persist"
+      )
+    end
+
+    lifecycle = [%{"entity" => "com.shop.Order", "events" => ["persist"]}]
+
+    links = [
+      Link.new("maps", order.id, orders.id),
+      Link.new("writes", c.run.id, orders.id, %{"lifecycle" => lifecycle}),
+      audit.(order),
+      audit.(customer),
+      Link.new("writes", envers.id, orders_aud.id, %{"entities" => ["com.shop.Order"]}),
+      Link.new("writes", envers.id, customer_aud.id, %{"entities" => ["com.shop.Customer"]}),
+      Link.new("writes", envers.id, revinfo.id)
+    ]
+
+    effects = SdmWebmap.Activity.effects(links, by_id, %{})
+    names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
+    assert names == ["orders", "orders_aud", "revinfo"]
+    # Its own write and the audit of orders, then REVINFO through Envers.
+    assert effects.by_method[c.run.id] == {0b011, 0b111}
+  end
 end
