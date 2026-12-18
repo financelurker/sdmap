@@ -62,6 +62,36 @@ by stage, then order. Advice code is a message inside its frame, before the
 call or after it, depending on its phase; a call within one class passes no
 proxy, and a call that a framework runs asynchronously is an open arrow.
 
+## User interfaces
+
+Last come the user interfaces of the map (screens, areas, UI elements and
+interactions; see the spec's
+[User interfaces](../../spec/docs/data-model.md#user-interfaces)), grouped
+by the folder of the screens' keys (`templates/owners`), one section per
+group under the heading `UI › <artifact> › <folder>`:
+
+- The **flow** as a `stateDiagram-v2`: screens and areas are states, the
+  interactions offered on them transitions, labelled with the element that
+  offers them and, unless it is `unspecified`, the outcome. A shared area
+  (such as the navigation of a layout) is one state with its own
+  transitions, and each screen that includes it says `+ <area>`. Screens of
+  other groups that a transition leads to say which group they are in. A
+  state with diagnostics shows ⚠ and their number. An interaction whose
+  next state is not known has no transition, and the text says how many
+  there are; nothing is guessed. The flow is also a `.mmd` file.
+- Each **screen and shared area**: its key and kind, the shared areas it
+  includes, its structure in source order (areas and UI elements, with
+  their labels, `conditional` and `repeated`, and the interaction each one
+  offers or the operation it requests), and its diagnostics with code,
+  detail, place and analyzer, marked ⚠.
+- A table of the group's **interactions**: where each is offered, the
+  operations it requests, the code that serves them (by the same contract,
+  or "(heuristic)" by a `matches` link), and its outcomes with the screens
+  they lead to.
+
+The user interfaces are written once, not per view. A map without screens
+has no such sections.
+
 ## Options
 
 | Option | Meaning |
@@ -77,8 +107,9 @@ proxy, and a call that a framework runs asynchronously is an open arrow.
 
 Names come from the analyzed software. Inside the Mermaid text they are
 written as entity codes, so no name can end a label, start a directive or
-add a `click` handler. In the Markdown headings every character that means
-something to Markdown or HTML is escaped.
+add a `click` handler. In the Markdown text (headings, the sections of user
+interfaces and their tables) every character that means something to
+Markdown or HTML is escaped.
 
 ## License
 

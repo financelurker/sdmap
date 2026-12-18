@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- User interfaces: per group of screens (the folder of their keys) the
+  flow as a Mermaid `stateDiagram-v2`, with shared areas drawn once, then
+  each screen and shared area with its structure, offered interactions and
+  diagnostics (⚠), and a table of the interactions with their requests,
+  the code serving them and their outcomes (see `sdm_uml`'s
+  `SdmUml.Ui`).
+
 - Sequence diagrams frame the calls that cross-cutting behaviour
   intercepts, from the outside in by stage, with advice code as messages
   inside its frame.

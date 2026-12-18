@@ -55,7 +55,7 @@ Each entry in `outputs` writes one output, from the whole map.
 | Type | What it writes | Plugin |
 |---|---|---|
 | `webmap` | An offline web map of nested UML diagrams: `<path>/index.html` | [`webmap`](../plugins/webmap/) |
-| `mermaid` | The UML diagrams as [Mermaid](https://mermaid.js.org) text: `<path>/README.md` with every diagram, and one `.mmd` file per diagram in `<path>/diagrams/` | [`mermaid`](../plugins/mermaid/) |
+| `mermaid` | The UML diagrams as [Mermaid](https://mermaid.js.org) text: `<path>/README.md` with every diagram, and one `.mmd` file per diagram in `<path>/diagrams/`; for user interfaces also their flow, screens and interactions | [`mermaid`](../plugins/mermaid/) |
 | `json` | The map as one JSON document in the form of the [map schema](../spec/priv/schemas/map.schema.json): `<path>/map.json` | [`json`](../plugins/json/) |
 
 For example, to keep the UML diagrams next to the code, where GitHub and

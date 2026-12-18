@@ -22,6 +22,11 @@ defmodule SdmMermaid do
   point of the map (an HTTP endpoint, a scheduled job, …), built from its
   `calls` links (see `SdmUml.Sequence`).
 
+  Last come the user interfaces (see `SdmMermaid.Ui`): for each group of
+  screens, its flow as a `stateDiagram-v2`, then each screen with its
+  structure, interactions and diagnostics, and a table of the group's
+  interactions with what they request and where they lead.
+
   Names come from the analyzed software and are untrusted: inside the
   Mermaid text `SdmUml.Mermaid` writes them as entity codes; in the
   Markdown headings every character that means something to Markdown or
@@ -99,6 +104,7 @@ defmodule SdmMermaid do
         views
         |> Enum.flat_map(&view_diagrams(input, &1, single?))
         |> Enum.concat(SdmUml.sequences(input.elements, input.links, depth))
+        |> Enum.concat(SdmMermaid.Ui.diagrams(input.elements, input.links))
         |> Enum.map(&Map.put(&1, :file, file_name(&1)))
 
       files = for d <- diagrams, do: {d.file, d.text}
@@ -208,7 +214,8 @@ defmodule SdmMermaid do
       ")\n\n```mermaid\n",
       d.text,
       if(String.ends_with?(d.text, "\n"), do: "", else: "\n"),
-      "```\n"
+      "```\n",
+      Map.get(d, :details, [])
     ]
   end
 
@@ -216,23 +223,5 @@ defmodule SdmMermaid do
   # a code span.
   defp hex(text), do: String.replace(text, ~r/[^0-9a-f]/, "")
 
-  # Escapes text for Markdown inside a line that starts with other text:
-  # the characters of emphasis, code, links, images, tables, headings and
-  # strikethrough with a backslash, `<`, `>` and `&` as HTML entities, line
-  # breaks and other control characters as spaces, so untrusted names cannot
-  # add links, HTML, code or new blocks.
-  defp markdown(text) do
-    text
-    |> String.replace_invalid()
-    |> String.to_charlist()
-    |> Enum.map(&escape_char/1)
-    |> IO.iodata_to_binary()
-  end
-
-  defp escape_char(?<), do: "&lt;"
-  defp escape_char(?>), do: "&gt;"
-  defp escape_char(?&), do: "&amp;"
-  defp escape_char(c) when c < 0x20 or c == 0x7F or c in 0x80..0x9F, do: " "
-  defp escape_char(c) when c in ~c"\\`*_{}[]()#+!|~", do: [?\\, c]
-  defp escape_char(c), do: <<c::utf8>>
+  defp markdown(text), do: SdmMermaid.Markdown.escape(text)
 end
