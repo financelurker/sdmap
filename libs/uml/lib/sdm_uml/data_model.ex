@@ -19,8 +19,10 @@ defmodule SdmUml.DataModel do
       from them (`derives` links): each a box with the stereotype
       `projection` and its derived properties (`/number: String`).
 
-  Between the sides, a `maps` edge leads from each entity to its table,
-  each in a lane of its own in the corridor between the sides. A
+  Between the sides, a `maps` edge leads from the head of each entity to
+  the right side of its table, routed around the boxes of both sides
+  (`SdmUml.Structure.Route`, with the lines already drawn as lines to
+  cross only at a cost), straight where the two face each other. A
   projection's edge to its entity has the kind `derive` and points to
   the entity.
 
@@ -29,8 +31,8 @@ defmodule SdmUml.DataModel do
   field (a computed property is in the chain of each field it reads), for
   the page to highlight together.
 
-  Each side is laid out by `SdmUml.Structure.Layout`; the right side is
-  placed right of the left one. The result is a pure function of the
+  Each side is laid out by `SdmUml.Structure.Layout`, upright rather than
+  wide; the right side is placed right of the left one. The result is a pure function of the
   elements and links.
   """
 
@@ -38,10 +40,10 @@ defmodule SdmUml.DataModel do
   alias SdmUml.{Build, Structure}
   alias SdmUml.Structure.Layout
   alias SdmUml.Structure.Node
+  alias SdmUml.Structure.Route
 
   @f 20
   @corridor 9 * @f
-  @lane 14
   @max_tables 30
 
   @typedoc "What `of/2` needs of the map, built once by `index/2`."
@@ -446,7 +448,7 @@ defmodule SdmUml.DataModel do
   ## Composition
 
   defp compose({left_s, left_edges}, right_s, index) do
-    l = Layout.layout(left_s)
+    l = Layout.layout(left_s, aspect: 0.8)
     l = %{l | edges: flip(l.edges, left_edges)}
 
     case right_s do
@@ -454,17 +456,20 @@ defmodule SdmUml.DataModel do
         %{nodes: left_s.nodes, edges: left_s.edges, layout: l}
 
       right_s ->
-        r = Layout.layout(right_s)
+        r = Layout.layout(right_s, aspect: 0.8)
         dx = l.width + @corridor
         r_boxes = Enum.map(r.boxes, &%{&1 | x: &1.x + dx})
 
         r_edges = Enum.map(r.edges, &shift_edge(&1, dx))
 
-        maps = maps_edges(l, r_boxes, r, dx, index)
+        maps = maps_edges(l, r_boxes, l.edges ++ r_edges, index)
+
+        bottom =
+          maps |> Enum.flat_map(& &1.points) |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end)
 
         layout = %{
           width: dx + r.width,
-          height: max(l.height + 2 * @f + 8 * length(maps), r.height),
+          height: Enum.max([l.height, r.height, bottom + @f]),
           boxes: l.boxes ++ Enum.map(r_boxes, &%{&1 | root: false}),
           edges: l.edges ++ r_edges ++ maps
         }
@@ -507,57 +512,63 @@ defmodule SdmUml.DataModel do
     end)
   end
 
-  # From each entity of the right side to its table on the left: up into
-  # the gap above the box, left into the corridor, along its own lane,
-  # and into the table's right side at its head.
-  defp maps_edges(l, r_boxes, _r, dx, index) do
+  # From each entity of the right side to its table on the left: out of
+  # the entity's left side at its head, into the table's right side near
+  # its head, routed around all boxes (see SdmUml.Structure.Route).
+  defp maps_edges(l, r_boxes, drawn, index) do
     tables = Map.new(l.boxes, &{&1.id, &1})
     head = Layout.head()
-    below = l.height + @f
 
-    r_boxes
-    |> Enum.filter(&(index.maps_to[&1.id] && tables[index.maps_to[&1.id]]))
-    |> Enum.sort_by(&{&1.y, &1.x})
-    |> Enum.with_index()
-    |> Enum.map(fn {b, i} ->
-      t = tables[index.maps_to[b.id]]
-      lane = dx - @corridor + div(@corridor, 3) + i * @lane
-      ty = t.y + div(head, 2) + i * 4
-      leftmost? = not Enum.any?(r_boxes, &(&1.x < b.x and &1.y < b.y + b.h and &1.y + &1.h > b.y))
+    pairs =
+      r_boxes
+      |> Enum.filter(&(index.maps_to[&1.id] && tables[index.maps_to[&1.id]]))
+      |> Enum.sort_by(&{&1.y, &1.x, &1.id})
 
-      # Into the table's right side, or from below where another table
-      # stands between it and the corridor.
-      blocked? =
-        Enum.any?(l.boxes, &(&1.x > t.x and &1.y < ty and &1.y + &1.h > ty))
+    # Each line runs from the head of the entity to the side of its table,
+    # straight where the two face each other; the lines at one table at
+    # least 8 apart.
+    finish_y =
+      pairs
+      |> Enum.group_by(&index.maps_to[&1.id])
+      |> Enum.flat_map(fn {t, boxes} ->
+        t = tables[t]
 
-      ending =
-        if blocked?,
-          do: [
-            {lane, below + i * 8},
-            {t.x + t.w - 2 * @f, below + i * 8},
-            {t.x + t.w - 2 * @f, t.y + t.h}
-          ],
-          else: [{lane, ty}, {t.x + t.w, ty}]
+        Enum.map_reduce(boxes, t.y, fn b, prev ->
+          y = (b.y + div(head, 2)) |> max(prev + 8) |> clamp(t.y + 8, t.y + t.h - 8)
+          {{b.id, y}, y}
+        end)
+        |> elem(0)
+      end)
+      |> Map.new()
 
-      start =
-        if leftmost? do
-          by = b.y + div(head, 2)
-          [{b.x, by}, {lane, by}]
-        else
-          gy = b.y - 30 - i * 4
-          [{b.x + 2 * @f, b.y}, {b.x + 2 * @f, gy}, {lane, gy}]
-        end
+    requests =
+      for b <- pairs do
+        t = tables[index.maps_to[b.id]]
+        ty = finish_y[b.id]
+        sy = clamp(ty, b.y + 8, b.y + head - 8)
+        %{key: b.id, start: {b.x, sy, :left}, finish: {t.x + t.w, ty, :right}}
+      end
 
-      points = start ++ ending
-      {lx, ly} = List.last(ending)
+    routes =
+      Route.route(l.boxes ++ r_boxes, requests,
+        clearance: 20,
+        spacing: 12,
+        avoid: Enum.map(drawn, & &1.points)
+      )
+
+    for b <- pairs do
+      points = routes[b.id]
+      {lx, ly} = List.last(points)
 
       %{
         from: b.id,
-        to: t.id,
+        to: index.maps_to[b.id],
         kind: :maps,
         points: points,
         label: %{text: "maps", x: lx + 6, y: ly - 6}
       }
-    end)
+    end
   end
+
+  defp clamp(v, lo, hi), do: v |> max(lo) |> min(hi)
 end

@@ -72,6 +72,42 @@ defmodule SdmUml.Structure.LayoutTest do
     register() |> Structure.of(Structure.resolver(elements, [])) |> Layout.layout()
   end
 
+  # One line for the size, one per box and one per edge, so that a change
+  # of a route shows as a change of its line.
+  defp canonical(l) do
+    head = %{"width" => l.width, "height" => l.height}
+
+    boxes =
+      for b <- l.boxes, do: %{"box" => b.id, "x" => b.x, "y" => b.y, "w" => b.w, "h" => b.h}
+
+    edges =
+      for e <- l.edges do
+        label = e[:label] && [e.label.text, e.label.x, e.label.y]
+
+        %{
+          "edge" => [e.from, e.to],
+          "kind" => Atom.to_string(e.kind),
+          "points" => Enum.map(e.points, &Tuple.to_list/1),
+          "label" => label
+        }
+      end
+
+    Enum.map_join([head | boxes ++ edges], &(SdmSpec.CanonicalJson.encode!(&1) <> "\n"))
+  end
+
+  defp assert_golden(actual, golden) do
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(golden, actual)
+
+    assert actual == File.read!(golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file" do
+    laid_out()
+    |> canonical()
+    |> assert_golden(Path.expand("golden/structure.layout.jsonl", __DIR__))
+  end
+
   test "the root is on top, each box once, boxes do not overlap" do
     l = laid_out()
     root = Enum.find(l.boxes, & &1.root)
@@ -113,16 +149,14 @@ defmodule SdmUml.Structure.LayoutTest do
     end
   end
 
-  test "a cycle is a back edge in a lane right of the boxes; labels name role and multiplicity" do
+  test "a bidirectional association is one line; labels name role and multiplicity" do
     l = laid_out()
-    [back] = Enum.filter(l.edges, &(&1.kind == :back))
-    assert back.from == "c a.PetDto" and back.to == "c a.OwnerDto"
-    assert back.label.text == "owner 1 ↻"
-    right = Enum.max(Enum.map(l.boxes, &(&1.x + &1.w)))
-    assert Enum.any?(back.points, fn {x, _} -> x > right end)
+    assert Enum.filter(l.edges, &(&1.kind == :back)) == []
+    [both] = Enum.filter(l.edges, &(&1.kind == :both))
+    assert both.from == "c a.OwnerDto" and both.to == "c a.PetDto"
+    assert both.label.text == "pets 0..*"
 
     labels = for e <- l.edges, e.label, do: e.label.text
-    assert "pets 0..*" in labels
     assert "lastVisit 0..1" in labels
     assert "result 1" in labels
     assert Enum.any?(l.edges, &(&1.kind == :generalization and &1.label == nil))

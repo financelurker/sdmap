@@ -1,0 +1,11 @@
+{"height":494,"width":865}
+{"box":"dataset orders","h":136,"w":357,"x":0,"y":0}
+{"box":"dataset customers","h":110,"w":240,"x":59,"y":212}
+{"box":"class a.Order","h":136,"w":279,"x":558,"y":0}
+{"box":"class a.Customer","h":110,"w":201,"x":663,"y":224}
+{"box":"class a.OrderSummary","h":84,"w":188,"x":537,"y":410}
+{"edge":["dataset orders","dataset customers"],"kind":"association","label":["customer_id",189,203],"points":[[179,136],[179,212]]}
+{"edge":["class a.Order","class a.Customer"],"kind":"association","label":["customer 1",760,215],"points":[[750,136],[750,224]]}
+{"edge":["class a.Order","class a.OrderSummary"],"kind":"derive","label":["«derive»",651,401],"points":[[641,410],[641,136]]}
+{"edge":["class a.Order","dataset orders"],"kind":"maps","label":["maps",363,18],"points":[[558,24],[357,24]]}
+{"edge":["class a.Customer","dataset customers"],"kind":"maps","label":["maps",305,242],"points":[[663,248],[299,248]]}

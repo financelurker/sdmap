@@ -91,6 +91,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Frames of cross-cutting behaviour are sorted from the outside in by
   `stage`, then `order`, as `SdmSdk.Aspect.Index.outside_in/1` sorts them,
   so a servlet filter is outside a handler interceptor.
+- Each structure (data model, class diagram of a data type or of a
+  method's parameters) is laid out once per build, however many files
+  of activities show it; builds of large maps are much faster.
+- Structures show their lines as `sdm_uml` now routes them, around the
+  boxes; an association that runs both ways is one line without arrow
+  heads.
 - Activity frames of cross-cutting behaviour follow `SdmSdk.Aspect.Index`:
   a link to a package or artifact with a `scope` frames only the methods
   of the classes in that scope.

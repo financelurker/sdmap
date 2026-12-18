@@ -195,22 +195,21 @@ defmodule SdmWebmap.Uml do
         {"uml/d/#{hashes[box.id]}.js", script("diagram", [hashes[box.id], diagram(box, ctx)])}
       end
 
+    shown = shown_structures(flows ++ classes, structures, structure_env, numbers)
+
     flow_files =
       for {id, activities} <- flows do
-        {"uml/f/#{hashes[id]}.js",
-         script("flows", flows_args(hashes[id], activities, structure_env, numbers))}
+        {"uml/f/#{hashes[id]}.js", script("flows", flows_args(hashes[id], activities, shown))}
       end
 
     class_files =
       for {"c-" <> hash = file, activities} <- classes do
-        {"uml/c/#{hash}.js",
-         script("flows", flows_args(file, activities, structure_env, numbers))}
+        {"uml/c/#{hash}.js", script("flows", flows_args(file, activities, shown))}
       end
 
     structure_files =
-      for {_key, {hash, {s, layout, title}}} <- structures do
-        {"uml/s/#{hash}.js",
-         script("structure", [hash, structure_json(s, layout, title, numbers)])}
+      for {key, {hash, _found}} <- structures do
+        {"uml/s/#{hash}.js", script("structure", [hash, shown[key]])}
       end
 
     element_files =
@@ -231,14 +230,44 @@ defmodule SdmWebmap.Uml do
   # The arguments of a file of activities: its name, the activities, and
   # the laid out structures of the data types their effects name, by key,
   # if there are any.
-  defp flows_args(name, activities, env, numbers) do
+  defp flows_args(name, activities, shown) do
     structures =
       for key <- activities |> structure_keys(MapSet.new()) |> Enum.sort(),
-          {s, layout, title} <- [key_structure(key, env)],
+          json = shown[key],
+          json != nil,
           into: %{},
-          do: {key, structure_json(s, layout, title, numbers)}
+          do: {key, json}
 
     if structures == %{}, do: [name, activities], else: [name, activities, structures]
+  end
+
+  # Each structure that a file of its own or the effects of an activity
+  # show, as JSON by key (`nil` for a key that names none), so that each is
+  # laid out only once, however many files show it.
+  defp shown_structures(files, structures, env, numbers) do
+    keys =
+      files
+      |> Enum.reduce(MapSet.new(Map.keys(structures)), fn {_, activities}, acc ->
+        structure_keys(activities, acc)
+      end)
+
+    keys = Enum.sort(keys)
+
+    json =
+      parallel_map(keys, fn key ->
+        found =
+          case structures do
+            %{^key => {_hash, found}} -> found
+            _ -> key_structure(key, env)
+          end
+
+        case found do
+          {s, layout, title} -> structure_json(s, layout, title, numbers)
+          nil -> nil
+        end
+      end)
+
+    keys |> Enum.zip(json) |> Map.new()
   end
 
   # The structure a key names, with its layout and title: a table's data
@@ -287,11 +316,33 @@ defmodule SdmWebmap.Uml do
           is_binary(key),
           do: key
 
-    for key <- contracts ++ for({id, _} <- numbers, p <- ["method:", "table:"], do: p <> id),
-        found = key_structure(key, env),
+    keys = contracts ++ for({id, _} <- numbers, p <- ["method:", "table:"], do: p <> id)
+
+    for {key, found} <- Enum.zip(keys, parallel_map(keys, &key_structure(&1, env))),
         found != nil,
         into: %{},
         do: {key, {binary_part(SdmSpec.Id.digest(key), 0, 20), found}}
+  end
+
+  # Laying out a structure takes a while (its lines are routed) and each
+  # stands alone, so they are laid out side by side, in a few long
+  # chunks (each task copies what the function needs, the whole map); the
+  # results come in the order of the list, whatever the number of
+  # schedulers.
+  defp parallel_map([], _fun), do: []
+
+  defp parallel_map(list, fun) do
+    workers = System.schedulers_online()
+    size = max(div(length(list) + 4 * workers - 1, 4 * workers), 1)
+
+    list
+    |> Enum.chunk_every(size)
+    |> Task.async_stream(&Enum.map(&1, fun),
+      max_concurrency: workers,
+      ordered: true,
+      timeout: :infinity
+    )
+    |> Enum.flat_map(fn {:ok, results} -> results end)
   end
 
   @doc """

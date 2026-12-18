@@ -81,6 +81,44 @@ defmodule SdmUml.DataModelTest do
     {elements, links}
   end
 
+  # One line for the size, one per box and one per edge, so that a change
+  # of a route shows as a change of its line.
+  defp canonical(l) do
+    head = %{"width" => l.width, "height" => l.height}
+
+    boxes =
+      for b <- l.boxes, do: %{"box" => b.id, "x" => b.x, "y" => b.y, "w" => b.w, "h" => b.h}
+
+    edges =
+      for e <- l.edges do
+        label = e[:label] && [e.label.text, e.label.x, e.label.y]
+
+        %{
+          "edge" => [e.from, e.to],
+          "kind" => Atom.to_string(e.kind),
+          "points" => Enum.map(e.points, &Tuple.to_list/1),
+          "label" => label
+        }
+      end
+
+    Enum.map_join([head | boxes ++ edges], &(SdmSpec.CanonicalJson.encode!(&1) <> "\n"))
+  end
+
+  defp assert_golden(actual, golden) do
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(golden, actual)
+
+    assert actual == File.read!(golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file" do
+    {elements, links} = world()
+
+    DataModel.of("dataset orders", DataModel.index(elements, links)).layout
+    |> canonical()
+    |> assert_golden(Path.expand("golden/data-model.layout.jsonl", __DIR__))
+  end
+
   test "shows the tables a table reaches and the classes that map to them" do
     {elements, links} = world()
     model = DataModel.of("dataset orders", DataModel.index(elements, links))
