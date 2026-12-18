@@ -1,0 +1,274 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.WebAspectsTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmSpring.TestHelper
+
+  alias SdmSdk.{Element, Link}
+  alias SdmSpec.CanonicalJson
+  alias SdmSpring.Analyzer
+
+  @golden Path.expand("golden/web-aspects-app.jsonl", __DIR__)
+  @w "org.sdm.web."
+  @do_filter "#doFilter(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;" <>
+               "Ljakarta/servlet/FilterChain;)V"
+  @request "Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;"
+  @endpoints [
+    "GET /api/orders/{id}",
+    "POST /api/orders",
+    "GET /admin/health",
+    "POST /admin/purge"
+  ]
+
+  defp analyze(elements \\ web_aspects_app_elements()) do
+    {:ok, c} = Analyzer.analyze(web_aspects_app(elements))
+    names = Map.new(elements ++ c.elements, &{&1.id, label(&1)})
+    {c, names}
+  end
+
+  # The intercepts links from a method, by the label of their target,
+  # without the attribute `mechanism` (always `pipeline`).
+  defp from(c, n, method) do
+    for l <- c.links, l.type == "intercepts", n[l.from] == method, into: %{} do
+      assert l.attributes["mechanism"] == "pipeline"
+      {n[l.to], Map.delete(l.attributes, "mechanism")}
+    end
+  end
+
+  defp each(endpoints, attributes), do: Map.new(endpoints, &{&1, attributes})
+
+  test "a filter bean without registration runs round every endpoint" do
+    {c, n} = analyze()
+
+    assert from(c, n, @w <> "filters.RequestLogFilter" <> @do_filter) ==
+             each(@endpoints, %{
+               "phase" => "around",
+               "binding" => "global",
+               "side" => "in",
+               "order" => 1
+             })
+  end
+
+  test "a FilterRegistrationBean maps its filter to its URL patterns, with its order" do
+    {c, n} = analyze()
+
+    method =
+      @w <> "filters.ApiKeyFilter#doFilterInternal(#{@request}Ljakarta/servlet/FilterChain;)V"
+
+    # shouldNotFilter may skip requests: heuristic.
+    assert from(c, n, method) ==
+             each(Enum.take(@endpoints, 2), %{
+               "phase" => "around",
+               "binding" => "pattern",
+               "pattern" => "/api/*",
+               "side" => "in",
+               "order" => 10,
+               "heuristic" => true
+             })
+
+    # A disabled registration: the filter runs nowhere.
+    assert from(c, n, @w <> "filters.LegacyFilter" <> @do_filter) == %{}
+  end
+
+  test "@WebFilter with @ServletComponentScan maps its URL patterns" do
+    {c, n} = analyze()
+
+    assert from(c, n, @w <> "filters.AuditFilter" <> @do_filter) ==
+             each(Enum.drop(@endpoints, 2), %{
+               "phase" => "around",
+               "binding" => "pattern",
+               "pattern" => "/admin/*",
+               "side" => "in"
+             })
+  end
+
+  test "handler interceptors run where their path patterns say, by their own methods" do
+    {c, n} = analyze()
+    interceptor = @w <> "interceptors."
+
+    global = %{"binding" => "global", "side" => "in"}
+
+    assert from(
+             c,
+             n,
+             interceptor <> "TimingInterceptor#preHandle(#{@request}Ljava/lang/Object;)Z"
+           ) ==
+             each(@endpoints, Map.put(global, "phase", "before"))
+
+    assert from(
+             c,
+             n,
+             interceptor <>
+               "TimingInterceptor#postHandle(#{@request}Ljava/lang/Object;" <>
+               "Lorg/springframework/web/servlet/ModelAndView;)V"
+           ) == each(@endpoints, Map.put(global, "phase", "after_returning"))
+
+    # /admin/** without the excluded /admin/health.
+    admin = %{"binding" => "pattern", "pattern" => "/admin/**", "side" => "in", "order" => 1}
+
+    assert from(c, n, interceptor <> "AdminInterceptor#preHandle(#{@request}Ljava/lang/Object;)Z") ==
+             %{"POST /admin/purge" => Map.put(admin, "phase", "before")}
+
+    assert from(
+             c,
+             n,
+             interceptor <>
+               "AdminInterceptor#afterCompletion(#{@request}Ljava/lang/Object;Ljava/lang/Exception;)V"
+           ) == %{"POST /admin/purge" => Map.put(admin, "phase", "after")}
+  end
+
+  test "exception handlers of controller advice handle the controllers in scope" do
+    {c, n} = analyze()
+    orders = @w <> "api.OrderController"
+    admin = @w <> "admin.AdminController"
+
+    assert from(
+             c,
+             n,
+             @w <>
+               "advice.ApiErrors#badRequest(Ljava/lang/IllegalArgumentException;)Ljava/lang/String;"
+           ) ==
+             %{
+               orders => %{
+                 "phase" => "after_throwing",
+                 "binding" => "pattern",
+                 "pattern" => "org.sdm.web.api",
+                 "error_handling" => %{
+                   "exceptions" => ["java.lang.IllegalArgumentException"],
+                   "status" => "BAD_REQUEST"
+                 }
+               }
+             }
+
+    # Without classes in the annotation: the parameter's exception.
+    assert from(
+             c,
+             n,
+             @w <>
+               "advice.ApiErrors#notFound(Ljava/util/NoSuchElementException;)Ljava/lang/String;"
+           )[
+             orders
+           ]["error_handling"] == %{
+             "exceptions" => ["java.util.NoSuchElementException"],
+             "status" => "NOT_FOUND"
+           }
+
+    fallback = %{
+      "phase" => "after_throwing",
+      "binding" => "global",
+      "error_handling" => %{"exceptions" => ["java.lang.Exception"]}
+    }
+
+    assert from(
+             c,
+             n,
+             @w <> "advice.GlobalErrors#fallback(Ljava/lang/Exception;)Ljava/lang/String;"
+           ) ==
+             %{orders => fallback, admin => fallback}
+
+    # A controller's own handler.
+    assert from(c, n, orders <> "#conflict(Ljava/lang/IllegalStateException;)Ljava/lang/String;") ==
+             %{
+               orders => %{
+                 "phase" => "after_throwing",
+                 "binding" => "annotation",
+                 "error_handling" => %{
+                   "exceptions" => ["java.lang.IllegalStateException"],
+                   "status" => "CONFLICT"
+                 }
+               }
+             }
+  end
+
+  test "a body advice runs after its controllers return, as a heuristic" do
+    {c, n} = analyze()
+
+    assert from(
+             c,
+             n,
+             @w <>
+               "advice.Envelope#beforeBodyWrite(Ljava/lang/Object;Lorg/springframework/core/MethodParameter;" <>
+               "Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+           ) == %{
+             (@w <> "api.OrderController") => %{
+               "phase" => "after_returning",
+               "binding" => "registration",
+               "heuristic" => true
+             }
+           }
+  end
+
+  test "a WebFilter warns in a servlet application" do
+    {c, n} = analyze()
+
+    assert for(d <- c.diagnostics, d.code == :aspect_not_enabled, do: n[d.location["element"]]) ==
+             [@w <> "reactive.TraceWebFilter"]
+  end
+
+  test "in a reactive application, WebFilters run round every endpoint and servlet code nowhere" do
+    elements =
+      Enum.map(web_aspects_app_elements(), fn
+        %Element{type: "library"} = e ->
+          %{e | attributes: Map.put(e.attributes, "artifact", "spring-webflux")}
+
+        e ->
+          e
+      end)
+
+    {c, n} = analyze(elements)
+
+    assert from(
+             c,
+             n,
+             @w <>
+               "reactive.TraceWebFilter#filter(Lorg/springframework/web/server/ServerWebExchange;" <>
+               "Lorg/springframework/web/server/WebFilterChain;)Lreactor/core/publisher/Mono;"
+           ) == each(@endpoints, %{"phase" => "around", "binding" => "global", "side" => "in"})
+
+    assert for(l <- c.links, l.type == "intercepts", uniq: true, do: n[l.from]) |> length() == 1
+    assert c.diagnostics |> Enum.filter(&(&1.code == :aspect_not_enabled)) == []
+  end
+
+  test "matches the golden file" do
+    {c, _n} = analyze()
+    actual = canonical(c)
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  property "the order of the elements does not change the result" do
+    elements = web_aspects_app_elements()
+    expected = canonical(elem(analyze(elements), 0))
+
+    check all(
+            shuffled <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
+            max_runs: 10
+          ) do
+      assert canonical(elem(analyze(shuffled), 0)) == expected
+    end
+  end
+
+  defp canonical(c) do
+    links =
+      c.links
+      |> Enum.filter(&(&1.type == "intercepts"))
+      |> Enum.sort_by(&Link.sort_key/1)
+      |> Enum.map(&Link.to_json/1)
+
+    diagnostics =
+      for d <- c.diagnostics,
+          d.code in [:aspect_not_enabled, :unresolved_interceptor, :unresolved_pattern],
+          do: %{
+            "code" => Atom.to_string(d.code),
+            "message" => d.message,
+            "location" => d.location
+          }
+
+    (links ++ diagnostics) |> Enum.map_join(&(CanonicalJson.encode!(&1) <> "\n"))
+  end
+end

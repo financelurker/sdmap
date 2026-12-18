@@ -87,14 +87,25 @@ defmodule SdmJavaArchive.Addresses do
   method (from 0), as in `ClassFile.call_site/0`. `receiver` is the value
   of the object an instance method is called on, such as the `File` of
   `file.delete()`, read like an argument; `nil` for a static method or a
-  constructor.
+  constructor. `details` says, for each argument, what else the scan knows
+  of it (see `t:detail/0`).
   """
   @type site :: %{
           call: member(),
           occurrence: non_neg_integer(),
           arguments: [value() | nil],
-          receiver: value() | nil
+          receiver: value() | nil,
+          details: [detail()]
         }
+
+  @typedoc """
+  What the scan knows of an argument besides a text: an integer constant
+  (`{:int, n}`), an array it creates with the values of its elements in
+  index order (`{:array, values}`, such as the varargs of
+  `addPathPatterns("/a/**", "/b")`), an object it creates (`{:object,
+  class}`, the class of `new`), or `nil`.
+  """
+  @type detail :: {:int, integer()} | {:array, [value()]} | {:object, String.t()} | nil
 
   @typedoc """
   An instruction as the scan reads it: loads and stores of local
@@ -231,7 +242,7 @@ defmodule SdmJavaArchive.Addresses do
   defp step({:new, class}, state) when class in @objects or class == @uri_builder,
     do: allocate(state, {:value, []})
 
-  defp step({:new, _class}, state), do: push(state, :unknown)
+  defp step({:new, class}, state), do: allocate(state, {:object, class})
 
   defp step(:dup, %{stack: [top | _]} = state), do: push(state, top)
   defp step(:dup, state), do: forget(state)
@@ -287,7 +298,14 @@ defmodule SdmJavaArchive.Addresses do
           do: nil,
           else: argument(state, receiver, "java.lang.Object")
 
-      site = %{call: member, occurrence: n, arguments: arguments, receiver: on}
+      site = %{
+        call: member,
+        occurrence: n,
+        arguments: arguments,
+        receiver: on,
+        details: Enum.map(args, &detail(state, &1))
+      }
+
       %{state | sites: [site | state.sites]}
     else
       state
@@ -396,11 +414,19 @@ defmodule SdmJavaArchive.Addresses do
       else: push(state, {:value, text_of(state, receiver)})
   end
 
-  defp invoke(state, {_class, "build", descriptor}, {:ref, _} = receiver, _args),
-    do: if(String.ends_with?(descriptor, ")V"), do: state, else: push(state, receiver))
+  defp invoke(state, {_class, "build", descriptor}, {:ref, ref} = receiver, _args) do
+    cond do
+      String.ends_with?(descriptor, ")V") -> state
+      match?({:object, _}, state.heap[ref]) -> push(state, :unknown)
+      true -> push(state, receiver)
+    end
+  end
 
-  defp invoke(state, {_class, "buildAndExpand", _}, {:ref, _} = receiver, _args),
-    do: push(state, receiver)
+  defp invoke(state, {_class, "buildAndExpand", descriptor}, {:ref, ref} = receiver, _args) do
+    if match?({:object, _}, state.heap[ref]),
+      do: push_result(state, descriptor),
+      else: push(state, receiver)
+  end
 
   defp invoke(state, {class, name, "()" <> returns}, receiver, [])
        when receiver != nil and returns in @property_types and name != "<init>" do
@@ -442,6 +468,20 @@ defmodule SdmJavaArchive.Addresses do
   end
 
   defp argument(_state, _other, type), do: unknown(type)
+
+  # What else an argument is, where the scan knows: an integer constant,
+  # an array with the values of its elements, or an object it creates.
+  defp detail(_state, {:int, n}), do: {:int, n}
+
+  defp detail(state, {:ref, ref} = value) do
+    case state.heap[ref] do
+      {:array, _} -> {:array, array_values(state, value)}
+      {:object, class} -> {:object, class}
+      _ -> nil
+    end
+  end
+
+  defp detail(_state, _value), do: nil
 
   # A reference that the scan could not follow may be a text; a number or
   # an array is not.
@@ -488,6 +528,18 @@ defmodule SdmJavaArchive.Addresses do
   end
 
   defp array_texts(_state, _value), do: []
+
+  # The values of an array's elements as arguments of type Object, in
+  # index order; a missing index ends them.
+  defp array_values(state, {:ref, ref}) do
+    case state.heap[ref] do
+      {:array, items} ->
+        items |> in_order(0) |> Enum.map(&argument(state, &1, "java.lang.Object"))
+
+      _ ->
+        []
+    end
+  end
 
   defp in_order(items, i) do
     case Map.fetch(items, i) do

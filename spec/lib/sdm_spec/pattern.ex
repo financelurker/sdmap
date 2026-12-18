@@ -238,6 +238,58 @@ defmodule SdmSpec.Pattern do
     end
   end
 
+  @doc """
+  Whether every concrete address that matches `address` also matches
+  `pattern` (technology `http`): their methods are equal or the pattern's
+  is `ANY`, and each path of `address` is a path of `pattern`, as far as
+  that can be shown segment by segment. A `**` of the pattern covers any
+  number of segments, a segment that is only `*` or `{}` covers any one
+  segment, and another segment covers a segment without wildcards that
+  it matches, or the same segment. It is conservative: `false` where it
+  cannot show it, such as for `/{}.csv` against `/*.csv` with a variable
+  file name. Other technologies: `false`.
+
+      iex> SdmSpec.Pattern.covers?("http", "ANY /api/**", "GET /api/orders/{}")
+      true
+      iex> SdmSpec.Pattern.covers?("http", "ANY /api/*", "GET /api/orders/{}")
+      false
+      iex> SdmSpec.Pattern.covers?("http", "ANY /admin/**", "GET /{}")
+      false
+      iex> SdmSpec.Pattern.covers?("http", "ANY /**/*.do", "POST /orders/save.do")
+      true
+  """
+  @spec covers?(String.t(), String.t(), String.t()) :: boolean()
+  def covers?("http", pattern, address) when is_binary(pattern) and is_binary(address) do
+    with [method_p, path_p] <- String.split(pattern, " ", parts: 2),
+         [method_a, path_a] <- String.split(address, " ", parts: 2),
+         true <- method_p == method_a or method_p == "ANY" do
+      covers_segments?(http_form(path_p), http_form(path_a))
+    else
+      _ -> false
+    end
+  end
+
+  def covers?(technology, pattern, address)
+      when is_binary(technology) and is_binary(pattern) and is_binary(address),
+      do: false
+
+  defp covers_segments?([], []), do: true
+  defp covers_segments?([:any | rest] = p, a), do: covers_segments?(rest, a) or covers_any?(p, a)
+  defp covers_segments?(_p, [:any | _]), do: false
+  defp covers_segments?([x | p], [y | a]), do: covers_segment?(x, y) and covers_segments?(p, a)
+  defp covers_segments?(_p, _a), do: false
+
+  # `**` takes the next segment of the address, whatever it is.
+  defp covers_any?(p, [_ | a]), do: covers_segments?(p, a)
+  defp covers_any?(_p, []), do: false
+
+  defp covers_segment?([:star], _segment), do: true
+  defp covers_segment?([:one, :star], _segment), do: true
+  defp covers_segment?(same, same), do: true
+
+  defp covers_segment?(pattern, segment),
+    do: Enum.all?(segment, &is_integer/1) and segment_overlap?(pattern, segment)
+
   # A path as `{root, segments}` for matching, each segment `:any` (for
   # `**` or a whole placeholder) or a list of characters, `:one` (exactly
   # one character) and `:star` (any text, also none).

@@ -165,7 +165,8 @@ defmodule SdmSpring.Analyzer do
     Resources,
     Routes,
     War,
-    Web
+    Web,
+    WebAspects
   }
 
   alias SdmSpringConfig, as: Config
@@ -336,7 +337,7 @@ defmodule SdmSpring.Analyzer do
   ## Building
 
   defp build(java, archive) do
-    {java, views, war_warnings} = with_war(java, archive)
+    {java, views, war_filters, war_warnings} = with_war(java, archive)
     {files, file_warnings} = files(archive)
     templates = for f <- files, template?(f), do: template(java, f, views)
     resources = for f <- files, not template?(f), do: resource(java, f)
@@ -347,7 +348,8 @@ defmodule SdmSpring.Analyzer do
     classes = Java.classes(java)
     {routes, route_warnings} = routes(java, archive, classes)
     values = ConfigValues.read(files)
-    endpoints = endpoints(java, classes, routes, deployments(values))
+    served = endpoints(java, classes, routes, deployments(values))
+    endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
     {jobs, job_links} = jobs(java, classes)
     injects = injects(java, classes)
     {renders, render_warnings} = renders(java, archive, classes, templates)
@@ -394,6 +396,15 @@ defmodule SdmSpring.Analyzer do
 
     aspects = Aspects.analyze(java, classes, values)
 
+    web_aspects =
+      WebAspects.analyze(
+        java,
+        classes,
+        &class_bytes(archive, &1),
+        Enum.map(served, &elem(&1, 2)),
+        war_filters
+      )
+
     {grpc_elements, grpc_links} =
       grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
 
@@ -426,7 +437,7 @@ defmodule SdmSpring.Analyzer do
           source_links ++
           data.links ++
           grpc_links ++
-          file_access.links ++ file_triggers.links ++ aspects.links,
+          file_access.links ++ file_triggers.links ++ aspects.links ++ web_aspects.links,
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links) ++
           summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),
@@ -439,7 +450,8 @@ defmodule SdmSpring.Analyzer do
           config_warnings(java, files) ++
           placeholder_warnings(java, problems) ++
           url_warnings(java, unresolved_urls) ++
-          event_warnings ++ war_warnings ++ data.diagnostics ++ aspects.diagnostics
+          event_warnings ++
+          war_warnings ++ data.diagnostics ++ aspects.diagnostics ++ web_aspects.diagnostics
     }
   end
 
@@ -456,10 +468,11 @@ defmodule SdmSpring.Analyzer do
         acc -> Map.put_new(acc, name, b.class)
       end
 
-    {%{java | xml_beans: beans, xml_ids: ids, prefix: war.prefix}, war.views, war.diagnostics}
+    {%{java | xml_beans: beans, xml_ids: ids, prefix: war.prefix}, war.views, war.filters,
+     war.diagnostics}
   end
 
-  defp with_war(java, _archive), do: {java, [], []}
+  defp with_war(java, _archive), do: {java, [], [], []}
 
   ## What the artifact shows of Spring
 
@@ -735,13 +748,15 @@ defmodule SdmSpring.Analyzer do
   ## Endpoints
 
   # Endpoints of request mappings, and of functional routes, whose
-  # `exposes` links are heuristic; for each deployment.
+  # `exposes` links are heuristic; for each deployment. Each with what
+  # `SdmSpring.WebAspects` needs to know of how it is served.
   defp endpoints(java, classes, routes, deployments) do
     Enum.flat_map(deployments, &deployed_endpoints(java, classes, routes, &1))
   end
 
   defp deployed_endpoints(java, classes, routes, deployment) do
     java = %{java | prefix: Web.join(java.prefix, deployment.servlet_path)}
+    dispatcher = java.prefix
 
     mapped =
       for ep <- Web.endpoints(java, classes), into: %{} do
@@ -763,8 +778,29 @@ defmodule SdmSpring.Analyzer do
     routed
     |> Enum.sort_by(fn {{http, path}, _} -> {path, http} end)
     |> Enum.map(fn {_, {ep, handlers}} ->
+      path = ep.path
       ep = %{ep | path: Web.join(deployment.context_path, ep.path)}
-      endpoint(java, ep, handlers, deployment)
+      {element, links} = endpoint(java, ep, handlers, deployment)
+      methods = Enum.map(handlers, &elem(&1, 0))
+
+      info = %{
+        operation: element,
+        path: path,
+        dispatcher: dispatcher,
+        handlers: methods,
+        mvc?: Enum.any?(methods, &(not jax_rs?(java, &1)))
+      }
+
+      {element, links, info}
+    end)
+  end
+
+  defp jax_rs?(java, method) do
+    class = java.by_id[method.parent]
+
+    Enum.any?(Java.annotations(method) ++ if(class, do: Java.annotations(class), else: []), fn
+      %{"type" => type} when is_binary(type) -> JaxRs.annotation?(type)
+      _ -> false
     end)
   end
 

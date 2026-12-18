@@ -216,4 +216,25 @@ defmodule SdmSpec.PatternTest do
                Pattern.best_overlap("file", Enum.reverse(as), Enum.shuffle(bs))
     end
   end
+
+  property "an HTTP pattern covers itself and every concrete path it stands for" do
+    check all(a <- path(), concrete <- instance(a)) do
+      assert Pattern.covers?("http", "ANY " <> a, "GET " <> a)
+      assert Pattern.covers?("http", "ANY " <> a, "GET " <> concrete)
+    end
+  end
+
+  property "what an HTTP pattern covers, it meets" do
+    check all(a <- path(), b <- path()) do
+      if Pattern.covers?("http", "ANY " <> a, "GET " <> b),
+        do: assert(Pattern.overlap("http", "ANY " <> a, "GET " <> b) == :pattern)
+    end
+  end
+
+  test "covers?/3 for http needs the method and every path" do
+    refute Pattern.covers?("http", "GET /api/**", "POST /api/x")
+    assert Pattern.covers?("http", "ANY /**", "GET /")
+    refute Pattern.covers?("http", "ANY /x", "GET /**")
+    refute Pattern.covers?("file", "/a/**", "/a/b")
+  end
 end

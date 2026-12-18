@@ -70,6 +70,26 @@ defmodule SdmSpring.TestHelper do
   @doc "What the jar analyzer finds in the aspects app."
   def aspects_app_elements, do: golden_elements(@aspects_golden)
 
+  @web_aspects_app Path.expand(
+                     "../../jar/test/fixtures/web-aspects-app/web-aspects-app.jar",
+                     __DIR__
+                   )
+  @web_aspects_golden Path.expand("../../jar/test/golden/web-aspects-app.jsonl", __DIR__)
+
+  @doc """
+  The web aspects app: servlet filters, handler interceptors, controller
+  advice and a WebFlux filter round two controllers, with the jar
+  analyzer's elements and `calls` links.
+  """
+  def web_aspects_app(elements \\ golden_elements(@web_aspects_golden)),
+    do: %{
+      input(File.read!(@web_aspects_app), elements)
+      | links: golden_links(@web_aspects_golden)
+    }
+
+  @doc "What the jar analyzer finds in the web aspects app."
+  def web_aspects_app_elements, do: golden_elements(@web_aspects_golden)
+
   @contracts ~w(operation channel dataset trigger)
 
   @doc "How tests name an element: a contract by its name, any other element by its key."

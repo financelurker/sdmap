@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The call sites of `SdmJavaArchive.Addresses.scan/4` have `details`:
+  for each argument, an integer constant, the values of an array it
+  creates (such as varargs) or the class of an object it creates, so
+  that registrations such as
+  `addInterceptor(new X()).addPathPatterns("/a/**").order(1)` can be read.
+
 - A method's `sequence` keeps its class constants (`{:class, name}`,
   for `X.class`) in code order, and the call sites of
   `SdmJavaArchive.ClassFile.call_sites/2` list the class constants of
