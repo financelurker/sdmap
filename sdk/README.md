@@ -14,7 +14,7 @@ Status: version 0.1.0 of the behaviours, draft and unreleased.
 |---|---|---|
 | `SdmSdk.Connector` | Reads a source and delivers items for the snapshot | acquire |
 | `SdmSdk.Analyzer` | Turns snapshot items and earlier findings into elements and links | build |
-| `SdmSdk.Dialect` | A hook inside the analyzer of its base language (such as Thymeleaf or htmx in `html`): reads a parsed document and returns offers, addresses, bindings and diagnostics | build |
+| `SdmSdk.Dialect` | A hook inside the analyzer of its base language (such as Thymeleaf or htmx in `html`): reads a parsed document, and other files of its artifact through it, and returns offers, addresses, bindings, marks, fragments, includes and diagnostics | build |
 | `SdmSdk.Output` | Renders the map into files | build |
 
 Helpers such as `SdmSdk.Ui` (screens, areas, UI elements, interactions

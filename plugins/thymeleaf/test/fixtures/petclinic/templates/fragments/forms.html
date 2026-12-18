@@ -1,0 +1,15 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html xmlns:th="https://www.thymeleaf.org">
+<body>
+<div th:fragment="buttons">
+  <button type="submit" data-th-text="#{save}">Save</button>
+</div>
+<form th:fragment="delete (id)" th:action="@{/owners/{id}/delete(id=${id})}" th:method="delete">
+  <button type="submit">Delete</button>
+</form>
+</body>
+</html>

@@ -1,0 +1,14 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html xmlns:th="https://www.thymeleaf.org" th:replace="~{fragments/layout :: layout (~{::body},'owners')}">
+<head><title>Owner details</title></head>
+<body>
+<h2 th:text="#{ownerInformation}">Owner Information</h2>
+<a th:href="@{/owners/{id}/edit(id=${owner.id})}" th:text="#{editOwner}">Edit Owner</a>
+<a th:href="@{__${owner.id}__/pets/new}" th:text="#{addNewPet}">Add New Pet</a>
+<button type="button" onclick="window.print()">Print</button>
+</body>
+</html>

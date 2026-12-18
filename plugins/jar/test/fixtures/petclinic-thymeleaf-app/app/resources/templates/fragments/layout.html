@@ -1,0 +1,21 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html xmlns:th="https://www.thymeleaf.org" th:fragment="layout (template, menu)">
+<head>
+  <title>PetClinic</title>
+  <link rel="stylesheet" th:href="@{/resources/css/petclinic.css}" href="/resources/css/petclinic.css">
+</head>
+<body>
+<nav id="main-navbar">
+  <a th:href="@{/}" th:text="#{home}">Home</a>
+  <a th:href="@{/owners/find}" th:text="#{findOwners}">Find owners</a>
+  <a th:href="@{/vets.html}" th:text="#{vets}">Veterinarians</a>
+</nav>
+<div class="container">
+  <th:block th:insert="${template}" />
+</div>
+</body>
+</html>

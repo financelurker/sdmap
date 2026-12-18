@@ -1,0 +1,21 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html xmlns:th="https://www.thymeleaf.org" th:replace="~{fragments/layout :: layout (~{::body},'owners')}">
+<head><title>Edit owner</title></head>
+<body>
+<h2 th:text="#{owner}">Owner</h2>
+<form th:object="${owner}" method="post" id="add-owner-form">
+  <label for="firstName" th:text="#{firstName}">First Name</label>
+  <input id="firstName" th:field="*{firstName}" required>
+  <label for="lastName" th:text="#{lastName}">Last Name</label>
+  <input id="lastName" th:field="*{lastName}" required>
+  <label for="telephone" th:text="#{telephone}">Telephone</label>
+  <input id="telephone" th:field="*{telephone}" pattern="[0-9]{10}">
+  <button th:with="text=${owner['new']} ? #{addOwner} : #{updateOwner}" type="submit" th:text="${text}">Update Owner</button>
+</form>
+<a th:href="@{/owners/{id}(id=${owner.id})}" th:text="#{cancel}">Cancel</a>
+</body>
+</html>

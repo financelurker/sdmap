@@ -84,8 +84,6 @@
 {"attributes":{"heuristic":true},"from":"281266239238f97a871f0f254202f0f7a7405eb84c40e63687e1cf92f6ff4edd","to":"1e6faad680bc30344325dfc22023055fbdc9f6a9d7bb65e5917b256b84632372","type":"requests"}
 {"attributes":{},"from":"2908cb3768b7a82d97b7f097bda9731acba3fcdeac420b4a29e7163a915bc672","to":"054499d49912b562881608a85500a33ef5c6d8d6ec8281d216b683da5476b40e","type":"offers"}
 {"attributes":{},"from":"3007abd0f9fa167d4cdc9ebbe39aa377932fc72023ecefaa5a0c4e16239ef42f","to":"6bb93cb68b2deeff0fd92623e6e6783bb2df59ec84e0640aa8da0429afa4a7b4","type":"represents"}
-{"attributes":{"heuristic":true},"from":"5b3c4201a42beef124796d5bf5e4248c042bb4a0af8df0a6f66e46046fb17da7","to":"d429a253ce58c34c70f33ade2be35291a2d99094f637219fb412cce824f568d1","type":"offers"}
-{"attributes":{"heuristic":true},"from":"5b3c4201a42beef124796d5bf5e4248c042bb4a0af8df0a6f66e46046fb17da7","to":"1e6faad680bc30344325dfc22023055fbdc9f6a9d7bb65e5917b256b84632372","type":"requests"}
 {"attributes":{},"from":"6b4e1a8aeeb3340ba46df956b03910cdf772211ea9750afa42069a9edc7800b1","to":"0c97700f8779d1e5c69fbf63bbe7a7dd355167dd003b0f0d01c8df6caf3468b0","type":"represents"}
 {"attributes":{},"from":"70abab78d7eeadb435866e81c09d9db0bd303bf3d3c9c8c20a90e3fa6350ca47","to":"054499d49912b562881608a85500a33ef5c6d8d6ec8281d216b683da5476b40e","type":"offers"}
 {"attributes":{},"from":"75e13c8c1d8e80cc9f8924ed151b6a5c5149c4dd35044a14427ab6f586d4bfba","to":"a192a05a2d62d5bed8ac013c6fecd6338a447018e5b419e9a2beea5241a97a4f","type":"offers"}

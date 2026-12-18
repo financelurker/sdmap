@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to a class stands for the objects of the class, not its methods:
   `places/2` gives the class, `interceptors/2` and `resolve/2` give the
   callbacks of a class, and methods of the class do not get them.
+- Dialects can describe shared parts: `SdmSdk.Dialect.Result` has the new
+  fields `fragments` (`SdmSdk.Dialect.Fragment`: a node defines a part by
+  name), `includes` (`SdmSdk.Dialect.Include`: a node shows a fragment of
+  a document) and `fragment_document` (the document only defines
+  fragments and is no screen of its own, such as a layout).
+- `SdmSdk.Dialect.Document` has the new fields `key` (the document's key,
+  as for its screen) and `read` (reads another file of the same artifact
+  through the base analyzer, such as a message bundle). A dialect reads
+  files only through it.
 
 - An `SdmSdk.Enrichment` may add entries to the attribute `diagnostics`
   of a screen or area that has it already; SDM joins them without repeats

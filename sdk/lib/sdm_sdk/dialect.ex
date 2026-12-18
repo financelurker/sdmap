@@ -11,8 +11,8 @@ defmodule SdmSdk.Dialect do
   every dialect of its language that applies (`run/3`). A dialect reads the
   tree, and read-only what earlier analyzers found (the elements and links
   in the `SdmSdk.Dialect.Context`), and returns what it recognized as a
-  `SdmSdk.Dialect.Result`: offers, addresses, bindings, marks, enrichments
-  and diagnostics. The base analyzer turns these into the elements and
+  `SdmSdk.Dialect.Result`: offers, addresses, bindings, marks, fragments,
+  includes, enrichments and diagnostics. The base analyzer turns these into the elements and
   links of the map, with `SdmSdk.Ui`; a dialect never builds the elements of
   the document itself, because their keys depend on what every dialect
   says (a local name may be a field binding).
@@ -44,7 +44,9 @@ defmodule SdmSdk.Dialect do
   ## Rules
 
   Like an analyzer, a dialect is a pure function of its input. It MUST NOT
-  read files, the network, the clock or the environment, and MUST return
+  read the network, the clock or the environment, nor files other than
+  through the document's `read` function (files of the same artifact,
+  such as a message bundle), and MUST return
   the same result for the same input, whatever order its input lists are
   in. It only parses: it never executes or loads the document, its
   expressions or its scripts, and treats the text in them as data. A

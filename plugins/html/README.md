@@ -25,13 +25,14 @@ What it finds:
 
 | Element or link | From |
 |---|---|
-| `screen` (`ui.kind` `page`), `represents` its `template` or `resource_file` | each `.html` or `.htm` file below the classpath root, and the web files of a WAR; label from `<title>` |
+| `screen` (`ui.kind` `page`), `represents` its `template` or `resource_file` | each `.html` or `.htm` file below the classpath root, and the web files of a WAR, except fragment documents; label from `<title>` |
+| shared `area`, `includes` | fragments that a dialect names (such as Thymeleaf's `th:fragment`), and the screens and areas that show them |
 | `area` | `form`, `nav`, `menu`, `dialog`, and the roles `navigation`, `menu`, `menubar`, `toolbar`, `dialog` |
 | `ui_element` | links (`a`, `area` with `href`), buttons, fields, `select`, checkboxes and radio buttons |
 | `interaction` (technology `web`), `offers` | each request a link or form sends to a path of the application, such as `GET /owners/find` |
 | `operation` (technology `http`), `requests` | the same request, linked to the operation the application exposes, or created; a URL of another host is only requested |
 | `embedded_code` | `<script>`, `<style>`, stylesheet links, `on…` and `style` attributes, `javascript:` URLs: positions only, never the code |
-| `diagnostics` | `malformed_markup` and `limit_exceeded` (parser codes as detail), `script_not_analyzed`, `style_not_analyzed`, `external_resource`, `unresolved_address`, `unknown_dialect_attribute` |
+| `diagnostics` | `malformed_markup` and `limit_exceeded` (parser codes as detail), `script_not_analyzed`, `style_not_analyzed`, `external_resource`, `unresolved_address`, `unknown_dialect_attribute`, `unresolved_fragment` |
 
 A form sends through each of its submit buttons (`formaction` and
 `formmethod` win), or through itself without one; a hidden `_method`
@@ -53,7 +54,17 @@ references are the nodes' `id`s (their index in document order), and
 what earlier analyzers found. What they return (offers, addresses,
 field bindings, marks, diagnostics, enrichments) becomes part of the
 document's elements. The configuration's `dialects` member passes them
-options.
+options. Dialects read other files of the artifact, such as a message
+bundle, only through the document's `read` function.
+
+A fragment that a dialect names is recorded once, as a shared area keyed
+by the document's key and the fragment's name, and each screen or area that shows
+it `includes` it, so a layout's navigation and its offers exist once. A
+fragment document (one that only defines fragments, such as a layout) is
+no screen; its first fragment `represents` its file. An include of a
+fragment that the artifact does not define is `unresolved_fragment`. A
+node whose address a dialect reports as `unresolved_address` sends no
+request from its markup, because the dialect's expression decides it.
 
 ## Options
 

@@ -48,8 +48,8 @@ defmodule SdmHtmlAnalyzer.Analyzer do
       parser (the parser's code as `detail`), `script_not_analyzed`,
       `style_not_analyzed`, `external_resource`, `unresolved_address`
       (a relative URL, or a form without `action`, which sends to the
-      page's own URL that the document does not know), and
-      `unknown_dialect_attribute`.
+      page's own URL that the document does not know),
+      `unknown_dialect_attribute` and `unresolved_fragment`.
 
   The namespace of the interactions and of the application's own
   operations is the namespace of the `http` operations the artifact
@@ -62,9 +62,27 @@ defmodule SdmHtmlAnalyzer.Analyzer do
   tree, an `SdmHtml.Document`; a node reference is the node's `id`, its
   index in document order. Their offers, addresses (`:replaces` stands
   for the node's own request from the markup, and for a form, the request
-  of its submit buttons without `formaction`), field bindings (local
-  names), marks and diagnostics become part of the elements above; their
-  enrichments and warnings are passed on. An attribute with a prefix of a
+  of its submit buttons without `formaction`, which then send no request
+  of their own; a node whose address a dialect reports as
+  `unresolved_address` sends none from the markup either), field
+  bindings (local names), marks and diagnostics become part of the
+  elements above; their enrichments and warnings are passed on.
+
+  Fragments that dialects name become shared areas
+  (`SdmSdk.Ui.shared_area/5`, keyed by the document's key and the
+  fragment's name), with the elements below them; a page shows a
+  fragment it defines where it is, so the screen or area around it
+  `includes` it. A fragment document (one that a dialect says only
+  defines fragments, such as a layout) has no screen: what is outside
+  its fragments is never shown and is left out, and what belongs to the
+  document as a whole (such as parser diagnostics) is recorded at its
+  first fragment, which also `represents` its file. Includes become
+  `includes` links from the screen or area that shows them (the one
+  around the node for `:replace`, the node's own for `:insert`) to the
+  shared area, conditional only if every such include is; an include of
+  a fragment that no document of the artifact defines is the diagnostic
+  `unresolved_fragment`. Dialects read other files of the artifact
+  through the document's `read` function. An attribute with a prefix of a
   dialect that recognized nothing in the document (it did not apply or
   failed) is reported as `unknown_dialect_attribute`.
 
@@ -180,10 +198,11 @@ defmodule SdmHtmlAnalyzer.Analyzer do
 
     represents =
       for page <- pages,
-          screen <- page.elements,
-          screen.type == "screen",
-          target <- represented(screen, by_id),
-          do: Link.new("represents", screen.id, target)
+          page.representative != nil,
+          target <- represented(page.representative, by_id),
+          do: Link.new("represents", page.representative.id, target)
+
+    {pages, include_links} = resolve_includes(pages, by_id)
 
     # Operations the map has are only linked: what their analyzer recorded
     # about them stays as it is.
@@ -196,7 +215,7 @@ defmodule SdmHtmlAnalyzer.Analyzer do
     {elements, links, ui_enrichments, ui_warnings} =
       Ui.contribute(
         page_elements,
-        Enum.flat_map(pages, & &1.links) ++ represents,
+        Enum.flat_map(pages, & &1.links) ++ represents ++ include_links,
         by_id,
         input.links
       )
@@ -230,11 +249,61 @@ defmodule SdmHtmlAnalyzer.Analyzer do
     |> Map.new(fn {source, ns} -> {source, ns |> Enum.uniq() |> Enum.sort_by(&(&1 || ""))} end)
   end
 
-  defp represented(screen, by_id) do
+  # The file a page's screen, or the first shared area of a fragment
+  # document, represents: the template or resource of the document's key.
+  defp represented(element, by_id) do
+    key = if element.type == "screen", do: element.key, else: shared_document(element.key)
+
     for type <- ["template", "resource_file"],
-        id = Element.new(type, screen.source, screen.key).id,
+        id = Element.new(type, element.source, key).id,
         Map.has_key?(by_id, id),
         do: id
+  end
+
+  # The key of the document that defines a shared area.
+  defp shared_document(key) do
+    [document | _] = String.split(key, " > ", parts: 2)
+    document
+  end
+
+  # Includes of shared areas that a page of the artifact or the map
+  # defines become `includes` links, one for each screen or area and
+  # area, conditional only if every include is; the others become
+  # `unresolved_fragment` diagnostics of the screen or area that includes.
+  defp resolve_includes(pages, by_id) do
+    shared = pages |> Enum.flat_map(& &1.shared) |> MapSet.new()
+    includes = Enum.flat_map(pages, & &1.includes)
+
+    {known, unknown} =
+      Enum.split_with(includes, &(MapSet.member?(shared, &1.to) or Map.has_key?(by_id, &1.to)))
+
+    links =
+      known
+      |> Enum.group_by(&{&1.from.id, &1.to})
+      |> Enum.sort()
+      |> Enum.map(fn {{from, to}, list} ->
+        Ui.includes(from, to, conditional: Enum.all?(list, & &1.conditional))
+      end)
+
+    missing = Enum.group_by(unknown, & &1.from.id, & &1.unresolved)
+
+    pages =
+      Enum.map(pages, fn page ->
+        %{page | elements: Enum.map(page.elements, &add_diagnostics(&1, missing))}
+      end)
+
+    {pages, links}
+  end
+
+  defp add_diagnostics(element, missing) do
+    case Map.get(missing, element.id) do
+      nil ->
+        element
+
+      more ->
+        all = Ui.diagnostics(Map.get(element.attributes, "diagnostics", []) ++ more)
+        %{element | attributes: Map.put(element.attributes, "diagnostics", all)}
+    end
   end
 
   defp analyze_artifact(artifact, namespaces, run) do
@@ -242,6 +311,8 @@ defmodule SdmHtmlAnalyzer.Analyzer do
 
     with {:ok, bytes} <- run.read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes, run.limits) do
+      run = Map.put(run, :read_file, reader(bytes, entries))
+
       documents =
         for e <- entries,
             key = key(artifact, e.name),
@@ -268,6 +339,19 @@ defmodule SdmHtmlAnalyzer.Analyzer do
 
       {:error, %Diagnostic{} = d} ->
         %{pages: [], diagnostics: [d]}
+    end
+  end
+
+  # Reads another file of the artifact, for dialects, within the limits
+  # that `entries` were read with.
+  defp reader(bytes, entries) do
+    by_name = Map.new(entries, &{&1.name, &1})
+
+    fn name ->
+      case Map.fetch(by_name, name) do
+        {:ok, entry} -> Zip.read(bytes, entry)
+        :error -> {:error, :not_found}
+      end
     end
   end
 
@@ -306,8 +390,10 @@ defmodule SdmHtmlAnalyzer.Analyzer do
               source: artifact.source,
               item: "artifact",
               path: entry.name,
+              key: key,
               artifact: artifact,
-              tree: tree
+              tree: tree,
+              read: run.read_file
             }
 
             {results, warnings} = SdmSdk.Dialect.run(run.dialects, document, run.context)

@@ -64,12 +64,34 @@ defmodule SdmHtmlAnalyzer.Page do
           namespaces: [String.t() | nil]
         }
 
-  @typedoc "What a page adds to the map, before it is merged."
+  @typedoc """
+  What a page adds to the map, before it is merged: besides elements,
+  links, enrichments and warnings, the element that `represents` the
+  document's file (its screen, or the first shared area of a fragment
+  document; `nil` if it has neither), the ids of the shared areas it
+  defines, and the fragments it includes (`t:include/0`), which are
+  resolved once every page of the artifact is built.
+  """
   @type built :: %{
           elements: [SdmSdk.Element.t()],
           links: [Link.t()],
           enrichments: [SdmSdk.Enrichment.t()],
-          warnings: [Diagnostic.t()]
+          warnings: [Diagnostic.t()],
+          representative: SdmSdk.Element.t() | nil,
+          shared: [SdmSpec.Id.t()],
+          includes: [include()]
+        }
+
+  @typedoc """
+  A fragment that the screen or area `from` shows: the id of the shared
+  area it names (`to`), whether it is shown only under a condition, and
+  the diagnostic to record at `from` if the artifact has no such area.
+  """
+  @type include :: %{
+          from: SdmSdk.Element.t(),
+          to: SdmSpec.Id.t(),
+          conditional: boolean(),
+          unresolved: map()
         }
 
   @doc """
@@ -92,7 +114,15 @@ defmodule SdmHtmlAnalyzer.Page do
         attributes: %{"diagnostics" => [diagnostic]}
       )
 
-    %{elements: [screen], links: [], enrichments: [], warnings: []}
+    %{
+      elements: [screen],
+      links: [],
+      enrichments: [],
+      warnings: [],
+      representative: screen,
+      shared: [],
+      includes: []
+    }
   end
 
   @doc "Builds the page."
@@ -102,8 +132,9 @@ defmodule SdmHtmlAnalyzer.Page do
     index = Map.new(nodes, &{&1.id, &1})
     parents = parents(page.tree.children, nil, %{})
     dialect = dialect_info(page.results)
-    recognized = recognize(nodes, dialect)
-    ctx = %{page: page, index: index, parents: parents, dialect: dialect, recognized: recognized}
+    ctx = %{page: page, index: index, parents: parents, dialect: dialect}
+    recognized = recognize(nodes, ctx)
+    ctx = Map.merge(ctx, %{recognized: recognized, top: top(recognized, ctx)})
 
     {code_entries, code_diagnostics} = embedded(nodes, ctx)
 
@@ -112,12 +143,16 @@ defmodule SdmHtmlAnalyzer.Page do
          code_diagnostics ++
          dialect_diagnostics(ctx) ++ unknown_attributes(nodes, ctx))
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> relocate(ctx)
 
     structure = structure(ctx, code_entries, diagnostics)
     {interaction_elements, links, request_diagnostics} = requests(ctx, structure)
+    {include_links, includes} = includes(ctx, structure)
 
     # Diagnostics of requests are found after the structure; they are
     # added to their screens and areas here.
+    request_diagnostics = relocate(request_diagnostics, ctx)
+
     structure_elements =
       structure
       |> Map.values()
@@ -125,10 +160,35 @@ defmodule SdmHtmlAnalyzer.Page do
 
     %{
       elements: structure_elements ++ interaction_elements,
-      links: links,
+      links: links ++ include_links,
       enrichments: Enum.flat_map(page.results, fn {_, r} -> r.enrichments end),
-      warnings: Enum.flat_map(page.results, fn {_, r} -> r.warnings end) ++ dialect.mark_warnings
+      warnings: Enum.flat_map(page.results, fn {_, r} -> r.warnings end) ++ dialect.mark_warnings,
+      representative: structure[ctx.top],
+      shared: for({id, {:shared, _}} <- recognized, do: structure[id].id) |> Enum.sort(),
+      includes: includes
     }
+  end
+
+  # The holder of what belongs to the document as a whole: its screen, or
+  # in a fragment document (which has no screen), its first fragment.
+  defp top(recognized, %{dialect: %{fragment_document: true}}) do
+    recognized
+    |> Enum.filter(&match?({_, {:shared, _}}, &1))
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.min(fn -> :screen end)
+  end
+
+  defp top(_recognized, _ctx), do: :screen
+
+  # In a fragment document, what is held by the document as a whole is
+  # recorded at its first fragment.
+  defp relocate(by_holder, %{top: :screen}), do: by_holder
+
+  defp relocate(by_holder, %{top: top}) do
+    case Map.pop(by_holder, :screen) do
+      {nil, rest} -> rest
+      {list, rest} -> Map.update(rest, top, list, &(&1 ++ list))
+    end
   end
 
   ## Tree
@@ -159,7 +219,7 @@ defmodule SdmHtmlAnalyzer.Page do
     end)
   end
 
-  defp area_holder(id, ctx), do: holder(id, ctx, &(&1 == :area))
+  defp area_holder(id, ctx), do: holder(id, ctx, &(&1 in [:area, :shared]))
   defp any_holder(id, ctx), do: holder(id, ctx, fn _ -> true end)
 
   # The nearest area above (not at) a node.
@@ -185,14 +245,34 @@ defmodule SdmHtmlAnalyzer.Page do
         acc -> Map.put_new(acc, b.node, b.name)
       end
 
+    fragments =
+      for {_type, r} <- results, f <- r.fragments, reduce: %{} do
+        acc -> Map.put_new(acc, f.node, f.name)
+      end
+
     %{
       types: MapSet.new(results, &elem(&1, 0)),
+      fragments: fragments,
+      fragment_document:
+        fragments != %{} and Enum.any?(results, fn {_, r} -> r.fragment_document end),
+      includes: for({_type, r} <- results, i <- r.includes, do: i),
       marks: marks,
       mark_warnings: mark_warnings,
       bindings: bindings,
       addresses: group(results, :addresses),
       offers: group(results, :offers),
-      diagnostics: for({type, r} <- results, d <- r.diagnostics, do: {type, d})
+      diagnostics: for({type, r} <- results, d <- r.diagnostics, do: {type, d}),
+      # Nodes whose address a dialect could not resolve: their markup
+      # address is not the one they send.
+      unresolved:
+        for(
+          {_type, r} <- results,
+          d <- r.diagnostics,
+          d.code == "unresolved_address",
+          d.node != nil,
+          into: MapSet.new(),
+          do: d.node
+        )
     }
   end
 
@@ -231,8 +311,36 @@ defmodule SdmHtmlAnalyzer.Page do
 
   ## Recognition
 
-  # Which nodes become areas and UI elements: `%{id => {:area | :ui, kind}}`.
-  defp recognize(nodes, dialect) do
+  # Which nodes become areas, shared areas (fragments) and UI elements:
+  # `%{id => {:area | :shared | :ui, kind}}`. In a fragment document, only
+  # what is in a fragment: Thymeleaf never shows the rest.
+  defp recognize(nodes, %{dialect: dialect} = ctx) do
+    nodes
+    |> natural_and_named(dialect)
+    |> Map.merge(
+      Map.new(dialect.fragments, fn {id, _name} ->
+        {id, {:shared, shared_kind(ctx.index[id])}}
+      end)
+    )
+    |> Map.filter(fn {id, _} -> not outside?(id, ctx) end)
+  end
+
+  # Whether a node is outside every fragment of a fragment document.
+  defp outside?(id, %{dialect: %{fragment_document: true}} = ctx),
+    do: not Enum.any?([id | ancestors(id, ctx.parents)], &is_map_key(ctx.dialect.fragments, &1))
+
+  defp outside?(_id, _ctx), do: false
+
+  defp shared_kind(%Element{} = el) do
+    case natural(el) do
+      {:area, kind} -> kind
+      _ -> "fragment"
+    end
+  end
+
+  defp shared_kind(_), do: "fragment"
+
+  defp natural_and_named(nodes, dialect) do
     named =
       MapSet.new(
         Map.keys(dialect.addresses) ++
@@ -324,9 +432,11 @@ defmodule SdmHtmlAnalyzer.Page do
           })
       )
 
+    # Shared areas are named by their fragment, not among siblings.
     children =
       ctx.recognized
-      |> Map.keys()
+      |> Enum.reject(&match?({_, {:shared, _}}, &1))
+      |> Enum.map(&elem(&1, 0))
       |> Enum.sort()
       |> Enum.group_by(&container(&1, ctx))
 
@@ -337,13 +447,54 @@ defmodule SdmHtmlAnalyzer.Page do
           into: %{},
           do: {id, {parent, local, order}}
 
+    initial = if ctx.top == :screen, do: %{screen: screen}, else: %{}
+
     ctx.recognized
     |> Map.keys()
     |> Enum.sort()
-    |> Enum.reduce(%{screen: screen}, fn id, built ->
-      {parent, local, order} = names[id]
-      Map.put(built, id, element(id, built[parent], local, order, ctx, code_entries, diagnostics))
+    |> Enum.reduce(initial, fn id, built ->
+      case ctx.recognized[id] do
+        {:shared, _kind} ->
+          Map.put(built, id, shared(id, ctx, code_entries, diagnostics))
+
+        _ ->
+          {parent, local, order} = names[id]
+
+          Map.put(
+            built,
+            id,
+            element(id, built[parent], local, order, ctx, code_entries, diagnostics)
+          )
+      end
     end)
+  end
+
+  defp shared(id, ctx, code_entries, diagnostics) do
+    {:shared, kind} = ctx.recognized[id]
+    el = ctx.index[id]
+    mark = ctx.dialect.marks[id] || %Mark{node: id}
+
+    ui = %{
+      kind: kind,
+      label: label(el, ctx),
+      label_key: mark.label_key,
+      location: Ui.location(ctx.page.path, el.line, el.column),
+      conditional: mark.conditional,
+      repeated: mark.repeated
+    }
+
+    attributes =
+      compact(%{
+        "embedded_code" => Map.get(code_entries, id, []),
+        "diagnostics" => Map.get(diagnostics, id, [])
+      })
+
+    name = ctx.dialect.fragments[id]
+
+    Ui.shared_area(ctx.page.artifact, ctx.page.key, name, ui,
+      name: ui.label || name,
+      attributes: attributes
+    )
   end
 
   defp sibling(id, ctx) do
@@ -468,6 +619,49 @@ defmodule SdmHtmlAnalyzer.Page do
     end
   end
 
+  ## Fragments
+
+  # The `includes` links of fragments that the page defines in place (a
+  # page shows the fragments it defines where they are), and the
+  # fragments its nodes include, to be resolved by the analyzer.
+  defp includes(ctx, structure) do
+    in_place =
+      for {id, {:shared, _}} <- ctx.recognized,
+          from = structure[container(id, ctx)],
+          from != nil,
+          do: Ui.includes(from, structure[id])
+
+    named =
+      for include <- ctx.dialect.includes,
+          Map.has_key?(ctx.index, include.node),
+          not outside?(include.node, ctx),
+          from = structure[include_holder(include, ctx)],
+          from != nil do
+        el = ctx.index[include.node]
+        key = Ui.child_key(include.document, include.fragment)
+
+        %{
+          from: from,
+          to: SdmSdk.Element.new("area", ctx.page.artifact.source, key).id,
+          conditional: include.conditional == true,
+          unresolved:
+            Ui.diagnostic("unresolved_fragment", @analyzer,
+              path: ctx.page.path,
+              line: el.line,
+              column: el.column,
+              detail: include.document <> " :: " <> include.fragment
+            )
+        }
+      end
+
+    {in_place, named}
+  end
+
+  # A replaced node is not shown itself, so the fragment is shown by what
+  # holds the node; an inserted one is shown inside the node.
+  defp include_holder(%{mode: :insert, node: node}, ctx), do: area_holder(node, ctx)
+  defp include_holder(%{node: node}, ctx), do: container(node, ctx)
+
   ## Requests and offers
 
   # The interactions and operations that the page's elements offer and
@@ -509,9 +703,12 @@ defmodule SdmHtmlAnalyzer.Page do
     {replacing, adding} = Enum.split_with(addresses, &(&1.mode == :replaces))
 
     own =
-      case replacing do
-        [] -> markup_requests(el, ctx)
-        _ -> Enum.map(replacing, &{:address, &1})
+      cond do
+        MapSet.member?(ctx.dialect.unresolved, id) -> []
+        replacing == [] -> markup_requests(el, ctx)
+        # A form sends through its submit buttons, which take its address.
+        el.name == "form" and submits(el, ctx) != [] -> []
+        true -> Enum.map(replacing, &{:address, &1})
       end
 
     own ++ Enum.map(adding, &{:address, &1})
@@ -548,6 +745,9 @@ defmodule SdmHtmlAnalyzer.Page do
 
       action != nil ->
         [markup(method, action, el, el)]
+
+      MapSet.member?(ctx.dialect.unresolved, form.id) ->
+        []
 
       replaced = replaced(form, ctx) ->
         Enum.map(replaced, &{:address, &1})
@@ -720,6 +920,7 @@ defmodule SdmHtmlAnalyzer.Page do
   defp embedded(nodes, ctx) do
     found =
       for %Element{namespace: :html} = el <- nodes,
+          not outside?(el.id, ctx),
           entry <- code_of(el, ctx),
           do: {el, entry}
 

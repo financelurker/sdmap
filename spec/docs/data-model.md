@@ -1147,7 +1147,7 @@ then `detail`:
 
 | Member | Meaning |
 |---|---|
-| `code` | What it is, matching `^[a-z][a-z0-9_]*$`: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves; see [UI flow](#ui-flow)), or another code |
+| `code` | What it is, matching `^[a-z][a-z0-9_]*$`: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves; see [UI flow](#ui-flow)), `unresolved_fragment` (a part included from another document, such as a template's fragment, that cannot be resolved statically or that no document of the artifact defines), or another code |
 | `analyzer` | The analyzer that reports it |
 | `path`, `line`, `column` | Where, if known |
 | `detail` | A short constant text, such as the name of the attribute or an expression as written. Secret detection runs on it; a detail it flags is left out |

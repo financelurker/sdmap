@@ -1,0 +1,18 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html xmlns:th="https://www.thymeleaf.org" th:replace="~{fragments/layout :: layout (~{::body},'owners')}">
+<head><title>Find owners</title></head>
+<body>
+<h2 th:text="#{findOwners}">Find Owners</h2>
+<form th:object="${owner}" th:action="@{/owners}" method="get" id="search-owner-form">
+  <label for="lastName" th:text="#{lastName}">Last name</label>
+  <input th:field="*{lastName}" size="30" maxlength="80">
+  <span th:if="${#fields.hasAnyErrors()}" th:errors="*{lastName}">Error</span>
+  <button type="submit" th:text="#{findOwner}">Find Owner</button>
+</form>
+<a th:href="@{/owners/new}" th:text="#{addOwner}">Add Owner</a>
+</body>
+</html>
