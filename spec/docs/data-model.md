@@ -829,7 +829,8 @@ A chain of interactions is followed like this:
    contract or client with role `out`, it first passes the code that
    [intercepts](#cross-cutting-behaviour) that place: the `from` of each
    `intercepts` link to it or to an ancestor of it (for a contract, with
-   the matching `side`). They run in the order of `order`, then of
+   the matching `side`; for a link with `scope`, only if the method's
+   class is within that scope). They run in the order of `order`, then of
    element id; `before` and `around` before the place, the others after
    it, `after_throwing` only if it fails. Their code is followed like any
    other. With `mechanism: proxy`, this holds only for a call from another
@@ -866,6 +867,13 @@ Further attributes of the link:
 - `global: true`: as `binding: global`; kept for maps that use it alone.
 - `heuristic: true`: the analyzer cannot tell statically whether it runs,
   such as for a pointcut that depends on the values passed.
+- `scope`: with `to` an `artifact`, `library` or `package`, which classes
+  within it the link stands for. `represented_by` names attributes of a
+  `component`: the link stands only for the methods of classes that a
+  component with all these attribute values `represents`, such as
+  `{"represented_by": {"framework": "spring"}}` for the Spring beans in a
+  package, where a proxy reaches beans only. Without `scope`, the link
+  stands for every class within it.
 - Settings that hold for this place only, named after the framework or
   the concern, such as `transaction: {"propagation": "requires_new",
   "read_only": true}`.
@@ -881,7 +889,8 @@ Analyzers follow these rules:
    methods, `to` may be a container: it stands for every method within it
    that the mechanism reaches, as `represents` does. `@Transactional` on a
    class gives one link to the class, a pointcut over a package one link
-   to the package. Contracts are always linked one by one. With
+   to the package, with a `scope` where the mechanism reaches only some of
+   its classes. Contracts are always linked one by one. With
    `mechanism: callback`, a class stands for its objects, not its methods.
 3. **Only reachable places.** With `mechanism: proxy`, a method that the
    proxy cannot reach (for Spring: `private` or `static` methods, and

@@ -574,7 +574,18 @@
                   "pattern": {"$ref": "#/$defs/text"},
                   "global": {"const": true},
                   "order": {"type": "integer"},
-                  "heuristic": {"const": true}
+                  "heuristic": {"const": true},
+                  "scope": {
+                    "type": "object",
+                    "required": ["represented_by"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "represented_by": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"}
+                      }
+                    }
+                  }
                 }
               }
             }

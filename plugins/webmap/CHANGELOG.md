@@ -79,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activity frames of cross-cutting behaviour follow `SdmSdk.Aspect.Index`:
+  a link to a package or artifact with a `scope` frames only the methods
+  of the classes in that scope.
 - A message or event beside a bean shows the class diagram of what it
   carries in the body of its shape, as activities and tables do (a badge,
   then ghosts, then the classes as one zooms in), in place of a flat list
