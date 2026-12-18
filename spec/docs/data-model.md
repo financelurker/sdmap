@@ -571,7 +571,8 @@ sets off none.
 | `copies` | `class` → `class` that code copies field values into (see [Copies between classes](#copies-between-classes)) |
 | `derives` | `class` → `class` it is derived from, such as a Spring Data projection → its entity (UML: abstraction «derive»); attribute `fields`: each derived property (`field`) and the path of fields it comes from (`path`, such as `customer.name`); a property computed from fields rather than copied has an entry for each path it reads, each with the `expression` as written in the source (such as `concat(o.number, c.name)` or `#{target.firstName + ' ' + target.lastName}`), read but never evaluated; sorted by `field`, `path`, then `expression`; `heuristic: true` where paired by name |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
-| `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); structural, not a realization |
+| `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `class` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); structural, not a realization |
+| `presents` | `screen`, `area` or `ui_element` → `class` or `data_type` whose fields it shows or edits, with the attributes `shows` and `edits` (see [Information](#information)); structural, not a realization |
 | `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern` or `suffix`) |
 | `intercepts` | the code that runs (a `method`, or else the interceptor's `component`) → the place where it runs: a `method`; an `artifact`, `library`, `package`, `class` or `component` for all the methods within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; see [Cross-cutting behaviour](#cross-cutting-behaviour) |
 
@@ -1084,6 +1085,7 @@ terminal (TUI) and command-line (CLI) interfaces.
 |---|---|
 | Structure: where an interaction is offered | `screen` › `area` › `ui_element`, `includes`, `offers` |
 | Interaction: what a human can do | the `interaction` contract |
+| Information: what goes in and what comes out | the interaction's `carries` links and the elements' `presents` links |
 | Flow: where the human is afterwards | the interaction's `outcomes` and its `leads_to` links |
 | Feedback: success, validation errors, messages | the `feedback` of each outcome |
 
@@ -1128,9 +1130,13 @@ later be recorded as an estimate.
 A **local name** is the most stable name the technology gives: an id, a
 name, a field binding or a constant label, prefixed by the element's
 kind, such as `button save`. Without one, it is the kind and its rank
-among the siblings of the same kind, from 1, such as `button 2`. Keys
-never contain counters of the analysis, such as the order in which files
-were read.
+among the siblings of the same kind, from 1, such as `button 2`. If
+siblings would have the same local name, the first in the source keeps
+it, and each later one gets its number among the siblings of that name,
+from 2, in parentheses: `button save (2)`, `button save (3)`; if such a
+name is taken already, the next free number. So a new sibling of another
+name or kind changes no key. Keys never contain counters of the
+analysis, such as the order in which files were read.
 
 Screens, areas and UI elements have the attribute `ui`:
 
@@ -1169,6 +1175,62 @@ The flow is nested: an area can be a state of its own, such as a step of
 a wizard, and an outcome may lead to it. A viewer that zooms into a
 screen shows the flow within it, as with composite states in UML. The
 flow holds only what analyzers recognize.
+
+### Information
+
+An interaction carries its input and output as a structure, as an
+operation carries its request and response: it `carries` each `class` or
+`data_type` whose fields it takes from the human or gives to them, such
+as the model object of a form. The elements of the structure point to
+the fields: a `screen`, `area` or `ui_element` `presents` each class or
+data type whose fields it shows or edits, such as an input field bound
+to a field of the form's object, or a page that shows an owner's
+address. Fields are not elements; they are named by paths, so that a
+field shown on a screen can be followed to the column it is stored in.
+
+A `carries` link from an interaction has these attributes, and no
+`role`:
+
+| Member | Meaning |
+|---|---|
+| `input` | The fields that the interaction takes from the human, such as those of the form it submits |
+| `output` | The fields that it gives to the human, such as those of the screen it shows |
+| `name` | The name by which the user interface knows the object, such as the model attribute `owner` |
+| `heuristic` | `true` if the link is inferred, such as from a name |
+
+A `presents` link has these attributes:
+
+| Member | Meaning |
+|---|---|
+| `shows` | The fields that the element shows |
+| `edits` | The fields that the element lets the human change |
+| `heuristic` | `true` if the link is inferred, such as from the name of an input field or from an expression; often the case |
+
+A link has `input` or `output` (`carries`), or a non-empty `shows` or
+`edits` (`presents`). An empty `input` or `output` stands for the object
+as a whole, whose fields are not known. One link holds both directions,
+since an edit form shows and takes the same object, and there is at most
+one link of a type between two elements.
+
+A **field path** names a field of the class, declared or inherited, as
+in the `fields` of a `maps` link (`lastName`), and fields of the object
+in it after a `.` (`price.amount`); a step through a collection or an
+array goes on with the type of its items (`pets.name` for the names of an
+owner's pets). A path is made of parts without `.` and white space,
+joined by `.`. Each list is sorted, without repeats. Field paths name
+fields, never their values.
+
+**Down to the column.** A column of a `dataset` is reached from a field
+through the `fields` of a `maps` link, after the `copies` and `derives`
+links that lead from the carried class to the mapped one, such as from a
+form object to its entity. An element `presents` the column if one of its
+paths leads to that field, and an interaction carries it if one of its
+paths does. The impact of a change of a column thus names the
+interactions that take or give it and the elements that show or edit it.
+
+The same holds for every technology. The options and arguments of a
+command line are UI elements that `presents` the fields of the command's
+class, and the command's interaction `carries` that class.
 
 ### Embedded code
 

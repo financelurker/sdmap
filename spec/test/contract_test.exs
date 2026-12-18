@@ -328,7 +328,9 @@ defmodule SdmSpec.ContractTest do
         |> put_in(["links", Access.at(j), "attributes"], %{"role" => "response"})
 
       assert {:error, errors} = SdmSpec.validate(:map, carries)
-      assert {"/links/#{j}", "must lead from an operation to a data_type"} in errors
+
+      assert {"/links/#{j}",
+              "must lead from an operation to a data_type, or from an interaction to a class or a data_type"} in errors
 
       intercepts = put_in(map, ["links", Access.at(j), "type"], "intercepts")
       assert {:error, errors} = SdmSpec.validate(:map, intercepts)

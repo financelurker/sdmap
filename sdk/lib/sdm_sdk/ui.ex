@@ -84,42 +84,43 @@ defmodule SdmSdk.Ui do
   the same order.
 
   A child with a name is `kind name`; one without is `kind rank`, its rank
-  among all siblings of the same kind, from 1. If two siblings would have
-  the same local name, the later ones take the rank form instead, and if
-  that is taken as well, the rank in parentheses is added, such as
-  `button save (2)`. The result depends only on the list, so every
-  analyzer that sees the same children arrives at the same keys.
+  among all siblings of the same kind, from 1. If siblings would have the
+  same local name, the first keeps it, and each later one gets its number
+  among the siblings of that name, from 2, in parentheses, such as
+  `button save (2)`; if that is taken already, the next free number. A
+  new sibling of another name or kind thus changes no local name. The
+  result depends only on the list, so every analyzer that sees the same
+  children arrives at the same keys.
 
       iex> SdmSdk.Ui.siblings([{"field", "lastName"}, {"button", nil}, {"button", "save"}, {"button", "save"}])
-      [{"field lastName", 0}, {"button 1", 1}, {"button save", 2}, {"button 3", 3}]
+      [{"field lastName", 0}, {"button 1", 1}, {"button save", 2}, {"button save (2)", 3}]
   """
   @spec siblings([sibling()]) :: [{String.t(), non_neg_integer()}]
   def siblings(children) do
     {ranked, _} =
       Enum.map_reduce(children, %{}, fn {kind, name}, counts ->
         rank = Map.get(counts, kind, 0) + 1
-        {{kind, name, rank}, Map.put(counts, kind, rank)}
+        base = if name in [nil, ""], do: local_name(kind, rank), else: local_name(kind, name)
+        {base, Map.put(counts, kind, rank)}
       end)
 
     {names, _} =
-      Enum.map_reduce(ranked, MapSet.new(), fn {kind, name, rank}, taken ->
-        candidates =
-          if name in [nil, ""],
-            do: [local_name(kind, rank)],
-            else: [local_name(kind, name), local_name(kind, rank)]
+      Enum.map_reduce(ranked, {MapSet.new(), %{}}, fn base, {taken, seen} ->
+        count = Map.get(seen, base, 0) + 1
 
         chosen =
-          Enum.find(candidates, &(not MapSet.member?(taken, &1))) ||
-            unique(hd(candidates), rank, taken)
+          if MapSet.member?(taken, base),
+            do: unique(base, max(count, 2), taken),
+            else: base
 
-        {chosen, MapSet.put(taken, chosen)}
+        {chosen, {MapSet.put(taken, chosen), Map.put(seen, base, count)}}
       end)
 
     Enum.with_index(names)
   end
 
-  defp unique(base, rank, taken) do
-    Stream.iterate(rank, &(&1 + 1))
+  defp unique(base, number, taken) do
+    Stream.iterate(number, &(&1 + 1))
     |> Stream.map(&"#{base} (#{&1})")
     |> Enum.find(&(not MapSet.member?(taken, &1)))
   end

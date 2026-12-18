@@ -40,7 +40,9 @@ defmodule SdmSpec.Rules do
       `path`.
     * The `lifecycle` of a `reads` or `writes` link, if given, is sorted
       by `entity`, each once, and the `events` of each are sorted.
-    * A `carries` link leads from an `operation` to a `data_type`.
+    * A `carries` link leads from an `operation` to a `data_type`, with a
+      `role`, or from an `interaction` to a `class` or `data_type`, with
+      `input` or `output` (sorted field paths) and no `role`.
     * A `matches` link leads from a contract to a contract with a greater
       id, of the same technology and namespace, and of the same concept or
       one `data` and one `trigger`; the two do not have the same contract
@@ -60,7 +62,9 @@ defmodule SdmSpec.Rules do
       and following `includes` links never leads in a circle; a
       `leads_to` link from an `interaction` to a `screen` or `area`, with
       `outcomes` that are sorted and named in the interaction's
-      `outcomes`.
+      `outcomes`; a `presents` link from a `screen`, `area` or
+      `ui_element` to a `class` or `data_type`, with sorted `shows` and
+      `edits`.
     * The `outcomes` of an interaction are sorted by `name`, and the
       `feedback` of each by `kind`, `side`, `key`, then `text`.
     * Only a `screen`, `area` or `ui_element` has the attributes `ui` and
@@ -141,7 +145,6 @@ defmodule SdmSpec.Rules do
       typed_errors(elements, links, "reads_resource", "method", "resource_file") ++
       typed_errors(elements, links, "copies", "class", "class") ++
       typed_errors(elements, links, "derives", "class", "class") ++
-      typed_errors(elements, links, "carries", "operation", "data_type") ++
       matches_errors(elements, links) ++
       intercepts_errors(elements, links) ++
       aspect_errors(elements) ++
@@ -324,6 +327,8 @@ defmodule SdmSpec.Rules do
     do: [{"fields", &pair_sort_key(&1, ["field", "path", "expression"])}]
 
   defp pair_lists("reads"), do: [{"via", &pair_sort_key(&1, ["entity", "path"])}]
+  defp pair_lists("carries"), do: [{"input", & &1}, {"output", & &1}]
+  defp pair_lists("presents"), do: [{"edits", & &1}, {"shows", & &1}]
 
   defp pair_lists(_type), do: []
 

@@ -253,10 +253,22 @@ defmodule SdmSdk.UiTest do
         |> Enum.map(&elem(&1, 0))
 
       assert names == Enum.uniq(names)
-      assert names == ["button 1", "button 2", "button 3", "button 4", "button 5"]
+      assert names == ["button 1", "button 1 (2)", "button 1 (3)", "button 2", "button 5"]
 
       assert Ui.siblings([{"button", "2"}, {"button", "2"}]) ==
                [{"button 2", 0}, {"button 2 (2)", 1}]
+    end
+
+    test "number repeated names among the siblings of that name, from 2" do
+      assert Ui.siblings([{"button", "save"}, {"link", nil}, {"button", "save"}]) ==
+               [{"button save", 0}, {"link 1", 1}, {"button save (2)", 2}]
+
+      # A new sibling of another name changes no local name.
+      assert Ui.siblings([{"button", "cancel"}, {"button", "save"}, {"button", "save"}])
+             |> Enum.map(&elem(&1, 0)) == ["button cancel", "button save", "button save (2)"]
+
+      assert Ui.siblings([{"button", "save (2)"}, {"button", "save"}, {"button", "save"}])
+             |> Enum.map(&elem(&1, 0)) == ["button save (2)", "button save", "button save (3)"]
     end
 
     property "local names are unique and source orders are 0..n-1" do
