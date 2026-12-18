@@ -68,6 +68,19 @@ defmodule SdmUml.Sequence do
   **Cycles.** A call of a method that is already being expanded on the way
   down is shown once more, marked as recursion, and not expanded again.
 
+  **Cross-cutting behaviour.** With `aspects` (see `aspects/2`), what
+  intercepts a call (see the specification's "Cross-cutting behaviour")
+  is a frame around it: a `rect` with a note that names it, as
+  `SdmUml.Aspects` makes the frames, from the outside in. Only what the
+  call passes is there (`SdmSdk.Aspect.Index.passes?/3`): a call within
+  one class passes no proxy. The frames of the entry method, and those of
+  the entry element with `side: "in"`, go round the whole diagram. Code
+  that intercepts (an advice method) is a message from the caller to its
+  class inside the frame, before the call for `before` and `around`,
+  after it otherwise, with its own calls like the call's. A call that a
+  framework runs asynchronously (concern `async`) is an open arrow.
+  Frames hold no message of their own: a cut keeps them.
+
   **Size.** At most #{500} messages per diagram; a note says when more were
   left out.
 
@@ -76,7 +89,9 @@ defmodule SdmUml.Sequence do
   map does not contain is not shown.
   """
 
-  alias SdmUml.{Mermaid, Signature}
+  alias SdmSdk.Aspect.Index
+  alias SdmSdk.Element
+  alias SdmUml.{Aspects, Mermaid, Signature}
 
   @max_messages 500
 
@@ -88,7 +103,13 @@ defmodule SdmUml.Sequence do
   a contract, passed on to the methods that offer it.
   """
   @type call ::
-          %{method: SdmSdk.Element.t(), recursion: boolean(), calls: [call()]}
+          %{
+            required(:method) => SdmSdk.Element.t(),
+            required(:recursion) => boolean(),
+            required(:calls) => [call()],
+            optional(:frames) => [frame()],
+            optional(:async) => boolean()
+          }
           | %{
               contract: SdmSdk.Element.t(),
               async: boolean(),
@@ -97,6 +118,19 @@ defmodule SdmUml.Sequence do
             }
           | %{alternatives: [call()], called: SdmSdk.Element.t()}
           | %{prepare: [SdmUml.Prepare.prepared()]}
+
+  @typedoc """
+  A frame of cross-cutting behaviour round a call: its note and the calls
+  of the code that intercepts, before and after the call.
+  """
+  @type frame :: %{note: String.t(), before: [call()], after: [call()]}
+
+  @typedoc """
+  The `intercepts` links that apply to a method or a contract, by its id,
+  from the outside in, as `SdmSdk.Aspect.Index.interceptors/2` or
+  `SdmSdk.Aspect.Index.resolve/2` give them.
+  """
+  @type interceptors :: (String.t() -> [SdmSdk.Link.t()])
 
   @typedoc """
   The methods that calls may be dispatched to: a map from `{caller id,
@@ -404,6 +438,19 @@ defmodule SdmUml.Sequence do
   end
 
   @doc """
+  What intercepts the methods and contracts of a map, for `mermaid/8`:
+  the `intercepts` links that apply to an id, from the outside in
+  (`SdmSdk.Aspect.Index.interceptors/2`), or `nil` if the map has none.
+  """
+  @spec aspects([SdmSdk.Element.t()], [SdmSdk.Link.t()]) :: interceptors() | nil
+  def aspects(elements, links) do
+    if Enum.any?(links, &(&1.type == "intercepts")) do
+      index = Index.new(Map.new(elements, &{&1.id, &1}), links)
+      &Index.interceptors(index, &1)
+    end
+  end
+
+  @doc """
   The calls below a method, `depth` levels deep, with lambda bodies
   inlined and recursion cut. `by_id` maps element ids to elements, `calls`
   is the result of `calls/1`, `crossings` of `crossings/2` and
@@ -420,7 +467,7 @@ defmodule SdmUml.Sequence do
           SdmUml.Prepare.builders()
         ) :: [call()]
   def tree(method, depth, by_id, calls, crossings \\ %{}, dispatches \\ %{}, builders \\ %{}),
-    do: method |> cut_tree(depth, by_id, {calls, crossings, dispatches, builders}) |> elem(0)
+    do: method |> cut_tree(depth, by_id, {calls, crossings, dispatches, builders, nil}) |> elem(0)
 
   # The tree and whether calls were left out to stay within the maximum.
   defp cut_tree(method, depth, by_id, graph) do
@@ -430,7 +477,14 @@ defmodule SdmUml.Sequence do
 
   defp expand(_id, 0, _path, _by_id, _graph, count), do: {[], count}
 
-  defp expand(id, depth, path, by_id, {_calls, crossings, _dispatches, _builders} = graph, count) do
+  defp expand(
+         id,
+         depth,
+         path,
+         by_id,
+         {_calls, crossings, _dispatches, _builders, _} = graph,
+         count
+       ) do
     {own, count} = expand_calls(id, depth, path, by_id, graph, count)
 
     {crossed, count} =
@@ -471,13 +525,24 @@ defmodule SdmUml.Sequence do
           {below, count2} =
             expand(target.id, depth - 1, [target.id | path], by_id, graph, count + 1)
 
-          {[%{method: target, recursion: false, calls: below} | acc], count2}
+          {node, count2} =
+            framed(
+              %{method: target, recursion: false, calls: below},
+              nil,
+              depth,
+              path,
+              by_id,
+              graph,
+              count2
+            )
+
+          {[node | acc], count2}
       end
     end)
     |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
   end
 
-  defp expand_calls(id, depth, path, by_id, {calls, _, dispatches, builders} = graph, count) do
+  defp expand_calls(id, depth, path, by_id, {calls, _, dispatches, builders, _} = graph, count) do
     calls
     |> Map.get(id, [])
     |> Enum.reduce({[], count}, fn to, {acc, count} ->
@@ -544,7 +609,92 @@ defmodule SdmUml.Sequence do
 
       true ->
         {below, count2} = expand(to, depth - 1, [to | path], by_id, graph, count + 1)
-        {[%{method: target, recursion: false, calls: below} | acc], count2}
+        caller = by_id[hd(path)]
+        node = %{method: target, recursion: false, calls: below}
+        {node, count2} = framed(node, caller, depth, path, by_id, graph, count2)
+        {[node | acc], count2}
+    end
+  end
+
+  # The frames of what intercepts a call of node.method from caller (nil
+  # when not called from code), with the calls of the code that does.
+  defp framed(node, _caller, _depth, _path, _by_id, {_, _, _, _, nil}, count), do: {node, count}
+
+  defp framed(node, caller, depth, path, by_id, {_, _, _, _, aspects} = graph, count) do
+    callee_class = class_id(node.method, by_id)
+    caller_class = caller && class_id(caller, by_id)
+
+    links =
+      node.method.id
+      |> aspects.()
+      |> Enum.filter(&Index.passes?(&1, caller_class, callee_class))
+
+    case links do
+      [] ->
+        {node, count}
+
+      links ->
+        {frames, count} = frames(links, depth, path, by_id, graph, count)
+        {Map.merge(node, %{frames: frames, async: async?(links, by_id)}), count}
+    end
+  end
+
+  # Frames of intercepts links, from the outside in, each with the calls of
+  # the advice methods it holds.
+  defp frames(links, depth, path, by_id, graph, count) do
+    links
+    |> Enum.map(&Aspects.entry(&1, by_id))
+    |> Aspects.frames()
+    |> Enum.map_reduce(count, fn %{json: [label, _, detail], entries: entries}, count ->
+      {before, later} = Enum.split_with(entries, &Aspects.before?(&1.link))
+      {before, count} = advice(before, depth, path, by_id, graph, count)
+      {later, count} = advice(later, depth, path, by_id, graph, count)
+      {%{note: label <> " " <> detail, before: before, after: later}, count}
+    end)
+  end
+
+  # The calls of the advice methods among entries.
+  defp advice(entries, depth, path, by_id, graph, count) do
+    {acc, count} =
+      entries
+      |> Enum.map(&by_id[&1.link.from])
+      |> Enum.filter(&match?(%Element{type: "method"}, &1))
+      |> Enum.reduce({[], count}, &advise(&1, depth, path, by_id, graph, &2))
+
+    {Enum.reverse(acc), count}
+  end
+
+  defp advise(_method, _depth, _path, _by_id, _graph, {acc, count})
+       when count >= @max_messages,
+       do: {acc, @max_messages + 1}
+
+  defp advise(%Element{id: id} = m, depth, path, by_id, graph, {acc, count}) do
+    if id in path do
+      {[%{method: m, recursion: true, calls: []} | acc], count + 1}
+    else
+      {below, count} = expand(id, depth - 1, [id | path], by_id, graph, count + 1)
+      {[%{method: m, recursion: false, calls: below} | acc], count}
+    end
+  end
+
+  # Whether a framework runs the call asynchronously (concern `async`).
+  defp async?(links, by_id) do
+    Enum.any?(links, fn l ->
+      case by_id[l.from] do
+        %{attributes: %{"aspect" => %{"concerns" => concerns}}} = code when is_list(concerns) ->
+          Aspects.framework?(code) and "async" in concerns
+
+        _ ->
+          false
+      end
+    end)
+  end
+
+  # The id of the class a method belongs to, or nil.
+  defp class_id(method, by_id) do
+    case by_id[method.parent] do
+      %{type: "class", id: id} -> id
+      _ -> nil
     end
   end
 
@@ -556,12 +706,17 @@ defmodule SdmUml.Sequence do
     Enum.reduce(tree, 0, fn
       %{alternatives: calls}, acc -> acc + 1 + size(calls)
       %{prepare: _}, acc -> acc + 1
-      call, acc -> acc + 1 + size(call.calls)
+      call, acc -> acc + 1 + size(call.calls) + framed_size(call)
     end)
   end
 
+  defp framed_size(call) do
+    call |> Map.get(:frames, []) |> Enum.reduce(0, &(&2 + size(&1.before) + size(&1.after)))
+  end
+
   @doc """
-  The Mermaid `sequenceDiagram` of an entry point, `depth` levels deep.
+  The Mermaid `sequenceDiagram` of an entry point, `depth` levels deep,
+  with the frames of `aspects` (see `aspects/2`), if given.
   Names are written as entity codes (see `SdmUml.Mermaid.escape/1`).
   """
   @spec mermaid(
@@ -571,7 +726,8 @@ defmodule SdmUml.Sequence do
           map(),
           crossings(),
           dispatches(),
-          SdmUml.Prepare.builders()
+          SdmUml.Prepare.builders(),
+          interceptors() | nil
         ) :: String.t()
   def mermaid(
         %{element: element, method: method},
@@ -580,11 +736,17 @@ defmodule SdmUml.Sequence do
         calls,
         crossings \\ %{},
         dispatches \\ %{},
-        builders \\ %{}
+        builders \\ %{},
+        aspects \\ nil
       ) do
-    {tree, cut?} = cut_tree(method, depth, by_id, {calls, crossings, dispatches, builders})
+    graph = {calls, crossings, dispatches, builders, aspects}
+    {tree, cut?} = cut_tree(method, depth, by_id, graph)
+    {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
     first = class_of(method, by_id)
-    lifelines = lifelines([first | classes(tree, by_id)])
+
+    lifelines =
+      lifelines([first | frame_classes(entry_frames, by_id) ++ classes(tree, by_id)])
+
     ids = lifelines |> Enum.with_index() |> Map.new(fn {c, i} -> {c, "p#{i + 1}"} end)
 
     lines =
@@ -594,8 +756,17 @@ defmodule SdmUml.Sequence do
         "  participant p0 as #{label(element.name)}"
       ] ++
         Enum.map(lifelines, &"  participant #{ids[&1]} as #{label(name_of(&1, by_id))}") ++
-        ["  p0->>#{ids[first]}: #{label(Signature.label(method))}"] ++
-        messages(tree, first, ids, by_id) ++
+        frame_lines(
+          entry_frames,
+          "p0",
+          first,
+          ids,
+          by_id,
+          [
+            "  p0->>#{ids[first]}: #{label(Signature.label(method))}"
+            | messages(tree, first, ids, by_id)
+          ]
+        ) ++
         if(cut?,
           do: ["  Note over #{ids[first]}: more calls not shown"],
           else: []
@@ -605,7 +776,7 @@ defmodule SdmUml.Sequence do
   end
 
   @doc """
-  The methods that the diagram of `mermaid/7` sends messages to, in the
+  The methods that the diagram of `mermaid/8` sends messages to, in the
   order of their first message, the entry method first; each once.
   """
   @spec methods(
@@ -615,27 +786,53 @@ defmodule SdmUml.Sequence do
           map(),
           crossings(),
           dispatches(),
-          SdmUml.Prepare.builders()
+          SdmUml.Prepare.builders(),
+          interceptors() | nil
         ) :: [SdmSdk.Element.t()]
   def methods(
-        %{method: method},
+        %{element: element, method: method},
         depth,
         by_id,
         calls,
         crossings \\ %{},
         dispatches \\ %{},
-        builders \\ %{}
+        builders \\ %{},
+        aspects \\ nil
       ) do
-    {tree, _cut?} = cut_tree(method, depth, by_id, {calls, crossings, dispatches, builders})
-    Enum.uniq_by([method | called(tree)], & &1.id)
+    graph = {calls, crossings, dispatches, builders, aspects}
+    {tree, _cut?} = cut_tree(method, depth, by_id, graph)
+    {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
+    called = called([%{method: method, calls: tree, frames: entry_frames}])
+    Enum.uniq_by([method | called], & &1.id)
+  end
+
+  # The frames round the whole diagram: what intercepts the entry method
+  # and the entry element (with side "in").
+  defp entry_frames(_element, _method, _depth, _by_id, {_, _, _, _, nil}), do: {[], 0}
+
+  defp entry_frames(element, method, depth, by_id, {_, _, _, _, aspects} = graph) do
+    contract = element.id |> aspects.() |> Enum.filter(&(&1.attributes["side"] == "in"))
+    links = aspects.(method.id) ++ contract
+    if links == [], do: {[], 0}, else: frames(links, depth, [method.id], by_id, graph, 0)
   end
 
   defp called(tree) do
     Enum.flat_map(tree, fn
-      %{alternatives: calls} -> called(calls)
-      %{prepare: _} -> []
-      %{contract: _} = use -> called(use.calls)
-      call -> [call.method | called(Map.get(call, :calls, []))]
+      %{alternatives: calls} ->
+        called(calls)
+
+      %{prepare: _} ->
+        []
+
+      %{contract: _} = use ->
+        called(use.calls)
+
+      call ->
+        frames = Map.get(call, :frames, [])
+
+        Enum.flat_map(frames, &called(&1.before)) ++
+          [call.method | called(call.calls)] ++
+          Enum.flat_map(Enum.reverse(frames), &called(&1.after))
     end)
   end
 
@@ -655,11 +852,41 @@ defmodule SdmUml.Sequence do
 
       call ->
         to = class_of(call.method, by_id)
+        arrow = if Map.get(call, :async), do: "-)", else: arrow
         line = "  #{ids[from]}#{arrow}#{ids[to]}: #{label(Signature.label(call.method))}"
 
-        if call.recursion,
-          do: [line, "  Note right of #{ids[to]}: recursion"],
-          else: [line | messages(call.calls, to, ids, by_id)]
+        inner =
+          if call.recursion,
+            do: [line, "  Note right of #{ids[to]}: recursion"],
+            else: [line | messages(call.calls, to, ids, by_id)]
+
+        frame_lines(Map.get(call, :frames, []), ids[from], to, ids, by_id, inner)
+    end)
+  end
+
+  # Frames round lines, the first outermost: each a rect with a note over
+  # the caller (a participant id) and the callee, and the messages to the code that runs.
+  defp frame_lines(frames, from_id, to, ids, by_id, inner) do
+    over =
+      if from_id == ids[to], do: from_id, else: "#{from_id},#{ids[to]}"
+
+    frames
+    |> Enum.reverse()
+    |> Enum.reduce(inner, fn frame, inner ->
+      ["  rect rgba(127, 127, 127, 0.12)", "  Note over #{over}: #{label(frame.note)}"] ++
+        advice_messages(frame.before, from_id, ids, by_id) ++
+        inner ++ advice_messages(frame.after, from_id, ids, by_id) ++ ["  end"]
+    end)
+  end
+
+  defp advice_messages(calls, from_id, ids, by_id) do
+    Enum.flat_map(calls, fn call ->
+      to = class_of(call.method, by_id)
+      line = "  #{from_id}->>#{ids[to]}: #{label(Signature.label(call.method))}"
+
+      if call.recursion,
+        do: [line, "  Note right of #{ids[to]}: recursion"],
+        else: [line | messages(call.calls, to, ids, by_id)]
     end)
   end
 
@@ -735,12 +962,26 @@ defmodule SdmUml.Sequence do
 
   defp classes(tree, by_id) do
     Enum.flat_map(tree, fn
-      %{alternatives: calls} -> classes(calls, by_id)
-      %{prepare: _} -> []
-      %{contract: contract} = use -> [contract.id | classes(use.calls, by_id)]
-      call -> [class_of(call.method, by_id) | classes(call.calls, by_id)]
+      %{alternatives: calls} ->
+        classes(calls, by_id)
+
+      %{prepare: _} ->
+        []
+
+      %{contract: contract} = use ->
+        [contract.id | classes(use.calls, by_id)]
+
+      call ->
+        frames = Map.get(call, :frames, [])
+
+        Enum.flat_map(frames, &classes(&1.before, by_id)) ++
+          [class_of(call.method, by_id) | classes(call.calls, by_id)] ++
+          Enum.flat_map(Enum.reverse(frames), &classes(&1.after, by_id))
     end)
   end
+
+  defp frame_classes(frames, by_id),
+    do: Enum.flat_map(frames, &(classes(&1.before, by_id) ++ classes(&1.after, by_id)))
 
   defp lifelines(classes), do: Enum.uniq(classes)
 

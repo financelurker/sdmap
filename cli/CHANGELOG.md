@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the interactions they offer and the requests they send. The
   configuration's `dialects` member gives dialects options or excludes
   one.
+- `diagram sequence` frames the calls that cross-cutting behaviour
+  intercepts, in both views.
 - `sdm query aspects ELEMENT`: what intercepts a method, contract or
   class, from the outside in with stage, phase and pattern, and where code
   that intercepts runs. `sdm query chain` shows the code that intercepts a

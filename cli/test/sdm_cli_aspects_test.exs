@@ -105,4 +105,16 @@ defmodule SdmCliAspectsTest do
     assert Enum.map(result["places"], & &1["name"]) ==
              ["find(String)", "place(String, int)", "pay(String)"]
   end
+
+  test "sequence diagrams frame the calls that advice intercepts", %{config: config} do
+    for view <- [[], ["--view", "code"]] do
+      args = ["diagram", "sequence", "GET /orders/{id}"] ++ view ++ ["--config", config]
+      assert {0, out, _} = run(args)
+      lines = out |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+      assert "rect rgba(127, 127, 127, 0.12)" in lines
+      assert Enum.any?(lines, &String.starts_with?(&1, "Note over p0"))
+      assert Enum.any?(lines, &(&1 =~ "AuditAspect.failed after_throwing"))
+      assert List.last(lines) == "end"
+    end
+  end
 end

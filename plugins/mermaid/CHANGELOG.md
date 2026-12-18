@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Sequence diagrams frame the calls that cross-cutting behaviour
+  intercepts, from the outside in by stage, with advice code as messages
+  inside its frame.
+
 ### Changed
 
 - Edges of kind `:event` (events inside one artifact) are drawn as

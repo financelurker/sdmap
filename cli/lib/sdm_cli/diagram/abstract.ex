@@ -29,13 +29,19 @@ defmodule SdmCli.Diagram.Abstract do
   contract are notes over the bean, each named once: before the use they
   come before, the others at the end.
 
+  What intercepts a step (an `intercepts` step of the chain, see the
+  specification's "Cross-cutting behaviour") is a frame round it: a
+  `rect` with a note, as `SdmUml.Aspects` makes the frames, from the
+  outside in, holding the uses of the code that intercepts, before the
+  step for `before` and `around`, after it otherwise.
+
   Names are written as entity codes (`SdmUml.Mermaid.escape/1`). The
   result depends only on the steps, which are sorted.
   """
 
   alias SdmCore.Query.Flow
   alias SdmSdk.Element
-  alias SdmUml.Mermaid
+  alias SdmUml.{Aspects, Mermaid}
 
   @typedoc "A step of the abstract chain, as `SdmCore.Query.chain/4` gives it with `abstract`."
   @type step :: map()
@@ -47,8 +53,7 @@ defmodule SdmCli.Diagram.Abstract do
   """
   @spec mermaid(Element.t(), Element.t(), [step()], non_neg_integer()) :: String.t()
   def mermaid(start, shown, steps, total) do
-    # Steps that intercept are not drawn yet.
-    tree = steps |> tree(1) |> drop_intercepts()
+    tree = steps |> tree(1) |> attach()
     state = %{lifelines: [], ids: %{}}
     {caller, state} = lifeline(state, :caller, "Caller")
 
@@ -57,7 +62,7 @@ defmodule SdmCli.Diagram.Abstract do
         Enum.flat_map_reduce(tree, state, fn {offer, uses}, state ->
           {to, state} = shown_lifeline(state, offer.shown)
           {inner, state} = uses(uses, to, state, offer.calls)
-          {[message(caller, to, "->>", start.name) | inner], state}
+          framed(offer, caller, [message(caller, to, "->>", start.name) | inner], state)
         end)
       else
         {to, state} = shown_lifeline(state, shown)
@@ -91,8 +96,57 @@ defmodule SdmCli.Diagram.Abstract do
     |> Enum.map(fn [step | below] -> {step, tree(below, depth + 1)} end)
   end
 
-  defp drop_intercepts(nodes) do
-    for {step, below} <- nodes, step.link.type != "intercepts", do: {step, drop_intercepts(below)}
+  ## Frames of cross-cutting behaviour
+
+  # The steps that intercept become the frames of the step after them,
+  # with the uses below them.
+  defp attach(nodes) do
+    {acc, _pending} =
+      Enum.reduce(nodes, {[], []}, fn
+        {%{link: %{type: "intercepts"}} = step, below}, {acc, pending} ->
+          {acc, [{step, attach(below)} | pending]}
+
+        {step, below}, {acc, pending} ->
+          step = Map.put(step, :frames, frames(Enum.reverse(pending)))
+          {[{step, attach(below)} | acc], []}
+      end)
+
+    Enum.reverse(acc)
+  end
+
+  defp frames([]), do: []
+
+  defp frames(intercepting) do
+    below = Map.new(intercepting, fn {step, below} -> {step.link, below} end)
+
+    intercepting
+    |> Enum.map(fn {%{element: code, link: link} = step, _} ->
+      class = Map.get(step, :shown)
+      by_id = if class, do: %{code.id => code, code.parent => class}, else: %{code.id => code}
+      Aspects.entry(link, by_id)
+    end)
+    |> Aspects.frames()
+    |> Enum.map(fn %{json: [name, _, detail], entries: entries} ->
+      {before, later} = Enum.split_with(entries, &Aspects.before?(&1.link))
+      uses = fn entries -> Enum.flat_map(entries, &below[&1.link]) end
+      %{note: name <> " " <> detail, before: uses.(before), after: uses.(later)}
+    end)
+  end
+
+  # Lines inside the frames of a step, the first outermost.
+  defp framed(step, from, lines, state) do
+    step
+    |> Map.get(:frames, [])
+    |> Enum.reverse()
+    |> Enum.reduce({lines, state}, fn frame, {lines, state} ->
+      {before, state} = uses(frame.before, from, state)
+      {later, state} = uses(frame.after, from, state)
+
+      {[
+         "  rect rgba(127, 127, 127, 0.12)",
+         "  Note over #{from}: #{label(frame.note)}"
+       ] ++ List.flatten([before, lines, later]) ++ ["  end"], state}
+    end)
   end
 
   ## Uses of a bean
@@ -112,7 +166,8 @@ defmodule SdmCli.Diagram.Abstract do
         # the profiles) are drawn once.
         {lines, state} =
           Enum.map_reduce(group, state, fn {use, below}, state ->
-            use_lines(use, below, from, state)
+            {lines, state} = use_lines(use, below, from, state)
+            framed(use, from, List.flatten(lines), state)
           end)
 
         lines = lines |> Enum.dedup() |> List.flatten()
@@ -198,8 +253,12 @@ defmodule SdmCli.Diagram.Abstract do
       {to, state} = shown_lifeline(state, offer.shown)
       {inner, state} = uses(uses, to, state, offer.calls)
 
-      {[message(from, to, "->>", use.element.name)] ++
-         inner ++ [message(to, from, "-->>", "")], state}
+      framed(
+        offer,
+        from,
+        [message(from, to, "->>", use.element.name)] ++ inner ++ [message(to, from, "-->>", "")],
+        state
+      )
     end)
   end
 
@@ -210,7 +269,13 @@ defmodule SdmCli.Diagram.Abstract do
       Enum.flat_map_reduce(listeners, state, fn {listener, uses}, state ->
         {to, state} = shown_lifeline(state, listener.shown)
         {inner, state} = uses(uses, to, state, listener.calls)
-        {[message(channel, to, listen_arrow(listener), "message") | inner], state}
+
+        framed(
+          listener,
+          channel,
+          [message(channel, to, listen_arrow(listener), "message") | inner],
+          state
+        )
       end)
 
     none =

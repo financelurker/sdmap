@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Aspects`: the frames of cross-cutting behaviour, shared by the
+  web map and Mermaid sequence diagrams, sorted by stage and with the
+  methods of one interceptor class merged into one frame.
+- Sequence diagrams (`SdmUml.Sequence.mermaid/8`, `aspects/2`) frame the
+  calls that `intercepts` links reach, with advice methods as messages.
 - Data model chains (`SdmUml.DataModel`, `chains`): the members that
   stand for the same data, a column, the field that maps to it and the
   properties derived from that field; a computed property is in the chain

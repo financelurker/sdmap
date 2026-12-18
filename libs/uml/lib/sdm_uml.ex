@@ -74,13 +74,24 @@ defmodule SdmUml do
     crossings = SdmUml.Sequence.crossings(elements, links)
     dispatches = SdmUml.Sequence.dispatches(elements, links)
     builders = SdmUml.Prepare.builders(elements)
+    aspects = SdmUml.Sequence.aspects(elements, links)
 
     for entry <- SdmUml.Sequence.entry_points(elements, links) do
       %{
         node: "sequence/" <> entry.element.id <> "/" <> entry.method.id,
         path: ["Sequences", entry.element.name],
         type: :sequence_diagram,
-        text: SdmUml.Sequence.mermaid(entry, depth, by_id, calls, crossings, dispatches, builders)
+        text:
+          SdmUml.Sequence.mermaid(
+            entry,
+            depth,
+            by_id,
+            calls,
+            crossings,
+            dispatches,
+            builders,
+            aspects
+          )
       }
     end
   end

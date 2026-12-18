@@ -15,15 +15,12 @@ defmodule SdmWebmap.Activity.Aspects do
   and, for the activity of a method, the links to the contracts
   that it offers (`exposes`, `listens`, `handles`) with `side: "in"`.
 
-  Each frame is `[label, kind, detail]`: the label names the code that
-  runs (`«concern» name` for an interceptor that a framework provides),
-  `kind` is `"framework"` for such an interceptor and `"code"` otherwise,
-  and `detail` its phase and the settings of the link, as text. Frames
-  are sorted from outside in: by `order` (links without one last), then
-  by the id of the code that runs.
+  Each frame is `[label, kind, detail]`, from the outside in, as
+  `SdmUml.Aspects` makes it, the same as in Mermaid sequence diagrams.
   """
 
   alias SdmSdk.Aspect.Index
+  alias SdmUml.Aspects
 
   @typedoc "What intercepts methods and contracts, by element id."
   @type t :: %{
@@ -32,8 +29,8 @@ defmodule SdmWebmap.Activity.Aspects do
           offered: %{String.t() => [String.t()]}
         }
 
-  @typedoc "One frame, with what sorts it and how it is attached."
-  @type entry :: {{integer(), String.t()}, String.t() | nil, list()}
+  @typedoc "One frame, as `SdmUml.Aspects` describes a link."
+  @type entry :: Aspects.entry()
 
   @offering ~w(exposes listens handles)
   @contracts ~w(operation channel dataset trigger)
@@ -82,50 +79,7 @@ defmodule SdmWebmap.Activity.Aspects do
     %{methods: methods, contracts: contracts, offered: offered}
   end
 
-  defp entry(%SdmSdk.Link{from: from, attributes: a}, by_id) do
-    code = by_id[from]
-    framework? = match?(%{type: "component", key: "aspect " <> _}, code)
-
-    label =
-      case code do
-        %{type: "method"} = m -> method_label(m, by_id)
-        %{attributes: %{"aspect" => %{"concerns" => [c | _]}}} when framework? -> "«#{c}»"
-        %{name: name} -> name
-        nil -> "?"
-      end
-
-    detail = [a["phase"] || "around" | settings(a)] |> Enum.join(" · ")
-
-    {{a["order"] || 1_000_000_000, from}, a["mechanism"],
-     [label, (framework? && "framework") || "code", detail]}
-  end
-
-  defp method_label(%{name: name, parent: parent}, by_id) do
-    method = name |> String.split("(") |> hd()
-
-    case by_id[parent] do
-      %{name: class} -> class <> "." <> method
-      _ -> method
-    end
-  end
-
-  # The settings of a link: its pattern, and the values of the attributes
-  # named after a framework or concern, in the order of their names.
-  @known ~w(phase mechanism binding side event order global heuristic pattern scope)
-  defp settings(a) do
-    pattern = if a["pattern"], do: [a["pattern"]], else: []
-
-    named =
-      for {k, v} <- Enum.sort(a), k not in @known, is_map(v), {sk, sv} <- Enum.sort(v) do
-        if sv == true, do: sk, else: "#{sk} #{value(sv)}"
-      end
-
-    pattern ++ named
-  end
-
-  defp value(v) when is_binary(v), do: v
-  defp value(v) when is_list(v), do: Enum.map_join(v, ", ", &value/1)
-  defp value(v), do: inspect(v)
+  defp entry(link, by_id), do: Aspects.entry(link, by_id)
 
   @doc """
   The frames of a method's activity, outermost first: what intercepts the
@@ -142,23 +96,17 @@ defmodule SdmWebmap.Activity.Aspects do
 
   @doc """
   The frames around a call of `callee` from code of the class `caller`,
-  outermost first. A call from the same class does not pass a proxy, so
-  frames attached by `mechanism: "proxy"` are left out there.
+  outermost first. Only what the call passes is there
+  (`SdmSdk.Aspect.Index.passes?/3`): a call from the same class does not
+  pass a proxy.
   """
   @spec call(t(), String.t(), String.t() | nil, String.t() | nil) :: [list()]
   def call(index, callee, callee_class, caller_class) do
-    same? = callee_class != nil and callee_class == caller_class
-
     index.methods
     |> Map.get(callee, [])
-    |> Enum.reject(fn {_, mechanism, _} -> same? and mechanism == "proxy" end)
+    |> Enum.filter(&Index.passes?(&1.link, caller_class, callee_class))
     |> frames()
   end
 
-  defp frames(entries) do
-    entries
-    |> Enum.uniq_by(fn {{_, from}, _, json} -> {from, json} end)
-    |> Enum.sort()
-    |> Enum.map(fn {_, _, json} -> json end)
-  end
+  defp frames(entries), do: entries |> Aspects.frames() |> Enum.map(& &1.json)
 end

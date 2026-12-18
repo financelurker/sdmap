@@ -315,7 +315,9 @@ message channel, a scheduled job) or the key or id of a method. `--depth`
 (1 to 20, default 1) is how many levels of calls it shows. A request or a
 published message goes to the contract and on to the methods of the map
 that serve it or listen on it (asynchronous for messages), also in another
-source of the map. An unknown entry lists the entry points there are. The
+source of the map. Cross-cutting behaviour (filters, interceptors,
+transactions, aspects) is a frame round the calls it intercepts, from the
+outside in. An unknown entry lists the entry points there are. The
 same snapshot, configuration, entry and options give the same text.
 
 `--view NAME` picks the view, as for `query`; without it, the first view.

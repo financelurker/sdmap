@@ -145,4 +145,50 @@ defmodule SdmWebmap.Activity.AspectsTest do
     assert Aspects.own(Aspects.index(Enum.reverse(links), c.by_id), c.run.id) ==
              Aspects.own(index, c.run.id)
   end
+
+  test "frames go from the outside in by stage before order", c do
+    interceptor = c.by_id[c.filter.parent]
+
+    pre =
+      Element.new("method", "app", "com.shop.Filter#preHandle()Z",
+        name: "preHandle()",
+        parent: interceptor.id
+      )
+
+    done =
+      Element.new("method", "app", "com.shop.Filter#afterCompletion()V",
+        name: "afterCompletion()",
+        parent: interceptor.id
+      )
+
+    by_id = Map.merge(c.by_id, %{pre.id => pre, done.id => done})
+
+    pipeline = fn from, phase, stage, order ->
+      Aspect.intercepts(from, c.operation.id,
+        side: "in",
+        phase: phase,
+        mechanism: "pipeline",
+        binding: "global",
+        stage: stage,
+        order: order
+      )
+    end
+
+    links = [
+      c.exposes,
+      Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy", order: 0),
+      pipeline.(pre.id, "before", "dispatch", 1),
+      pipeline.(done.id, "after", "dispatch", 1),
+      pipeline.(c.filter.id, "around", "transport", 100)
+    ]
+
+    expected = [
+      ["Filter.doFilter", "code", "around"],
+      ["Filter", "code", "preHandle before · afterCompletion after"],
+      ["«transaction»", "framework", "around"]
+    ]
+
+    assert Aspects.own(Aspects.index(links, by_id), c.run.id) == expected
+    assert Aspects.own(Aspects.index(Enum.reverse(links), by_id), c.run.id) == expected
+  end
 end
