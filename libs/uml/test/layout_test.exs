@@ -2185,10 +2185,14 @@ defmodule SdmUml.LayoutTest do
 
   ## Random diagrams
 
+  # The generation size stays at most 30: nested lists of trees with many
+  # edges and long names grow with it, and in the late runs of a property
+  # one tree could take more memory and time than the run allows.
   defp roots do
     tree(3)
     |> StreamData.list_of(min_length: 1, max_length: 3)
     |> StreamData.map(&number_ids(&1, "r"))
+    |> StreamData.scale(&min(&1, 30))
   end
 
   defp tree(0), do: leaf()
