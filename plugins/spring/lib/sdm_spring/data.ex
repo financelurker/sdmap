@@ -32,8 +32,12 @@ defmodule SdmSpring.Data do
       heuristic (`heuristic: true`).
 
   Tables and routines are matched by their address in the application's
-  namespace (`SdmSql.namespace/1`); an unqualified name matches the only
-  table of that name in any schema. Links go only to tables that exist in
+  namespace (`SdmSql.namespace/1`), the namespace of each application
+  that bundles the artifact if it is a module (`SdmSql.homes/2`); an
+  unqualified name matches the only table of that name in any schema.
+  An entity's tables are found through the `maps` links of its class,
+  wherever the class is (also in another artifact, such as a module of
+  entities). Links go only to tables that exist in
   the map; a routine that does not exist gets an `operation`.
   """
 
@@ -63,41 +67,71 @@ defmodule SdmSpring.Data do
   @doc """
   Finds the database access of the artifact's `classes`. `tables` are the
   datasets the `spring` analyzer creates itself, `links` the links of the
-  map so far (for `maps`), and `read` returns a class's bytes.
+  map so far (for `maps`), `read` returns a class's bytes, and `elements`
+  are the elements of the map so far.
+
+  Tables and routines are those of the applications that bundle the
+  artifact (`SdmSql.homes/2`), else its own; with several, the access
+  goes to the tables of each.
   """
-  @spec analyze(Java.t(), [Element.t()], [Element.t()], [Link.t()], (Element.t() ->
-                                                                       {:ok, binary()}
-                                                                       | {:error, term()})) ::
-          result()
-  def analyze(java, classes, tables, links, read) do
-    ns = SdmSql.namespace(java.artifact)
-    datasets = datasets(java, tables, ns)
-    operations = operations(java, ns)
-    entity_tables = entity_tables(java, links)
-    repos = repositories(java, classes, entity_tables)
+  @spec analyze(
+          Java.t(),
+          [Element.t()],
+          [Element.t()],
+          [Link.t()],
+          (Element.t() -> {:ok, binary()} | {:error, term()}),
+          [Element.t()]
+        ) :: result()
+  def analyze(java, classes, tables, links, read, elements) do
+    class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
+    known = elements ++ tables
 
-    ctx = %{
-      java: java,
-      ns: ns,
-      datasets: datasets,
-      operations: operations,
-      entities: entity_tables
+    results =
+      for {home, ns} <- SdmSql.homes(java.artifact, elements) do
+        datasets = datasets(known, ns)
+        entity_tables = entity_tables(class_by_id, links, MapSet.new(Map.values(datasets)))
+
+        ctx = %{
+          java: java,
+          home: home,
+          ns: ns,
+          datasets: datasets,
+          operations: operations(known, ns),
+          entities: entity_tables
+        }
+
+        analyze_home(ctx, classes, read)
+      end
+
+    repos = repositories(java, classes, %{})
+    projections = SdmSpring.Projections.links(java.classes, &Java.methods(java, &1), repos)
+
+    %{
+      elements:
+        results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id),
+      links:
+        (Enum.flat_map(results, & &1.links) ++ projections)
+        |> Enum.uniq_by(&Link.sort_key/1)
+        |> Enum.sort_by(&Link.sort_key/1)
     }
+  end
 
+  defp analyze_home(ctx, classes, read) do
+    repos = repositories(ctx.java, classes, ctx.entities)
     repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
     code_access = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
     access = repo_access ++ code_access
 
     new_operations =
       for {:requests, _method, routine, kind} <- access,
-          not Map.has_key?(operations, routine),
-          do: operation(java, ns, routine, kind)
+          not Map.has_key?(ctx.operations, routine),
+          do: operation(ctx, routine, kind)
 
     new_operations = new_operations |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)
 
     op_ids =
       Map.merge(
-        operations,
+        ctx.operations,
         Map.new(new_operations, &{&1.attributes["contract"]["address"], &1.id})
       )
 
@@ -109,20 +143,20 @@ defmodule SdmSpring.Data do
         end
       end
 
-    links = links ++ SdmSpring.Projections.links(java.classes, &Java.methods(java, &1), repos)
-
-    %{
-      elements: new_operations,
-      links: links |> Enum.uniq_by(&Link.sort_key/1) |> Enum.sort_by(&Link.sort_key/1)
-    }
+    %{elements: new_operations, links: links}
   end
 
   ## The map so far
 
-  # Tables by address: those of the map and those the analyzer creates.
-  defp datasets(java, tables, ns) do
-    for e <- Map.values(java.by_id) ++ tables,
-        e.type == "dataset",
+  # Tables by address in the namespace: those of the map and those the
+  # analyzer creates.
+  defp datasets(known, ns), do: contracts(known, "dataset", ns)
+
+  defp operations(known, ns), do: contracts(known, "operation", ns)
+
+  defp contracts(known, type, ns) do
+    for e <- known,
+        e.type == type,
         %{"technology" => "sql", "namespace" => ^ns, "address" => address} <- [
           e.attributes["contract"]
         ],
@@ -130,26 +164,21 @@ defmodule SdmSpring.Data do
         do: {address, e.id}
   end
 
-  defp operations(java, ns) do
-    for e <- Map.values(java.by_id),
-        e.type == "operation",
-        %{"technology" => "sql", "namespace" => ^ns, "address" => address} <- [
-          e.attributes["contract"]
-        ],
-        into: %{},
-        do: {address, e.id}
-  end
-
-  # Entity classes by class name and entity name, with their table.
-  defp entity_tables(java, links) do
-    maps = for l <- links, l.type == "maps", into: %{}, do: {l.from, l.to}
-
-    for {key, class} <- java.classes,
-        table = maps[class.id],
-        table != nil,
-        name <- Enum.uniq([key, entity_name(class)]),
-        into: %{},
-        do: {name, table}
+  # Entity classes by class name and entity name, with the tables of the
+  # namespace they map to (more than one for a `JOINED` subclass). The
+  # entities may be in other artifacts, such as a module of entities.
+  defp entity_tables(class_by_id, links, tables) do
+    for(
+      l <- links,
+      l.type == "maps",
+      MapSet.member?(tables, l.to),
+      class = class_by_id[l.from],
+      class != nil,
+      name <- Enum.uniq([class.key, entity_name(class)]),
+      do: {name, l.to}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {name, ids} -> {name, ids |> Enum.uniq() |> Enum.sort()} end)
   end
 
   defp entity_name(class) do
@@ -174,7 +203,7 @@ defmodule SdmSpring.Data do
         do: %{
           class: class,
           entity: entity,
-          table: entity_tables[entity],
+          tables: Map.get(entity_tables, entity, []),
           methods: Java.methods(java, class)
         }
   end
@@ -217,12 +246,11 @@ defmodule SdmSpring.Data do
     reads = resolve(ctx, uses.reads, native?)
     writes = resolve(ctx, uses.writes, native?)
 
-    # A query that names no known table uses the entity's table.
+    # A query that names no known table uses the entity's tables.
     {reads, writes} =
-      case {reads, writes, repo.table} do
-        {[], [], nil} -> {[], []}
-        {[], [], table} -> if modifying?, do: {[], [table]}, else: {[table], []}
-        found -> Tuple.delete_at(found, 2)
+      case {reads, writes} do
+        {[], []} -> if modifying?, do: {[], repo.tables}, else: {repo.tables, []}
+        found -> found
       end
 
     for(t <- reads, do: {"reads", method, t, %{}}) ++
@@ -236,16 +264,13 @@ defmodule SdmSpring.Data do
   defp resolve(ctx, paths, false),
     do:
       paths
-      |> Enum.map(&ctx.entities[Enum.join(&1, ".")])
-      |> Enum.reject(&is_nil/1)
+      |> Enum.flat_map(&Map.get(ctx.entities, Enum.join(&1, "."), []))
       |> Enum.uniq()
-
-  defp derived_access(%{table: nil}, _method), do: []
 
   defp derived_access(repo, method) do
     case kind(method_name(method)) do
       nil -> []
-      type -> [{type, method, repo.table, %{}}]
+      type -> for table <- repo.tables, do: {type, method, table, %{}}
     end
   end
 
@@ -283,12 +308,13 @@ defmodule SdmSpring.Data do
   defp inherited_calls(m, element, repos) do
     for {:call, {owner, name, _}} <- m.sequence,
         repo = repos[owner],
-        repo != nil and repo.table != nil,
+        repo != nil,
         not Enum.any?(repo.methods, &(method_name(&1) == name)),
         type = kind(name),
         type != nil,
+        table <- repo.tables,
         uniq: true,
-        do: {type, element, repo.table, %{}}
+        do: {type, element, table, %{}}
   end
 
   defp jdbc_calls(m, element) do
@@ -350,12 +376,13 @@ defmodule SdmSpring.Data do
   defp routine_address(name),
     do: name |> String.split(".") |> Enum.map(&String.trim(&1, "\"")) |> SdmSql.Schema.key()
 
-  defp operation(java, ns, address, kind) do
+  # A routine that is not in the map, in the application's namespace.
+  defp operation(%{home: home, ns: ns}, address, kind) do
     schema = address |> String.split(".") |> Enum.drop(-1)
 
-    Element.new("operation", java.artifact.source, Contract.key("sql", ns, address),
+    Element.new("operation", home.source, Contract.key("sql", ns, address),
       name: address,
-      parent: java.artifact.id,
+      parent: home.id,
       layers: ["database"],
       attributes: %{
         "contract" => Contract.attribute("call", "sql", ns, address),

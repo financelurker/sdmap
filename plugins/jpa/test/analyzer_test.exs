@@ -279,6 +279,34 @@ defmodule SdmJpa.AnalyzerTest do
     assert table(c, "stock_level").attributes["sql"]["primary_key"] == ["product_id", "warehouse"]
   end
 
+  test "tables of a module belong to the application that bundles it" do
+    boot =
+      Element.new("artifact", "boot", "artifact",
+        name: "boot",
+        attributes: %{"group" => "org.sdm", "artifact" => "boot-app", "version" => "1.0.0"}
+      )
+
+    library =
+      Element.new("library", "boot", "pkg:maven/org.sdm/shop-app@1.0.0",
+        name: "shop-app 1.0.0",
+        parent: boot.id,
+        attributes: %{"group" => "org.sdm", "artifact" => "shop-app", "version" => "1.0.0"}
+      )
+
+    base = input()
+    c = analyze(%{base | elements: [boot, library | base.elements]})
+
+    orders = Enum.find(c.elements, &(&1.name == "shop.orders"))
+    assert orders.source == "boot"
+    assert orders.parent == boot.id
+    assert orders.attributes["contract"]["namespace"] == "org.sdm:boot-app"
+
+    # Every table is the application's; no table stays in the module.
+    assert Enum.all?(c.elements, &(&1.source == "boot"))
+    targets = for l <- c.links, l.type == "maps", uniq: true, do: l.to
+    assert Enum.sort(targets) == c.elements |> Enum.map(& &1.id) |> Enum.sort()
+  end
+
   test "validates its options" do
     assert Analyzer.validate_options(%{"naming" => "snake"}) == :ok
     assert {:error, [{"/naming", _}]} = Analyzer.validate_options(%{"naming" => "camel"})

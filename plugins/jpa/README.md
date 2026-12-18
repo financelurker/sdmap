@@ -38,6 +38,13 @@ An `@Embedded` or `@EmbeddedId` field, or one whose type is an
 `@Embeddable`, stands for the embeddable's fields (`price.amount`), renamed
 by the field's `@AttributeOverride(s)`.
 
+The tables of a module, an artifact that other artifacts of the map bundle
+as a library (same Maven group, artifact and version, such as a JAR of
+entities in `BOOT-INF/lib` of a Spring Boot application), belong to the
+applications that bundle it: they are created below each application's
+artifact, in its namespace, and the module's entities map to them. A
+module that no artifact of the map bundles keeps its own tables.
+
 Table names come from `@Table(name, schema)`, else from the entity's name
 (`@Entity(name)`, else the simple class name). Both go through the physical
 naming strategy, chosen in this order:

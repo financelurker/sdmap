@@ -43,7 +43,9 @@ defmodule SdmJpa.Analyzer do
 
     * a `maps` link from the class to each table its objects are stored
       in (`dataset`, technology `sql`, in the namespace of the
-      application, `SdmSql.namespace/1`), with the attribute `fields`:
+      application, `SdmSql.namespace/1`; for a module that applications
+      of the map bundle, below each of them in its namespace,
+      `SdmSql.homes/2`), with the attribute `fields`:
       each mapped field (by path for embedded ones) and its column (for a
       to-one relation, its join column), sorted by field, with
       `declared_in` for inherited fields; in a hierarchy with a
@@ -117,21 +119,31 @@ defmodule SdmJpa.Analyzer do
     results =
       for artifact <- input.elements,
           artifact.type == "artifact",
-          do: analyze_artifact(artifact, input, by_id)
+          do: analyze_artifact(artifact, input)
+
+    # Tables of modules that several artifacts map end up in one dataset.
+    new_tables =
+      results
+      |> Enum.flat_map(& &1.tables)
+      |> Enum.group_by(fn {home, ns, address, _m} -> dataset_id(home, ns, address) end)
+      |> Enum.reject(fn {id, _} -> Map.has_key?(by_id, id) end)
+      |> Enum.sort()
+      |> Enum.map(fn {_id, [{home, ns, address, _} | _] = list} ->
+        dataset(home, ns, address, list |> Enum.map(&elem(&1, 3)) |> Enum.sort_by(& &1.class.key))
+      end)
 
     {:ok,
      %Contribution{
-       elements: Enum.flat_map(results, & &1.elements),
+       elements: new_tables,
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
        enrichments: Enum.flat_map(results, & &1.enrichments),
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
   end
 
-  defp analyze_artifact(artifact, input, by_id) do
-    {strategy, diagnostics} = strategy(artifact, input)
-    ns = SdmSql.namespace(artifact)
-
+  # The tables of an artifact's entities belong to the applications that
+  # bundle it (`SdmSql.homes/2`), else to the artifact itself.
+  defp analyze_artifact(artifact, input) do
     classes =
       for e <- input.elements,
           e.source == artifact.source,
@@ -140,7 +152,15 @@ defmodule SdmJpa.Analyzer do
           into: %{},
           do: {e.key, e}
 
-    entities = for {key, e} <- classes, entity?(e), into: %{}, do: {key, e}
+    case for({key, e} <- classes, entity?(e), into: %{}, do: {key, e}) do
+      entities when entities == %{} -> %{tables: [], links: [], enrichments: [], diagnostics: []}
+      entities -> analyze_entities(artifact, input, classes, entities)
+    end
+  end
+
+  defp analyze_entities(artifact, input, classes, entities) do
+    {strategy, diagnostics} = strategy(artifact, input)
+    homes = SdmSql.homes(artifact, input.elements)
     ctx = %{classes: classes, entities: entities, strategy: strategy}
 
     by_class =
@@ -148,31 +168,24 @@ defmodule SdmJpa.Analyzer do
       |> Enum.sort()
       |> Enum.map(fn {_key, class} -> {class, entity(class, ctx)} end)
 
-    mapped = Enum.flat_map(by_class, fn {_class, mappings} -> mappings end)
     addresses = for {class, [first | _]} <- by_class, into: %{}, do: {class.key, first.address}
 
-    tables =
-      mapped
-      |> Enum.group_by(& &1.address)
-      |> Enum.sort()
-      |> Enum.map(fn {address, list} -> {address, Enum.sort_by(list, & &1.class.key)} end)
-
-    new_tables =
-      for {address, list} <- tables,
-          id = Element.new("dataset", artifact.source, Contract.key("sql", ns, address)).id,
-          not Map.has_key?(by_id, id),
-          do: dataset(artifact, ns, {address, addresses}, list)
+    mapped =
+      for {_class, mappings} <- by_class,
+          m <- mappings,
+          do: %{m | references: for(t <- m.references, a = addresses[t.key], do: a)}
 
     %{
-      elements: new_tables,
+      tables: for(m <- mapped, {home, ns} <- homes, do: {home, ns, m.address, m}),
       links:
         for(
           m <- mapped,
+          {home, ns} <- homes,
           do:
             Link.new(
               "maps",
               m.class.id,
-              Element.new("dataset", artifact.source, Contract.key("sql", ns, m.address)).id,
+              dataset_id(home, ns, m.address),
               compact(%{"fields" => m.field_columns, "discriminator" => m.discriminator})
             )
         ),
@@ -192,6 +205,9 @@ defmodule SdmJpa.Analyzer do
       diagnostics: diagnostics
     }
   end
+
+  defp dataset_id(home, ns, address),
+    do: Element.new("dataset", home.source, Contract.key("sql", ns, address)).id
 
   defp table_of([m | _]), do: m.address
   defp table_of([]), do: nil
@@ -565,17 +581,16 @@ defmodule SdmJpa.Analyzer do
     end
   end
 
-  defp dataset(artifact, ns, {address, addresses}, [first | _] = list) do
+  defp dataset(home, ns, address, [first | _] = list) do
     references =
-      for(m <- list, target <- m.references, uniq: true, do: addresses[target.key])
-      |> Enum.reject(&(&1 in [nil, address]))
+      for(m <- list, a <- m.references, a != address, uniq: true, do: a)
       |> Enum.sort()
 
     primary_key = Enum.find_value(list, [], &if(&1.primary_key != [], do: &1.primary_key))
 
-    Element.new("dataset", artifact.source, Contract.key("sql", ns, address),
+    Element.new("dataset", home.source, Contract.key("sql", ns, address),
       name: if(first.schema, do: first.schema <> "." <> first.name, else: first.name),
-      parent: artifact.id,
+      parent: home.id,
       layers: ["database"],
       attributes: %{
         "contract" => Contract.attribute("data", "sql", ns, address),

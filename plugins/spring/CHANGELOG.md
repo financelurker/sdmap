@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring Data in modules: repositories find their entity's tables through
+  the `maps` links of entities in other artifacts, and a module bundled by
+  an application reads and writes the application's tables and routines
+  (`SdmSql.homes/2`). A `JOINED` subclass's repository reads and writes
+  each of its tables.
 - Projections (`SdmSpring.Projections`): an interface of the artifact
   that a repository method returns instead of its entity
   (`List<OrderSummary>`, `Optional<…>`, `Page<…>`, `Flux<…>` …) gets a

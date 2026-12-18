@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSql.homes/2`: the applications whose databases an artifact's tables
+  belong to: the applications that bundle it as a library (by Maven group,
+  artifact and version), else the artifact itself.
 - `SdmSql.tables/1`, moved from the `spring` plugin (`SdmSpring.Sql`).
 - `SdmSql.statements/1` reads the statements of a PostgreSQL migration:
   `CREATE TABLE`, `ALTER TABLE` (`ADD`, `DROP`, `RENAME COLUMN`,
