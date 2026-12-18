@@ -90,6 +90,32 @@ defmodule SdmSpring.TestHelper do
   @doc "What the jar analyzer finds in the web aspects app."
   def web_aspects_app_elements, do: golden_elements(@web_aspects_golden)
 
+  @security_app Path.expand("../../jar/test/fixtures/security-app/security-app.jar", __DIR__)
+  @security_golden Path.expand("../../jar/test/golden/security-app.jsonl", __DIR__)
+  @security5_app Path.expand("../../jar/test/fixtures/security5-app/security5-app.jar", __DIR__)
+  @security5_golden Path.expand("../../jar/test/golden/security5-app.jsonl", __DIR__)
+
+  @doc """
+  The security app: two filter chains of Spring Security 6 in the lambda
+  DSL and ignored paths, round four controllers, with the jar analyzer's
+  elements and `calls` links.
+  """
+  def security_app(elements \\ security_app_elements()),
+    do: %{input(File.read!(@security_app), elements) | links: golden_links(@security_golden)}
+
+  @doc "What the jar analyzer finds in the security app."
+  def security_app_elements, do: golden_elements(@security_golden)
+
+  @doc """
+  The Spring Security 5 app: URL rules in `configure(HttpSecurity)` of a
+  `WebSecurityConfigurerAdapter`, round two controllers.
+  """
+  def security5_app(elements \\ security5_app_elements()),
+    do: %{input(File.read!(@security5_app), elements) | links: golden_links(@security5_golden)}
+
+  @doc "What the jar analyzer finds in the Spring Security 5 app."
+  def security5_app_elements, do: golden_elements(@security5_golden)
+
   @contracts ~w(operation channel dataset trigger)
 
   @doc "How tests name an element: a contract by its name, any other element by its key."

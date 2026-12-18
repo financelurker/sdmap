@@ -768,12 +768,19 @@ defmodule SdmSpring.WebAspects do
     )
   end
 
-  defp reactive?(java) do
+  @doc """
+  Whether the artifact is a reactive web application: it bundles
+  `spring-webflux` but not `spring-webmvc`.
+  """
+  @spec reactive?(Java.t()) :: boolean()
+  def reactive?(java) do
     libraries = libraries(java)
     "spring-webflux" in libraries and "spring-webmvc" not in libraries
   end
 
-  defp libraries(java) do
+  @doc "The Maven artifact ids of the libraries that the artifact bundles."
+  @spec libraries(Java.t()) :: [String.t()]
+  def libraries(java) do
     for e <- Map.values(java.by_id),
         e.type == "library",
         artifact = e.attributes["artifact"] || file_artifact(e.attributes["path"]),
@@ -790,7 +797,12 @@ defmodule SdmSpring.WebAspects do
     end
   end
 
-  defp boot?(java, classes) do
+  @doc """
+  Whether the artifact is a Spring Boot application: in Boot's layout, or
+  with a `@SpringBootApplication` among its `classes`.
+  """
+  @spec boot?(Java.t(), [Element.t()]) :: boolean()
+  def boot?(java, classes) do
     java.artifact.attributes["layout"] == "spring-boot" or
       Enum.any?(classes, &("application" in Beans.stereotypes(java, &1)))
   end
@@ -818,9 +830,12 @@ defmodule SdmSpring.WebAspects do
     "abstract" not in access and "static" not in access
   end
 
-  # The names of a class, its super classes and interfaces, as far as the
-  # artifact knows them, and the names of the first types outside it.
-  defp supertypes(java, class) do
+  @doc """
+  The names of a class, its super classes and interfaces, as far as the
+  artifact knows them, and the names of the first types outside it.
+  """
+  @spec supertypes(Java.t(), Element.t()) :: [String.t()]
+  def supertypes(java, class) do
     for c <- Java.hierarchy(java, class),
         name <- [c.key, c.attributes["super"] | c.attributes["interfaces"] || []],
         is_binary(name),
