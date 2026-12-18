@@ -265,6 +265,17 @@ defmodule SdmSpecTest do
         assert [_ | _] = errors.(type, %{"lifecycle" => [%{order | "events" => ["save"]}]})
         assert [_ | _] = errors.(type, %{"lifecycle" => [%{order | "events" => []}]})
         assert [_ | _] = errors.(type, %{"lifecycle" => [%{"entity" => "x.Order"}]})
+
+        assert errors.(type, %{"entities" => ~w(x.Book x.Gadget)}) == []
+
+        assert [{"/links/0/attributes/entities", "must be sorted, each once"}] =
+                 errors.(type, %{"entities" => ~w(x.Gadget x.Book)})
+
+        assert [{"/links/0/attributes/entities", _}] =
+                 errors.(type, %{"entities" => ~w(x.Book x.Book)})
+
+        assert [_ | _] = errors.(type, %{"entities" => []})
+        assert [_ | _] = errors.(type, %{"entities" => [""]})
       end
     end
 

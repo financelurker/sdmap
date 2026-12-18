@@ -209,7 +209,9 @@ listeners, with the events they run at. Where code saves, removes or
 finds an entity through its life (a Spring Data repository, an
 `EntityManager`), `chain`, `impact` and `path` run those callbacks too,
 so that what a listener writes counts as an effect; a bulk update or
-JDBC runs none. Sequence diagrams and the activities and sequences of
+JDBC runs none. Hibernate Envers writes the audit table of the entity
+that changes (`orders_AUD`) and `REVINFO`; saving an Order does not
+reach the audit tables of other entities. Sequence diagrams and the activities and sequences of
 the web map frame such a call with "Callbacks · Order · persist,
 update": the callbacks before it, then those after it.
 

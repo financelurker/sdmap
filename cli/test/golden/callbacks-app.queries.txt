@@ -16,6 +16,8 @@ intercepts	class	org.sdm.cb.Order	Order	18ee69e493c4
 $ sdm query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
 writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	always	(ends the chain)
 writes	dataset	sql org.sdm:callbacks-app order_log	order_log	585ec9d9be79	(condition unknown)	(ends the chain)
+writes	dataset	sql org.sdm:callbacks-app revinfo	REVINFO	ca987fa8705c	(condition unknown)	(ends the chain)
+writes	dataset	sql org.sdm:callbacks-app orders_aud	orders_AUD	e9156ceff9c1	always	(ends the chain)
 
 $ sdm query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
 calls	method	org.sdm.cb.Order#<init>()V	Order()	5fead319588c
@@ -31,6 +33,8 @@ calls	method	org.sdm.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Objec
     calls	method	org.sdm.cb.Order#getStatus()Ljava/lang/String;	getStatus()	de8783eb2425
     writes	dataset	sql org.sdm:callbacks-app order_log	order_log	585ec9d9be79	(ends the chain)
   intercepts	component	aspect hibernate_envers audit	Hibernate Envers	2b4f1df61eab	(invocation, after_returning)
+    writes	dataset	sql org.sdm:callbacks-app revinfo	REVINFO	ca987fa8705c	(ends the chain)
+  writes	dataset	sql org.sdm:callbacks-app orders_aud	orders_AUD	e9156ceff9c1	(ends the chain)
 
 $ sdm query chain org.sdm.cb.OrderService#closeAll()I
 writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	always	(ends the chain)
@@ -42,7 +46,9 @@ upstream triggers
 downstream effects
   writes sql orders	via OrderRepository.save
   writes sql order_log	via OrderListener.created
-# 1 upstream trigger, 2 downstream effects; the way with its decisions: sdm query path FROM TO
+  writes sql revinfo	via Aspects.Hibernate Envers
+  writes sql orders_aud	via OrderRepository.save
+# 1 upstream trigger, 4 downstream effects; the way with its decisions: sdm query path FROM TO
 
 $ sdm query impact org.sdm.cb.OrderService#cancel(J)V
 upstream triggers
@@ -50,7 +56,9 @@ upstream triggers
 
 downstream effects
   writes sql orders	via OrderRepository.deleteById
-# 1 upstream trigger, 1 downstream effect; the way with its decisions: sdm query path FROM TO
+  writes sql revinfo	via Aspects.Hibernate Envers
+  writes sql orders_aud	via OrderRepository.deleteById
+# 1 upstream trigger, 3 downstream effects; the way with its decisions: sdm query path FROM TO
 
 $ sdm diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
 sequenceDiagram
@@ -58,11 +66,15 @@ sequenceDiagram
   participant p1 as OrderService
   participant p2 as orders #40;sql#41;
   participant p3 as order_log #40;sql#41;
+  participant p4 as revinfo #40;sql#41;
+  participant p5 as orders_aud #40;sql#41;
   p0->>p1: place#40;#41;: Order
   p1->>p2: write
   opt condition unknown
     p1->>p3: write
+    p1->>p4: write
   end
+  p1->>p5: write
 
 $ sdm diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
 sequenceDiagram

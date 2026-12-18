@@ -76,7 +76,7 @@ defmodule SdmJpa.Analyzer do
   @behaviour SdmSdk.Analyzer
 
   alias SdmJavaArchive.Zip
-  alias SdmJpa.{Callbacks, Naming}
+  alias SdmJpa.{Callbacks, Envers, Naming}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
   alias SdmSpringConfig.Values
@@ -144,10 +144,22 @@ defmodule SdmJpa.Analyzer do
         dataset(home, ns, address, list |> Enum.map(&elem(&1, 3)) |> Enum.sort_by(& &1.class.key))
       end)
 
+    # Audit tables that no other analyzer or entity brought.
+    taken = MapSet.new(Enum.map(new_tables, & &1.id))
+
+    audit_tables =
+      results
+      |> Enum.flat_map(& &1.audit_tables)
+      |> Enum.map(fn {home, ns, t} -> audit_dataset(home, ns, t) end)
+      |> Enum.reject(&(Map.has_key?(by_id, &1.id) or MapSet.member?(taken, &1.id)))
+      |> Enum.uniq_by(& &1.id)
+      |> Enum.sort_by(& &1.id)
+
     {:ok,
      %Contribution{
        elements:
          new_tables ++
+           audit_tables ++
            (results
             |> Enum.flat_map(& &1.elements)
             |> Enum.uniq_by(& &1.id)
@@ -171,7 +183,7 @@ defmodule SdmJpa.Analyzer do
 
     case for({key, e} <- classes, entity?(e), into: %{}, do: {key, e}) do
       entities when entities == %{} ->
-        %{tables: [], elements: [], links: [], enrichments: [], diagnostics: []}
+        %{tables: [], audit_tables: [], elements: [], links: [], enrichments: [], diagnostics: []}
 
       entities ->
         analyze_entities(artifact, input, classes, entities)
@@ -179,7 +191,8 @@ defmodule SdmJpa.Analyzer do
   end
 
   defp analyze_entities(artifact, input, classes, entities) do
-    {strategy, diagnostics} = strategy(artifact, input)
+    config = config(artifact, input.read)
+    {strategy, diagnostics} = strategy(artifact, input, config)
     homes = SdmSql.homes(artifact, input.elements)
     ctx = %{classes: classes, entities: entities, strategy: strategy}
 
@@ -203,27 +216,20 @@ defmodule SdmJpa.Analyzer do
 
     lineages = for {_key, e} <- Enum.sort(entities), not abstract?(e), do: {e, lineage(e, ctx)}
     callbacks = Callbacks.analyze(artifact, lineages, classes, input.elements)
+    audit = audit_tables(artifact, by_class, callbacks.links, config)
 
     %{
       tables: for(m <- mapped, {home, ns} <- homes, do: {home, ns, m.address, m}),
+      audit_tables: for(t <- audit, {home, ns} <- homes, do: {home, ns, t}),
       elements: callbacks.elements,
       links:
         callbacks.links ++
           for(
-            m <- mapped,
             {home, ns} <- homes,
-            do:
-              Link.new(
-                "maps",
-                m.class.id,
-                dataset_id(home, ns, m.address),
-                compact(%{
-                  "fields" => m.field_columns,
-                  "discriminator" => m.discriminator,
-                  "collection" => if(m.collection, do: true)
-                })
-              )
-          ),
+            l <- Envers.links(artifact, audit, &dataset_id(home, ns, &1)),
+            do: l
+          ) ++
+          maps_links(mapped, homes),
       enrichments:
         for {class, mappings} <- by_class do
           Enrichment.new(class.id,
@@ -240,6 +246,46 @@ defmodule SdmJpa.Analyzer do
         end,
       diagnostics: diagnostics ++ callbacks.diagnostics
     }
+  end
+
+  defp maps_links(mapped, homes) do
+    for m <- mapped, {home, ns} <- homes do
+      Link.new(
+        "maps",
+        m.class.id,
+        dataset_id(home, ns, m.address),
+        compact(%{
+          "fields" => m.field_columns,
+          "discriminator" => m.discriminator,
+          "collection" => if(m.collection, do: true)
+        })
+      )
+    end
+  end
+
+  # The tables Envers writes for the entities it audits: those with a
+  # callback link from its component.
+  defp audit_tables(artifact, by_class, links, config) do
+    envers = SdmSdk.Aspect.id(artifact, "hibernate_envers", "audit")
+
+    audited =
+      for %Link{type: "intercepts", from: ^envers, to: to} <- links, into: MapSet.new(), do: to
+
+    Envers.tables(by_class, audited, affix(config))
+  end
+
+  defp affix(config) do
+    {prefix_key, suffix_key} = Envers.keys()
+    {setting(config, prefix_key) || "", setting(config, suffix_key) || "_AUD"}
+  end
+
+  defp setting(nil, _key), do: nil
+
+  defp setting(config, key) do
+    case for(c <- Values.value(config, key), c.profile == "default", do: c) do
+      [c | _] when is_binary(c.value) -> c.value
+      _ -> nil
+    end
   end
 
   defp dataset_id(home, ns, address),
@@ -274,10 +320,10 @@ defmodule SdmJpa.Analyzer do
 
   ## Naming strategy
 
-  defp strategy(artifact, input) do
+  defp strategy(artifact, input, config) do
     loc = %{"source" => artifact.source, "item" => "artifact"}
 
-    case configured_strategy(artifact, input.read) do
+    case configured_strategy(config) do
       {:ok, strategy} ->
         {strategy, []}
 
@@ -313,19 +359,29 @@ defmodule SdmJpa.Analyzer do
 
   # The strategy in the application's configuration files, in the default
   # profile.
-  defp configured_strategy(artifact, read) do
+  # The application's configuration in the artifact, or nil.
+  defp config(artifact, read) do
     with prefix when is_binary(prefix) <- classpath_root(artifact),
          {:ok, bytes} <- read.(artifact.source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes),
-         config = Values.read(config_files(bytes, entries, prefix)),
-         [candidate | _] <-
-           for(c <- Values.value(config, @strategy_key), c.profile == "default", do: c) do
-      case Naming.from_class(candidate.value) do
-        {:ok, strategy} -> {:ok, strategy}
-        :error -> {:unknown, candidate.value, hd(candidate.sources).file}
-      end
+         {:ok, entries, _problems} <- Zip.entries(bytes) do
+      Values.read(config_files(bytes, entries, prefix))
     else
-      _ -> :none
+      _ -> nil
+    end
+  end
+
+  defp configured_strategy(nil), do: :none
+
+  defp configured_strategy(config) do
+    case for(c <- Values.value(config, @strategy_key), c.profile == "default", do: c) do
+      [candidate | _] ->
+        case Naming.from_class(candidate.value) do
+          {:ok, strategy} -> {:ok, strategy}
+          :error -> {:unknown, candidate.value, hd(candidate.sources).file}
+        end
+
+      _ ->
+        :none
     end
   end
 
@@ -886,6 +942,25 @@ defmodule SdmJpa.Analyzer do
             "references" => references
           }),
         "jpa" => %{"entities" => list |> Enum.map(& &1.class.key) |> Enum.uniq()}
+      }
+    )
+  end
+
+  defp audit_dataset(home, ns, t) do
+    Element.new("dataset", home.source, Contract.key("sql", ns, t.address),
+      name: if(t.schema, do: t.schema <> "." <> t.name, else: t.name),
+      parent: home.id,
+      layers: ["database"],
+      attributes: %{
+        "contract" => Contract.attribute("data", "sql", ns, t.address),
+        "sql" =>
+          compact(%{
+            "schema" => t.schema,
+            "columns" => t.columns,
+            "primary_key" => t.primary_key,
+            "references" => t.references
+          }),
+        "jpa" => %{"audits" => t.audits}
       }
     )
   end

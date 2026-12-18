@@ -488,6 +488,12 @@
             "properties": {
               "attributes": {
                 "properties": {
+                  "entities": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {"type": "string", "minLength": 1}
+                  },
                   "lifecycle": {
                     "type": "array",
                     "minItems": 1,

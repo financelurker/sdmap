@@ -6,9 +6,14 @@ package org.sdm.cb;
 import jakarta.persistence.Entity;
 import jakarta.persistence.ExcludeSuperclassListeners;
 import jakarta.persistence.Id;
+import org.hibernate.envers.Audited;
 
-/** A customer: inherits touch() from Stamped, but not Stamped's listeners. */
+/**
+ * A customer: inherits touch() from Stamped, but not Stamped's listeners;
+ * audited, so saving an order must not name its audit table.
+ */
 @Entity
+@Audited
 @ExcludeSuperclassListeners
 public class Customer extends Stamped {
     @Id

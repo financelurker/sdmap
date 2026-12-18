@@ -361,8 +361,16 @@ defmodule SdmCore.Query.Scan do
 
     element
     |> next(graph)
+    |> Aspects.unscoped()
     |> Aspects.around(element, access)
-    |> Aspects.lifecycle(access)
+    |> Aspects.lifecycle(access, &scoped(&1, graph))
+  end
+
+  # The steps of code along `reads` and `writes` links with `entities`.
+  defp scoped(id, graph) do
+    for l <- Map.get(graph.out, id, []),
+        Map.has_key?(l.attributes, "entities"),
+        do: {l, graph.by_id[l.to], false}
   end
 
   # How `SdmSdk.Aspect.Index.resolve/2` reads the graph.

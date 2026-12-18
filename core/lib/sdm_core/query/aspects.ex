@@ -74,19 +74,53 @@ defmodule SdmCore.Query.Aspects do
   The steps with the callbacks that run where a step reads or writes data
   with a `lifecycle` (rule 8): those before the access in front of its
   step, the others after it, each a step along its `intercepts` link to
-  the code that runs, as likely as the access itself.
+  the code that runs, as likely as the access itself. After each comes
+  what the code accesses for those entities alone (`scoped`, its steps
+  along `reads` and `writes` links with `entities`) where they include an
+  entity of the access.
   """
-  @spec lifecycle([step()], Resolver.access()) :: [step()]
-  def lifecycle(steps, access) do
+  @spec lifecycle([step()], Resolver.access(), (String.t() -> [step()])) :: [step()]
+  def lifecycle(steps, access, scoped \\ fn _ -> [] end) do
     Enum.flat_map(steps, fn {link, _target, possible} = step ->
       {before, later} = Resolver.lifecycle(access, link)
-      code(before, access, possible) ++ [step] ++ code(later, access, possible)
+      entities = entities(link)
+
+      code(before, access, possible, scoped, entities) ++
+        [step] ++ code(later, access, possible, scoped, entities)
     end)
   end
 
-  defp code(links, access, possible) do
-    for l <- links, code = access.element.(l.from), code != nil, do: {l, code, possible}
+  defp code(links, access, possible, scoped, entities) do
+    for l <- links,
+        code = access.element.(l.from),
+        code != nil,
+        step <- [{l, code, possible} | for_entities(scoped.(code.id), entities, possible)],
+        do: step
   end
+
+  defp for_entities(steps, entities, possible) do
+    for {l, target, _} <- steps,
+        target != nil,
+        Enum.any?(l.attributes["entities"] || [], &(&1 in entities)),
+        do: {l, target, possible}
+  end
+
+  defp entities(%Link{attributes: %{"lifecycle" => list}}) when is_list(list),
+    do: for(%{"entity" => e} <- list, do: e)
+
+  defp entities(_link), do: []
+
+  @doc """
+  The steps without those along `reads` and `writes` links with
+  `entities`: code that accesses data for some entities alone does so
+  only where it runs as their callback (rule 8, `lifecycle/3`).
+  """
+  @spec unscoped([step()]) :: [step()]
+  def unscoped(steps), do: Enum.reject(steps, &scoped?/1)
+
+  @doc "Whether a step is along a link with `entities`."
+  @spec scoped?(step()) :: boolean()
+  def scoped?({%Link{attributes: a}, _target, _possible}), do: Map.has_key?(a, "entities")
 
   defp side(links, side), do: Enum.filter(links, &(&1.attributes["side"] == side))
 

@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Hibernate Envers' tables: for each table of an audited entity an audit
+  table (`<table>_AUD`, or the prefix and suffix that
+  `spring.jpa.properties.org.hibernate.envers.audit_table_prefix` and
+  `…audit_table_suffix` set) and `REVINFO`, which the Envers component
+  `writes`: an audit table with `entities`, the entities it audits.
+
 - Lifecycle callbacks as cross-cutting behaviour (`SdmJpa.Callbacks`):
   callback methods of an entity and its super classes, the callback
   methods of its `@EntityListeners` (with `@ExcludeSuperclassListeners`),
