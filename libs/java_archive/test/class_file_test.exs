@@ -202,6 +202,7 @@ defmodule SdmJavaArchive.ClassFileTest do
     {:ok, c} = ClassFile.parse(synthetic_class([], [{"Signature", signature}]))
 
     assert c.signature == %{
+             type_parameters: ["T"],
              super: "com.x.Base<T>",
              interfaces: [
                "org.springframework.data.repository.CrudRepository<com.x.Owner, java.lang.Long>"
