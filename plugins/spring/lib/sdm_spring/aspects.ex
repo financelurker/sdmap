@@ -3,53 +3,74 @@
 
 defmodule SdmSpring.Aspects do
   @moduledoc """
-  Spring's declarative transactions as cross-cutting behaviour (see the
-  specification's "Cross-cutting behaviour"): an `intercepts` link from
-  the framework interceptor `aspect spring transaction` (a `component` in
-  the artifact's group `aspects`, see `SdmSdk.Aspect`) to each place where
-  a transaction runs round a method.
+  Spring's declarative cross-cutting behaviour (see the specification's
+  "Cross-cutting behaviour"): an `intercepts` link from a framework
+  interceptor `aspect spring <concern>` (a `component` in the artifact's
+  group `aspects`, see `SdmSdk.Aspect`) to each place where it runs round
+  a method of a bean. The concerns and their annotations:
 
-  A transaction runs round a method of a bean when transactions are on
-  and Spring's proxy reaches the method:
+  | Concern | Annotations | Switch | Settings |
+  |---|---|---|---|
+  | `transaction` | `@Transactional` (Spring, `jakarta.transaction`, `javax.transaction`) | `@EnableTransactionManagement`, or Spring Boot with `spring-tx` | `propagation`, `isolation`, `read_only`, `timeout`, `rollback_for`, `no_rollback_for`, `manager` |
+  | `async` | `@Async` | `@EnableAsync` | `executor` |
+  | `caching` | `@Cacheable`, `@CachePut`, `@CacheEvict`, `@Caching`, `@CacheConfig`; JSR-107 `@CacheResult`, `@CachePut`, `@CacheRemove`, `@CacheRemoveAll` | `@EnableCaching` | `operation`, `cache`, `key`, `condition`, `unless`, `all_entries` |
+  | `retry` | Spring Retry's `@Retryable` and `@Recover`; Spring 7's `@Retryable` | `@EnableRetry`; `@EnableResilientMethods` | `max_attempts`, `max_retries`, `retry_for`, `no_retry_for`, `recover` |
+  | `rate_limit` | Spring 7's `@ConcurrencyLimit` | `@EnableResilientMethods` | `limit` |
+  | `security` | `@PreAuthorize`, `@PostAuthorize`, `@PreFilter`, `@PostFilter`; `@Secured`; `@RolesAllowed`, `@PermitAll`, `@DenyAll` (`jakarta`, `javax`) | `@EnableMethodSecurity` (`prePostEnabled`, `securedEnabled`, `jsr250Enabled`), or `@EnableGlobalMethodSecurity` | `pre_authorize`, `post_authorize`, `pre_filter`, `post_filter`, `secured`, `roles_allowed`, `permit_all`, `deny_all` |
+  | `validation` | `@Validated` on the class, with constraints on a method's parameters or return value | Spring Boot with Hibernate Validator, or a `@Bean` of `MethodValidationPostProcessor` | `groups`, `parameters`, `return_value` |
 
-    * **On**: a class of the artifact is annotated with
-      `@EnableTransactionManagement` (directly or through a composed
-      annotation), or the artifact is a Spring Boot application that
-      bundles `spring-tx`, whose auto-configuration switches them on,
-      unless `@SpringBootApplication` or `@EnableAutoConfiguration`
-      excludes `TransactionAutoConfiguration`, or
-      `spring.autoconfigure.exclude` names it in every profile. A link
-      gets `heuristic: true` if the switch is on a class with `@Profile`
-      or a `@Conditional…` annotation. Annotations without the switch get
-      the warning `aspect_not_enabled`, one per class.
-    * **Proxy**: a class proxy (`proxyTargetClass = true`, or a Spring
-      Boot application unless `spring.aop.proxy-target-class` is `false`
-      in every profile) reaches the public methods, and from Spring 6 (by
-      the version of a bundled Spring library) every method that is
-      neither private nor static; never a final method, and nothing of a
-      final class. A JDK proxy (otherwise) reaches the methods that an
-      interface of the class declares. With `mode = ASPECTJ` the code is
-      woven (`mechanism: weaving`): every public method, and an annotated
-      method of any visibility, but no static one.
+  An interceptor runs round a method of a bean when it is switched on and
+  its proxy reaches the method:
+
+    * **On**: a class of the artifact has the switch annotation (directly
+      or through a composed annotation, with the attribute named in the
+      table, if any, set or on by default). Only transactions and method
+      validation are switched on by Spring Boot alone, as its
+      auto-configuration does, unless `@SpringBootApplication` or
+      `@EnableAutoConfiguration` excludes the auto-configuration, or
+      `spring.autoconfigure.exclude` names it in every profile. A link gets
+      `heuristic: true` if the switch is on a class with `@Profile` or a
+      `@Conditional…` annotation. Annotations whose switch is off get the
+      warning `aspect_not_enabled`, one per class and annotation.
+    * **Proxy**: a class proxy reaches the public methods, and from
+      Spring 6 (by the version of a bundled Spring library) every method
+      that is neither private nor static; never a final method, and
+      nothing of a final class. A JDK proxy reaches the methods that an
+      interface of the class declares; Spring makes a class proxy for a
+      class without an interface. Transactions, caching, Spring Retry and
+      method security share Spring's auto-proxy creator: they make class
+      proxies if any of their switches sets `proxyTargetClass`, or in a
+      Spring Boot application unless `spring.aop.proxy-target-class` is
+      `false` in every profile. `@Async` and Spring 7's resilience follow
+      their own switch's `proxyTargetClass` only, method validation the
+      Spring Boot property. With `mode = ASPECTJ` the code is woven
+      (`mechanism: weaving`): every public method, and an annotated method
+      of any visibility, but no static one.
     * **Beans**: the classes with a Spring stereotype, the classes that
       Spring XML declares as beans, and the classes of the artifact that a
       `@Bean` method returns. Annotations on other classes are ignored:
       no proxy wraps them.
 
-  Where the annotation stands, nearest first, as Spring looks it up: the
+  Where an annotation stands, nearest first, as Spring looks it up: the
   method, the class or one of its super classes, the method as an
-  interface or super class declares it, an interface. It may be Spring's
-  `@Transactional`, `jakarta.transaction.Transactional` or
-  `javax.transaction.Transactional`, directly or as a meta-annotation of
-  an annotation of the artifact (such as `@ReadOnlyTx`).
+  interface or super class declares it, an interface. Each kind of
+  annotation is looked up on its own (so a method's `@PreAuthorize` and
+  its class's `@Secured` both hold), and may be a meta-annotation of an
+  annotation of the artifact (such as `@ReadOnlyTx`). `@Validated` counts
+  on the class, its super classes and interfaces only, as Spring's
+  pointcut does, and only for methods with a constraint (a
+  `jakarta.validation` or `javax.validation` constraint, `@Valid`, or an
+  annotation of the artifact marked `@Constraint`) on a parameter
+  (`parameters: true`) or on the method (`return_value: true`); not on a
+  `@ConfigurationProperties` class, whose `@Validated` is for binding, as
+  Spring Boot excludes it.
 
-  If every method that the proxy reaches is transactional through the
-  class's own annotation, with the same settings, the link goes to the
-  class (the coarsest place that holds for all of them); otherwise one
-  link goes to each transactional method. The link's settings are the
-  attribute `transaction`: `propagation`, `isolation` (lower case),
-  `read_only`, `timeout`, `rollback_for`, `no_rollback_for` (class names,
-  sorted) and `manager`, as far as the annotation sets them.
+  If every method that the proxy reaches has the same settings of a
+  concern, and the class itself is annotated, the link goes to the class
+  (the coarsest place that holds for all of them); otherwise one link goes
+  to each method. A link's settings are the attribute named after its
+  concern, as far as the annotations set them; lists are sorted. Rules
+  and expressions (SpEL) stay text and are never evaluated.
 
   A Spring Data repository of JPA is transactional without annotation:
   Spring's implementation (`SimpleJpaRepository`) runs its methods in
@@ -61,9 +82,11 @@ defmodule SdmSpring.Aspects do
   annotation, on the method or on the repository (or an interface it
   extends), which also overrides the default of an inherited method.
 
-  The interceptor runs `around` (`binding: annotation`); its `order`
-  comes from `@EnableTransactionManagement(order = …)` and is left out
-  otherwise.
+  Security runs `before` the method, `after_returning` with only
+  `@PostAuthorize` or `@PostFilter`, `around` with both; validation runs
+  `before`, or `around` with a constrained return value; all other
+  concerns run `around` (`binding: annotation`). The `order` comes from
+  the switch's `order` attribute and is left out otherwise.
   """
 
   alias SdmSdk.{Aspect, Diagnostic, Element, Link}
@@ -74,7 +97,33 @@ defmodule SdmSpring.Aspects do
   @jakarta_tx "jakarta.transaction.Transactional"
   @javax_tx "javax.transaction.Transactional"
   @enable_tx "org.springframework.transaction.annotation.EnableTransactionManagement"
-  @auto_config "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration"
+  @tx_auto_config "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration"
+
+  @async "org.springframework.scheduling.annotation.Async"
+  @enable_async "org.springframework.scheduling.annotation.EnableAsync"
+
+  @cache "org.springframework.cache.annotation."
+  @jcache "javax.cache.annotation."
+  @enable_caching "org.springframework.cache.annotation.EnableCaching"
+
+  @retryable "org.springframework.retry.annotation.Retryable"
+  @recover "org.springframework.retry.annotation.Recover"
+  @enable_retry "org.springframework.retry.annotation.EnableRetry"
+  @resilience "org.springframework.resilience.annotation."
+
+  @prepost "org.springframework.security.access.prepost."
+  @secured "org.springframework.security.access.annotation.Secured"
+  @jsr250 ["jakarta.annotation.security.", "javax.annotation.security."]
+  @method_security "org.springframework.security.config.annotation.method.configuration."
+
+  @validated "org.springframework.validation.annotation.Validated"
+  @method_validation "org.springframework.validation.beanvalidation.MethodValidationPostProcessor"
+  @validation_auto_config "org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration"
+  @configuration_properties "org.springframework.boot.context.properties.ConfigurationProperties"
+  @constraint_prefixes ["jakarta.validation.constraints.", "javax.validation.constraints."]
+  @constraints ["jakarta.validation.Constraint", "javax.validation.Constraint"]
+  @valid ["jakarta.validation.Valid", "javax.validation.Valid"]
+
   @excluding [
     "org.springframework.boot.autoconfigure.SpringBootApplication",
     "org.springframework.boot.autoconfigure.EnableAutoConfiguration"
@@ -85,10 +134,31 @@ defmodule SdmSpring.Aspects do
     "org.springframework.boot.autoconfigure.condition.Conditional"
   ]
 
+  # Interfaces that do not make Spring use a JDK proxy.
+  @callbacks ~w(org.springframework.beans.factory.InitializingBean
+                org.springframework.beans.factory.DisposableBean
+                java.io.Closeable java.lang.AutoCloseable)
+
   # The methods of SimpleJpaRepository that write, in transactions that
   # are not read-only; all its other methods are read-only.
   @writing ~w(save saveAll saveAndFlush saveAllAndFlush delete deleteById deleteAll
               deleteAllById deleteAllInBatch deleteInBatch deleteAllByIdInBatch flush)
+
+  @hints %{
+    transaction:
+      "transactions are not switched on (@EnableTransactionManagement, or Spring Boot with spring-tx)",
+    async: "asynchronous execution is not switched on (@EnableAsync)",
+    caching: "caching is not switched on (@EnableCaching)",
+    retry: "Spring Retry is not switched on (@EnableRetry)",
+    resilience: "resilient methods are not switched on (@EnableResilientMethods)",
+    pre_post: "pre/post annotations are not switched on (@EnableMethodSecurity)",
+    secured: "@Secured is not switched on (@EnableMethodSecurity(securedEnabled = true))",
+    jsr250:
+      "JSR-250 annotations are not switched on (@EnableMethodSecurity(jsr250Enabled = true))",
+    validation:
+      "method validation is not switched on (Spring Boot with a Bean Validation provider, " <>
+        "or a MethodValidationPostProcessor bean)"
+  }
 
   @typedoc "What the analysis adds to the map."
   @type result :: %{
@@ -97,97 +167,258 @@ defmodule SdmSpring.Aspects do
           diagnostics: [Diagnostic.t()]
         }
 
+  # How a switch reaches methods, or nil if it is off.
+  @typep setup :: %{
+           proxy: :class | :jdk | :woven,
+           order: integer() | nil,
+           heuristic: boolean(),
+           version: non_neg_integer() | nil
+         }
+
   @doc """
-  The interceptor, links and warnings of the declarative transactions of
-  the artifact's `classes`, with `values` the configuration of the
-  application (for `spring.aop.proxy-target-class` and
+  The interceptors, links and warnings of the declarative cross-cutting
+  behaviour of the artifact's `classes`, with `values` the configuration
+  of the application (for `spring.aop.proxy-target-class` and
   `spring.autoconfigure.exclude`).
   """
   @spec analyze(Java.t(), [Element.t()], ConfigValues.t()) :: result()
   def analyze(java, classes, values) do
     beans = bean_classes(java, classes)
-    declared = Enum.filter(beans, &annotated?(java, &1))
+    setups = setups(java, classes, values)
+
+    found =
+      Enum.flat_map(concerns(), fn concern ->
+        concern_links(java, beans, concern, setups)
+      end)
+
     repositories = Enum.filter(classes, &Data.jpa_repository?(java, &1))
 
-    case setup(java, classes, values) do
-      _ when declared == [] and repositories == [] ->
-        empty()
+    repository_links =
+      case setups.transaction do
+        nil -> []
+        setup -> Enum.flat_map(repositories, &repository_links(java, &1, setup))
+      end
 
-      nil ->
-        %{empty() | diagnostics: Enum.map(declared, &not_enabled(java, &1))}
+    diagnostics =
+      for {concern, rule} <- rules(),
+          setups[rule.switch] == nil,
+          class <- beans,
+          annotated?(java, class, rule),
+          uniq: true,
+          do: not_enabled(java, class, concern, rule)
 
-      setup ->
-        links =
-          Enum.flat_map(declared, &class_links(java, &1, setup)) ++
-            Enum.flat_map(repositories, &repository_links(java, &1, setup))
-
-        links(java, links)
-    end
+    result(java, found ++ repository_links, diagnostics)
   end
 
-  defp empty, do: %{elements: [], links: [], diagnostics: []}
+  defp result(java, targets, diagnostics) do
+    concerns = Map.new(concerns(), &{&1.concern, &1})
 
-  defp links(_java, []), do: empty()
-
-  defp links(java, targets) do
-    interceptors =
-      Aspect.framework_interceptors(
-        java.artifact,
-        [
-          %{framework: "spring", concern: "transaction", name: "Transactions", mechanism: "proxy"}
-        ],
-        java.by_id
-      )
-
-    from = Aspect.id(java.artifact, "spring", "transaction")
+    used =
+      targets
+      |> Enum.group_by(fn {concern, _to, _opts} -> concern end, fn {_, _, opts} ->
+        opts[:mechanism]
+      end)
+      |> Enum.sort()
+      |> Enum.map(fn {concern, mechanisms} ->
+        %{
+          framework: "spring",
+          concern: concern,
+          name: concerns[concern].name,
+          mechanism: if(match?([_], Enum.uniq(mechanisms)), do: hd(mechanisms))
+        }
+      end)
 
     links =
       targets
-      |> Enum.map(fn {to, opts} -> Aspect.intercepts(from, to, opts) end)
+      |> Enum.map(fn {concern, to, opts} ->
+        Aspect.intercepts(Aspect.id(java.artifact, "spring", concern), to, opts)
+      end)
       |> Enum.sort_by(&Link.sort_key/1)
 
-    %{elements: interceptors, links: links, diagnostics: []}
+    %{
+      elements: Aspect.framework_interceptors(java.artifact, used, java.by_id),
+      links: links,
+      diagnostics: Enum.sort_by(diagnostics, &{&1.location["element"], &1.message})
+    }
   end
 
-  ## Is it on, and how does it reach methods?
+  ## The concerns
 
-  # %{mechanism, proxy: :class | :jdk | :woven, order, heuristic, version}
-  # or nil if transactions are off.
-  defp setup(java, classes, values) do
+  # Each concern has rules: a kind of annotation that Spring looks up on
+  # its own, the switch that turns it on, how to read its settings from a
+  # list of annotations, and optionally how to refine them for a method
+  # (nil if it does not apply) and where it may stand (`level: :class`).
+  defp concerns do
+    [
+      %{
+        concern: "transaction",
+        name: "Transactions",
+        rules: [%{switch: :transaction, label: "@Transactional", read: &tx/2}]
+      },
+      %{
+        concern: "async",
+        name: "Asynchronous execution",
+        rules: [%{switch: :async, label: "@Async", read: &async/2}]
+      },
+      %{
+        concern: "caching",
+        name: "Caching",
+        rules: [
+          %{switch: :caching, label: "caching annotations", read: &caching/2, refine: &caches/4}
+        ]
+      },
+      %{
+        concern: "retry",
+        name: "Retries",
+        rules: [
+          %{switch: :retry, label: "@Retryable", read: &spring_retry/2, refine: &recover/4},
+          %{switch: :resilience, label: "@Retryable", read: &core_retry/2}
+        ]
+      },
+      %{
+        concern: "rate_limit",
+        name: "Concurrency limits",
+        rules: [%{switch: :resilience, label: "@ConcurrencyLimit", read: &concurrency_limit/2}]
+      },
+      %{
+        concern: "security",
+        name: "Method security",
+        phase: &security_phase/1,
+        rules: [
+          %{switch: :pre_post, label: "@PreAuthorize", read: rule(@prepost <> "PreAuthorize")},
+          %{switch: :pre_post, label: "@PostAuthorize", read: rule(@prepost <> "PostAuthorize")},
+          %{switch: :pre_post, label: "@PreFilter", read: rule(@prepost <> "PreFilter")},
+          %{switch: :pre_post, label: "@PostFilter", read: rule(@prepost <> "PostFilter")},
+          %{switch: :secured, label: "@Secured", read: &secured/2},
+          %{switch: :jsr250, label: "@RolesAllowed", read: &jsr250/2}
+        ]
+      },
+      %{
+        concern: "validation",
+        name: "Method validation",
+        phase: &validation_phase/1,
+        rules: [
+          %{
+            switch: :validation,
+            label: "@Validated",
+            read: &validated/2,
+            refine: &constrained/4,
+            level: :class,
+            applies?: &validates?/2
+          }
+        ]
+      }
+    ]
+  end
+
+  defp rules, do: for(c <- concerns(), rule <- c.rules, do: {c.concern, rule})
+
+  ## Switches: is it on, and how does it reach methods?
+
+  @spec setups(Java.t(), [Element.t()], ConfigValues.t()) :: %{atom() => setup() | nil}
+  defp setups(java, classes, values) do
     boot? = boot?(java, classes)
     version = spring_version(java)
+    ctx = %{java: java, classes: classes, values: values, boot?: boot?, version: version}
 
-    case enabling(java, classes) do
-      {class, annotation} ->
-        mode = Java.values(annotation, "mode") |> List.first()
-        target_class = Java.values(annotation, "proxyTargetClass") == [true]
+    # Switches of Spring's shared auto-proxy creator: any proxyTargetClass
+    # makes all of them use class proxies.
+    shared = [
+      @enable_tx,
+      @enable_caching,
+      @enable_retry,
+      @method_security <> "EnableMethodSecurity",
+      @method_security <> "EnableGlobalMethodSecurity"
+    ]
+
+    target_class? =
+      Enum.any?(shared, fn type ->
+        Enum.any?(enabling(java, classes, type), fn {_class, a} ->
+          Java.values(a, "proxyTargetClass") == [true]
+        end)
+      end)
+
+    shared_ctx = Map.put(ctx, :target_class?, target_class?)
+    own_ctx = ctx |> Map.put(:boot?, false) |> Map.put(:target_class?, false)
+
+    %{
+      transaction:
+        switch(shared_ctx, @enable_tx) ||
+          boot_switch(ctx, library?(java, "spring-tx"), @tx_auto_config),
+      async: switch(own_ctx, @enable_async),
+      caching: switch(shared_ctx, @enable_caching),
+      retry: switch(shared_ctx, @enable_retry),
+      resilience: switch(own_ctx, @resilience <> "EnableResilientMethods"),
+      pre_post: security_switch(shared_ctx, "prePostEnabled"),
+      secured: security_switch(shared_ctx, "securedEnabled"),
+      jsr250: security_switch(shared_ctx, "jsr250Enabled"),
+      validation:
+        boot_switch(ctx, library?(java, "hibernate-validator"), @validation_auto_config) ||
+          bean_switch(ctx, @method_validation)
+    }
+  end
+
+  # The setup of the first class with the switch annotation `type` whose
+  # attribute `flag` (if any) is on, by default if `default`.
+  defp switch(ctx, type, flag \\ nil, default \\ true) do
+    ctx.java
+    |> enabling(ctx.classes, type)
+    |> Enum.find(fn {_class, a} ->
+      flag == nil or
+        case Java.values(a, flag) do
+          [] -> default
+          [value | _] -> value == true
+        end
+    end)
+    |> case do
+      nil ->
+        nil
+
+      {class, a} ->
+        mode = Java.values(a, "mode") |> List.first()
+        target_class = ctx.target_class? or Java.values(a, "proxyTargetClass") == [true]
 
         %{
-          proxy: proxy(mode, target_class, boot?, values),
-          order: Java.values(annotation, "order") |> Enum.find(&is_integer/1),
+          proxy: proxy(mode, target_class, ctx.boot?, ctx.values),
+          order: Java.values(a, "order") |> Enum.find(&is_integer/1),
           heuristic: conditional?(class),
-          version: version
+          version: ctx.version
         }
-
-      nil ->
-        if boot? and bundles?(java, "spring-tx") and not excluded?(java, classes, values) do
-          %{
-            proxy: proxy(nil, false, true, values),
-            order: nil,
-            heuristic: false,
-            version: version
-          }
-        end
     end
   end
 
-  defp enabling(java, classes) do
-    Enum.find_value(classes, fn class ->
-      case Java.find(java, Java.annotations(class), @enable_tx) do
-        [a | _] -> {class, a}
-        [] -> nil
+  defp security_switch(ctx, flag) do
+    switch(ctx, @method_security <> "EnableMethodSecurity", flag, flag == "prePostEnabled") ||
+      switch(ctx, @method_security <> "EnableGlobalMethodSecurity", flag, false)
+  end
+
+  # On in a Spring Boot application that bundles the library, unless the
+  # auto-configuration is excluded.
+  defp boot_switch(ctx, bundled?, auto_config) do
+    if ctx.boot? and bundled? and not excluded?(ctx.java, ctx.classes, ctx.values, auto_config) do
+      %{
+        proxy: proxy(nil, false, true, ctx.values),
+        order: nil,
+        heuristic: false,
+        version: ctx.version
+      }
+    end
+  end
+
+  # On through a `@Bean` method that returns `type`.
+  defp bean_switch(ctx, type) do
+    Enum.find_value(ctx.classes, fn class ->
+      if Enum.any?(
+           Java.methods(ctx.java, class),
+           &(Beans.bean_method?(ctx.java, &1) and &1.attributes["returns"] == type)
+         ) do
+        %{proxy: :jdk, order: nil, heuristic: conditional?(class), version: ctx.version}
       end
     end)
+  end
+
+  defp enabling(java, classes, type) do
+    for class <- classes, a <- Java.find(java, Java.annotations(class), type), do: {class, a}
   end
 
   defp proxy(%{"constant" => "ASPECTJ"}, _target_class, _boot?, _values), do: :woven
@@ -206,15 +437,15 @@ defmodule SdmSpring.Aspects do
       Enum.any?(classes, &("application" in Beans.stereotypes(java, &1)))
   end
 
-  defp bundles?(java, artifact_id),
-    do: Enum.any?(spring_libraries(java), fn {artifact, _version} -> artifact == artifact_id end)
+  defp library?(java, artifact_id),
+    do: Enum.any?(libraries(java), fn {artifact, _version} -> artifact == artifact_id end)
 
   # The major version of Spring's core libraries (`spring-core`,
   # `spring-context`, `spring-tx` …, not Spring Boot's or Spring Data's),
   # the lowest if they differ, if any says it.
   defp spring_version(java) do
     java
-    |> spring_libraries()
+    |> libraries()
     |> Enum.filter(fn {artifact, _} ->
       artifact in ~w(spring-core spring-context spring-beans spring-aop spring-tx)
     end)
@@ -223,10 +454,9 @@ defmodule SdmSpring.Aspects do
     |> Enum.min(fn -> nil end)
   end
 
-  # The bundled Spring libraries as {artifact id, version}: from their
-  # Maven coordinates (group `org.springframework`), or, without them, from
-  # a file name `spring-<name>-<version>.jar`.
-  defp spring_libraries(java) do
+  # The bundled libraries as {artifact id, version}: from their Maven
+  # coordinates, or, without them, from a file name `<name>-<version>.jar`.
+  defp libraries(java) do
     for e <- Map.values(java.by_id),
         e.type == "library",
         lib = coordinates(e),
@@ -234,16 +464,13 @@ defmodule SdmSpring.Aspects do
         do: lib
   end
 
-  defp coordinates(%{attributes: %{"group" => "org.springframework", "artifact" => a} = attrs}),
+  defp coordinates(%{attributes: %{"group" => _, "artifact" => a} = attrs}),
     do: {a, attrs["version"]}
 
   defp coordinates(%{attributes: %{"group" => _}}), do: nil
 
   defp coordinates(%{attributes: attrs}) do
-    case Regex.run(
-           ~r/\A(spring-[a-z0-9-]+?)-(\d[\w.]*)\.jar\z/,
-           Path.basename(attrs["path"] || "")
-         ) do
+    case Regex.run(~r/\A([a-z][a-z0-9-]*?)-(\d[\w.]*)\.jar\z/, Path.basename(attrs["path"] || "")) do
       [_, artifact, version] -> {artifact, version}
       nil -> nil
     end
@@ -258,7 +485,7 @@ defmodule SdmSpring.Aspects do
 
   defp major(_version), do: nil
 
-  defp excluded?(java, classes, values) do
+  defp excluded?(java, classes, values, auto_config) do
     by_annotation =
       Enum.any?(classes, fn class ->
         for(
@@ -267,12 +494,12 @@ defmodule SdmSpring.Aspects do
           name <- Java.values(a, "exclude") ++ Java.values(a, "excludeName"),
           do: class_name(name)
         )
-        |> Enum.member?(@auto_config)
+        |> Enum.member?(auto_config)
       end)
 
     by_annotation or
       every_profile?(values, "spring.autoconfigure.exclude", fn v ->
-        @auto_config in (v |> String.split(",") |> Enum.map(&String.trim/1))
+        auto_config in (v |> String.split(",") |> Enum.map(&String.trim/1))
       end)
   end
 
@@ -295,7 +522,7 @@ defmodule SdmSpring.Aspects do
     end)
   end
 
-  ## Beans and their transactional methods
+  ## Beans and their methods
 
   defp bean_classes(java, classes) do
     produced =
@@ -313,44 +540,439 @@ defmodule SdmSpring.Aspects do
     end)
   end
 
-  defp annotated?(java, class) do
+  defp annotated?(java, class, rule) do
+    applies?(rule, java, class) and annotated_in_hierarchy?(java, class, rule)
+  end
+
+  defp applies?(%{applies?: applies?}, java, class), do: applies?.(java, class)
+  defp applies?(_rule, _java, _class), do: true
+
+  defp annotated_in_hierarchy?(java, class, rule) do
     Enum.any?(Java.hierarchy(java, class), fn c ->
-      tx(java, Java.annotations(c)) != nil or
-        Enum.any?(Java.methods(java, c), &(tx(java, Java.annotations(&1)) != nil))
+      rule.read.(java, Java.annotations(c)) != nil or
+        (rule[:level] != :class and
+           Enum.any?(Java.methods(java, c), &(rule.read.(java, Java.annotations(&1)) != nil)))
     end)
   end
 
-  # The settings of the first transactional annotation, or nil.
+  # The links of a concern, as {concern, target id, options}: to a class
+  # if every method its proxy reaches has the same settings and the class
+  # itself is annotated, else to each method.
+  defp concern_links(java, beans, concern, setups) do
+    rules = Enum.filter(concern.rules, &(setups[&1.switch] != nil))
+
+    for class <- beans,
+        rules != [],
+        Enum.any?(rules, &annotated?(java, class, &1)),
+        {to, settings, setup} <- class_links(java, class, rules, setups),
+        do: {concern.concern, to, options(concern, settings, setup)}
+  end
+
+  defp class_links(java, class, rules, setups) do
+    found =
+      for m <- Java.methods(java, class),
+          {settings, setup} = effective(java, class, m, rules, setups),
+          reachable?(java, class, m, setup, rules),
+          do: {m, settings, setup}
+
+    own? = Enum.any?(rules, &(&1.read.(java, Java.annotations(class)) != nil))
+
+    case Enum.uniq_by(found, fn {_m, settings, setup} -> {settings, setup} end) do
+      [{_m, settings, setup}] when own? and settings != nil ->
+        [{class.id, settings, setup}]
+
+      _ ->
+        for {m, settings, setup} <- found, settings != nil, do: {m.id, settings, setup}
+    end
+  end
+
+  # The settings of a method by every rule, merged, and the setup of the
+  # first rule that gives some (of the first rule if none gives any).
+  defp effective(java, class, method, rules, setups) do
+    rules
+    |> Enum.map(fn rule ->
+      settings =
+        case lookup(java, class, method, rule) do
+          nil -> nil
+          found -> refine(rule, java, class, method, found)
+        end
+
+      {settings, setups[rule.switch]}
+    end)
+    |> Enum.reject(fn {settings, _} -> settings == nil end)
+    |> case do
+      [] ->
+        {nil, setups[hd(rules).switch]}
+
+      [{_, setup} | _] = all ->
+        {Enum.reduce(all, %{}, fn {s, _}, acc -> Map.merge(acc, s, &merge/3) end), setup}
+    end
+  end
+
+  defp merge(_key, a, b) when is_list(a) and is_list(b), do: Enum.sort(Enum.uniq(a ++ b))
+  defp merge(_key, _a, b), do: b
+
+  defp refine(%{refine: refine}, java, class, method, settings),
+    do: refine.(java, class, method, settings)
+
+  defp refine(_rule, _java, _class, _method, settings), do: settings
+
+  # Where Spring finds an annotation for a method, nearest first: the
+  # method, its class and super classes, the method in an interface or
+  # super class, an interface. At `level: :class`, only the classes.
+  defp lookup(java, class, method, rule) do
+    read = &rule.read.(java, Java.annotations(&1))
+    hierarchy = Java.hierarchy(java, class)
+    interfaces = Enum.filter(hierarchy, &(&1.attributes["kind"] == "interface"))
+
+    if rule[:level] == :class do
+      Enum.find_value(Java.super_classes(java, class), read) ||
+        Enum.find_value(interfaces, read)
+    else
+      signature = Java.signature(method)
+
+      read.(method) ||
+        Enum.find_value(Java.super_classes(java, class), read) ||
+        Enum.find_value(tl(hierarchy), &(declared(java, &1, signature) |> read_some(read))) ||
+        Enum.find_value(interfaces, read)
+    end
+  end
+
+  defp declared(java, class, signature),
+    do: Enum.find(Java.methods(java, class), &(Java.signature(&1) == signature))
+
+  defp read_some(nil, _read), do: nil
+  defp read_some(element, read), do: read.(element)
+
+  defp reachable?(java, class, method, setup, rules) do
+    access = method.attributes["access"] || []
+
+    cond do
+      String.starts_with?(Java.method_name(method), "<") -> false
+      "static" in access or "abstract" in access -> false
+      true -> reaches?(setup.proxy, java, class, method, access, setup.version, rules)
+    end
+  end
+
+  # AspectJ weaves an annotated method of any visibility, and the public
+  # methods of an annotated class.
+  defp reaches?(:woven, java, _class, method, access, _version, rules),
+    do:
+      "public" in access or
+        Enum.any?(
+          rules,
+          &(&1[:level] != :class and &1.read.(java, Java.annotations(method)) != nil)
+        )
+
+  defp reaches?(:jdk, java, class, method, access, version, rules) do
+    if interfaces?(java, class),
+      do: "private" not in access and declared_by_interface?(java, class, method),
+      else: reaches?(:class, java, class, method, access, version, rules)
+  end
+
+  defp reaches?(:class, _java, class, _method, access, version, _rules) do
+    cond do
+      "private" in access -> false
+      "final" in access or "final" in (class.attributes["access"] || []) -> false
+      "public" in access -> true
+      true -> (version || 0) >= 6
+    end
+  end
+
+  # Whether the class implements an interface that makes Spring use a JDK
+  # proxy.
+  defp interfaces?(java, class) do
+    java
+    |> Java.super_classes(class)
+    |> Enum.flat_map(&(&1.attributes["interfaces"] || []))
+    |> Enum.any?(&(&1 not in @callbacks and not String.ends_with?(&1, "Aware")))
+  end
+
+  defp declared_by_interface?(java, class, method) do
+    signature = Java.signature(method)
+
+    java
+    |> Java.hierarchy(class)
+    |> Enum.filter(&(&1.attributes["kind"] == "interface"))
+    |> Enum.any?(fn i -> Enum.any?(Java.methods(java, i), &(Java.signature(&1) == signature)) end)
+  end
+
+  defp options(concern, settings, setup) do
+    phase = if concern[:phase], do: concern.phase.(settings), else: "around"
+
+    [
+      phase: phase,
+      mechanism: if(setup.proxy == :woven, do: "weaving", else: "proxy"),
+      binding: "annotation"
+    ] ++
+      if(setup.order, do: [order: setup.order], else: []) ++
+      if(setup.heuristic, do: [heuristic: true], else: []) ++
+      if(settings == %{}, do: [], else: [settings: %{concern.concern => settings}])
+  end
+
+  ## Reading annotations: each returns the settings (a map) or nil
+
+  # The settings of the first transactional annotation.
   defp tx(java, annotations) do
     Enum.find_value([@spring_tx, @jakarta_tx, @javax_tx], fn type ->
       case Java.find(java, annotations, type) do
-        [a | _] -> settings(type, a)
+        [a | _] -> tx_settings(type, a)
         [] -> nil
       end
     end)
   end
 
-  defp settings(@spring_tx, a) do
-    %{
+  defp tx_settings(@spring_tx, a) do
+    compact(%{
       "propagation" => constant(a, "propagation"),
       "isolation" => constant(a, "isolation"),
       "read_only" => a |> Java.values("readOnly") |> List.first(),
-      "timeout" => a |> Java.values("timeout") |> Enum.find(&is_integer/1),
+      "timeout" => integer(a, "timeout"),
       "rollback_for" => classes(a, "rollbackFor") ++ strings(a, "rollbackForClassName"),
       "no_rollback_for" => classes(a, "noRollbackFor") ++ strings(a, "noRollbackForClassName"),
       "manager" => Java.string(a, "transactionManager") || Java.string(a, "value")
-    }
-    |> compact()
+    })
   end
 
-  defp settings(_jakarta_or_javax, a) do
-    %{
+  defp tx_settings(_jakarta_or_javax, a) do
+    compact(%{
       "propagation" => constant(a, "value"),
       "rollback_for" => classes(a, "rollbackOn"),
       "no_rollback_for" => classes(a, "dontRollbackOn")
-    }
-    |> compact()
+    })
   end
+
+  defp async(java, annotations) do
+    case Java.find(java, annotations, @async) do
+      [a | _] -> compact(%{"executor" => Java.string(a, "value")})
+      [] -> nil
+    end
+  end
+
+  # Spring's caching annotations and JSR-107's, also inside `@Caching`.
+  defp caching(java, annotations) do
+    operations =
+      for a <- annotations,
+          op <- [a | nested_operations(java, a)],
+          settings <- cache_operations(java, op),
+          do: settings
+
+    case operations do
+      [] ->
+        nil
+
+      [single] ->
+        single
+
+      many ->
+        many
+        |> Enum.map(&Map.take(&1, ~w(operation cache all_entries)))
+        |> Enum.reduce(&Map.merge(&2, &1, fn k, a, b -> merge(k, a, b) end))
+    end
+  end
+
+  defp nested_operations(java, annotation) do
+    for caching <- Java.find(java, [annotation], @cache <> "Caching"),
+        name <- ~w(cacheable put evict),
+        n <- Java.values(caching, name),
+        is_map(n),
+        do: n
+  end
+
+  @cache_operations [
+    {@cache <> "Cacheable", "cacheable"},
+    {@cache <> "CachePut", "put"},
+    {@cache <> "CacheEvict", "evict"},
+    {@jcache <> "CacheResult", "cacheable"},
+    {@jcache <> "CachePut", "put"},
+    {@jcache <> "CacheRemove", "evict"},
+    {@jcache <> "CacheRemoveAll", "evict"}
+  ]
+
+  defp cache_operations(java, annotation) do
+    for {type, operation} <- @cache_operations, a <- Java.find(java, [annotation], type) do
+      compact(%{
+        "operation" => [operation],
+        "cache" => strings(a, "value") ++ strings(a, "cacheNames") ++ strings(a, "cacheName"),
+        "key" => Java.string(a, "key"),
+        "condition" => Java.string(a, "condition"),
+        "unless" => Java.string(a, "unless"),
+        "all_entries" =>
+          if(Java.values(a, "allEntries") == [true] or type == @jcache <> "CacheRemoveAll",
+            do: true
+          )
+      })
+    end
+  end
+
+  # Operations without a cache name use the class's `@CacheConfig`.
+  defp caches(java, class, _method, settings) do
+    if Map.has_key?(settings, "cache") do
+      settings
+    else
+      defaults =
+        Enum.find_value(Java.super_classes(java, class), &cache_config(java, &1))
+
+      compact(Map.put(settings, "cache", defaults || []))
+    end
+  end
+
+  defp cache_config(java, class) do
+    names =
+      for a <- Java.find(java, Java.annotations(class), @cache <> "CacheConfig"),
+          name <- strings(a, "cacheNames"),
+          do: name
+
+    if names != [], do: names
+  end
+
+  defp spring_retry(java, annotations) do
+    case Java.find(java, annotations, @retryable) do
+      [a | _] ->
+        compact(%{
+          "max_attempts" => integer(a, "maxAttempts"),
+          "retry_for" => classes(a, "retryFor") ++ classes(a, "value") ++ classes(a, "include"),
+          "no_retry_for" => classes(a, "noRetryFor") ++ classes(a, "exclude"),
+          "recover" => Java.string(a, "recover")
+        })
+
+      [] ->
+        nil
+    end
+  end
+
+  # Without a named recovery method, the class's `@Recover` methods.
+  defp recover(java, class, _method, settings) do
+    if Map.has_key?(settings, "recover") do
+      settings
+    else
+      names =
+        for m <- Java.methods(java, class),
+            Java.find(java, Java.annotations(m), @recover) != [],
+            do: Java.method_name(m)
+
+      compact(Map.put(settings, "recover", names))
+    end
+  end
+
+  defp core_retry(java, annotations) do
+    case Java.find(java, annotations, @resilience <> "Retryable") do
+      [a | _] ->
+        compact(%{
+          "max_retries" => integer(a, "maxRetries"),
+          "retry_for" => classes(a, "includes") ++ classes(a, "value"),
+          "no_retry_for" => classes(a, "excludes")
+        })
+
+      [] ->
+        nil
+    end
+  end
+
+  defp concurrency_limit(java, annotations) do
+    case Java.find(java, annotations, @resilience <> "ConcurrencyLimit") do
+      [a | _] -> compact(%{"limit" => integer(a, "value") || integer(a, "limit")})
+      [] -> nil
+    end
+  end
+
+  # A pre/post annotation's rule, as text.
+  defp rule(type) do
+    key =
+      type
+      |> String.replace_prefix(@prepost, "")
+      |> Macro.underscore()
+
+    fn java, annotations ->
+      case Java.find(java, annotations, type) do
+        [a | _] -> compact(%{key => Java.string(a, "value") || ""})
+        [] -> nil
+      end
+    end
+  end
+
+  defp secured(java, annotations) do
+    case Java.find(java, annotations, @secured) do
+      [a | _] -> %{"secured" => a |> strings("value") |> Enum.uniq() |> Enum.sort()}
+      [] -> nil
+    end
+  end
+
+  # The nearest JSR-250 annotation.
+  defp jsr250(java, annotations) do
+    Enum.find_value(@jsr250, fn prefix ->
+      cond do
+        (a = List.first(Java.find(java, annotations, prefix <> "RolesAllowed"))) != nil ->
+          %{"roles_allowed" => a |> strings("value") |> Enum.uniq() |> Enum.sort()}
+
+        Java.find(java, annotations, prefix <> "DenyAll") != [] ->
+          %{"deny_all" => true}
+
+        Java.find(java, annotations, prefix <> "PermitAll") != [] ->
+          %{"permit_all" => true}
+
+        true ->
+          nil
+      end
+    end)
+  end
+
+  defp security_phase(settings) do
+    pre? =
+      Enum.any?(
+        ~w(pre_authorize pre_filter secured roles_allowed deny_all permit_all),
+        &Map.has_key?(settings, &1)
+      )
+
+    post? = Enum.any?(~w(post_authorize post_filter), &Map.has_key?(settings, &1))
+
+    cond do
+      pre? and post? -> "around"
+      post? -> "after_returning"
+      true -> "before"
+    end
+  end
+
+  defp validated(java, annotations) do
+    case Java.find(java, annotations, @validated) do
+      [a | _] -> compact(%{"groups" => classes(a, "value")})
+      [] -> nil
+    end
+  end
+
+  # Only methods with a constraint on a parameter or on the method.
+  defp constrained(java, _class, method, settings) do
+    parameters? =
+      Enum.any?(method.attributes["parameter_annotations"] || [], fn annotations ->
+        Enum.any?(annotations, &constraint?(java, &1))
+      end)
+
+    return? = Enum.any?(Java.annotations(method), &constraint?(java, &1))
+
+    if parameters? or return? do
+      settings
+      |> Map.merge(
+        compact(%{"parameters" => parameters? || nil, "return_value" => return? || nil})
+      )
+    end
+  end
+
+  defp constraint?(java, annotation) do
+    type = annotation["type"] || ""
+
+    type in @valid or Enum.any?(@constraint_prefixes, &String.starts_with?(type, &1)) or
+      Enum.any?(@constraints, &(Java.find(java, [annotation], &1) != []))
+  end
+
+  # Method validation: a class with a constrained method, but no
+  # `@ConfigurationProperties` class, whose `@Validated` is for binding.
+  defp validates?(java, class) do
+    Java.find(java, Java.annotations(class), @configuration_properties) == [] and
+      Enum.any?(Java.methods(java, class), &(constrained(java, class, &1, %{}) != nil))
+  end
+
+  defp validation_phase(settings),
+    do: if(settings["return_value"], do: "around", else: "before")
 
   defp constant(a, name) do
     case Java.values(a, name) do
@@ -358,6 +980,8 @@ defmodule SdmSpring.Aspects do
       _ -> nil
     end
   end
+
+  defp integer(a, name), do: a |> Java.values(name) |> Enum.find(&is_integer/1)
 
   defp classes(a, name),
     do: a |> Java.values(name) |> Enum.map(&class_name/1) |> Enum.filter(&is_binary/1)
@@ -370,95 +994,6 @@ defmodule SdmSpring.Aspects do
     end
   end
 
-  # The links for a bean: to the class if every method the proxy reaches
-  # is transactional by the class's own annotation alike, else to each
-  # transactional method.
-  defp class_links(java, class, setup) do
-    own = tx(java, Java.annotations(class))
-
-    found =
-      for m <- Java.methods(java, class),
-          reachable?(java, class, m, setup),
-          do: {m, effective(java, class, m)}
-
-    uniform? =
-      own != nil and found != [] and
-        Enum.all?(found, fn {m, s} -> s == own and tx(java, Java.annotations(m)) in [nil, own] end)
-
-    if uniform? do
-      [{class.id, options(own, setup)}]
-    else
-      for {m, s} <- found, s != nil, do: {m.id, options(s, setup)}
-    end
-  end
-
-  # The settings that hold for a method, nearest first: the method, its
-  # class and super classes, the method in an interface or super class,
-  # an interface.
-  defp effective(java, class, method) do
-    signature = Java.signature(method)
-    hierarchy = Java.hierarchy(java, class)
-    supers = Java.super_classes(java, class)
-    interfaces = Enum.filter(hierarchy, &(&1.attributes["kind"] == "interface"))
-
-    tx(java, Java.annotations(method)) ||
-      Enum.find_value(supers, &tx(java, Java.annotations(&1))) ||
-      Enum.find_value(tl(hierarchy), fn c ->
-        case Enum.find(Java.methods(java, c), &(Java.signature(&1) == signature)) do
-          nil -> nil
-          m -> tx(java, Java.annotations(m))
-        end
-      end) ||
-      Enum.find_value(interfaces, &tx(java, Java.annotations(&1)))
-  end
-
-  defp reachable?(java, class, method, setup) do
-    access = method.attributes["access"] || []
-
-    cond do
-      String.starts_with?(Java.method_name(method), "<") -> false
-      "static" in access or "abstract" in access -> false
-      true -> reaches?(setup.proxy, java, class, method, access, setup.version)
-    end
-  end
-
-  # AspectJ weaves an annotated method of any visibility, and the public
-  # methods of an annotated class.
-  defp reaches?(:woven, java, _class, method, access, _version),
-    do: "public" in access or tx(java, Java.annotations(method)) != nil
-
-  defp reaches?(:jdk, java, class, method, access, _version),
-    do: "private" not in access and declared_by_interface?(java, class, method)
-
-  defp reaches?(:class, _java, class, _method, access, version) do
-    cond do
-      "private" in access -> false
-      "final" in access or "final" in (class.attributes["access"] || []) -> false
-      "public" in access -> true
-      true -> (version || 0) >= 6
-    end
-  end
-
-  defp declared_by_interface?(java, class, method) do
-    signature = Java.signature(method)
-
-    java
-    |> Java.hierarchy(class)
-    |> Enum.filter(&(&1.attributes["kind"] == "interface"))
-    |> Enum.any?(fn i -> Enum.any?(Java.methods(java, i), &(Java.signature(&1) == signature)) end)
-  end
-
-  defp options(settings, setup) do
-    [
-      phase: "around",
-      mechanism: if(setup.proxy == :woven, do: "weaving", else: "proxy"),
-      binding: "annotation"
-    ] ++
-      if(setup.order, do: [order: setup.order], else: []) ++
-      if(setup.heuristic, do: [heuristic: true], else: []) ++
-      if(settings == %{}, do: [], else: [settings: %{"transaction" => settings}])
-  end
-
   ## Spring Data
 
   # A repository's methods: the settings of an annotation on the method or
@@ -468,11 +1003,12 @@ defmodule SdmSpring.Aspects do
     own = Enum.find_value(Java.hierarchy(java, repository), &tx(java, Java.annotations(&1)))
     # Spring Data's own interceptor: no order of @EnableTransactionManagement.
     setup = %{setup | proxy: :class, order: nil}
+    transaction = hd(concerns())
 
     for m <- Java.methods(java, repository),
         settings = tx(java, Java.annotations(m)) || own || implicit(m),
         settings != nil,
-        do: {m.id, options(settings, setup)}
+        do: {"transaction", m.id, options(transaction, settings, setup)}
   end
 
   defp implicit(method) do
@@ -492,15 +1028,11 @@ defmodule SdmSpring.Aspects do
 
   ## Warnings
 
-  defp not_enabled(java, class) do
+  defp not_enabled(java, class, _concern, rule) do
     Diagnostic.warning(
       :aspect_not_enabled,
-      "#{class.key}: @Transactional has no effect: transactions are not switched on " <>
-        "(@EnableTransactionManagement, or Spring Boot with spring-tx)",
-      location(java, class)
+      "#{class.key}: #{rule.label} has no effect: #{@hints[rule.switch]}",
+      %{"source" => java.artifact.source, "item" => "artifact", "element" => class.id}
     )
   end
-
-  defp location(java, class),
-    do: %{"source" => java.artifact.source, "item" => "artifact", "element" => class.id}
 end
