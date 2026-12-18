@@ -320,3 +320,5 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .act-aspect.framework, #uml-deep .act-aspect.framework { fill: #fdf1e6; stroke: #c98a3c; }
 #uml .act-aspect-label, #uml-deep .act-aspect-label { fill: #6b3fa6; }
 #uml .act-aspect-label.framework, #uml-deep .act-aspect-label.framework { fill: #9a6420; }
+#uml .act-aspect.callbacks, #uml-deep .act-aspect.callbacks { fill: #e6f4f1; stroke: #1f8a70; }
+#uml .act-aspect-label.callbacks, #uml-deep .act-aspect-label.callbacks { fill: #17684f; }

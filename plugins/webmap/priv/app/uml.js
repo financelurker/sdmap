@@ -1101,11 +1101,11 @@
       var s0 = s * FLOW_SECTION;
       if (s0 < last && (pre[s0] || m.steps[s0].rings)) cur = Math.max(cur, title + head + p / 2);
       for (var i = s * FLOW_SECTION; i < last; i++) {
-        var st = m.steps[i], rk = st.rings ? st.rings.length : 0;
-        cur += (pre[i] || 0) + rk * ring.top;
+        var st = m.steps[i], rr = ringsRoom(st.rings);
+        cur += (pre[i] || 0) + rr.top;
         list.push(cur + row / 2);
-        bl.push([cur - rk * ring.top, cur + row + rk * ring.bottom]);
-        cur += row + rk * ring.bottom + (post[i] || 0);
+        bl.push([cur - rr.top, cur + row + rr.bottom]);
+        cur += row + rr.bottom + (post[i] || 0);
       }
       ys.push(list); bands.push(bl); after.push(cur + row / 2);
       h = Math.max(h, cur + row / 2 + (m.more && s === sections - 1 ? row : 0));
@@ -1275,12 +1275,9 @@
     var call = pickOf(key, st.method, "jump");
     // The frames of what intercepts the call, round the ref frame.
     if (st.rings) {
-      var ring = aspectRing(), rk = st.rings.length;
-      drawRings(st.rings.map(function (a, q) {
-        var d = rk - q;
-        return { a: a, box: [x + q * ring.side, top - d * ring.top, w - 2 * q * ring.side, h + d * (ring.top + ring.bottom)] };
-      }), g, showText, call);
-      x += rk * ring.side; w -= 2 * rk * ring.side;
+      var rr = ringsRoom(st.rings);
+      drawRings(ringBoxes(st.rings, [x, top - rr.top, w, h + rr.top + rr.bottom]), g, showText, call);
+      x += rr.side; w -= 2 * rr.side;
     }
     el("rect", { x: x, y: top, width: w, height: h, "class": "flow-ref" + mark(call) }, g).__pick = call;
     var tag = 4 * cw;
@@ -2243,8 +2240,49 @@
   function ringedInner(nn) {
     var k = nn.rings ? nn.rings.length : 0;
     if (!k) return nn;
-    var r = aspectRing();
-    return { x: nn.x, y: nn.y - nn.h / 2 + k * r.top + nn.ih / 2, w: nn.iw, h: nn.ih };
+    var r = ringsRoom(nn.rings);
+    return { x: nn.x, y: nn.y - nn.h / 2 + r.top + nn.ih / 2, w: nn.iw, h: nn.ih };
+  }
+
+  // The frame of the callbacks round an access through the life of entity
+  // objects (["Callbacks · Order", "callbacks", events, before, after])
+  // has lines for the callbacks before the access under its label, and
+  // for those after it at its bottom, wrapped at CALLBACK_COLS.
+  var CALLBACK_COLS = 72, CALLBACK_LINES = 4;
+  function callbacksRing(t) { return t[1] === "callbacks"; }
+  function callbackLines(t, i, word) {
+    return callbacksRing(t) && t[i] ? wrap(word + t[i], CALLBACK_COLS, CALLBACK_LINES) : [];
+  }
+  function ringBefore(t) { return callbackLines(t, 3, "before: "); }
+  function ringAfter(t) { return callbackLines(t, 4, "after: "); }
+
+  // The room that one frame takes, with its lines of callbacks.
+  function ringRoom(t) {
+    var r = aspectRing(), lh = metrics.line_height;
+    return { side: r.side, top: r.top + ringBefore(t).length * lh, bottom: r.bottom + ringAfter(t).length * lh };
+  }
+
+  // The room that the frames of a list take together.
+  function ringsRoom(list) {
+    var r = { side: 0, top: 0, bottom: 0 };
+    (list || []).forEach(function (t) { var o = ringRoom(t); r.side += o.side; r.top += o.top; r.bottom += o.bottom; });
+    return r;
+  }
+
+  // The boxes of frames, outermost first, in the box [x, y, w, h] of the
+  // outermost.
+  function ringBoxes(list, box) {
+    var x = box[0], y = box[1], w = box[2], h = box[3];
+    return list.map(function (a) {
+      var o = ringRoom(a), r = { a: a, box: [x, y, w, h] };
+      x += o.side; y += o.top; w -= 2 * o.side; h -= o.top + o.bottom;
+      return r;
+    });
+  }
+
+  // The longest line of a frame, in characters.
+  function ringCols(t) {
+    return ringBefore(t).concat(ringAfter(t)).reduce(function (m, l) { return Math.max(m, l.length); }, ringText(t).length);
   }
 
   // The text of a frame: what runs, then its phase and settings.
@@ -2258,23 +2296,26 @@
   function drawRings(list, g, showText, pick) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
     list.forEach(function (r) {
-      var b = r.box, fw = r.a[1] === "framework";
-      var rect = el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p, "class": "act-aspect" + (fw ? " framework" : "") }, g);
+      var b = r.box, kind = r.a[1] === "framework" ? " framework" : callbacksRing(r.a) ? " callbacks" : "";
+      var rect = el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p, "class": "act-aspect" + kind }, g);
       if (pick) rect.__pick = pick;
       if (!showText) return;
       var cols = Math.max(4, Math.floor((b[2] - 2 * p) / cw));
-      var text = ringText(r.a);
-      D.text({ x: b[0] + p, y: b[1] + lh - (lh - f) / 2, "class": "line act-aspect-label" + (fw ? " framework" : "") }, g, text, cols);
+      var text = ringText(r.a), before = ringBefore(r.a), after = ringAfter(r.a);
+      var base = lh - (lh - f) / 2;
+      D.text({ x: b[0] + p, y: b[1] + base, "class": "line act-aspect-label" + kind }, g, text, cols);
+      before.forEach(function (l, i) {
+        D.text({ x: b[0] + p, y: b[1] + (i + 1) * lh + base, "class": "line act-aspect-label" + kind }, g, l, cols);
+      });
+      after.forEach(function (l, i) {
+        D.text({ x: b[0] + p, y: b[1] + b[3] - aspectRing().bottom - (after.length - i) * lh + base, "class": "line act-aspect-label" + kind }, g, l, cols);
+      });
     });
   }
 
   // The frames round a node, outermost first.
   function nodeRings(nn) {
-    var r = aspectRing(), list = nn.rings || [], k = list.length;
-    return list.map(function (a, q) {
-      var x0 = nn.x - nn.w / 2 + q * r.side, y0 = nn.y - nn.h / 2 + q * r.top;
-      return { a: a, box: [x0, y0, nn.w - 2 * q * r.side, nn.h - q * (r.top + r.bottom)] };
-    });
+    return ringBoxes(nn.rings || [], [nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h]);
   }
 
   // The layout of an activity, in units of the layout's text: layers by
@@ -2290,15 +2331,15 @@
     var ring = aspectRing(), ringsOf = {};
     if (a.aspects) a.aspects.nodes.forEach(function (t) { ringsOf[t[0]] = t[1]; });
     var info = nodes.map(function (nd, ni) {
-      var s = nodeSize(nd), rk = (ringsOf[ni] || []).length, inner = s;
+      var s = nodeSize(nd), list = ringsOf[ni] || [], room = ringsRoom(list), inner = s;
       // Each frame is as wide as its label needs, up to the width of an
       // activity's text.
-      var rw = s[0] + 2 * rk * ring.side;
-      (ringsOf[ni] || []).forEach(function (t, q) {
-        var cols = Math.min(2 * ACTIVITY_COLS, ringText(t).length);
+      var rw = s[0] + 2 * room.side;
+      list.forEach(function (t, q) {
+        var cols = Math.min(2 * ACTIVITY_COLS, ringCols(t));
         rw = Math.max(rw, cols * cw + 2 * p + 2 * q * ring.side);
       });
-      s = [rw, s[1] + rk * (ring.top + ring.bottom)];
+      s = [rw, s[1] + room.top + room.bottom];
       var stack = function (list) {
         var w = 0, h = 0;
         list.forEach(function (t, q) { var o = sideSize(t); w = Math.max(w, o[0]); h += o[1] + (q ? p : 0); });

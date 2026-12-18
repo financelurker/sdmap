@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdm diagram sequence` frames a call that saves, removes or finds an
+  entity with its callbacks, as the web map does.
+
 - The CLI bundles the dialect `thymeleaf` (`sdm_thymeleaf`) of the
   analyzer `html`: a layout's navigation becomes one shared area, links
   and forms send to the addresses of their link expressions, and message

@@ -22,6 +22,14 @@ defmodule SdmUml.Aspects do
   mechanism and pattern (such as `preHandle` and `afterCompletion` of a
   `HandlerInterceptor`) make one frame, named after the class, whose
   detail lists each method with its phase, in the order the phases run.
+
+  **Callbacks.** Where a method reads or writes data through the life of
+  entity objects (a `reads` or `writes` link with `lifecycle`), the
+  callbacks that run there (rule 8 of the specification's "Following a
+  chain", `SdmSdk.Aspect.Index.lifecycle/2`) make one frame round each
+  call of the method: `callbacks/2` gives them by method, with the
+  entities and events in the label and the callbacks that run before and
+  after the access.
   """
 
   alias SdmSdk.Aspect.Index
@@ -153,6 +161,126 @@ defmodule SdmUml.Aspects do
     phases = Enum.map(all, &"#{&1.method} #{phase(&1.link.attributes)}")
     %{json: [class, kind, Enum.join(phases ++ settings(a), " · ")], entries: all}
   end
+
+  @typedoc """
+  The callbacks round an access through the life of entity objects: the
+  label (`Callbacks · Order`), the events the access goes through
+  (`persist`, `update`, `remove`, `load`, sorted), and the entries of the
+  callbacks that run before and after it, each from the outside in.
+  """
+  @type callbacks :: %{
+          label: String.t(),
+          events: [String.t()],
+          before: [entry()],
+          after: [entry()]
+        }
+
+  @doc """
+  The callbacks round the accesses (`reads` and `writes` links with
+  `lifecycle`) among `links`, by the id of the method that accesses: one
+  frame for each different set of callbacks, sorted. Methods without any
+  are left out. `access` reads the map for
+  `SdmSdk.Aspect.Index.lifecycle/2`; without it, `links` and the
+  elements `by_id` are the whole map. The elements of the callbacks, and
+  the classes of callback methods, must be among `by_id` for their names.
+  """
+  @spec callbacks(%{String.t() => SdmSdk.Element.t()}, [Link.t()], Index.access() | nil) :: %{
+          String.t() => [callbacks()]
+        }
+  def callbacks(by_id, links, access \\ nil) do
+    accesses =
+      for %Link{type: t, attributes: %{"lifecycle" => [_ | _]}} = l <- links,
+          t in ["reads", "writes"],
+          do: l
+
+    if accesses == [] do
+      %{}
+    else
+      access = access || access(by_id, links)
+
+      accesses
+      |> Enum.flat_map(&framed(access, &1, by_id))
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {id, frames} ->
+        {id, frames |> Enum.uniq_by(&json/1) |> Enum.sort_by(&json/1)}
+      end)
+    end
+  end
+
+  # How `SdmSdk.Aspect.Index.lifecycle/2` reads the map in memory.
+  defp access(by_id, links) do
+    intercepts = Enum.group_by(for(%Link{type: "intercepts"} = l <- links, do: l), & &1.to)
+
+    represented_by =
+      Enum.group_by(for(%Link{type: "represents"} = l <- links, do: l), & &1.to, & &1.from)
+
+    mapped_by = Enum.group_by(for(%Link{type: "maps"} = l <- links, do: l), & &1.to, & &1.from)
+
+    %{
+      element: &Map.get(by_id, &1),
+      intercepts_to: &Map.get(intercepts, &1, []),
+      represented_by: &Map.get(represented_by, &1, []),
+      mapped_by: &Map.get(mapped_by, &1, [])
+    }
+  end
+
+  defp framed(access, link, by_id) do
+    case lifecycle_frame(access, link, by_id) do
+      nil -> []
+      frame -> [{link.from, frame}]
+    end
+  end
+
+  defp lifecycle_frame(access, %Link{attributes: %{"lifecycle" => lifecycle}} = link, by_id) do
+    case Index.lifecycle(access, link) do
+      {[], []} ->
+        nil
+
+      {before, later} ->
+        classes = Enum.map(before ++ later, & &1.to) |> Enum.uniq()
+        keys = for id <- classes, %{key: key} <- [by_id[id]], do: key
+        names = for id <- classes, %{name: name} <- [by_id[id]], do: name
+
+        events =
+          for %{"entity" => e, "events" => es} <- lifecycle,
+              e in keys,
+              ev <- es,
+              uniq: true,
+              do: ev
+
+        %{
+          label: "Callbacks · " <> (names |> Enum.uniq() |> Enum.sort() |> Enum.join(", ")),
+          events: Enum.sort(events),
+          before: Enum.map(before, &callback(&1, by_id)),
+          after: Enum.map(later, &callback(&1, by_id))
+        }
+    end
+  end
+
+  # A callback as an entry; one that a framework provides goes by its
+  # name (`Hibernate Envers`), since its concern (`audit`) may be that of
+  # another one.
+  defp callback(link, by_id) do
+    case entry(link, by_id) do
+      %{json: [_, "framework", detail]} = e when is_map_key(by_id, link.from) ->
+        %{e | json: [by_id[link.from].name, "framework", detail]}
+
+      e ->
+        e
+    end
+  end
+
+  @doc """
+  Callbacks as the web map draws their frame: `[label, "callbacks",
+  events, before, after]`, where `events` joins the events and `before`
+  and `after` the names of the callbacks (as `entry/2` labels them),
+  each with ", ".
+  """
+  @spec json(callbacks()) :: [String.t()]
+  def json(%{label: label, events: events, before: before, after: later}),
+    do: [label, "callbacks", Enum.join(events, ", "), names(before), names(later)]
+
+  defp names(entries), do: Enum.map_join(entries, ", ", &hd(&1.json))
 
   @doc "Whether a phase runs before the code it intercepts, or around it."
   @spec before?(Link.t()) :: boolean()

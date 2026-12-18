@@ -17,6 +17,11 @@ defmodule SdmWebmap.Activity.Aspects do
 
   Each frame is `[label, kind, detail]`, from the outside in, as
   `SdmUml.Aspects` makes it, the same as in Mermaid sequence diagrams.
+
+  Inside them, a call of a method that reads or writes through the life
+  of entity objects has a frame for the callbacks that run there
+  (`SdmUml.Aspects.callbacks/2`), as `SdmUml.Aspects.json/1` writes it:
+  `[label, "callbacks", events, before, after]`.
   """
 
   alias SdmSdk.Aspect.Index
@@ -26,7 +31,8 @@ defmodule SdmWebmap.Activity.Aspects do
   @type t :: %{
           methods: %{String.t() => [entry()]},
           contracts: %{String.t() => [entry()]},
-          offered: %{String.t() => [String.t()]}
+          offered: %{String.t() => [String.t()]},
+          callbacks: %{String.t() => [Aspects.callbacks()]}
         }
 
   @typedoc "One frame, as `SdmUml.Aspects` describes a link."
@@ -41,7 +47,7 @@ defmodule SdmWebmap.Activity.Aspects do
     intercepts = for %SdmSdk.Link{type: "intercepts"} = l <- links, do: l
 
     if intercepts == [] do
-      %{methods: %{}, contracts: %{}, offered: %{}}
+      %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}}
     else
       build(intercepts, links, by_id)
     end
@@ -76,7 +82,12 @@ defmodule SdmWebmap.Activity.Aspects do
           reduce: %{},
           do: (acc -> Map.update(acc, f, [c], &[c | &1]))
 
-    %{methods: methods, contracts: contracts, offered: offered}
+    %{
+      methods: methods,
+      contracts: contracts,
+      offered: offered,
+      callbacks: Aspects.callbacks(by_id, links)
+    }
   end
 
   defp entry(link, by_id), do: Aspects.entry(link, by_id)
@@ -98,15 +109,20 @@ defmodule SdmWebmap.Activity.Aspects do
   The frames around a call of `callee` from code of the class `caller`,
   outermost first. Only what the call passes is there
   (`SdmSdk.Aspect.Index.passes?/3`): a call from the same class does not
-  pass a proxy.
+  pass a proxy. The callbacks of the callee's accesses come last.
   """
   @spec call(t(), String.t(), String.t() | nil, String.t() | nil) :: [list()]
   def call(index, callee, callee_class, caller_class) do
-    index.methods
-    |> Map.get(callee, [])
-    |> Enum.filter(&Index.passes?(&1.link, caller_class, callee_class))
-    |> frames()
+    (index.methods
+     |> Map.get(callee, [])
+     |> Enum.filter(&Index.passes?(&1.link, caller_class, callee_class))
+     |> frames()) ++ callbacks(index, callee)
   end
+
+  @doc "The callback frames round a call of a method, as JSON, or `[]`."
+  @spec callbacks(t(), String.t()) :: [list()]
+  def callbacks(index, method_id),
+    do: index |> Map.get(:callbacks, %{}) |> Map.get(method_id, []) |> Enum.map(&Aspects.json/1)
 
   defp frames(entries), do: entries |> Aspects.frames() |> Enum.map(& &1.json)
 end

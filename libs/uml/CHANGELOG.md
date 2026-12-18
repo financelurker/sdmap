@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Aspects.callbacks/3` gives, by method, the callbacks round its
+  reads and writes through the life of entity objects (`lifecycle`), as
+  a frame "Callbacks · Order" with the events and the callbacks before
+  and after; `SdmUml.Sequence` draws it round the call, inside the frames
+  of what intercepts it, with the calls of the callback methods.
+  `SdmUml.Sequence.aspects/2` now returns the interceptors and the
+  callbacks.
+
 - `SdmUml.Ui`: the user interfaces of a map grouped by the folder of their
   screens, with each group's flow (states, transitions, shared areas once),
   the structure and diagnostics of its screens, and its interactions with

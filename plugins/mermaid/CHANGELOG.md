@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams frame a call that reads or writes through the life of
+  entity objects with its JPA callbacks ("Callbacks · Order · persist,
+  update"), inside the frames of what intercepts the call.
+
 - User interfaces: per group of screens (the folder of their keys) the
   flow as a Mermaid `stateDiagram-v2`, with shared areas drawn once, then
   each screen and shared area with its structure, offered interactions and

@@ -9,7 +9,8 @@ defmodule SdmCliCallbacksTest do
   # JPA callbacks: Order has callback methods of its own and of its mapped
   # super class Stamped, a listener, Spring Data auditing and Envers. The
   # queries show what runs at the events in the life of an Order, and that
-  # saving or removing one runs them while a bulk update does not.
+  # saving or removing one runs them while a bulk update does not; the
+  # sequence diagrams frame the save with them.
   @fixture Path.expand("../../plugins/jar/test/fixtures/callbacks-app/callbacks-app.jar", __DIR__)
   @golden Path.expand("golden/callbacks-app.queries.txt", __DIR__)
 
@@ -56,25 +57,33 @@ defmodule SdmCliCallbacksTest do
     {code, stdout, stderr}
   end
 
-  defp query(args, config), do: run(["query" | args] ++ ["--config", config])
-
-  @queries [
-    ["aspects", "class:org.sdm.cb.Order"],
-    ["aspects", "org.sdm.cb.Stamped#touch()V"],
-    ["chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
-    ["chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;", "--view", "code"],
-    ["chain", "org.sdm.cb.OrderService#closeAll()I"],
-    ["impact", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
-    ["impact", "org.sdm.cb.OrderService#cancel(J)V"]
+  @commands [
+    ["query", "aspects", "class:org.sdm.cb.Order"],
+    ["query", "aspects", "org.sdm.cb.Stamped#touch()V"],
+    ["query", "chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    ["query", "chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;", "--view", "code"],
+    ["query", "chain", "org.sdm.cb.OrderService#closeAll()I"],
+    ["query", "impact", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    ["query", "impact", "org.sdm.cb.OrderService#cancel(J)V"],
+    ["diagram", "sequence", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    [
+      "diagram",
+      "sequence",
+      "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;",
+      "--view",
+      "code"
+    ],
+    ["diagram", "sequence", "org.sdm.cb.OrderService#closeAll()I", "--view", "code"]
   ]
 
-  test "aspects, chain and impact show the callbacks of an entity, twice alike", %{config: config} do
+  test "aspects, chain, impact and sequence diagrams show the callbacks of an entity, twice alike",
+       %{config: config} do
     actual =
-      Enum.map_join(@queries, "\n", fn args ->
-        assert {0, out, err} = query(args, config)
-        assert {0, ^out, ^err} = query(args, config)
+      Enum.map_join(@commands, "\n", fn args ->
+        assert {0, out, err} = run(args ++ ["--config", config])
+        assert {0, ^out, ^err} = run(args ++ ["--config", config])
         stderr = if err == "", do: "", else: "[stderr] " <> err
-        "$ sdm query " <> Enum.join(args, " ") <> "\n" <> out <> stderr
+        "$ sdm " <> Enum.join(args, " ") <> "\n" <> out <> stderr
       end)
 
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
