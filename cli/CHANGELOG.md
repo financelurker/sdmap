@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query chain`, `impact` and `path` and sequence diagrams follow JPA
+  cascades: saving an entity writes the tables of the entities it
+  cascades to and runs their callbacks.
+
 - `sdm diagram sequence` frames a call that saves, removes or finds an
   entity with its callbacks, as the web map does.
 

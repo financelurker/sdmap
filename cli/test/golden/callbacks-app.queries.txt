@@ -14,6 +14,7 @@ intercepts	class	org.sdm.cb.Customer	Customer	b57b9a327d81
 intercepts	class	org.sdm.cb.Order	Order	18ee69e493c4
 
 $ sdm query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
+writes	dataset	sql org.sdm:callbacks-app order_lines	order_lines	a3e2409e899c	always	(ends the chain)
 writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	always	(ends the chain)
 writes	dataset	sql org.sdm:callbacks-app order_log	order_log	585ec9d9be79	(condition unknown)	(ends the chain)
 writes	dataset	sql org.sdm:callbacks-app revinfo	REVINFO	ca987fa8705c	(condition unknown)	(ends the chain)
@@ -23,6 +24,8 @@ $ sdm query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
 calls	method	org.sdm.cb.Order#<init>()V	Order()	5fead319588c
   calls	method	org.sdm.cb.Stamped#<init>()V	Stamped()	edee6bebbaee
 calls	method	org.sdm.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;	save(Object)	ad7dc188d772
+  intercepts	method	org.sdm.cb.OrderLine#priced()V	priced()	76ab38132a75	(invocation, before)
+  writes	dataset	sql org.sdm:callbacks-app order_lines	order_lines	a3e2409e899c	(ends the chain)
   intercepts	component	aspect spring_data audit	Spring Data auditing	d8932c2eed8d	(invocation, before)
   intercepts	method	org.sdm.cb.OrderListener#check(Lorg/sdm/cb/Order;)V	check(Order)	5619dec8442c	(invocation, before)
   intercepts	method	org.sdm.cb.OrderListener#mixed(Lorg/sdm/cb/Order;)V	mixed(Order)	5839cc511468	(invocation, around)
@@ -44,37 +47,41 @@ upstream triggers
   java org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;	via OrderService.place
 
 downstream effects
+  writes sql order_lines	via OrderRepository.save
   writes sql orders	via OrderRepository.save
   writes sql order_log	via OrderListener.created
   writes sql revinfo	via Aspects.Hibernate Envers
   writes sql orders_aud	via OrderRepository.save
-# 1 upstream trigger, 4 downstream effects; the way with its decisions: sdm query path FROM TO
+# 1 upstream trigger, 5 downstream effects; the way with its decisions: sdm query path FROM TO
 
 $ sdm query impact org.sdm.cb.OrderService#cancel(J)V
 upstream triggers
   java org.sdm.cb.OrderService#cancel(J)V	via OrderService.cancel
 
 downstream effects
+  writes sql order_lines	via OrderRepository.deleteById
   writes sql orders	via OrderRepository.deleteById
   writes sql revinfo	via Aspects.Hibernate Envers
   writes sql orders_aud	via OrderRepository.deleteById
-# 1 upstream trigger, 3 downstream effects; the way with its decisions: sdm query path FROM TO
+# 1 upstream trigger, 4 downstream effects; the way with its decisions: sdm query path FROM TO
 
 $ sdm diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
 sequenceDiagram
   actor p0 as Caller
   participant p1 as OrderService
-  participant p2 as orders #40;sql#41;
-  participant p3 as order_log #40;sql#41;
-  participant p4 as revinfo #40;sql#41;
-  participant p5 as orders_aud #40;sql#41;
+  participant p2 as order_lines #40;sql#41;
+  participant p3 as orders #40;sql#41;
+  participant p4 as order_log #40;sql#41;
+  participant p5 as revinfo #40;sql#41;
+  participant p6 as orders_aud #40;sql#41;
   p0->>p1: place#40;#41;: Order
   p1->>p2: write
+  p1->>p3: write
   opt condition unknown
-    p1->>p3: write
     p1->>p4: write
+    p1->>p5: write
   end
-  p1->>p5: write
+  p1->>p6: write
 
 $ sdm diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
 sequenceDiagram
@@ -84,16 +91,21 @@ sequenceDiagram
   participant p2 as Order
   participant p3 as OrderListener
   participant p4 as Stamped
-  participant p5 as OrderRepository
+  participant p5 as OrderLine
+  participant p6 as OrderRepository
   p0->>p1: place#40;#41;: Order
   p1->>p2: Order#40;#41;
   rect rgba(127, 127, 127, 0.12)
-  Note over p1,p5: Callbacks #183; Order #183; persist, update #183; Spring Data auditing before #183; Hibernate Envers after_returning
+  Note over p1,p6: Callbacks #183; Order #183; persist, update #183; Spring Data auditing before #183; Hibernate Envers after_returning
   p1->>p3: check#40;order: Order#41;
   p1->>p3: mixed#40;order: Order#41;
   p1->>p4: touch#40;#41;
   p1->>p2: number#40;#41;
-  p1->>p5: save#40;Object#41;: Object
+  rect rgba(127, 127, 127, 0.12)
+  Note over p1,p6: Callbacks #183; OrderLine #183; persist, remove, update
+  p1->>p5: priced#40;#41;
+  p1->>p6: save#40;Object#41;: Object
+  end
   p1->>p3: created#40;order: Order#41;
   end
 

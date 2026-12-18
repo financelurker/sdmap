@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `lifecycle` of `reads` and `writes` links: the specification says that
+  an access JPA cascades to the entities its associations reach also
+  writes their tables, each with a `lifecycle` of the events cascaded to
+  them.
 - "Information" of user interfaces: an `interaction` `carries` the
   `class` or `data_type` whose fields it takes and gives, with the
   attributes `input` and `output` (sorted field paths) instead of `role`,
