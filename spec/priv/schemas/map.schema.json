@@ -536,8 +536,11 @@
                         "path": {"type": "string", "pattern": "^[^.]+(\\.[^.]+)*$"}
                       }
                     }
-                  }
-                }
+                  },
+                  "named": {"const": true}
+                },
+                "if": {"required": ["named"]},
+                "then": {"required": ["via"]}
               }
             }
           }

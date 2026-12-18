@@ -1708,7 +1708,8 @@ test.describe("behaviours zoom", () => {
     await expect(page.locator("#uml-panel h3.flow-dir.produced")).toHaveCount(0);
     const read = await texts(page, "#uml-panel ul.consumed li");
     expect(read.length).toBe(1);
-    expect(read[0]).toMatch(/^POST \/import reads/);
+    // It names the table itself.
+    expect(read[0]).toMatch(/^POST \/import reads direct(?! and)/);
     expect(read[0]).toContain("query2()");
     await expect(page.locator(check + " > path.act-effect.selected")).toHaveCount(1);
     await shot(page, "behaviours", "flow-table");
@@ -2253,6 +2254,24 @@ test.describe("shop data model", () => {
     for (let i = 0; i < 6 && (await page.locator(model + " text.struct-member").count()) === 0; i++) await zoomIn(page, 1.4);
     await expect(page.locator(model + " text.struct-member").first()).toBeAttached();
     expect(await page.locator(model + " polyline.struct-edge.maps").count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("says of each read of a table whether it is direct, via joins, or both", async ({ page }) => {
+    const errors = await open(page, "shop");
+    await page.fill("#uml-search", "tag");
+    await page.locator("#uml-results li").filter({ hasText: /^tag\b.*dataset/ }).first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("tag");
+    const reads = await texts(page, "#uml-panel ul.consumed li");
+    // relatedTags() names the tag table and joins it again through the
+    // products; tagsWithImages() names it only.
+    const related = reads.filter((t) => t.includes("relatedTags("));
+    expect(related.length).toBeGreaterThan(0);
+    related.forEach((t) => expect(t).toContain("reads direct and via Tag.products.tags"));
+    const images = reads.filter((t) => t.includes("tagsWithImages("));
+    expect(images.length).toBeGreaterThan(0);
+    images.forEach((t) => expect(t).toMatch(/reads direct(?! and)/));
     expect(errors).toEqual([]);
   });
 

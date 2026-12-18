@@ -20,6 +20,11 @@ defmodule SdmWebmap.Lineage do
       consumers, a response (link attribute `role` `response`) the other
       way round.
 
+  A `reads` item also says how the method reaches the table: directly
+  (the query names it, or the link has no `via`), through joins (`via`,
+  each as `Entity.path` with the entity's simple name), or both (link
+  attribute `named`).
+
   The chains follow `calls` links backwards, also from a method to the
   methods that implement it (dispatch, see
   `SdmUml.Sequence.implementations/2`): a breadth first search, callers
@@ -36,15 +41,20 @@ defmodule SdmWebmap.Lineage do
 
   @typedoc """
   One producer or consumer: the link that makes it one, the method, the
-  entry element it is reached from (`nil` if none), and the methods from
-  the entry's method down to `method`.
+  entry element it is reached from (`nil` if none), the methods from the
+  entry's method down to `method`, and for a `reads` link how it reaches
+  the table (`nil` for other links).
   """
   @type item :: %{
           link: String.t(),
           method: String.t(),
           entry: String.t() | nil,
-          chain: [String.t()]
+          chain: [String.t()],
+          access: access() | nil
         }
+
+  @typedoc "How a `reads` link reaches its table: directly, through joins, or both."
+  @type access :: %{direct: boolean(), via: [String.t()]}
 
   @typedoc """
   The data flow of an element: its producers and consumers, and whether
@@ -74,17 +84,17 @@ defmodule SdmWebmap.Lineage do
     by_id = Map.new(elements, &{&1.id, &1})
 
     direct =
-      for %Link{type: type, from: from, to: to} <- links,
+      for %Link{type: type, from: from, to: to} = l <- links,
           Map.has_key?(@produce, type),
           match?(%Element{type: "method"}, by_id[from]),
           Map.has_key?(by_id, to),
-          do: {to, @produce[type], type, from}
+          do: {to, @produce[type], type, from, access(l)}
 
     carried =
       for %Link{type: "carries", from: contract, to: message} = l <- links,
           Map.has_key?(by_id, message),
-          {^contract, produce, type, method} <- direct,
-          do: {message, if(response?(l), do: not produce, else: produce), type, method}
+          {^contract, produce, type, method, _} <- direct,
+          do: {message, if(response?(l), do: not produce, else: produce), type, method, nil}
 
     pairs = Enum.uniq(direct ++ carried)
     callers = callers(links, implementations)
@@ -100,11 +110,24 @@ defmodule SdmWebmap.Lineage do
   defp response?(%Link{attributes: %{"role" => "response"}}), do: true
   defp response?(_link), do: false
 
+  # How a `reads` link reaches its table.
+  defp access(%Link{type: "reads", attributes: attrs}) do
+    via =
+      for %{"entity" => entity, "path" => path} <- List.wrap(attrs["via"]),
+          do: simple_name(entity) <> "." <> path
+
+    %{direct: via == [] or attrs["named"] == true, via: via}
+  end
+
+  defp access(_link), do: nil
+
+  defp simple_name(class), do: class |> String.split(".") |> List.last()
+
   defp flow(list, reached, by_id) do
     items =
-      for {_id, produce, type, method} <- list,
+      for {_id, produce, type, method, access} <- list,
           {entry, chain} <- elem(reached[method], 0),
-          do: {produce, %{link: type, method: method, entry: entry, chain: chain}}
+          do: {produce, %{link: type, method: method, entry: entry, chain: chain, access: access}}
 
     side = fn p ->
       items
@@ -114,13 +137,15 @@ defmodule SdmWebmap.Lineage do
       |> Enum.sort_by(&sort_key(&1, by_id))
     end
 
-    truncated = Enum.any?(list, fn {_, _, _, m} -> elem(reached[m], 1) end)
+    truncated = Enum.any?(list, fn {_, _, _, m, _} -> elem(reached[m], 1) end)
     %{produced: side.(true), consumed: side.(false), truncated: truncated}
   end
 
   defp sort_key(item, by_id) do
     entry = item.entry && by_id[item.entry]
-    {entry == nil, entry && entry.name, item.entry, length(item.chain), item.chain, item.link}
+
+    {entry == nil, entry && entry.name, item.entry, length(item.chain), item.chain, item.link,
+     item.access}
   end
 
   # For each method, the methods that call it: also through dispatch, the

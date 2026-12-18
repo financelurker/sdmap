@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `lifecycle` of the events cascaded to them, so that their callbacks
   run there (`SdmSpring.Cascades`). Loading does not cascade.
 
+- A `reads` link of a table that a JPQL query names itself and also
+  reaches through joins (such as `select r from Tag t join t.products p
+  join p.tags r`) has `named: true` next to `via`, so the direct read is
+  no longer hidden by the joins.
+
 - A repository method with `@Query` or a named query that selects
   entities, not `@Modifying`, reads with `lifecycle` `load` for the
   entities its return type names (the repository's entity if it names

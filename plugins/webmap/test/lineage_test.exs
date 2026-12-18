@@ -94,6 +94,34 @@ defmodule SdmWebmap.LineageTest do
     refute owners.truncated
   end
 
+  test "a read says whether it reaches the table directly, via joins, or both" do
+    owners = contract("dataset", "owners", "sql")
+    [direct, joined, both, save] = Enum.map(~w(direct joined both save), &method/1)
+
+    via = [
+      %{"entity" => "x.Pet", "path" => "owner"},
+      %{"entity" => "x.Visit", "path" => "pet.owner"}
+    ]
+
+    links = [
+      Link.new("reads", direct.id, owners.id),
+      Link.new("reads", joined.id, owners.id, %{"via" => via}),
+      Link.new("reads", both.id, owners.id, %{"via" => [hd(via)], "named" => true}),
+      Link.new("writes", save.id, owners.id)
+    ]
+
+    flow = Lineage.flows([owners, direct, joined, both, save], links, %{})[owners.id]
+    access = Map.new(flow.consumed, &{hd(&1.chain), &1.access})
+
+    assert access == %{
+             direct.id => %{direct: true, via: []},
+             joined.id => %{direct: false, via: ["Pet.owner", "Visit.pet.owner"]},
+             both.id => %{direct: true, via: ["Pet.owner"]}
+           }
+
+    assert [%{access: nil}] = flow.produced
+  end
+
   test "a channel is published to and listened on" do
     {elements, links, ids} = world()
     audit = Lineage.flows(elements, links, %{})[ids["audit"]]

@@ -37,7 +37,8 @@ defmodule SdmSpring.Data do
       also in `OrderBy`; `SdmSpring.DerivedQueries`).
     * A table that joins of associations reach, rather than the query
       naming it, has the attribute `via`: the root entity and the path
-      of fields from it (`SdmSpring.Joins`).
+      of fields from it (`SdmSpring.Joins`). A table that the query both
+      names and joins has `via` and `named: true`.
     * Inherited methods (`save`, `findById`, `deleteById` …, which are not
       in the artifact's bytecode): those that the map holds, because the
       code calls them (see the `jar` analyzer, attribute `inherited`), read
@@ -616,21 +617,22 @@ defmodule SdmSpring.Data do
     end)
   end
 
-  # The tables a query reads, each with how its joins reach it: `[]` for a
-  # table it names itself, else `{root class, path}` for each join.
+  # The tables a query reads, each with how it reaches them, sorted: `nil`
+  # if it names the table itself, `{root class, path}` for each join.
   defp read_tables(ctx, uses, text, native?) do
     direct = for t <- resolve(ctx, uses.reads, native?), do: {t, nil}
 
     (direct ++ joined(ctx, text, native?))
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.map(fn {t, vias} ->
-      {t, vias |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort()}
-    end)
+    |> Enum.map(fn {t, vias} -> {t, vias |> Enum.uniq() |> Enum.sort()} end)
     |> Enum.sort()
   end
 
-  # The attribute `via` of a link: how joins reach the table.
+  # The attributes `via` and `named` of a link: how joins reach the table,
+  # and whether the query names it as well (`nil`, which sorts first).
   defp via(attrs, []), do: attrs
+  defp via(attrs, [nil]), do: attrs
+  defp via(attrs, [nil | vias]), do: attrs |> via(vias) |> Map.put("named", true)
 
   defp via(attrs, vias),
     do: Map.put(attrs, "via", for({root, path} <- vias, do: %{"entity" => root, "path" => path}))
@@ -642,7 +644,8 @@ defmodule SdmSpring.Data do
   defp cascades(_ctx, _access), do: []
 
   # One access per kind, method and table, in the order found: the ways
-  # joins reach the table joined, heuristic only if each is.
+  # joins reach the table joined, named if any access names it or reaches
+  # it without joins, heuristic only if each is.
   defp merge_access(access) do
     {order, groups} =
       Enum.reduce(access, {[], %{}}, fn a, {order, groups} ->
@@ -665,13 +668,17 @@ defmodule SdmSpring.Data do
       Enum.uniq((a["via"] || []) ++ (b["via"] || [])) |> Enum.sort_by(&{&1["entity"], &1["path"]})
 
     heuristic? = a["heuristic"] == true and b["heuristic"] == true
-    attrs = a |> Map.delete("via") |> Map.delete("heuristic")
+    named? = vias != [] and (names?(a) or names?(b))
+    attrs = a |> Map.drop(["via", "named", "heuristic"])
     attrs = if heuristic?, do: Map.put(attrs, "heuristic", true), else: attrs
     attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
+    attrs = if named?, do: Map.put(attrs, "named", true), else: attrs
     {type, method, table, Lifecycle.merge(attrs, b["lifecycle"])}
   end
 
   defp merge_attrs(first, _other), do: first
+
+  defp names?(attrs), do: attrs["named"] == true or not Map.has_key?(attrs, "via")
 
   # A derived query reads or writes the entity's tables by its name, and
   # reads the tables that the associations of its properties reach

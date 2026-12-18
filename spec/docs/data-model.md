@@ -559,7 +559,7 @@ these.
 | `requests` | method → `operation` it calls (realization, role `out`); also a `ui_element` or `screen` → the `operation` that the browser or toolkit calls for it, such as the HTTP request of a form or a link |
 | `listens` | method → `channel` it receives messages from (realization, role `in`) |
 | `publishes` | method → `channel` it sends messages to (realization, role `out`) |
-| `reads` | method or `db_routine` → `dataset` it reads (realization, role `in`); attribute `via` for a table that a query reaches through joins of associations: each root entity of the query (`entity`, its class name) with the path of fields from it (`path`, such as `availabilities.prices`), sorted by `entity`, then `path`; a table without `via` is one the query names itself |
+| `reads` | method or `db_routine` → `dataset` it reads (realization, role `in`); attribute `via` for a table that a query reaches through joins of associations: each root entity of the query (`entity`, its class name) with the path of fields from it (`path`, such as `availabilities.prices`), sorted by `entity`, then `path`; a table without `via` is one the query names itself; attribute `named` (`true`, only together with `via`) for a table that the query both names itself and reaches through joins |
 | `writes` | method or `db_routine` → `dataset` it writes (realization, role `out`) |
 
 A `reads` or `writes` link may have the attribute `lifecycle` where the

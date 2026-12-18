@@ -1219,6 +1219,21 @@ defmodule SdmSpring.AnalyzerTest do
                 "heuristic" => true,
                 "via" => [%{"entity" => "org.sdm.shop.catalog.Product", "path" => "images"}]
               }} in reads
+
+      # A table that the query names and also joins: `named` keeps the
+      # direct read next to the join.
+      related = "CatalogDao#relatedTags(Ljava/lang/String;)Ljava/util/List;"
+      tags_via = [%{"entity" => "org.sdm.shop.catalog.Tag", "path" => "products.tags"}]
+
+      assert for({^related, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() == [
+               {"product",
+                %{
+                  "heuristic" => true,
+                  "via" => [%{"entity" => "org.sdm.shop.catalog.Tag", "path" => "products"}]
+                }},
+               {"product_tag", %{"heuristic" => true, "via" => tags_via}},
+               {"tag", %{"heuristic" => true, "named" => true, "via" => tags_via}}
+             ]
     end
 
     test "methods of a custom repository base class act on the repository's entity" do
