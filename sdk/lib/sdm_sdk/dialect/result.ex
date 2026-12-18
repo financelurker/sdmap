@@ -19,6 +19,13 @@ defmodule SdmSdk.Dialect.Result do
       (`SdmSdk.Dialect.Mark`)
     * `diagnostics`: what the dialect could not recognize, recorded in the
       map at the screen or area (`SdmSdk.Dialect.UiDiagnostic`)
+    * `fragments`: parts that a node defines for other places to include
+      (`SdmSdk.Dialect.Fragment`)
+    * `includes`: fragments that a node shows (`SdmSdk.Dialect.Include`)
+    * `fragment_document`: `true` if the document only defines fragments
+      and is never shown on its own, such as a layout; the base analyzer
+      then records no screen for it, only the shared areas of its
+      fragments
 
   Besides:
 
@@ -28,13 +35,16 @@ defmodule SdmSdk.Dialect.Result do
       (`SdmSdk.Diagnostic`)
   """
 
-  alias SdmSdk.Dialect.{Address, Binding, Mark, Offer, UiDiagnostic}
+  alias SdmSdk.Dialect.{Address, Binding, Fragment, Include, Mark, Offer, UiDiagnostic}
 
   defstruct offers: [],
             addresses: [],
             bindings: [],
             marks: [],
             diagnostics: [],
+            fragments: [],
+            includes: [],
+            fragment_document: false,
             enrichments: [],
             warnings: []
 
@@ -44,6 +54,9 @@ defmodule SdmSdk.Dialect.Result do
           bindings: [Binding.t()],
           marks: [Mark.t()],
           diagnostics: [UiDiagnostic.t()],
+          fragments: [Fragment.t()],
+          includes: [Include.t()],
+          fragment_document: boolean(),
           enrichments: [SdmSdk.Enrichment.t()],
           warnings: [SdmSdk.Diagnostic.t()]
         }
@@ -62,6 +75,9 @@ defmodule SdmSdk.Dialect.Result do
       bindings: sorted(r.bindings),
       marks: sorted(r.marks),
       diagnostics: sorted(r.diagnostics),
+      fragments: sorted(r.fragments),
+      includes: sorted(r.includes),
+      fragment_document: r.fragment_document == true,
       enrichments: r.enrichments |> Enum.uniq() |> Enum.sort_by(&{&1.element, &1}),
       warnings: r.warnings |> Enum.uniq() |> Enum.sort_by(&{&1.location, &1.code, &1.message, &1})
     }

@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The diagnostic code `unresolved_fragment` of user interfaces: an
+  included part, such as a template's fragment, that cannot be resolved
+  statically or that no document of the artifact defines.
 - "UI flow": how the `ui` analyzer derives `leads_to` links from
   `offers`, `requests`, `exposes`, `renders` and `represents`, the outcome
   `unspecified` (a next state known from the code, but not whether it

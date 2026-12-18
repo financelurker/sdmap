@@ -6,7 +6,19 @@ defmodule SdmSdk.DialectTest do
   use ExUnitProperties
 
   alias SdmSdk.{Diagnostic, Dialect, Element, Enrichment}
-  alias SdmSdk.Dialect.{Address, Binding, Context, Document, Mark, Offer, Result, UiDiagnostic}
+
+  alias SdmSdk.Dialect.{
+    Address,
+    Binding,
+    Context,
+    Document,
+    Fragment,
+    Include,
+    Mark,
+    Offer,
+    Result,
+    UiDiagnostic
+  }
 
   # A tree as a test base analyzer defines it: a list of nodes
   # `{ref, attributes}`, where `ref` is the node's index path.
@@ -293,6 +305,21 @@ defmodule SdmSdk.DialectTest do
     sorted = Result.sort(%Result{offers: [o1, o2, o1], warnings: [w, w]})
     assert sorted.offers == [o2, o1]
     assert sorted.warnings == [w]
+  end
+
+  test "Result.sort/1 sorts fragments and includes and keeps fragment_document a boolean" do
+    f1 = %Fragment{node: 4, name: "nav"}
+    f2 = %Fragment{node: 1, name: "layout"}
+    i1 = %Include{node: 9, document: "templates/a.html", fragment: "x"}
+    i2 = %Include{node: 2, document: "templates/b.html", fragment: "y", mode: :insert}
+
+    sorted =
+      Result.sort(%Result{fragments: [f1, f2, f1], includes: [i1, i2], fragment_document: nil})
+
+    assert sorted.fragments == [f2, f1]
+    assert sorted.includes == [i2, i1]
+    assert sorted.fragment_document == false
+    assert Result.sort(%Result{fragment_document: true}).fragment_document
   end
 
   defp shuffled(list) do

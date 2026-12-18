@@ -1,0 +1,740 @@
+# templates/fragments/forms.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [
+    %SdmSdk.Dialect.Address{
+      node: 14,
+      technology: "http",
+      address: "DELETE /owners/{}/delete",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    }
+  ],
+  bindings: [],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 10,
+      kind: nil,
+      label: "Save",
+      label_key: "save",
+      conditional: nil,
+      repeated: nil
+    }
+  ],
+  diagnostics: [],
+  fragments: [
+    %SdmSdk.Dialect.Fragment{node: 8, name: "buttons"},
+    %SdmSdk.Dialect.Fragment{node: 14, name: "delete"}
+  ],
+  includes: [],
+  fragment_document: true,
+  enrichments: [],
+  warnings: []
+}
+# templates/fragments/layout.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [
+    %SdmSdk.Dialect.Address{
+      node: 18,
+      technology: "http",
+      address: "GET /",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Address{
+      node: 21,
+      technology: "http",
+      address: "GET /owners/find",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Address{
+      node: 24,
+      technology: "http",
+      address: "GET /vets.html",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    }
+  ],
+  bindings: [],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 18,
+      kind: "link",
+      label: "Home",
+      label_key: "home",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 21,
+      kind: "link",
+      label: "Find owners",
+      label_key: "findOwners",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 24,
+      kind: "link",
+      label: "Veterinarians",
+      label_key: "vets",
+      conditional: nil,
+      repeated: nil
+    }
+  ],
+  diagnostics: [],
+  fragments: [%SdmSdk.Dialect.Fragment{node: 4, name: "layout"}],
+  includes: [],
+  fragment_document: true,
+  enrichments: [],
+  warnings: []
+}
+# templates/owners/createOrUpdateOwnerForm.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [
+    %SdmSdk.Dialect.Address{
+      node: 36,
+      technology: "http",
+      address: "GET /owners/{}",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    }
+  ],
+  bindings: [
+    %SdmSdk.Dialect.Binding{
+      node: 15,
+      kind: "object",
+      name: "owner",
+      expression: "${owner}",
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Binding{
+      node: 20,
+      kind: "field",
+      name: "firstName",
+      expression: "*{firstName}",
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Binding{
+      node: 25,
+      kind: "field",
+      name: "lastName",
+      expression: "*{lastName}",
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Binding{
+      node: 30,
+      kind: "field",
+      name: "telephone",
+      expression: "*{telephone}",
+      heuristic: false
+    }
+  ],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 12,
+      kind: nil,
+      label: "Owner",
+      label_key: "owner",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 17,
+      kind: nil,
+      label: "First Name",
+      label_key: "firstName",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 20,
+      kind: nil,
+      label: "First Name",
+      label_key: "firstName",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 22,
+      kind: nil,
+      label: "Last Name",
+      label_key: "lastName",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 25,
+      kind: nil,
+      label: "Last Name",
+      label_key: "lastName",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 27,
+      kind: nil,
+      label: "Telephone",
+      label_key: "telephone",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 30,
+      kind: nil,
+      label: "Telephone",
+      label_key: "telephone",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 36,
+      kind: "link",
+      label: "Cancel",
+      label_key: "cancel",
+      conditional: nil,
+      repeated: nil
+    }
+  ],
+  diagnostics: [],
+  fragments: [],
+  includes: [
+    %SdmSdk.Dialect.Include{
+      node: 4,
+      document: "templates/fragments/layout.html",
+      fragment: "layout",
+      mode: :replace,
+      conditional: false
+    }
+  ],
+  fragment_document: false,
+  enrichments: [],
+  warnings: []
+}
+# templates/owners/edge.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [
+    %SdmSdk.Dialect.Address{
+      node: 14,
+      technology: "http",
+      address: "GET /admin",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Address{
+      node: 21,
+      technology: "http",
+      address: "GET /pets",
+      namespace: "docs.example.com",
+      mode: :replaces,
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Address{
+      node: 25,
+      technology: "http",
+      address: "PUT /owners/{}/pets",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Address{
+      node: 31,
+      technology: "http",
+      address: "GET /owners/preview",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    }
+  ],
+  bindings: [],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 14,
+      kind: "link",
+      label: nil,
+      label_key: nil,
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 20,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: true,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 21,
+      kind: "link",
+      label: nil,
+      label_key: nil,
+      conditional: true,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 29,
+      kind: nil,
+      label: "Save",
+      label_key: "save",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 38,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: nil,
+      repeated: true
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 40,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: true,
+      repeated: true
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 41,
+      kind: "link",
+      label: nil,
+      label_key: nil,
+      conditional: true,
+      repeated: true
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 47,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: true,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 53,
+      kind: "link",
+      label: nil,
+      label_key: nil,
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 59,
+      kind: nil,
+      label: "missing.key",
+      label_key: "missing.key",
+      conditional: nil,
+      repeated: nil
+    }
+  ],
+  diagnostics: [
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unresolved_address",
+      node: 34,
+      detail: "${url}",
+      line: 19,
+      column: 25
+    },
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unresolved_address",
+      node: 41,
+      detail: "@{|/pets/${pet.id}|}",
+      line: 22,
+      column: 32
+    },
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unresolved_fragment",
+      node: 49,
+      detail: "~{fragments/forms :: #main}",
+      line: 26,
+      column: 6
+    },
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unresolved_fragment",
+      node: 51,
+      detail: "${content}",
+      line: 27,
+      column: 6
+    },
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unresolved_address",
+      node: 53,
+      detail: "${link}",
+      line: 28,
+      column: 4
+    },
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "script_not_analyzed",
+      node: 56,
+      detail: "th:onclick",
+      line: 29,
+      column: 9
+    },
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unknown_dialect_attribute",
+      node: 56,
+      detail: "th:bogus",
+      line: 29,
+      column: 34
+    },
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unknown_dialect_attribute",
+      node: 56,
+      detail: "th:bogus2",
+      line: 29,
+      column: 47
+    }
+  ],
+  fragments: [%SdmSdk.Dialect.Fragment{node: 12, name: "local"}],
+  includes: [
+    %SdmSdk.Dialect.Include{
+      node: 45,
+      document: "templates/fragments/forms.html",
+      fragment: "buttons",
+      mode: :replace,
+      conditional: false
+    },
+    %SdmSdk.Dialect.Include{
+      node: 47,
+      document: "templates/fragments/forms.html",
+      fragment: "delete",
+      mode: :insert,
+      conditional: true
+    }
+  ],
+  fragment_document: false,
+  enrichments: [],
+  warnings: []
+}
+# templates/owners/findOwners.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [
+    %SdmSdk.Dialect.Address{
+      node: 15,
+      technology: "http",
+      address: "GET /owners",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Address{
+      node: 29,
+      technology: "http",
+      address: "GET /owners/new",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    }
+  ],
+  bindings: [
+    %SdmSdk.Dialect.Binding{
+      node: 15,
+      kind: "object",
+      name: "owner",
+      expression: "${owner}",
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Binding{
+      node: 20,
+      kind: "field",
+      name: "lastName",
+      expression: "*{lastName}",
+      heuristic: false
+    }
+  ],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 12,
+      kind: nil,
+      label: "Find owners",
+      label_key: "findOwners",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 17,
+      kind: nil,
+      label: "Last Name",
+      label_key: "lastName",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 22,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: true,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 25,
+      kind: nil,
+      label: "Find Owner",
+      label_key: "findOwner",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 29,
+      kind: "link",
+      label: "Add Owner",
+      label_key: "addOwner",
+      conditional: nil,
+      repeated: nil
+    }
+  ],
+  diagnostics: [],
+  fragments: [],
+  includes: [
+    %SdmSdk.Dialect.Include{
+      node: 4,
+      document: "templates/fragments/layout.html",
+      fragment: "layout",
+      mode: :replace,
+      conditional: false
+    }
+  ],
+  fragment_document: false,
+  enrichments: [],
+  warnings: []
+}
+# templates/owners/ownerDetails.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [
+    %SdmSdk.Dialect.Address{
+      node: 15,
+      technology: "http",
+      address: "GET /owners/{}/edit",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    }
+  ],
+  bindings: [],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 12,
+      kind: nil,
+      label: "Owner Information",
+      label_key: "ownerInformation",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 15,
+      kind: "link",
+      label: "Edit Owner",
+      label_key: "editOwner",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 18,
+      kind: "link",
+      label: "Add New Pet",
+      label_key: "addNewPet",
+      conditional: nil,
+      repeated: nil
+    }
+  ],
+  diagnostics: [
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unresolved_address",
+      node: 18,
+      detail: "@{__${owner.id}__/pets/new}",
+      line: 11,
+      column: 4
+    }
+  ],
+  fragments: [],
+  includes: [
+    %SdmSdk.Dialect.Include{
+      node: 4,
+      document: "templates/fragments/layout.html",
+      fragment: "layout",
+      mode: :replace,
+      conditional: false
+    }
+  ],
+  fragment_document: false,
+  enrichments: [],
+  warnings: []
+}
+# templates/owners/ownersList.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [
+    %SdmSdk.Dialect.Address{
+      node: 20,
+      technology: "http",
+      address: "GET /owners/{}",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    },
+    %SdmSdk.Dialect.Address{
+      node: 25,
+      technology: "http",
+      address: "GET /owners",
+      namespace: nil,
+      mode: :replaces,
+      heuristic: false
+    }
+  ],
+  bindings: [],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 12,
+      kind: nil,
+      label: "Owners",
+      label_key: "owners",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 17,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: nil,
+      repeated: true
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 19,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: nil,
+      repeated: true
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 20,
+      kind: "link",
+      label: nil,
+      label_key: nil,
+      conditional: nil,
+      repeated: true
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 25,
+      kind: "link",
+      label: nil,
+      label_key: nil,
+      conditional: true,
+      repeated: nil
+    }
+  ],
+  diagnostics: [
+    %SdmSdk.Dialect.UiDiagnostic{
+      code: "unknown_dialect_attribute",
+      node: 25,
+      detail: "th:hx-boost",
+      line: 15,
+      column: 76
+    }
+  ],
+  fragments: [],
+  includes: [
+    %SdmSdk.Dialect.Include{
+      node: 4,
+      document: "templates/fragments/layout.html",
+      fragment: "layout",
+      mode: :replace,
+      conditional: false
+    }
+  ],
+  fragment_document: false,
+  enrichments: [],
+  warnings: []
+}
+# templates/vets/vetList.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [],
+  bindings: [],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 12,
+      kind: nil,
+      label: "Veterinarians",
+      label_key: "vets",
+      conditional: nil,
+      repeated: nil
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 17,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: nil,
+      repeated: true
+    },
+    %SdmSdk.Dialect.Mark{
+      node: 18,
+      kind: nil,
+      label: nil,
+      label_key: nil,
+      conditional: nil,
+      repeated: true
+    }
+  ],
+  diagnostics: [],
+  fragments: [],
+  includes: [
+    %SdmSdk.Dialect.Include{
+      node: 4,
+      document: "templates/fragments/layout.html",
+      fragment: "layout",
+      mode: :replace,
+      conditional: false
+    }
+  ],
+  fragment_document: false,
+  enrichments: [],
+  warnings: []
+}
+# templates/welcome.html
+%SdmSdk.Dialect.Result{
+  offers: [],
+  addresses: [],
+  bindings: [],
+  marks: [
+    %SdmSdk.Dialect.Mark{
+      node: 12,
+      kind: nil,
+      label: "Welcome",
+      label_key: "welcome",
+      conditional: nil,
+      repeated: nil
+    }
+  ],
+  diagnostics: [],
+  fragments: [],
+  includes: [
+    %SdmSdk.Dialect.Include{
+      node: 4,
+      document: "templates/fragments/layout.html",
+      fragment: "layout",
+      mode: :replace,
+      conditional: false
+    }
+  ],
+  fragment_document: false,
+  enrichments: [],
+  warnings: []
+}

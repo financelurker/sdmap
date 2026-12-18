@@ -1,0 +1,32 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html xmlns:th="https://www.thymeleaf.org">
+<head><title>Edge cases</title></head>
+<body>
+<section th:fragment="local">
+  <a th:href="@{~/admin}">Admin</a>
+</section>
+<div th:switch="${owner.type}">
+  <p th:case="'a'"><a th:href="@{https://docs.example.com/pets?q=1}">Docs</a></p>
+</div>
+<form method="post" th:action="@{/owners/{id}/pets(id=${owner.id})}">
+  <input type="hidden" name="_method" value="put">
+  <input type="submit" th:value="#{save}">
+  <button type="submit" th:formaction="@{/owners/preview}" th:formmethod="get">Preview</button>
+  <button type="submit" th:formaction="${url}">Elsewhere</button>
+</form>
+<div th:each="pet : ${owner.pets}">
+  <span th:if="${pet.sick}"><a th:href="@{|/pets/${pet.id}|}">Pet</a></span>
+</div>
+<div th:replace="~{fragments/forms :: buttons}"></div>
+<div th:insert="fragments/forms :: delete (${owner.id})" th:unless="${owner.new}"></div>
+<div th:replace="~{fragments/forms :: #main}"></div>
+<div th:insert="${content}"></div>
+<a th:href="${link}">Somewhere</a>
+<button th:onclick="|go(${id})|" th:bogus="1" th:bogus2="2">Go</button>
+<span th:bogus="3" th:text="#{missing.key}">Missing</span>
+</body>
+</html>

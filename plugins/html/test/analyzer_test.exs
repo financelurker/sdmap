@@ -142,6 +142,88 @@ defmodule SdmHtmlAnalyzer.Test.Claims do
   def analyze(_document, _context), do: {:ok, %SdmSdk.Dialect.Result{}}
 end
 
+defmodule SdmHtmlAnalyzer.Test.Fragments do
+  @moduledoc false
+  # A stand-in for a dialect with fragments: the layout is a fragment
+  # document with a nested fragment, the edit form includes the layout
+  # and a fragment that does not exist.
+  @behaviour SdmSdk.Dialect
+
+  alias SdmHtml.{Element, Tree}
+  alias SdmSdk.Diagnostic
+  alias SdmSdk.Dialect.{Fragment, Include, Result, UiDiagnostic}
+
+  @impl true
+  def type, do: "zfragments"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "html"
+  @impl true
+  def prefixes, do: []
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(document, _context) do
+    elements = for %Element{} = e <- Tree.nodes(document.tree), do: e
+    first = fn name -> Enum.find(elements, &(&1.name == name)) end
+
+    read =
+      case document.read.(document.path) do
+        {:ok, bytes} -> "read #{byte_size(bytes)} bytes"
+        {:error, reason} -> "cannot read: #{inspect(reason)}"
+      end
+
+    warnings = [Diagnostic.warning(:read, read, %{"key" => document.key})]
+
+    case document.key do
+      "templates/fragments/layout.html" ->
+        {:ok,
+         %Result{
+           fragments: [
+             %Fragment{node: first.("html").id, name: "layout"},
+             %Fragment{node: first.("nav").id, name: "nav"}
+           ],
+           fragment_document: true,
+           warnings: warnings
+         }}
+
+      "templates/owners/createOrUpdateOwnerForm.html" ->
+        {:ok,
+         %Result{
+           includes: [
+             %Include{
+               node: first.("html").id,
+               document: "templates/fragments/layout.html",
+               fragment: "layout"
+             },
+             %Include{
+               node: first.("h2").id,
+               document: "templates/fragments/missing.html",
+               fragment: "x",
+               mode: :insert,
+               conditional: true
+             }
+           ],
+           warnings: warnings
+         }}
+
+      "templates/owners/ownerDetails.html" ->
+        edit = Enum.find(elements, &(Tree.attribute(&1, "class") == "btn"))
+
+        {:ok,
+         %Result{
+           diagnostics: [%UiDiagnostic{node: edit.id, code: "unresolved_address", detail: "x"}],
+           warnings: warnings
+         }}
+
+      _ ->
+        {:ok, %Result{warnings: warnings}}
+    end
+  end
+end
+
 defmodule SdmHtmlAnalyzer.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -149,7 +231,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
   import SdmHtmlAnalyzer.TestHelper
 
   alias SdmHtmlAnalyzer.Analyzer
-  alias SdmHtmlAnalyzer.Test.{Claims, Failing, Thymeleaf}
+  alias SdmHtmlAnalyzer.Test.{Claims, Failing, Fragments, Thymeleaf}
   alias SdmSdk.{Element, Link, Ui}
   alias SdmSpec.{CanonicalJson, Contract}
 
@@ -620,6 +702,68 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
       end
 
       assert canonical(analyze(input(dialects: [{Js, %{}}]))) == canonical(analyze(input()))
+    end
+  end
+
+  describe "fragments" do
+    setup do
+      input = input(dialects: [{Fragments, %{}}])
+      %{input: input, c: analyze(input)}
+    end
+
+    test "a fragment document is no screen; its fragments are shared areas", %{c: c} do
+      keys = by_key(c)
+      refute Map.has_key?(keys, @layout)
+
+      layout = keys[@layout <> " > layout"]
+      nav = keys[@layout <> " > nav"]
+      artifact = Enum.find(input().elements, &(&1.type == "artifact"))
+
+      assert layout.type == "area" and nav.type == "area"
+      assert layout.parent == artifact.id and nav.parent == artifact.id
+      assert layout.attributes["ui"]["kind"] == "fragment"
+      assert nav.attributes["ui"]["kind"] == "navigation"
+      refute Map.has_key?(nav.attributes["ui"], "source_order")
+
+      # The nested fragment is shown where it is defined; its links are its own.
+      assert linked(c, "includes", layout) == [@layout <> " > nav"]
+      assert Enum.any?(c.elements, &(&1.parent == nav.id and &1.type == "ui_element"))
+
+      # What the document as a whole holds is recorded at its first fragment.
+      assert layout.attributes["embedded_code"] != []
+      assert linked(c, "represents", layout) == [@layout]
+    end
+
+    test "includes link the screen to the shared area or are reported", %{c: c} do
+      edit = by_key(c)[@edit]
+      assert linked(c, "includes", edit) == [@layout <> " > layout"]
+
+      include = Enum.find(c.links, &(&1.type == "includes" and &1.from == edit.id))
+      assert include.attributes == %{}
+
+      assert [d] =
+               for(d <- edit.attributes["diagnostics"], d["code"] == "unresolved_fragment", do: d)
+
+      assert d["detail"] == "templates/fragments/missing.html :: x"
+      assert d["analyzer"] == "html"
+    end
+
+    test "a node whose address a dialect cannot resolve sends none from the markup", %{c: c} do
+      edit = by_key(c)[@details <> " > link Edit Owner"]
+      assert linked(c, "offers", edit) == []
+      assert linked(c, "requests", edit) == []
+    end
+
+    test "dialects read files of the artifact through the document", %{c: c} do
+      reads = for d <- c.diagnostics, d.code == :read, do: {d.location["key"], d.message}
+      assert {@edit, "read " <> _} = List.keyfind(reads, @edit, 0)
+    end
+
+    test "the map is valid and the same in any order", %{input: input, c: c} do
+      assert SdmSpec.validate(:map, map_document(input, c)) == :ok
+
+      reversed = input(dialects: [{Fragments, %{}}], jar: jar(Enum.reverse(files())))
+      assert canonical(analyze(reversed)) == canonical(c)
     end
   end
 

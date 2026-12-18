@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmThymeleaf.Messages do
+  @moduledoc """
+  The default message bundle of an artifact: the texts of
+  `<basename>.properties` below the classpath root, for the first base
+  name that the artifact has. Language variants (`messages_de.properties`)
+  are never read: a readable name needs one fixed rule, and SDM records no
+  language variants.
+  """
+
+  alias SdmJavaArchive.Properties
+  alias SdmSdk.Dialect.Document
+
+  @max 200
+
+  @doc """
+  The bundle for `document`, read through its `read` function from the
+  classpath root that its path and key imply, as `%{key => text}`. Empty
+  if the document cannot read files or no base name is found.
+  """
+  @spec load(Document.t(), [String.t()]) :: %{String.t() => String.t()}
+  def load(%Document{read: read} = document, basenames) when is_function(read, 1) do
+    root = root(document)
+
+    Enum.find_value(basenames, %{}, fn basename ->
+      case read.(root <> basename <> ".properties") do
+        {:ok, bytes} when is_binary(bytes) -> Map.new(Properties.entries(bytes))
+        _ -> nil
+      end
+    end)
+  end
+
+  def load(_document, _basenames), do: %{}
+
+  @doc """
+  The readable text of a key: its text in the bundle, with whitespace
+  joined and at most #{@max} characters, or else the key.
+
+      iex> SdmThymeleaf.Messages.label(%{"owner.lastName" => " Last\\n name "}, "owner.lastName")
+      "Last name"
+      iex> SdmThymeleaf.Messages.label(%{}, "owner.lastName")
+      "owner.lastName"
+  """
+  @spec label(%{String.t() => String.t()}, String.t()) :: String.t()
+  def label(bundle, key) do
+    case bundle |> Map.get(key, "") |> String.split() |> Enum.join(" ") do
+      "" -> key
+      text -> String.slice(text, 0, @max)
+    end
+  end
+
+  # `BOOT-INF/classes/` for `BOOT-INF/classes/templates/a.html` with the
+  # key `templates/a.html`.
+  defp root(%Document{path: path, key: key}) when is_binary(path) and is_binary(key) do
+    if String.ends_with?(path, key), do: String.replace_suffix(path, key, ""), else: ""
+  end
+
+  defp root(_document), do: ""
+end

@@ -287,6 +287,73 @@ defmodule SdmCliTest do
     assert actual =~ "unserved\\_request: GET /owners/1/pets/new"
   end
 
+  @thymeleaf Path.expand(
+               "../../plugins/jar/test/fixtures/petclinic-thymeleaf-app/petclinic-thymeleaf-app.jar",
+               __DIR__
+             )
+  @thymeleaf_golden Path.expand("golden/petclinic-thymeleaf-app.ui.md", __DIR__)
+
+  test "documents the user interface of Thymeleaf templates end to end", %{tmp_dir: dir} do
+    File.cp!(@thymeleaf, Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config =
+      "Pet clinic"
+      |> project_config([source], [])
+      |> Map.delete("analyzers")
+      |> Map.put("dialects", [
+        %{"type" => "thymeleaf", "options" => %{"messages" => ["messages/messages"]}}
+      ])
+      |> Map.put("outputs", [
+        %{"type" => "mermaid", "path" => "sdm/mermaid"},
+        %{"type" => "json", "path" => "sdm/json"}
+      ])
+
+    path = Path.join(dir, "sdm.json")
+    File.write!(path, JSON.encode!(config))
+
+    {0, _, ""} = run(["run", "--config", path])
+    first = tree(Path.join(dir, "sdm/mermaid"))
+    {0, _, ""} = run(["build", "--no-cache", "--config", path])
+    assert tree(Path.join(dir, "sdm/mermaid")) == first
+
+    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    assert SdmSpec.validate(:map, map) == :ok
+
+    [_, ui] = String.split(first["README.md"], "\n## UI › ", parts: 2)
+    actual = "## UI › " <> ui
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@thymeleaf_golden, actual)
+
+    assert actual == File.read!(@thymeleaf_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+
+    # The navigation of the layout is one shared area, not part of every
+    # screen: each of its links is offered once.
+    screens = for e <- map["elements"], e["type"] == "screen", do: e["key"]
+    refute "templates/fragments/layout.html" in screens
+    assert length(screens) == 6
+
+    nav_links =
+      for e <- map["elements"],
+          e["type"] == "ui_element",
+          String.contains?(e["key"], " > link "),
+          e["attributes"]["ui"]["label"] == "Find owners",
+          do: e["key"]
+
+    assert nav_links == [
+             "templates/fragments/layout.html > layout > navigation main-navbar > link Find owners"
+           ]
+
+    includes = for l <- map["links"], l["type"] == "includes", do: l
+    assert length(includes) == 6
+  end
+
   test "building twice gives byte-identical output", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])

@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the dialect `thymeleaf` (`sdm_thymeleaf`) of the
+  analyzer `html`: a layout's navigation becomes one shared area, links
+  and forms send to the addresses of their link expressions, and message
+  keys get their texts. A test builds the pet clinic fixture
+  `petclinic-thymeleaf-app` end to end.
+
 - The output `mermaid` documents user interfaces: their flow, screens and
   interactions (see `sdm_mermaid`). A test builds the pet clinic fixture
   `petclinic-app` (plain HTML pages) end to end.

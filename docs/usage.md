@@ -94,6 +94,15 @@ gives them options or excludes one, as `analyzers` does:
 "dialects": [{"type": "thymeleaf", "enabled": false}]
 ```
 
+The built-in dialect `thymeleaf` (see [`plugins/thymeleaf`](../plugins/thymeleaf/))
+reads link expressions, bindings, fragments, conditions and message keys
+of Thymeleaf templates. Where the message bundle is not Spring Boot's
+default `messages`, name it:
+
+```json
+"dialects": [{"type": "thymeleaf", "options": {"messages": ["messages/messages"]}}]
+```
+
 ## Estimates
 
 Inferencers estimate, after the analyzers, what the sources do not say for

@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Fragments and includes of dialects: a fragment becomes a shared area,
+  a screen or area that shows it `includes` it, and a fragment document
+  (such as a layout) has no screen of its own; an include of a fragment
+  the artifact does not define is the diagnostic `unresolved_fragment`.
+  Dialects get the document's key and read other files of the artifact
+  through the document.
+
+### Changed
+
+- A form whose address a dialect replaces offers it through its submit
+  buttons only, not also itself; a node whose address a dialect reports
+  as `unresolved_address` sends no request from its markup.
+
 - Analyzer `html`: screens, areas and UI elements of the HTML documents
   and templates of an artifact, the `web` interactions that links, forms
   and buttons offer, `requests` links to the `http` operations they send
