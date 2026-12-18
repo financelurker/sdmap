@@ -103,6 +103,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their expression, which is recorded, not evaluated; and the class
   constant passed to a dynamic projection (`findByStatus(s,
   OrderSummary.class)`). Inherited fields of entities count.
+- Queries that the code assembles (string concatenation,
+  `StringBuilder`, `String.format`) for the `EntityManager`, Hibernate's
+  `Session`, `HibernateTemplate`, `JdbcTemplate`,
+  `NamedParameterJdbcTemplate` and `JdbcClient` read and write the tables
+  they name (heuristic), with parameters followed into the callers that
+  pass them; an unknown part is no table.
+- JPQL and HQL joins of associations (`join o.customer c`, `join fetch
+  o.lines`) read the target entity's tables and the join or collection
+  table of the field (`SdmSpring.Joins`).
+- A custom base class of Spring Data JPA repositories
+  (`@EnableJpaRepositories(repositoryBaseClass = …)`, in the annotation's
+  base packages, else its class's package): a call of one of its methods
+  on a repository reads or writes the repository entity's tables by what
+  the method does in its code (`SdmSpring.RepositoryBase`, heuristic).
 - Files arriving as triggers (`SdmSpring.FileTriggers`): each folder that
   a Spring Integration file inbound adapter polls (Java DSL
   `Files.inboundAdapter` with `patternFilter`, `FileReadingMessageSource`

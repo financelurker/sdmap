@@ -136,23 +136,23 @@ defmodule SdmSpring.EntityManager do
     if found, do: [{found, call}], else: []
   end
 
-  # A call whose first parameter is a string: a query, a named query or a
-  # procedure, if it is a constant; a query the code assembles; else the
-  # entity of its class constant.
-  defp by_name(_m, name, %{strings: [first | _]}) when is_map_key(@queries, name),
-    do: {:query, first, @queries[name]}
+  # A call whose first parameter is a string: a query, as the code
+  # assembles it (`addresses`) or else as a constant of the statement; a
+  # named query or a procedure, if it is a constant; else the entity of its
+  # class constant.
+  defp by_name(m, name, site) when is_map_key(@queries, name) do
+    case {assembled(m, site), site.strings} do
+      {[{:text, text}], _} -> {:query, text, @queries[name]}
+      {[_ | _] = value, _} -> {:assembled, value, @queries[name]}
+      {_, [first | _]} -> {:query, first, @queries[name]}
+      _ -> if name in @class_reads, do: entity("reads", site)
+    end
+  end
 
   defp by_name(_m, name, %{strings: [first | _]}) when name in @named, do: {:named, first}
 
   defp by_name(_m, name, %{strings: [first | _]}) when name in @procedures,
     do: {:procedure, first}
-
-  defp by_name(m, name, site) when is_map_key(@queries, name) do
-    case assembled(m, site) do
-      nil -> if name in @class_reads, do: entity("reads", site)
-      value -> {:assembled, value, @queries[name]}
-    end
-  end
 
   defp by_name(_m, name, site) when name in @class_reads, do: entity("reads", site)
   defp by_name(_m, _name, _site), do: nil

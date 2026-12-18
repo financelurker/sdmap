@@ -80,16 +80,23 @@ defmodule SdmSpring.Joins do
         {:entity, key}
 
       {nil, [first | [_ | _] = fields]} ->
-        with key when key != nil <- aliases[first],
-             {type, owner, field} <- follow(java, key, fields) do
-          entity = if Map.has_key?(keys, type), do: [{:entity, type}], else: []
-          {:association, type, [{:collection, owner, field} | entity]}
-        else
-          _ -> nil
-        end
+        association(java, keys, aliases[first], fields)
 
       _ ->
         nil
+    end
+  end
+
+  defp association(_java, _keys, nil, _fields), do: nil
+
+  defp association(java, keys, key, fields) do
+    case follow(java, key, fields) do
+      nil ->
+        nil
+
+      {type, owner, field} ->
+        entity = if Map.has_key?(keys, type), do: [{:entity, type}], else: []
+        {:association, type, [{:collection, owner, field} | entity]}
     end
   end
 

@@ -77,4 +77,28 @@ public class CatalogDao {
   public List<?> anything(String jpql) {
     return em.createQuery(jpql).getResultList();
   }
+
+  public List<?> allTags() {
+    return anything("select t from Tag t");
+  }
+
+  public List<Product> byField(String field) {
+    return em.createQuery("select p from Product p where p." + field + " = :value", Product.class)
+        .getResultList();
+  }
+
+  public int purgeProducts(boolean unnamed) {
+    StringBuilder hql = new StringBuilder("delete Product p");
+    if (unnamed) {
+      hql.append(" where p.name is null");
+    }
+    return em.createQuery(hql.toString()).executeUpdate();
+  }
+
+  public List<Product> tagged(String tag) {
+    return em.createQuery(
+            "select p from Product p join p.tags t join fetch p.images where t.name = :tag",
+            Product.class)
+        .getResultList();
+  }
 }

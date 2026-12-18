@@ -37,14 +37,26 @@ defmodule SdmSpring.Data do
       or write it.
     * `SimpleJdbcCall` with `withFunctionName` or `withProcedureName`
       (schema from `withSchemaName`) `requests` the routine.
-    * `JdbcTemplate`, `NamedParameterJdbcTemplate` and `JdbcClient` with a
-      string constant as SQL read and write the tables it names, as a
-      heuristic (`heuristic: true`).
+    * `JdbcTemplate`, `NamedParameterJdbcTemplate` and `JdbcClient` read
+      and write the tables their SQL names, as a heuristic (`heuristic:
+      true`).
     * JPA's `EntityManager`, Hibernate's `Session` and Spring's
       `HibernateTemplate` read and write the tables of what their calls
       use (`SdmSpring.EntityManager`): the tables a query names
       (heuristic), a named query's (by the entities' `jpa.named_queries`)
-      or its procedure, and the entity's tables.
+      or its procedure, and the entity's tables. A JPQL query's joins of
+      associations also read the tables of the entities and collections
+      they reach (`SdmSpring.Joins`).
+    * The SQL or query of a call is what the code assembles
+      (`SdmJavaArchive.Addresses`: concatenation, `StringBuilder`,
+      `String.format`), with unknown parts as `{}` and parameters
+      followed into the callers that pass them, else the statement's
+      string constant; a text without a constant part is not read.
+    * A call of a method of a custom repository base class
+      (`@EnableJpaRepositories(repositoryBaseClass = …)`) on a
+      repository reads or writes the tables of the repository's entity
+      by what the method's code does (`SdmSpring.RepositoryBase`,
+      heuristic); other inherited methods by their names.
     * Callers of generic DAOs and services read and write the tables of
       the entity a subclass binds (`SdmSpring.Daos`).
 
@@ -65,7 +77,7 @@ defmodule SdmSpring.Data do
   alias SdmJavaArchive.{Addresses, ClassFile}
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.Contract
-  alias SdmSpring.{CodeValues, Daos, EntityManager, Java}
+  alias SdmSpring.{CodeValues, Daos, EntityManager, Java, RepositoryBase}
 
   @query "org.springframework.data.jpa.repository.Query"
   @modifying "org.springframework.data.jpa.repository.Modifying"
@@ -141,6 +153,7 @@ defmodule SdmSpring.Data do
     named = named_queries(class_by_id)
     projection_ctx = projection_context(java, class_by_id, links)
     values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
+    bases = RepositoryBase.bases(java, read)
 
     results =
       for {home, ns} <- SdmSql.homes(java.artifact, elements) do
@@ -158,6 +171,7 @@ defmodule SdmSpring.Data do
           keys: projection_ctx.entities,
           collections: collection_tables(class_by_id, links, table_ids),
           values: values,
+          bases: bases,
           named: named
         }
 
@@ -563,7 +577,7 @@ defmodule SdmSpring.Data do
           element = methods["#{class.key}##{m.name}#{m.descriptor}"],
           element != nil,
           access <-
-            inherited_calls(m, element, by_name) ++
+            inherited_calls(ctx, m, element, by_name) ++
               jdbc_calls(m, element) ++
               jdbc_queries(ctx, m, element) ++
               jpa_access(jpa?, ctx, m, element) ++
@@ -599,18 +613,30 @@ defmodule SdmSpring.Data do
     |> Enum.uniq()
   end
 
-  # Calls of a repository's methods that it does not declare itself.
-  defp inherited_calls(m, element, repos) do
+  # Calls of a repository's methods that it does not declare itself: by
+  # what the method of a custom base class does (`SdmSpring.RepositoryBase`,
+  # heuristic), else, unless a fragment has it, by the name.
+  defp inherited_calls(ctx, m, element, repos) do
     for {:call, {owner, name, _}} <- m.sequence,
         repo = repos[owner],
         repo != nil,
         not Enum.any?(repo.methods, &(method_name(&1) == name)),
-        not MapSet.member?(repo.fragments, name),
-        type = kind(name),
-        type != nil,
+        {type, attrs} <- inherited_types(ctx, repo, name),
         table <- repo.tables,
         uniq: true,
-        do: {type, element, table, %{}}
+        do: {type, element, table, attrs}
+  end
+
+  # A base class's interface is implemented by a class of the artifact
+  # too, but is no fragment: the base class does not know the entity.
+  defp inherited_types(ctx, repo, name) do
+    based = RepositoryBase.types(ctx.bases, repo.class.key, name)
+
+    cond do
+      based != nil -> for type <- based, do: {type, %{"heuristic" => true}}
+      MapSet.member?(repo.fragments, name) -> []
+      true -> for type <- List.wrap(kind(name)), do: {type, %{}}
+    end
   end
 
   defp jdbc_calls(m, element) do
@@ -647,13 +673,14 @@ defmodule SdmSpring.Data do
         do: {type, element, table, %{"heuristic" => true}}
   end
 
-  # The SQL of a JDBC call: a constant, else what the code assembles.
-  defp jdbc_texts(_ctx, _m, _element, %{strings: [sql | _]}), do: [sql]
-
+  # The SQL of a JDBC call: what the code assembles, else a constant of
+  # the statement.
   defp jdbc_texts(ctx, m, element, site) do
-    case EntityManager.assembled(m, site) do
-      nil -> []
-      value -> assembled_texts(ctx, element, value)
+    case {EntityManager.assembled(m, site), site.strings} do
+      {[{:text, sql}], _} -> [sql]
+      {[_ | _] = value, _} -> assembled_texts(ctx, element, value)
+      {_, [sql | _]} -> [sql]
+      _ -> []
     end
   end
 

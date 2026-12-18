@@ -4,13 +4,15 @@
 package org.sdm.shop.order;
 
 import java.util.List;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.query.Procedure;
 
-/** Orders through Spring Data: derived, JPQL and native queries, and a procedure. */
-public interface OrderRepository extends JpaRepository<PurchaseOrder, Long> {
+/**
+ * Orders through Spring Data: derived, JPQL and native queries, a procedure, and the methods of
+ * the base class.
+ */
+public interface OrderRepository extends OrderBaseRepository<PurchaseOrder, Long> {
     List<PurchaseOrder> findByStatus(String status);
 
     long countByStatus(String status);
