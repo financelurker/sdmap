@@ -38,3 +38,4 @@
 {"attributes":{"heuristic":true,"lines":[34]},"from":"f4a3077ae5a3d0dcd8e3b2d499bc7793cbcfe0c7a6cce76e050851ddeb91363e","to":"8383bb85187376c415c69a5f704b9ef4143545d45bec7d748cd5c2ea5febd41f","type":"publishes"}
 {"code":"unresolved_event_type","message":"org.sdm.events.notify.OpaqueListener#onApplicationEvent(Lorg/springframework/context/ApplicationEvent;)V: listens to events that supportsEventType decides in code, naming no event class"}
 {"code":"unresolved_event_type","message":"org.sdm.events.order.OrderService#forward(Ljava/lang/Object;)V: publishes an event whose class is not known (line 39)"}
+{"code":"aspect_not_enabled","message":"org.sdm.events.notify.Notifications: @Async has no effect: asynchronous execution is not switched on (@EnableAsync)"}

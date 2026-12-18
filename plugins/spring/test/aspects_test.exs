@@ -22,10 +22,9 @@ defmodule SdmSpring.AspectsTest do
     {c, names}
   end
 
-  # The intercepts links, by the label of their target.
-  defp intercepts(c, n) do
-    for l <- c.links, l.type == "intercepts", into: %{} do
-      assert n[l.from] == @tx
+  # The intercepts links of an interceptor, by the label of their target.
+  defp intercepts(c, n, interceptor \\ @tx) do
+    for l <- c.links, l.type == "intercepts", n[l.from] == interceptor, into: %{} do
       {n[l.to], l.attributes}
     end
   end
@@ -42,6 +41,28 @@ defmodule SdmSpring.AspectsTest do
       %Element{key: @a <> "TxConfig"} = e ->
         annotations = Enum.reject(e.attributes["annotations"], &(&1["type"] == @enable))
         %{e | attributes: Map.put(e.attributes, "annotations", annotations)}
+
+      e ->
+        e
+    end)
+  end
+
+  # The warnings aspect_not_enabled as {class, annotation}, sorted.
+  defp warnings(c, n) do
+    for d <- c.diagnostics, d.code == :aspect_not_enabled do
+      [_, label] = Regex.run(~r/\A[^:]+: (.+?) has no effect/, d.message)
+      {n[d.location["element"]], label}
+    end
+    |> Enum.sort()
+  end
+
+  # Changes the annotations of a class (by its simple name).
+  defp annotate(elements, class, fun) do
+    key = @a <> class
+
+    Enum.map(elements, fn
+      %Element{key: ^key} = e ->
+        %{e | attributes: Map.update(e.attributes, "annotations", [], fun)}
 
       e ->
         e
@@ -97,7 +118,7 @@ defmodule SdmSpring.AspectsTest do
              (@a <> "OrderRepository#countByIdGreaterThan(J)J") => proxy(%{"timeout" => 10})
            }
 
-    assert c.diagnostics |> Enum.filter(&(&1.code == :aspect_not_enabled)) == []
+    assert warnings(c, n) == [{@a <> "AdminService", "@RolesAllowed"}]
   end
 
   test "creates the interceptor in the group aspects of the artifact" do
@@ -124,10 +145,10 @@ defmodule SdmSpring.AspectsTest do
     assert intercepts(c, n) == %{}
     refute Enum.any?(c.elements, &(&1.key == @tx))
 
-    assert c.diagnostics
-           |> Enum.filter(&(&1.code == :aspect_not_enabled))
-           |> Enum.map(&n[&1.location["element"]])
-           |> Enum.sort() ==
+    assert c
+           |> warnings(n)
+           |> Enum.filter(fn {_class, label} -> label == "@Transactional" end)
+           |> Enum.map(&elem(&1, 0)) ==
              Enum.map(~w(AccountService CatalogService OrderService ReportService), &(@a <> &1))
   end
 
@@ -178,6 +199,243 @@ defmodule SdmSpring.AspectsTest do
     assert links[@a <> "OrderService#archive()V"]["mechanism"] == "weaving"
     refute Map.has_key?(links, @a <> "OrderService#check(Lorg/sdm/aspects/Order;)V")
     refute Map.has_key?(links, @a <> "OrderService#none()Lorg/sdm/aspects/OrderService;")
+  end
+
+  defp at(attributes, extra \\ %{}),
+    do:
+      Map.merge(
+        %{"binding" => "annotation", "mechanism" => "proxy"},
+        Map.merge(attributes, extra)
+      )
+
+  test "links the interceptors of the other concerns" do
+    {c, n} = analyze()
+
+    assert intercepts(c, n, "aspect spring async") == %{
+             (@a <> "MailService#send(Ljava/lang/String;)V") =>
+               at(%{"phase" => "around", "async" => %{"executor" => "mailExecutor"}})
+           }
+
+    cached = %{"phase" => "around", "order" => 50}
+
+    assert intercepts(c, n, "aspect spring caching") == %{
+             # The cache of @CacheConfig, and the expressions as text.
+             (@a <> "PriceService#price(J)Ljava/lang/String;") =>
+               at(cached, %{
+                 "caching" => %{
+                   "operation" => ["cacheable"],
+                   "cache" => ["prices"],
+                   "key" => "#id",
+                   "unless" => "#result == null"
+                 }
+               }),
+             (@a <> "PriceService#clear()V") =>
+               at(cached, %{
+                 "caching" => %{
+                   "operation" => ["evict"],
+                   "cache" => ["prices"],
+                   "all_entries" => true
+                 }
+               }),
+             # @Caching: its operations together.
+             (@a <> "PriceService#update(J)Ljava/lang/String;") =>
+               at(cached, %{
+                 "caching" => %{"operation" => ["evict", "put"], "cache" => ["offers", "prices"]}
+               })
+           }
+
+    assert intercepts(c, n, "aspect spring retry") == %{
+             # Spring Retry, with the class's @Recover method.
+             (@a <> "StockClient#stock(J)I") =>
+               at(%{
+                 "phase" => "around",
+                 "retry" => %{
+                   "max_attempts" => 5,
+                   "retry_for" => ["java.io.IOException"],
+                   "recover" => ["noStock"]
+                 }
+               }),
+             # Spring 7's own.
+             (@a <> "StockClient#reserve(J)I") =>
+               at(%{
+                 "phase" => "around",
+                 "retry" => %{"max_retries" => 2, "retry_for" => ["java.io.IOException"]}
+               })
+           }
+
+    assert intercepts(c, n, "aspect spring rate_limit") == %{
+             (@a <> "StockClient#reserve(J)I") =>
+               at(%{"phase" => "around", "rate_limit" => %{"limit" => 4}})
+           }
+
+    # The class's @Secured holds for every method, besides a method's own
+    # pre/post annotation; @RolesAllowed is not switched on.
+    secured = %{"secured" => ["ROLE_USER"]}
+
+    assert intercepts(c, n, "aspect spring security") == %{
+             (@a <> "AdminService#overview()Ljava/lang/String;") =>
+               at(%{"phase" => "before", "security" => secured}),
+             (@a <> "AdminService#audit()Ljava/lang/String;") =>
+               at(%{"phase" => "before", "security" => secured}),
+             (@a <> "AdminService#purge()V") =>
+               at(%{
+                 "phase" => "before",
+                 "security" => Map.put(secured, "pre_authorize", "hasRole('ADMIN')")
+               }),
+             (@a <> "AdminService#owner(J)Ljava/lang/String;") =>
+               at(%{
+                 "phase" => "around",
+                 "security" =>
+                   Map.put(secured, "post_authorize", "returnObject == authentication.name")
+               })
+           }
+
+    # Only the method with a constraint; Spring Boot with Hibernate
+    # Validator switches it on.
+    assert intercepts(c, n, "aspect spring validation") == %{
+             (@a <> "SignupService#register(Ljava/lang/String;)V") =>
+               at(%{"phase" => "before", "validation" => %{"parameters" => true}})
+           }
+  end
+
+  test "creates one interceptor per concern in use" do
+    {c, _n} = analyze()
+
+    assert c.elements
+           |> Enum.filter(&String.starts_with?(&1.key, "aspect spring "))
+           |> Enum.map(&{&1.key, &1.attributes["aspect"]})
+           |> Enum.sort() ==
+             Enum.map(
+               ~w(async caching rate_limit retry security transaction validation),
+               &{"aspect spring " <> &1, %{"concerns" => [&1], "mechanism" => "proxy"}}
+             )
+  end
+
+  test "without their switches, the annotations warn and link nothing" do
+    elements =
+      annotate(aspects_app_elements(), "FeaturesConfig", fn annotations ->
+        Enum.filter(
+          annotations,
+          &(&1["type"] == "org.springframework.context.annotation.Configuration")
+        )
+      end)
+
+    {c, n} = analyze(elements)
+
+    for concern <- ~w(async caching retry rate_limit security),
+        do: assert(intercepts(c, n, "aspect spring " <> concern) == %{})
+
+    assert map_size(intercepts(c, n, "aspect spring validation")) == 1
+
+    assert warnings(c, n) == [
+             {@a <> "AdminService", "@PostAuthorize"},
+             {@a <> "AdminService", "@PreAuthorize"},
+             {@a <> "AdminService", "@RolesAllowed"},
+             {@a <> "AdminService", "@Secured"},
+             {@a <> "MailService", "@Async"},
+             {@a <> "PriceService", "caching annotations"},
+             {@a <> "StockClient", "@ConcurrencyLimit"},
+             {@a <> "StockClient", "@Retryable"},
+             {@a <> "StockClient", "@Retryable"}
+           ]
+  end
+
+  test "jsr250Enabled switches @RolesAllowed on, besides the class's @Secured" do
+    elements =
+      annotate(aspects_app_elements(), "FeaturesConfig", fn annotations ->
+        Enum.map(annotations, fn a ->
+          if String.ends_with?(a["type"], ".EnableMethodSecurity"),
+            do: put_in(a, ["values", "jsr250Enabled"], true),
+            else: a
+        end)
+      end)
+
+    {c, n} = analyze(elements)
+
+    assert intercepts(c, n, "aspect spring security")[
+             @a <> "AdminService#audit()Ljava/lang/String;"
+           ] ==
+             at(%{
+               "phase" => "before",
+               "security" => %{"secured" => ["ROLE_USER"], "roles_allowed" => ["AUDITOR"]}
+             })
+
+    assert warnings(c, n) == []
+  end
+
+  test "method validation needs a Bean Validation provider or its post processor" do
+    without =
+      Enum.reject(
+        aspects_app_elements(),
+        &(&1.type == "library" and &1.attributes["artifact"] == "hibernate-validator")
+      )
+
+    {c, n} = analyze(without)
+    assert intercepts(c, n, "aspect spring validation") == %{}
+
+    assert warnings(c, n) -- [{@a <> "AdminService", "@RolesAllowed"}] == [
+             {@a <> "SignupService", "@Validated"}
+           ]
+
+    # A @Bean method that returns Spring's MethodValidationPostProcessor.
+    with_bean =
+      Enum.map(without, fn
+        %Element{key: @a <> "MailService#sendNow(Ljava/lang/String;)V"} = m ->
+          attributes =
+            m.attributes
+            |> Map.put("annotations", [
+              %{"type" => "org.springframework.context.annotation.Bean", "values" => %{}}
+            ])
+            |> Map.put(
+              "returns",
+              "org.springframework.validation.beanvalidation.MethodValidationPostProcessor"
+            )
+
+          %{m | attributes: attributes}
+
+        e ->
+          e
+      end)
+
+    {c, n} = analyze(with_bean)
+    assert map_size(intercepts(c, n, "aspect spring validation")) == 1
+  end
+
+  test "a JDK proxy reaches interface methods only, unless a switch asks for class proxies" do
+    # A plain Spring application, whose AccountService has an interface
+    # that declares none of its methods.
+    elements =
+      aspects_app_elements()
+      |> Enum.map(fn
+        %Element{type: "artifact"} = e ->
+          %{e | attributes: Map.delete(e.attributes, "layout")}
+
+        %Element{key: @a <> "AccountService"} = e ->
+          put_in(e.attributes["interfaces"], [@a <> "ReportApi"])
+
+        e ->
+          e
+      end)
+      |> annotate("AspectsApplication", fn _ -> [] end)
+
+    {c, n} = analyze(elements)
+    links = intercepts(c, n)
+    refute Map.has_key?(links, @a <> "AccountService")
+    # A class without an interface gets a class proxy all the same.
+    assert Map.has_key?(links, @a <> "CatalogService#browse()Ljava/lang/String;")
+
+    # proxyTargetClass on any switch of Spring's shared auto-proxy creator.
+    class_proxies =
+      annotate(elements, "FeaturesConfig", fn annotations ->
+        Enum.map(annotations, fn a ->
+          if a["type"] == "org.springframework.cache.annotation.EnableCaching",
+            do: put_in(a, ["values", "proxyTargetClass"], true),
+            else: a
+        end)
+      end)
+
+    {c, n} = analyze(class_proxies)
+    assert Map.has_key?(intercepts(c, n), @a <> "AccountService")
   end
 
   test "matches the golden file" do
