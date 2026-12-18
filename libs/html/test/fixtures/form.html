@@ -1,0 +1,26 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html xmlns:th="https://www.thymeleaf.org"
+  th:replace="~{fragments/layout :: layout (~{::body},'owners')}">
+<body>
+  <h2>Owner</h2>
+  <form th:object="${owner}" class="form-horizontal" id="add-owner-form" method="post">
+    <div class="form-group has-feedback">
+      <input th:replace="~{fragments/inputField :: input ('First Name', 'firstName', 'text')}" />
+      <label for="telephone" th:text="#{telephone}">Telephone</label>
+      <input id="telephone" name="telephone" type="tel" required pattern="[0-9]{10}" maxlength=10>
+    </div>
+    <div class="form-group">
+      <button th:with="text=${owner['new']} ? 'Add Owner' : 'Update Owner'"
+        class="btn btn-primary" type="submit" th:text="${text}">Add Owner</button>
+      <a th:href="@{/owners/{ownerId}(ownerId=${owner.id})}" href="/owners/1">Back &amp; cancel</a>
+    </div>
+  </form>
+  <script th:inline="javascript">
+    const next = "</div>"; if (1 < 2 && next) { document.forms[0].onsubmit = null; }
+  </script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+encoding utf-8 (default), 43 nodes
+
+0 comment "\nSPDX-FileCopyrightText: 2026 financelurker\nSPDX-License-Identifier: AGPL-3.0-only\n" 1:1@0
+1 text "\n" 4:4@90 +1
+2 <div> 5:1@91
+    class="card" 5:6@96 @102+4
+    <p="" 5:17@107
+  3 text "Unclosed attribute list\n" 5:20@110 +24
+  4 <ul> 6:1@134
+    5 text "\n  " 6:5@138 +3
+    6 <li> 7:3@141
+      7 text "one\n  " 7:7@145 +6
+    8 <li> 8:3@151
+      9 text "two " 8:7@155 +4
+      10 <b> 8:11@159
+        11 text "bold " 8:14@162 +5
+        12 <i> 8:19@167
+          13 text "both" 8:22@170 +4
+      14 text " italic" 8:30@178 +7
+      15 text "\n" 8:41@189 +1
+  16 text "\n" 9:6@195 +1
+  17 text "\n" 10:8@203 +1
+  18 <table> 11:1@204
+    19 text "\n  " 11:8@211 +3
+    20 <tr> 12:3@214
+      21 <td> 12:7@218
+        22 text "a" 12:11@222 +1
+      23 <td> 12:12@223
+        24 text "b\n  " 12:16@227 +4
+    25 <tr> 13:3@231
+      26 <td> 13:7@235
+        27 text "c" 13:11@239 +1
+  28 text "\n" 13:20@248 +1
+  29 <p> 14:1@249
+    30 text "Para" 14:4@252 +4
+  31 <div> 14:8@256
+    32 text "block" 14:13@261 +5
+  33 text "\n" 14:24@272 +1
+  34 <form> 15:1@273
+      action="/a" 15:7@279 @287+2
+    35 <input> 15:37@309
+        name="x" 15:44@316 @321+1
+  36 text "\n" 15:58@330 +1
+  37 <a> 16:1@331
+      href="/x" 16:4@334 @339+2
+    38 text "link " 16:12@342 +5
+  39 <a> 16:17@347
+      href="/y" 16:20@350 @355+2
+    40 text "other" 16:28@358 +5
+  41 text "\n© 2026 &nosuch; � €\n" 16:37@367 +39
+  42 comment " unterminated\n" 18:1@406
+
+diagnostics
+5:1 unclosed_element "div"
+5:17 unexpected_character_in_attribute_name
+8:19 unclosed_element "i"
+8:37 unexpected_end_tag "i"
+10:1 unexpected_end_tag "span"
+15:19 unexpected_start_tag "form"
+16:17 unexpected_start_tag "a"
+17:1 missing_semicolon_after_character_reference
+17:12 unknown_named_character_reference
+17:21 character_reference_outside_unicode_range
+17:32 control_character_reference
+18:1 eof_in_comment

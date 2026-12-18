@@ -1,0 +1,13 @@
+encoding windows-1252 (meta), 7 nodes
+
+0 comment "\nSPDX-FileCopyrightText: 2026 financelurker\nSPDX-License-Identifier: AGPL-3.0-only\n" 1:1@0
+1 text "\n" 4:4@90 +1
+2 <meta> 5:1@91
+    charset="windows-1252" 5:7@97 @106+12
+3 text "\n" 5:30@120 +1
+4 <p> 6:1@121
+    title="café" 6:4@124 @131+4
+  5 text "Pré€s\nline" 6:17@137 +11
+6 text "\n" 7:9@152 +2
+
+diagnostics

@@ -1,0 +1,66 @@
+encoding utf-8 (default), 38 nodes
+
+0 comment "\nSPDX-FileCopyrightText: 2026 financelurker\nSPDX-License-Identifier: AGPL-3.0-only\n" 1:1@0
+1 text "\n" 4:4@90 +1
+2 doctype {"html", nil, nil} 5:1@91
+3 text "\n" 5:16@106 +1
+4 <html> 6:1@107
+    xmlns:th="https://www.thymeleaf.org" 6:7@113 @123+25
+    th:replace="~{fragments/layout :: layout (~{::body},'owners')}" 7:3@152 @164+50
+  5 text "\n" 7:67@216 +1
+  6 <body> 8:1@217
+    7 text "\n  " 8:7@223 +3
+    8 <h2> 9:3@226
+      9 text "Owner" 9:7@230 +5
+    10 text "\n  " 9:17@240 +3
+    11 <form> 10:3@243
+        th:object="${owner}" 10:9@249 @260+8
+        class="form-horizontal" 10:30@270 @277+15
+        id="add-owner-form" 10:54@294 @298+14
+        method="post" 10:74@314 @322+4
+      12 text "\n    " 10:88@328 +5
+      13 <div> 11:5@333
+          class="form-group has-feedback" 11:10@338 @345+23
+        14 text "\n      " 11:42@370 +7
+        15 <input> / 12:7@377
+            th:replace="~{fragments/inputField :: input ('First Name', 'firstName', 'text')}" 12:14@384 @396+68
+        16 text "\n      " 12:98@468 +7
+        17 <label> 13:7@475
+            for="telephone" 13:14@482 @487+9
+            th:text="\#{telephone}" 13:30@498 @507+12
+          18 text "Telephone" 13:53@521 +9
+        19 text "\n      " 13:70@538 +7
+        20 <input> 14:7@545
+            id="telephone" 14:14@552 @556+9
+            name="telephone" 14:29@567 @573+9
+            type="tel" 14:46@584 @590+3
+            required="" 14:57@595
+            pattern="[0-9]{10}" 14:66@604 @613+9
+            maxlength="10" 14:86@624 @634+2
+        21 text "\n    " 14:99@637 +5
+      22 text "\n    " 15:11@648 +5
+      23 <div> 16:5@653
+          class="form-group" 16:10@658 @665+10
+        24 text "\n      " 16:29@677 +7
+        25 <button> 17:7@684
+            th:with="text=${owner['new']} ? 'Add Owner' : 'Update Owner'" 17:15@692 @701+51
+            class="btn btn-primary" 18:9@762 @769+15
+            type="submit" 18:33@786 @792+6
+            th:text="${text}" 18:47@800 @809+7
+          26 text "Add Owner" 18:65@818 +9
+        27 text "\n      " 18:83@836 +7
+        28 <a> 19:7@843
+            th:href="@{/owners/{ownerId}(ownerId=${owner.id})}" 19:10@846 @855+41
+            href="/owners/1" 19:62@898 @904+9
+          29 text "Back & cancel" 19:79@915 +17
+        30 text "\n    " 19:100@936 +5
+      31 text "\n  " 20:11@947 +3
+    32 text "\n  " 21:10@957 +3
+    33 <script> 22:3@960
+        th:inline="javascript" 22:11@968 @979+10
+      34 text "\n    const next = \"</div>\"; if (1 < 2 && next) { document.forms[0].onsubmit = null; }\n  " 22:34@991 +88
+    35 text "\n" 24:12@1088 +1
+  36 text "\n" 25:8@1096 +1
+37 text "\n" 26:8@1104 +1
+
+diagnostics

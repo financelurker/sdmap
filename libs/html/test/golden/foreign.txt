@@ -1,0 +1,51 @@
+encoding utf-8 (default), 39 nodes
+
+0 comment "\nSPDX-FileCopyrightText: 2026 financelurker\nSPDX-License-Identifier: AGPL-3.0-only\n" 1:1@0
+1 text "\n" 4:4@90 +1
+2 <svg> svg 5:1@91
+    viewbox="0 0 10 10" 5:6@96 @105+9
+  3 <circle> svg / 5:26@116
+      cx="5" 5:34@124 @128+1
+      cy="5" 5:41@131 @135+1
+      r="4" 5:48@138 @141+1
+  4 <title> svg 5:55@145
+    5 text "Logo" 5:62@152 +4
+  6 text "\n  " 5:74@164 +3
+  7 <foreignobject> svg 6:3@167
+    8 <div> 6:18@182
+      9 text "html " 6:23@187 +5
+      10 <br> 6:28@192
+      11 text " inside" 6:32@196 +7
+  12 text "x<y" 6:70@234 +3
+13 text "\n" 6:82@246 +1
+14 <math> math 7:1@247
+  15 <mi> math 7:7@253
+    16 text "x" 7:11@257 +1
+  17 <mo> math 7:17@263
+    18 text "=" 7:21@267 +1
+  19 <mn> math 7:27@273
+    20 text "1" 7:31@277 +1
+21 text "\n" 7:44@290 +1
+22 <svg> svg 8:1@291
+  23 <g> svg 8:6@296
+24 <p> 8:9@299
+  25 text "breaks out" 8:12@302 +10
+  26 text "\n" 8:28@318 +1
+  27 <textarea> 9:1@319
+      name="t" 9:11@329 @334+1
+    28 text "<not a tag> <b>" 9:18@336 +21
+  29 <title> 9:50@368
+    30 text "A & B" 9:57@375 +9
+  31 text "\n" 9:74@392 +1
+  32 <noscript> 10:1@393
+    33 <a> 10:11@403
+        href="/no-js" 10:14@406 @412+6
+      34 text "no js" 10:28@420 +5
+  35 text "\n" 10:48@440 +1
+  36 <style> 11:1@441
+    37 text "a > b { color: red }" 11:8@448 +20
+  38 text "\n" 11:36@476 +1
+
+diagnostics
+8:9 unexpected_html_element_in_foreign_content "p"
+8:22 unexpected_end_tag "svg"
