@@ -14,6 +14,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Dialect`, the behaviour of dialects: hooks that run inside the
+  analyzer of their base language (such as Thymeleaf or htmx inside
+  `html`, later React or Vue inside `js`). A dialect gets the whole parsed
+  document (`SdmSdk.Dialect.Document`, its tree abstract to the SDK) and,
+  read-only, what earlier analyzers found (`SdmSdk.Dialect.Context`), and
+  returns a `SdmSdk.Dialect.Result`: offers, addresses, bindings, marks
+  and diagnostics per node, enrichments of earlier elements, and
+  warnings. It claims attribute prefixes such as `th:`; `order/1` puts
+  dialects in a fixed order by type and reports overlapping prefixes,
+  `owner/2` names the dialect that owns an attribute, and `run/3` runs the
+  dialects of a document's language and isolates failing ones.
+  `SdmSdk.Analyzer.Input` has `dialects` for analyzers that host them.
+- `SdmSdk.Ui`: the elements `screen`, `area`, `ui_element` and
+  `interaction` and the links `offers`, `includes` and `leads_to` of the
+  specification's user interfaces, with their keys (`local_name/2`,
+  `siblings/1`, `child_key/2`), attributes (`ui/1`, `outcomes/1`,
+  `embedded_code/1`, `diagnostics/1`) and orders, so that every analyzer
+  arrives at the same ids. `contribute/4` leaves out what the map already
+  has, merges what one contribution has twice, and turns what is new about
+  an existing element into enrichments.
 - `SdmSdk.Aspect.Index`: where cross-cutting behaviour runs, forward (the
   methods or contract an `intercepts` link stands for, `places/2`) and
   backward (the links that apply to a method or contract,
