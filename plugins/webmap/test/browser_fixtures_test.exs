@@ -27,6 +27,10 @@ defmodule SdmWebmap.BrowserFixturesTest do
       for the contracts beside a bean, a bus of many triggers and the cards
       of a component's interfaces
 
+    * `aspects`: the sample app with cross-cutting behaviour: a security
+      check and an audit filter on the owner pages, transactions on the
+      owner service and a cache on the repository's lookup
+
   Run with `SDM_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
 
@@ -61,6 +65,11 @@ defmodule SdmWebmap.BrowserFixturesTest do
   test "writes the pipeline app", %{dir: dir} do
     {elements, links} = sample_app(@pipeline_goldens)
     write(Path.join(dir, "pipelines"), "Pipelines", elements, links)
+  end
+
+  test "writes the sample app with cross-cutting behaviour", %{dir: dir} do
+    {elements, links} = aspects_map()
+    write(Path.join(dir, "aspects"), "Aspects", elements, links)
   end
 
   test "writes a map with hostile names", %{dir: dir} do
@@ -1122,5 +1131,88 @@ defmodule SdmWebmap.BrowserFixturesTest do
       end
 
     {[class | methods], links}
+  end
+
+  # The sample app with interceptors that a framework provides
+  # (security, transactions, a cache) and one of its own code (an audit
+  # filter), attached as the analyzers of SDM will attach them.
+  defp aspects_map do
+    {elements, links} = sample_app()
+    by_key = Map.new(elements, &{&1.key, &1})
+    artifact = Enum.find(elements, &(&1.type == "artifact"))
+    show = by_key["org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;"]
+    service = by_key["org.sdm.sample.owner.OwnerService"]
+    find = by_key["org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"]
+    page = Enum.find_value(links, &(&1.type == "exposes" and &1.from == show.id and &1.to))
+
+    framework =
+      SdmSdk.Aspect.framework_interceptors(
+        artifact,
+        [
+          %{framework: "spring", concern: "security", name: "Security", mechanism: "pipeline"},
+          %{
+            framework: "spring",
+            concern: "transaction",
+            name: "Transactions",
+            mechanism: "proxy"
+          },
+          %{framework: "spring", concern: "caching", name: "Caching", mechanism: "proxy"}
+        ],
+        %{}
+      )
+
+    package = by_key["org.sdm.sample"] || Enum.find(elements, &(&1.type == "package"))
+
+    filter_class =
+      Element.new("class", artifact.source, "org.sdm.sample.web.AuditFilter",
+        name: "AuditFilter",
+        parent: package.id,
+        layers: ["java"],
+        attributes: %{"kind" => "class"}
+      )
+
+    do_filter =
+      Element.new(
+        "method",
+        artifact.source,
+        "org.sdm.sample.web.AuditFilter#doFilter(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V",
+        name: "doFilter(ServletRequest, ServletResponse, FilterChain)",
+        parent: filter_class.id,
+        layers: ["java"]
+      )
+
+    id = &SdmSdk.Aspect.id(artifact, "spring", &1)
+
+    intercepts = [
+      SdmSdk.Aspect.intercepts(id.("security"), page,
+        side: "in",
+        phase: "before",
+        mechanism: "pipeline",
+        binding: "pattern",
+        pattern: "/owners/**",
+        settings: %{"security" => %{"rule" => "hasRole('OWNER')"}}
+      ),
+      SdmSdk.Aspect.intercepts(do_filter.id, page,
+        side: "in",
+        phase: "around",
+        mechanism: "pipeline",
+        binding: "global",
+        order: 10
+      ),
+      SdmSdk.Aspect.intercepts(id.("transaction"), service.id,
+        phase: "around",
+        mechanism: "proxy",
+        binding: "annotation",
+        settings: %{"transaction" => %{"propagation" => "requires_new"}}
+      ),
+      SdmSdk.Aspect.intercepts(id.("caching"), find.id,
+        phase: "around",
+        mechanism: "proxy",
+        binding: "annotation",
+        settings: %{"caching" => %{"cache" => "owners"}}
+      )
+    ]
+
+    {elements ++ framework ++ [filter_class, do_filter], links ++ intercepts}
   end
 end

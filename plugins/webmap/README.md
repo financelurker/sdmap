@@ -97,6 +97,18 @@ its tables with their columns, types and primary keys.
   itself for objects that are no beans. Branches and loops are not shown.
   A flow longer than 22 steps goes on in sections side by side, and stops
   after 200 steps.
+- **Cross-cutting behaviour:** what the map's `intercepts` links say runs
+  round a method (see the specification's "Cross-cutting behaviour") is
+  a dashed frame, outermost first by `order`: purple for code of the
+  application (a filter, an aspect's advice), orange for an interceptor
+  that a framework provides (`«transaction»`, `«security»`, `«caching»`).
+  Its label names what runs, its phase and the settings of the link. In
+  an activity, the frames of the method itself (or of the entry it
+  serves) go round the whole activity and those of a called method round
+  the call; in a sequence diagram, round the whole flow and round the
+  `ref` frame of the call. A call within the same class is not framed by
+  an interceptor attached through a proxy, since it does not pass it.
+  Class diagrams show no frames: they are for data structures.
 - **Same data:** if the map has estimates of the `similarity` inferencer,
   the panel of a class, table or protobuf message lists "Same data,
   proven" and "Similar, estimated", with links to them.

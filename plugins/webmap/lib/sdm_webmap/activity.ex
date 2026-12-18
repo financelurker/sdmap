@@ -107,7 +107,7 @@ defmodule SdmWebmap.Activity do
       key]` in the file of a class (`uml/c/…`), or `nil`; `effects` are
       `[name, technology, shape, direction, deep]` each (see `effect()`),
       with the key of the message's structure as a sixth field if the map
-      knows it (see `SdmWebmap.Uml.structure_json/2`), `deep` 1 for those further in, the direct ones first, then each
+      knows it (see `SdmWebmap.Uml.structure_json/4`), `deep` 1 for those further in, the direct ones first, then each
       sorted; at most six, then the number of all if there are more
     * `edges`: `[from, to, guard]`, sorted
     * `regions`: `[nodes, handler, exception]`: the protected nodes, the
@@ -118,12 +118,15 @@ defmodule SdmWebmap.Activity do
     * `result`: the simple name of the return type, `nil` for `void`
     * `truncated`: whether the analysis cut the method's flow
     * `effects`: the effects of the method's own code (as above), if any
+    * `aspects`: the frames of cross-cutting behaviour, if any (see
+      `SdmWebmap.Activity.Aspects`): `own` around the whole activity, and
+      `nodes` as `[node, frames]` around calls, each list outermost first
     * `messages`: the messages that the contracts the method offers
       (`exposes` or `listens` on) carry, as effects (see `offered/2`), if
       any: the request coming in, the response going out
   """
 
-  alias SdmWebmap.Activity.{Closure, Pipeline}
+  alias SdmWebmap.Activity.{Aspects, Closure, Pipeline}
 
   @type env :: %{
           optional(:files) => %{String.t() => String.t()},
@@ -134,6 +137,7 @@ defmodule SdmWebmap.Activity do
           optional(:calling) => MapSet.t(String.t()),
           optional(:builders) => SdmUml.Prepare.builders(),
           optional(:offered) => %{String.t() => [effect()]},
+          optional(:aspects) => Aspects.t(),
           by_key: %{String.t() => SdmSdk.Element.t()},
           by_id: %{String.t() => SdmSdk.Element.t()},
           numbers: %{String.t() => non_neg_integer()},
@@ -298,11 +302,12 @@ defmodule SdmWebmap.Activity do
         }) :: effects()
   def effects(links, by_id, implementations) do
     carried = carried(links, by_id)
+    served = served(links, by_id, carried)
 
     found =
       for l <- links,
           leaves?(l, by_id),
-          e <- [effect(l, by_id) | messages(l, carried)],
+          e <- [effect(l, by_id, served) | messages(l, carried)],
           do: {l.from, e}
 
     all = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
@@ -358,7 +363,21 @@ defmodule SdmWebmap.Activity do
     upward(next, callers, Enum.reduce(next, seen, &MapSet.put(&2, &1)))
   end
 
-  defp effect(%{type: type, to: to}, by_id) do
+  # The method that serves each operation (the first by id of those that
+  # expose it), for operations that carry no messages the map knows: a
+  # call names the structure of that method's parameters (see
+  # SdmWebmap.Uml) as `method:` and its id.
+  defp served(links, by_id, carried) do
+    links
+    |> Enum.filter(
+      &(&1.type == "exposes" and not Map.has_key?(carried, &1.to) and
+          match?(%SdmSdk.Element{type: "method"}, by_id[&1.from]))
+    )
+    |> Enum.sort_by(&{&1.to, &1.from})
+    |> Enum.reduce(%{}, fn l, acc -> Map.put_new(acc, l.to, l.from) end)
+  end
+
+  defp effect(%{type: type, to: to}, by_id, served) do
     dir = if type == "reads", do: "in", else: "out"
 
     case by_id[to] do
@@ -369,11 +388,22 @@ defmodule SdmWebmap.Activity do
         tech = technology(element)
         name = if tech == "file", do: file_name(element), else: name
         shape = shape(element, t, tech)
-        # A table names its data model (see SdmWebmap.Uml), by its id.
-        data = if shape == "table", do: "table:" <> id
-        {name, tech, shape, dir, data, id}
+        {name, tech, shape, dir, effect_data(shape, id, served), id}
     end
   end
+
+  # The structure an effect names (see SdmWebmap.Uml): a table its data
+  # model, by its id; a call the parameters of the method that serves it.
+  defp effect_data("table", id, _served), do: "table:" <> id
+
+  defp effect_data("call", id, served) do
+    case served[id] do
+      nil -> nil
+      method -> "method:" <> method
+    end
+  end
+
+  defp effect_data(_shape, _id, _served), do: nil
 
   @doc """
   What starts each method from outside, by the method's id: for each
@@ -580,6 +610,8 @@ defmodule SdmWebmap.Activity do
             do: activity,
             else: Map.put(activity, "effects", effects_json({direct, direct}, env))
 
+        activity = with_aspects(activity, method, env)
+
         case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
           [] ->
             {activity, helpers}
@@ -591,6 +623,39 @@ defmodule SdmWebmap.Activity do
 
       _ ->
         nil
+    end
+  end
+
+  # The frames of cross-cutting behaviour (see `SdmWebmap.Activity.Aspects`):
+  # `aspects` holds `own`, those around the whole activity, and `nodes`,
+  # `[node, frames]` for each call with any. Left out where there are none.
+  defp with_aspects(activity, method, env) do
+    case Map.get(env, :aspects) do
+      %{methods: m, contracts: c} = index when map_size(m) > 0 or map_size(c) > 0 ->
+        own = Aspects.own(index, method.id)
+
+        nodes =
+          for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
+              kind == "action" and is_integer(target),
+              callee = env.ids[target],
+              callee != nil,
+              frames = Aspects.call(index, callee, parent_of(callee, env), method.parent),
+              frames != [],
+              do: [i, frames]
+
+        if own == [] and nodes == [],
+          do: activity,
+          else: Map.put(activity, "aspects", %{"own" => own, "nodes" => nodes})
+
+      _ ->
+        activity
+    end
+  end
+
+  defp parent_of(id, env) do
+    case env.by_id[id] do
+      %SdmSdk.Element{parent: parent} -> parent
+      _ -> nil
     end
   end
 

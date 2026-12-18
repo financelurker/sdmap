@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmSdk.Aspect`: the components of interceptors that frameworks provide
+  (`framework_interceptors/3`, below the component `aspects` of an
+  artifact) and `intercepts` links with the attributes of cross-cutting
+  behaviour (`intercepts/3`).
+
 ### Changed
 
 - `SdmSdk.Inference` documents the kind `match` (two elements).
