@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Signature.class/1` gives the class's type parameters
+  by name as `type_parameters` (`["T", "ID"]`).
 - `SdmJavaArchive.ControlFlow`: a call node has `"arguments"` when the
   call is given number constants or class literals, one entry per
   parameter, the constant or `nil` (`[nil, "4"]` for `flatMap(…, 4)`).

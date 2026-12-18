@@ -13,6 +13,7 @@ defmodule SdmSpring.AnalyzerTest do
 
   doctest SdmSpring.Web
   doctest SdmSpring.Environment
+  doctest SdmSpring.Java
 
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
@@ -941,6 +942,64 @@ defmodule SdmSpring.AnalyzerTest do
       requests = for {from, to, _} <- data_links(c, bundled, "requests"), do: {from, to}
       assert {"OrderRepository#archive()V", "shop.archive_orders"} in requests
       refute Enum.any?(c.elements, &(&1.type == "operation" and &1.layers == ["database"]))
+    end
+
+    test "repositories through base interfaces use the entity they bind" do
+      input = shop_with_tables()
+      c = analyze(input)
+      reads = data_links(c, input, "reads")
+      writes = data_links(c, input, "writes")
+
+      # ProductRepository binds CatalogRepository<E, K> (@NoRepositoryBean)
+      # to Product: its own derived query reads Product's table.
+      assert {"ProductRepository#countByName(Ljava/lang/String;)J", "product", %{}} in reads
+
+      # Methods of the bases that the service calls read and write the
+      # table of the entity the repository binds: those of the artifact's
+      # bases from the calling method, Spring Data's (which the map holds
+      # as inherited methods of the repository) from that method.
+      calls = "CatalogService#"
+      assert {calls <> "recent(J)I", "product", %{}} in reads
+
+      assert {calls <> "tag(Ljava/lang/String;)Lorg/sdm/shop/catalog/Tag;", "tag", %{}} in reads
+      assert {"TagRepository#deleteById(Ljava/lang/Object;)V", "tag", %{}} in writes
+
+      # Only the entity's own table, not its join and collection tables.
+      refute Enum.any?(reads, fn {_, table, _} -> table in ["product_tag", "product_images"] end)
+
+      # The bases are no repositories of their own, nor beans.
+      refute Enum.any?(reads ++ writes, fn {from, _, _} ->
+               from =~ ~r/^(CatalogRepository|NamedRepository)#/
+             end)
+
+      components =
+        for e <- c.elements, e.type == "component", into: %{}, do: {e.name, e.attributes}
+
+      assert components["ProductRepository"]["stereotypes"] == ["repository"]
+      assert components["TagRepository"]["stereotypes"] == ["repository"]
+      refute Map.has_key?(components, "CatalogRepository")
+      refute Map.has_key?(components, "NamedRepository")
+    end
+
+    test "warns of repositories of other stores and of entities without a table" do
+      input = shop_with_tables()
+      c = analyze(input)
+
+      warnings =
+        for d <- c.diagnostics, d.code in [:unsupported_data_store, :unresolved_entity] do
+          {d.code, d.message}
+        end
+
+      assert Enum.sort(warnings) == [
+               {:unresolved_entity,
+                "org.sdm.shop.catalog.NoteRepository: its entity org.sdm.shop.catalog.Note maps to no table"},
+               {:unsupported_data_store,
+                "org.sdm.shop.catalog.ReviewRepository: a MongoDB repository; its data access is not analyzed"}
+             ]
+
+      refute Enum.any?(data_links(c, input, "reads"), fn {from, _, _} ->
+               from =~ "ReviewRepository#"
+             end)
     end
 
     test "without the jpa and flyway analyzers, nothing is linked to tables" do

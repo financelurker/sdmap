@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Class attribute `type_parameters`: the names of a generic class's type
+  parameters, in their order.
 - JPA: join tables, collection tables and foreign keys of to-many fields
   are `maps` links of the owning class, marked `collection: true`; the
   attribute `jpa` of an entity may have `named_queries`.

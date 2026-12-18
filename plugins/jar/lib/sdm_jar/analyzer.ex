@@ -957,6 +957,7 @@ defmodule SdmJar.Analyzer do
           "access" => class.access,
           "super" => class.super,
           "interfaces" => class.interfaces,
+          "type_parameters" => type_parameters(class),
           "generic_super" => generic_super(class),
           "generic_interfaces" => generic_interfaces(class),
           "annotations" => class.annotations,
@@ -966,6 +967,9 @@ defmodule SdmJar.Analyzer do
         })
     )
   end
+
+  defp type_parameters(%{signature: %{type_parameters: [_ | _] = names}}), do: names
+  defp type_parameters(_class), do: nil
 
   # The generic forms, only where they say more than the erased ones.
   defp generic_super(%{signature: %{super: super}, super: erased}) when super != erased,

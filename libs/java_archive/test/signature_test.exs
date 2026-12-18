@@ -16,6 +16,7 @@ defmodule SdmJavaArchive.SignatureTest do
            ) ==
              {:ok,
               %{
+                type_parameters: ["K", "V"],
                 super: "com.x.Outer<K>$Inner<V[][]>",
                 interfaces: ["java.util.Map<K, long[]>"]
               }}

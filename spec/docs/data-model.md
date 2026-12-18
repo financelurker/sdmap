@@ -116,7 +116,7 @@ strings, as are integers beyond the range of attribute values.
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
-| `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
+| `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
 | `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
 
 `access` lists the Java modifiers that apply, sorted, such as
@@ -137,6 +137,10 @@ java.lang.Long>`. Type variables are written by name, wildcards as `?`,
 follow the class they belong to (`com.example.Outer<T>$Inner<U>`). Each is
 set only where it differs from `super` or `interfaces`; `generic_interfaces`
 lists all interfaces, in the order of `interfaces`.
+
+`type_parameters` names a generic class's type parameters in their order,
+such as `["T", "ID"]` for `interface BaseRepository<T, ID>`. It is set only
+for generic classes; their bounds are left out.
 
 In the same way, a field's `generic_type`, and a method's
 `generic_parameters` and `generic_returns`, are the declared types with

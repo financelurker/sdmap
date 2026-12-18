@@ -41,7 +41,7 @@ defmodule SdmSpring.Beans do
   The stereotypes of a class, sorted: from Spring's stereotype annotations
   (directly, through the artifact's own annotations, or through Spring's
   composed annotations listed in `SdmSpring.Java`), `repository`
-  for interfaces that extend a Spring Data repository interface, and
+  for Spring Data repositories (`SdmSpring.Data.repository?/2`), and
   `xml_bean` for classes declared as beans in Spring XML files (also
   `controller` if a bean's name is a URL path).
   """
@@ -52,10 +52,7 @@ defmodule SdmSpring.Beans do
     from_annotations =
       for {type, name} <- @stereotypes, Java.has?(java, annotations, type), do: name
 
-    data =
-      if Enum.any?(Map.get(class.attributes, "interfaces", []), &spring_data_repository?/1),
-        do: ["repository"],
-        else: []
+    data = if SdmSpring.Data.repository?(java, class), do: ["repository"], else: []
 
     xml =
       case Map.get(java.xml_beans, class.key, []) do
@@ -73,11 +70,6 @@ defmodule SdmSpring.Beans do
       do: ["controller"],
       else: []
   end
-
-  defp spring_data_repository?(name),
-    do:
-      String.starts_with?(name, "org.springframework.data.") and
-        String.ends_with?(name, "Repository")
 
   @doc """
   The class names a bean gets injected: parameters of its constructor (the
