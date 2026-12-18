@@ -881,8 +881,11 @@ defmodule SdmSpring.AnalyzerTest do
 
       assert {"OrderService#placeDirect(Ljava/lang/String;)Ljava/util/Map;", "shop.place_order"} in requests
 
-      # Both routines exist in the migrations: no new operation.
-      refute Enum.any?(c.elements, &(&1.type == "operation" and &1.layers == ["database"]))
+      # Both routines exist in the migrations: no new operation for them.
+      # Only the procedure of a named query (see the EntityManager test) is
+      # not in the migrations.
+      assert for(e <- c.elements, e.type == "operation", e.layers == ["database"], do: e.name) ==
+               ["close_invoice"]
     end
 
     test "a module's repositories use the tables of the application that bundles it" do
@@ -941,7 +944,10 @@ defmodule SdmSpring.AnalyzerTest do
 
       requests = for {from, to, _} <- data_links(c, bundled, "requests"), do: {from, to}
       assert {"OrderRepository#archive()V", "shop.archive_orders"} in requests
-      refute Enum.any?(c.elements, &(&1.type == "operation" and &1.layers == ["database"]))
+      # Only the procedure of a named query (see the EntityManager test) is
+      # not in the migrations.
+      assert for(e <- c.elements, e.type == "operation", e.layers == ["database"], do: e.name) ==
+               ["close_invoice"]
     end
 
     test "repositories through base interfaces use the entity they bind" do
@@ -979,6 +985,53 @@ defmodule SdmSpring.AnalyzerTest do
       assert components["TagRepository"]["stereotypes"] == ["repository"]
       refute Map.has_key?(components, "CatalogRepository")
       refute Map.has_key?(components, "NamedRepository")
+    end
+
+    test "EntityManager, Session and HibernateTemplate read and write the tables they name" do
+      input = shop_with_tables()
+      c = analyze(input)
+      reads = data_links(c, input, "reads")
+      writes = data_links(c, input, "writes")
+      requests = for {from, to, _} <- data_links(c, input, "requests"), do: {from, to}
+      h = %{"heuristic" => true}
+      dao = "CatalogDao#"
+
+      # Query strings: JPQL by entity name, native SQL by table name.
+      assert {dao <> "byName(Ljava/lang/String;)Ljava/util/List;", "product", h} in reads
+      assert {dao <> "purgeTags()I", "tag", h} in writes
+      assert {dao <> "audit()Ljava/util/List;", "shop.order_audit", h} in reads
+
+      # Class constants: find, getReference and Criteria.
+      assert {dao <> "product(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Product;", "product", %{}} in reads
+
+      assert {dao <> "tagReference(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Tag;",
+              "tag", %{}} in reads
+
+      assert {dao <> "criteria()Ljakarta/persistence/criteria/CriteriaQuery;", "product", %{}} in reads
+      assert {dao <> "criteriaDelete()V", "tag", %{}} in writes
+
+      # The type of the object: declared (heuristic) or created right there.
+      assert {dao <> "add(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
+      assert {dao <> "addNew()V", "tag", %{}} in writes
+
+      # Named queries and procedures.
+      assert {dao <> "named()Ljava/util/List;", "tag", h} in reads
+      assert {dao <> "close()V", "close_invoice"} in requests
+      assert {dao <> "archive()V", "shop.archive_orders"} in requests
+
+      # A query in a variable is not followed.
+      refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ "anything" end)
+
+      legacy = "LegacyDao#"
+
+      assert {legacy <> "product(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Product;", "product", %{}} in reads
+
+      assert {legacy <> "store(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
+      assert {legacy <> "tags()Ljava/util/List;", "tag", h} in reads
+      assert {legacy <> "products(Ljava/lang/String;)Ljava/util/List;", "product", h} in reads
+      assert {legacy <> "clearTags()I", "tag", h} in writes
+      assert {legacy <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag", %{}} in reads
+      assert {legacy <> "drop(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
     end
 
     test "warns of repositories of other stores and of entities without a table" do

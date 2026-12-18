@@ -40,6 +40,11 @@ defmodule SdmSpring.Data do
     * `JdbcTemplate`, `NamedParameterJdbcTemplate` and `JdbcClient` with a
       string constant as SQL read and write the tables it names, as a
       heuristic (`heuristic: true`).
+    * JPA's `EntityManager`, Hibernate's `Session` and Spring's
+      `HibernateTemplate` read and write the tables of what their calls
+      use (`SdmSpring.EntityManager`): the tables a query names
+      (heuristic), a named query's (by the entities' `jpa.named_queries`)
+      or its procedure, and the entity's tables.
 
   Tables and routines are matched by their address in the application's
   namespace (`SdmSql.namespace/1`), the namespace of each application
@@ -54,7 +59,7 @@ defmodule SdmSpring.Data do
   alias SdmJavaArchive.ClassFile
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.Contract
-  alias SdmSpring.Java
+  alias SdmSpring.{EntityManager, Java}
 
   @query "org.springframework.data.jpa.repository.Query"
   @modifying "org.springframework.data.jpa.repository.Modifying"
@@ -125,6 +130,7 @@ defmodule SdmSpring.Data do
   def analyze(java, classes, tables, links, read, elements) do
     class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
     known = elements ++ tables
+    named = named_queries(class_by_id)
 
     results =
       for {home, ns} <- SdmSql.homes(java.artifact, elements) do
@@ -137,7 +143,8 @@ defmodule SdmSpring.Data do
           ns: ns,
           datasets: datasets,
           operations: operations(known, ns),
-          entities: entity_tables
+          entities: entity_tables,
+          named: named
         }
 
         analyze_home(ctx, classes, read)
@@ -452,7 +459,9 @@ defmodule SdmSpring.Data do
 
     with true <- class.attributes["kind"] != "interface",
          {:ok, bytes} <- read.(class),
-         {:ok, parsed} <- ClassFile.parse(bytes) do
+         jpa? = EntityManager.candidate?(bytes),
+         opts = if(jpa?, do: [arguments: EntityManager.argument_targets()], else: []),
+         {:ok, parsed} <- ClassFile.parse(bytes, opts) do
       methods = Map.new(Java.methods(ctx.java, class), &{&1.key, &1})
 
       for m <- parsed.methods,
@@ -460,7 +469,8 @@ defmodule SdmSpring.Data do
           element != nil,
           access <-
             inherited_calls(m, element, by_name) ++
-              jdbc_calls(m, element) ++ jdbc_queries(ctx, m, element),
+              jdbc_calls(m, element) ++
+              jdbc_queries(ctx, m, element) ++ jpa_access(jpa?, ctx, m, element),
           do: access
     else
       _ -> []
@@ -514,6 +524,61 @@ defmodule SdmSpring.Data do
         table != nil,
         uniq: true,
         do: {type, element, table, %{"heuristic" => true}}
+  end
+
+  # Access through the EntityManager, a Hibernate Session or a
+  # HibernateTemplate (`SdmSpring.EntityManager`).
+  defp jpa_access(false, _ctx, _m, _element), do: []
+
+  defp jpa_access(true, ctx, m, element) do
+    m
+    |> EntityManager.uses()
+    |> Enum.flat_map(fn {use, _call} -> jpa_use(ctx, element, use) end)
+    |> Enum.uniq()
+  end
+
+  defp jpa_use(ctx, element, {:query, text, native?}) do
+    uses = SdmSql.uses(text)
+
+    for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
+        table <- resolve(ctx, paths, native?),
+        do: {type, element, table, %{"heuristic" => true}}
+  end
+
+  defp jpa_use(ctx, element, {:named, name}) do
+    case ctx.named[name] do
+      %{"procedure" => procedure} ->
+        [{:requests, element, routine_address(procedure), "procedure"}]
+
+      %{"query" => query} = named ->
+        jpa_use(ctx, element, {:query, query, named["native"] == true})
+
+      nil ->
+        []
+    end
+  end
+
+  defp jpa_use(_ctx, element, {:procedure, name}),
+    do: [{:requests, element, routine_address(name), "procedure"}]
+
+  defp jpa_use(ctx, element, {:entity, type, classes, heuristic?}) do
+    attrs = if heuristic?, do: %{"heuristic" => true}, else: %{}
+
+    case Enum.find_value(classes, &ctx.entities[&1]) do
+      nil -> []
+      tables -> for table <- tables, do: {type, element, table, attrs}
+    end
+  end
+
+  # The named queries of the entities (`jpa.named_queries`) by name; the
+  # first by class name wins if two have the same.
+  defp named_queries(class_by_id) do
+    class_by_id
+    |> Map.values()
+    |> Enum.sort_by(& &1.key)
+    |> Enum.flat_map(&List.wrap(get_in(&1.attributes, ["jpa", "named_queries"])))
+    |> Enum.reverse()
+    |> Map.new(&{&1["name"], &1})
   end
 
   ## Names

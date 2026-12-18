@@ -73,7 +73,11 @@ defmodule SdmSpring.TestHelper do
   and for the callers of a method (the jar analyzer's `calls` links).
   """
   def shop_with_tables do
-    elements = shop_elements() ++ golden_elements(@flyway_golden) ++ golden_elements(@jpa_golden)
+    elements =
+      enriched(
+        shop_elements() ++ golden_elements(@flyway_golden) ++ golden_elements(@jpa_golden),
+        @jpa_golden
+      )
 
     links =
       golden_links(@shop_golden) ++ golden_links(@flyway_golden) ++ golden_links(@jpa_golden)
@@ -107,28 +111,33 @@ defmodule SdmSpring.TestHelper do
   def lognet_app, do: grpc_input(@lognet_app, @lognet_jar_golden, @lognet_java_golden)
 
   defp grpc_input(app, jar_golden, grpc_java_golden) do
-    lines =
-      for line <- String.split(File.read!(grpc_java_golden), "\n", trim: true),
-          do: JSON.decode!(line)
-
-    enrichments = for %{"enrich" => id} = e <- lines, into: %{}, do: {id, e}
-
     elements =
-      for e <- golden_elements(jar_golden) ++ golden_elements(grpc_java_golden) do
-        case enrichments[e.id] do
-          nil ->
-            e
-
-          en ->
-            %{
-              e
-              | layers: Enum.sort(Enum.uniq(e.layers ++ en["layers"])),
-                attributes: Map.merge(e.attributes, en["attributes"])
-            }
-        end
-      end
+      enriched(
+        golden_elements(jar_golden) ++ golden_elements(grpc_java_golden),
+        grpc_java_golden
+      )
 
     %{input(File.read!(app), elements) | links: golden_links(grpc_java_golden)}
+  end
+
+  # The elements with the enrichments of a golden file applied.
+  defp enriched(elements, golden) do
+    lines = for line <- String.split(File.read!(golden), "\n", trim: true), do: JSON.decode!(line)
+    enrichments = for %{"enrich" => id} = e <- lines, into: %{}, do: {id, e}
+
+    for e <- elements do
+      case enrichments[e.id] do
+        nil ->
+          e
+
+        en ->
+          %{
+            e
+            | layers: Enum.sort(Enum.uniq(e.layers ++ en["layers"])),
+              attributes: Map.merge(e.attributes, en["attributes"])
+          }
+      end
+    end
   end
 
   defp golden_links(path) do
