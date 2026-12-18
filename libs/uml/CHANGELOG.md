@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Data model: a projection shows a property once, also when it is
+  computed from several fields, and a DTO's or record's property is typed
+  by its accessor or field.
 - `SdmUml.Use` names the data structure a contract carries by its
   `structure` (the key of the message's data type or of the event's
   class) in place of `fields`, a list of `name: type` lines; a contract

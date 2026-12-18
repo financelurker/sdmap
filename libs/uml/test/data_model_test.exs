@@ -105,6 +105,31 @@ defmodule SdmUml.DataModelTest do
     assert x["dataset customers"] < x["class a.Order"]
   end
 
+  test "shows a derived property once, typed by the projection's field" do
+    {elements, links} = world()
+
+    elements = [
+      class("a.OrderView", "record", [{"label", "java.lang.String"}]) | elements
+    ]
+
+    expression = "concat(o.number, c.name)"
+
+    links = [
+      Link.new("derives", "class a.OrderView", "class a.Order", %{
+        "fields" => [
+          %{"field" => "label", "path" => "customer.name", "expression" => expression},
+          %{"field" => "label", "path" => "number", "expression" => expression}
+        ]
+      })
+      | links
+    ]
+
+    model = DataModel.of("dataset orders", DataModel.index(elements, links))
+    view = Enum.find(model.nodes, &(&1.id == "class a.OrderView"))
+
+    assert [%{name: "/label", type: "String"}] = view.members
+  end
+
   test "is nil for anything but a table" do
     {elements, links} = world()
     index = DataModel.index(elements, links)

@@ -52,7 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`List<OrderSummary>`, `Optional<…>`, `Page<…>`, `Flux<…>` …) gets a
   `derives` link to the entity, with each property of its getters and
   the path of entity fields it reads (`customerName` → `customer.name`).
-  The link is marked `heuristic`, since the pairing is by name.
+  The link is marked `heuristic`, since the pairing is by name. Also:
+  DTO classes and records by the parameter names of their constructor;
+  JPQL constructor expressions (`select new x.Dto(o.number, c.name) …`)
+  by position, in `@Query` and in queries the code runs through the
+  `EntityManager` or a Hibernate `Session`; query aliases matched to an
+  interface's getters (native SQL: through the columns the entity maps);
+  open projections (`@Value("#{target.a + target.b}")`) by the paths in
+  their expression, which is recorded, not evaluated; and the class
+  constant passed to a dynamic projection (`findByStatus(s,
+  OrderSummary.class)`). Inherited fields of entities count.
 - Files arriving as triggers (`SdmSpring.FileTriggers`): each folder that
   a Spring Integration file inbound adapter polls (Java DSL
   `Files.inboundAdapter` with `patternFilter`, `FileReadingMessageSource`

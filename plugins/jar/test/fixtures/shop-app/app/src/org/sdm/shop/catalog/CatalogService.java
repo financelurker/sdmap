@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package org.sdm.shop.catalog;
 
+import java.util.List;
 import org.springframework.stereotype.Service;
 
 /** Uses the catalog's repositories through methods of their bases. */
@@ -17,6 +18,10 @@ public class CatalogService {
 
   public int recent(long version) {
     return products.findByVersion(version).size();
+  }
+
+  public List<ProductSummary> summaries(String name) {
+    return products.queryByName(name, ProductSummary.class);
   }
 
   public Tag tag(String name) {

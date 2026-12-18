@@ -20,6 +20,13 @@ public class CatalogDao {
         .getResultList();
   }
 
+  public List<ProductName> names() {
+    return em.createQuery(
+            "select new org.sdm.shop.catalog.ProductName(p.id, p.name) from Product p",
+            ProductName.class)
+        .getResultList();
+  }
+
   public int purgeTags() {
     return em.createQuery("delete from Tag t where t.name is null").executeUpdate();
   }

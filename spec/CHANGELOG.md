@@ -38,8 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Link type `derives`: a class derived from another class (UML: an
   abstraction «derive»), such as a Spring Data projection of an entity.
   Its attribute `fields` lists each derived property (`field`) and the
-  path of fields it is derived from (`path`); `heuristic: true` when the
-  pairing is by name.
+  path of fields it is derived from (`path`); a property computed from
+  fields has an entry for each path, with the `expression` as written in
+  the source. The entries are sorted by `field`, `path` and
+  `expression`; `heuristic: true` when the pairing is by name.
 - Control flow: a `call` node may have `arguments`, the number constants
   and class literals the call is given, one entry per parameter (`null`
   for any other value), such as `[null, "4"]` for `flatMap(…, 4)`.

@@ -377,7 +377,9 @@ defmodule SdmSql do
   # Tokens are {:word, text}, {:ident, text} (quoted identifier),
   # {:string, text} (a literal or a dollar-quoted text),
   # or {:punct, char}.
-  defp tokens(content), do: tokenize(content, [])
+  @doc false
+  @spec tokens(binary()) :: [{:word | :ident | :string, String.t()} | {:punct, byte()}]
+  def tokens(content), do: tokenize(content, [])
 
   defp tokenize(<<>>, acc), do: Enum.reverse(acc)
 

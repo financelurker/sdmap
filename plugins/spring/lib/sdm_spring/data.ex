@@ -48,6 +48,10 @@ defmodule SdmSpring.Data do
     * Callers of generic DAOs and services read and write the tables of
       the entity a subclass binds (`SdmSpring.Daos`).
 
+  Projections that repositories return, that JPQL constructor expressions
+  build and that the code passes to dynamic projections get `derives`
+  links to their entities (`SdmSpring.Projections`).
+
   Tables and routines are matched by their address in the application's
   namespace (`SdmSql.namespace/1`), the namespace of each application
   that bundles the artifact if it is a module (`SdmSql.homes/2`); an
@@ -153,7 +157,16 @@ defmodule SdmSpring.Data do
       end
 
     repos = repositories(java, classes, %{})
-    projections = SdmSpring.Projections.links(java.classes, &Java.methods(java, &1), repos)
+
+    sources =
+      for(r <- repos, m <- r.methods, do: {:repository, r.entity, m}) ++
+        Enum.flat_map(results, & &1.projections)
+
+    projections =
+      SdmSpring.Projections.links(
+        projection_context(java, class_by_id, links),
+        Enum.uniq(sources)
+      )
 
     diagnostics =
       results
@@ -174,10 +187,11 @@ defmodule SdmSpring.Data do
 
   defp analyze_home(ctx, classes, read) do
     all = repositories(ctx.java, classes, ctx.entities)
+    ctx = Map.put(ctx, :dynamic, dynamic_methods(all))
     repos = Enum.filter(all, &(&1.store == nil))
     repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
     found = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
-    {code_access, unresolved, calls} = split_found(found)
+    {code_access, unresolved, calls, projections} = split_found(found)
     dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
     access = repo_access ++ code_access ++ dao_access
 
@@ -202,7 +216,12 @@ defmodule SdmSpring.Data do
         end
       end
 
-    %{elements: new_operations, links: links, diagnostics: repository_warnings(ctx, all)}
+    %{
+      elements: new_operations,
+      links: links,
+      diagnostics: repository_warnings(ctx, all),
+      projections: projections
+    }
   end
 
   defp repository_warnings(ctx, repos) do
@@ -492,7 +511,8 @@ defmodule SdmSpring.Data do
             inherited_calls(m, element, by_name) ++
               jdbc_calls(m, element) ++
               jdbc_queries(ctx, m, element) ++
-              jpa_access(jpa?, ctx, m, element) ++ dao_calls(ctx, m, element),
+              jpa_access(jpa?, ctx, m, element) ++
+              dao_calls(ctx, m, element) ++ dynamic_projections(ctx, m),
           do: access
     else
       _ -> []
@@ -549,13 +569,39 @@ defmodule SdmSpring.Data do
         do: {type, element, table, %{"heuristic" => true}}
   end
 
-  # Access, access whose entity the class does not know, and calls.
+  # Access, access whose entity the class does not know, calls, and the
+  # sources of projections.
   defp split_found(found) do
-    {unresolved, rest} = Enum.split_with(found, &match?({:unresolved, _, _}, &1))
+    {projections, rest} = Enum.split_with(found, &match?({:projection, _}, &1))
+    {unresolved, rest} = Enum.split_with(rest, &match?({:unresolved, _, _}, &1))
     {calls, access} = Enum.split_with(rest, &match?({:calls, _, _}, &1))
 
     {access, for({:unresolved, m, type} <- unresolved, do: {m, type}),
-     for({:calls, m, list} <- calls, do: {m, list})}
+     for({:calls, m, list} <- calls, do: {m, list}), for({:projection, p} <- projections, do: p)}
+  end
+
+  # The methods of repositories that take the class of a dynamic
+  # projection (`<T> List<T> findByStatus(String s, Class<T> type)`), with
+  # their entity, by owner and name.
+  defp dynamic_methods(repos) do
+    for r <- repos,
+        r.store == nil,
+        m <- r.methods,
+        "java.lang.Class" in (m.attributes["parameters"] || []),
+        into: %{},
+        do: {{r.class.key, method_name(m)}, r.entity}
+  end
+
+  # The class constants passed to such methods.
+  defp dynamic_projections(%{dynamic: dynamic}, _m) when map_size(dynamic) == 0, do: []
+
+  defp dynamic_projections(ctx, m) do
+    for %{call: {owner, name, _}, classes: classes} <-
+          ClassFile.call_sites(m, Map.keys(ctx.dynamic)),
+        class <- classes,
+        Map.has_key?(ctx.java.classes, class),
+        uniq: true,
+        do: {:projection, {:dynamic, ctx.dynamic[{owner, name}], class}}
   end
 
   # The calls of a method of classes of the artifact, for `SdmSpring.Daos`,
@@ -593,9 +639,12 @@ defmodule SdmSpring.Data do
   defp jpa_use(ctx, element, {:query, text, native?}) do
     uses = SdmSql.uses(text)
 
-    for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
-        table <- resolve(ctx, paths, native?),
-        do: {type, element, table, %{"heuristic" => true}}
+    access =
+      for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
+          table <- resolve(ctx, paths, native?),
+          do: {type, element, table, %{"heuristic" => true}}
+
+    if native?, do: access, else: [{:projection, {:query, text}} | access]
   end
 
   defp jpa_use(ctx, element, {:named, name}) do
@@ -621,6 +670,40 @@ defmodule SdmSpring.Data do
       nil -> [{:unresolved, element, type}]
       tables -> for table <- tables, do: {type, element, table, attrs}
     end
+  end
+
+  # What `SdmSpring.Projections` needs: entity classes by entity and class
+  # name, and their fields by column, from the `maps` links.
+  defp projection_context(java, class_by_id, links) do
+    maps =
+      for l <- links,
+          l.type == "maps",
+          l.attributes["collection"] != true,
+          class = class_by_id[l.from],
+          class != nil,
+          do: {class, l}
+
+    entities =
+      for {class, _} <- maps,
+          name <- [class.key, entity_name(class)],
+          into: %{},
+          do: {name, class.key}
+
+    columns =
+      maps
+      |> Enum.group_by(fn {class, _} -> class.key end, fn {_, l} ->
+        l.attributes["fields"] || []
+      end)
+      |> Map.new(fn {key, lists} ->
+        {key,
+         for(
+           %{"field" => f, "column" => c} <- Enum.concat(lists),
+           into: %{},
+           do: {String.downcase(c), f}
+         )}
+      end)
+
+    %{java: java, entities: entities, columns: columns}
   end
 
   # The named queries of the entities (`jpa.named_queries`) by name; the

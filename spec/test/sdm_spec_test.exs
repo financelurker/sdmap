@@ -185,7 +185,7 @@ defmodule SdmSpecTest do
       assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
     end
 
-    test "check the field pairs of maps and copies links" do
+    test "check the field pairs of maps, copies and derives links" do
       map = example(:map)
       [calls | rest] = map["links"]
 
@@ -221,6 +221,18 @@ defmodule SdmSpecTest do
 
       assert [_ | _] = errors.("copies", %{})
       assert [_ | _] = errors.("copies", %{"fields" => [plain, plain]})
+
+      derived = %{"field" => "label", "path" => "name"}
+      computed = %{"field" => "label", "path" => "name", "expression" => "upper(c.name)"}
+
+      assert errors.("derives", %{"fields" => [derived, computed], "heuristic" => true}) == []
+
+      assert [{"/links/0/attributes/fields", "must be sorted"}] =
+               errors.("derives", %{"fields" => [computed, derived]})
+
+      assert [_ | _] = errors.("derives", %{})
+      assert [_ | _] = errors.("derives", %{"fields" => [%{"field" => "label"}]})
+      assert [_ | _] = errors.("derives", %{"fields" => [Map.put(derived, "expression", "")]})
     end
 
     test "check when a listens link runs" do
