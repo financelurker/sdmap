@@ -130,6 +130,7 @@ defmodule SdmUml.Layout do
   # runs around them where it can.
   @clearance 2 * @pad
   @region_slot 3 * @line_height
+  @structure_rows 2
   @port_gap_b @line_height
   # A behaviour with more contracts on one side than this, or than its
   # height holds ports for, takes them in through one port on that side,
@@ -526,8 +527,8 @@ defmodule SdmUml.Layout do
   end
 
   # A region of `contracts` at `x` with its title, not above `top`: each
-  # contract in a slot of its own height (@region_slot units, and a line
-  # for each field of a message), as near the middle of the behaviours
+  # contract in a slot of its own height (@region_slot units, and a body
+  # for the structure of a message), as near the middle of the behaviours
   # that use it as the slots above leave room for, so that its lines run
   # as flat as they can. Returns the region and how far below `top` it
   # ends.
@@ -563,10 +564,10 @@ defmodule SdmUml.Layout do
   end
 
   # The height of a contract's slot in a region: a message, or an event
-  # whose class the map knows, has a line for its name and one for each
-  # field below a separator.
-  defp slot(%{fields: [_ | _] = fields}),
-    do: @region_slot + length(fields) * @line_height + @pad
+  # whose class the map knows, has a body for its structure below its
+  # name, @structure_rows lines high.
+  defp slot(%{structure: s}) when is_binary(s),
+    do: @region_slot + @structure_rows * @line_height + @pad
 
   defp slot(_use), do: @region_slot
 
@@ -1747,9 +1748,9 @@ defmodule SdmUml.Layout do
     end
   end
 
-  # Where a line meets a contract in a region: one with fields at its
+  # Where a line meets a contract in a region: one with a structure at its
   # name, any other in its middle.
-  defp contract_middle(%{fields: [_ | _]}), do: div(3 * @line_height, 4)
+  defp contract_middle(%{structure: s}) when is_binary(s), do: div(3 * @line_height, 4)
   defp contract_middle(item), do: div(item.h, 2)
 
   # Whether no segment of a line of horizontal and vertical segments runs

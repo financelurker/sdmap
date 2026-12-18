@@ -139,6 +139,7 @@ defmodule SdmWebmap.Uml do
     data_models = SdmUml.DataModel.index(full_elements, full_links)
     structures = method_structures(numbers, by_id, resolve)
     table_models = table_models(numbers, data_models)
+    contract_structures = contract_structures(boxes, {resolve, data_models}, numbers)
     implementations = SdmUml.Sequence.implementations(full_elements, full_links)
     lineage = SdmWebmap.Lineage.flows(full_elements, full_links, implementations)
     used_in = used_in(numbers, by_id, resolve, structures)
@@ -165,7 +166,8 @@ defmodule SdmWebmap.Uml do
       flow_boxes: MapSet.new(),
       builders: builders,
       structures: structures,
-      table_models: table_models
+      table_models: table_models,
+      contract_structures: Map.new(contract_structures, fn {key, {hash, _}} -> {key, hash} end)
     }
 
     {flows, classes} = flows(boxes, ctx, beans, full_links)
@@ -209,7 +211,7 @@ defmodule SdmWebmap.Uml do
     structure_files =
       for {_id, {hash, json, _elements}} <- structures do
         {"uml/s/#{hash}.js", script("structure", [hash, json])}
-      end ++ model_files(table_models)
+      end ++ model_files(table_models) ++ model_files(contract_structures)
 
     element_files =
       for n <- element_numbers(lineage, used_in, numbers) do
@@ -250,7 +252,7 @@ defmodule SdmWebmap.Uml do
   end
 
   defp key_structure(key, resolve, _data_models, numbers) do
-    with %SdmSdk.Element{type: "data_type"} = e <- resolve.({:key, key}),
+    with %SdmSdk.Element{} = e <- resolve.({:key, key}),
          %SdmUml.Structure{} = s <- SdmUml.Structure.of(e, resolve) do
       structure_json(s, e.name, numbers)
     else
@@ -269,8 +271,8 @@ defmodule SdmWebmap.Uml do
     laid_out_json(s, dm.layout, title, numbers)
   end
 
-  defp model_files(table_models) do
-    for {_id, {hash, json}} <- table_models do
+  defp model_files(models) do
+    for {_id, {hash, json}} <- models do
       {"uml/s/#{hash}.js", script("structure", [hash, json])}
     end
   end
@@ -285,6 +287,25 @@ defmodule SdmWebmap.Uml do
       title = data_models.by_id[id].name
       {id, {binary_part(SdmSpec.Id.digest(id), 0, 20), data_model_json(dm, title, numbers)}}
     end
+  end
+
+  # The structures that the contracts in the regions of beans carry (see
+  # SdmUml.Use), laid out, by key, each with the name of its file.
+  defp contract_structures(boxes, {resolve, data_models}, numbers) do
+    keys =
+      for {%Box{regions: %{} = regions}, _} <- boxes,
+          region <- [regions.left, regions.right],
+          region != nil,
+          %{structure: key} <- region.items,
+          is_binary(key),
+          uniq: true,
+          do: key
+
+    for key <- keys,
+        json = key_structure(key, resolve, data_models, numbers),
+        json != nil,
+        into: %{},
+        do: {key, {binary_part(SdmSpec.Id.digest(key), 0, 20), json}}
   end
 
   # The structures of the methods shown, laid out, by method id, each with
@@ -1053,7 +1074,7 @@ defmodule SdmWebmap.Uml do
     json
     |> with_state(b.state)
     |> with_behaviour_boxes(b.behaviours, ctx)
-    |> with_regions(b, ctx.numbers)
+    |> with_regions(b, ctx)
   end
 
   defp with_state(json, nil), do: json
@@ -1090,10 +1111,11 @@ defmodule SdmWebmap.Uml do
   # [x, y, w, h, title, contracts] or null, a contract as [x, y, w, h,
   # element number, name, technology, shape, category, start, deep, the
   # indexes of the behaviours that use it, back (1 for a response that
-  # goes back to the caller), fields].
-  defp with_regions(json, %Box{regions: nil}, _numbers), do: json
+  # goes back to the caller), the file of the structure it carries (see
+  # contract_structures) or null].
+  defp with_regions(json, %Box{regions: nil}, _ctx), do: json
 
-  defp with_regions(json, %Box{regions: regions, frame: frame}, numbers) do
+  defp with_regions(json, %Box{regions: regions, frame: frame}, ctx) do
     region = fn
       nil ->
         nil
@@ -1111,7 +1133,7 @@ defmodule SdmWebmap.Uml do
               c.y,
               c.w,
               c.h,
-              numbers[c.element],
+              ctx.numbers[c.element],
               c.name,
               c.technology,
               c.shape,
@@ -1120,7 +1142,7 @@ defmodule SdmWebmap.Uml do
               if(c.deep, do: 1, else: 0),
               c.users,
               if(c.back, do: 1, else: 0),
-              c.fields
+              c.structure && ctx.contract_structures[c.structure]
             ]
           end
         ]

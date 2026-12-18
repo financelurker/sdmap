@@ -531,12 +531,14 @@ defmodule SdmWebmap.UmlTest do
     assert names == [{"serve()", "operation"}, {"work()", "operation"}]
 
     # The request the endpoint takes starts serve(): it is left of the
-    # bean in place of the endpoint, with its fields and a port on serve();
-    # A uses nothing on the right.
+    # bean in place of the endpoint, with the file of its structure and a
+    # port on serve(); A uses nothing on the right.
     assert [_x, _y, _w, _h, "Triggers", [contract]] = box_a["regions"]["left"]
 
-    assert [_, _, _, _, rn, "Req", nil, "message", "control", 1, 0, [0], 0, ["id: string"]] =
-             contract
+    assert [_, _, _, _, rn, "Req", nil, "message", "control", 1, 0, [0], 0, rs] = contract
+
+    assert {"structure", [^rs, %{"title" => "Req"}]} =
+             files |> List.keyfind("uml/s/#{rs}.js", 0) |> elem(1) |> call()
 
     assert rn == number.(request)
     assert box_a["regions"]["right"] == nil
@@ -605,7 +607,7 @@ defmodule SdmWebmap.UmlTest do
     # A method with a structure is named by its signature and points to
     # the file of its structure, a class diagram with the method on top.
     assert %{"label" => "x(a: A)", "structure" => sh} = elements["#{number.(x)}"]
-    assert for({"uml/s/" <> f, _} <- files, do: f) == ["#{sh}.js"]
+    assert for({"uml/s/" <> f, _} <- files, do: f) == Enum.sort(["#{sh}.js", "#{rs}.js"])
 
     assert {"structure", [^sh, xs]} =
              files |> List.keyfind("uml/s/#{sh}.js", 0) |> elem(1) |> call()

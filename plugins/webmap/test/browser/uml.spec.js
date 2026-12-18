@@ -1298,7 +1298,9 @@ test.describe("messages", () => {
     expect(await texts(page, regions + " > text.region-title")).toEqual(["Triggers"]);
     expect(await texts(page, regions + " text.contract-name")).toEqual(["Invoice", "Receipt"]);
     await expect(page.locator(regions + " > g.contract.shape-message")).toHaveCount(2);
-    expect(await texts(page, regions + " text.contract-field")).toEqual(expect.arrayContaining(["id: string", "invoice_id: string"]));
+    // Each message holds its structure below its name, named by a badge
+    // until one zooms in.
+    expect(await texts(page, regions + " text.struct-badge")).toEqual(["◇ 6 classes", "◇ 2 classes"]);
     const [invoice, receipt] = await page.locator(regions + " > g.contract").evaluateAll((gs) => gs.map((g) => g.getBoundingClientRect().toJSON()));
     expect(receipt.top).toBeGreaterThanOrEqual(invoice.bottom);
     // The request's line runs into handle(), solid as it starts it; the
@@ -1486,15 +1488,18 @@ test.describe("messages", () => {
     // With the activity on screen, the class diagrams of the Invoice and
     // the Receipt are in their envelopes.
     await shot(page, "messages", "structure-1-frame");
-    expect(await page.locator("rect.struct-body").count()).toBe(2);
+    expect(await page.locator(box + " rect.struct-body").count()).toBe(2);
     // Closer, in the envelope: one flat class diagram, each class once,
     // all at one size: Money hangs on Invoice.total and on Line, one box.
-    await zoomToNode(page, "rect.struct-body");
+    await zoomToNode(page, box + " rect.struct-body");
     for (let i = 0; i < 4 && (await page.locator("text.struct-name").count()) === 0; i++) await zoomIn(page, 2);
     await shot(page, "messages", "structure-2-envelope");
     const shown = await names();
     expect(shown).toEqual(expect.arrayContaining(["Invoice", "Customer", "Line", "Money", "Invoice.Status", "Address"]));
-    expect(shown.filter((n) => n === "Money").length).toBe(1);
+    // Each structure on screen (the Receipt's and those beside the bean
+    // too) has Money once.
+    const perStructure = await page.locator("g.struct").evaluateAll((gs) => gs.map((g) => [...g.querySelectorAll("text.struct-name")].filter((t) => t.textContent === "Money").length));
+    expect(perStructure.filter((n) => n > 1)).toEqual([]);
     expect(await texts(page, "text.struct-stereotype")).toEqual(expect.arrayContaining(["«message»", "«enumeration»"]));
     expect(await texts(page, "text.struct-label")).toEqual(expect.arrayContaining(["customer 0..1", "lines 0..*", "status 1"]));
     expect(await texts(page, "tspan.struct-type.ref")).toEqual(expect.arrayContaining(["Customer", "repeated Line", "Money"]));
