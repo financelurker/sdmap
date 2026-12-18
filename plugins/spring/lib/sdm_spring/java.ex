@@ -193,6 +193,38 @@ defmodule SdmSpring.Java do
     |> Map.new(&{&1["name"], &1})
   end
 
+  @doc """
+  The class a field refers to: its type, or for a generic type its last
+  type argument (the element of a collection, the value of a map),
+  without its own type arguments.
+
+      iex> SdmSpring.Java.element_type(%{"type" => "java.util.Map", "generic_type" => "java.util.Map<java.lang.String, com.x.Item<?>>"})
+      "com.x.Item"
+
+      iex> SdmSpring.Java.element_type(%{"type" => "com.x.Customer"})
+      "com.x.Customer"
+  """
+  @spec element_type(map()) :: String.t() | nil
+  def element_type(field) do
+    case field["generic_type"] do
+      generic when is_binary(generic) ->
+        case type_arguments(generic) do
+          {raw, []} ->
+            raw
+
+          {_raw, args} ->
+            args
+            |> List.last()
+            |> String.replace_prefix("? extends ", "")
+            |> type_arguments()
+            |> elem(0)
+        end
+
+      _ ->
+        field["type"]
+    end
+  end
+
   @doc "The method's name and descriptor, which identify it within its class hierarchy."
   @spec signature(Element.t()) :: String.t()
   def signature(method), do: method.key |> String.split("#", parts: 2) |> List.last()

@@ -392,7 +392,8 @@ defmodule SdmSpring.Analyzer do
         tables,
         archive.links,
         &class_bytes(archive, &1),
-        archive.elements
+        archive.elements,
+        named_queries_file(archive)
       )
 
     security =
@@ -1399,6 +1400,16 @@ defmodule SdmSpring.Analyzer do
         element.id,
         use_attributes(heuristic, Enum.map(rs, &Map.get(&1, :line)))
       )
+    end
+  end
+
+  # Spring Data JPA's named queries beside the classes.
+  defp named_queries_file(archive) do
+    with prefix when is_binary(prefix) <- archive.prefix,
+         {:ok, content} <- read_entry(archive, prefix <> "META-INF/jpa-named-queries.properties") do
+      content
+    else
+      _ -> nil
     end
   end
 

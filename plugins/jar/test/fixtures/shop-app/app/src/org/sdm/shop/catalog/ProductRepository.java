@@ -15,6 +15,12 @@ public interface ProductRepository extends CatalogRepository<Product, Long> {
 
   <T> List<T> queryByName(String name, Class<T> type);
 
+  List<ProductView> findViewsByName(String name);
+
+  List<Product> findByTags_NameOrderByNameAsc(String tag);
+
+  long countByPriceAmountGreaterThan(java.math.BigDecimal amount);
+
   @Query("select new org.sdm.shop.catalog.ProductLine(p.id, p.name) from Product p")
   List<ProductLine> lines();
 

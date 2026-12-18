@@ -95,6 +95,13 @@ public class CatalogDao {
     return em.createQuery(hql.toString()).executeUpdate();
   }
 
+  public List<?> tagsWithImages() {
+    return em.createQuery(
+            "select t from Tag t where exists"
+                + " (select 1 from Product p join p.images i where p member of t.products)")
+        .getResultList();
+  }
+
   public List<Product> tagged(String tag) {
     return em.createQuery(
             "select p from Product p join p.tags t join fetch p.images where t.name = :tag",

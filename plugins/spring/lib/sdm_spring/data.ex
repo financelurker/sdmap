@@ -25,10 +25,19 @@ defmodule SdmSpring.Data do
     * Methods of the repository: `@Procedure` (`procedureName`, `value`,
       else the method's name) `requests` the routine; `@Query` reads and
       writes the tables it names (native SQL: table names; JPQL: entity
-      names), and with `@Modifying` it writes the entity's table if it names
-      none; a derived query reads (`find…`, `read…`, `get…`, `query…`,
+      names; `\#{#entityName}` stands for the repository's entity), and
+      with `@Modifying` it writes the entity's table if it names none; a
+      method without `@Query` runs the named query `Entity.method`, if
+      there is one (`@NamedQuery`, `@NamedNativeQuery` or
+      `META-INF/jpa-named-queries.properties`), like `@Query`; else a
+      derived query reads (`find…`, `read…`, `get…`, `query…`,
       `search…`, `stream…`, `exists…`, `count…`) or writes (`delete…`,
-      `remove…`, `save…`) the entity's table.
+      `remove…`, `save…`) the entity's table, and reads the tables that
+      the associations of its properties reach (`findByCustomerName`,
+      also in `OrderBy`; `SdmSpring.DerivedQueries`).
+    * A table that joins of associations reach, rather than the query
+      naming it, has the attribute `via`: the root entity and the path
+      of fields from it (`SdmSpring.Joins`).
     * Inherited methods (`save`, `findById`, `deleteById` …, which are not
       in the artifact's bytecode): those that the map holds, because the
       code calls them (see the `jar` analyzer, attribute `inherited`), read
@@ -132,8 +141,9 @@ defmodule SdmSpring.Data do
   @doc """
   Finds the database access of the artifact's `classes`. `tables` are the
   datasets the `spring` analyzer creates itself, `links` the links of the
-  map so far (for `maps`), `read` returns a class's bytes, and `elements`
-  are the elements of the map so far.
+  map so far (for `maps`), `read` returns a class's bytes, `elements`
+  are the elements of the map so far, and `named_file` is the content of
+  the artifact's `META-INF/jpa-named-queries.properties`, if any.
 
   Tables and routines are those of the applications that bundle the
   artifact (`SdmSql.homes/2`), else its own; with several, the access
@@ -145,12 +155,13 @@ defmodule SdmSpring.Data do
           [Element.t()],
           [Link.t()],
           (Element.t() -> {:ok, binary()} | {:error, term()}),
-          [Element.t()]
+          [Element.t()],
+          binary() | nil
         ) :: result()
-  def analyze(java, classes, tables, links, read, elements) do
+  def analyze(java, classes, tables, links, read, elements, named_file \\ nil) do
     class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
     known = elements ++ tables
-    named = named_queries(class_by_id)
+    named = Map.merge(file_queries(named_file), named_queries(class_by_id))
     entity_java = with_all_classes(java, class_by_id)
     projection_ctx = projection_context(entity_java, class_by_id, links)
     values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
@@ -509,8 +520,11 @@ defmodule SdmSpring.Data do
       a = find(annotations, @query) ->
         query_access(ctx, repo, method, a, find(annotations, @modifying) != nil)
 
+      named = ctx.named["#{repo.entity_name}.#{method_name(method)}"] ->
+        named_access(ctx, repo, method, named, find(annotations, @modifying) != nil)
+
       true ->
-        derived_access(repo, method)
+        derived_access(ctx, repo, method)
     end
   end
 
@@ -520,6 +534,14 @@ defmodule SdmSpring.Data do
     text = String.replace(text, "\#{#entityName}", repo.entity_name)
     query_text_access(ctx, repo, method, text, native?, modifying?)
   end
+
+  # A named query `Entity.method`, which Spring Data runs for the method
+  # before it derives one from the name.
+  defp named_access(ctx, repo, method, %{"query" => text} = named, modifying?)
+       when is_binary(text),
+       do: query_text_access(ctx, repo, method, text, named["native"] == true, modifying?)
+
+  defp named_access(ctx, repo, method, _named, _modifying?), do: derived_access(ctx, repo, method)
 
   defp query_text_access(ctx, repo, method, text, native?, modifying?) do
     uses = SdmSql.uses(text)
@@ -554,10 +576,11 @@ defmodule SdmSpring.Data do
   # associations (`SdmSpring.Joins`).
   defp joined(_ctx, _text, true = _native?), do: []
 
-  defp joined(ctx, text, false) do
-    ctx.entity_java
-    |> SdmSpring.Joins.reached(ctx.keys, text)
-    |> Enum.flat_map(fn
+  defp joined(ctx, text, false),
+    do: ctx.entity_java |> SdmSpring.Joins.reached(ctx.keys, text) |> reached_tables(ctx)
+
+  defp reached_tables(found, ctx) do
+    Enum.flat_map(found, fn
       {:entity, key, via} ->
         for t <- Map.get(ctx.entities, key, []), do: {t, via}
 
@@ -617,11 +640,31 @@ defmodule SdmSpring.Data do
 
   defp merge_attrs(first, _other), do: first
 
-  defp derived_access(repo, method) do
-    case kind(method_name(method)) do
-      nil -> []
-      type -> for table <- repo.tables, do: {type, method, table, %{}}
+  # A derived query reads or writes the entity's tables by its name, and
+  # reads the tables that the associations of its properties reach
+  # (`findByCustomerName` reads the customer's), as joins would.
+  defp derived_access(ctx, repo, method) do
+    name = method_name(method)
+
+    case kind(name) do
+      nil ->
+        []
+
+      type ->
+        for(table <- repo.tables, do: {type, method, table, %{}}) ++
+          property_reads(ctx, repo, method, name)
     end
+  end
+
+  defp property_reads(ctx, repo, method, name) do
+    for prop <- SdmSpring.DerivedQueries.properties(name),
+        fields = SdmSpring.DerivedQueries.path(ctx.entity_java, repo.entity, prop),
+        fields != nil,
+        {table, via} <-
+          ctx.entity_java
+          |> SdmSpring.Joins.along(ctx.keys, repo.entity, fields)
+          |> reached_tables(ctx),
+        do: {"reads", method, table, via(%{}, [via])}
   end
 
   defp kind(name) do
@@ -916,6 +959,15 @@ defmodule SdmSpring.Data do
       end)
 
     %{java: java, entities: entities, columns: columns}
+  end
+
+  # The queries of `META-INF/jpa-named-queries.properties` by name (JPQL).
+  defp file_queries(nil), do: %{}
+
+  defp file_queries(content) do
+    for {name, query} <- SdmJavaArchive.Properties.parse_properties(content),
+        into: %{},
+        do: {name, %{"name" => name, "query" => query}}
   end
 
   # The named queries of the entities (`jpa.named_queries`) by name; the

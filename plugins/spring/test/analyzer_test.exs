@@ -972,8 +972,8 @@ defmodule SdmSpring.AnalyzerTest do
 
       # Only the entity's own table, not its join and collection tables
       # (which only a query's joins read).
-      refute Enum.any?(reads, fn {from, table, _} ->
-               table in ["product_tag", "product_images"] and not (from =~ "tagged")
+      refute Enum.any?(reads, fn {_, table, attrs} ->
+               table in ["product_tag", "product_images"] and attrs["via"] == nil
              end)
 
       # The bases are no repositories of their own, nor beans.
@@ -1077,6 +1077,49 @@ defmodule SdmSpring.AnalyzerTest do
 
       assert for({^tagged, table, _} <- reads, do: table) |> Enum.sort() ==
                ["product", "product_images", "product_tag", "tag"]
+    end
+
+    test "derived queries read the tables their associations reach" do
+      input = shop_with_tables()
+      reads = data_links(analyze(input), input, "reads")
+      repo = "ProductRepository#"
+      via = %{"via" => [%{"entity" => "org.sdm.shop.catalog.Product", "path" => "tags"}]}
+
+      tags = repo <> "findByTags_NameOrderByNameAsc(Ljava/lang/String;)Ljava/util/List;"
+
+      assert for({^tags, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() ==
+               [{"product", %{}}, {"product_tag", via}, {"tag", via}]
+
+      # An embedded field is no association.
+      price = repo <> "countByPriceAmountGreaterThan(Ljava/math/BigDecimal;)J"
+      assert for({^price, table, _} <- reads, do: table) == ["product"]
+    end
+
+    test "queries with the entity name, named queries of methods and joins of sub-queries" do
+      input = shop_with_tables()
+      reads = data_links(analyze(input), input, "reads")
+      repo = "TagRepository#"
+
+      # @Query with #{#entityName}.
+      assert {repo <> "byPrefix(Ljava/lang/String;)Ljava/util/List;", "tag", %{}} in reads
+
+      # @NamedQuery Tag.byName, and Tag.trending of
+      # META-INF/jpa-named-queries.properties with a join.
+      assert {repo <> "byName(Ljava/lang/String;)Ljava/util/List;", "tag", %{}} in reads
+      trending = repo <> "trending()Ljava/util/List;"
+      via = %{"via" => [%{"entity" => "org.sdm.shop.catalog.Tag", "path" => "products"}]}
+
+      assert for({^trending, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() ==
+               [{"product", via}, {"tag", %{}}]
+
+      # A join of a sub-query, from the sub-query's own root.
+      sub = "CatalogDao#tagsWithImages()Ljava/util/List;"
+
+      assert {sub, "product_images",
+              %{
+                "heuristic" => true,
+                "via" => [%{"entity" => "org.sdm.shop.catalog.Product", "path" => "images"}]
+              }} in reads
     end
 
     test "methods of a custom repository base class act on the repository's entity" do

@@ -49,6 +49,25 @@ defmodule SdmSpring.Joins do
     end
   end
 
+  @doc """
+  What a path of fields from the entity `root` (a class name) reaches,
+  as a join along it would: each association on the way, such as the
+  path of a property of a derived query (`customer.address.city`).
+  """
+  @spec along(Java.t(), %{String.t() => String.t()}, String.t(), [String.t()]) :: [reached()]
+  def along(java, keys, root, fields) do
+    for n <- 1..length(fields)//1,
+        prefix = Enum.take(fields, n),
+        {type, owner, field} <- List.wrap(follow(java, root, prefix)),
+        via = {root, Enum.join(prefix, ".")},
+        found <- [
+          {:collection, owner, field, via}
+          | List.wrap(if(Map.has_key?(keys, type), do: {:entity, type, via}))
+        ],
+        uniq: true,
+        do: found
+  end
+
   # HQL allows a query to start with FROM.
   defp with_select(text) do
     if text |> String.trim_leading() |> String.downcase() |> String.starts_with?("from"),
@@ -124,14 +143,14 @@ defmodule SdmSpring.Joins do
   defp follow(java, key, [name]) do
     case field(java, key, name) do
       nil -> nil
-      field -> {element_type(field), key, name}
+      field -> {Java.element_type(field), key, name}
     end
   end
 
   defp follow(java, key, [name | rest]) do
     case field(java, key, name) do
       nil -> nil
-      field -> follow(java, element_type(field), rest)
+      field -> follow(java, Java.element_type(field), rest)
     end
   end
 
@@ -141,22 +160,4 @@ defmodule SdmSpring.Joins do
       class -> Java.fields(java, class)[name]
     end
   end
-
-  # The class a field refers to: its type, or for a generic type its last
-  # type argument (the element of a collection, the value of a map).
-  defp element_type(field) do
-    case field["generic_type"] do
-      generic when is_binary(generic) ->
-        case Java.type_arguments(generic) do
-          {raw, []} -> raw
-          {_raw, args} -> args |> List.last() |> bound() |> Java.type_arguments() |> elem(0)
-        end
-
-      _ ->
-        field["type"]
-    end
-  end
-
-  defp bound("? extends " <> type), do: type
-  defp bound(type), do: type
 end

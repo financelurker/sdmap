@@ -22,7 +22,10 @@ defmodule SdmSpring.Projections do
         class, the rest); a getter with `@Value("\#{target.…}")` (an open
         projection) by the paths after `target` in its expression; a class
         or record by the parameter names of its constructor (the one with
-        `@PersistenceCreator`, else the only one with parameters);
+        `@PersistenceCreator`, else the only one with parameters); a
+        getter that returns another projection interface for an
+        association (`CustomerView getCustomer()`) makes that projection
+        derive from the association's entity, up to three levels;
       * with a JPQL constructor expression (`select new x.Dto(o.number,
         c.name) from Order o join o.customer c`), by position: each
         argument to the constructor parameter at its place, its paths
@@ -53,6 +56,7 @@ defmodule SdmSpring.Projections do
   @query "org.springframework.data.jpa.repository.Query"
   @value "org.springframework.beans.factory.annotation.Value"
   @persistence_creator "org.springframework.data.annotation.PersistenceCreator"
+  @max_nesting 3
   @max_depth 3
 
   @typedoc """
@@ -314,13 +318,48 @@ defmodule SdmSpring.Projections do
 
   ## By name
 
-  defp by_name(ctx, projection, entity) do
+  defp by_name(ctx, projection, entity, depth \\ 0) do
     entries =
       if interface?(projection),
         do: getter_entries(ctx, projection, entity),
         else: constructor_entries(ctx, projection, entity)
 
-    if entries == [], do: [], else: [{projection.key, entity.key, entries, true}]
+    own = if entries == [], do: [], else: [{projection.key, entity.key, entries, true}]
+    own ++ nested(ctx, projection, entity, depth)
+  end
+
+  # A getter of an interface projection that returns another projection
+  # interface for an association (`CustomerView getCustomer()`): that
+  # projection derives from the association's entity, up to three levels.
+  defp nested(_ctx, _projection, _entity, depth) when depth >= @max_nesting, do: []
+
+  defp nested(ctx, projection, entity, depth) do
+    if interface?(projection) do
+      for m <- Java.methods(ctx.java, projection),
+          prop = property(m),
+          prop != nil and spel(m) == nil,
+          [_ | _] = path <- [path(ctx, entity, prop, 0)],
+          %Element{} = target <- [path_class(ctx, entity, path)],
+          MapSet.member?(ctx.entity_keys, target.key),
+          %Element{} = inner <- [projection(ctx, return_type(m), target)],
+          interface?(inner),
+          found <- by_name(ctx, inner, target, depth + 1),
+          do: found
+    else
+      []
+    end
+  end
+
+  # The class at the end of a path of fields.
+  defp path_class(ctx, class, path) do
+    Enum.reduce_while(path, class, fn name, current ->
+      with %{} = field <- fields(ctx, current)[name],
+           %Element{} = next <- ctx.java.types[Java.element_type(field)] do
+        {:cont, next}
+      else
+        _ -> {:halt, nil}
+      end
+    end)
   end
 
   defp getter_entries(ctx, projection, entity) do
