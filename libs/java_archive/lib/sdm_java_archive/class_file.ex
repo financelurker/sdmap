@@ -18,9 +18,8 @@ defmodule SdmJavaArchive.ClassFile do
   `t:invocation/0`), in the order of first occurrence, once per pair.
   `lambdas` holds each lambda and method reference with the interface method
   it implements (see `t:lambda/0`), in the order of first occurrence.
-  `sequence` holds the string constants, static field reads, calls and
-  lambda targets in
-  bytecode order, with repeats, up to #{10_000} entries; analyzers use it
+  `sequence` holds the string constants, class constants (`X.class`),
+  static field reads, calls and lambda targets in bytecode order, with repeats, up to #{10_000} entries; analyzers use it
   to pair a call with the constants and method references before it, or
   let `call_sites/2` do so.
 
@@ -132,13 +131,15 @@ defmodule SdmJavaArchive.ClassFile do
   @type lambda :: {{String.t(), String.t(), String.t()}, {String.t(), String.t(), String.t()}}
 
   @typedoc """
-  An entry of a method's `sequence`: a string constant, a call, the
-  target of a lambda or method reference (`invokedynamic`), or a field
-  that is read: any static field (`getstatic`), such as an enum constant,
-  and instance fields of type `String` (`getfield`).
+  An entry of a method's `sequence`: a string constant, a class constant
+  (`X.class`, by class name), a call, the target of a lambda or method
+  reference (`invokedynamic`), or a field that is read: any static field
+  (`getstatic`), such as an enum constant, and instance fields of type
+  `String` (`getfield`).
   """
   @type sequence_entry ::
           {:string, String.t()}
+          | {:class, String.t()}
           | {:call, {String.t(), String.t(), String.t()}}
           | {:lambda, {String.t(), String.t(), String.t()}}
           | {:field, {String.t(), String.t(), String.t()}}
@@ -259,12 +260,14 @@ defmodule SdmJavaArchive.ClassFile do
 
   @typedoc """
   A call of a method that `call_sites/2` looked for, with the string
-  constants and static fields (such as `HttpMethod.GET`) loaded before it.
+  constants and static fields (such as `HttpMethod.GET`) loaded before it,
+  and the class constants of its statement.
   """
   @type call_site :: %{
           call: {String.t(), String.t(), String.t()},
           strings: [String.t()],
           fields: [{String.t(), String.t(), String.t()}],
+          classes: [String.t()],
           statement: [{:string, String.t()} | {:field, {String.t(), String.t(), String.t()}}],
           heuristic: boolean(),
           occurrence: non_neg_integer()
@@ -294,7 +297,9 @@ defmodule SdmJavaArchive.ClassFile do
   last call before it that returns nothing (other than a constructor) or
   the previous call of a target. Its first entry is the first argument
   that is a constant or a field, as in `send("orders", key(order),
-  "text")` or `send(this.topic, "text")`.
+  "text")` or `send(this.topic, "text")`. `classes` holds the class
+  constants of the statement, in order, as in `find(Owner.class,
+  owner.getId())`; they do not change the other fields.
 
       iex> method = %{sequence: [
       ...>   {:string, "sending"}, {:call, {"org.slf4j.Logger", "info", "(Ljava/lang/String;)V"}},
@@ -304,6 +309,14 @@ defmodule SdmJavaArchive.ClassFile do
       iex> [site] = SdmJavaArchive.ClassFile.call_sites(method, [{"org.springframework.kafka.core.KafkaTemplate", "send"}])
       iex> {site.strings, site.heuristic}
       {["orders"], true}
+
+      iex> method = %{sequence: [
+      ...>   {:class, "com.x.Owner"}, {:call, {"com.x.Owner", "getId", "()Ljava/lang/Long;"}},
+      ...>   {:call, {"jakarta.persistence.EntityManager", "find", "(Ljava/lang/Class;Ljava/lang/Object;)Ljava/lang/Object;"}}
+      ...> ]}
+      iex> [site] = SdmJavaArchive.ClassFile.call_sites(method, [{"jakarta.persistence.EntityManager", "find"}])
+      iex> {site.classes, site.strings}
+      {["com.x.Owner"], []}
   """
   @boxes ~w(Boolean Byte Character Short Integer Long Float Double)
 
@@ -338,6 +351,9 @@ defmodule SdmJavaArchive.ClassFile do
         {:field, f}, {sites, since, seen} ->
           {sites, [{:field, f} | since], seen}
 
+        {:class, c}, {sites, since, seen} ->
+          {sites, [{:class, c} | since], seen}
+
         {:lambda, _}, acc ->
           acc
       end)
@@ -347,7 +363,10 @@ defmodule SdmJavaArchive.ClassFile do
 
   # `since` holds the constants and other calls since the previous target
   # call, last first.
-  defp call_site(call, since, occurrence) do
+  defp call_site(call, with_classes, occurrence) do
+    in_statement = Enum.take_while(with_classes, &(&1 != :void))
+    since = Enum.reject(with_classes, &match?({:class, _}, &1))
+
     {constants, heuristic} =
       case Enum.take_while(since, &constant?/1) do
         [] ->
@@ -367,6 +386,7 @@ defmodule SdmJavaArchive.ClassFile do
       call: call,
       strings: for({:string, s} <- constants, do: s),
       fields: for({:field, f} <- constants, do: f),
+      classes: for({:class, c} <- Enum.reverse(in_statement), do: c),
       statement: statement,
       heuristic: heuristic,
       occurrence: occurrence
@@ -617,9 +637,6 @@ defmodule SdmJavaArchive.ClassFile do
           {[], [], [], [], [], [], nil}
       end
 
-    # Class constants are collected with the sequence, in code order.
-    {classes, sequence} = Enum.split_with(sequence, &match?({:class, _}, &1))
-
     %{
       name: m.name,
       descriptor: m.descriptor,
@@ -632,7 +649,7 @@ defmodule SdmJavaArchive.ClassFile do
       strings: strings,
       sequence: sequence,
       lambdas: lambdas,
-      classes: classes |> Enum.map(&elem(&1, 1)) |> Enum.uniq(),
+      classes: class_constants(sequence),
       control_flow: control_flow,
       property: property,
       arguments: arguments,
@@ -1649,6 +1666,9 @@ defmodule SdmJavaArchive.ClassFile do
         fail(:invalid_constant_reference)
     end
   end
+
+  # The class constants of the sequence, in code order, once each.
+  defp class_constants(sequence), do: for({:class, name} <- sequence, uniq: true, do: name)
 
   # A class constant (`X.class`) loaded by ldc, for the method's `classes`.
   defp class_constant(pool, i, seq) do

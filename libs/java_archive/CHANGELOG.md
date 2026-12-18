@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A method's `sequence` keeps its class constants (`{:class, name}`,
+  for `X.class`) in code order, and the call sites of
+  `SdmJavaArchive.ClassFile.call_sites/2` list the class constants of
+  their statement as `classes`, as in `find(Owner.class, id)`.
 - `SdmJavaArchive.Hierarchy.overrides/1` gives each pair its kind as a
   fourth element: `:implements` for a method without code, `:overrides`
   for one with code.
