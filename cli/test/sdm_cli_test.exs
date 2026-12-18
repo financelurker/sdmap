@@ -115,7 +115,8 @@ defmodule SdmCliTest do
              {"jpa", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
              {"sdm_map", "not_applicable"},
-             {"spring", "ran"}
+             {"spring", "ran"},
+             {"ui", "not_applicable"}
            ]
 
     actual = map_lines(dir)

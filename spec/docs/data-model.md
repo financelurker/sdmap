@@ -332,6 +332,36 @@ one. Problems of the parser are `malformed_markup` diagnostics, and its
 limits `limit_exceeded` ones, with the parser's code (such as
 `eof_in_tag` or `depth_limit_exceeded`) as `detail`.
 
+### UI flow
+
+The `ui` analyzer runs after the analyzers that offer interactions (such
+as `html`) and reads only the map. It builds the [flow](#flow) in the same
+way for every technology:
+
+- From an `interaction`, it follows the elements that `offers` it, their
+  `requests` links to operations, and the code that `exposes` such an
+  operation: one with the same contract id, or else one of the same
+  technology and namespace whose address overlaps, by the rules of
+  [Matching contracts](#matching-contracts). From that code it follows
+  the `renders` links to templates, and from them, backwards, the
+  `represents` links to the screens and areas that show them. The
+  interaction `leads_to` each of them, with `heuristic: true`.
+- Whether a rendered template is shown after a success or, for example,
+  again after a validation error, `renders` does not say, and it is not
+  guessed: the link's outcome is `unspecified`, an outcome that the
+  analysis does not tell apart into `ok` and `error`. An interaction
+  without `outcomes` gets `{"name": "unspecified", "heuristic": true}`;
+  one that has outcomes keeps them, and gets these links only if
+  `unspecified` is one of them.
+- An element that offers an interaction and requests an operation that
+  no code of the map serves gets an `unserved_request` diagnostic, if
+  code of the map serves other operations of the same technology and
+  namespace (otherwise the code behind the interface is not in the map).
+  It is recorded at the nearest screen or area of the element, with the
+  element's location and the operation's address as `detail`.
+- An address that could not be resolved (`unresolved_address`) stays
+  open: the `ui` analyzer resolves nothing.
+
 ### Attributes of JPA elements
 
 The `jpa` analyzer links each JPA entity to its table with `maps`. A table
@@ -1111,14 +1141,16 @@ then `detail`:
 
 | Member | Meaning |
 |---|---|
-| `code` | What it is, matching `^[a-z][a-z0-9_]*$`: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), or another code |
+| `code` | What it is, matching `^[a-z][a-z0-9_]*$`: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves; see [UI flow](#ui-flow)), or another code |
 | `analyzer` | The analyzer that reports it |
 | `path`, `line`, `column` | Where, if known |
 | `detail` | A short constant text, such as the name of the attribute or an expression as written. Secret detection runs on it; a detail it flags is left out |
 
 A diagnostic in a shared area is recorded once, at the area. Diagnostics
 are facts about the input, the same for every build of it; problems of a
-run, such as a failing analyzer, are reported apart from the map.
+run, such as a failing analyzer, are reported apart from the map. A later
+analyzer may add diagnostics to a screen or area that an earlier one
+found; they are joined with those it has, without repeats.
 
 ### Recognition
 

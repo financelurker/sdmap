@@ -417,8 +417,9 @@ defmodule SdmSdk.Ui do
       not depend on the order of the list, and a warning
       `:conflicting_ui_element` is reported.
     * An element that the map already has is not created again. Layers
-      and attributes it does not have yet become an `SdmSdk.Enrichment`.
-      An attribute that it has with another value cannot be changed; a
+      and attributes it does not have yet, and entries of `diagnostics`
+      it does not have yet, become an `SdmSdk.Enrichment`. Another
+      attribute that it has with another value cannot be changed; a
       warning `:conflicting_ui_element` is reported.
     * A link that the map already has, with the same attributes, is left
       out. Links that the list has twice are kept once; where their
@@ -515,10 +516,15 @@ defmodule SdmSdk.Ui do
 
   defp enrichment(existing, element) do
     layers = element.layers -- existing.layers
-    new = Map.drop(element.attributes, Map.keys(existing.attributes))
+
+    new =
+      element.attributes
+      |> Map.drop(Map.keys(existing.attributes))
+      |> put_new_diagnostics(existing.attributes, element.attributes)
 
     conflicts =
       for {k, v} <- element.attributes,
+          k != "diagnostics",
           Map.has_key?(existing.attributes, k),
           existing.attributes[k] != v,
           do: k
@@ -530,6 +536,17 @@ defmodule SdmSdk.Ui do
 
     {enrichment, conflict_warnings(element.id, Enum.sort(conflicts))}
   end
+
+  # Diagnostics that the element has not yet are added (see
+  # `SdmSdk.Enrichment`).
+  defp put_new_diagnostics(new, %{"diagnostics" => old}, %{"diagnostics" => found}) do
+    case found -- old do
+      [] -> new
+      more -> Map.put(new, "diagnostics", diagnostics(more))
+    end
+  end
+
+  defp put_new_diagnostics(new, _existing, _element), do: new
 
   defp conflict_warnings(_what, []), do: []
 
