@@ -236,6 +236,57 @@ defmodule SdmCliTest do
     assert map_lines(auto) == map_lines(listed)
   end
 
+  @petclinic Path.expand(
+               "../../plugins/jar/test/fixtures/petclinic-app/petclinic-app.jar",
+               __DIR__
+             )
+  @petclinic_golden Path.expand("golden/petclinic-app.ui.md", __DIR__)
+
+  test "documents the user interface of plain HTML pages end to end", %{tmp_dir: dir} do
+    File.cp!(@petclinic, Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config =
+      "Pet clinic"
+      |> project_config([source], [])
+      |> Map.delete("analyzers")
+      |> Map.put("outputs", [
+        %{"type" => "mermaid", "path" => "sdm/mermaid"},
+        %{"type" => "json", "path" => "sdm/json"}
+      ])
+
+    path = Path.join(dir, "sdm.json")
+    File.write!(path, JSON.encode!(config))
+
+    {0, _, ""} = run(["run", "--config", path])
+    first = tree(Path.join(dir, "sdm/mermaid"))
+    {0, _, ""} = run(["build", "--no-cache", "--config", path])
+    assert tree(Path.join(dir, "sdm/mermaid")) == first
+
+    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    assert SdmSpec.validate(:map, map) == :ok
+
+    ran = for a <- map["analyzers"], a["status"] == "ran", do: a["type"]
+    assert ran == ["html", "jar", "spring", "ui"]
+
+    # The README from the first section of the user interface on.
+    [_, ui] = String.split(first["README.md"], "\n## UI › ", parts: 2)
+    actual = "## UI › " <> ui
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@petclinic_golden, actual)
+
+    assert actual == File.read!(@petclinic_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+
+    assert actual =~ "s2 --> s0 : Edit Owner\n"
+    assert actual =~ "unserved\\_request: GET /owners/1/pets/new"
+  end
+
   test "building twice gives byte-identical output", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])

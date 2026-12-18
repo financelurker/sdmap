@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The output `mermaid` documents user interfaces: their flow, screens and
+  interactions (see `sdm_mermaid`). A test builds the pet clinic fixture
+  `petclinic-app` (plain HTML pages) end to end.
+
 - The CLI bundles the analyzer `ui` (`sdm_ui`): where the interactions
   of a user interface lead, from the templates that the code serving
   their requests renders, and `unserved_request` diagnostics.

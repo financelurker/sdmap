@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Ui`: the user interfaces of a map grouped by the folder of their
+  screens, with each group's flow (states, transitions, shared areas once),
+  the structure and diagnostics of its screens, and its interactions with
+  requests, serving code and outcomes; `SdmUml.Ui.mermaid/1` writes the
+  flow as a `stateDiagram-v2`.
+
 - `SdmUml.Aspects`: the frames of cross-cutting behaviour, shared by the
   web map and Mermaid sequence diagrams, sorted by stage and with the
   methods of one interceptor class merged into one frame.

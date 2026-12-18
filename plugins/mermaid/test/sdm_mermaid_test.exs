@@ -5,7 +5,9 @@ defmodule SdmMermaidTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.Element
+  doctest SdmMermaid.Markdown
+
+  alias SdmSdk.{Element, Link}
 
   @golden Path.expand("golden/sample-app/README.md", __DIR__)
 
@@ -170,6 +172,237 @@ defmodule SdmMermaidTest do
     for bad <- [0, 21, "2", 1.5, nil] do
       assert {:error, [{"/sequence_depth", "must be an integer from 1 to 20"}]} =
                SdmMermaid.validate_options(%{"sequence_depth" => bad})
+    end
+  end
+
+  @ui_golden Path.expand("golden/ui-app/README.md", __DIR__)
+
+  # A small interface: two screens that include a shared navigation, a
+  # form whose button leads back, a link without a known next state and a
+  # diagnostic.
+  defp ui_app do
+    app = Element.new("artifact", "app", "app", name: "app 1.0")
+
+    ui = fn kind, order, extra ->
+      %{"ui" => Map.merge(%{"kind" => kind, "source_order" => order}, extra)}
+    end
+
+    list =
+      Element.new("screen", "app", "templates/owners/list.html",
+        name: "Owners",
+        parent: app.id,
+        attributes: ui.("page", 0, %{})
+      )
+
+    edit =
+      Element.new("screen", "app", "templates/owners/edit.html",
+        name: "Edit owner",
+        parent: app.id,
+        attributes:
+          Map.put(ui.("page", 0, %{}), "diagnostics", [
+            %{
+              "code" => "script_not_analyzed",
+              "analyzer" => "html",
+              "detail" => "onclick",
+              "path" => "BOOT-INF/classes/templates/owners/edit.html",
+              "line" => 7,
+              "column" => 3
+            }
+          ])
+      )
+
+    nav =
+      Element.new("area", "app", "templates/fragments/layout.html > nav",
+        name: "nav",
+        parent: app.id,
+        attributes: ui.("fragment", 0, %{})
+      )
+
+    form =
+      Element.new("area", "app", edit.key <> " > form owner",
+        name: "form owner",
+        parent: edit.id,
+        attributes: ui.("form", 0, %{})
+      )
+
+    field =
+      Element.new("ui_element", "app", form.key <> " > field lastName",
+        name: "Last name",
+        parent: form.id,
+        attributes: ui.("field", 0, %{"label" => "Last name"})
+      )
+
+    save =
+      Element.new("ui_element", "app", form.key <> " > button save",
+        name: "Save",
+        parent: form.id,
+        attributes: ui.("button", 1, %{"label" => "Save"})
+      )
+
+    edit_link =
+      Element.new("ui_element", "app", list.key <> " > link Edit",
+        name: "Edit",
+        parent: list.id,
+        attributes: ui.("link", 0, %{"label" => "Edit", "repeated" => true})
+      )
+
+    help =
+      Element.new("ui_element", "app", list.key <> " > link Help",
+        name: "Help",
+        parent: list.id,
+        attributes: ui.("link", 1, %{"label" => "Help"})
+      )
+
+    home =
+      Element.new("ui_element", "app", nav.key <> " > link Owners",
+        name: "Owners",
+        parent: nav.id,
+        attributes: ui.("link", 0, %{"label" => "Owners"})
+      )
+
+    interaction = fn address, outcomes ->
+      Element.new("interaction", "app", "web app " <> address,
+        name: address,
+        attributes: %{
+          "contract" => %{
+            "concept" => "interaction",
+            "technology" => "web",
+            "namespace" => "app",
+            "address" => address
+          },
+          "outcomes" => outcomes
+        }
+      )
+    end
+
+    operation = fn address ->
+      Element.new("operation", "app", "http app " <> address,
+        name: address,
+        attributes: %{
+          "contract" => %{
+            "concept" => "call",
+            "technology" => "http",
+            "namespace" => "app",
+            "address" => address
+          }
+        }
+      )
+    end
+
+    unspecified = [%{"name" => "unspecified", "heuristic" => true}]
+    i_edit = interaction.("GET /owners/1/edit", unspecified)
+    i_save = interaction.("POST /owners/1/edit", unspecified)
+    i_list = interaction.("GET /owners", unspecified)
+    i_help = interaction.("GET /help", [])
+    op_save = operation.("POST /owners/1/edit")
+    op_help = operation.("GET /help")
+
+    class =
+      Element.new("class", "app", "org.app.OwnerController",
+        name: "org.app.OwnerController",
+        parent: app.id
+      )
+
+    method =
+      Element.new("method", "app", "org.app.OwnerController#save()",
+        name: "save()",
+        parent: class.id
+      )
+
+    leads = %{"outcomes" => ["unspecified"], "heuristic" => true}
+
+    elements = [
+      app,
+      list,
+      edit,
+      nav,
+      form,
+      field,
+      save,
+      edit_link,
+      help,
+      home,
+      i_edit,
+      i_save,
+      i_list,
+      i_help,
+      op_save,
+      op_help,
+      class,
+      method
+    ]
+
+    links = [
+      Link.new("includes", list.id, nav.id),
+      Link.new("includes", edit.id, nav.id),
+      Link.new("offers", edit_link.id, i_edit.id),
+      Link.new("offers", save.id, i_save.id),
+      Link.new("requests", save.id, op_save.id),
+      Link.new("exposes", method.id, op_save.id),
+      Link.new("offers", help.id, i_help.id),
+      Link.new("requests", help.id, op_help.id),
+      Link.new("offers", home.id, i_list.id),
+      Link.new("leads_to", i_edit.id, edit.id, leads),
+      Link.new("leads_to", i_save.id, edit.id, leads),
+      Link.new("leads_to", i_list.id, list.id, leads)
+    ]
+
+    input(elements, links, "UI app")
+  end
+
+  test "writes the user interfaces: flow, screens and interactions per group" do
+    [{"README.md", readme} | files] = render(ui_app())
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@ui_golden, readme)
+    assert readme == File.read!(@ui_golden)
+
+    flows = for {path, text} <- files, String.starts_with?(text, "stateDiagram-v2"), do: path
+
+    assert [
+             "diagrams/templates-fragments-" <> _,
+             "diagrams/templates-owners-" <> _
+           ] = flows
+
+    for path <- flows, do: assert(readme =~ "](#{path})")
+  end
+
+  test "the user interfaces do not depend on the order of elements and links" do
+    base = ui_app()
+    expected = render(base)
+
+    check all(seed <- integer(), max_runs: 10) do
+      shuffle = fn list -> Enum.sort_by(list, &:erlang.phash2({&1, seed})) end
+
+      assert render(%{base | elements: shuffle.(base.elements), links: shuffle.(base.links)}) ==
+               expected
+    end
+  end
+
+  test "escapes untrusted names of user interfaces in Markdown and Mermaid" do
+    nasty = "[x](javascript:alert(1)) <img src=x> `c` | cell\n## new"
+    %{elements: elements} = base = ui_app()
+
+    elements =
+      for e <- elements do
+        case e.type do
+          t when t in ["screen", "area", "ui_element"] ->
+            %{e | name: nasty, attributes: put_in(e.attributes, ["ui", "label"], nasty)}
+
+          _ ->
+            e
+        end
+      end
+
+    [{"README.md", readme} | _] = render(%{base | elements: elements})
+    prose = readme |> String.split(~r/^```mermaid\n.*?^```\n/ms) |> Enum.join()
+    refute prose =~ "<img"
+    refute prose =~ "](javascript"
+    refute prose =~ "\n## new"
+    refute prose =~ "`c`"
+    refute prose =~ " | cell"
+
+    for text <- blocks(readme) do
+      refute text =~ "<img"
+      refute text =~ "\n## new"
     end
   end
 end

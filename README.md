@@ -119,7 +119,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdm_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
 | [`plugins/lognet_grpc/`](plugins/lognet_grpc/) | `sdm_lognet_grpc` | Analyzer for gRPC services of LogNet's grpc-spring-boot-starter | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only |
-| [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams as Mermaid text and Markdown | AGPL-3.0-only |
+| [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams and user interfaces as Mermaid text and Markdown | AGPL-3.0-only |
 | [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |
 | [`plugins/similarity/`](plugins/similarity/) | `sdm_similarity` | Inferencers that estimate which data structures hold the same data, and how likely matching contracts meet | AGPL-3.0-only |
 | [`plugins/sdm_map/`](plugins/sdm_map/) | `sdm_map` | References to the maps of bundled modules | AGPL-3.0-only |
