@@ -157,11 +157,11 @@ $ sdm query chain GET /api/owners --depth 2 --format json
 {"format":"sdm-query/1","map":"Sample app","query":{"command":"chain","depth":2,"element":"GET /api/owners","limit":50,"view":"augmented"},"results":[{"after":[],"calls":["OwnerService.all()"],"condition":null,"depth":1,"dispatch":false,"element":{"attributes":{"access":["public"],"annotations":[{"type":"org.springframework.web.bind.annotation.GetMapping","values":{"value":["/api/owners","/api/owners/"]}}],"control_flow":{"edges":[{"from":0,"to":1},{"from":1,"to":2},{"from":2,"to":3},{"from":3,"to":4}],"nodes":[{"kind":"initial"},{"class":"org.sdm.sample.owner.OwnerApi","field":"service","kind":"read","line":24},{"dispatch":true,"kind":"call","line":24,"method":"org.sdm.sample.owner.OwnerService#all()Ljava/util/List;"},{"kind":"return","line":24},{"kind":"final"}],"regions":[],"truncated":false},"descriptor":"()Ljava/util/List;","generic_returns":"java.util.List<org.sdm.sample.owner.Owner>","parameters":[],"returns":"java.util.List","spring":{"roles":["handler"]}},"id":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02","key":"org.sdm.sample.owner.OwnerApi#list()Ljava/util/List;","layers":["java","spring"],"name":"list()","parent":"ae015cea968722260f4aa8ef1e53025b74bd0f3b5d047b814959ae14d5c38891","source":"app","type":"method"},"end":null,"ends":false,"link":{"attributes":{},"from":"0bda06e55213e832bdd051199a821bc626fff0491072f91442ab9fc9c798de02","to":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85","type":"exposes"},"seen":false,"shown":"7029d964a22edfa289cb562f7758bde8d97ba724af985de629d59c7d271a3e4e","then":null,"via":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":1,"truncated":false}
 
 $ sdm query views
-augmented	layers config, database, java, jobs, libraries, resources, spring, templates	abstractions spring
-code	layers config, database, java, jobs, libraries, resources, spring, templates	abstractions none
+augmented	layers config, database, java, jobs, libraries, resources, spring, templates, ui	abstractions spring, ui
+code	layers config, database, java, jobs, libraries, resources, spring, templates, ui	abstractions none
 
 $ sdm query views --format json
-{"format":"sdm-query/1","map":"Sample app","query":{"command":"views"},"results":[{"abstractions":["spring"],"layers":["config","database","java","jobs","libraries","resources","spring","templates"],"name":"augmented"},{"abstractions":[],"layers":["config","database","java","jobs","libraries","resources","spring","templates"],"name":"code"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":2,"truncated":false}
+{"format":"sdm-query/1","map":"Sample app","query":{"command":"views"},"results":[{"abstractions":["spring","ui"],"layers":["config","database","java","jobs","libraries","resources","spring","templates","ui"],"name":"augmented"},{"abstractions":[],"layers":["config","database","java","jobs","libraries","resources","spring","templates","ui"],"name":"code"}],"sources":[{"id":"app","snapshot":"(masked)"}],"total":2,"truncated":false}
 
 $ sdm query complete owner
 Owner
@@ -188,7 +188,6 @@ OwnerService
 OwnerService.all()
 OwnerService.welcome(long)
 owners
-owners/details
 
 $ sdm query complete org.sdm.sample.owner.o --limit 3
 org.sdm.sample.owner.Owner

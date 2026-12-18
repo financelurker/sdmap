@@ -33,6 +33,7 @@ defmodule SdmCli.MixProject do
       {:sdm_jar, sdm_dep("plugins/jar", "~> 0.0.0-dev")},
       {:sdm_spring, sdm_dep("plugins/spring", "~> 0.0.0-dev")},
       {:sdm_flyway, sdm_dep("plugins/flyway", "~> 0.0.0-dev")},
+      {:sdm_html_analyzer, sdm_dep("plugins/html", "~> 0.0.0-dev")},
       {:sdm_jpa, sdm_dep("plugins/jpa", "~> 0.0.0-dev")},
       {:sdm_java_io, sdm_dep("plugins/java_io", "~> 0.0.0-dev")},
       {:sdm_grpc_java, sdm_dep("plugins/grpc_java", "~> 0.0.0-dev")},

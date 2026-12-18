@@ -11,7 +11,11 @@ defmodule SdmCore.Build do
 
   1. Every configured source must have an entry of the same type in the
      snapshot.
-  2. Analyzers run one at a time. Every analyzer SDM knows is a candidate,
+  2. Analyzers run one at a time. Each gets the dialects
+     (`SdmSdk.Dialect`) SDM knows, except those with `"enabled": false`,
+     sorted by type, with their options from the configuration; an
+     analyzer of a base language, such as `html`, runs those of its
+     language where they apply. Every analyzer SDM knows is a candidate,
      except those with `"enabled": false`. In each round the first
      candidate by type runs whose required analyzers have run and that
      is listed in the configuration or applies to what was found so far
@@ -137,7 +141,7 @@ defmodule SdmCore.Build do
   """
   @spec map(Config.t(), Plugins.t(), keyword()) :: {:ok, built()} | {:error, [Diagnostic.t()]}
   def map(config, plugins, opts \\ []) do
-    with :ok <- Plugins.check(plugins, config, [:analyzers, :inferencers]),
+    with :ok <- Plugins.check(plugins, config, [:analyzers, :inferencers, :dialects]),
          {:ok, manifest} <- manifest(config),
          {:ok, sources} <- snapshot_sources(config, manifest),
          {:ok, analysis, origin, cache_diagnostics} <-
@@ -383,6 +387,7 @@ defmodule SdmCore.Build do
           do: Map.get(listed, type, %{type: type, options: %{}, pointer: nil})
 
     initial = %{
+      dialects: dialects(config, plugins),
       elements: %{},
       links: [],
       diagnostics: [],
@@ -478,8 +483,21 @@ defmodule SdmCore.Build do
       read: read,
       elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
       links: sorted_links(state),
-      options: options
+      options: options,
+      dialects: state.dialects
     }
+  end
+
+  # Every dialect SDM knows, except the excluded ones, sorted by type, with
+  # the options of its configuration entry, if any.
+  defp dialects(config, plugins) do
+    {enabled, disabled} = Enum.split_with(config.dialects, & &1.enabled)
+    options = Map.new(enabled, &{&1.type, &1.options})
+    excluded = MapSet.new(disabled, & &1.type)
+
+    for {type, module} <- Enum.sort(plugins.dialects),
+        not MapSet.member?(excluded, type),
+        do: {module, Map.get(options, type, %{})}
   end
 
   defp sorted_links(state) do

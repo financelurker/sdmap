@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the analyzer `html` (`sdm_html_analyzer`): screens,
+  forms, links and buttons of an artifact's HTML documents and templates,
+  the interactions they offer and the requests they send. The
+  configuration's `dialects` member gives dialects options or excludes
+  one.
 - Bash completion of elements: after `query show`, `links`, `chain`,
   `impact`, `similar`, `family` and `path`, and after `diagram sequence`
   and `structure`, a Tab completes the names and keys of the map that

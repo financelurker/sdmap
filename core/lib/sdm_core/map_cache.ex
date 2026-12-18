@@ -52,11 +52,12 @@ defmodule SdmCore.MapCache do
 
     * the cache format,
     * the code of SDM that analyzes: the MD5 of every module of the
-      applications of the core and the analyzer plugins, and of the `sdm_`
+      applications of the core and the analyzer, inferencer and dialect
+      plugins, and of the `sdm_`
       applications they depend on (versions alone do not change while SDM
       is developed),
     * the configuration that the analysis depends on: the sources, the
-      configured analyzers and inferencers with their options,
+      configured analyzers, inferencers and dialects with their options,
     * the snapshot manifest without retrieval times, which do not change
       what the analyzers find.
 
@@ -76,6 +77,8 @@ defmodule SdmCore.MapCache do
         for({type, module} <- Enum.sort(plugins.analyzers), do: [type, inspect(module)]),
       "inferencers" =>
         for({type, module} <- Enum.sort(plugins.inferencers), do: [type, inspect(module)]),
+      "dialects" =>
+        for({type, module} <- Enum.sort(plugins.dialects), do: [type, inspect(module)]),
       "config" => %{
         "sources" =>
           for(
@@ -101,6 +104,16 @@ defmodule SdmCore.MapCache do
               "options" => i.options,
               "pointer" => i.pointer
             }
+          ),
+        "dialects" =>
+          for(
+            d <- config.dialects,
+            do: %{
+              "type" => d.type,
+              "enabled" => d.enabled,
+              "options" => d.options,
+              "pointer" => d.pointer
+            }
           )
       },
       "snapshot" => without_retrieval_times(manifest)
@@ -119,7 +132,11 @@ defmodule SdmCore.MapCache do
   @doc "The part of the key that stands for the code of SDM and the plugins."
   @spec code(Plugins.t()) :: [[String.t()]]
   def code(plugins),
-    do: code_of(Map.values(plugins.analyzers) ++ Map.values(plugins.inferencers))
+    do:
+      code_of(
+        Map.values(plugins.analyzers) ++
+          Map.values(plugins.inferencers) ++ Map.values(plugins.dialects)
+      )
 
   @doc """
   The MD5 of every module of the core, of the applications of the plugin

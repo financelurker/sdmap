@@ -1,0 +1,67 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# HTML plugin (`sdm_html_analyzer`)
+
+Adds the user interfaces that the HTML documents and templates of an
+artifact describe to the map, as the specification's
+[User interfaces](../../spec/docs/data-model.md#user-interfaces) defines
+them. It builds on the `jar` analyzer, runs after `spring` if that runs,
+and reads the documents inside the JAR through
+[`sdm_java_archive`](../../libs/java_archive/) and
+[`sdm_html`](../../libs/html/). HTML is only parsed; nothing in it is
+executed or loaded.
+
+| Plugin | Type | Does |
+|---|---|---|
+| `SdmHtmlAnalyzer.Analyzer` | analyzer `html` (requires `jar`, runs after `spring`) | Screens, areas and UI elements of each document, the interactions that links, forms and buttons offer and the requests they send, embedded code and diagnostics; hosts the dialects of HTML |
+
+It applies when the map has an HTML file of an artifact (a `template` or
+`resource_file` with the media type `text/html`, which `spring` records).
+
+What it finds:
+
+| Element or link | From |
+|---|---|
+| `screen` (`ui.kind` `page`), `represents` its `template` or `resource_file` | each `.html` or `.htm` file below the classpath root, and the web files of a WAR; label from `<title>` |
+| `area` | `form`, `nav`, `menu`, `dialog`, and the roles `navigation`, `menu`, `menubar`, `toolbar`, `dialog` |
+| `ui_element` | links (`a`, `area` with `href`), buttons, fields, `select`, checkboxes and radio buttons |
+| `interaction` (technology `web`), `offers` | each request a link or form sends to a path of the application, such as `GET /owners/find` |
+| `operation` (technology `http`), `requests` | the same request, linked to the operation the application exposes, or created; a URL of another host is only requested |
+| `embedded_code` | `<script>`, `<style>`, stylesheet links, `on…` and `style` attributes, `javascript:` URLs: positions only, never the code |
+| `diagnostics` | `malformed_markup` and `limit_exceeded` (parser codes as detail), `script_not_analyzed`, `style_not_analyzed`, `external_resource`, `unresolved_address`, `unknown_dialect_attribute` |
+
+A form sends through each of its submit buttons (`formaction` and
+`formmethod` win), or through itself without one; a hidden `_method`
+input turns a POST into a PUT, PATCH or DELETE. A form without `action`
+sends to the URL of its own page, and a relative URL depends on it; the
+document does not know that URL, so both are `unresolved_address` until
+a dialect resolves them.
+
+The namespace of the interactions is the namespace of the `http`
+operations that the artifact exposes (`spring.application.name` for
+Spring), one offer per namespace; without them it is unknown.
+
+## Dialects
+
+Dialects such as Thymeleaf are hooks inside this analyzer
+(`SdmSdk.Dialect`, language `html`). Each document is parsed once; each
+dialect that applies gets its tree, an `SdmHtml.Document`, whose node
+references are the nodes' `id`s (their index in document order), and
+what earlier analyzers found. What they return (offers, addresses,
+field bindings, marks, diagnostics, enrichments) becomes part of the
+document's elements. The configuration's `dialects` member passes them
+options.
+
+## Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `exclude` | `["**/webjars/**"]` | Glob patterns of document keys (paths below the classpath root) to leave out, such as third-party resources; `*` within a segment, `**` any number of segments, `?` one character |
+| `max_entries`, `max_entry_size`, `max_total_size`, `max_ratio` | see `SdmJavaArchive.Zip` | Limits for reading the JAR |
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

@@ -26,7 +26,7 @@ defmodule SdmCore.Config do
     :outputs,
     :views
   ]
-  defstruct @enforce_keys ++ [cache_dir: nil, inferencers: []]
+  defstruct @enforce_keys ++ [cache_dir: nil, inferencers: [], dialects: []]
 
   @typedoc "A configured source."
   @type source :: %{source: Source.t(), pointer: String.t()}
@@ -41,6 +41,9 @@ defmodule SdmCore.Config do
           options: map(),
           pointer: String.t()
         }
+
+  @typedoc "A configured dialect."
+  @type dialect :: %{type: String.t(), enabled: boolean(), options: map(), pointer: String.t()}
 
   @typedoc "A configured output; `dir` is the resolved `path`."
   @type output :: %{
@@ -71,6 +74,7 @@ defmodule SdmCore.Config do
           sources: [source()],
           analyzers: [analyzer()],
           inferencers: [inferencer()],
+          dialects: [dialect()],
           outputs: [output()],
           views: [view()] | nil
         }
@@ -129,6 +133,15 @@ defmodule SdmCore.Config do
             pointer: "/inferencers/#{i}"
           }
 
+    dialects =
+      for {d, i} <- Enum.with_index(Map.get(doc, "dialects", [])),
+          do: %{
+            type: d["type"],
+            enabled: Map.get(d, "enabled", true),
+            options: Map.get(d, "options", %{}),
+            pointer: "/dialects/#{i}"
+          }
+
     outputs =
       for {o, i} <- Enum.with_index(doc["outputs"]) do
         %{
@@ -161,6 +174,7 @@ defmodule SdmCore.Config do
       sources: sources,
       analyzers: analyzers,
       inferencers: inferencers,
+      dialects: dialects,
       outputs: outputs,
       views: views
     }

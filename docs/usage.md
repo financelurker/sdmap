@@ -75,6 +75,7 @@ To give other tools the whole map:
 
 Analyzers start on their own when they apply: `jar` for a JAR source, then
 `spring` if the JAR contains Spring, `flyway` if it bundles Flyway, `jpa` if it has JPA entities,
+`html` if it has HTML documents or templates,
 `java_io` if its code reads or writes files through `java.io` or `java.nio.file` or reads resources in the classpath,
 `grpc_java` if it uses grpc-java, `grpc_spring` if it uses grpc-spring
 (`net.devh`), `lognet_grpc` if it uses LogNet's starter, and so on. The map lists every analyzer
@@ -83,6 +84,14 @@ options, add it to `analyzers`:
 
 ```json
 "analyzers": [{"type": "spring", "enabled": false}]
+```
+
+Dialects are hooks inside the analyzer of their language, such as a
+template dialect inside `html`. They run where they apply; `dialects`
+gives them options or excludes one, as `analyzers` does:
+
+```json
+"dialects": [{"type": "thymeleaf", "enabled": false}]
 ```
 
 ## Estimates

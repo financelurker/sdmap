@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [spec, sdk, core, cli, libs/java_archive, libs/files, libs/protobuf_wire, libs/aspectj, libs/sql, libs/html, libs/spring_config, libs/uml, plugins/jar, plugins/spring, plugins/flyway, plugins/jpa, plugins/java_io, plugins/grpc_java, plugins/grpc_spring, plugins/lognet_grpc, plugins/webmap, plugins/mermaid, plugins/json, plugins/similarity, plugins/sdm_map, tools]
+        project: [spec, sdk, core, cli, libs/java_archive, libs/files, libs/protobuf_wire, libs/aspectj, libs/sql, libs/html, libs/spring_config, libs/uml, plugins/jar, plugins/spring, plugins/flyway, plugins/html, plugins/jpa, plugins/java_io, plugins/grpc_java, plugins/grpc_spring, plugins/lognet_grpc, plugins/webmap, plugins/mermaid, plugins/json, plugins/similarity, plugins/sdm_map, tools]
     defaults:
       run:
         working-directory: ${{ matrix.project }}
@@ -58,7 +58,7 @@ jobs:
           version-file: .tool-versions
           version-type: strict
       - name: Fetch dependencies of all projects
-        run: for p in spec sdk core cli libs/java_archive libs/files libs/protobuf_wire libs/aspectj libs/sql libs/html libs/spring_config libs/uml plugins/jar plugins/spring plugins/flyway plugins/jpa plugins/java_io plugins/grpc_java plugins/grpc_spring plugins/lognet_grpc plugins/webmap plugins/mermaid plugins/json plugins/similarity plugins/sdm_map tools; do (cd "$p" && mix deps.get --check-locked); done
+        run: for p in spec sdk core cli libs/java_archive libs/files libs/protobuf_wire libs/aspectj libs/sql libs/html libs/spring_config libs/uml plugins/jar plugins/spring plugins/flyway plugins/html plugins/jpa plugins/java_io plugins/grpc_java plugins/grpc_spring plugins/lognet_grpc plugins/webmap plugins/mermaid plugins/json plugins/similarity plugins/sdm_map tools; do (cd "$p" && mix deps.get --check-locked); done
       - name: SPDX headers
         working-directory: tools
         run: mix sdm.check.spdx

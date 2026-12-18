@@ -1,0 +1,29 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<!DOCTYPE html>
+<html xmlns:th="https://www.thymeleaf.org" th:fragment="layout (template, menu)">
+<head>
+  <title>PetClinic :: a Spring Framework demonstration</title>
+  <link rel="stylesheet" href="/resources/css/petclinic.css?v=2">
+  <link rel="stylesheet" href="https://cdn.example.com/bootstrap.min.css">
+  <style>.navbar { margin: 0 }</style>
+  <script src="https://cdn.example.com/lib.js?key=s3cr3tvalue"></script>
+</head>
+<body>
+  <nav class="navbar" role="navigation" data-zz-track="nav">
+    <a class="navbar-brand" th:href="@{/}" href="/"><span>Home</span></a>
+    <ul>
+      <li><a th:href="@{/owners/find}" href="/owners/find" title="find owners">Find owners</a></li>
+      <li><a href="/vets.html">Veterinarians</a></li>
+      <li><a th:href="@{/oups}" href="/oups" onclick="return confirm('Sure?')">Error</a></li>
+    </ul>
+  </nav>
+  <div th:replace="${template}"></div>
+  <script>
+    document.title = "PetClinic";
+  </script>
+  <script type="application/ld+json">{"name": "PetClinic"}</script>
+</body>
+</html>
