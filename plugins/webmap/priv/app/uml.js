@@ -632,15 +632,24 @@
     // LOD.ghost).
     if (inner && d && id.load && id.ghost) drawInnerGhost(d, r, i, wx + i[0] * s, wy + i[1] * s, innerS, view, g);
     else if (detail.ghost) drawBeanGhost(b, s, g);
-    // A table zoomed in on shows its data model in place of its columns
-    // (see drawTableModel).
-    var model = b.model && ww * cam.k >= T.structure.table ? methodStructures[b.model] : null;
-    if (b.model && ww * cam.k >= T.structure.table && !model) loadStructure(b.model);
-    if (model) {
-      drawTableModel(b, g, model, s * cam.k);
-    } else if (detail.text === "text") {
+    // A table zoomed in on shows its data model in place of its columns,
+    // below its name, once the model reads (see drawStructureBody), if the
+    // model holds more than the table itself.
+    var model = b.model && detail.text === "text" ? methodStructures[b.model] : null;
+    if (model && model.boxes.length < 2) model = null;
+    if (b.model && detail.text === "text" && !model) loadStructure(b.model);
+    var head = b.separators.length ? b.separators[0] : 0;
+    var body = model && [r[0], r[1] + head, r[2], r[3] - head];
+    var fit = model && structureFit(model, body, s * cam.k);
+    var modelShown = fit && fit.shows === "full";
+    if (modelShown) {
+      var mg = el("g", { "class": "table-model" }, g);
+      el("rect", { x: body[0] + 1, y: body[1], width: body[2] - 2, height: body[3] - 1, "class": "struct-body" }, mg);
+      drawStructure(mg, model, fit.x, fit.y, fit.k, s * cam.k);
+    }
+    if (detail.text === "text") {
       var t = el("g", { "class": "text" }, g);
-      lines.forEach(function (l, n) { drawLine(l, n, t, b, here, wx, wy, s, view); });
+      lines.forEach(function (l, n) { if (!modelShown || l[1] < head) drawLine(l, n, t, b, here, wx, wy, s, view); });
     } else if (detail.text === "bars") {
       drawBars(b, lines, g);
     }
@@ -1685,16 +1694,16 @@
 
   function effectTech(e) { return (e[1] || "") + (e[4] ? (e[1] ? " · " : "") + "deeper" : ""); }
 
-  // The size of what stands beside a node. A message whose structure the
-  // map knows is as large as its structure needs (see structureSize).
+  // The size of what stands beside a node. A message or table whose
+  // structure the map knows has a body for it below its name (see
+  // bodyHeight).
   function sideSize(t) {
     if (typeof t === "string") return objectSize(t);
     if (t.more) return objectSize("+ " + t.more + " more");
     var cw = metrics.char_width, lh = metrics.line_height;
     var cols = Math.max(Math.min(OBJECT_COLS, t.effect[0].length), Math.ceil(effectTech(t.effect).length * 0.8));
-    var size = [(cols + 4) * cw, 2.9 * lh], st = structureSize(t.effect);
-    if (st) size = [Math.max(size[0], st[0]), size[1] + st[1]];
-    return size;
+    var w = (cols + 4) * cw;
+    return [w, 2.9 * lh + bodyHeight(structureOf(t.effect), w)];
   }
 
   // ---- Data structures ----
@@ -1708,13 +1717,20 @@
   // becomes readable by zooming in, like the inner diagram of a box. Text
   // too small to read is a grey bar, and smaller still nothing.
   //
-  // A message's structure stands in its envelope, below its name, at
-  // STRUCT_SCALE of the activity's units; the file of the activity brings
-  // it (by the key of its data type). A method's structure stands under
-  // each message to that method in a sequence, in a frame "Data structure
-  // of …"; it has a file of its own (s/<file>.js, named by the method's
-  // element as "structure"), loaded once the frame could be seen.
-  var STRUCT_SCALE = 0.45;
+  // Wherever a structure stands, it is drawn the same way, in the body of
+  // its shape (see drawStructureBody): a message's in its envelope and a
+  // table's data model in its cylinder, below their names, in an
+  // activity, whose file brings them (by the key of the data type, or the
+  // table); a table's data model also in place of its columns in its box;
+  // a method's under each message to that method in a sequence, in a frame
+  // "Data structure of …", from a file of its own (s/<file>.js, named by
+  // the method's element as "structure"), loaded once the frame could be
+  // seen. A shape keeps its width for its structure, and its body is at
+  // most STRUCT_ROWS lines high.
+  var STRUCT_ROWS = 2.2;
+  var STRUCT_FILL = 0.9;
+  var STRUCT_MAX = 0.5;
+  var STRUCT_BADGE = 0.75;
   var STRUCT_PAD = 20;
   var STRUCT_TITLE = 40;
   var STRUCT_LABEL = 0.62;
@@ -1749,12 +1765,44 @@
     return e && (e[2] === "message" || e[2] === "table") && typeof e[5] === "string" && structures[e[5]] || null;
   }
 
-  // What a structure adds to the size of its message: [width of the
-  // envelope, height of its body], in units; null without a structure.
-  function structureSize(e) {
-    var s = structureOf(e), f = metrics.font_size;
-    if (!s) return null;
-    return [(s.size[0] + 2 * STRUCT_PAD + 2 * f) * STRUCT_SCALE, (s.size[1] + 2 * STRUCT_PAD + f) * STRUCT_SCALE];
+  // The height of the body below the name of a shape `w` units wide that
+  // holds the structure `s`: the structure's own proportions, but at
+  // least one and at most STRUCT_ROWS lines, with a padding below; 0
+  // without a structure.
+  function bodyHeight(s, w) {
+    if (!s) return 0;
+    var lh = metrics.line_height, p = metrics.padding;
+    return Math.max(lh, Math.min((w - 2 * p) * s.size[1] / s.size[0], STRUCT_ROWS * lh)) + p;
+  }
+
+  // How the structure `s` fits into the body r ([x, y, w, h]) of its
+  // shape at px pixels per unit: into STRUCT_FILL of its width, centred,
+  // its text at most STRUCT_MAX of the text around it, so that it reads
+  // only once one zooms in past its shape's own text (k units per unit of
+  // the structure, its top left at x, y), and how it shows there (see
+  // LOD.structure).
+  function structureFit(s, r, px) {
+    var k = Math.min(STRUCT_FILL * r[2] / s.size[0], r[3] / s.size[1], STRUCT_MAX);
+    return {
+      k: k, x: r[0] + (r[2] - s.size[0] * k) / 2, y: r[1] + (r[3] - s.size[1] * k) / 2,
+      shows: LOD.structure(metrics.font_size * k * px)
+    };
+  }
+
+  // The structure `s` in the body r of its shape, px pixels per unit of g
+  // (see structureFit): a badge with how many classes it has, its classes
+  // as ghosts, or itself.
+  function drawStructureBody(g, s, r, px) {
+    var f = metrics.font_size, fit = structureFit(s, r, px), k = fit.k, x = fit.x, y = fit.y, shows = fit.shows;
+    if (shows === "badge") {
+      var n = s.boxes.length + (s.more || 0);
+      structLine(g, r[0] + r[2] / 2, r[1] + (r[3] + 0.7 * STRUCT_BADGE * f) / 2, [["◇ " + n + (n === 1 ? " class" : " classes"), ""]], STRUCT_BADGE * f, "struct-badge", px, "middle");
+    } else if (shows === "ghost") {
+      var d = s.boxes.map(function (b) { return D.rectPath(x + b[0] * k, y + b[1] * k, b[2] * k, b[3] * k); });
+      el("path", { d: d.join("") }, el("g", { "class": "ghost" }, g));
+    } else {
+      drawStructure(g, s, x, y, k, px);
+    }
   }
 
   // A line of a structure at font size fs (in its units), made of parts
@@ -1815,23 +1863,6 @@
     if (s.more) structLine(sg, 0, s.size[1] + 1.4 * f, [["+" + s.more + " more classes not shown", ""]], f, "struct-more", q);
   }
 
-  // The data model of a table (SdmUml.DataModel, see
-  // SdmWebmap.Uml.data_model_json/3), drawn in its box once the box is
-  // wide enough on screen: the tables it reaches through foreign keys on
-  // the left, the entities, embeddables and projections on the right,
-  // joined by maps; it becomes readable by zooming in further.
-  function drawTableModel(b, g, st, px) {
-    var r = b.rect, f = metrics.font_size, pad = 0.03 * r[2];
-    var mg = el("g", { "class": "table-model" }, g);
-    el("rect", { x: r[0] + 1, y: r[1] + 1, width: r[2] - 2, height: r[3] - 2, "class": "struct-body" }, mg);
-    var k0 = Math.min((r[2] - 2 * pad) / st.size[0], (r[3] - 2 * pad) / st.size[1]);
-    var titleH = 2.2 * f * k0;
-    var k = Math.min((r[2] - 2 * pad) / st.size[0], (r[3] - 2 * pad - titleH) / st.size[1]);
-    var x = r[0] + (r[2] - st.size[0] * k) / 2, y = r[1] + pad + titleH;
-    structLine(mg, x, r[1] + pad + 0.75 * titleH, [["Data model of " + st.title, ""]], 1.3 * f * k, "struct-title", px);
-    drawStructure(mg, st, x, y, k, px);
-  }
-
   // The frame of a method's structure under a message to it, in the area
   // [x, y, w, h] of a flow's group, whose units are k world units from
   // (x, y) in `place` ({ x, y, k }): as large as fits, at the area's left;
@@ -1854,7 +1885,7 @@
     flowNodes += 2;
     el("rect", { x: 0, y: 0, width: fw * k, height: fh * k, rx: 6 * k, "class": "struct-frame" }, g);
     structLine(g, STRUCT_PAD * k, 26 * k, [["Data structure of " + s.title, ""]], 18 * k, "struct-title", px);
-    if (LOD.text(k * px * metrics.font_size) !== "none") drawStructure(g, s, STRUCT_PAD * k, STRUCT_TITLE * k, k, px);
+    drawStructureBody(g, s, [0, STRUCT_TITLE * k, fw * k, s.size[1] * k], px);
   }
 
   // ---- Data flow ----
@@ -2022,10 +2053,10 @@
   function drawEffect(o, g, showText, px) {
     var e = o.text.effect, lh = metrics.line_height, f = metrics.font_size;
     var x = o.x, y = o.y, w = o.w, h = 1.9 * lh, cls = "act-effect shape-" + e[2] + (e[4] ? " deep" : "");
-    // With a structure, the envelope grows below its name (see
-    // structureSize); its flap and name stay where they are.
-    var body = structureSize(e), top = h;
-    if (body) h += body[1];
+    // With a structure, the shape has a body below its name (see
+    // bodyHeight); its lid or flap and name stay where they are.
+    var st = structureOf(e), top = h, p = metrics.padding;
+    h += bodyHeight(st, w);
     var sh = D.shape(e[2], x, y, w, h, top), d = sh.d;
     // The element it stands for is picked as a whole (see "Data flow");
     // a class in its structure as itself.
@@ -2033,10 +2064,10 @@
     el("path", { d: d, "class": cls + mark(pick) }, g).__pick = pick;
     // A call has a port on the side of the node that makes it.
     if (e[2] === "call") D.dot(g, o.input ? x + w : x, y + h / 2, lh * 0.22, cls + " port").__pick = pick;
-    if (body && px) {
-      var sf = STRUCT_SCALE * metrics.font_size, st = structureOf(e);
-      el("rect", { x: x + sf, y: y + top, width: w - 2 * sf, height: body[1] - 0.6 * sf, "class": "struct-body" }, g).__pick = pick;
-      drawStructure(g, st, x + (w - st.size[0] * STRUCT_SCALE) / 2, y + top + STRUCT_PAD * STRUCT_SCALE, STRUCT_SCALE, px);
+    if (st && px) {
+      var body = [x + p, y + top, w - 2 * p, h - top - p];
+      el("rect", { x: body[0], y: body[1], width: body[2], height: body[3], "class": "struct-body" }, g).__pick = pick;
+      drawStructureBody(g, st, body, px);
     }
     if (!showText) return;
     var tx = sh.name[0], ty = sh.name[1] + f / 2 - 2;

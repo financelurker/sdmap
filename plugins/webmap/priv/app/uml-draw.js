@@ -192,18 +192,19 @@
     // path, the same wherever the contract is drawn (beside a bean, in an
     // activity): a table a cylinder, records a stack of sheets, a channel
     // a pipe, a file a page with a folded corner, a folder a folder, a
-    // trigger an accept event action, a message an envelope (its flap
-    // drawn over the top `flap` of it), anything else a rect. `name` is
-    // where the middle of its name's baseline sits, before the text's own
-    // offset.
+    // trigger an accept event action, a message an envelope, anything
+    // else a rect. A table or a message whose body holds more below its
+    // name (a data structure) has its lid or flap and its name in the top
+    // `flap` of it. `name` is where the middle of its name's baseline
+    // sits, before the text's own offset.
     function shape(kind, x, y, w, h, flap) {
-      var d, tx = x + w / 2, ty = y + h / 2;
+      var d, tx = x + w / 2, ty = y + h / 2, top = has(flap) ? flap : h;
       switch (kind) {
         case "table":
-          var ry = h * 0.14;
+          var ry = top * 0.14;
           d = "M" + x + "," + (y + ry) + "v" + (h - 2 * ry) + "a" + w / 2 + "," + ry + " 0 0 0 " + w + ",0v" + (-(h - 2 * ry)) +
             "a" + w / 2 + "," + ry + " 0 0 0 " + (-w) + ",0a" + w / 2 + "," + ry + " 0 0 0 " + w + ",0";
-          ty = y + h * 0.6;
+          ty = y + top * 0.6;
           break;
         case "channel":
           var rx = h * 0.22;
@@ -233,7 +234,6 @@
           tx = x + w / 2 - h * 0.12;
           break;
         case "message":
-          var top = has(flap) ? flap : h;
           d = "M" + x + "," + y + "h" + w + "v" + h + "h" + (-w) + "zM" + x + "," + y + "l" + w / 2 + "," + top * 0.35 + "l" + w / 2 + "," + (-top * 0.35);
           ty = y + top * 0.64;
           break;
