@@ -215,6 +215,75 @@ defmodule SdmSpring.WarTest do
     assert "GET /app/legacy" in for(e <- c.elements, e.type == "operation", do: e.name)
   end
 
+  @filter_mappings """
+    <filter>
+      <filter-name>audit</filter-name>
+      <filter-class>org.example.legacy.AuditFilter</filter-class>
+    </filter>
+    <filter-mapping>
+      <filter-name>audit</filter-name>
+      <url-pattern>/app/orders</url-pattern>
+    </filter-mapping>
+    <filter>
+      <filter-name>encoding</filter-name>
+      <filter-class>org.example.legacy.EncodingFilter</filter-class>
+    </filter>
+    <filter-mapping>
+      <filter-name>encoding</filter-name>
+      <servlet-name>dispatcher</servlet-name>
+    </filter-mapping>
+    <filter>
+      <filter-name>security</filter-name>
+      <filter-class>org.springframework.web.filter.DelegatingFilterProxy</filter-class>
+    </filter>
+  </web-app>
+  """
+
+  test "web.xml maps filters by URL pattern or by the dispatcher servlet" do
+    web_xml = String.replace(@web_xml, "</web-app>\n", @filter_mappings)
+    files = List.keyreplace(files(), "WEB-INF/web.xml", 0, {"WEB-INF/web.xml", web_xml})
+
+    filter = fn name ->
+      class =
+        Element.new("class", "app", "org.example.legacy." <> name,
+          attributes: %{
+            "super" => "java.lang.Object",
+            "interfaces" => ["javax.servlet.Filter"],
+            "kind" => "class"
+          }
+        )
+
+      method =
+        Element.new(
+          "method",
+          "app",
+          class.key <>
+            "#doFilter(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;" <>
+            "Ljavax/servlet/FilterChain;)V",
+          parent: class.id,
+          attributes: %{"access" => ["public"]}
+        )
+
+      [class, method]
+    end
+
+    elements = elements() ++ filter.("AuditFilter") ++ filter.("EncodingFilter")
+    c = analyze(war(files), elements)
+    n = names(c, elements)
+
+    links =
+      for l <- c.links, l.type == "intercepts" do
+        {n[l.from] |> String.split("#") |> hd(), n[l.to], l.attributes["binding"],
+         l.attributes["pattern"]}
+      end
+
+    assert Enum.sort(links) == [
+             {"org.example.legacy.AuditFilter", "ANY /app/orders", "pattern", "/app/orders"},
+             {"org.example.legacy.EncodingFilter", "ANY /app/orders", "registration", nil},
+             {"org.example.legacy.EncodingFilter", "GET /app/legacy", "registration", nil}
+           ]
+  end
+
   test "without web.xml there is no prefix" do
     c = analyze(war(List.keydelete(files(), "WEB-INF/web.xml", 0)))
     assert for(e <- c.elements, e.type == "operation", do: e.name) == ["GET /legacy"]

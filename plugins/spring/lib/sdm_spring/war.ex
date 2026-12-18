@@ -29,6 +29,12 @@ defmodule SdmSpring.War do
   the beans it refers to (`ref` attributes, `<ref bean>`, `p:…-ref`), and
   the configuration keys its values read (`${…}` placeholders).
 
+  ## Filters
+
+  Each `<filter>` with a `filter-class`, and the `url-pattern`s and
+  `servlet-name`s of its `<filter-mapping>`s, with whether a servlet name
+  is a `DispatcherServlet`.
+
   ## View resolvers
 
   The `prefix` and `suffix` of each `InternalResourceViewResolver` or
@@ -68,10 +74,22 @@ defmodule SdmSpring.War do
   @typedoc "The prefix and suffix that a view resolver adds to a view name."
   @type view :: %{prefix: String.t(), suffix: String.t()}
 
-  @typedoc "What the WAR declares: servlet prefix, beans, view resolvers, and warnings."
+  @typedoc """
+  A servlet filter of `web.xml`: its class, name, the URL patterns of its
+  mappings, and whether a mapping names a `DispatcherServlet`.
+  """
+  @type filter :: %{
+          class: String.t(),
+          name: String.t(),
+          patterns: [String.t()],
+          dispatcher: boolean()
+        }
+
+  @typedoc "What the WAR declares: servlet prefix, beans, filters, view resolvers, and warnings."
   @type t :: %{
           prefix: String.t(),
           beans: [bean()],
+          filters: [filter()],
           views: [view()],
           diagnostics: [SdmSdk.Diagnostic.t()]
         }
@@ -94,15 +112,16 @@ defmodule SdmSpring.War do
         %{
           prefix: prefix,
           beans: beans,
+          filters: filters(web),
           views: views,
           diagnostics: prefix_warnings ++ file_warnings
         }
 
       :missing ->
-        %{prefix: "", beans: [], views: [], diagnostics: []}
+        %{prefix: "", beans: [], filters: [], views: [], diagnostics: []}
 
       {:error, d} ->
-        %{prefix: "", beans: [], views: [], diagnostics: [d]}
+        %{prefix: "", beans: [], filters: [], views: [], diagnostics: [d]}
     end
   end
 
@@ -143,6 +162,33 @@ defmodule SdmSpring.War do
 
   defp warning(code, message, loc, entry),
     do: SdmSdk.Diagnostic.warning(code, message, Map.put(loc, "entry", entry))
+
+  ## Filters
+
+  defp filters(web) do
+    dispatchers = web |> dispatchers() |> Enum.map(&elem(&1, 0))
+    mappings = Xml.children(web, "filter-mapping")
+
+    for f <- Xml.children(web, "filter"),
+        name = Xml.child_text(f, "filter-name"),
+        class = Xml.child_text(f, "filter-class"),
+        is_binary(name) and is_binary(class) do
+      own = Enum.filter(mappings, &(Xml.child_text(&1, "filter-name") == name))
+
+      %{
+        class: String.trim(class),
+        name: name,
+        patterns:
+          for(m <- own, p <- Xml.children(m, "url-pattern"), uniq: true, do: String.trim(p.text))
+          |> Enum.sort(),
+        dispatcher:
+          Enum.any?(own, fn m ->
+            Enum.any?(Xml.children(m, "servlet-name"), &(String.trim(&1.text) in dispatchers))
+          end)
+      }
+    end
+    |> Enum.sort_by(&{&1.name, &1.class})
+  end
 
   ## Servlet prefix
 

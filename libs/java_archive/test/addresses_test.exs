@@ -147,6 +147,54 @@ defmodule SdmJavaArchive.AddressesTest do
                scan(instructions, "(Ljava/lang/String;)V")
     end
 
+    test "details the integers, arrays and created objects among the arguments" do
+      registration = "org.springframework.web.servlet.config.annotation.InterceptorRegistration"
+
+      add =
+        {"org.springframework.web.servlet.config.annotation.InterceptorRegistry",
+         "addInterceptor",
+         "(Lorg/springframework/web/servlet/HandlerInterceptor;)L#{registration};"}
+
+      patterns = {registration, "addPathPatterns", "([Ljava/lang/String;)L#{registration};"}
+      order = {registration, "order", "(I)L#{registration};"}
+      init = {"com.x.AuthInterceptor", "<init>", "()V"}
+      targets = MapSet.new(for {c, n, _} <- [add, patterns, order], do: {c, n})
+
+      instructions = [
+        {:load, 1},
+        {:new, "com.x.AuthInterceptor"},
+        :dup,
+        {:invoke, init, :special},
+        {:invoke, add, :virtual},
+        {:int, 1},
+        :new_array,
+        :dup,
+        {:int, 0},
+        {:string, "/admin/**"},
+        :array_store,
+        {:invoke, patterns, :virtual},
+        {:int, 5},
+        {:invoke, order, :virtual},
+        :pop
+      ]
+
+      assert [
+               %{call: ^add, details: [{:object, "com.x.AuthInterceptor"}]},
+               %{
+                 call: ^patterns,
+                 arguments: [nil],
+                 details: [{:array, [[{:text, "/admin/**"}]]}]
+               },
+               %{call: ^order, arguments: [nil], details: [{:int, 5}]}
+             ] =
+               Addresses.scan(
+                 instructions,
+                 targets,
+                 "(Lorg/springframework/web/servlet/config/annotation/InterceptorRegistry;)V",
+                 false
+               )
+    end
+
     test "gives the receiver of an instance call, not of a static call or a constructor" do
       delete = {"java.io.File", "delete", "()Z"}
       targets = MapSet.new([{"java.io.File", "delete"}, {"java.io.File", "<init>"}])

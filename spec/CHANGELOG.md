@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   <concern>` of interceptors that a framework provides; the element
   attribute `aspect` (`concerns`, `mechanism`) and the layer `aspects`.
   Following a chain passes the code that intercepts a place (rule 7).
+- `SdmSpec.Pattern.covers?/3`: whether an HTTP pattern, such as a
+  filter's URL pattern, covers every path of an address, so that an
+  analyzer can tell an `intercepts` link that surely holds from one that
+  holds for some requests only.
 
 - Class attribute `type_parameters`: the names of a generic class's type
   parameters, in their order.

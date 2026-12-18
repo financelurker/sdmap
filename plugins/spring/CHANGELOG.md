@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring Web as cross-cutting behaviour (`SdmSpring.WebAspects`):
+  `intercepts` links with `mechanism: pipeline` from servlet filters
+  (filter beans, `FilterRegistrationBean`, `@WebFilter`, `web.xml`),
+  handler interceptors (`addInterceptors` with `addPathPatterns`,
+  `excludePathPatterns` and `order`) and WebFlux `WebFilter`s to the HTTP
+  endpoints their patterns match, and from the `@ExceptionHandler`
+  methods of controller advice and of controllers (`error_handling`) and
+  body advice to the controllers in their scope. Warnings
+  `unresolved_interceptor` and `unresolved_pattern` where the code
+  computes what it registers, and `aspect_not_enabled` for a `WebFilter`
+  outside a reactive application.
+
 - Declarative transactions as cross-cutting behaviour (`SdmSpring.Aspects`):
   `intercepts` links from the interceptor `aspect spring transaction` to
   the beans' classes or methods that Spring's `@Transactional`, Jakarta's
