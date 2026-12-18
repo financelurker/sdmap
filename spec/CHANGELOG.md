@@ -134,6 +134,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Local names: the message key of a label (`label_key`) comes after a
+  field binding and before the constant label, since it stays when the
+  text changes.
 - Local names of siblings that would be the same: the first keeps it,
   each later one gets its number among the siblings of that name, from 2,
   in parentheses (`button save (2)`), so that a new sibling of another
