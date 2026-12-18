@@ -729,7 +729,8 @@ defmodule SdmWebmap.ActivityTest do
     effects = Activity.effects(links, by_id, %{})
     owners = {"owners", "sql", "table", "in", "table:" <> table.id, table.id}
     hidden = {"…", nil, "other", "out", nil, nil}
-    get = {"GET /owners", "http", "call", "out", nil, op.id}
+    # The call names the parameters of the method that serves it.
+    get = {"GET /owners", "http", "call", "out", "method:" <> remote.id, op.id}
     assert effects.all == {get, owners, hidden}
     assert effects.by_method == %{remote.id => {0b001, 0b001}, save.id => {0b110, 0b110}}
 
@@ -750,7 +751,7 @@ defmodule SdmWebmap.ActivityTest do
     {all, _} = Activity.bean([run], e, 10)
     assert Map.keys(all) == ["5"]
 
-    get = ["GET /owners", "http", "call", "out", 0]
+    get = ["GET /owners", "http", "call", "out", 0, "method:" <> remote.id]
 
     assert [
              _,

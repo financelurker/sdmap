@@ -139,7 +139,8 @@ defmodule SdmWebmap.Uml do
     data_models = SdmUml.DataModel.index(full_elements, full_links)
     structures = method_structures(numbers, by_id, resolve)
     table_models = table_models(numbers, data_models)
-    contract_structures = contract_structures(boxes, {resolve, data_models}, numbers)
+    structure_env = {resolve, data_models, by_id}
+    contract_structures = contract_structures(boxes, structure_env, numbers)
     implementations = SdmUml.Sequence.implementations(full_elements, full_links)
     lineage = SdmWebmap.Lineage.flows(full_elements, full_links, implementations)
     used_in = used_in(numbers, by_id, resolve, structures)
@@ -199,13 +200,13 @@ defmodule SdmWebmap.Uml do
     flow_files =
       for {id, activities} <- flows do
         {"uml/f/#{hashes[id]}.js",
-         script("flows", flows_args(hashes[id], activities, {resolve, data_models}, numbers))}
+         script("flows", flows_args(hashes[id], activities, structure_env, numbers))}
       end
 
     class_files =
       for {"c-" <> hash = file, activities} <- classes do
         {"uml/c/#{hash}.js",
-         script("flows", flows_args(file, activities, {resolve, data_models}, numbers))}
+         script("flows", flows_args(file, activities, structure_env, numbers))}
       end
 
     structure_files =
@@ -231,10 +232,10 @@ defmodule SdmWebmap.Uml do
   # The arguments of a file of activities: its name, the activities, and
   # the laid out structures of the data types their effects name, by key,
   # if there are any.
-  defp flows_args(name, activities, {resolve, data_models}, numbers) do
+  defp flows_args(name, activities, env, numbers) do
     structures =
       for key <- activities |> structure_keys(MapSet.new()) |> Enum.sort(),
-          json = key_structure(key, resolve, data_models, numbers),
+          json = key_structure(key, env, numbers),
           json != nil,
           into: %{},
           do: {key, json}
@@ -243,15 +244,26 @@ defmodule SdmWebmap.Uml do
   end
 
   # The structure a key names: a table's data model (`table:` and its
-  # id, see SdmUml.DataModel), else the structure of a data type.
-  defp key_structure("table:" <> id, _resolve, data_models, numbers) do
+  # id, see SdmUml.DataModel), the parameters of a method (`method:` and
+  # its id, for a call to the operation it serves), else the structure
+  # of a data type or class.
+  defp key_structure("table:" <> id, {_resolve, data_models, _by_id}, numbers) do
     case SdmUml.DataModel.of(id, data_models) do
       nil -> nil
       dm -> data_model_json(dm, data_models.by_id[id].name, numbers)
     end
   end
 
-  defp key_structure(key, resolve, _data_models, numbers) do
+  defp key_structure("method:" <> id, {resolve, _data_models, by_id}, numbers) do
+    with %SdmSdk.Element{type: "method"} = m <- by_id[id],
+         %SdmUml.Structure{} = s <- SdmUml.Structure.of(m, resolve) do
+      structure_json(s, m.name |> String.split("(", parts: 2) |> hd(), numbers)
+    else
+      _ -> nil
+    end
+  end
+
+  defp key_structure(key, {resolve, _data_models, _by_id}, numbers) do
     with %SdmSdk.Element{} = e <- resolve.({:key, key}),
          %SdmUml.Structure{} = s <- SdmUml.Structure.of(e, resolve) do
       structure_json(s, e.name, numbers)
@@ -291,7 +303,7 @@ defmodule SdmWebmap.Uml do
 
   # The structures that the contracts in the regions of beans carry (see
   # SdmUml.Use), laid out, by key, each with the name of its file.
-  defp contract_structures(boxes, {resolve, data_models}, numbers) do
+  defp contract_structures(boxes, env, numbers) do
     keys =
       for {%Box{regions: %{} = regions}, _} <- boxes,
           region <- [regions.left, regions.right],
@@ -302,7 +314,7 @@ defmodule SdmWebmap.Uml do
           do: key
 
     for key <- keys,
-        json = key_structure(key, resolve, data_models, numbers),
+        json = key_structure(key, env, numbers),
         json != nil,
         into: %{},
         do: {key, {binary_part(SdmSpec.Id.digest(key), 0, 20), json}}
@@ -404,14 +416,14 @@ defmodule SdmWebmap.Uml do
   defp role(%{name: name}), do: name
 
   # The keys of the structures that effects in the activities name: the
-  # sixth field of an effect of shape `message`.
+  # sixth field of an effect of shape `message`, `table` or `call`.
   defp structure_keys([_name, _tech, shape, dir, deep, key], acc)
-       when shape in ["message", "table"] and dir in ["in", "out"] and deep in [0, 1] and
+       when shape in ["message", "table", "call"] and dir in ["in", "out"] and deep in [0, 1] and
               is_binary(key),
        do: MapSet.put(acc, key)
 
   defp structure_keys([_name, _tech, shape, dir, deep, key, n], acc)
-       when shape in ["message", "table"] and dir in ["in", "out"] and deep in [0, 1] and
+       when shape in ["message", "table", "call"] and dir in ["in", "out"] and deep in [0, 1] and
               is_binary(key) and is_integer(n),
        do: MapSet.put(acc, key)
 

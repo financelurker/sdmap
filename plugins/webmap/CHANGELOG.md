@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call in an activity to an operation that a method of the map serves
+  shows that method's parameters in its body, when they refer to
+  classes of the map, like a message or a table shows its structure (a
+  badge, then ghosts, then the classes as one zooms in).
 - Zooming into a table (in an activity or any diagram that shows
   tables) shows its data model: the tables it reaches through foreign
   keys beside the entities that map to them and the projections derived

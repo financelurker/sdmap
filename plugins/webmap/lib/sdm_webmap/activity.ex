@@ -298,11 +298,12 @@ defmodule SdmWebmap.Activity do
         }) :: effects()
   def effects(links, by_id, implementations) do
     carried = carried(links, by_id)
+    served = served(links, by_id, carried)
 
     found =
       for l <- links,
           leaves?(l, by_id),
-          e <- [effect(l, by_id) | messages(l, carried)],
+          e <- [effect(l, by_id, served) | messages(l, carried)],
           do: {l.from, e}
 
     all = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
@@ -358,7 +359,21 @@ defmodule SdmWebmap.Activity do
     upward(next, callers, Enum.reduce(next, seen, &MapSet.put(&2, &1)))
   end
 
-  defp effect(%{type: type, to: to}, by_id) do
+  # The method that serves each operation (the first by id of those that
+  # expose it), for operations that carry no messages the map knows: a
+  # call names the structure of that method's parameters (see
+  # SdmWebmap.Uml) as `method:` and its id.
+  defp served(links, by_id, carried) do
+    links
+    |> Enum.filter(
+      &(&1.type == "exposes" and not Map.has_key?(carried, &1.to) and
+          match?(%SdmSdk.Element{type: "method"}, by_id[&1.from]))
+    )
+    |> Enum.sort_by(&{&1.to, &1.from})
+    |> Enum.reduce(%{}, fn l, acc -> Map.put_new(acc, l.to, l.from) end)
+  end
+
+  defp effect(%{type: type, to: to}, by_id, served) do
     dir = if type == "reads", do: "in", else: "out"
 
     case by_id[to] do
@@ -369,11 +384,22 @@ defmodule SdmWebmap.Activity do
         tech = technology(element)
         name = if tech == "file", do: file_name(element), else: name
         shape = shape(element, t, tech)
-        # A table names its data model (see SdmWebmap.Uml), by its id.
-        data = if shape == "table", do: "table:" <> id
-        {name, tech, shape, dir, data, id}
+        {name, tech, shape, dir, effect_data(shape, id, served), id}
     end
   end
+
+  # The structure an effect names (see SdmWebmap.Uml): a table its data
+  # model, by its id; a call the parameters of the method that serves it.
+  defp effect_data("table", id, _served), do: "table:" <> id
+
+  defp effect_data("call", id, served) do
+    case served[id] do
+      nil -> nil
+      method -> "method:" <> method
+    end
+  end
+
+  defp effect_data(_shape, _id, _served), do: nil
 
   @doc """
   What starts each method from outside, by the method's id: for each
