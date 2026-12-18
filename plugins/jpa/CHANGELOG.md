@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   references both entities' tables; `@OneToMany` with `@JoinColumn` maps to
   the foreign key column in the target's table; `@ElementCollection` maps
   to its collection table (`@CollectionTable`, else the implicit name)
-  with the owner's id and the values. Inverse sides map nothing.
+  with the owner's id and the values. These links carry
+  `collection: true`. Inverse sides map nothing.
 - Named queries: the attribute `jpa` of an entity lists its
   `named_queries` (`@NamedQuery`, `@NamedNativeQuery` with `native: true`,
   `@NamedStoredProcedureQuery` with `procedure`), sorted by name.

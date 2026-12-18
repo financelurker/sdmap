@@ -165,12 +165,14 @@ defmodule SdmSpring.Data do
   end
 
   # Entity classes by class name and entity name, with the tables of the
-  # namespace they map to (more than one for a `JOINED` subclass). The
+  # namespace they map to (more than one for a `JOINED` subclass); join
+  # and collection tables (`collection: true`) are left out. The
   # entities may be in other artifacts, such as a module of entities.
   defp entity_tables(class_by_id, links, tables) do
     for(
       l <- links,
       l.type == "maps",
+      l.attributes["collection"] != true,
       MapSet.member?(tables, l.to),
       class = class_by_id[l.from],
       class != nil,

@@ -321,7 +321,8 @@ A to-many field that owns its relation maps the class to more tables: to
 a join table (`@ManyToMany`, `@OneToMany`), with the field and both of its
 columns; to the target's table where the foreign key is (`@OneToMany`
 with `@JoinColumn`); or to a collection table (`@ElementCollection`), with
-the owner's id and the values (by path for an embeddable).
+the owner's id and the values (by path for an embeddable). Such a link
+has the attribute `collection: true`; the class's own tables have none.
 
 In a hierarchy with a discriminator column (`SINGLE_TABLE`, or `JOINED`
 with `@DiscriminatorColumn`), the link has the attribute `discriminator`:

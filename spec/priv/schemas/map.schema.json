@@ -316,7 +316,8 @@
                       "column": {"type": "string", "minLength": 1},
                       "value": {"type": "string"}
                     }
-                  }
+                  },
+                  "collection": {"const": true}
                 }
               }
             }

@@ -345,6 +345,11 @@ defmodule SdmJpa.AnalyzerTest do
              table(c, "attachment").attributes["sql"]["columns"],
              & &1["name"]
            )
+
+    # These links are marked as collections; the entity's own table is not.
+    assert maps_of(c, "Product")["product_tag"]["collection"] == true
+    assert maps_of(c, "Invoice")["attachment"]["collection"] == true
+    refute Map.has_key?(maps_of(c, "Product")["product"], "collection")
   end
 
   test "names the named queries of an entity" do

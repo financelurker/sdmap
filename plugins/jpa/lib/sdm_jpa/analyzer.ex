@@ -201,7 +201,11 @@ defmodule SdmJpa.Analyzer do
               "maps",
               m.class.id,
               dataset_id(home, ns, m.address),
-              compact(%{"fields" => m.field_columns, "discriminator" => m.discriminator})
+              compact(%{
+                "fields" => m.field_columns,
+                "discriminator" => m.discriminator,
+                "collection" => if(m.collection, do: true)
+              })
             )
         ),
       enrichments:
@@ -245,7 +249,8 @@ defmodule SdmJpa.Analyzer do
                 &{&1["field"], &1["column"]}
               ),
             references: Enum.uniq(acc.references ++ m.references),
-            primary_key: if(acc.primary_key == [], do: m.primary_key, else: acc.primary_key)
+            primary_key: if(acc.primary_key == [], do: m.primary_key, else: acc.primary_key),
+            collection: acc.collection and m.collection
         }
       end)
     end)
@@ -457,7 +462,8 @@ defmodule SdmJpa.Analyzer do
       primary_key: for(f <- fields, f.id, do: f.column),
       references:
         Enum.uniq(for(f <- fields, f.target != nil, do: f.target) ++ (opts[:references] || [])),
-      discriminator: discriminator
+      discriminator: discriminator,
+      collection: false
     }
   end
 
@@ -631,7 +637,8 @@ defmodule SdmJpa.Analyzer do
         |> Enum.sort_by(&{&1["field"], &1["column"]}),
       primary_key: opts[:primary_key] || [],
       references: opts[:references] || [],
-      discriminator: nil
+      discriminator: nil,
+      collection: true
     }
   end
 
