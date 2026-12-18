@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- "Information" of user interfaces: an `interaction` `carries` the
+  `class` or `data_type` whose fields it takes and gives, with the
+  attributes `input` and `output` (sorted field paths) instead of `role`,
+  and `name`; the new link `presents` leads from a `screen`, `area` or
+  `ui_element` to the `class` or `data_type` whose fields it `shows` or
+  `edits`. Field paths follow fields as `maps` does, so that a column of a
+  table leads back to the interactions and elements that carry or present
+  it. `SdmSpec.Rules` checks the ends, that a link names fields, and the
+  order of the paths.
 - "Model attributes and views": the members `model` and `views` of the
   `spring` attribute of handler methods of view controllers: the
   attributes of the model with their types and where they come from, and
@@ -125,6 +134,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Local names: the message key of a label (`label_key`) comes after a
+  field binding and before the constant label, since it stays when the
+  text changes.
+- Local names of siblings that would be the same: the first keeps it,
+  each later one gets its number among the siblings of that name, from 2,
+  in parentheses (`button save (2)`), so that a new sibling of another
+  name changes no key.
 - `intercepts` links may lead from a `method` (the code that runs) and to
   a method, a container (artifact, library, package, class, component)
   for every method within it, or a contract other than a `config_source`

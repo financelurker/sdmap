@@ -10,7 +10,8 @@ defmodule SdmSpec.UiTest do
   @classes "BOOT-INF/classes/"
 
   # A small pet clinic: three screens that include one navigation bar, an
-  # edit form with a field and a button, and the interactions they offer.
+  # edit form with a field and a button, the interactions they offer, and
+  # the information they carry and present down to a table's column.
   defp elements do
     edit = "templates/owners/createOrUpdateOwnerForm.html"
     details = "templates/owners/ownerDetails.html"
@@ -94,9 +95,11 @@ defmodule SdmSpec.UiTest do
           }
         ]
       }),
+      el(:owner, "class", "org.example.Owner", :artifact, %{}),
       el(:controller, "method", "OwnerController#processUpdateOwnerForm", :artifact, %{}),
       el(:it, "method", "EditOwnerIT#saves", :artifact, %{}),
       contract(:operation, "operation", "call", "http", nil, "POST /owners/{}/edit", %{}),
+      contract(:owners_table, "dataset", "data", "sql", "petclinic", "owners", %{}),
       contract(
         :save_owner,
         "interaction",
@@ -143,7 +146,19 @@ defmodule SdmSpec.UiTest do
       {:details, "includes", :nav, %{}},
       {:find, "includes", :nav, %{"conditional" => true}},
       {:edit, "represents", :edit_template, %{}},
-      {:details, "represents", :details_template, %{}}
+      {:details, "represents", :details_template, %{}},
+      {:save_owner, "carries", :owner,
+       %{
+         "name" => "owner",
+         "input" => ["firstName", "lastName"],
+         "output" => ["firstName", "lastName", "pets.name"],
+         "heuristic" => true
+       }},
+      {:last_name, "presents", :owner, %{"edits" => ["lastName"], "shows" => ["lastName"]}},
+      {:details, "presents", :owner,
+       %{"shows" => ["address", "lastName", "pets.name"], "heuristic" => true}},
+      {:owner, "maps", :owners_table,
+       %{"fields" => [%{"field" => "lastName", "column" => "last_name"}]}}
     ]
   end
 
@@ -311,6 +326,72 @@ defmodule SdmSpec.UiTest do
       assert errors(add_link(:find_owners, "leads_to", :edit, %{})) |> length() == 1
 
       assert errors(add_link(:find_owners, "leads_to", :edit, %{"outcomes" => ["OK"]}))
+             |> length() == 1
+    end
+  end
+
+  describe "information" do
+    test "an interaction carries classes or data types with the fields it takes and gives" do
+      assert errors(add_link(:find_owners, "carries", :owner, %{"input" => ["lastName"]})) == []
+      assert errors(add_link(:find_owners, "carries", :owner, %{"output" => []})) == []
+
+      assert errors(add_link(:find_owners, "carries", :owner, %{"name" => "owner"})) ==
+               ["must have input or output"]
+
+      assert errors(add_link(:find_owners, "carries", :owner, %{"role" => "request"})) ==
+               ["must have input or output, not a role, from an interaction"]
+
+      assert errors(add_link(:find_owners, "carries", :details, %{"input" => ["lastName"]})) ==
+               [
+                 "must lead from an operation to a data_type, or from an interaction to a class or a data_type"
+               ]
+
+      assert errors(add_link(:operation, "carries", :owner, %{"input" => ["lastName"]})) == [
+               "must lead from an operation to a data_type, or from an interaction to a class or a data_type"
+             ]
+    end
+
+    test "role, input and output do not mix, and field paths are sorted, each once" do
+      both = %{"role" => "request", "input" => ["lastName"]}
+      assert errors(add_link(:find_owners, "carries", :owner, both)) |> length() == 1
+
+      assert errors(add_link(:find_owners, "carries", :owner, %{"input" => ["b", "a"]})) ==
+               ["must be sorted"]
+
+      assert errors(add_link(:find_owners, "carries", :owner, %{"input" => ["a", "a"]}))
+             |> length() == 1
+
+      for bad <- ["", "last name", "pets..name", ".name", "name."] do
+        assert errors(add_link(:find_owners, "carries", :owner, %{"input" => [bad]}))
+               |> length() == 1,
+               bad
+      end
+    end
+
+    test "presents leads from the structure to a class or data type, naming fields" do
+      assert errors(add_link(:form, "presents", :owner, %{"edits" => ["firstName"]})) == []
+
+      assert errors(add_link(:form, "presents", :owner, %{"shows" => [], "edits" => []})) ==
+               ["must name a field in edits or shows"]
+
+      assert errors(add_link(:form, "presents", :owner, %{})) ==
+               ["must name a field in edits or shows"]
+
+      assert errors(add_link(:controller, "presents", :owner, %{"shows" => ["lastName"]})) ==
+               ["must lead from a screen, an area or a ui_element to a class or a data_type"]
+
+      assert errors(add_link(:form, "presents", :owners_table, %{"shows" => ["last_name"]})) ==
+               ["must lead from a screen, an area or a ui_element to a class or a data_type"]
+
+      assert errors(add_link(:form, "presents", :owner, %{"shows" => ["b", "a"]})) ==
+               ["must be sorted"]
+
+      assert errors(add_link(:form, "presents", :owner, %{"shows" => ["a"], "value" => "x"}))
+             |> length() == 1
+
+      assert errors(
+               add_link(:form, "presents", :owner, %{"shows" => ["a"], "heuristic" => false})
+             )
              |> length() == 1
     end
   end

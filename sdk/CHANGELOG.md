@@ -84,6 +84,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmSdk.Ui.siblings/1` names repeated siblings as the specification
+  now says: the first keeps its local name, each later one gets its
+  number among the siblings of that name, from 2 (`button save (2)`),
+  instead of its rank among all siblings of its kind (`button 3`). Keys,
+  and so ids, of such elements change.
 - `SdmSdk.Grpc.intercepts/5` takes the code that runs (`from:`, such as
   the method `SdmSdk.Grpc.intercept_call/3` finds) and sets
   `mechanism: pipeline`, `phase: around` and `binding` (`global` or

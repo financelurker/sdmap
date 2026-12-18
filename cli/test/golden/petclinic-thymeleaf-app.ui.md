@@ -47,9 +47,9 @@ templates/fragments/layout.html &gt; layout · fragment · ⚠ 3 diagnostics
 Structure:
 
 - navigation main-navbar
-  - link Home → GET /
-  - link Find owners → GET /owners/find
-  - link Veterinarians → GET /vets.html
+  - link home → GET /
+  - link findOwners “Find owners” → GET /owners/find
+  - link vets “Veterinarians” → GET /vets.html
 
 Diagnostics:
 
@@ -61,9 +61,9 @@ Diagnostics:
 
 | Interaction | Offered at | Requests | Served by | Outcomes |
 |---|---|---|---|---|
-| GET / | layout › link Home | http GET / | WelcomeController.welcome\(\) | unspecified (heuristic) → Welcome (heuristic) |
-| GET /owners/find | layout › link Find owners | http GET /owners/find | OwnerController.initFindForm\(\) | unspecified (heuristic) → Find owners (heuristic) |
-| GET /vets.html | layout › link Veterinarians | http GET /vets.html | VetController.showVetList\(\) | unspecified (heuristic) → Veterinarians (heuristic) |
+| GET / | layout › link home | http GET / | WelcomeController.welcome\(\) | unspecified (heuristic) → Welcome (heuristic) |
+| GET /owners/find | layout › link findOwners | http GET /owners/find | OwnerController.initFindForm\(\) | unspecified (heuristic) → Find owners (heuristic) |
+| GET /vets.html | layout › link vets | http GET /vets.html | VetController.showVetList\(\) | unspecified (heuristic) → Veterinarians (heuristic) |
 
 ## UI › petclinic-thymeleaf-app 1.0.0 › templates/owners
 
@@ -104,7 +104,7 @@ Structure:
   - field lastName “Last Name”
   - field telephone
   - button Update Owner
-- link Cancel → GET /owners/\{\}
+- link cancel → GET /owners/\{\}
 
 Diagnostics:
 
@@ -118,8 +118,8 @@ Structure:
 
 - form search-owner-form
   - field lastName
-  - button Find Owner → GET /owners
-- link Add Owner → GET /owners/new
+  - button findOwner “Find Owner” → GET /owners
+- link addOwner “Add Owner” → GET /owners/new
 
 ### Screen Owner details ⚠
 
@@ -127,8 +127,8 @@ templates/owners/ownerDetails.html · page · includes layout · ⚠ 2 diagnosti
 
 Structure:
 
-- link Edit Owner → GET /owners/\{\}/edit
-- link Add New Pet
+- link editOwner “Edit Owner” → GET /owners/\{\}/edit
+- link addNewPet “Add New Pet”
 - button Print
 
 Diagnostics:
@@ -153,10 +153,10 @@ Diagnostics:
 
 | Interaction | Offered at | Requests | Served by | Outcomes |
 |---|---|---|---|---|
-| GET /owners | Find owners › button Find Owner; Owners › link Next | http GET /owners | OwnerController.processFindForm\(String\) | unspecified (heuristic) → Find owners (heuristic), Owners (heuristic) |
-| GET /owners/new | Find owners › link Add Owner | http GET /owners/new | OwnerController.showOwner\(int\) (heuristic) | unspecified (heuristic) → Owner details (heuristic) |
-| GET /owners/\{\} | Edit owner › link Cancel; Owners › link George Franklin | http GET /owners/\{\} | OwnerController.showOwner\(int\) | unspecified (heuristic) → Owner details (heuristic) |
-| GET /owners/\{\}/edit | Owner details › link Edit Owner | http GET /owners/\{\}/edit | OwnerController.initUpdateOwnerForm\(int\) | unspecified (heuristic) → Edit owner (heuristic) |
+| GET /owners | Find owners › button findOwner; Owners › link Next | http GET /owners | OwnerController.processFindForm\(String\) | unspecified (heuristic) → Find owners (heuristic), Owners (heuristic) |
+| GET /owners/new | Find owners › link addOwner | http GET /owners/new | OwnerController.showOwner\(int\) (heuristic) | unspecified (heuristic) → Owner details (heuristic) |
+| GET /owners/\{\} | Edit owner › link cancel; Owners › link George Franklin | http GET /owners/\{\} | OwnerController.showOwner\(int\) | unspecified (heuristic) → Owner details (heuristic) |
+| GET /owners/\{\}/edit | Owner details › link editOwner | http GET /owners/\{\}/edit | OwnerController.initUpdateOwnerForm\(int\) | unspecified (heuristic) → Edit owner (heuristic) |
 
 ## UI › petclinic-thymeleaf-app 1.0.0 › templates/vets
 

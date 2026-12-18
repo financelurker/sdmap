@@ -7,12 +7,15 @@ defmodule SdmSpec.Rules.Ui do
   ends of `offers`, `includes` and `leads_to` links, circles of
   `includes`, the outcomes of interactions, which element types may have
   the attributes `ui`, `embedded_code` and `diagnostics`, their order, and
-  the `source_order` of siblings. `SdmSpec.Rules` lists them all.
+  the `source_order` of siblings, and the ends of the links that carry
+  information: `carries` (from an interaction or an operation) and
+  `presents`. `SdmSpec.Rules` lists them all.
   """
 
   @structure ~w(screen area ui_element)
   @offerers ~w(screen area ui_element method)
   @states ~w(screen area)
+  @data_holders ~w(class data_type)
 
   @doc """
   The errors of these rules in the elements and links of a map that
@@ -57,7 +60,51 @@ defmodule SdmSpec.Rules.Ui do
       else: [{path, "must lead from an interaction to a screen or an area"}]
   end
 
+  defp link_error(%{"type" => "presents", "attributes" => attributes}, from, to, path) do
+    ends =
+      if from["type"] in @structure and to["type"] in @data_holders,
+        do: [],
+        else: [
+          {path, "must lead from a screen, an area or a ui_element to a class or a data_type"}
+        ]
+
+    ends ++ some_fields(attributes, ["edits", "shows"], path)
+  end
+
+  defp link_error(%{"type" => "carries", "attributes" => attributes}, from, to, path) do
+    role? = Map.has_key?(attributes, "role")
+
+    case {from["type"], to["type"]} do
+      {"operation", "data_type"} when role? ->
+        []
+
+      {"operation", "data_type"} ->
+        [{path <> "/attributes", "must have a role, not input or output, from an operation"}]
+
+      {"interaction", to_type} when to_type in @data_holders and not role? ->
+        if Map.has_key?(attributes, "input") or Map.has_key?(attributes, "output"),
+          do: [],
+          else: [{path <> "/attributes", "must have input or output"}]
+
+      {"interaction", to_type} when to_type in @data_holders ->
+        [{path <> "/attributes", "must have input or output, not a role, from an interaction"}]
+
+      _ ->
+        [
+          {path,
+           "must lead from an operation to a data_type, or from an interaction to a class or a data_type"}
+        ]
+    end
+  end
+
   defp link_error(_link, _from, _to, _path), do: []
+
+  # At least one of the lists names a field.
+  defp some_fields(attributes, keys, path) do
+    if Enum.any?(keys, &match?([_ | _], attributes[&1])),
+      do: [],
+      else: [{path <> "/attributes", "must name a field in #{Enum.join(keys, " or ")}"}]
+  end
 
   defp outcome_ref_errors(names, interaction, path) do
     known = interaction["attributes"] |> Map.get("outcomes", []) |> MapSet.new(& &1["name"])

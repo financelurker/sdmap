@@ -60,6 +60,11 @@
       }
     },
     "text": {"type": "string", "minLength": 1},
+    "field_paths": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[^.\\s]+(\\.[^.\\s]+)*$"}
+    },
     "id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
     "analyzer": {
@@ -368,7 +373,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "reads_config", "reads_resource", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "copies", "derives", "overrides", "implements", "carries", "intercepts", "matches", "offers", "uses", "includes", "leads_to"]
+          "enum": ["calls", "references", "injects", "reads_config", "reads_resource", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "copies", "derives", "overrides", "implements", "carries", "intercepts", "matches", "offers", "uses", "includes", "leads_to", "presents"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},
@@ -563,10 +568,23 @@
           "then": {
             "properties": {
               "attributes": {
-                "required": ["role"],
-                "properties": {
-                  "role": {"enum": ["request", "response"]}
-                }
+                "oneOf": [
+                  {
+                    "required": ["role"],
+                    "properties": {
+                      "role": {"enum": ["request", "response"]}
+                    }
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "input": {"$ref": "#/$defs/field_paths"},
+                      "output": {"$ref": "#/$defs/field_paths"},
+                      "name": {"$ref": "#/$defs/text"},
+                      "heuristic": {"const": true}
+                    }
+                  }
+                ]
               }
             }
           }
@@ -595,6 +613,21 @@
                 "additionalProperties": false,
                 "properties": {
                   "outcomes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/word"}},
+                  "heuristic": {"const": true}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"type": {"const": "presents"}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "additionalProperties": false,
+                "properties": {
+                  "shows": {"$ref": "#/$defs/field_paths"},
+                  "edits": {"$ref": "#/$defs/field_paths"},
                   "heuristic": {"const": true}
                 }
               }

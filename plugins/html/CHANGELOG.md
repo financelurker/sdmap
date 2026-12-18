@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An element without `id`, `name` or field binding is named by the
+  message key of its label (`link menu.findOwners`) before the label
+  itself, so that a changed text in a message bundle changes no key.
+  Keys, and so ids, of such elements change.
 - A form whose address a dialect replaces offers it through its submit
   buttons only, not also itself; a node whose address a dialect reports
   as `unresolved_address` sends no request from its markup.

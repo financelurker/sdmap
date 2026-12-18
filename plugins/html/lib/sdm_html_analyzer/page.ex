@@ -507,12 +507,21 @@ defmodule SdmHtmlAnalyzer.Page do
           Tree.attribute(el, "id"),
           Tree.attribute(el, "name"),
           ctx.dialect.bindings[id],
+          label_key(id, ctx),
           label(el, ctx)
         ],
         &(is_binary(&1) and String.trim(&1) != "")
       )
 
     {kind, name && String.trim(name)}
+  end
+
+  # A message key is more stable than the text it stands for.
+  defp label_key(id, ctx) do
+    case ctx.dialect.marks[id] do
+      %Mark{label_key: key} -> key
+      nil -> nil
+    end
   end
 
   defp element(id, parent, local, order, ctx, code_entries, diagnostics) do
