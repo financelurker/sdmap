@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- JPA: join tables, collection tables and foreign keys of to-many fields
+  are `maps` links of the owning class, marked `collection: true`; the
+  attribute `jpa` of an entity may have `named_queries`.
 - The tables of JPA entities in a module (an artifact that applications
   bundle as a library) are in the namespace of each such application.
 - `maps` links of JPA entities: a field of `fields` may have

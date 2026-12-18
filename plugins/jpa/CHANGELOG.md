@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- To-many fields: `@ManyToMany` and `@OneToMany` without `mappedBy` map to
+  their join table (`@JoinTable`, else Spring Boot's or Hibernate's
+  implicit name) with its join and inverse join columns, and the table
+  references both entities' tables; `@OneToMany` with `@JoinColumn` maps to
+  the foreign key column in the target's table; `@ElementCollection` maps
+  to its collection table (`@CollectionTable`, else the implicit name)
+  with the owner's id and the values. These links carry
+  `collection: true`. Inverse sides map nothing.
+- Named queries: the attribute `jpa` of an entity lists its
+  `named_queries` (`@NamedQuery`, `@NamedNativeQuery` with `native: true`,
+  `@NamedStoredProcedureQuery` with `procedure`), sorted by name.
 - Entities of a module: the tables of an artifact that applications bundle
   as a library (such as a JAR of entities in a Spring Boot application)
   are created in, and mapped to, the namespace of each such application,

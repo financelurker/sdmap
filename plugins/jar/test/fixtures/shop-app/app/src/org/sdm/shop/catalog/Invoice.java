@@ -3,9 +3,14 @@
 package org.sdm.shop.catalog;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.ManyToMany;
+import jakarta.persistence.NamedStoredProcedureQuery;
 
 /** A document in a table with the inherited columns too. */
 @Entity
+@NamedStoredProcedureQuery(name = "Invoice.close", procedureName = "close_invoice")
 public class Invoice extends Document {
   private String number;
+
+  @ManyToMany private java.util.List<Tag> labels;
 }
