@@ -39,7 +39,12 @@ defmodule SdmSpec.Rules do
       id, of the same technology and namespace, and of the same concept or
       one `data` and one `trigger`; the two do not have the same contract
       id.
-    * An `intercepts` link leads from a `component` to another `component`.
+    * An `intercepts` link leads from a `method` or `component` to a
+      `method`, `artifact`, `library`, `package`, `class` or `component`,
+      or to a contract other than a `config_source`; it has a `side` if
+      and only if it leads to a contract, and an `event` only with
+      `mechanism: callback`.
+    * The `concerns` of an element's `aspect` attribute are sorted.
     * An `overrides` or `implements` link leads from a `method` to another
       `method`; its `via`, if given, is sorted. Only an `implements` link
       may be a lambda's (`lambda: true`), and then has no `via`.
@@ -112,7 +117,8 @@ defmodule SdmSpec.Rules do
       typed_errors(elements, links, "derives", "class", "class") ++
       typed_errors(elements, links, "carries", "operation", "data_type") ++
       matches_errors(elements, links) ++
-      typed_errors(elements, links, "intercepts", "component", "component") ++
+      intercepts_errors(elements, links) ++
+      aspect_errors(elements) ++
       typed_errors(elements, links, "overrides", "method", "method") ++
       typed_errors(elements, links, "implements", "method", "method") ++
       overrides_errors(links) ++
@@ -335,6 +341,44 @@ defmodule SdmSpec.Rules do
         from != nil and to != nil,
         from != from_type or to != to_type,
         do: {"/links/#{index}", "must lead from #{article(from_type)} to #{article(to_type)}"}
+  end
+
+  @intercepts_from ~w(method component)
+  @intercepts_to ~w(method artifact library package class component operation channel dataset trigger)
+  @contract_types ~w(operation channel dataset trigger)
+
+  defp intercepts_errors(elements, links) do
+    types = Map.new(elements, &{&1["id"], &1["type"]})
+
+    for {%{"type" => "intercepts"} = link, index} <- Enum.with_index(links),
+        from = types[link["from"]],
+        to = types[link["to"]],
+        from != nil and to != nil,
+        error <- intercepts_link_errors(from, to, link["attributes"]),
+        do: {"/links/#{index}", error}
+  end
+
+  defp intercepts_link_errors(from, to, attributes) do
+    side? = Map.has_key?(attributes, "side")
+    contract? = to in @contract_types
+
+    [
+      from not in @intercepts_from && "must lead from a method or a component",
+      to not in @intercepts_to &&
+        "must lead to a method, an artifact, a library, a package, a class, a component or a contract other than a config_source",
+      (contract? and not side?) && "must have a side when it leads to a contract",
+      (side? and not contract?) && "must have a side only when it leads to a contract",
+      (Map.has_key?(attributes, "event") and attributes["mechanism"] != "callback") &&
+        "must have an event only with mechanism callback"
+    ]
+    |> Enum.filter(&is_binary/1)
+  end
+
+  defp aspect_errors(elements) do
+    for {%{"attributes" => %{"aspect" => %{"concerns" => concerns}}}, index} <-
+          Enum.with_index(elements),
+        concerns != Enum.sort(concerns),
+        do: {"/elements/#{index}/attributes/aspect/concerns", "must be sorted"}
   end
 
   defp article(<<vowel, _::binary>> = type) when vowel in ~c"aeiou", do: "an " <> type

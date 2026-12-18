@@ -165,7 +165,8 @@ defmodule SdmWebmap.Uml do
       similar: others.similar,
       flow_boxes: MapSet.new(),
       builders: builders,
-      structures: Map.new(structures, fn {key, {hash, _}} -> {key, hash} end)
+      structures: Map.new(structures, fn {key, {hash, _}} -> {key, hash} end),
+      aspects: Activity.Aspects.index(full_links, by_id)
     }
 
     {flows, classes} = flows(boxes, ctx, beans, full_links)
@@ -432,7 +433,8 @@ defmodule SdmWebmap.Uml do
       calling: calling(full_links, ctx.by_id),
       implementations: implementations,
       effects: Activity.effects(full_links, ctx.by_id, implementations),
-      offered: Activity.offered(full_links, ctx.by_id)
+      offered: Activity.offered(full_links, ctx.by_id),
+      aspects: ctx.aspects
     }
 
     found =
@@ -862,6 +864,44 @@ defmodule SdmWebmap.Uml do
 
   defp with_signature(json, _element, _structures), do: json
 
+  # A method that something intercepts, or that calls methods that
+  # something intercepts, holds the frames of its sequence diagram (see
+  # `SdmWebmap.Activity.Aspects`): `own`, those round the whole flow, and
+  # `calls`, `[method, frames]` for each method it calls with any, by
+  # number. Left out where there are none, so maps without cross-cutting
+  # behaviour stay as they were.
+  defp with_aspects(json, %SdmSdk.Element{type: "method"} = e, calls, ctx) do
+    index = ctx.aspects
+    own = Activity.Aspects.own(index, e.id)
+
+    called =
+      for [n | _] <- flat_calls(calls),
+          is_integer(n),
+          callee = ctx.ids[n],
+          callee != nil,
+          uniq: true,
+          do: {n, callee}
+
+    framed =
+      for {n, callee} <- Enum.sort(called),
+          frames = Activity.Aspects.call(index, callee, parent(callee, ctx), e.parent),
+          frames != [],
+          do: [n, frames]
+
+    if own == [] and framed == [],
+      do: json,
+      else: Map.put(json, "aspects", %{"own" => own, "calls" => framed})
+  end
+
+  defp with_aspects(json, _element, _calls, _ctx), do: json
+
+  defp parent(id, ctx) do
+    case ctx.by_id[id] do
+      %SdmSdk.Element{parent: parent} -> parent
+      _ -> nil
+    end
+  end
+
   defp with_entries(json, []), do: json
   defp with_entries(json, entries), do: Map.put(json, "entry", entries)
 
@@ -1239,6 +1279,7 @@ defmodule SdmWebmap.Uml do
     }
     |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
     |> with_signature(e, ctx.structures)
+    |> with_aspects(e, Map.get(ctx.calls, id, []), ctx)
     |> with_entries(Map.get(ctx.entries, id, []))
     |> with_similar(Map.get(ctx.similar, id, []), ctx.numbers)
   end

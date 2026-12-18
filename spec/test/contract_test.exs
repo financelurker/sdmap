@@ -240,6 +240,10 @@ defmodule SdmSpec.ContractTest do
 
     # The example with a message type that its operation carries and two
     # components, one intercepting the other; elements and links sorted.
+    defp resort(map),
+      do:
+        Map.update!(map, "links", &Enum.sort_by(&1, fn l -> {l["from"], l["type"], l["to"]} end))
+
     defp with_grpc_parts(map) do
       artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
       operation = Enum.find(map["elements"], &(&1["type"] == "operation"))
@@ -317,7 +321,89 @@ defmodule SdmSpec.ContractTest do
 
       intercepts = put_in(map, ["links", Access.at(j), "type"], "intercepts")
       assert {:error, errors} = SdmSpec.validate(:map, intercepts)
-      assert {"/links/#{j}", "must lead from a component to a component"} in errors
+      assert {"/links/#{j}", "must have a side when it leads to a contract"} in errors
+    end
+
+    test "an intercepts link leads from the code that runs to the place where it runs" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
+
+      # A method that runs before an operation is handled (a filter).
+      filter =
+        map
+        |> put_in(["links", Access.at(j), "type"], "intercepts")
+        |> put_in(["links", Access.at(j), "attributes"], %{
+          "side" => "in",
+          "phase" => "around",
+          "mechanism" => "pipeline",
+          "binding" => "pattern",
+          "pattern" => "/owners/**",
+          "order" => 10
+        })
+        |> resort()
+
+      assert SdmSpec.validate(:map, filter) == :ok
+
+      # From an operation, or to a config_source, is not allowed.
+      k = Enum.find_index(filter["links"], &(&1["attributes"]["side"] == "in"))
+
+      reversed =
+        filter
+        |> update_in(["links", Access.at(k)], &%{&1 | "from" => &1["to"], "to" => &1["from"]})
+        |> resort()
+
+      assert {:error, errors} = SdmSpec.validate(:map, reversed)
+      assert Enum.any?(errors, fn {_, m} -> m == "must lead from a method or a component" end)
+
+      assert Enum.any?(errors, fn {_, m} ->
+               m == "must have a side only when it leads to a contract"
+             end)
+    end
+
+    test "intercepts attributes are checked" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))
+
+      for {k, v} <- [
+            {"phase", "during"},
+            {"mechanism", "magic"},
+            {"binding", "maybe"},
+            {"side", "both"},
+            {"global", false}
+          ] do
+        bad = put_in(map, ["links", Access.at(j), "attributes", k], v)
+        assert {:error, _} = SdmSpec.validate(:map, bad), "#{k}: #{inspect(v)}"
+      end
+
+      event = put_in(map, ["links", Access.at(j), "attributes", "event"], "persist")
+      assert {:error, errors} = SdmSpec.validate(:map, event)
+      assert {"/links/#{j}", "must have an event only with mechanism callback"} in errors
+
+      callback = put_in(map, ["links", Access.at(j), "attributes", "mechanism"], "callback")
+      callback = put_in(callback, ["links", Access.at(j), "attributes", "event"], "persist")
+      assert SdmSpec.validate(:map, callback) == :ok
+    end
+
+    test "the concerns of an interceptor are sorted" do
+      map = with_grpc_parts(example())
+      i = Enum.find_index(map["elements"], &(&1["key"] =~ "interceptor"))
+
+      sorted =
+        put_in(map, ["elements", Access.at(i), "attributes", "aspect"], %{
+          "concerns" => ["security", "transaction"],
+          "mechanism" => "proxy"
+        })
+
+      assert SdmSpec.validate(:map, sorted) == :ok
+
+      unsorted =
+        put_in(sorted, ["elements", Access.at(i), "attributes", "aspect", "concerns"], [
+          "transaction",
+          "security"
+        ])
+
+      assert {:error, [{path, "must be sorted"}]} = SdmSpec.validate(:map, unsorted)
+      assert path == "/elements/#{i}/attributes/aspect/concerns"
     end
 
     test "a reads_resource link leads from a method to a resource file of the artifact" do

@@ -310,3 +310,10 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .port .square { fill: #fff; stroke: #57606a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 #uml .port.hairline .square { stroke-width: 0.5; }
 #uml .line-head.marker-open { vector-effect: non-scaling-stroke; stroke-width: 1.5; }
+
+/* Frames of cross-cutting behaviour round an activity or a call: code of
+   the application purple, what a framework provides orange. */
+#uml .act-aspect, #uml-deep .act-aspect { fill: #f3ecfb; fill-opacity: 0.55; stroke: #8a5cc2; stroke-width: 1.2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+#uml .act-aspect.framework, #uml-deep .act-aspect.framework { fill: #fdf1e6; stroke: #c98a3c; }
+#uml .act-aspect-label, #uml-deep .act-aspect-label { fill: #6b3fa6; }
+#uml .act-aspect-label.framework, #uml-deep .act-aspect-label.framework { fill: #9a6420; }
