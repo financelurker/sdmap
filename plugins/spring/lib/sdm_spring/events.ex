@@ -214,7 +214,7 @@ defmodule SdmSpring.Events do
   end
 
   defp payload(generic) do
-    case type_arguments(generic) do
+    case Java.type_arguments(generic) do
       {@payload, [argument]} -> class_argument(argument)
       _ -> nil
     end
@@ -389,7 +389,7 @@ defmodule SdmSpring.Events do
   end
 
   defp element(generic) when is_binary(generic) do
-    case type_arguments(generic) do
+    case Java.type_arguments(generic) do
       {raw, [argument]} when raw in @collections ->
         argument |> class_argument() |> then(&(&1 && reference(&1)))
 
@@ -400,41 +400,13 @@ defmodule SdmSpring.Events do
 
   defp element(_generic), do: nil
 
-  # A generic type `Raw<A, B<C>>` as its raw class and its type arguments
-  # as written; a type without arguments has none.
-  defp type_arguments(type) do
-    case String.split(type, "<", parts: 2) do
-      [raw, rest] ->
-        if String.ends_with?(rest, ">"),
-          do: {raw, split_arguments(String.slice(rest, 0..-2//1))},
-          else: {raw, []}
-
-      [raw] ->
-        {raw, []}
-    end
-  end
-
-  defp split_arguments(text) do
-    {parts, current, _depth} =
-      text
-      |> String.graphemes()
-      |> Enum.reduce({[], "", 0}, fn
-        ",", {parts, current, 0} -> {[current | parts], "", 0}
-        "<", {parts, current, d} -> {parts, current <> "<", d + 1}
-        ">", {parts, current, d} -> {parts, current <> ">", d - 1}
-        c, {parts, current, d} -> {parts, current <> c, d}
-      end)
-
-    [current | parts] |> Enum.reverse() |> Enum.map(&String.trim/1)
-  end
-
   # The class a type argument names: `X`, `X<...>` or `? extends X`;
   # nil for a type variable, `?` or `? super X`.
   defp class_argument("? extends " <> bound), do: class_argument(bound)
   defp class_argument("?" <> _), do: nil
 
   defp class_argument(argument) do
-    {raw, _} = type_arguments(argument)
+    {raw, _} = Java.type_arguments(argument)
     if String.contains?(raw, "."), do: raw, else: nil
   end
 

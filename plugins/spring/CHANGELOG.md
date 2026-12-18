@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring Data repositories that extend Spring Data through base
+  interfaces of their own (`BaseRepository<T, ID>`) bind the entity there,
+  by the bases' `type_parameters` (up to five levels). Interfaces with
+  `@NoRepositoryBean`, and bases whose entity is a type variable, are no
+  repositories and no beans.
+- Warnings `unsupported_data_store` for repositories of stores other than
+  JPA (MongoDB, Elasticsearch, Cassandra, Neo4j, Redis, R2DBC, Spring Data
+  JDBC …), which get no `reads` or `writes`, and `unresolved_entity` for a
+  JPA repository whose entity maps to no table.
 - Spring Data in modules: repositories find their entity's tables through
   the `maps` links of entities in other artifacts, and a module bundled by
   an application reads and writes the application's tables and routines

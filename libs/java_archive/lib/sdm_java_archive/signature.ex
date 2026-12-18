@@ -31,8 +31,15 @@ defmodule SdmJavaArchive.Signature do
     ?Z => "boolean"
   }
 
-  @typedoc "The generic super class (`nil` for none) and interfaces of a class."
-  @type class_signature :: %{super: String.t() | nil, interfaces: [String.t()]}
+  @typedoc """
+  The type parameters of a class (their names, in order), its generic
+  super class (`nil` for none) and interfaces.
+  """
+  @type class_signature :: %{
+          type_parameters: [String.t()],
+          super: String.t() | nil,
+          interfaces: [String.t()]
+        }
 
   @doc """
   Reads a class signature.
@@ -42,22 +49,28 @@ defmodule SdmJavaArchive.Signature do
       ...> )
       {:ok,
        %{
+         type_parameters: [],
          super: "java.lang.Object",
          interfaces: ["org.springframework.data.repository.CrudRepository<com.x.Owner, java.lang.Long>"]
        }}
-      iex> SdmJavaArchive.Signature.class("<T:Ljava/lang/Object;>Lcom/x/Base<TT;>;")
-      {:ok, %{super: "com.x.Base<T>", interfaces: []}}
+      iex> SdmJavaArchive.Signature.class("<T:Ljava/lang/Object;ID::Ljava/io/Serializable;>Lcom/x/Base<TT;>;")
+      {:ok, %{type_parameters: ["T", "ID"], super: "com.x.Base<T>", interfaces: []}}
       iex> SdmJavaArchive.Signature.class("Lcom/x/Box<*+[ILcom/x/A$B<-TK;>;>;")
-      {:ok, %{super: "com.x.Box<?, ? extends int[], com.x.A$B<? super K>>", interfaces: []}}
+      {:ok,
+       %{
+         type_parameters: [],
+         super: "com.x.Box<?, ? extends int[], com.x.A$B<? super K>>",
+         interfaces: []
+       }}
       iex> SdmJavaArchive.Signature.class("Lcom/x/Box<>;")
       :error
   """
   @spec class(String.t()) :: {:ok, class_signature()} | :error
   def class(signature) do
-    with {:ok, rest} <- type_parameters(signature),
+    with {:ok, names, rest} <- class_type_parameters(signature),
          {:ok, super, rest} <- class_type(rest, 0),
          {:ok, interfaces} <- interfaces(rest, []) do
-      {:ok, %{super: super, interfaces: interfaces}}
+      {:ok, %{type_parameters: names, super: super, interfaces: interfaces}}
     end
   end
 
@@ -143,6 +156,34 @@ defmodule SdmJavaArchive.Signature do
       :error -> :error
     end
   end
+
+  # The names of a class's type parameters; their bounds are not needed.
+  defp class_type_parameters("<>" <> _), do: :error
+  defp class_type_parameters("<" <> rest), do: parameter_names(rest, [])
+  defp class_type_parameters(rest), do: {:ok, [], rest}
+
+  defp parameter_names(">" <> rest, acc), do: {:ok, Enum.reverse(acc), rest}
+
+  defp parameter_names(rest, acc) when length(acc) < @max_depth do
+    with {:ok, name, ":" <> rest} <- identifier(rest, ":"),
+         {:ok, rest} <- class_bound(rest),
+         {:ok, rest} <- skip_interface_bounds(rest) do
+      parameter_names(rest, [name | acc])
+    else
+      _ -> :error
+    end
+  end
+
+  defp parameter_names(_rest, _acc), do: :error
+
+  defp skip_interface_bounds(":" <> rest) do
+    case reference_type(rest, 0) do
+      {:ok, _type, rest} -> skip_interface_bounds(rest)
+      :error -> :error
+    end
+  end
+
+  defp skip_interface_bounds(rest), do: {:ok, rest}
 
   # `<T:bound:bound U::bound>`: skipped, the bounds are not needed.
   defp type_parameters("<>" <> _), do: :error

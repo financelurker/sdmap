@@ -435,7 +435,8 @@ defmodule SdmSpring.Analyzer do
           summary_warnings(java, classes, endpoints) ++
           config_warnings(java, files) ++
           placeholder_warnings(java, problems) ++
-          url_warnings(java, unresolved_urls) ++ event_warnings ++ war_warnings
+          url_warnings(java, unresolved_urls) ++
+          event_warnings ++ war_warnings ++ data.diagnostics
     }
   end
 

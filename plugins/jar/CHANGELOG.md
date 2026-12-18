@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The class attribute `type_parameters` names a generic class's type
+  parameters (see the spec).
 - Calls in a method's `control_flow` carry the number constants and class
   literals they are given as `arguments` (see the spec).
 - `copies` links between the artifact's own classes whose field values
