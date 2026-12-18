@@ -166,8 +166,8 @@ defmodule SdmSpring.Analyzer do
     Resources,
     Routes,
     SecurityRules,
-    War,
     Views,
+    War,
     Web,
     WebAspects
   }

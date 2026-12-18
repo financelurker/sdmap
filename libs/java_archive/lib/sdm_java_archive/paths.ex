@@ -213,13 +213,11 @@ defmodule SdmJavaArchive.Paths do
   defp run([], _ctx, acc), do: acc
 
   defp run([state | rest], ctx, acc) do
-    cond do
-      acc.steps >= @max_steps or length(acc.returns) >= @max_results ->
-        %{acc | truncated: true}
-
-      true ->
-        {next, acc} = step(state, ctx, %{acc | steps: acc.steps + 1})
-        run(next ++ rest, ctx, acc)
+    if acc.steps >= @max_steps or length(acc.returns) >= @max_results do
+      %{acc | truncated: true}
+    else
+      {next, acc} = step(state, ctx, %{acc | steps: acc.steps + 1})
+      run(next ++ rest, ctx, acc)
     end
   end
 

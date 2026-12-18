@@ -173,10 +173,12 @@ defmodule SdmSpring.Views do
         named(annotation, type, generic)
 
       [] ->
-        if implicit?(annotations, type) do
-          with %{} = entry <- named(%{}, type, generic), do: Map.put(entry, "heuristic", true)
-        end
+        if implicit?(annotations, type), do: implicit(type, generic)
     end
+  end
+
+  defp implicit(type, generic) do
+    with %{} = entry <- named(%{}, type, generic), do: Map.put(entry, "heuristic", true)
   end
 
   # A parameter that Spring binds as a model attribute without
@@ -366,7 +368,7 @@ defmodule SdmSpring.Views do
   defp outcome(r) do
     decided =
       Enum.reduce(r.steps, nil, fn
-        {:condition, {class, name, _}, taken}, acc when class in @errors and name in @checks ->
+        {:condition, {class, name, _}, taken}, _acc when class in @errors and name in @checks ->
           if taken, do: {"error", name <> "()"}, else: {"ok", nil}
 
         {:call, {class, name, _}}, _acc when class in @errors and name in @rejects ->
