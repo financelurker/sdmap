@@ -166,7 +166,11 @@ function selectableTargets(perKind) {
         // whole one, which can lie beside a small element.
         const x = Math.round(x0 + (x1 - x0) * i / 6), y = Math.round(y0 + (y1 - y0) * j / 6);
         if (x >= tools.left && x <= tools.right && y >= tools.top && y <= tools.bottom) continue;
-        if (!owns(topmost(x, y))) continue;
+        const top = topmost(x, y);
+        // The dot that switches a behaviour between activity and sequence
+        // selects nothing.
+        if (top && top.closest && top.closest(".flow-switch")) continue;
+        if (!owns(top)) continue;
         out[kind].push({ kind, x, y, expected });
         return;
       }
