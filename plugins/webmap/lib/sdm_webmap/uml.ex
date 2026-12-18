@@ -251,8 +251,8 @@ defmodule SdmWebmap.Uml do
         nil
 
       dm ->
-        {%SdmUml.Structure{root: nil, nodes: dm.nodes, edges: dm.edges}, dm.layout,
-         data_models.by_id[id].name}
+        {%SdmUml.Structure{root: nil, nodes: dm.nodes, edges: dm.edges, chains: dm.chains},
+         dm.layout, data_models.by_id[id].name}
     end
   end
 
@@ -304,7 +304,9 @@ defmodule SdmWebmap.Uml do
   in `numbers`, or `nil`, `targets` `[index, number]` for each member
   whose association ends at an element with a number), edges as `[kind, points, label]` with the points
   flat and the label as `[text, x, y]` or `nil`, and how many classes were
-  left out.
+  left out. A structure with `chains` (a table's data model) also has
+  `chains`: each the members that stand for the same data, as `[box
+  index, member index]`, which the page highlights together.
   """
   @spec structure_json(SdmUml.Structure.t(), term(), String.t(), %{
           String.t() => non_neg_integer()
@@ -348,6 +350,21 @@ defmodule SdmWebmap.Uml do
         end,
       "more" => s.omitted
     }
+    |> put_chains(s.chains, layout.boxes)
+  end
+
+  defp put_chains(json, [], _boxes), do: json
+
+  defp put_chains(json, chains, boxes) do
+    index = boxes |> Enum.with_index() |> Map.new(fn {b, i} -> {b.id, i} end)
+
+    found =
+      for chain <- chains,
+          points = for({id, m} <- chain, i = index[id], i != nil, do: [i, m]),
+          length(points) > 1,
+          do: Enum.sort(points)
+
+    if found == [], do: json, else: Map.put(json, "chains", Enum.sort(found))
   end
 
   # The member and the element number of each association of a box, by

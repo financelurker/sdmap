@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Data model chains (`SdmUml.DataModel`, `chains`): the members that
+  stand for the same data, a column, the field that maps to it and the
+  properties derived from that field; a computed property is in the chain
+  of each field it reads. `SdmUml.Structure` carries them.
 - The data model of a table (`SdmUml.DataModel`): one diagram with the
   database on the left (the table and the tables it reaches through
   foreign keys, with their columns, `{PK}` and `{FK}`) and the

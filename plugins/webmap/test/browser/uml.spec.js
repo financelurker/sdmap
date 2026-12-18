@@ -2195,3 +2195,63 @@ test.describe("large", () => {
     expect(errors).toEqual([]);
   });
 });
+
+test.describe("shop data model", () => {
+  test.skip(!maps.includes("shop"), "no shop map");
+
+  const table = '#uml g.box.kind-table:has(> g.text > text.name:text-is("product"))';
+  // The members of the data models shown: zoomed in, the product's.
+  const members = "#uml g.table-model text.struct-member";
+  const member = (page, text) => page.locator(members).filter({ hasText: new RegExp("^" + text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "$") }).first();
+  const chained = (page) => texts(page, members + ".chained");
+
+  // Zooms into the product table, in the card of the database, until its
+  // data model shows.
+  async function openProduct(page) {
+    const errors = await open(page, "shop");
+    await zoomToNode(page, "#uml g.box.kind-component");
+    for (let i = 0; i < 8 && (await page.locator(table).count()) === 0; i++) await zoomIn(page, 1.4);
+    await zoomToNode(page, table);
+    for (let i = 0; i < 6 && (await page.locator(table + " > g.table-model").count()) === 0; i++) await zoomIn(page, 1.4);
+    await expect(page.locator(members).first()).toBeAttached();
+    return errors;
+  }
+
+  // Clicks a member of the data model, zoomed so that it reads.
+  async function clickMember(page, text) {
+    const r = await member(page, text).boundingBox();
+    await page.evaluate((r) => {
+      const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const c = SDM_UML.stats().camera;
+      const k = c.k * stage.width / 4 / r.width;
+      const x = c.x + (r.x + r.width / 2 - stage.left) / c.k, y = c.y + (r.y + r.height / 2 - stage.top) / c.k;
+      SDM_UML.zoomTo(x - stage.width / 2 / k, y - stage.height / 2 / k, k);
+    }, r);
+    await settle(page);
+    const b = await member(page, text).boundingBox();
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await settle(page);
+  }
+
+  test("highlights a column, the field that maps to it and what is derived from it", async ({ page }) => {
+    const errors = await openProduct(page);
+    await clickMember(page, "price_amount: BigDecimal");
+    expect((await chained(page)).sort()).toEqual(["-amount: BigDecimal", "/priceAmount: BigDecimal", "price_amount: BigDecimal"]);
+    await expect(page.locator("#uml g.table-model rect.struct-chain")).toHaveCount(3);
+    expect((await page.evaluate(() => SDM_UML.chain())).length).toBe(3);
+    await shot(page, "shop", "data-model-chain");
+    // A computed property highlights every field it is computed from, and
+    // what stands for them, but not what the fields have in common.
+    await clickMember(page, "/label: String");
+    const label = await chained(page);
+    expect(label).toEqual(expect.arrayContaining(["/label: String", "name: String", "-name: String", "currency: String", "-currency: String"]));
+    expect(label).not.toContain("price_amount: BigDecimal");
+    await expectClean(page, "the product's data model");
+    // A click elsewhere ends the highlight.
+    await page.mouse.click(5, 300);
+    await settle(page);
+    expect(await chained(page)).toEqual([]);
+    expect(await page.evaluate(() => SDM_UML.chain())).toBe(null);
+    expect(errors).toEqual([]);
+  });
+});

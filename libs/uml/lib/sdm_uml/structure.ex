@@ -76,7 +76,7 @@ defmodule SdmUml.Structure do
   end
 
   @enforce_keys [:root, :nodes, :edges]
-  defstruct [:root, :nodes, :edges, omitted: 0]
+  defstruct [:root, :nodes, :edges, omitted: 0, chains: []]
 
   @typedoc """
   An edge is an association (`kind: :association`, from the box with the
@@ -92,11 +92,16 @@ defmodule SdmUml.Structure do
           multiplicity: String.t() | nil
         }
 
+  @typedoc """
+  `chains` are the members that stand for the same data, each a list of
+  `{node id, member index}` (see `SdmUml.DataModel`); none elsewhere.
+  """
   @type t :: %__MODULE__{
           root: String.t(),
           nodes: [Node.t()],
           edges: [edge()],
-          omitted: non_neg_integer()
+          omitted: non_neg_integer(),
+          chains: [[{String.t(), non_neg_integer()}]]
         }
 
   @typedoc """

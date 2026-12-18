@@ -130,6 +130,59 @@ defmodule SdmUml.DataModelTest do
     assert [%{name: "/label", type: "String"}] = view.members
   end
 
+  test "joins each column, the field that maps to it and the properties derived from it" do
+    {elements, links} = world()
+    label = "concat(o.number, c.name)"
+
+    links =
+      Enum.map(links, fn
+        %{type: "derives"} = l ->
+          %{
+            l
+            | attributes: %{
+                "fields" => [
+                  %{"field" => "customerName", "path" => "customer.name"},
+                  %{"field" => "label", "path" => "customer.name", "expression" => label},
+                  %{"field" => "label", "path" => "number", "expression" => label},
+                  %{"field" => "number", "path" => "number"}
+                ]
+              }
+          }
+
+        l ->
+          l
+      end)
+
+    model = DataModel.of("dataset orders", DataModel.index(elements, links))
+    nodes = Map.new(model.nodes, &{&1.id, &1})
+
+    named =
+      for chain <- model.chains do
+        for {id, i} <- chain, do: {id, Enum.at(nodes[id].members, i).name}
+      end
+
+    assert [
+             {"class a.Customer", "name"},
+             {"class a.OrderSummary", "/customerName"},
+             {"class a.OrderSummary", "/label"},
+             {"dataset customers", "name"}
+           ] =
+             Enum.find(named, &({"class a.Customer", "name"} in &1))
+
+    assert [
+             {"class a.Order", "number"},
+             {"class a.OrderSummary", "/label"},
+             {"class a.OrderSummary", "/number"},
+             {"dataset orders", "number"}
+           ] =
+             Enum.find(named, &({"class a.Order", "number"} in &1))
+
+    assert [{"class a.Order", "customer"}, {"dataset orders", "customer_id"}] =
+             Enum.find(named, &({"class a.Order", "customer"} in &1))
+
+    assert model.chains == Enum.sort(model.chains)
+  end
+
   test "is nil for anything but a table" do
     {elements, links} = world()
     index = DataModel.index(elements, links)
