@@ -246,6 +246,10 @@ defmodule SdmSpecTest do
       assert [_ | _] = errors.("reads", %{"via" => [%{"entity" => "x.Product"}]})
       assert [_ | _] = errors.("reads", %{"via" => [%{tags | "path" => "a..b"}]})
 
+      assert errors.("reads", %{"via" => [tags], "named" => true}) == []
+      assert [_ | _] = errors.("reads", %{"named" => true})
+      assert [_ | _] = errors.("reads", %{"via" => [tags], "named" => false})
+
       order = %{"entity" => "x.Order", "events" => ~w(persist update)}
       item = %{"entity" => "x.Item", "events" => ["load"]}
 

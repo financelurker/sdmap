@@ -27,6 +27,7 @@ body {
 .panel h2 { font-size: 16px; margin: 0 0 4px; word-break: break-word; }
 .panel h3 { font-size: 13px; margin: 16px 0 4px; color: #59636e; text-transform: uppercase; letter-spacing: .04em; }
 .panel .type { color: #59636e; font-size: 12px; }
+.panel .flow-access { color: #0b5394; font-size: 12px; }
 .panel .key { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #59636e; word-break: break-all; }
 /* The chain of calls from an entry down to a data element (data flow). */
 /* A link made by name only (see the panel of a parameter). */

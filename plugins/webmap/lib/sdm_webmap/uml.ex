@@ -1388,12 +1388,18 @@ defmodule SdmWebmap.Uml do
 
   # The file of an element's data flow: the element itself (the page may
   # not have loaded the diagram that holds it), its producers and
-  # consumers (see `SdmWebmap.Lineage`) as `[link, entry, chain]`, and the
-  # structures it is used in. Each element named is `[number, label]`,
+  # consumers (see `SdmWebmap.Lineage`) as `[link, entry, chain]`, a
+  # `reads` item with `[direct?, via]` as a fourth, and the structures it
+  # is used in. Each element named is `[number, label]`,
   # the number `nil` for one the output does not show.
   defp element_flow(id, flow, used_in, ctx) do
     ref = fn other -> [ctx.numbers[other], label_of(ctx.by_id[other])] end
-    item = fn i -> [i.link, i.entry && ref.(i.entry), Enum.map(i.chain, ref)] end
+
+    item = fn i ->
+      [i.link, i.entry && ref.(i.entry), Enum.map(i.chain, ref)] ++
+        if i.access, do: [[i.access.direct, i.access.via]], else: []
+    end
+
     flow = flow || %{produced: [], consumed: [], truncated: false}
 
     %{

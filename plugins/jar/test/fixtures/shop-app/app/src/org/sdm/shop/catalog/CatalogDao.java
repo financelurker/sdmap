@@ -102,6 +102,12 @@ public class CatalogDao {
         .getResultList();
   }
 
+  public List<Tag> relatedTags(String tag) {
+    return em.createQuery(
+            "select r from Tag t join t.products p join p.tags r where t.name = :tag", Tag.class)
+        .getResultList();
+  }
+
   public List<Product> tagged(String tag) {
     return em.createQuery(
             "select p from Product p join p.tags t join fetch p.images where t.name = :tag",

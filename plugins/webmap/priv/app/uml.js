@@ -2084,16 +2084,24 @@
     return html;
   }
 
-  // Producers or consumers: each entry, how it is linked, and the chain
-  // of calls from the entry's method down to the element.
+  // Producers or consumers: each entry, how it is linked (a read also how
+  // it reaches the table: directly, via joins, or both), and the chain of
+  // calls from the entry's method down to the element.
   function flowList(title, items, cls) {
     if (!items.length) return "";
     return '<h3 class="flow-dir ' + cls + '">' + escapeHtml(title) + " (" + items.length + ')</h3><ul class="flow-items ' + cls + '">' +
       items.map(function (it) {
         return "<li>" + (it[1] ? refLink(it[1]) : '<span class="type">no entry in the map</span>') +
-          ' <span class="type">' + escapeHtml(it[0]) + '</span><div class="chain">' +
+          ' <span class="type">' + escapeHtml(it[0]) + "</span>" + accessText(it[3]) + '<div class="chain">' +
           it[2].map(refLink).join(" › ") + "</div></li>";
       }).join("") + "</ul>";
+  }
+
+  // How a read reaches its table ([direct?, via]), as text; "" for others.
+  function accessText(a) {
+    if (!a) return "";
+    var parts = (a[0] ? ["direct"] : []).concat(a[1].length ? ["via " + a[1].join(", ")] : []);
+    return ' <span class="flow-access">' + escapeHtml(parts.join(" and ")) + "</span>";
   }
 
   // An element named in a data flow ([number, label]): a link to it, or

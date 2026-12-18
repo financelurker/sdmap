@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The "Read by" list of a table says for each read how it reaches the
+  table: "direct", "via Product.availabilities.prices" (the joins), or
+  both, from the link attributes `via` and `named`.
 - What a callback that a framework provides writes, such as Envers'
   `REVINFO`, counts as an effect of the call that runs it; what it writes
   for some entities alone (`entities`) only where it runs for them.
