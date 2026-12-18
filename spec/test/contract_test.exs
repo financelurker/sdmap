@@ -395,6 +395,18 @@ defmodule SdmSpec.ContractTest do
       assert SdmSpec.validate(:map, callback) == :ok
     end
 
+    test "an intercepts link may name its stage" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))
+      at = ["links", Access.at(j), "attributes", "stage"]
+
+      for stage <- ~w(transport dispatch invocation handling) do
+        assert SdmSpec.validate(:map, put_in(map, at, stage)) == :ok
+      end
+
+      assert {:error, _} = SdmSpec.validate(:map, put_in(map, at, "routing"))
+    end
+
     test "a scope narrows an intercepts link to a container" do
       map = with_grpc_parts(example())
       j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))

@@ -31,13 +31,14 @@ defmodule SdmSpring.SecurityRulesTest do
   # without the attributes every one has.
   defp rules(c, n) do
     for l <- c.links, l.type == "intercepts", n[l.from] == @interceptor, into: %{} do
-      assert Map.take(l.attributes, ~w(phase mechanism side)) == %{
+      assert Map.take(l.attributes, ~w(phase mechanism side stage)) == %{
                "phase" => "before",
                "mechanism" => "pipeline",
-               "side" => "in"
+               "side" => "in",
+               "stage" => "transport"
              }
 
-      {n[l.to], Map.drop(l.attributes, ~w(phase mechanism side))}
+      {n[l.to], Map.drop(l.attributes, ~w(phase mechanism side stage))}
     end
   end
 

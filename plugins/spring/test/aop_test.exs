@@ -58,6 +58,7 @@ defmodule SdmSpring.AopTest do
              "phase" => "around",
              "mechanism" => "proxy",
              "binding" => "pattern",
+             "stage" => "invocation",
              "pattern" => "execution(* org.sdm.aop.service..*(..))",
              "order" => 1,
              "scope" => %{

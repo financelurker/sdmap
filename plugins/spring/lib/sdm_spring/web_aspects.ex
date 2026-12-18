@@ -270,6 +270,7 @@ defmodule SdmSpring.WebAspects do
         {pattern, heuristic} <- servlet_match(mapping, s),
         do:
           link(method, s.operation, "around", mapping.binding,
+            stage: "transport",
             pattern: pattern,
             order: order,
             heuristic: heuristic or skips?
@@ -479,6 +480,7 @@ defmodule SdmSpring.WebAspects do
           {pattern, binding, heuristic} <- interceptor_match(r, s),
           do:
             link(from, s.operation, phase, binding,
+              stage: "dispatch",
               pattern: pattern,
               order: r.order,
               heuristic: heuristic
@@ -601,6 +603,7 @@ defmodule SdmSpring.WebAspects do
           {from, phase, settings, heuristic} <- advice_methods(java, class),
           do:
             link(from, target, phase, binding,
+              stage: "handling",
               pattern: pattern,
               order: class_order(java, class),
               heuristic: heuristic,
@@ -612,7 +615,11 @@ defmodule SdmSpring.WebAspects do
           m <- Java.methods(java, controller),
           settings = exception_handler(java, m),
           settings != nil,
-          do: link(m, controller, "after_throwing", "annotation", settings: settings)
+          do:
+            link(m, controller, "after_throwing", "annotation",
+              stage: "handling",
+              settings: settings
+            )
 
     advised ++ local
   end
@@ -733,7 +740,11 @@ defmodule SdmSpring.WebAspects do
               Java.method_name(m) == "filter",
               has_code?(m),
               s <- ctx.served,
-              do: link(m, s.operation, "around", "global", order: class_order(java, class))
+              do:
+                link(m, s.operation, "around", "global",
+                  stage: "transport",
+                  order: class_order(java, class)
+                )
 
         {links, []}
 
@@ -761,6 +772,7 @@ defmodule SdmSpring.WebAspects do
       mechanism: "pipeline",
       binding: binding,
       side: if(contract?, do: "in"),
+      stage: opts[:stage],
       pattern: opts[:pattern],
       order: opts[:order],
       heuristic: opts[:heuristic],

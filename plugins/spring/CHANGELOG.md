@@ -75,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `intercepts` links carry the `stage` where they run: `transport` for
+  servlet filters, WebFlux filters, Spring Security's URL rules and gRPC
+  interceptors, `dispatch` for handler interceptors, `invocation` for
+  declarative behaviour and Spring AOP, `handling` for controller advice.
 - A link of declarative cross-cutting behaviour (such as `@Transactional`)
   to a class carries `scope.methods` with the methods its proxy reaches,
   so that readers no longer count constructors and `private`, `static`,

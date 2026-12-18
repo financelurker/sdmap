@@ -288,10 +288,12 @@ defmodule SdmGrpcJava.AnalyzerTest do
     c = analyze(input())
     by_id = Map.new(app_elements() ++ c.elements, &{&1.id, &1})
 
+    # Every gRPC interceptor runs at the transport stage.
     intercepts =
-      for l <- c.links,
-          l.type == "intercepts",
-          do: {by_id[l.from].name, by_id[l.to].key, l.attributes}
+      for l <- c.links, l.type == "intercepts" do
+        assert l.attributes["stage"] == "transport"
+        {by_id[l.from].name, by_id[l.to].key, Map.delete(l.attributes, "stage")}
+      end
 
     assert Enum.sort(intercepts) == [
              {"AuditInterceptor", "grpc org.sdm.grpc.app.GreeterService",

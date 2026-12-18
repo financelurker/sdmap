@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Run order and shared reading of cross-cutting behaviour in
+  `SdmSdk.Aspect.Index`: `resolve/2` answers the backward question
+  through an `access` (element, `intercepts` links to an id, what
+  represents an id) for readers that do not hold the whole map, exactly
+  as `interceptors/2` does; `stage/1`, `outside_in/1` (by stage, then
+  `order`, then the code's id) and `passes?/3` (a call within one class
+  does not pass a proxy). The option `stage` of
+  `SdmSdk.Aspect.intercepts/3`.
 - `SdmSdk.Dialect`, the behaviour of dialects: hooks that run inside the
   analyzer of their base language (such as Thymeleaf or htmx inside
   `html`, later React or Vue inside `js`). A dialect gets the whole parsed
@@ -49,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmSdk.Aspect.Index.interceptors/2` gives links from the outside in
+  (`outside_in/1`) instead of by `SdmSdk.Link.sort_key/1`.
+- `SdmSdk.Grpc.intercepts/5` links carry `stage: transport`.
 - `SdmSdk.Inference` documents the kind `match` (two elements).
 
 ### Removed

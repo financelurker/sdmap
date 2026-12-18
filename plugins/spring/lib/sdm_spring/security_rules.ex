@@ -617,6 +617,7 @@ defmodule SdmSpring.SecurityRules do
        mechanism: "pipeline",
        binding: if(written, do: "pattern", else: "global"),
        side: "in",
+       stage: "transport",
        pattern: written,
        order: chain.order,
        heuristic: heuristic,

@@ -30,15 +30,38 @@ defmodule SdmSpring.WebAspectsTest do
   end
 
   # The intercepts links from a method, by the label of their target,
-  # without the attribute `mechanism` (always `pipeline`).
+  # without the attributes `mechanism` (always `pipeline`) and `stage`
+  # (tested on its own).
   defp from(c, n, method) do
     for l <- c.links, l.type == "intercepts", n[l.from] == method, into: %{} do
       assert l.attributes["mechanism"] == "pipeline"
-      {n[l.to], Map.delete(l.attributes, "mechanism")}
+      {n[l.to], Map.drop(l.attributes, ~w(mechanism stage))}
     end
   end
 
+  # The stages of the intercepts links from methods of a class.
+  defp stages(c, n, class) do
+    for l <- c.links,
+        l.type == "intercepts",
+        String.starts_with?(n[l.from] || "", class <> "#"),
+        uniq: true,
+        do: l.attributes["stage"]
+  end
+
   defp each(endpoints, attributes), do: Map.new(endpoints, &{&1, attributes})
+
+  test "filters run at the transport stage, interceptors at dispatch, advice at handling" do
+    {c, n} = analyze()
+
+    for {stage, package, classes} <- [
+          {"transport", "filters.", ~w(ApiKeyFilter AuditFilter RequestLogFilter)},
+          {"dispatch", "interceptors.", ~w(AdminInterceptor TimingInterceptor)},
+          {"handling", "advice.", ~w(ApiErrors Envelope GlobalErrors)}
+        ],
+        class <- classes do
+      assert stages(c, n, @w <> package <> class) == [stage], class
+    end
+  end
 
   test "a filter bean without registration runs round every endpoint" do
     {c, n} = analyze()

@@ -39,3 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the technology `grpc`, building on the enrichments of `grpc_java`. The
   namespaces come from `spring.application.name` and
   `grpc.client.<name>.address`, per profile.
+
+### Changed
+
+- Interceptor `intercepts` links carry `stage: transport`.

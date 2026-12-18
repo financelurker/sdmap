@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that such a component represents (such as the Spring beans in a
   package, `{"represented_by": {"framework": "spring"}}`). Readers apply
   it when they follow a chain. Schema and rules check it.
+- The attribute `stage` of an `intercepts` link (`transport`,
+  `dispatch`, `invocation`, `handling`): where in the course of a request
+  or call the interceptor runs, so that readers nest interceptors from
+  the outside in by stage, then by `order`. Without it, `pipeline` is at
+  `dispatch` and every other mechanism at `invocation`.
 - `scope.methods` of an `intercepts` link to an `artifact`, `library`,
   `package` or `class`: which methods within it the link stands for, by
   their `access` (`access_none`, `access_any`) and whether constructors

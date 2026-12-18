@@ -37,7 +37,12 @@ defmodule SdmSpring.AspectsTest do
   }
 
   defp proxy(settings, extra \\ %{}) do
-    %{"phase" => "around", "mechanism" => "proxy", "binding" => "annotation"}
+    %{
+      "phase" => "around",
+      "mechanism" => "proxy",
+      "binding" => "annotation",
+      "stage" => "invocation"
+    }
     |> Map.merge(extra)
     |> then(&if(settings == %{}, do: &1, else: Map.put(&1, "transaction", settings)))
   end
@@ -211,7 +216,7 @@ defmodule SdmSpring.AspectsTest do
   defp at(attributes, extra \\ %{}),
     do:
       Map.merge(
-        %{"binding" => "annotation", "mechanism" => "proxy"},
+        %{"binding" => "annotation", "mechanism" => "proxy", "stage" => "invocation"},
         Map.merge(attributes, extra)
       )
 
