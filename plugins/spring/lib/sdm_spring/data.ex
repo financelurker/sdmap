@@ -86,7 +86,7 @@ defmodule SdmSpring.Data do
   alias SdmJavaArchive.{Addresses, ClassFile}
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.Contract
-  alias SdmSpring.{CodeValues, Daos, EntityManager, Java, RepositoryBase}
+  alias SdmSpring.{CodeValues, Daos, EntityManager, Java, Lifecycle, RepositoryBase}
 
   @query "org.springframework.data.jpa.repository.Query"
   @modifying "org.springframework.data.jpa.repository.Modifying"
@@ -166,6 +166,7 @@ defmodule SdmSpring.Data do
     projection_ctx = projection_context(entity_java, class_by_id, links)
     values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
     bases = RepositoryBase.bases(java, read)
+    lifecycles = Lifecycle.entities(entity_keys(class_by_id, links), class_by_id)
 
     results =
       for {home, ns} <- SdmSql.homes(java.artifact, elements) do
@@ -185,7 +186,8 @@ defmodule SdmSpring.Data do
           collections: collection_tables(class_by_id, links, table_ids),
           values: values,
           bases: bases,
-          named: named
+          named: named,
+          lifecycles: lifecycles
         }
 
         analyze_home(ctx, classes, read)
@@ -323,6 +325,17 @@ defmodule SdmSpring.Data do
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {name, ids} -> {name, ids |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # The class names of the entities: the classes that map to a table.
+  defp entity_keys(class_by_id, links) do
+    for l <- links,
+        l.type == "maps",
+        l.attributes["collection"] != true,
+        class = class_by_id[l.from],
+        class != nil,
+        uniq: true,
+        do: class.key
   end
 
   # The join and collection tables of the entities' collection fields, by
@@ -635,7 +648,7 @@ defmodule SdmSpring.Data do
     attrs = a |> Map.delete("via") |> Map.delete("heuristic")
     attrs = if heuristic?, do: Map.put(attrs, "heuristic", true), else: attrs
     attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
-    {type, method, table, attrs}
+    {type, method, table, Lifecycle.merge(attrs, b["lifecycle"])}
   end
 
   defp merge_attrs(first, _other), do: first
@@ -651,7 +664,10 @@ defmodule SdmSpring.Data do
         []
 
       type ->
-        for(table <- repo.tables, do: {type, method, table, %{}}) ++
+        events = Lifecycle.method_events(method, ctx.entities, ctx.java.classes)
+        attrs = Lifecycle.put(%{}, ctx.lifecycles, repo.entity, events)
+
+        for(table <- repo.tables, do: {type, method, table, attrs}) ++
           property_reads(ctx, repo, method, name)
     end
   end
@@ -749,9 +765,12 @@ defmodule SdmSpring.Data do
     cond do
       based != nil -> for type <- based, do: {type, %{"heuristic" => true}}
       MapSet.member?(repo.fragments, name) -> []
-      true -> for type <- List.wrap(kind(name)), do: {type, %{}}
+      true -> for type <- List.wrap(kind(name)), do: {type, lifecycle(ctx, repo, name)}
     end
   end
+
+  defp lifecycle(ctx, repo, name),
+    do: Lifecycle.put(%{}, ctx.lifecycles, repo.entity, Lifecycle.repository_events(name))
 
   defp jdbc_calls(m, element) do
     targets = for n <- ~w(withSchemaName withFunctionName withProcedureName), do: {@jdbc_call, n}
@@ -861,7 +880,7 @@ defmodule SdmSpring.Data do
   defp jpa_access(true, ctx, m, element) do
     m
     |> EntityManager.uses()
-    |> Enum.flat_map(fn {use, _call} -> jpa_use(ctx, element, use) end)
+    |> Enum.flat_map(fn {use, call} -> jpa_use(ctx, element, use, call) end)
     |> Enum.uniq()
   end
 
@@ -904,14 +923,23 @@ defmodule SdmSpring.Data do
   defp jpa_use(_ctx, element, {:procedure, name}),
     do: [{:requests, element, routine_address(name), "procedure"}]
 
-  defp jpa_use(ctx, element, {:entity, type, classes, heuristic?}) do
+  # An entity of a call goes through the life of its objects, as
+  # `SdmSpring.Lifecycle` says.
+  defp jpa_use(ctx, element, {:entity, type, classes, heuristic?}, {owner, name, _}) do
     attrs = if heuristic?, do: %{"heuristic" => true}, else: %{}
 
-    case Enum.find_value(classes, &ctx.entities[&1]) do
-      nil -> [{:unresolved, element, type}]
-      tables -> for table <- tables, do: {type, element, table, attrs}
+    case Enum.find(classes, &ctx.entities[&1]) do
+      nil ->
+        [{:unresolved, element, type}]
+
+      class ->
+        events = Lifecycle.call_events(owner, name)
+        attrs = Lifecycle.put(attrs, ctx.lifecycles, class, events)
+        for table <- ctx.entities[class], do: {type, element, table, attrs}
     end
   end
+
+  defp jpa_use(ctx, element, use, _call), do: jpa_use(ctx, element, use)
 
   # The artifact's code with the classes of the whole map as types, by
   # name (the artifact's own first, else the first by id): entities and

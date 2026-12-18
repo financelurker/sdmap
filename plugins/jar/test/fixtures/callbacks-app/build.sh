@@ -5,7 +5,8 @@
 # Builds callbacks-app.jar, a small JAR in the Spring Boot layout with JPA
 # entities whose lifecycle callbacks, entity listeners, Spring Data
 # auditing and Envers auditing run when they are stored, changed, removed
-# or loaded. The Jakarta Persistence, Spring Data and Envers classes in
+# or loaded, and a repository and a service that store, find, remove and
+# close orders. The Jakarta Persistence, Spring and Envers classes in
 # stubs/ are placeholders with the real names; they are compiled but not
 # packaged.
 #
@@ -46,7 +47,7 @@ cat > "$WORK/app.mf" <<MF
 Manifest-Version: 1.0
 Created-By: SDM test fixture
 Main-Class: org.springframework.boot.loader.launch.JarLauncher
-Start-Class: org.sdm.cb.Order
+Start-Class: org.sdm.cb.App
 Spring-Boot-Classes: BOOT-INF/classes/
 Spring-Boot-Lib: BOOT-INF/lib/
 

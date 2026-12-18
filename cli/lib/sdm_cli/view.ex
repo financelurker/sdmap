@@ -18,7 +18,9 @@ defmodule SdmCli.View do
        element it represents (its class) and that element's members.
     2. Of the code, only what other code may use: a type or member that
        has `access` attributes is shown only if it is `public` or
-       `protected`, is neither `synthetic` nor a `bridge` method, and its
+       `protected` (or a method that runs as cross-cutting behaviour, the
+       `from` of an `intercepts` link, such as a package-private JPA
+       callback), is neither `synthetic` nor a `bridge` method, and its
        type is shown. Lambdas are private synthetic methods and drop out
        with that. Elements without `access` (artifacts, packages,
        contracts, tables) are shown if their parent is.
@@ -70,7 +72,9 @@ defmodule SdmCli.View do
   def project_with_shadows(elements, links, view) do
     {elements, links, shadows} = SdmUml.View.project_with_shadows(elements, links, view)
     by_id = Map.new(elements, &{&1.id, &1})
-    {shown, _memo} = Enum.reduce(elements, {MapSet.new(), %{}}, &mark(&1, by_id, &2))
+    runs = for %Link{type: "intercepts", from: from} <- links, into: MapSet.new(), do: from
+    usable? = &usable?(&1, runs)
+    {shown, _memo} = Enum.reduce(elements, {MapSet.new(), %{}}, &mark(&1, by_id, usable?, &2))
 
     kept? = &MapSet.member?(shown, &1)
     synthetic = for e <- elements, not kept?.(e.id), synthetic?(e), into: MapSet.new(), do: e.id
@@ -116,29 +120,31 @@ defmodule SdmCli.View do
 
   defp synthetic?(_element), do: false
 
-  defp mark(e, by_id, {shown, memo}) do
-    {yes, memo} = shown?(e, by_id, memo)
+  defp mark(e, by_id, usable?, {shown, memo}) do
+    {yes, memo} = shown?(e, by_id, usable?, memo)
     {if(yes, do: MapSet.put(shown, e.id), else: shown), memo}
   end
 
   # Whether an element is shown: it is usable itself and so is its parent.
   # A parent outside the projection (a container left out) does not hide it.
-  defp shown?(nil, _by_id, memo), do: {true, memo}
+  defp shown?(nil, _by_id, _usable?, memo), do: {true, memo}
 
-  defp shown?(e, by_id, memo) do
+  defp shown?(e, by_id, usable?, memo) do
     case Map.fetch(memo, e.id) do
       {:ok, yes} ->
         {yes, memo}
 
       :error ->
-        {parent, memo} = shown?(e.parent && by_id[e.parent], by_id, memo)
-        yes = parent and usable?(e)
+        {parent, memo} = shown?(e.parent && by_id[e.parent], by_id, usable?, memo)
+        yes = parent and usable?.(e)
         {yes, Map.put(memo, e.id, yes)}
     end
   end
 
-  defp usable?(%Element{attributes: %{"access" => access}}) when is_list(access),
-    do: Enum.any?(access, &(&1 in @shown)) and not Enum.any?(access, &(&1 in @hidden))
+  defp usable?(%Element{id: id, attributes: %{"access" => access}}, runs) when is_list(access),
+    do:
+      (Enum.any?(access, &(&1 in @shown)) or MapSet.member?(runs, id)) and
+        not Enum.any?(access, &(&1 in @hidden))
 
-  defp usable?(_element), do: true
+  defp usable?(_element, _runs), do: true
 end

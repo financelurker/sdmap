@@ -288,7 +288,7 @@ defmodule SdmCore.Query.Scan do
 
           owner ->
             access = %{
-              next: &Aspects.around(next(&1, graph), &1, aspect_access(graph)),
+              next: &steps(&1, graph),
               element: &graph.by_id[&1],
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
@@ -340,6 +340,8 @@ defmodule SdmCore.Query.Scan do
         |> Enum.group_by(& &1.to, & &1.from),
       contracts: contracts,
       intercepts: present |> Enum.filter(&(&1.type == "intercepts")) |> Enum.group_by(& &1.to),
+      mapped_by:
+        present |> Enum.filter(&(&1.type == "maps")) |> Enum.group_by(& &1.to, & &1.from),
       represented_by:
         present
         |> Enum.filter(&(&1.type == "represents"))
@@ -352,12 +354,24 @@ defmodule SdmCore.Query.Scan do
     }
   end
 
+  # The steps from an element with the code that intercepts them (rule 7)
+  # and the callbacks of their data (rule 8).
+  defp steps(element, graph) do
+    access = aspect_access(graph)
+
+    element
+    |> next(graph)
+    |> Aspects.around(element, access)
+    |> Aspects.lifecycle(access)
+  end
+
   # How `SdmSdk.Aspect.Index.resolve/2` reads the graph.
   defp aspect_access(graph) do
     %{
       element: &graph.by_id[&1],
       intercepts_to: &Map.get(graph.intercepts, &1, []),
-      represented_by: &Map.get(graph.represented_by, &1, [])
+      represented_by: &Map.get(graph.represented_by, &1, []),
+      mapped_by: &Map.get(graph.mapped_by, &1, [])
     }
   end
 
@@ -382,8 +396,8 @@ defmodule SdmCore.Query.Scan do
   defp expand(_element, depth, max, _graph, expanded) when depth > max, do: {[], expanded}
 
   defp expand(element, depth, max, graph, expanded) do
-    next(element, graph)
-    |> Aspects.around(element, aspect_access(graph))
+    element
+    |> steps(graph)
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
       ends =
         SdmSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(graph))

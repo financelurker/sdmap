@@ -317,7 +317,7 @@ defmodule SdmCore.Query do
 
           owner ->
             access = %{
-              next: &Aspects.around(next(&1, index), &1, Index.aspect_access(index)),
+              next: &steps(&1, index),
               element: &Index.element(index, &1),
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
@@ -347,8 +347,8 @@ defmodule SdmCore.Query do
   defp expand(_element, depth, max, _index, expanded) when depth > max, do: {[], expanded}
 
   defp expand(element, depth, max, index, expanded) do
-    next(element, index)
-    |> Aspects.around(element, Index.aspect_access(index))
+    element
+    |> steps(index)
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
       ends =
         SdmSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(index))
@@ -379,6 +379,17 @@ defmodule SdmCore.Query do
   # by dispatch: for code, its calls (each followed by the methods it may be
   # dispatched to) and the contracts it uses; for a contract, the code that
   # offers a contract of the same id.
+  # The steps from an element with the code that intercepts them (rule 7)
+  # and the callbacks of their data (rule 8).
+  defp steps(element, index) do
+    access = Index.aspect_access(index)
+
+    element
+    |> next(index)
+    |> Aspects.around(element, access)
+    |> Aspects.lifecycle(access)
+  end
+
   defp next(element, index) do
     if SdmSpec.Contract.concept(element.type) == nil do
       for l <- Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id),
@@ -665,8 +676,11 @@ defmodule SdmCore.Query do
       element: &Index.element(index, &1),
       outgoing: fn method ->
         for {l, t, _} = step <-
-              Aspects.around(next(method, index), method, aspects) ++
-                for({l, t} <- reads(method, index), do: {l, t, false}),
+              Aspects.lifecycle(
+                Aspects.around(next(method, index), method, aspects) ++
+                  for({l, t} <- reads(method, index), do: {l, t, false}),
+                aspects
+              ),
             l.type in ["calls", "intercepts"] or l.type in @effect_links,
             t != nil,
             do: step

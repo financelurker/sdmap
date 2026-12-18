@@ -76,6 +76,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With `mechanism: callback`, `event` is one name or a sorted list of
   names, for code that runs at several events of the same place, such as
   a JPA listener method marked `@PrePersist` and `@PreUpdate`.
+- The attribute `lifecycle` of `reads` and `writes` links: the entities
+  whose objects an access goes through, with the events it sets off
+  (`persist`, `update`, `remove`, `load`), so that readers run their
+  callbacks there (chain rule 8). An access without it sets off none.
 - `SdmSpec.Pattern.covers?/3`: whether an HTTP pattern, such as a
   filter's URL pattern, covers every path of an address, so that an
   analyzer can tell an `intercepts` link that surely holds from one that

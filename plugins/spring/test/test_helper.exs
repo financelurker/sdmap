@@ -130,6 +130,26 @@ defmodule SdmSpring.TestHelper do
   @doc "What the jar analyzer finds in the Spring AOP app."
   def aop_app_elements, do: golden_elements(@aop_golden)
 
+  @callbacks_app Path.expand("../../jar/test/fixtures/callbacks-app/callbacks-app.jar", __DIR__)
+  @callbacks_golden Path.expand("../../jar/test/golden/callbacks-app.jsonl", __DIR__)
+  @callbacks_jpa_golden Path.expand("../../jpa/test/golden/callbacks-app.jsonl", __DIR__)
+
+  @doc """
+  The callbacks app as the `jar` and `jpa` analyzers leave it: entities
+  with callbacks and listeners, a repository and a service that stores,
+  finds, removes and closes orders.
+  """
+  def callbacks_app do
+    elements =
+      enriched(
+        golden_elements(@callbacks_golden) ++ golden_elements(@callbacks_jpa_golden),
+        @callbacks_jpa_golden
+      )
+
+    links = golden_links(@callbacks_golden) ++ golden_links(@callbacks_jpa_golden)
+    %{input(File.read!(@callbacks_app), elements) | links: links}
+  end
+
   @contracts ~w(operation channel dataset trigger)
 
   @doc "How tests name an element: a contract by its name, any other element by its key."

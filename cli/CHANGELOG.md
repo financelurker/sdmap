@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keys get their texts. A test builds the pet clinic fixture
   `petclinic-thymeleaf-app` end to end.
 
+- `sdm query chain` and `impact` pass the JPA callbacks of a save, remove
+  or find (see `sdm_core`). The views show methods that run as
+  cross-cutting behaviour, such as package-private callbacks, as well.
+
 - The output `mermaid` documents user interfaces: their flow, screens and
   interactions (see `sdm_mermaid`). A test builds the pet clinic fixture
   `petclinic-app` (plain HTML pages) end to end.
