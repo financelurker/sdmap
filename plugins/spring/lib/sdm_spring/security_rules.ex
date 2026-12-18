@@ -34,8 +34,12 @@ defmodule SdmSpring.SecurityRules do
   the endpoint (`SdmSpec.Pattern.covers?/3`) decides; one that only meets
   it (such as `/admin/**` for `/{page}`) may decide, so the search goes
   on. An endpoint gets one link: to the first rule that decides, or else
-  to the first that may; the link is heuristic if an earlier rule, an
-  ignored path or the chain itself may also apply, if chains have no
+  to the first that may. The other rules that may apply instead, and
+  ignored paths that meet the endpoint (`access: ignored`), are listed in
+  Spring's order in the setting `candidates`, each with its `access`,
+  `roles` or `authorities`, `pattern` (for a rule of every request, its
+  chain's), `method` and `chain`. The link is heuristic if it has
+  candidates, if its chain may not take the request, if chains have no
   distinct `@Order`, or if an earlier rule's matcher is computed (the
   warning `unresolved_pattern`).
 
@@ -45,7 +49,8 @@ defmodule SdmSpring.SecurityRules do
   `has_ip_address`, or `custom` for `access(…)` and negated rules),
   `roles` or `authorities`, `rule` (the expression of `access(…)` or
   `hasIpAddress(…)`), `method` (the HTTP method the rule is limited to),
-  `chain` (the `@Bean` method, if there are several chains) and
+  `chain` (the `@Bean` method, if there are several chains),
+  `candidates` (see above) and
   `default: true` for the chain that Spring Boot sets up when the
   application defines none (every request `authenticated`).
   """
@@ -468,11 +473,16 @@ defmodule SdmSpring.SecurityRules do
         []
 
       ignored_fit ->
-        {chosen, earlier?} = choose(steps(chains, address))
+        {chosen, earlier, uncertain?} = choose(steps(chains, address))
+        ignored = if ignored_fit == :meets, do: [ignored_candidate(ignored, address)], else: []
 
         case chosen do
-          nil -> []
-          step -> [link(s, step, earlier? or ignored_fit == :meets)]
+          nil ->
+            []
+
+          step ->
+            candidates = ignored ++ Enum.map(earlier, &candidate(&1, address))
+            [link(s, step, uncertain? or candidates != [], candidates)]
         end
     end
   end
@@ -535,18 +545,44 @@ defmodule SdmSpring.SecurityRules do
   end
 
   # The first rule that decides, else the first that meets the address;
-  # with whether another rule may apply before it.
-  defp choose([]), do: {nil, false}
+  # with the other rules that may apply instead, and whether it is
+  # uncertain itself.
+  defp choose([]), do: {nil, [], false}
 
   defp choose(steps) do
     case Enum.find_index(steps, &elem(&1, 3)) do
       nil ->
-        {hd(steps), true}
+        [first | rest] = steps
+        {first, rest, true}
 
       i ->
-        {_, _, _, _, uncertain?} = step = Enum.at(steps, i)
-        {step, i > 0 or uncertain?}
+        {earlier, [step | _]} = Enum.split(steps, i)
+        {step, earlier, elem(step, 4)}
     end
+  end
+
+  # A rule that may apply instead of the chosen one, for the setting
+  # `candidates`.
+  # A rule for every request names the pattern of its chain.
+  defp candidate({chain, rule, written, _decides?, _uncertain?}, address) do
+    pattern =
+      case {written, chain.matcher} do
+        {nil, {:patterns, _} = m} -> elem(rule_fit(m, address), 1)
+        _ -> written
+      end
+
+    rule.settings
+    |> Map.merge(%{
+      "pattern" => pattern,
+      "method" => rule_method(rule.matcher, written),
+      "chain" => chain.name
+    })
+    |> compact()
+  end
+
+  defp ignored_candidate(ignored, address) do
+    {_, written} = rule_fit({:patterns, ignored}, address)
+    %{"access" => "ignored", "pattern" => written}
   end
 
   defp fits(patterns, address) when is_list(patterns), do: fits({:patterns, patterns}, address)
@@ -562,7 +598,7 @@ defmodule SdmSpring.SecurityRules do
 
   defp operation_method(operation), do: get_in(operation.attributes, ["http", "method"]) || "ANY"
 
-  defp link(s, {chain, rule, written, _decides?, _uncertain?}, heuristic) do
+  defp link(s, {chain, rule, written, _decides?, _uncertain?}, heuristic, candidates) do
     method = rule_method(rule.matcher, written)
 
     settings =
@@ -570,6 +606,10 @@ defmodule SdmSpring.SecurityRules do
       |> Map.merge(%{"method" => method, "chain" => chain.name})
       |> Map.put("default", chain.default? || nil)
       |> compact()
+
+    # In Spring's order: not sorted.
+    settings =
+      if candidates == [], do: settings, else: Map.put(settings, "candidates", candidates)
 
     {"security", s.operation.id,
      [

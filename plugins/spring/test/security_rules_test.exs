@@ -112,21 +112,59 @@ defmodule SdmSpring.SecurityRulesTest do
              [@config]
   end
 
-  test "an endpoint that earlier patterns only meet gets the rule that decides, as a heuristic" do
+  test "an endpoint that earlier patterns only meet gets the rule that decides, with candidates" do
     {c, n} = analyze6()
 
-    # /api/** of the first chain and /public/** may meet /{page}.
+    # The API chain, /public/** and /admin/** may each take a /{page}
+    # before anyRequest does: candidates in Spring's order.
     assert rules(c, n)["GET /{page}"] == %{
              "binding" => "global",
              "order" => 2,
              "heuristic" => true,
-             "security" => %{"access" => "authenticated", "chain" => "web"}
+             "security" => %{
+               "access" => "authenticated",
+               "chain" => "web",
+               "candidates" => [
+                 %{
+                   "access" => "has_any_role",
+                   "roles" => ["ADMIN", "USER"],
+                   "pattern" => "/api/**",
+                   "chain" => "api"
+                 },
+                 %{
+                   "access" => "permit_all",
+                   "method" => "GET",
+                   "pattern" => "/public/**",
+                   "chain" => "web"
+                 },
+                 %{
+                   "access" => "has_role",
+                   "roles" => ["ADMIN"],
+                   "pattern" => "/admin/**",
+                   "chain" => "web"
+                 }
+               ]
+             }
            }
   end
 
-  test "ignored paths have no rule" do
+  test "ignored paths have no rule; paths they only meet name them as a candidate" do
     {c, n} = analyze6()
-    refute Map.has_key?(rules(c, n), "GET /public/assets/{name}")
+    rules = rules(c, n)
+    refute Map.has_key?(rules, "GET /public/assets/{name}")
+
+    assert rules["GET /public/{section}/{file}"] == %{
+             "binding" => "pattern",
+             "pattern" => "/public/**",
+             "order" => 2,
+             "heuristic" => true,
+             "security" => %{
+               "access" => "permit_all",
+               "method" => "GET",
+               "chain" => "web",
+               "candidates" => [%{"access" => "ignored", "pattern" => "/public/assets/**"}]
+             }
+           }
   end
 
   test "the URL rules share the interceptor of method security" do
@@ -175,7 +213,7 @@ defmodule SdmSpring.SecurityRulesTest do
     {c, n} = analyze6(elements)
     rules = rules(c, n)
 
-    assert map_size(rules) == 9
+    assert map_size(rules) == 10
 
     assert Enum.uniq(Map.values(rules)) == [
              %{

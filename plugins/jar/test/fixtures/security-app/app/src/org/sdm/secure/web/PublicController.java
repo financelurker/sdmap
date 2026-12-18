@@ -21,6 +21,12 @@ public class PublicController {
     public void feedback() {
     }
 
+    /** Any section, the ignored assets included. */
+    @GetMapping("/{section}/{file}")
+    public String file(String section, String file) {
+        return file;
+    }
+
     @GetMapping("/assets/{name}")
     public String asset(String name) {
         return name;

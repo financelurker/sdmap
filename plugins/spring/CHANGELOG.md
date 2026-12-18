@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `aspect spring security` to each HTTP endpoint, with the rule that
   guards it (`access`, `roles`, `authorities`, `rule`, `method`, `chain`)
   as Spring picks it: the first filter chain by `@Order` and its first
-  matching rule. Read from `SecurityFilterChain` beans (lambda DSL and
+  matching rule; rules that may apply instead are listed in
+  `candidates`. Read from `SecurityFilterChain` beans (lambda DSL and
   chained calls), `WebSecurityConfigurerAdapter` (Spring Security 5) and
   `SecurityWebFilterChain` beans in reactive applications; paths of
   `web.ignoring()` get no link, and Spring Boot's default chain guards
