@@ -55,6 +55,13 @@ place. A call back into a method that is already being followed is marked as
 recursion. At most 500 messages per diagram; a note says when more were
 left out.
 
+Cross-cutting behaviour (`intercepts` links, such as servlet filters,
+handler interceptors, transactions and aspects) frames the calls it
+intercepts: a `rect` with a note that names it, nested from the outside in
+by stage, then order. Advice code is a message inside its frame, before the
+call or after it, depending on its phase; a call within one class passes no
+proxy, and a call that a framework runs asynchronously is an open arrow.
+
 ## Options
 
 | Option | Meaning |

@@ -1,0 +1,211 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.SequenceAspectsTest do
+  use ExUnit.Case, async: true
+
+  import SdmUml.TestHelper
+
+  alias SdmSdk.{Aspect, Link}
+  alias SdmUml.Sequence
+
+  # POST /orders reaches Controller.handle, which calls Service.place.
+  # place calls check in its own class and Mailer.send. A servlet filter
+  # and a handler interceptor (preHandle, afterCompletion) intercept the
+  # operation; transactions intercept the class Service; Audit.audit,
+  # which calls Log.write, runs after place returns; send runs
+  # asynchronously.
+  defp shop do
+    artifact = element("artifact", "app.jar", name: "app")
+    pkg = element("package", "p", parent: artifact.id)
+    class = fn name -> element("class", "p." <> name, name: name, parent: pkg.id) end
+
+    [controller, service, mailer, filter, interceptor, audit, log] =
+      Enum.map(~w(Controller Service Mailer Filter Interceptor Audit Log), class)
+
+    m = fn class, name ->
+      element("method", "#{class.key}##{name}()", name: "#{name}()", parent: class.id)
+    end
+
+    handle = m.(controller, "handle")
+    place = m.(service, "place")
+    check = m.(service, "check")
+    send = m.(mailer, "send")
+    do_filter = m.(filter, "doFilter")
+    pre = m.(interceptor, "preHandle")
+    done = m.(interceptor, "afterCompletion")
+    audit_m = m.(audit, "audit")
+    write = m.(log, "write")
+
+    endpoint =
+      element("operation", "http - POST /orders", name: "POST /orders", parent: artifact.id)
+
+    framework =
+      Aspect.framework_interceptors(
+        artifact,
+        [
+          %{
+            framework: "spring",
+            concern: "transaction",
+            name: "Transactions",
+            mechanism: "proxy"
+          },
+          %{framework: "spring", concern: "async", name: "Async", mechanism: "proxy"}
+        ],
+        %{}
+      )
+
+    pipeline = fn from, phase, stage, order ->
+      Aspect.intercepts(from.id, endpoint.id,
+        side: "in",
+        phase: phase,
+        mechanism: "pipeline",
+        binding: "global",
+        stage: stage,
+        order: order
+      )
+    end
+
+    links = [
+      Link.new("exposes", handle.id, endpoint.id),
+      Link.new("calls", handle.id, place.id, %{"order" => 0}),
+      Link.new("calls", place.id, check.id, %{"order" => 0}),
+      Link.new("calls", place.id, send.id, %{"order" => 1}),
+      Link.new("calls", audit_m.id, write.id, %{"order" => 0}),
+      pipeline.(pre, "before", "dispatch", 1),
+      pipeline.(done, "after", "dispatch", 1),
+      pipeline.(do_filter, "around", "transport", 100),
+      Aspect.intercepts(Aspect.id(artifact, "spring", "transaction"), service.id,
+        phase: "around",
+        mechanism: "proxy",
+        binding: "annotation",
+        stage: "invocation"
+      ),
+      Aspect.intercepts(audit_m.id, place.id,
+        phase: "after_returning",
+        mechanism: "proxy",
+        binding: "pattern",
+        pattern: "execution(* p.Service.place(..))",
+        stage: "invocation",
+        order: 2
+      ),
+      Aspect.intercepts(Aspect.id(artifact, "spring", "async"), send.id,
+        phase: "around",
+        mechanism: "proxy",
+        binding: "annotation",
+        stage: "invocation"
+      )
+    ]
+
+    elements =
+      [artifact, pkg, controller, service, mailer, filter, interceptor, audit, log] ++
+        [handle, place, check, send, do_filter, pre, done, audit_m, write, endpoint | framework]
+
+    {elements, links}
+  end
+
+  defp diagram(elements, links, depth) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    [entry] = Sequence.entry_points(elements, links)
+
+    text =
+      Sequence.mermaid(
+        entry,
+        depth,
+        by_id,
+        Sequence.calls(links),
+        %{},
+        %{},
+        %{},
+        Sequence.aspects(elements, links)
+      )
+
+    {entry, by_id, text}
+  end
+
+  defp body(text) do
+    text
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.drop_while(&(not String.starts_with?(&1, "participant")))
+    |> Enum.reject(&String.starts_with?(&1, "participant"))
+  end
+
+  test "frames nest from the outside in, by stage, round calls and the whole diagram" do
+    {elements, links} = shop()
+    {_, _, text} = diagram(elements, links, 2)
+
+    assert text =~
+             "participant p0 as POST /orders\n  participant p1 as Controller\n" <>
+               "  participant p2 as Filter\n  participant p3 as Interceptor\n" <>
+               "  participant p4 as Service\n  participant p5 as Mailer\n" <>
+               "  participant p6 as Audit\n  participant p7 as Log\n"
+
+    # Transactions have no order, and the call of check within Service
+    # passes no proxy, so it has no frame. Transactions have no order, so
+    # they are inside the audit (order 2).
+    assert body(text) == [
+             "rect rgba(127, 127, 127, 0.12)",
+             "Note over p0,p1: Filter.doFilter around",
+             "p0->>p2: doFilter#40;#41;",
+             "rect rgba(127, 127, 127, 0.12)",
+             "Note over p0,p1: Interceptor preHandle before #183; afterCompletion after",
+             "p0->>p3: preHandle#40;#41;",
+             "p0->>p1: handle#40;#41;",
+             "rect rgba(127, 127, 127, 0.12)",
+             "Note over p1,p4: Audit.audit after_returning #183; " <>
+               "execution#40;#42; p.Service.place#40;..#41;#41;",
+             "rect rgba(127, 127, 127, 0.12)",
+             "Note over p1,p4: «transaction» around",
+             "p1->>p4: place#40;#41;",
+             "p4->>p4: check#40;#41;",
+             "rect rgba(127, 127, 127, 0.12)",
+             "Note over p4,p5: «async» around",
+             "p4-)p5: send#40;#41;",
+             "end",
+             "end",
+             "p1->>p6: audit#40;#41;",
+             "p6->>p7: write#40;#41;",
+             "end",
+             "p0->>p3: afterCompletion#40;#41;",
+             "end",
+             "end"
+           ]
+  end
+
+  test "a cut keeps the frames, the order of links does not matter" do
+    {elements, links} = shop()
+    {entry, by_id, text} = diagram(elements, links, 1)
+    {_, _, again} = diagram(Enum.reverse(elements), Enum.reverse(links), 1)
+    assert again == text
+
+    lines = body(text)
+    assert Enum.count(lines, &(&1 == "end")) == 4
+    assert "p1->>p4: place#40;#41;" in lines
+    refute Enum.any?(lines, &(&1 =~ "check" or &1 =~ "write"))
+
+    methods =
+      Sequence.methods(
+        entry,
+        1,
+        by_id,
+        Sequence.calls(links),
+        %{},
+        %{},
+        %{},
+        Sequence.aspects(elements, links)
+      )
+
+    assert Enum.map(methods, & &1.name) ==
+             ["handle()", "doFilter()", "preHandle()", "place()", "audit()", "afterCompletion()"]
+  end
+
+  test "without aspects there are no frames" do
+    {elements, links} = shop()
+    by_id = Map.new(elements, &{&1.id, &1})
+    [entry] = Sequence.entry_points(elements, links)
+    text = Sequence.mermaid(entry, 2, by_id, Sequence.calls(links))
+    refute text =~ "rect"
+    assert Sequence.aspects(elements, Enum.reject(links, &(&1.type == "intercepts"))) == nil
+  end
+end

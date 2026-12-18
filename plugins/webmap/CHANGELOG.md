@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The methods of one interceptor class that intercept the same place
+  alike (such as `preHandle` and `afterCompletion`) are one frame, named
+  after the class, with each method's phase.
 - In a table's data model, a click on a column, a field or a derived
   property highlights the members that stand for the same data: the
   column, the field that maps to it and the properties derived from it.
@@ -79,6 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Frames of cross-cutting behaviour are sorted from the outside in by
+  `stage`, then `order`, as `SdmSdk.Aspect.Index.outside_in/1` sorts them,
+  so a servlet filter is outside a handler interceptor.
 - Activity frames of cross-cutting behaviour follow `SdmSdk.Aspect.Index`:
   a link to a package or artifact with a `scope` frames only the methods
   of the classes in that scope.

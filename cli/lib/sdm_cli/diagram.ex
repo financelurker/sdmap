@@ -44,8 +44,8 @@ defmodule SdmCli.Diagram do
   Where the diagram gets its map from: the
   diagnostics of the analysis, whether the map is stale, the starts of an
   entry (`{:ok, starts}`, or an error message) and, for these starts and a
-  depth, `{by_id, calls, crossings, dispatches, builders}` as
-  `SdmUml.Sequence.mermaid/7` takes them, and for a view name (or `nil`) what the abstract diagram needs:
+  depth, `{by_id, calls, crossings, dispatches, builders, aspects}` as
+  `SdmUml.Sequence.mermaid/8` takes them, and for a view name (or `nil`) what the abstract diagram needs:
   `nil` for a view without abstractions, else the whole map (as for
   `SdmCore.Query.chain/4`) and the element that shows an element in the
   view; or why there is no map.
@@ -56,7 +56,8 @@ defmodule SdmCli.Diagram do
                  diagnostics: [SdmSdk.Diagnostic.t()],
                  stale: boolean(),
                  starts: (String.t() -> {:ok, [Sequence.entry()]} | {:error, String.t()}),
-                 graph: ([Sequence.entry()], pos_integer() -> {map(), map(), map(), map(), map()}),
+                 graph: ([Sequence.entry()], pos_integer() ->
+                           {map(), map(), map(), map(), map(), Sequence.interceptors() | nil}),
                  abstract: (String.t() | nil -> {:ok, abstract() | nil} | {:error, String.t()}),
                  structures: (-> structures())
                }}
@@ -189,7 +190,7 @@ defmodule SdmCli.Diagram do
            graph: fn _starts, _depth ->
              {Map.new(elements, &{&1.id, &1}), Sequence.calls(links),
               Sequence.crossings(elements, links), Sequence.dispatches(elements, links),
-              SdmUml.Prepare.builders(elements)}
+              SdmUml.Prepare.builders(elements), Sequence.aspects(elements, links)}
            end,
            abstract: &direct_abstract(config, elements, links, &1),
            structures: fn -> direct_structures(elements, links) end
@@ -435,8 +436,20 @@ defmodule SdmCli.Diagram do
   defp reachable(index, starts, depth) do
     budgets = Map.new(starts, &{&1.method.id, depth})
     queue = Enum.map(starts, & &1.method)
-    {links, _budgets} = walk(queue, index, budgets, [])
-    links = Enum.uniq(links)
+    access = Index.aspect_access(index)
+    {links, _budgets} = walk(queue, {index, access}, budgets, [])
+
+    # What intercepts the methods reached and the elements that start.
+    interceptors =
+      links
+      |> Enum.flat_map(&[&1.from, &1.to])
+      |> Enum.concat(Enum.flat_map(starts, &[&1.method.id, &1.element.id]))
+      |> Enum.uniq()
+      |> Map.new(&{&1, SdmSdk.Aspect.Index.resolve(access, &1)})
+      |> Map.reject(fn {_, l} -> l == [] end)
+
+    links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)))
+    aspects = if interceptors == %{}, do: nil, else: &Map.get(interceptors, &1, [])
 
     ends =
       links |> Enum.flat_map(&[&1.from, &1.to]) |> Enum.concat(Enum.map(starts, & &1.method.id))
@@ -463,13 +476,16 @@ defmodule SdmCli.Diagram do
     links = Enum.sort_by(links, &{&1.from, &1.type, &1.to})
 
     {Map.new(elements, &{&1.id, &1}), Sequence.calls(links), Sequence.crossings(elements, links),
-     Sequence.dispatches(elements, links), SdmUml.Prepare.builders(data_types)}
+     Sequence.dispatches(elements, links), SdmUml.Prepare.builders(data_types), aspects}
   end
 
   defp walk([], _index, budgets, acc), do: {acc, budgets}
 
-  defp walk([method | queue], index, budgets, acc) do
+  defp walk([method | queue], {index, access} = read, budgets, acc) do
     budget = Map.fetch!(budgets, method.id)
+
+    advice = advice(index, access, method.id)
+
     out = Index.links(index, :out, method.id)
     calls = Enum.filter(out, &(&1.type == "calls"))
     uses = Enum.filter(out, &(&1.type in @uses))
@@ -492,7 +508,7 @@ defmodule SdmCli.Diagram do
 
     next =
       for(
-        id <- Enum.map(calls, & &1.to) ++ Enum.map(overrides, & &1.from),
+        id <- Enum.map(calls, & &1.to) ++ Enum.map(overrides, & &1.from) ++ advice,
         target = Index.element(index, id),
         do: {target, if(synthetic?(target), do: budget, else: budget - 1)}
       ) ++
@@ -508,7 +524,15 @@ defmodule SdmCli.Diagram do
           else: {queue, budgets}
       end)
 
-    walk(queue, index, budgets, calls ++ overrides ++ uses ++ offers ++ acc)
+    walk(queue, read, budgets, calls ++ overrides ++ uses ++ offers ++ acc)
+  end
+
+  # The methods that intercept the method `id`: they run at its level.
+  defp advice(index, access, id) do
+    for l <- SdmSdk.Aspect.Index.resolve(access, id),
+        target = Index.element(index, l.from),
+        target != nil and target.type == "method",
+        do: target.id
   end
 
   # The overrides and implements links to `id`, directly or further down.
@@ -578,8 +602,11 @@ defmodule SdmCli.Diagram do
 
   # The diagrams of the starts; with structures, as Markdown.
   defp sequences(found, starts, depth, structures?) do
-    {by_id, calls, crossings, dispatches, builders} = graph = found.graph.(starts, depth)
-    sequence = &Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches, builders)
+    {by_id, calls, crossings, dispatches, builders, aspects} =
+      graph = found.graph.(starts, depth)
+
+    sequence =
+      &Sequence.mermaid(&1, depth, by_id, calls, crossings, dispatches, builders, aspects)
 
     if structures? do
       levels = if depth == 1, do: "1 level deep", else: "#{depth} levels deep"
@@ -594,8 +621,8 @@ defmodule SdmCli.Diagram do
     end
   end
 
-  defp methods(start, depth, {by_id, calls, crossings, dispatches, builders}),
-    do: Sequence.methods(start, depth, by_id, calls, crossings, dispatches, builders)
+  defp methods(start, depth, {by_id, calls, crossings, dispatches, builders, aspects}),
+    do: Sequence.methods(start, depth, by_id, calls, crossings, dispatches, builders, aspects)
 
   # The chain of `sdm query chain` in the view, drawn: `depth` counts the
   # contracts crossed, so the chain goes two steps (a use and what offers
