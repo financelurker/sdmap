@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- "UI flow": how the `ui` analyzer derives `leads_to` links from
+  `offers`, `requests`, `exposes`, `renders` and `represents`, the outcome
+  `unspecified` (a next state known from the code, but not whether it
+  follows a success or an error), and the diagnostic `unserved_request`.
+- A later analyzer may add diagnostics to a screen or area that an
+  earlier one found; they are joined without repeats.
 - The configuration member `dialects`: the options of dialects (hooks
   inside the analyzer of their base language, such as Thymeleaf inside
   `html`) and `"enabled": false` to exclude one; dialect types are

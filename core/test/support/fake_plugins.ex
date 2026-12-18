@@ -165,6 +165,75 @@ defmodule SdmCore.Test.Enricher do
   end
 end
 
+defmodule SdmCore.Test.Screens do
+  @moduledoc false
+  # A screen with a diagnostic under every artifact the fake analyzer found.
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Ui}
+
+  @impl true
+  def type, do: "screens"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    screens =
+      for e <- input.elements, e.type == "artifact" do
+        Ui.screen(e, "index.html", %{kind: "page"},
+          attributes: %{"diagnostics" => [Ui.diagnostic("malformed_markup", "screens", line: 9)]}
+        )
+      end
+
+    {:ok, %Contribution{elements: screens}}
+  end
+end
+
+defmodule SdmCore.Test.Diagnoser do
+  @moduledoc false
+  # Adds diagnostics to the screens of the screens analyzer, in two
+  # enrichments, one of them repeating what the screen has.
+  @behaviour SdmSdk.Analyzer
+  alias SdmSdk.{Analyzer.Contribution, Enrichment, Ui}
+
+  @impl true
+  def type, do: "diagnoser"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["screens"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  # The option "case" "invalid" gives diagnostics that are not a list.
+  @impl true
+  def analyze(%{options: %{"case" => "invalid"}} = input) do
+    enrichments =
+      for e <- input.elements,
+          e.type == "screen",
+          do: Enrichment.new(e.id, attributes: %{"diagnostics" => %{}})
+
+    {:ok, %Contribution{enrichments: enrichments}}
+  end
+
+  def analyze(input) do
+    enrichments =
+      for e <- input.elements,
+          e.type == "screen",
+          d <- [
+            Ui.diagnostic("unserved_request", "diagnoser", line: 2, detail: "GET /"),
+            Ui.diagnostic("malformed_markup", "screens", line: 9)
+          ],
+          do: Enrichment.new(e.id, attributes: %{"diagnostics" => [d]})
+
+    {:ok, %Contribution{enrichments: enrichments}}
+  end
+end
+
 defmodule SdmCore.Test.Output do
   @moduledoc false
   @behaviour SdmSdk.Output

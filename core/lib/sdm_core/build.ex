@@ -31,7 +31,8 @@ defmodule SdmCore.Build do
   3. A contribution is checked before it is merged: element ids must match
      type, source and key; sources, parents and link ends must exist; ids
      must be new. Enrichments may only name elements of earlier analyzers
-     and only add layers and new attributes (see `SdmSdk.Enrichment`). A
+     and only add layers, new attributes and entries of `diagnostics`
+     (see `SdmSdk.Enrichment`). A
      failing or crashing analyzer, or an invalid contribution, is reported
      and left out; the build goes on. Analyzers that require it are
      skipped.
@@ -57,6 +58,8 @@ defmodule SdmCore.Build do
   require Logger
 
   @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
+  # The one attribute that an enrichment may add entries to (see `SdmSdk.Enrichment`).
+  @appendable "diagnostics"
 
   alias SdmCore.{
     Config,
@@ -72,7 +75,7 @@ defmodule SdmCore.Build do
   }
 
   alias SdmSdk.Analyzer.{Contribution, Input, SnapshotSource}
-  alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
+  alias SdmSdk.{Diagnostic, Element, Enrichment, Link, Ui}
 
   @typedoc """
   What happened: the map document, the diagnostics, the output
@@ -650,7 +653,8 @@ defmodule SdmCore.Build do
 
   # Applies the enrichments to the elements of earlier analyzers and returns
   # the changed elements, or an error if one of them would change what is
-  # already there.
+  # already there. Entries of `diagnostics` are only added: they are joined
+  # with those the element has, without repeats and sorted.
   defp enrich(enrichments, existing, loc) do
     with :ok <-
            check(
@@ -680,7 +684,23 @@ defmodule SdmCore.Build do
              "an enrichment's attributes are not a map",
              loc
            ),
-         set = for(e <- enrichments, key <- Map.keys(e.attributes), do: {e.element, key}),
+         :ok <-
+           check(
+             Enum.all?(
+               enrichments,
+               &(not Map.has_key?(&1.attributes, @appendable) or
+                   is_list(&1.attributes[@appendable]))
+             ),
+             "an enrichment's #{@appendable} are not a list",
+             loc
+           ),
+         set =
+           for(
+             e <- enrichments,
+             key <- Map.keys(e.attributes),
+             key != @appendable,
+             do: {e.element, key}
+           ),
          :ok <-
            check(
              length(Enum.uniq(set)) == length(set),
@@ -703,7 +723,10 @@ defmodule SdmCore.Build do
     Map.put(acc, element.id, %{
       element
       | layers: (element.layers ++ enrichment.layers) |> Enum.sort() |> Enum.dedup(),
-        attributes: Map.merge(element.attributes, enrichment.attributes)
+        attributes:
+          Map.merge(element.attributes, enrichment.attributes, fn
+            @appendable, old, new -> Ui.diagnostics(old ++ new)
+          end)
     })
   end
 

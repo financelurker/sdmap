@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Enrichments may add entries to an element's `diagnostics`: the build
+  joins them with those it has, without repeats and sorted, instead of
+  leaving the contribution out. Every other attribute must still be new.
 - Dialects (`SdmSdk.Dialect`) are a kind of plugin: `SdmCore.Plugins`
   registers them, the configuration's `dialects` gives them options or
   excludes one (unknown types and invalid options are configuration

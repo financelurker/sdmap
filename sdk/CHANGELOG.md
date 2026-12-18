@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An `SdmSdk.Enrichment` may add entries to the attribute `diagnostics`
+  of a screen or area that has it already; SDM joins them without repeats
+  and sorted. `SdmSdk.Ui.contribute/4` turns the diagnostics an existing
+  element does not have yet into such an enrichment instead of a
+  conflict.
 - Run order and shared reading of cross-cutting behaviour in
   `SdmSdk.Aspect.Index`: `resolve/2` answers the backward question
   through an `access` (element, `intercepts` links to an id, what

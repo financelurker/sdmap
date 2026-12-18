@@ -7,10 +7,17 @@ defmodule SdmSdk.Enrichment do
   earlier analyzer.
 
   Enrichments only add: layers are added to the element's layers, and each
-  attribute must be new for the element. An analyzer can never change or
-  remove what another one found. A framework analyzer uses this, for
-  example, to put a class found by a language analyzer on its own layer and
-  to record the class's role in the framework.
+  attribute must be new for the element. The one exception is
+  `diagnostics` (of screens and areas, see the specification's "User
+  interfaces"): an enrichment may add entries to it, and SDM joins them
+  with those the element has, without repeats and sorted
+  (`SdmSdk.Ui.diagnostics/1`), so that a later analyzer can report what
+  it cannot recognize where an earlier one has reported something too.
+  An analyzer can never change or remove what another one found.
+
+  A framework analyzer uses enrichments, for example, to put a class found
+  by a language analyzer on its own layer and to record the class's role
+  in the framework.
   """
 
   @enforce_keys [:element]

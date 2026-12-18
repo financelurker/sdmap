@@ -45,7 +45,7 @@ defmodule SdmCli do
 
   The CLI bundles the built-in plugins: connector and analyzer `jar`
   (`SdmJar`), analyzers `spring` (`SdmSpring`), `flyway` (`SdmFlyway`),
-  `html` (`SdmHtmlAnalyzer`) and `jpa` (`SdmJpa`), `java_io` (`SdmJavaIo`), `grpc_java` (`SdmGrpcJava`), `grpc_spring`
+  `html` (`SdmHtmlAnalyzer`), `ui` (`SdmUi`) and `jpa` (`SdmJpa`), `java_io` (`SdmJavaIo`), `grpc_java` (`SdmGrpcJava`), `grpc_spring`
   (`SdmGrpcSpring`), `lognet_grpc` (`SdmLognetGrpc`),
   connector and analyzer
   `sdm_map` (`SdmMap`), inferencers `similarity` (`SdmSimilarity`) and
@@ -77,6 +77,7 @@ defmodule SdmCli do
         SdmSpring.plugins() ++
         SdmFlyway.plugins() ++
         SdmHtmlAnalyzer.plugins() ++
+        SdmUi.plugins() ++
         SdmJpa.plugins() ++
         SdmJavaIo.plugins() ++
         SdmGrpcJava.plugins() ++

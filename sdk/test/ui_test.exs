@@ -344,6 +344,18 @@ defmodule SdmSdk.UiTest do
       assert warning.location == %{"element" => screen.id}
     end
 
+    test "adds the diagnostics that an existing element does not have yet" do
+      old = Ui.diagnostic("script_not_analyzed", "html", line: 3)
+      new = Ui.diagnostic("unserved_request", "ui", line: 2, detail: "GET /")
+      screen = Ui.screen(artifact(), "a", %{kind: "page"}, attributes: %{"diagnostics" => [old]})
+      more = put_in(screen.attributes["diagnostics"], [old, new])
+
+      assert {[], [], [enrichment], []} = Ui.contribute([more], [], %{screen.id => screen}, [])
+      assert enrichment.attributes == %{"diagnostics" => [new]}
+
+      assert {[], [], [], []} = Ui.contribute([screen], [], %{screen.id => screen}, [])
+    end
+
     test "keeps a link once and merges its attributes" do
       {[], [link], [], []} =
         Ui.contribute(

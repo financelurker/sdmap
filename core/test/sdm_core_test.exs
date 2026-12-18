@@ -208,6 +208,50 @@ defmodule SdmCoreTest do
     end
   end
 
+  test "enrichments add entries to diagnostics, joined and sorted", %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmCore.Test.Screens, SdmCore.Test.Diagnoser]
+
+    for {kind, options} <- [{"valid", %{}}, {"invalid", %{"case" => "invalid"}}] do
+      sub = Path.join(dir, kind)
+      File.mkdir_p!(sub)
+
+      config =
+        write_config(sub, %{
+          "analyzers" => [
+            %{"type" => "fake"},
+            %{"type" => "screens"},
+            %{"type" => "diagnoser", "options" => options}
+          ]
+        })
+
+      {:ok, _} = SdmCore.acquire(config, plugins, now: now())
+      assert {:ok, report} = SdmCore.build(config, plugins)
+      screens = for e <- report.map["elements"], e["type"] == "screen", do: e
+      assert screens != []
+
+      case kind do
+        "valid" ->
+          for screen <- screens do
+            assert screen["attributes"]["diagnostics"] == [
+                     %{
+                       "code" => "unserved_request",
+                       "analyzer" => "diagnoser",
+                       "line" => 2,
+                       "detail" => "GET /"
+                     },
+                     %{"code" => "malformed_markup", "analyzer" => "screens", "line" => 9}
+                   ]
+          end
+
+        "invalid" ->
+          assert [%{code: :invalid_contribution, location: %{"analyzer" => "diagnoser"}}] =
+                   Enum.filter(report.diagnostics, &(&1.severity == :error))
+
+          assert Enum.all?(screens, &(length(&1["attributes"]["diagnostics"]) == 1))
+      end
+    end
+  end
+
   test "the map records every analyzer with its version and status", %{tmp_dir: dir} do
     config =
       write_config(dir, %{
