@@ -831,6 +831,61 @@ defmodule SdmWebmap.ActivityTest do
     assert all[key]["effects"] == [get]
   end
 
+  test "tables that a query only joins are joins of its root's table, where that is shown" do
+    e = env()
+    svc = e.by_key["com.x.Svc"]
+    sql = %{"contract" => %{"technology" => "sql"}}
+    table = fn name -> Element.new("dataset", "s", name, name: name, attributes: sql) end
+    [product, tag, price, region] = Enum.map(~w(product tag price region), table)
+    entity = Element.new("class", "s", "com.x.Product", name: "Product")
+
+    method = fn name ->
+      Element.new("method", "s", "com.x.Svc##{name}()V",
+        name: name <> "()",
+        parent: svc.id,
+        attributes: %{"control_flow" => straight([call("com.x.Svc#helper()V", 11)])}
+      )
+    end
+
+    [find, lone] = Enum.map(~w(find lone), method)
+    helper = e.by_key["com.x.Svc#helper()V"]
+    via = fn path -> %{"via" => [%{"entity" => "com.x.Product", "path" => path}]} end
+
+    links = [
+      SdmSdk.Link.new("maps", entity.id, product.id),
+      # find() names the product and joins its tags and prices; the
+      # region is named and joined.
+      SdmSdk.Link.new("reads", find.id, product.id),
+      SdmSdk.Link.new("reads", find.id, tag.id, via.("tags")),
+      SdmSdk.Link.new("reads", find.id, price.id, via.("prices")),
+      SdmSdk.Link.new("reads", find.id, region.id, Map.put(via.("region"), "named", true)),
+      SdmSdk.Link.new("calls", find.id, helper.id),
+      # lone() joins the tags, but its root's table is not among its effects.
+      SdmSdk.Link.new("reads", lone.id, tag.id, via.("tags")),
+      SdmSdk.Link.new("calls", lone.id, helper.id)
+    ]
+
+    elements = [product, tag, price, region, entity, find, lone]
+    by_id = Map.merge(e.by_id, Map.new(elements, &{&1.id, &1}))
+
+    e =
+      %{e | by_key: Map.merge(e.by_key, %{find.key => find, lone.key => lone}), by_id: by_id}
+      |> Map.put(:effects, Activity.effects(links, by_id, %{}))
+      |> Map.put(:calling, MapSet.new([find.id, lone.id]))
+
+    flow = straight([call(find.key, 1), call(lone.key, 2)])
+    run = %{e.by_key["com.x.Svc#run()V"] | attributes: %{"control_flow" => flow}}
+    {all, _} = Activity.bean([run], e, 10)
+
+    names = fn m ->
+      for [name, "sql", "table", "in", 0 | rest] <- all[Activity.key(m, e)]["effects"],
+          do: {name, Enum.at(rest, 2, 0)}
+    end
+
+    assert names.(find) == [{"product", 2}, {"region", 0}]
+    assert names.(lone) == [{"tag", 0}]
+  end
+
   test "a method of another bean that is no behaviour opens from that bean's file" do
     e = env()
     repo = e.by_key["com.x.Repo"]

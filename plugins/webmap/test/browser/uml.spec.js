@@ -909,18 +909,19 @@ test.describe("behaviours regions", () => {
     await expectClean(page, "regions");
     const regions = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDM_UML.selection().h)) + "\"] > g.regions";
     expect(await texts(page, regions + " > text.region-title")).toEqual(["Triggers", "Uses & effects"]);
-    expect(await texts(page, regions + " text.contract-name")).toEqual(["POST /import", "audit", "owners"]);
+    expect(await texts(page, regions + " text.contract-name")).toEqual(["POST /import", "audit", "owners", "visits"]);
     // Each contract by its shape and category; one deeper in the flow is
     // dotted and says so.
     await expect(page.locator(regions + " > g.contract.shape-call.cat-control")).toHaveCount(1);
-    await expect(page.locator(regions + " > g.contract.shape-table.cat-data.deep")).toHaveCount(1);
+    // The owners and the visits that its queries join: the bean uses both.
+    await expect(page.locator(regions + " > g.contract.shape-table.cat-data.deep")).toHaveCount(2);
     await expect(page.locator(regions + " > g.contract.shape-channel.cat-control.deep")).toHaveCount(1);
     expect(await texts(page, regions + " text.contract-tech")).toContain("sql · deeper");
     // A line from each contract to a port of the behaviour: solid for what
     // starts it, dotted for what lies deeper in.
-    await expect(page.locator(regions + " > line.region-link")).toHaveCount(3);
+    await expect(page.locator(regions + " > line.region-link")).toHaveCount(4);
     await expect(page.locator(regions + " > line.region-link.start")).toHaveCount(1);
-    await expect(page.locator(regions + " > line.region-link.deep")).toHaveCount(2);
+    await expect(page.locator(regions + " > line.region-link.deep")).toHaveCount(3);
     // The lines start and end beside the bean's frame, not inside a region.
     const frame = await page.locator("#uml g.box[data-h] > rect.frame.selected").boundingBox();
     for (const l of await page.locator(regions + " > line.region-link").evaluateAll((ls) => ls.map((l) => l.getBoundingClientRect()))) {
@@ -928,7 +929,7 @@ test.describe("behaviours regions", () => {
       expect(l.left).toBeLessThan(frame.x + frame.width);
     }
     // A click on a contract selects its element; a double click goes there.
-    await page.locator(regions + " > g.contract.shape-table").click();
+    await page.locator(regions + " > g.contract.shape-table").first().click();
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("owners");
     expect(errors).toEqual([]);
@@ -1603,7 +1604,7 @@ test.describe("behaviours zoom", () => {
     // input, and query2() opens nothing. A click on it selects it, a double
     // click jumps to it, and Back returns into the room.
     expect(await texts(page, check + " > text.act-effect-text")).toEqual(["owners"]);
-    expect(await texts(page, check + " > text.act-effect-tech")).toEqual(["sql"]);
+    expect(await texts(page, check + " > text.act-effect-tech")).toEqual(["sql · +1 join"]);
     await expect(page.locator(check + " > path.act-effect:not(.deep)")).toHaveCount(1);
     // Near enough to the action that it fills half the screen, so that
     // the frame of check() and its title stay drawn.
@@ -1701,6 +1702,10 @@ test.describe("behaviours zoom", () => {
     const check = act("check()");
     // The table is drawn in the layer of inner activities, which lets
     // pointer events through to the map, which picks.
+    // query2() also joins the owners' visits: one of the owners' joins,
+    // not an effect of its own.
+    expect(await texts(page, check + " > text.act-effect-text")).not.toContain("visits");
+    expect(await texts(page, check + " > text.act-effect-tech")).toContain("sql · +1 join");
     await page.locator(check + " > text.act-effect-text").filter({ hasText: /^owners$/ }).click({ force: true });
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("owners");
