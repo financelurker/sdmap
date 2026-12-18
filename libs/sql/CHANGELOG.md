@@ -24,5 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the tables their bodies read and write, and `DROP FUNCTION|PROCEDURE`.
 - `SdmSql.uses/1`: the tables a statement or query (SQL or JPQL) reads and
   writes.
+- `SdmSql.Query.select/1`: what the outermost `SELECT` of a query (SQL or
+  JPQL) selects: the class and arguments of a constructor expression, or
+  the selected values with their paths and aliases; the names of its
+  `FROM` clause and its joins with their aliases.
 - `SdmSql.Schema` applies statements file by file and keeps the final
   tables and routines.

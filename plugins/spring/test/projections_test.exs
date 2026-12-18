@@ -3,14 +3,18 @@
 
 defmodule SdmSpring.ProjectionsTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias SdmSdk.Element
   alias SdmSpring.{Java, Projections}
 
+  @query "org.springframework.data.jpa.repository.Query"
+  @value "org.springframework.beans.factory.annotation.Value"
+
   defp artifact,
     do: %Element{id: "artifact a", type: "artifact", key: "a", name: "a", source: "s"}
 
-  defp class(key, kind, fields),
+  defp class(key, kind, fields, attributes \\ %{}),
     do: %Element{
       id: "class " <> key,
       type: "class",
@@ -18,10 +22,11 @@ defmodule SdmSpring.ProjectionsTest do
       name: key,
       source: "s",
       parent: "artifact a",
-      attributes: %{
-        "kind" => kind,
-        "fields" => for({n, t} <- fields, do: %{"name" => n, "type" => t})
-      }
+      attributes:
+        Map.merge(
+          %{"kind" => kind, "fields" => for({n, t} <- fields, do: %{"name" => n, "type" => t})},
+          attributes
+        )
     }
 
   defp method(class, sig, attributes \\ %{}),
@@ -35,66 +40,323 @@ defmodule SdmSpring.ProjectionsTest do
       attributes: attributes
     }
 
-  defp world(returns) do
-    elements = [
-      artifact(),
-      class("a.Order", "class", [{"number", "java.lang.String"}, {"customer", "a.Customer"}]),
-      class("a.Customer", "class", [{"name", "java.lang.String"}]),
-      class("a.OrderSummary", "interface", []),
-      class("a.OrderRepository", "interface", []),
-      method("a.OrderSummary", "getNumber()Ljava/lang/String;"),
-      method("a.OrderSummary", "getCustomerName()Ljava/lang/String;"),
-      method("a.OrderSummary", "getUnknown()Ljava/lang/String;"),
-      method("a.OrderRepository", "findByStatus()Ljava/util/List;", %{
-        "returns" => "java.util.List",
-        "generic_returns" => returns
-      })
-    ]
+  defp query(text, native? \\ false) do
+    values = %{"value" => text}
+    values = if native?, do: Map.put(values, "nativeQuery", true), else: values
+    %{"annotations" => [%{"type" => @query, "values" => values}]}
+  end
+
+  # An order with a customer, its base class with the id, a summary
+  # interface, a DTO class and a record, and a repository method that
+  # returns `returns`, with more attributes.
+  defp world(returns, attributes \\ %{}, extra \\ []) do
+    elements =
+      [
+        artifact(),
+        class("a.Base", "class", [{"id", "java.lang.Long"}]),
+        class("a.Order", "class", [{"number", "java.lang.String"}, {"customer", "a.Customer"}], %{
+          "super" => "a.Base"
+        }),
+        class("a.Customer", "class", [{"name", "java.lang.String"}]),
+        class("a.OrderSummary", "interface", []),
+        class("a.OrderDto", "class", [
+          {"number", "java.lang.String"},
+          {"customerName", "java.lang.String"}
+        ]),
+        class("a.OrderView", "record", [{"id", "java.lang.Long"}, {"number", "java.lang.String"}]),
+        class("a.OrderRepository", "interface", []),
+        method("a.OrderSummary", "getNumber()Ljava/lang/String;"),
+        method("a.OrderSummary", "getCustomerName()Ljava/lang/String;"),
+        method("a.OrderSummary", "getUnknown()Ljava/lang/String;"),
+        method("a.OrderSummary", "getId()Ljava/lang/Long;"),
+        method("a.OrderDto", "<init>(Ljava/lang/String;Ljava/lang/String;)V", %{
+          "parameters" => ["java.lang.String", "java.lang.String"],
+          "parameter_names" => ["number", "customerName"]
+        }),
+        method("a.OrderView", "<init>(Ljava/lang/Long;Ljava/lang/String;)V", %{
+          "parameters" => ["java.lang.Long", "java.lang.String"]
+        }),
+        method(
+          "a.OrderRepository",
+          "findByStatus()Ljava/util/List;",
+          Map.merge(%{"returns" => "java.util.List", "generic_returns" => returns}, attributes)
+        )
+      ] ++ extra
 
     java = Java.index(artifact(), elements)
 
-    repo = %{
-      class: java.classes["a.OrderRepository"],
-      entity: "a.Order",
-      methods: Java.methods(java, java.classes["a.OrderRepository"])
+    ctx = %{
+      java: java,
+      entities: %{"Order" => "a.Order", "a.Order" => "a.Order", "Customer" => "a.Customer"},
+      columns: %{"a.Order" => %{"order_number" => "number", "id" => "id"}}
     }
 
-    {java, [repo]}
+    [method] = Java.methods(java, java.classes["a.OrderRepository"])
+    {ctx, [{:repository, "a.Order", method}]}
   end
 
-  test "links a projection that a repository returns to its entity, with derived paths" do
-    {java, repos} = world("java.util.List<a.OrderSummary>")
+  defp fields(link), do: link.attributes["fields"]
 
-    assert [link] = Projections.links(java.classes, &Java.methods(java, &1), repos)
-    assert link.type == "derives"
-    assert link.from == "class a.OrderSummary"
-    assert link.to == "class a.Order"
+  describe "repository methods without a query" do
+    test "link an interface projection to its entity, by name" do
+      {ctx, sources} = world("java.util.List<a.OrderSummary>")
 
-    assert link.attributes == %{
-             "fields" => [
+      assert [link] = Projections.links(ctx, sources)
+      assert link.type == "derives"
+      assert link.from == "class a.OrderSummary"
+      assert link.to == "class a.Order"
+
+      assert link.attributes == %{
+               "fields" => [
+                 %{"field" => "customerName", "path" => "customer.name"},
+                 %{"field" => "id", "path" => "id"},
+                 %{"field" => "number", "path" => "number"}
+               ],
+               "heuristic" => true
+             }
+    end
+
+    test "unwrap nested containers" do
+      {ctx, sources} =
+        world("org.springframework.data.domain.Page<java.util.Optional<a.OrderSummary>>")
+
+      assert [%{from: "class a.OrderSummary"}] = Projections.links(ctx, sources)
+    end
+
+    test "ignore the entity itself, other entities, unknown types and maps" do
+      for returns <- [
+            "java.util.List<a.Order>",
+            "java.util.List<a.Customer>",
+            "java.util.List<b.Elsewhere>",
+            "java.util.Map<java.lang.String,a.OrderSummary>"
+          ] do
+        {ctx, sources} = world(returns)
+        assert Projections.links(ctx, sources) == [], returns
+      end
+    end
+
+    test "link a DTO class by the parameter names of its constructor" do
+      {ctx, sources} = world("java.util.List<a.OrderDto>")
+
+      assert [link] = Projections.links(ctx, sources)
+      assert link.from == "class a.OrderDto"
+
+      assert fields(link) == [
                %{"field" => "customerName", "path" => "customer.name"},
                %{"field" => "number", "path" => "number"}
-             ],
-             "heuristic" => true
-           }
+             ]
+
+      assert link.attributes["heuristic"] == true
+    end
+
+    test "link a record by its components where the class file has no parameter names" do
+      {ctx, sources} = world("java.util.List<a.OrderView>")
+
+      assert [link] = Projections.links(ctx, sources)
+
+      assert fields(link) == [
+               %{"field" => "id", "path" => "id"},
+               %{"field" => "number", "path" => "number"}
+             ]
+    end
+
+    test "skip a DTO with several constructors and none marked" do
+      second =
+        method("a.OrderDto", "<init>(Ljava/lang/String;)V", %{
+          "parameters" => ["java.lang.String"],
+          "parameter_names" => ["number"]
+        })
+
+      {ctx, sources} = world("java.util.List<a.OrderDto>", %{}, [second])
+      assert Projections.links(ctx, sources) == []
+    end
+
+    test "read the paths of an open projection's SpEL expression" do
+      spel = fn text ->
+        %{"annotations" => [%{"type" => @value, "values" => %{"value" => text}}]}
+      end
+
+      extra = [
+        method(
+          "a.OrderSummary",
+          "getLabel()Ljava/lang/String;",
+          spel.("\#{target.number + ' ' + target.customer.name}")
+        ),
+        method(
+          "a.OrderSummary",
+          "getBuyer()Ljava/lang/String;",
+          spel.("\#{target.customer.name}")
+        ),
+        method("a.OrderSummary", "getCode()Ljava/lang/String;", spel.("\#{target.getNumber()}")),
+        method("a.OrderSummary", "getPrice()Ljava/lang/String;", spel.("\#{@prices.of(target)}"))
+      ]
+
+      {ctx, sources} = world("java.util.List<a.OrderSummary>", %{}, extra)
+      assert [link] = Projections.links(ctx, sources)
+      label = "\#{target.number + ' ' + target.customer.name}"
+      code = "\#{target.getNumber()}"
+
+      assert %{"field" => "buyer", "path" => "customer.name"} in fields(link)
+      assert %{"field" => "code", "path" => "number", "expression" => code} in fields(link)
+
+      assert %{"field" => "label", "path" => "customer.name", "expression" => label} in fields(
+               link
+             )
+
+      assert %{"field" => "label", "path" => "number", "expression" => label} in fields(link)
+      refute Enum.any?(fields(link), &(&1["field"] == "price"))
+    end
   end
 
-  test "unwraps nested containers" do
-    {java, repos} =
-      world("org.springframework.data.domain.Page<java.util.Optional<a.OrderSummary>>")
+  describe "repository methods with a query" do
+    test "link a JPQL constructor expression by position, through join aliases" do
+      {ctx, sources} =
+        world(
+          "java.util.List<a.OrderDto>",
+          query("select new a.OrderDto(o.number, c.name) from Order o join o.customer c")
+        )
 
-    assert [%{from: "class a.OrderSummary"}] =
-             Projections.links(java.classes, &Java.methods(java, &1), repos)
+      assert [link] = Projections.links(ctx, sources)
+      assert link.from == "class a.OrderDto"
+      assert link.to == "class a.Order"
+      refute Map.has_key?(link.attributes, "heuristic")
+
+      assert fields(link) == [
+               %{"field" => "customerName", "path" => "customer.name"},
+               %{"field" => "number", "path" => "number"}
+             ]
+    end
+
+    test "record the expression of a computed argument for each path it reads" do
+      {ctx, sources} =
+        world(
+          "java.util.List<a.OrderDto>",
+          query("select new a.OrderDto(o.number, concat(o.customer.name, '!')) from Order o")
+        )
+
+      assert [link] = Projections.links(ctx, sources)
+
+      assert %{
+               "field" => "customerName",
+               "path" => "customer.name",
+               "expression" => "concat(o.customer.name, '!')"
+             } in fields(link)
+    end
+
+    test "link the entities of several roots each with their arguments" do
+      {ctx, sources} =
+        world(
+          "java.util.List<a.OrderDto>",
+          query("select new OrderDto(o.number, c.name) from Order o, Customer c")
+        )
+
+      links = Projections.links(ctx, sources)
+      assert Enum.map(links, & &1.to) == ["class a.Customer", "class a.Order"]
+
+      assert [[%{"field" => "customerName", "path" => "name"}], [%{"field" => "number"}]] =
+               Enum.map(links, &fields/1)
+    end
+
+    test "match JPQL aliases to an interface's getters" do
+      {ctx, sources} =
+        world(
+          "java.util.List<a.OrderSummary>",
+          query("select o.number as number, o.customer.name as customername from Order o")
+        )
+
+      assert [link] = Projections.links(ctx, sources)
+
+      assert fields(link) == [
+               %{"field" => "customerName", "path" => "customer.name"},
+               %{"field" => "number", "path" => "number"}
+             ]
+    end
+
+    test "match native aliases to getters, and columns to the entity's fields" do
+      {ctx, sources} =
+        world(
+          "java.util.List<a.OrderSummary>",
+          query(
+            "SELECT o.order_number AS number, o.id AS id, 1 AS unknown FROM shop.orders o",
+            true
+          )
+        )
+
+      assert [link] = Projections.links(ctx, sources)
+
+      assert fields(link) == [
+               %{"field" => "id", "path" => "id"},
+               %{"field" => "number", "path" => "number"}
+             ]
+    end
+
+    test "fill a projection from the entity a query selects" do
+      {ctx, sources} =
+        world(
+          "java.util.List<a.OrderSummary>",
+          query("select o from Order o where o.number = ?1")
+        )
+
+      assert [%{from: "class a.OrderSummary"}] = Projections.links(ctx, sources)
+    end
+
+    test "leave out queries that give no projection" do
+      for {text, native?} <- [
+            {"select o.number from Order o", false},
+            {"SELECT * FROM orders", true},
+            {"update Order o set o.number = 1", false}
+          ] do
+        {ctx, sources} = world("java.util.List<a.OrderSummary>", query(text, native?))
+        assert Projections.links(ctx, sources) == [], text
+      end
+    end
   end
 
-  test "ignores the entity itself, unknown types and maps" do
-    for returns <- [
-          "java.util.List<a.Order>",
-          "java.util.List<b.Elsewhere>",
-          "java.util.Map<java.lang.String,a.OrderSummary>"
-        ] do
-      {java, repos} = world(returns)
-      assert Projections.links(java.classes, &Java.methods(java, &1), repos) == [], returns
+  describe "other sources" do
+    test "a JPQL constructor expression that the code runs" do
+      {ctx, _} = world("java.util.List<a.Order>")
+      sources = [{:query, "select new a.OrderDto(o.number, o.customer.name) from Order o"}]
+
+      assert [%{from: "class a.OrderDto", to: "class a.Order"}] = Projections.links(ctx, sources)
+    end
+
+    test "a class constant passed to a dynamic projection" do
+      {ctx, _} = world("java.util.List<a.Order>")
+
+      assert [%{from: "class a.OrderSummary"}] =
+               Projections.links(ctx, [{:dynamic, "a.Order", "a.OrderSummary"}])
+
+      assert Projections.links(ctx, [{:dynamic, "a.Order", "a.Customer"}]) == []
+    end
+
+    test "merge what several sources find for one projection" do
+      {ctx, sources} = world("java.util.List<a.OrderDto>")
+
+      sources = [
+        {:query, "select new a.OrderDto(o.number, o.customer.name) from Order o"} | sources
+      ]
+
+      assert [link] = Projections.links(ctx, sources)
+      assert link.attributes["heuristic"] == true
+      assert length(fields(link)) == 2
+    end
+  end
+
+  property "the links do not depend on the order of the sources" do
+    {ctx, repo} = world("java.util.List<a.OrderDto>")
+
+    sources =
+      repo ++
+        [
+          {:query, "select new a.OrderDto(o.number, c.name) from Order o, Customer c"},
+          {:dynamic, "a.Order", "a.OrderSummary"}
+        ]
+
+    expected = Projections.links(ctx, sources)
+
+    check all(keys <- StreamData.list_of(StreamData.integer(), length: length(sources))) do
+      order = keys |> Enum.zip(sources) |> Enum.sort() |> Enum.map(&elem(&1, 1))
+      assert Projections.links(ctx, order) == expected
     end
   end
 end

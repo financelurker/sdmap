@@ -2,7 +2,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package org.sdm.shop.catalog;
 
-/** Products, through the catalog's base repository. */
+import java.util.List;
+import org.springframework.data.jpa.repository.Query;
+
+/** Products, through the catalog's base repository, and their projections. */
 public interface ProductRepository extends CatalogRepository<Product, Long> {
   long countByName(String name);
+
+  List<ProductSummary> findByName(String name);
+
+  List<ProductLabel> readByName(String name);
+
+  <T> List<T> queryByName(String name, Class<T> type);
+
+  @Query("select new org.sdm.shop.catalog.ProductLine(p.id, p.name) from Product p")
+  List<ProductLine> lines();
+
+  @Query(
+      value = "SELECT p.name AS name, p.price_amount AS priceAmount FROM product p",
+      nativeQuery = true)
+  List<ProductSummary> summaries();
 }

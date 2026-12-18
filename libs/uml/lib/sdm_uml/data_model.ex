@@ -273,31 +273,36 @@ defmodule SdmUml.DataModel do
       element: p.id,
       stereotype: "projection",
       members:
-        for %{"field" => f, "path" => path} <- fields do
-          %{name: "/" <> f, type: path_type(p, f, path, index), visibility: nil, result: false}
+        for %{"field" => f} <- Enum.uniq_by(fields, & &1["field"]) do
+          %{name: "/" <> f, type: property_type(p, f, index), visibility: nil, result: false}
         end
     }
   end
 
-  # The type of a derived property: its getter's result.
-  defp path_type(p, field, _path, index) do
-    getter = "get" <> String.capitalize(String.first(field)) <> String.slice(field, 1..-1//1)
+  # The type of a derived property: its getter's or record accessor's
+  # result, else the type of the class's field of that name.
+  defp property_type(p, field, index) do
+    cap = String.upcase(String.first(field)) <> String.slice(field, 1..-1//1)
+    accessors = for name <- ["get" <> cap, "is" <> cap, field], do: "#" <> name <> "()"
 
-    index.by_id
-    |> Map.values()
-    |> Enum.find_value(fn
-      %Element{type: "method", parent: parent, key: key, attributes: a} when parent == p.id ->
-        if String.contains?(key, "#" <> getter <> "(") or
-             String.contains?(key, "#is" <> String.slice(getter, 3..-1//1) <> "("),
-           do: a["generic_returns"] || a["returns"]
+    returned =
+      index.by_id
+      |> Map.values()
+      |> Enum.filter(&(&1.type == "method" and &1.parent == p.id))
+      |> Enum.sort_by(& &1.key)
+      |> Enum.find_value(&accessor_type(&1, accessors))
 
-      _ ->
-        nil
-    end)
-    |> case do
+    declared =
+      Enum.find_value(p.attributes["fields"] || [], &(&1["name"] == field and &1["type"]))
+
+    case returned || declared do
       nil -> nil
       type -> Build.simple_type(type)
     end
+  end
+
+  defp accessor_type(%Element{key: key, attributes: a}, accessors) do
+    if Enum.any?(accessors, &String.contains?(key, &1)), do: a["generic_returns"] || a["returns"]
   end
 
   ## Composition
