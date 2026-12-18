@@ -45,6 +45,8 @@ defmodule SdmSpring.Data do
       use (`SdmSpring.EntityManager`): the tables a query names
       (heuristic), a named query's (by the entities' `jpa.named_queries`)
       or its procedure, and the entity's tables.
+    * Callers of generic DAOs and services read and write the tables of
+      the entity a subclass binds (`SdmSpring.Daos`).
 
   Tables and routines are matched by their address in the application's
   namespace (`SdmSql.namespace/1`), the namespace of each application
@@ -59,7 +61,7 @@ defmodule SdmSpring.Data do
   alias SdmJavaArchive.ClassFile
   alias SdmSdk.{Diagnostic, Element, Link}
   alias SdmSpec.Contract
-  alias SdmSpring.{EntityManager, Java}
+  alias SdmSpring.{Daos, EntityManager, Java}
 
   @query "org.springframework.data.jpa.repository.Query"
   @modifying "org.springframework.data.jpa.repository.Modifying"
@@ -174,8 +176,10 @@ defmodule SdmSpring.Data do
     all = repositories(ctx.java, classes, ctx.entities)
     repos = Enum.filter(all, &(&1.store == nil))
     repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
-    code_access = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
-    access = repo_access ++ code_access
+    found = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
+    {code_access, unresolved, calls} = split_found(found)
+    dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
+    access = repo_access ++ code_access ++ dao_access
 
     new_operations =
       for {:requests, _method, routine, kind} <- access,
@@ -311,6 +315,8 @@ defmodule SdmSpring.Data do
   # Repositories with their entity, its tables, and their store if it is
   # not JPA.
   defp repositories(java, classes, entity_tables) do
+    implementers = Daos.implementers(java)
+
     for class <- classes,
         class.attributes["kind"] == "interface",
         not no_repository_bean?(class),
@@ -321,8 +327,23 @@ defmodule SdmSpring.Data do
           entity: entity,
           store: store(java, data, entity),
           tables: Map.get(entity_tables, entity, []),
-          methods: Java.methods(java, class)
+          methods: Java.methods(java, class),
+          fragments: fragment_methods(java, class, implementers)
         }
+  end
+
+  # The names of the methods of a repository's fragments: interfaces of
+  # the map it extends that a class of the artifact implements, such as
+  # `OwnerRepositoryCustom` with `OwnerRepositoryImpl`. Their code reads
+  # and writes, not the names of their methods.
+  defp fragment_methods(java, class, implementers) do
+    for name <- class.attributes["interfaces"] || [],
+        Map.has_key?(implementers, name),
+        fragment = java.types[name],
+        fragment != nil,
+        m <- Java.methods(java, fragment),
+        into: MapSet.new(),
+        do: Java.method_name(m)
   end
 
   # The Spring Data interface a repository extends and its entity, the
@@ -470,7 +491,8 @@ defmodule SdmSpring.Data do
           access <-
             inherited_calls(m, element, by_name) ++
               jdbc_calls(m, element) ++
-              jdbc_queries(ctx, m, element) ++ jpa_access(jpa?, ctx, m, element),
+              jdbc_queries(ctx, m, element) ++
+              jpa_access(jpa?, ctx, m, element) ++ dao_calls(ctx, m, element),
           do: access
     else
       _ -> []
@@ -483,6 +505,7 @@ defmodule SdmSpring.Data do
         repo = repos[owner],
         repo != nil,
         not Enum.any?(repo.methods, &(method_name(&1) == name)),
+        not MapSet.member?(repo.fragments, name),
         type = kind(name),
         type != nil,
         table <- repo.tables,
@@ -526,6 +549,36 @@ defmodule SdmSpring.Data do
         do: {type, element, table, %{"heuristic" => true}}
   end
 
+  # Access, access whose entity the class does not know, and calls.
+  defp split_found(found) do
+    {unresolved, rest} = Enum.split_with(found, &match?({:unresolved, _, _}, &1))
+    {calls, access} = Enum.split_with(rest, &match?({:calls, _, _}, &1))
+
+    {access, for({:unresolved, m, type} <- unresolved, do: {m, type}),
+     for({:calls, m, list} <- calls, do: {m, list})}
+  end
+
+  # The calls of a method of classes of the artifact, for `SdmSpring.Daos`,
+  # and its calls of Spring Data's own interfaces, whose entity a generic
+  # class does not know.
+  defp dao_calls(ctx, m, element) do
+    calls =
+      for {:call, {owner, name, _}} <- m.sequence,
+          Map.has_key?(ctx.java.classes, owner),
+          uniq: true,
+          do: {owner, name}
+
+    open =
+      for {:call, {owner, name, _}} <- m.sequence,
+          data_interface?(owner),
+          type = kind(name),
+          type != nil,
+          uniq: true,
+          do: {:unresolved, element, type}
+
+    if calls == [], do: open, else: [{:calls, element, calls} | open]
+  end
+
   # Access through the EntityManager, a Hibernate Session or a
   # HibernateTemplate (`SdmSpring.EntityManager`).
   defp jpa_access(false, _ctx, _m, _element), do: []
@@ -565,7 +618,7 @@ defmodule SdmSpring.Data do
     attrs = if heuristic?, do: %{"heuristic" => true}, else: %{}
 
     case Enum.find_value(classes, &ctx.entities[&1]) do
-      nil -> []
+      nil -> [{:unresolved, element, type}]
       tables -> for table <- tables, do: {type, element, table, attrs}
     end
   end

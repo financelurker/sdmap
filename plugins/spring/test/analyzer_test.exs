@@ -1034,6 +1034,33 @@ defmodule SdmSpring.AnalyzerTest do
       assert {legacy <> "drop(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
     end
 
+    test "callers of generic DAOs and services read and write the entity their subclass binds" do
+      input = shop_with_tables()
+      c = analyze(input)
+      reads = data_links(c, input, "reads")
+      writes = data_links(c, input, "writes")
+      h = %{"heuristic" => true}
+      facade = "CatalogFacade#"
+
+      # GenericDao<T>: em.find(type, id) and em.persist(entity); TagDao binds Tag.
+      assert {facade <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag", h} in reads
+      assert {facade <> "keepTag(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
+
+      # EntityService<K, E> over a JpaRepository<E, K>, called through an
+      # interface that its subclass, bound to Product, implements.
+      assert {facade <> "add(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Product;",
+              "product", h} in writes
+
+      # The generic classes themselves get no links.
+      refute Enum.any?(reads ++ writes, fn {from, _, _} ->
+               from =~ ~r/^(GenericDao|EntityService)#/
+             end)
+
+      # A fragment's method reads by its code, not by its name.
+      assert {"TagRepositoryImpl#findPopular()Ljava/util/List;", "tag", h} in reads
+      refute Enum.any?(reads, fn {from, _, _} -> from =~ "popular" end)
+    end
+
     test "warns of repositories of other stores and of entities without a table" do
       input = shop_with_tables()
       c = analyze(input)

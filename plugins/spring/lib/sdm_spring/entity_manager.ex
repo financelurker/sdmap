@@ -19,12 +19,13 @@ defmodule SdmSpring.EntityManager do
     * A class constant of the call's statement names the entity of `find`,
       `getReference`, `get`, `load`, `loadAll`, Criteria's `from` (reads)
       and `createCriteriaUpdate` and `createCriteriaDelete` (writes):
-      `{:entity, type, classes, false}`, the class constants last first.
+      `{:entity, type, classes, false}`, the class constants last first
+      (none if the class is not a constant, as in a generic DAO).
     * The type of the argument names the entity of `persist`, `merge`,
       `remove`, `save`, `update`, `saveOrUpdate`, `delete`, `insert`,
       `upsert` (writes) and `refresh` (reads): `{:entity, type, [class],
       heuristic}`, heuristic unless the object is created right there
-      (`new X()`). The type comes from `SdmJavaArchive.ClassFile.parse/2`
+      (`new X()`); no class if the type is not known. The type comes from `SdmJavaArchive.ClassFile.parse/2`
       with the option `arguments: argument_targets()`.
 
   A query given as a variable is not followed.
@@ -129,7 +130,6 @@ defmodule SdmSpring.EntityManager do
   defp by_name(name, site) when name in @class_reads, do: entity("reads", site)
   defp by_name(_name, _site), do: nil
 
-  defp entity(_type, %{classes: []}), do: nil
   defp entity(type, %{classes: classes}), do: {:entity, type, Enum.reverse(classes), false}
 
   defp argument_uses(%{call: {_, name, _} = call, type: {kind, class}}) do
@@ -137,5 +137,8 @@ defmodule SdmSpring.EntityManager do
     [{{:entity, type, [class], kind != :exact}, call}]
   end
 
-  defp argument_uses(_argument), do: []
+  defp argument_uses(%{call: {_, name, _} = call}) do
+    type = if name in @object_reads, do: "reads", else: "writes"
+    [{{:entity, type, [], true}, call}]
+  end
 end
