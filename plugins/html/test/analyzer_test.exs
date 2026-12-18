@@ -639,7 +639,8 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
                &(&1["code"] == "unresolved_address")
              )
 
-      save = keys[form.key <> " > button Add Owner"]
+      # The message key names it, not the text it stands for.
+      save = keys[form.key <> " > button owner.save"]
       assert linked(c, "offers", save) == ["web petclinic POST /owners/{}/edit"]
       assert linked(c, "requests", save) == ["http petclinic POST /owners/{}/edit"]
       assert Enum.all?(c.links, &(&1.from != save.id or &1.attributes == %{"heuristic" => true}))

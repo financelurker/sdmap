@@ -347,7 +347,7 @@ defmodule SdmCliTest do
           do: e["key"]
 
     assert nav_links == [
-             "templates/fragments/layout.html > layout > navigation main-navbar > link Find owners"
+             "templates/fragments/layout.html > layout > navigation main-navbar > link findOwners"
            ]
 
     includes = for l <- map["links"], l["type"] == "includes", do: l

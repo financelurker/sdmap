@@ -337,7 +337,8 @@ Each document is a `screen` whose key is the document's key as for
 | `ui_element` | `link`, `button`, `field`, `select`, `checkbox`, `radio` | `a` and `area` with `href`; `button` and `input` of the types `submit`, `image`, `button`, `reset`; other `input`s except `hidden`, and `textarea`; `select`; checkboxes; radio buttons |
 
 The local name of an area or UI element uses, in this order, its `id`,
-its `name`, a field binding of a dialect, or its constant label: an
+its `name`, a field binding of a dialect, the message key of its label
+(`label_key`), or its constant label: an
 `aria-label`, the text of a link or button, the `value` of an input
 button (`alt` for an image), or the text of the field's `<label>`. The
 values of fields are never recorded.
@@ -1128,7 +1129,9 @@ later be recorded as an estimate.
 | `ui_element` | the key of its screen or area, ` > ` and its local name | its screen or area |
 
 A **local name** is the most stable name the technology gives: an id, a
-name, a field binding or a constant label, prefixed by the element's
+name, a field binding, the message key of its label (such as
+`menu.findOwners`, which stays when the text changes) or a constant
+label, prefixed by the element's
 kind, such as `button save`. Without one, it is the kind and its rank
 among the siblings of the same kind, from 1, such as `button 2`. If
 siblings would have the same local name, the first in the source keeps
