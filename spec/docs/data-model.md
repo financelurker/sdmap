@@ -934,7 +934,13 @@ Each `intercepts` link answers four questions:
 Further attributes of the link:
 
 - `event`: with `mechanism: callback`, the event, such as `persist`,
-  `update`, `remove` or `load`.
+  `update`, `remove` or `load`. Where the same code runs at several
+  events of the same place, such as a JPA listener method marked both
+  `@PrePersist` and `@PreUpdate`, `event` is a list of at least two
+  names, sorted and each once, and `phase` holds for all of them (where
+  they differ, as for `@PrePersist` with `@PostUpdate`, `phase` is
+  `around`). Readers ask whether a link has an event, never compare the
+  whole value.
 - `pattern`: with `binding: pattern`, the pattern as written, such as a
   pointcut expression or a path pattern. Secret detection runs on it; a
   pattern it flags is left out.
@@ -1008,8 +1014,8 @@ Analyzers follow these rules:
 
 The concern of an interceptor names what it is for. The list is open;
 version 0.1.0 names: `transaction`, `security`, `caching`, `retry`,
-`async`, `validation`, `error_handling`, `observability`, `rate_limit`
-and `lifecycle`. Other names match `^[a-z][a-z0-9_]*$`.
+`async`, `validation`, `error_handling`, `observability`, `rate_limit`,
+`lifecycle` and `audit`. Other names match `^[a-z][a-z0-9_]*$`.
 
 ## User interfaces
 

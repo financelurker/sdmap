@@ -12,8 +12,10 @@ defmodule SdmSdk.Aspect.Index do
     * backward, `interceptors/2`: the `intercepts` links that apply to a
       method or a contract.
 
-  A link to a method or a contract stands for itself. A link to any other
-  element stands for the methods within it (its descendants) and within
+  A link to a method or a contract stands for itself, and so does a link
+  with `mechanism: callback` to a class: it stands for the objects of the
+  class (an event in their life, such as `persist`), not for its methods.
+  A link to any other element stands for the methods within it (its descendants) and within
   what it `represents`, as `represents` does. A `scope` narrows that:
   with `represented_by`, to the methods of classes that a component with
   all these attribute values represents, such as the Spring beans in a
@@ -31,7 +33,7 @@ defmodule SdmSdk.Aspect.Index do
 
   @contracts ~w(operation channel dataset trigger)
 
-  @enforce_keys [:by_id, :children, :represents, :represented_by, :methods, :contracts]
+  @enforce_keys [:by_id, :children, :represents, :represented_by, :methods, :contracts, :objects]
   defstruct @enforce_keys
 
   @typedoc "The index of a map's `intercepts` links."
@@ -41,7 +43,8 @@ defmodule SdmSdk.Aspect.Index do
           represents: %{String.t() => [String.t()]},
           represented_by: %{String.t() => [String.t()]},
           methods: %{String.t() => [Link.t()]},
-          contracts: %{String.t() => [Link.t()]}
+          contracts: %{String.t() => [Link.t()]},
+          objects: %{String.t() => [Link.t()]}
         }
 
   @doc "The index of the `intercepts` links among `links`, over the elements `by_id`."
@@ -63,30 +66,37 @@ defmodule SdmSdk.Aspect.Index do
       represents: represents,
       represented_by: represented_by,
       methods: %{},
-      contracts: %{}
+      contracts: %{},
+      objects: %{}
     }
 
     intercepts = for %Link{type: "intercepts"} = l <- links, do: l
 
-    {methods, contracts} =
-      Enum.reduce(intercepts, {%{}, %{}}, fn l, {methods, contracts} ->
-        if contract?(by_id[l.to]) do
-          {methods, add(contracts, l.to, l)}
-        else
-          {Enum.reduce(places(index, l), methods, &add(&2, &1, l)), contracts}
+    {methods, contracts, objects} =
+      Enum.reduce(intercepts, {%{}, %{}, %{}}, fn l, {methods, contracts, objects} ->
+        cond do
+          contract?(by_id[l.to]) -> {methods, add(contracts, l.to, l), objects}
+          objects?(l, by_id[l.to]) -> {methods, contracts, add(objects, l.to, l)}
+          true -> {Enum.reduce(places(index, l), methods, &add(&2, &1, l)), contracts, objects}
         end
       end)
 
-    %{index | methods: sort_links(methods), contracts: sort_links(contracts)}
+    %{
+      index
+      | methods: sort_links(methods),
+        contracts: sort_links(contracts),
+        objects: sort_links(objects)
+    }
   end
 
   @doc """
   The ids of the places that an `intercepts` link stands for: the
-  contract it leads to, or the methods, sorted.
+  contract it leads to, the class whose objects a callback stands for, or
+  the methods, sorted.
   """
   @spec places(t(), Link.t()) :: [String.t()]
   def places(%__MODULE__{} = index, %Link{to: to} = link) do
-    if contract?(index.by_id[to]) do
+    if contract?(index.by_id[to]) or objects?(link, index.by_id[to]) do
       [to]
     else
       index
@@ -97,12 +107,13 @@ defmodule SdmSdk.Aspect.Index do
   end
 
   @doc """
-  The `intercepts` links that apply to a method or a contract, from the
-  outside in (`outside_in/1`).
+  The `intercepts` links that apply to a method, a contract or the objects
+  of a class (callbacks), from the outside in (`outside_in/1`).
   """
   @spec interceptors(t(), String.t()) :: [Link.t()]
   def interceptors(%__MODULE__{} = index, id),
-    do: Map.get(index.methods, id) || Map.get(index.contracts, id, [])
+    do:
+      Map.get(index.methods, id) || Map.get(index.contracts, id) || Map.get(index.objects, id, [])
 
   @typedoc """
   How `resolve/2` reads a map, so that a reader that does not hold the
@@ -119,9 +130,10 @@ defmodule SdmSdk.Aspect.Index do
         }
 
   @doc """
-  The `intercepts` links that apply to a method or a contract, as
-  `interceptors/2` gives them, read through `access`: the links to the
-  element itself and, for a method, to every element it is within (its
+  The `intercepts` links that apply to a method, a contract or the objects
+  of a class, as `interceptors/2` gives them, read through `access`: the
+  links to the element itself (for a class, those with `mechanism:
+  callback`) and, for a method, to every element it is within (its
   ancestors, and what represents any of them, and their ancestors), that
   stand for the method under their `scope`.
   """
@@ -133,6 +145,9 @@ defmodule SdmSdk.Aspect.Index do
 
       %Element{type: type} when type in @contracts ->
         id |> access.intercepts_to.() |> outside_in()
+
+      %Element{type: "class"} = class ->
+        id |> access.intercepts_to.() |> Enum.filter(&objects?(&1, class)) |> outside_in()
 
       %Element{type: "method"} = method ->
         [id]
@@ -165,6 +180,10 @@ defmodule SdmSdk.Aspect.Index do
   end
 
   defp covers?(_access, _method, %Link{attributes: %{"side" => _}}), do: false
+
+  defp covers?(_access, %Element{id: id}, %Link{to: to, attributes: %{"mechanism" => "callback"}})
+       when to != id,
+       do: false
 
   defp covers?(access, method, %Link{attributes: a}) do
     case a["scope"] do
@@ -316,6 +335,11 @@ defmodule SdmSdk.Aspect.Index do
     do: Enum.all?(wanted, fn {k, v} -> a[k] == v end)
 
   defp matches?(_element, _wanted), do: false
+
+  defp objects?(%Link{attributes: %{"mechanism" => "callback"}}, %Element{type: "class"}),
+    do: true
+
+  defp objects?(_link, _element), do: false
 
   defp contract?(%Element{type: type}), do: type in @contracts
   defp contract?(_), do: false

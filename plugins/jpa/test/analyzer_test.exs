@@ -72,6 +72,104 @@ defmodule SdmJpa.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  @callbacks_golden Path.expand("golden/callbacks-app.jsonl", __DIR__)
+
+  test "matches the golden file for the callbacks app" do
+    actual = canonical(analyze(input(callbacks(), callbacks_elements())))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@callbacks_golden, actual)
+
+    assert actual == File.read!(@callbacks_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  # The callbacks of the callbacks app: {code, entity, attributes}, by
+  # entity and order.
+  defp callbacks_of(c, elements) do
+    keys = Map.new(elements ++ c.elements, &{&1.id, &1.key})
+
+    c.links
+    |> Enum.filter(&(&1.type == "intercepts"))
+    |> Enum.map(&{keys[&1.from], keys[&1.to], &1.attributes})
+    |> Enum.sort_by(fn {code, to, a} -> {to, a["order"] || 99, code} end)
+  end
+
+  test "links callbacks, listeners, auditing and Envers to each concrete entity in JPA order" do
+    elements = callbacks_elements()
+    c = analyze(input(callbacks(), elements))
+
+    assert [
+             {"org.sdm.cb.Stamped#touch()V", "org.sdm.cb.Customer", customer}
+           ] = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Customer"))
+
+    assert customer == %{
+             "mechanism" => "callback",
+             "binding" => "annotation",
+             "event" => "update",
+             "phase" => "before",
+             "order" => 0
+           }
+
+    order = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Order"))
+
+    assert Enum.map(order, fn {code, _, a} -> {code, a["event"], a["phase"], a["order"]} end) ==
+             [
+               {"aspect spring_data audit", ~w(persist update), "before", 0},
+               {"org.sdm.cb.OrderListener#check(Lorg/sdm/cb/Order;)V", ~w(persist update),
+                "before", 1},
+               {"org.sdm.cb.OrderListener#created(Lorg/sdm/cb/Order;)V", "persist",
+                "after_returning", 2},
+               {"org.sdm.cb.OrderListener#mixed(Lorg/sdm/cb/Order;)V", ~w(persist update),
+                "around", 3},
+               {"org.sdm.cb.OrderListener#removing(Ljava/lang/Object;)V", "remove", "before", 4},
+               {"org.sdm.cb.Stamped#touch()V", "update", "before", 5},
+               {"org.sdm.cb.Order#loaded()V", "load", "after_returning", 6},
+               {"org.sdm.cb.Order#number()V", "persist", "before", 7},
+               {"aspect hibernate_envers audit", ~w(persist remove update), "after_returning",
+                nil}
+             ]
+
+    assert Enum.all?(order, fn {_, _, a} -> a["mechanism"] == "callback" end)
+
+    assert [envers] = Enum.filter(c.elements, &(&1.key == "aspect hibernate_envers audit"))
+    assert envers.attributes["aspect"] == %{"concerns" => ["audit"], "mechanism" => "callback"}
+    assert c.diagnostics == []
+  end
+
+  test "a listener of a super class counts unless excluded; an unknown one is reported" do
+    elements =
+      Enum.map(callbacks_elements(), fn
+        %Element{key: "org.sdm.cb.Customer"} = e ->
+          annotations =
+            Enum.reject(
+              e.attributes["annotations"],
+              &(&1["type"] == "jakarta.persistence.ExcludeSuperclassListeners")
+            ) ++
+              [
+                %{
+                  "type" => "jakarta.persistence.EntityListeners",
+                  "values" => %{"value" => [%{"class" => "org.other.Missing"}]}
+                }
+              ]
+
+          put_in(e.attributes["annotations"], annotations)
+
+        e ->
+          e
+      end)
+
+    c = analyze(input(callbacks(), elements))
+    customer = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Customer"))
+
+    assert Enum.map(customer, fn {code, _, a} -> {code, a["event"], a["binding"], a["order"]} end) ==
+             [
+               {"aspect spring_data audit", ~w(persist update), "registration", 0},
+               {"org.sdm.cb.Stamped#touch()V", "update", "annotation", 1}
+             ]
+
+    assert [%{code: :listener_not_found, message: message}] = c.diagnostics
+    assert message =~ "org.other.Missing"
+  end
+
   test "names the column of each mapped field on the maps link" do
     input = with_flyway()
     c = analyze(input)
@@ -383,6 +481,18 @@ defmodule SdmJpa.AnalyzerTest do
             max_runs: 10
           ) do
       assert canonical(analyze(input(shop(), shuffled))) == expected
+    end
+  end
+
+  property "the callbacks do not depend on the order of the input elements" do
+    expected = canonical(analyze(input(callbacks(), callbacks_elements())))
+
+    check all(
+            shuffled <-
+              StreamData.constant(callbacks_elements()) |> StreamData.map(&Enum.shuffle/1),
+            max_runs: 10
+          ) do
+      assert canonical(analyze(input(callbacks(), shuffled))) == expected
     end
   end
 end

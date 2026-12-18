@@ -13,7 +13,8 @@ defmodule SdmCore.QueryAspectsTest do
   ## handle calls Service.place, which calls Service.check in its own
   ## class. A transaction (an interceptor without code) runs round place;
   ## AuditAspect.audit, which writes audit_log, runs round every public
-  ## method of Service, as a proxy.
+  ## method of Service, as a proxy. Order.stamp runs when an Order is
+  ## stored or changed (a JPA callback).
 
   defp el(type, key, opts), do: Element.new(type, "app", key, opts)
 
@@ -38,8 +39,8 @@ defmodule SdmCore.QueryAspectsTest do
     package = el("package", "o", name: "o")
     class = &el("class", "o." <> &1, name: &1, parent: package.id)
 
-    [controller, service, aspect, filter] =
-      Enum.map(~w(Controller Service AuditAspect Filter), class)
+    [controller, service, aspect, filter, order] =
+      Enum.map(~w(Controller Service AuditAspect Filter Order), class)
 
     handle = method(controller, "handle")
     place = method(service, "place")
@@ -47,6 +48,7 @@ defmodule SdmCore.QueryAspectsTest do
     hidden = method(service, "hidden", ["private"])
     audit = method(aspect, "audit")
     guard = method(filter, "guard")
+    stamp = method(order, "stamp")
 
     tx =
       el("component", "aspect spring transaction",
@@ -76,12 +78,17 @@ defmodule SdmCore.QueryAspectsTest do
         phase: "after_returning",
         mechanism: "proxy",
         scope: %{"methods" => proxied}
+      ),
+      Aspect.intercepts(stamp.id, order.id,
+        phase: "before",
+        mechanism: "callback",
+        event: ~w(persist update)
       )
     ]
 
     elements =
       [package, controller, service, aspect, filter, handle, place, check, hidden, audit, guard] ++
-        [tx, post, audit_log]
+        [order, stamp, tx, post, audit_log]
 
     %{
       elements: elements,
@@ -189,11 +196,29 @@ defmodule SdmCore.QueryAspectsTest do
 
     {:ok, r} = both(m, &Query.aspects(&1, &2, "POST /orders", []))
     assert Enum.map(r.interceptors.items, & &1.code.name) == ["guard()"]
+
+    # A callback stands for the objects of a class, not for its methods.
+    {:ok, r} = both(m, &Query.aspects(&1, &2, "class:o.Order", []))
+
+    assert Enum.map(r.interceptors.items, &{&1.place.name, &1.code.name}) == [
+             {"Order", "stamp()"}
+           ]
+
+    {:ok, r} = both(m, &Query.aspects(&1, &2, "o.Order#stamp()V", []))
+    assert r.interceptors.total == 0
+    assert Enum.map(r.places.items, & &1.name) == ["Order"]
   end
 
   test "the order of the elements and links does not change the answers" do
     m = map()
-    refs = ["POST /orders", "o.Service#place()V", "o.AuditAspect#audit()V", "class:o.Service"]
+
+    refs = [
+      "POST /orders",
+      "o.Service#place()V",
+      "o.AuditAspect#audit()V",
+      "class:o.Service",
+      "class:o.Order"
+    ]
 
     answers = fn elements, links ->
       for ref <- refs,

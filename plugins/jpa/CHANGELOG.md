@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Lifecycle callbacks as cross-cutting behaviour (`SdmJpa.Callbacks`):
+  callback methods of an entity and its super classes, the callback
+  methods of its `@EntityListeners` (with `@ExcludeSuperclassListeners`),
+  Spring Data's `AuditingEntityListener` (component
+  `aspect spring_data audit`) and Hibernate Envers' `@Audited` (component
+  `aspect hibernate_envers audit`) give `intercepts` links with
+  `mechanism: callback`, their events and JPA's order to each concrete
+  entity. An unknown listener gives the warning `listener_not_found`.
+
 - To-many fields: `@ManyToMany` and `@OneToMany` without `mappedBy` map to
   their join table (`@JoinTable`, else Spring Boot's or Hibernate's
   implicit name) with its join and inverse join columns, and the table

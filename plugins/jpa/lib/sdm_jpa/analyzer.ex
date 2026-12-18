@@ -65,6 +65,9 @@ defmodule SdmJpa.Analyzer do
       `entity` (its name), `table`, and `named_queries` (`@NamedQuery`,
       `@NamedNativeQuery`, `@NamedStoredProcedureQuery`)
 
+  Lifecycle callbacks, entity listeners, Spring Data auditing and Envers
+  `@Audited` are linked as cross-cutting behaviour (`SdmJpa.Callbacks`).
+
   ## Options
 
     * `naming`: `snake` or `standard`, the physical naming strategy
@@ -73,7 +76,7 @@ defmodule SdmJpa.Analyzer do
   @behaviour SdmSdk.Analyzer
 
   alias SdmJavaArchive.Zip
-  alias SdmJpa.Naming
+  alias SdmJpa.{Callbacks, Naming}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
   alias SdmSpringConfig.Values
@@ -143,7 +146,12 @@ defmodule SdmJpa.Analyzer do
 
     {:ok,
      %Contribution{
-       elements: new_tables,
+       elements:
+         new_tables ++
+           (results
+            |> Enum.flat_map(& &1.elements)
+            |> Enum.uniq_by(& &1.id)
+            |> Enum.sort_by(& &1.id)),
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
        enrichments: Enum.flat_map(results, & &1.enrichments),
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
@@ -162,8 +170,11 @@ defmodule SdmJpa.Analyzer do
           do: {e.key, e}
 
     case for({key, e} <- classes, entity?(e), into: %{}, do: {key, e}) do
-      entities when entities == %{} -> %{tables: [], links: [], enrichments: [], diagnostics: []}
-      entities -> analyze_entities(artifact, input, classes, entities)
+      entities when entities == %{} ->
+        %{tables: [], elements: [], links: [], enrichments: [], diagnostics: []}
+
+      entities ->
+        analyze_entities(artifact, input, classes, entities)
     end
   end
 
@@ -190,24 +201,29 @@ defmodule SdmJpa.Analyzer do
       |> Enum.map(&%{&1 | references: for(t <- &1.references, a = addresses[t.key], do: a)})
       |> merge_mappings()
 
+    lineages = for {_key, e} <- Enum.sort(entities), not abstract?(e), do: {e, lineage(e, ctx)}
+    callbacks = Callbacks.analyze(artifact, lineages, classes, input.elements)
+
     %{
       tables: for(m <- mapped, {home, ns} <- homes, do: {home, ns, m.address, m}),
+      elements: callbacks.elements,
       links:
-        for(
-          m <- mapped,
-          {home, ns} <- homes,
-          do:
-            Link.new(
-              "maps",
-              m.class.id,
-              dataset_id(home, ns, m.address),
-              compact(%{
-                "fields" => m.field_columns,
-                "discriminator" => m.discriminator,
-                "collection" => if(m.collection, do: true)
-              })
-            )
-        ),
+        callbacks.links ++
+          for(
+            m <- mapped,
+            {home, ns} <- homes,
+            do:
+              Link.new(
+                "maps",
+                m.class.id,
+                dataset_id(home, ns, m.address),
+                compact(%{
+                  "fields" => m.field_columns,
+                  "discriminator" => m.discriminator,
+                  "collection" => if(m.collection, do: true)
+                })
+              )
+          ),
       enrichments:
         for {class, mappings} <- by_class do
           Enrichment.new(class.id,
@@ -222,7 +238,7 @@ defmodule SdmJpa.Analyzer do
             }
           )
         end,
-      diagnostics: diagnostics
+      diagnostics: diagnostics ++ callbacks.diagnostics
     }
   end
 

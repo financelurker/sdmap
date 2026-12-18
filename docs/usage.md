@@ -194,7 +194,9 @@ says: before a method or a contract, the code that intercepts it runs,
 from the outside in (by stage, then order). A call within one class does
 not pass a proxy. `aspects ELEMENT` lists what intercepts a method,
 contract or class, with stage, phase and pattern, and, for an advice
-method or a framework interceptor, where it runs.
+method or a framework interceptor, where it runs. For an entity class it
+lists first its callbacks, such as JPA's `@PrePersist` methods and entity
+listeners, with the events they run at.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it

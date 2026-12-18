@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Query.aspects/4` for a class names its callbacks (the
+  objects of the class as a place) before what intercepts its methods.
+
 - Enrichments may add entries to an element's `diagnostics`: the build
   joins them with those it has, without repeats and sorted, instead of
   leaving the contribution out. Every other attribute must still be new.

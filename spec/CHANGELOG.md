@@ -70,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   <concern>` of interceptors that a framework provides; the element
   attribute `aspect` (`concerns`, `mechanism`) and the layer `aspects`.
   Following a chain passes the code that intercepts a place (rule 7).
+  With `mechanism: callback`, `event` is one name or a sorted list of
+  names, for code that runs at several events of the same place, such as
+  a JPA listener method marked `@PrePersist` and `@PreUpdate`.
 - `SdmSpec.Pattern.covers?/3`: whether an HTTP pattern, such as a
   filter's URL pattern, covers every path of an address, so that an
   analyzer can tell an `intercepts` link that surely holds from one that

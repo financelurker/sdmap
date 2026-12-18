@@ -17,6 +17,15 @@ defmodule SdmJpa.TestHelper do
 
   @flyway_golden Path.expand("../../flyway/test/golden/shop-app.jsonl", __DIR__)
 
+  @callbacks Path.expand("../../jar/test/fixtures/callbacks-app/callbacks-app.jar", __DIR__)
+  @callbacks_golden Path.expand("../../jar/test/golden/callbacks-app.jsonl", __DIR__)
+
+  @doc "The callbacks app: entity callbacks, listeners, auditing and Envers."
+  def callbacks, do: File.read!(@callbacks)
+
+  @doc "What the jar analyzer finds in the callbacks app."
+  def callbacks_elements, do: golden_elements(@callbacks_golden)
+
   @doc "What the jar analyzer finds in the shop app."
   def shop_elements, do: golden_elements(@shop_golden)
 

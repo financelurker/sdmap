@@ -39,6 +39,8 @@ defmodule SdmJar.AnalyzerTest do
   @security5_golden Path.expand("golden/security5-app.jsonl", __DIR__)
   @aop Path.expand("fixtures/aop-app/aop-app.jar", __DIR__)
   @aop_golden Path.expand("golden/aop-app.jsonl", __DIR__)
+  @callbacks Path.expand("fixtures/callbacks-app/callbacks-app.jar", __DIR__)
+  @callbacks_golden Path.expand("golden/callbacks-app.jsonl", __DIR__)
   @copies Path.expand("fixtures/copies/copies.jar", __DIR__)
   @library Path.expand("fixtures/library/library.jar", __DIR__)
   @library_plain Path.expand("fixtures/library/library-plain.jar", __DIR__)
@@ -139,6 +141,16 @@ defmodule SdmJar.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@aop_golden, actual)
 
     assert actual == File.read!(@aop_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the JPA callbacks app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@callbacks)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@callbacks_golden, actual)
+
+    assert actual == File.read!(@callbacks_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

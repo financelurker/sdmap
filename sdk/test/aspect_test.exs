@@ -78,4 +78,15 @@ defmodule SdmSdk.AspectTest do
     assert Aspect.intercepts("a", "b", event: "persist", mechanism: "callback").attributes ==
              %{"event" => "persist", "mechanism" => "callback"}
   end
+
+  test "a list of events is sorted without duplicates; one event stays a name" do
+    events = fn list ->
+      Aspect.intercepts("a", "b", event: list, mechanism: "callback").attributes["event"]
+    end
+
+    assert events.(~w(update persist update)) == ~w(persist update)
+    assert events.(~w(load load)) == "load"
+    assert events.([]) == nil
+    assert Aspect.events(Aspect.intercepts("a", "b", mechanism: "proxy")) == []
+  end
 end

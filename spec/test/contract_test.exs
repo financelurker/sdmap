@@ -393,6 +393,22 @@ defmodule SdmSpec.ContractTest do
       callback = put_in(map, ["links", Access.at(j), "attributes", "mechanism"], "callback")
       callback = put_in(callback, ["links", Access.at(j), "attributes", "event"], "persist")
       assert SdmSpec.validate(:map, callback) == :ok
+
+      events =
+        put_in(callback, ["links", Access.at(j), "attributes", "event"], ~w(persist update))
+
+      assert SdmSpec.validate(:map, events) == :ok
+
+      unsorted =
+        put_in(events, ["links", Access.at(j), "attributes", "event"], ~w(update persist))
+
+      assert {:error, errors} = SdmSpec.validate(:map, unsorted)
+      assert {"/links/#{j}", "must sort the events in event without duplicates"} in errors
+
+      for bad <- [[], ["persist"], ["persist", "persist"], ["Persist", "update"]] do
+        invalid = put_in(events, ["links", Access.at(j), "attributes", "event"], bad)
+        assert {:error, _} = SdmSpec.validate(:map, invalid), inspect(bad)
+      end
     end
 
     test "an intercepts link may name its stage" do

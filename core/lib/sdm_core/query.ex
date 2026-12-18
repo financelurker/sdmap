@@ -494,7 +494,8 @@ defmodule SdmCore.Query do
   "Cross-cutting behaviour"), both ways:
 
     * `interceptors`: what intercepts it, by place: for a method or a
-      contract, itself; for a class, its methods; for a component, the
+      contract, itself; for a class, its objects (callbacks), then its
+      methods; for a component, the
       methods of the class it `represents`. Places are sorted by key and
       id, the interceptors of each from the outside in
       (`SdmSdk.Aspect.Index.outside_in/1`), as
@@ -529,11 +530,16 @@ defmodule SdmCore.Query do
     end
   end
 
+  # For a class, the class itself comes first: callbacks stand for its
+  # objects (`mechanism: callback`), not for its methods.
   defp aspect_places(index, element) do
-    case starts(index, element) do
-      {:ok, starts} when element.type != "data_type" -> sort(starts)
-      _ -> []
-    end
+    methods =
+      case starts(index, element) do
+        {:ok, starts} when element.type != "data_type" -> sort(starts)
+        _ -> []
+      end
+
+    if element.type == "class", do: [element | methods], else: methods
   end
 
   # The methods that intercept the methods among `starts` when they are
