@@ -1431,9 +1431,13 @@ test.describe("messages", () => {
 
     // A class in the envelope's structure: used in the Invoice. A double
     // click flies to its own box.
-    // The Invoice's envelope is the larger one.
-    const bodies = await page.locator(charge + " rect.struct-body").evaluateAll((all) => all.map((r) => r.getBBox().width * r.getBBox().height));
-    await zoomToNode(page, ":nth-match(" + charge + " rect.struct-body, " + (bodies.indexOf(Math.max(...bodies)) + 1) + ")");
+    // The body of the Invoice's envelope: the one before its name.
+    const bodies = await page.locator(charge + " rect.struct-body").evaluateAll((all) => all.map((r) => {
+      let n = r.nextElementSibling;
+      while (n && !n.matches("text.act-effect-text")) n = n.nextElementSibling;
+      return n && n.textContent;
+    }));
+    await zoomToNode(page, ":nth-match(" + charge + " rect.struct-body, " + (bodies.indexOf("Invoice") + 1) + ")");
     for (let i = 0; i < 4 && (await page.locator("text.struct-name").count()) === 0; i++) await zoomIn(page, 2);
     await pickText("text.struct-name", "Customer");
     expect(await panel("h3.flow-used")).toEqual(["Used in (1)"]);
