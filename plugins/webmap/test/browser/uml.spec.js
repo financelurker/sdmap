@@ -11,6 +11,7 @@
 //   * large: the page keeps only a bounded part of a huge map in memory
 //   * behaviours: the behaviours of beans, their grid and their flows
 //   * pipelines: Java streams, Reactor Mono and Flux, and callbacks
+//   * aspects: frames of cross-cutting behaviour in activities and sequences
 //
 // Screenshots of every step go to SDM_BROWSER_SCREENSHOTS.
 
@@ -1800,6 +1801,55 @@ test.describe("behaviours zoom", () => {
     expect(await texts(page, query + " > text.act-guard")).toContain("found()");
     await shot(page, "behaviours", "zoom-action");
     await expectClean(page, "action query1() inside importOwners()");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("aspects", () => {
+  test.skip(!maps.includes("aspects"), "no aspects map");
+
+  const show = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
+  const labels = async (page, selector) => (await texts(page, selector)).map((t) => t.split(" · ")[0]);
+
+  // The sample app, where AuditFilter (code of the application, order 10)
+  // and Spring Security run round GET /owners/{id}, a transaction round
+  // every method of OwnerService and a cache round
+  // OwnerRepository.findById. Each is a dashed frame, outermost first,
+  // round the whole activity or sequence of a method it intercepts and
+  // round each call of it.
+  test("frames the activity of an endpoint and its call of a transactional service", async ({ page }) => {
+    const errors = await open(page, "aspects");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    await zoomToNode(page, show);
+    await zoomToNode(page, show + " > g.activity");
+    await shot(page, "aspects", "activity");
+    await expectClean(page, "activity of GET /owners/{id} with its frames");
+    const activity = show + " > g.activity";
+    expect(await labels(page, activity + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»"]);
+    expect(await page.locator(activity + " > rect.act-aspect").count()).toBe(3);
+    expect(await page.locator(activity + " > rect.act-aspect.framework").count()).toBe(2);
+    expect(errors).toEqual([]);
+  });
+
+  test("frames the sequence of an endpoint and its ref to a transactional service", async ({ page }) => {
+    const errors = await open(page, "aspects");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    await zoomToNode(page, show);
+    await zoomToNode(page, show + " > g.flow");
+    await shot(page, "aspects", "sequence");
+    await expectClean(page, "sequence of GET /owners/{id} with its frames");
+    const flow = show + " > g.flow";
+    // Round the whole flow, then round the ref to OwnerService.welcome.
+    expect(await labels(page, flow + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»"]);
+    expect(await page.locator(flow + " > rect.act-aspect.framework").count()).toBe(2);
+    // The frame round the ref holds it.
+    const ring = await page.locator(flow + " > rect.act-aspect").nth(2).boundingBox();
+    const ref = await page.locator(flow + " > rect.flow-ref").first().boundingBox();
+    expect(ref.x).toBeGreaterThan(ring.x);
+    expect(ref.y).toBeGreaterThan(ring.y);
+    expect(ref.x + ref.width).toBeLessThan(ring.x + ring.width);
+    expect(ref.y + ref.height).toBeLessThan(ring.y + ring.height);
     expect(errors).toEqual([]);
   });
 });

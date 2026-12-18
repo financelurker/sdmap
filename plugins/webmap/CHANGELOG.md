@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows that method's parameters in its body, when they refer to
   classes of the map, like a message or a table shows its structure (a
   badge, then ghosts, then the classes as one zooms in).
+- Cross-cutting behaviour (the specification's `intercepts` links) is
+  drawn as dashed frames, outermost first: purple for code of the
+  application, orange for an interceptor that a framework provides, each
+  labelled with what runs, its phase and its settings. In an activity
+  they go round the whole activity of a method they intercept (or of the
+  entry it serves) and round each call of it; in a sequence diagram
+  round the whole flow and round the `ref` frame of the call. A call
+  within the same class skips interceptors attached through a proxy.
+  Maps without `intercepts` links are written as before.
 - Zooming into a table (in an activity or any diagram that shows
   tables) shows its data model: the tables it reaches through foreign
   keys beside the entities that map to them and the projections derived

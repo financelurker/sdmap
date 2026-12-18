@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmWebmap.Activity.AspectsTest do
+  use ExUnit.Case, async: true
+
+  alias SdmSdk.{Aspect, Element, Link}
+  alias SdmWebmap.Activity.Aspects
+
+  # An artifact with a class Service (methods run and helper) in a
+  # package, an operation that run exposes, a framework interceptor for
+  # transactions and a filter of the application.
+  setup do
+    artifact = Element.new("artifact", "app", "app", name: "app")
+    package = Element.new("package", "app", "com.shop", name: "com.shop", parent: artifact.id)
+    class = Element.new("class", "app", "com.shop.Service", name: "Service", parent: package.id)
+    run = Element.new("method", "app", "com.shop.Service#run()V", name: "run()", parent: class.id)
+
+    helper =
+      Element.new("method", "app", "com.shop.Service#helper()V",
+        name: "helper()",
+        parent: class.id
+      )
+
+    filter_class =
+      Element.new("class", "app", "com.shop.Filter", name: "Filter", parent: package.id)
+
+    filter =
+      Element.new("method", "app", "com.shop.Filter#doFilter()V",
+        name: "doFilter()",
+        parent: filter_class.id
+      )
+
+    operation = Element.new("operation", "app", "GET /run", name: "GET /run", parent: artifact.id)
+
+    framework =
+      Aspect.framework_interceptors(
+        artifact,
+        [
+          %{framework: "spring", concern: "transaction", name: "Transactions", mechanism: "proxy"}
+        ],
+        %{}
+      )
+
+    elements = [
+      artifact,
+      package,
+      class,
+      run,
+      helper,
+      filter_class,
+      filter,
+      operation | framework
+    ]
+
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    %{
+      by_id: by_id,
+      class: class,
+      run: run,
+      helper: helper,
+      filter: filter,
+      operation: operation,
+      tx: Aspect.id(artifact, "spring", "transaction"),
+      exposes: Link.new("exposes", run.id, operation.id)
+    }
+  end
+
+  test "a map without intercepts links has no frames", c do
+    index = Aspects.index([c.exposes], c.by_id)
+    assert index == %{methods: %{}, contracts: %{}, offered: %{}}
+    assert Aspects.own(index, c.run.id) == []
+  end
+
+  test "a link to a class frames each of its methods", c do
+    tx =
+      Aspect.intercepts(c.tx, c.class.id,
+        phase: "around",
+        mechanism: "proxy",
+        binding: "annotation",
+        settings: %{"transaction" => %{"propagation" => "requires_new"}}
+      )
+
+    index = Aspects.index([tx], c.by_id)
+    frame = ["«transaction»", "framework", "around · propagation requires_new"]
+    assert Aspects.own(index, c.run.id) == [frame]
+    assert Aspects.own(index, c.helper.id) == [frame]
+    assert Aspects.own(index, c.filter.id) == []
+  end
+
+  test "a proxy frames calls from other classes only", c do
+    tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy")
+    index = Aspects.index([tx], c.by_id)
+
+    assert [["«transaction»", "framework", "around"]] =
+             Aspects.call(index, c.run.id, c.class.id, nil)
+
+    assert Aspects.call(index, c.run.id, c.class.id, c.class.id) == []
+  end
+
+  test "frames of an offered contract go round the activity, sorted by order", c do
+    links = [
+      c.exposes,
+      Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy"),
+      Aspect.intercepts(c.filter.id, c.operation.id,
+        side: "in",
+        phase: "around",
+        mechanism: "pipeline",
+        binding: "global",
+        order: 10
+      )
+    ]
+
+    index = Aspects.index(links, c.by_id)
+
+    assert Aspects.own(index, c.run.id) == [
+             ["Filter.doFilter", "code", "around"],
+             ["«transaction»", "framework", "around"]
+           ]
+
+    # The same frames, whatever the order of the links.
+    assert Aspects.own(Aspects.index(Enum.reverse(links), c.by_id), c.run.id) ==
+             Aspects.own(index, c.run.id)
+  end
+end

@@ -91,16 +91,16 @@ defmodule SdmWebmap.Activity.Aspects do
   # The methods within an element: itself if it is one, else those below
   # it and below what it represents.
   defp methods_in(id, by_id, children, represents) do
-    walk([id], by_id, children, represents, MapSet.new(), [])
+    walk([id], by_id, children, represents, %{}, [])
   end
 
   defp walk([], _by_id, _children, _represents, _seen, acc), do: acc
 
   defp walk([id | rest], by_id, children, represents, seen, acc) do
-    if MapSet.member?(seen, id) do
+    if Map.has_key?(seen, id) do
       walk(rest, by_id, children, represents, seen, acc)
     else
-      seen = MapSet.put(seen, id)
+      seen = Map.put(seen, id, true)
       next = Map.get(children, id, []) ++ Map.get(represents, id, [])
       acc = if match?(%{type: "method"}, by_id[id]), do: [id | acc], else: acc
       walk(next ++ rest, by_id, children, represents, seen, acc)
