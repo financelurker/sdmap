@@ -1800,10 +1800,12 @@
   // gives (SdmUml.Structure), is one flat class diagram, laid out on the
   // server (SdmUml.Structure.Layout, see SdmWebmap.Uml.structure_json/2):
   // every class of the map it reaches once, all at one size, with
-  // associations (role and multiplicity at the target), generalizations
-  // and dashed back edges for cycles. It is drawn at its place, small, and
-  // becomes readable by zooming in, like the inner diagram of a box. Text
-  // too small to read is a grey bar, and smaller still nothing.
+  // associations (role and multiplicity at the target; one line without
+  // arrow heads for one that runs both ways), generalizations and dashed
+  // back edges for other cycles, each routed around the boxes. It is
+  // drawn at its place, small, and becomes readable by zooming in, like
+  // the inner diagram of a box. Text too small to read is a grey bar, and
+  // smaller still nothing.
   //
   // Wherever a structure stands, it is drawn the same way, in the body of
   // its shape (see drawStructureBody): a message's in its envelope and a
@@ -1957,7 +1959,7 @@
     var sg = el("g", { transform: "translate(" + x + "," + y + ") scale(" + k + ")", "class": "struct" }, g);
     s.edges.forEach(function (e) {
       flowNodes++;
-      D.line(sg, e[1], "struct-edge " + e[0], { end: e[0] === "generalization" ? "m-triangle" : "m-arrow" });
+      D.line(sg, e[1], "struct-edge " + e[0], { end: e[0] === "generalization" ? "m-triangle" : e[0] === "both" ? null : "m-arrow" });
       if (e[2]) structLine(sg, e[2][1], e[2][2], [[e[2][0], ""]], STRUCT_LABEL * f, "struct-label " + e[0], q);
     });
     s.boxes.forEach(function (b, bi) {

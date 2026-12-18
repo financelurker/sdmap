@@ -74,6 +74,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Class diagrams of data structures (`SdmUml.Structure.Layout`) and data
+  models (`SdmUml.DataModel`) route their lines with an orthogonal router
+  (`SdmUml.Structure.Route`, after Wybrow, Marriott and Stuckey 2009):
+  each line runs around the boxes, at least the clearance (the font size)
+  away from them, with few bends, crossing other lines only at a cost;
+  lines on the same track are spread apart. Ports sit where the line can
+  run straight to the other box. A data model is routed as one scene, so
+  that the `maps` lines go around the boxes of both sides. Lines no
+  longer run in lanes along the edge of the diagram.
+- A layer of a class diagram that would be much wider than the diagram
+  is high wraps into several rows.
+- An association that runs both ways between two classes is one line
+  without arrow heads (kind `:both`), labelled with its role and multiplicity.
 - Data model: a projection shows a property once, also when it is
   computed from several fields, and a DTO's or record's property is typed
   by its accessor or field.

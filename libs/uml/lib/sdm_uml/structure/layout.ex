@@ -10,8 +10,11 @@ defmodule SdmUml.Structure.Layout do
   **Layers.** The boxes stand in layers by the longest path from the
   root, which is on top. An edge to a box that is still being followed
   depth first from the root (a cycle) is a *back edge*; the others go
-  down, one layer or more. An edge over several layers runs through the
-  layers in between, beside their boxes.
+  down, one layer or more. Two classes that refer to each other have one
+  line without arrow heads (kind `:both`) instead of an edge and a back
+  edge. A layer much wider than the diagram is high wraps into several
+  rows, so that the diagram stays near the aspect ratio asked for
+  (`aspect`, width to height, default #{1.6}).
 
   **Order.** In each layer, boxes are first in the order of the fields
   that reach them, then moved towards the middle of their neighbours a
@@ -20,24 +23,23 @@ defmodule SdmUml.Structure.Layout do
   right, each below the middle of the boxes that refer to it, then moved
   right towards the middle of the boxes it refers to where there is room.
 
-  **Edges.** Each edge has its own port on the source's bottom and on the
-  target's top, with room for its label to the right of the port. An
-  edge runs straight down wherever source and target overlap enough. An
-  edge to a box that lies entirely to the left or right in the next layer
-  leaves the source's side at the row of its field and turns down once.
-  Others go down from the source, along a track of their own between the
-  layers, and down into the target. Back edges are dashed: they leave the
-  source's right side at the row of the field and run in lanes right of
-  the diagram into the target's right side, near its bottom.
+  **Edges.** An edge leaves the source's bottom and enters the target's
+  top; one to a box above leaves the source's side at the row of its
+  field. Each end has a port of its own on its side, where the line can
+  run straight to the other box clear of the boxes between, else as close
+  to the other box as the side allows; ports on one side keep at least
+  the font size apart. The lines are routed around the boxes by
+  `SdmUml.Structure.Route`, at least the font size away from them. Back
+  edges are dashed.
 
   **Labels.** An association's label (role and multiplicity, such as
-  `pets 0..*`) stands at its target, right of the port; a back edge's in
-  its lane.
+  `pets 0..*`) stands at the end of its line, beside its last part.
 
   The result is a pure function of the structure.
   """
 
   alias SdmUml.Structure
+  alias SdmUml.Structure.Route
 
   @f 20.0
   @cw 13.0
@@ -45,12 +47,16 @@ defmodule SdmUml.Structure.Layout do
   @head 2.4 * @f
   @label_factor 0.62
   @gap 3.0 * @f
-  @margin 0.35 * @f
+  @aspect 1.6
+  @clearance 20
+  @spacing 12
 
   @typedoc """
   A box: its node's id, where it lies, and whether it is the root.
-  An edge: its kind (`:association`, `:generalization`, or `:back` for an
-  association back to a box above), its points, and its label (text and
+  An edge: its kind (`:association`, `:generalization`, `:both` for an
+  association in both directions, drawn as one line without arrow heads,
+  or `:back` for an association back to a box above), its points (an
+  orthogonal route around the other boxes, see `SdmUml.Structure.Route`), and its label (text and
   position of its baseline start) or `nil`. Labels use a font
   #{@label_factor} times as large as the boxes' text.
   """
@@ -65,7 +71,7 @@ defmodule SdmUml.Structure.Layout do
   @type edge :: %{
           from: String.t(),
           to: String.t(),
-          kind: :association | :generalization | :back,
+          kind: :association | :generalization | :both | :back,
           points: [{integer(), integer()}],
           label: %{text: String.t(), x: integer(), y: integer()} | nil
         }
@@ -94,20 +100,20 @@ defmodule SdmUml.Structure.Layout do
   def member_text(%{name: name, type: type}), do: name <> ": " <> type
 
   @doc "The layout of a structure."
-  @spec layout(Structure.t()) :: t()
-  def layout(%Structure{} = s) do
+  @spec layout(Structure.t(), keyword()) :: t()
+  def layout(%Structure{} = s, opts \\ []) do
     nodes = Map.new(s.nodes, &{&1.id, &1})
     edges = edges(s, nodes)
     {order, back, forward} = walk(s.root, edges)
-    layer = layers(order, forward)
+    {back, forward} = mutual(back, forward)
+    layer = order |> layers(forward) |> wrap(order, nodes, Keyword.get(opts, :aspect, @aspect))
     {rows, chains, layer} = chains(order, forward, layer)
     {up, down} = adjacency(chains)
     rank = order |> Enum.with_index() |> Map.new()
     rows = order_rows(rows, chains, up, down, rank)
     size = sizes(nodes, rows, chains)
-    {pos, cx} = place(rows, up, down, size)
-    ports = ports(chains, rows, layer, pos, cx, rank)
-    output(s.root, chains, back, rows, layer, size, ports)
+    {pos, _cx} = place(rows, up, down, size)
+    output(s.root, forward ++ back, back, rows, layer, size, pos)
   end
 
   ## Graph
@@ -175,6 +181,71 @@ defmodule SdmUml.Structure.Layout do
         Map.put(layer, e.to, max(layer[e.to], layer[n] + 1))
       end)
     end)
+  end
+
+  # An association back to a box that has one to it (a bidirectional
+  # association) is no line of its own: the forward one stands for both
+  # (kind `:both`, without arrow heads, as UML draws an association that
+  # both ends navigate).
+  defp mutual(back, forward) do
+    pairs = MapSet.new(forward, &{&1.from, &1.to})
+    {mirrored, back} = Enum.split_with(back, &MapSet.member?(pairs, {&1.to, &1.from}))
+    both = MapSet.new(mirrored, &{&1.to, &1.from})
+
+    forward =
+      Enum.map(forward, fn e ->
+        if MapSet.member?(both, {e.from, e.to}), do: %{e | kind: :both}, else: e
+      end)
+
+    {back, forward}
+  end
+
+  # Layers that would make the diagram much wider than high are wrapped
+  # into several rows, in the order reached, so that no row is wider than
+  # about `aspect` times the height of the whole: the rows of a layer take
+  # its place, the layers below move down.
+  defp wrap(layer, order, nodes, aspect) do
+    size = Map.new(order, &{&1, box_size(nodes[&1])})
+
+    area =
+      size |> Map.values() |> Enum.map(fn {w, h} -> (w + @gap) * (h + @gap) end) |> Enum.sum()
+
+    widest = size |> Map.values() |> Enum.map(&elem(&1, 0)) |> Enum.max(fn -> 0.0 end)
+    limit = max(widest, :math.sqrt(area * aspect))
+    by_layer = Enum.group_by(order, &layer[&1])
+
+    {wrapped, _shift} =
+      by_layer
+      |> Map.keys()
+      |> Enum.sort()
+      |> Enum.reduce({%{}, 0}, fn l, {acc, shift} ->
+        {rows, _, _} = Enum.reduce(by_layer[l], {%{}, 0, 0.0}, &fill_row(&1, &2, size, limit))
+        extra = rows |> Map.values() |> Enum.max(fn -> 0 end)
+
+        {Enum.reduce(rows, acc, fn {n, r}, acc -> Map.put(acc, n, l + shift + r) end),
+         shift + extra}
+      end)
+
+    wrapped
+  end
+
+  # Puts a node into the current row of its layer, or starts a new row
+  # when the node would make the row wider than the limit.
+  defp fill_row(n, {rows, row, used}, size, limit) do
+    w = elem(size[n], 0) + @gap
+
+    if used > 0 and used + w > limit,
+      do: {Map.put(rows, n, row + 1), row + 1, w},
+      else: {Map.put(rows, n, row), row, used + w}
+  end
+
+  defp box_size(node) do
+    lines =
+      [node.name, "«#{node.stereotype}»"] ++
+        Enum.map(node.members, &((&1.visibility || "") <> member_text(&1)))
+
+    {Enum.max(Enum.map(lines, &String.length/1)) * @cw + 1.6 * @f,
+     @head + @lh * max(length(node.members), 1) + 0.5 * @f}
   end
 
   # Kahn's algorithm, ties by the order reached.
@@ -380,246 +451,27 @@ defmodule SdmUml.Structure.Layout do
 
   defp right_end({x, w, _h}), do: x + w
 
-  ## Ports
-
-  defp ports(chains, rows, layer, pos, cx, rank) do
-    plan =
-      chains
-      |> Enum.map(fn c ->
-        e = c.edge
-        {ax, aw, _} = pos[e.from]
-        {rx, rw, _} = pos[e.to]
-        lo = max(ax + @margin, rx + @margin)
-        hi = min(ax + aw - @margin, rx + rw - @margin)
-        %{chain: c, edge: e, lo: lo, hi: hi}
-      end)
-
-    state = %{
-      out: %{},
-      in: %{},
-      used_out: %{},
-      used_in: %{},
-      cx: cx,
-      pos: pos,
-      side: %{},
-      straight: MapSet.new()
-    }
-
-    # Straight edges, the narrowest overlaps first.
-    state =
-      plan
-      |> Enum.sort_by(&{&1.hi - &1.lo, rank[&1.edge.from], &1.edge.i})
-      |> Enum.reduce(state, &straight(&1, &2, rows, layer))
-
-    by_source = Enum.sort_by(plan, &{rank[&1.edge.from], &1.edge.i})
-    state = Enum.reduce(by_source, state, &side(&1, &2, rows, layer))
-    Enum.reduce(by_source, state, &fallback/2)
-  end
-
-  defp straight(%{edge: e, chain: c, lo: lo, hi: hi}, state, rows, layer) do
-    {ax, aw, _} = state.pos[e.from]
-    {rx, rw, _} = state.pos[e.to]
-    want = (rx + rw / 2 + ax + aw / 2) / 2
-    lw = label_width(e.label)
-
-    ok = fn x ->
-      free?(Map.get(state.used_out, e.from, []), x, 0.01) and
-        free?(Map.get(state.used_in, e.to, []), x, lw) and
-        gaps_ok?(x, layer[e.from], layer[e.to], e.i, rows, state)
-    end
-
-    case pick(lo, hi, want, ok) do
-      nil ->
-        state
-
-      x ->
-        dummies = c.nodes |> Enum.drop(1) |> Enum.drop(-1)
-
-        %{
-          state
-          | out: Map.put(state.out, e.i, x),
-            in: Map.put(state.in, e.i, x),
-            used_out: Map.update(state.used_out, e.from, [{x, 0.01}], &[{x, 0.01} | &1]),
-            used_in: Map.update(state.used_in, e.to, [{x, lw}], &[{x, lw} | &1]),
-            cx: Enum.reduce(dummies, state.cx, &Map.put(&2, &1, x)),
-            pos:
-              Enum.reduce(dummies, state.pos, fn d, pos ->
-                Map.update!(pos, d, fn {_, w, h} -> {x, w, h} end)
-              end),
-            straight: MapSet.put(state.straight, e.i)
-        }
-    end
-  end
-
-  defp side(%{edge: e, chain: c}, state, rows, layer) do
-    if MapSet.member?(state.straight, e.i) or length(c.nodes) > 2 or e.row == nil do
-      state
-    else
-      {ax, aw, _} = state.pos[e.from]
-      {rx, rw, _} = state.pos[e.to]
-      lw = label_width(e.label)
-
-      target =
-        cond do
-          rx >= ax + aw - @margin -> {rx + @margin, ax + aw}
-          rx + rw <= ax + @margin -> {rx + rw - @margin - lw, ax}
-          true -> nil
-        end
-
-      with {want, sx} <- target,
-           y when y != nil <-
-             pick(
-               rx + @margin,
-               rx + rw - @margin,
-               want,
-               &free?(Map.get(state.used_in, e.to, []), &1, lw)
-             ),
-           false <- between?(rows[layer[e.from]], e.from, sx, y, state.pos) do
-        %{
-          state
-          | in: Map.put(state.in, e.i, y),
-            used_in: Map.update(state.used_in, e.to, [{y, lw}], &[{y, lw} | &1]),
-            side: Map.put(state.side, e.i, {sx, row_y(e.row)})
-        }
-      else
-        _ -> state
-      end
-    end
-  end
-
-  defp between?(ns, own, sx, y, pos) do
-    {lo, hi} = {min(sx, y), max(sx, y)}
-
-    Enum.any?(ns, fn n ->
-      if dummy?(n) or n == own do
-        false
-      else
-        {x, w, _} = pos[n]
-        lo < x + w and x < hi
-      end
-    end)
-  end
-
-  defp fallback(%{edge: e, chain: c}, state) do
-    if MapSet.member?(state.straight, e.i) or Map.has_key?(state.side, e.i) do
-      state
-    else
-      {ax, aw, _} = state.pos[e.from]
-      {rx, rw, _} = state.pos[e.to]
-      lw = label_width(e.label)
-      long? = length(c.nodes) > 2
-      next = if long?, do: state.cx[Enum.at(c.nodes, 1)], else: rx + rw / 2
-
-      x =
-        pick(
-          ax + @margin,
-          ax + aw - @margin,
-          next,
-          &free?(Map.get(state.used_out, e.from, []), &1, 0.01)
-        )
-
-      x = x || ax + aw / 2
-      prev = if long?, do: state.cx[Enum.at(c.nodes, -2)], else: x
-      y = pick(rx + @margin, rx + rw - lw, prev, &free?(Map.get(state.used_in, e.to, []), &1, lw))
-      y = y || rx + rw / 2
-
-      %{
-        state
-        | out: Map.put(state.out, e.i, x),
-          in: Map.put(state.in, e.i, y),
-          used_out: Map.update(state.used_out, e.from, [{x, 0.01}], &[{x, 0.01} | &1]),
-          used_in: Map.update(state.used_in, e.to, [{y, lw}], &[{y, lw} | &1])
-      }
-    end
-  end
-
-  defp free?(used, x, wr),
-    do: Enum.all?(used, fn {ux, uw} -> x + wr <= ux - 0.3 * @f or x >= ux + uw + 0.3 * @f end)
-
-  # No box and no other edge's dummy in the way through the layers between.
-  defp gaps_ok?(x, l0, l1, i, rows, state) do
-    Enum.all?((l0 + 1)..(l1 - 1)//1, fn l ->
-      Enum.all?(rows[l], fn
-        {:dummy, ^i, _} ->
-          true
-
-        {:dummy, _, _} = d ->
-          abs(state.cx[d] - x) >= @f
-
-        n ->
-          {nx, nw, _} = state.pos[n]
-          not (nx - @f < x and x < nx + nw + @f)
-      end)
-    end)
-  end
-
-  # The candidate nearest `want` in [lo, hi] that `ok` accepts, on a grid
-  # of half a font, or nil.
-  defp pick(lo, hi, _want, _ok) when hi < lo, do: nil
-
-  defp pick(lo, hi, want, ok) do
-    steps = trunc((hi - lo) / (0.5 * @f))
-
-    ([min(max(want, lo), hi), lo, hi, (lo + hi) / 2] ++ for(k <- 0..steps, do: lo + k * 0.5 * @f))
-    |> Enum.uniq()
-    |> Enum.sort_by(&{abs(&1 - want), &1})
-    |> Enum.find(ok)
-  end
-
-  defp row_y(row), do: @head + @lh * (row + 1) - 0.45 * @f
-
   ## Output
 
-  # The segments of the forward edges between the layers.
-  defp segments(chains, ports, layer) do
-    for c <- chains, not Map.has_key?(ports.side, c.edge.i) do
-      e = c.edge
-      inner = c.nodes |> Enum.drop(1) |> Enum.drop(-1)
-      xs = [ports.out[e.i]] ++ Enum.map(inner, &ports.cx[&1]) ++ [ports.in[e.i]]
-
-      for {[u, _v], k} <- Enum.with_index(Enum.chunk_every(c.nodes, 2, 1, :discard)) do
-        %{layer: layer[u], from_x: Enum.at(xs, k), to_x: Enum.at(xs, k + 1), edge: e.i, k: k}
-      end
-    end
-    |> List.flatten()
-  end
-
-  # Each segment that runs sideways gets a track of its own below its
-  # layer: by layer, {track by {edge, k}, count}.
-  defp tracks(segments) do
-    segments
-    |> Enum.group_by(& &1.layer)
-    |> Map.new(fn {l, ss} ->
-      lefts =
-        ss |> Enum.filter(&(&1.to_x < &1.from_x - 0.01)) |> Enum.sort_by(&{&1.from_x, &1.edge})
-
-      rights =
-        ss |> Enum.filter(&(&1.to_x > &1.from_x + 0.01)) |> Enum.sort_by(&{-&1.from_x, &1.edge})
-
-      assigned =
-        (lefts ++ rights) |> Enum.with_index() |> Map.new(fn {s, t} -> {{s.edge, s.k}, t} end)
-
-      {l, {assigned, map_size(assigned)}}
-    end)
-  end
-
-  defp output(root, chains, back, rows, layer, size, ports) do
-    pos = ports.pos
-
-    tracks = chains |> segments(ports, layer) |> tracks()
-
+  # The boxes where the layers put them, a gap between the layers that
+  # grows with the lines that pass it, and the lines routed around the
+  # boxes (see SdmUml.Structure.Route).
+  defp output(root, edges, back, rows, layer, size, pos) do
     layers = rows |> Map.keys() |> Enum.sort()
+    back_ids = MapSet.new(back, & &1.i)
 
-    {top, bottom, _y} =
-      Enum.reduce(layers, {%{}, %{}, 0.0}, fn l, {top, bottom, y} ->
-        hmax = rows[l] |> Enum.map(&elem(size[&1], 1)) |> Enum.max()
-        {_, count} = Map.get(tracks, l, {%{}, 0})
-        {Map.put(top, l, y), Map.put(bottom, l, y + hmax), y + hmax + (3.2 + 1.0 * count) * @f}
+    passing = fn l ->
+      Enum.count(edges, fn e ->
+        {a, b} = {layer[e.from], layer[e.to]}
+        min(a, b) <= l and max(a, b) > l
       end)
+    end
 
-    y_of = fn n -> top[layer[n]] end
-    height = layers |> Enum.map(&bottom[&1]) |> Enum.max()
-    width = pos |> Map.values() |> Enum.map(fn {x, w, _} -> x + w end) |> Enum.max()
+    {top, _y} =
+      Enum.reduce(layers, {%{}, 0.0}, fn l, {top, y} ->
+        hmax = rows[l] |> Enum.map(&elem(size[&1], 1)) |> Enum.max()
+        {Map.put(top, l, y), y + hmax + (3.2 + 0.6 * min(passing.(l), 12)) * @f}
+      end)
 
     boxes =
       for l <- layers, n <- rows[l], not dummy?(n) do
@@ -627,27 +479,332 @@ defmodule SdmUml.Structure.Layout do
       end
       |> Enum.sort_by(&{&1.y, &1.x, &1.id})
 
-    forward = Enum.map(chains, &forward(&1, ports, layer, {top, bottom}, tracks))
+    by_id = Map.new(boxes, &{&1.id, &1})
+    requests = requests(edges, by_id)
 
-    # Whether a box right of `n` in its layer covers the height `y`.
-    blocked = fn n, y ->
-      {x, _, _} = pos[n]
+    routes =
+      Route.route(boxes, requests, clearance: @clearance, spacing: @spacing)
 
-      Enum.any?(rows[layer[n]], fn m ->
-        {mx, _, mh} = pos[m]
-        not dummy?(m) and m != n and mx > x and y >= y_of.(m) and y <= y_of.(m) + mh
-      end)
+    lines =
+      for e <- Enum.sort_by(edges, & &1.i) do
+        kind = if MapSet.member?(back_ids, e.i), do: :back, else: e.kind
+        points = routes[e.i]
+        %{from: e.from, to: e.to, kind: kind, points: points, label: label(e.label, points)}
+      end
+      |> spread_labels()
+
+    frame(boxes, lines)
+  end
+
+  # Each line's ports: out of the source's bottom towards a target below,
+  # out of its side at the row of the line's field towards one beside or
+  # above; into the target's top from above, its bottom from below, its
+  # side from beside. Ports on one side of a box are spread along it in
+  # the order of where their lines go.
+  # The ports of each line. Each end of a line has an ideal place on its
+  # side: where the line can run straight to the other box, clear of the
+  # boxes between them, else as close to the other box as the side
+  # allows. The ends on one side are then spread apart from their ideal
+  # places; where the side is too short for that, they are spread evenly
+  # along it, in the order of where they lead.
+  defp requests(edges, by_id) do
+    obstacles = Enum.map(Map.values(by_id), &grown/1)
+
+    ends =
+      for e <- edges do
+        s = by_id[e.from]
+        t = by_id[e.to]
+        {sside, tside} = sides(s, t, e.row)
+        {e.i, {s, sside, e.row}, {t, tside, nil}}
+      end
+
+    uses =
+      ends
+      |> Enum.flat_map(fn {i, a, b} -> [{i, :start, a, b}, {i, :finish, b, a}] end)
+      |> Enum.group_by(fn {_i, _end, {box, side, _row}, _other} -> {box.id, side} end)
+
+    first = place_ports(uses, obstacles, %{})
+
+    # Where the other end of a line could not take its ideal place (the
+    # ports on its side pushed it away), this end follows it if it can,
+    # so that the line still runs straight. The end on the side with fewer
+    # ports follows; of two alike, the finish.
+    count = Map.new(uses, fn {key, list} -> {key, length(list)} end)
+
+    hints =
+      for {_key, list} <- uses,
+          {i, which, {b, side, _}, {o, oside, _}} <- list,
+          other = if(which == :start, do: :finish, else: :start),
+          mine = count[{b.id, side}],
+          theirs = count[{o.id, oside}],
+          mine < theirs or (mine == theirs and which == :finish),
+          into: %{},
+          do: {{i, which}, along(first[{i, other}])}
+
+    placed = place_ports(uses, obstacles, hints)
+
+    for {i, _, _} <- ends do
+      %{key: i, start: placed[{i, :start}], finish: placed[{i, :finish}]}
     end
+  end
 
-    bands = %{below: &(bottom[layer[&1]] + 0.7 * @f), above: &(top[layer[&1]] - 1.6 * @f)}
-    {back_edges, lanes} = back_edges(back, pos, y_of, width, {blocked, bands})
+  defp grown(b),
+    do: %{
+      id: b.id,
+      x: b.x - @clearance,
+      y: b.y - @clearance,
+      w: b.w + 2 * @clearance,
+      h: b.h + 2 * @clearance
+    }
 
-    edges =
-      (forward ++ back_edges)
-      |> Enum.map(&round_edge/1)
+  defp place_ports(uses, obstacles, hints) do
+    for {_key, list} <- uses,
+        {key, port} <- side_ports(list, obstacles, hints),
+        into: %{},
+        do: {key, port}
+  end
 
-    extra = if lanes > 0, do: (2.0 + 2.2 * lanes + 6) * @f, else: 0.0
-    %{width: round(width + extra), height: round(height), boxes: boxes, edges: edges}
+  defp along({x, _y, side}) when side in [:up, :down], do: x
+  defp along({_x, y, _side}), do: y
+
+  # The ports of the ends of lines on one side of a box.
+  defp side_ports([{_, _, {b, side, _}, _} | _] = list, obstacles, hints) do
+    {lo, hi} = side_span(b, side)
+
+    wanted =
+      list
+      |> Enum.map(fn {i, which, {_, _, row} = own, other} ->
+        at = hinted(hints[{i, which}], own, other, obstacles) || ideal(own, other, obstacles)
+        {at, row != nil, {i, which}, toward(side, elem(other, 0))}
+      end)
+      |> Enum.sort_by(fn {ideal, _fixed, {i, which}, toward} -> {ideal, toward, i, which} end)
+
+    spread =
+      case spread(wanted, lo, hi) do
+        nil ->
+          wanted
+          |> Enum.sort_by(fn {_, _, {i, which}, toward} -> {toward, i, which} end)
+          |> Enum.with_index()
+          |> Enum.map(fn {{ideal, fixed, key, _}, k} ->
+            {key, if(fixed, do: ideal, else: lo + div((hi - lo) * (k + 1), length(wanted) + 1))}
+          end)
+
+        places ->
+          places
+      end
+
+    for {key, at} <- spread, do: {key, port_at(b, side, at)}
+  end
+
+  # The ideal places moved apart by at least the font size, within the
+  # side; a port at a member's row stays where it is. Nil if they do not
+  # fit.
+  defp spread(wanted, lo, hi) do
+    gap = round(@f)
+
+    forward =
+      Enum.map_reduce(wanted, lo - gap, fn {ideal, fixed, key, _}, prev ->
+        at = if fixed, do: ideal, else: max(ideal, prev + gap)
+        {{key, at, fixed}, at}
+      end)
+      |> elem(0)
+
+    places =
+      forward
+      |> Enum.reverse()
+      |> Enum.map_reduce(hi + gap, fn {key, at, fixed}, next ->
+        at = if fixed, do: at, else: min(at, next - gap)
+        {{key, at, fixed}, at}
+      end)
+      |> elem(0)
+      |> Enum.reverse()
+
+    ok =
+      Enum.all?(places, fn {_, at, fixed} -> fixed or (at >= lo and at <= hi) end) and
+        places
+        |> Enum.map(&elem(&1, 1))
+        |> Enum.chunk_every(2, 1, :discard)
+        |> Enum.all?(fn [a, b] -> b - a >= gap end)
+
+    if ok, do: Enum.map(places, fn {key, at, _} -> {key, at} end)
+  end
+
+  # Where on its side an end would best be: in line with the other end
+  # where both sides face each other and the line can run straight, else
+  # as close to the other box as the side allows.
+  defp ideal({b, side, row}, _other, _obstacles) when row != nil and side in [:left, :right],
+    do: b.y + round(row_y(row))
+
+  defp ideal({b, side, _}, {o, oside, orow}, obstacles) do
+    {lo, hi} = side_span(b, side)
+    {olo, ohi} = side_span(o, oside)
+    vertical = side in [:up, :down]
+    facing = vertical == oside in [:up, :down]
+
+    if facing and max(lo, olo) <= min(hi, ohi) and not (orow != nil and not vertical),
+      do:
+        straight(b, o, vertical, max(lo, olo), min(hi, ohi), obstacles) ||
+          clamp(toward(side, o), lo, hi),
+      else: clamp(other_end(o, oside, orow, side), lo, hi)
+  end
+
+  # The other end's place, if this end can take it and the line then
+  # runs straight.
+  defp hinted(nil, _own, _other, _obstacles), do: nil
+
+  defp hinted(_at, {_b, side, row}, _other, _obstacles)
+       when row != nil and side in [:left, :right], do: nil
+
+  defp hinted(at, {b, side, _}, {o, oside, _}, obstacles) do
+    {lo, hi} = side_span(b, side)
+    vertical = side in [:up, :down]
+
+    if vertical == oside in [:up, :down] and at >= lo and at <= hi,
+      do: straight(b, o, vertical, at, at, obstacles)
+  end
+
+  # Where the other end of a line lies, along this end's side: at the
+  # member's row, at the other box's side, or the other box's middle.
+  defp other_end(o, oside, orow, side)
+       when oside in [:left, :right] and orow != nil and side in [:left, :right],
+       do: o.y + round(row_y(orow))
+
+  defp other_end(o, :left, _orow, side) when side in [:up, :down], do: o.x
+  defp other_end(o, :right, _orow, side) when side in [:up, :down], do: o.x + o.w
+  defp other_end(o, _oside, _orow, side), do: toward(side, o)
+
+  # The place in [lo, hi] nearest its middle where a straight line
+  # between the boxes passes no other box, or nil.
+  defp straight(b, o, vertical, lo, hi, obstacles) do
+    {from, to} =
+      if vertical,
+        do: {min(b.y + b.h, o.y + o.h), max(b.y, o.y)},
+        else: {min(b.x + b.w, o.x + o.w), max(b.x, o.x)}
+
+    blocked =
+      for g <- obstacles,
+          g.id != b.id and g.id != o.id,
+          {a1, a2, c1, c2} =
+            if(vertical,
+              do: {g.y, g.y + g.h, g.x, g.x + g.w},
+              else: {g.x, g.x + g.w, g.y, g.y + g.h}
+            ),
+          a1 < max(from, to) and a2 > min(from, to),
+          do: {c1, c2}
+
+    mid = div(lo + hi, 2)
+
+    [lo, hi | Enum.flat_map(blocked, fn {c1, c2} -> [c1, c2, clamp(mid, c1, c2)] end)]
+    |> Enum.concat([mid])
+    |> Enum.filter(&(&1 >= lo and &1 <= hi))
+    |> Enum.reject(fn at -> Enum.any?(blocked, fn {c1, c2} -> at > c1 and at < c2 end) end)
+    |> Enum.sort_by(&{abs(&1 - mid), &1})
+    |> List.first()
+  end
+
+  defp clamp(v, lo, hi), do: v |> max(lo) |> min(hi)
+
+  # The part of a side where ports may lie: clear of the corners by half the
+  # font size, and below the head on the left and right.
+  defp side_span(b, side) when side in [:up, :down],
+    do: {b.x + round(0.5 * @f), b.x + b.w - round(0.5 * @f)}
+
+  defp side_span(b, _side), do: {b.y + round(@head), b.y + b.h - round(0.5 * @f)}
+
+  defp port_at(b, :up, x), do: {x, b.y, :up}
+  defp port_at(b, :down, x), do: {x, b.y + b.h, :down}
+  defp port_at(b, :left, y), do: {b.x, y, :left}
+  defp port_at(b, :right, y), do: {b.x + b.w, y, :right}
+
+  defp toward(side, o) when side in [:up, :down], do: o.x + div(o.w, 2)
+  defp toward(_side, o), do: o.y + div(o.h, 2)
+
+  defp sides(s, t, row) do
+    cond do
+      t.y >= s.y + s.h -> {:down, :up}
+      t.y + t.h <= s.y and row != nil -> {facing(s, t), :down}
+      t.y + t.h <= s.y -> {:up, :down}
+      true -> {facing(s, t), facing(t, s)}
+    end
+  end
+
+  defp facing(a, b), do: if(b.x + div(b.w, 2) >= a.x + div(a.w, 2), do: :right, else: :left)
+
+  defp row_y(row), do: @head + @lh * (row + 1) - 0.45 * @f
+
+  # A label stands at the end of its line, beside the last part.
+  defp label(nil, _points), do: nil
+
+  defp label(text, points) do
+    [{x2, y2}, {x1, y1} | _] = Enum.reverse(points)
+
+    cond do
+      x1 == x2 and y1 < y2 -> %{text: text, x: x2 + round(0.5 * @f), y: y2 - round(0.45 * @f)}
+      x1 == x2 -> %{text: text, x: x2 + round(0.5 * @f), y: y2 + round(1.1 * @f)}
+      x1 < x2 -> %{text: text, x: x2 - round(label_width(text)), y: y2 - round(0.45 * @f)}
+      true -> %{text: text, x: x2 + round(0.5 * @f), y: y2 - round(0.45 * @f)}
+    end
+  end
+
+  # Labels that would overlap move up, one above the other.
+  defp spread_labels(lines) do
+    {lines, _} =
+      lines
+      |> Enum.map_reduce([], fn
+        %{label: nil} = l, placed ->
+          {l, placed}
+
+        %{label: lab} = l, placed ->
+          w = round(label_width(lab.text))
+          y = free_y(lab.x, w, lab.y, placed)
+          {%{l | label: %{lab | y: y}}, [{lab.x, w, y} | placed]}
+      end)
+
+    lines
+  end
+
+  defp free_y(x, w, y, placed) do
+    h = round(@lh * @label_factor)
+
+    if Enum.any?(placed, fn {px, pw, py} -> x < px + pw and px < x + w and abs(py - y) < h end),
+      do: free_y(x, w, y - h, placed),
+      else: y
+  end
+
+  # Everything moved to start at the margin; the size around it.
+  defp frame(boxes, lines) do
+    xs =
+      Enum.flat_map(boxes, &[&1.x, &1.x + &1.w]) ++
+        Enum.flat_map(lines, fn l -> Enum.map(l.points, &elem(&1, 0)) end)
+
+    ys =
+      Enum.flat_map(boxes, &[&1.y, &1.y + &1.h]) ++
+        Enum.flat_map(lines, fn l -> Enum.map(l.points, &elem(&1, 1)) end) ++
+        Enum.flat_map(lines, fn l -> if l.label, do: [l.label.y - round(@f)], else: [] end)
+
+    dx = -Enum.min(xs)
+    dy = -Enum.min(ys)
+
+    label_right =
+      Enum.flat_map(lines, fn l ->
+        if l.label, do: [l.label.x + round(label_width(l.label.text))], else: []
+      end)
+
+    move = fn {x, y} -> {x + dx, y + dy} end
+
+    %{
+      width: Enum.max(xs ++ label_right) + dx,
+      height: Enum.max(ys) + dy,
+      boxes: Enum.map(boxes, &%{&1 | x: &1.x + dx, y: &1.y + dy}),
+      edges:
+        Enum.map(lines, fn l ->
+          %{
+            l
+            | points: Enum.map(l.points, move),
+              label: l.label && %{l.label | x: l.label.x + dx, y: l.label.y + dy}
+          }
+        end)
+    }
   end
 
   defp out_box(n, {x, w, h}, y, root) do
@@ -660,133 +817,4 @@ defmodule SdmUml.Structure.Layout do
       root: n == root
     }
   end
-
-  # A forward edge: out of its source's side at the row of its member, or
-  # out of its bottom and down through the layers; into the target's top.
-  defp forward(c, ports, layer, {top, bottom}, tracks) do
-    e = c.edge
-    from_top = top[layer[e.from]]
-    target_top = top[layer[e.to]]
-    tx = ports.in[e.i]
-
-    points =
-      case Map.get(ports.side, e.i) do
-        {sx, ry} ->
-          y = from_top + ry
-          [{sx, y}, {tx, y}, {tx, target_top}]
-
-        _ ->
-          {_, _, ah} = ports.pos[e.from]
-          [{ports.out[e.i], from_top + ah} | through(c, e, ports, layer, top, bottom, tracks)]
-      end
-
-    %{
-      from: e.from,
-      to: e.to,
-      kind: e.kind,
-      points: points,
-      label: e.label && %{text: e.label, x: tx + 0.5 * @f, y: target_top - 0.45 * @f}
-    }
-  end
-
-  # The points of an edge after its start: for each layer it leaves, along
-  # its track (if it turns) and down to the next layer's top, through the
-  # band of a dummy, into the target's top.
-  defp through(c, e, ports, layer, top, bottom, tracks) do
-    inner = c.nodes |> Enum.drop(1) |> Enum.drop(-1)
-    xs = [ports.out[e.i]] ++ Enum.map(inner, &ports.cx[&1]) ++ [ports.in[e.i]]
-    pairs = Enum.with_index(Enum.chunk_every(c.nodes, 2, 1, :discard))
-
-    Enum.flat_map(pairs, fn {[u, v], k} ->
-      l = layer[u]
-      {assigned, _} = Map.get(tracks, l, {%{}, 0})
-      xs_k = Enum.at(xs, k)
-      xt = Enum.at(xs, k + 1)
-      next_top = top[layer[v]]
-
-      turn =
-        case Map.get(assigned, {e.i, k}) do
-          t when is_integer(t) ->
-            ty = bottom[l] + (1.4 + 1.0 * t) * @f
-            [{xs_k, ty}, {xt, ty}]
-
-          _ ->
-            []
-        end
-
-      down = if dummy?(v), do: [{xt, next_top}, {xt, bottom[layer[v]]}], else: [{xt, next_top}]
-      turn ++ down
-    end)
-  end
-
-  defp back_edges(back, pos, y_of, width, {blocked, bands}) do
-    sorted = Enum.sort_by(back, &{&1.from, &1.i})
-
-    {edges, lanes} =
-      Enum.reduce(sorted, {[], []}, fn e, {edges, lanes} ->
-        {ax, aw, _} = pos[e.from]
-        {rx, rw, rh} = pos[e.to]
-        y1 = y_of.(e.from) + if(e.row, do: row_y(e.row), else: @head / 2)
-        y2 = y_of.(e.to) + rh - 1.0 * @f
-        {lo, hi} = {min(y1, y2), max(y1, y2)}
-
-        {k, lanes} = lane(lanes, lo, hi)
-        lx = width + 2.0 * @f + 2.2 * @f * k
-
-        # Around a box right of the source or the target, through the
-        # band below or above their layer.
-        out = back_out(blocked.(e.from, y1), ax + aw, y1, lx, bands.below.(e.from))
-        into = back_out(blocked.(e.to, y2), rx + rw, y2, lx, bands.above.(e.to)) |> Enum.reverse()
-
-        edge = %{
-          from: e.from,
-          to: e.to,
-          kind: :back,
-          points: out ++ into,
-          label: e.label && %{text: e.label <> " ↻", x: lx + 0.4 * @f, y: (y1 + y2) / 2}
-        }
-
-        {[edge | edges], lanes}
-      end)
-
-    {Enum.reverse(edges), length(lanes)}
-  end
-
-  # The first lane whose spans keep clear of lo..hi, or a new one.
-  defp lane(lanes, lo, hi) do
-    case Enum.find_index(lanes, &clear?(&1, lo, hi)) do
-      nil -> {length(lanes), lanes ++ [[{lo, hi}]]}
-      k -> {k, List.update_at(lanes, k, &[{lo, hi} | &1])}
-    end
-  end
-
-  defp clear?(spans, lo, hi), do: Enum.all?(spans, fn {s, t} -> hi < s - @f or lo > t + @f end)
-
-  # From the right side of a box at (right, y) to the lane at lx: straight,
-  # or, if a box is in the way, through the band at y `band`.
-  defp back_out(true, right, y, lx, band),
-    do: [{right, y}, {right + 0.5 * @f, y}, {right + 0.5 * @f, band}, {lx, band}]
-
-  defp back_out(false, right, y, lx, _band), do: [{right, y}, {lx, y}]
-
-  defp round_edge(e) do
-    points =
-      e.points
-      |> Enum.map(fn {x, y} -> {round(x), round(y)} end)
-      |> Enum.dedup()
-      |> straighten()
-
-    label = e.label && %{e.label | x: round(e.label.x), y: round(e.label.y)}
-    %{e | points: points, label: label}
-  end
-
-  # Drops points in the middle of a straight run.
-  defp straighten([a, b, c | rest]) do
-    if collinear?(a, b, c), do: straighten([a, c | rest]), else: [a | straighten([b, c | rest])]
-  end
-
-  defp straighten(points), do: points
-
-  defp collinear?({x1, y1}, {x2, y2}, {x3, y3}),
-    do: (x1 == x2 and x2 == x3) or (y1 == y2 and y2 == y3)
 end
