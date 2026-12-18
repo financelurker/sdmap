@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Generic DAOs and services (`SdmSpring.Daos`): a method that calls a
+  method of a generic class, such as `GenericDao<T>` or
+  `EntityService<K, E>`, whose entity the class does not know (the
+  EntityManager with a `Class<T>` field, `persist` of a `T`, or a Spring
+  Data interface field), reads and writes the tables of the entity that
+  the receiver's subclass binds, also through an interface the subclass
+  implements (heuristic).
+- Repository fragments: a call of a method that a fragment of the
+  repository declares (`OwnerRepositoryCustom`, implemented by
+  `OwnerRepositoryImpl`) is no longer read or written by its name; the
+  fragment's code reads and writes.
 - Database access through JPA's `EntityManager`, Hibernate's `Session`
   and `StatelessSession`, and Spring's `HibernateTemplate`
   (`SdmSpring.EntityManager`): query constants (JPQL, HQL, native SQL),
