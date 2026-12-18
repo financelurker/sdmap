@@ -94,3 +94,28 @@ sequenceDiagram
   alt OrderRepository.closeAll#40;#41;
   Note over p1: no implementation in the map
   end
+
+$ sdm diagram sequence org.sdm.cb.OrderService#late()Ljava/util/List; --view code
+sequenceDiagram
+  %% Calls in the order of the code: branches and loops are not shown.
+  participant p0 as Caller
+  participant p1 as OrderService
+  participant p2 as Order
+  p0->>p1: late#40;#41;: List#60;Order#62;
+  rect rgba(127, 127, 127, 0.12)
+  Note over p1: Callbacks #183; Order #183; load
+  alt OrderRepository.late#40;#41;
+  Note over p1: no implementation in the map
+  end
+  p1->>p2: loaded#40;#41;
+  end
+
+$ sdm diagram sequence org.sdm.cb.OrderService#total()J --view code
+sequenceDiagram
+  %% Calls in the order of the code: branches and loops are not shown.
+  participant p0 as Caller
+  participant p1 as OrderService
+  p0->>p1: total#40;#41;: long
+  alt OrderRepository.total#40;#41;
+  Note over p1: no implementation in the map
+  end

@@ -1137,6 +1137,15 @@ defmodule SdmSpring.AnalyzerTest do
       assert {repo <> "findByStatus(Ljava/lang/String;)Ljava/util/List;", "orders",
               lifecycle(order, ["load"])} in data_links(c, input, "reads")
 
+      # A query that selects orders loads them; one that counts them does not.
+      assert {repo <> "late()Ljava/util/List;", "orders", lifecycle(order, ["load"])} in data_links(
+               c,
+               input,
+               "reads"
+             )
+
+      assert {repo <> "total()J", "orders", %{}} in data_links(c, input, "reads")
+
       # A bulk update and JDBC go past the life of objects.
       assert {repo <> "closeAll()I", "orders", %{}} in data_links(c, input, "writes")
 
@@ -1168,17 +1177,20 @@ defmodule SdmSpring.AnalyzerTest do
       reads = data_links(analyze(input), input, "reads")
       repo = "TagRepository#"
 
+      # They select tags, so they load them.
+      tags = lifecycle(["org.sdm.shop.catalog.Tag"], ["load"])
+
       # @Query with #{#entityName}.
-      assert {repo <> "byPrefix(Ljava/lang/String;)Ljava/util/List;", "tag", %{}} in reads
+      assert {repo <> "byPrefix(Ljava/lang/String;)Ljava/util/List;", "tag", tags} in reads
 
       # @NamedQuery Tag.byName, and Tag.trending of
       # META-INF/jpa-named-queries.properties with a join.
-      assert {repo <> "byName(Ljava/lang/String;)Ljava/util/List;", "tag", %{}} in reads
+      assert {repo <> "byName(Ljava/lang/String;)Ljava/util/List;", "tag", tags} in reads
       trending = repo <> "trending()Ljava/util/List;"
       via = %{"via" => [%{"entity" => "org.sdm.shop.catalog.Tag", "path" => "products"}]}
 
       assert for({^trending, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() ==
-               [{"product", via}, {"tag", %{}}]
+               [{"product", Map.merge(via, tags)}, {"tag", tags}]
 
       # A join of a sub-query, from the sub-query's own root.
       sub = "CatalogDao#tagsWithImages()Ljava/util/List;"

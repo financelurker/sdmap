@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A dispatched call that nothing in the map implements, such as a
+  Spring Data repository method, also has the frame of its callbacks in
+  sequence diagrams, round its `alt` fragment.
+
 - `SdmUml.Aspects.callbacks/3` gives, by method, the callbacks round its
   reads and writes through the life of entity objects (`lifecycle`), as
   a frame "Callbacks · Order" with the events and the callbacks before
