@@ -287,6 +287,7 @@ defmodule SdmLognetGrpc.Analyzer do
           {class, global} <- i.services,
           do:
             SdmSdk.Grpc.intercepts(artifact, "lognet_grpc", i.id, SdmSdk.Grpc.service_key(class),
+              from: SdmSdk.Grpc.intercept_call(artifact, i.id, all),
               global: global,
               order: i.order
             )

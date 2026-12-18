@@ -294,7 +294,7 @@ defmodule SdmGrpcSpring.Analyzer do
       elements: elements ++ services ++ setup,
       links:
         links ++
-          carries ++ represents ++ builds ++ intercepts(artifact, interceptors, uses, names),
+          carries ++ represents ++ builds ++ intercepts(artifact, interceptors, uses, names, all),
       diagnostics: []
     }
   end
@@ -328,7 +328,7 @@ defmodule SdmGrpcSpring.Analyzer do
   # Global server interceptors apply to every grpc-spring service, global
   # client interceptors to every client's channel, the others to the
   # services or clients that name them.
-  defp intercepts(artifact, interceptors, uses, names) do
+  defp intercepts(artifact, interceptors, uses, names, by_id) do
     services =
       for u <- uses,
           u.link == "exposes",
@@ -340,6 +340,7 @@ defmodule SdmGrpcSpring.Analyzer do
         uniq: true,
         do:
           SdmSdk.Grpc.intercepts(artifact, "grpc_spring", i.id, to_key,
+            from: SdmSdk.Grpc.intercept_call(artifact, i.id, by_id),
             global: global,
             order: i.order
           )

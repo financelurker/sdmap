@@ -32,7 +32,7 @@ The [setup](../../spec/docs/data-model.md#setup) of gRPC holds the
 `server` that LogNet builds, with the `port` of `grpc.port` (default 6565)
 in the configuration without a profile, and an `interceptor` for each
 class or bean method annotated `@GRpcGlobalInterceptor`, linked with
-`intercepts` (`stage: transport`, `global: true`) to every service that keeps
+`intercepts` (`stage: transport`, `mechanism: pipeline`, `phase: around`, `binding: global`, from the class's own `interceptCall` method, else from the interceptor) to every service that keeps
 `applyGlobalInterceptors`, and for each class that
 `@GRpcService(interceptors = …)` names, linked to that service; `order`
 comes from `@Order`.

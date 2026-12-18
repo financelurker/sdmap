@@ -75,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- gRPC interceptors are linked from their own `interceptCall` method
+  where the class declares it (else from the interceptor as before), with
+  `mechanism: pipeline`, `phase: around` and `binding`, so chains follow
+  the interceptor's code.
 - `intercepts` links carry the `stage` where they run: `transport` for
   servlet filters, WebFlux filters, Spring Security's URL rules and gRPC
   interceptors, `dispatch` for handler interceptors, `invocation` for

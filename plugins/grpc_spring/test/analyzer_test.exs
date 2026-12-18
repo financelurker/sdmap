@@ -284,11 +284,18 @@ defmodule SdmGrpcSpring.AnalyzerTest do
              "tracing" => "client"
            }
 
-    # Every gRPC interceptor runs at the transport stage.
+    # Every gRPC interceptor runs around the call, in the pipeline at the
+    # transport stage, bound globally or where it is registered.
     intercepts =
       for l <- c.links, l.type == "intercepts" do
         assert l.attributes["stage"] == "transport"
-        {short.(l.from), by_id[l.to].key, Map.delete(l.attributes, "stage")}
+        assert %{"mechanism" => "pipeline", "phase" => "around"} = l.attributes
+
+        assert l.attributes["binding"] ==
+                 if(l.attributes["global"], do: "global", else: "registration")
+
+        {short.(l.from), by_id[l.to].key,
+         Map.drop(l.attributes, ~w(stage mechanism phase binding))}
       end
 
     assert Enum.sort(intercepts) == [

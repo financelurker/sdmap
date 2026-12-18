@@ -3,5 +3,10 @@
 
 package io.grpc;
 
-/** Placeholder with the real name. */
-public interface ClientInterceptor {}
+/** Placeholder with the real name; a default method, so that other fixtures compile. */
+public interface ClientInterceptor {
+    default <ReqT, RespT> ClientCall<ReqT, RespT> interceptCall(
+            MethodDescriptor<ReqT, RespT> method, CallOptions callOptions, Channel next) {
+        return next.newCall(method, callOptions);
+    }
+}

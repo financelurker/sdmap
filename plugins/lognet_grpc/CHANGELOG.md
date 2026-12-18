@@ -38,4 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- gRPC interceptors are linked from their own `interceptCall` method
+  where the class declares it (else from the interceptor as before), with
+  `mechanism: pipeline`, `phase: around` and `binding`, so chains follow
+  the interceptor's code.
 - Interceptor `intercepts` links carry `stage: transport`.
