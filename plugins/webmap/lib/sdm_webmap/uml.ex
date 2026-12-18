@@ -17,10 +17,11 @@ defmodule SdmWebmap.Uml do
     * `uml/f/<box>.js`: the activities of the behaviours of a bean and of
       the helpers they reach (see `SdmWebmap.Activity`), loaded when the
       page draws one of them, with the data structures of the messages
-      they name, laid out (see `structure_json/2`), if any
-    * `uml/s/<method>.js`: the data structure of a method that takes or
-      gives classes of the map (`SdmUml.Structure`), laid out, loaded when
-      the page draws it under a message to that method
+      they name, laid out (see `structure_json/4`), if any
+    * `uml/s/<key>.js`: a data structure, laid out: of a method that takes
+      or gives classes of the map (`SdmUml.Structure`), of a table's data
+      model (`SdmUml.DataModel`) or of what a contract carries, loaded
+      when the page draws it
 
   The page shows the map's augmented view (see `SdmUml.View`): all layers,
   and every element that represents code (such as a Spring bean) in place
@@ -137,10 +138,8 @@ defmodule SdmWebmap.Uml do
     builders = SdmUml.Prepare.builders(full_elements)
     resolve = SdmUml.Structure.resolver(full_elements, full_links)
     data_models = SdmUml.DataModel.index(full_elements, full_links)
-    structures = method_structures(numbers, by_id, resolve)
-    table_models = table_models(numbers, data_models)
     structure_env = {resolve, data_models, by_id}
-    contract_structures = contract_structures(boxes, structure_env, numbers)
+    structures = structures(numbers, boxes, structure_env)
     implementations = SdmUml.Sequence.implementations(full_elements, full_links)
     lineage = SdmWebmap.Lineage.flows(full_elements, full_links, implementations)
     used_in = used_in(numbers, by_id, resolve, structures)
@@ -166,9 +165,7 @@ defmodule SdmWebmap.Uml do
       similar: others.similar,
       flow_boxes: MapSet.new(),
       builders: builders,
-      structures: structures,
-      table_models: table_models,
-      contract_structures: Map.new(contract_structures, fn {key, {hash, _}} -> {key, hash} end)
+      structures: Map.new(structures, fn {key, {hash, _}} -> {key, hash} end)
     }
 
     {flows, classes} = flows(boxes, ctx, beans, full_links)
@@ -210,9 +207,10 @@ defmodule SdmWebmap.Uml do
       end
 
     structure_files =
-      for {_id, {hash, json, _elements}} <- structures do
-        {"uml/s/#{hash}.js", script("structure", [hash, json])}
-      end ++ model_files(table_models) ++ model_files(contract_structures)
+      for {_key, {hash, {s, layout, title}}} <- structures do
+        {"uml/s/#{hash}.js",
+         script("structure", [hash, structure_json(s, layout, title, numbers)])}
+      end
 
     element_files =
       for n <- element_numbers(lineage, used_in, numbers) do
@@ -235,111 +233,70 @@ defmodule SdmWebmap.Uml do
   defp flows_args(name, activities, env, numbers) do
     structures =
       for key <- activities |> structure_keys(MapSet.new()) |> Enum.sort(),
-          json = key_structure(key, env, numbers),
-          json != nil,
+          {s, layout, title} <- [key_structure(key, env)],
           into: %{},
-          do: {key, json}
+          do: {key, structure_json(s, layout, title, numbers)}
 
     if structures == %{}, do: [name, activities], else: [name, activities, structures]
   end
 
-  # The structure a key names: a table's data model (`table:` and its
-  # id, see SdmUml.DataModel), the parameters of a method (`method:` and
-  # its id, for a call to the operation it serves), else the structure
-  # of a data type or class.
-  defp key_structure("table:" <> id, {_resolve, data_models, _by_id}, numbers) do
+  # The structure a key names, with its layout and title: a table's data
+  # model (`table:` and its id, see SdmUml.DataModel), the parameters of a
+  # method (`method:` and its id), else the structure of a data type or
+  # class.
+  defp key_structure("table:" <> id, {_resolve, data_models, _by_id}) do
     case SdmUml.DataModel.of(id, data_models) do
-      nil -> nil
-      dm -> data_model_json(dm, data_models.by_id[id].name, numbers)
+      nil ->
+        nil
+
+      dm ->
+        {%SdmUml.Structure{root: nil, nodes: dm.nodes, edges: dm.edges}, dm.layout,
+         data_models.by_id[id].name}
     end
   end
 
-  defp key_structure("method:" <> id, {resolve, _data_models, by_id}, numbers) do
+  defp key_structure("method:" <> id, {resolve, _data_models, by_id}) do
     with %SdmSdk.Element{type: "method"} = m <- by_id[id],
          %SdmUml.Structure{} = s <- SdmUml.Structure.of(m, resolve) do
-      structure_json(s, m.name |> String.split("(", parts: 2) |> hd(), numbers)
+      {s, SdmUml.Structure.Layout.layout(s), m.name |> String.split("(", parts: 2) |> hd()}
     else
       _ -> nil
     end
   end
 
-  defp key_structure(key, {resolve, _data_models, _by_id}, numbers) do
+  defp key_structure(key, {resolve, _data_models, _by_id}) do
     with %SdmSdk.Element{} = e <- resolve.({:key, key}),
          %SdmUml.Structure{} = s <- SdmUml.Structure.of(e, resolve) do
-      structure_json(s, e.name, numbers)
+      {s, SdmUml.Structure.Layout.layout(s), e.name}
     else
       _ -> nil
     end
   end
 
-  @doc """
-  A table's data model (`SdmUml.DataModel`), as `structure_json/3` gives
-  a structure: the edges also of the kinds `maps` and `derive`.
-  """
-  @spec data_model_json(SdmUml.DataModel.t(), String.t(), %{String.t() => non_neg_integer()}) ::
-          map()
-  def data_model_json(dm, title, numbers \\ %{}) do
-    s = %SdmUml.Structure{root: nil, nodes: dm.nodes, edges: dm.edges}
-    laid_out_json(s, dm.layout, title, numbers)
-  end
-
-  defp model_files(models) do
-    for {_id, {hash, json}} <- models do
-      {"uml/s/#{hash}.js", script("structure", [hash, json])}
-    end
-  end
-
-  # The data models of the tables shown (see SdmUml.DataModel), laid out,
-  # by the table's id, each with the name of its file.
-  defp table_models(numbers, data_models) do
-    for {id, _n} <- numbers,
-        dm = SdmUml.DataModel.of(id, data_models),
-        dm != nil,
-        into: %{} do
-      title = data_models.by_id[id].name
-      {id, {binary_part(SdmSpec.Id.digest(id), 0, 20), data_model_json(dm, title, numbers)}}
-    end
-  end
-
-  # The structures that the contracts in the regions of beans carry (see
-  # SdmUml.Use), laid out, by key, each with the name of its file.
-  defp contract_structures(boxes, env, numbers) do
-    keys =
+  # The structures that the page loads from files of their own, by key,
+  # each with the name of its file (a digest of the key): those of the
+  # methods and the data models of the tables shown, and those that the
+  # contracts in the regions of beans carry (see SdmUml.Use).
+  defp structures(numbers, boxes, env) do
+    contracts =
       for {%Box{regions: %{} = regions}, _} <- boxes,
           region <- [regions.left, regions.right],
           region != nil,
           %{structure: key} <- region.items,
           is_binary(key),
-          uniq: true,
           do: key
 
-    for key <- keys,
-        json = key_structure(key, env, numbers),
-        json != nil,
+    for key <- contracts ++ for({id, _} <- numbers, p <- ["method:", "table:"], do: p <> id),
+        found = key_structure(key, env),
+        found != nil,
         into: %{},
-        do: {key, {binary_part(SdmSpec.Id.digest(key), 0, 20), json}}
-  end
-
-  # The structures of the methods shown, laid out, by method id, each with
-  # the name of its file (a digest of the method's id) and the ids of the
-  # elements it shows.
-  defp method_structures(numbers, by_id, resolve) do
-    for {id, _n} <- numbers,
-        %SdmSdk.Element{type: "method"} = method <- [by_id[id]],
-        s = SdmUml.Structure.of(method, resolve),
-        s != nil,
-        into: %{} do
-      title = method.name |> String.split("(", parts: 2) |> hd()
-      elements = for n <- s.nodes, n.element != nil and n.element != id, do: n.element
-
-      {id,
-       {binary_part(SdmSpec.Id.digest(id), 0, 20), structure_json(s, title, numbers), elements}}
-    end
+        do: {key, {binary_part(SdmSpec.Id.digest(key), 0, 20), found}}
   end
 
   @doc """
-  A data structure (`SdmUml.Structure`) laid out
-  (`SdmUml.Structure.Layout`), as the page draws it: its title, size,
+  A data structure (`SdmUml.Structure`) laid out (such as by
+  `SdmUml.Structure.Layout`, or a table's data model by
+  `SdmUml.DataModel`), as the page draws it: its title, size,
   boxes as `[x, y, w, h, stereotype, name, members, root, refs, number,
   targets]` (each member as its text with visibility, `refs` the indices
   of the members with an association, `number` that of the box's element
@@ -348,13 +305,10 @@ defmodule SdmWebmap.Uml do
   flat and the label as `[text, x, y]` or `nil`, and how many classes were
   left out.
   """
-  @spec structure_json(SdmUml.Structure.t(), String.t(), %{String.t() => non_neg_integer()}) ::
-          map()
-  def structure_json(%SdmUml.Structure{} = s, title, numbers \\ %{}) do
-    laid_out_json(s, SdmUml.Structure.Layout.layout(s), title, numbers)
-  end
-
-  defp laid_out_json(s, layout, title, numbers) do
+  @spec structure_json(SdmUml.Structure.t(), term(), String.t(), %{
+          String.t() => non_neg_integer()
+        }) :: map()
+  def structure_json(s, layout, title, numbers \\ %{}) do
     alias SdmUml.Structure.Layout, as: StructureLayout
     nodes = Map.new(s.nodes, &{&1.id, &1})
 
@@ -900,9 +854,9 @@ defmodule SdmWebmap.Uml do
     label = SdmUml.Signature.label(e)
     json = if label != e.name, do: Map.put(json, "label", label), else: json
 
-    case structures[e.id] do
-      {hash, _, _} -> Map.put(json, "structure", hash)
+    case structures["method:" <> e.id] do
       nil -> json
+      hash -> Map.put(json, "structure", hash)
     end
   end
 
@@ -1033,9 +987,9 @@ defmodule SdmWebmap.Uml do
 
   # A table names the file of its data model, shown when zooming into it.
   defp with_model(json, %Box{kind: :table, element: id}, ctx) when is_binary(id) do
-    case Map.get(ctx, :table_models, %{})[id] do
-      {hash, _json} -> Map.put(json, "model", hash)
+    case ctx.structures["table:" <> id] do
       nil -> json
+      hash -> Map.put(json, "model", hash)
     end
   end
 
@@ -1124,7 +1078,7 @@ defmodule SdmWebmap.Uml do
   # element number, name, technology, shape, category, start, deep, the
   # indexes of the behaviours that use it, back (1 for a response that
   # goes back to the caller), the file of the structure it carries (see
-  # contract_structures) or null].
+  # structures) or null].
   defp with_regions(json, %Box{regions: nil}, _ctx), do: json
 
   defp with_regions(json, %Box{regions: regions, frame: frame}, ctx) do
@@ -1154,7 +1108,7 @@ defmodule SdmWebmap.Uml do
               if(c.deep, do: 1, else: 0),
               c.users,
               if(c.back, do: 1, else: 0),
-              c.structure && ctx.contract_structures[c.structure]
+              c.structure && ctx.structures[c.structure]
             ]
           end
         ]
@@ -1293,7 +1247,11 @@ defmodule SdmWebmap.Uml do
   # data type shows (other than at its top), the ids of those methods and
   # data types, sorted.
   defp used_in(numbers, by_id, resolve, structures) do
-    of_methods = for {method, {_, _, ids}} <- structures, id <- ids, do: {id, method}
+    of_methods =
+      for {"method:" <> method, {_, {s, _, _}}} <- structures,
+          node <- s.nodes,
+          node.element != nil and node.element != method,
+          do: {node.element, method}
 
     of_types =
       for {id, _} <- numbers,
