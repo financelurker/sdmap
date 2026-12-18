@@ -70,6 +70,12 @@ defmodule SdmHtmlAnalyzer.TestHelper do
     for e <- elements, e.type == "operation", do: Link.new("exposes", method.id, e.id)
   end
 
+  @doc "An analyzer input with one template `templates/p.html` holding `html`."
+  def page_input(html, opts \\ []) do
+    files = [{"templates/p.html", html}]
+    input(Keyword.merge([files: files], opts))
+  end
+
   @doc "An analyzer input with the JAR as jar source `app`."
   def input(opts \\ []) do
     files = Keyword.get(opts, :files, files())
@@ -97,6 +103,7 @@ defmodule SdmHtmlAnalyzer.TestHelper do
       read: fn "app", "artifact" -> {:ok, bytes} end,
       elements: elements,
       links: Keyword.get_lazy(opts, :links, fn -> links(elements) end),
+      analyzers: Keyword.get(opts, :analyzers, []),
       options: Keyword.get(opts, :options, %{}),
       dialects: Keyword.get(opts, :dialects, [])
     }

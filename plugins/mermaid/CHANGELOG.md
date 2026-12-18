@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The UI pages show the hints of an offer after its address, such as
+  `GET /owners/1/visits (on click, target #visits, swap outerHTML)`, and
+  an interaction `script …` without requests as served by a script in
+  the browser.
 - User interfaces: an "Information:" list per screen and shared area and
   the classes and fields beside each element (shows, edits, errors), a
   column "Carries" in the table of interactions, and the feedback of an

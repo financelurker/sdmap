@@ -306,6 +306,56 @@ defmodule SdmHtmlAnalyzer.Test.Information do
   end
 end
 
+defmodule SdmHtmlAnalyzer.Test.Hints do
+  @moduledoc false
+  # Reads `x-get` as an htmx-like request with hints; `x-load` requests
+  # only, without an offer.
+  @behaviour SdmSdk.Dialect
+  alias SdmSdk.Dialect.{Address, Offer, Result}
+
+  @impl true
+  def type, do: "hints"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "html"
+  @impl true
+  def prefixes, do: ["x-"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(document, _context) do
+    nodes = SdmHtml.Tree.nodes(document.tree)
+
+    addresses =
+      for %SdmHtml.Element{} = el <- nodes,
+          {name, offer?} <- [{"x-get", true}, {"x-load", false}],
+          path = SdmHtml.Tree.attribute(el, name),
+          do: %Address{
+            node: el.id,
+            technology: "http",
+            address: "GET " <> path,
+            mode: :replaces,
+            offer: offer?,
+            hints: %{"event" => "click", "target" => "#out", "swap" => "outerHTML", "x" => "y"}
+          }
+
+    offers =
+      for %SdmHtml.Element{} = el <- nodes,
+          f = SdmHtml.Tree.attribute(el, "x-call"),
+          do: %Offer{
+            node: el.id,
+            technology: "web",
+            namespace: "petclinic",
+            address: SdmSdk.Ui.script_address(f),
+            hints: %{"event" => "change"}
+          }
+
+    {:ok, %Result{addresses: addresses, offers: offers}}
+  end
+end
+
 defmodule SdmHtmlAnalyzer.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -319,7 +369,6 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
 
   doctest SdmHtmlAnalyzer
   doctest SdmHtmlAnalyzer.Glob
-  doctest SdmHtmlAnalyzer.Urls
 
   @golden Path.expand("golden/petclinic.jsonl", __DIR__)
   @golden_dialects Path.expand("golden/petclinic-dialects.jsonl", __DIR__)
@@ -653,6 +702,73 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
 
       assert [%{"code" => "script_not_analyzed", "detail" => "onclick"}] =
                nav.attributes["diagnostics"]
+    end
+  end
+
+  describe "event handlers" do
+    test "an element with a handler of a human event is a UI element" do
+      page = """
+      <html><body onload="init()"><div id="row" onclick="pick(1)">Row</div>
+      <span onmouseover="hint()">Hover</span><img onkeydown="go()"></body></html>
+      """
+
+      c = analyze(page_input(page))
+      keys = by_key(c)
+      assert keys["templates/p.html > element row"].attributes["ui"]["kind"] == "element"
+      assert keys["templates/p.html > element 2"].attributes["ui"]["kind"] == "element"
+      refute Enum.any?(c.elements, &String.contains?(&1.key, "Hover"))
+      assert keys["templates/p.html"].attributes["embedded_code"] |> length() == 2
+    end
+
+    test "hints of dialects are attributes of the offers; a request without offer is requested only" do
+      page = """
+      <button id="a" x-get="/owners/find">A</button><div id="b" x-load="/owners/find">B</div>
+      <select id="c" x-call="app.pick"></select>
+      """
+
+      c = analyze(page_input(page, dialects: [{SdmHtmlAnalyzer.Test.Hints, %{}}]))
+      keys = by_key(c)
+      ids = Map.new(c.elements ++ input().elements, &{&1.id, &1})
+      a = keys["templates/p.html > button a"]
+      b = keys["templates/p.html > element b"]
+      sel = keys["templates/p.html > select c"]
+
+      assert [%Link{attributes: attributes}] =
+               for(l <- c.links, l.type == "offers", l.from == a.id, do: l)
+
+      assert attributes == %{"event" => "click", "target" => "#out", "swap" => "outerHTML"}
+
+      assert for(l <- c.links, l.from == b.id, do: {l.type, ids[l.to].name}) == [
+               {"requests", "GET /owners/find"}
+             ]
+
+      assert [%Link{attributes: %{"event" => "change"}} = offer] =
+               for(l <- c.links, l.type == "offers", l.from == sel.id, do: l)
+
+      assert ids[offer.to].key == Contract.key("web", "petclinic", "script app.pick")
+      assert SdmSpec.validate(:map, map_document(page_input(page), c)) == :ok
+    end
+
+    test "script code is left to the js analyzer of the build" do
+      without = by_key(analyze(input()))
+      with_js = by_key(analyze(input(analyzers: ["html", "js"])))
+
+      codes = fn keys ->
+        keys[@layout].attributes["diagnostics"] |> Enum.map(& &1["code"]) |> Enum.frequencies()
+      end
+
+      assert codes.(without)["script_not_analyzed"] == 2
+      assert codes.(with_js) == %{"external_resource" => 2, "style_not_analyzed" => 3}
+      refute Map.has_key?(with_js["#{@layout} > navigation 1"].attributes, "diagnostics")
+
+      # The code is still marked.
+      assert with_js[@layout].attributes["embedded_code"] ==
+               without[@layout].attributes["embedded_code"]
+
+      # A css analyzer would take the styles.
+      assert codes.(by_key(analyze(input(analyzers: ["css", "js"])))) == %{
+               "external_resource" => 2
+             }
     end
   end
 

@@ -111,6 +111,19 @@ message texts come from `spring.messages.basename`. With the `ui`
 analyzer, a form's interaction then ends with `ok` or `error` on the
 screen that the controller shows next.
 
+The built-in dialect `htmx` (see [`plugins/htmx`](../plugins/htmx/))
+reads `hx-get`, `hx-post`, `hx-put`, `hx-patch` and `hx-delete`, also
+with the prefix `data-hx-`, as requests of the element, with the event
+that triggers them and the `hx-target` and `hx-swap` they update.
+
+The analyzer `js` (see [`plugins/js`](../plugins/js/)) runs after `html`
+and reads the JavaScript in event handlers such as `onclick`: a call of a
+function of the page, such as `confirmDelete(1)`, becomes an interaction
+`script confirmDelete`, and `location.href = '/owners/find'` a request.
+It parses the code and never runs it; it does not read the bodies of the
+functions or `<script>` elements, which stay diagnostics
+`script_not_analyzed`.
+
 ## Estimates
 
 Inferencers estimate, after the analyzers, what the sources do not say for

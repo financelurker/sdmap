@@ -28,12 +28,12 @@ What it finds:
 | `screen` (`ui.kind` `page`), `represents` its `template` or `resource_file` | each `.html` or `.htm` file below the classpath root, and the web files of a WAR, except fragment documents; label from `<title>` |
 | shared `area`, `includes` | fragments that a dialect names (such as Thymeleaf's `th:fragment`), and the screens and areas that show them |
 | `area` | `form`, `nav`, `menu`, `dialog`, and the roles `navigation`, `menu`, `menubar`, `toolbar`, `dialog` |
-| `ui_element` | links (`a`, `area` with `href`), buttons, fields, `select`, checkboxes and radio buttons |
+| `ui_element` | links (`a`, `area` with `href`), buttons, fields, `select`, checkboxes and radio buttons, and other elements with an event handler a human triggers (`onclick`, `onchange`, `onsubmit` and others; kind `element`) |
 | `interaction` (technology `web`), `offers` | each request a link or form sends to a path of the application, such as `GET /owners/find` |
 | `operation` (technology `http`), `requests` | the same request, linked to the operation the application exposes, or created; a URL of another host is only requested |
-| `embedded_code` | `<script>`, `<style>`, stylesheet links, `on…` and `style` attributes, `javascript:` URLs: positions only, never the code |
+| `embedded_code` | `<script>`, `<style>`, stylesheet links, `on…` and `style` attributes, `javascript:` URLs: positions only, never the code. The [`js` analyzer](../js/) reads the code of handlers |
 | `presents`, `carries` | what dialects say about information: an element (or the screen or area around a node that is none) `presents` the fields of a class it shows, edits or shows the errors of; the interactions that a node (or what it holds) offers `carries` a class, such as a form's model object. Only to classes and data types in the map; links of the same ends are joined |
-| `diagnostics` | `malformed_markup` and `limit_exceeded` (parser codes as detail), `script_not_analyzed`, `style_not_analyzed`, `external_resource`, `unresolved_address`, `unknown_dialect_attribute`, `unresolved_fragment` |
+| `diagnostics` | `malformed_markup` and `limit_exceeded` (parser codes as detail), `script_not_analyzed` and `style_not_analyzed` (only if the build has no analyzer of the code's language, such as `js`), `external_resource`, `unresolved_address`, `unknown_dialect_attribute`, `unresolved_fragment` |
 
 A form sends through each of its submit buttons (`formaction` and
 `formmethod` win), or through itself without one; a hidden `_method`
@@ -69,6 +69,9 @@ request from its markup, because the dialect's expression decides it;
 where another dialect replaces that address (such as
 [`thymeleaf_spring`](../thymeleaf_spring/) with the URL of the page),
 the node sends to the replacing address and has no `unresolved_address`.
+A dialect's address may carry hints for the offer (`event`, `target`,
+`swap`, as [`htmx`](../htmx/) does), or be requested without an offer
+(an htmx request on `load`).
 
 ## Options
 

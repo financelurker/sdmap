@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html>
+<head><title>Owner details</title></head>
+<body hx-target="#main" hx-swap="innerHTML transition:true">
+<main id="main">
+  <h2>Owner</h2>
+  <button id="visits" hx-get="/owners/{id}/visits" hx-target="#visits-table" hx-swap="outerHTML">Show visits</button>
+  <form id="note" hx-post="/owners/notes">
+    <input name="text">
+    <button>Add note</button>
+  </form>
+  <input id="search" name="q" data-hx-get="/owners/search" data-hx-trigger="keyup changed delay:500ms, search">
+  <div id="clock" hx-get="/clock" hx-trigger="every 30s"></div>
+  <div id="stats" hx-get="/stats" hx-trigger="load, revealed"></div>
+  <a id="remove" hx-delete="/owners/1" hx-confirm="Sure?" hx-trigger="click[ctrlKey]">Remove</a>
+  <span id="put" hx-put="https://api.example.com/v1/owners?key=x" hx-patch="/owners/1">Sync</span>
+  <span id="rel" hx-get="details">Details</span>
+  <span id="tpl" hx-get="/owners/${owner.id}">Tpl</span>
+  <span id="empty" hx-post="">Empty</span>
+  <button id="toggle" hx-on:click="toggle()" hx-on--after-request="done()">Toggle</button>
+  <div hx-magic="x" hx-magic2="y" data-hx-magic="z"></div>
+</main>
+</body>
+</html>

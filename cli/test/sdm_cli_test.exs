@@ -113,6 +113,7 @@ defmodule SdmCliTest do
              {"jar", "ran"},
              {"java_io", "not_applicable"},
              {"jpa", "not_applicable"},
+             {"js", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
              {"sdm_map", "not_applicable"},
              {"spring", "ran"},
@@ -273,7 +274,7 @@ defmodule SdmCliTest do
     assert SdmSpec.validate(:map, map) == :ok
 
     ran = for a <- map["analyzers"], a["status"] == "ran", do: a["type"]
-    assert ran == ["html", "jar", "spring", "ui"]
+    assert ran == ["html", "jar", "js", "spring", "ui"]
 
     # The README from the first section of the user interface on.
     [_, ui] = String.split(first["README.md"], "\n## UI › ", parts: 2)
@@ -285,6 +286,12 @@ defmodule SdmCliTest do
 
     assert actual =~ "s2 --> s0 : Edit Owner #183; ok\n"
     assert actual =~ "unserved\\_request: GET /owners/1/pets/new"
+
+    # Declarative JavaScript and htmx: a function of the page, a
+    # navigation and an htmx request are offered; the script is not read.
+    assert actual =~ "button Delete Owner → script confirmDelete (on click)"
+    assert actual =~ "GET /owners/1/visits (on click, target \\#visits, swap outerHTML)"
+    assert actual =~ "script\\_not\\_analyzed"
   end
 
   @thymeleaf Path.expand(

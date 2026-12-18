@@ -8,7 +8,9 @@
       address: "DELETE /owners/{}/delete",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [],
@@ -44,7 +46,9 @@
       address: "GET /",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     },
     %SdmSdk.Dialect.Address{
       node: 21,
@@ -52,7 +56,9 @@
       address: "GET /owners/find",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     },
     %SdmSdk.Dialect.Address{
       node: 24,
@@ -60,7 +66,9 @@
       address: "GET /vets.html",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [],
@@ -109,7 +117,9 @@
       address: "GET /owners/{}",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [
@@ -235,7 +245,9 @@
       address: "GET /admin",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     },
     %SdmSdk.Dialect.Address{
       node: 21,
@@ -243,7 +255,9 @@
       address: "GET /pets",
       namespace: "docs.example.com",
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     },
     %SdmSdk.Dialect.Address{
       node: 25,
@@ -251,7 +265,9 @@
       address: "PUT /owners/{}/pets",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     },
     %SdmSdk.Dialect.Address{
       node: 31,
@@ -259,7 +275,9 @@
       address: "GET /owners/preview",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [],
@@ -436,7 +454,9 @@
       address: "GET /owners",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     },
     %SdmSdk.Dialect.Address{
       node: 29,
@@ -444,7 +464,9 @@
       address: "GET /owners/new",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [
@@ -532,7 +554,9 @@
       address: "GET /owners/{}/edit",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [],
@@ -597,7 +621,9 @@
       address: "GET /owners/{}",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     },
     %SdmSdk.Dialect.Address{
       node: 25,
@@ -605,7 +631,9 @@
       address: "GET /owners",
       namespace: nil,
       mode: :replaces,
-      heuristic: false
+      heuristic: false,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [],

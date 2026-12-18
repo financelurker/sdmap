@@ -48,7 +48,9 @@
       address: "POST /owners/{}/edit",
       namespace: "petclinic",
       mode: :replaces,
-      heuristic: true
+      heuristic: true,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [],
@@ -261,7 +263,9 @@
       address: "GET /owners/{}/pets/new",
       namespace: "petclinic",
       mode: :replaces,
-      heuristic: true
+      heuristic: true,
+      hints: %{},
+      offer: true
     }
   ],
   bindings: [],

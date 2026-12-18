@@ -15,5 +15,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 <a href="/owners/1/edit">Edit Owner</a>
 <a href="/owners/1/pets/new">Add New Pet</a>
 <button type="button" onclick="window.print()">Print</button>
+<button type="button" onclick="confirmDelete(1)">Delete Owner</button>
+<button type="button" onclick="location.href = '/owners/find'">Back to search</button>
+<button type="button" hx-get="/owners/1/visits" hx-target="#visits" hx-swap="outerHTML">Show visits</button>
+<div id="visits"></div>
+<script>document.querySelector('#visits').addEventListener('click', loadVisits)</script>
 </body>
 </html>

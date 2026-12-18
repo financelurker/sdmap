@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Analyzers get the types of the analyzers of the build
+  (`SdmSdk.Analyzer.Input.analyzers`): every analyzer SDM knows that the
+  configuration does not exclude, sorted.
+
 - `SdmCore.Query.impact/4` for a class, a data type or a table gives its
   `information` (`SdmCore.Query.Information`): the interactions that
   carry it and the screens, areas and UI elements that present it,

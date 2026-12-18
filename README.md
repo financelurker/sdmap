@@ -108,6 +108,7 @@ lockfile, license and changelog, and is released on its own.
 | [`libs/html/`](libs/html/) | `sdm_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
 | [`libs/xml/`](libs/xml/) | `sdm_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
 | [`libs/spel/`](libs/spel/) | `sdm_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
+| [`libs/js/`](libs/js/) | `sdm_js` | Parser of JavaScript expressions and statement lists, as in event handler attributes, with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/spring_config/`](libs/spring_config/) | `sdm_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
 | [`libs/uml/`](libs/uml/) | `sdm_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
@@ -116,6 +117,8 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/html/`](plugins/html/) | `sdm_html_analyzer` | Analyzer for HTML documents and templates: screens, forms, links, buttons and the requests they send; hosts the dialects of HTML | AGPL-3.0-only |
 | [`plugins/thymeleaf/`](plugins/thymeleaf/) | `sdm_thymeleaf` | Dialect `thymeleaf` of the HTML analyzer: link expressions, bindings, fragments (shared areas such as a layout's navigation), conditions and message keys | AGPL-3.0-only |
 | [`plugins/thymeleaf_spring/`](plugins/thymeleaf_spring/) | `sdm_thymeleaf_spring` | Dialect `thymeleaf_spring` of the HTML analyzer: joins Thymeleaf templates with Spring MVC controllers (the page's URL, model classes and fields a form carries and shows, validation errors, message texts) | AGPL-3.0-only |
+| [`plugins/htmx/`](plugins/htmx/) | `sdm_htmx` | Dialect `htmx` of the HTML analyzer: the requests `hx-get`, `hx-post`, `hx-put`, `hx-patch` and `hx-delete` send, with their trigger, target and swap | AGPL-3.0-only |
+| [`plugins/js/`](plugins/js/) | `sdm_js_analyzer` | Analyzer for JavaScript in HTML event handlers: the functions a handler calls and the pages it navigates to (parses, never runs scripts) | AGPL-3.0-only |
 | [`plugins/ui/`](plugins/ui/) | `sdm_ui` | Analyzer for the flow of user interfaces of every technology: where interactions lead, and requests that no code serves | AGPL-3.0-only |
 | [`plugins/jpa/`](plugins/jpa/) | `sdm_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
 | [`plugins/java_io/`](plugins/java_io/) | `sdm_java_io` | Analyzer for the files and classpath resources that Java code reads and writes (`java.io`, `java.nio.file`, `Class.getResource`) | AGPL-3.0-only |

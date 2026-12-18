@@ -1,0 +1,23 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Changelog
+
+All notable changes to `sdm_js_analyzer` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Analyzer `js`: reads the code of HTML event handlers (`on…`
+  attributes and `javascript:` URLs) that `html` marks, parses it with
+  `SdmJs` and never runs it. A call of a function of the page becomes the
+  interaction `script <name>` the element offers, unless it goes with the
+  element's own link or submit; a navigation to a constant path becomes
+  a `GET` request the element offers. Scripts and handlers it cannot read
+  are `script_not_analyzed` diagnostics.

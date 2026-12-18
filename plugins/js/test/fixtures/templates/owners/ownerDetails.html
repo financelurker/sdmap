@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html>
+<head>
+  <title>Owner details</title>
+  <script>document.querySelector('#visits').addEventListener('click', loadVisits)</script>
+  <script src="/js/owners.js"></script>
+</head>
+<body>
+  <h2>Owner Information</h2>
+  <a id="edit" href="/owners/1/edit" onclick="track('edit')">Edit Owner</a>
+  <button id="delete" type="button" onclick="confirmDelete(&quot;owner&quot;, this.dataset.id)">Delete</button>
+  <button id="new" type="button" onclick="location.href = '/owners/new'">New</button>
+  <button id="docs" type="button" onclick="window.open('https://docs.example.com/owners?k=1')">Docs</button>
+  <button id="back" type="button" onclick="history.back()">Back</button>
+  <button id="rel" type="button" onclick="location.assign('details')">Relative</button>
+  <button id="dyn" type="button" onclick="location.href = '/owners/' + id">Dynamic</button>
+  <a id="print" href="javascript:owners.print(%22all%22)">Print</a>
+  <div id="row" onclick="if (open) close()">Row</div>
+  <form id="form" action="/owners/1/notes" method="post" onsubmit="return validate(this)">
+    <button id="save">Save</button>
+    <button id="reset" type="button" onclick="event.preventDefault(); resetForm(); return false">Reset</button>
+  </form>
+  <a id="cancel" href="/owners" onclick="leave(); return false">Cancel</a>
+  <select id="pets" onchange="showPet(this.value); x = 1"></select>
+</body>
+</html>

@@ -12,11 +12,23 @@ defmodule SdmSdk.Dialect.Address do
   `th:action` in place of `action`; `:adds` if it is a further request,
   such as htmx's `hx-post`. `heuristic` is `true` if it is inferred.
   The base analyzer links the node's element to the operation with
-  `requests` and derives the interaction it offers.
+  `requests` and derives the interaction it offers, with `hints` as the
+  attributes of its `offers` link (`SdmSdk.Ui.offers/3`). `offer` is
+  `false` for a request that no human starts, such as one that htmx sends
+  when the page loads: the node then only `requests` the operation.
   """
 
   @enforce_keys [:node, :technology, :address]
-  defstruct [:node, :technology, :address, namespace: nil, mode: :adds, heuristic: false]
+  defstruct [
+    :node,
+    :technology,
+    :address,
+    namespace: nil,
+    mode: :adds,
+    heuristic: false,
+    hints: %{},
+    offer: true
+  ]
 
   @type t :: %__MODULE__{
           node: SdmSdk.Dialect.node_ref(),
@@ -24,6 +36,8 @@ defmodule SdmSdk.Dialect.Address do
           namespace: String.t() | nil,
           address: String.t(),
           mode: :replaces | :adds,
-          heuristic: boolean()
+          heuristic: boolean(),
+          hints: SdmSdk.Ui.hints(),
+          offer: boolean()
         }
 end

@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Analyzer.Input` has the new field `analyzers`: the types of the
+  analyzers of the build (known and not excluded by the configuration).
+  An analyzer that marks code of another language leaves what that
+  language's analyzer reports to it, such as `script_not_analyzed` to
+  `js`.
+- `SdmSdk.Ui.script_address/1` and `script_address?/1`: the address of a
+  `web` interaction that a script handles in the browser, such as
+  `script confirmDelete`.
+- `SdmSdk.Ui.offers/3` takes `:hints` (`event`, `target`, `swap`: how the
+  element starts the interaction) and `:heuristic`, as attributes of the
+  link. `SdmSdk.Dialect.Offer` and `SdmSdk.Dialect.Address` have the new
+  field `hints`, and `SdmSdk.Dialect.Address` the field `offer` (`false`
+  for a request that no human starts, which is only requested).
+
 - Dialects can describe information: `SdmSdk.Dialect.Result` has the new
   fields `presents` (`SdmSdk.Dialect.Presents`: a node shows, edits or
   shows the errors of fields of a class) and `carries`
