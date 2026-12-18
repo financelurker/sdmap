@@ -35,6 +35,7 @@ defmodule SdmCli.MixProject do
       {:sdm_flyway, sdm_dep("plugins/flyway", "~> 0.0.0-dev")},
       {:sdm_html_analyzer, sdm_dep("plugins/html", "~> 0.0.0-dev")},
       {:sdm_thymeleaf, sdm_dep("plugins/thymeleaf", "~> 0.0.0-dev")},
+      {:sdm_thymeleaf_spring, sdm_dep("plugins/thymeleaf_spring", "~> 0.0.0-dev")},
       {:sdm_ui, sdm_dep("plugins/ui", "~> 0.0.0-dev")},
       {:sdm_jpa, sdm_dep("plugins/jpa", "~> 0.0.0-dev")},
       {:sdm_java_io, sdm_dep("plugins/java_io", "~> 0.0.0-dev")},

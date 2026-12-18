@@ -8,9 +8,9 @@ stateDiagram-v2
   state "«area»<br/>layout<br/>#9888; 3<br/>in templates/fragments" as s1
   state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s2
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s3
-  s1 --> s0 : Home
-  s1 --> s2 : Find owners
-  s1 --> s3 : Veterinarians
+  s1 --> s0 : Home #183; ok
+  s1 --> s2 : Find owners #183; ok
+  s1 --> s3 : Veterinarians #183; ok
 ```
 
 Screens and areas are states, the interactions offered on them transitions.
@@ -33,9 +33,9 @@ stateDiagram-v2
   state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s1
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s2
   state "«screen»<br/>Welcome<br/>+ layout<br/>in templates" as s3
-  s0 --> s1 : Find owners
-  s0 --> s2 : Veterinarians
-  s0 --> s3 : Home
+  s0 --> s1 : Find owners #183; ok
+  s0 --> s2 : Veterinarians #183; ok
+  s0 --> s3 : Home #183; ok
 ```
 
 Screens and areas are states, the interactions offered on them transitions.
@@ -59,11 +59,11 @@ Diagnostics:
 
 ### Interactions
 
-| Interaction | Offered at | Requests | Served by | Outcomes |
-|---|---|---|---|---|
-| GET / | layout › link home | http GET / | WelcomeController.welcome\(\) | unspecified (heuristic) → Welcome (heuristic) |
-| GET /owners/find | layout › link findOwners | http GET /owners/find | OwnerController.initFindForm\(\) | unspecified (heuristic) → Find owners (heuristic) |
-| GET /vets.html | layout › link vets | http GET /vets.html | VetController.showVetList\(\) | unspecified (heuristic) → Veterinarians (heuristic) |
+| Interaction | Offered at | Requests | Served by | Carries | Outcomes |
+|---|---|---|---|---|---|
+| GET / | layout › link home | http GET / | WelcomeController.welcome\(\) | — | ok (heuristic) → Welcome (heuristic) |
+| GET /owners/find | layout › link findOwners | http GET /owners/find | OwnerController.initFindForm\(\) | — | ok (heuristic) → Find owners (heuristic) |
+| GET /vets.html | layout › link vets | http GET /vets.html | VetController.showVetList\(\) | — | ok (heuristic) → Veterinarians (heuristic) |
 
 ## UI › petclinic-thymeleaf-app 1.0.0 › templates/owners
 
@@ -71,44 +71,44 @@ Diagnostics:
 
 ```mermaid
 stateDiagram-v2
-  state "«screen»<br/>Edit owner<br/>+ layout<br/>#9888; 1" as s0
+  state "«screen»<br/>Edit owner<br/>+ layout" as s0
   state "«screen»<br/>Find owners<br/>+ layout" as s1
   state "«screen»<br/>Owner details<br/>+ layout<br/>#9888; 2" as s2
   state "«screen»<br/>Owners<br/>+ layout<br/>#9888; 1" as s3
   state "«area»<br/>layout<br/>#9888; 3<br/>in templates/fragments" as s4
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s5
   state "«screen»<br/>Welcome<br/>+ layout<br/>in templates" as s6
-  s0 --> s2 : Cancel
-  s1 --> s1 : Find Owner
-  s1 --> s2 : Add Owner
-  s1 --> s3 : Find Owner
-  s2 --> s0 : Edit Owner
-  s3 --> s1 : Next
-  s3 --> s2 : George Franklin
-  s3 --> s3 : Next
-  s4 --> s1 : Find owners
-  s4 --> s5 : Veterinarians
-  s4 --> s6 : Home
+  s0 --> s0 : Update Owner #183; error
+  s0 --> s2 : Cancel #183; ok
+  s0 --> s2 : Update Owner #183; ok
+  s1 --> s1 : Find Owner #183; error
+  s1 --> s2 : Add Owner #183; ok
+  s1 --> s2 : Find Owner #183; ok
+  s1 --> s3 : Find Owner #183; ok
+  s2 --> s0 : Edit Owner #183; ok
+  s3 --> s1 : Next #183; error
+  s3 --> s2 : George Franklin #183; ok
+  s3 --> s2 : Next #183; ok
+  s3 --> s3 : Next #183; ok
+  s4 --> s1 : Find owners #183; ok
+  s4 --> s5 : Veterinarians #183; ok
+  s4 --> s6 : Home #183; ok
 ```
 
-Screens and areas are states, the interactions offered on them transitions.
+Screens and areas are states, the interactions offered on them transitions; 1 interaction has no known next state and no transition.
 
-### Screen Edit owner ⚠
+### Screen Edit owner
 
-templates/owners/createOrUpdateOwnerForm.html · page · includes layout · ⚠ 1 diagnostic
+templates/owners/createOrUpdateOwnerForm.html · page · includes layout
 
 Structure:
 
-- form add-owner-form
-  - field firstName “First Name”
-  - field lastName “Last Name”
-  - field telephone
-  - button Update Owner
+- form add-owner-form · Owner: errors lastName (heuristic)
+  - field firstName “First Name” · Owner: edits firstName (heuristic)
+  - field lastName “Last Name” · Owner: edits lastName; errors lastName (heuristic)
+  - field telephone · Owner: edits telephone (heuristic)
+  - button Update Owner → POST /owners/\{\}/edit
 - link cancel → GET /owners/\{\}
-
-Diagnostics:
-
-- ⚠ unresolved\_address at BOOT-INF/classes/templates/owners/createOrUpdateOwnerForm.html:17:3 (html)
 
 ### Screen Find owners
 
@@ -116,8 +116,8 @@ templates/owners/findOwners.html · page · includes layout
 
 Structure:
 
-- form search-owner-form
-  - field lastName
+- form search-owner-form · Owner: errors lastName (heuristic)
+  - field lastName · Owner: edits lastName (heuristic)
   - button findOwner “Find Owner” → GET /owners
 - link addOwner “Add Owner” → GET /owners/new
 
@@ -125,16 +125,20 @@ Structure:
 
 templates/owners/ownerDetails.html · page · includes layout · ⚠ 2 diagnostics
 
+Information:
+
+- Owner: shows firstName, lastName, pets.name, telephone (heuristic)
+
 Structure:
 
 - link editOwner “Edit Owner” → GET /owners/\{\}/edit
-- link addNewPet “Add New Pet”
+- link addNewPet “Add New Pet” → GET /owners/\{\}/pets/new
 - button Print
 
 Diagnostics:
 
-- ⚠ unresolved\_address: @\{\_\_$\{owner.id\}\_\_/pets/new\} at BOOT-INF/classes/templates/owners/ownerDetails.html:11:4 (thymeleaf)
-- ⚠ script\_not\_analyzed: onclick at BOOT-INF/classes/templates/owners/ownerDetails.html:12:32 (html)
+- ⚠ unserved\_request: GET /owners/\{\}/pets/new at BOOT-INF/classes/templates/owners/ownerDetails.html:18:1 (ui)
+- ⚠ script\_not\_analyzed: onclick at BOOT-INF/classes/templates/owners/ownerDetails.html:19:32 (html)
 
 ### Screen Owners ⚠
 
@@ -151,12 +155,14 @@ Diagnostics:
 
 ### Interactions
 
-| Interaction | Offered at | Requests | Served by | Outcomes |
-|---|---|---|---|---|
-| GET /owners | Find owners › button findOwner; Owners › link Next | http GET /owners | OwnerController.processFindForm\(String\) | unspecified (heuristic) → Find owners (heuristic), Owners (heuristic) |
-| GET /owners/new | Find owners › link addOwner | http GET /owners/new | OwnerController.showOwner\(int\) (heuristic) | unspecified (heuristic) → Owner details (heuristic) |
-| GET /owners/\{\} | Edit owner › link cancel; Owners › link George Franklin | http GET /owners/\{\} | OwnerController.showOwner\(int\) | unspecified (heuristic) → Owner details (heuristic) |
-| GET /owners/\{\}/edit | Owner details › link editOwner | http GET /owners/\{\}/edit | OwnerController.initUpdateOwnerForm\(int\) | unspecified (heuristic) → Edit owner (heuristic) |
+| Interaction | Offered at | Requests | Served by | Carries | Outcomes |
+|---|---|---|---|---|---|
+| GET /owners | Find owners › button findOwner; Owners › link Next | http GET /owners | OwnerController.processFindForm\(Owner, BindingResult, Model\) | Owner as owner in: lastName (heuristic) | error (heuristic) (feedback: validation from the backend) → Find owners (heuristic); ok (heuristic) → Owner details (heuristic), Owners (heuristic) |
+| GET /owners/new | Find owners › link addOwner | http GET /owners/new | OwnerController.showOwner\(int\) (heuristic) | — | ok (heuristic) → Owner details (heuristic) |
+| GET /owners/\{\} | Edit owner › link cancel; Owners › link George Franklin | http GET /owners/\{\} | OwnerController.showOwner\(int\) | — | ok (heuristic) → Owner details (heuristic) |
+| GET /owners/\{\}/edit | Owner details › link editOwner | http GET /owners/\{\}/edit | OwnerController.initUpdateOwnerForm\(\) | — | ok (heuristic) → Edit owner (heuristic) |
+| GET /owners/\{\}/pets/new | Owner details › link addNewPet | http GET /owners/\{\}/pets/new | not served by code of the map | — | next state not known |
+| POST /owners/\{\}/edit | Edit owner › button Update Owner | http POST /owners/\{\}/edit | OwnerController.processUpdateOwnerForm\(Owner, BindingResult, int, RedirectAttributes\) | Owner as owner in: firstName, lastName, telephone (heuristic) | error (heuristic) (feedback: validation from the backend) → Edit owner (heuristic); ok (heuristic) → Owner details (heuristic) |
 
 ## UI › petclinic-thymeleaf-app 1.0.0 › templates/vets
 
@@ -168,9 +174,9 @@ stateDiagram-v2
   state "«area»<br/>layout<br/>#9888; 3<br/>in templates/fragments" as s1
   state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s2
   state "«screen»<br/>Welcome<br/>+ layout<br/>in templates" as s3
-  s1 --> s0 : Veterinarians
-  s1 --> s2 : Find owners
-  s1 --> s3 : Home
+  s1 --> s0 : Veterinarians #183; ok
+  s1 --> s2 : Find owners #183; ok
+  s1 --> s3 : Home #183; ok
 ```
 
 Screens and areas are states, the interactions offered on them transitions.

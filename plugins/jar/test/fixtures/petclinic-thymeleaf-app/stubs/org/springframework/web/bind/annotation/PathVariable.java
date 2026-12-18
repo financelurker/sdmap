@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 financelurker
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Placeholder with the name of a Spring annotation. Only the name ends up in
-// the bytecode of the sample app; this file is never packaged.
+// Placeholder with the name of a Spring type. Only the name ends up in
+// the bytecode of the app; this file is never packaged.
 package org.springframework.web.bind.annotation;
 
 import java.lang.annotation.ElementType;
@@ -14,4 +14,8 @@ import java.lang.annotation.Target;
 @Target({ElementType.PARAMETER})
 public @interface PathVariable {
     String value() default "";
+
+    String name() default "";
+
+    boolean required() default true;
 }

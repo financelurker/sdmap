@@ -23,3 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the diagnostics `unresolved_address`, `unresolved_fragment`,
   `script_not_analyzed` and `unknown_dialect_attribute`. Options
   `prefix`, `suffix` and `messages`.
+
+### Changed
+
+- A message key that the bundle does not have gets no `label`, instead of
+  the key as its label, so that the integration with Spring can give the
+  text from `spring.messages.basename`.
+

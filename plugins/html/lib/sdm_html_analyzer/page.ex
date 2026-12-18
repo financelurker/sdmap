@@ -158,9 +158,11 @@ defmodule SdmHtmlAnalyzer.Page do
       |> Map.values()
       |> Enum.map(&add_diagnostics(&1, request_diagnostics, structure))
 
+    information = information(ctx, structure, links)
+
     %{
       elements: structure_elements ++ interaction_elements,
-      links: links ++ include_links,
+      links: links ++ include_links ++ information,
       enrichments: Enum.flat_map(page.results, fn {_, r} -> r.enrichments end),
       warnings: Enum.flat_map(page.results, fn {_, r} -> r.warnings end) ++ dialect.mark_warnings,
       representative: structure[ctx.top],
@@ -250,6 +252,8 @@ defmodule SdmHtmlAnalyzer.Page do
         acc -> Map.put_new(acc, f.node, f.name)
       end
 
+    {diagnostics, unresolved} = reported(results)
+
     %{
       types: MapSet.new(results, &elem(&1, 0)),
       fragments: fragments,
@@ -261,19 +265,41 @@ defmodule SdmHtmlAnalyzer.Page do
       bindings: bindings,
       addresses: group(results, :addresses),
       offers: group(results, :offers),
-      diagnostics: for({type, r} <- results, d <- r.diagnostics, do: {type, d}),
-      # Nodes whose address a dialect could not resolve: their markup
-      # address is not the one they send.
-      unresolved:
-        for(
-          {_type, r} <- results,
+      presents: for({_type, r} <- results, p <- r.presents, do: p),
+      carries: for({_type, r} <- results, c <- r.carries, do: c),
+      diagnostics: diagnostics,
+      unresolved: unresolved
+    }
+  end
+
+  # The dialects' diagnostics, and the nodes whose address a dialect could
+  # not resolve and none replaces: their markup address is not the one
+  # they send. An address that one dialect could not resolve and another
+  # one resolves (`:replaces`) is resolved: its diagnostic is left out.
+  defp reported(results) do
+    replaced =
+      for {_type, r} <- results,
+          a <- r.addresses,
+          a.mode == :replaces,
+          into: MapSet.new(),
+          do: a.node
+
+    open? = fn d -> d.code == "unresolved_address" and not MapSet.member?(replaced, d.node) end
+
+    diagnostics =
+      for {type, r} <- results,
           d <- r.diagnostics,
-          d.code == "unresolved_address",
-          d.node != nil,
+          d.code != "unresolved_address" or open?.(d),
+          do: {type, d}
+
+    unresolved =
+      for {_type, r} <- results,
+          d <- r.diagnostics,
+          d.node != nil and open?.(d),
           into: MapSet.new(),
           do: d.node
-        )
-    }
+
+    {diagnostics, unresolved}
   end
 
   defp group(results, field) do
@@ -671,6 +697,54 @@ defmodule SdmHtmlAnalyzer.Page do
   defp include_holder(%{mode: :insert, node: node}, ctx), do: area_holder(node, ctx)
   defp include_holder(%{node: node}, ctx), do: container(node, ctx)
 
+  ## Information
+
+  # The `presents` links of the elements that the dialects name (or of
+  # the nearest screen, area or UI element holding the node), and the
+  # `carries` links of the interactions that a node or the elements
+  # inside it offer, joined by their ends.
+  defp information(ctx, structure, links) do
+    presents =
+      for p <- ctx.dialect.presents,
+          Map.has_key?(ctx.index, p.node),
+          not outside?(p.node, ctx),
+          from = structure[any_holder(p.node, ctx)],
+          from != nil,
+          do:
+            Ui.presents(from, p.target,
+              shows: p.shows,
+              edits: p.edits,
+              errors: p.errors,
+              heuristic: p.heuristic
+            )
+
+    offered =
+      links
+      |> Enum.filter(&(&1.type == "offers"))
+      |> Enum.group_by(& &1.from, & &1.to)
+
+    carries =
+      for c <- ctx.dialect.carries,
+          Map.has_key?(ctx.index, c.node),
+          not outside?(c.node, ctx),
+          id <- [c.node | descendant_ids(ctx.index[c.node])],
+          element = structure[id],
+          element != nil,
+          interaction <- Map.get(offered, element.id, []),
+          uniq: true,
+          do:
+            Ui.carries(interaction, c.target,
+              input: c.input,
+              output: c.output,
+              name: c.name,
+              heuristic: c.heuristic
+            )
+
+    Ui.join_information(presents ++ carries)
+  end
+
+  defp descendant_ids(el), do: el |> descendants() |> Enum.map(& &1.id)
+
   ## Requests and offers
 
   # The interactions and operations that the page's elements offer and
@@ -713,7 +787,7 @@ defmodule SdmHtmlAnalyzer.Page do
 
     own =
       cond do
-        MapSet.member?(ctx.dialect.unresolved, id) -> []
+        replacing == [] and MapSet.member?(ctx.dialect.unresolved, id) -> []
         replacing == [] -> markup_requests(el, ctx)
         # A form sends through its submit buttons, which take its address.
         el.name == "form" and submits(el, ctx) != [] -> []

@@ -18,7 +18,7 @@ defmodule SdmThymeleaf.Dialect do
   | `th:replace`, `th:insert`, `th:include`, `th:substituteby` | an include of a fragment `~{template :: name}`; the template's key is `prefix`, the name and `suffix`. What is not a fragment name (a markup selector, a whole template, an expression) is reported as `unresolved_fragment`, except a bare `${p}` where `p` is a parameter of the fragment around it: the place where a layout shows the caller's content |
   | `th:if`, `th:unless`, `th:case` | the node and every node in it, up to the fragment it is in, are `conditional`; so are includes there |
   | `th:each` | likewise `repeated` |
-  | `th:text`, `th:utext` (and `th:value` of buttons) with a message expression `#{key}` | `label_key`, and as `label` the key's text in the default message bundle, or else the key. A `<label for>` gives them to its field |
+  | `th:text`, `th:utext` (and `th:value` of buttons) with a message expression `#{key}` | `label_key`, and as `label` the key's text in the default message bundle, if it has the key (otherwise the markup's text stays the label). A `<label for>` gives them to its field |
   | `th:on…` | `script_not_analyzed`: the handler is built at run time |
   | other attributes of the standard dialect | nothing: they do not change what can be operated |
   | anything else | `unknown_dialect_attribute`, once per name and document |

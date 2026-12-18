@@ -155,7 +155,9 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   the order of the code), the contracts it uses (`requests`, `publishes`,
   `writes`, `requires`), and from a contract the code that offers a
   contract with the same contract id, or one that a `matches` link joins
-  with it (`exposes`, `listens`, `handles`), in any source of the map. A
+  with it (`exposes`, `listens`, `handles`), in any source of the map.
+  From an interaction of a user interface it goes to what offers it (a
+  form, a link) and then to the classes and data types it `carries`. A
   `configuration` contract ends the chain, and so does stored `data`,
   unless a `trigger` stands for data arriving there (such as files in a
   folder that one system writes and another one is started by): then the
@@ -204,7 +206,13 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   no start (`[unsupported_start]`). The effects of code that intercepts a
   method (such as an audit aspect that writes a table) are the method's
   effects too, and such code is set off by the entries of the places it
-  intercepts.
+  intercepts. For a class, a data type or a table, a last section
+  `information` lists where its data meets a human: the interactions
+  that carry it (`carried by interaction POST /owners/{}/edit`) and the
+  screens and fields that present it, with the fields they name
+  (`shows: lastName`). It follows `maps` from a table to its classes and
+  `copies` and `derives` to the classes whose values reach them, such as
+  a form object.
 - `path FROM TO`: what lies between two elements (as for `impact`),
   such as a trigger and an effect that `impact` lists: the effects on the
   way, the decisions that `must be` a branch for the flow to reach `TO`

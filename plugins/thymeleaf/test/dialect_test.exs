@@ -168,19 +168,22 @@ defmodule SdmThymeleaf.DialectTest do
   end
 
   describe "marks and bindings" do
-    test "message keys get the text of the default bundle, or the key" do
+    test "message keys get the text of the default bundle, if it has them" do
       key = "templates/owners/edge.html"
       marks = Map.new(run(key).marks, &{&1.node, &1})
 
       assert %Mark{label_key: "save", label: "Save"} =
                marks[with_attribute(key, "th:value", "\#{save}")]
 
-      assert %Mark{label_key: "missing.key", label: "missing.key"} =
+      assert %Mark{label_key: "missing.key", label: nil} =
                marks[with_attribute(key, "th:text", "\#{missing.key}")]
 
-      # Without the configured bundle, labels are the keys.
+      # Without the configured bundle, there is no text: the key names the
+      # node, and an integration may give the text.
       default = Map.new(run(key, %{}).marks, &{&1.node, &1})
-      assert default[with_attribute(key, "th:value", "\#{save}")].label == "save"
+
+      assert %Mark{label_key: "save", label: nil} =
+               default[with_attribute(key, "th:value", "\#{save}")]
     end
 
     test "a label's message names its field" do

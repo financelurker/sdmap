@@ -381,6 +381,43 @@ defmodule SdmSdk.UiTest do
     end
   end
 
+  describe "presents/3, carries/3 and join_information/1" do
+    test "name fields sorted and leave out what is not given" do
+      assert Ui.presents("s", "c", shows: ["b", "a", "a"], edits: [], heuristic: true).attributes ==
+               %{"shows" => ["a", "b"], "heuristic" => true}
+
+      assert Ui.carries("i", "c").attributes == %{"input" => []}
+      assert Ui.carries("i", "c", output: ["x"]).attributes == %{"output" => ["x"]}
+    end
+
+    test "join links of the same ends, keep others, and sort" do
+      calls = Link.new("calls", "a", "b")
+
+      links = [
+        Ui.presents("s", "c", shows: ["b"]),
+        calls,
+        Ui.presents("s", "c", errors: ["a"], heuristic: true),
+        Ui.presents("s", "c", shows: ["a"]),
+        Ui.carries("i", "c", input: ["x"], name: "owner"),
+        Ui.carries("i", "c", input: [], name: "form"),
+        Ui.carries("i", "d", output: ["y"])
+      ]
+
+      joined = Ui.join_information(links)
+      assert joined == Ui.join_information(Enum.reverse(links))
+      assert calls in joined
+
+      by = Map.new(joined, &{{&1.type, &1.from, &1.to}, &1.attributes})
+
+      assert by[{"presents", "s", "c"}] ==
+               %{"shows" => ["a", "b"], "errors" => ["a"], "heuristic" => true}
+
+      assert by[{"carries", "i", "c"}] == %{"input" => [], "name" => "form"}
+      assert by[{"carries", "i", "d"}] == %{"output" => ["y"]}
+      assert length(joined) == 4
+    end
+  end
+
   describe "determinism" do
     property "permuted input gives the same ids and the same contribution" do
       {elements, links} = pet_clinic()

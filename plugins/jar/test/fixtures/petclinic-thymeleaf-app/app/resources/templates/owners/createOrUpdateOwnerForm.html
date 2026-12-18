@@ -11,7 +11,8 @@ SPDX-License-Identifier: AGPL-3.0-only
   <label for="firstName" th:text="#{firstName}">First Name</label>
   <input id="firstName" th:field="*{firstName}" required>
   <label for="lastName" th:text="#{lastName}">Last Name</label>
-  <input id="lastName" th:field="*{lastName}" required>
+  <input id="lastName" th:field="*{lastName}" th:errorclass="is-invalid" required>
+  <span th:if="${#fields.hasErrors('lastName')}" th:errors="*{lastName}">Last name is required</span>
   <label for="telephone" th:text="#{telephone}">Telephone</label>
   <input id="telephone" th:field="*{telephone}" pattern="[0-9]{10}">
   <button th:with="text=${owner['new']} ? #{addOwner} : #{updateOwner}" type="submit" th:text="${text}">Update Owner</button>

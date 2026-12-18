@@ -22,6 +22,10 @@ defmodule SdmSdk.Dialect.Result do
     * `fragments`: parts that a node defines for other places to include
       (`SdmSdk.Dialect.Fragment`)
     * `includes`: fragments that a node shows (`SdmSdk.Dialect.Include`)
+    * `presents`: fields that a node shows, edits or shows the errors of
+      (`SdmSdk.Dialect.Presents`)
+    * `carries`: the class or data type that the interactions of a node
+      take or give (`SdmSdk.Dialect.Carries`)
     * `fragment_document`: `true` if the document only defines fragments
       and is never shown on its own, such as a layout; the base analyzer
       then records no screen for it, only the shared areas of its
@@ -35,7 +39,17 @@ defmodule SdmSdk.Dialect.Result do
       (`SdmSdk.Diagnostic`)
   """
 
-  alias SdmSdk.Dialect.{Address, Binding, Fragment, Include, Mark, Offer, UiDiagnostic}
+  alias SdmSdk.Dialect.{
+    Address,
+    Binding,
+    Carries,
+    Fragment,
+    Include,
+    Mark,
+    Offer,
+    Presents,
+    UiDiagnostic
+  }
 
   defstruct offers: [],
             addresses: [],
@@ -44,6 +58,8 @@ defmodule SdmSdk.Dialect.Result do
             diagnostics: [],
             fragments: [],
             includes: [],
+            presents: [],
+            carries: [],
             fragment_document: false,
             enrichments: [],
             warnings: []
@@ -56,6 +72,8 @@ defmodule SdmSdk.Dialect.Result do
           diagnostics: [UiDiagnostic.t()],
           fragments: [Fragment.t()],
           includes: [Include.t()],
+          presents: [Presents.t()],
+          carries: [Carries.t()],
           fragment_document: boolean(),
           enrichments: [SdmSdk.Enrichment.t()],
           warnings: [SdmSdk.Diagnostic.t()]
@@ -77,6 +95,8 @@ defmodule SdmSdk.Dialect.Result do
       diagnostics: sorted(r.diagnostics),
       fragments: sorted(r.fragments),
       includes: sorted(r.includes),
+      presents: sorted(r.presents),
+      carries: sorted(r.carries),
       fragment_document: r.fragment_document == true,
       enrichments: r.enrichments |> Enum.uniq() |> Enum.sort_by(&{&1.element, &1}),
       warnings: r.warnings |> Enum.uniq() |> Enum.sort_by(&{&1.location, &1.code, &1.message, &1})

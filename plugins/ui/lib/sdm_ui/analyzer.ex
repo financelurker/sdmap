@@ -27,12 +27,21 @@ defmodule SdmUi.Analyzer do
   code `renders`, and to the screens and areas that `represents` them.
   The interaction `leads_to` each of them, with `heuristic: true`.
 
+  Where the code has views (the member `views` of one of its attributes,
+  such as `spring.views`, `SdmUi.Flow.views/1`), they win over `renders`:
+  each view's `outcome` (`ok`, `error`) leads to the screens and areas
+  showing the templates whose `view_name` is its target; a redirect or a
+  forward to a path leads where the code serving `GET` of that path, in
+  the same namespace, leads on success, at most #{3} redirects deep. An
+  `error` from a check of the binding (`hasErrors()`, `rejectValue(…)`,
+  `reject(…)`) has validation feedback from the backend.
+
   Which outcome a rendered template belongs to (a success, or a form
   shown again after a validation error) is not known from `renders`, and
-  it is not guessed: the outcome is `unspecified` (`heuristic: true`). An
-  interaction without outcomes gets that outcome; one that has outcomes
-  already keeps them, and gets `leads_to` links only if `unspecified` is
-  one of them. An offer in a shared area holds on every screen that
+  it is not guessed: for code without views the outcome is `unspecified`
+  (`heuristic: true`). An interaction without outcomes gets the outcomes
+  of its next states; one that has outcomes already keeps them, and gets
+  `leads_to` links only for outcomes it has. An offer in a shared area holds on every screen that
   `includes` the area; its interaction leads to its next states once.
 
   ## Diagnostics

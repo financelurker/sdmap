@@ -291,6 +291,108 @@ defmodule SdmUi.AnalyzerTest do
     end
   end
 
+  describe "views of the serving code" do
+    # A form posts to POST /save. Its code shows the form again on errors
+    # of the binding and else redirects to GET /done/{id}, whose code
+    # shows the view "b". GET /loop redirects to itself.
+    setup do
+      artifact = artifact()
+
+      template = fn name ->
+        Element.new("template", "app", "templates/#{name}.html",
+          parent: artifact.id,
+          attributes: %{"view_name" => name}
+        )
+      end
+
+      a = Ui.screen(artifact, "templates/a.html", %{kind: "page"})
+      b = Ui.screen(artifact, "templates/b.html", %{kind: "page"})
+      ta = template.("a")
+      tb = template.("b")
+      button = Ui.ui_element(a, "button save", %{kind: "button"})
+      link = Ui.ui_element(b, "link loop", %{kind: "link"})
+      save = Ui.interaction(artifact, "web", "shop", "POST /save")
+      loop = Ui.interaction(artifact, "web", "shop", "GET /loop")
+      post = operation("shop", "POST /save")
+      done = operation("shop", "GET /done/{}")
+      looping = operation("shop", "GET /loop")
+
+      views = fn m, list ->
+        put_in(m.attributes, %{"spring" => %{"views" => list}})
+      end
+
+      on_save =
+        views.(method("save()"), [
+          %{
+            "kind" => "view",
+            "target" => "a",
+            "outcome" => "error",
+            "condition" => "hasErrors()"
+          },
+          %{"kind" => "redirect", "target" => "/done/{id}", "outcome" => "ok"}
+        ])
+
+      on_done = views.(method("done()"), [%{"kind" => "view", "target" => "b"}])
+      on_loop = views.(method("loop()"), [%{"kind" => "redirect", "target" => "/loop"}])
+
+      elements =
+        [artifact, a, b, ta, tb, button, link, save, loop, post, done, looping] ++
+          [on_save, on_done, on_loop]
+
+      links = [
+        Link.new("represents", a.id, ta.id),
+        Link.new("represents", b.id, tb.id),
+        Ui.offers(button, save),
+        Ui.offers(link, loop),
+        Link.new("requests", button.id, post.id),
+        Link.new("requests", link.id, looping.id),
+        Link.new("exposes", on_save.id, post.id),
+        Link.new("exposes", on_done.id, done.id),
+        Link.new("exposes", on_loop.id, looping.id)
+      ]
+
+      %{elements: elements, links: links, save: save, loop: loop}
+    end
+
+    test "an error shows the form again, a redirect the page its target shows", ctx do
+      c = analyze(ctx.elements, ctx.links)
+
+      assert flow(ctx.elements, c) == [
+               {"web shop POST /save", "templates/a.html", ["error"]},
+               {"web shop POST /save", "templates/b.html", ["ok"]}
+             ]
+
+      [enrichment] = Enum.filter(c.enrichments, &(&1.element == ctx.save.id))
+
+      assert enrichment.attributes["outcomes"] == [
+               %{
+                 "name" => "error",
+                 "feedback" => [
+                   %{"kind" => "validation", "side" => "backend", "heuristic" => true}
+                 ],
+                 "heuristic" => true
+               },
+               %{"name" => "ok", "heuristic" => true}
+             ]
+    end
+
+    test "a redirect that leads back to itself ends without a state", ctx do
+      c = analyze(ctx.elements, ctx.links)
+      refute Enum.any?(c.links, &(&1.type == "leads_to" and &1.from == ctx.loop.id))
+      [enrichment] = Enum.filter(c.enrichments, &(&1.element == ctx.loop.id))
+      assert [%{"name" => "unspecified"}] = enrichment.attributes["outcomes"]
+    end
+
+    test "the map is valid and the same in any order", ctx do
+      c = analyze(ctx.elements, ctx.links)
+      {elements, links} = merge(ctx.elements, ctx.links, c)
+      assert SdmSpec.validate(:map, map_document(elements, links)) == :ok
+
+      assert canonical(analyze(Enum.reverse(ctx.elements), Enum.reverse(ctx.links))) ==
+               canonical(c)
+    end
+  end
+
   test "has no options" do
     assert Analyzer.validate_options(%{}) == :ok
 

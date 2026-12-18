@@ -283,7 +283,7 @@ defmodule SdmCliTest do
     assert actual == File.read!(@petclinic_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
 
-    assert actual =~ "s2 --> s0 : Edit Owner\n"
+    assert actual =~ "s2 --> s0 : Edit Owner #183; ok\n"
     assert actual =~ "unserved\\_request: GET /owners/1/pets/new"
   end
 
@@ -307,9 +307,6 @@ defmodule SdmCliTest do
       "Pet clinic"
       |> project_config([source], [])
       |> Map.delete("analyzers")
-      |> Map.put("dialects", [
-        %{"type" => "thymeleaf", "options" => %{"messages" => ["messages/messages"]}}
-      ])
       |> Map.put("outputs", [
         %{"type" => "mermaid", "path" => "sdm/mermaid"},
         %{"type" => "json", "path" => "sdm/json"}
@@ -352,6 +349,32 @@ defmodule SdmCliTest do
 
     includes = for l <- map["links"], l["type"] == "includes", do: l
     assert length(includes) == 6
+
+    # Where the owner's data meets a human, and the chain from saving it.
+    {0, impact, ""} =
+      run(["query", "impact", "class:org.sdm.petclinic.owner.Owner", "--config", path])
+
+    assert impact =~
+             "\ninformation\n  Owner: carried by interaction web GET /owners\tinput: lastName\t(heuristic)\n"
+
+    assert impact =~
+             "  Owner: carried by interaction web POST /owners/{}/edit\t" <>
+               "input: firstName, lastName, telephone\t(heuristic)\n"
+
+    assert impact =~
+             "  Owner: presented by screen Owner details\t" <>
+               "shows: firstName, lastName, pets.name, telephone\t(heuristic)\n"
+
+    [save] =
+      for e <- map["elements"],
+          e["type"] == "interaction",
+          e["attributes"]["contract"]["address"] == "POST /owners/{}/edit",
+          do: e["id"]
+
+    {0, chain, ""} = run(["query", "chain", save, "--view", "code", "--config", path])
+    assert chain =~ ~r/\Aoffers\tui_element\t.* > button Update Owner\t/
+    assert chain =~ ~r/\n    exposes\tmethod\t.*#processUpdateOwnerForm\(/
+    assert chain =~ ~r/\ncarries\tclass\torg.sdm.petclinic.owner.Owner\tOwner\t/
   end
 
   test "building twice gives byte-identical output", %{tmp_dir: dir} do

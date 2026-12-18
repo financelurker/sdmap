@@ -224,6 +224,88 @@ defmodule SdmHtmlAnalyzer.Test.Fragments do
   end
 end
 
+defmodule SdmHtmlAnalyzer.Test.Information do
+  @moduledoc false
+  # A stand-in for an integration dialect: the edit form carries the owner
+  # and its field edits the telephone; the details heading shows a field of
+  # a class that is not in the map; the link to a new pet gets the address
+  # that the markup could not resolve.
+  @behaviour SdmSdk.Dialect
+
+  alias SdmHtml.{Element, Tree}
+  alias SdmSdk.Dialect.{Address, Carries, Presents, Result}
+
+  @impl true
+  def type, do: "information"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "html"
+  @impl true
+  def prefixes, do: []
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(document, context) do
+    elements = for %Element{} = e <- Tree.nodes(document.tree), do: e
+    by = fn name, value -> Enum.find(elements, &(Tree.attribute(&1, name) == value)) end
+    owner = Enum.find(context.elements, &(&1.key == "org.example.Owner"))
+
+    case document.key do
+      "templates/owners/createOrUpdateOwnerForm.html" ->
+        form = by.("id", "add-owner-form")
+        phone = by.("id", "telephone")
+
+        {:ok,
+         %Result{
+           addresses: [
+             %Address{
+               node: form.id,
+               technology: "http",
+               namespace: "petclinic",
+               address: "POST /owners/{}/edit",
+               mode: :replaces,
+               heuristic: true
+             }
+           ],
+           carries: [
+             %Carries{node: form.id, target: owner.id, input: ["telephone"], name: "owner"}
+           ],
+           presents: [
+             %Presents{node: phone.id, target: owner.id, edits: ["telephone"], heuristic: true},
+             %Presents{node: phone.id, target: owner.id, errors: ["telephone"], heuristic: true}
+           ]
+         }}
+
+      "templates/owners/ownerDetails.html" ->
+        link = by.("href", "pets/new")
+        top = by.("id", "top")
+
+        {:ok,
+         %Result{
+           addresses: [
+             %Address{
+               node: link.id,
+               technology: "http",
+               namespace: "petclinic",
+               address: "GET /owners/{}/pets/new",
+               mode: :replaces,
+               heuristic: true
+             }
+           ],
+           presents: [
+             %Presents{node: top.id, target: owner.id, shows: ["firstName"]},
+             %Presents{node: top.id, target: String.duplicate("f", 64), shows: ["x"]}
+           ]
+         }}
+
+      _ ->
+        {:ok, %Result{}}
+    end
+  end
+end
+
 defmodule SdmHtmlAnalyzer.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -231,7 +313,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
   import SdmHtmlAnalyzer.TestHelper
 
   alias SdmHtmlAnalyzer.Analyzer
-  alias SdmHtmlAnalyzer.Test.{Claims, Failing, Fragments, Thymeleaf}
+  alias SdmHtmlAnalyzer.Test.{Claims, Failing, Fragments, Information, Thymeleaf}
   alias SdmSdk.{Element, Link, Ui}
   alias SdmSpec.{CanonicalJson, Contract}
 
@@ -703,6 +785,80 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
       end
 
       assert canonical(analyze(input(dialects: [{Js, %{}}]))) == canonical(analyze(input()))
+    end
+  end
+
+  describe "information" do
+    setup do
+      owner = Element.new("class", "app", "org.example.Owner", name: "Owner")
+      input = input(dialects: [{Information, %{}}], elements: elements() ++ [owner])
+      %{input: input, c: analyze(input), owner: owner}
+    end
+
+    test "a form's interactions carry what the dialect says, its fields present it",
+         %{c: c, owner: owner} do
+      keys = by_key(c)
+      form = keys[@edit <> " > form add-owner-form"]
+      submit = Enum.find(c.elements, &(&1.parent == form.id and &1.name == "Add Owner"))
+      [interaction] = for l <- c.links, l.type == "offers", l.from == submit.id, do: l.to
+
+      assert [carries] = for(l <- c.links, l.type == "carries", do: l)
+      assert {carries.from, carries.to} == {interaction, owner.id}
+      assert carries.attributes == %{"input" => ["telephone"], "name" => "owner"}
+
+      field = keys[form.key <> " > field telephone"]
+
+      assert [presents] =
+               for(l <- c.links, l.type == "presents", l.from == field.id, do: l)
+
+      assert presents.to == owner.id
+
+      assert presents.attributes == %{
+               "edits" => ["telephone"],
+               "errors" => ["telephone"],
+               "heuristic" => true
+             }
+    end
+
+    test "a node that is no element presents through what holds it; unknown classes are left out",
+         %{c: c, owner: owner} do
+      screen = by_key(c)[@details]
+
+      assert [%{from: from, to: to, attributes: %{"shows" => ["firstName"]}}] =
+               for(l <- c.links, l.type == "presents", l.from == screen.id, do: l)
+
+      assert {from, to} == {screen.id, owner.id}
+    end
+
+    test "a replaced address is no unresolved address", %{c: c} do
+      keys = by_key(c)
+      form = keys[@edit <> " > form add-owner-form"]
+
+      refute Enum.any?(
+               form.attributes["diagnostics"] || [],
+               &(&1["code"] == "unresolved_address")
+             )
+
+      refute Enum.any?(
+               keys[@details].attributes["diagnostics"] || [],
+               &(&1["code"] == "unresolved_address")
+             )
+
+      add = keys[@details <> " > link Add New Pet"]
+      assert linked(c, "requests", add) == ["http petclinic GET /owners/{}/pets/new"]
+    end
+
+    test "the map is valid and the same in any order", %{input: input, c: c, owner: owner} do
+      assert SdmSpec.validate(:map, map_document(input, c)) == :ok
+
+      reversed =
+        input(
+          dialects: [{Information, %{}}],
+          elements: Enum.reverse(elements() ++ [owner]),
+          jar: jar(Enum.reverse(files()))
+        )
+
+      assert canonical(analyze(reversed)) == canonical(c)
     end
   end
 

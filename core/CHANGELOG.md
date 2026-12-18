@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmCore.Query.impact/4` for a class, a data type or a table gives its
+  `information` (`SdmCore.Query.Information`): the interactions that
+  carry it and the screens, areas and UI elements that present it,
+  following `maps` from a table and `copies` and `derives` to the
+  classes whose values reach it.
+- `chain` goes from an interaction, after what offers it, to the classes
+  and data types it `carries`.
 - `chain`, `impact` and `path` follow a callback's `reads` and `writes`
   with `entities` only where it runs for one of them (rule 8), and never
   where its code is reached otherwise: saving an Order reaches the audit

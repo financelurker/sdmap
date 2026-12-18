@@ -97,11 +97,19 @@ gives them options or excludes one, as `analyzers` does:
 The built-in dialect `thymeleaf` (see [`plugins/thymeleaf`](../plugins/thymeleaf/))
 reads link expressions, bindings, fragments, conditions and message keys
 of Thymeleaf templates. Where the message bundle is not Spring Boot's
-default `messages`, name it:
+default `messages` and the application is no Spring application, name it:
 
 ```json
 "dialects": [{"type": "thymeleaf", "options": {"messages": ["messages/messages"]}}]
 ```
+
+In a Spring application, the built-in dialect `thymeleaf_spring` (see
+[`plugins/thymeleaf_spring`](../plugins/thymeleaf_spring/)) joins the
+templates with the controllers: a form without action sends to the URL
+of its page, a form's object and fields lead to the model's classes, and
+message texts come from `spring.messages.basename`. With the `ui`
+analyzer, a form's interaction then ends with `ok` or `error` on the
+screen that the controller shows next.
 
 ## Estimates
 
@@ -190,6 +198,10 @@ effects`): the tables it reads and writes, the requests it makes and the
 messages it sends, also in the code it calls and on the other side of a
 request or message that the map's code receives. Both are flat lists over
 the whole map, without the decisions, so they are complete and quick.
+For a class, a data type or a table, `impact` adds where its data meets a
+human (`information`): the interactions of the user interface that carry
+it and the screens and fields that present it. `chain` from such an
+interaction goes on to the classes it carries.
 `path FROM TO` then shows what lies between two elements, such as a
 trigger and an effect from `impact`: the effects on the way, the decisions
 that must hold, and the branches that leave the way. On a terminal, both

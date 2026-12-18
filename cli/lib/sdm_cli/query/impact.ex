@@ -9,8 +9,11 @@ defmodule SdmCli.Query.Impact do
   `impact` gives two flat lists: the `upstream triggers`, each with the
   method that receives it (`via`), and the `downstream effects`, each
   with the methods that make it and, if it lies behind a request, a
-  message or written data, the contract it comes `after`. A last line
-  starting with `#` sums up the answer.
+  message or written data, the contract it comes `after`. For a class, a
+  data type or a table, an `information` section follows if the map has
+  any: the interactions that carry it and the parts of the user interface
+  that present it, with the fields they name. A last line starting with
+  `#` sums up the answer.
 
   `path` gives a tree: effects on the way, decisions (`◇`) with the
   branch they need and their side exits, loops (`↻`) and the target. A
@@ -63,7 +66,44 @@ defmodule SdmCli.Query.Impact do
       ["", paint(st, :heading, "downstream effects")] ++
       down ++
       more_line(length(result.downstream), limit, "  ") ++
+      information_lines(Map.get(result, :information, []), limit, st) ++
       [paint(st, :dim, "# " <> impact_summary(result))]
+  end
+
+  # Where the data meets a human: only when there is something to say.
+  defp information_lines([], _limit, _st), do: []
+
+  defp information_lines(entries, limit, st) do
+    ["", paint(st, :heading, "information")] ++
+      Enum.map(Enum.take(entries, limit), &information_line(&1, st)) ++
+      more_line(length(entries), limit, "  ")
+  end
+
+  defp information_line(%{link: link, element: element, class: class}, st) do
+    verb = if link.type == "carries", do: "carried by", else: "presented by"
+
+    notes =
+      [fields(link), if(link.attributes["heuristic"] == true, do: "(heuristic)")]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.map(&paint(st, :dim, &1))
+
+    Enum.join(
+      ["  #{Query.text(class.name)}: #{verb} #{element.type} #{name(element, st)}" | notes],
+      "\t"
+    )
+  end
+
+  # The fields a `carries` or `presents` link names, by role.
+  defp fields(link) do
+    for role <- ~w(input output shows edits errors),
+        value = link.attributes[role],
+        is_list(value) do
+      case value do
+        [] -> "#{role}: all"
+        paths -> "#{role}: " <> Enum.map_join(paths, ", ", &Query.text/1)
+      end
+    end
+    |> Enum.join("; ")
   end
 
   defp trigger_line(%{self: true} = t, st) do
@@ -586,13 +626,28 @@ defmodule SdmCli.Query.Impact do
         }
       end
 
+    entries = Map.get(result, :information, [])
+
+    information =
+      for i <- Enum.take(entries, limit) do
+        %{
+          "link" => i.link.type,
+          "element" => summary(i.element),
+          "class" => summary(i.class),
+          "attributes" => i.link.attributes
+        }
+      end
+
     %{
       "element" => summary(result.element),
       "starts" => Enum.map(Map.get(result, :starts, [result.element]), &summary/1),
       "upstream" => up,
       "downstream" => down,
       "cut" => Map.get(result, :cut, false),
-      "truncated" => length(result.upstream) > limit or length(result.downstream) > limit
+      "information" => information,
+      "truncated" =>
+        length(result.upstream) > limit or length(result.downstream) > limit or
+          length(entries) > limit
     }
   end
 

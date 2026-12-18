@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- User interfaces: members and structure nodes carry what they present
+  (`presents`, with the fields shown, edited and whose errors are shown),
+  interactions what they carry (`carries`), and outcomes their feedback.
 - A dispatched call that nothing in the map implements, such as a
   Spring Data repository method, also has the frame of its callbacks in
   sequence diagrams, round its `alt` fragment.

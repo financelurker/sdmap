@@ -634,6 +634,7 @@
                 "properties": {
                   "shows": {"$ref": "#/$defs/field_paths"},
                   "edits": {"$ref": "#/$defs/field_paths"},
+                  "errors": {"$ref": "#/$defs/field_paths"},
                   "heuristic": {"const": true}
                 }
               }

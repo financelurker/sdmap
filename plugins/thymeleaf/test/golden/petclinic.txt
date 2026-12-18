@@ -28,6 +28,8 @@
     %SdmSdk.Dialect.Fragment{node: 14, name: "delete"}
   ],
   includes: [],
+  presents: [],
+  carries: [],
   fragment_document: true,
   enrichments: [],
   warnings: []
@@ -91,6 +93,8 @@
   diagnostics: [],
   fragments: [%SdmSdk.Dialect.Fragment{node: 4, name: "layout"}],
   includes: [],
+  presents: [],
+  carries: [],
   fragment_document: true,
   enrichments: [],
   warnings: []
@@ -215,6 +219,8 @@
       conditional: false
     }
   ],
+  presents: [],
+  carries: [],
   fragment_document: false,
   enrichments: [],
   warnings: []
@@ -333,7 +339,7 @@
     %SdmSdk.Dialect.Mark{
       node: 59,
       kind: nil,
-      label: "missing.key",
+      label: nil,
       label_key: "missing.key",
       conditional: nil,
       repeated: nil
@@ -414,6 +420,8 @@
       conditional: true
     }
   ],
+  presents: [],
+  carries: [],
   fragment_document: false,
   enrichments: [],
   warnings: []
@@ -508,6 +516,8 @@
       conditional: false
     }
   ],
+  presents: [],
+  carries: [],
   fragment_document: false,
   enrichments: [],
   warnings: []
@@ -571,6 +581,8 @@
       conditional: false
     }
   ],
+  presents: [],
+  carries: [],
   fragment_document: false,
   enrichments: [],
   warnings: []
@@ -658,6 +670,8 @@
       conditional: false
     }
   ],
+  presents: [],
+  carries: [],
   fragment_document: false,
   enrichments: [],
   warnings: []
@@ -704,6 +718,8 @@
       conditional: false
     }
   ],
+  presents: [],
+  carries: [],
   fragment_document: false,
   enrichments: [],
   warnings: []
@@ -734,6 +750,8 @@
       conditional: false
     }
   ],
+  presents: [],
+  carries: [],
   fragment_document: false,
   enrichments: [],
   warnings: []

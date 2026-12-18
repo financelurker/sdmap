@@ -20,7 +20,7 @@ defmodule SdmCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmCore.Query.{Abstract, Aspects, Impact, Index, Reach, Scan}
+  alias SdmCore.Query.{Abstract, Aspects, Impact, Index, Information, Reach, Scan}
   alias SdmSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -287,7 +287,9 @@ defmodule SdmCore.Query do
   links backwards, by key), and
   then the contracts it realizes with role `out` (by link type and key); from a contract, the code that
   realizes a contract with the same contract id, or one that a `matches`
-  link joins with it, with role `in`, in this map (by link type and key).
+  link joins with it, with role `in`, in this map (by link type and key),
+  and from an interaction then the classes and data types it `carries`
+  (by key).
   A `configuration` contract ends the chain; so does a `data` contract,
   unless a `trigger` stands for data arriving there, and then the chain
   goes on to the code that handles it (`SdmCore.Query.Reach`). Each element is expanded once; a later step to it is marked
@@ -378,7 +380,8 @@ defmodule SdmCore.Query do
   # What a step leads to from an element, each with whether it is reached
   # by dispatch: for code, its calls (each followed by the methods it may be
   # dispatched to) and the contracts it uses; for a contract, the code that
-  # offers a contract of the same id.
+  # offers a contract of the same id, and for an interaction then the
+  # information it carries.
   # The steps from an element with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8).
   defp steps(element, index) do
@@ -414,8 +417,23 @@ defmodule SdmCore.Query do
       end
       |> Enum.uniq_by(fn {l, m, _} -> {l.type, m.id} end)
       |> Enum.sort_by(fn {l, m, _} -> {l.type, m.key, m.id} end)
+      |> Kernel.++(carried(element, index))
     end
   end
+
+  # The `carries` links of an interaction to the information it takes in
+  # or gives out, by the key of the class or data type, then its id.
+  defp carried(%Element{type: "interaction"} = element, index) do
+    for l <- Index.links(index, :out, element.id),
+        l.type == "carries",
+        target = Index.element(index, l.to),
+        target != nil do
+      {l, target, false}
+    end
+    |> Enum.sort_by(fn {l, t, _} -> {t.key, l.to} end)
+  end
+
+  defp carried(_element, _index), do: []
 
   # How `SdmCore.Query.Reach` reads the index.
   defp reach(index) do
@@ -476,6 +494,7 @@ defmodule SdmCore.Query do
              starts: [Element.t()],
              upstream: [Impact.trigger()],
              downstream: [Impact.effect()],
+             information: [Information.entry()],
              cut: boolean()
            }}
           | {:error, flow_error()}
@@ -489,12 +508,19 @@ defmodule SdmCore.Query do
       up = Impact.triggers(starts, access)
       down = Impact.effects(starts ++ advice(starts, index), access)
 
+      information =
+        Information.of(element, %{
+          incoming: &Index.links(index, :in, &1),
+          element: &Index.element(index, &1)
+        })
+
       {:ok,
        %{
          element: element,
          starts: starts,
          upstream: up.triggers,
          downstream: down.effects,
+         information: information,
          cut: up.cut or down.cut
        }}
     end

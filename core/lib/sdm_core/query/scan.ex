@@ -270,7 +270,8 @@ defmodule SdmCore.Query.Scan do
   links backwards, by key), and
   then the contracts it realizes with role `out` (by link type and key); from a contract, the code that
   realizes a contract with the same contract id with role `in`, in this
-  map (by link type and key). A `data` or `configuration` contract ends
+  map (by link type and key), and from an interaction then the classes
+  and data types it `carries` (by key). A `data` or `configuration` contract ends
   the chain. Each element is expanded once; a later step to it is marked
   `seen`. Steps deeper than `depth` (default 8) are left out.
   """
@@ -329,6 +330,11 @@ defmodule SdmCore.Query.Scan do
           {from, Enum.sort_by(ls, &{&1.type, by_id[&1.to].key, &1.to})}
         end),
       in: present |> Enum.filter(&(role.(&1) == :in)) |> Enum.group_by(& &1.to),
+      carries:
+        present
+        |> Enum.filter(&(&1.type == "carries"))
+        |> Enum.group_by(& &1.from)
+        |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, &{by_id[&1.to].key, &1.to})} end),
       reads:
         present
         |> Enum.filter(&(&1.type == "reads"))
@@ -435,7 +441,8 @@ defmodule SdmCore.Query.Scan do
   # What a step leads to from an element, each with whether it is reached
   # by dispatch: for code, its calls (each followed by the methods it may be
   # dispatched to) and the contracts it uses; for a contract, the code that
-  # offers a contract of the same id.
+  # offers a contract of the same id, and for an interaction then the
+  # information it carries.
   defp next(element, graph) do
     if SdmSpec.Contract.concept(element.type) == nil do
       for l <- Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []),
@@ -452,8 +459,16 @@ defmodule SdmCore.Query.Scan do
       end
       |> Enum.uniq_by(fn {l, m, _} -> {l.type, m.id} end)
       |> Enum.sort_by(fn {l, m, _} -> {l.type, m.key, m.id} end)
+      |> Kernel.++(carried(element, graph))
     end
   end
+
+  # The `carries` links of an interaction to the information it takes in
+  # or gives out, by the key of the class or data type, then its id.
+  defp carried(%Element{type: "interaction"} = element, graph),
+    do: for(l <- Map.get(graph.carries, element.id, []), do: {l, graph.by_id[l.to], false})
+
+  defp carried(_element, _graph), do: []
 
   # The methods a call marked `dispatch: true` may reach instead of the one
   # it leads to: those overriding it, directly or further down.

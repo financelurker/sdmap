@@ -807,4 +807,50 @@ defmodule SdmCore.QueryTest do
       end
     end
   end
+
+  # A form offers the interaction "Save owner", which carries the form
+  # object and the owner's address; the details screen presents the owner.
+  defp information do
+    form = el("screen", "ui:edit", name: "Edit owner")
+    saved = contract("interaction", "interaction", "html", "POST /owners/{}/edit")
+    owner = el("class", "app.Owner", name: "Owner")
+    address = el("data_type", "app.Address", name: "Address")
+    requested = contract("operation", "call", "http", "POST /owners/{}/edit")
+
+    links = [
+      Link.new("offers", form.id, saved.id),
+      Link.new("requests", form.id, requested.id),
+      Link.new("carries", saved.id, owner.id, %{"input" => ["firstName"]}),
+      Link.new("carries", saved.id, address.id)
+    ]
+
+    {[form, saved, owner, address, requested], links}
+  end
+
+  test "chain goes from an interaction to what offers it, then to the information it carries" do
+    {elements, links} = information()
+
+    {:ok, start, page} =
+      Query.chain(elements, links, "interaction:html ns POST /owners/{}/edit", [])
+
+    assert start.type == "interaction"
+
+    assert steps(page) == [
+             {1, "offers", "ui:edit", false, false},
+             {2, "requests", "http ns POST /owners/{}/edit", false, false},
+             {1, "carries", "app.Address", false, false},
+             {1, "carries", "app.Owner", false, false}
+           ]
+
+    index = Index.new(elements, links)
+
+    try do
+      {:ok, _, from_index} =
+        Query.chain(index, [], "interaction:html ns POST /owners/{}/edit", [])
+
+      assert from_index == page
+    after
+      Index.delete(index)
+    end
+  end
 end

@@ -137,7 +137,8 @@ defmodule SdmCli.Help do
             "What sets off `ELEMENT` (a method, a contract, or a class, bean or data type " <>
               "for its methods or operations) and what it sets off, as two lists over the " <>
               "whole map: the entries it is reached from (`upstream triggers`) and every " <>
-              "contract it reads, writes, calls and sends to (`downstream effects`)"},
+              "contract it reads, writes, calls and sends to (`downstream effects`); for a " <>
+              "class, data type or table also where its data meets a human (`information`)"},
            {"path FROM TO",
             "What lies between two elements, such as a trigger and an effect of `impact`: " <>
               "the effects on the way, the decisions that must hold, and the branches that " <>
