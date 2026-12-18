@@ -23,6 +23,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the annotation; the inherited methods of Spring Data JPA
   repositories are transactional without annotation (`implicit`). Warning
   `aspect_not_enabled` where transactions are not switched on.
+- More declarative cross-cutting behaviour in `SdmSpring.Aspects`, each
+  with its own interceptor `aspect spring <concern>`: `@Async` (`async`),
+  Spring's and JSR-107's caching annotations with `@CacheConfig`
+  (`caching`), Spring Retry's `@Retryable` with `@Recover` and Spring 7's
+  `@Retryable` (`retry`), Spring 7's `@ConcurrencyLimit` (`rate_limit`),
+  Spring Security's pre/post annotations, `@Secured` and JSR-250's
+  `@RolesAllowed`, `@PermitAll` and `@DenyAll` (`security`, by
+  `@EnableMethodSecurity`'s flags), and `@Validated` classes' methods with
+  constraints (`validation`, switched on by Spring Boot with Hibernate
+  Validator or a `MethodValidationPostProcessor` bean). Each needs its
+  switch (`@EnableAsync`, `@EnableCaching`, `@EnableRetry`,
+  `@EnableResilientMethods`, `@EnableMethodSecurity`), else the warning
+  `aspect_not_enabled` names the annotation and the missing switch.
+
+### Changed
+
+- A JDK proxy of a class without an interface is a class proxy, as in
+  Spring, and `proxyTargetClass` on any switch of Spring's shared
+  auto-proxy creator (transactions, caching, Spring Retry, method
+  security) makes all of them use class proxies.
 - Generic DAOs and services (`SdmSpring.Daos`): a method that calls a
   method of a generic class, such as `GenericDao<T>` or
   `EntityService<K, E>`, whose entity the class does not know (the
