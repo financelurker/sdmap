@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Database access through JPA's `EntityManager`, Hibernate's `Session`
+  and `StatelessSession`, and Spring's `HibernateTemplate`
+  (`SdmSpring.EntityManager`): query constants (JPQL, HQL, native SQL),
+  named queries and named stored procedures (from the entities'
+  `jpa.named_queries`), stored procedures by name, the entity of `find`,
+  `getReference`, `get`, `load` and Criteria queries by its class constant,
+  and the entity of `persist`, `merge`, `remove`, `save`, `delete` … by the
+  type of the object (heuristic unless it is created right there).
 - Spring Data repositories that extend Spring Data through base
   interfaces of their own (`BaseRepository<T, ID>`) bind the entity there,
   by the bases' `type_parameters` (up to five levels). Interfaces with
