@@ -30,3 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FROM` clause and its joins with their aliases.
 - `SdmSql.Schema` applies statements file by file and keeps the final
   tables and routines.
+
+### Fixed
+
+- `SdmSql.uses/1` reads the further names of a `FROM` list (`FROM a, b`)
+  and HQL's `DELETE` without `FROM`, `UPDATE VERSIONED` and `JOIN FETCH`;
+  `UPDATE` in `ON CONFLICT DO UPDATE`, `ON DUPLICATE KEY UPDATE`, `FOR
+  UPDATE`, triggers and grants no longer counts as a written table.

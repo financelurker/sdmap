@@ -113,14 +113,24 @@ defmodule SdmSql do
   @doc ~S"""
   The tables that a statement or query reads and writes, as names split at
   dots (as written, without duplicates, in order): `FROM` and `JOIN` read,
-  `INSERT INTO`, `MERGE INTO`, `UPDATE` and `DELETE FROM` write. It also
-  works for JPQL, whose names are entity names.
+  and so do the further names of a `FROM` list (`FROM a, b`); `INSERT
+  INTO`, `MERGE INTO`, `REPLACE INTO`, `UPDATE` and `DELETE FROM` write.
+  It also works for JPQL and HQL, whose names are entity names: `DELETE`
+  without `FROM`, `UPDATE VERSIONED` and `JOIN FETCH`. An `UPDATE` that is
+  no statement (`ON CONFLICT DO UPDATE`, `ON DUPLICATE KEY UPDATE`, `FOR
+  UPDATE`, a trigger's `BEFORE UPDATE`) writes nothing of its own.
 
       iex> SdmSql.uses("SELECT a.id FROM shop.orders a JOIN items i ON i.o = a.id")
       %{reads: [["shop", "orders"], ["items"]], writes: []}
 
       iex> SdmSql.uses("delete from PurchaseOrder o where o.status = 'done'")
       %{reads: [], writes: [["PurchaseOrder"]]}
+
+      iex> SdmSql.uses("delete PurchaseOrder where status = 'done'")
+      %{reads: [], writes: [["PurchaseOrder"]]}
+
+      iex> SdmSql.uses("select o from PurchaseOrder o, Customer c where o.customer = c")
+      %{reads: [["PurchaseOrder"], ["Customer"]], writes: []}
   """
   @spec uses(binary()) :: %{reads: [path()], writes: [path()]}
   def uses(text) when is_binary(text) do
@@ -237,30 +247,112 @@ defmodule SdmSql do
 
   defp routine_keyword(_tokens), do: :error
 
-  # The tables a body writes (INSERT INTO, UPDATE, DELETE FROM, MERGE
-  # INTO) and reads (FROM and JOIN otherwise), by their names as written.
-  defp uses(tokens, acc), do: scan_uses(tokens, nil, acc)
+  # The words before UPDATE where it is not a statement.
+  @not_update ~w(DO KEY FOR BEFORE AFTER OF OR GRANT REVOKE)
+  # The clauses that end a FROM list.
+  @list_end ~w(WHERE GROUP ORDER HAVING LIMIT OFFSET FETCH UNION INTERSECT EXCEPT MINUS
+               WINDOW SET VALUES RETURNING FOR SELECT START CONNECT QUALIFY)
 
-  defp scan_uses([], _previous, acc), do: acc
+  # The tables a body writes (INSERT INTO, UPDATE, DELETE [FROM], MERGE
+  # INTO) and reads (FROM, JOIN and further names of a FROM list after a
+  # comma), by their names as written. The scan keeps the previous word,
+  # the parenthesis depth and the depths with an open FROM list.
+  defp uses(tokens, acc), do: scan_uses(tokens, %{previous: nil, depth: 0, lists: []}, acc)
 
-  defp scan_uses([{:word, w} | rest], previous, {reads, writes}) do
+  defp scan_uses([], _state, acc), do: acc
+
+  defp scan_uses([{:word, w} | rest], state, acc) do
     keyword = String.upcase(w)
+    {acc, list?} = use_of(keyword, state.previous, rest, acc)
 
-    {reads, writes} =
-      case {keyword, previous, name_after(rest)} do
-        {_, _, nil} -> {reads, writes}
-        {"INTO", p, {path, _}} when p in ["INSERT", "MERGE"] -> {reads, [path | writes]}
-        {"UPDATE", _, {path, _}} -> {reads, [path | writes]}
-        {"FROM", "DELETE", {path, _}} -> {reads, [path | writes]}
-        # A name followed by a parenthesis after FROM is a function call.
-        {k, _, {path, false}} when k in ["FROM", "JOIN"] -> {[path | reads], writes}
+    lists =
+      cond do
+        list? -> [state.depth | state.lists -- [state.depth]]
+        keyword in @list_end -> state.lists -- [state.depth]
+        true -> state.lists
+      end
+
+    scan_uses(rest, %{state | previous: keyword, lists: lists}, acc)
+  end
+
+  defp scan_uses([{:punct, ?,} | rest], %{lists: [depth | _], depth: depth} = state, acc) do
+    {reads, writes} = acc
+
+    acc =
+      case name_after(rest) do
+        {path, false} -> {[path | reads], writes}
         _ -> {reads, writes}
       end
 
-    scan_uses(rest, keyword, {reads, writes})
+    scan_uses(rest, %{state | previous: nil}, acc)
   end
 
-  defp scan_uses([_ | rest], _previous, acc), do: scan_uses(rest, nil, acc)
+  defp scan_uses([{:punct, ?(} | rest], state, acc),
+    do: scan_uses(rest, %{state | previous: nil, depth: state.depth + 1}, acc)
+
+  defp scan_uses([{:punct, ?)} | rest], state, acc) do
+    depth = state.depth - 1
+    lists = Enum.reject(state.lists, &(&1 > depth))
+    scan_uses(rest, %{state | previous: nil, depth: depth, lists: lists}, acc)
+  end
+
+  defp scan_uses([_ | rest], state, acc), do: scan_uses(rest, %{state | previous: nil}, acc)
+
+  # What a keyword reads or writes, and whether it opens a FROM list.
+  defp use_of("INTO", p, rest, {reads, writes}) when p in ["INSERT", "MERGE", "REPLACE"],
+    do: {written(name_after(rest), reads, writes), false}
+
+  # Not a statement: ON CONFLICT DO UPDATE, ON DUPLICATE KEY UPDATE, FOR
+  # UPDATE, a trigger's BEFORE/AFTER UPDATE, INSERT OR UPDATE, GRANT UPDATE.
+  defp use_of("UPDATE", p, _rest, acc) when p in @not_update, do: {acc, false}
+
+  defp use_of("UPDATE", _p, rest, {reads, writes}) do
+    case rest |> skip_words(~w(VERSIONED ONLY)) |> name_after() do
+      {[word], _} = name ->
+        if String.upcase(word) in ["SET", "ON"],
+          do: {{reads, writes}, false},
+          else: {written(name, reads, writes), false}
+
+      name ->
+        {written(name, reads, writes), false}
+    end
+  end
+
+  defp use_of("FROM", "DELETE", rest, {reads, writes}),
+    do: {written(name_after(rest), reads, writes), false}
+
+  # HQL's DELETE without FROM: `delete Product where …`.
+  defp use_of("DELETE", _p, [{:word, w} | _] = rest, {reads, writes}) do
+    case name_after(rest) do
+      {_, false} = name ->
+        if upcase?(w, "FROM"),
+          do: {{reads, writes}, false},
+          else: {written(name, reads, writes), false}
+
+      _ ->
+        {{reads, writes}, false}
+    end
+  end
+
+  # A name followed by a parenthesis after FROM is a function call.
+  defp use_of("FROM", _p, rest, {reads, writes}) do
+    case name_after(rest) do
+      {path, false} -> {{[path | reads], writes}, true}
+      _ -> {{reads, writes}, false}
+    end
+  end
+
+  defp use_of("JOIN", _p, rest, {reads, writes}) do
+    case rest |> skip_words(~w(FETCH)) |> name_after() do
+      {path, false} -> {{[path | reads], writes}, false}
+      _ -> {{reads, writes}, false}
+    end
+  end
+
+  defp use_of(_keyword, _p, _rest, acc), do: {acc, false}
+
+  defp written({path, _}, reads, writes), do: {reads, [path | writes]}
+  defp written(nil, reads, writes), do: {reads, writes}
 
   # A name and whether a parenthesis follows it; not a keyword such as
   # SELECT in a sub-query.
