@@ -62,6 +62,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A message or event beside a bean shows the class diagram of what it
+  carries in the body of its shape, as activities and tables do (a badge,
+  then ghosts, then the classes as one zooms in), in place of a flat list
+  of its fields. The structure comes from a file of its own (`uml/s/`),
+  loaded once the contract's text shows.
 - A data structure inside a shape (a message's in its envelope, a
   table's data model in its cylinder or its box, a method's in its frame
   under a call) is drawn the same way everywhere: the shape keeps its

@@ -1288,7 +1288,7 @@
       if (textShown) setText(el("text", { x: r[0] + reg[0] + reg[2] / 2, y: r[1] + reg[1] + lh, "class": "line region-title" }, rg), reg[4]);
       reg[5].forEach(function (c) {
         var used = !anySel || c[11].some(function (n) { return users[n]; });
-        drawContract(c, r, rg, textShown, used, c === chosen);
+        drawContract(c, r, rg, textShown, used, c === chosen, s * cam.k);
       });
     });
     // The buses on each side so far, so that those of the behaviours one
@@ -1357,25 +1357,31 @@
     }
   }
 
-  // A contract in a region: its shape, its name and its technology, and
-  // how many behaviours use it.
-  function drawContract(c, r, g, textShown, used, chosen) {
+  // A contract in a region: its shape, its name and its technology, how
+  // many behaviours use it, and the structure it carries in a body below
+  // its name (see drawStructureBody), from its own file, loaded once the
+  // contract's text shows. px is pixels per unit of g.
+  function drawContract(c, r, g, textShown, used, chosen, px) {
     var x = r[0] + c[0], y = r[1] + c[1], w = c[2], h = c[3], lh = metrics.line_height, p = metrics.padding;
     var cg = el("g", { "class": "contract shape-" + c[7] + " cat-" + c[8] + (c[10] ? " deep" : "") + (used ? "" : " faint") + (chosen ? " selected" : "") }, g);
     // A click selects the contract, a double click goes to it.
     cg.__pick = pickOf(null, c[4], "jump");
     // The same shape as the contract has in an activity (see D.shape).
-    var bh = h - lh, top = y, fields = c[13] || [];
-    // A message is an envelope around its fields; any other contract with
-    // fields (an event and its class) has its shape around its name and
-    // the fields in a box below it.
-    var message = c[7] === "message";
-    var sh = D.shape(c[7], x, top, w, message || !fields.length ? bh : 1.5 * lh, fields.length ? 1.5 * lh : null);
+    var bh = h - lh, top = y, file = c[13], head = 1.5 * lh;
+    // A message or a table holds its structure in its own shape; any
+    // other contract with one (an event and its class) has its shape
+    // around its name and the structure in a box below it.
+    var whole = !file || c[7] === "message" || c[7] === "table";
+    var sh = D.shape(c[7], x, top, w, whole ? bh : head, file ? head : null);
     el("path", { d: sh.d, "class": "contract-shape" }, cg);
-    if (fields.length && !message) el("path", { d: D.rectPath(x, top + 1.5 * lh, w, bh - 1.5 * lh), "class": "contract-shape" }, cg);
+    if (!whole) el("path", { d: D.rectPath(x, top + head, w, bh - head), "class": "contract-shape" }, cg);
     var nx = sh.name[0], ny = sh.name[1] + lh / 4;
-    // A message: its name, a separator and a line per field.
-    if (fields.length) el("line", { x1: x, y1: top + 1.5 * lh, x2: x + w, y2: top + 1.5 * lh, "class": "contract-shape" }, cg);
+    if (file) {
+      var st = methodStructures[file], body = [x + p, top + head, w - 2 * p, bh - head - p];
+      if (!st && textShown) loadStructure(file);
+      el("rect", { x: body[0], y: body[1], width: body[2], height: body[3], "class": "struct-body" }, cg);
+      if (st) drawStructureBody(cg, st, body, px);
+    }
     // A call has a port on its side, as in an activity.
     if (c[7] === "call") D.dot(cg, x, top + bh / 2, p / 1.5, "contract-shape");
     if (c[11].length > 1) {
@@ -1383,17 +1389,8 @@
       if (textShown) setText(el("text", { x: x + w, y: top + lh / 6, "class": "line contract-count" }, cg), String(c[11].length));
     }
     var cols = Math.floor((w - 2 * p) / metrics.char_width);
-    if (!textShown) {
-      // The fields of a message as bars until they can be read.
-      D.bars(cg, fields.map(function (f, i) {
-        return [x + p, top + 1.5 * lh + (i + 0.75) * lh, Math.min(f.length, cols) * metrics.char_width];
-      }), metrics.font_size, "bars");
-      return;
-    }
+    if (!textShown) return;
     setText(el("text", { x: nx, y: ny, "class": "line contract-name" }, cg), D.cut(c[5], cols));
-    fields.forEach(function (f, i) {
-      setText(el("text", { x: x + p, y: top + 1.5 * lh + (i + 0.75) * lh, "class": "line contract-field" }, cg), D.cut(f, cols));
-    });
     var tech = [c[6], c[10] ? "deeper" : null].filter(has).join(" · ");
     if (tech) setText(el("text", { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }, cg), D.cut(tech, cols));
   }

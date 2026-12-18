@@ -203,8 +203,9 @@ defmodule SdmUml.Use do
   by the messages it carries, if the map knows them: its request, which
   starts the behaviour, and its response, which goes back to the caller
   the same way (`back`). Both are on the `:in` side, the response right below its
-  request; `operation` is the operation they belong to and `fields` the
-  message's fields as `name: type`.
+  request; `operation` is the operation they belong to. `structure` is
+  the key of the data type (a message) or class (the class of an event)
+  that the contract carries, if the map knows it.
   """
 
   @enforce_keys [:element, :name, :side]
@@ -219,7 +220,7 @@ defmodule SdmUml.Use do
     deep: false,
     back: false,
     operation: nil,
-    fields: []
+    structure: nil
   ]
 
   @type t :: %__MODULE__{
@@ -233,7 +234,7 @@ defmodule SdmUml.Use do
           deep: boolean(),
           back: boolean(),
           operation: SdmSpec.Id.t() | nil,
-          fields: [String.t()]
+          structure: String.t() | nil
         }
 end
 

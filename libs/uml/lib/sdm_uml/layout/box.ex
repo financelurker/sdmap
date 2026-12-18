@@ -121,7 +121,7 @@ defmodule SdmUml.Layout.Box do
   @typedoc """
   A region beside a bean (see `regions`): its rectangle and title, and a
   slot for each contract that its behaviours use on that side, with the
-  contract's fields (see `SdmUml.Use`) and the indexes of the behaviours
+  contract's structure (see `SdmUml.Use`) and the indexes of the behaviours
   (in `behaviours.items`) that use it, as `users`. A bean with regions has
   a `frame`: the part of the box that the bean itself takes, between them.
   """
