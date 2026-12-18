@@ -1843,6 +1843,10 @@ test.describe("aspects", () => {
     // Round the whole flow, then round the ref to OwnerService.welcome.
     expect(await labels(page, flow + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»"]);
     expect(await page.locator(flow + " > rect.act-aspect.framework").count()).toBe(2);
+    // The frames start below the heads of the lifelines.
+    const outer = await page.locator(flow + " > rect.act-aspect").first().boundingBox();
+    const head = await page.locator(flow + " > rect.flow-head").first().boundingBox();
+    expect(outer.y).toBeGreaterThan(head.y + head.height);
     // The frame round the ref holds it.
     const ring = await page.locator(flow + " > rect.act-aspect").nth(2).boundingBox();
     const ref = await page.locator(flow + " > rect.flow-ref").first().boundingBox();

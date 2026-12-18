@@ -1090,6 +1090,9 @@
     for (var s = 0; s < sections; s++) {
       var cur = title + head + lh - row / 2, list = [], bl = [];
       var last = Math.min(m.steps.length, (s + 1) * FLOW_SECTION);
+      // Frames that open at the first step start below the heads.
+      var s0 = s * FLOW_SECTION;
+      if (s0 < last && (pre[s0] || m.steps[s0].rings)) cur = Math.max(cur, title + head + p / 2);
       for (var i = s * FLOW_SECTION; i < last; i++) {
         var st = m.steps[i], rk = st.rings ? st.rings.length : 0;
         cur += (pre[i] || 0) + rk * ring.top;
@@ -1210,7 +1213,7 @@
       var bandA = z.bands[s][a - s0], bandB = z.bands[s][b - s0];
       drawRings(sp.rings.map(function (r, q) {
         var d = k - q;
-        var top = sp.a >= s0 ? bandA[0] - d * ring.top : z.title + z.head + q * p / 2;
+        var top = sp.a >= s0 ? bandA[0] - d * ring.top : z.title + z.head + (q + 1) * p / 2;
         var bottom = sp.b <= s1 ? bandB[1] + d * ring.bottom : z.h - q * p / 2;
         return { a: r, box: [ox - d * ring.side, top, z.laneW + 2 * d * ring.side, bottom - top] };
       }), g, showText && sp.a >= s0, null);
