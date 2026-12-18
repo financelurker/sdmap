@@ -1156,6 +1156,25 @@ defmodule SdmSpring.AnalyzerTest do
              )
     end
 
+    test "accesses write the tables of the entities they cascade to" do
+      input = callbacks_app()
+      c = analyze(input)
+      lines = ["org.sdm.cb.OrderLine"]
+      repo = "OrderRepository#"
+      writes = data_links(c, input, "writes")
+
+      # cascade = ALL and orphanRemoval: an update may remove orphans.
+      assert {repo <> "save(Ljava/lang/Object;)Ljava/lang/Object;", "order_lines",
+              lifecycle(lines, ~w(persist remove update))} in writes
+
+      assert {repo <> "deleteById(Ljava/lang/Object;)V", "order_lines",
+              lifecycle(lines, ["remove"])} in writes
+
+      # Loading does not cascade, nor do a bulk update and a query.
+      refute Enum.any?(data_links(c, input, "reads"), &match?({_, "order_lines", _}, &1))
+      refute {repo <> "closeAll()I", "order_lines", %{}} in writes
+    end
+
     test "derived queries read the tables their associations reach" do
       input = shop_with_tables()
       reads = data_links(analyze(input), input, "reads")

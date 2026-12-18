@@ -497,7 +497,7 @@ defmodule SdmUml.Structure.Route do
       {axis, at} = line
       lo = g |> Enum.map(& &1.lo) |> Enum.min()
       hi = g |> Enum.map(& &1.hi) |> Enum.max()
-      {free_lo, free_hi} = room(axis, at, lo, hi, boxes)
+      {free_lo, free_hi} = room(axis, at, lo, hi, boxes, clearance)
 
       g
       |> Enum.sort_by(& &1.order)
@@ -537,9 +537,11 @@ defmodule SdmUml.Structure.Route do
     do: (at - div(step * (n - 1), 2)) |> min(hi - step * (n - 1)) |> max(lo)
 
   # The free room across a line from `lo` to `hi` at `at`: up to the
-  # nearest box on either side.
-  defp room(:v, x, lo, hi, boxes) do
-    beside = Enum.filter(boxes, &(&1.y < hi and &1.y + &1.h > lo))
+  # nearest box on either side, counting the boxes that come within the
+  # clearance `c` of its ends, so that a part moved near a corner of a
+  # box keeps clear of it.
+  defp room(:v, x, lo, hi, boxes, c) do
+    beside = Enum.filter(boxes, &(&1.y < hi + c and &1.y + &1.h > lo - c))
 
     left =
       beside |> Enum.map(&(&1.x + &1.w)) |> Enum.filter(&(&1 <= x)) |> Enum.max(fn -> x - 400 end)
@@ -548,8 +550,8 @@ defmodule SdmUml.Structure.Route do
     {left, right}
   end
 
-  defp room(:h, y, lo, hi, boxes) do
-    beside = Enum.filter(boxes, &(&1.x < hi and &1.x + &1.w > lo))
+  defp room(:h, y, lo, hi, boxes, c) do
+    beside = Enum.filter(boxes, &(&1.x < hi + c and &1.x + &1.w > lo - c))
 
     top =
       beside |> Enum.map(&(&1.y + &1.h)) |> Enum.filter(&(&1 <= y)) |> Enum.max(fn -> y - 400 end)

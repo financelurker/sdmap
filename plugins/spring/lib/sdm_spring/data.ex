@@ -68,6 +68,10 @@ defmodule SdmSpring.Data do
       heuristic); other inherited methods by their names.
     * Callers of generic DAOs and services read and write the tables of
       the entity a subclass binds (`SdmSpring.Daos`).
+    * An access that persists, updates or removes entities (attribute
+      `lifecycle`, `SdmSpring.Lifecycle`) also writes the tables of the
+      entities that JPA cascades it to (`SdmSpring.Cascades`), with the
+      events cascaded to them.
 
   Projections that repositories return, that JPQL constructor expressions
   build and that the code passes to dynamic projections get `derives`
@@ -230,7 +234,8 @@ defmodule SdmSpring.Data do
     found = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
     {code_access, unresolved, calls, projections} = split_found(found)
     dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
-    access = merge_access(repo_access ++ code_access ++ dao_access)
+    access = repo_access ++ code_access ++ dao_access
+    access = merge_access(access ++ Enum.flat_map(access, &cascades(ctx, &1)))
 
     new_operations =
       for {:requests, _method, routine, kind} <- access,
@@ -629,6 +634,12 @@ defmodule SdmSpring.Data do
 
   defp via(attrs, vias),
     do: Map.put(attrs, "via", for({root, path} <- vias, do: %{"entity" => root, "path" => path}))
+
+  # The writes of the entities that an access with a lifecycle cascades to.
+  defp cascades(ctx, {_type, _method, _table, attrs} = access) when is_map(attrs),
+    do: SdmSpring.Cascades.accesses(access, ctx.entity_java, ctx.lifecycles, ctx.entities)
+
+  defp cascades(_ctx, _access), do: []
 
   # One access per kind, method and table, in the order found: the ways
   # joins reach the table joined, heuristic only if each is.

@@ -28,6 +28,9 @@ defmodule SdmSpring.Lifecycle do
   deletes, `StatelessSession` and JDBC go past the life of objects and
   have none.
 
+  An access also goes through the life of the entities that JPA cascades
+  it to (`SdmSpring.Cascades`), on links to their tables.
+
   The entities are the concrete ones: the class that an access names and
   each entity below it that is not abstract, by class name, sorted.
   """

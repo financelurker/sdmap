@@ -5,7 +5,8 @@
 # Builds callbacks-app.jar, a small JAR in the Spring Boot layout with JPA
 # entities whose lifecycle callbacks, entity listeners, Spring Data
 # auditing and Envers auditing run when they are stored, changed, removed
-# or loaded, and a repository and a service that store, find, remove and
+# or loaded, an order whose lines are stored and removed with it
+# (cascades), and a repository and a service that store, find, remove and
 # close orders. The Jakarta Persistence, Spring and Envers classes in
 # stubs/ are placeholders with the real names; they are compiled but not
 # packaged.

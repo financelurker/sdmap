@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An access that persists, updates or removes entities also writes the
+  tables of the entities that JPA cascades it to (`cascade` `PERSIST`,
+  `MERGE`, `REMOVE`, `ALL`, `orphanRemoval`), transitively, with
+  `lifecycle` of the events cascaded to them, so that their callbacks
+  run there (`SdmSpring.Cascades`). Loading does not cascade.
+
 - A repository method with `@Query` or a named query that selects
   entities, not `@Modifying`, reads with `lifecycle` `load` for the
   entities its return type names (the repository's entity if it names

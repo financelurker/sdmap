@@ -555,7 +555,10 @@ behaviour](#cross-cutting-behaviour)): each concrete entity (`entity`,
 its class name) with the `events` that the access sets off (`persist`,
 `update`, `remove`, `load`, sorted), sorted by `entity`, each once. For
 JPA, saving an entity through a repository or `EntityManager.persist`
-has it, a bulk update, native SQL or JDBC does not. Readers run the
+has it, a bulk update, native SQL or JDBC does not. An access that JPA
+cascades to the entities its associations reach (`cascade`,
+`orphanRemoval`) also writes their tables, each with a `lifecycle` of
+the events cascaded to them. Readers run the
 callbacks of an access only from its `lifecycle`; an access without it
 sets off none.
 

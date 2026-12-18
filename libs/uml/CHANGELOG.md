@@ -161,6 +161,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Lines of class diagrams and data models that run side by side near the
+  corner of a box are spread apart without moving into the room kept
+  free around the box.
 - A component no longer fails to lay out when an event between two of
   its parts has no name; such a line has no class beside it.
 - The lines of many events between a wide part and a narrower one that
