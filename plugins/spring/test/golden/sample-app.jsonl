@@ -43,7 +43,7 @@
 {"attributes":{"spring":{"classes":7,"libraries":0}},"enrich":"38f4c0102ed90b487e9d4bf89abc664fbe1c26ca42bfabc1d6c413439a2e4cbe","layers":[]}
 {"attributes":{"spring":{"stereotypes":["component"]}},"enrich":"4419a3032ddb7e345a23f616fc74e3a10e8af1bf2e4b27e652de3315cba8993c","layers":["spring"]}
 {"attributes":{"spring":{"stereotypes":["controller"]}},"enrich":"4e3c8ac823a637ea1dc841c2b0cb794e2c2fbb3f1f501b8b5c594b8b11fb29c9","layers":["spring"]}
-{"attributes":{"spring":{"roles":["handler"]}},"enrich":"5661eb568ccd8b317e3303e9417f35ec8432a0af95079e970511030a27e8b96d","layers":["spring"]}
+{"attributes":{"spring":{"roles":["handler"],"views":[{"heuristic":true,"kind":"view","line":24,"outcome":"ok","target":"owners/details"}]}},"enrich":"5661eb568ccd8b317e3303e9417f35ec8432a0af95079e970511030a27e8b96d","layers":["spring"]}
 {"attributes":{"spring":{"roles":["scheduled"]}},"enrich":"9769aaeda5ecb237b7ad2fde54fcfc01632b11632f66d21fc74b1012b4e05472","layers":["spring"]}
 {"attributes":{"spring":{"stereotypes":["rest_controller"]}},"enrich":"ae015cea968722260f4aa8ef1e53025b74bd0f3b5d047b814959ae14d5c38891","layers":["spring"]}
 {"attributes":{"spring":{"stereotypes":["application"]}},"enrich":"bcce899ed021282b32b0826b25fb8c3781c7c6cde53e64cdfa74c212afac7cea","layers":["spring"]}

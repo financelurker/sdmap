@@ -1,0 +1,399 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.Views do
+  @moduledoc """
+  What the handler methods of view controllers (`@Controller` without
+  `@ResponseBody`) hand to their views: the attributes of the model, with
+  their types, and the views they return on each path, with a heuristic
+  assignment of each path to a success (`ok`) or an error.
+
+  Model attributes come from
+
+    * the controller's `@ModelAttribute` methods (`source: "method"`),
+      which Spring calls before every handler of the controller;
+    * the handler's `@ModelAttribute` parameters, and parameters that
+      Spring binds as model attributes without the annotation: of a type
+      that is not simple (`String`, numbers, dates, …) and not one that
+      Spring resolves otherwise (its own types, servlet types, …);
+      these are `heuristic: true` (`source: "parameter"`);
+    * calls in the handler's code, also in helpers of the same class
+      that it calls: `addAttribute` of a `Model` or `ModelMap`, `put` of
+      a `Map` parameter, `addObject` of a `ModelAndView`, and
+      `addFlashAttribute` of `RedirectAttributes` (`flash: true`, for the
+      model of the redirect's target) (`source: "code"`).
+
+  A name that Spring derives from the type (an attribute added without a
+  name, or a parameter without one) is derived in the same way,
+  `owner` for `Owner` and `ownerList` for a `List<Owner>`, with
+  `heuristic: true`, since the type at run time may differ.
+
+  Views come from the values a handler returns: a `String` view name, a
+  `ModelAndView` with its view name (constructor or `setViewName`) and a
+  `RedirectView`. `redirect:` and `forward:` give the `kind` and are not
+  part of the `target`; a part of the text that the code computes is
+  `{}`. Whether a path is an `error` or `ok` is told by the last of these
+  on the way: a branch on `hasErrors()`, `hasFieldErrors()` or
+  `hasGlobalErrors()` of `Errors` or `BindingResult` (the true branch is
+  an error, the false one a success), or a call of their `reject` or
+  `rejectValue` (an error). A path through an exception handler is an
+  error; any other path is `ok`. This is a heuristic, and marked so.
+
+  Only texts that are view names or URLs are recorded (as the templates'
+  `view_name` is), never values of attributes.
+  """
+
+  alias SdmJavaArchive.{Addresses, ClassFile}
+  alias SdmSpring.{Java, Web}
+
+  @model_attribute "org.springframework.web.bind.annotation.ModelAttribute"
+  @models ~w(org.springframework.ui.Model org.springframework.ui.ModelMap
+             org.springframework.ui.ExtendedModelMap org.springframework.ui.ConcurrentModel
+             org.springframework.validation.support.BindingAwareModelMap
+             org.springframework.validation.support.BindingAwareConcurrentModel)
+  @model_and_view "org.springframework.web.servlet.ModelAndView"
+  @redirect_view "org.springframework.web.servlet.view.RedirectView"
+  @redirect_attributes "org.springframework.web.servlet.mvc.support.RedirectAttributes"
+  @errors ~w(org.springframework.validation.Errors org.springframework.validation.BindingResult)
+  @checks ~w(hasErrors hasFieldErrors hasGlobalErrors)
+  @rejects ~w(reject rejectValue)
+
+  @targets for(m <- @models, n <- ~w(addAttribute put), do: {m, n}) ++
+             [
+               {"java.util.Map", "put"},
+               {@model_and_view, "addObject"},
+               {@model_and_view, "setViewName"},
+               {@redirect_attributes, "addFlashAttribute"}
+             ] ++ for(e <- @errors, n <- @rejects, do: {e, n})
+
+  @simple_prefixes ~w(java.lang. java.math. java.time. java.net. java.util.concurrent.atomic.)
+  @simple ~w(java.util.Date java.util.Locale java.util.UUID java.util.TimeZone java.util.Currency
+             java.util.Optional java.nio.charset.Charset java.util.regex.Pattern)
+  @resolved_prefixes ~w(org.springframework. jakarta.servlet. javax.servlet. java.io.
+                        java.security. java.util.Map java.util.function. reactor.)
+  @collections ~w(java.util.List java.util.Collection java.util.Set java.util.SortedSet
+                  java.util.Iterable java.lang.Iterable java.util.ArrayList java.util.LinkedList
+                  java.util.HashSet java.util.LinkedHashSet java.util.TreeSet)
+
+  @doc """
+  The facts of each handler method of the view controllers among
+  `classes`, by method id: `%{"model" => [...], "views" => [...]}`, each
+  left out if empty. `handlers` are the ids of the handler methods,
+  `read` reads a class file. Classes that cannot be read are left out.
+  """
+  @spec facts(
+          Java.t(),
+          [SdmSdk.Element.t()],
+          MapSet.t(String.t()),
+          (SdmSdk.Element.t() -> {:ok, binary()} | {:error, term()})
+        ) :: %{String.t() => map()}
+  def facts(java, classes, handlers, read) do
+    controllers = Enum.filter(classes, &Web.view_controller?(java, &1))
+
+    parsed =
+      controllers
+      |> Enum.flat_map(&Java.super_classes(java, &1))
+      |> Enum.uniq_by(& &1.id)
+      |> Map.new(&{&1.id, parse(&1, read)})
+
+    for controller <- controllers,
+        hierarchy = Java.super_classes(java, controller),
+        shared = model_methods(java, hierarchy),
+        class <- hierarchy,
+        method <- Java.methods(java, class),
+        MapSet.member?(handlers, method.id),
+        not Web.response_body?(java, method),
+        facts = method_facts(java, method, parsed[class.id], shared),
+        facts != %{},
+        reduce: %{} do
+      acc -> Map.put_new(acc, method.id, facts)
+    end
+  end
+
+  defp parse(class, read) do
+    with {:ok, bytes} <- read.(class),
+         {:ok, parsed} <- ClassFile.parse(bytes, paths: @targets) do
+      Map.new(parsed.methods, &{"#{class.key}##{&1.name}#{&1.descriptor}", &1.paths})
+    else
+      _ -> %{}
+    end
+  end
+
+  defp method_facts(java, method, paths, shared) do
+    scan = if paths, do: paths[method.key]
+
+    model =
+      (shared ++ parameter_attributes(java, method) ++ code_attributes(method, scan))
+      |> Enum.uniq()
+      |> Enum.sort_by(&{&1["name"], &1["source"], &1["type"] || "", &1["line"] || 0, &1})
+
+    views =
+      (scan && scan.returns)
+      |> List.wrap()
+      |> Enum.flat_map(&view/1)
+      |> Enum.uniq()
+      |> Enum.sort_by(&{&1["line"] || 0, &1["kind"], &1["target"], &1["outcome"], &1})
+
+    %{"model" => model, "views" => views}
+    |> Enum.reject(fn {_, v} -> v == [] end)
+    |> Map.new()
+  end
+
+  ## Model attributes
+
+  # The controller's @ModelAttribute methods that are not handlers, for
+  # every handler of the controller.
+  defp model_methods(java, hierarchy) do
+    for class <- hierarchy,
+        m <- Java.methods(java, class),
+        annotation <- Java.find(java, Java.annotations(m), @model_attribute),
+        not Web.mapped?(java, m),
+        type = m.attributes["returns"],
+        type not in [nil, "void"],
+        entry = named(annotation, type, m.attributes["generic_returns"]),
+        entry != nil,
+        do: entry |> Map.put("source", "method") |> Map.put("method", m.key)
+  end
+
+  defp parameter_attributes(java, method) do
+    types = Map.get(method.attributes, "parameters", [])
+    generics = Map.get(method.attributes, "generic_parameters", [])
+    annotations = Map.get(method.attributes, "parameter_annotations", [])
+
+    for {type, i} <- Enum.with_index(types),
+        entry =
+          parameter_attribute(java, Enum.at(annotations, i) || [], type, Enum.at(generics, i)),
+        entry != nil,
+        do: Map.put(entry, "source", "parameter")
+  end
+
+  defp parameter_attribute(java, annotations, type, generic) do
+    case Java.find(java, annotations, @model_attribute) do
+      [annotation | _] ->
+        named(annotation, type, generic)
+
+      [] ->
+        if implicit?(annotations, type), do: implicit(type, generic)
+    end
+  end
+
+  defp implicit(type, generic) do
+    with %{} = entry <- named(%{}, type, generic), do: Map.put(entry, "heuristic", true)
+  end
+
+  # A parameter that Spring binds as a model attribute without
+  # @ModelAttribute: no binding annotation of Spring, not a simple type,
+  # not one it resolves otherwise.
+  defp implicit?(annotations, type) do
+    not Enum.any?(annotations, &String.starts_with?(&1["type"] || "", "org.springframework.")) and
+      not simple?(type) and not String.starts_with?(type, @resolved_prefixes)
+  end
+
+  defp simple?(type) do
+    type in ~w(boolean byte char short int long float double) or type in @simple or
+      String.ends_with?(type, "[]") or String.starts_with?(type, @simple_prefixes)
+  end
+
+  # An entry with the annotation's name, or else the name Spring derives
+  # from the type; nil if it derives none.
+  defp named(annotation, type, generic) do
+    name = Java.string(annotation, "value") || Java.string(annotation, "name")
+
+    {name, heuristic} =
+      if name, do: {name, false}, else: {convention(type, generic), true}
+
+    if name do
+      %{"name" => name}
+      |> Map.merge(types(type, generic))
+      |> put_if(heuristic, "heuristic", true)
+    end
+  end
+
+  # Calls in the code that add an attribute to the model.
+  defp code_attributes(_method, nil), do: []
+
+  defp code_attributes(method, scan) do
+    parameters = Map.get(method.attributes, "parameters", [])
+    Enum.flat_map(scan.calls, &code_attribute(&1, parameters))
+  end
+
+  defp code_attribute(%{call: {class, name, _}, receiver: r, arguments: args, line: line}, params) do
+    flash = class == @redirect_attributes
+
+    adds? =
+      cond do
+        class in @models -> name in ~w(addAttribute put)
+        class == "java.util.Map" -> map_parameter?(r, params)
+        class == @model_and_view -> name == "addObject"
+        flash -> true
+        true -> false
+      end
+
+    if adds?, do: added(args, line, flash), else: []
+  end
+
+  defp map_parameter?(%{parameter: i}, params), do: Enum.at(params, i) == "java.util.Map"
+  defp map_parameter?(_receiver, _params), do: false
+
+  defp added([key, value], line, flash) do
+    case constant(key) do
+      nil -> []
+      name -> [code_entry(%{"name" => name}, value, line, flash)]
+    end
+  end
+
+  defp added([value], line, flash) do
+    case convention(value[:type], nil) do
+      nil -> []
+      name -> [code_entry(%{"name" => name, "heuristic" => true}, value, line, flash)]
+    end
+  end
+
+  defp added(_args, _line, _flash), do: []
+
+  defp code_entry(entry, value, line, flash) do
+    entry
+    |> Map.merge(types(value[:type], nil))
+    |> Map.put("source", "code")
+    |> put_if(line != nil, "line", line)
+    |> put_if(flash, "flash", true)
+  end
+
+  defp types(type, generic) do
+    known = if type in [nil, "java.lang.Object"], do: %{}, else: %{"type" => type}
+    if generic && generic != type, do: Map.put(known, "generic_type", generic), else: known
+  end
+
+  @doc """
+  The name Spring gives a model attribute of a type, as
+  `Conventions.getVariableName` does: the simple class name with a lower
+  case first letter (unless its first two letters are upper case), and
+  `List` after the element type for an array or a collection whose
+  element type is known; nil if it cannot be told from the type.
+
+      iex> SdmSpring.Views.convention("org.sdm.Owner", nil)
+      "owner"
+      iex> SdmSpring.Views.convention("java.util.List", "java.util.List<org.sdm.PetType>")
+      "petTypeList"
+      iex> SdmSpring.Views.convention("org.sdm.URLInfo", nil)
+      "URLInfo"
+  """
+  @spec convention(String.t() | nil, String.t() | nil) :: String.t() | nil
+  def convention(nil, _generic), do: nil
+  def convention("java.lang.Object", _generic), do: nil
+
+  def convention(type, _generic) when type in ~w(boolean byte char short int long float double),
+    do: nil
+
+  def convention(type, generic) do
+    cond do
+      String.ends_with?(type, "[]") ->
+        list(String.replace_suffix(type, "[]", ""))
+
+      type in @collections ->
+        case generic && Java.type_arguments(generic) do
+          {_, [element]} -> list(element)
+          _ -> nil
+        end
+
+      String.starts_with?(type, "java.util.") ->
+        nil
+
+      true ->
+        decapitalize(short(type))
+    end
+  end
+
+  defp list(element) do
+    if String.contains?(element, ["<", "[", "?"]) or element == "java.lang.Object",
+      do: nil,
+      else: decapitalize(short(element)) <> "List"
+  end
+
+  defp short(type),
+    do: type |> String.split(["."]) |> List.last() |> String.split("$") |> List.last()
+
+  defp decapitalize(<<a::utf8, b::utf8, _::binary>> = name) when a in ?A..?Z and b in ?A..?Z,
+    do: name
+
+  defp decapitalize(<<a::utf8, rest::binary>>), do: String.downcase(<<a::utf8>>) <> rest
+  defp decapitalize(""), do: nil
+
+  ## Views
+
+  defp view(%{value: nil}), do: []
+
+  defp view(%{value: value} = r) do
+    case returned(value) do
+      nil ->
+        []
+
+      text ->
+        {kind, target} = kind(Addresses.render(text, fn _ -> nil end))
+        {outcome, condition} = outcome(r)
+
+        [
+          %{"kind" => kind, "target" => target, "outcome" => outcome, "heuristic" => true}
+          |> put_if(condition != nil, "condition", condition)
+          |> put_if(r.line != nil, "line", r.line)
+        ]
+    end
+  end
+
+  # The view name or URL of a returned value, as parts of a text.
+  defp returned(%{type: "java.lang.String", text: text}), do: text
+
+  defp returned(%{object: %{class: @model_and_view} = object}) do
+    set = for %{name: "setViewName", arguments: [arg]} <- object.calls, do: arg
+
+    case {List.last(set), object.arguments} do
+      {%{text: text}, _} -> text
+      {nil, [%{type: "java.lang.String", text: text} | _]} -> text
+      _ -> nil
+    end
+  end
+
+  defp returned(%{object: %{class: @redirect_view, arguments: [%{text: text} | _]}}),
+    do: [{:text, "redirect:"} | text]
+
+  defp returned(_value), do: nil
+
+  defp kind("redirect:" <> target), do: {"redirect", target}
+  defp kind("forward:" <> target), do: {"forward", target}
+  defp kind(view), do: {"view", view}
+
+  # The last step that tells: a check of the errors (true is an error,
+  # false a success) or a rejection (an error); then an exception handler
+  # on the way (an error).
+  defp outcome(r) do
+    decided =
+      Enum.reduce(r.steps, nil, fn
+        {:condition, {class, name, _}, taken}, _acc when class in @errors and name in @checks ->
+          if taken, do: {"error", name <> "()"}, else: {"ok", nil}
+
+        {:call, {class, name, _}}, _acc when class in @errors and name in @rejects ->
+          {"error", name <> "(…)"}
+
+        _, acc ->
+          acc
+      end)
+
+    cond do
+      r.caught -> {"error", "catch " <> r.caught}
+      decided -> decided
+      true -> {"ok", nil}
+    end
+  end
+
+  ## Helpers
+
+  defp constant(%{text: parts}) do
+    if parts != [] and Enum.all?(parts, &match?({:text, _}, &1)),
+      do: Enum.map_join(parts, fn {:text, t} -> t end)
+  end
+
+  defp constant(_value), do: nil
+
+  defp put_if(map, true, key, value), do: Map.put(map, key, value)
+  defp put_if(map, _false, _key, _value), do: map
+end

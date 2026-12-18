@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmJavaArchive.Paths` and the option `paths` of
+  `SdmJavaArchive.ClassFile.parse/2`: for each method, the value it
+  returns on each path through its bytecode (texts as `Addresses` reads
+  them, static types, objects it creates with their constructor
+  arguments and calls), the conditions on boolean calls and the calls of
+  given methods on the way in order, exception handlers of calls, and
+  the calls of given methods with their arguments; helpers of the same
+  class are followed three levels deep, loops end, a budget cuts very
+  many paths (`truncated`).
+
 ### Changed
 
 - The call sites of `SdmJavaArchive.Addresses.scan/4` have `details`:

@@ -90,6 +90,20 @@ defmodule SdmSpring.TestHelper do
   @doc "What the jar analyzer finds in the web aspects app."
   def web_aspects_app_elements, do: golden_elements(@web_aspects_golden)
 
+  @mvc_app Path.expand("../../jar/test/fixtures/mvc-app/mvc-app.jar", __DIR__)
+  @mvc_golden Path.expand("../../jar/test/golden/mvc-app.jsonl", __DIR__)
+
+  @doc """
+  The MVC app: view controllers like the Spring pet clinic's, with model
+  attributes, validation, redirects and `ModelAndView`, with the jar
+  analyzer's elements and `calls` links.
+  """
+  def mvc_app,
+    do: %{
+      input(File.read!(@mvc_app), golden_elements(@mvc_golden))
+      | links: golden_links(@mvc_golden)
+    }
+
   @security_app Path.expand("../../jar/test/fixtures/security-app/security-app.jar", __DIR__)
   @security_golden Path.expand("../../jar/test/golden/security-app.jsonl", __DIR__)
   @security5_app Path.expand("../../jar/test/fixtures/security5-app/security5-app.jar", __DIR__)

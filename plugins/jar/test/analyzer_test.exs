@@ -36,6 +36,8 @@ defmodule SdmJar.AnalyzerTest do
   @security Path.expand("fixtures/security-app/security-app.jar", __DIR__)
   @security_golden Path.expand("golden/security-app.jsonl", __DIR__)
   @security5 Path.expand("fixtures/security5-app/security5-app.jar", __DIR__)
+  @mvc Path.expand("fixtures/mvc-app/mvc-app.jar", __DIR__)
+  @mvc_golden Path.expand("golden/mvc-app.jsonl", __DIR__)
   @security5_golden Path.expand("golden/security5-app.jsonl", __DIR__)
   @aop Path.expand("fixtures/aop-app/aop-app.jar", __DIR__)
   @aop_golden Path.expand("golden/aop-app.jsonl", __DIR__)
@@ -131,6 +133,16 @@ defmodule SdmJar.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@security5_golden, actual)
 
     assert actual == File.read!(@security5_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the Spring MVC app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@mvc)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@mvc_golden, actual)
+
+    assert actual == File.read!(@mvc_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

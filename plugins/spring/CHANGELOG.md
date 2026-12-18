@@ -21,6 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the events (`persist`, `update`, `remove`, `load`), so that readers
   run their JPA callbacks. Queries, batch deletes, JDBC and
   `StatelessSession` carry none (`SdmSpring.Lifecycle`).
+- Model attributes and views of handler methods of view controllers
+  (`SdmSpring.Views`), as the members `model` and `views` of the `spring`
+  attribute: the attributes of the model with their types (from
+  `@ModelAttribute` methods and parameters, parameters bound without the
+  annotation, `addAttribute`/`put` on a `Model`, `ModelMap` or `Map`
+  parameter, `ModelAndView.addObject` and flash attributes), and per path
+  the returned view name, `redirect:` or `forward:` target (also of a
+  `ModelAndView` or `RedirectView`), with a heuristic `outcome` `ok` or
+  `error` and the `condition` that tells an error (`hasErrors()`,
+  `rejectValue(…)`, an exception handler). Helpers of the same class are
+  followed. The golden file of the sample app has the `views` of its
+  controller method.
 - Spring AOP as cross-cutting behaviour (`SdmSpring.Aop`): `intercepts`
   links from the advice methods of `@Aspect` beans to the methods, classes
   or packages their AspectJ pointcut selects, matched with the new
