@@ -412,6 +412,7 @@ defmodule SdmJavaArchive.ClassFileTest do
                occurrence: 0,
                strings: ["a"],
                fields: [],
+               classes: [],
                statement: [{:string, "a"}],
                heuristic: false
              },
@@ -420,6 +421,7 @@ defmodule SdmJavaArchive.ClassFileTest do
                occurrence: 1,
                strings: ["b", "c"],
                fields: [],
+               classes: [],
                statement: [{:string, "log"}, {:string, "b"}, {:string, "c"}],
                heuristic: false
              },
@@ -428,6 +430,7 @@ defmodule SdmJavaArchive.ClassFileTest do
                occurrence: 2,
                strings: [],
                fields: [],
+               classes: [],
                statement: [],
                heuristic: false
              },
@@ -436,6 +439,7 @@ defmodule SdmJavaArchive.ClassFileTest do
                occurrence: 3,
                strings: ["d"],
                fields: [],
+               classes: [],
                statement: [{:string, "d"}],
                heuristic: true
              },
@@ -444,6 +448,7 @@ defmodule SdmJavaArchive.ClassFileTest do
                occurrence: 4,
                strings: ["e"],
                fields: [get],
+               classes: [],
                statement: [{:field, get}, {:string, "e"}],
                heuristic: false
              }

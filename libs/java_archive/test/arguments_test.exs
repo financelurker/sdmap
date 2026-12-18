@@ -59,6 +59,14 @@ defmodule SdmJavaArchive.ArgumentsTest do
     {:ok, c} = ClassFile.parse(class("Arguments"))
     m = Enum.find(c.methods, &(&1.name == "supports"))
     assert m.classes == ["org.sdm.flow.Owner", "org.sdm.flow.NotFound"]
-    refute Enum.any?(m.sequence, &match?({:class, _}, &1))
+
+    # The sequence holds them too, between the calls: `int.class` is a
+    # static field read (Integer.TYPE), no class constant.
+    assert [
+             {:class, "org.sdm.flow.Owner"},
+             {:call, {"java.lang.Class", "isAssignableFrom", _}},
+             {:class, "org.sdm.flow.NotFound"},
+             {:field, {"java.lang.Integer", "TYPE", _}}
+           ] = m.sequence
   end
 end
