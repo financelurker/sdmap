@@ -62,6 +62,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A data structure inside a shape (a message's in its envelope, a
+  table's data model in its cylinder or its box, a method's in its frame
+  under a call) is drawn the same way everywhere: the shape keeps its
+  width and grows by at most about two lines, the structure fits into
+  that body at no more than half the size of the text around it, and,
+  as one zooms in, a badge with its number of classes gives way to the
+  classes as ghosts and then to the readable structure. A table or an
+  envelope no longer grows to the size of its structure, and its name no
+  longer lies across it.
 - In a component, the supporting parts (such as Code or Templates) are
   drawn with the balls, sockets and lines of their edges, as the other
   parts are; their panel lists the same incoming and outgoing

@@ -73,8 +73,8 @@
     flow: { area: 60, row: 8, refDepth: 3, tag: 0.4 },
     // Data structures: their text reads, and turns to bars, as all text
     // does; a frame under a message is loaded and drawn from FRAME px wide,
-    // and a structure only if at least MIN px.
-    structure: { frame: 6, min: 2, table: 600 },
+    // and a structure only if at least MIN px (see structure).
+    structure: { frame: 6, min: 2 },
     // Ghosts: an inner diagram or a bean's own level shows as ghosts from
     // SPAN of zoom before it shows (two steps of the + key), each of its
     // boxes only if at least MIN px wide and high.
@@ -110,6 +110,15 @@
   function component(fit) {
     var lines = line(fit, T.fit.secondary);
     return { fit: fit, secondary: lines !== "none", lines: lines, partPorts: lines === "full" };
+  }
+
+  // How a data structure in the body of its shape (a table, an envelope,
+  // a frame) shows when its text is `font` px on screen: "full" once it
+  // reads well (TEXT_FULL), "ghost" (its classes as light shapes) from
+  // GHOST.span of zoom before, else "badge" (how many classes it has).
+  function structure(font) {
+    if (font >= T.text.full) return "full";
+    return font * T.ghost.span >= T.text.full ? "ghost" : "badge";
   }
 
   // Whether a box of `w` by `h` px on screen shows as a ghost.
@@ -198,6 +207,6 @@
 
   window.SDM_LOD = {
     T: T, scale: scale, text: text, line: line, component: component, boxForm: boxForm, ghost: ghost,
-    box: box, inner: inner, eventLevel: eventLevel, port: port, rows: rows, area: area
+    box: box, inner: inner, eventLevel: eventLevel, port: port, rows: rows, area: area, structure: structure
   };
 })();
