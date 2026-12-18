@@ -97,6 +97,8 @@ defmodule SdmSpring.Aspects do
   @jakarta_tx "jakarta.transaction.Transactional"
   @javax_tx "javax.transaction.Transactional"
   @enable_tx "org.springframework.transaction.annotation.EnableTransactionManagement"
+  @enable_aop "org.springframework.context.annotation.EnableAspectJAutoProxy"
+  @aop_auto_config "org.springframework.boot.autoconfigure.aop.AopAutoConfiguration"
   @tx_auto_config "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration"
 
   @async "org.springframework.scheduling.annotation.Async"
@@ -329,6 +331,7 @@ defmodule SdmSpring.Aspects do
     # makes all of them use class proxies.
     shared = [
       @enable_tx,
+      @enable_aop,
       @enable_caching,
       @enable_retry,
       @method_security <> "EnableMethodSecurity",
@@ -358,9 +361,41 @@ defmodule SdmSpring.Aspects do
       jsr250: security_switch(shared_ctx, "jsr250Enabled"),
       validation:
         boot_switch(ctx, library?(java, "hibernate-validator"), @validation_auto_config) ||
-          bean_switch(ctx, @method_validation)
+          bean_switch(ctx, @method_validation),
+      aop:
+        switch(shared_ctx, @enable_aop) ||
+          if(not every_profile?(values, "spring.aop.auto", &(&1 == "false")),
+            do: boot_switch(shared_ctx, library?(java, "aspectjweaver"), @aop_auto_config)
+          )
     }
   end
+
+  @typedoc """
+  How a switch reaches methods: the kind of proxy (`:class`, `:jdk`, or
+  `:woven` for AspectJ weaving), its `order`, whether it is only
+  heuristically on, and the major version of Spring.
+  """
+  @type reach :: setup()
+
+  @doc """
+  How `@Aspect` beans reach methods: through `@EnableAspectJAutoProxy`, or
+  Spring Boot's AOP auto-configuration (with `aspectjweaver` bundled,
+  unless `spring.aop.auto` is `false` or the auto-configuration is
+  excluded); nil if neither switches it on.
+  """
+  @spec aop_setup(Java.t(), [Element.t()], ConfigValues.t()) :: reach() | nil
+  def aop_setup(java, classes, values), do: setups(java, classes, values).aop
+
+  @doc "The classes among `classes` that are beans."
+  @spec beans(Java.t(), [Element.t()]) :: [Element.t()]
+  def beans(java, classes), do: bean_classes(java, classes)
+
+  @doc """
+  Whether a proxy as `setup` says reaches `method` of `class`: not a
+  constructor, not `static` or `abstract`, and visible to the proxy.
+  """
+  @spec reachable?(Java.t(), Element.t(), Element.t(), reach()) :: boolean()
+  def reachable?(java, class, method, setup), do: reachable?(java, class, method, setup, [])
 
   # The setup of the first class with the switch annotation `type` whose
   # attribute `flag` (if any) is on, by default if `default`.

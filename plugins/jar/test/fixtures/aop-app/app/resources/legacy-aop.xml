@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:aop="http://www.springframework.org/schema/aop">
+  <aop:config>
+    <aop:advisor advice-ref="legacyAdvice" pointcut="execution(* org.sdm.aop.repo..*(..))"/>
+  </aop:config>
+</beans>

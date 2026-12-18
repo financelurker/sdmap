@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring AOP as cross-cutting behaviour (`SdmSpring.Aop`): `intercepts`
+  links from the advice methods of `@Aspect` beans to the methods, classes
+  or packages their AspectJ pointcut selects, matched with the new
+  library `sdm_aspectj`; a package link carries
+  `scope: {represented_by: {framework: spring}}` and stands for the
+  package's Spring components. AOP is on with `@EnableAspectJAutoProxy`,
+  `<aop:aspectj-autoproxy>` or Spring Boot with `aspectjweaver`.
+  Run-time designators give heuristic links. Warnings
+  `unresolved_pointcut` (for example `cflow`), `aspect_not_enabled` and
+  `aspect_not_supported` (XML `<aop:config>`, advisor beans).
+
 - Spring Security's URL rules as cross-cutting behaviour
   (`SdmSpring.SecurityRules`): `intercepts` links from the interceptor
   `aspect spring security` to each HTTP endpoint, with the rule that

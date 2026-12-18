@@ -1,0 +1,191 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmSpring.AopTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmSpring.TestHelper
+
+  alias SdmSdk.Link
+  alias SdmSpec.CanonicalJson
+  alias SdmSpring.Analyzer
+
+  @golden Path.expand("golden/aop-app.jsonl", __DIR__)
+  @jar Path.expand("../../jar/test/fixtures/aop-app/aop-app.jar", __DIR__)
+  @a "org.sdm.aop."
+  @logging @a <> "aspect.LoggingAspect"
+  @audit @a <> "aspect.AuditAspect"
+
+  defp analyze(input, elements) do
+    {:ok, c} = Analyzer.analyze(input)
+    {c, Map.new(elements ++ c.elements, &{&1.id, label(&1)})}
+  end
+
+  defp analyze(elements \\ aop_app_elements()), do: analyze(aop_app(elements), elements)
+
+  # The app with `properties` as its application.properties.
+  defp with_properties(properties, elements \\ aop_app_elements()) do
+    {:ok, entries} = :zip.unzip(File.read!(@jar), [:memory])
+    entries = entries ++ [{~c"BOOT-INF/classes/application.properties", properties}]
+    {:ok, {_, bytes}} = :zip.create(~c"aop-app.jar", entries, [:memory])
+    analyze(%{input(bytes, elements) | links: aop_app().links}, elements)
+  end
+
+  # The intercepts links of the aop app, as {advice, target} => attributes.
+  defp intercepts(c, n) do
+    for l <- c.links, l.type == "intercepts", into: %{} do
+      {{n[l.from], n[l.to]}, l.attributes}
+    end
+  end
+
+  defp advice(c, n, prefix) do
+    for {{from, to}, _} <- intercepts(c, n), String.starts_with?(from, prefix), do: to
+  end
+
+  defp codes(c, code), do: for(d <- c.diagnostics, d.code == code, do: d.message)
+
+  test "an around advice over every service is one package link for its Spring beans" do
+    {c, n} = analyze()
+
+    assert %{
+             {@logging <> "#time(Lorg/aspectj/lang/ProceedingJoinPoint;)Ljava/lang/Object;",
+              @a <> "service"} => attributes
+           } = intercepts(c, n)
+
+    assert attributes == %{
+             "phase" => "around",
+             "mechanism" => "proxy",
+             "binding" => "pattern",
+             "pattern" => "execution(* org.sdm.aop.service..*(..))",
+             "order" => 1,
+             "scope" => %{"represented_by" => %{"framework" => "spring"}}
+           }
+  end
+
+  test "named pointcuts with an annotation binding link the annotated method only" do
+    {c, n} = analyze()
+
+    assert advice(c, n, @audit <> "#") |> Enum.filter(&String.contains?(&1, "service")) ==
+             [@a <> "service.OrderService#place(Ljava/lang/String;I)Ljava/lang/String;"]
+
+    assert %{"phase" => "after_returning", "order" => 2, "pattern" => pattern} =
+             intercepts(c, n)[
+               {@audit <> "#audit(Lorg/sdm/aop/audit/Audited;Ljava/lang/Object;)V",
+                @a <> "service.OrderService#place(Ljava/lang/String;I)Ljava/lang/String;"}
+             ]
+
+    assert pattern ==
+             "org.sdm.aop.aspect.Pointcuts.service() && org.sdm.aop.aspect.Pointcuts.audited(audited)"
+  end
+
+  test "bean() with a negated execution leaves out the excluded methods" do
+    {c, n} = analyze()
+    targets = advice(c, n, @audit <> "#check")
+    assert targets == [@a <> "repo.OrderRepository#save(Ljava/lang/String;)V"]
+  end
+
+  test "args() with a binding is a heuristic link to the methods it may match" do
+    {c, n} = analyze()
+
+    assert [{_, attributes}] =
+             for(
+               {{from, _to}, a} <- intercepts(c, n),
+               String.contains?(from, "#failed"),
+               do: {from, a}
+             )
+
+    assert attributes["heuristic"] == true
+    assert attributes["phase"] == "after_throwing"
+
+    assert advice(c, n, @audit <> "#failed") ==
+             [@a <> "web.OrderController#get(Ljava/lang/String;)Ljava/lang/String;"]
+  end
+
+  test "cflow() links nothing and warns, and a class that is no bean is not advised" do
+    {c, n} = analyze()
+    assert advice(c, n, @audit <> "#deep") == []
+    assert advice(c, n, @audit <> "#money") == []
+    assert [message] = codes(c, :unresolved_pointcut)
+    assert message =~ "cflow"
+  end
+
+  test "advisor beans and XML <aop:config> warn that they are not read yet" do
+    {c, _n} = analyze()
+    messages = codes(c, :aspect_not_supported)
+    assert Enum.any?(messages, &(&1 =~ "legacy-aop.xml"))
+    assert Enum.any?(messages, &(&1 =~ "AdvisorConfig" and &1 =~ "DefaultPointcutAdvisor"))
+  end
+
+  test "without aspectjweaver, Spring Boot does not switch AOP on" do
+    elements =
+      Enum.reject(
+        aop_app_elements(),
+        &(&1.type == "library" and &1.attributes["artifact"] == "aspectjweaver")
+      )
+
+    {c, n} = analyze(elements)
+    assert intercepts(c, n) == %{}
+    assert length(codes(c, :aspect_not_enabled)) == 2
+  end
+
+  test "spring.aop.auto=false switches AOP off" do
+    {c, n} = with_properties("spring.aop.auto=false\n")
+    assert intercepts(c, n) == %{}
+    assert length(codes(c, :aspect_not_enabled)) == 2
+  end
+
+  test "a JDK proxy reaches only the methods an interface declares" do
+    elements =
+      for e <- aop_app_elements() do
+        if e.key == @a <> "repo.OrderRepository",
+          do: put_in(e.attributes["interfaces"], ["java.lang.Runnable"]),
+          else: e
+      end
+
+    {c, n} = with_properties("spring.aop.proxy-target-class=false\n", elements)
+    assert advice(c, n, @audit <> "#check") == []
+    assert advice(c, n, @logging <> "#") == [@a <> "service"]
+  end
+
+  test "matches the golden file" do
+    {c, _n} = analyze()
+    actual = canonical(c)
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  property "the order of the elements does not change the result" do
+    elements = aop_app_elements()
+    expected = canonical(elem(analyze(elements), 0))
+
+    check all(
+            shuffled <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
+            max_runs: 10
+          ) do
+      assert canonical(elem(analyze(shuffled), 0)) == expected
+    end
+  end
+
+  # The AOP links and warnings, one JSON value per line.
+  defp canonical(c) do
+    links =
+      c.links
+      |> Enum.filter(&(&1.type == "intercepts"))
+      |> Enum.sort_by(&Link.sort_key/1)
+      |> Enum.map(&Link.to_json/1)
+
+    diagnostics =
+      for d <- c.diagnostics,
+          d.code in [:aspect_not_enabled, :aspect_not_supported, :unresolved_pointcut],
+          do: %{
+            "code" => Atom.to_string(d.code),
+            "message" => d.message,
+            "location" => d.location
+          }
+
+    (links ++ diagnostics) |> Enum.map_join(&(CanonicalJson.encode!(&1) <> "\n"))
+  end
+end
