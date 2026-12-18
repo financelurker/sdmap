@@ -92,6 +92,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A data structure in the body of its shape (a message, a table, a call)
+  grows with its proportions up to 9 lines high, and shows its classes
+  by name once it is 240 px wide on screen, instead of a badge until its
+  members read. Members, line labels and a data model's `maps` lines
+  show once the members read. Structures no longer show as ghosts.
+
 - Frames of cross-cutting behaviour are sorted from the outside in by
   `stage`, then `order`, as `SdmSdk.Aspect.Index.outside_in/1` sorts them,
   so a servlet filter is outside a handler interceptor.

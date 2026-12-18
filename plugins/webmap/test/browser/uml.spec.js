@@ -2214,7 +2214,11 @@ test.describe("shop data model", () => {
     for (let i = 0; i < 8 && (await page.locator(table).count()) === 0; i++) await zoomIn(page, 1.4);
     await zoomToNode(page, table);
     for (let i = 0; i < 6 && (await page.locator(table + " > g.table-model").count()) === 0; i++) await zoomIn(page, 1.4);
-    await expect(page.locator(members).first()).toBeAttached();
+    // The classes of the product's data model show by name first, their
+    // members once they read.
+    const model = table + " > g.table-model";
+    for (let i = 0; i < 6 && (await page.locator(model + " text.struct-member").count()) === 0; i++) await zoomIn(page, 1.4);
+    await expect(page.locator(model + " text.struct-member").first()).toBeAttached();
     return errors;
   }
 
@@ -2233,6 +2237,24 @@ test.describe("shop data model", () => {
     await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
     await settle(page);
   }
+
+  test("shows the classes of a data model by name first, then their members and the maps lines", async ({ page }) => {
+    const errors = await open(page, "shop");
+    await zoomToNode(page, "#uml g.box.kind-component");
+    for (let i = 0; i < 8 && (await page.locator(table).count()) === 0; i++) await zoomIn(page, 1.4);
+    await zoomToNode(page, table);
+    const model = table + " > g.table-model";
+    for (let i = 0; i < 6 && (await page.locator(model).count()) === 0; i++) await zoomIn(page, 1.4);
+    // Wide enough to show its classes, too small for their members: names
+    // alone, and no maps lines yet.
+    expect(await texts(page, model + " text.struct-name")).toContain("Product");
+    await expect(page.locator(model + " text.struct-member")).toHaveCount(0);
+    await expect(page.locator(model + " polyline.struct-edge.maps")).toHaveCount(0);
+    for (let i = 0; i < 6 && (await page.locator(model + " text.struct-member").count()) === 0; i++) await zoomIn(page, 1.4);
+    await expect(page.locator(model + " text.struct-member").first()).toBeAttached();
+    expect(await page.locator(model + " polyline.struct-edge.maps").count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
 
   test("highlights a column, the field that maps to it and what is derived from it", async ({ page }) => {
     const errors = await openProduct(page);

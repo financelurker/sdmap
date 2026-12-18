@@ -1804,8 +1804,11 @@
   // arrow heads for one that runs both ways), generalizations and dashed
   // back edges for other cycles, each routed around the boxes. It is
   // drawn at its place, small, and becomes readable by zooming in, like
-  // the inner diagram of a box. Text too small to read is a grey bar, and
-  // smaller still nothing.
+  // the inner diagram of a box: a badge with how many classes it has until
+  // it is wide enough on screen, then its classes by name (as large as
+  // their boxes allow), then with their members, the labels of its lines
+  // and the maps lines of a data model. Text too small to read is a grey
+  // bar, and smaller still nothing.
   //
   // Wherever a structure stands, it is drawn the same way, in the body of
   // its shape (see drawStructureBody): a message's in its envelope and a
@@ -1815,9 +1818,9 @@
   // a method's under each message to that method in a sequence, in a frame
   // "Data structure of …", from a file of its own (s/<file>.js, named by
   // the method's element as "structure"), loaded once the frame could be
-  // seen. A shape keeps its width for its structure, and its body is at
-  // most STRUCT_ROWS lines high.
-  var STRUCT_ROWS = 2.2;
+  // seen. A shape keeps its width for its structure, and its body grows
+  // with the structure's proportions to at most STRUCT_ROWS lines high.
+  var STRUCT_ROWS = 9;
   var STRUCT_FILL = 0.9;
   var STRUCT_MAX = 0.5;
   var STRUCT_BADGE = 0.75;
@@ -1875,21 +1878,17 @@
     var k = Math.min(STRUCT_FILL * r[2] / s.size[0], r[3] / s.size[1], STRUCT_MAX);
     return {
       k: k, x: r[0] + (r[2] - s.size[0] * k) / 2, y: r[1] + (r[3] - s.size[1] * k) / 2,
-      shows: LOD.structure(metrics.font_size * k * px)
+      shows: LOD.structure(s.size[0] * k * px)
     };
   }
 
   // The structure `s` in the body r of its shape, px pixels per unit of g
-  // (see structureFit): a badge with how many classes it has, its classes
-  // as ghosts, or itself.
+  // (see structureFit): a badge with how many classes it has, or itself.
   function drawStructureBody(g, s, r, px) {
     var f = metrics.font_size, fit = structureFit(s, r, px), k = fit.k, x = fit.x, y = fit.y, shows = fit.shows;
     if (shows === "badge") {
       var n = s.boxes.length + (s.more || 0);
       structLine(g, r[0] + r[2] / 2, r[1] + (r[3] + 0.7 * STRUCT_BADGE * f) / 2, [["◇ " + n + (n === 1 ? " class" : " classes"), ""]], STRUCT_BADGE * f, "struct-badge", px, "middle");
-    } else if (shows === "ghost") {
-      var d = s.boxes.map(function (b) { return D.rectPath(x + b[0] * k, y + b[1] * k, b[2] * k, b[3] * k); });
-      el("path", { d: d.join("") }, el("g", { "class": "ghost" }, g));
     } else {
       drawStructure(g, s, x, y, k, px);
     }
@@ -1957,10 +1956,14 @@
     var q = k * px, f = metrics.font_size, lh = metrics.line_height;
     if (s.size[0] * q < T.structure.min || flowNodes >= FLOW_MAX_NODES) return;
     var sg = el("g", { transform: "translate(" + x + "," + y + ") scale(" + k + ")", "class": "struct" }, g);
+    var membersRead = LOD.text(f * q) === "text";
     s.edges.forEach(function (e) {
+      // The maps lines between entities and tables only once members
+      // read: before, they join boxes that show only their names.
+      if (e[0] === "maps" && !membersRead) return;
       flowNodes++;
       D.line(sg, e[1], "struct-edge " + e[0], { end: e[0] === "generalization" ? "m-triangle" : e[0] === "both" ? null : "m-arrow" });
-      if (e[2]) structLine(sg, e[2][1], e[2][2], [[e[2][0], ""]], STRUCT_LABEL * f, "struct-label " + e[0], q);
+      if (e[2] && membersRead) structLine(sg, e[2][1], e[2][2], [[e[2][0], ""]], STRUCT_LABEL * f, "struct-label " + e[0], q);
     });
     s.boxes.forEach(function (b, bi) {
       if (flowNodes >= FLOW_MAX_NODES) return;
@@ -1971,6 +1974,12 @@
       var bg = el("g", { "class": "struct-class" }, sg);
       bg.__pick = pick;
       el("rect", { x: bx, y: by, width: bw, height: bh, rx: 0.2 * f, "class": "struct-box kind-" + (b[4] || "class") + (b[7] ? " root" : "") + mark(pick) }, bg);
+      // Members too small to read: the name alone, as large as fits.
+      if (!membersRead) {
+        var nf = Math.min(0.3 * bh, 1.5 * bw / Math.max(b[5].length, 1), 4 * f);
+        structLine(bg, bx + bw / 2, by + bh / 2 + 0.35 * nf, [[b[5], ""]], nf, "struct-name", q, "middle");
+        return;
+      }
       el("rect", { x: bx, y: by, width: bw, height: head, "class": "struct-head kind-" + (b[4] || "class") }, bg);
       el("line", { x1: bx, y1: by + head, x2: bx + bw, y2: by + head, "class": "struct-sep" }, bg);
       if (b[4]) structLine(bg, bx + bw / 2, by + 0.95 * f, [["«" + b[4] + "»", ""]], 0.7 * f, "struct-stereotype", q, "middle");
