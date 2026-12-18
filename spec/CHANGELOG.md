@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The attribute `scope` of an `intercepts` link to an `artifact`,
+  `library` or `package`: `represented_by` names attributes of a
+  component, and the link then stands only for the methods of classes
+  that such a component represents (such as the Spring beans in a
+  package, `{"represented_by": {"framework": "spring"}}`). Readers apply
+  it when they follow a chain. Schema and rules check it.
 - User interfaces as a contract between the application and a human
   (decision 0023): the concept and contract type `interaction` with the
   realization links `offers` (role `in`, from a `screen`, `area`,

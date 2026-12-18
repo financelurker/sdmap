@@ -395,6 +395,35 @@ defmodule SdmSpec.ContractTest do
       assert SdmSpec.validate(:map, callback) == :ok
     end
 
+    test "a scope narrows an intercepts link to a container" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))
+      scope = %{"represented_by" => %{"framework" => "spring"}}
+
+      # The example's interceptor leads to a component: no scope there.
+      scoped = put_in(map, ["links", Access.at(j), "attributes", "scope"], scope)
+      assert {:error, errors} = SdmSpec.validate(:map, scoped)
+
+      assert {"/links/#{j}",
+              "must have a scope only when it leads to an artifact, a library or a package"} in errors
+
+      package = Enum.find(map["elements"], &(&1["type"] == "package"))
+
+      to_package =
+        scoped
+        |> update_in(["links", Access.at(j)], &%{&1 | "to" => package["id"]})
+        |> resort()
+
+      assert SdmSpec.validate(:map, to_package) == :ok
+
+      k = Enum.find_index(to_package["links"], &(&1["attributes"]["scope"] != nil))
+
+      for bad <- [%{}, %{"represented_by" => %{}}, %{"represented_by" => %{"framework" => 1}}] do
+        invalid = put_in(to_package, ["links", Access.at(k), "attributes", "scope"], bad)
+        assert {:error, _} = SdmSpec.validate(:map, invalid), inspect(bad)
+      end
+    end
+
     test "the concerns of an interceptor are sorted" do
       map = with_grpc_parts(example())
       i = Enum.find_index(map["elements"], &(&1["key"] =~ "interceptor"))

@@ -55,6 +55,7 @@ defmodule SdmSdk.Aspect do
           | {:order, integer()}
           | {:global, boolean()}
           | {:heuristic, boolean()}
+          | {:scope, %{String.t() => term()}}
           | {:settings, %{String.t() => term()}}
 
   @doc """
@@ -160,7 +161,8 @@ defmodule SdmSdk.Aspect do
             {"pattern", opts[:pattern]},
             {"order", opts[:order]},
             {"global", Keyword.get(opts, :global) && true},
-            {"heuristic", Keyword.get(opts, :heuristic) && true}
+            {"heuristic", Keyword.get(opts, :heuristic) && true},
+            {"scope", opts[:scope]}
           ],
           v != nil and v != false,
           into: Keyword.get(opts, :settings, %{}),
