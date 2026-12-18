@@ -837,7 +837,7 @@ defmodule SdmSpring.AnalyzerTest do
       assert {repo <> "countByStatus(Ljava/lang/String;)J", "shop.orders", %{}} in reads
       assert {repo <> "deleteDone()I", "shop.orders", %{}} in writes
       assert {repo <> "auditEntries()J", "shop.order_audit", %{}} in reads
-      refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ "archive" end)
+      refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ ~r/#archive\(/ end)
     end
 
     test "inherited repository methods that the code calls read and write the entity's table" do
@@ -970,8 +970,11 @@ defmodule SdmSpring.AnalyzerTest do
       assert {calls <> "tag(Ljava/lang/String;)Lorg/sdm/shop/catalog/Tag;", "tag", %{}} in reads
       assert {"TagRepository#deleteById(Ljava/lang/Object;)V", "tag", %{}} in writes
 
-      # Only the entity's own table, not its join and collection tables.
-      refute Enum.any?(reads, fn {_, table, _} -> table in ["product_tag", "product_images"] end)
+      # Only the entity's own table, not its join and collection tables
+      # (which only a query's joins read).
+      refute Enum.any?(reads, fn {from, table, _} ->
+               table in ["product_tag", "product_images"] and not (from =~ "tagged")
+             end)
 
       # The bases are no repositories of their own, nor beans.
       refute Enum.any?(reads ++ writes, fn {from, _, _} ->
@@ -1019,8 +1022,21 @@ defmodule SdmSpring.AnalyzerTest do
       assert {dao <> "close()V", "close_invoice"} in requests
       assert {dao <> "archive()V", "shop.archive_orders"} in requests
 
-      # A query in a variable is not followed.
-      refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ "anything" end)
+      # A query in a parameter is followed into the callers that pass it.
+      assert {dao <> "anything(Ljava/lang/String;)Ljava/util/List;", "tag", h} in reads
+      assert Enum.count(reads ++ writes, fn {from, _, _} -> from =~ "anything" end) == 1
+
+      # Assembled queries: concatenation and a StringBuilder (HQL's delete
+      # without from); an unknown part is no table.
+      assert {dao <> "byField(Ljava/lang/String;)Ljava/util/List;", "product", h} in reads
+      assert {dao <> "purgeProducts(Z)I", "product", h} in writes
+
+      # Joins of associations read the target's table and the join or
+      # collection table.
+      tagged = dao <> "tagged(Ljava/lang/String;)Ljava/util/List;"
+
+      assert for({^tagged, table, ^h} <- reads, do: table) |> Enum.sort() ==
+               ["product", "product_images", "product_tag", "tag"]
 
       legacy = "LegacyDao#"
 
@@ -1032,6 +1048,58 @@ defmodule SdmSpring.AnalyzerTest do
       assert {legacy <> "clearTags()I", "tag", h} in writes
       assert {legacy <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag", %{}} in reads
       assert {legacy <> "drop(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
+    end
+
+    test "joins reach entities whose classes are in another artifact" do
+      input = shop_with_tables()
+
+      # The entity classes come from a module of entities that the
+      # artifact does not bundle: not of the artifact's own code.
+      model =
+        ~w(org.sdm.shop.catalog.Product org.sdm.shop.catalog.Tag org.sdm.shop.catalog.BaseEntity)
+
+      elements =
+        for e <- input.elements do
+          if e.type == "class" and e.key in model, do: %{e | source: "model"}, else: e
+        end
+
+      moved = %{input | elements: elements}
+      reads = data_links(analyze(moved), moved, "reads")
+      tagged = "CatalogDao#tagged(Ljava/lang/String;)Ljava/util/List;"
+
+      assert for({^tagged, table, _} <- reads, do: table) |> Enum.sort() ==
+               ["product", "product_images", "product_tag", "tag"]
+    end
+
+    test "methods of a custom repository base class act on the repository's entity" do
+      input = shop_with_tables()
+      c = analyze(input)
+      reads = data_links(c, input, "reads")
+      writes = data_links(c, input, "writes")
+      h = %{"heuristic" => true}
+      service = "OrderService#"
+
+      # @EnableJpaRepositories(repositoryBaseClass = OrderRepositoryBase.class):
+      # em.refresh(entity), an assembled update and its own findById.
+      assert {service <> "reload(Lorg/sdm/shop/order/PurchaseOrder;)V", "shop.orders", h} in reads
+      assert {service <> "archiveAll()I", "shop.orders", h} in writes
+
+      assert {service <> "require(J)Lorg/sdm/shop/order/PurchaseOrder;", "shop.orders", h} in reads
+
+      refute Enum.any?(writes, fn {from, _, _} -> from =~ "reload" or from =~ "require" end)
+      refute Enum.any?(reads, fn {from, _, _} -> from =~ "archiveAll" end)
+    end
+
+    test "JDBC queries that the code assembles, and FROM lists" do
+      input = shop_with_tables()
+      c = analyze(input)
+      reads = data_links(c, input, "reads")
+      h = %{"heuristic" => true}
+      service = "OrderService#"
+
+      assert {service <> "notesWhere(Ljava/lang/String;)Ljava/util/List;", "shop.order_audit", h} in reads
+      assert {service <> "withOrders()Ljava/util/List;", "shop.order_audit", h} in reads
+      assert {service <> "withOrders()Ljava/util/List;", "shop.orders", h} in reads
     end
 
     test "callers of generic DAOs and services read and write the entity their subclass binds" do

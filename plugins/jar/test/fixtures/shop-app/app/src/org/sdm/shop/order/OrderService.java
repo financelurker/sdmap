@@ -9,7 +9,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.SimpleJdbcCall;
 import org.springframework.stereotype.Service;
 
-/** Uses the repository's own and inherited methods, plain JDBC and a stored function. */
+/**
+ * Uses the repository's own, inherited and base class methods, plain JDBC with constant and
+ * assembled SQL, and a stored function.
+ */
 @Service
 public class OrderService {
     private final OrderRepository orders;
@@ -38,6 +41,26 @@ public class OrderService {
 
     public int forget() {
         return jdbc.update("DELETE FROM shop.order_audit WHERE note IS NULL");
+    }
+
+    public void reload(PurchaseOrder order) {
+        orders.reload(order);
+    }
+
+    public int archiveAll() {
+        return orders.archiveAll();
+    }
+
+    public PurchaseOrder require(long id) {
+        return orders.require(id);
+    }
+
+    public List<Map<String, Object>> notesWhere(String condition) {
+        return jdbc.queryForList("SELECT id, note FROM shop.order_audit WHERE " + condition);
+    }
+
+    public List<Map<String, Object>> withOrders() {
+        return jdbc.queryForList("SELECT a.note, o.status FROM shop.order_audit a, shop.orders o WHERE a.order_id = o.id");
     }
 
     public Map<String, Object> placeDirect(String customer) {

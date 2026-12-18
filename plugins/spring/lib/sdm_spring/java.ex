@@ -178,6 +178,21 @@ defmodule SdmSpring.Java do
     end
   end
 
+  @doc """
+  The instance fields of a class and of its super classes that the index
+  knows, by name (a subclass's field hides one of its super class), as
+  the `jar` analyzer recorded them (`name`, `type`, `generic_type` …).
+  """
+  @spec fields(t(), Element.t()) :: %{String.t() => map()}
+  def fields(java, class) do
+    java
+    |> super_classes(class)
+    |> Enum.reverse()
+    |> Enum.flat_map(&(&1.attributes["fields"] || []))
+    |> Enum.reject(&("static" in (&1["access"] || [])))
+    |> Map.new(&{&1["name"], &1})
+  end
+
   @doc "The method's name and descriptor, which identify it within its class hierarchy."
   @spec signature(Element.t()) :: String.t()
   def signature(method), do: method.key |> String.split("#", parts: 2) |> List.last()

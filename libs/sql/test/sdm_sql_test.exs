@@ -80,6 +80,64 @@ defmodule SdmSqlTest do
     assert SdmSql.tables("'unterminated string") == []
   end
 
+  describe "uses/1" do
+    defp uses(text), do: text |> SdmSql.uses() |> Map.take([:reads, :writes])
+
+    test "HQL and JPQL forms" do
+      assert uses("delete Product where id = 1") == %{reads: [], writes: [["Product"]]}
+      assert uses("delete from Product p where p.id = 1") == %{reads: [], writes: [["Product"]]}
+      assert uses("update versioned Product set name = :n") == %{reads: [], writes: [["Product"]]}
+
+      assert uses("select o from Order o join fetch o.lines") == %{
+               reads: [["Order"], ["o", "lines"]],
+               writes: []
+             }
+
+      assert uses("from Product where id = 1") == %{reads: [["Product"]], writes: []}
+
+      assert uses("insert into Product (id, name) select o.id, o.name from Order o") ==
+               %{reads: [["Order"]], writes: [["Product"]]}
+    end
+
+    test "FROM lists" do
+      assert uses(
+               "select * from a x, b as y, (select 1 from c, e) z, d where q in (select 1 from f), g"
+             ) ==
+               %{reads: [["a"], ["b"], ["c"], ["e"], ["d"], ["f"]], writes: []}
+
+      assert uses("select a, b from t order by a, b") == %{reads: [["t"]], writes: []}
+
+      assert uses("select * from a join b on f(a.x, b.y), c") == %{
+               reads: [["a"], ["b"], ["c"]],
+               writes: []
+             }
+
+      assert uses("select * from a, unnest(a.xs) u") == %{reads: [["a"]], writes: []}
+
+      assert uses("update t set a = 1, b = 2 from s, r") == %{
+               reads: [["s"], ["r"]],
+               writes: [["t"]]
+             }
+    end
+
+    test "UPDATE that is no statement" do
+      assert uses("insert into t (id) values (1) on conflict do update set a = 2") == %{
+               reads: [],
+               writes: [["t"]]
+             }
+
+      assert uses("insert into t values (1) on duplicate key update a = 2") == %{
+               reads: [],
+               writes: [["t"]]
+             }
+
+      assert uses("select * from t for update nowait") == %{reads: [["t"]], writes: []}
+      assert uses("create trigger x before update on t for each row") == %{reads: [], writes: []}
+      assert uses("grant select, update on t to u") == %{reads: [], writes: []}
+      assert uses("UPDATE ONLY shop.t SET a = 1") == %{reads: [], writes: [["shop", "t"]]}
+    end
+  end
+
   property "never raises on arbitrary input" do
     check all(bin <- one_of([binary(), string(:printable)])) do
       assert is_list(SdmSql.tables(bin))
