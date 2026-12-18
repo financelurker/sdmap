@@ -61,7 +61,33 @@ defmodule SdmUml.Ui do
           repeated: boolean(),
           offers: [String.t()],
           requests: [String.t()],
+          presents: [presented()],
           children: [structure_node()]
+        }
+
+  @typedoc """
+  What a screen, area or UI element `presents` of a class or data type
+  (its name): the fields it shows, edits and shows the errors of.
+  """
+  @type presented :: %{
+          class: String.t(),
+          shows: [String.t()],
+          edits: [String.t()],
+          errors: [String.t()],
+          heuristic: boolean()
+        }
+
+  @typedoc """
+  What an interaction `carries`: the class or data type (its name), the
+  name the interface knows it by, and the fields it takes and gives
+  (`nil` if none, `[]` for the object as a whole).
+  """
+  @type carried :: %{
+          class: String.t(),
+          name: String.t() | nil,
+          input: [String.t()] | nil,
+          output: [String.t()] | nil,
+          heuristic: boolean()
         }
 
   @typedoc "A screen or shared area of a group, with its structure and diagnostics."
@@ -72,6 +98,7 @@ defmodule SdmUml.Ui do
           name: String.t(),
           kind: String.t() | nil,
           includes: [String.t()],
+          presents: [presented()],
           structure: [structure_node()],
           diagnostics: [diagnostic()]
         }
@@ -88,10 +115,14 @@ defmodule SdmUml.Ui do
           served_by: [%{name: String.t(), heuristic: boolean()}]
         }
 
-  @typedoc "An outcome of an interaction and the screens or areas it leads to."
+  @typedoc """
+  An outcome of an interaction, its feedback as the specification records
+  it, and the screens or areas it leads to.
+  """
   @type outcome :: %{
           name: String.t(),
           heuristic: boolean(),
+          feedback: [map()],
           leads_to: [%{name: String.t(), heuristic: boolean()}]
         }
 
@@ -101,6 +132,7 @@ defmodule SdmUml.Ui do
           address: String.t(),
           offered_at: [String.t()],
           requests: [request()],
+          carries: [carried()],
           outcomes: [outcome()]
         }
 
@@ -198,6 +230,8 @@ defmodule SdmUml.Ui do
       requests: from.("requests"),
       includes: from.("includes"),
       leads_to: from.("leads_to"),
+      presents: from.("presents"),
+      carries: from.("carries"),
       exposed_by: to.("exposes"),
       matches: by_type |> Map.get("matches", []) |> matches()
     }
@@ -311,6 +345,7 @@ defmodule SdmUml.Ui do
       name: element.name,
       kind: get_in(element.attributes, ["ui", "kind"]),
       includes: includes(element, ctx),
+      presents: presents(element, ctx),
       structure: structure(element, ctx),
       diagnostics: diagnostics(element, ctx)
     }
@@ -339,6 +374,7 @@ defmodule SdmUml.Ui do
         repeated: ui["repeated"] == true,
         offers: offers,
         requests: if(offers == [], do: requests, else: []),
+        presents: presents(child, ctx),
         children: if(child.type == "area", do: structure(child, ctx), else: [])
       }
     end
@@ -457,8 +493,39 @@ defmodule SdmUml.Ui do
       address: address(interaction),
       offered_at: offered_at,
       requests: requests,
+      carries: carries(interaction, ctx),
       outcomes: outcomes(interaction, ctx)
     }
+  end
+
+  defp presents(element, ctx) do
+    for link <- Map.get(ctx.presents, element.id, []),
+        target = ctx.by_id[link.to],
+        target != nil do
+      %{
+        class: target.name,
+        shows: Map.get(link.attributes, "shows", []),
+        edits: Map.get(link.attributes, "edits", []),
+        errors: Map.get(link.attributes, "errors", []),
+        heuristic: link.attributes["heuristic"] == true
+      }
+    end
+    |> Enum.sort()
+  end
+
+  defp carries(interaction, ctx) do
+    for link <- Map.get(ctx.carries, interaction.id, []),
+        target = ctx.by_id[link.to],
+        target != nil do
+      %{
+        class: target.name,
+        name: link.attributes["name"],
+        input: link.attributes["input"],
+        output: link.attributes["output"],
+        heuristic: link.attributes["heuristic"] == true
+      }
+    end
+    |> Enum.sort()
   end
 
   defp request(operation, ctx) do
@@ -518,6 +585,7 @@ defmodule SdmUml.Ui do
       %{
         name: name,
         heuristic: outcome["heuristic"] == true,
+        feedback: Map.get(outcome, "feedback", []),
         leads_to: leads_to |> Enum.uniq() |> Enum.sort_by(&{&1.name, &1.heuristic})
       }
     end

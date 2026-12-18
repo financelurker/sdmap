@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the dialect `thymeleaf_spring` (`sdm_thymeleaf_spring`):
+  Thymeleaf templates of Spring MVC get the URL of their page, the
+  classes and fields their forms carry and show, the validation errors
+  they show and the message texts of `spring.messages.basename`; the
+  flow of the pet clinic fixture shows "Save owner" ending with `error`
+  on the edit form or `ok` on the owner's details.
+- `sdm query impact` lists, for a class, a data type or a table, where
+  its data meets a human (`information`, also in the JSON answer), and
+  `sdm query chain` goes from an interaction to the classes it carries.
 - `query chain`, `impact` and `path` and sequence diagrams follow JPA
   cascades: saving an entity writes the tables of the entities it
   cascades to and runs their callbacks.

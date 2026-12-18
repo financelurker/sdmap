@@ -39,14 +39,24 @@ mkdir -p "$WORK/stubs"
 # shellcheck disable=SC2046
 $JAVAC -d "$WORK/stubs" $(sources stubs)
 
+# Stand-ins for the bundled libraries (thymeleaf-spring6): only their
+# coordinates, one JAR per folder of libs/.
+mkdir -p "$WORK/libs"
+printf 'Manifest-Version: 1.0\nCreated-By: SDM test fixture\n\n' > "$WORK/lib.mf"
+for dir in libs/*/; do
+  name=$(basename "$dir")
+  jar_from "$dir" "$WORK/lib.mf" "$WORK/libs/$name.jar"
+done
+
 # The app in the Spring Boot layout.
 APP="$WORK/app"
-mkdir -p "$APP/BOOT-INF/classes" "$APP/META-INF"
+mkdir -p "$APP/BOOT-INF/classes" "$APP/BOOT-INF/lib" "$APP/META-INF"
 # shellcheck disable=SC2046
 $JAVAC -cp "$WORK/stubs" -d "$APP/BOOT-INF/classes" $(sources app/src)
 cp -R app/resources/. "$APP/BOOT-INF/classes/"
 mv "$APP/BOOT-INF/classes/META-INF/maven" "$APP/META-INF/maven"
 rmdir "$APP/BOOT-INF/classes/META-INF"
+cp "$WORK"/libs/*.jar "$APP/BOOT-INF/lib/"
 cat > "$WORK/app.mf" <<MF
 Manifest-Version: 1.0
 Created-By: SDM test fixture

@@ -384,13 +384,27 @@ way for every technology:
   the `renders` links to templates, and from them, backwards, the
   `represents` links to the screens and areas that show them. The
   interaction `leads_to` each of them, with `heuristic: true`.
+- Where that code has views, as an analyzer of its framework records
+  them (a member `views` of one of its attributes, such as
+  [`spring.views`](#model-attributes-and-views)), they say more than
+  `renders`, and the analyzer follows them instead: each view's `outcome`
+  (`ok` or `error`) is an outcome of the interaction, and it `leads_to`
+  the screens and areas that show the templates whose `view_name` is the
+  view's target. A redirect or a forward to a path leads where the code
+  serving `GET` of that path, in the same namespace, leads when it
+  succeeds, at most 3 redirects deep. An `error` whose `condition` checks
+  the errors of a binding or rejects a value (`hasErrors()`,
+  `rejectValue(…)`, `reject(…)`) has the feedback
+  `{"kind": "validation", "side": "backend", "heuristic": true}`. All
+  of it has `heuristic: true`.
 - Whether a rendered template is shown after a success or, for example,
   again after a validation error, `renders` does not say, and it is not
-  guessed: the link's outcome is `unspecified`, an outcome that the
-  analysis does not tell apart into `ok` and `error`. An interaction
-  without `outcomes` gets `{"name": "unspecified", "heuristic": true}`;
-  one that has outcomes keeps them, and gets these links only if
-  `unspecified` is one of them.
+  guessed: for code without views, the link's outcome is `unspecified`,
+  an outcome that the analysis does not tell apart into `ok` and
+  `error`.
+- An interaction without `outcomes` gets the outcomes of its links (each
+  with `heuristic: true`); one that has outcomes keeps them, and gets
+  only the links of outcomes it has.
 - An element that offers an interaction and requests an operation that
   no code of the map serves gets an `unserved_request` diagnostic, if
   code of the map serves other operations of the same technology and
@@ -584,7 +598,7 @@ follow the code otherwise leave it out.
 | `derives` | `class` → `class` it is derived from, such as a Spring Data projection → its entity (UML: abstraction «derive»); attribute `fields`: each derived property (`field`) and the path of fields it comes from (`path`, such as `customer.name`); a property computed from fields rather than copied has an entry for each path it reads, each with the `expression` as written in the source (such as `concat(o.number, c.name)` or `#{target.firstName + ' ' + target.lastName}`), read but never evaluated; sorted by `field`, `path`, then `expression`; `heuristic: true` where paired by name |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `class` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); structural, not a realization |
-| `presents` | `screen`, `area` or `ui_element` → `class` or `data_type` whose fields it shows or edits, with the attributes `shows` and `edits` (see [Information](#information)); structural, not a realization |
+| `presents` | `screen`, `area` or `ui_element` → `class` or `data_type` whose fields it shows or edits, with the attributes `shows`, `edits` and `errors` (see [Information](#information)); structural, not a realization |
 | `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern` or `suffix`) |
 | `intercepts` | the code that runs (a `method`, or else the interceptor's `component`) → the place where it runs: a `method`; an `artifact`, `library`, `package`, `class` or `component` for all the methods within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; see [Cross-cutting behaviour](#cross-cutting-behaviour) |
 
@@ -962,6 +976,9 @@ A chain of interactions is followed like this:
    to the elements that `offer` it, and from them along their realization
    links with role `out`, such as the `requests` of a form. An
    interaction is also reached from what `uses` it, such as a UI test.
+   After the elements that offer it, an interaction leads to the classes
+   and data types it `carries`, by key: the information a person enters
+   there or gets back.
 7. Where a chain reaches a method (at a `calls` link, or from a contract
    with a realization link with role `in`), or leaves code through a
    contract or client with role `out`, it first passes the code that
@@ -1220,10 +1237,11 @@ A `presents` link has these attributes:
 |---|---|
 | `shows` | The fields that the element shows |
 | `edits` | The fields that the element lets the human change |
+| `errors` | The fields whose validation errors the element shows, such as a Thymeleaf `th:errors` of a form's object |
 | `heuristic` | `true` if the link is inferred, such as from the name of an input field or from an expression; often the case |
 
-A link has `input` or `output` (`carries`), or a non-empty `shows` or
-`edits` (`presents`). An empty `input` or `output` stands for the object
+A link has `input` or `output` (`carries`), or a non-empty `shows`,
+`edits` or `errors` (`presents`). An empty `input` or `output` stands for the object
 as a whole, whose fields are not known. One link holds both directions,
 since an edit form shows and takes the same object, and there is at most
 one link of a type between two elements.

@@ -440,6 +440,51 @@ defmodule SdmCore.QueryImpactTest do
     assert inspect(shape(items)) =~ "target place(String)"
   end
 
+  test "impact names the information of a class and a table: what carries and presents it" do
+    table = contract("dataset", "sql", "ns", "owners")
+    owner = el("class", "o.Owner", name: "Owner")
+    form = el("class", "o.OwnerForm", name: "OwnerForm")
+    other = el("class", "o.Other", name: "Other")
+    saved = contract("interaction", "html", "ns", "POST /owners")
+    details = el("screen", "ui:details", name: "Owner details")
+    name = el("ui_element", "ui:details>name", name: "name")
+
+    elements = [table, owner, form, other, saved, details, name]
+
+    links = [
+      Link.new("maps", owner.id, table.id),
+      Link.new("copies", form.id, owner.id),
+      Link.new("carries", saved.id, form.id, %{"input" => ["lastName"]}),
+      Link.new("presents", details.id, owner.id, %{"shows" => ["lastName"]}),
+      Link.new("presents", name.id, owner.id, %{"shows" => ["firstName"]}),
+      Link.new("presents", details.id, other.id, %{"shows" => ["x"]})
+    ]
+
+    information = fn ref ->
+      {:ok, r} = Query.impact(elements, links, ref, [])
+      Enum.map(r.information, &{&1.class.name, &1.link.type, &1.element.name})
+    end
+
+    assert information.("owners") == [
+             {"Owner", "presents", "Owner details"},
+             {"Owner", "presents", "name"},
+             {"OwnerForm", "carries", "POST /owners"}
+           ]
+
+    assert information.("class:o.OwnerForm") == [{"OwnerForm", "carries", "POST /owners"}]
+    assert information.("class:o.Owner") == information.("owners")
+
+    index = Index.new(elements, links)
+
+    try do
+      {:ok, r} = Query.impact(index, [], "owners", [])
+      {:ok, from_list} = Query.impact(elements, links, "owners", [])
+      assert r == from_list
+    after
+      Index.delete(index)
+    end
+  end
+
   property "impact and path do not depend on the order of elements and links, nor on an index" do
     {elements, links} = map()
     {:ok, impact} = Query.impact(elements, links, service_key(), [])

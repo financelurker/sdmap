@@ -291,7 +291,18 @@ defmodule SdmMermaidTest do
 
     unspecified = [%{"name" => "unspecified", "heuristic" => true}]
     i_edit = interaction.("GET /owners/1/edit", unspecified)
-    i_save = interaction.("POST /owners/1/edit", unspecified)
+
+    i_save =
+      interaction.("POST /owners/1/edit", [
+        %{
+          "name" => "error",
+          "heuristic" => true,
+          "feedback" => [%{"kind" => "validation", "side" => "backend", "heuristic" => true}]
+        },
+        %{"name" => "ok", "heuristic" => true}
+      ])
+
+    owner = Element.new("class", "app", "org.app.Owner", name: "Owner", parent: app.id)
     i_list = interaction.("GET /owners", unspecified)
     i_help = interaction.("GET /help", [])
     op_save = operation.("POST /owners/1/edit")
@@ -329,7 +340,8 @@ defmodule SdmMermaidTest do
       op_save,
       op_help,
       class,
-      method
+      method,
+      owner
     ]
 
     links = [
@@ -343,7 +355,19 @@ defmodule SdmMermaidTest do
       Link.new("requests", help.id, op_help.id),
       Link.new("offers", home.id, i_list.id),
       Link.new("leads_to", i_edit.id, edit.id, leads),
-      Link.new("leads_to", i_save.id, edit.id, leads),
+      Link.new("leads_to", i_save.id, edit.id, %{"outcomes" => ["error"], "heuristic" => true}),
+      Link.new("leads_to", i_save.id, list.id, %{"outcomes" => ["ok"], "heuristic" => true}),
+      Link.new("carries", i_save.id, owner.id, %{
+        "input" => ["lastName"],
+        "name" => "owner",
+        "heuristic" => true
+      }),
+      Link.new("presents", field.id, owner.id, %{
+        "edits" => ["lastName"],
+        "errors" => ["lastName"],
+        "heuristic" => true
+      }),
+      Link.new("presents", list.id, owner.id, %{"shows" => ["lastName", "pets.name"]}),
       Link.new("leads_to", i_list.id, list.id, leads)
     ]
 

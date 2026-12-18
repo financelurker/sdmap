@@ -215,7 +215,11 @@ defmodule SdmHtmlAnalyzer.Analyzer do
     {elements, links, ui_enrichments, ui_warnings} =
       Ui.contribute(
         page_elements,
-        Enum.flat_map(pages, & &1.links) ++ represents ++ include_links,
+        pages
+        |> Enum.flat_map(& &1.links)
+        |> Enum.filter(&known_information?(&1, by_id))
+        |> Ui.join_information()
+        |> Kernel.++(represents ++ include_links),
         by_id,
         input.links
       )
@@ -235,6 +239,13 @@ defmodule SdmHtmlAnalyzer.Analyzer do
            ui_warnings ++ enrichment_warnings
      }}
   end
+
+  # A `presents` or `carries` link of a dialect leads to a class or data
+  # type of the map; others are left out.
+  defp known_information?(%Link{type: type, to: to}, by_id) when type in ["presents", "carries"],
+    do: match?(%Element{type: t} when t in ["class", "data_type"], by_id[to])
+
+  defp known_information?(_link, _by_id), do: true
 
   # The namespaces of the http operations that each source's code exposes.
   defp namespaces(input) do

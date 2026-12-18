@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Information of dialects: a node that `presents` fields becomes a
+  `presents` link of its element (or of the screen or area around it),
+  and a node that carries a class makes each interaction offered by it,
+  or by what it holds, `carries` that class. Links to classes and data
+  types that are not in the map are left out; links of the same ends are
+  joined.
 - Fragments and includes of dialects: a fragment becomes a shared area,
   a screen or area that shows it `includes` it, and a fragment document
   (such as a layout) has no screen of its own; an include of a fragment
@@ -23,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An address that a dialect replaces is no `unresolved_address` of the
+  node any more, even if another dialect could not resolve it.
 - An element without `id`, `name` or field binding is named by the
   message key of its label (`link menu.findOwners`) before the label
   itself, so that a changed text in a message bundle changes no key.

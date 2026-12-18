@@ -401,6 +401,98 @@ defmodule SdmSdk.Ui do
     Link.new("leads_to", id(interaction), id(state), attributes)
   end
 
+  @doc """
+  A `presents` link: the screen, area or UI element `from` shows, edits
+  or shows the validation errors of fields of the class or data type
+  `to`. Options `:shows`, `:edits`, `:errors` (field paths, sorted and
+  deduplicated here; empty lists are left out) and `:heuristic`.
+
+      iex> SdmSdk.Ui.presents("a", "b", edits: ["lastName"], shows: ["b", "a", "b"]).attributes
+      %{"edits" => ["lastName"], "shows" => ["a", "b"]}
+  """
+  @spec presents(Element.t() | SdmSpec.Id.t(), Element.t() | SdmSpec.Id.t(), keyword()) ::
+          Link.t()
+  def presents(from, to, opts \\ []) do
+    attributes =
+      for key <- [:shows, :edits, :errors],
+          paths = opts |> Keyword.get(key, []) |> Enum.uniq() |> Enum.sort(),
+          paths != [],
+          into: %{},
+          do: {Atom.to_string(key), paths}
+
+    Link.new(
+      "presents",
+      id(from),
+      id(to),
+      put_if(attributes, Keyword.get(opts, :heuristic, false), "heuristic", true)
+    )
+  end
+
+  @doc """
+  A `carries` link from an interaction: it takes (`:input`) or gives
+  (`:output`) fields of the class or data type `to`, as sorted field
+  paths; an empty list stands for the object as a whole. Options
+  `:input`, `:output` (`nil` leaves the member out; at least one is
+  needed, `:input` is `[]` if both are `nil`), `:name` and `:heuristic`.
+
+      iex> SdmSdk.Ui.carries("i", "c", input: ["b", "a"], name: "owner").attributes
+      %{"input" => ["a", "b"], "name" => "owner"}
+  """
+  @spec carries(Element.t() | SdmSpec.Id.t(), Element.t() | SdmSpec.Id.t(), keyword()) ::
+          Link.t()
+  def carries(interaction, to, opts \\ []) do
+    input = Keyword.get(opts, :input)
+    output = Keyword.get(opts, :output)
+    input = if input == nil and output == nil, do: [], else: input
+
+    attributes =
+      [{"input", input}, {"output", output}]
+      |> Enum.reject(&(elem(&1, 1) == nil))
+      |> Map.new(fn {k, v} -> {k, paths(v)} end)
+      |> put_if(Keyword.get(opts, :name) != nil, "name", Keyword.get(opts, :name))
+      |> put_if(Keyword.get(opts, :heuristic, false), "heuristic", true)
+
+    Link.new("carries", id(interaction), id(to), attributes)
+  end
+
+  @doc """
+  The `presents` and `carries` links among `links` joined by their ends:
+  their field lists are joined, sorted and deduplicated (an empty list,
+  which stands for the whole object, wins), a `name` is the
+  smallest one given, and a link is heuristic if any of the joined ones
+  is. Other links are returned as they are. The result is sorted.
+  """
+  @spec join_information([Link.t()]) :: [Link.t()]
+  def join_information(links) do
+    {information, other} = Enum.split_with(links, &(&1.type in ["presents", "carries"]))
+
+    joined =
+      information
+      |> Enum.group_by(&Link.sort_key/1)
+      |> Enum.map(fn {{from, type, to}, same} ->
+        Link.new(type, from, to, join_attributes(Enum.map(same, & &1.attributes)))
+      end)
+
+    Enum.sort_by(other ++ joined, &{Link.sort_key(&1), &1.attributes})
+  end
+
+  defp join_attributes(list) do
+    lists =
+      for key <- ~w(shows edits errors input output),
+          values = for(a <- list, Map.has_key?(a, key), do: a[key]),
+          values != [],
+          into: %{},
+          do: {key, if([] in values, do: [], else: values |> Enum.concat() |> paths())}
+
+    names = for a <- list, a["name"] != nil, do: a["name"]
+
+    lists
+    |> put_if(names != [], "name", Enum.min(names, fn -> nil end))
+    |> put_if(Enum.any?(list, &(&1["heuristic"] == true)), "heuristic", true)
+  end
+
+  defp paths(list), do: list |> Enum.uniq() |> Enum.sort()
+
   ## Contributions
 
   @doc """

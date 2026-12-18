@@ -1,0 +1,25 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Changelog
+
+All notable changes to `sdm_thymeleaf_spring` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Dialect `thymeleaf_spring` of the analyzer `html`, for templates of
+  Spring MVC: forms without action and relative URLs are resolved
+  against the URLs of the page that the controllers show it at;
+  `th:object` and `th:field` lead to the model's classes and fields
+  (`carries`, `presents` with `edits`); `th:text` shows fields, through
+  `th:each` too; `th:errors`, `th:errorclass` and `#fields.hasErrors`
+  show validation errors (`presents` with `errors`); message keys get
+  their texts from `spring.messages.basename`. Expressions are parsed
+  with `sdm_spel`, never evaluated.

@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `presents` links may name `errors`: the fields whose validation errors
+  an element shows, such as Thymeleaf's `th:errors`. A `presents` link
+  has a non-empty `shows`, `edits` or `errors`.
+- "UI flow": where the code that serves an interaction has `views` (such
+  as `spring.views`), the `ui` analyzer follows them instead of
+  `renders`: each view's `outcome` leads to the screens showing the
+  templates of its view name, a redirect or a forward to what the code
+  serving its path shows on success, and an error from a check of the
+  binding has validation feedback from the backend.
+- "Following a chain": from an interaction, after the elements that offer
+  it, the chain goes to the classes and data types it `carries`.
 - `lifecycle` of `reads` and `writes` links: the specification says that
   an access JPA cascades to the entities its associations reach also
   writes their tables, each with a `lifecycle` of the events cascaded to

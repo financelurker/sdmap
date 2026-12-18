@@ -18,6 +18,7 @@ defmodule SdmUi.Flow do
   alias SdmSpec.Pattern
 
   @states ~w(screen area)
+  @max_redirects 3
   @structure ~w(screen area ui_element)
 
   @typedoc """
@@ -51,10 +52,12 @@ defmodule SdmUi.Flow do
       |> Enum.filter(&(&1.type == "interaction"))
       |> Enum.sort_by(& &1.id)
 
+    exposed = exposed(by_id, index)
+
     {leads_to, outcomes} =
       Enum.reduce(interactions, {[], %{}}, fn interaction, {links, outcomes} ->
-        targets = targets(interaction, index, served)
-        flow(interaction, targets, links, outcomes)
+        ends = ends(interaction, index, served, exposed)
+        flow(interaction, ends, links, outcomes)
       end)
 
     %{
@@ -91,8 +94,19 @@ defmodule SdmUi.Flow do
     renders = forward.("renders", :any, ["template"])
     represents = forward.("represents", @states, ["template"])
 
+    by_view =
+      for e <- Map.values(by_id),
+          e.type == "template",
+          view = e.attributes["view_name"],
+          is_binary(view),
+          reduce: %{} do
+        acc -> Map.update(acc, view, [e.id], &[e.id | &1])
+      end
+      |> Map.new(fn {k, v} -> {k, Enum.sort(v)} end)
+
     %{
       by_id: by_id,
+      by_view: by_view,
       offered_by: backward.(offers),
       offers: offers,
       requests: requests,
@@ -107,14 +121,7 @@ defmodule SdmUi.Flow do
   # id, or else one of the same technology and namespace whose address
   # patterns overlap with its own.
   defp served_by(by_id, index) do
-    exposed =
-      index.exposed_by
-      |> Map.keys()
-      |> Enum.map(&by_id[&1])
-      |> Enum.filter(&contract(&1))
-
-    by_contract = Enum.group_by(exposed, &contract(&1)["id"])
-    by_space = Enum.group_by(exposed, &space/1)
+    exposed = exposed(by_id, index)
 
     index.requests
     |> Map.values()
@@ -122,8 +129,23 @@ defmodule SdmUi.Flow do
     |> Enum.uniq()
     |> Map.new(fn op_id ->
       op = by_id[op_id]
-      {op_id, serving(op, by_contract, by_space, index)}
+      {op_id, serving(op, exposed.by_contract, exposed.by_space, index)}
     end)
+  end
+
+  # The operations that code of the map exposes, by contract id and by
+  # technology and namespace.
+  defp exposed(by_id, index) do
+    exposed =
+      index.exposed_by
+      |> Map.keys()
+      |> Enum.map(&by_id[&1])
+      |> Enum.filter(&contract(&1))
+
+    %{
+      by_contract: Enum.group_by(exposed, &contract(&1)["id"]),
+      by_space: Enum.group_by(exposed, &space/1)
+    }
   end
 
   defp serving(op, by_contract, by_space, index) do
@@ -160,36 +182,161 @@ defmodule SdmUi.Flow do
 
   defp space(op), do: {contract(op)["technology"], contract(op)["namespace"]}
 
-  # The screens and areas that the code serving the interaction's
-  # requests renders.
-  defp targets(interaction, index, served) do
+  # How an interaction ends: `{state, outcome}` pairs with the state a
+  # human is on afterwards (`nil` if not known), and the outcomes with
+  # their feedback. From each method that serves its requests: by the
+  # method's `views` where it has them, else by the templates it renders
+  # (`unspecified`).
+  defp ends(interaction, index, served, exposed) do
     for offerer <- Map.get(index.offered_by, interaction.id, []),
-        op <- Map.get(index.requests, offerer, []),
-        method <- Map.get(served, op, []),
-        template <- Map.get(index.renders, method, []),
+        op_id <- Map.get(index.requests, offerer, []),
+        method <- Map.get(served, op_id, []),
+        pair <- method_ends(method, index.by_id[op_id], index, exposed),
+        uniq: true,
+        do: pair
+  end
+
+  defp method_ends(method, op, index, exposed) do
+    case views(index.by_id[method]) do
+      [] ->
+        for state <- rendered(method, index),
+            do: {state, Ui.outcome(unspecified(), heuristic: true)}
+
+      views ->
+        for view <- views,
+            outcome = view_outcome(view),
+            state <- view_states(view, op, index, exposed, @max_redirects) |> nils() do
+          {state, outcome}
+        end
+    end
+  end
+
+  defp nils([]), do: [nil]
+  defp nils(list), do: list
+
+  # The states that the templates a method renders show.
+  defp rendered(method, index) do
+    for template <- Map.get(index.renders, method, []),
         state <- Map.get(index.shown_by, template, []),
         uniq: true,
         do: state
   end
 
+  @doc """
+  The views that an analyzer of a framework records on a method, such as
+  `spring.views` (`spec/docs/data-model.md`, "Model attributes and
+  views"): the entries of the member `views` of each attribute that is a
+  map, by attribute name.
+  """
+  @spec views(Element.t() | nil) :: [map()]
+  def views(%Element{type: "method", attributes: attributes}) do
+    for {_name, %{"views" => views}} <- Enum.sort(attributes),
+        is_list(views),
+        %{"kind" => kind, "target" => target} = view <- views,
+        kind in ["view", "redirect", "forward"] and is_binary(target),
+        do: view
+  end
+
+  def views(_element), do: []
+
+  defp view_outcome(view) do
+    name =
+      if is_binary(view["outcome"]) and Regex.match?(~r/^[a-z][a-z0-9_]*$/, view["outcome"]),
+        do: view["outcome"],
+        else: unspecified()
+
+    feedback =
+      if name == "error" and validation?(view["condition"]),
+        do: [Ui.feedback("validation", side: "backend", heuristic: true)],
+        else: []
+
+    Ui.outcome(name, feedback: feedback, heuristic: true)
+  end
+
+  # A branch on the errors of a binding, or a rejected value: the human is
+  # told what failed validation.
+  defp validation?(condition) when is_binary(condition),
+    do: Regex.match?(~r/^(has\w*Errors\(|rejectValue\(|reject\()/, condition)
+
+  defp validation?(_condition), do: false
+
+  # The states a view leads to: the screens and areas showing the
+  # templates of its name; for a redirect or a forward, the states that
+  # the code serving `GET` of its path shows when it succeeds.
+  defp view_states(%{"kind" => "view", "target" => name}, _op, index, _exposed, _depth) do
+    for template <- Map.get(index.by_view, name, []),
+        state <- Map.get(index.shown_by, template, []),
+        uniq: true,
+        do: state
+  end
+
+  defp view_states(_view, _op, _index, _exposed, 0), do: []
+
+  defp view_states(%{"target" => "/" <> _ = path}, op, index, exposed, depth) do
+    namespace = contract(op)["namespace"]
+    address = SdmSpec.Contract.http_address("GET", path)
+
+    target = %Element{
+      id: "",
+      type: "operation",
+      key: "",
+      source: "",
+      name: address,
+      attributes: %{
+        "contract" => SdmSpec.Contract.attribute("call", "http", namespace, address)
+      }
+    }
+
+    for method <- serving(target, exposed.by_contract, exposed.by_space, index),
+        state <- next_states(method, target, index, exposed, depth - 1),
+        uniq: true,
+        do: state
+  end
+
+  defp view_states(_view, _op, _index, _exposed, _depth), do: []
+
+  # What a human sees after `GET` of a method succeeds.
+  defp next_states(method, op, index, exposed, depth) do
+    case views(index.by_id[method]) do
+      [] ->
+        rendered(method, index)
+
+      views ->
+        for view <- views,
+            view["outcome"] in [nil, "ok"],
+            state <- view_states(view, op, index, exposed, depth),
+            uniq: true,
+            do: state
+    end
+  end
+
   defp flow(_interaction, [], links, outcomes), do: {links, outcomes}
 
-  # Outcomes cannot change: an interaction that has outcomes gets
-  # `leads_to` links only if the unspecified outcome is one of them.
-  defp flow(interaction, targets, links, outcomes) do
-    name = unspecified()
-    new = Enum.map(targets, &Ui.leads_to(interaction, &1, [name], heuristic: true))
+  # Outcomes cannot change: an interaction that has outcomes keeps them,
+  # and gets `leads_to` links only for outcomes it has.
+  defp flow(interaction, ends, links, outcomes) do
+    {all, known} =
+      case interaction.attributes["outcomes"] do
+        nil ->
+          all = Ui.outcomes(Enum.map(ends, &elem(&1, 1)))
+          {all, MapSet.new(all, & &1["name"])}
 
-    case interaction.attributes["outcomes"] do
-      nil ->
-        {new ++ links,
-         Map.put(outcomes, interaction.id, Ui.outcomes([Ui.outcome(name, heuristic: true)]))}
+        existing ->
+          {nil, MapSet.new(existing, & &1["name"])}
+      end
 
-      existing ->
-        if Enum.any?(existing, &(&1["name"] == name)),
-          do: {new ++ links, outcomes},
-          else: {links, outcomes}
-    end
+    new =
+      ends
+      |> Enum.filter(fn {state, outcome} ->
+        state != nil and MapSet.member?(known, outcome["name"])
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)["name"])
+      |> Enum.sort()
+      |> Enum.map(fn {state, names} ->
+        Ui.leads_to(interaction, state, names, heuristic: true)
+      end)
+
+    {new ++ links, if(all, do: Map.put(outcomes, interaction.id, all), else: outcomes)}
   end
 
   # `unserved_request` for each request of an element that offers an

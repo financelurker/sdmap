@@ -12,10 +12,12 @@ defmodule SdmMermaid.Ui do
       `+ <area>`), also written as a `.mmd` file;
     * each screen and shared area of the group: its structure in source
       order, with the interaction each element offers (or the operation it
-      requests), and its diagnostics, marked ⚠;
+      requests) and the fields it shows, edits or shows the validation
+      errors of (`presents`), and its diagnostics, marked ⚠;
     * a table of the group's interactions: where they are offered, what
-      they request, which code serves that, and their outcomes with the
-      screens they lead to.
+      they request, which code serves that, the information they carry
+      (`carries`), and their outcomes with their feedback and the screens
+      they lead to.
 
   Interactions whose next state is not known have no transition; the text
   says how many there are. Every name is escaped (`SdmMermaid.Markdown`,
@@ -93,6 +95,7 @@ defmodule SdmMermaid.Ui do
       "\n\n",
       Enum.intersperse(facts, " · "),
       "\n",
+      information(member.presents),
       structure(member.structure),
       diagnostics(member.diagnostics)
     ]
@@ -111,6 +114,7 @@ defmodule SdmMermaid.Ui do
       if(node.repeated, do: " (repeated)", else: ""),
       targets(" → ", node.offers),
       targets(" → requests ", node.requests),
+      presented(node.presents),
       "\n",
       Enum.map(node.children, &node(&1, depth + 1))
     ]
@@ -129,6 +133,28 @@ defmodule SdmMermaid.Ui do
 
   defp targets(prefix, addresses),
     do: [prefix, Enum.map_join(addresses, ", ", &Markdown.escape/1)]
+
+  defp information([]), do: ""
+
+  defp information(presents),
+    do: ["\nInformation:\n\n", Enum.map(presents, &["- ", fields_of(&1), "\n"])]
+
+  defp presented(presents), do: Enum.map(presents, &[" · ", fields_of(&1)])
+
+  # What an element shows, edits and shows the errors of, of one class.
+  defp fields_of(p) do
+    fields =
+      for {verb, paths} <- [shows: p.shows, edits: p.edits, errors: p.errors], paths != [] do
+        [Atom.to_string(verb), " ", Enum.map_join(paths, ", ", &Markdown.escape/1)]
+      end
+
+    [
+      Markdown.escape(p.class),
+      ": ",
+      Enum.intersperse(fields, "; "),
+      if(p.heuristic, do: " (heuristic)", else: "")
+    ]
+  end
 
   defp diagnostics([]), do: ""
 
@@ -163,8 +189,8 @@ defmodule SdmMermaid.Ui do
   defp interactions(interactions) do
     [
       "\n### Interactions\n\n",
-      "| Interaction | Offered at | Requests | Served by | Outcomes |\n",
-      "|---|---|---|---|---|\n",
+      "| Interaction | Offered at | Requests | Served by | Carries | Outcomes |\n",
+      "|---|---|---|---|---|---|\n",
       Enum.map(interactions, &row/1)
     ]
   end
@@ -175,6 +201,7 @@ defmodule SdmMermaid.Ui do
       list(interaction.offered_at, &Markdown.escape/1),
       list(interaction.requests, &request/1),
       list(interaction.requests, &served_by/1),
+      list(interaction.carries, &carried/1),
       outcomes(interaction.outcomes)
     ]
 
@@ -198,6 +225,39 @@ defmodule SdmMermaid.Ui do
     end)
   end
 
+  defp carried(c) do
+    [
+      Markdown.escape(c.class),
+      if(c.name, do: [" as ", Markdown.escape(c.name)], else: ""),
+      fields(" in: ", c.input),
+      fields(" out: ", c.output),
+      if(c.heuristic, do: " (heuristic)", else: "")
+    ]
+  end
+
+  defp fields(_prefix, nil), do: ""
+  defp fields(prefix, []), do: [prefix, "the whole object"]
+  defp fields(prefix, paths), do: [prefix, Enum.map_join(paths, ", ", &Markdown.escape/1)]
+
+  defp feedback([]), do: ""
+
+  defp feedback(list) do
+    [
+      " (feedback: ",
+      Enum.map_join(list, ", ", fn f ->
+        [
+          f["kind"],
+          f["side"] && "from the " <> f["side"],
+          f["key"],
+          f["text"] && "“" <> f["text"] <> "”"
+        ]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.map_join(" ", &Markdown.escape/1)
+      end),
+      ")"
+    ]
+  end
+
   defp outcomes([]), do: "next state not known"
 
   defp outcomes(outcomes) do
@@ -206,6 +266,7 @@ defmodule SdmMermaid.Ui do
       [
         Markdown.escape(o.name),
         if(o.heuristic, do: " (heuristic)", else: ""),
+        feedback(o.feedback),
         case o.leads_to do
           [] ->
             ": next state not known"

@@ -68,7 +68,7 @@ defmodule SdmSpec.Rules.Ui do
           {path, "must lead from a screen, an area or a ui_element to a class or a data_type"}
         ]
 
-    ends ++ some_fields(attributes, ["edits", "shows"], path)
+    ends ++ some_fields(attributes, ["edits", "errors", "shows"], path)
   end
 
   defp link_error(%{"type" => "carries", "attributes" => attributes}, from, to, path) do

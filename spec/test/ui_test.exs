@@ -372,10 +372,10 @@ defmodule SdmSpec.UiTest do
       assert errors(add_link(:form, "presents", :owner, %{"edits" => ["firstName"]})) == []
 
       assert errors(add_link(:form, "presents", :owner, %{"shows" => [], "edits" => []})) ==
-               ["must name a field in edits or shows"]
+               ["must name a field in edits or errors or shows"]
 
       assert errors(add_link(:form, "presents", :owner, %{})) ==
-               ["must name a field in edits or shows"]
+               ["must name a field in edits or errors or shows"]
 
       assert errors(add_link(:controller, "presents", :owner, %{"shows" => ["lastName"]})) ==
                ["must lead from a screen, an area or a ui_element to a class or a data_type"]
@@ -384,6 +384,12 @@ defmodule SdmSpec.UiTest do
                ["must lead from a screen, an area or a ui_element to a class or a data_type"]
 
       assert errors(add_link(:form, "presents", :owner, %{"shows" => ["b", "a"]})) ==
+               ["must be sorted"]
+
+      # The fields whose validation errors an element shows.
+      assert errors(add_link(:form, "presents", :owner, %{"errors" => ["lastName"]})) == []
+
+      assert errors(add_link(:form, "presents", :owner, %{"errors" => ["b", "a"]})) ==
                ["must be sorted"]
 
       assert errors(add_link(:form, "presents", :owner, %{"shows" => ["a"], "value" => "x"}))

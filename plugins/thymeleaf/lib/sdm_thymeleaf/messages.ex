@@ -36,17 +36,20 @@ defmodule SdmThymeleaf.Messages do
 
   @doc """
   The readable text of a key: its text in the bundle, with whitespace
-  joined and at most #{@max} characters, or else the key.
+  joined and at most #{@max} characters, or `nil` if the bundle does not
+  have it. Then another dialect may know the text (such as
+  `thymeleaf_spring` from `spring.messages.basename`), or the base
+  analyzer takes the text of the markup.
 
       iex> SdmThymeleaf.Messages.label(%{"owner.lastName" => " Last\\n name "}, "owner.lastName")
       "Last name"
       iex> SdmThymeleaf.Messages.label(%{}, "owner.lastName")
-      "owner.lastName"
+      nil
   """
-  @spec label(%{String.t() => String.t()}, String.t()) :: String.t()
+  @spec label(%{String.t() => String.t()}, String.t()) :: String.t() | nil
   def label(bundle, key) do
     case bundle |> Map.get(key, "") |> String.split() |> Enum.join(" ") do
-      "" -> key
+      "" -> nil
       text -> String.slice(text, 0, @max)
     end
   end

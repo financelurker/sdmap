@@ -32,6 +32,7 @@ What it finds:
 | `interaction` (technology `web`), `offers` | each request a link or form sends to a path of the application, such as `GET /owners/find` |
 | `operation` (technology `http`), `requests` | the same request, linked to the operation the application exposes, or created; a URL of another host is only requested |
 | `embedded_code` | `<script>`, `<style>`, stylesheet links, `on…` and `style` attributes, `javascript:` URLs: positions only, never the code |
+| `presents`, `carries` | what dialects say about information: an element (or the screen or area around a node that is none) `presents` the fields of a class it shows, edits or shows the errors of; the interactions that a node (or what it holds) offers `carries` a class, such as a form's model object. Only to classes and data types in the map; links of the same ends are joined |
 | `diagnostics` | `malformed_markup` and `limit_exceeded` (parser codes as detail), `script_not_analyzed`, `style_not_analyzed`, `external_resource`, `unresolved_address`, `unknown_dialect_attribute`, `unresolved_fragment` |
 
 A form sends through each of its submit buttons (`formaction` and
@@ -52,7 +53,7 @@ Dialects such as Thymeleaf are hooks inside this analyzer
 dialect that applies gets its tree, an `SdmHtml.Document`, whose node
 references are the nodes' `id`s (their index in document order), and
 what earlier analyzers found. What they return (offers, addresses,
-field bindings, marks, diagnostics, enrichments) becomes part of the
+field bindings, marks, diagnostics, information, enrichments) becomes part of the
 document's elements. The configuration's `dialects` member passes them
 options. Dialects read other files of the artifact, such as a message
 bundle, only through the document's `read` function.
@@ -64,7 +65,10 @@ fragment document (one that only defines fragments, such as a layout) is
 no screen; its first fragment `represents` its file. An include of a
 fragment that the artifact does not define is `unresolved_fragment`. A
 node whose address a dialect reports as `unresolved_address` sends no
-request from its markup, because the dialect's expression decides it.
+request from its markup, because the dialect's expression decides it;
+where another dialect replaces that address (such as
+[`thymeleaf_spring`](../thymeleaf_spring/) with the URL of the page),
+the node sends to the replacing address and has no `unresolved_address`.
 
 ## Options
 

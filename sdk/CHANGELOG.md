@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Dialects can describe information: `SdmSdk.Dialect.Result` has the new
+  fields `presents` (`SdmSdk.Dialect.Presents`: a node shows, edits or
+  shows the errors of fields of a class) and `carries`
+  (`SdmSdk.Dialect.Carries`: the interactions of a node carry a class).
+  `SdmSdk.Ui.presents/3` and `SdmSdk.Ui.carries/3` build the links, and
+  `SdmSdk.Ui.join_information/1` joins those of the same ends.
 - `SdmSdk.Aspect.Index.lifecycle/2`: the callbacks that run where a
   `reads` or `writes` link with `lifecycle` accesses data, before and
   after the access; the access map takes `mapped_by` for it.

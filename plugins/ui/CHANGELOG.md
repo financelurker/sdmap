@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Outcomes from the views of the serving code (`spring.views`): each
+  view's `ok` or `error` leads to the screens that show the templates of
+  its view name; a redirect or a forward to the screens that the code
+  serving `GET` of its path shows on success (at most 3 redirects deep);
+  an error from a check of the binding (`hasErrors()`, `rejectValue(…)`)
+  has validation feedback from the backend. Code without views keeps the
+  outcome `unspecified`.
 - Analyzer `ui`: the flow of the interactions of user interfaces, for
   every technology alike. An interaction `leads_to` the screens and areas
   that represent the templates which the code serving its requests

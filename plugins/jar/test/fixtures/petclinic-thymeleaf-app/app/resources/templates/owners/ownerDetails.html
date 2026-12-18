@@ -7,6 +7,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 <head><title>Owner details</title></head>
 <body>
 <h2 th:text="#{ownerInformation}">Owner Information</h2>
+<table th:object="${owner}">
+  <tr><td th:text="*{firstName + ' ' + lastName}">George Franklin</td></tr>
+  <tr><td th:text="*{telephone}">6085551023</td></tr>
+</table>
+<ul>
+  <li th:each="pet : ${owner.pets}" th:text="${pet.name}">Leo</li>
+</ul>
 <a th:href="@{/owners/{id}/edit(id=${owner.id})}" th:text="#{editOwner}">Edit Owner</a>
 <a th:href="@{__${owner.id}__/pets/new}" th:text="#{addNewPet}">Add New Pet</a>
 <button type="button" onclick="window.print()">Print</button>

@@ -331,7 +331,7 @@ defmodule SdmSpec.Rules do
 
   defp pair_lists("reads"), do: [{"via", &pair_sort_key(&1, ["entity", "path"])}]
   defp pair_lists("carries"), do: [{"input", & &1}, {"output", & &1}]
-  defp pair_lists("presents"), do: [{"edits", & &1}, {"shows", & &1}]
+  defp pair_lists("presents"), do: [{"edits", & &1}, {"errors", & &1}, {"shows", & &1}]
 
   defp pair_lists(_type), do: []
 

@@ -39,7 +39,9 @@ defmodule SdmCli.Query do
   off, as two flat lists over the whole map, without a depth: the
   `upstream triggers`, the entries of the map from which it can be
   reached, and the `downstream effects`, every contract it reads, writes,
-  requests and sends to, directly or further on. `path` shows what lies
+  requests and sends to, directly or further on; for a class, a data
+  type or a table also the `information`: the interactions that carry
+  its data and the parts of the user interface that present it. `path` shows what lies
   between two elements, such as a trigger and an effect of `impact`: the
   effects on the way, the decisions that must hold, and the side exits.
   Both read the whole map, in any view; the view names the methods only.
