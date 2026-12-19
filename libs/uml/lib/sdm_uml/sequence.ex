@@ -79,7 +79,10 @@ defmodule SdmUml.Sequence do
   class inside the frame, before the call for `before` and `around`,
   after it otherwise, with its own calls like the call's. A call that a
   framework runs asynchronously (concern `async`) is an open arrow.
-  Frames hold no message of their own: a cut keeps them.
+  Frames hold no message of their own: a cut keeps them. A message to a
+  contract that leaves code is framed by what it passes there (rule 7):
+  what intercepts the clients it goes through (`clients`), outside what
+  intercepts the contract with `side: "out"`.
 
   A call of a method that reads or writes through the life of entity
   objects has, innermost, a frame of the callbacks that run there
@@ -117,10 +120,11 @@ defmodule SdmUml.Sequence do
             optional(:async) => boolean()
           }
           | %{
-              contract: SdmSdk.Element.t(),
-              async: boolean(),
-              synchronous: MapSet.t(String.t()),
-              calls: [call()]
+              required(:contract) => SdmSdk.Element.t(),
+              required(:async) => boolean(),
+              required(:synchronous) => MapSet.t(String.t()),
+              required(:calls) => [call()],
+              optional(:frames) => [frame()]
             }
           | %{
               required(:alternatives) => [call()],
@@ -144,13 +148,19 @@ defmodule SdmUml.Sequence do
 
   @typedoc """
   The cross-cutting behaviour of a map, as `aspects/2` gives it: the
-  `interceptors` and the callbacks round the accesses of each method
-  through the life of entity objects (`SdmUml.Aspects.callbacks/2`). The
-  interceptors alone stand for a map without callbacks.
+  `interceptors`, the callbacks round the accesses of each method
+  through the life of entity objects (`SdmUml.Aspects.callbacks/2`) and
+  `outgoing`, what a call that leaves code along a link passes
+  (`SdmSdk.Aspect.Index.outgoing/2`). The interceptors alone stand for a
+  map without callbacks or outgoing calls.
   """
   @type aspects ::
           interceptors()
-          | %{interceptors: interceptors(), callbacks: %{String.t() => [Aspects.callbacks()]}}
+          | %{
+              required(:interceptors) => interceptors(),
+              required(:callbacks) => %{String.t() => [Aspects.callbacks()]},
+              optional(:outgoing) => (SdmSdk.Link.t() -> [SdmSdk.Link.t()])
+            }
 
   @typedoc """
   The methods that calls may be dispatched to: a map from `{caller id,
@@ -165,7 +175,8 @@ defmodule SdmUml.Sequence do
   The contracts each method uses: a map from a method's id to the
   contracts it requests or publishes to, each with whether its messages
   are asynchronous, the methods that offer it, and the ids of those that
-  receive a message synchronously (all of them for a request).
+  receive a message synchronously (all of them for a request), and the
+  clients the calls go through (`clients` of the links, sorted).
   """
   @type crossings :: %{
           String.t() => [
@@ -173,7 +184,8 @@ defmodule SdmUml.Sequence do
               contract: SdmSdk.Element.t(),
               async: boolean(),
               handlers: [SdmSdk.Element.t()],
-              synchronous: MapSet.t(String.t())
+              synchronous: MapSet.t(String.t()),
+              clients: [String.t()]
             }
           ]
         }
@@ -423,11 +435,27 @@ defmodule SdmUml.Sequence do
           |> Enum.sort_by(&{&1.key, &1.id})
 
         listening = Map.get(synchronous, contract_id.(contract), MapSet.new())
-        use = crossing(contract, @uses[l.type], handlers, listening)
+
+        use =
+          contract
+          |> crossing(@uses[l.type], handlers, listening)
+          |> Map.put(:clients, Map.get(l.attributes, "clients", []))
+
         Map.update(acc, l.from, [use], &[use | &1])
     end
     |> Map.new(fn {from, uses} ->
-      {from, uses |> Enum.uniq() |> Enum.sort_by(&{&1.contract.name, &1.contract.id})}
+      {from, uses |> merge_clients() |> Enum.sort_by(&{&1.contract.name, &1.contract.id})}
+    end)
+  end
+
+  # Uses of one contract alike, but for their clients, are one, with all
+  # of their clients.
+  defp merge_clients(uses) do
+    uses
+    |> Enum.group_by(&Map.delete(&1, :clients))
+    |> Enum.map(fn {use, list} ->
+      clients = list |> Enum.flat_map(& &1.clients) |> Enum.uniq() |> Enum.sort()
+      Map.put(use, :clients, clients)
     end)
   end
 
@@ -470,10 +498,18 @@ defmodule SdmUml.Sequence do
     if Enum.any?(links, &(&1.type == "intercepts")) do
       by_id = Map.new(elements, &{&1.id, &1})
       index = Index.new(by_id, links)
+      intercepts_to = links |> Enum.filter(&(&1.type == "intercepts")) |> Enum.group_by(& &1.to)
+
+      access = %{
+        element: &Map.get(by_id, &1),
+        intercepts_to: &Map.get(intercepts_to, &1, []),
+        represented_by: &Map.get(index.represented_by, &1, [])
+      }
 
       %{
         interceptors: &Index.interceptors(index, &1),
-        callbacks: Aspects.callbacks(by_id, links)
+        callbacks: Aspects.callbacks(by_id, links),
+        outgoing: &Index.outgoing(access, &1)
       }
     end
   end
@@ -483,6 +519,23 @@ defmodule SdmUml.Sequence do
 
   defp callbacks_of(%{callbacks: callbacks}, id), do: Map.get(callbacks, id, [])
   defp callbacks_of(_interceptors, _id), do: []
+
+  # What a call to a contract passes as it leaves code: what intercepts
+  # its clients, then what intercepts the contract with `side: "out"`.
+  defp outgoing(%{outgoing: outgoing}, use),
+    do:
+      outgoing.(%SdmSdk.Link{
+        type: "requests",
+        from: "",
+        to: use.contract.id,
+        attributes:
+          case Map.get(use, :clients, []) do
+            [] -> %{}
+            clients -> %{"clients" => clients}
+          end
+      })
+
+  defp outgoing(_interceptors, _use), do: []
 
   @doc """
   The calls below a method, `depth` levels deep, with lambda bodies
@@ -529,13 +582,16 @@ defmodule SdmUml.Sequence do
           {acc, @max_messages + 1}
         else
           {handlers, count} = handle(use.handlers, depth, path, by_id, graph, count + 1)
+          {frames, count} = leaving(use, depth, path, by_id, graph, count)
 
-          crossed = %{
-            contract: use.contract,
-            async: use.async,
-            synchronous: use.synchronous,
-            calls: handlers
-          }
+          crossed =
+            %{
+              contract: use.contract,
+              async: use.async,
+              synchronous: use.synchronous,
+              calls: handlers
+            }
+            |> with_frames(frames)
 
           {[crossed | acc], count}
         end
@@ -543,6 +599,23 @@ defmodule SdmUml.Sequence do
 
     {own ++ Enum.reverse(crossed), count}
   end
+
+  # The frames round a call that leaves code (see `outgoing/2`).
+  defp leaving(_use, _depth, _path, _by_id, {_, _, _, _, nil}, count), do: {[], count}
+
+  defp leaving(use, depth, path, by_id, {_, _, _, _, aspects} = graph, count) do
+    # The clients' frames are outside those of the contract, whatever
+    # their stages.
+    {contract, clients} =
+      aspects |> outgoing(use) |> Enum.split_with(&Map.has_key?(&1.attributes, "side"))
+
+    {outer, count} = frames(clients, depth, path, by_id, graph, count)
+    {inner, count} = frames(contract, depth, path, by_id, graph, count)
+    {outer ++ inner, count}
+  end
+
+  defp with_frames(node, []), do: node
+  defp with_frames(node, frames), do: Map.put(node, :frames, frames)
 
   # The methods on the other side of a contract, each like a call.
   defp handle(handlers, depth, path, by_id, graph, count) do
@@ -899,7 +972,10 @@ defmodule SdmUml.Sequence do
         []
 
       %{contract: _} = use ->
-        called(use.calls)
+        frames = Map.get(use, :frames, [])
+
+        Enum.flat_map(frames, &called(&1.before)) ++
+          called(use.calls) ++ Enum.flat_map(Enum.reverse(frames), &called(&1.after))
 
       call ->
         frames = Map.get(call, :frames, [])
@@ -922,8 +998,8 @@ defmodule SdmUml.Sequence do
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
         line = "  #{ids[from]}#{arrow}#{ids[contract.id]}: #{label(contract.name)}"
-
-        [line | handled(use, contract, ids, by_id)]
+        inner = [line | handled(use, contract, ids, by_id)]
+        frame_lines(Map.get(use, :frames, []), ids[from], contract.id, ids, by_id, inner)
 
       call ->
         to = class_of(call.method, by_id)
@@ -1047,7 +1123,11 @@ defmodule SdmUml.Sequence do
         []
 
       %{contract: contract} = use ->
-        [contract.id | classes(use.calls, by_id)]
+        frames = Map.get(use, :frames, [])
+
+        Enum.flat_map(frames, &classes(&1.before, by_id)) ++
+          [contract.id | classes(use.calls, by_id)] ++
+          Enum.flat_map(Enum.reverse(frames), &classes(&1.after, by_id))
 
       call ->
         frames = Map.get(call, :frames, [])
