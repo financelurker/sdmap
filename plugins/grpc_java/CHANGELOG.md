@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Analyzer `grpc_fallback` (`SdmGrpcJava.Fallback`): runs after the
+  analyzers of the gRPC frameworks and links each stub call that none of
+  them links (a channel from a bean, a parameter or another class, a
+  target that is not a constant) to its gRPC method in the unknown
+  namespace, `heuristic: true`, with the `lines` of the calls.
+
 - `lines` on each of `grpc.requests` of a calling method and on its
   `requests` links: the source lines of its stub calls, so that outputs
   place the call among the method's steps.

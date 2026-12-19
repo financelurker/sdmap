@@ -15,6 +15,12 @@ defmodule SdmCore.Matches do
   smaller element id to the greater, carries `heuristic: true` and
   `basis` (`pattern` or `suffix`).
 
+  Of a technology whose addresses name the service
+  (`SdmSpec.Contract.open_namespace?/1`, such as `grpc`), a contract of
+  unknown namespace (`null`) is also joined with each contract of a known
+  namespace and the same address and family of concepts, with `basis`
+  `namespace`.
+
   The core knows no technology: which ones have patterns, and how they
   overlap, is the specification's reference code. Only contracts of the
   same technology and namespace and of compatible concepts are compared.
@@ -35,7 +41,46 @@ defmodule SdmCore.Matches do
     |> Enum.group_by(fn c -> {c.technology, c.namespace, c.family} end)
     |> Enum.sort()
     |> Enum.flat_map(fn {{technology, _, _}, group} -> group_links(technology, group) end)
+    |> Enum.concat(open_links(elements))
     |> Enum.sort_by(&Link.sort_key/1)
+  end
+
+  # A contract of unknown namespace and one of a known namespace, of a
+  # technology whose addresses name the service (`SdmSpec.Contract.open_namespace?/1`),
+  # with the same address and family of concepts.
+  defp open_links(elements) do
+    elements
+    |> Enum.flat_map(&open_candidate/1)
+    |> Enum.group_by(&{&1.technology, &1.family, &1.address})
+    |> Enum.sort()
+    |> Enum.flat_map(fn {_, group} ->
+      {unknown, known} = Enum.split_with(group, &is_nil(&1.namespace))
+
+      for a <- unknown, b <- known, a.contract_id != b.contract_id do
+        [from, to] = Enum.sort([a.id, b.id])
+        Link.new("matches", from, to, %{"heuristic" => true, "basis" => "namespace"})
+      end
+    end)
+  end
+
+  defp open_candidate(%Element{type: type, id: id, attributes: attributes}) do
+    with concept when concept != nil <- Contract.concept(type),
+         %{"technology" => technology, "id" => contract_id, "address" => address} = contract
+         when is_binary(address) <- Map.get(attributes, "contract"),
+         true <- Contract.open_namespace?(technology) do
+      [
+        %{
+          id: id,
+          family: family(concept),
+          technology: technology,
+          namespace: contract["namespace"],
+          contract_id: contract_id,
+          address: address
+        }
+      ]
+    else
+      _ -> []
+    end
   end
 
   # A contract with address patterns, as what is compared.

@@ -623,7 +623,7 @@
                 "required": ["basis", "heuristic"],
                 "additionalProperties": false,
                 "properties": {
-                  "basis": {"enum": ["pattern", "suffix"]},
+                  "basis": {"enum": ["namespace", "pattern", "suffix"]},
                   "heuristic": {"const": true}
                 }
               }

@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `matches` links with `basis: namespace` between a gRPC method of unknown
+  namespace and those of the same address in a known namespace.
+
 - `chain` passes, on a call that leaves code along a link with `clients`,
   the code that intercepts those clients (such as a gRPC channel's
   client interceptor) before that of the contract.

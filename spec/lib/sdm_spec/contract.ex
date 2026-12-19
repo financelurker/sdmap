@@ -162,6 +162,20 @@ defmodule SdmSpec.Contract do
   def namespace(ns) when is_binary(ns), do: ns
 
   @doc """
+  Whether a contract of `technology` with an unknown namespace (`nil`)
+  may meet contracts of any namespace with the same address, because the
+  address names the service fully: `grpc` (`package.Service/Method`), not
+  `http` (`GET /orders` exists in many services).
+
+      iex> SdmSpec.Contract.open_namespace?("grpc")
+      true
+      iex> SdmSpec.Contract.open_namespace?("http")
+      false
+  """
+  @spec open_namespace?(String.t()) :: boolean()
+  def open_namespace?(technology), do: technology == "grpc"
+
+  @doc """
   The canonical address of an HTTP operation (technology `http`): the
   method in upper case, a space, and the canonical path.
 

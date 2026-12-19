@@ -229,6 +229,52 @@ defmodule SdmCore.QueryTest do
     for l <- links, l.type == "matches", do: assert(l.from < l.to)
   end
 
+  test "a gRPC method of unknown namespace meets those of the same address in any namespace" do
+    op = fn tech, ns, address, source ->
+      Element.new("operation", source, SdmSpec.Contract.key(tech, ns, address),
+        name: address,
+        attributes: %{"contract" => SdmSpec.Contract.attribute("call", tech, ns, address)}
+      )
+    end
+
+    elements = [
+      op.("grpc", nil, "shop.v1.Pricing/GetQuote", "client"),
+      op.("grpc", "shop", "shop.v1.Pricing/GetQuote", "server"),
+      op.("grpc", "staging", "shop.v1.Pricing/GetQuote", "copy"),
+      op.("grpc", "shop", "shop.v1.Pricing/Other", "server"),
+      op.("http", nil, "GET /orders", "client"),
+      op.("http", "orders", "GET /orders", "server")
+    ]
+
+    key = Map.new(elements, &{&1.id, &1.key})
+    links = SdmCore.Matches.links(elements)
+
+    # Only gRPC, only the same address, and from the smaller id.
+    assert Enum.sort(for l <- links, do: {key[l.from], key[l.to], l.attributes}) ==
+             Enum.sort([
+               ordered(
+                 elements,
+                 "grpc - shop.v1.Pricing/GetQuote",
+                 "grpc shop shop.v1.Pricing/GetQuote",
+                 %{
+                   "heuristic" => true,
+                   "basis" => "namespace"
+                 }
+               ),
+               ordered(
+                 elements,
+                 "grpc - shop.v1.Pricing/GetQuote",
+                 "grpc staging shop.v1.Pricing/GetQuote",
+                 %{
+                   "heuristic" => true,
+                   "basis" => "namespace"
+                 }
+               )
+             ])
+
+    assert SdmCore.Matches.links(Enum.reverse(elements)) == links
+  end
+
   defp ordered(elements, a, b, attributes) do
     [x, y] = Enum.map([a, b], fn k -> Enum.find(elements, &(&1.key == k)) end)
     if x.id < y.id, do: {x.key, y.key, attributes}, else: {y.key, x.key, attributes}

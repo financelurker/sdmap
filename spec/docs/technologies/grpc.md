@@ -33,6 +33,13 @@ a target is read as follows (reference implementation:
   `inprocess:`, `self:`), a placeholder that cannot be resolved and an
   empty target have no namespace.
 
+Since the address names the service fully, a gRPC method of unknown
+namespace (`null`) meets the gRPC methods of the same address in any
+namespace, by a `matches` link with `basis: namespace` (see
+[matching contracts](../data-model.md)): a request whose channel target
+the code does not tell may reach any service of the map that serves the
+method, and a server that does not name itself may serve any client.
+
 **Address:** the full method name as the `.proto` file defines it: the
 proto package, a dot, the service name, `/` and the method name, such as
 `helloworld.Greeter/SayHello` (`SdmSpec.Contract.grpc_address/2`). Case is

@@ -231,6 +231,22 @@ defmodule SdmCliClientsTest do
     refute out =~ ~r/Note over p1: .*(getQuote|reserve)/
   end
 
+  test "a stub call whose channel no analyzer resolves may still reach its handler", %{
+    tmp_dir: dir
+  } do
+    config = build(dir, "shop")
+    refund = "org.sdm.shop.client.RefundService#refund(Ljava/lang/String;Ljava/lang/String;)J"
+
+    assert [{21, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", target}] =
+             activities(dir)[refund]
+
+    assert is_integer(target)
+
+    assert {0, out, _} = run(["query", "chain", refund, "--depth", "2", "--config", config])
+    assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Pricing\/GetQuote\t.*\talways\t/m
+    assert out =~ ~r/^  exposes\tcomponent\tgrpc org\.sdm\.shop\.server\.PricingEndpoint\t/m
+  end
+
   test "a Feign call is a call of its client, also one level deep, and always requests", %{
     tmp_dir: dir
   } do

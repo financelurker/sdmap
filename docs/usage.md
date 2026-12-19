@@ -78,7 +78,10 @@ Analyzers start on their own when they apply: `jar` for a JAR source, then
 `html` if it has HTML documents or templates, `ui` after it if there are interactions (where they lead),
 `java_io` if its code reads or writes files through `java.io` or `java.nio.file` or reads resources in the classpath,
 `grpc_java` if it uses grpc-java, `grpc_spring` if it uses grpc-spring
-(`net.devh`), `lognet_grpc` if it uses LogNet's starter, and so on. The map lists every analyzer
+(`net.devh`), `lognet_grpc` if it uses LogNet's starter, `grpc_fallback`
+after them if code calls gRPC stubs whose channel none of them resolves
+(it links those calls to the gRPC method in an unknown namespace, which may
+reach any service of the map that serves it), and so on. The map lists every analyzer
 with its version and whether it ran. To keep one from running, or to give it
 options, add it to `analyzers`:
 
