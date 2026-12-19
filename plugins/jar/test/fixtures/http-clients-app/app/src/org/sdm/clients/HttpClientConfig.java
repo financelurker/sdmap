@@ -3,10 +3,12 @@
 
 package org.sdm.clients;
 
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -29,6 +31,15 @@ public class HttpClientConfig {
         RestTemplate template = new RestTemplate();
         template.setInterceptors(List.of(tracing));
         template.getInterceptors().add(new AuthInterceptor());
+        return template;
+    }
+
+    @Bean
+    public RestTemplate journalClient() {
+        List<ClientHttpRequestInterceptor> interceptors = new ArrayList<>();
+        interceptors.add(new AuthInterceptor());
+        RestTemplate template = new RestTemplate();
+        template.setInterceptors(interceptors);
         return template;
     }
 

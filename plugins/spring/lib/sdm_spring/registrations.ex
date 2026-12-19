@@ -177,8 +177,13 @@ defmodule SdmSpring.Registrations do
 
   defp interceptor_class(_argument, _context), do: nil
 
-  defp concrete(class, %{interfaces: interfaces}),
-    do: if(class in interfaces, do: nil, else: class)
+  # Neither an interface of what is registered nor a class of the Java
+  # platform (such as the ArrayList a list of interceptors is built in).
+  defp concrete(class, %{interfaces: interfaces}) do
+    if class in interfaces or (is_binary(class) and String.starts_with?(class, "java.")),
+      do: nil,
+      else: class
+  end
 
   defp type_of("L" <> rest), do: rest |> String.trim_trailing(";") |> String.replace("/", ".")
   defp type_of(_descriptor), do: nil
