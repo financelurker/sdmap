@@ -17,7 +17,10 @@ defmodule SdmSpring.Analyzer do
 
     * `operation` (technology `http`) for each HTTP method and path that
       a controller or a JAX-RS resource declares (see `SdmSpring.Web` and
-      `SdmSpring.JaxRs`), with `exposes` links from the handler methods
+      `SdmSpring.JaxRs`), with `exposes` links from the handler methods,
+      and that Spring Data REST serves for an exported repository (see
+      `SdmSpring.DataRest`), with `exposes` links from the repository or
+      its query method
     * `config_property` for each key defined in `application.properties`
       or `application-<profile>.properties`, or their YAML forms (`.yml`,
       `.yaml`, read by `SdmSpringConfig.Yaml`), also under `config/`, or read
@@ -166,6 +169,7 @@ defmodule SdmSpring.Analyzer do
     Clients,
     CodeValues,
     Data,
+    DataRest,
     Environment,
     Events,
     FileTriggers,
@@ -834,10 +838,11 @@ defmodule SdmSpring.Analyzer do
   # `exposes` links are heuristic; for each deployment. Each with what
   # `SdmSpring.WebAspects` needs to know of how it is served.
   defp endpoints(java, classes, routes, deployments) do
-    Enum.flat_map(deployments, &deployed_endpoints(java, classes, routes, &1))
+    rest? = DataRest.applies?(java, classes, spring_libraries(java))
+    Enum.flat_map(deployments, &deployed_endpoints(java, classes, routes, &1, rest?))
   end
 
-  defp deployed_endpoints(java, classes, routes, deployment) do
+  defp deployed_endpoints(java, classes, routes, deployment, rest?) do
     java = %{java | prefix: Web.join(java.prefix, deployment.servlet_path)}
     dispatcher = java.prefix
 
@@ -845,6 +850,10 @@ defmodule SdmSpring.Analyzer do
       for ep <- Web.endpoints(java, classes), into: %{} do
         {{ep.http_method, ep.path}, {ep, Enum.map(ep.handlers, &{&1, %{}})}}
       end
+
+    # Spring Data REST's endpoints, served by Spring MVC.
+    rest = if rest?, do: DataRest.endpoints(java, classes, deployment.rest_path), else: []
+    mapped = Enum.reduce(rest, mapped, &add_rest_endpoint(&1, &2, java.prefix))
 
     routed =
       for {http, path, handler} <- routes,
@@ -863,7 +872,7 @@ defmodule SdmSpring.Analyzer do
     |> Enum.map(fn {_, {ep, handlers}} ->
       path = ep.path
       ep = %{ep | path: Web.join(deployment.context_path, ep.path)}
-      {element, links} = endpoint(java, ep, handlers, deployment)
+      {element, links} = endpoint(java, ep, handlers, served_by(deployment, ep))
       methods = Enum.map(handlers, &elem(&1, 0))
 
       info = %{
@@ -875,6 +884,22 @@ defmodule SdmSpring.Analyzer do
       }
 
       {element, links, info}
+    end)
+  end
+
+  # The deployment of an endpoint, with where Spring Data REST's base path
+  # came from for its endpoints.
+  defp served_by(deployment, %{rest: true}),
+    do: %{deployment | resolved_from: deployment.resolved_from ++ deployment.rest_from}
+
+  defp served_by(deployment, _ep), do: deployment
+
+  defp add_rest_endpoint({http, path, handler}, acc, prefix) do
+    path = Web.join(prefix, path)
+    ep = %{http_method: http, path: path, produces: [], consumes: [], rest: true}
+
+    Map.update(acc, {http, path}, {ep, [{handler, %{}}]}, fn {ep, hs} ->
+      {ep, hs ++ [{handler, %{}}]}
     end)
   end
 
@@ -901,17 +926,20 @@ defmodule SdmSpring.Analyzer do
         profile_value(values, profile, "${server.servlet.context-path:}")
 
       {servlet, servlet_sources} = profile_value(values, profile, "${spring.mvc.servlet.path:}")
+      {rest, rest_sources} = profile_value(values, profile, "${spring.data.rest.base-path:}")
 
       %{
         namespace: Contract.namespace(namespace),
         context_path: context || "",
         servlet_path: servlet || "",
+        rest_path: rest || "",
         resolved_from:
           resolved_from("namespace", ns_sources) ++
-            resolved_from("address", context_sources ++ servlet_sources)
+            resolved_from("address", context_sources ++ servlet_sources),
+        rest_from: resolved_from("address", rest_sources)
       }
     end
-    |> Enum.uniq_by(&{&1.namespace, &1.context_path, &1.servlet_path})
+    |> Enum.uniq_by(&{&1.namespace, &1.context_path, &1.servlet_path, &1.rest_path})
   end
 
   defp profile_value(values, profile, text) do
