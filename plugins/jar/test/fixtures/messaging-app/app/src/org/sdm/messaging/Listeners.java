@@ -3,6 +3,7 @@
 
 package org.sdm.messaging;
 
+import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 
@@ -14,4 +15,7 @@ public class Listeners {
     /** On Boot's factory, which applies the RecordInterceptor bean. */
     @KafkaListener(topics = "orders")
     public void onOrder(String order) {}
+
+    @RabbitListener(queues = "shipments")
+    public void onShipment(String shipment) {}
 }

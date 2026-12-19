@@ -166,7 +166,7 @@ defmodule SdmSpring.AnalyzerTest do
   # factory auditFactory (AuditRecordInterceptor). Boot's
   # kafkaListenerContainerFactory applies the GlobalRecordInterceptor
   # bean.
-  test "Kafka sends name their template; templates and listener factories run their interceptors" do
+  test "Kafka sends name their template; templates and Kafka and RabbitMQ listener factories run their interceptors" do
     input = messaging_app()
     c = analyze(input)
     n = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
@@ -195,6 +195,8 @@ defmodule SdmSpring.AnalyzerTest do
               "registration"},
              {"Listeners#onOrder(Ljava/lang/String;)V", 0, "GlobalRecordInterceptor", "before",
               "global"},
+             {"Listeners#onShipment(Ljava/lang/String;)V", 0, "DecompressingPostProcessor",
+              "before", "registration"},
              {"spring kafka template auditTemplate", 0, "SigningProducerInterceptor", "before",
               "registration"},
              {"spring kafka template auditTemplate", 1, "TracingProducerInterceptor", "before",
