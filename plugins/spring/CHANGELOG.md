@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Served `http` operations record their path variables with the types
+  of the handlers' `@PathVariable` parameters (`http.variables`).
 - `EntityManager` named queries are also found among the named queries
   of the artifact (`jpa.named_queries`), as the `jpa` analyzer gives them
   for `orm.xml` queries outside the entities.

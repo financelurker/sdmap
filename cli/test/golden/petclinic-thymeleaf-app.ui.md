@@ -6,7 +6,7 @@
 stateDiagram-v2
   state "«screen»<br/>Welcome<br/>+ layout" as s0
   state "«area»<br/>layout<br/>#9888; 1<br/>in templates/fragments" as s1
-  state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s2
+  state "«screen»<br/>Find owners<br/>+ layout<br/>#9888; 1<br/>in templates/owners" as s2
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s3
   s1 --> s0 : Home #183; ok
   s1 --> s2 : Find owners #183; ok
@@ -30,7 +30,7 @@ No interactions are offered here.
 ```mermaid
 stateDiagram-v2
   state "«area»<br/>layout<br/>#9888; 1" as s0
-  state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s1
+  state "«screen»<br/>Find owners<br/>+ layout<br/>#9888; 1<br/>in templates/owners" as s1
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s2
   state "«screen»<br/>Welcome<br/>+ layout<br/>in templates" as s3
   s0 --> s1 : Find owners #183; ok
@@ -70,7 +70,7 @@ Diagnostics:
 ```mermaid
 stateDiagram-v2
   state "«screen»<br/>Edit owner<br/>+ layout" as s0
-  state "«screen»<br/>Find owners<br/>+ layout" as s1
+  state "«screen»<br/>Find owners<br/>+ layout<br/>#9888; 1" as s1
   state "«screen»<br/>Owner details<br/>+ layout<br/>#9888; 1" as s2
   state "«screen»<br/>Owners<br/>+ layout<br/>#9888; 1" as s3
   state "«area»<br/>layout<br/>#9888; 1<br/>in templates/fragments" as s4
@@ -80,7 +80,6 @@ stateDiagram-v2
   s0 --> s2 : Cancel #183; ok
   s0 --> s2 : Update Owner #183; ok
   s1 --> s1 : Find Owner #183; error
-  s1 --> s2 : Add Owner #183; ok
   s1 --> s2 : Find Owner #183; ok
   s1 --> s3 : Find Owner #183; ok
   s2 --> s0 : Edit Owner #183; ok
@@ -93,7 +92,7 @@ stateDiagram-v2
   s4 --> s6 : Home #183; ok
 ```
 
-Screens and areas are states, the interactions offered on them transitions; 1 interaction has no known next state and no transition.
+Screens and areas are states, the interactions offered on them transitions; 2 interactions have no known next state and no transition.
 
 ### Screen Edit owner
 
@@ -108,9 +107,9 @@ Structure:
   - button Update Owner → POST /owners/\{\}/edit
 - link cancel → GET /owners/\{\}
 
-### Screen Find owners
+### Screen Find owners ⚠
 
-templates/owners/findOwners.html · page · includes layout
+templates/owners/findOwners.html · page · includes layout · ⚠ 1 diagnostic
 
 Structure:
 
@@ -118,6 +117,10 @@ Structure:
   - field lastName · Owner: edits lastName (heuristic)
   - button findOwner “Find Owner” → GET /owners
 - link addOwner “Add Owner” → GET /owners/new
+
+Diagnostics:
+
+- ⚠ unserved\_request: GET /owners/new at BOOT-INF/classes/templates/owners/findOwners.html:16:1 (ui)
 
 ### Screen Owner details ⚠
 
@@ -155,7 +158,7 @@ Diagnostics:
 | Interaction | Offered at | Requests | Served by | Carries | Outcomes |
 |---|---|---|---|---|---|
 | GET /owners | Find owners › button “Find Owner”; Owners › link Next | http GET /owners | OwnerController.processFindForm\(Owner, BindingResult, Model\) | Owner as owner in: lastName (heuristic) | error (heuristic) (feedback: validation from the backend) → Find owners (heuristic); ok (heuristic) → Owner details (heuristic), Owners (heuristic) |
-| GET /owners/new | Find owners › link “Add Owner” | http GET /owners/new | OwnerController.showOwner\(int\) (heuristic) | — | ok (heuristic) → Owner details (heuristic) |
+| GET /owners/new | Find owners › link “Add Owner” | http GET /owners/new | not served by code of the map | — | next state not known |
 | GET /owners/\{\} | Edit owner › link cancel; Owners › link George Franklin | http GET /owners/\{\} | OwnerController.showOwner\(int\) | — | ok (heuristic) → Owner details (heuristic) |
 | GET /owners/\{\}/edit | Owner details › link “Edit Owner” | http GET /owners/\{\}/edit | OwnerController.initUpdateOwnerForm\(\) | — | ok (heuristic) → Edit owner (heuristic) |
 | GET /owners/\{\}/pets/new | Owner details › link “Add New Pet” | http GET /owners/\{\}/pets/new | not served by code of the map | — | next state not known |
@@ -169,7 +172,7 @@ Diagnostics:
 stateDiagram-v2
   state "«screen»<br/>Veterinarians<br/>+ layout" as s0
   state "«area»<br/>layout<br/>#9888; 1<br/>in templates/fragments" as s1
-  state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s2
+  state "«screen»<br/>Find owners<br/>+ layout<br/>#9888; 1<br/>in templates/owners" as s2
   state "«screen»<br/>Welcome<br/>+ layout<br/>in templates" as s3
   s1 --> s0 : Veterinarians #183; ok
   s1 --> s2 : Find owners #183; ok

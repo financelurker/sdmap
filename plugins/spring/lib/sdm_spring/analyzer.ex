@@ -162,6 +162,11 @@ defmodule SdmSpring.Analyzer do
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
 
+  @path_variable "org.springframework.web.bind.annotation.PathVariable"
+  @integers ~w(byte short int long java.lang.Byte java.lang.Short java.lang.Integer
+               java.lang.Long java.math.BigInteger)
+  @numbers ~w(float double java.lang.Float java.lang.Double java.math.BigDecimal)
+
   alias SdmSpring.{
     Aop,
     Aspects,
@@ -986,6 +991,50 @@ defmodule SdmSpring.Analyzer do
   defp sorted_resolved_from(list),
     do: list |> Enum.uniq() |> Enum.sort_by(&{&1["part"], &1["key"], &1["file"], &1["profile"]})
 
+  # The path variables of an endpoint in the order of the `{}` of its
+  # address, typed by the `@PathVariable` parameters of its handlers
+  # (`text` where they differ or none says); `nil` where the names do
+  # not line up with the address.
+  defp path_variables(path, address, handlers) do
+    names =
+      for [_, name] <- Regex.scan(~r/(?<!\$)\{([A-Za-z_][A-Za-z0-9_]*)(?::[^}]*)?\}/, path),
+          do: name
+
+    if names != [] and length(names) == length(String.split(address, "{}")) - 1,
+      do: Enum.map(names, &%{"name" => &1, "type" => handlers_type(handlers, &1)})
+  end
+
+  defp handlers_type(handlers, name) do
+    case handlers |> Enum.map(fn {h, _} -> variable_type(h, name) end) |> Enum.uniq() do
+      [type] -> type
+      _ -> "text"
+    end
+  end
+
+  defp variable_type(method, name) do
+    a = method.attributes
+    annotations = a["parameter_annotations"] || []
+    names = a["parameter_names"] || []
+
+    (a["parameters"] || [])
+    |> Enum.with_index()
+    |> Enum.find_value("text", fn {type, i} ->
+      with %{"values" => values} <-
+             Enum.find(Enum.at(annotations, i) || [], &(&1["type"] == @path_variable)),
+           ^name <- values["value"] || values["name"] || Enum.at(names, i) do
+        java_type(type)
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  defp java_type(type) when type in @integers, do: "integer"
+  defp java_type(type) when type in @numbers, do: "number"
+  defp java_type(type) when type in ["boolean", "java.lang.Boolean"], do: "boolean"
+  defp java_type("java.util.UUID"), do: "uuid"
+  defp java_type(_type), do: "text"
+
   defp endpoint(java, ep, handlers, %{namespace: namespace} = deployment) do
     address = Contract.http_address(ep.http_method, ep.path)
 
@@ -1003,7 +1052,8 @@ defmodule SdmSpring.Analyzer do
                 "method" => ep.http_method,
                 "path" => ep.path,
                 "produces" => ep.produces,
-                "consumes" => ep.consumes
+                "consumes" => ep.consumes,
+                "variables" => path_variables(ep.path, address, handlers)
               })
           })
       )

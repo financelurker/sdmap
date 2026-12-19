@@ -9,7 +9,8 @@ defmodule SdmUi.Flow do
   From each `interaction` it follows the elements that `offers` it, their
   `requests` links to operations, the code that `exposes` those
   operations (the same contract id, or the same technology and namespace
-  with overlapping address patterns, by `SdmSpec.Pattern`), the templates
+  with overlapping address patterns whose path variables fit, by
+  `SdmSpec.Pattern`), the templates
   that code `renders`, and the screens and areas that `represents` those
   templates. Nothing here depends on the order of the input.
   """
@@ -167,13 +168,15 @@ defmodule SdmUi.Flow do
   end
 
   # The operations among `others` whose address patterns overlap with
-  # those of `op`, by the rules of its technology.
+  # those of `op`, by the rules of its technology, and whose path
+  # variables take its constant segments.
   defp overlapping(op, others) do
     paths = Pattern.contract_paths(op.attributes)
     technology = contract(op)["technology"]
 
     Enum.filter(others, fn other ->
-      Pattern.best_overlap(technology, paths, Pattern.contract_paths(other.attributes)) != nil
+      Pattern.best_overlap(technology, paths, Pattern.contract_paths(other.attributes)) != nil and
+        Pattern.variables_fit?(op.attributes, other.attributes)
     end)
   end
 

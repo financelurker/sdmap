@@ -97,6 +97,39 @@ defmodule SdmSpec.PatternTest do
     end
   end
 
+  describe "variables_fit?/2" do
+    defp http(address, variables \\ nil) do
+      attributes = %{"contract" => %{"technology" => "http", "address" => address}}
+      if variables, do: Map.put(attributes, "http", %{"variables" => variables}), else: attributes
+    end
+
+    defp vars(types), do: Enum.map(types, &%{"name" => "v", "type" => &1})
+
+    test "constant segments must fit the typed variable at their place" do
+      typed = http("GET /owners/{}/pets/{}", vars(["integer", "uuid"]))
+      uuid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+
+      assert Pattern.variables_fit?(http("GET /owners/7/pets/" <> uuid), typed)
+      refute Pattern.variables_fit?(http("GET /owners/7/pets/new"), typed)
+      refute Pattern.variables_fit?(typed, http("GET /owners/x/pets/" <> uuid))
+      assert Pattern.variables_fit?(http("GET /owners/{}/pets/{}"), typed)
+
+      assert Pattern.variables_fit?(http("GET /a/1.5"), http("GET /a/{}", vars(["number"])))
+      assert Pattern.variables_fit?(http("GET /a/On"), http("GET /a/{}", vars(["boolean"])))
+      refute Pattern.variables_fit?(http("GET /a/maybe"), http("GET /a/{}", vars(["boolean"])))
+    end
+
+    test "what cannot be told fits" do
+      int = vars(["integer"])
+      assert Pattern.variables_fit?(http("GET /a/new"), http("GET /a/{}", vars(["text"])))
+      assert Pattern.variables_fit?(http("GET /a/new"), http("GET /a/{}"))
+      assert Pattern.variables_fit?(http("GET /a/new.html"), http("GET /a/{}.html", int))
+      assert Pattern.variables_fit?(http("GET /a/new/b"), http("GET /a/{}", int))
+      assert Pattern.variables_fit?(http("GET /a/**"), http("GET /a/{}", int))
+      assert Pattern.variables_fit?(http("GET /a/new"), %{})
+    end
+  end
+
   test "best_overlap/3 prefers pattern over suffix, and gives nil without any" do
     assert Pattern.best_overlap("file", ["/a/orders/{}.csv"], ["/b/orders/{}.csv"]) == :suffix
     assert Pattern.best_overlap("file", [], ["/b/orders/{}.csv"]) == nil

@@ -285,6 +285,23 @@ defmodule SdmUi.AnalyzerTest do
       assert diagnostics(elements, c) == []
     end
 
+    test "a pattern serves no constant segment that its typed variable does not take", ctx do
+      pattern = %{
+        operation("shop", "GET /{}")
+        | attributes:
+            Map.put(operation("shop", "GET /{}").attributes, "http", %{
+              "variables" => [%{"name" => "id", "type" => "integer"}]
+            })
+      }
+
+      elements = ctx.elements ++ [pattern]
+      links = ctx.links ++ [Link.new("exposes", method("home()").id, pattern.id)]
+      c = analyze(elements, links)
+
+      refute Enum.any?(flow(elements, c), &match?({"web shop GET /gone", _, _}, &1))
+      assert Enum.any?(diagnostics(elements, c), &(inspect(&1) =~ "GET /gone"))
+    end
+
     test "does not apply without interactions", ctx do
       refute Analyzer.applies?(input(Enum.reject(ctx.elements, &(&1.type == "interaction")), []))
       assert Analyzer.applies?(input(ctx.elements, []))
