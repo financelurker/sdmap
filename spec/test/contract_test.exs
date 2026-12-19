@@ -596,6 +596,54 @@ defmodule SdmSpec.ContractTest do
       assert SdmSpec.validate(:map, map) == :ok
     end
 
+    test "by basis namespace a gRPC method of unknown namespace meets one of a known namespace" do
+      map = example()
+      artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
+
+      op = fn ns, address ->
+        key = SdmSpec.Contract.key("grpc", ns, address)
+
+        %{
+          "id" => SdmSpec.Id.element_id("operation", artifact["source"], key),
+          "type" => "operation",
+          "key" => key,
+          "name" => address,
+          "source" => artifact["source"],
+          "parent" => artifact["id"],
+          "layers" => ["grpc"],
+          "attributes" => %{"contract" => SdmSpec.Contract.attribute("call", "grpc", ns, address)}
+        }
+      end
+
+      unknown = op.(nil, "shop.v1.Pricing/GetQuote")
+
+      check = fn other ->
+        [from, to] = Enum.sort([unknown["id"], other["id"]])
+
+        link = %{
+          "type" => "matches",
+          "from" => from,
+          "to" => to,
+          "attributes" => %{"basis" => "namespace", "heuristic" => true}
+        }
+
+        SdmSpec.validate(:map, %{
+          map
+          | "elements" => Enum.sort_by(map["elements"] ++ [unknown, other], & &1["id"]),
+            "links" => Enum.sort_by(map["links"] ++ [link], &{&1["from"], &1["type"], &1["to"]})
+        })
+      end
+
+      assert check.(op.("shop", "shop.v1.Pricing/GetQuote")) == :ok
+      assert {:error, [_ | _]} = check.(op.("shop", "shop.v1.Pricing/Other"))
+
+      # Not between files, whose technology does not allow it.
+      namespace = %{"basis" => "namespace", "heuristic" => true}
+
+      assert {:error, [_ | _]} =
+               SdmSpec.validate(:map, with_files(map, [{:written, :read, namespace}]))
+    end
+
     test "a matches link names its basis and is heuristic" do
       for attributes <- [
             %{"heuristic" => true},

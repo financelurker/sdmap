@@ -50,7 +50,9 @@ defmodule SdmSpec.Rules do
     * A `matches` link leads from a contract to a contract with a greater
       id, of the same technology and namespace, and of the same concept or
       one `data` and one `trigger`; the two do not have the same contract
-      id.
+      id. With `basis: namespace`, one has an unknown namespace and the
+      other a known one, both have the same address, and their technology
+      allows it (`SdmSpec.Contract.open_namespace?/1`).
     * An `intercepts` link leads from a `method` or `component` to a
       `method`, `artifact`, `library`, `package`, `class` or `component`,
       or to a contract other than a `config_source`; it has a `side` if
@@ -404,8 +406,8 @@ defmodule SdmSpec.Rules do
       link["from"] >= link["to"] ->
         ["must lead from the contract with the smaller id"]
 
-      from["technology"] != to["technology"] or from["namespace"] != to["namespace"] ->
-        ["must join contracts of the same technology and namespace"]
+      namespace_error(link, from, to) != [] ->
+        namespace_error(link, from, to)
 
       from["concept"] != to["concept"] and
           Enum.sort([from["concept"], to["concept"]]) != ["data", "trigger"] ->
@@ -413,6 +415,38 @@ defmodule SdmSpec.Rules do
 
       from["id"] == to["id"] ->
         ["must not join contracts with the same contract id"]
+
+      true ->
+        []
+    end
+  end
+
+  defp namespace_error(_link, %{"technology" => a}, %{"technology" => b}) when a != b,
+    do: ["must join contracts of the same technology and namespace"]
+
+  defp namespace_error(%{"attributes" => %{"basis" => "namespace"}}, from, to),
+    do: namespace_basis_error(from, to)
+
+  defp namespace_error(_link, from, to) do
+    if from["namespace"] == to["namespace"],
+      do: [],
+      else: ["must join contracts of the same technology and namespace"]
+  end
+
+  # By `basis: namespace`: a contract of unknown namespace and one of a
+  # known namespace with the same address, of a technology that allows it.
+  defp namespace_basis_error(from, to) do
+    cond do
+      not SdmSpec.Contract.open_namespace?(from["technology"]) ->
+        ["joins contracts of different namespaces only if their technology allows it"]
+
+      Enum.count([from["namespace"], to["namespace"]], &is_nil/1) != 1 ->
+        [
+          "by basis namespace must join a contract of unknown namespace and one of a known namespace"
+        ]
+
+      from["address"] != to["address"] ->
+        ["by basis namespace must join contracts with the same address"]
 
       true ->
         []

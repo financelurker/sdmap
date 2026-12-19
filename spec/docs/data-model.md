@@ -644,7 +644,7 @@ follow the code otherwise leave it out.
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `class` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); structural, not a realization |
 | `presents` | `screen`, `area` or `ui_element` → `class` or `data_type` whose fields it shows or edits, with the attributes `shows`, `edits` and `errors` (see [Information](#information)); structural, not a realization |
-| `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern` or `suffix`) |
+| `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern`, `suffix` or `namespace`) |
 | `intercepts` | the code that runs (a `method`, or else the interceptor's `component`) → the place where it runs: a `method`; an `artifact`, `library`, `package`, `class` or `component` for all the methods within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; see [Cross-cutting behaviour](#cross-cutting-behaviour) |
 
 There is at most one link of a type between two elements.
@@ -922,6 +922,16 @@ technology, are joined by a `matches` link:
 - it carries `basis`: `pattern` if the whole patterns overlap, or
   `suffix` if only their ends do, as the technology defines it (for
   files, which systems mount under different paths).
+
+A technology whose addresses name the service fully MAY say that a
+contract of unknown namespace (`null`) meets contracts of any namespace:
+then two contracts with different contract ids, of that technology, one
+with namespace `null` and one with a namespace, of the same concept or one
+`data` and one `trigger`, and with the same address are joined by a
+`matches` link too, by the same rules, with `basis: namespace`. A
+requesting side that cannot tell which service it reaches may reach any
+service that offers the address. [`grpc`](technologies/grpc.md) says so
+(reference implementation: `SdmSpec.Contract.open_namespace?/1`).
 
 How likely two such contracts are to meet at run time is an estimate: an
 [inference](#inferences) of the kind `match`, not a fact of the link.

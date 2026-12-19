@@ -11,6 +11,9 @@ defmodule SdmGrpcJava do
       service bases to gRPC methods (technology `grpc`); it marks the
       artifact's implementations and calls of these methods, and links
       the services and clients that plain grpc-java code sets up itself.
+    * `SdmGrpcJava.Fallback` (type `grpc_fallback`) runs after the
+      analyzers of the frameworks and links each stub call that none of
+      them links to its gRPC method in the unknown namespace.
 
   Frameworks that register services or inject stubs (Spring gRPC,
   grpc-spring) build on what this analyzer records. Nothing is executed;
@@ -19,5 +22,5 @@ defmodule SdmGrpcJava do
 
   @doc "The plugin modules of this package."
   @spec plugins() :: [module()]
-  def plugins, do: [SdmGrpcJava.Analyzer]
+  def plugins, do: [SdmGrpcJava.Analyzer, SdmGrpcJava.Fallback]
 end

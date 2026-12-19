@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Matching contracts: a technology whose addresses name the service fully
+  may let a contract of unknown namespace (`null`) meet contracts of any
+  namespace with the same address, by a `matches` link with the new
+  `basis: namespace`; `grpc` does (`SdmSpec.Contract.open_namespace?/1`).
+  A gRPC request whose channel target is not known may so reach any
+  service of the map that serves the method.
 - `lines` of `requests` links to gRPC operations: the `grpc_java`,
   `grpc_spring` and `spring` analyzers set it at the calls of stub
   methods, so that outputs place a gRPC call among its method's steps.

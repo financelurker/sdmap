@@ -10,7 +10,10 @@
 #                       beans of the application "shop"
 #   checkout-client.jar grpc-spring: CheckoutService with two stubs
 #                       injected by @GrpcClient("shop")
-#                       (grpc.client.shop.address)
+#                       (grpc.client.shop.address); RefundService builds
+#                       its stub on a ManagedChannel @Bean of
+#                       ChannelConfig, which no framework analyzer
+#                       resolves
 #
 # The gRPC code in api/ comes from protoc 37.0 (protobuf 4.37.0) with
 # protoc-gen-grpc-java 1.86.0; the message classes stand in for protoc's
