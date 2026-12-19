@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Entity mappings in Hibernate's XML mapping files (all `*.hbm.xml` of
+  the classpath, by name), as the annotations would map them
+  (`SdmJpa.HbmMapping`): `<class>` with `<subclass>`, `<joined-subclass>`
+  and `<union-subclass>`, `<discriminator>`, `<join>`, `<query>` and
+  `<sql-query>`; ids and composite ids, properties, versions, timestamps,
+  `<many-to-one>`, `<component>` and the collections (`<set>`, `<bag>`,
+  `<idbag>`, `<list>`, `<map>`, `<array>`) with their keys, indexes and
+  `<one-to-many>`, `<many-to-many>` or element tables. As in Hibernate,
+  only the properties a file names are mapped, by property access unless
+  `default-access` says `field`; an `inverse` collection maps nothing.
+  JPA's `orm.xml` wins for a class that both map. A file that cannot be
+  read gives the warning `mapping_file_unreadable`.
+
 - Entity mappings in JPA's XML mapping files (`META-INF/orm.xml` and the
   `<mapping-file>`s of `persistence.xml`), as the annotations would map
   them (`SdmJpa.OrmMapping`): `<entity>`, `<mapped-superclass>` and

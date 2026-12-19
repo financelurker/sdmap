@@ -20,7 +20,8 @@ defmodule SdmJpa.Analyzer do
 
   JPA's XML mapping files (`META-INF/orm.xml` and the `<mapping-file>`s of
   `persistence.xml`) map classes as the annotations do and win over them
-  (`SdmJpa.OrmMapping`); a class the XML maps needs no annotation, and the
+  (`SdmJpa.OrmMapping`), and so do Hibernate's `*.hbm.xml`
+  (`SdmJpa.HbmMapping`); a class the XML maps needs no annotation, and the
   analyzer applies to a map with a bundled JPA API or provider too. A file
   that maps a class the artifact does not have gives the warning
   `mapping_class_unknown`.
@@ -88,7 +89,7 @@ defmodule SdmJpa.Analyzer do
   @behaviour SdmSdk.Analyzer
 
   alias SdmJavaArchive.Zip
-  alias SdmJpa.{Access, Callbacks, Envers, Naming, OrmMapping, OrmXml}
+  alias SdmJpa.{Access, Callbacks, Envers, HbmMapping, Naming, OrmMapping, OrmXml}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
   alias SdmSpringConfig.Values
@@ -211,13 +212,14 @@ defmodule SdmJpa.Analyzer do
 
     archive = if classes != %{}, do: archive(artifact, input.read)
     files = mapping_files(archive)
-    mapping = OrmMapping.read(files)
+    {hbm, hbm_diagnostics} = HbmMapping.read(hbm_files(archive), location(artifact))
+    mapping = OrmMapping.combine(OrmMapping.read(files), hbm)
 
     {classes, methods} =
       OrmMapping.classes(classes, methods_of(artifact, input, classes), mapping)
 
     classes = classes |> Access.apply(methods) |> OrmMapping.attributes(mapping)
-    unknown = OrmMapping.unknown(mapping, classes, location(artifact))
+    unknown = hbm_diagnostics ++ OrmMapping.unknown(mapping, classes, location(artifact))
 
     case for({key, e} <- classes, entity?(e), into: %{}, do: {key, e}) do
       entities when entities == %{} ->
@@ -482,6 +484,18 @@ defmodule SdmJpa.Analyzer do
         c = content.(path),
         is_binary(c),
         do: %{entry: a.prefix <> path, content: c}
+  end
+
+  # Hibernate's mapping files of the artifact, in the order of their
+  # names.
+  defp hbm_files(nil), do: []
+
+  defp hbm_files(a) do
+    for e <- Enum.sort_by(a.entries, & &1.name),
+        String.starts_with?(e.name, a.prefix),
+        HbmMapping.file?(e.name),
+        {:ok, c} <- [Zip.read(a.bytes, e)],
+        do: %{entry: e.name, content: c}
   end
 
   defp configured_strategy(nil), do: :none

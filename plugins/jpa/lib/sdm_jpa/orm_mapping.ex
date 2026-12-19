@@ -79,12 +79,15 @@ defmodule SdmJpa.OrmMapping do
 
   @typedoc """
   What the files say about a class: the file it is in, whether its
-  annotations count (`complete`), the annotations of the class, the
-  schema of its file, and the annotations of each attribute by name.
+  annotations count (`complete`), whether only the attributes it names
+  are mapped (`explicit`, as in Hibernate's files), the annotations of
+  the class, the schema of its file, and the annotations of each
+  attribute by name.
   """
   @type class_mapping :: %{
           entry: String.t(),
           complete: boolean(),
+          explicit: boolean(),
           annotations: [map()],
           schema: String.t() | nil,
           attributes: %{String.t() => [map()]}
@@ -118,6 +121,18 @@ defmodule SdmJpa.OrmMapping do
       end
     end)
   end
+
+  @doc """
+  What JPA's files (`orm`) and Hibernate's (`hbm`, `SdmJpa.HbmMapping`)
+  say together: JPA's for a class that both map.
+  """
+  @spec combine(t(), t()) :: t()
+  def combine(orm, hbm),
+    do: %{
+      classes: Map.merge(hbm.classes, orm.classes),
+      complete: orm.complete,
+      schema: orm.schema
+    }
 
   @doc """
   The classes (by key) and their methods (by the class's id) with the
@@ -156,15 +171,16 @@ defmodule SdmJpa.OrmMapping do
   @doc """
   The classes (by key) with the annotations that the XML gives the
   attributes of each: an attribute replaces all JPA annotations of the
-  field of its name. Runs after `SdmJpa.Access.apply/2`, which makes the
+  field of its name; where only the named attributes are mapped
+  (`explicit`), the other fields are transient. Runs after `SdmJpa.Access.apply/2`, which makes the
   properties of a class with property access its fields.
   """
   @spec attributes(%{String.t() => Element.t()}, t()) :: %{String.t() => Element.t()}
   def attributes(classes, %{classes: by_name}) do
     Map.new(classes, fn {key, class} ->
       case by_name[key] do
-        %{attributes: attributes} when attributes != %{} ->
-          {key, with_attributes(class, attributes)}
+        %{attributes: attributes, explicit: explicit} when attributes != %{} or explicit ->
+          {key, with_attributes(class, attributes, explicit)}
 
         _ ->
           {key, class}
@@ -172,15 +188,23 @@ defmodule SdmJpa.OrmMapping do
     end)
   end
 
-  defp with_attributes(class, attributes) do
-    fields = Enum.map(List.wrap(class.attributes["fields"]), &with_attribute(&1, attributes))
+  defp with_attributes(class, attributes, explicit) do
+    fields =
+      Enum.map(List.wrap(class.attributes["fields"]), &with_attribute(&1, attributes, explicit))
+
     %{class | attributes: Map.put(class.attributes, "fields", fields)}
   end
 
-  defp with_attribute(f, attributes) do
+  defp with_attribute(f, attributes, explicit) do
     case attributes[f["name"]] do
-      nil -> f
-      annotations -> Map.put(f, "annotations", without_jpa(f["annotations"]) ++ annotations)
+      nil when explicit ->
+        Map.put(f, "annotations", without_jpa(f["annotations"]) ++ [transient()])
+
+      nil ->
+        f
+
+      annotations ->
+        Map.put(f, "annotations", without_jpa(f["annotations"]) ++ annotations)
     end
   end
 
@@ -266,6 +290,7 @@ defmodule SdmJpa.OrmMapping do
     %{
       entry: entry,
       complete: String.trim(element.attrs["metadata-complete"] || "") == "true",
+      explicit: false,
       annotations: annotations,
       schema: schema,
       attributes: attributes
@@ -577,6 +602,8 @@ defmodule SdmJpa.OrmMapping do
       "values" => values |> Enum.reject(fn {_, v} -> v in [nil, []] end) |> Map.new()
     }
   end
+
+  defp transient, do: ann("Transient", %{})
 
   defp constant(enum, value), do: %{"enum" => @jpa <> enum, "constant" => value}
 

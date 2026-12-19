@@ -303,10 +303,17 @@ defmodule SdmJpa.AnalyzerTest do
              {"Carrier", "carrier_hubs"},
              {"Carrier", "carrier_rates"},
              {"CustomerAccount", "customer"},
+             {"ExpressShipment", "express_shipments"},
+             {"ExpressShipment", "parcels"},
+             {"ExpressShipment", "shipment_notes"},
+             {"ExpressShipment", "shipments"},
              {"OrderAudit", "shop.order_audit"},
              {"Parcel", "parcel_labels"},
              {"Parcel", "parcels"},
-             {"PurchaseOrder", "shop.orders"}
+             {"PurchaseOrder", "shop.orders"},
+             {"Shipment", "parcels"},
+             {"Shipment", "shipment_notes"},
+             {"Shipment", "shipments"}
            ]
 
     assert [customer] = order_tables(c)
