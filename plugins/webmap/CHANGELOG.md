@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Activities frame the effect of a call that leaves code with what it
+  passes there: what intercepts the client it goes through, such as a
+  gRPC channel's client interceptor, then what intercepts the contract
+  with `side: "out"` (`aspects.effects` of an activity).
 - A table that a query reaches only through joins of associations is
   shown as a join of its root's table in the effects of an activity
   step, where that table is shown too: one effect such as "PRODUCT"

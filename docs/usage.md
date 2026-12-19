@@ -226,7 +226,11 @@ aspect, runs where a method is called without a call in the code.
 `chain`, `impact` and `path` pass it as the specification's chain rule
 says: before a method or a contract, the code that intercepts it runs,
 from the outside in (by stage, then order). A call within one class does
-not pass a proxy. `aspects ELEMENT` lists what intercepts a method,
+not pass a proxy. A call that leaves the application, such as a gRPC
+request, passes the client interceptors of the client it goes through
+(a gRPC channel), then what intercepts its contract on the way out;
+sequence diagrams and the web map's activities frame it with them.
+`aspects ELEMENT` lists what intercepts a method,
 contract or class, with stage, phase and pattern, and, for an advice
 method or a framework interceptor, where it runs. For an entity class it
 lists first its callbacks, such as JPA's `@PrePersist` methods and entity

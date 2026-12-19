@@ -780,28 +780,65 @@ defmodule SdmWebmap.Activity do
 
   # The frames of cross-cutting behaviour (see `SdmWebmap.Activity.Aspects`):
   # `aspects` holds `own`, those around the whole activity, and `nodes`,
-  # `[node, frames]` for each call with any. Left out where there are none.
+  # `[node, frames]` for each call with any, and, if any, `effects`,
+  # `[node, effect, frames]` for each direct effect of a call that leaves
+  # code with any, by its place in the node's effects (node -1 for those
+  # of the activity). Left out where there are none.
   defp with_aspects(activity, method, env) do
     case Map.get(env, :aspects) do
-      %{methods: m, contracts: c} = index when map_size(m) > 0 or map_size(c) > 0 ->
+      %{methods: m, contracts: c} = index
+      when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 ->
         own = Aspects.own(index, method.id)
+        effects = leaving_frames(activity, method, index, env)
+        nodes = call_frames(activity, method, index, env)
 
-        nodes =
-          for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
-              kind == "action" and is_integer(target),
-              callee = env.ids[target],
-              callee != nil,
-              frames = Aspects.call(index, callee, parent_of(callee, env), method.parent),
-              frames != [],
-              do: [i, frames]
+        aspects = %{"own" => own, "nodes" => nodes}
+        aspects = if effects == [], do: aspects, else: Map.put(aspects, "effects", effects)
 
-        if own == [] and nodes == [],
+        if own == [] and nodes == [] and effects == [],
           do: activity,
-          else: Map.put(activity, "aspects", %{"own" => own, "nodes" => nodes})
+          else: Map.put(activity, "aspects", aspects)
 
       _ ->
         activity
     end
+  end
+
+  defp call_frames(activity, method, index, env) do
+    for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
+        kind == "action" and is_integer(target),
+        callee = env.ids[target],
+        callee != nil,
+        frames = Aspects.call(index, callee, parent_of(callee, env), method.parent),
+        frames != [],
+        do: [i, frames]
+  end
+
+  # The frames of the direct effects of the activity and of its calls
+  # that leave code (see `SdmWebmap.Activity.Aspects.leaving/3`).
+  defp leaving_frames(activity, method, index, env) do
+    own = effect_frames(-1, method.id, Map.get(activity, "effects", []), index, env)
+
+    calls =
+      for {[kind, _line, _text, target, _ins, _outs, [_file, effects] | _], i} <-
+            Enum.with_index(activity["nodes"]),
+          kind in ["action", "lambda"] and is_integer(target),
+          callee = env.ids[target],
+          callee != nil,
+          frame <- effect_frames(i, callee, effects, index, env),
+          do: frame
+
+    own ++ calls
+  end
+
+  defp effect_frames(node, method_id, effects, index, env) do
+    for {[_name, _tech, _shape, _dir, 0, _data, n | _], e} <- Enum.with_index(effects),
+        is_integer(n),
+        contract = env.ids[n],
+        contract != nil,
+        frames = Aspects.leaving(index, method_id, contract),
+        frames != [],
+        do: [node, e, frames]
   end
 
   defp parent_of(id, env) do

@@ -69,7 +69,7 @@ defmodule SdmWebmap.Activity.AspectsTest do
 
   test "a map without intercepts links has no frames", c do
     index = Aspects.index([c.exposes], c.by_id)
-    assert index == %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}}
+    assert index == %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}, leaving: %{}}
     assert Aspects.own(index, c.run.id) == []
   end
 
@@ -109,6 +109,46 @@ defmodule SdmWebmap.Activity.AspectsTest do
     # Service is a Spring bean, Filter is not.
     assert Aspects.own(index, c.run.id) == [frame]
     assert Aspects.own(index, c.filter.id) == []
+  end
+
+  test "a call that leaves code is framed by its client's interceptors, then its contract's", c do
+    artifact = c.by_id[c.by_id[c.class.parent].parent]
+
+    channel =
+      Element.new("component", "app", "grpc channel orders", name: "orders", parent: artifact.id)
+
+    get =
+      Element.new("operation", "app", "grpc Orders/Get", name: "Orders/Get", parent: artifact.id)
+
+    by_id = c.by_id |> Map.put(channel.id, channel) |> Map.put(get.id, get)
+
+    links = [
+      Link.new("requests", c.run.id, get.id, %{"clients" => [channel.id]}),
+      Link.new("requests", c.helper.id, get.id),
+      Aspect.intercepts(c.filter.id, get.id,
+        side: "out",
+        phase: "before",
+        mechanism: "pipeline",
+        binding: "global",
+        stage: "transport"
+      ),
+      Aspect.intercepts(c.tx, channel.id,
+        phase: "around",
+        mechanism: "pipeline",
+        binding: "registration",
+        stage: "invocation"
+      )
+    ]
+
+    index = Aspects.index(links, by_id)
+
+    assert [["«transaction»", "framework", _], ["Filter.doFilter", "code", "before" <> _]] =
+             Aspects.leaving(index, c.run.id, get.id)
+
+    assert [["Filter.doFilter", "code", _]] = Aspects.leaving(index, c.helper.id, get.id)
+    assert Aspects.leaving(index, c.run.id, c.operation.id) == []
+
+    assert Aspects.index(Enum.reverse(links), by_id).leaving == index.leaving
   end
 
   test "a proxy frames calls from other classes only", c do

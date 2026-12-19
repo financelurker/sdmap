@@ -1831,9 +1831,33 @@ test.describe("aspects", () => {
     await shot(page, "aspects", "activity");
     await expectClean(page, "activity of GET /owners/{id} with its frames");
     const activity = show + " > g.activity";
-    expect(await labels(page, activity + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»"]);
-    expect(await page.locator(activity + " > rect.act-aspect").count()).toBe(3);
+    expect(await labels(page, activity + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»", "TracingInterceptor.interceptCall"]);
+    expect(await page.locator(activity + " > rect.act-aspect").count()).toBe(4);
     expect(await page.locator(activity + " > rect.act-aspect.framework").count()).toBe(2);
+    expect(errors).toEqual([]);
+  });
+
+  // show also calls audit.v1.Audit/Record over gRPC through a channel
+  // whose client interceptor runs round the call: a frame round the
+  // call's effect, beside the activity.
+  test("frames the effect of a call that leaves code with its client's interceptor", async ({ page }) => {
+    const errors = await open(page, "aspects");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    await zoomToNode(page, show);
+    await zoomToNode(page, show + " > g.activity");
+    const activity = show + " > g.activity";
+    const record = activity + " > text.act-effect-text:text-is(\"audit.v1.Audit/Record\")";
+    await expect(page.locator(record)).toHaveCount(1);
+    await shot(page, "aspects", "effect-ring");
+    await expectClean(page, "effect of a gRPC call in its client's frame");
+    const ring = await page.locator(activity + " > rect.act-aspect").last().boundingBox();
+    const label = await page.locator(activity + " > text.act-aspect-label").last().boundingBox();
+    const name = await page.locator(record).boundingBox();
+    // The frame holds the effect's name, below its own label.
+    expect(name.x).toBeGreaterThan(ring.x);
+    expect(name.x + name.width).toBeLessThan(ring.x + ring.width);
+    expect(name.y).toBeGreaterThan(label.y + label.height - 1);
+    expect(name.y + name.height).toBeLessThan(ring.y + ring.height);
     expect(errors).toEqual([]);
   });
 

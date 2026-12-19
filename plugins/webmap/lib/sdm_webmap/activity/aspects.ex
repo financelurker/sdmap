@@ -18,6 +18,12 @@ defmodule SdmWebmap.Activity.Aspects do
   Each frame is `[label, kind, detail]`, from the outside in, as
   `SdmUml.Aspects` makes it, the same as in Mermaid sequence diagrams.
 
+  A call that leaves code (`requests`, `publishes`) passes what intercepts
+  the clients it goes through, then what intercepts its contract with
+  `side: "out"` (`SdmSdk.Aspect.Index.outgoing/2`): `leaving/3` gives
+  those frames, the clients' outside, for the page to draw round the
+  call's effect.
+
   Inside them, a call of a method that reads or writes through the life
   of entity objects has a frame for the callbacks that run there
   (`SdmUml.Aspects.callbacks/2`), as `SdmUml.Aspects.json/1` writes it:
@@ -32,13 +38,15 @@ defmodule SdmWebmap.Activity.Aspects do
           methods: %{String.t() => [entry()]},
           contracts: %{String.t() => [entry()]},
           offered: %{String.t() => [String.t()]},
-          callbacks: %{String.t() => [Aspects.callbacks()]}
+          callbacks: %{String.t() => [Aspects.callbacks()]},
+          leaving: %{{String.t(), String.t()} => [list()]}
         }
 
   @typedoc "One frame, as `SdmUml.Aspects` describes a link."
   @type entry :: Aspects.entry()
 
   @offering ~w(exposes listens handles)
+  @leaving ~w(requests publishes)
   @contracts ~w(operation channel dataset trigger)
 
   @doc "What intercepts each method and contract of the map."
@@ -47,7 +55,7 @@ defmodule SdmWebmap.Activity.Aspects do
     intercepts = for %SdmSdk.Link{type: "intercepts"} = l <- links, do: l
 
     if intercepts == [] do
-      %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}}
+      %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}, leaving: %{}}
     else
       build(intercepts, links, by_id)
     end
@@ -86,8 +94,33 @@ defmodule SdmWebmap.Activity.Aspects do
       methods: methods,
       contracts: contracts,
       offered: offered,
-      callbacks: Aspects.callbacks(by_id, links)
+      callbacks: Aspects.callbacks(by_id, links),
+      leaving: leaving_frames(intercepts, links, by_id, places)
     }
+  end
+
+  # The frames of each call that leaves code and passes any, by the ids
+  # of the calling method and the contract.
+  defp leaving_frames(intercepts, links, by_id, places) do
+    intercepts_to = Enum.group_by(intercepts, & &1.to)
+
+    access = %{
+      element: &Map.get(by_id, &1),
+      intercepts_to: &Map.get(intercepts_to, &1, []),
+      represented_by: &Map.get(places.represented_by, &1, [])
+    }
+
+    for %SdmSdk.Link{type: t} = l <- Enum.sort_by(links, &SdmSdk.Link.sort_key/1),
+        t in @leaving,
+        {contract, clients} =
+          access |> Index.outgoing(l) |> Enum.split_with(&Map.has_key?(&1.attributes, "side")),
+        frames =
+          frames(Enum.map(clients, &entry(&1, by_id))) ++
+            frames(Enum.map(contract, &entry(&1, by_id))),
+        frames != [],
+        reduce: %{} do
+      acc -> Map.put_new(acc, {l.from, l.to}, frames)
+    end
   end
 
   defp entry(link, by_id), do: Aspects.entry(link, by_id)
@@ -123,6 +156,14 @@ defmodule SdmWebmap.Activity.Aspects do
   @spec callbacks(t(), String.t()) :: [list()]
   def callbacks(index, method_id),
     do: index |> Map.get(:callbacks, %{}) |> Map.get(method_id, []) |> Enum.map(&Aspects.json/1)
+
+  @doc """
+  The frames round a call from the method `method_id` that leaves code
+  to the contract `contract_id`, outermost first, as JSON, or `[]`.
+  """
+  @spec leaving(t(), String.t(), String.t()) :: [list()]
+  def leaving(index, method_id, contract_id),
+    do: index |> Map.get(:leaving, %{}) |> Map.get({method_id, contract_id}, [])
 
   defp frames(entries), do: entries |> Aspects.frames() |> Enum.map(& &1.json)
 end

@@ -461,7 +461,15 @@ defmodule SdmCli.Diagram do
       |> Map.new(&{&1, SdmSdk.Aspect.Index.resolve(access, &1)})
       |> Map.reject(fn {_, l} -> l == [] end)
 
-    links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)))
+    # What calls that leave code pass: what intercepts their clients and
+    # their contracts with side "out" (rule 7).
+    leaving =
+      for l <- links,
+          l.type in ["requests", "publishes"],
+          o <- SdmSdk.Aspect.Index.outgoing(access, l),
+          do: o
+
+    links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)) ++ leaving)
 
     ends =
       links |> Enum.flat_map(&[&1.from, &1.to]) |> Enum.concat(Enum.map(starts, & &1.method.id))
@@ -490,9 +498,13 @@ defmodule SdmCli.Diagram do
     callbacks = SdmUml.Aspects.callbacks(by_id, accesses, access)
 
     aspects =
-      if interceptors == %{} and callbacks == %{},
+      if interceptors == %{} and callbacks == %{} and leaving == [],
         do: nil,
-        else: %{interceptors: &Map.get(interceptors, &1, []), callbacks: callbacks}
+        else: %{
+          interceptors: &Map.get(interceptors, &1, []),
+          callbacks: callbacks,
+          outgoing: &SdmSdk.Aspect.Index.outgoing(access, &1)
+        }
 
     {by_id, Sequence.calls(links), Sequence.crossings(elements, links),
      Sequence.dispatches(elements, links), SdmUml.Prepare.builders(data_types), aspects}
