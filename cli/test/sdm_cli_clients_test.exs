@@ -224,5 +224,26 @@ defmodule SdmCliClientsTest do
     for address <- ["shop.v1.Pricing/GetQuote", "shop.v1.Warehouse/Reserve"] do
       assert out =~ ~r/^requests\toperation\tgrpc shop #{Regex.escape(address)}\t.*\talways\t/m
     end
+
+    # The sequence names each call once: as its request, not in a note.
+    assert {0, out, _} = run(["diagram", "sequence", @checkout, "--config", config])
+    assert out =~ "->>p2: shop.v1.Pricing/GetQuote"
+    refute out =~ ~r/Note over p1: .*(getQuote|reserve)/
+  end
+
+  test "a Feign call is a call of its client, also one level deep, and always requests", %{
+    tmp_dir: dir
+  } do
+    config = build(dir, "http")
+    report = "org.sdm.clients.feign.StockReport#report()Ljava/lang/String;"
+
+    args = ["diagram", "sequence", report, "--view", "code", "--depth", "1", "--config", config]
+    assert {0, out, _} = run(args)
+    assert out =~ "p1->>p2: stock#40;#41;: String"
+    refute out =~ "no implementation in the map"
+
+    assert {0, out, _} = run(["diagram", "sequence", report, "--config", config])
+    assert out =~ "p1->>p2: inventory GET /stock"
+    refute out =~ "condition unknown"
   end
 end

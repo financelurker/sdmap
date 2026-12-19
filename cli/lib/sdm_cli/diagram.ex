@@ -558,7 +558,12 @@ defmodule SdmCli.Diagram do
           else: {queue, budgets}
       end)
 
-    walk(queue, read, budgets, calls ++ overrides ++ uses ++ offers ++ acc)
+    # The uses of the called methods tell a call of a declarative client
+    # (such as a Feign method) from one of a method without code, also at
+    # the last level.
+    called_uses = for l <- calls, u <- Index.links(index, :out, l.to), u.type in @uses, do: u
+
+    walk(queue, read, budgets, calls ++ overrides ++ uses ++ called_uses ++ offers ++ acc)
   end
 
   # The accesses through the life of entity objects among links, and the

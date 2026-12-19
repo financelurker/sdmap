@@ -74,4 +74,29 @@ defmodule SdmReachTest do
       assert SdmReach.offerers(call, access) == expected
     end
   end
+
+  test "a call of a gRPC stub method makes the request of its address" do
+    address = "shop.v1.Pricing/GetQuote"
+    key = "com.g.PricingStub#getQuote(Lshop/Basket;)Lshop/Quote;"
+
+    stub =
+      Element.new("method", "s", key,
+        attributes: %{"grpc" => %{"role" => "stub", "address" => address}}
+      )
+
+    plain = Element.new("method", "s", "com.x.A#run()V")
+
+    requesting =
+      Element.new("method", "s", "com.x.B#run()V",
+        attributes: %{
+          "grpc" => %{"requests" => [%{"stub" => "com.g.PricingStub", "address" => address}]}
+        }
+      )
+
+    # By the enrichment of the stub method, or by the caller's requests.
+    assert SdmReach.stub_address(plain, key, stub) == address
+    assert SdmReach.stub_address(requesting, key, nil) == address
+    assert SdmReach.stub_address(requesting, "com.g.PricingStub#reserve()V", nil) == nil
+    assert SdmReach.stub_address(plain, key, nil) == nil
+  end
 end

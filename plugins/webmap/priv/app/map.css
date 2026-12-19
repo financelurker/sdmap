@@ -134,6 +134,11 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .flow-state, #uml-deep .flow-state { fill: #ecfdf5; stroke: #059669; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .flow-state-access, #uml-deep .flow-state-access { stroke: #059669; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 #uml text.flow-state-text, #uml-deep text.flow-state-text { fill: #065f46; }
+#uml .flow-request, #uml-deep .flow-request { stroke: #1a7f37; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml text.flow-request-text, #uml-deep text.flow-request-text { fill: #1a7f37; }
+#uml .flow-reply, #uml-deep .flow-reply { stroke: #334155; stroke-width: 1; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+#uml .flow-note, #uml-deep .flow-note { fill: #fff8c5; stroke: #9a6700; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml text.flow-note-text, #uml-deep text.flow-note-text { fill: #4d2d00; }
 #uml .flow-prepare, #uml-deep .flow-prepare { fill: #eef6ff; stroke: #0969da; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 #uml text.flow-prepare-text, #uml-deep text.flow-prepare-text { fill: #0a3069; }
 #uml .flow-alt, #uml-deep .flow-alt { fill: none; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }

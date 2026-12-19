@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Requests.contract_name/1`: how diagrams name a contract (a gRPC
+  method without the package of its service).
 - `SdmUml.Requests`: which call in a method's control flow makes each of
   its requests and publications (a gRPC stub call exactly, otherwise the
   client library call on a line of `lines`, with its fluent chain), and

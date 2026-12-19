@@ -143,6 +143,7 @@ defmodule SdmWebmap.Uml do
     implementations = SdmUml.Sequence.implementations(full_elements, full_links)
     lineage = SdmWebmap.Lineage.flows(full_elements, full_links, implementations)
     used_in = used_in(numbers, by_id, resolve, structures)
+    requests = SdmUml.Requests.index(Map.values(by_id), full_links)
 
     ctx = %{
       hashes: hashes,
@@ -159,14 +160,16 @@ defmodule SdmWebmap.Uml do
           numbers,
           beans,
           SdmUml.Sequence.dispatches(full_elements, full_links),
-          builders
+          builders,
+          requests
         ),
       entries: entries(full_elements, full_links, numbers, beans),
       similar: others.similar,
       flow_boxes: MapSet.new(),
       builders: builders,
       structures: Map.new(structures, fn {key, {hash, _}} -> {key, hash} end),
-      aspects: Activity.Aspects.index(full_links, by_id)
+      aspects: Activity.Aspects.index(full_links, by_id),
+      requests: requests
     }
 
     {flows, classes} = flows(boxes, ctx, beans, full_links)
@@ -503,7 +506,7 @@ defmodule SdmWebmap.Uml do
       effects: Activity.effects(full_links, ctx.by_id, implementations),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
-      requests: SdmUml.Requests.index(Map.values(ctx.by_id), full_links)
+      requests: ctx.requests
     }
 
     found =
@@ -734,55 +737,181 @@ defmodule SdmWebmap.Uml do
   # A run of calls that only prepare messages (see `SdmUml.Prepare`) is
   # ["prepare", the label of the step], whether or not the page shows
   # the methods.
-  defp calls(links, by_id, numbers, beans, dispatches, builders) do
+  #
+  # A method whose calls make requests or publish (see `SdmUml.Requests`)
+  # lists its calls in the order of its control flow, each such call as
+  # ["request", technology and contract with the messages it sends (and
+  # "(heuristic)" for links found by a heuristic), the messages it
+  # receives, [the shown methods that handle it, each as a call]]. A
+  # getter or setter of a class that no component represents (such as a
+  # message) stays on the caller's lifeline.
+  defp calls(links, by_id, numbers, beans, dispatches, builders, requests) do
     ordered = SdmUml.Sequence.calls(links)
+    ids = Map.new(numbers, fn {id, n} -> {n, id} end)
 
     env = %{
       ordered: ordered,
       by_id: by_id,
+      by_key: for(e <- Map.values(by_id), e.type == "method", into: %{}, do: {e.key, e}),
       numbers: numbers,
       dispatches: dispatches,
-      builders: builders
+      builders: builders,
+      requests: requests,
+      messages: messages(links, by_id),
+      components:
+        for({c, b} <- beans, match?(%{type: "component"}, by_id[ids[b]]), into: %{}, do: {c, b})
     }
 
-    for {from, _} <- ordered,
+    froms = Map.keys(ordered) ++ Map.keys(requests.links)
+
+    for from <- Enum.uniq(froms),
         Map.has_key?(numbers, from),
         match?(%{type: "method"}, by_id[from]),
         into: %{} do
       list =
         from
-        |> visible_calls(env, [from])
+        |> method_calls(env)
         |> prepare_steps()
-        |> Enum.uniq()
-        |> Enum.flat_map(&call_json(&1, by_id, numbers, beans))
+        |> uniq_calls()
+        |> Enum.flat_map(&call_json(&1, env, beans))
 
       {from, list}
     end
   end
 
-  defp call_json({:alt, called, methods}, by_id, numbers, beans) do
-    shown =
-      for m <- methods,
-          Map.has_key?(numbers, m.id),
-          c <- call_json(m.id, by_id, numbers, beans),
-          do: c
+  defp method_calls(from, env) do
+    method = env.by_id[from]
+    placement = SdmUml.Requests.place(method, env.requests)
 
-    [["alt", called_name(called, by_id), shown]]
+    if placement.calls == %{},
+      do: visible_calls(from, env, [from]),
+      else: flow_calls(method, placement, env)
   end
 
-  defp call_json({:prepare, prepared}, _by_id, _numbers, _beans),
-    do: [["prepare", SdmUml.Prepare.label(prepared)]]
+  # The calls in the order of the method's control flow, with the calls
+  # that make requests in their place.
+  defp flow_calls(method, placement, env) do
+    for {%{"kind" => "call", "method" => key}, i} <-
+          Enum.with_index(method.attributes["control_flow"]["nodes"]),
+        not Map.has_key?(placement.joined, i),
+        call <- flow_call(key, placement.calls[i], method.id, env),
+        do: call
+  end
 
-  defp call_json({:state, kind, field, class}, _by_id, numbers, beans) do
-    case numbers[class] do
-      nil -> []
-      n -> [with_bean([kind, field, n], n, beans)]
+  defp flow_call(_key, [_ | _] = links, _from, _env), do: [{:request, links}]
+
+  defp flow_call(key, nil, from, env) do
+    target = env.by_key[key]
+    prepared = SdmUml.Prepare.step(key, env.builders)
+
+    cond do
+      prepared -> [{:prepare, [prepared]}]
+      target == nil or target.id == from -> []
+      true -> visible_call(from, target.id, target, env, [from])
     end
   end
 
-  defp call_json(to, by_id, numbers, beans) do
-    class = class_number(by_id[to], numbers) || numbers[to]
-    [with_bean([numbers[to], class], class, beans)]
+  # Each call once, except steps that prepare a message and requests,
+  # which stand where they happen.
+  defp uniq_calls(calls) do
+    {kept, _} =
+      Enum.reduce(calls, {[], MapSet.new()}, fn
+        {kind, _} = c, {acc, seen} when kind in [:prepare, :request] ->
+          {[c | acc], seen}
+
+        c, {acc, seen} ->
+          if MapSet.member?(seen, c), do: {acc, seen}, else: {[c | acc], MapSet.put(seen, c)}
+      end)
+
+    Enum.reverse(kept)
+  end
+
+  # The names of the messages each contract carries: those it takes
+  # (requests) and those it gives back, sorted.
+  defp messages(links, by_id) do
+    for %{type: "carries", from: from, to: to, attributes: a} <- links,
+        %{name: name} <- [by_id[to]],
+        reduce: %{} do
+      acc ->
+        side = if a["role"] == "response", do: :out, else: :in
+
+        Map.update(
+          acc,
+          from,
+          %{side => [name]},
+          &Map.update(&1, side, [name], fn l -> Enum.sort([name | l]) end)
+        )
+    end
+  end
+
+  defp call_json({:alt, called, methods}, env, beans) do
+    shown =
+      for m <- methods,
+          Map.has_key?(env.numbers, m.id),
+          c <- call_json(m.id, env, beans),
+          do: c
+
+    [["alt", called_name(called, env.by_id), shown]]
+  end
+
+  defp call_json({:prepare, prepared}, _env, _beans),
+    do: [["prepare", SdmUml.Prepare.label(prepared)]]
+
+  defp call_json({:request, links}, env, beans) do
+    contracts = for l <- links, c = env.by_id[l.to], c != nil, uniq: true, do: c
+
+    sent = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :in]) || []))
+    received = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :out]) || []))
+
+    handlers =
+      for {h, _possible} <- SdmUml.Requests.handlers(links, env.requests),
+          Map.has_key?(env.numbers, h.id),
+          c <- call_json(h.id, env, beans),
+          do: c
+
+    [
+      [
+        "request",
+        request_label(contracts, sent) <>
+          if(Enum.all?(links, &(&1.attributes["heuristic"] == true)),
+            do: " (heuristic)",
+            else: ""
+          ),
+        received |> Enum.uniq() |> Enum.join(", "),
+        handlers
+      ]
+    ]
+  end
+
+  defp call_json({:state, kind, field, class}, env, _beans) do
+    case env.numbers[class] do
+      nil -> []
+      n -> [with_bean([kind, field, n], n, env.components)]
+    end
+  end
+
+  defp call_json(to, env, beans) do
+    class = class_number(env.by_id[to], env.numbers) || env.numbers[to]
+    [with_bean([env.numbers[to], class], class, beans)]
+  end
+
+  # "grpc Pricing/GetQuote (Basket)": technology, contract (a gRPC method
+  # without its package) and the messages it sends.
+  defp request_label(contracts, sent) do
+    names =
+      contracts
+      |> Enum.map(fn c ->
+        tech = get_in(c.attributes, ["contract", "technology"])
+        name = SdmUml.Requests.contract_name(c)
+        if tech, do: tech <> " " <> name, else: name
+      end)
+      |> Enum.uniq()
+      |> Enum.join(" | ")
+
+    case Enum.uniq(sent) do
+      [] -> names
+      list -> names <> " (" <> Enum.join(list, ", ") <> ")"
+    end
   end
 
   defp with_bean(call, class, beans) do
