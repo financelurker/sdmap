@@ -19,6 +19,7 @@ defmodule SdmSpring.AnalyzerTest do
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
   @grpc_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
   @pipelines_golden Path.expand("golden/pipeline-app.jsonl", __DIR__)
+  @http_clients_golden Path.expand("golden/http-clients-app.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -92,6 +93,63 @@ defmodule SdmSpring.AnalyzerTest do
 
     assert actual == File.read!(@grpc_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the HTTP clients app" do
+    actual = canonical(analyze(http_clients_app()))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@http_clients_golden, actual)
+
+    assert actual == File.read!(@http_clients_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  # HttpClientConfig builds four clients: paymentClient (AuthInterceptor),
+  # auditClient (the TracingInterceptor bean it takes, then
+  # AuthInterceptor), catalogClient (AuthInterceptor and a lambda) and the
+  # WebClient stockClient (LoggingFilter). PaymentService calls two of
+  # them, by field name and by @Qualifier; CatalogService through a local
+  # variable.
+  test "requests name the client bean they are made on, which its interceptors intercept" do
+    input = http_clients_app()
+    c = analyze(input)
+    n = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+    short = fn key -> key |> String.split("#") |> hd() |> String.split(".") |> List.last() end
+
+    requests =
+      for l <- c.links,
+          l.type == "requests",
+          do: {short.(n[l.from]), n[l.to], Enum.map(l.attributes["clients"], &n[&1])}
+
+    assert Enum.sort(requests) == [
+             {"CatalogService", "http catalog GET /products",
+              ["spring http client catalogClient"]},
+             {"PaymentService", "http audit POST /events", ["spring http client auditClient"]},
+             {"PaymentService", "http payments POST /charges",
+              ["spring http client paymentClient"]},
+             {"StockService", "http stock GET /levels", ["spring http client stockClient"]}
+           ]
+
+    intercepts =
+      for l <- c.links,
+          l.type == "intercepts",
+          String.starts_with?(n[l.to], "spring http client"),
+          do: {n[l.to], l.attributes["order"], short.(n[l.from])}
+
+    assert Enum.sort(intercepts) == [
+             {"spring http client auditClient", 0, "TracingInterceptor"},
+             {"spring http client auditClient", 1, "AuthInterceptor"},
+             {"spring http client catalogClient", 0, "AuthInterceptor"},
+             {"spring http client paymentClient", 0, "AuthInterceptor"},
+             {"spring http client stockClient", 0, "LoggingFilter"}
+           ]
+
+    assert [%{code: :interceptor_not_resolved, message: message}] =
+             Enum.filter(c.diagnostics, &(&1.code == :interceptor_not_resolved))
+
+    assert message =~ "HttpClientConfig#catalogClient"
+
+    # The same, whatever the order of the elements.
+    assert canonical(analyze(%{input | elements: Enum.reverse(input.elements)})) == canonical(c)
   end
 
   test "matches the golden file for the pipeline app" do

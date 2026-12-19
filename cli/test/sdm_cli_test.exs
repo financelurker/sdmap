@@ -864,6 +864,60 @@ defmodule SdmCliTest do
     assert {0, ^text, _} = run(diagram ++ ["--config", config])
   end
 
+  @http_clients Path.expand(
+                  "../../plugins/jar/test/fixtures/http-clients-app/http-clients-app.jar",
+                  __DIR__
+                )
+
+  test "query chain and sequence diagrams pass the interceptors of the HTTP client bean a call is made on",
+       %{tmp_dir: dir} do
+    File.cp!(@http_clients, Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config = Path.join(dir, "sdm.json")
+
+    File.write!(
+      config,
+      JSON.encode!(project_config("HTTP clients", [source], nil) |> Map.delete("analyzers"))
+    )
+
+    {0, _, _} = run(["run", "--config", config])
+    method = "org.sdm.clients.PaymentService#pay(Ljava/lang/String;)Ljava/lang/String;"
+    args = ["query", "chain", method, "--depth", "1", "--view", "code", "--config", config]
+    assert {0, out, _} = run(args)
+
+    # The audit client runs TracingInterceptor, then AuthInterceptor; the
+    # payment client only AuthInterceptor.
+    steps =
+      for line <- String.split(out, "\n"),
+          [type, _, key | _] <- [String.split(line, "\t")],
+          type in ["intercepts", "requests"],
+          do: {type, key |> String.split("#") |> hd()}
+
+    assert steps == [
+             {"intercepts", "org.sdm.clients.TracingInterceptor"},
+             {"intercepts", "org.sdm.clients.AuthInterceptor"},
+             {"requests", "http audit POST /events"},
+             {"intercepts", "org.sdm.clients.AuthInterceptor"},
+             {"requests", "http payments POST /charges"}
+           ]
+
+    diagram = ["diagram", "sequence", method, "--view", "code", "--config", config]
+    assert {0, text, _} = run(diagram)
+
+    assert text =~
+             "  Note over p1,p4: TracingInterceptor.intercept around\n  p1->>p2: intercept"
+
+    assert text =~ "  Note over p1,p4: AuthInterceptor.intercept around\n  p1->>p3: intercept"
+    assert text =~ "  Note over p1,p5: AuthInterceptor.intercept around\n  p1->>p3: intercept"
+  end
+
   # The snapshot id depends on the time of acquire.
   defp mask_snapshots(out),
     do: Regex.replace(~r/"snapshot":"[0-9a-f]{64}"/, out, ~s|"snapshot":"(masked)"|)

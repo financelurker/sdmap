@@ -94,15 +94,18 @@ defmodule SdmSpring.HttpClients do
   A request: HTTP method, namespace (or `nil`), path (with the base
   URL's path), the requesting method, whether it was found by a
   heuristic, and the configuration values used (`part`, `key`, `file`,
-  `profile`).
+  `profile`). A request found in the code also has the `receiver`: the
+  client it is made on, as `SdmJavaArchive.Addresses` reads it (such as
+  `[{:field, member}]` for a field of the class), or `nil`.
   """
   @type request :: %{
-          http_method: String.t(),
-          namespace: String.t() | nil,
-          path: String.t(),
-          method: SdmSdk.Element.t(),
-          heuristic: boolean(),
-          resolved_from: [map()]
+          required(:http_method) => String.t(),
+          required(:namespace) => String.t() | nil,
+          required(:path) => String.t(),
+          required(:method) => SdmSdk.Element.t(),
+          required(:heuristic) => boolean(),
+          required(:resolved_from) => [map()],
+          optional(:receiver) => SdmJavaArchive.Addresses.value() | nil
         }
 
   @typedoc "Reads the class file of a class: its bytes, or why not."
@@ -152,8 +155,8 @@ defmodule SdmSpring.HttpClients do
     {requests, problems ++ more, Enum.uniq(for({_, u} <- unresolved, do: u))}
   end
 
-  # The methods whose first argument is a URL, and those that set a base
-  # URL.
+  # The methods whose first argument is a URL, and the verbs of the fluent
+  # clients, whose receiver is the client.
   defp url_targets do
     for(
       owner <- [@rest_template, @rest_operations],
@@ -164,7 +167,7 @@ defmodule SdmSpring.HttpClients do
         owner <- [@rest_client, @web_client],
         spec <- @uri_specs,
         do: {owner <> "$" <> spec, "uri"}
-      )
+      ) ++ for(owner <- [@rest_client, @web_client], v <- @fluent_verbs, do: {owner, v})
   end
 
   ## Bytecode
@@ -198,12 +201,24 @@ defmodule SdmSpring.HttpClients do
     for m <- parsed.methods,
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
-        {http, site} <- template_calls(m) ++ fluent_calls(m),
+        {http, site, on} <- template_calls(m) ++ fluent_calls(m),
         line = Java.call_line(element, site),
+        receiver = receiver(m, on),
         url <- urls(context, class, m, element, site),
         result <- url_requests(http, url, base_texts, values, class, element, line),
-        do: result
+        do: with_receiver(result, receiver)
   end
+
+  # The client a call is made on: the receiver of the call itself, or of
+  # the verb before `uri`.
+  defp receiver(m, site) do
+    Enum.find_value(m.addresses, fn a ->
+      if a.call == site.call and a.occurrence == site.occurrence, do: a.receiver
+    end)
+  end
+
+  defp with_receiver(%{} = request, receiver), do: Map.put(request, :receiver, receiver)
+  defp with_receiver(other, _receiver), do: other
 
   defp url_requests(_http, :unresolved, _bases, _values, _class, element, line),
     do: [{:unresolved_url, %{method: element, line: line}}]
@@ -248,11 +263,11 @@ defmodule SdmSpring.HttpClients do
           do: {owner, name}
 
     for %{call: {_, name, _}} = site <- ClassFile.call_sites(m, targets),
-        do: {Map.fetch!(@template_methods, name) || field_method(site.fields), site}
+        do: {Map.fetch!(@template_methods, name) || field_method(site.fields), site, site}
   end
 
   # `client.get().uri("…")`: each `uri` call with the HTTP method of the
-  # verb before it.
+  # verb before it, and that verb's call.
   defp fluent_calls(m) do
     verbs = for owner <- [@rest_client, @web_client], v <- @fluent_verbs, do: {owner, v}
 
@@ -264,17 +279,17 @@ defmodule SdmSpring.HttpClients do
     m
     |> ClassFile.call_sites(verbs ++ uris)
     |> Enum.reduce({nil, []}, fn
-      %{call: {_, "uri", _}} = site, {http, acc} when http != nil ->
-        {nil, [{http, site} | acc]}
+      %{call: {_, "uri", _}} = site, {{http, verb}, acc} ->
+        {nil, [{http, site, verb} | acc]}
 
-      %{call: {_, "uri", _}}, {_http, acc} ->
+      %{call: {_, "uri", _}}, {nil, acc} ->
         {nil, acc}
 
       %{call: {_, "method", _}} = site, {_, acc} ->
-        {field_method(site.fields), acc}
+        {{field_method(site.fields), site}, acc}
 
-      %{call: {_, verb, _}}, {_, acc} ->
-        {String.upcase(verb), acc}
+      %{call: {_, verb, _}} = site, {_, acc} ->
+        {{String.upcase(verb), site}, acc}
     end)
     |> elem(1)
     |> Enum.reverse()

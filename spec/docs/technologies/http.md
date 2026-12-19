@@ -61,3 +61,17 @@ do not match by `suffix`.
 | `path` | The path as written in the code, such as `/owners/{ownerId}` (of the first spelling, by path, if several spellings have the same address) |
 | `produces`, `consumes` | Media types, sorted, of an operation the code serves |
 | `service` | The service as written in the code that requests the operation |
+
+**Setup.** The [setup](../data-model.md#setup) of the technology `http`
+(`setup http`) holds the HTTP clients that the code builds, each a
+`component` with `setup.kind`:
+
+| Kind | What | `setup` members besides `kind` |
+|---|---|---|
+| `client` | A client that makes requests, such as a Spring `RestTemplate` bean | `name` (the client's name, such as its bean name), `class` (the client's class) |
+| `interceptor` | Code that a client runs round each request, such as a Spring `ClientHttpRequestInterceptor` or `ExchangeFilterFunction` | `side: "client"` |
+
+Interceptors link with `intercepts` to the clients that register them,
+with `order` as registered. A `requests` link names the clients it goes
+through in `clients`, so that a chain passes their interceptors
+(rule 7).

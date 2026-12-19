@@ -28,6 +28,8 @@ defmodule SdmJar.AnalyzerTest do
   @lognet Path.expand("fixtures/lognet-app/lognet-app.jar", __DIR__)
   @pipelines_golden Path.expand("golden/pipeline-app.jsonl", __DIR__)
   @pipelines Path.expand("fixtures/pipeline-app/pipeline-app.jar", __DIR__)
+  @http_clients_golden Path.expand("golden/http-clients-app.jsonl", __DIR__)
+  @http_clients Path.expand("fixtures/http-clients-app/http-clients-app.jar", __DIR__)
   @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
   @aspects Path.expand("fixtures/aspects-app/aspects-app.jar", __DIR__)
   @aspects_golden Path.expand("golden/aspects-app.jsonl", __DIR__)
@@ -173,6 +175,16 @@ defmodule SdmJar.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@pipelines_golden, actual)
 
     assert actual == File.read!(@pipelines_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the HTTP clients app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@http_clients)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@http_clients_golden, actual)
+
+    assert actual == File.read!(@http_clients_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

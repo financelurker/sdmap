@@ -56,6 +56,23 @@ defmodule SdmSpring.TestHelper do
       | links: golden_links(@pipelines_golden)
     }
 
+  @http_clients Path.expand(
+                  "../../jar/test/fixtures/http-clients-app/http-clients-app.jar",
+                  __DIR__
+                )
+  @http_clients_golden Path.expand("../../jar/test/golden/http-clients-app.jsonl", __DIR__)
+
+  @doc """
+  The HTTP clients app: `RestTemplate`, `RestClient` and `WebClient` beans
+  with interceptors and filters, and the services that call them, with the
+  jar analyzer's elements and `calls` links.
+  """
+  def http_clients_app,
+    do: %{
+      input(File.read!(@http_clients), golden_elements(@http_clients_golden))
+      | links: golden_links(@http_clients_golden)
+    }
+
   @aspects_app Path.expand("../../jar/test/fixtures/aspects-app/aspects-app.jar", __DIR__)
   @aspects_golden Path.expand("../../jar/test/golden/aspects-app.jsonl", __DIR__)
 
