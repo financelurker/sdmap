@@ -17,6 +17,10 @@ public abstract class EntityService<K, E> {
     return repository.save(entity);
   }
 
+  public E update(E entity) {
+    return keep(entity);
+  }
+
   public Iterable<E> all() {
     return repository.findAll();
   }

@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Generic DAOs and services resolve deeper (`SdmSpring.Daos`): a method
+  of the generic class that calls one of its own open methods (`update(e)`
+  calls `save(e)`) reads and writes as that one does; a subclass that
+  calls the generic method itself (`super.save(e)`) binds it to its own
+  entity; and a call through a field of a generic type
+  (`GenericDao<Owner> dao`, or an interface that the generic class
+  implements) takes the entity from the field's type arguments. All as a
+  heuristic.
+
 - An access that persists, updates or removes entities also writes the
   tables of the entities that JPA cascades it to (`cascade` `PERSIST`,
   `MERGE`, `REMOVE`, `ALL`, `orphanRemoval`), transitively, with

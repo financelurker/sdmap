@@ -10,4 +10,8 @@ public class ProductCatalogService extends EntityService<Long, Product> implemen
   public ProductCatalogService(ProductRepository products) {
     super(products);
   }
+
+  public Product rename(Product product) {
+    return super.keep(product);
+  }
 }
