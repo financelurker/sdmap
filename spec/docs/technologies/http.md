@@ -77,7 +77,10 @@ request, `before` for code that only runs ahead of it (a Feign
 `RequestInterceptor`). `binding: registration` marks an interceptor that
 the client's own setup registers, `binding: global` one that applies to
 every client of its kind (a Feign `RequestInterceptor` bean outside any
-client's `configuration`); global ones come first. The link starts at
+client's `configuration`); global ones come first. Feign adds the
+interceptors named in configuration properties after its beans, those
+for every client (`binding: global`) before those for one client
+(`binding: registration`). The link starts at
 the method that runs; for a lambda, which views leave out, at the method
 that writes it. A `requests` link names the clients it goes
 through in `clients`, so that a chain passes their interceptors

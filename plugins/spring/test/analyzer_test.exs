@@ -192,7 +192,9 @@ defmodule SdmSpring.AnalyzerTest do
   # them, by field name and by @Qualifier; CatalogService through a local
   # variable. The Feign clients InventoryApi and PricingApi both run the
   # component CorrelationInterceptor (global); InventoryApi also the
-  # lambda of its configuration's @Bean inventoryKey.
+  # lambda of its configuration's @Bean inventoryKey. application.properties
+  # adds TenantInterceptor to every Feign client (global) and
+  # PricingKeyInterceptor to the pricing client (registration).
   test "requests name the client bean they are made on, which its interceptors intercept" do
     input = http_clients_app()
     c = analyze(input)
@@ -243,7 +245,10 @@ defmodule SdmSpring.AnalyzerTest do
               "registration"},
              {inventory, 0, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
              {inventory, 1, "inventoryKey()Lfeign/RequestInterceptor;", "before", "registration"},
+             {inventory, 2, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
              {pricing, 0, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
+             {pricing, 1, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
+             {pricing, 2, "apply(Lfeign/RequestTemplate;)V", "before", "registration"},
              {"spring http client paymentClient", 0, intercept, "around", "registration"},
              {"spring http client stockClient", 0, filter, "around", "registration"}
            ]

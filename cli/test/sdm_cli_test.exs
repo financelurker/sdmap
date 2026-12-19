@@ -918,7 +918,8 @@ defmodule SdmCliTest do
     assert text =~ "  Note over p1,p5: AuthInterceptor.intercept around\n  p1->>p3: intercept"
 
     # A Feign client runs the global CorrelationInterceptor, then the
-    # lambda of its own configuration, before each request.
+    # lambda of its own configuration, then the interceptors named in
+    # application.properties, before each request.
     report = "org.sdm.clients.feign.StockReport#report()Ljava/lang/String;"
     args = ["query", "chain", report, "--depth", "2", "--view", "code", "--config", config]
     assert {0, out, _} = run(args)
@@ -934,9 +935,15 @@ defmodule SdmCliTest do
               "org.sdm.clients.feign.CorrelationInterceptor#apply(Lfeign/RequestTemplate;)V"},
              {"intercepts",
               "org.sdm.clients.feign.InventoryFeignConfig#inventoryKey()Lfeign/RequestInterceptor;"},
+             {"intercepts",
+              "org.sdm.clients.feign.TenantInterceptor#apply(Lfeign/RequestTemplate;)V"},
              {"requests", "http inventory GET /stock"},
              {"intercepts",
               "org.sdm.clients.feign.CorrelationInterceptor#apply(Lfeign/RequestTemplate;)V"},
+             {"intercepts",
+              "org.sdm.clients.feign.TenantInterceptor#apply(Lfeign/RequestTemplate;)V"},
+             {"intercepts",
+              "org.sdm.clients.feign.PricingKeyInterceptor#apply(Lfeign/RequestTemplate;)V"},
              {"requests", "http pricing GET /prices"}
            ]
 
@@ -956,9 +963,11 @@ defmodule SdmCliTest do
 
     assert {0, text, _} = run(diagram)
     assert text =~ "  p1->>p2: stock#40;#41;: String\n  rect"
-    assert text =~ "  Note over p2,p5: CorrelationInterceptor.apply before\n"
-    assert text =~ "  Note over p2,p5: InventoryFeignConfig.inventoryKey before\n"
-    assert text =~ "  Note over p6,p7: CorrelationInterceptor.apply before\n"
+    assert text =~ "  Note over p2,p6: CorrelationInterceptor.apply before\n"
+    assert text =~ "  Note over p2,p6: InventoryFeignConfig.inventoryKey before\n"
+    assert text =~ "  Note over p2,p6: TenantInterceptor.apply before\n"
+    assert text =~ "  Note over p7,p9: CorrelationInterceptor.apply before\n"
+    assert text =~ "  Note over p7,p9: PricingKeyInterceptor.apply before\n"
     refute text =~ "no implementation in the map"
   end
 

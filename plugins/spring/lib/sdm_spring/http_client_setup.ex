@@ -21,13 +21,17 @@ defmodule SdmSpring.HttpClientSetup do
   interceptor whose code cannot be read so is reported (`unresolved`),
   not guessed.
 
-  A **Feign client** (`@FeignClient`, `feign_clients/3`) is a client too,
+  A **Feign client** (`@FeignClient`, `feign_clients/4`) is a client too,
   named by its interface. Its interceptors (`feign.RequestInterceptor`,
-  whose `apply` runs before each request) are the beans of that type:
-  a component class that implements it, and a `@Bean` method that
-  returns one, which applies to every Feign client unless its class is
-  named in some client's `configuration`, in which case it applies to
-  those clients only.
+  whose `apply` runs before each request) are, in order: the beans of
+  that type, a component class that implements it, and a `@Bean` method
+  that returns one, which applies to every Feign client unless its class
+  is named in some client's `configuration`, in which case it applies to
+  those clients only; then the classes that
+  `spring.cloud.openfeign.client.config.default.request-interceptors`
+  names (every client), then those of `…config.<service>.…` (comma
+  separated, or indexed as in a properties file; a YAML sequence is not
+  read).
 
   A **request** is made on the client its receiver names: for a field
   (also read through a local variable), the bean that the field's
@@ -40,6 +44,7 @@ defmodule SdmSpring.HttpClientSetup do
 
   alias SdmJavaArchive.ClassFile
   alias SdmSpring.{Beans, Java, Registrations}
+  alias SdmSpringConfig.Values, as: ConfigValues
 
   @rest_template "org.springframework.web.client.RestTemplate"
   @rest_operations "org.springframework.web.client.RestOperations"
@@ -148,8 +153,9 @@ defmodule SdmSpring.HttpClientSetup do
   `configuration` classes, in their order, each class's by method; and
   the `@Bean` interceptors whose code could not be read.
   """
-  @spec feign_clients(Java.t(), [SdmSdk.Element.t()], read()) :: {[client()], [unresolved()]}
-  def feign_clients(java, classes, read) do
+  @spec feign_clients(Java.t(), [SdmSdk.Element.t()], read(), ConfigValues.t()) ::
+          {[client()], [unresolved()]}
+  def feign_clients(java, classes, read, values) do
     feign =
       for class <- classes,
           [annotation | _] <- [Java.find(java, Java.annotations(class), @feign_client)],
@@ -157,10 +163,10 @@ defmodule SdmSpring.HttpClientSetup do
             {class, service(annotation),
              for(%{"class" => c} <- Java.values(annotation, "configuration"), do: c)}
 
-    if feign == [], do: {[], []}, else: feign_setup(java, classes, read, feign)
+    if feign == [], do: {[], []}, else: feign_setup(java, classes, read, feign, values)
   end
 
-  defp feign_setup(java, classes, read, feign) do
+  defp feign_setup(java, classes, read, feign, values) do
     configured = feign |> Enum.flat_map(&elem(&1, 2)) |> MapSet.new()
 
     components =
@@ -185,11 +191,33 @@ defmodule SdmSpring.HttpClientSetup do
           name: service || class.key,
           type: class.key,
           method: nil,
-          interceptors: global ++ own
+          interceptors:
+            global ++
+              own ++
+              property_interceptors(values, "default", true) ++
+              property_interceptors(values, service, false)
         }
       end
 
     {clients, unresolved}
+  end
+
+  # The interceptors that `spring.cloud.openfeign.client.config.<name>`
+  # names in `request-interceptors` (comma separated, or indexed as in a
+  # properties file), in any profile, in order.
+  defp property_interceptors(_values, nil, _global), do: []
+
+  defp property_interceptors(values, name, global) do
+    key = "spring.cloud.openfeign.client.config.#{name}.request-interceptors"
+
+    for profile <- ConfigValues.profiles(values),
+        {k, text} <- ConfigValues.effective(values, profile),
+        k == key or (String.starts_with?(k, key <> "[") and String.ends_with?(k, "]")),
+        class <- String.split(text, ","),
+        class = String.trim(class),
+        class != "",
+        uniq: true,
+        do: Registrations.class_interceptor(class, "apply", "before", global)
   end
 
   defp service(annotation) do
