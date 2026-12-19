@@ -14,7 +14,9 @@ defmodule SdmSpring.HttpClientSetup do
   `SdmJavaArchive.Addresses`, in the order of the code:
   `RestTemplateBuilder.additionalInterceptors` and `interceptors`,
   `RestTemplate.setInterceptors` and `getInterceptors().add`,
-  `RestClient.Builder.requestInterceptor` and `WebClient.Builder.filter`.
+  `RestClient.Builder.requestInterceptor` and `WebClient.Builder.filter`;
+  a client built with the `RestTemplateBuilder` bean also runs, after
+  those, what the `RestTemplateCustomizer` beans register (global).
   The class of each is that of the object the code creates (`new
   AuthInterceptor()`), or the declared type of the bean method's
   parameter or of the field it passes; a lambda's code is the `@Bean`
@@ -52,6 +54,7 @@ defmodule SdmSpring.HttpClientSetup do
   @rest_client "org.springframework.web.client.RestClient"
   @web_client "org.springframework.web.reactive.function.client.WebClient"
   @template_builder "org.springframework.boot.web.client.RestTemplateBuilder"
+  @customizer "org.springframework.boot.web.client.RestTemplateCustomizer"
 
   @types [@rest_template, @rest_client, @web_client]
 
@@ -122,8 +125,71 @@ defmodule SdmSpring.HttpClientSetup do
           m <- methods,
           do: client(m, parsed, class)
 
-    clients = found |> Enum.map(&elem(&1, 0)) |> Enum.sort_by(&{&1.bean, &1.method.id})
-    {clients, found |> Enum.flat_map(&elem(&1, 1)) |> Enum.sort_by(&{&1.method.key, &1.line})}
+    {customizers, missing} = customizers(java, classes, read)
+
+    clients =
+      found
+      |> Enum.map(&customized(elem(&1, 0), customizers))
+      |> Enum.sort_by(&{&1.bean, &1.method.id})
+
+    unresolved = Enum.flat_map(found, &elem(&1, 1)) ++ missing
+    {clients, Enum.sort_by(unresolved, &{&1.method.key, &1.line})}
+  end
+
+  # RestTemplateBuilder runs the customizer beans when it builds, after
+  # the interceptors set on it: on the clients built with the builder bean.
+  defp customized(client, customizers) do
+    if @template_builder in (client.method.attributes["parameters"] || []),
+      do: %{client | interceptors: client.interceptors ++ customizers},
+      else: client
+  end
+
+  # What the RestTemplateCustomizer beans register, global and by id: in
+  # the lambda that a @Bean method returns, or in `customize` of a
+  # component class.
+  defp customizers(java, classes, read) do
+    found =
+      for class <- classes,
+          beans = customizer_beans(java, class),
+          beans != [],
+          {:ok, bytes} <- [read.(class)],
+          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: Map.keys(@registrations))],
+          m <- customizer_code(java, class, beans, parsed),
+          do: Registrations.registered(m, parsed, class, @registrations, @interfaces, "around")
+
+    interceptors =
+      found
+      |> Enum.flat_map(&elem(&1, 0))
+      |> Enum.map(&%{&1 | global: true})
+      |> Enum.sort_by(& &1.id)
+
+    {interceptors, Enum.flat_map(found, &elem(&1, 1))}
+  end
+
+  defp customizer_beans(java, class) do
+    if Beans.stereotypes(java, class) != [] and
+         @customizer in (class.attributes["interfaces"] || []),
+       do: [:component],
+       else:
+         Enum.filter(
+           Java.methods(java, class),
+           &(Beans.bean_method?(java, &1) and &1.attributes["returns"] == @customizer)
+         )
+  end
+
+  defp customizer_code(java, class, [:component], _parsed),
+    do: Enum.filter(Java.methods(java, class), &(Java.method_name(&1) == "customize"))
+
+  defp customizer_code(java, class, beans, parsed) do
+    keys =
+      for m <- beans,
+          code <- parsed.methods,
+          "#{code.name}#{code.descriptor}" == Java.signature(m),
+          {{owner, name, descriptor}, {@customizer, _, _}} <- code.lambdas,
+          into: MapSet.new(),
+          do: "#{owner}##{name}#{descriptor}"
+
+    Enum.filter(Java.methods(java, class), &MapSet.member?(keys, &1.key))
   end
 
   defp client_methods(java, class) do
