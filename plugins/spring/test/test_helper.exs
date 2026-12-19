@@ -56,6 +56,21 @@ defmodule SdmSpring.TestHelper do
       | links: golden_links(@pipelines_golden)
     }
 
+  @messaging Path.expand("../../jar/test/fixtures/messaging-app/messaging-app.jar", __DIR__)
+  @messaging_golden Path.expand("../../jar/test/golden/messaging-app.jsonl", __DIR__)
+
+  @doc """
+  The messaging app: Kafka templates and listener container factories
+  with interceptors, a Rabbit listener container factory with a post
+  processor, and the code that sends and listens, with the jar analyzer's
+  elements and `calls` links.
+  """
+  def messaging_app,
+    do: %{
+      input(File.read!(@messaging), golden_elements(@messaging_golden))
+      | links: golden_links(@messaging_golden)
+    }
+
   @http_clients Path.expand(
                   "../../jar/test/fixtures/http-clients-app/http-clients-app.jar",
                   __DIR__

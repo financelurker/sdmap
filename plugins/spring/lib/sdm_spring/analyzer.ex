@@ -90,6 +90,12 @@ defmodule SdmSpring.Analyzer do
       method that builds a `RestTemplate`, `RestClient` or `WebClient`,
       and an `interceptor` for each class it registers, with `intercepts`
       links in the order registered (see `SdmSpring.HttpClientSetup`)
+    * the setup of Kafka (`setup kafka`): a `template` for each Kafka
+      template and a `listener_factory` for each listener container
+      factory, and an `interceptor` for what they
+      register, with `intercepts` links to the templates (which Kafka
+      `publishes` links name in `clients`) and to the listener methods
+      the factories run (see `SdmSpring.MessagingSetup`)
 
     * `reads`, `writes` and `requests` links of Spring Data repositories
       and Spring JDBC to the tables (`dataset`) and stored routines
@@ -169,6 +175,7 @@ defmodule SdmSpring.Analyzer do
     Java,
     JaxRs,
     Messaging,
+    MessagingSetup,
     Resources,
     Routes,
     SecurityRules,
@@ -364,8 +371,22 @@ defmodule SdmSpring.Analyzer do
     {renders, render_warnings} = renders(java, archive, classes, templates)
     {components, represents} = components(java, classes)
 
+    receivers = MessagingSetup.send_receivers(java, classes, &class_bytes(archive, &1))
+
+    {kafka_templates, unresolved_templates} =
+      MessagingSetup.templates(java, classes, &class_bytes(archive, &1), values, receivers != %{})
+
+    {factories, unresolved_factories} =
+      MessagingSetup.factories(java, classes, &class_bytes(archive, &1))
+
     {channels, listens, channel_problems} =
-      channels(java, classes, values, &class_bytes(archive, &1))
+      channels(
+        java,
+        classes,
+        values,
+        &class_bytes(archive, &1),
+        publish_templates(java, kafka_templates, receivers)
+      )
 
     {events, event_links, event_warnings} = events(java, classes, &class_bytes(archive, &1))
 
@@ -437,11 +458,22 @@ defmodule SdmSpring.Analyzer do
     {grpc_elements, grpc_links} =
       grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
 
+    # Each setup sees the components of those before it, so that the
+    # shared setup components are created once.
     {http_elements, http_links} =
       http_setup(
         java,
         http_clients,
-        Map.new(components, &{&1.id, &1}),
+        Map.new(components ++ grpc_elements, &{&1.id, &1}),
+        archive.links ++ represents
+      )
+
+    {kafka_elements, kafka_links} =
+      kafka_setup(
+        java,
+        classes,
+        {kafka_templates, factories},
+        Map.new(components ++ grpc_elements ++ http_elements, &{&1.id, &1}),
         archive.links ++ represents
       )
 
@@ -460,6 +492,7 @@ defmodule SdmSpring.Analyzer do
           data.elements ++
           grpc_elements ++
           http_elements ++
+          kafka_elements ++
           file_access.elements ++
           file_triggers.elements ++ aspects.elements,
       links:
@@ -476,6 +509,7 @@ defmodule SdmSpring.Analyzer do
           data.links ++
           grpc_links ++
           http_links ++
+          kafka_links ++
           file_access.links ++
           file_triggers.links ++ aspects.links ++ aop.links ++ web_aspects.links,
       enrichments:
@@ -490,7 +524,11 @@ defmodule SdmSpring.Analyzer do
           config_warnings(java, files) ++
           placeholder_warnings(java, problems) ++
           url_warnings(java, unresolved_urls) ++
-          interceptor_warnings(java, unresolved_interceptors ++ unresolved_feign) ++
+          interceptor_warnings(
+            java,
+            unresolved_interceptors ++
+              unresolved_feign ++ unresolved_templates ++ unresolved_factories
+          ) ++
           event_warnings ++
           war_warnings ++
           data.diagnostics ++
@@ -965,7 +1003,7 @@ defmodule SdmSpring.Analyzer do
   # Channels that methods listen on or send to: one per distinct channel
   # and namespace over the profiles. The namespace of a Kafka topic is its
   # cluster (see `kafka_cluster/2`).
-  defp channels(java, classes, values, read) do
+  defp channels(java, classes, values, read, publish_templates) do
     uses =
       for(
         {system, channel, m} <- Messaging.listeners(java, classes),
@@ -1019,7 +1057,15 @@ defmodule SdmSpring.Analyzer do
       for {key, group} <- groups,
           {type, m, heuristic, lines} <-
             group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic(),
-          do: Link.new(type, m.id, elements[key].id, use_attributes(heuristic, lines))
+          do:
+            Link.new(
+              type,
+              m.id,
+              elements[key].id,
+              heuristic
+              |> use_attributes(lines)
+              |> with_templates(java, type, m, lines, publish_templates)
+            )
 
     problems = for %{problem: {class, _, _} = p} <- found, class != nil, uniq: true, do: p
     {elements |> Map.values() |> Enum.sort_by(& &1.key), links, problems}
@@ -1590,7 +1636,10 @@ defmodule SdmSpring.Analyzer do
   # The method whose code runs: a lambda's body, else the method `runs`
   # of the interceptor's class, if the map holds it; else the
   # interceptor's component.
-  defp interceptor_code(java, %{id: id, code: code, runs: runs}) do
+  defp interceptor_code(java, interceptor),
+    do: interceptor_code(java, interceptor, &HttpClientSetup.interceptor_key/1)
+
+  defp interceptor_code(java, %{id: id, code: code, runs: runs}, key) do
     method =
       case code do
         nil ->
@@ -1612,12 +1661,132 @@ defmodule SdmSpring.Analyzer do
         method_id
 
       _ ->
-        SdmSpec.Id.element_id(
-          "component",
-          java.artifact.source,
-          HttpClientSetup.interceptor_key(id)
-        )
+        SdmSpec.Id.element_id("component", java.artifact.source, key.(id))
     end
+  end
+
+  ## Messaging setup
+
+  # The templates that each Kafka send is made on, by its method and line.
+  defp publish_templates(java, templates, receivers) do
+    for {{method_id, line}, receiver} <- receivers,
+        method = java.by_id[method_id],
+        class = java.by_id[method.parent],
+        beans = MessagingSetup.templates_of(java, templates, class, receiver),
+        beans != [],
+        into: %{},
+        do: {{method_id, line}, beans}
+  end
+
+  # A Kafka `publishes` link names the templates its sends are made on.
+  defp with_templates(attributes, java, "publishes", method, lines, publish_templates) do
+    ids =
+      for line <- List.wrap(lines),
+          bean <- Map.get(publish_templates, {method.id, line}, []),
+          uniq: true,
+          do: setup_id(java, MessagingSetup.template_key(bean))
+
+    if ids == [], do: attributes, else: Map.put(attributes, "clients", Enum.sort(ids))
+  end
+
+  defp with_templates(attributes, _java, _type, _method, _lines, _publish_templates),
+    do: attributes
+
+  defp setup_id(java, key), do: SdmSpec.Id.element_id("component", java.artifact.source, key)
+
+  # The setup of Kafka: a component for each template and listener
+  # container factory, which represents its @Bean method, if any, and for
+  # each interceptor. A template's interceptors intercept it; a factory's
+  # intercept each listener method that it runs.
+  defp kafka_setup(_java, _classes, {[], []}, _beans, _existing), do: {[], []}
+
+  defp kafka_setup(java, classes, {templates, factories}, beans, existing) do
+    by_id = Map.merge(java.by_id, beans)
+    key = &MessagingSetup.interceptor_key/1
+    producing = templates |> Enum.flat_map(& &1.interceptors) |> MapSet.new(& &1.id)
+
+    interceptor_things =
+      for i <-
+            (templates ++ factories)
+            |> Enum.flat_map(& &1.interceptors)
+            |> Enum.uniq_by(& &1.id)
+            |> Enum.sort_by(& &1.id) do
+        %{
+          framework: "spring",
+          key: key.(i.id),
+          name: i.name,
+          kind: "interceptor",
+          members: %{
+            "side" => if(MapSet.member?(producing, i.id), do: "producer", else: "consumer")
+          },
+          resolved_from: [],
+          methods: represented_by(java, i, by_id, existing)
+        }
+      end
+
+    {elements, links} =
+      SdmSdk.Setup.things(
+        java.artifact,
+        {"kafka", "Kafka"},
+        Enum.map(templates, &bean_thing(MessagingSetup.template_key(&1.bean), &1, "template")) ++
+          Enum.map(
+            factories,
+            &bean_thing(MessagingSetup.factory_key(&1.bean), &1, "listener_factory")
+          ) ++
+          interceptor_things,
+        by_id,
+        existing
+      )
+
+    producer =
+      for t <- templates,
+          {i, order} <- Enum.with_index(t.interceptors),
+          uniq: true,
+          do:
+            kafka_intercepts(java, i, setup_id(java, MessagingSetup.template_key(t.bean)), order)
+
+    by_factory = Map.new(factories, &{&1.bean, &1})
+
+    consumer =
+      for {"kafka", _channel, m} <- Messaging.listeners(java, classes),
+          f = by_factory[MessagingSetup.factory_of(java, m)],
+          f != nil,
+          {i, order} <- Enum.with_index(f.interceptors),
+          uniq: true,
+          do: kafka_intercepts(java, i, m.id, order)
+
+    {elements, links ++ producer ++ consumer}
+  end
+
+  defp bean_thing(key, bean, kind) do
+    %{
+      framework: "spring",
+      key: key,
+      name: bean.bean,
+      kind: kind,
+      members: %{"name" => bean.bean, "class" => bean.type},
+      resolved_from: [],
+      methods: List.wrap(bean.method)
+    }
+  end
+
+  defp represented_by(java, interceptor, by_id, existing) do
+    case represented(java, interceptor.represents) do
+      nil -> []
+      element -> [SdmSdk.Grpc.representative(element, by_id, existing)]
+    end
+  end
+
+  defp kafka_intercepts(java, interceptor, to, order) do
+    SdmSdk.Aspect.intercepts(
+      interceptor_code(java, interceptor, &MessagingSetup.interceptor_key/1),
+      to,
+      phase: interceptor.phase,
+      mechanism: "pipeline",
+      binding: if(interceptor.global, do: "global", else: "registration"),
+      stage: "transport",
+      order: order
+    )
   end
 
   defp interceptor_warnings(java, unresolved) do

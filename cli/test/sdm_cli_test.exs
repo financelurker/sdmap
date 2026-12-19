@@ -962,6 +962,68 @@ defmodule SdmCliTest do
     refute text =~ "no implementation in the map"
   end
 
+  @messaging Path.expand(
+               "../../plugins/jar/test/fixtures/messaging-app/messaging-app.jar",
+               __DIR__
+             )
+
+  test "query chain and sequence diagrams pass the interceptors of Kafka templates and listener factories",
+       %{tmp_dir: dir} do
+    File.cp!(@messaging, Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config = Path.join(dir, "sdm.json")
+
+    File.write!(
+      config,
+      JSON.encode!(project_config("Messaging", [source], nil) |> Map.delete("analyzers"))
+    )
+
+    {0, _, _} = run(["run", "--config", config])
+    method = "org.sdm.messaging.AuditPublisher#audit(Ljava/lang/String;)V"
+    args = ["query", "chain", method, "--depth", "3", "--view", "code", "--config", config]
+    assert {0, out, _} = run(args)
+
+    # The template runs the interceptor of application.yml, then its own;
+    # the listener's factory its record interceptor.
+    steps =
+      for line <- String.split(out, "\n"),
+          [type, _, key | _] <- [line |> String.trim_leading() |> String.split("\t")],
+          type in ["intercepts", "publishes", "listens"],
+          do: {type, key |> String.split("#") |> hd()}
+
+    assert steps == [
+             {"intercepts", "org.sdm.messaging.TracingProducerInterceptor"},
+             {"intercepts", "org.sdm.messaging.SigningProducerInterceptor"},
+             {"publishes", "kafka kafka audit"},
+             {"intercepts", "org.sdm.messaging.AuditRecordInterceptor"},
+             {"listens", "org.sdm.messaging.Listeners"}
+           ]
+
+    diagram = [
+      "diagram",
+      "sequence",
+      method,
+      "--depth",
+      "3",
+      "--view",
+      "code",
+      "--config",
+      config
+    ]
+
+    assert {0, text, _} = run(diagram)
+    assert text =~ "  Note over p1,p4: TracingProducerInterceptor.onSend before\n"
+    assert text =~ "  Note over p1,p4: SigningProducerInterceptor.onSend before\n"
+    assert text =~ "  Note over p4,p6: AuditRecordInterceptor.intercept before\n"
+  end
+
   # The snapshot id depends on the time of acquire.
   defp mask_snapshots(out),
     do: Regex.replace(~r/"snapshot":"[0-9a-f]{64}"/, out, ~s|"snapshot":"(masked)"|)

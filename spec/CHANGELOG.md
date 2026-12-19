@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- [`kafka`](docs/technologies/kafka.md): the setup of Kafka (`setup
+  kafka`) with the kinds `template`, `listener_factory` and
+  `interceptor`. Producer interceptors intercept templates, which
+  `publishes` links name in `clients`; consumer interceptors intercept
+  the listener methods of the factory that registers them.
 - [`http`](docs/technologies/http.md): the setup of HTTP (`setup http`)
   with the kinds `client` and `interceptor`; interceptors link with
   `intercepts` to the clients that register them (`binding:
