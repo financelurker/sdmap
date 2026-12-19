@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmJavaArchive.Addresses` sites have `elements`: for an argument that
   is an array the code creates, the details of its elements, such as the
   objects of `additionalInterceptors(new A(), new B())`.
+- `SdmJavaArchive.Addresses` reads `List.of`, `Arrays.asList` and
+  `Collections.singletonList` as arrays of their arguments, and a getter
+  that returns a list as a property, such as the receiver of
+  `getInterceptors().add(…)`.
 - `SdmJavaArchive.Paths` and the option `paths` of
   `SdmJavaArchive.ClassFile.parse/2`: for each method, the value it
   returns on each path through its bytecode (texts as `Addresses` reads

@@ -17,4 +17,8 @@ public class RestTemplate {
     }
 
     public void setInterceptors(List<ClientHttpRequestInterceptor> interceptors) {}
+
+    public List<ClientHttpRequestInterceptor> getInterceptors() {
+        return null;
+    }
 }
