@@ -46,7 +46,8 @@ defmodule SdmWebmap.Activity do
       is an action of its own, never part of an internal or prepare step:
       "contract → handler" (a gRPC method without its package), which
       targets the handler's method, so that it opens there, with the
-      contracts and the messages they carry as effects. Where several
+      contracts and the messages they carry as effects; a gRPC call
+      shows only its messages, not its contract. Where several
       methods may handle it, it is a decision with a branch for each;
       where the map has none, the action says "no provider in the map".
       A call of its fluent chain is part of it, and a field read on the
@@ -56,6 +57,10 @@ defmodule SdmWebmap.Activity do
     * The messages of an action's or lambda's effects are drawn from the
       call's side: what it sends goes in, what it receives comes out. The
       activity's own effects and `messages` keep the method's side.
+    * gRPC messages show only at a gRPC call's own action and in the
+      activity of the handler that offers the contract (`messages`).
+      Every other node and the activity's own effects show the contract
+      alone.
     * A `return` is no node: its path leads to the final node.
     * A lambda is a `lambda` action, with the key of its body's activity
       if that is a method of the bean. A lambda body always has its
@@ -319,7 +324,8 @@ defmodule SdmWebmap.Activity do
   datasets it `reads` (`direct`), with the messages that the contracts it
   requests or publishes to carry (`carries` links, see the
   specification): a request goes out with the call, a response comes in
-  (shape `message`); and those of all the methods it calls,
+  (shape `message`), except those of gRPC contracts, which only the call
+  itself shows (`by_contract`); and those of all the methods it calls,
   directly or through others, also through dispatch to the methods in
   `implementations` (see `SdmUml.Sequence.implementations/2`) and through
   the callbacks of its accesses (see `SdmUml.Aspects.callbacks/2`), with its
@@ -350,11 +356,18 @@ defmodule SdmWebmap.Activity do
     found =
       for l <- links,
           leaves?(l, by_id),
-          e <- [joined(l, effect(l, by_id, served), entity_tables) | messages(l, carried)],
+          e <- [joined(l, effect(l, by_id, served), entity_tables) | method_messages(l, carried)],
           from <- accessing(l, runs),
           do: {from, e}
 
-    all = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort_by(&effect_order/1)
+    request_messages =
+      for l <- links, l.type in ["requests", "publishes"], e <- messages(l, carried), do: e
+
+    all =
+      (Enum.map(found, &elem(&1, 1)) ++ request_messages)
+      |> Enum.uniq()
+      |> Enum.sort_by(&effect_order/1)
+
     bit = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, 1 <<< i} end)
 
     direct =
@@ -613,6 +626,11 @@ defmodule SdmWebmap.Activity do
     do: Map.get(carried, to, [])
 
   defp messages(_link, _carried), do: []
+
+  # As `messages/2`, but without gRPC messages: of a gRPC call, only the
+  # request action itself and the handler's activity show them.
+  defp method_messages(link, carried),
+    do: link |> messages(carried) |> Enum.reject(&(elem(&1, 1) == "grpc"))
 
   defp technology(%SdmSdk.Element{attributes: %{"contract" => %{"technology" => tech}}})
        when is_binary(tech),
@@ -2123,7 +2141,11 @@ defmodule SdmWebmap.Activity do
 
   defp calling_json({:request, line, label, n, effects}, ins, outs, env) do
     file = if n, do: file(n, env)
-    ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
+    # A gRPC request shows its messages instead of its contract.
+    effects_json =
+      effects |> action_effects_json(env) |> Enum.reject(&match?([_, "grpc", "call" | _], &1))
+
+    ["action", line, label, n, ins, outs, [file, effects_json]]
   end
 
   defp calling_json({:lambda, line, helper, effects, ends}, ins, outs, env),

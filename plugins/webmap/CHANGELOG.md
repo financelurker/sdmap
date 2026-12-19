@@ -117,6 +117,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- gRPC messages show only where a message is handed over: at the action
+  of the gRPC call itself, in place of the contract (the request in on
+  its left, the response out on its right), and on the frame of the
+  handler that serves it. Every other activity (of a method, a lambda or
+  anything else) shows the contract alone: on its frame, at a call of
+  code that makes the gRPC call further in, and at a lambda or internal
+  step around it. Messages of other technologies are unchanged.
 - A data structure in the body of its shape (a message, a table, a call)
   grows with its proportions up to 9 lines high, and shows its classes
   by name once it is 240 px wide on screen, instead of a badge until its

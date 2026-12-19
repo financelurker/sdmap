@@ -1094,15 +1094,16 @@ defmodule SdmWebmap.ActivityTest do
              ["merge" | _]
            ] = a["nodes"]
 
-    # The call sends Basket (in, on its left) and receives Quote (out).
+    # The call sends Basket (in, on its left) and receives Quote (out),
+    # in place of its contract.
     assert [
              ["Basket", "grpc", "message", "in", 0 | _],
-             ["Quote", "grpc", "message", "out", 0 | _],
-             ["shop.v1.Pricing/GetQuote", "grpc", "call", "out", 0 | _]
+             ["Quote", "grpc", "message", "out", 0 | _]
            ] = effects
 
-    # The frame keeps the method's side: Basket leaves, Quote comes in.
-    assert [["Basket", _, _, "out" | _], ["Quote", _, _, "in" | _] | _] = a["effects"]
+    # The frame shows the contract alone, no gRPC message.
+    assert Enum.any?(a["effects"], &match?(["shop.v1.Pricing/GetQuote", "grpc", "call" | _], &1))
+    refute Enum.any?(a["effects"], &match?([_, "grpc", "message" | _], &1))
   end
 
   test "a request that nothing in the map serves says so" do
@@ -1158,8 +1159,33 @@ defmodule SdmWebmap.ActivityTest do
              {"pkg.Svc/Call", "grpc", "call", "out", nil, op.id}
            }
 
-    # The side that offers the contract has no effects of it.
-    assert effects.by_method == %{"m" => {0b111, 0b111}}
+    # The method shows the contract alone; only its call shows the
+    # messages. The side that offers the contract has no effects of it.
+    assert effects.by_method == %{"m" => {0b100, 0b100}}
+    assert effects.by_contract == %{op.id => 0b111}
+  end
+
+  test "messages of other technologies stay on the method that publishes" do
+    queue =
+      Element.new("channel", "s", "amqp q",
+        name: "orders",
+        attributes: %{"contract" => %{"technology" => "amqp"}}
+      )
+
+    msg = Element.new("data_type", "s", "java Order", name: "Order")
+    by_id = Map.new([queue, msg], &{&1.id, &1})
+
+    links = [
+      SdmSdk.Link.new("publishes", "m", queue.id),
+      SdmSdk.Link.new("carries", queue.id, msg.id)
+    ]
+
+    effects = Activity.effects(links, by_id, %{})
+
+    assert {{"Order", "amqp", "message", "out", _, _}, {"orders", "amqp", _, "out", _, _}} =
+             effects.all
+
+    assert effects.by_method == %{"m" => {0b11, 0b11}}
   end
 
   test "a method that offers a contract has the messages it carries on its frame, the other way round" do

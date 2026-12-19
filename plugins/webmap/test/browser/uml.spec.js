@@ -1389,14 +1389,14 @@ test.describe("messages", () => {
     await expectClean(page, "activity of charge()");
     const words = await texts(page, box + " > text");
     // The builder's calls are one step, with the message it builds as
-    // its output; the gRPC call sends the request and takes the response,
-    // each in the shape of a message, beside the call.
+    // its output. The gRPC call is made by send(), deeper down: its
+    // effect is the contract alone, without the messages it carries.
     expect(await page.locator(box + " > rect.act-node.kind-prepare").count()).toBe(1);
     expect(words).not.toContain("internal: Invoice.newBuilder()");
     // Zoomed in this far, the step shows its calls, and its label is the
     // tag at its top.
     expect(await page.locator("svg text", { hasText: "Prepare Invoice" }).count()).toBeGreaterThan(0);
-    expect(await texts(page, box + " > text.act-effect-text")).toEqual(expect.arrayContaining(["Invoice", "Receipt", "billing.v1.Billing/Charge"]));
+    expect(await texts(page, box + " > text.act-effect-text")).toEqual(["billing.v1.Billing/Charge"]);
     expect(await page.locator(box + " > rect.act-object").count()).toBe(1);
     expect(errors).toEqual([]);
   });
@@ -1416,37 +1416,41 @@ test.describe("messages", () => {
       await expect(page.locator("#uml-panel h2")).toHaveText(name);
     };
 
-    // The envelope of the request: the message, sent by send(), which no
-    // entry of the map reaches, and received by the server's handle().
-    await pickText(charge + " > text.act-effect-text", "Invoice");
-    await expect(page.locator("#uml-panel h3.flow-dir.produced")).toHaveText("Sent by (1)");
-    await expect(page.locator("#uml-panel h3.flow-dir.consumed")).toHaveText("Received by (1)");
-    expect(await panel("ul.produced li")).toEqual(["no entry in the map requestssend()"]);
-    expect(await panel("ul.consumed li")).toEqual(["billing.v1.Billing/Charge exposeshandle()"]);
-    // (The behaviour is no longer the selection, so it is looked for on
-    // the whole page.)
-    await expect(page.locator("path.act-effect.selected")).toHaveCount(1);
-    await shot(page, "messages", "flow-message");
-
     // The call: the operation, called by send() and served by handle().
     await pickText(charge + " > text.act-effect-text", "billing.v1.Billing/Charge");
     await expect(page.locator("#uml-panel h3.flow-dir.produced")).toHaveText("Called by (1)");
     await expect(page.locator("#uml-panel h3.flow-dir.consumed")).toHaveText("Served by (1)");
 
+    // The messages show on the frame of the handler: the envelope of the
+    // request, sent by send(), which no entry of the map reaches, and
+    // received by the server's handle().
+    expect(await flyTo(page, await numberOf(page, "BillingServer", "component"))).toBe(true);
+    const handle = "#uml g.activity:has(> text.act-title:text-is(\"act handle()\"))";
+    for (let i = 0; i < 4 && (await page.locator(handle + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, handle + " > rect.act-frame");
+    await pickText(handle + " > text.act-effect-text", "Invoice");
+    await expect(page.locator("#uml-panel h3.flow-dir.produced")).toHaveText("Sent by (1)");
+    await expect(page.locator("#uml-panel h3.flow-dir.consumed")).toHaveText("Received by (1)");
+    expect(await panel("ul.produced li")).toEqual(["no entry in the map requestssend()"]);
+    expect(await panel("ul.consumed li")).toEqual(["billing.v1.Billing/Charge exposeshandle()"]);
+    await shot(page, "messages", "flow-message");
+
     // A class in the envelope's structure: used in the Invoice. A double
     // click flies to its own box.
     // The body of the Invoice's envelope: the one before its name.
-    const bodies = await page.locator(charge + " rect.struct-body").evaluateAll((all) => all.map((r) => {
+    const bodies = await page.locator(handle + " rect.struct-body").evaluateAll((all) => all.map((r) => {
       let n = r.nextElementSibling;
       while (n && !n.matches("text.act-effect-text")) n = n.nextElementSibling;
       return n && n.textContent;
     }));
-    await zoomToNode(page, ":nth-match(" + charge + " rect.struct-body, " + (bodies.indexOf("Invoice") + 1) + ")");
+    await zoomToNode(page, ":nth-match(" + handle + " rect.struct-body, " + (bodies.indexOf("Invoice") + 1) + ")");
     for (let i = 0; i < 4 && (await page.locator("text.struct-name").count()) === 0; i++) await zoomIn(page, 2);
     await pickText("text.struct-name", "Customer");
     expect(await panel("h3.flow-used")).toEqual(["Used in (1)"]);
     expect(await panel("h3.flow-used + ul li")).toEqual(["Invoice"]);
-    await expect(page.locator("rect.struct-box.selected")).toHaveCount(1);
+    // Selected in each structure on screen: the envelope on the frame and
+    // the Invoice beside the bean.
+    expect(await page.locator("rect.struct-box.selected").count()).toBeGreaterThan(0);
     const before = await page.evaluate(() => SDM_UML.stats().camera);
     await page.locator("text.struct-name").filter({ hasText: /^Customer$/ }).first().dblclick({ force: true });
     await settle(page);
