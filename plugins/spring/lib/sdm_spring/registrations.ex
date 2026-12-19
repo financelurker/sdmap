@@ -226,13 +226,31 @@ defmodule SdmSpring.Registrations do
 
     case java |> Java.fields(owner_class) |> Map.get(name) do
       nil -> []
-      field -> field_clients(clients, field, assignable)
+      field -> injected(clients, field, assignable)
     end
   end
 
   def clients_of(_java, _clients, _class, _receiver, _assignable), do: []
 
-  defp field_clients(clients, field, assignable) do
+  @doc """
+  The bean names of the `clients` that Spring injects into a field or
+  parameter (`name`, `type`, `annotations`): the bean that its
+  `@Qualifier` names, else the bean named like it, else the only client
+  whose type `assignable` (its type, client type) accepts; `[]` if none
+  or several fit.
+  """
+  @spec injected(
+          [
+            %{
+              required(:bean) => String.t(),
+              required(:type) => String.t(),
+              optional(atom()) => term()
+            }
+          ],
+          map(),
+          (String.t(), String.t() -> boolean())
+        ) :: [String.t()]
+  def injected(clients, field, assignable) do
     typed =
       Enum.filter(clients, &(field["type"] == &1.type or assignable.(field["type"], &1.type)))
 
