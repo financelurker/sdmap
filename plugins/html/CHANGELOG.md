@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `object_errors` of a dialect's `presents` reach the `presents` link.
 - What a dialect says a form `carries` goes only to the interactions that
   send the form (the form and its submit buttons), no longer to a link
   or another button inside the form.

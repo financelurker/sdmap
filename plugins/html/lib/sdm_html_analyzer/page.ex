@@ -733,6 +733,7 @@ defmodule SdmHtmlAnalyzer.Page do
               shows: p.shows,
               edits: p.edits,
               errors: p.errors,
+              object_errors: p.object_errors,
               heuristic: p.heuristic
             )
 

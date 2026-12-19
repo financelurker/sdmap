@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- User interfaces: what a node presents has `object_errors`, whether it
+  shows the validation errors of the object as a whole.
 - `SdmUml.Requests.contract_name/1`: how diagrams name a contract (a gRPC
   method without the package of its service).
 - `SdmUml.Requests`: which call in a method's control flow makes each of

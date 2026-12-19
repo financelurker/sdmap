@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `object_errors` of `presents` links: an element shows the validation
+  errors of the object as a whole, `all` of them or only the `global`
+  ones that belong to no field. A `presents` link may have it instead of
+  a field list.
 - Matching contracts: a technology whose addresses name the service fully
   may let a contract of unknown namespace (`null`) meet contracts of any
   namespace with the same address, by a `matches` link with the new

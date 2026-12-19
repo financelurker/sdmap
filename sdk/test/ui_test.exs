@@ -419,6 +419,22 @@ defmodule SdmSdk.UiTest do
       assert Ui.carries("i", "c", output: ["x"]).attributes == %{"output" => ["x"]}
     end
 
+    test "object errors are all or global, and all includes global when joined" do
+      assert Ui.presents("s", "c", object_errors: "global").attributes ==
+               %{"object_errors" => "global"}
+
+      assert_raise ArgumentError, fn -> Ui.presents("s", "c", object_errors: "some") end
+
+      joined =
+        Ui.join_information([
+          Ui.presents("s", "c", object_errors: "global"),
+          Ui.presents("s", "c", object_errors: "all"),
+          Ui.presents("s", "c", shows: ["a"])
+        ])
+
+      assert [%Link{attributes: %{"object_errors" => "all", "shows" => ["a"]}}] = joined
+    end
+
     test "join links of the same ends, keep others, and sort" do
       calls = Link.new("calls", "a", "b")
 

@@ -1303,10 +1303,11 @@ A `presents` link has these attributes:
 | `shows` | The fields that the element shows |
 | `edits` | The fields that the element lets the human change |
 | `errors` | The fields whose validation errors the element shows, such as a Thymeleaf `th:errors` of a form's object |
+| `object_errors` | The validation errors of the object as a whole that the element shows: `all` (every error of the object, of its fields and of the object itself, such as Thymeleaf's `th:errors="*{*}"`) or `global` (only the errors of the object that belong to no field, such as a failed check across fields or a conflict with a change made meanwhile; Thymeleaf's `#fields.hasGlobalErrors()`). Frameworks tell field errors from object errors in the same way (Spring's `Errors`, JSF's `h:messages globalOnly`, form-level validators of web frameworks); `all` includes `global` |
 | `heuristic` | `true` if the link is inferred, such as from the name of an input field or from an expression; often the case |
 
 A link has `input` or `output` (`carries`), or a non-empty `shows`,
-`edits` or `errors` (`presents`). An empty `input` or `output` stands for the object
+`edits` or `errors`, or `object_errors` (`presents`). An empty `input` or `output` stands for the object
 as a whole, whose fields are not known. One link holds both directions,
 since an edit form shows and takes the same object, and there is at most
 one link of a type between two elements.

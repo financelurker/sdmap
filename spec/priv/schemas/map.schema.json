@@ -655,6 +655,7 @@
                   "shows": {"$ref": "#/$defs/field_paths"},
                   "edits": {"$ref": "#/$defs/field_paths"},
                   "errors": {"$ref": "#/$defs/field_paths"},
+                  "object_errors": {"enum": ["all", "global"]},
                   "heuristic": {"const": true}
                 }
               }

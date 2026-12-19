@@ -19,6 +19,7 @@ flowchart TB
   n3 -.->|"includes"| n4
   n3 -.->|"presents"| n2
   n1 -.->|"includes"| n4
+  n1 -.->|"presents"| n2
 ```
 
 ## app 1.0 › Other
@@ -36,6 +37,7 @@ flowchart TB
   n2 -.->|"includes"| n3
   n2 -.->|"presents"| n1
   n0 -.->|"includes"| n3
+  n0 -.->|"presents"| n1
 ```
 
 ## Sequences › POST /owners/1/edit
@@ -97,6 +99,10 @@ Screens and areas are states, the interactions offered on them transitions; 1 in
 ### Screen Edit owner ⚠
 
 templates/owners/edit.html · page · includes nav · ⚠ 1 diagnostic
+
+Information:
+
+- Owner: errors (all)
 
 Structure:
 

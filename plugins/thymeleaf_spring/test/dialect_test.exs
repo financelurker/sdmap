@@ -125,7 +125,7 @@ defmodule SdmThymeleafSpring.DialectTest do
         do: {@root <> Path.relative_to(path, @resources), File.read!(path)}
   end
 
-  defp document(key, files \\ files()) do
+  defp document(key, files) do
     path = @root <> key
     {:ok, tree} = SdmHtml.parse(Map.fetch!(files, path))
 
@@ -153,15 +153,16 @@ defmodule SdmThymeleafSpring.DialectTest do
     end
   end
 
-  defp tree_node(key, fun) do
-    document(key).tree |> SdmHtml.Tree.nodes() |> Enum.find(fun) |> Map.fetch!(:id)
+  defp tree_node(key, fun, files) do
+    document(key, files).tree |> SdmHtml.Tree.nodes() |> Enum.find(fun) |> Map.fetch!(:id)
   end
 
-  defp with_attribute(key, name, value),
+  defp with_attribute(key, name, value, files \\ files()),
     do:
       tree_node(
         key,
-        &(is_struct(&1, SdmHtml.Element) and SdmHtml.Tree.attribute(&1, name) == value)
+        &(is_struct(&1, SdmHtml.Element) and SdmHtml.Tree.attribute(&1, name) == value),
+        files
       )
 
   defp class_id(name), do: Element.new("class", "app", @p <> name).id
@@ -253,6 +254,32 @@ defmodule SdmThymeleafSpring.DialectTest do
       shows = for p <- r.presents, p.target == owner, f <- p.shows, do: f
       assert Enum.sort(shows) == ["firstName", "lastName", "pets.name", "telephone"]
       assert r.carries == []
+    end
+
+    test "messages of the object as a whole present its object errors; a check does not" do
+      key = "templates/owners/createOrUpdateOwnerForm.html"
+
+      markup = """
+      <p id="all" th:errors="*{*}">Errors</p>
+      <ul id="any" th:if="${#fields.hasAnyErrors()}">
+        <li id="global" th:each="e : ${#fields.globalErrors()}" th:text="${e}">Error</li>
+      </ul>
+      <p id="each" th:each="e : ${#fields.allErrors()}" th:text="${e}">Error</p>
+      </form>
+      """
+
+      files = Map.update!(files(), @root <> key, &String.replace(&1, "</form>", markup))
+      r = run(key, context(), files)
+      owner = class_id("Owner")
+      kinds = for p <- r.presents, p.object_errors, into: %{}, do: {p.node, p.object_errors}
+
+      assert kinds == %{
+               with_attribute(key, "id", "all", files) => "all",
+               with_attribute(key, "id", "global", files) => "global",
+               with_attribute(key, "id", "each", files) => "all"
+             }
+
+      assert Enum.all?(r.presents, &(&1.object_errors == nil or &1.target == owner))
     end
 
     test "a field that the class does not have is not recorded" do

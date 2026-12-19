@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- User interfaces show the validation errors of an object as a whole
+  beside its fields, as `errors (all)` or `errors (global)`.
 - The UI pages show the hints of an offer after its address, such as
   `GET /owners/1/visits (on click, target #visits, swap outerHTML)`, and
   an interaction `script …` without requests as served by a script in

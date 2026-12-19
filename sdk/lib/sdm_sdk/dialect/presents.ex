@@ -7,8 +7,9 @@ defmodule SdmSdk.Dialect.Presents do
   analyzer found (`target`, its element id), or shows their validation
   errors: field paths in `shows`, `edits` and `errors`, as the
   specification's "Information" names them (such as `lastName` or
-  `pets.name`). `heuristic` is `true` if it is inferred, such as from an
-  expression.
+  `pets.name`). `object_errors` (`"all"` or `"global"`) says that it
+  shows the validation errors of the object as a whole. `heuristic` is
+  `true` if it is inferred, such as from an expression.
 
   The base analyzer links the element of the node, or else the nearest
   screen, area or UI element that holds it, to `target` with `presents`
@@ -17,7 +18,15 @@ defmodule SdmSdk.Dialect.Presents do
   """
 
   @enforce_keys [:node, :target]
-  defstruct [:node, :target, shows: [], edits: [], errors: [], heuristic: false]
+  defstruct [
+    :node,
+    :target,
+    shows: [],
+    edits: [],
+    errors: [],
+    object_errors: nil,
+    heuristic: false
+  ]
 
   @type t :: %__MODULE__{
           node: SdmSdk.Dialect.node_ref(),
@@ -25,6 +34,7 @@ defmodule SdmSdk.Dialect.Presents do
           shows: [String.t()],
           edits: [String.t()],
           errors: [String.t()],
+          object_errors: String.t() | nil,
           heuristic: boolean()
         }
 end

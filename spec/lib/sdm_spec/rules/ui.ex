@@ -68,7 +68,12 @@ defmodule SdmSpec.Rules.Ui do
           {path, "must lead from a screen, an area or a ui_element to a class or a data_type"}
         ]
 
-    ends ++ some_fields(attributes, ["edits", "errors", "shows"], path)
+    fields =
+      if Map.has_key?(attributes, "object_errors"),
+        do: [],
+        else: some_fields(attributes, ["edits", "errors", "shows"], path)
+
+    ends ++ fields
   end
 
   defp link_error(%{"type" => "carries", "attributes" => attributes}, from, to, path) do
@@ -99,11 +104,15 @@ defmodule SdmSpec.Rules.Ui do
 
   defp link_error(_link, _from, _to, _path), do: []
 
-  # At least one of the lists names a field.
+  # At least one of the lists names a field, or the errors of the
+  # object as a whole are shown.
   defp some_fields(attributes, keys, path) do
     if Enum.any?(keys, &match?([_ | _], attributes[&1])),
       do: [],
-      else: [{path <> "/attributes", "must name a field in #{Enum.join(keys, " or ")}"}]
+      else: [
+        {path <> "/attributes",
+         "must name a field in #{Enum.join(keys, " or ")} or have object_errors"}
+      ]
   end
 
   defp outcome_ref_errors(names, interaction, path) do
