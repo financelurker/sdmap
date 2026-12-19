@@ -54,11 +54,15 @@ defmodule SdmThymeleaf.Messages do
     end
   end
 
-  # `BOOT-INF/classes/` for `BOOT-INF/classes/templates/a.html` with the
-  # key `templates/a.html`.
-  defp root(%Document{path: path, key: key}) when is_binary(path) and is_binary(key) do
+  @doc """
+  The classpath root that a document's path and key imply, such as
+  `BOOT-INF/classes/` for `BOOT-INF/classes/templates/a.html` with the key
+  `templates/a.html`; `""` if they imply none.
+  """
+  @spec root(Document.t()) :: String.t()
+  def root(%Document{path: path, key: key}) when is_binary(path) and is_binary(key) do
     if String.ends_with?(path, key), do: String.replace_suffix(path, key, ""), else: ""
   end
 
-  defp root(_document), do: ""
+  def root(_document), do: ""
 end

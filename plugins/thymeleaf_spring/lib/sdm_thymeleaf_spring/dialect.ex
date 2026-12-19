@@ -26,7 +26,7 @@ defmodule SdmThymeleafSpring.Dialect do
   | `th:text`, `th:utext`, `th:value` with `${owner.lastName}` or `*{lastName}` | The element (or the screen or area around it) `presents` the field (`shows`); `th:each="pet : ${owner.pets}"` makes `${pet.name}` the path `pets.name` |
   | `th:errors="*{lastName}"`, `#fields.hasErrors('lastName')`, `#fields.errors('lastName')`, `th:errorclass` | It `presents` the field's validation errors (`errors`) |
   | `th:errors="*{*}"`, `*{all}`, `#fields.errors('*')`, `#fields.allErrors()`; `th:errors="*{global}"`, `#fields.errors('global')`, `#fields.globalErrors()` | It `presents` the validation errors of the form's object as a whole (`object_errors`: `all`, or `global` for those of no field); a check such as `#fields.hasAnyErrors()` only decides whether it is shown |
-  | `th:text`, `th:utext`, a button's `th:value` with `#{key}`; `<label for>` | The text of the key in `spring.messages.basename`'s bundle as the label |
+  | `th:text`, `th:utext`, a button's `th:value` with `#{key}`; `<label for>` (or `th:for` of a text literal, for the field whose `th:field` binds that name) | The text of the key in `spring.messages.basename`'s bundle as the label |
 
   A field path is recorded only if every part is a field of the class
   (declared or inherited) and a step through a collection has a known
@@ -463,18 +463,35 @@ defmodule SdmThymeleafSpring.Dialect do
           into: %{},
           do: {el.id, %Mark{node: el.id, label_key: key, label: text}}
 
-    by_id = Map.new(ctx.elements, &{Tree.attribute(&1, "id"), &1})
+    by_id = Map.new(ctx.elements, &{field_id(&1, ctx), &1})
 
     given =
       for %Element{name: "label"} = el <- ctx.elements,
           %Mark{} = mark <- [own[el.id]],
-          for = Tree.attribute(el, "for"),
+          for = label_target(el, ctx),
           %Element{} = field <- [by_id[for]],
           not Map.has_key?(own, field.id),
           into: %{},
           do: {field.id, %{mark | node: field.id}}
 
     own |> Map.merge(given) |> Map.values()
+  end
+
+  # The field a `<label>` is for: `for`, or a text literal in `th:for`.
+  defp label_target(el, ctx) do
+    case Regex.run(~r/\A\s*'([^']*)'\s*\z/, th(ctx, el.id, "for") || "") do
+      [_, target] -> Tree.attribute(el, "for") || target
+      nil -> Tree.attribute(el, "for")
+    end
+  end
+
+  # A field's id: `id`, or the field `th:field` binds, which Thymeleaf
+  # writes as the id.
+  defp field_id(el, ctx) do
+    case Expressions.paths(th(ctx, el.id, "field")) do
+      [{_kind, path}] -> Tree.attribute(el, "id") || Enum.join(path, ".")
+      _ -> Tree.attribute(el, "id")
+    end
   end
 
   defp message(el, ctx) do

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmHtml.Element` has an `origin`: the path of the file an element was
+  copied in from by a template engine's expansion, and
+  `SdmHtml.Tree.renumber/1` gives the node ids again in document order
+  after such a change.
 - `SdmHtml.parse/2` takes `self_closing: :all`: `/>` closes every element,
   as template engines such as Thymeleaf read it, and is no diagnostic.
 - `SdmHtml.Url`: splits URLs into scheme, host and path and resolves

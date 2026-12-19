@@ -24,6 +24,28 @@ defmodule SdmHtml.Tree do
     end)
   end
 
+  @doc """
+  The document with its node ids given again in document order, and its
+  `node_count` set, after nodes were replaced or copied in (such as a
+  template engine's fragments).
+  """
+  @spec renumber(Document.t()) :: Document.t()
+  def renumber(%Document{children: children} = document) do
+    {children, count} = number(children, 0)
+    %{document | children: children, node_count: count}
+  end
+
+  defp number(nodes, next) do
+    Enum.map_reduce(nodes, next, fn
+      %Element{children: children} = e, next ->
+        {children, after_children} = number(children, next + 1)
+        {%{e | id: next, children: children}, after_children}
+
+      node, next ->
+        {%{node | id: next}, next + 1}
+    end)
+  end
+
   @doc "The elements of the document named `name` (lower case), in document order."
   @spec elements(Document.t(), String.t()) :: [Element.t()]
   def elements(document, name),

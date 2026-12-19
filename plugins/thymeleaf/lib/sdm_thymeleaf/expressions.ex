@@ -245,10 +245,10 @@ defmodule SdmThymeleaf.Expressions do
   end
 
   @doc ~S"""
-  The name of a fragment signature and its parameters.
+  The name of a fragment signature and its parameters, in their order.
 
       iex> SdmThymeleaf.Expressions.signature("layout (template, menu)")
-      {:ok, "layout", ["menu", "template"]}
+      {:ok, "layout", ["template", "menu"]}
       iex> SdmThymeleaf.Expressions.signature("nav")
       {:ok, "nav", []}
       iex> SdmThymeleaf.Expressions.signature("${x}")
@@ -268,7 +268,6 @@ defmodule SdmThymeleaf.Expressions do
       |> String.split(",")
       |> Enum.map(&(&1 |> String.split("=") |> hd() |> String.trim()))
       |> Enum.reject(&(&1 == ""))
-      |> Enum.sort()
 
     if Regex.match?(@name, name), do: {:ok, name, params}, else: :error
   end
@@ -315,6 +314,71 @@ defmodule SdmThymeleaf.Expressions do
 
       true ->
         :error
+    end
+  end
+
+  @doc ~S"""
+  A call of a fragment by name whose arguments are all constant: text
+  literals (`'…'`) and message expressions (`\#{key}`), by position
+  (`nil`) or by name. Gives `{:ok, template, name, arguments}`, the
+  template as for `fragment/1`; anything else gives `:error`.
+
+      iex> SdmThymeleaf.Expressions.call("~{::menuItem ('/owners/find','owners',\#{findOwners})}")
+      {:ok, nil, "menuItem", [{nil, "'/owners/find'"}, {nil, "'owners'"}, {nil, "\#{findOwners}"}]}
+      iex> SdmThymeleaf.Expressions.call("fragments/x :: f (label='a, b')")
+      {:ok, "fragments/x", "f", [{"label", "'a, b'"}]}
+      iex> SdmThymeleaf.Expressions.call("~{fragments/layout :: layout (~{::body},'owners')}")
+      :error
+  """
+  @spec call(String.t() | nil) ::
+          {:ok, String.t() | nil, String.t(), [{String.t() | nil, String.t()}]} | :error
+  def call(nil), do: :error
+
+  def call(value) do
+    inner =
+      case wrapped(String.trim(value), "~{") do
+        {:ok, inner} -> String.trim(inner)
+        :error -> String.trim(value)
+      end
+
+    with {:fragment, template, name} <- fragment(value),
+         [_, selector] <- String.split(inner, "::", parts: 2),
+         {_name, "(" <> _ = params} <- split_parameters(String.trim(selector)),
+         args = arguments(params),
+         true <- args != [] and Enum.all?(args, fn {_, v} -> constant?(v) end) do
+      {:ok, template, name, args}
+    else
+      _ -> :error
+    end
+  end
+
+  # `(a, name=b)`: by position (`nil`) or by name.
+  defp arguments(params) do
+    for part <- params |> String.slice(1..-2//1) |> top_level_split(),
+        part = String.trim(part),
+        part != "" do
+      case Regex.run(~r/\A([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)\z/s, part) do
+        [_, name, v] -> {name, String.trim(v)}
+        nil -> {nil, part}
+      end
+    end
+  end
+
+  defp constant?(v), do: text(v) != nil or match?({:ok, _}, message_key(v))
+
+  @doc ~S"""
+  The text of a text literal (`'…'`), or `nil`.
+
+      iex> SdmThymeleaf.Expressions.text("'/vets.html'")
+      "/vets.html"
+      iex> SdmThymeleaf.Expressions.text("${x}")
+      nil
+  """
+  @spec text(String.t()) :: String.t() | nil
+  def text(value) do
+    case Regex.run(~r/\A'([^']*)'\z/, String.trim(value)) do
+      [_, text] -> text
+      nil -> nil
     end
   end
 

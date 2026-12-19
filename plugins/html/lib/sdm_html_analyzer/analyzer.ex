@@ -75,7 +75,8 @@ defmodule SdmHtmlAnalyzer.Analyzer do
   `swap`) become attributes of the `offers` links, and an address that
   is no offer (`offer: false`, such as a request htmx sends when the
   page loads) is only requested; their enrichments and warnings are
-  passed on.
+  passed on. The label a mark gives an element inside a link or button
+  stands for that element's text in the link's or button's label.
 
   Fragments that dialects name become shared areas
   (`SdmSdk.Ui.shared_area/5`, keyed by the document's key and the
@@ -90,7 +91,11 @@ defmodule SdmHtmlAnalyzer.Analyzer do
   around the node for `:replace`, the node's own for `:insert`) to the
   shared area, conditional only if every such include is; an include of
   a fragment that no document of the artifact defines is the diagnostic
-  `unresolved_fragment`. Dialects read other files of the artifact
+  `unresolved_fragment`. A dialect may first rebuild a document's tree as
+  its template engine does (`SdmSdk.Dialect.expand/3`), such as by
+  copying in a fragment that is called with constant arguments; every
+  dialect then reads the new tree, and what was copied in is located in
+  the file it comes from (`SdmHtml.Element` `origin`). Dialects read other files of the artifact
   through the document's `read` function. An attribute with a prefix of a
   dialect that recognized nothing in the document (it did not apply or
   failed) is reported as `unknown_dialect_attribute`.
@@ -112,7 +117,7 @@ defmodule SdmHtmlAnalyzer.Analyzer do
   alias SdmHtmlAnalyzer.{Glob, Page}
   alias SdmJavaArchive.Zip
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Ui}
-  alias SdmSdk.Dialect.{Context, Document}
+  alias SdmSdk.Dialect.{Context, Document, Result}
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @default_exclude ["**/webjars/**"]
@@ -434,6 +439,9 @@ defmodule SdmHtmlAnalyzer.Analyzer do
               read: run.read_file
             }
 
+            {document, expanded, expand_warnings} =
+              SdmSdk.Dialect.expand(run.dialects, document, run.context)
+
             {results, warnings} = SdmSdk.Dialect.run(run.dialects, document, run.context)
 
             built =
@@ -442,14 +450,15 @@ defmodule SdmHtmlAnalyzer.Analyzer do
                 key: key,
                 path: entry.name,
                 bytes: content,
-                tree: tree,
-                results: results,
+                tree: document.tree,
+                results: with_expanded(results, expanded),
                 dialects: run.dialects,
                 namespaces: namespaces,
-                analyzers: run.analyzers
+                analyzers: run.analyzers,
+                origins: origins(document.tree, run.read_file)
               })
 
-            %{built | warnings: warnings ++ built.warnings}
+            %{built | warnings: expand_warnings ++ warnings ++ built.warnings}
 
           {:error, d} ->
             Page.unparsed(artifact, key, entry.name, d.code)
@@ -463,6 +472,28 @@ defmodule SdmHtmlAnalyzer.Analyzer do
            Map.put(loc, "entry", entry.name)
          )}
     end
+  end
+
+  # The diagnostics of a dialect's expansion join its result.
+  defp with_expanded(results, expanded) do
+    Enum.map(results, fn {type, result} ->
+      case List.keyfind(expanded, type, 0) do
+        {_, [_ | _] = ds} ->
+          {type, Result.sort(%{result | diagnostics: result.diagnostics ++ ds})}
+
+        _ ->
+          {type, result}
+      end
+    end)
+  end
+
+  # The bytes of the files that expanded elements were copied from.
+  defp origins(tree, read) do
+    paths =
+      for %SdmHtml.Element{origin: path} when is_binary(path) <- SdmHtml.Tree.nodes(tree),
+          do: path
+
+    for path <- Enum.uniq(paths), {:ok, bytes} <- [read.(path)], into: %{}, do: {path, bytes}
   end
 
   # Enrichments by element, of elements the map has, with attributes it

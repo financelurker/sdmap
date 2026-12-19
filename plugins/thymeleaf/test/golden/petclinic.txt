@@ -527,6 +527,15 @@
       dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
+      node: 20,
+      kind: nil,
+      label: "Last Name",
+      label_key: "lastName",
+      conditional: nil,
+      repeated: nil,
+      dynamic_text: nil
+    },
+    %SdmSdk.Dialect.Mark{
       node: 22,
       kind: nil,
       label: nil,

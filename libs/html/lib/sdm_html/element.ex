@@ -7,7 +7,10 @@ defmodule SdmHtml.Element do
   `:math` inside `<svg>` and `<math>` and `:html` elsewhere.
   `attributes` are in source order, each name once. `self_closing`
   says whether the start tag ended in `/>`. `line`, `column` and
-  `offset` are where the start tag begins (`<`).
+  `offset` are where the start tag begins (`<`). `origin` is `nil` for
+  an element of the parsed file; an element that a template engine's
+  expansion copied in from another file (`SdmHtml.Tree.renumber/1`)
+  names that file's path, and its positions are in that file.
   """
 
   @enforce_keys [:id, :name, :line, :column, :offset]
@@ -20,7 +23,8 @@ defmodule SdmHtml.Element do
     namespace: :html,
     attributes: [],
     children: [],
-    self_closing: false
+    self_closing: false,
+    origin: nil
   ]
 
   @typedoc "An element of the tree."
@@ -33,6 +37,7 @@ defmodule SdmHtml.Element do
           self_closing: boolean(),
           line: pos_integer(),
           column: pos_integer(),
-          offset: non_neg_integer()
+          offset: non_neg_integer(),
+          origin: String.t() | nil
         }
 end

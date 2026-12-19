@@ -114,7 +114,7 @@ templates/owners/findOwners.html · page · includes layout · ⚠ 1 diagnostic
 Structure:
 
 - form search-owner-form · Owner: errors lastName (heuristic)
-  - field lastName · Owner: edits lastName (heuristic)
+  - field lastName “Last Name” · Owner: edits lastName (heuristic)
   - button findOwner “Find Owner” → GET /owners
 - link addOwner “Add Owner” → GET /owners/new
 

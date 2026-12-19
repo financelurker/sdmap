@@ -290,6 +290,116 @@ defmodule SdmThymeleaf.DialectTest do
     end
   end
 
+  describe "expansion" do
+    @menu """
+    <html><body>
+      <ul th:remove="all">
+        <li th:fragment="item (link,text)"><a th:href="@{__${link}__}"><span th:text="${text}">T</span></a></li>
+      </ul>
+      <ul>
+        <li id="home" th:replace="~{::item ('/owners/find',\#{findOwners})}">x</li>
+        <li id="dyn" th:replace="~{::item (${url},\#{findOwners})}">y</li>
+        <li id="in" th:insert="~{fragments/forms :: field ('lastName','text')}">z</li>
+      </ul>
+    </body></html>
+    """
+
+    @forms """
+    <form><div th:fragment="field (name, type)">
+      <label th:for="${name}" th:text="\#{lastName}">L</label>
+      <div th:switch="${type}">
+        <input th:case="'text'" th:field="*{__${name}__}" />
+        <input th:case="'date'" type="date" th:field="*{__${name}__}" />
+      </div>
+    </div></form>
+    """
+
+    defp expanded(key, files) do
+      context = %{Context.new([], []) | options: @options}
+      {:ok, tree, diagnostics} = Dialect.expand(document(key, files), context)
+      {%{document(key, files) | tree: tree}, diagnostics}
+    end
+
+    defp files_with(pairs),
+      do: Enum.reduce(pairs, files(), fn {k, v}, acc -> Map.put(acc, @root <> k, v) end)
+
+    test "a call with constant arguments is replaced by the fragment, with them in place" do
+      files =
+        files_with([{"templates/m.html", @menu}, {"templates/fragments/forms.html", @forms}])
+
+      {doc, []} = expanded("templates/m.html", files)
+      nodes = SdmHtml.Tree.nodes(doc.tree)
+      assert Enum.map(nodes, & &1.id) == Enum.to_list(0..(length(nodes) - 1))
+
+      {[{"thymeleaf", r}], []} =
+        SdmSdk.Dialect.run([{Dialect, @options}], doc, Context.new([], []))
+
+      [a] =
+        for %SdmHtml.Element{name: "a", origin: nil} = a <- nodes, a.line == 3, a.id > 6, do: a
+
+      assert Enum.any?(r.addresses, &(&1.node == a.id and &1.address == "GET /owners/find"))
+      span = hd(for %SdmHtml.Element{name: "span"} = sp <- a.children, do: sp)
+      assert Enum.any?(r.marks, &(&1.node == span.id and &1.label == "Find owners"))
+      assert [%{name: "item"}] = r.fragments
+      refute Enum.any?(r.diagnostics, &(&1.code == "unresolved_address"))
+
+      # A call with an argument to evaluate stays an include.
+      assert [%{fragment: "item"}] = Enum.filter(r.includes, &(&1.document == "templates/m.html"))
+    end
+
+    test "th:insert puts the fragment of another file inside, located there" do
+      files =
+        files_with([{"templates/m.html", @menu}, {"templates/fragments/forms.html", @forms}])
+
+      {doc, []} = expanded("templates/m.html", files)
+      nodes = SdmHtml.Tree.nodes(doc.tree)
+
+      host =
+        Enum.find(
+          nodes,
+          &(is_struct(&1, SdmHtml.Element) and SdmHtml.Tree.attribute(&1, "id") == "in")
+        )
+
+      refute SdmHtml.Tree.attribute?(host, "th:insert")
+      [%SdmHtml.Element{name: "div", origin: origin} = div] = host.children
+      assert origin == @root <> "templates/fragments/forms.html"
+      refute SdmHtml.Tree.attribute?(div, "th:fragment")
+
+      # The switch keeps the text field, which no longer depends on it.
+      inputs = for %SdmHtml.Element{name: "input"} = i <- nodes, do: i
+      assert [%{attributes: attributes}] = inputs
+      assert Enum.map(attributes, &{&1.name, &1.value}) == [{"th:field", "*{lastName}"}]
+
+      {[{"thymeleaf", r}], []} =
+        SdmSdk.Dialect.run([{Dialect, @options}], doc, Context.new([], []))
+
+      [input] = inputs
+      assert %Binding{name: "lastName"} = Enum.find(r.bindings, &(&1.node == input.id))
+      assert Enum.any?(r.marks, &(&1.node == input.id and &1.label == "Last Name"))
+    end
+
+    test "calls beyond the depth limit stay, with limit_exceeded" do
+      html = ~s[<div th:fragment="f (x)"><p th:replace="~{::f ('a')}"></p></div>]
+      {doc, diagnostics} = expanded("templates/r.html", files_with([{"templates/r.html", html}]))
+      assert length(for %SdmHtml.Element{name: "div"} <- SdmHtml.Tree.nodes(doc.tree), do: 1) == 9
+
+      assert [%{code: "limit_exceeded", detail: "fragment_depth_limit_exceeded", node: node}] =
+               diagnostics
+
+      assert {:ok, %SdmHtml.Element{name: "p"}} = SdmHtml.Tree.fetch(doc.tree, node)
+    end
+
+    test "expanding is deterministic and leaves documents without calls alone" do
+      files =
+        files_with([{"templates/m.html", @menu}, {"templates/fragments/forms.html", @forms}])
+
+      assert expanded("templates/m.html", files) == expanded("templates/m.html", files)
+      key = "templates/owners/findOwners.html"
+      assert {%{tree: tree}, []} = expanded(key, files())
+      assert tree == document(key).tree
+    end
+  end
+
   test "unknown attributes are reported once per name, handlers as scripts" do
     r = run("templates/owners/edge.html")
 

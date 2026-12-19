@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `<label>` with `th:for` of a text literal gives its text to the
+  field whose `th:field` binds that name, as Thymeleaf writes the
+  field's id.
 - A form's messages of the object as a whole (`th:errors="*{*}"`,
   `*{all}`, `*{global}`, `#fields.allErrors()`, `#fields.globalErrors()`,
   `#fields.errors('*')`) are recorded as `presents` with `object_errors`,

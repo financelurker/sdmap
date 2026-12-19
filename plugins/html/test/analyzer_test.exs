@@ -393,6 +393,67 @@ defmodule SdmHtmlAnalyzer.Test.Labels do
   end
 end
 
+defmodule SdmHtmlAnalyzer.Test.Copies do
+  @moduledoc false
+  # Copies the first link of `parts/x.frag` into each element with
+  # `y-copy`, as a template engine's expansion would, reports a limit at
+  # `y-limit` and gives the label of `y-label`.
+  @behaviour SdmSdk.Dialect
+  alias SdmHtml.{Element, Tree}
+  alias SdmSdk.Dialect.{Mark, Result, UiDiagnostic}
+
+  @path "BOOT-INF/classes/parts/x.frag"
+
+  @impl true
+  def type, do: "copies"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "html"
+  @impl true
+  def prefixes, do: ["y-"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def expand(document, _context) do
+    {:ok, part} = SdmHtml.parse(elem(document.read.(@path), 1))
+    copy = part |> Tree.elements("a") |> hd() |> from_file()
+
+    tree =
+      Tree.renumber(%{document.tree | children: Enum.map(document.tree.children, &put(&1, copy))})
+
+    limited =
+      for %Element{} = e <- Tree.nodes(tree),
+          Tree.attribute?(e, "y-limit"),
+          do: %UiDiagnostic{node: e.id, code: "limit_exceeded", line: e.line, column: e.column}
+
+    {:ok, tree, limited}
+  end
+
+  @impl true
+  def analyze(document, _context) do
+    marks =
+      for %Element{} = e <- Tree.nodes(document.tree),
+          label = Tree.attribute(e, "y-label"),
+          do: %Mark{node: e.id, label: label}
+
+    {:ok, %Result{marks: marks}}
+  end
+
+  defp put(%Element{} = e, copy) do
+    children = Enum.map(e.children, &put(&1, copy))
+    if Tree.attribute?(e, "y-copy"), do: %{e | children: [copy]}, else: %{e | children: children}
+  end
+
+  defp put(node, _copy), do: node
+
+  defp from_file(%Element{} = e),
+    do: %{e | origin: @path, children: Enum.map(e.children, &from_file/1)}
+
+  defp from_file(node), do: node
+end
+
 defmodule SdmHtmlAnalyzer.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -846,6 +907,26 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
       assert [%{"detail" => "welcome"}] =
                keys["static/index.html > toolbar 1"].attributes["diagnostics"]
                |> Enum.filter(&(&1["code"] == "unresolved_address"))
+    end
+
+    test "what a dialect's expansion copies in is located in its file" do
+      part = ~s(\n\n<a href="/x"><i></i><span y-label="Home">T</span><b y-limit>!</b></a>)
+      files = [{"templates/p.html", ~s(<nav><p y-copy></p></nav>)}, {"parts/x.frag", part}]
+      c = analyze(input(files: files, dialects: [{SdmHtmlAnalyzer.Test.Copies, %{}}]))
+
+      assert [link] =
+               for(e <- c.elements, e.attributes["ui"]["kind"] == "link", do: e.attributes["ui"])
+
+      assert link["label"] == "Home!"
+
+      assert link["location"] == %{
+               "path" => "BOOT-INF/classes/parts/x.frag",
+               "line" => 3,
+               "column" => 1
+             }
+
+      assert [%{"code" => "limit_exceeded", "path" => "BOOT-INF/classes/parts/x.frag"}] =
+               by_key(c)["templates/p.html > navigation 1"].attributes["diagnostics"]
     end
 
     test "a template that a dialect reads so is parsed with /> closing every element" do
