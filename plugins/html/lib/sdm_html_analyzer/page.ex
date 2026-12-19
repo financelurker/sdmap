@@ -619,10 +619,14 @@ defmodule SdmHtmlAnalyzer.Page do
   defp label(el, ctx) do
     mark = ctx.dialect.marks[el.id]
 
-    (mark && mark.label) || aria_label(el) || own_label(el, ctx)
+    (mark && mark.label) || aria_label(el) || own_label(el, mark, ctx)
   end
 
   defp aria_label(el), do: el |> Tree.attribute("aria-label") |> normalize()
+
+  # A text that a dialect builds at run time is no label.
+  defp own_label(_el, %Mark{dynamic_text: true}, _ctx), do: nil
+  defp own_label(el, _mark, ctx), do: own_label(el, ctx)
 
   defp own_label(%Element{name: "input"} = el, ctx) do
     case type(el) do

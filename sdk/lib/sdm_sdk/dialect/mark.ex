@@ -9,6 +9,10 @@ defmodule SdmSdk.Dialect.Mark do
   `button` that htmx makes clickable), `label` (only a constant text),
   `label_key` (a message key, such as `owner.lastName`), `conditional` and
   `repeated`. `nil` members say nothing.
+
+  `dynamic_text: true` says that the node's text in the markup is built at
+  run time, so it is no label; `label` then holds its constant part, if
+  any.
   """
 
   @enforce_keys [:node]
@@ -18,7 +22,8 @@ defmodule SdmSdk.Dialect.Mark do
     label: nil,
     label_key: nil,
     conditional: nil,
-    repeated: nil
+    repeated: nil,
+    dynamic_text: nil
   ]
 
   @type t :: %__MODULE__{
@@ -27,6 +32,7 @@ defmodule SdmSdk.Dialect.Mark do
           label: String.t() | nil,
           label_key: String.t() | nil,
           conditional: boolean() | nil,
-          repeated: boolean() | nil
+          repeated: boolean() | nil,
+          dynamic_text: boolean() | nil
         }
 end

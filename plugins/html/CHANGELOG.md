@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A text that a dialect marks as built at run time (`dynamic_text`, such
+  as a Thymeleaf inline expression) is no longer taken as the label.
+
 ### Added
 
 - An element with an event handler that a human triggers (`onclick`,
