@@ -30,14 +30,19 @@ defmodule SdmSpring.Views do
 
   Views come from the values a handler returns: a `String` view name, a
   `ModelAndView` with its view name (constructor or `setViewName`) and a
-  `RedirectView`. `redirect:` and `forward:` give the `kind` and are not
+  `RedirectView`, and for a method that returns nothing (and does not
+  write the response itself) the view Spring derives from each constant
+  path of its mapping (`/vets/summary` gives `vets/summary`, without a
+  file extension). `redirect:` and `forward:` give the `kind` and are not
   part of the `target`; a part of the text that the code computes is
   `{}`. Whether a path is an `error` or `ok` is told by the last of these
   on the way: a branch on `hasErrors()`, `hasFieldErrors()` or
   `hasGlobalErrors()` of `Errors` or `BindingResult` (the true branch is
   an error, the false one a success), or a call of their `reject` or
   `rejectValue` (an error). A path through an exception handler is an
-  error; any other path is `ok`. This is a heuristic, and marked so.
+  error. Any other path is `ok` if it is the method's only view or
+  another path is an error; otherwise the code branches on something
+  else, and it is `unspecified`. This is a heuristic, and marked so.
 
   Only texts that are view names or URLs are recorded (as the templates'
   `view_name` is), never values of attributes.
@@ -99,11 +104,12 @@ defmodule SdmSpring.Views do
     for controller <- controllers,
         hierarchy = Java.super_classes(java, controller),
         shared = model_methods(java, hierarchy),
+        mappings = mappings(java, controller),
         class <- hierarchy,
         method <- Java.methods(java, class),
         MapSet.member?(handlers, method.id),
         not Web.response_body?(java, method),
-        facts = method_facts(java, method, parsed[class.id], shared),
+        facts = method_facts(java, method, parsed[class.id], shared, mappings[method.id]),
         facts != %{},
         reduce: %{} do
       acc -> Map.put_new(acc, method.id, facts)
@@ -119,7 +125,18 @@ defmodule SdmSpring.Views do
     end
   end
 
-  defp method_facts(java, method, paths, shared) do
+  # The paths of the controller's handler methods, by method id.
+  defp mappings(java, controller) do
+    base = Web.class_mapping(java, controller)
+
+    for {method, annotations} <- Web.handlers(java, controller, &Web.mapped?(java, &1)),
+        into: %{} do
+      paths = for {_http, path, _, _} <- Web.method_endpoints(java, annotations, base), do: path
+      {method.id, paths |> Enum.uniq() |> Enum.sort()}
+    end
+  end
+
+  defp method_facts(java, method, paths, shared, mapped) do
     scan = if paths, do: paths[method.key]
 
     model =
@@ -132,6 +149,8 @@ defmodule SdmSpring.Views do
       |> List.wrap()
       |> Enum.flat_map(&view/1)
       |> Enum.uniq()
+      |> settle()
+      |> Kernel.++(default_views(method, mapped))
       |> Enum.sort_by(&{&1["line"] || 0, &1["kind"], &1["target"], &1["outcome"], &1})
 
     %{"model" => model, "views" => views}
@@ -340,6 +359,53 @@ defmodule SdmSpring.Views do
     end
   end
 
+  @writers ~w(Ljakarta/servlet/http/HttpServletResponse; Ljavax/servlet/http/HttpServletResponse;
+              Ljakarta/servlet/ServletResponse; Ljavax/servlet/ServletResponse;
+              Ljava/io/OutputStream; Ljava/io/Writer;)
+
+  # The view of a method that returns nothing and does not write the
+  # response itself: Spring derives its name from the request path
+  # (`DefaultRequestToViewNameTranslator`), without leading and trailing
+  # slashes and the file extension. Only constant paths give one; a path
+  # with a variable names a view by the value at run time.
+  defp default_views(method, mapped) do
+    descriptor = method.key |> String.split("#") |> List.last()
+
+    if String.ends_with?(descriptor, ")V") and not String.contains?(descriptor, @writers) do
+      for path <- List.wrap(mapped),
+          not String.contains?(path, ["{", "*", "?"]),
+          name = view_name(path),
+          name != "",
+          uniq: true,
+          do: %{"kind" => "view", "target" => name, "outcome" => "ok", "heuristic" => true}
+    else
+      []
+    end
+  end
+
+  defp view_name(path) do
+    path = path |> String.trim("/")
+
+    case String.split(path, "/") |> List.last() |> String.split(".") do
+      [_] -> path
+      _ -> String.replace(path, ~r/\.[^.\/]*\z/, "")
+    end
+  end
+
+  # A path that nothing tells is a success where that is the only
+  # reading: the method's only view, or a view beside one that an error
+  # check tells apart. Otherwise its code branches on something else, and
+  # the outcome is `unspecified`.
+  defp settle(views) do
+    ok? = length(views) == 1 or Enum.any?(views, &(&1["outcome"] == "error"))
+
+    for v <- views do
+      if v["outcome"] == :undecided,
+        do: %{v | "outcome" => if(ok?, do: "ok", else: "unspecified")},
+        else: v
+    end
+  end
+
   # The view name or URL of a returned value, as parts of a text.
   defp returned(%{type: "java.lang.String", text: text}), do: text
 
@@ -381,7 +447,7 @@ defmodule SdmSpring.Views do
     cond do
       r.caught -> {"error", "catch " <> r.caught}
       decided -> decided
-      true -> {"ok", nil}
+      true -> {:undecided, nil}
     end
   end
 

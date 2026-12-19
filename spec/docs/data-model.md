@@ -288,13 +288,19 @@ a user interface; analyzers of user interfaces build on them.
 
 `views` lists what the method returns as a view, one entry per path
 through its code that returns one, sorted by `line`, `kind`, `target` and
-`outcome`:
+`outcome`. A method that returns nothing (`void`) and does not write the
+response itself (no parameter for the servlet response, an
+`OutputStream` or a `Writer`) renders the view that Spring derives from
+the request path: one entry per constant path of its mapping, without
+leading and trailing slashes and the file extension (`/vets/summary.html`
+gives `vets/summary`), with `outcome: ok` and no `line`. A path with a
+variable names no view, since the name would be the value at run time:
 
 | Member | Meaning |
 |---|---|
 | `kind` | `view` (a view name), `redirect` or `forward` (a `redirect:` or `forward:` URL, or a `RedirectView`) |
 | `target` | The view name or URL as written, without the prefix; a part that the code computes is `{}`, such as `/owners/{}` for `"redirect:/owners/" + owner.getId()` |
-| `outcome` | `ok` or `error`: whether the path ends a success or an error, always with `heuristic: true`. It is told by the last of these on the path: a branch on `hasErrors()`, `hasFieldErrors()` or `hasGlobalErrors()` of Spring's `Errors` or `BindingResult` (the true branch is an error, the false one a success) and a call of their `reject` or `rejectValue` (an error). A path through an exception handler is an error; any other path a success |
+| `outcome` | `ok`, `error` or `unspecified`: whether the path ends a success or an error, always with `heuristic: true`. It is told by the last of these on the path: a branch on `hasErrors()`, `hasFieldErrors()` or `hasGlobalErrors()` of Spring's `Errors` or `BindingResult` (the true branch is an error, the false one a success) and a call of their `reject` or `rejectValue` (an error). A path through an exception handler is an error. Any other path is a success if it is the method's only view or another path of the method is an error; otherwise the method branches on something that the analysis does not tell apart, and the path is `unspecified` |
 | `condition` | For an `error`, what tells it: `hasErrors()` (or the other checks), `rejectValue(…)`, `reject(…)`, or `catch` and the exception's class |
 | `line` | The source line of the return in the method |
 
@@ -424,7 +430,7 @@ way for every technology:
   them (a member `views` of one of its attributes, such as
   [`spring.views`](#model-attributes-and-views)), they say more than
   `renders`, and the analyzer follows them instead: each view's `outcome`
-  (`ok` or `error`) is an outcome of the interaction, and it `leads_to`
+  (`ok`, `error` or `unspecified`) is an outcome of the interaction, and it `leads_to`
   the screens and areas that show the templates whose `view_name` is the
   view's target. A redirect or a forward to a path leads where the code
   serving `GET` of that path, in the same namespace, leads when it

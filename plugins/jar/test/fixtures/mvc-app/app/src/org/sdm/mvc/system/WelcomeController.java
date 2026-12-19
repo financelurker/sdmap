@@ -27,4 +27,12 @@ public class WelcomeController {
         mav.addObject("version", "1.0");
         return mav;
     }
+
+    @GetMapping("/about/legal.html")
+    public void legal() {
+    }
+
+    @GetMapping("/about/{page}")
+    public void page() {
+    }
 }
