@@ -893,7 +893,8 @@ defmodule SdmCliTest do
     assert {0, out, _} = run(args)
 
     # The audit client runs TracingInterceptor, then AuthInterceptor; the
-    # payment client only AuthInterceptor.
+    # payment client only AuthInterceptor. Both are built with the
+    # RestTemplateBuilder, so the customizer's TimingInterceptor runs last.
     steps =
       for line <- String.split(out, "\n"),
           [type, _, key | _] <- [String.split(line, "\t")],
@@ -903,8 +904,10 @@ defmodule SdmCliTest do
     assert steps == [
              {"intercepts", "org.sdm.clients.TracingInterceptor"},
              {"intercepts", "org.sdm.clients.AuthInterceptor"},
+             {"intercepts", "org.sdm.clients.TimingInterceptor"},
              {"requests", "http audit POST /events"},
              {"intercepts", "org.sdm.clients.AuthInterceptor"},
+             {"intercepts", "org.sdm.clients.TimingInterceptor"},
              {"requests", "http payments POST /charges"}
            ]
 
@@ -912,10 +915,12 @@ defmodule SdmCliTest do
     assert {0, text, _} = run(diagram)
 
     assert text =~
-             "  Note over p1,p4: TracingInterceptor.intercept around\n  p1->>p2: intercept"
+             "  Note over p1,p5: TracingInterceptor.intercept around\n  p1->>p2: intercept"
 
-    assert text =~ "  Note over p1,p4: AuthInterceptor.intercept around\n  p1->>p3: intercept"
     assert text =~ "  Note over p1,p5: AuthInterceptor.intercept around\n  p1->>p3: intercept"
+    assert text =~ "  Note over p1,p5: TimingInterceptor.intercept around\n  p1->>p4: intercept"
+    assert text =~ "  Note over p1,p6: AuthInterceptor.intercept around\n  p1->>p3: intercept"
+    assert text =~ "  Note over p1,p6: TimingInterceptor.intercept around\n  p1->>p4: intercept"
 
     # A Feign client runs the global CorrelationInterceptor, then the
     # lambda of its own configuration, then the interceptors named in

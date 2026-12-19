@@ -6,6 +6,7 @@ package org.sdm.clients;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.boot.web.client.RestTemplateCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
@@ -16,6 +17,11 @@ import org.springframework.web.reactive.function.client.WebClient;
 /** The HTTP clients of the application, each with its interceptors. */
 @Configuration
 public class HttpClientConfig {
+    @Bean
+    public RestTemplateCustomizer timing() {
+        return template -> template.getInterceptors().add(new TimingInterceptor());
+    }
+
     @Bean
     public RestTemplate paymentClient(RestTemplateBuilder builder) {
         return builder.additionalInterceptors(new AuthInterceptor()).build();

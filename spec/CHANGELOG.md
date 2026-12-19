@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intercepts` to the clients that register them (`binding:
   registration`) or to every client of their kind (`binding: global`),
   such as OpenFeign clients and their `RequestInterceptor` beans, and
-  those that Feign's configuration properties name, after the beans.
+  those that Feign's configuration properties name, after the beans,
+  as do those of Spring's `RestTemplateCustomizer` beans.
 - "Representation and views": a client that a link names in `clients` is
   in every view that selects one of its layers, so that what intercepts it
   still runs on the calls through it; it shadows nothing there.

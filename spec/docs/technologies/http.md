@@ -77,7 +77,9 @@ request, `before` for code that only runs ahead of it (a Feign
 `RequestInterceptor`). `binding: registration` marks an interceptor that
 the client's own setup registers, `binding: global` one that applies to
 every client of its kind (a Feign `RequestInterceptor` bean outside any
-client's `configuration`); global ones come first. Feign adds the
+client's `configuration`); global ones come first. Spring's
+`RestTemplateBuilder` runs its customizers (`binding: global`) after
+what the client registers, and Feign adds the
 interceptors named in configuration properties after its beans, those
 for every client (`binding: global`) before those for one client
 (`binding: registration`). The link starts at

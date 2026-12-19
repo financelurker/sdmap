@@ -52,7 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`RestTemplateBuilder.additionalInterceptors` and `interceptors`,
   `RestTemplate.setInterceptors` and `getInterceptors().add`,
   `RestClient.Builder.requestInterceptor`, `WebClient.Builder.filter`),
-  linked with `intercepts` in the order registered. Each request names
+  linked with `intercepts` in the order registered; a client built with
+  the `RestTemplateBuilder` bean then runs what the
+  `RestTemplateCustomizer` beans add (`binding: global`). Each request names
   the client bean it is made on (`clients`), read from the field it is
   called on: by `@Qualifier`, by name, or as the only client of its type.
 - OpenFeign clients: a `client` in the setup of HTTP for each

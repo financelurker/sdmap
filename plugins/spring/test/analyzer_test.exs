@@ -244,7 +244,9 @@ defmodule SdmSpring.AnalyzerTest do
   # AuthInterceptor), ledgerClient (the same, by setInterceptors and
   # getInterceptors().add), journalClient (a list it builds itself, not
   # read), catalogClient (AuthInterceptor and a lambda)
-  # and the WebClient stockClient (LoggingFilter). PaymentService calls two of
+  # and the WebClient stockClient (LoggingFilter). The two built with the
+  # RestTemplateBuilder then run TimingInterceptor, which the
+  # RestTemplateCustomizer bean timing adds (global). PaymentService calls two of
   # them, by field name and by @Qualifier; CatalogService through a local
   # variable. The Feign clients InventoryApi and PricingApi both run the
   # component CorrelationInterceptor (global); InventoryApi also the
@@ -295,6 +297,7 @@ defmodule SdmSpring.AnalyzerTest do
     assert Enum.sort(intercepts) == [
              {"spring http client auditClient", 0, intercept, "around", "registration"},
              {"spring http client auditClient", 1, intercept, "around", "registration"},
+             {"spring http client auditClient", 2, intercept, "around", "global"},
              {"spring http client catalogClient", 0, intercept, "around", "registration"},
              {"spring http client catalogClient", 1,
               "catalogClient()Lorg/springframework/web/client/RestClient;", "around",
@@ -308,6 +311,7 @@ defmodule SdmSpring.AnalyzerTest do
              {pricing, 1, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
              {pricing, 2, "apply(Lfeign/RequestTemplate;)V", "before", "registration"},
              {"spring http client paymentClient", 0, intercept, "around", "registration"},
+             {"spring http client paymentClient", 1, intercept, "around", "global"},
              {"spring http client stockClient", 0, filter, "around", "registration"}
            ]
 
