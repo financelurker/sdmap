@@ -487,6 +487,30 @@ defmodule SdmUml.LayoutTest do
     end
   end
 
+  test "keeps a delegation that leaves the bottom of a narrow part a track from the events into it" do
+    # Only a place between the track steps along the bottom of "s" keeps
+    # the delegation clear of the fanned-out events from "w" below.
+    component = %Node{
+      id: "app",
+      kind: :component,
+      name: "app",
+      children: [
+        %Node{id: "in", kind: :class, name: "I", port: :provided},
+        %Node{id: "p", kind: :package, name: "P"},
+        %Node{id: "s", kind: :component, name: "S"},
+        %Node{id: "w", kind: :component, name: String.duplicate("W", 26)},
+        %Node{id: "t", kind: :component, name: "T"}
+      ],
+      edges: [
+        %Edge{from: "w", to: "s", kind: :event, labels: ["Ea", "Eb", "Ec"]},
+        %Edge{from: "p", to: "t", kind: :dependency, labels: []},
+        %Edge{from: "in", to: "s", kind: :nesting, labels: []}
+      ]
+    }
+
+    check_layout(Layout.layout([component]))
+  end
+
   test "keeps the lines of many events on the border of a narrower part below" do
     part = fn id, name, row ->
       %Node{

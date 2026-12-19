@@ -716,16 +716,19 @@ defmodule SdmUml.Layout.Rows do
 
   defp clear_of_drops(p, _drops, _rects, _track), do: p
 
-  # The nearest place to `at`, a track at a time along the box, where a
-  # line with its fan keeps clear of the `taken` places and inside the box.
+  # The nearest place to `at`, a track at a time along the box or just
+  # clear of a taken place, where a line with its fan keeps clear of the
+  # `taken` places and inside the box.
   defp clear_x(at, taken, {x, ww, _, _}, track, fan \\ 0) do
     near? = fn a -> Enum.any?(taken, fn {d, apart} -> abs(d - a) < apart end) end
 
+    steps = for k <- 1..(div(ww, track) + 1), c <- [at + k * track, at - k * track], do: c
+    edges = for {d, apart} <- taken, c <- [d + apart, d - apart], do: c
+
     candidates =
-      for k <- 1..(div(ww, track) + 1),
-          c <- [at + k * track, at - k * track],
-          c - fan > x and c + fan < x + ww,
-          do: c
+      (steps ++ edges)
+      |> Enum.filter(&(&1 - fan > x and &1 + fan < x + ww))
+      |> Enum.sort_by(&{abs(&1 - at), &1 < at})
 
     if near?.(at), do: Enum.find(candidates, at, &(not near?.(&1))), else: at
   end
