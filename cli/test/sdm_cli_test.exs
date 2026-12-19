@@ -990,7 +990,7 @@ defmodule SdmCliTest do
     args = ["query", "chain", method, "--depth", "3", "--view", "code", "--config", config]
     assert {0, out, _} = run(args)
 
-    # The template runs the interceptor of application.yml, then its own;
+    # The template runs its own interceptor, then its producer factory's;
     # the listener's factory its record interceptor.
     steps =
       for line <- String.split(out, "\n"),
@@ -999,8 +999,8 @@ defmodule SdmCliTest do
           do: {type, key |> String.split("#") |> hd()}
 
     assert steps == [
-             {"intercepts", "org.sdm.messaging.TracingProducerInterceptor"},
              {"intercepts", "org.sdm.messaging.SigningProducerInterceptor"},
+             {"intercepts", "org.sdm.messaging.TracingProducerInterceptor"},
              {"publishes", "kafka kafka audit"},
              {"intercepts", "org.sdm.messaging.AuditRecordInterceptor"},
              {"listens", "org.sdm.messaging.Listeners"}
@@ -1019,8 +1019,11 @@ defmodule SdmCliTest do
     ]
 
     assert {0, text, _} = run(diagram)
+
+    assert text =~
+             "  Note over p1,p4: SigningProducerInterceptor.onSend before\n  p1->>p2: onSend"
+
     assert text =~ "  Note over p1,p4: TracingProducerInterceptor.onSend before\n"
-    assert text =~ "  Note over p1,p4: SigningProducerInterceptor.onSend before\n"
     assert text =~ "  Note over p4,p6: AuditRecordInterceptor.intercept before\n"
   end
 

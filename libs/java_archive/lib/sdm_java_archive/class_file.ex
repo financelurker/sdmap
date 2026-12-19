@@ -1404,8 +1404,10 @@ defmodule SdmJavaArchive.ClassFile do
     address_decode(skip(here, len), pc + len, pool, bootstrap, [instr | acc])
   end
 
-  defp address_instruction(<<0x12, i, _::binary>>, pool, _bootstrap), do: ldc(pool, i)
-  defp address_instruction(<<0x13, i::16, _::binary>>, pool, _bootstrap), do: ldc(pool, i)
+  defp address_instruction(<<0x12, i, _::binary>>, pool, _bootstrap), do: address_ldc(pool, i)
+
+  defp address_instruction(<<0x13, i::16, _::binary>>, pool, _bootstrap),
+    do: address_ldc(pool, i)
 
   defp address_instruction(<<op, _::binary>>, _pool, _bootstrap) when op in 0x02..0x08,
     do: {:int, op - 0x03}
@@ -1438,6 +1440,16 @@ defmodule SdmJavaArchive.ClassFile do
   end
 
   defp address_instruction(here, pool, _bootstrap), do: copy_instruction(here, pool)
+
+  # A class constant (`X.class`) for the address scan, else as `ldc/2`.
+  defp address_ldc(pool, i) do
+    with {:ok, {:class, n}} <- Map.fetch(pool, i),
+         name when is_binary(name) <- Descriptor.class_name(utf8(pool, n)) do
+      {:class, name}
+    else
+      _ -> ldc(pool, i)
+    end
+  end
 
   defp ldc(pool, i) do
     case Map.fetch(pool, i) do

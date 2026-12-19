@@ -93,9 +93,13 @@ defmodule SdmSpring.CascadesTest do
     start = [{"Order", ~w(persist update)}, {"Product", ["remove"]}, {"Customer", ["load"]}]
     expected = Cascades.reach(start, java(), @lifecycles)
 
-    check all(keys <- StreamData.uniq_list_of(StreamData.integer(), length: length(start))) do
-      permuted = keys |> Enum.zip(start) |> Enum.sort() |> Enum.map(&elem(&1, 1))
+    # Three starts have six orders: draw from them, not from unique keys,
+    # which small sizes cannot always give.
+    check all(permuted <- StreamData.member_of(permutations(start))) do
       assert Cascades.reach(permuted, java(), @lifecycles) == expected
     end
   end
+
+  defp permutations([]), do: [[]]
+  defp permutations(list), do: for(x <- list, rest <- permutations(list -- [x]), do: [x | rest])
 end

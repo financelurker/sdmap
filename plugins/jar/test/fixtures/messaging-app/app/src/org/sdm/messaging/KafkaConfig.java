@@ -3,7 +3,9 @@
 
 package org.sdm.messaging;
 
+import java.util.HashMap;
 import java.util.Map;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
@@ -11,10 +13,20 @@ import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
 
-/** Two templates and a listener container factory. */
+/** A producer factory, two templates and a listener container factory. */
 @Configuration
 public class KafkaConfig {
-    /** On Boot's producer factory: its interceptors, then the signing one. */
+    /** Replaces Boot's producer factory, so its interceptors apply instead. */
+    @Bean
+    public ProducerFactory<String, String> producerFactory() {
+        Map<String, Object> configs = new HashMap<>();
+        configs.put(
+                ProducerConfig.INTERCEPTOR_CLASSES_CONFIG,
+                "org.sdm.messaging.TracingProducerInterceptor");
+        return new DefaultKafkaProducerFactory<>(configs);
+    }
+
+    /** The signing interceptor, then those of the producer factory. */
     @Bean
     public KafkaTemplate<String, String> auditTemplate(ProducerFactory<String, String> factory) {
         KafkaTemplate<String, String> template = new KafkaTemplate<>(factory);
@@ -22,10 +34,14 @@ public class KafkaConfig {
         return template;
     }
 
-    /** On a producer factory of its own: no interceptors. */
+    /** On a producer factory of its own, with the metrics interceptor. */
     @Bean
     public KafkaTemplate<String, String> isolatedTemplate() {
-        return new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(Map.of()));
+        Map<String, Object> configs = new HashMap<>();
+        configs.put(
+                ProducerConfig.INTERCEPTOR_CLASSES_CONFIG,
+                MetricsProducerInterceptor.class.getName());
+        return new KafkaTemplate<>(new DefaultKafkaProducerFactory<>(configs));
     }
 
     @Bean

@@ -117,6 +117,20 @@ defmodule SdmJavaArchive.AddressesTest do
     defp scan(instructions, descriptor \\ "()V"),
       do: Addresses.scan(instructions, @targets_set, descriptor, true)
 
+    test "a class constant is a detail, and its name a text" do
+      get_name = {"java.lang.Class", "getName", "()Ljava/lang/String;"}
+
+      assert [%{arguments: [[:unknown]], details: [{:class, "com.x.A"}]}] =
+               scan([{:class, "com.x.A"}, {:invoke, @use, :static}])
+
+      assert [%{arguments: [[{:text, "com.x.A"}]]}] =
+               scan([
+                 {:class, "com.x.A"},
+                 {:invoke, get_name, :virtual},
+                 {:invoke, @use, :static}
+               ])
+    end
+
     test "an instruction it does not model forgets the stack" do
       assert [%{arguments: [[:unknown]]}] =
                scan([{:string, "/a"}, :other, {:invoke, @use, :static}])
