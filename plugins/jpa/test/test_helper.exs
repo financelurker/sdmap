@@ -70,10 +70,21 @@ defmodule SdmJpa.TestHelper do
 
     %SdmSdk.Analyzer.Input{
       sources: [source],
-      read: fn "app", "artifact" -> {:ok, bytes} end,
+      read: fn
+        "app", "artifact" -> {:ok, bytes}
+        source, item -> read_other(source, item)
+      end,
       elements: elements,
       links: [],
       options: options
     }
+  end
+
+  # Other artifacts of a test, by `Process.put({:artifact, source}, bytes)`.
+  defp read_other(source, "artifact") do
+    case Process.get({:artifact, source}) do
+      nil -> {:error, :not_found}
+      bytes -> {:ok, bytes}
+    end
   end
 end

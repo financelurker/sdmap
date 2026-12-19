@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The default schema of the configuration
+  (`spring.jpa.properties.hibernate.default_schema`): tables without a
+  schema of their own are in it, as Hibernate creates them. This changes
+  the names and ids of the tables of such applications.
+- Property access (`SdmJpa.Access`): with `@Access(PROPERTY)` on the
+  class or `@Id` on a getter, the getters are the entity's fields
+  (`getName()` → `name`), also for subclasses; `@Access` on a single
+  field or getter overrides it.
+- `@SecondaryTable(s)`: a `maps` link and a table with the id and the
+  fields whose `@Column(table)` names it.
+- `@OrderColumn` and `@MapKeyColumn`: a column in the table of the
+  collection (`<field>_ORDER`, `<field>_KEY` without a name).
+
 - JPA's XML mapping files (`META-INF/orm.xml` and the `<mapping-file>`s
   of `persistence.xml`): default entity listeners run first for every
   entity unless `@ExcludeDefaultListeners` or
@@ -68,3 +81,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   found. Table and column names follow the physical naming strategy from
   the application's configuration, the option `naming`, or the platform's
   default.
+
+### Fixed
+
+- A field with Hibernate's `@Formula` no longer gets a column.
+- The values of an `@ElementCollection` of a map have the map's value
+  type, not `java.util.Map`.
