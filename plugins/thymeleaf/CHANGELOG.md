@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Inline expressions (`[[…]]`, `[(…)]`) in the text of a link or button
+  are no longer taken as its label: only the constant rest, if any, is,
+  unless `th:inline="none"`.
+
 ### Added
 
 - Dialect `thymeleaf` of the analyzer `html`: addresses of link

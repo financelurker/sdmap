@@ -19,6 +19,7 @@ defmodule SdmThymeleaf.Dialect do
   | `th:if`, `th:unless`, `th:case` | the node and every node in it, up to the fragment it is in, are `conditional`; so are includes there |
   | `th:each` | likewise `repeated` |
   | `th:text`, `th:utext` (and `th:value` of buttons) with a message expression `#{key}` | `label_key`, and as `label` the key's text in the default message bundle, if it has the key (otherwise the markup's text stays the label). A `<label for>` gives them to its field |
+  | text of a link or button with inline expressions (`[[…]]`, `[(…)]`), unless `th:inline="none"` | `dynamic_text`, and as `label` the text without them, if any is left |
   | `th:on…` | `script_not_analyzed`: the handler is built at run time |
   | other attributes of the standard dialect | nothing: they do not change what can be operated |
   | anything else | `unknown_dialect_attribute`, once per name and document |
@@ -428,6 +429,8 @@ defmodule SdmThymeleaf.Dialect do
 
   ## Marks
 
+  @inlined ~r/\[\[.*?\]\]|\[\(.*?\)\]/s
+
   defp marks(ctx, bundle) do
     by_node =
       for el <- ctx.elements,
@@ -448,6 +451,7 @@ defmodule SdmThymeleaf.Dialect do
         repeated: if(repeated?(el.id, ctx), do: true)
       }
       |> put_label(message(el, ctx), bundle)
+      |> put_inlined(el, ctx)
 
     label_for =
       with "label" <- el.name,
@@ -467,6 +471,29 @@ defmodule SdmThymeleaf.Dialect do
 
   defp put_label(mark, key, bundle),
     do: %{mark | label_key: key, label: Messages.label(bundle, key)}
+
+  # Text with inline expressions (`[[…]]`, `[(…)]`) of a link or button
+  # without a message key: its text is built at run time, so only the
+  # constant rest, if any, is its label.
+  defp put_inlined(%Mark{label_key: nil} = mark, %Element{name: name} = el, ctx)
+       when name in ["a", "button"] do
+    text = Tree.text(el)
+
+    if Regex.match?(@inlined, text) and inlining?(el.id, ctx) do
+      rest = @inlined |> Regex.replace(text, " ") |> String.split() |> Enum.join(" ")
+      %{mark | dynamic_text: true, label: if(rest != "", do: rest)}
+    else
+      mark
+    end
+  end
+
+  defp put_inlined(mark, _el, _ctx), do: mark
+
+  # Inlining applies unless the nearest `th:inline` says `none`.
+  defp inlining?(id, ctx) do
+    nearest = Enum.find([id | ancestors(id, ctx.parents)], &has?(ctx, &1, "inline"))
+    nearest == nil or String.downcase(String.trim(value(ctx, nearest, "inline"))) != "none"
+  end
 
   # A link that only `th:href` makes one.
   defp kind(%Element{name: name} = el, ctx) when name in ["a", "area"] do

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Dialect.Mark` has `dynamic_text`: a dialect says that a node's
+  text in the markup is built at run time and is no label; `label` then
+  holds its constant part, if any.
+
 - `SdmSdk.Aspect.Index.outgoing/2`: the code that a call leaving along a
   `requests` or `publishes` link passes, outside in: what intercepts the
   clients the link names (`clients`), then what intercepts its contract

@@ -21,7 +21,8 @@
       label: "Save",
       label_key: "save",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     }
   ],
   diagnostics: [],
@@ -79,7 +80,8 @@
       label: "Home",
       label_key: "home",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 21,
@@ -87,7 +89,8 @@
       label: "Find owners",
       label_key: "findOwners",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 24,
@@ -95,7 +98,8 @@
       label: "Veterinarians",
       label_key: "vets",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     }
   ],
   diagnostics: [],
@@ -159,7 +163,8 @@
       label: "Owner",
       label_key: "owner",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 17,
@@ -167,7 +172,8 @@
       label: "First Name",
       label_key: "firstName",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 20,
@@ -175,7 +181,8 @@
       label: "First Name",
       label_key: "firstName",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 22,
@@ -183,7 +190,8 @@
       label: "Last Name",
       label_key: "lastName",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 25,
@@ -191,7 +199,8 @@
       label: "Last Name",
       label_key: "lastName",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 27,
@@ -199,7 +208,8 @@
       label: "Telephone",
       label_key: "telephone",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 30,
@@ -207,7 +217,8 @@
       label: "Telephone",
       label_key: "telephone",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 36,
@@ -215,7 +226,8 @@
       label: "Cancel",
       label_key: "cancel",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     }
   ],
   diagnostics: [],
@@ -288,7 +300,8 @@
       label: nil,
       label_key: nil,
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 20,
@@ -296,7 +309,8 @@
       label: nil,
       label_key: nil,
       conditional: true,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 21,
@@ -304,7 +318,8 @@
       label: nil,
       label_key: nil,
       conditional: true,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 29,
@@ -312,7 +327,8 @@
       label: "Save",
       label_key: "save",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 38,
@@ -320,7 +336,8 @@
       label: nil,
       label_key: nil,
       conditional: nil,
-      repeated: true
+      repeated: true,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 40,
@@ -328,7 +345,8 @@
       label: nil,
       label_key: nil,
       conditional: true,
-      repeated: true
+      repeated: true,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 41,
@@ -336,7 +354,8 @@
       label: nil,
       label_key: nil,
       conditional: true,
-      repeated: true
+      repeated: true,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 47,
@@ -344,7 +363,8 @@
       label: nil,
       label_key: nil,
       conditional: true,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 53,
@@ -352,7 +372,8 @@
       label: nil,
       label_key: nil,
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 59,
@@ -360,7 +381,8 @@
       label: nil,
       label_key: "missing.key",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     }
   ],
   diagnostics: [
@@ -492,7 +514,8 @@
       label: "Find owners",
       label_key: "findOwners",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 17,
@@ -500,7 +523,8 @@
       label: "Last Name",
       label_key: "lastName",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 22,
@@ -508,7 +532,8 @@
       label: nil,
       label_key: nil,
       conditional: true,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 25,
@@ -516,7 +541,8 @@
       label: "Find Owner",
       label_key: "findOwner",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 29,
@@ -524,7 +550,8 @@
       label: "Add Owner",
       label_key: "addOwner",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     }
   ],
   diagnostics: [],
@@ -567,7 +594,8 @@
       label: "Owner Information",
       label_key: "ownerInformation",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 15,
@@ -575,7 +603,8 @@
       label: "Edit Owner",
       label_key: "editOwner",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 18,
@@ -583,7 +612,8 @@
       label: "Add New Pet",
       label_key: "addNewPet",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     }
   ],
   diagnostics: [
@@ -644,7 +674,8 @@
       label: "Owners",
       label_key: "owners",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 17,
@@ -652,7 +683,8 @@
       label: nil,
       label_key: nil,
       conditional: nil,
-      repeated: true
+      repeated: true,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 19,
@@ -660,7 +692,8 @@
       label: nil,
       label_key: nil,
       conditional: nil,
-      repeated: true
+      repeated: true,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 20,
@@ -668,7 +701,8 @@
       label: nil,
       label_key: nil,
       conditional: nil,
-      repeated: true
+      repeated: true,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 25,
@@ -676,7 +710,8 @@
       label: nil,
       label_key: nil,
       conditional: true,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     }
   ],
   diagnostics: [
@@ -716,7 +751,8 @@
       label: "Veterinarians",
       label_key: "vets",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 17,
@@ -724,7 +760,8 @@
       label: nil,
       label_key: nil,
       conditional: nil,
-      repeated: true
+      repeated: true,
+      dynamic_text: nil
     },
     %SdmSdk.Dialect.Mark{
       node: 18,
@@ -732,7 +769,8 @@
       label: nil,
       label_key: nil,
       conditional: nil,
-      repeated: true
+      repeated: true,
+      dynamic_text: nil
     }
   ],
   diagnostics: [],
@@ -764,7 +802,8 @@
       label: "Welcome",
       label_key: "welcome",
       conditional: nil,
-      repeated: nil
+      repeated: nil,
+      dynamic_text: nil
     }
   ],
   diagnostics: [],

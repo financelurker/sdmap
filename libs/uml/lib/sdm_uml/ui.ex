@@ -372,7 +372,7 @@ defmodule SdmUml.Ui do
         type: child.type,
         kind: ui["kind"],
         name: local_name(child, element),
-        label: ui["label"],
+        label: shown_label(ui),
         conditional: ui["conditional"] == true,
         repeated: ui["repeated"] == true,
         offers: offers,
@@ -381,6 +381,28 @@ defmodule SdmUml.Ui do
         presents: presents(child, ctx),
         children: if(child.type == "area", do: structure(child, ctx), else: [])
       }
+    end
+  end
+
+  # The label to show: the text, or else its message key, which is
+  # better than nothing where a bundle lacks the text.
+  defp shown_label(ui), do: ui["label"] || ui["label_key"]
+
+  # Where an interaction is offered: the element's kind and label, such
+  # as `link “Find owners”`, or its local name when it has no label or
+  # the name already ends with it.
+  defp offered_name(element, parent) do
+    local = local_name(element, parent)
+    ui = Map.get(element.attributes, "ui", %{})
+
+    case {ui["kind"], shown_label(ui)} do
+      {kind, label} when is_binary(kind) and is_binary(label) ->
+        if String.ends_with?(String.downcase(local), " " <> String.downcase(label)),
+          do: local,
+          else: kind <> " “" <> label <> "”"
+
+      _ ->
+        local
     end
   end
 
@@ -461,7 +483,7 @@ defmodule SdmUml.Ui do
 
   defp transitions({host, element, interaction}, ctx) do
     label =
-      get_in(element.attributes, ["ui", "label"]) ||
+      shown_label(Map.get(element.attributes, "ui", %{})) ||
         local_name(element, ctx.by_id[element.parent] || host)
 
     for link <- Map.get(ctx.leads_to, interaction, []),
@@ -491,7 +513,7 @@ defmodule SdmUml.Ui do
     offered_at =
       offers
       |> Enum.map(fn {host, element, _} ->
-        host.name <> " › " <> local_name(element, ctx.by_id[element.parent] || host)
+        host.name <> " › " <> offered_name(element, ctx.by_id[element.parent] || host)
       end)
       |> Enum.uniq()
       |> Enum.sort()

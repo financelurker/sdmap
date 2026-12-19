@@ -101,6 +101,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Where an interaction is offered names the element's kind and label,
+  such as `layout › link “Find owners”`, instead of its local name with
+  the message key; the local name stays where there is no label or it
+  already ends with it.
+- An element without a label but with a message key (`label_key`), as
+  when the bundle lacks the text, shows the key as its label in the
+  structure, transitions and where interactions are offered, instead of
+  nothing.
+
 - Class diagrams of data structures (`SdmUml.Structure.Layout`) and data
   models (`SdmUml.DataModel`) route their lines with an orthogonal router
   (`SdmUml.Structure.Route`, after Wybrow, Marriott and Stuckey 2009):

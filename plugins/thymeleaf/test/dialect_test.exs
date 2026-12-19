@@ -186,6 +186,41 @@ defmodule SdmThymeleaf.DialectTest do
                default[with_attribute(key, "th:value", "\#{save}")]
     end
 
+    test "inline expressions make a link's text dynamic; th:inline=\"none\" keeps it" do
+      key = "templates/pages.html"
+
+      html = """
+      <div>
+        <a id="only" href="/a">[[${i}]]</a>
+        <a id="mixed" href="/b">Page [[${i}]] of [(${n})]</a>
+        <a id="plain" href="/c">Next</a>
+        <p th:inline="none"><a id="literal" href="/d">[[${i}]]</a></p>
+      </div>
+      """
+
+      files = Map.put(files(), @root <> key, html)
+
+      {[{"thymeleaf", result}], []} =
+        SdmSdk.Dialect.run([{Dialect, @options}], document(key, files), Context.new([], []))
+
+      tree = document(key, files).tree
+      marks = Map.new(result.marks, &{&1.node, &1})
+
+      id = fn value ->
+        tree
+        |> SdmHtml.Tree.nodes()
+        |> Enum.find(
+          &(is_struct(&1, SdmHtml.Element) and SdmHtml.Tree.attribute(&1, "id") == value)
+        )
+        |> Map.fetch!(:id)
+      end
+
+      assert %Mark{dynamic_text: true, label: nil} = marks[id.("only")]
+      assert %Mark{dynamic_text: true, label: "Page of"} = marks[id.("mixed")]
+      refute Map.has_key?(marks, id.("plain"))
+      refute Map.has_key?(marks, id.("literal"))
+    end
+
     test "a label's message names its field" do
       key = "templates/owners/createOrUpdateOwnerForm.html"
       field = with_attribute(key, "th:field", "*{telephone}")

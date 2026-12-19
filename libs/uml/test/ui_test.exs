@@ -295,6 +295,47 @@ defmodule SdmUml.UiTest do
              group("templates/fragments").interactions
   end
 
+  test "an interaction is offered at the kind and label of an element named otherwise" do
+    {elements, links} = map()
+
+    elements =
+      Enum.map(elements, fn
+        %{key: "templates/owners/list.html > link Help"} = e ->
+          put_in(e.attributes["ui"]["label"], "Get help")
+
+        e ->
+          e
+      end)
+
+    owners = Enum.find(SdmUml.Ui.groups(elements, links), &(&1.name == "templates/owners"))
+    by_address = Map.new(owners.interactions, &{&1.address, &1})
+
+    assert by_address["GET /help"].offered_at == ["Owners › link “Get help”"]
+    # Without a text, the message key stands in for it.
+    elements =
+      Enum.map(elements, fn
+        %{key: "templates/owners/list.html > link Help"} = e ->
+          update_in(
+            e.attributes["ui"],
+            &(&1 |> Map.delete("label") |> Map.put("label_key", "help.link"))
+          )
+
+        e ->
+          e
+      end)
+
+    keyed = Enum.find(SdmUml.Ui.groups(elements, links), &(&1.name == "templates/owners"))
+
+    assert [%{address: "GET /help", offered_at: ["Owners › link “help.link”"]} | _] =
+             keyed.interactions
+
+    list = Enum.find(keyed.members, &(&1.name == "Owners"))
+    assert [%{name: "link Help", label: "help.link"} | _] = list.structure
+
+    # A local name that ends with the label stays as it is.
+    assert by_address["POST /owners/1/edit"].offered_at == ["Edit owner › button save"]
+  end
+
   test "a map without screens has no groups" do
     assert SdmUml.Ui.groups([Element.new("artifact", "app", "app")], []) == []
   end

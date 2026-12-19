@@ -356,6 +356,37 @@ defmodule SdmHtmlAnalyzer.Test.Hints do
   end
 end
 
+defmodule SdmHtmlAnalyzer.Test.Labels do
+  @moduledoc false
+  # Gives `y-key` as a message key without text, and marks the text of
+  # `y-dynamic` nodes as built at run time.
+  @behaviour SdmSdk.Dialect
+  alias SdmSdk.Dialect.{Mark, Result}
+
+  @impl true
+  def type, do: "labels"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def language, do: "html"
+  @impl true
+  def prefixes, do: ["y-"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(document, _context) do
+    marks =
+      for %SdmHtml.Element{} = el <- SdmHtml.Tree.nodes(document.tree),
+          {key, dynamic} =
+            {SdmHtml.Tree.attribute(el, "y-key"), SdmHtml.Tree.attribute?(el, "y-dynamic")},
+          key != nil or dynamic,
+          do: %Mark{node: el.id, label_key: key, dynamic_text: if(dynamic, do: true)}
+
+    {:ok, %Result{marks: marks}}
+  end
+end
+
 defmodule SdmHtmlAnalyzer.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -747,6 +778,26 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
 
       assert ids[offer.to].key == Contract.key("web", "petclinic", "script app.pick")
       assert SdmSpec.validate(:map, map_document(page_input(page), c)) == :ok
+    end
+
+    test "a key without text stays a key; a dynamic text is no label" do
+      page = """
+      <a id="a" href="/a" y-key="owners.search"></a>
+      <a id="b" href="/b" y-key="owners.next">Next</a>
+      <a id="c" href="/c" y-dynamic>[[${i}]]</a>
+      """
+
+      c = analyze(page_input(page, dialects: [{SdmHtmlAnalyzer.Test.Labels, %{}}]))
+
+      ui = fn key ->
+        c |> by_key() |> Map.fetch!(key) |> get_in([Access.key(:attributes), "ui"])
+      end
+
+      # The key is no text: the map keeps it apart, outputs may show it.
+      assert %{"label_key" => "owners.search"} = a = ui.("templates/p.html > link a")
+      refute Map.has_key?(a, "label")
+      assert ui.("templates/p.html > link b")["label"] == "Next"
+      refute Map.has_key?(ui.("templates/p.html > link c"), "label")
     end
 
     test "script code is left to the js analyzer of the build" do
