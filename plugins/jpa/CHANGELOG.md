@@ -114,6 +114,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The tables of a module are named with the physical naming strategy of
+  the applications that bundle it: the one they all configure, else
+  Spring Boot's `snake` if only Spring Boot applications bundle it
+  (before, the module's own packaging decided, so Shopizer's tables kept
+  `PRODUCT` where Spring Boot creates `product`). This changes the names
+  and ids of such tables.
+
 - A field with Hibernate's `@Formula` no longer gets a column.
 - The values of an `@ElementCollection` of a map have the map's value
   type, not `java.util.Map`.

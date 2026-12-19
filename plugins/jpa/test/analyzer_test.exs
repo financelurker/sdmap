@@ -532,6 +532,56 @@ defmodule SdmJpa.AnalyzerTest do
     assert Enum.sort(targets) == c.elements |> Enum.map(& &1.id) |> Enum.sort()
   end
 
+  test "a module's tables are named as the applications that bundle it name them" do
+    module =
+      Enum.map(shop_elements(), fn
+        %{type: "artifact"} = a -> %{a | attributes: Map.delete(a.attributes, "layout")}
+        e -> e
+      end)
+
+    bundled = fn attributes ->
+      boot =
+        Element.new("artifact", "boot", "artifact",
+          name: "boot",
+          attributes:
+            Map.merge(
+              %{"group" => "org.sdm", "artifact" => "boot-app", "version" => "1.0.0"},
+              attributes
+            )
+        )
+
+      library =
+        Element.new("library", "boot", "pkg:maven/org.sdm/shop-app@1.0.0",
+          name: "shop-app 1.0.0",
+          parent: boot.id,
+          attributes: %{"group" => "org.sdm", "artifact" => "shop-app", "version" => "1.0.0"}
+        )
+
+      [boot, library | module]
+    end
+
+    {:ok, {_, bare}} = :zip.create(~c"module.jar", [{~c"x.txt", "x"}], [:memory])
+    names = fn c -> c |> order_tables() |> Enum.map(& &1.name) |> Enum.sort() end
+    snake = ["customer", "shop.order_audit", "shop.orders"]
+    standard = ["Customer", "shop.OrderAudit", "shop.orders"]
+
+    # Alone, the module is no Spring Boot application.
+    assert names.(analyze(input(bare, module))) == standard
+    # A Spring Boot application that bundles it names its tables.
+    assert names.(analyze(input(bare, bundled.(%{"layout" => "spring-boot"})))) == snake
+
+    # The application's configuration wins over its packaging.
+    props =
+      "spring.jpa.hibernate.naming.physical-strategy=" <>
+        "org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl\n"
+
+    {:ok, {_, jar}} =
+      :zip.create(~c"boot.jar", [{~c"BOOT-INF/classes/application.properties", props}], [:memory])
+
+    Process.put({:artifact, "boot"}, jar)
+    assert names.(analyze(input(bare, bundled.(%{"layout" => "spring-boot"})))) == standard
+  end
+
   test "a module's tables are in the default schema of the application that bundles it" do
     boot =
       Element.new("artifact", "boot", "artifact",

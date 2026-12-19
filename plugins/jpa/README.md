@@ -67,10 +67,11 @@ chosen in this order:
    `CamelCaseToUnderscoresNamingStrategy` and Spring Boot's
    `SpringPhysicalNamingStrategy` are `snake`,
    `PhysicalNamingStrategyStandardImpl` is `standard`; another class is
-   reported (`unknown_naming_strategy`) and skipped
+   reported (`unknown_naming_strategy`) and skipped; for a module, the
+   strategy that all applications bundling it configure
 2. the option `naming` (`snake` or `standard`)
-3. `snake` for an artifact packaged by Spring Boot, else `standard`
-   (Hibernate's default)
+3. `snake` for an artifact packaged by Spring Boot, or a module that only
+   Spring Boot applications bundle, else `standard` (Hibernate's default)
 
 `snake` puts `_` between a lower-case letter and an upper-case letter that
 is followed by a lower-case one, and lower-cases the result
