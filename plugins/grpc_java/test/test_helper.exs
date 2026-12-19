@@ -24,6 +24,15 @@ defmodule SdmGrpcJava.TestHelper do
   @doc "What the jar analyzer finds in the grpc-spring app."
   def devh_elements, do: golden_elements(@devh_golden)
 
+  @checkout Path.expand("../../jar/test/fixtures/grpc-shop/checkout-client.jar", __DIR__)
+  @checkout_golden Path.expand("../../jar/test/golden/checkout-client.jsonl", __DIR__)
+
+  @doc "The shop's checkout client: stubs on channels that Spring beans build."
+  def checkout_app, do: File.read!(@checkout)
+
+  @doc "What the jar analyzer finds in the checkout client."
+  def checkout_elements, do: golden_elements(@checkout_golden)
+
   @lognet Path.expand("../../jar/test/fixtures/lognet-app/lognet-app.jar", __DIR__)
   @lognet_golden Path.expand("../../jar/test/golden/lognet-app.jsonl", __DIR__)
 

@@ -13,7 +13,9 @@
 #                       (grpc.client.shop.address); RefundService builds
 #                       its stub on a ManagedChannel @Bean of
 #                       ChannelConfig, which no framework analyzer
-#                       resolves
+#                       resolves; AuditClient and StockCheck build
+#                       their stubs on channels of GrpcChannels, plain
+#                       code
 #
 # The gRPC code in api/ comes from protoc 37.0 (protobuf 4.37.0) with
 # protoc-gen-grpc-java 1.86.0; the message classes stand in for protoc's

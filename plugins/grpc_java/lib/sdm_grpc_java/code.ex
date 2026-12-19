@@ -19,7 +19,8 @@ defmodule SdmGrpcJava.Code do
     * **Channel targets** (plain grpc-java): the string constant passed to
       `forTarget(…)` or `forAddress(…)` of `ManagedChannelBuilder`, of the
       Netty and OkHttp channel builders, or to `Grpc.newChannelBuilder(…)`
-      and `Grpc.newChannelBuilderForAddress(…)`.
+      and `Grpc.newChannelBuilderForAddress(…)`; not a constant passed to
+      a call that computes the target, such as `System.getenv("TARGET")`.
 
   For the setup (`servers/1`, `channels/1`, `stubs/2`), the methods that
   build a server, a channel or a stub, by the same calls.
@@ -144,23 +145,41 @@ defmodule SdmGrpcJava.Code do
   end
 
   @doc """
-  The channel targets that each of `classes` passes to a channel builder
-  as a string constant, sorted, for the classes that pass any.
+  The channel targets of each of `classes`, sorted, for the classes that
+  have any: those it passes to a channel builder as a string constant,
+  and those of the channel factories of `classes` that it calls. A channel
+  factory is a method that returns a channel (`io.grpc.ManagedChannel` or
+  `io.grpc.Channel`) and passes a constant target to a channel builder,
+  as in `static ManagedChannel shop() { return
+  ManagedChannelBuilder.forTarget("dns:///shop:9090").build(); }`.
   """
   @spec targets([ClassFile.t()]) :: %{String.t() => [String.t()]}
   def targets(classes) do
+    factories =
+      for c <- classes,
+          m <- c.methods,
+          String.ends_with?(m.descriptor, [")Lio/grpc/ManagedChannel;", ")Lio/grpc/Channel;"]),
+          found = method_targets(m),
+          found != [],
+          into: %{},
+          do: {{c.name, m.name, m.descriptor}, found}
+
     for c <- classes,
         found =
-          for(
-            m <- c.methods,
-            site <- ClassFile.call_sites(m, @channel_targets),
-            {:string, target} <- Enum.take(site.statement, 1),
-            uniq: true,
-            do: target
-          ),
+          Enum.flat_map(c.methods, &method_targets/1) ++
+            for(m <- c.methods, call <- m.calls, t <- Map.get(factories, call, []), do: t),
         found != [],
         into: %{},
-        do: {c.name, Enum.sort(found)}
+        do: {c.name, found |> Enum.uniq() |> Enum.sort()}
+  end
+
+  # The string constants that a method passes to a channel builder as
+  # its target: the constants right before the call, not those before a
+  # call in between, which may compute the target from them.
+  defp method_targets(m) do
+    for %{heuristic: false, strings: [target | _]} <- ClassFile.call_sites(m, @channel_targets),
+        uniq: true,
+        do: target
   end
 
   ## Setup
@@ -188,9 +207,7 @@ defmodule SdmGrpcJava.Code do
   def channels(classes) do
     for c <- classes,
         m <- c.methods,
-        site <- ClassFile.call_sites(m, @channel_targets),
-        {:string, target} <- Enum.take(site.statement, 1),
-        uniq: true,
+        target <- method_targets(m),
         do: {{c.name, m}, target}
   end
 

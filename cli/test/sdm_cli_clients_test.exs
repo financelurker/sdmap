@@ -247,6 +247,26 @@ defmodule SdmCliClientsTest do
     assert out =~ ~r/^  exposes\tcomponent\tgrpc org\.sdm\.shop\.server\.PricingEndpoint\t/m
   end
 
+  test "a stub on a channel of a factory method of another class reaches the host of its target",
+       %{tmp_dir: dir} do
+    config = build(dir, "shop")
+    audit = "org.sdm.shop.client.AuditClient#price(Ljava/lang/String;Ljava/lang/String;)J"
+
+    stock =
+      "org.sdm.shop.client.StockCheck#check(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+
+    assert [{13, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", _}] =
+             activities(dir)[audit]
+
+    assert {0, out, _} = run(["query", "chain", audit, "--depth", "1", "--config", config])
+    assert out =~ ~r/^requests\toperation\tgrpc shop shop\.v1\.Pricing\/GetQuote\t/m
+
+    # A target from the environment names no host: only the fallback links it.
+    assert {0, out, _} = run(["query", "chain", stock, "--depth", "1", "--config", config])
+    assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Warehouse\/Reserve\t/m
+    refute out =~ "grpc audit_target"
+  end
+
   test "a Feign call is a call of its client, also one level deep, and always requests", %{
     tmp_dir: dir
   } do
