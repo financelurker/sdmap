@@ -221,6 +221,72 @@ defmodule SdmUml.DataModelTest do
     assert model.chains == Enum.sort(model.chains)
   end
 
+  # A JOINED hierarchy: a.CardPayment extends a.Payment; its own field is
+  # in z_card, the inherited ones in the root's table payment.
+  defp joined do
+    payment =
+      class("a.Payment", "class", [{"id", "long"}, {"status", "java.lang.String"}], [
+        "jakarta.persistence.Entity"
+      ])
+
+    card =
+      class("a.CardPayment", "class", [{"last4", "java.lang.String"}], [
+        "jakarta.persistence.Entity"
+      ])
+
+    card = %{card | attributes: Map.put(card.attributes, "super", "a.Payment")}
+
+    elements = [
+      table("payment", ["id", "status"], ["id"], []),
+      table("z_card", ["id", "last4"], ["id"], ["payment"]),
+      payment,
+      card
+    ]
+
+    inherited = fn f -> %{"field" => f, "column" => f, "declared_in" => "a.Payment"} end
+
+    links = [
+      Link.new("maps", payment.id, "dataset payment", %{
+        "fields" => [
+          %{"field" => "id", "column" => "id"},
+          %{"field" => "status", "column" => "status"}
+        ]
+      }),
+      Link.new("maps", card.id, "dataset payment", %{
+        "fields" => [inherited.("id"), inherited.("status")]
+      }),
+      Link.new("maps", card.id, "dataset z_card", %{
+        "fields" => [inherited.("id"), %{"field" => "last4", "column" => "last4"}]
+      })
+    ]
+
+    {elements, links}
+  end
+
+  test "in a JOINED hierarchy, each class has its own table and lines to all of its tables" do
+    {elements, links} = joined()
+    index = DataModel.index(elements, links)
+
+    # The subclass's own table holds its own field, not the root's.
+    assert index.maps_to["class a.CardPayment"] == "dataset z_card"
+
+    # The subclass's table shows the subclass with its root, and a maps
+    # line from each class to each table of it that is shown.
+    model = DataModel.of("dataset z_card", index)
+    maps = for e <- model.layout.edges, e.kind == :maps, do: {e.from, e.to}
+
+    assert Enum.sort(maps) == [
+             {"class a.CardPayment", "dataset payment"},
+             {"class a.CardPayment", "dataset z_card"},
+             {"class a.Payment", "dataset payment"}
+           ]
+
+    # The root's table shows the root, not the subclass.
+    model = DataModel.of("dataset payment", index)
+    classes = for b <- model.layout.boxes, String.starts_with?(b.id, "class "), do: b.id
+    assert classes == ["class a.Payment"]
+  end
+
   test "is nil for anything but a table" do
     {elements, links} = world()
     index = DataModel.index(elements, links)

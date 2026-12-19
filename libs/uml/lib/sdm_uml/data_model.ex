@@ -51,6 +51,7 @@ defmodule SdmUml.DataModel do
           by_id: %{String.t() => Element.t()},
           tables: %{String.t() => String.t()},
           maps_to: %{String.t() => String.t()},
+          maps_all: %{String.t() => [String.t()]},
           mapped_by: %{String.t() => [String.t()]},
           map_fields: %{String.t() => [map()]},
           map_links: %{String.t() => [{String.t(), [map()]}]},
@@ -90,13 +91,38 @@ defmodule SdmUml.DataModel do
     %{
       by_id: by_id,
       tables: tables,
-      maps_to: Map.new(maps, &{&1.from, &1.to}),
+      maps_to: own_tables(maps),
+      maps_all:
+        maps
+        |> Enum.reject(&(&1.attributes["collection"] == true))
+        |> Enum.group_by(& &1.from, & &1.to),
       mapped_by: maps |> Enum.group_by(& &1.to, & &1.from),
       map_fields: Map.new(maps, &{&1.from, List.wrap(&1.attributes["fields"])}),
       map_links: Enum.group_by(maps, & &1.from, &{&1.to, List.wrap(&1.attributes["fields"])}),
       derived: Enum.group_by(derives, & &1.to, &{&1.from, List.wrap(&1.attributes["fields"])}),
       resolve: Structure.resolver(elements, links)
     }
+  end
+
+  # The own table of each class: of its maps links (not those of a
+  # collection), the one with the most fields the class declares itself,
+  # so that a subclass of a `JOINED` hierarchy has its own table rather
+  # than the root's; the first by id on a tie.
+  defp own_tables(maps) do
+    maps
+    |> Enum.group_by(& &1.from)
+    |> Map.new(fn {from, links} ->
+      plain = Enum.reject(links, &(&1.attributes["collection"] == true))
+      candidates = if plain == [], do: links, else: plain
+
+      own =
+        Enum.min_by(candidates, fn l ->
+          declared = Enum.count(List.wrap(l.attributes["fields"]), &(&1["declared_in"] == nil))
+          {-declared, l.to}
+        end)
+
+      {from, own.to}
+    end)
   end
 
   @doc "The data model of a table, or `nil` for any other element."
@@ -366,11 +392,13 @@ defmodule SdmUml.DataModel do
   # The entity that maps the table, its class diagram, and the
   # projections derived from its classes.
   defp application(table, index) do
+    # The entity whose own table it is comes first: in a `JOINED`
+    # hierarchy the root's table shows the root, not a subclass.
     case index.mapped_by
          |> Map.get(table.id, [])
          |> Enum.map(&index.by_id[&1])
          |> Enum.reject(&is_nil/1)
-         |> Enum.sort_by(& &1.key) do
+         |> Enum.sort_by(&{index.maps_to[&1.id] != table.id, &1.key}) do
       [] ->
         nil
 
@@ -512,41 +540,47 @@ defmodule SdmUml.DataModel do
     end)
   end
 
-  # From each entity of the right side to its table on the left: out of
-  # the entity's left side at its head, into the table's right side near
-  # its head, routed around all boxes (see SdmUml.Structure.Route).
+  # From each entity of the right side to each table on the left that it
+  # stores its objects in (not the tables of its collections): out of the
+  # entity's left side at its head, into the table's right side near its
+  # head, routed around all boxes (see SdmUml.Structure.Route).
   defp maps_edges(l, r_boxes, drawn, index) do
     tables = Map.new(l.boxes, &{&1.id, &1})
     head = Layout.head()
 
     pairs =
-      r_boxes
-      |> Enum.filter(&(index.maps_to[&1.id] && tables[index.maps_to[&1.id]]))
-      |> Enum.sort_by(&{&1.y, &1.x, &1.id})
+      for(
+        b <- r_boxes,
+        t <- Map.get(index.maps_all, b.id, []),
+        Map.has_key?(tables, t),
+        do: {b, t}
+      )
+      |> Enum.uniq()
+      |> Enum.sort_by(fn {b, t} -> {b.y, b.x, b.id, tables[t].y, t} end)
 
     # Each line runs from the head of the entity to the side of its table,
     # straight where the two face each other; the lines at one table at
     # least 8 apart.
     finish_y =
       pairs
-      |> Enum.group_by(&index.maps_to[&1.id])
-      |> Enum.flat_map(fn {t, boxes} ->
+      |> Enum.group_by(&elem(&1, 1))
+      |> Enum.flat_map(fn {t, list} ->
         t = tables[t]
 
-        Enum.map_reduce(boxes, t.y, fn b, prev ->
+        Enum.map_reduce(list, t.y, fn {b, _} = pair, prev ->
           y = (b.y + div(head, 2)) |> max(prev + 8) |> clamp(t.y + 8, t.y + t.h - 8)
-          {{b.id, y}, y}
+          {{pair_key(pair), y}, y}
         end)
         |> elem(0)
       end)
       |> Map.new()
 
     requests =
-      for b <- pairs do
-        t = tables[index.maps_to[b.id]]
-        ty = finish_y[b.id]
+      for {b, t} = pair <- pairs do
+        t = tables[t]
+        ty = finish_y[pair_key(pair)]
         sy = clamp(ty, b.y + 8, b.y + head - 8)
-        %{key: b.id, start: {b.x, sy, :left}, finish: {t.x + t.w, ty, :right}}
+        %{key: pair_key(pair), start: {b.x, sy, :left}, finish: {t.x + t.w, ty, :right}}
       end
 
     routes =
@@ -556,19 +590,21 @@ defmodule SdmUml.DataModel do
         avoid: Enum.map(drawn, & &1.points)
       )
 
-    for b <- pairs do
-      points = routes[b.id]
+    for {b, t} = pair <- pairs do
+      points = routes[pair_key(pair)]
       {lx, ly} = List.last(points)
 
       %{
         from: b.id,
-        to: index.maps_to[b.id],
+        to: t,
         kind: :maps,
         points: points,
         label: %{text: "maps", x: lx + 6, y: ly - 6}
       }
     end
   end
+
+  defp pair_key({b, t}), do: {b.id, t}
 
   defp clamp(v, lo, hi), do: v |> max(lo) |> min(hi)
 end

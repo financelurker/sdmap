@@ -174,6 +174,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Data models of a `JOINED` inheritance hierarchy: a class's own table is
+  the one that holds the fields it declares itself (`CardPayment` →
+  `card_payment`), not whichever sorts first, and foreign keys to the class
+  follow it; a table shows the entity whose own table it is (the root on
+  the root's table); and a `maps` line runs from each class to each shown
+  table it stores its objects in (not to the tables of its collections).
 - Lines of class diagrams and data models that run side by side near the
   corner of a box are spread apart without moving into the room kept
   free around the box.
