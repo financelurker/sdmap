@@ -104,10 +104,12 @@ defmodule SdmSpring.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
-  # KafkaConfig builds auditTemplate on Boot's producer factory (the
-  # TracingProducerInterceptor of application.yml, then
-  # SigningProducerInterceptor) and isolatedTemplate on its own (none),
-  # and the factory auditFactory (AuditRecordInterceptor). Boot's
+  # KafkaConfig builds a producer factory (TracingProducerInterceptor in
+  # its configuration map), which replaces Boot's (MetricsProducerInterceptor
+  # of application.yml), auditTemplate on it (SigningProducerInterceptor,
+  # then the factory's), isolatedTemplate on a factory of its own
+  # (MetricsProducerInterceptor, as a class constant), and the listener
+  # factory auditFactory (AuditRecordInterceptor). Boot's
   # kafkaListenerContainerFactory applies the GlobalRecordInterceptor
   # bean.
   test "Kafka sends name their template; templates and listener factories run their interceptors" do
@@ -139,13 +141,37 @@ defmodule SdmSpring.AnalyzerTest do
               "registration"},
              {"Listeners#onOrder(Ljava/lang/String;)V", 0, "GlobalRecordInterceptor", "before",
               "global"},
-             {"spring kafka template auditTemplate", 0, "TracingProducerInterceptor", "before",
-              "global"},
-             {"spring kafka template auditTemplate", 1, "SigningProducerInterceptor", "before",
+             {"spring kafka template auditTemplate", 0, "SigningProducerInterceptor", "before",
+              "registration"},
+             {"spring kafka template auditTemplate", 1, "TracingProducerInterceptor", "before",
+              "registration"},
+             {"spring kafka template isolatedTemplate", 0, "MetricsProducerInterceptor", "before",
               "registration"}
            ]
 
     assert Enum.filter(c.diagnostics, &(&1.code == :interceptor_not_resolved)) == []
+
+    # Without the producer factory bean, Boot's applies, with the
+    # interceptors of application.yml.
+    without =
+      Enum.reject(input.elements, &String.contains?(&1.key, "KafkaConfig#producerFactory("))
+
+    boot = analyze(%{input | elements: without})
+
+    assert [
+             {0, "SigningProducerInterceptor", "registration"},
+             {1, "MetricsProducerInterceptor", "global"}
+           ] ==
+             for(
+               l <- boot.links,
+               l.type == "intercepts",
+               n[l.to] == "spring kafka template auditTemplate",
+               do: {l.attributes["order"], short.(n[l.from]), l.attributes["binding"]}
+             )
+             |> Enum.sort()
+
+    # The setups of Kafka and AMQP share one setup component.
+    assert Enum.uniq_by(c.elements, & &1.id) == c.elements
 
     # The same, whatever the order of the elements.
     assert canonical(analyze(%{input | elements: Enum.reverse(input.elements)})) == canonical(c)

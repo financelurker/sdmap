@@ -10,14 +10,22 @@ defmodule SdmSpring.MessagingSetup do
   **Templates.** A `@Bean` method that returns a `KafkaTemplate` builds a
   template, named by its bean name. Without one, Spring Boot builds the
   template `kafkaTemplate`; it is only taken if the code sends and it has
-  interceptors. Its
-  `ProducerInterceptor`s run `before` each send:
+  interceptors. Its `ProducerInterceptor`s run `before` each send, in
+  this order:
 
-    * those named in `spring.kafka.producer.properties.interceptor.classes`
-      (in any profile, comma separated) apply to Boot's producer factory,
-      so to Boot's template and to each `@Bean` template whose method
-      takes a `ProducerFactory` (`global`);
-    * `KafkaTemplate.setProducerInterceptor` in the `@Bean` method.
+    * `KafkaTemplate.setProducerInterceptor` in the `@Bean` method, which
+      the template runs before it hands the record to the producer;
+    * those of the producer factory, which the producer runs: names put
+      into a configuration map under `interceptor.classes`
+      (`ProducerConfig.INTERCEPTOR_CLASSES_CONFIG`; class names, comma
+      separated, or class constants) in the template's `@Bean` method,
+      for a factory it builds itself, or else, for a template whose
+      method takes a `ProducerFactory` and for Boot's template, those of
+      the injected factory: of the only `@Bean` method that builds one
+      (in its configuration map), or else of Boot's, named in
+      `spring.kafka.producer.properties.interceptor.classes` (in any
+      profile, comma separated, `global`). Of several `@Bean` factories
+      none is guessed.
 
   A send is made on the template its receiver names
   (`SdmSpring.Registrations.clients_of/5`); a `KafkaOperations` field
@@ -49,6 +57,12 @@ defmodule SdmSpring.MessagingSetup do
   @batch_interceptor "org.springframework.kafka.listener.BatchInterceptor"
   @kafka_listener "org.springframework.kafka.annotation.KafkaListener"
   @property "spring.kafka.producer.properties.interceptor.classes"
+  @interceptor_classes "interceptor.classes"
+  @map_puts [{"java.util.Map", "put"}, {"java.util.HashMap", "put"}]
+  @producer_factories [
+    @producer_factory,
+    "org.springframework.kafka.core.DefaultKafkaProducerFactory"
+  ]
 
   @template_registrations %{{@kafka_template, "setProducerInterceptor"} => "onSend"}
   @factory_registrations %{
@@ -95,24 +109,83 @@ defmodule SdmSpring.MessagingSetup do
   makes Boot's template count, if it has interceptors, when no `@Bean`
   builds one.
   """
-  @spec templates(Java.t(), [SdmSdk.Element.t()], read(), map(), boolean()) ::
+  @spec templates(Java.t(), [SdmSdk.Element.t()], read(), ConfigValues.t(), boolean()) ::
           {[bean()], [Registrations.unresolved()]}
   def templates(java, classes, read, values, sending) do
-    global = property_interceptors(values)
+    {injected, factory_unresolved} = injected_factory(java, classes, read, values)
 
     {beans, unresolved} =
-      built(java, classes, read, [@kafka_template], @template_registrations, fn method ->
-        if @producer_factory in (method.attributes["parameters"] || []), do: global, else: []
+      built(java, classes, read, [@kafka_template], @template_registrations, fn m, parsed ->
+        {own, missing} = config_interceptors(m, parsed)
+
+        injected =
+          if @producer_factory in (m.attributes["parameters"] || []), do: injected, else: []
+
+        {own ++ injected, missing}
       end)
 
     templates =
-      cond do
-        beans != [] -> beans
-        sending and global != [] -> [boot_bean("kafkaTemplate", @kafka_template, global)]
-        true -> []
+      if beans == [] and sending and injected != [],
+        do: [boot_bean("kafkaTemplate", @kafka_template, injected)],
+        else: beans
+
+    {templates, Enum.sort_by(factory_unresolved ++ unresolved, &{&1.method.key, &1.line})}
+  end
+
+  # The interceptors of the producer factory a template gets injected:
+  # Boot's, with those of the configuration, unless a @Bean builds one; of
+  # several, none is guessed.
+  defp injected_factory(java, classes, read, values) do
+    case producer_factories(java, classes, read) do
+      {[], unresolved} -> {property_interceptors(values), unresolved}
+      {[only], unresolved} -> {only, unresolved}
+      {_several, unresolved} -> {[], unresolved}
+    end
+  end
+
+  # The interceptors of the producer factories that @Bean methods build,
+  # one list per factory.
+  defp producer_factories(java, classes, read) do
+    found =
+      for class <- classes,
+          methods =
+            Enum.filter(
+              Java.methods(java, class),
+              &(Beans.bean_method?(java, &1) and &1.attributes["returns"] in @producer_factories)
+            ),
+          methods != [],
+          {:ok, bytes} <- [read.(class)],
+          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @map_puts)],
+          m <- Enum.sort_by(methods, & &1.key),
+          do: config_interceptors(m, parsed)
+
+    {Enum.map(found, &elem(&1, 0)), Enum.flat_map(found, &elem(&1, 1))}
+  end
+
+  # The producer interceptors that a method puts into a configuration map
+  # (`interceptor.classes`, the value of
+  # `ProducerConfig.INTERCEPTOR_CLASSES_CONFIG`): class names, comma
+  # separated, or class constants; any other value is unresolved.
+  defp config_interceptors(method, parsed) do
+    signature = Java.signature(method)
+
+    code =
+      Enum.find(parsed.methods, %{addresses: []}, &("#{&1.name}#{&1.descriptor}" == signature))
+
+    found =
+      for site <- code.addresses,
+          registration(site) in @map_puts,
+          [[{:text, @interceptor_classes}], value | _] <- [site.arguments] do
+        case {value, Enum.at(site.details, 1)} do
+          {[{:text, text}], _} -> {:ok, text |> String.split(",") |> Enum.map(&String.trim/1)}
+          {_, {:class, class}} -> {:ok, [class]}
+          _ -> {:error, %{method: method, line: Java.call_line(method, site)}}
+        end
       end
 
-    {templates, unresolved}
+    {for({:ok, names} <- found, name <- names, name != "", do: name)
+     |> Enum.map(&Registrations.class_interceptor(&1, "onSend", "before", false)),
+     for({:error, u} <- found, do: u)}
   end
 
   @doc """
@@ -123,7 +196,9 @@ defmodule SdmSpring.MessagingSetup do
           {[bean()], [Registrations.unresolved()]}
   def factories(java, classes, read) do
     {beans, unresolved} =
-      built(java, classes, read, [@kafka_factory], @factory_registrations, fn _ -> [] end)
+      built(java, classes, read, [@kafka_factory], @factory_registrations, fn _, _ ->
+        {[], []}
+      end)
 
     boot =
       case {Enum.any?(beans, &(&1.bean == @default_factory)), record_interceptors(java, classes)} do
@@ -182,8 +257,9 @@ defmodule SdmSpring.MessagingSetup do
   defp assignable?(_field_type, _bean_type), do: false
 
   # The beans that @Bean methods returning one of `types` build, each
-  # with `global.(method) ++` what it registers.
-  defp built(java, classes, read, types, registrations, global) do
+  # with what it registers, then the interceptors that `more` gives for
+  # its method (which run later).
+  defp built(java, classes, read, types, registrations, more) do
     found =
       for class <- classes,
           methods =
@@ -193,10 +269,13 @@ defmodule SdmSpring.MessagingSetup do
             ),
           methods != [],
           {:ok, bytes} <- [read.(class)],
-          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: Map.keys(registrations))],
+          {:ok, parsed} <-
+            [ClassFile.parse(bytes, addresses: Map.keys(registrations) ++ @map_puts)],
           m <- methods do
         {own, unresolved} =
           Registrations.registered(m, parsed, class, registrations, @interfaces, "before")
+
+        {later, missing} = more.(m, parsed)
 
         type = m.attributes["returns"]
 
@@ -204,8 +283,8 @@ defmodule SdmSpring.MessagingSetup do
            bean: Registrations.bean_name(m),
            type: type,
            method: m,
-           interceptors: global.(m) ++ own
-         }, unresolved}
+           interceptors: own ++ later
+         }, unresolved ++ missing}
       end
 
     {found |> Enum.map(&elem(&1, 0)) |> Enum.sort_by(&{&1.bean, &1.method.id}),

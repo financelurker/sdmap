@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Addresses`: a class constant (`X.class`) has the detail
+  `{:class, name}`, and its name (`X.class.getName()`) is a text.
 - `SdmJavaArchive.Addresses` sites have `elements`: for an argument that
   is an array the code creates, the details of its elements, such as the
   objects of `additionalInterceptors(new A(), new B())`.

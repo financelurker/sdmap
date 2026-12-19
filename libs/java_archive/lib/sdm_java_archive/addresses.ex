@@ -107,9 +107,16 @@ defmodule SdmJavaArchive.Addresses do
   (`{:int, n}`), an array it creates with the values of its elements in
   index order (`{:array, values}`, such as the varargs of
   `addPathPatterns("/a/**", "/b")`), an object it creates (`{:object,
-  class}`, the class of `new`), or `nil`.
+  class}`, the class of `new`), a class constant (`{:class, class}`, of
+  `X.class`), or `nil`. The name of a class constant
+  (`X.class.getName()`) is a text.
   """
-  @type detail :: {:int, integer()} | {:array, [value()]} | {:object, String.t()} | nil
+  @type detail ::
+          {:int, integer()}
+          | {:array, [value()]}
+          | {:object, String.t()}
+          | {:class, String.t()}
+          | nil
 
   @typedoc """
   An instruction as the scan reads it: loads and stores of local
@@ -126,6 +133,7 @@ defmodule SdmJavaArchive.Addresses do
           {:load, non_neg_integer()}
           | {:store, non_neg_integer()}
           | {:string, String.t()}
+          | {:class, String.t()}
           | {:int, integer()}
           | :push
           | {:get, member(), :static | :instance}
@@ -225,6 +233,7 @@ defmodule SdmJavaArchive.Addresses do
   defp step({:string, text}, state), do: push(state, {:value, [{:text, text}]})
   defp step({:int, n}, state), do: push(state, {:int, n})
   defp step(:push, state), do: push(state, :unknown)
+  defp step({:class, name}, state), do: push(state, {:class, name})
 
   defp step({:get, field, :static}, state), do: push(state, {:value, [{:field, field}]})
 
@@ -316,6 +325,11 @@ defmodule SdmJavaArchive.Addresses do
       state
     end
   end
+
+  # The name of a class constant is a text.
+  defp invoke(state, {"java.lang.Class", name, _}, {:class, class}, [])
+       when name in ["getName", "getTypeName", "getCanonicalName"],
+       do: push(state, {:value, [{:text, class}]})
 
   # Constructors of the objects it follows: the text they are made of.
   defp invoke(state, {class, "<init>", _}, {:ref, ref}, args)
@@ -477,6 +491,7 @@ defmodule SdmJavaArchive.Addresses do
   # What else an argument is, where the scan knows: an integer constant,
   # an array with the values of its elements, or an object it creates.
   defp detail(_state, {:int, n}), do: {:int, n}
+  defp detail(_state, {:class, name}), do: {:class, name}
 
   defp detail(state, {:ref, ref} = value) do
     case state.heap[ref] do
