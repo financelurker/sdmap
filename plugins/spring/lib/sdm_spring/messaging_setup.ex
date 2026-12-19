@@ -3,8 +3,8 @@
 
 defmodule SdmSpring.MessagingSetup do
   @moduledoc """
-  The Kafka templates and listener container factories an artifact
-  builds, with the interceptors they register, which template a Kafka
+  The Kafka templates and the Kafka and RabbitMQ listener container
+  factories an artifact builds, with the interceptors they register, which template a Kafka
   send is made on, and which factory runs a listener.
 
   **Templates.** A `@Bean` method that returns a `KafkaTemplate` builds a
@@ -39,7 +39,10 @@ defmodule SdmSpring.MessagingSetup do
   applies the `RecordInterceptor` bean if there is exactly one: a
   component class that implements it. A listener uses the factory that
   `containerFactory` of its `@KafkaListener` names (on the method, else
-  on the class), else `kafkaListenerContainerFactory`.
+  on the class), else `kafkaListenerContainerFactory`. A
+  `SimpleRabbitListenerContainerFactory` `@Bean` is a RabbitMQ factory
+  the same way: its `setAfterReceivePostProcessors` run `before` each
+  `@RabbitListener` it runs (default `rabbitListenerContainerFactory`).
 
   Everything is read, never run; the result is sorted.
   """
@@ -69,8 +72,24 @@ defmodule SdmSpring.MessagingSetup do
     {@kafka_factory, "setRecordInterceptor"} => "intercept",
     {@kafka_factory, "setBatchInterceptor"} => "intercept"
   }
-  @interfaces [@producer_interceptor, @record_interceptor, @batch_interceptor]
+  @rabbit_factory "org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory"
+  @rabbit_registrations %{
+    {@rabbit_factory, "setAfterReceivePostProcessors"} => "postProcessMessage"
+  }
+  @interfaces [
+    @producer_interceptor,
+    @record_interceptor,
+    @batch_interceptor,
+    "org.springframework.amqp.core.MessagePostProcessor"
+  ]
   @default_factory "kafkaListenerContainerFactory"
+  # The listener annotation and default factory of each system.
+  @listeners %{
+    "kafka" => {@kafka_listener, @default_factory},
+    "rabbitmq" =>
+      {"org.springframework.amqp.rabbit.annotation.RabbitListener",
+       "rabbitListenerContainerFactory"}
+  }
 
   @sends for t <- [@kafka_template, @kafka_operations],
              name <- ["send", "sendDefault"],
@@ -95,13 +114,13 @@ defmodule SdmSpring.MessagingSetup do
   @spec template_key(String.t()) :: String.t()
   def template_key(bean), do: "spring kafka template " <> bean
 
-  @doc "The key of a listener container factory's setup component."
-  @spec factory_key(String.t()) :: String.t()
-  def factory_key(bean), do: "spring kafka listener factory " <> bean
+  @doc "The key of a listener container factory's setup component, by system (`kafka`, `rabbitmq`) and bean name."
+  @spec factory_key(String.t(), String.t()) :: String.t()
+  def factory_key(system, bean), do: "spring #{system} listener factory " <> bean
 
-  @doc "The key of an interceptor's setup component, by its id."
-  @spec interceptor_key(String.t()) :: String.t()
-  def interceptor_key(id), do: "spring kafka interceptor " <> id
+  @doc "The key of an interceptor's setup component, by system and id."
+  @spec interceptor_key(String.t(), String.t()) :: String.t()
+  def interceptor_key(system, id), do: "spring #{system} interceptor " <> id
 
   @doc """
   The Kafka templates, sorted by bean name, and the interceptors whose
@@ -196,9 +215,7 @@ defmodule SdmSpring.MessagingSetup do
           {[bean()], [Registrations.unresolved()]}
   def factories(java, classes, read) do
     {beans, unresolved} =
-      built(java, classes, read, [@kafka_factory], @factory_registrations, fn _, _ ->
-        {[], []}
-      end)
+      built(java, classes, read, [@kafka_factory], @factory_registrations, &none/2)
 
     boot =
       case {Enum.any?(beans, &(&1.bean == @default_factory)), record_interceptors(java, classes)} do
@@ -210,16 +227,32 @@ defmodule SdmSpring.MessagingSetup do
   end
 
   @doc """
-  The bean name of the listener container factory that runs a Kafka
-  listener method.
+  The RabbitMQ listener container factories
+  (`SimpleRabbitListenerContainerFactory` `@Bean` methods) with their
+  `setAfterReceivePostProcessors`, sorted by bean name, and the post
+  processors whose class could not be read.
   """
-  @spec factory_of(Java.t(), SdmSdk.Element.t()) :: String.t()
-  def factory_of(java, method) do
+  @spec rabbit_factories(Java.t(), [SdmSdk.Element.t()], read()) ::
+          {[bean()], [Registrations.unresolved()]}
+  def rabbit_factories(java, classes, read),
+    do: built(java, classes, read, [@rabbit_factory], @rabbit_registrations, &none/2)
+
+  defp none(_method, _parsed), do: {[], []}
+
+  @doc """
+  The bean name of the listener container factory that runs a listener
+  method of `system` (`kafka` or `rabbitmq`): the `containerFactory` of
+  its listener annotation, on the method, else on the class, else the
+  default name.
+  """
+  @spec factory_of(Java.t(), String.t(), SdmSdk.Element.t()) :: String.t()
+  def factory_of(java, system, method) do
+    {listener, default} = @listeners[system]
     class = java.by_id[method.parent]
     annotations = Java.annotations(method) ++ if(class, do: Java.annotations(class), else: [])
 
-    Enum.find_value(annotations, @default_factory, fn a ->
-      if a["type"] == @kafka_listener, do: Java.string(a, "containerFactory")
+    Enum.find_value(annotations, default, fn a ->
+      if a["type"] == listener, do: Java.string(a, "containerFactory")
     end)
   end
 

@@ -383,6 +383,9 @@ defmodule SdmSpring.Analyzer do
     {factories, unresolved_factories} =
       MessagingSetup.factories(java, classes, &class_bytes(archive, &1))
 
+    {rabbit_factories, unresolved_rabbit} =
+      MessagingSetup.rabbit_factories(java, classes, &class_bytes(archive, &1))
+
     {channels, listens, channel_problems} =
       channels(
         java,
@@ -473,11 +476,22 @@ defmodule SdmSpring.Analyzer do
       )
 
     {kafka_elements, kafka_links} =
-      kafka_setup(
+      messaging_setup(
         java,
         classes,
+        {"kafka", {"kafka", "Kafka"}},
         {kafka_templates, factories},
         Map.new(components ++ grpc_elements ++ http_elements, &{&1.id, &1}),
+        archive.links ++ represents
+      )
+
+    {amqp_elements, amqp_links} =
+      messaging_setup(
+        java,
+        classes,
+        {"rabbitmq", {"amqp", "AMQP"}},
+        {[], rabbit_factories},
+        Map.new(components ++ grpc_elements ++ http_elements ++ kafka_elements, &{&1.id, &1}),
         archive.links ++ represents
       )
 
@@ -497,6 +511,7 @@ defmodule SdmSpring.Analyzer do
           grpc_elements ++
           http_elements ++
           kafka_elements ++
+          amqp_elements ++
           file_access.elements ++
           file_triggers.elements ++ aspects.elements,
       links:
@@ -514,6 +529,7 @@ defmodule SdmSpring.Analyzer do
           grpc_links ++
           http_links ++
           kafka_links ++
+          amqp_links ++
           file_access.links ++
           file_triggers.links ++ aspects.links ++ aop.links ++ web_aspects.links,
       enrichments:
@@ -531,7 +547,10 @@ defmodule SdmSpring.Analyzer do
           interceptor_warnings(
             java,
             unresolved_interceptors ++
-              unresolved_feign ++ unresolved_templates ++ unresolved_factories
+              unresolved_feign ++
+              unresolved_templates ++
+              unresolved_factories ++
+              unresolved_rabbit
           ) ++
           event_warnings ++
           war_warnings ++
@@ -1725,15 +1744,15 @@ defmodule SdmSpring.Analyzer do
 
   defp setup_id(java, key), do: SdmSpec.Id.element_id("component", java.artifact.source, key)
 
-  # The setup of Kafka: a component for each template and listener
-  # container factory, which represents its @Bean method, if any, and for
-  # each interceptor. A template's interceptors intercept it; a factory's
-  # intercept each listener method that it runs.
-  defp kafka_setup(_java, _classes, {[], []}, _beans, _existing), do: {[], []}
+  # The setup of Kafka or AMQP (RabbitMQ): a component for each template
+  # and listener container factory, which represents its @Bean method, if
+  # any, and for each interceptor. A template's interceptors intercept it;
+  # a factory's intercept each listener method that it runs.
+  defp messaging_setup(_java, _classes, _system, {[], []}, _beans, _existing), do: {[], []}
 
-  defp kafka_setup(java, classes, {templates, factories}, beans, existing) do
+  defp messaging_setup(java, classes, {system, tech}, {templates, factories}, beans, existing) do
     by_id = Map.merge(java.by_id, beans)
-    key = &MessagingSetup.interceptor_key/1
+    key = &MessagingSetup.interceptor_key(system, &1)
     producing = templates |> Enum.flat_map(& &1.interceptors) |> MapSet.new(& &1.id)
 
     interceptor_things =
@@ -1758,11 +1777,11 @@ defmodule SdmSpring.Analyzer do
     {elements, links} =
       SdmSdk.Setup.things(
         java.artifact,
-        {"kafka", "Kafka"},
+        tech,
         Enum.map(templates, &bean_thing(MessagingSetup.template_key(&1.bean), &1, "template")) ++
           Enum.map(
             factories,
-            &bean_thing(MessagingSetup.factory_key(&1.bean), &1, "listener_factory")
+            &bean_thing(MessagingSetup.factory_key(system, &1.bean), &1, "listener_factory")
           ) ++
           interceptor_things,
         by_id,
@@ -1774,17 +1793,22 @@ defmodule SdmSpring.Analyzer do
           {i, order} <- Enum.with_index(t.interceptors),
           uniq: true,
           do:
-            kafka_intercepts(java, i, setup_id(java, MessagingSetup.template_key(t.bean)), order)
+            messaging_intercepts(
+              java,
+              {key, i},
+              setup_id(java, MessagingSetup.template_key(t.bean)),
+              order
+            )
 
     by_factory = Map.new(factories, &{&1.bean, &1})
 
     consumer =
-      for {"kafka", _channel, m} <- Messaging.listeners(java, classes),
-          f = by_factory[MessagingSetup.factory_of(java, m)],
+      for {^system, _channel, m} <- Messaging.listeners(java, classes),
+          f = by_factory[MessagingSetup.factory_of(java, system, m)],
           f != nil,
           {i, order} <- Enum.with_index(f.interceptors),
           uniq: true,
-          do: kafka_intercepts(java, i, m.id, order)
+          do: messaging_intercepts(java, {key, i}, m.id, order)
 
     {elements, links ++ producer ++ consumer}
   end
@@ -1808,9 +1832,9 @@ defmodule SdmSpring.Analyzer do
     end
   end
 
-  defp kafka_intercepts(java, interceptor, to, order) do
+  defp messaging_intercepts(java, {key, interceptor}, to, order) do
     SdmSdk.Aspect.intercepts(
-      interceptor_code(java, interceptor, &MessagingSetup.interceptor_key/1),
+      interceptor_code(java, interceptor, key),
       to,
       phase: interceptor.phase,
       mechanism: "pipeline",

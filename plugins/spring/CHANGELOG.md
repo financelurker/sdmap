@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- RabbitMQ setup: a `listener_factory` in the setup of AMQP for each
+  `@Bean` `SimpleRabbitListenerContainerFactory`, whose
+  `setAfterReceivePostProcessors` intercept `before` each
+  `@RabbitListener` method that the factory runs (`containerFactory`,
+  else `rabbitListenerContainerFactory`).
+
 - Querydsl: `selectFrom` and `from` read, `update`, `delete` and
   `insert` write the tables of the entity whose query class's static
   field the statement names (`QOrder.order` for `Order`), on

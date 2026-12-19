@@ -13,3 +13,17 @@ AMQP queues, such as RabbitMQ queues. Concept: `message`; contract type: `channe
 placeholder stays as written; patterns that name no fixed channel have no contract.
 
 **Attribute `amqp`:** `queue`, the queue name as written.
+
+**Setup.** The [setup](../data-model.md#setup) of the technology `amqp`
+(`setup amqp`) holds the listener container factories that the code
+builds, each a `component` with `setup.kind`:
+
+| Kind | What | `setup` members besides `kind` |
+|---|---|---|
+| `listener_factory` | A factory of the containers that run listeners, such as a Spring `SimpleRabbitListenerContainerFactory` | `name` (such as its bean name), `class` (its class) |
+| `interceptor` | Code that runs before each message is handed to a listener, such as a Spring AMQP `MessagePostProcessor` after receive | `side: "consumer"` |
+
+An interceptor links with `intercepts` to each listener method that the
+factory registering it runs, as in [`kafka`](kafka.md): `phase: before`,
+`mechanism: pipeline`, `stage: transport`, `order` as registered and
+`binding: registration`.

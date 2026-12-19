@@ -232,8 +232,8 @@ request, passes the client interceptors of the client it goes through
 `WebClient` bean whose field the code calls it on, or an OpenFeign
 client with its `RequestInterceptor` beans, or the Kafka template with
 its producer interceptors), then what intercepts its contract on the way
-out; a Kafka listener passes what its listener container factory registers;
-sequence diagrams and the web map's activities frame it with them.
+out; a Kafka or RabbitMQ listener passes what its listener container
+factory registers; sequence diagrams and the web map's activities frame it with them.
 `aspects ELEMENT` lists what intercepts a method,
 contract or class, with stage, phase and pattern, and, for an advice
 method or a framework interceptor, where it runs. For an entity class it

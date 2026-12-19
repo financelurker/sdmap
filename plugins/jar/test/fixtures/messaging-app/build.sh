@@ -4,9 +4,10 @@
 #
 # Builds messaging-app.jar, a small JAR in the Spring Boot layout with Kafka
 # templates and listener container factories that register interceptors
-# (by setter and in application.yml), and the code that sends and listens.
-# The Spring and Kafka types in stubs/ are placeholders with the real
-# names; they are compiled but not packaged.
+# (by setter and in application.yml), and a Rabbit listener container
+# factory with a post processor, and the code that sends and listens. The
+# Spring and Kafka types in stubs/ are placeholders with the real names;
+# they are compiled but not packaged.
 #
 #   ./build.sh          rebuild messaging-app.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes
