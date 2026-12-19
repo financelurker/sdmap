@@ -664,7 +664,9 @@ method's [`control_flow`](#control-flow), they place the use among the
 method's steps, so that a reader can tell under which conditions it
 happens. The `spring` analyzer sets it for the requests and messages it
 finds at calls in the bytecode (`RestTemplate`, `RestClient`, `WebClient`,
-`KafkaTemplate`, `ApplicationEventPublisher`), and the `java_io` and
+`KafkaTemplate`, `ApplicationEventPublisher`), the `grpc_java`,
+`grpc_spring` and `spring` analyzers for the gRPC requests at calls of
+stub methods, and the `java_io` and
 `spring` analyzers for the files and resources code reads and writes,
 from the `call` node of the control flow; a use that is
 not made at a call of the method (an HTTP interface method, a reply by

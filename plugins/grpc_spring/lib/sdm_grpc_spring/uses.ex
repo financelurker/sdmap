@@ -41,15 +41,16 @@ defmodule SdmGrpcSpring.Uses do
 
   @typedoc """
   A use of a gRPC method: the method element, the link type, the gRPC
-  method, the client name (`nil` for a service) and whether it was found
-  by a heuristic.
+  method, the client name (`nil` for a service), whether it was found by
+  a heuristic and, for a client, the source lines of its stub calls.
   """
   @type use :: %{
-          method: Element.t(),
-          link: String.t(),
-          rpc: rpc(),
-          client: String.t() | nil,
-          heuristic: boolean()
+          required(:method) => Element.t(),
+          required(:link) => String.t(),
+          required(:rpc) => rpc(),
+          required(:client) => String.t() | nil,
+          required(:heuristic) => boolean(),
+          optional(:lines) => [pos_integer()]
         }
 
   @doc """
@@ -148,7 +149,8 @@ defmodule SdmGrpcSpring.Uses do
           link: "requests",
           rpc: Map.take(request, ["address", "streaming", "request", "response"]),
           client: name,
-          heuristic: length(names) > 1
+          heuristic: length(names) > 1,
+          lines: request["lines"] || []
         }
   end
 

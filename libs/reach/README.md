@@ -1,0 +1,26 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Reach library (`sdm_reach`)
+
+Where a chain of a Software Documentation Map goes on from a contract, as
+steps 3 and 5 of the specification's "Following a chain" say, shared by
+every reader that follows a call to the code handling it: the core's
+query and the outputs (such as the web map's activity diagrams).
+
+| Function | Does |
+|---|---|
+| `SdmReach.from/2` | Whether the chain ends at a contract, and the contracts whose code it goes on to |
+| `SdmReach.to/2` | The contracts from which a chain goes on to a contract |
+| `SdmReach.offerers/2` | The code that offers a contract (`exposes`, `listens`, `handles`), each with its link and whether it is only possible |
+| `SdmReach.access/2` | How to read a map given as lists of elements and links |
+
+Readers pass how they read the map (`t:SdmReach.access/0`), so the same
+rules hold for an index, a streamed graph and plain lists. Results are
+sorted by stable keys and do not depend on the order of the input.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

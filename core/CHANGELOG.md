@@ -145,6 +145,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `SdmCore.Query.Reach` moved to the library `sdm_reach` (`SdmReach`), so
+  that outputs follow a call to the code that offers its contract by the
+  same rules as the query.
 - Visibility levels. The build no longer gives elements a level, filters
   the map per output, or hides elements that represent hidden ones: every
   output gets the whole map and the views. A configuration that still has

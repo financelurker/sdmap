@@ -26,7 +26,8 @@ defmodule SdmSpring.Grpc do
       of `spring.grpc.client.channels.<name>.address` (Spring gRPC 1.0);
       a name that is an address (it holds `:` or `/`) is the target itself (`SdmSpec.Contract.grpc_namespace/1`).
       Placeholders are resolved per profile, one request per distinct
-      namespace.
+      namespace, with the source lines of its stub calls (`lines`) that
+      `grpc_java` recorded.
 
   The setup of gRPC holds what Spring gRPC builds, with the configuration
   without a profile: the `server` (key `spring server`) if it registers
@@ -72,15 +73,17 @@ defmodule SdmSpring.Grpc do
 
   @typedoc """
   A use of a gRPC method: the method element, the link type, the gRPC
-  method, the profile-independent channel name (`nil` for a service) and
-  whether it was found by a heuristic.
+  method, the profile-independent channel name (`nil` for a service),
+  whether it was found by a heuristic and, for a client, the source lines
+  of its stub calls as `grpc_java` recorded them.
   """
   @type use :: %{
-          method: SdmSdk.Element.t(),
-          link: String.t(),
-          rpc: rpc(),
-          channel: String.t() | nil,
-          heuristic: boolean()
+          required(:method) => SdmSdk.Element.t(),
+          required(:link) => String.t(),
+          required(:rpc) => rpc(),
+          required(:channel) => String.t() | nil,
+          required(:heuristic) => boolean(),
+          optional(:lines) => [pos_integer()]
         }
 
   @doc """
@@ -185,7 +188,8 @@ defmodule SdmSpring.Grpc do
           link: "requests",
           rpc: Map.take(request, ["address", "streaming", "request", "response"]),
           channel: channel,
-          heuristic: heuristic
+          heuristic: heuristic,
+          lines: request["lines"] || []
         }
   end
 

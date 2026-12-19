@@ -110,6 +110,7 @@ lockfile, license and changelog, and is released on its own.
 | [`libs/spel/`](libs/spel/) | `sdm_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/js/`](libs/js/) | `sdm_js` | Parser of JavaScript expressions and statement lists, as in event handler attributes, with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/spring_config/`](libs/spring_config/) | `sdm_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
+| [`libs/reach/`](libs/reach/) | `sdm_reach` | Where a chain goes on from a contract and the code that offers it, shared by the query and outputs | AGPL-3.0-only |
 | [`libs/uml/`](libs/uml/) | `sdm_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |
 | [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
 | [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |

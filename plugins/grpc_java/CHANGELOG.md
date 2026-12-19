@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `lines` on each of `grpc.requests` of a calling method and on its
+  `requests` links: the source lines of its stub calls, so that outputs
+  place the call among the method's steps.
 - The `requests` links of gRPC stubs name the channels they go through
   (`clients`, the setup component `grpc_java channel <target>`), so that
   the client interceptors of a channel run on its calls.

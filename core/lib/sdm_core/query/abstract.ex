@@ -33,7 +33,7 @@ defmodule SdmCore.Query.Abstract do
   The functions passed in give the map: `next` the next steps of an
   element as the plain chain follows them, `reads` the `reads` links of a
   method with the contracts they lead to, `ends?` whether the chain ends
-  at a contract (`SdmCore.Query.Reach.ends?/2`), `element` an element by id, and
+  at a contract (`SdmReach.ends?/2`), `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
   methods of its class), and `label` the text that names a method in
   `after` and `calls` (its name, or for example its signature). Everything is sorted by the order of the code,
@@ -130,7 +130,7 @@ defmodule SdmCore.Query.Abstract do
   end
 
   # A stored contract ends the chain, unless code writes it and a trigger
-  # stands for data arriving there (`SdmCore.Query.Reach`).
+  # stands for data arriving there (`SdmReach`).
   defp stops?(use, contract, access) do
     case SdmSpec.Contract.concept(contract.type) do
       "configuration" -> true

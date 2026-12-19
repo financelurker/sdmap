@@ -10,7 +10,8 @@ defmodule SdmCore.Query.Scan do
   checks it.
   """
 
-  alias SdmCore.Query.{Abstract, Aspects, Reach}
+  alias SdmCore.Query.{Abstract, Aspects}
+  alias SdmReach, as: Reach
   alias SdmSdk.{Element, Link}
 
   # Realization links lead from the code to the contract it realizes.
@@ -389,7 +390,7 @@ defmodule SdmCore.Query.Scan do
     }
   end
 
-  # How `SdmCore.Query.Reach` reads the graph.
+  # How `SdmReach` reads the graph.
   defp reach(graph) do
     %{
       same: &Map.get(graph.contracts, &1, []),

@@ -74,17 +74,25 @@ defmodule SdmGrpcSpring.AnalyzerTest do
              {"GreeterService.sayHello", "exposes",
               "grpc greeter-devh sdm.greeter.v1.Greeter/SayHello", %{}},
              {"MirrorClient.mirror", "requests", "grpc mirror-a sdm.greeter.v1.Greeter/SayHello",
-              %{"clients" => ["grpc_spring channel mirror-a"], "heuristic" => true}},
+              %{
+                "clients" => ["grpc_spring channel mirror-a"],
+                "heuristic" => true,
+                "lines" => [25]
+              }},
              {"MirrorClient.mirror", "requests", "grpc mirror-b sdm.greeter.v1.Greeter/SayHello",
-              %{"clients" => ["grpc_spring channel mirror-b"], "heuristic" => true}},
+              %{
+                "clients" => ["grpc_spring channel mirror-b"],
+                "heuristic" => true,
+                "lines" => [25]
+              }},
              {"OrderGateway.place", "requests",
               "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder",
-              %{"clients" => ["grpc_spring channel orders"]}},
+              %{"clients" => ["grpc_spring channel orders"], "lines" => [20]}},
              {"PricingClient.quote", "requests", "grpc pricing sdm.greeter.v1.Greeter/SayHello",
-              %{"clients" => ["grpc_spring channel pricing"]}},
+              %{"clients" => ["grpc_spring channel pricing"], "lines" => [18]}},
              {"PricingClient.quote", "requests",
               "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello",
-              %{"clients" => ["grpc_spring channel pricing"]}}
+              %{"clients" => ["grpc_spring channel pricing"], "lines" => [18]}}
            ]
   end
 

@@ -362,11 +362,13 @@ defmodule SdmSpring.AnalyzerTest do
                {"NameCollector.collectNames", "exposes",
                 "grpc greeter sdm.greeter.v1.Greeter/CollectNames", %{}},
                {"OrderGateway.place", "requests",
-                "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder", %{}},
+                "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder",
+                %{"lines" => [21]}},
                {"PricingClient.quote", "requests", "grpc pricing sdm.greeter.v1.Greeter/SayHello",
-                %{"heuristic" => true}},
+                %{"heuristic" => true, "lines" => [21]}},
                {"PricingClient.quote", "requests",
-                "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello", %{"heuristic" => true}}
+                "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello",
+                %{"heuristic" => true, "lines" => [21]}}
              ]
     end
 

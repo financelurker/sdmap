@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.Query.Reach do
+defmodule SdmReach do
   @moduledoc """
   Where a chain goes on from a contract, as steps 3 and 5 of the
-  specification's "Following a chain" say, for every way the query reads a
-  map (`SdmCore.Query.Index`, `SdmCore.Query.Scan` and through them
-  `SdmCore.Query.Abstract`).
+  specification's "Following a chain" say, for every reader of a map: the
+  core's query (through its index and its scan) and the outputs that
+  follow a call to the code that handles it (`offerers/2`).
 
     * From a contract, to the contracts of the same contract id and those
       that a `matches` link joins with one of them, of the same concept.
@@ -19,16 +19,21 @@ defmodule SdmCore.Query.Reach do
       instead.
   """
 
-  alias SdmSdk.Element
+  alias SdmSdk.{Element, Link}
   alias SdmSpec.Contract
+
+  @offer_links ~w(exposes listens handles)
 
   @typedoc """
   How the map is read: `same` gives the contracts of a contract id,
-  `matched` the contracts that a `matches` link joins with a contract.
+  `matched` the contracts that a `matches` link joins with a contract, and
+  `offers` (needed by `offerers/2` only) the links to a contract with the
+  element each comes from (`nil` if it is not in the map).
   """
   @type access :: %{
-          same: (String.t() -> [Element.t()]),
-          matched: (Element.t() -> [Element.t()])
+          required(:same) => (String.t() -> [Element.t()]),
+          required(:matched) => (Element.t() -> [Element.t()]),
+          optional(:offers) => (Element.t() -> [{Link.t(), Element.t() | nil}])
         }
 
   @doc """
@@ -75,6 +80,64 @@ defmodule SdmCore.Query.Reach do
       "trigger" -> sorted(base ++ data(contract, access) ++ of_concept(joined, "data"))
       _ -> sorted(base)
     end
+  end
+
+  @doc """
+  The code that offers `contract`, where a chain goes on to (`from/2`):
+  the elements other than contracts with an `exposes`, `listens` or
+  `handles` link to one of those contracts, each once, with that link and
+  whether it is only possible (its contract has another contract id, joined
+  by a `matches` link). Sorted by possible, link type, key and id.
+  """
+  @spec offerers(Element.t(), access()) :: [{Link.t(), Element.t(), boolean()}]
+  def offerers(%Element{} = contract, access) do
+    {_ends, contracts} = from(contract, access)
+    own = contract_id(contract)
+
+    for c <- contracts,
+        {l, m} <- access.offers.(c),
+        l.type in @offer_links,
+        m != nil and Contract.concept(m.type) == nil do
+      {l, m, contract_id(c) != own}
+    end
+    |> Enum.sort_by(fn {l, m, possible} -> {possible, l.type, m.key, m.id} end)
+    |> Enum.uniq_by(fn {_, m, _} -> m.id end)
+  end
+
+  @doc """
+  The access for a map given as lists of elements and links, for readers
+  without an index of their own.
+  """
+  @spec access([Element.t()], [Link.t()]) :: access()
+  def access(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    same =
+      elements
+      |> Enum.filter(&(Contract.concept(&1.type) != nil))
+      |> Enum.group_by(&contract_id/1)
+      |> Map.new(fn {id, list} -> {id, Enum.sort_by(list, & &1.id)} end)
+
+    matched =
+      for l <- links,
+          l.type == "matches",
+          {a, b} <- [{l.from, l.to}, {l.to, l.from}],
+          other = by_id[b],
+          other != nil,
+          reduce: %{} do
+        acc -> Map.update(acc, a, [other], &[other | &1])
+      end
+
+    offers =
+      for l <- links, l.type in @offer_links, reduce: %{} do
+        acc -> Map.update(acc, l.to, [{l, by_id[l.from]}], &[{l, by_id[l.from]} | &1])
+      end
+
+    %{
+      same: &Map.get(same, &1, []),
+      matched: &(matched |> Map.get(&1.id, []) |> Enum.sort_by(fn e -> e.id end)),
+      offers: &Map.get(offers, &1.id, [])
+    }
   end
 
   @doc "Whether the chain ends at `contract`; see `from/2`."

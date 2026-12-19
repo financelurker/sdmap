@@ -180,6 +180,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert enrichment(c, key).attributes["grpc"]["requests"] == [
              %{
                "address" => "sdm.greeter.v1.Greeter/SayHello",
+               "lines" => [19],
                "request" => "sdm.greeter.v1.HelloRequest",
                "streaming" => "unary",
                "response" => "sdm.greeter.v1.HelloReply",
@@ -379,6 +380,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert enrichment(c, key).attributes["grpc"]["requests"] == [
              %{
                "address" => "sdm.greeter.v1.Greeter/SayHello",
+               "lines" => [21],
                "request" => "sdm.greeter.v1.HelloRequest",
                "response" => "sdm.greeter.v1.HelloReply",
                "streaming" => "unary",
@@ -386,6 +388,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
              },
              %{
                "address" => "sdm.greeter.v1.Greeter/StreamGreetings",
+               "lines" => [20],
                "request" => "sdm.greeter.v1.HelloRequest",
                "response" => "sdm.greeter.v1.HelloReply",
                "streaming" => "server",
