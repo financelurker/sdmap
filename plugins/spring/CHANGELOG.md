@@ -22,7 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   publish to the queue that the routing key names: exactly with the
   exchange `""`, by a heuristic with the routing key alone or
   `spring.rabbitmq.template.routing-key`. Sends to other exchanges are
-  not read.
+  not read. A `template` in the setup of AMQP for each `@Bean`
+  `RabbitTemplate`, whose `setBeforePublishPostProcessors` and
+  `addBeforePublishPostProcessors` run `before` each send; the sends
+  name it in `clients`, read from the field they are called on.
 
 - RabbitMQ setup: a `listener_factory` in the setup of AMQP for each
   `@Bean` `SimpleRabbitListenerContainerFactory`, whose

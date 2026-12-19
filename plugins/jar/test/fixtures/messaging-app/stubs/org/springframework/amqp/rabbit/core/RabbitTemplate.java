@@ -3,6 +3,8 @@
 
 package org.springframework.amqp.rabbit.core;
 
+import org.springframework.amqp.core.MessagePostProcessor;
+
 /** Placeholder with the real name and method names. */
 public class RabbitTemplate {
     public void convertAndSend(Object message) {}
@@ -10,4 +12,6 @@ public class RabbitTemplate {
     public void convertAndSend(String routingKey, Object message) {}
 
     public void convertAndSend(String exchange, String routingKey, Object message) {}
+
+    public void setBeforePublishPostProcessors(MessagePostProcessor... processors) {}
 }
