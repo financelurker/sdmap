@@ -500,6 +500,7 @@ defmodule SdmUml.Build do
       callees: callees(elements, links),
       carries: carried(links, by_id),
       same: same_channels(elements),
+      same_operations: same_operations(elements),
       classes: for(e <- elements, e.type == "class", into: %{}, do: {e.key, e}),
       links: links
     }
@@ -526,6 +527,26 @@ defmodule SdmUml.Build do
     elements
     |> Enum.filter(&(&1.type == "channel"))
     |> Enum.group_by(&{event_technology(&1), event_name(&1)})
+    |> Enum.flat_map(fn {_, list} ->
+      [first | rest] = Enum.sort_by(list, & &1.id)
+      for e <- rest, do: {e.id, first.id}
+    end)
+    |> Map.new()
+  end
+
+  # The same gRPC method in several namespaces (such as one whose target
+  # depends on the profile) is one use of a behaviour, as the first of
+  # them by id, like a channel (see `same_channels/1`): for each of the
+  # others, that one. Its full name already names the service; which
+  # namespace applies where is a matter of a runtime view, and the map
+  # keeps every one of them. Other operations (`GET /health`) may share a
+  # name across services, so they stay apart.
+  defp same_operations(elements) do
+    elements
+    |> Enum.filter(
+      &(&1.type == "operation" and get_in(&1.attributes, ["contract", "technology"]) == "grpc")
+    )
+    |> Enum.group_by(& &1.name)
     |> Enum.flat_map(fn {_, list} ->
       [first | rest] = Enum.sort_by(list, & &1.id)
       for e <- rest, do: {e.id, first.id}
@@ -640,8 +661,10 @@ defmodule SdmUml.Build do
   # directly or through others, except what starts those; a contract
   # reached through a method of another class is `deep`, one reached
   # through a method of the same class (such as a private helper) is the
-  # bean's own use. Each contract once per side, the bean's own use first;
-  # sorted by side, name and id.
+  # bean's own use. Each contract once per side, the same channel or gRPC
+  # method in several namespaces as one (see `same_channels/1`,
+  # `same_operations/1`), the bean's own use first; sorted by side, name
+  # and id.
   defp uses(method, full) do
     own = Map.get(full.uses, method, [])
     reached = reach([method], full.callees, MapSet.new([method])) |> MapSet.delete(method)
@@ -657,7 +680,8 @@ defmodule SdmUml.Build do
     Enum.map(own, &{&1, false})
     |> Enum.concat(Enum.sort_by(reached_uses, &elem(&1, 1)))
     |> Enum.flat_map(fn {{type, contract}, deep?} ->
-      contract = full.by_id[Map.get(full.same, contract, contract)]
+      contract = Map.get(full.same, contract, contract)
+      contract = full.by_id[Map.get(full.same_operations, contract, contract)]
       use = use_of(type, contract, deep?)
 
       case type == "exposes" && Map.get(full.carries, contract.id, []) do

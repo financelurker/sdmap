@@ -1083,6 +1083,38 @@ defmodule SdmUml.BuildTest do
       assert ["GET /owners", "«kafka» orders"] = Enum.map(node.contracts, & &1.name)
     end
 
+    test "show a gRPC method in several namespaces once, other operations of one name apart",
+         ctx do
+      %{owners: owners} = ctx.ids
+      find_m = Enum.find(ctx.elements, &(&1.name == "find()"))
+
+      operation = fn technology, namespace, name ->
+        element("operation", "#{technology} #{namespace} #{name}",
+          parent: owners.parent,
+          name: name,
+          attributes: %{"contract" => %{"technology" => technology, "namespace" => namespace}}
+        )
+      end
+
+      shop = operation.("grpc", "shop", "g.v1.Pricing/GetQuote")
+      staging = operation.("grpc", "shop-staging", "g.v1.Pricing/GetQuote")
+      health_a = operation.("http", "a", "GET /health")
+      health_b = operation.("http", "b", "GET /health")
+      ops = [shop, staging, health_a, health_b]
+      elements = (ctx.elements -- [ctx.ids.service]) ++ ops
+      links = ctx.links ++ for(op <- ops, do: Link.new("requests", find_m.id, op.id))
+
+      node = bean_node(elements, links, {elements, links})
+      [find_b, _list_b] = node.behaviours
+
+      assert Enum.map(find_b.uses, &{&1.name, &1.element}) ==
+               Enum.sort([
+                 {"GET /health", health_a.id},
+                 {"GET /health", health_b.id},
+                 {"Pricing/GetQuote", Enum.min([shop.id, staging.id])}
+               ])
+    end
+
     test "name a file trigger they handle by its folder and patterns, and draw a folder as one",
          ctx do
       [find_m] = for n <- ["find()"], do: Enum.find(ctx.elements, &(&1.name == n))
