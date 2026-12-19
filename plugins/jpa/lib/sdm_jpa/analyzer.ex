@@ -30,9 +30,11 @@ defmodule SdmJpa.Analyzer do
   (`@Entity(name)`, else the simple class name), both through the physical
   naming strategy (`SdmJpa.Naming`). The strategy is, in this order: the
   application's configuration (`spring.jpa.hibernate.naming.physical-strategy`
-  in its default profile, read with `SdmSpringConfig.Values`), the option
-  `naming`, Spring Boot's `snake` if the artifact was packaged by Spring
-  Boot (a Spring Boot version or layout), else Hibernate's `standard`. A
+  in its default profile, read with `SdmSpringConfig.Values`); for a
+  module, the configuration of the applications that bundle it if they
+  agree; the option `naming`; Spring Boot's `snake` if the artifact, or
+  every application that bundles it, was packaged by Spring Boot (a Spring
+  Boot version or layout); else Hibernate's `standard`. A
   strategy class that SDM does not know is reported
   (`unknown_naming_strategy`) and the next source is used. Columns are named the same way; a join column
   without a name is the field's name, `_`, and the referenced entity's id
@@ -254,14 +256,16 @@ defmodule SdmJpa.Analyzer do
   defp analyze_entities(artifact, input, classes, entities, {archive, files, mapping}) do
     config = config(archive)
     {orm, orm_diagnostics} = OrmXml.read(files, location(artifact))
-    {strategy, diagnostics} = strategy(artifact, input, config)
     homes = SdmSql.homes(artifact, input.elements)
+    bundling = bundling(artifact, homes, input.read)
+
+    {strategy, diagnostics} = strategy(artifact, input, config, bundling)
 
     ctx = %{
       classes: classes,
       entities: entities,
       strategy: strategy,
-      default_schema: default_schema(config, homes, artifact, input.read, mapping)
+      default_schema: default_schema(config, bundling, mapping)
     }
 
     by_class =
@@ -351,25 +355,24 @@ defmodule SdmJpa.Analyzer do
   # one that all applications bundling it configure.
   # The default schema of the configuration, else of the persistence
   # unit's defaults in the XML mapping files.
-  defp default_schema(config, homes, artifact, read, mapping),
-    do: default_schema(config, homes, artifact, read) || mapping.schema
+  defp default_schema(config, bundling, mapping),
+    do:
+      setting(config, @default_schema_key) || agreed(bundling, &setting(&1, @default_schema_key)) ||
+        mapping.schema
 
-  defp default_schema(config, homes, artifact, read) do
-    case setting(config, @default_schema_key) do
-      nil ->
-        values =
-          for {home, _ns} <- homes,
-              home.id != artifact.id,
-              uniq: true,
-              do: home |> archive(read) |> config() |> setting(@default_schema_key)
+  # The applications that bundle a module, with their configuration.
+  defp bundling(artifact, homes, read) do
+    for {home, _ns} <- homes,
+        home.id != artifact.id,
+        uniq: true,
+        do: {home, home |> archive(read) |> config()}
+  end
 
-        case values do
-          [value] -> value
-          _ -> nil
-        end
-
-      schema ->
-        schema
+  # The value that all applications bundling a module have, or nil.
+  defp agreed(bundling, value) do
+    case bundling |> Enum.map(fn {_home, config} -> value.(config) end) |> Enum.uniq() do
+      [v] -> v
+      _ -> nil
     end
   end
 
@@ -414,10 +417,10 @@ defmodule SdmJpa.Analyzer do
 
   ## Naming strategy
 
-  defp strategy(artifact, input, config) do
+  defp strategy(artifact, input, config, bundling) do
     loc = %{"source" => artifact.source, "item" => "artifact"}
 
-    case configured_strategy(config) do
+    case configured_strategy(config, bundling) do
       {:ok, strategy} ->
         {strategy, []}
 
@@ -429,18 +432,22 @@ defmodule SdmJpa.Analyzer do
             Map.put(loc, "entry", file)
           )
 
-        {fallback(artifact, input.options), [warning]}
+        {fallback(artifact, input.options, bundling), [warning]}
 
       :none ->
-        {fallback(artifact, input.options), []}
+        {fallback(artifact, input.options, bundling), []}
     end
   end
 
-  defp fallback(artifact, options) do
+  defp fallback(artifact, options, bundling) do
+    boot? =
+      spring_boot?(artifact) or
+        (bundling != [] and Enum.all?(bundling, fn {home, _} -> spring_boot?(home) end))
+
     case options do
       %{"naming" => "snake"} -> :snake
       %{"naming" => "standard"} -> :standard
-      _ -> if spring_boot?(artifact), do: :snake, else: :standard
+      _ -> if boot?, do: :snake, else: :standard
     end
   end
 
@@ -496,6 +503,17 @@ defmodule SdmJpa.Analyzer do
         HbmMapping.file?(e.name),
         {:ok, c} <- [Zip.read(a.bytes, e)],
         do: %{entry: e.name, content: c}
+  end
+
+  # The strategy of the artifact's configuration, else the one that all
+  # applications bundling it configure.
+  defp configured_strategy(config, bundling) do
+    with :none <- configured_strategy(config) do
+      case agreed(bundling, &configured_strategy/1) do
+        {:ok, _} = ok -> ok
+        _ -> :none
+      end
+    end
   end
 
   defp configured_strategy(nil), do: :none
