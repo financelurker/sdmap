@@ -18,6 +18,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
   @spring_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
   @devh_golden Path.expand("golden/grpc-spring-app.jsonl", __DIR__)
   @lognet_golden Path.expand("golden/lognet-app.jsonl", __DIR__)
+  @checkout_golden Path.expand("golden/checkout-client.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -88,6 +89,14 @@ defmodule SdmGrpcJava.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@devh_golden, actual)
 
     assert actual == File.read!(@devh_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the shop's checkout client" do
+    actual = canonical(analyze(input(checkout_app(), checkout_elements())))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@checkout_golden, actual)
+
+    assert actual == File.read!(@checkout_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
@@ -171,6 +180,24 @@ defmodule SdmGrpcJava.AnalyzerTest do
              {"org.sdm.grpc.app.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;",
               "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"}
            ]
+  end
+
+  test "a channel from a factory method of another class counts, if its target is a constant" do
+    c = analyze(input(checkout_app(), checkout_elements()))
+    keys = Map.new(checkout_elements() ++ c.elements, &{&1.id, &1.key})
+
+    # AuditClient's channel comes from GrpcChannels.shop(); StockCheck's
+    # from GrpcChannels.audit(), whose target is an environment variable;
+    # the Spring clients' channels are injected.
+    assert for(l <- c.links, l.type == "requests", do: {keys[l.from], keys[l.to]}) == [
+             {"org.sdm.shop.client.AuditClient#price(Ljava/lang/String;Ljava/lang/String;)J",
+              "grpc shop shop.v1.Pricing/GetQuote"}
+           ]
+
+    assert for(e <- c.elements, get_in(e.attributes, ["setup", "kind"]) == "channel", do: e.key) ==
+             [
+               "grpc_java channel dns:///shop:9090"
+             ]
   end
 
   test "a stub on a channel from elsewhere gets no link, only the mark of its call" do

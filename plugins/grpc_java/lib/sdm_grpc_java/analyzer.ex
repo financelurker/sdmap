@@ -42,9 +42,10 @@ defmodule SdmGrpcJava.Analyzer do
       or of a super class of one; namespace `null`, since a plain server
       does not name itself
     * `requests` from methods that call stub methods of a service whose
-      stubs the code builds with a stub factory (`newBlockingStub(channel)`)
-      in a class that also builds the channel with a constant target
-      (`forTarget("dns:///orders:443")`); the namespace is the host of the
+      stubs their class builds with a stub factory (`newBlockingStub(channel)`)
+      on a channel with a constant target that it builds itself
+      (`forTarget("dns:///orders:443")`) or gets from a channel factory
+      of the artifact (`SdmGrpcJava.Code.targets/1`); the namespace is the host of the
       target (`SdmSpec.Contract.grpc_namespace/1`), and `lines` holds the
       source lines of the stub calls, and `clients` the channels to that
       host that the class builds. Several hosts give several links.
@@ -634,16 +635,16 @@ defmodule SdmGrpcJava.Analyzer do
         do: {"exposes", method, nil, rpc, []}
   end
 
-  # Calls of stubs that the code builds itself on a channel that it builds
-  # itself, one per host. A stub built on a channel from elsewhere (a
-  # parameter, a framework's channel factory) gets no link here, so that
-  # the framework's analyzer is the only one to say where it goes.
-  # Each with the keys of the channels to that host that the stub may be
-  # built on.
+  # Calls of stubs that the calling class builds itself on a channel that
+  # it builds itself or gets from a channel factory, one per host. A stub
+  # built on a channel from elsewhere (a parameter, a framework's channel
+  # factory) or built in another class gets no link here, so that the
+  # framework's analyzer is the only one to say where it goes. Each with
+  # the keys of the channels to that host that the stub may be built on.
   defp requested(facts) do
-    for {method, rpc, outer, _call} <- facts.calls,
-        builders = Map.get(facts.factories, outer, []),
-        {ns, channels} <- namespaces(builders, facts.targets),
+    for {{class, _} = method, rpc, outer, _call} <- facts.calls,
+        class in Map.get(facts.factories, outer, []),
+        {ns, channels} <- namespaces([class], facts.targets),
         do: {"requests", method, ns, rpc, channels}
   end
 

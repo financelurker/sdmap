@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A class that builds stubs on a channel from a channel factory of the
+  artifact (a method of another class that returns a `ManagedChannel` or
+  `Channel` built with a constant target, such as `GrpcChannels.shop()`)
+  `requests` the host of that target, as if it built the channel itself.
+
 - Analyzer `grpc_fallback` (`SdmGrpcJava.Fallback`): runs after the
   analyzers of the gRPC frameworks and links each stub call that none of
   them links (a channel from a bean, a parameter or another class, a
@@ -66,3 +71,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mechanism: pipeline`, `phase: around` and `binding`, so chains follow
   the interceptor's code.
 - Interceptor `intercepts` links carry `stage: transport`.
+- A stub call `requests` the host of a channel only if the calling class
+  builds the stub itself, no longer whenever any class of the artifact
+  builds stubs of that service on a channel with a constant target.
+
+### Fixed
+
+- A string passed to a call that computes the channel target, such as
+  `forTarget(System.getenv("SHOP_TARGET"))`, is no longer taken as the
+  target.
