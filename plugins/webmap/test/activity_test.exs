@@ -989,6 +989,149 @@ defmodule SdmWebmap.ActivityTest do
     assert Enum.map(plain["nodes"], &hd/1) == ~w(initial internal action internal final)
   end
 
+  # Svc calls two gRPC methods through stubs in its fields: GetQuote, which
+  # PricingEndpoint (a bean) serves, and Reserve, which two classes serve.
+  # Each request carries Basket and gives back a reply.
+  defp with_requests(m) do
+    stub = "com.g.PricingStub"
+    e = env()
+    svc = e.by_key["com.x.Svc"]
+    svc = put_in(svc.attributes["fields"], [%{"name" => "pricing", "type" => stub}])
+
+    contract = fn address ->
+      Element.new("operation", "s", "grpc " <> address,
+        name: "shop.v1." <> address,
+        attributes: %{"contract" => %{"technology" => "grpc", "address" => "shop.v1." <> address}}
+      )
+    end
+
+    quote_op = contract.("Pricing/GetQuote")
+    reserve_op = contract.("Warehouse/Reserve")
+    basket = Element.new("data_type", "s", "grpc shop.v1.Basket", name: "Basket")
+    reply = Element.new("data_type", "s", "grpc shop.v1.Quote", name: "Quote")
+    endpoint = Element.new("class", "s", "com.s.PricingEndpoint", name: "PricingEndpoint")
+    bean = Element.new("component", "s", "pricingEndpoint", name: "PricingEndpoint")
+
+    handler =
+      Element.new("method", "s", "com.s.PricingEndpoint#getQuote(Lshop/Basket;)V",
+        name: "getQuote(Basket)",
+        parent: endpoint.id,
+        attributes: %{"parameters" => ["shop.Basket"]}
+      )
+
+    reserve_a = Element.new("method", "s", "com.a.Store#reserve()V", name: "reserve()")
+    reserve_b = Element.new("method", "s", "com.b.Store#reserve()V", name: "reserve()")
+
+    links = [
+      SdmSdk.Link.new("requests", m.id, quote_op.id),
+      SdmSdk.Link.new("requests", m.id, reserve_op.id, %{"lines" => [4]}),
+      SdmSdk.Link.new("exposes", handler.id, quote_op.id),
+      SdmSdk.Link.new("exposes", reserve_a.id, reserve_op.id),
+      SdmSdk.Link.new("exposes", reserve_b.id, reserve_op.id),
+      SdmSdk.Link.new("carries", quote_op.id, basket.id, %{"role" => "request"}),
+      SdmSdk.Link.new("carries", quote_op.id, reply.id, %{"role" => "response"})
+    ]
+
+    new = [quote_op, reserve_op, basket, reply, endpoint, bean, handler, reserve_a, reserve_b, m]
+    numbered = Enum.with_index(new, 20)
+    elements = [svc | Map.values(Map.delete(e.by_id, svc.id))] ++ new
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    e
+    |> Map.merge(%{
+      by_key: for(x <- elements, x.type in ["class", "method"], into: %{}, do: {x.key, x}),
+      by_id: by_id,
+      numbers: Map.merge(e.numbers, Map.new(numbered, fn {x, n} -> {x.id, n} end)),
+      ids: Map.merge(e.ids, Map.new(numbered, fn {x, n} -> {n, x.id} end)),
+      beans: Map.put(e.beans, 24, 25),
+      effects: Activity.effects(links, by_id, %{}),
+      requests: SdmUml.Requests.index(elements, links)
+    })
+  end
+
+  test "a call that makes a request is an action to its handler that splits the steps around it" do
+    flow =
+      straight([
+        %{"kind" => "read", "class" => "com.x.Svc", "field" => "pricing", "line" => 2},
+        call("java.lang.String#trim()Ljava/lang/String;", 2),
+        call("com.g.PricingStub#getQuote(Lshop/Basket;)Lshop/Quote;", 2),
+        call("java.lang.String#strip()Ljava/lang/String;", 3),
+        call("org.web.Client#reserve()Lorg/web/Client$Spec;", 4),
+        call("org.web.Client$Spec#send()V", 4)
+      ])
+
+    m =
+      method(flow, %{
+        "grpc" => %{
+          "requests" => [
+            %{"address" => "shop.v1.Pricing/GetQuote", "stub" => "com.g.PricingStub"}
+          ]
+        }
+      })
+
+    e = with_requests(m)
+    a = Activity.build(m, e, 10)
+
+    assert [
+             ["initial" | _],
+             ["internal", 2, nil, nil, [], [], [["String.trim()"] | _]],
+             [
+               "action",
+               2,
+               "Pricing/GetQuote → PricingEndpoint.getQuote(…)",
+               26,
+               # The stub's field goes to the call made on it.
+               ["pricing : PricingStub"],
+               [],
+               [nil, effects]
+             ],
+             ["internal", 3, nil, nil, [], [], [["String.strip()"] | _]],
+             # Two classes serve Reserve: a branch for each, the chain one call.
+             ["decision", 4, "Warehouse/Reserve", nil, [], [], false],
+             ["final" | _],
+             ["action", 4, "Warehouse/Reserve → Store.reserve()", 27 | _],
+             ["action", 4, "Warehouse/Reserve → Store.reserve()", 28 | _],
+             ["merge" | _]
+           ] = a["nodes"]
+
+    # The call sends Basket (in, on its left) and receives Quote (out).
+    assert [
+             ["Basket", "grpc", "message", "in", 0 | _],
+             ["Quote", "grpc", "message", "out", 0 | _],
+             ["shop.v1.Pricing/GetQuote", "grpc", "call", "out", 0 | _]
+           ] = effects
+
+    # The frame keeps the method's side: Basket leaves, Quote comes in.
+    assert [["Basket", _, _, "out" | _], ["Quote", _, _, "in" | _] | _] = a["effects"]
+  end
+
+  test "a request that nothing in the map serves says so" do
+    flow = straight([call("org.web.Client#reserve()V", 4)])
+    m = method(flow)
+    e = with_requests(m)
+
+    links = [
+      SdmSdk.Link.new(
+        "requests",
+        m.id,
+        e.by_id
+        |> Map.values()
+        |> Enum.find(&(&1.name == "shop.v1.Warehouse/Reserve"))
+        |> Map.fetch!(:id),
+        %{"lines" => [4], "heuristic" => true}
+      )
+    ]
+
+    e = %{e | requests: SdmUml.Requests.index(Map.values(e.by_id), links)}
+
+    assert [
+             _,
+             ["action", 4, "Warehouse/Reserve → no provider in the map (heuristic)", nil | _],
+             _
+           ] =
+             Activity.build(m, e, 10)["nodes"]
+  end
+
   test "a request names the messages its contract carries: the request out, the response in" do
     op =
       Element.new("operation", "s", "grpc op",

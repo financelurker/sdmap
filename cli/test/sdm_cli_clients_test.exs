@@ -1,0 +1,228 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCliClientsTest do
+  @moduledoc """
+  Clients followed to their handlers, checked on maps of the fixtures
+  (VA7 of the feedback round): every request or publication that the map
+  can place at a call gets a node of its own in the web map's activity,
+  and every such node either jumps to its handler or says that the map
+  has none.
+  """
+
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureIO
+
+  alias SdmSdk.{Element, Link}
+
+  @fixtures Path.expand("../../plugins/jar/test/fixtures", __DIR__)
+  @moduletag :tmp_dir
+
+  @maps %{
+    "shop" => ["grpc-shop/shop-server.jar", "grpc-shop/checkout-client.jar"],
+    "grpc-chain" => [
+      "spring-grpc-app/spring-grpc-app.jar",
+      "grpc-clients/plain-client.jar",
+      "grpc-clients/spring-client.jar",
+      "grpc-clients/devh-client.jar"
+    ],
+    "grpc" => [
+      "grpc-app/grpc-app.jar",
+      "grpc-spring-app/grpc-spring-app.jar",
+      "lognet-app/lognet-app.jar"
+    ],
+    "http" => ["http-clients-app/http-clients-app.jar", "order-app/order-app.jar"]
+  }
+
+  @checkout "org.sdm.shop.client.CheckoutService#checkout(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+
+  defp run(args) do
+    parent = self()
+
+    stderr =
+      capture_io(:stderr, fn ->
+        stdout = capture_io(fn -> send(parent, {:code, SdmCli.run(args)}) end)
+        send(parent, {:stdout, stdout})
+      end)
+
+    assert_received {:code, code}
+    assert_received {:stdout, stdout}
+    {code, stdout, stderr}
+  end
+
+  defp build(dir, name) do
+    sources =
+      for {path, i} <- Enum.with_index(@maps[name]) do
+        id = "s#{i}"
+        File.cp!(Path.join(@fixtures, path), Path.join(dir, id <> ".jar"))
+
+        %{
+          "id" => id,
+          "type" => "jar",
+          "mode" => "refreshed",
+          "options" => %{"path" => id <> ".jar"}
+        }
+      end
+
+    config = Path.join(dir, "sdm.json")
+
+    File.write!(
+      config,
+      JSON.encode!(%{
+        "config_version" => "0.1.0",
+        "name" => name,
+        "snapshot" => "sdm/snapshot",
+        "sources" => sources,
+        "outputs" => [
+          %{"type" => "json", "path" => "sdm/json"},
+          %{"type" => "webmap", "path" => "sdm/map"}
+        ]
+      })
+    )
+
+    {0, _, _} = run(["run", "--config", config])
+    config
+  end
+
+  defp read_map(dir) do
+    map = dir |> Path.join("sdm/json/map.json") |> File.read!() |> JSON.decode!()
+
+    elements =
+      for e <- map["elements"],
+          do: %Element{
+            id: e["id"],
+            type: e["type"],
+            key: e["key"],
+            name: e["name"],
+            source: e["source"],
+            parent: e["parent"],
+            layers: e["layers"] || [],
+            attributes: e["attributes"] || %{}
+          }
+
+    links =
+      for l <- map["links"], do: Link.new(l["type"], l["from"], l["to"], l["attributes"] || %{})
+
+    {elements, links}
+  end
+
+  # The links that the map holds evidence for (`lines`, or a gRPC stub
+  # the method calls) but that no call makes.
+  defp unplaced_with_evidence(elements, links) do
+    index = SdmUml.Requests.index(elements, links)
+
+    for m <- elements,
+        m.type == "method",
+        l <- SdmUml.Requests.place(m, index).unplaced,
+        Map.has_key?(l.attributes, "lines") or stub?(m, l, index),
+        do: {m.key, l.to}
+  end
+
+  defp stub?(method, link, index) do
+    address = get_in(index.by_id[link.to].attributes, ["contract", "address"])
+    requests = get_in(method.attributes, ["grpc", "requests"]) || []
+    Enum.any?(requests, &(&1["address"] == address))
+  end
+
+  # The activities of the web map, by the key of their method: the
+  # request nodes of each, as `{line, label, target}` (those labelled
+  # "contract → handler").
+  defp activities(dir) do
+    keys =
+      for {"elements", elements} <- parts(dir, "d"),
+          {n, %{"key" => key}} <- elements,
+          into: %{},
+          do: {n, key}
+
+    for {n, %{"nodes" => nodes}} <- parts(dir, "{f,c}"),
+        key = keys[n],
+        key != nil,
+        reduce: %{} do
+      acc ->
+        found =
+          for ["action", line, label, target | _] <- nodes,
+              is_binary(label) and String.contains?(label, " → "),
+              do: {line, label, target}
+
+        Map.update(acc, key, found, &(&1 ++ found))
+    end
+  end
+
+  # The data of the web map's script files in `uml/<folder>/`.
+  defp parts(dir, folder) do
+    for file <- Path.wildcard(Path.join(dir, "sdm/map/uml/#{folder}/*.js")),
+        [_, json] <- [Regex.run(~r/^[^(]*\("[^"]*",(.*)\);?\s*$/s, File.read!(file))],
+        %{} = part <- JSON.decode!("[" <> json <> "]"),
+        entry <- part,
+        do: entry
+  end
+
+  # The lines of the calls that make requests, for each method with any.
+  defp placed(elements, links) do
+    index = SdmUml.Requests.index(elements, links)
+
+    for m <- elements,
+        m.type == "method",
+        %{calls: calls} = SdmUml.Requests.place(m, index),
+        calls != %{},
+        into: %{} do
+      nodes = m.attributes["control_flow"]["nodes"]
+      {m.key, calls |> Map.keys() |> Enum.map(&Enum.at(nodes, &1)["line"]) |> Enum.sort()}
+    end
+  end
+
+  for name <- ["shop", "grpc-chain", "grpc", "http"] do
+    test "VA7 on the #{name} map: clients get nodes, and nodes jump to their handlers", %{
+      tmp_dir: dir
+    } do
+      build(dir, unquote(name))
+      {elements, links} = read_map(dir)
+
+      assert unplaced_with_evidence(elements, links) == []
+
+      activities = activities(dir)
+      nodes = activities |> Map.values() |> List.flatten()
+      assert nodes != []
+
+      # Each placed call of a method that has an activity is a node there.
+      missing =
+        for {key, lines} <- placed(elements, links),
+            found = activities[key],
+            found != nil,
+            line <- lines,
+            not Enum.any?(found, &(elem(&1, 0) == line)),
+            do: {key, line}
+
+      assert missing == []
+
+      without_jump =
+        for {_line, label, target} <- nodes,
+            target == nil and not String.contains?(label, "no provider in the map"),
+            do: label
+
+      assert without_jump == []
+    end
+  end
+
+  test "the checkout calls both shop services at their place, each to its handler", %{
+    tmp_dir: dir
+  } do
+    config = build(dir, "shop")
+
+    assert [
+             {22, "Pricing/GetQuote → PricingEndpoint.getQuote(…)", t1},
+             {24, "Warehouse/Reserve → WarehouseEndpoint.reserve(…)", t2}
+           ] =
+             activities(dir)[@checkout]
+
+    assert is_integer(t1) and is_integer(t2)
+
+    # An unconditional call is always made, after what prepares its message.
+    assert {0, out, _} = run(["query", "chain", @checkout, "--depth", "1", "--config", config])
+
+    for address <- ["shop.v1.Pricing/GetQuote", "shop.v1.Warehouse/Reserve"] do
+      assert out =~ ~r/^requests\toperation\tgrpc shop #{Regex.escape(address)}\t.*\talways\t/m
+    end
+  end
+end

@@ -19,7 +19,9 @@ defmodule SdmTools.Layout do
   must be on the dependency license allowlist.
 
   Dependencies between projects point one way only:
-  `spec <- sdk <- core <- cli`. Libraries in `libs/` hold parsing code that
+  `spec <- sdk <- core <- cli`. The core may also depend on `libs/reach`,
+  which holds the chain rules it shares with the outputs. Libraries in
+  `libs/` hold parsing code that
   several plugins share and depend on `spec`, `sdk` and other libraries,
   without cycles (`SdmTools.DepGraph` checks them). Plugins depend
   on `spec`, `sdk` and libraries, never on each other. The CLI may also
@@ -33,7 +35,7 @@ defmodule SdmTools.Layout do
   @allowed_deps %{
     "spec" => [],
     "sdk" => ["spec"],
-    "core" => ["spec", "sdk"],
+    "core" => ["spec", "sdk", "libs/reach"],
     "cli" => ["spec", "sdk", "core", "plugins/*", "libs/*"],
     "tools" => []
   }

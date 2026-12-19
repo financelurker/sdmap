@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   false` hides a repository or a method; the operations record where the
   base path came from.
 
+- `lines` on `requests` links of Spring gRPC clients: the source lines of
+  the stub calls that `grpc_java` recorded.
+
 - Kafka setup: a `template` in the setup of Kafka for each `@Bean`
   method that returns a `KafkaTemplate` (or Boot's `kafkaTemplate`, if it
   has interceptors), with its `ProducerInterceptor`s

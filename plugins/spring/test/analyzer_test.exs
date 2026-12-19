@@ -247,7 +247,8 @@ defmodule SdmSpring.AnalyzerTest do
   # and the WebClient stockClient (LoggingFilter). The two built with the
   # RestTemplateBuilder then run TimingInterceptor, which the
   # RestTemplateCustomizer bean timing adds (global). PaymentService calls two of
-  # them, by field name and by @Qualifier; CatalogService through a local
+  # them, by field name and by @Qualifier, OrderPlacer paymentClient;
+  # CatalogService through a local
   # variable. The Feign clients InventoryApi and PricingApi both run the
   # component CorrelationInterceptor (global); InventoryApi also the
   # lambda of its configuration's @Bean inventoryKey. application.properties
@@ -269,6 +270,7 @@ defmodule SdmSpring.AnalyzerTest do
               ["spring http client catalogClient"]},
              {"InventoryApi", "http inventory GET /stock",
               ["spring http client org.sdm.clients.feign.InventoryApi"]},
+             {"OrderPlacer", "http orders POST /orders", ["spring http client paymentClient"]},
              {"PaymentService", "http audit POST /events", ["spring http client auditClient"]},
              {"PaymentService", "http payments POST /charges",
               ["spring http client paymentClient"]},
@@ -362,11 +364,13 @@ defmodule SdmSpring.AnalyzerTest do
                {"NameCollector.collectNames", "exposes",
                 "grpc greeter sdm.greeter.v1.Greeter/CollectNames", %{}},
                {"OrderGateway.place", "requests",
-                "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder", %{}},
+                "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder",
+                %{"lines" => [21]}},
                {"PricingClient.quote", "requests", "grpc pricing sdm.greeter.v1.Greeter/SayHello",
-                %{"heuristic" => true}},
+                %{"heuristic" => true, "lines" => [21]}},
                {"PricingClient.quote", "requests",
-                "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello", %{"heuristic" => true}}
+                "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello",
+                %{"heuristic" => true, "lines" => [21]}}
              ]
     end
 

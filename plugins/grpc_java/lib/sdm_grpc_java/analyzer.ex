@@ -28,7 +28,8 @@ defmodule SdmGrpcJava.Analyzer do
     * methods that call stub methods: attribute `grpc` with `requests`,
       the gRPC methods they call (`address`, `streaming`) and the class of
       the stub they call them on (`stub`), so that a framework analyzer can
-      tell which channel the call goes through
+      tell which channel the call goes through, and the source lines of
+      those calls (`lines`, if the method has a control flow)
     * bundled libraries that hold generated classes: attribute `grpc`
       with their `services`
 
@@ -598,6 +599,17 @@ defmodule SdmGrpcJava.Analyzer do
           into: MapSet.new(),
           do: owner <> "#" <> name <> descriptor
 
+    case call_lines(element, refs) do
+      [] -> %{}
+      lines -> %{"lines" => lines}
+    end
+  end
+
+  defp lines(_type, _element, _rpc, _calls), do: %{}
+
+  # The sorted source lines of the calls of `refs` (owner#name descriptor)
+  # in the control flow of a method.
+  defp call_lines(element, refs) do
     nodes = get_in(element.attributes, ["control_flow", "nodes"]) || []
 
     lines =
@@ -606,10 +618,8 @@ defmodule SdmGrpcJava.Analyzer do
           uniq: true,
           do: line
 
-    if lines == [], do: %{}, else: %{"lines" => Enum.sort(lines)}
+    Enum.sort(lines)
   end
-
-  defp lines(_type, _element, _rpc, _calls), do: %{}
 
   # Implementations in classes that the code registers, or that a
   # registered class extends.
@@ -844,25 +854,32 @@ defmodule SdmGrpcJava.Analyzer do
     implementing_classes ++ implementing_methods
   end
 
+  # Each request with the source lines of its stub calls (`lines`, left
+  # out if the method has no control flow), so that outputs can place it.
   defp calling(facts) do
     facts.calls
-    |> Enum.group_by(fn {method, _, _, _} -> method_key(method) end, fn {_, rpc, _, {stub, _, _}} ->
-      Map.put(rpc_attribute(rpc, @rpc_members), "stub", stub)
-    end)
-    |> Enum.flat_map(fn {key, requests} ->
+    |> Enum.group_by(fn {method, _, _, _} -> method_key(method) end)
+    |> Enum.flat_map(fn {key, calls} ->
       case facts.by_key[key] do
-        nil ->
-          []
-
-        e ->
-          [
-            {e.id, [],
-             %{
-               "requests" => requests |> Enum.uniq() |> Enum.sort_by(&{&1["address"], &1["stub"]})
-             }}
-          ]
+        nil -> []
+        e -> [{e.id, [], %{"requests" => requests(e, calls)}}]
       end
     end)
+  end
+
+  defp requests(element, calls) do
+    calls
+    |> Enum.group_by(
+      fn {_, rpc, _, {stub, _, _}} -> Map.put(rpc_attribute(rpc, @rpc_members), "stub", stub) end,
+      fn {_, _, _, {owner, name, descriptor}} -> owner <> "#" <> name <> descriptor end
+    )
+    |> Enum.map(fn {request, refs} ->
+      case call_lines(element, MapSet.new(refs)) do
+        [] -> request
+        lines -> Map.put(request, "lines", lines)
+      end
+    end)
+    |> Enum.sort_by(&{&1["address"], &1["stub"]})
   end
 
   defp libraries(facts) do

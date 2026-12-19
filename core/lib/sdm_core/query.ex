@@ -20,7 +20,8 @@ defmodule SdmCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmCore.Query.{Abstract, Aspects, Impact, Index, Information, Reach, Scan}
+  alias SdmCore.Query.{Abstract, Aspects, Impact, Index, Information, Scan}
+  alias SdmReach, as: Reach
   alias SdmSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -292,7 +293,7 @@ defmodule SdmCore.Query do
   (by key).
   A `configuration` contract ends the chain; so does a `data` contract,
   unless a `trigger` stands for data arriving there, and then the chain
-  goes on to the code that handles it (`SdmCore.Query.Reach`). Each element is expanded once; a later step to it is marked
+  goes on to the code that handles it (`SdmReach`). Each element is expanded once; a later step to it is marked
   `seen`. Steps deeper than `depth` (default 8) are left out.
 
   With the option `abstract`, a function that gives the element showing an
@@ -435,7 +436,7 @@ defmodule SdmCore.Query do
 
   defp carried(_element, _index), do: []
 
-  # How `SdmCore.Query.Reach` reads the index.
+  # How `SdmReach` reads the index.
   defp reach(index) do
     %{
       same: &Index.contracts(index, &1),
@@ -445,6 +446,9 @@ defmodule SdmCore.Query do
             other = Index.element(index, if(l.from == contract.id, do: l.to, else: l.from)),
             other != nil,
             do: other
+      end,
+      offers: fn contract ->
+        for l <- Index.links(index, :offered, contract.id), do: {l, Index.element(index, l.from)}
       end
     }
   end
@@ -720,7 +724,7 @@ defmodule SdmCore.Query do
             t != nil,
             do: step
       end,
-      receivers: &receivers(&1, index, reach, aspects),
+      receivers: &receivers(&1, reach, aspects),
       ends?: &Reach.ends?(&1, reach),
       callers: &callers(&1, index),
       users: fn contract ->
@@ -744,19 +748,9 @@ defmodule SdmCore.Query do
 
   # The methods that receive a contract, each preceded by the code that
   # intercepts it there, which runs first (rule 7).
-  defp receivers(contract, index, reach, aspects) do
-    {_ends, contracts} = Reach.from(contract, reach)
-    own = Reach.contract_id(contract)
-
-    for c <- contracts,
-        l <- Index.links(index, :offered, c.id),
-        l.type in @offer_links,
-        m = Index.element(index, l.from),
-        m != nil and SdmSpec.Contract.concept(m.type) == nil do
-      {l, m, Reach.contract_id(c) != own}
-    end
-    |> Enum.sort_by(fn {l, m, possible} -> {possible, l.type, m.key, m.id} end)
-    |> Enum.uniq_by(fn {_, m, _} -> m.id end)
+  defp receivers(contract, reach, aspects) do
+    contract
+    |> Reach.offerers(reach)
     |> Enum.flat_map(fn {l, m, possible} = receiver ->
       for(
         {il, code, _} <- Aspects.around([receiver], contract, aspects),

@@ -1,0 +1,173 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmUml.RequestsTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import SdmUml.TestHelper
+
+  alias SdmSdk.Link
+  alias SdmUml.Requests
+
+  @stub "shop.api.PricingGrpc$PricingBlockingStub"
+  @quote "shop.v1.Pricing/GetQuote"
+
+  defp operation(tech, namespace, address) do
+    id = SdmSpec.Contract.id("operation", tech, namespace, address)
+
+    element("operation", id,
+      name: address,
+      attributes: %{
+        "contract" => %{
+          "id" => id,
+          "technology" => tech,
+          "namespace" => namespace,
+          "address" => address
+        }
+      }
+    )
+  end
+
+  defp call(key, line), do: %{"kind" => "call", "method" => key, "line" => line}
+
+  defp method(key, nodes, attributes \\ %{}) do
+    element("method", key,
+      attributes: Map.put(attributes, "control_flow", %{"nodes" => nodes, "edges" => []})
+    )
+  end
+
+  defp placed(placement),
+    do: Map.new(placement.calls, fn {i, ls} -> {i, Enum.map(ls, & &1.to)} end)
+
+  test "a call of a stub method makes the requests to its address, in every namespace" do
+    a = operation("grpc", "shop", @quote)
+    b = operation("grpc", "shop.prod", @quote)
+    other = operation("grpc", "shop", "shop.v1.Warehouse/Reserve")
+    stub = element("method", @stub <> "#getQuote(Lshop/api/Basket;)Lshop/api/Quote;")
+    stub = %{stub | attributes: %{"grpc" => %{"role" => "stub", "address" => @quote}}}
+
+    m =
+      method("app.Checkout#run()V", [
+        call("shop.api.Basket#newBuilder()Lshop/api/Basket$Builder;", 10),
+        call(stub.key, 10),
+        call("app.Checkout#log()V", 11)
+      ])
+
+    links = for op <- [a, b, other], do: Link.new("requests", m.id, op.id)
+    index = Requests.index([a, b, other, stub, m], links)
+    placement = Requests.place(m, index)
+
+    assert placed(placement) == %{1 => Enum.sort([a.id, b.id])}
+    assert [%Link{to: to}] = placement.unplaced
+    assert to == other.id
+  end
+
+  test "a stub that is no element is known from the method's gRPC requests" do
+    op = operation("grpc", "shop", @quote)
+
+    m =
+      method(
+        "app.Checkout#run()V",
+        [call(@stub <> "#getQuote(Lshop/api/Basket;)Lshop/api/Quote;", 7)],
+        %{
+          "grpc" => %{"requests" => [%{"address" => @quote, "stub" => @stub}]}
+        }
+      )
+
+    index = Requests.index([op, m], [Link.new("requests", m.id, op.id)])
+    assert placed(Requests.place(m, index)) == %{0 => [op.id]}
+  end
+
+  test "by lines: the library call outside the JDK, with its fluent chain" do
+    op = operation("http", "orders", "POST /orders")
+    pkg = element("package", "app")
+
+    m =
+      method("app.Placer#place()V", [
+        call("java.lang.String#trim()Ljava/lang/String;", 5),
+        call("app.Placer#body()Ljava/lang/String;", 5),
+        call("org.web.RestClient#post()Lorg/web/RestClient$Spec;", 5),
+        call("org.web.RestClient$Spec#uri(Ljava/lang/String;)Lorg/web/RestClient$Spec;", 5),
+        call("org.web.RestClient$Spec#retrieve()Lorg/web/RestClient$Response;", 5),
+        call("java.util.List#of()Ljava/util/List;", 5),
+        call("org.web.RestClient#post()Lorg/web/RestClient$Spec;", 6)
+      ])
+
+    link = Link.new("requests", m.id, op.id, %{"lines" => [5, 6]})
+    placement = Requests.place(m, Requests.index([op, m, pkg], [link]))
+
+    assert placed(placement) == %{2 => [op.id], 6 => [op.id]}
+    assert placement.joined == %{3 => 2, 4 => 2}
+    assert placement.unplaced == []
+  end
+
+  test "two contracts on one line go to the same call; without evidence a link stays unplaced" do
+    a = operation("http", "payments", "POST /charges")
+    b = operation("http", "audit", "POST /events")
+    c = operation("http", "feign", "GET /stock")
+
+    m =
+      method("app.Pay#pay()V", [call("org.web.RestTemplate#postForObject()Ljava/lang/Object;", 9)])
+
+    links = [
+      Link.new("requests", m.id, a.id, %{"lines" => [9]}),
+      Link.new("requests", m.id, b.id, %{"lines" => [9]}),
+      Link.new("requests", m.id, c.id)
+    ]
+
+    placement = Requests.place(m, Requests.index([a, b, c, m], links))
+    assert placed(placement) == %{0 => Enum.sort([a.id, b.id])}
+    assert Enum.map(placement.unplaced, & &1.to) == [c.id]
+  end
+
+  test "handlers are the code offering the contract, those of other namespaces only possible" do
+    client = operation("grpc", "shop", @quote)
+    joined = operation("grpc", "legacy", @quote)
+    handler = element("method", "srv.PricingEndpoint#getQuote()V", name: "getQuote")
+    other = element("method", "old.Pricing#getQuote()V", name: "getQuote")
+    m = method("app.Checkout#run()V", [])
+    request = Link.new("requests", m.id, client.id)
+
+    links = [
+      request,
+      Link.new("exposes", handler.id, client.id),
+      Link.new("exposes", other.id, joined.id),
+      Link.new("matches", client.id, joined.id)
+    ]
+
+    index = Requests.index([client, joined, handler, other, m], links)
+    assert Requests.handlers([request], index) == [{handler, false}, {other, true}]
+    assert Requests.handlers([request], Requests.index([client, m], [request])) == []
+  end
+
+  property "the placement does not depend on the order of elements and links" do
+    a = operation("http", "payments", "POST /charges")
+    b = operation("grpc", "shop", @quote)
+
+    m =
+      method(
+        "app.Pay#pay()V",
+        [
+          call(@stub <> "#getQuote()V", 3),
+          call("org.web.RestTemplate#postForObject()Ljava/lang/Object;", 4)
+        ],
+        %{"grpc" => %{"requests" => [%{"address" => @quote, "stub" => @stub}]}}
+      )
+
+    elements = [a, b, m]
+
+    links = [
+      Link.new("requests", m.id, a.id, %{"lines" => [4]}),
+      Link.new("requests", m.id, b.id)
+    ]
+
+    expected = Requests.place(m, Requests.index(elements, links))
+
+    check all(seed <- StreamData.positive_integer()) do
+      :rand.seed(:exsss, {seed, seed, seed})
+      index = Requests.index(Enum.shuffle(elements), Enum.shuffle(links))
+      assert Requests.place(m, index) == expected
+    end
+  end
+end

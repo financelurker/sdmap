@@ -1287,7 +1287,10 @@ defmodule SdmSpring.Analyzer do
               u.use.link,
               u.use.method.id,
               elements[key].id,
-              use_attributes(Enum.all?(same, & &1.use.heuristic), [])
+              use_attributes(
+                Enum.all?(same, & &1.use.heuristic),
+                Enum.flat_map(same, &Map.get(&1.use, :lines, []))
+              )
             )
 
     new =

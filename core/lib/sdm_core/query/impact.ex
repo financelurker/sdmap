@@ -12,7 +12,7 @@ defmodule SdmCore.Query.Impact do
   methods themselves or in the code they call, directly or by dispatch.
   From a request, a message or written data that code of the map
   receives, the search goes on to the methods that receive it
-  (`receivers`), as a chain does (`SdmCore.Query.Reach`). Stored data
+  (`receivers`), as a chain does (`SdmReach`). Stored data
   that no trigger watches and configuration end it. Each effect comes
   once, with the methods that make it, without the decisions on the way.
 

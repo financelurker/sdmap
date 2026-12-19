@@ -25,7 +25,9 @@ defmodule SdmGrpcSpring.Analyzer do
       call whose client the bytecode does not tell (several clients of
       the stub's type in one class) gets a link for each, with
       `heuristic: true`. A `requests` link names the channels of its
-      clients (`clients`), so that what intercepts them runs there.
+      clients (`clients`), so that what intercepts them runs there, and
+      the source lines of its stub calls (`lines`) that `grpc_java`
+      recorded.
 
   For each class with exposing methods, it adds a gRPC service
   `component` that represents the class's bean (the `spring` analyzer's,
@@ -252,6 +254,8 @@ defmodule SdmGrpcSpring.Analyzer do
           uniq: true,
           do: SdmSpec.Id.element_id("component", artifact.source, channel_key(name))
 
+    lines = same |> Enum.flat_map(&Map.get(&1.use, :lines, [])) |> Enum.sort() |> Enum.dedup()
+
     %{}
     |> then(
       &if Enum.all?(same, fn u -> u.use.heuristic end),
@@ -259,6 +263,7 @@ defmodule SdmGrpcSpring.Analyzer do
         else: &1
     )
     |> then(&if clients == [], do: &1, else: Map.put(&1, "clients", Enum.sort(clients)))
+    |> then(&if lines == [], do: &1, else: Map.put(&1, "lines", lines))
   end
 
   defp channel_key(name), do: SdmSdk.Grpc.channel_key("grpc_spring", name)
