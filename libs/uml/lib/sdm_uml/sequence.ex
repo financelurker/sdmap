@@ -670,9 +670,10 @@ defmodule SdmUml.Sequence do
           prepare(prepared, acc, count)
 
         # An abstract method that requests or publishes itself, such as
-        # of a declarative client.
+        # of a declarative client: its use is the call's, so it costs no
+        # level of depth.
         {[], _called} when is_map_key(crossings, to) ->
-          call(to, depth, path, by_id, graph, acc, count)
+          call(to, depth + 1, path, by_id, graph, acc, count)
 
         {methods, %SdmSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
           {node, count} = dispatched(methods, called, depth, path, by_id, graph, count + 1)
