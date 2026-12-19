@@ -249,6 +249,10 @@ defmodule SdmUml.SequenceTest do
     refute d.text =~ "no implementation in the map"
     assert d.text =~ "run#40;#41;\n"
     assert d.text =~ "GET /run"
+
+    # Its request is the call's own, so it costs no level of depth.
+    [shallow] = SdmUml.sequences(elements, links ++ [Link.new("requests", api.id, remote.id)], 1)
+    assert shallow.text =~ "GET /run"
   end
 
   test "a method inherited from a library type is no alternative, and without any a call" do

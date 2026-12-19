@@ -954,13 +954,14 @@ defmodule SdmCliTest do
            ]
 
     # The call of the interface is a plain message; the interceptors frame
-    # the request below it, not the call.
+    # the request below it, not the call. The interface's request is the
+    # call's own, so it shows at depth 1.
     diagram = [
       "diagram",
       "sequence",
       report,
       "--depth",
-      "2",
+      "1",
       "--view",
       "code",
       "--config",

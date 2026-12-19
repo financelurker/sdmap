@@ -184,6 +184,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sequence diagrams: the call of an abstract method that requests or
+  publishes itself, such as of an OpenFeign client, costs no level of
+  depth, so its request and the interceptors that frame it show at
+  `--depth 1`.
+
 - Component diagrams: a delegation that leaves the bottom of a part and
   the lines between that part and one below keep a track apart where only
   a place between whole track steps along a narrow part is clear; they
