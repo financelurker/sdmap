@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   linked with `intercepts` in the order registered. Each request names
   the client bean it is made on (`clients`), read from the field it is
   called on: by `@Qualifier`, by name, or as the only client of its type.
+- OpenFeign clients: a `client` in the setup of HTTP for each
+  `@FeignClient` interface (named by its service), whose requests name it
+  in `clients`. Its `RequestInterceptor` beans intercept it `before` each
+  request: component classes and `@Bean` methods outside any client's
+  `configuration` on every Feign client (`binding: global`), those of its
+  `configuration` classes only on it (`binding: registration`).
+- An interceptor registered as a lambda is resolved: its link starts at
+  the method that writes it.
   An interceptor whose class the code does not show, such as a lambda, is
   a warning (`interceptor_not_resolved`).
 - Generic DAOs and services resolve deeper (`SdmSpring.Daos`): a method

@@ -869,7 +869,7 @@ defmodule SdmCliTest do
                   __DIR__
                 )
 
-  test "query chain and sequence diagrams pass the interceptors of the HTTP client bean a call is made on",
+  test "query chain and sequence diagrams pass the interceptors of the HTTP client a call is made on",
        %{tmp_dir: dir} do
     File.cp!(@http_clients, Path.join(dir, "app.jar"))
 
@@ -916,6 +916,50 @@ defmodule SdmCliTest do
 
     assert text =~ "  Note over p1,p4: AuthInterceptor.intercept around\n  p1->>p3: intercept"
     assert text =~ "  Note over p1,p5: AuthInterceptor.intercept around\n  p1->>p3: intercept"
+
+    # A Feign client runs the global CorrelationInterceptor, then the
+    # lambda of its own configuration, before each request.
+    report = "org.sdm.clients.feign.StockReport#report()Ljava/lang/String;"
+    args = ["query", "chain", report, "--depth", "2", "--view", "code", "--config", config]
+    assert {0, out, _} = run(args)
+
+    steps =
+      for line <- String.split(out, "\n"),
+          [type, _, key | _] <- [line |> String.trim_leading() |> String.split("\t")],
+          type in ["intercepts", "requests"],
+          do: {type, key}
+
+    assert steps == [
+             {"intercepts",
+              "org.sdm.clients.feign.CorrelationInterceptor#apply(Lfeign/RequestTemplate;)V"},
+             {"intercepts",
+              "org.sdm.clients.feign.InventoryFeignConfig#inventoryKey()Lfeign/RequestInterceptor;"},
+             {"requests", "http inventory GET /stock"},
+             {"intercepts",
+              "org.sdm.clients.feign.CorrelationInterceptor#apply(Lfeign/RequestTemplate;)V"},
+             {"requests", "http pricing GET /prices"}
+           ]
+
+    # The call of the interface is a plain message; the interceptors frame
+    # the request below it, not the call.
+    diagram = [
+      "diagram",
+      "sequence",
+      report,
+      "--depth",
+      "2",
+      "--view",
+      "code",
+      "--config",
+      config
+    ]
+
+    assert {0, text, _} = run(diagram)
+    assert text =~ "  p1->>p2: stock#40;#41;: String\n  rect"
+    assert text =~ "  Note over p2,p5: CorrelationInterceptor.apply before\n"
+    assert text =~ "  Note over p2,p5: InventoryFeignConfig.inventoryKey before\n"
+    assert text =~ "  Note over p6,p7: CorrelationInterceptor.apply before\n"
+    refute text =~ "no implementation in the map"
   end
 
   # The snapshot id depends on the time of acquire.
