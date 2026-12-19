@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring Data REST (`SdmSpring.DataRest`): with Spring Data REST bundled
+  or `@RepositoryRestResource` on a class, each exported repository
+  serves HTTP operations under its path (`@RepositoryRestResource(path)`,
+  else the entity's name in the plural) below
+  `spring.data.rest.base-path`: `GET`/`POST` on its path and
+  `GET`/`PUT`/`PATCH`/`DELETE` on `{path}/{id}` for CRUD repositories,
+  exposed by the repository, and `GET {path}/search/{name}` for each query
+  method (`@RestResource(path)`), exposed by the method. `exported =
+  false` hides a repository or a method; the operations record where the
+  base path came from.
+
 - Kafka setup: a `template` in the setup of Kafka for each `@Bean`
   method that returns a `KafkaTemplate` (or Boot's `kafkaTemplate`, if it
   has interceptors), with its `ProducerInterceptor`s

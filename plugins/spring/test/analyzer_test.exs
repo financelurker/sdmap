@@ -88,6 +88,42 @@ defmodule SdmSpring.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  test "Spring Data REST exports public repositories under their paths and base path" do
+    input = shop_with_tables()
+    c = analyze(input)
+    keys = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+    rest = Enum.filter(c.elements, &(&1.type == "operation" and &1.name =~ " /api/rest/"))
+
+    exposed =
+      for l <- c.links,
+          l.type == "exposes",
+          op = Enum.find(rest, &(&1.id == l.to)),
+          op != nil,
+          String.starts_with?(op.name, "GET /api/rest/labels"),
+          do: {keys[l.from], op.name}
+
+    # The path and the searches of the annotations; `trending` is hidden.
+    assert Enum.sort(exposed) == [
+             {"org.sdm.shop.catalog.TagRepository", "GET /api/rest/labels"},
+             {"org.sdm.shop.catalog.TagRepository", "GET /api/rest/labels/{id}"},
+             {"org.sdm.shop.catalog.TagRepository#byName(Ljava/lang/String;)Ljava/util/List;",
+              "GET /api/rest/labels/search/byName"},
+             {"org.sdm.shop.catalog.TagRepository#byPrefix(Ljava/lang/String;)Ljava/util/List;",
+              "GET /api/rest/labels/search/prefixed"}
+           ]
+
+    names = Enum.map(rest, & &1.name)
+    # Plural of the entity's name; a repository with `exported = false` and
+    # bases with an open entity are not exported.
+    assert "POST /api/rest/purchaseOrders" in names
+    refute Enum.any?(names, &(&1 =~ ~r/reviews|catalog|named/i))
+
+    labels = Enum.find(rest, &(&1.name == "GET /api/rest/labels"))
+
+    from = Enum.map(labels.attributes["resolved_from"], & &1["key"])
+    assert "spring.data.rest.base-path" in from
+  end
+
   test "matches the golden file for the Spring gRPC app, after the grpc_java analyzer" do
     actual = canonical(analyze(grpc_app()))
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_golden, actual)

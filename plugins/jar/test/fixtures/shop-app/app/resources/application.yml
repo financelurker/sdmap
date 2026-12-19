@@ -13,6 +13,9 @@ spring:
     hibernate:
       naming:
         physical-strategy: org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy
+  data:
+    rest:
+      base-path: /rest
   kafka:
     bootstrap-servers: kafka-2:9092,kafka-1:9092
     template:

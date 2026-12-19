@@ -415,6 +415,13 @@ defmodule SdmSpring.Data do
       end
   end
 
+  @doc """
+  The Spring Data interface that a repository extends and its entity, as
+  `{interface, entity}`; either is nil if unknown.
+  """
+  @spec repository_type(Java.t(), Element.t()) :: {String.t() | nil, String.t() | nil}
+  def repository_type(java, class), do: repository_entity(java, class) || {nil, nil}
+
   defp no_repository_bean?(class), do: find(Java.annotations(class), @no_repository_bean) != nil
 
   defp raw_repository?(class) do
