@@ -25,6 +25,10 @@ defmodule SdmJpa.OrmMapping do
     * the file's `<schema>`, for the tables of its classes that name no
       schema, and `<persistence-unit-defaults><schema>`, the default
       schema of the unit;
+    * `<named-query>`, `<named-native-query>` and
+      `<named-stored-procedure-query>` outside the classes (`queries`, as
+      `@NamedQueries` and the like);
+    * `target-entity` of a relation, as `targetEntity`;
     * `<persistence-unit-metadata><xml-mapping-metadata-complete/>`.
 
   As in JPA, the XML wins over the annotations: an element of a class
@@ -100,12 +104,13 @@ defmodule SdmJpa.OrmMapping do
   @type t :: %{
           classes: %{String.t() => class_mapping()},
           complete: boolean(),
-          schema: String.t() | nil
+          schema: String.t() | nil,
+          queries: [map()]
         }
 
   @doc "Nothing: no mapping file."
   @spec empty() :: t()
-  def empty, do: %{classes: %{}, complete: false, schema: nil}
+  def empty, do: %{classes: %{}, complete: false, schema: nil, queries: []}
 
   @doc """
   Reads the mapping files (`%{entry: name in the archive, content:
@@ -131,7 +136,8 @@ defmodule SdmJpa.OrmMapping do
     do: %{
       classes: Map.merge(hbm.classes, orm.classes),
       complete: orm.complete,
-      schema: orm.schema
+      schema: orm.schema,
+      queries: orm.queries
     }
 
   @doc """
@@ -232,7 +238,8 @@ defmodule SdmJpa.OrmMapping do
     %{
       classes: Map.merge(found.classes, acc.classes),
       complete: acc.complete or found.complete,
-      schema: acc.schema || found.schema
+      schema: acc.schema || found.schema,
+      queries: acc.queries ++ found.queries
     }
   end
 
@@ -248,12 +255,13 @@ defmodule SdmJpa.OrmMapping do
           class = qualified(element.attrs["class"], package),
           class != nil,
           reduce: %{} do
-        acc -> Map.put_new(acc, class, class_mapping(element, entry, schema, access))
+        acc -> Map.put_new(acc, class, class_mapping(element, entry, {schema, package}, access))
       end
 
     %{
       classes: classes,
       complete: Enum.any?(meta, &(SdmXml.children(&1, "xml-mapping-metadata-complete") != [])),
+      queries: queries(root),
       schema:
         Enum.find_value(meta, fn m ->
           Enum.find_value(SdmXml.children(m, "persistence-unit-defaults"), fn d ->
@@ -263,7 +271,7 @@ defmodule SdmJpa.OrmMapping do
     }
   end
 
-  defp class_mapping(element, entry, schema, file_access) do
+  defp class_mapping(element, entry, {schema, package}, file_access) do
     kind = @kinds[element.name]
 
     annotations =
@@ -284,7 +292,7 @@ defmodule SdmJpa.OrmMapping do
           found = attribute(a, schema),
           found != nil,
           reduce: %{} do
-        acc -> Map.put_new(acc, name, found)
+        acc -> Map.put_new(acc, name, Enum.map(found, &qualify_target(&1, package)))
       end
 
     %{
@@ -424,7 +432,16 @@ defmodule SdmJpa.OrmMapping do
 
   defp attribute(_a, _schema), do: nil
 
-  defp relation(simple, a), do: ann(simple, %{"mappedBy" => text(a.attrs["mapped-by"])})
+  defp relation(simple, a) do
+    target = with t when is_binary(t) <- text(a.attrs["target-entity"]), do: %{"class" => t}
+    ann(simple, %{"mappedBy" => text(a.attrs["mapped-by"]), "targetEntity" => target})
+  end
+
+  # A `target-entity` without a package is in the file's `<package>`.
+  defp qualify_target(%{"values" => %{"targetEntity" => %{"class" => t}}} = a, package),
+    do: put_in(a, ["values", "targetEntity", "class"], qualified(t, package))
+
+  defp qualify_target(a, _package), do: a
 
   defp to_many(a, schema),
     do: join_table(a, schema) ++ join_columns(a) ++ list_columns(a)

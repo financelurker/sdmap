@@ -39,7 +39,8 @@ defmodule SdmJpa.Analyzer do
   strategy class that SDM does not know is reported
   (`unknown_naming_strategy`) and the next source is used. Columns are named the same way; a join column
   without a name is the field's name, `_`, and the referenced entity's id
-  column.
+  column. A relation's `targetEntity` names the entity it joins, else
+  the field's type does.
 
   Inheritance follows the super classes of the artifact that are entities
   or `@MappedSuperclass`: their fields are inherited, and
@@ -79,6 +80,8 @@ defmodule SdmJpa.Analyzer do
     * an enrichment of the class: layer `jpa` and attribute `jpa` with
       `entity` (its name), `table`, and `named_queries` (`@NamedQuery`,
       `@NamedNativeQuery`, `@NamedStoredProcedureQuery`)
+    * an enrichment of the artifact: attribute `jpa` with the
+      `named_queries` of the XML mapping files outside the entities
 
   Lifecycle callbacks, entity listeners, Spring Data auditing and Envers
   `@Audited` are linked as cross-cutting behaviour (`SdmJpa.Callbacks`),
@@ -236,7 +239,9 @@ defmodule SdmJpa.Analyzer do
         }
 
       entities ->
-        found = analyze_entities(artifact, input, classes, entities, {archive, files, mapping})
+        found =
+          analyze_entities(artifact, input, classes, entities, {archive, files, mapping, methods})
+
         %{found | diagnostics: found.diagnostics ++ unknown}
     end
   end
@@ -254,7 +259,7 @@ defmodule SdmJpa.Analyzer do
     |> Enum.group_by(& &1.parent)
   end
 
-  defp analyze_entities(artifact, input, classes, entities, {archive, files, mapping}) do
+  defp analyze_entities(artifact, input, classes, entities, {archive, files, mapping, methods}) do
     config = config(archive)
     {orm, orm_diagnostics} = OrmXml.read(files, location(artifact))
     homes = SdmSql.homes(artifact, input.elements)
@@ -288,7 +293,8 @@ defmodule SdmJpa.Analyzer do
       |> merge_mappings()
 
     lineages = for {_key, e} <- Enum.sort(entities), not abstract?(e), do: {e, lineage(e, ctx)}
-    callbacks = Callbacks.analyze(artifact, lineages, classes, input.elements, orm)
+    elements = with_methods(input.elements, methods)
+    callbacks = Callbacks.analyze(artifact, lineages, classes, elements, orm)
     audit = audit_tables(artifact, by_class, callbacks.links, config)
 
     %{
@@ -316,7 +322,7 @@ defmodule SdmJpa.Analyzer do
                 })
             }
           )
-        end,
+        end ++ unit_queries(artifact, mapping),
       diagnostics: diagnostics ++ orm_diagnostics ++ callbacks.diagnostics
     }
   end
@@ -789,7 +795,7 @@ defmodule SdmJpa.Analyzer do
 
     if annotation(annotations, "ElementCollection"),
       do: [element_collection(f, class, owner, element, ctx)],
-      else: to_many_mapping(f, class, owner, primary[element], ctx)
+      else: to_many_mapping(f, class, owner, primary[target_type(f, element)], ctx)
   end
 
   defp to_many_mapping(_f, _class, _owner, nil = _target, _ctx), do: []
@@ -1003,6 +1009,22 @@ defmodule SdmJpa.Analyzer do
     |> Enum.sort_by(&{&1["name"], &1["query"] || "", &1["procedure"] || ""})
   end
 
+  # The elements with the methods as the XML leaves them: without their
+  # annotations where it says they do not count.
+  defp with_methods(elements, methods) do
+    by_id = for {_id, ms} <- methods, m <- ms, into: %{}, do: {m.id, m}
+    Enum.map(elements, &Map.get(by_id, &1.id, &1))
+  end
+
+  # The named queries of the XML mapping files outside the classes, on
+  # the artifact.
+  defp unit_queries(artifact, mapping) do
+    case named_queries(%{attributes: %{"annotations" => mapping.queries}}) do
+      [] -> []
+      list -> [Enrichment.new(artifact.id, attributes: %{"jpa" => %{"named_queries" => list}})]
+    end
+  end
+
   defp named_query(a, :jpql),
     do: with(q when is_binary(q) <- value(a, "query"), do: %{"query" => q})
 
@@ -1069,7 +1091,7 @@ defmodule SdmJpa.Analyzer do
       type: f["type"],
       declared_in: owner,
       id: annotation(f["annotations"], "Id") != nil,
-      target: if(to_one?, do: ctx.entities[f["type"]])
+      target: if(to_one?, do: ctx.entities[target_type(f)])
     }
   end
 
@@ -1136,6 +1158,17 @@ defmodule SdmJpa.Analyzer do
         &annotation(f["annotations"], &1)
       )
 
+  # The entity a relation names (`targetEntity`), else the field's type
+  # (`default`).
+  defp target_type(f, default \\ nil) do
+    Enum.find_value(@to_one ++ ["OneToMany", "ManyToMany"], default || f["type"], fn r ->
+      case raw(annotation(f["annotations"], r), "targetEntity") do
+        %{"class" => key} when is_binary(key) -> key
+        _ -> nil
+      end
+    end)
+  end
+
   defp to_one?(f), do: Enum.any?(@to_one, &annotation(f["annotations"], &1))
 
   defp column_name(f, strategy),
@@ -1150,7 +1183,7 @@ defmodule SdmJpa.Analyzer do
 
       nil ->
         id =
-          case ctx.entities[f["type"]] do
+          case ctx.entities[target_type(f)] do
             nil -> "id"
             target -> id_column(target, ctx)
           end

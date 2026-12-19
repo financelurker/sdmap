@@ -1329,6 +1329,32 @@ defmodule SdmSpring.AnalyzerTest do
       refute Map.has_key?(components, "NamedRepository")
     end
 
+    test "a named query of the XML mapping files outside the entities is on the artifact" do
+      input = shop_with_tables()
+
+      # Tag.byName moves from the entity to the artifact.
+      tag = Enum.find(input.elements, &(&1.key == "org.sdm.shop.catalog.Tag"))
+
+      {[query], rest} =
+        Enum.split_with(tag.attributes["jpa"]["named_queries"], &(&1["name"] == "Tag.byName"))
+
+      elements =
+        Enum.map(input.elements, fn
+          %{key: "org.sdm.shop.catalog.Tag"} = e ->
+            put_in(e.attributes["jpa"]["named_queries"], rest)
+
+          %{type: "artifact", source: "app"} = e ->
+            put_in(e.attributes["jpa"], %{"named_queries" => [query]})
+
+          e ->
+            e
+        end)
+
+      input = %{input | elements: elements}
+      reads = data_links(analyze(input), input, "reads")
+      assert {"CatalogDao#named()Ljava/util/List;", "tag", %{"heuristic" => true}} in reads
+    end
+
     test "EntityManager, Session and HibernateTemplate read and write the tables they name" do
       input = shop_with_tables()
       c = analyze(input)

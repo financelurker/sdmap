@@ -230,6 +230,30 @@ defmodule SdmJpa.OrmMappingTest do
     assert field_annotations(book, "isbn") == [{"Column", %{"name" => "isbn"}}]
   end
 
+  test "reads target-entity in the file's package and the named queries outside the classes" do
+    xml =
+      mappings("""
+      <named-query name="All"><query>select b from Book b</query></named-query>
+      <entity class="Book">
+        <attributes><many-to-one name="owner" target-entity="Person"/></attributes>
+      </entity>
+      """)
+
+    book = overlay([class("p.Book", [], [field("owner")])], xml)["p.Book"]
+
+    assert field_annotations(book, "owner") == [
+             {"ManyToOne", %{"targetEntity" => %{"class" => "p.Person"}}}
+           ]
+
+    assert OrmMapping.read([file(xml)]).queries == [
+             ann("NamedQueries", %{
+               "value" => [
+                 ann("NamedQuery", %{"name" => "All", "query" => "select b from Book b"})
+               ]
+             })
+           ]
+  end
+
   test "with metadata-complete, the annotations of a class, its fields and getters do not count" do
     xml =
       mappings("""
