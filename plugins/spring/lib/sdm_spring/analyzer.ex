@@ -397,7 +397,7 @@ defmodule SdmSpring.Analyzer do
       HttpClientSetup.clients(java, classes, &class_bytes(archive, &1))
 
     {feign_clients, unresolved_feign} =
-      HttpClientSetup.feign_clients(java, classes, &class_bytes(archive, &1))
+      HttpClientSetup.feign_clients(java, classes, &class_bytes(archive, &1), values)
 
     http_clients = bean_clients ++ feign_clients
 

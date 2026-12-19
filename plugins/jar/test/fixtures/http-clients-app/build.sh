@@ -5,7 +5,8 @@
 # Builds http-clients-app.jar, a small JAR in the Spring Boot layout whose
 # beans build Spring HTTP clients (RestTemplate, RestClient, WebClient) with
 # interceptors and filters, and call them, and OpenFeign clients with
-# request interceptors (global and per configuration). The Spring and
+# request interceptors (global, per configuration and in
+# application.properties). The Spring and
 # Feign types in stubs/ are placeholders with the real names; they are
 # compiled but not packaged.
 #
@@ -45,6 +46,7 @@ APP="$WORK/app"
 mkdir -p "$APP/BOOT-INF/classes" "$APP/BOOT-INF/lib" "$APP/META-INF"
 # shellcheck disable=SC2046
 $JAVAC -cp "$WORK/stubs" -d "$APP/BOOT-INF/classes" $(sources app/src)
+cp -R app/resources/. "$APP/BOOT-INF/classes/"
 cat > "$WORK/app.mf" <<MF
 Manifest-Version: 1.0
 Created-By: SDM test fixture

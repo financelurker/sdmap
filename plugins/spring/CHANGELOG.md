@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request: component classes and `@Bean` methods outside any client's
   `configuration` on every Feign client (`binding: global`), those of its
   `configuration` classes only on it (`binding: registration`).
+- Feign request interceptors from configuration properties
+  (`spring.cloud.openfeign.client.config.<name>.request-interceptors`,
+  as a comma-separated list or indexed): those of `default` on every
+  Feign client (`binding: global`), those of a client's name on it
+  (`binding: registration`), after its beans, as Feign adds them.
 - An interceptor registered as a lambda is resolved: its link starts at
   the method that writes it.
   An interceptor whose class the code does not show, such as a lambda, is
