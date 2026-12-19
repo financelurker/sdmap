@@ -17,7 +17,10 @@
 #                       of three channels, unnamed) and StockService (a
 #                       target from an environment variable); and
 #                       AuditClient and StockCheck, which build their
-#                       stubs on channels of GrpcChannels, plain code
+#                       stubs on channels of GrpcChannels, plain code;
+#                       IndirectService, whose requests are made in a
+#                       method reference and in lambdas (Optional.map,
+#                       CompletableFuture.supplyAsync, a retry helper)
 #
 # The gRPC code in api/ comes from protoc 37.0 (protobuf 4.37.0) with
 # protoc-gen-grpc-java 1.86.0; the message classes stand in for protoc's

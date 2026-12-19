@@ -129,11 +129,7 @@ defmodule SdmCliClientsTest do
   # request nodes of each, as `{line, label, target}` (those labelled
   # "contract → handler").
   defp activities(dir) do
-    keys =
-      for {"elements", elements} <- parts(dir, "d"),
-          {n, %{"key" => key}} <- elements,
-          into: %{},
-          do: {n, key}
+    keys = element_keys(dir)
 
     for {n, %{"nodes" => nodes}} <- parts(dir, "{f,c}"),
         key = keys[n],
@@ -147,6 +143,14 @@ defmodule SdmCliClientsTest do
 
         Map.update(acc, key, found, &(&1 ++ found))
     end
+  end
+
+  # The keys of the web map's elements, by their numbers.
+  defp element_keys(dir) do
+    for {"elements", elements} <- parts(dir, "d"),
+        {n, %{"key" => key}} <- elements,
+        into: %{},
+        do: {n, key}
   end
 
   # The data of the web map's script files in `uml/<folder>/`.
@@ -229,6 +233,47 @@ defmodule SdmCliClientsTest do
     assert {0, out, _} = run(["diagram", "sequence", @checkout, "--config", config])
     assert out =~ "->>p2: shop.v1.Pricing/GetQuote"
     refute out =~ ~r/Note over p1: .*(getQuote|reserve)/
+  end
+
+  test "a request made in a lambda names the lambda's node and shows in the web sequence", %{
+    tmp_dir: dir
+  } do
+    build(dir, "shop")
+    indirect = "org.sdm.shop.client.IndirectService#"
+    keys = element_keys(dir)
+
+    lambdas =
+      for {n, %{"nodes" => nodes}} <- parts(dir, "{f,c}"),
+          key = keys[n],
+          is_binary(key) and String.starts_with?(key, indirect),
+          ["lambda", line, label | _] <- nodes,
+          into: %{},
+          do: {key |> String.trim_leading(indirect) |> String.split("(") |> hd(), {line, label}}
+
+    # Handed to a library call (Optional.map, CompletableFuture.supplyAsync)
+    # or to a method of the class: the lambda is a node of its own, named
+    # after its request.
+    assert lambdas == %{
+             "byLambda" => {30, "Pricing/GetQuote → PricingEndpoint.getQuote(…)"},
+             "async" => {34, "Warehouse/Reserve → WarehouseEndpoint.reserve(…)"},
+             "withRetry" => {38, "Warehouse/Reserve → WarehouseEndpoint.reserve(…)"}
+           }
+
+    calls =
+      for {"elements", elements} <- parts(dir, "d"),
+          {_n, %{"key" => "org.sdm.shop.client.IndirectService#" <> rest, "calls" => calls}} <-
+            elements,
+          into: %{},
+          do: {rest |> String.split("(") |> hd(), for(["request", label | _] <- calls, do: label)}
+
+    # The web sequence calls the handler from inside the lambda, as it does
+    # for a method reference.
+    assert %{
+             "byReference" => ["grpc Pricing/GetQuote (Basket)"],
+             "byLambda" => ["grpc Pricing/GetQuote (Basket)"],
+             "async" => ["grpc Warehouse/Reserve (Basket)"],
+             "withRetry" => ["grpc Warehouse/Reserve (Basket)"]
+           } = calls
   end
 
   test "a stub call whose channel no analyzer resolves may still reach its handler", %{

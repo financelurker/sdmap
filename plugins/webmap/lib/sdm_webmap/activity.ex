@@ -919,7 +919,7 @@ defmodule SdmWebmap.Activity do
     nodes =
       classified
       |> pipelines(raw_nodes, flow, env, own)
-      |> callbacks(flow)
+      |> callbacks(flow, env)
 
     edges =
       for %{"from" => f, "to" => t} = e <- flow["edges"],
@@ -1182,6 +1182,28 @@ defmodule SdmWebmap.Activity do
   end
 
   defp lambda_body(_body, _env, _own), do: nil
+
+  # The request a lambda's body makes, as "contract → handler", or nil.
+  defp lambda_request(helper, env) do
+    body =
+      case helper do
+        %SdmSdk.Element{} = b -> b
+        {:class, _file, b} -> b
+        _ -> nil
+      end
+
+    with %SdmSdk.Element{} <- body,
+         %{} = requests <- Map.get(env, :requests),
+         [{_i, links} | _] <-
+           body |> SdmUml.Requests.place(requests) |> Map.get(:calls) |> Enum.sort() do
+      case request(nil, links, env) do
+        {:request, _, label, _, _} -> label
+        {:dispatch, _, label, _} -> label
+      end
+    else
+      _ -> nil
+    end
+  end
 
   defp synthetic?(%SdmSdk.Element{attributes: attributes}),
     do: "synthetic" in Map.get(attributes, "access", [])
@@ -1506,14 +1528,17 @@ defmodule SdmWebmap.Activity do
   # A lambda that is handed straight to a call the map does not show
   # (`tx.execute(λ)`, `executor.submit(λ)`) becomes a chip on that call:
   # the call's internal step opens the lambda's body, and the lambda node
-  # becomes a return, which `detach/1` takes out of the flow.
-  defp callbacks(nodes, flow) do
+  # becomes a return, which `detach/1` takes out of the flow. A lambda
+  # whose body makes a request stays a node, named after the request.
+  defp callbacks(nodes, flow, env) do
     edges = Map.get(flow, "edges", [])
     succ = Enum.group_by(edges, & &1["from"], & &1["to"])
     pred = Enum.group_by(edges, & &1["to"], & &1["from"])
 
     nodes
-    |> Enum.filter(fn {_i, n} -> elem(n, 0) == :lambda end)
+    |> Enum.filter(fn {_i, n} ->
+      elem(n, 0) == :lambda and lambda_request(elem(n, 2), env) == nil
+    end)
     |> Enum.sort()
     |> Enum.reduce(nodes, fn {i, lambda}, nodes ->
       with [j] <- Enum.uniq(Map.get(succ, i, [])),
@@ -2152,7 +2177,7 @@ defmodule SdmWebmap.Activity do
     do: [
       "lambda",
       line,
-      nil,
+      lambda_request(helper, env),
       nil,
       ins,
       outs,
