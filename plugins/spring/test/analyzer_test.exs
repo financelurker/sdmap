@@ -166,6 +166,27 @@ defmodule SdmSpring.AnalyzerTest do
   # factory auditFactory (AuditRecordInterceptor). Boot's
   # kafkaListenerContainerFactory applies the GlobalRecordInterceptor
   # bean.
+  # ShipmentService sends to the queue shipments through the default
+  # exchange: by its routing key alone (heuristic, as the template's
+  # exchange may be configured) and with the exchange "" (exact). Its send
+  # to the exchange events reaches queues only through bindings: no link.
+  test "RabbitMQ sends through the default exchange publish to the queue their routing key names" do
+    input = messaging_app()
+    c = analyze(input)
+    n = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+
+    sends =
+      for l <- c.links,
+          l.type == "publishes",
+          String.starts_with?(n[l.from], "org.sdm.messaging.ShipmentService#"),
+          do: {n[l.from] |> String.split("#") |> List.last(), n[l.to], l.attributes["heuristic"]}
+
+    assert Enum.sort(sends) == [
+             {"ship(Ljava/lang/String;)V", "amqp - shipments", true},
+             {"shipNamed(Ljava/lang/String;)V", "amqp - shipments", nil}
+           ]
+  end
+
   test "Kafka sends name their template; templates and Kafka and RabbitMQ listener factories run their interceptors" do
     input = messaging_app()
     c = analyze(input)
@@ -180,7 +201,9 @@ defmodule SdmSpring.AnalyzerTest do
 
     assert Enum.sort(publishes) == [
              {"audit", "kafka kafka audit", ["spring kafka template auditTemplate"]},
-             {"isolated", "kafka kafka isolated", ["spring kafka template isolatedTemplate"]}
+             {"isolated", "kafka kafka isolated", ["spring kafka template isolatedTemplate"]},
+             {"ship", "amqp - shipments", []},
+             {"shipNamed", "amqp - shipments", []}
            ]
 
     intercepts =

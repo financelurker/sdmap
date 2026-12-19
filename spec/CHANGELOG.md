@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lines` of `requests` links to gRPC operations: the `grpc_java`,
   `grpc_spring` and `spring` analyzers set it at the calls of stub
   methods, so that outputs place a gRPC call among its method's steps.
+- [`amqp`](docs/technologies/amqp.md): how a send reaches its queue
+  (the routing key through the default exchange).
 - [`amqp`](docs/technologies/amqp.md): the setup of AMQP (`setup amqp`)
   with the kinds `listener_factory` and `interceptor`; consumer
   interceptors intercept the listener methods of the factory that
