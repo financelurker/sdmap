@@ -108,6 +108,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An activity shows the same gRPC method in several namespaces as one
+  effect, not once per namespace.
+- Generated gRPC code (a setup component of kind `descriptors`) is no bean:
+  a call of it, such as `PricingGrpc.newBlockingStub(channel)`, stays an
+  internal step of the activity and no lifeline of the sequence.
+- The search no longer lists the nested classes and members of generated
+  code (`uml/search.js` has them as `unlisted`); the generated classes
+  themselves are still found and lead to their setup box.
+- The links of an element in the panel go to the gRPC method that the map
+  shows for the same method in several namespaces, once, instead of
+  leaving out a link to a namespace that the map does not show.
+
 - A click on a line between a behaviour and a contract selects the
   contract, and on the port or bus of a behaviour the behaviour, instead
   of the bean around them; a click on a line from a part's port to a

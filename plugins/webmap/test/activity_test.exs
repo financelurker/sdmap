@@ -690,6 +690,34 @@ defmodule SdmWebmap.ActivityTest do
            ] = all["5"]["nodes"]
   end
 
+  test "the same gRPC method in several namespaces is one effect" do
+    e = env()
+    svc = e.by_key["com.x.Svc"]
+
+    ops =
+      for namespace <- ["shop", "shop-eu"] do
+        Element.new("operation", "s", "grpc #{namespace} g.Pricing/GetQuote",
+          name: "g.Pricing/GetQuote",
+          attributes: %{"contract" => %{"technology" => "grpc", "namespace" => namespace}}
+        )
+      end
+
+    remote =
+      Element.new("method", "s", "com.x.Svc#remote()V",
+        name: "remote()",
+        parent: svc.id,
+        attributes: %{"control_flow" => straight([])}
+      )
+
+    by_id = Map.merge(e.by_id, Map.new([remote | ops], &{&1.id, &1}))
+    links = for op <- ops, do: SdmSdk.Link.new("requests", remote.id, op.id)
+    first = ops |> Enum.map(& &1.id) |> Enum.min()
+
+    effects = Activity.effects(links, by_id, %{})
+    assert {{"g.Pricing/GetQuote", "grpc", "call", "out", nil, ^first}} = effects.all
+    assert effects.by_method == %{remote.id => {0b1, 0b1}}
+  end
+
   test "a call of a method that leaves the application by a contract names it and opens nothing" do
     e = env()
     svc = e.by_key["com.x.Svc"]

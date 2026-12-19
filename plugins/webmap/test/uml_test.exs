@@ -510,6 +510,96 @@ defmodule SdmWebmap.UmlTest do
     assert %{^key => %{"title" => "y", "boxes" => [_, _ | _]}} = structures
   end
 
+  test "generated code is no bean, and the search leaves its parts out" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    [a, b] = for k <- ["com.x.A", "com.x.B"], do: Enum.find(base.elements, &(&1.key == k))
+
+    stub =
+      Element.new("class", "s", "com.x.B$Stub",
+        name: "B.Stub",
+        parent: b.id,
+        layers: ["java"],
+        attributes: %{"kind" => "class"}
+      )
+
+    make =
+      Element.new("method", "s", "com.x.B#make()V",
+        name: "make()",
+        parent: b.id,
+        layers: ["java"],
+        attributes: %{"access" => ["public", "static"]}
+      )
+
+    serve =
+      Element.new("method", "s", "com.x.A#serve()V",
+        name: "serve()",
+        parent: a.id,
+        layers: ["java"],
+        attributes: %{
+          "access" => ["public"],
+          "control_flow" => %{
+            "nodes" => [
+              %{"kind" => "initial"},
+              %{"kind" => "call", "method" => "com.x.B#make()V", "line" => 3},
+              %{"kind" => "final"}
+            ],
+            "edges" => [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 2}],
+            "regions" => [],
+            "truncated" => false
+          }
+        }
+      )
+
+    bean =
+      Element.new("component", "s", "com.x.A",
+        name: "A",
+        parent: artifact.id,
+        layers: ["spring"],
+        attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
+      )
+
+    generated =
+      Element.new("component", "s", "x descriptors",
+        name: "gRPC generated code",
+        parent: artifact.id,
+        layers: ["setup"],
+        attributes: %{"setup" => %{"kind" => "descriptors"}}
+      )
+
+    links = [
+      Link.new("represents", bean.id, a.id),
+      Link.new("represents", generated.id, b.id),
+      Link.new("calls", serve.id, make.id, %{"order" => 0})
+    ]
+
+    layers = ["java", "libraries", "spring", "setup"]
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([stub, make, serve, bean, generated | base.elements], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1),
+          views: [%{name: "all", layers: layers, abstractions: ["spring", "setup"]}]
+      })
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn key -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == key)) end
+
+    # The parts of the generated class are not listed, the class is.
+    assert Enum.sort(search["unlisted"]) ==
+             Enum.sort([number.("com.x.B$Stub"), number.("com.x.B#make()V")])
+
+    refute number.("com.x.B") in search["unlisted"]
+
+    # The call of the generated code is no call of a bean: its step does
+    # not name the setup box.
+    [flows] = for {"uml/f/" <> _, content} <- files, {"flows", [_, f]} = call(content), do: f
+    labels = for {_, flow} <- flows, node <- flow["nodes"], label = Enum.at(node, 2), do: label
+    assert "make()" in labels
+    refute Enum.any?(labels, &String.contains?(&1, "gRPC generated code"))
+  end
+
   test "writes the behaviours and state of beans, with what their flows need" do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))
@@ -887,6 +977,83 @@ defmodule SdmWebmap.UmlTest do
     assert length(ports) == 8
     assert Enum.all?(ports, &match?(["in", _, _, 1], &1))
     assert ports |> Enum.map(&Enum.at(&1, 2)) |> Enum.uniq() |> length() == 1
+  end
+
+  test "a link to a gRPC method in several namespaces goes to the one shown" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+    old_run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
+
+    run = %{
+      old_run
+      | attributes: %{
+          "access" => ["public"],
+          "control_flow" => %{
+            "nodes" => [%{"kind" => "initial"}, %{"kind" => "final"}],
+            "edges" => [%{"from" => 0, "to" => 1}],
+            "regions" => [],
+            "truncated" => false
+          }
+        }
+    }
+
+    bean =
+      Element.new("component", "s", "com.x.A",
+        name: "A",
+        parent: artifact.id,
+        layers: ["spring"],
+        attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
+      )
+
+    ops =
+      for namespace <- ["shop", "shop-eu"] do
+        Element.new("operation", "s", "grpc #{namespace} g.Pricing/GetQuote",
+          name: "g.Pricing/GetQuote",
+          parent: artifact.id,
+          layers: ["spring"],
+          attributes: %{"contract" => %{"technology" => "grpc", "namespace" => namespace}}
+        )
+      end
+
+    # The map shows the operation of the first id; run() requests the other.
+    [shown, other] = Enum.sort_by(ops, & &1.id)
+
+    links = [
+      Link.new("represents", bean.id, a.id),
+      Link.new("requests", run.id, other.id, %{"heuristic" => true})
+    ]
+
+    files =
+      files(%{
+        base
+        | elements:
+            Enum.sort_by(ops ++ [bean, run | List.delete(base.elements, old_run)], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1),
+          views: [
+            %{name: "all", layers: ["java", "libraries", "spring"], abstractions: ["spring"]}
+          ]
+      })
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn key -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == key)) end
+
+    elements =
+      for {"uml/" <> _, content} <- files,
+          {_, args} = call(content),
+          arg <- args,
+          is_map(arg),
+          {n, e} <- Map.get(arg, "elements", %{}),
+          into: %{},
+          do: {String.to_integer(n), e}
+
+    assert number.(other.key) == nil
+    links = elements[number.("com.x.A#run()V")]["links"]
+    assert ["out", number.(shown.key), "requests", 1] in links
+
+    assert ["in", number.("com.x.A#run()V"), "requests", 1] in elements[number.(shown.key)][
+             "links"
+           ]
   end
 
   test "numbers elements by their place in the search index" do
