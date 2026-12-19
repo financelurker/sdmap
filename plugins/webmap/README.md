@@ -229,9 +229,12 @@ its tables with their columns, types and primary keys.
   kind: a table a standing cylinder, other datasets a stack of records, a
   topic, queue or channel a lying cylinder, an HTTP operation a box with
   a port, a file a sheet, a folder (with the patterns of its files) a
-  folder. A gRPC call also shows the messages it carries
-  as envelopes: the request it sends right of it, the response it takes
-  left of it. A method that serves a gRPC method has them on the frame of
+  folder. The action of a gRPC call shows, in place of its contract, the
+  messages it carries as envelopes: the request it sends left of it,
+  going in, the response it takes right of it, coming out. Nowhere else
+  does an activity show gRPC messages: a call of code that makes a gRPC
+  call further in, a lambda or internal step around one and the frame
+  show the contract alone. A method that serves a gRPC method has them on the frame of
   its activity the other way round: the request coming in on the left,
   the response going out on the right. A method started by files
   arriving in a folder (a file trigger) has that folder with the
