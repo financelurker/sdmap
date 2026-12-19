@@ -4,8 +4,10 @@
 #
 # Builds http-clients-app.jar, a small JAR in the Spring Boot layout whose
 # beans build Spring HTTP clients (RestTemplate, RestClient, WebClient) with
-# interceptors and filters, and call them. The Spring types in stubs/ are
-# placeholders with the real names; they are compiled but not packaged.
+# interceptors and filters, and call them, and OpenFeign clients with
+# request interceptors (global and per configuration). The Spring and
+# Feign types in stubs/ are placeholders with the real names; they are
+# compiled but not packaged.
 #
 #   ./build.sh          rebuild http-clients-app.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

@@ -108,7 +108,9 @@ defmodule SdmSpring.AnalyzerTest do
   # AuthInterceptor), catalogClient (AuthInterceptor and a lambda) and the
   # WebClient stockClient (LoggingFilter). PaymentService calls two of
   # them, by field name and by @Qualifier; CatalogService through a local
-  # variable.
+  # variable. The Feign clients InventoryApi and PricingApi both run the
+  # component CorrelationInterceptor (global); InventoryApi also the
+  # lambda of its configuration's @Bean inventoryKey.
   test "requests name the client bean they are made on, which its interceptors intercept" do
     input = http_clients_app()
     c = analyze(input)
@@ -123,9 +125,13 @@ defmodule SdmSpring.AnalyzerTest do
     assert Enum.sort(requests) == [
              {"CatalogService", "http catalog GET /products",
               ["spring http client catalogClient"]},
+             {"InventoryApi", "http inventory GET /stock",
+              ["spring http client org.sdm.clients.feign.InventoryApi"]},
              {"PaymentService", "http audit POST /events", ["spring http client auditClient"]},
              {"PaymentService", "http payments POST /charges",
               ["spring http client paymentClient"]},
+             {"PricingApi", "http pricing GET /prices",
+              ["spring http client org.sdm.clients.feign.PricingApi"]},
              {"StockService", "http stock GET /levels", ["spring http client stockClient"]}
            ]
 
@@ -133,20 +139,34 @@ defmodule SdmSpring.AnalyzerTest do
       for l <- c.links,
           l.type == "intercepts",
           String.starts_with?(n[l.to], "spring http client"),
-          do: {n[l.to], l.attributes["order"], short.(n[l.from])}
+          do:
+            {n[l.to], l.attributes["order"], n[l.from] |> String.split("#") |> List.last(),
+             l.attributes["phase"], l.attributes["binding"]}
+
+    intercept =
+      "intercept(Lorg/springframework/http/HttpRequest;[BLorg/springframework/http/client/ClientHttpRequestExecution;)Lorg/springframework/http/client/ClientHttpResponse;"
+
+    filter =
+      "filter(Lorg/springframework/web/reactive/function/client/ClientRequest;Lorg/springframework/web/reactive/function/client/ExchangeFunction;)Ljava/lang/Object;"
+
+    inventory = "spring http client org.sdm.clients.feign.InventoryApi"
+    pricing = "spring http client org.sdm.clients.feign.PricingApi"
 
     assert Enum.sort(intercepts) == [
-             {"spring http client auditClient", 0, "TracingInterceptor"},
-             {"spring http client auditClient", 1, "AuthInterceptor"},
-             {"spring http client catalogClient", 0, "AuthInterceptor"},
-             {"spring http client paymentClient", 0, "AuthInterceptor"},
-             {"spring http client stockClient", 0, "LoggingFilter"}
+             {"spring http client auditClient", 0, intercept, "around", "registration"},
+             {"spring http client auditClient", 1, intercept, "around", "registration"},
+             {"spring http client catalogClient", 0, intercept, "around", "registration"},
+             {"spring http client catalogClient", 1,
+              "catalogClient()Lorg/springframework/web/client/RestClient;", "around",
+              "registration"},
+             {inventory, 0, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
+             {inventory, 1, "inventoryKey()Lfeign/RequestInterceptor;", "before", "registration"},
+             {pricing, 0, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
+             {"spring http client paymentClient", 0, intercept, "around", "registration"},
+             {"spring http client stockClient", 0, filter, "around", "registration"}
            ]
 
-    assert [%{code: :interceptor_not_resolved, message: message}] =
-             Enum.filter(c.diagnostics, &(&1.code == :interceptor_not_resolved))
-
-    assert message =~ "HttpClientConfig#catalogClient"
+    assert Enum.filter(c.diagnostics, &(&1.code == :interceptor_not_resolved)) == []
 
     # The same, whatever the order of the elements.
     assert canonical(analyze(%{input | elements: Enum.reverse(input.elements)})) == canonical(c)

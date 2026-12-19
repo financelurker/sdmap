@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `query chain` and `diagram sequence` pass the interceptors of the
-  Spring HTTP client bean a request is made on, in the order registered.
+  Spring HTTP client bean a request is made on, in the order registered,
+  and of OpenFeign clients (their `RequestInterceptor` beans).
 - `diagram sequence` frames a request with the interceptors of the client
   it goes through, such as a gRPC channel's client interceptor, and those
   of its contract with `side: "out"`.

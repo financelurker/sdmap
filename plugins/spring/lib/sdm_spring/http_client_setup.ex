@@ -16,8 +16,18 @@ defmodule SdmSpring.HttpClientSetup do
   `RestClient.Builder.requestInterceptor` and `WebClient.Builder.filter`.
   The class of each is that of the object the code creates (`new
   AuthInterceptor()`), or the declared type of the bean method's
-  parameter or of the field it passes. An interceptor whose class cannot
-  be read so, such as a lambda, is reported (`unresolved`), not guessed.
+  parameter or of the field it passes; a lambda's code is the `@Bean`
+  method that writes it (the lambda's own method is synthetic). An
+  interceptor whose code cannot be read so is reported (`unresolved`),
+  not guessed.
+
+  A **Feign client** (`@FeignClient`, `feign_clients/3`) is a client too,
+  named by its interface. Its interceptors (`feign.RequestInterceptor`,
+  whose `apply` runs before each request) are the beans of that type:
+  a component class that implements it, and a `@Bean` method that
+  returns one, which applies to every Feign client unless its class is
+  named in some client's `configuration`, in which case it applies to
+  those clients only.
 
   A **request** is made on the client its receiver names: for a field
   (also read through a local variable), the bean that the field's
@@ -57,16 +67,39 @@ defmodule SdmSpring.HttpClientSetup do
     "org.springframework.web.reactive.function.client.ExchangeFilterFunction"
   ]
 
+  @feign_client "org.springframework.cloud.openfeign.FeignClient"
+  @request_interceptor "feign.RequestInterceptor"
+
   @typedoc """
-  A client bean: its name, the class it returns, the `@Bean` method, and
-  its interceptors in the order they run: each with its class and the
-  name of the method that intercepts (`intercept` or `filter`).
+  A client: its bean name (a Feign client's interface), its name (the
+  bean name, a Feign client's service), the class it returns, the
+  `@Bean` method (`nil` for a Feign client), and its interceptors in the
+  order they run.
   """
   @type client :: %{
           bean: String.t(),
+          name: String.t(),
           type: String.t(),
-          method: SdmSdk.Element.t(),
-          interceptors: [%{class: String.t(), runs: String.t()}]
+          method: SdmSdk.Element.t() | nil,
+          interceptors: [interceptor()]
+        }
+
+  @typedoc """
+  An interceptor: `id`, which names its setup component (its class, or
+  for a lambda the key of its body), its `name`, the key of the method
+  whose code runs (`code`: a lambda's `@Bean` method; `nil` to look it up as the method `runs` of
+  the class), what its component stands for (`represents`: a class or a
+  `@Bean` method, by key), its `phase`, and whether it applies to every
+  client of its kind (`global`).
+  """
+  @type interceptor :: %{
+          id: String.t(),
+          name: String.t(),
+          runs: String.t(),
+          code: String.t() | nil,
+          represents: String.t() | nil,
+          phase: String.t(),
+          global: boolean()
         }
 
   @typedoc "An interceptor whose class the code does not show: where it is registered."
@@ -112,30 +145,182 @@ defmodule SdmSpring.HttpClientSetup do
   defp client(method, parsed, class) do
     signature = Java.signature(method)
 
-    sites =
-      Enum.find_value(parsed.methods, [], fn m ->
-        if "#{m.name}#{m.descriptor}" == signature, do: m.addresses
+    code =
+      Enum.find(parsed.methods, %{addresses: [], lambdas: []}, fn m ->
+        "#{m.name}#{m.descriptor}" == signature
       end)
 
-    {interceptors, unresolved} =
+    sites = code.addresses
+    lambdas = for {target, {iface, _, _}} <- code.lambdas, iface in @interfaces, do: target
+
+    {interceptors, unresolved, _lambdas} =
       sites
       |> Enum.filter(&Map.has_key?(@registrations, registration(&1)))
       |> Enum.flat_map(fn site -> Enum.map(arguments(site), &{site, &1}) end)
-      |> Enum.reduce({[], []}, fn {site, argument}, {found, missing} ->
-        case interceptor_class(argument, method, class) do
-          nil -> {found, [%{method: method, line: Java.call_line(method, site)} | missing]}
-          c -> {[%{class: c, runs: @registrations[registration(site)]} | found], missing}
-        end
-      end)
+      |> Enum.reduce({[], [], lambdas}, &registered(&1, &2, method, class))
 
     client = %{
       bean: bean_name(method),
+      name: bean_name(method),
       type: method.attributes["returns"],
       method: method,
       interceptors: Enum.reverse(interceptors)
     }
 
     {client, Enum.reverse(unresolved)}
+  end
+
+  # One registered interceptor: its class, else the next lambda of the
+  # method, else unresolved.
+  defp registered({site, argument}, {found, missing, lambdas}, method, class) do
+    runs = @registrations[registration(site)]
+
+    case {interceptor_class(argument, method, class), lambdas} do
+      {nil, [target | rest]} ->
+        {[lambda_interceptor(target, method, runs, "around", false) | found], missing, rest}
+
+      {nil, []} ->
+        {found, [%{method: method, line: Java.call_line(method, site)} | missing], lambdas}
+
+      {c, _} ->
+        {[class_interceptor(c, runs, "around", false) | found], missing, lambdas}
+    end
+  end
+
+  defp class_interceptor(class, runs, phase, global) do
+    %{
+      id: class,
+      name: class |> String.split(".") |> List.last(),
+      runs: runs,
+      code: nil,
+      represents: class,
+      phase: phase,
+      global: global
+    }
+  end
+
+  # A lambda, named by its body: its code is the @Bean method that writes
+  # it, since the lambda's own method is synthetic and views leave it out,
+  # and its component stands for that method.
+  defp lambda_interceptor({class, name, descriptor}, method, runs, phase, global) do
+    %{
+      id: "#{class}##{name}#{descriptor}",
+      name: Java.method_name(method) <> " lambda",
+      runs: runs,
+      code: method.key,
+      represents: method.key,
+      phase: phase,
+      global: global
+    }
+  end
+
+  @doc """
+  The Feign clients among `classes`, sorted by interface, each with its
+  interceptors: the global ones first, by id, then those of its
+  `configuration` classes, in their order, each class's by method; and
+  the `@Bean` interceptors whose code could not be read.
+  """
+  @spec feign_clients(Java.t(), [SdmSdk.Element.t()], read()) :: {[client()], [unresolved()]}
+  def feign_clients(java, classes, read) do
+    feign =
+      for class <- classes,
+          [annotation | _] <- [Java.find(java, Java.annotations(class), @feign_client)],
+          do:
+            {class, service(annotation),
+             for(%{"class" => c} <- Java.values(annotation, "configuration"), do: c)}
+
+    if feign == [], do: {[], []}, else: feign_setup(java, classes, read, feign)
+  end
+
+  defp feign_setup(java, classes, read, feign) do
+    configured = feign |> Enum.flat_map(&elem(&1, 2)) |> MapSet.new()
+
+    components =
+      for class <- classes,
+          Beans.stereotypes(java, class) != [],
+          @request_interceptor in (class.attributes["interfaces"] || []),
+          do: class_interceptor(class.key, "apply", "before", true)
+
+    {beans, unresolved} = feign_beans(java, classes, read)
+
+    global =
+      (components ++ for({c, i} <- beans, not MapSet.member?(configured, c), do: i))
+      |> Enum.map(&%{&1 | global: true})
+      |> Enum.sort_by(& &1.id)
+
+    clients =
+      for {class, service, configuration} <- Enum.sort_by(feign, &elem(&1, 0).key) do
+        own = for c <- configuration, {^c, i} <- beans, do: i
+
+        %{
+          bean: class.key,
+          name: service || class.key,
+          type: class.key,
+          method: nil,
+          interceptors: global ++ own
+        }
+      end
+
+    {clients, unresolved}
+  end
+
+  defp service(annotation) do
+    Java.string(annotation, "name") || Java.string(annotation, "value") ||
+      Java.string(annotation, "url")
+  end
+
+  # The @Bean methods that return a RequestInterceptor, by their class:
+  # the class of the object they create, or the lambda they return.
+  defp feign_beans(java, classes, read) do
+    found =
+      for class <- classes,
+          methods =
+            Enum.filter(
+              Java.methods(java, class),
+              &(Beans.bean_method?(java, &1) and &1.attributes["returns"] == @request_interceptor)
+            ),
+          methods != [],
+          {:ok, bytes} <- [read.(class)],
+          {:ok, parsed} <- [ClassFile.parse(bytes)],
+          m <- methods,
+          do: {class.key, feign_bean(java, m, parsed)}
+
+    {for({c, {:ok, i}} <- found, do: {c, i}),
+     for({_, {:error, u}} <- found, do: u) |> Enum.sort_by(&{&1.method.key, &1.line})}
+  end
+
+  defp feign_bean(java, method, parsed) do
+    signature = Java.signature(method)
+    code = Enum.find(parsed.methods, &("#{&1.name}#{&1.descriptor}" == signature))
+
+    lambda =
+      code &&
+        Enum.find_value(code.lambdas, fn {target, {iface, _, _}} ->
+          if iface == @request_interceptor, do: target
+        end)
+
+    created =
+      code &&
+        Enum.find_value(code.sequence, fn
+          {:call, {c, "<init>", _}} ->
+            if implements?(java, c, @request_interceptor), do: c
+
+          _ ->
+            nil
+        end)
+
+    cond do
+      lambda != nil -> {:ok, lambda_interceptor(lambda, method, "apply", "before", false)}
+      created != nil -> {:ok, class_interceptor(created, "apply", "before", false)}
+      true -> {:error, %{method: method, line: nil}}
+    end
+  end
+
+  defp implements?(java, class, interface) do
+    case java.types[class] do
+      nil -> false
+      element -> interface in (element.attributes["interfaces"] || [])
+    end
   end
 
   defp registration(%{call: {class, name, _}}), do: {class, name}

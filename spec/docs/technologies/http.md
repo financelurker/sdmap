@@ -68,10 +68,17 @@ do not match by `suffix`.
 
 | Kind | What | `setup` members besides `kind` |
 |---|---|---|
-| `client` | A client that makes requests, such as a Spring `RestTemplate` bean | `name` (the client's name, such as its bean name), `class` (the client's class) |
-| `interceptor` | Code that a client runs round each request, such as a Spring `ClientHttpRequestInterceptor` or `ExchangeFilterFunction` | `side: "client"` |
+| `client` | A client that makes requests, such as a Spring `RestTemplate` bean or an OpenFeign `@FeignClient` interface | `name` (the client's name, such as its bean name or a Feign client's service), `class` (the client's class or interface) |
+| `interceptor` | Code that a client runs round or before each request, such as a Spring `ClientHttpRequestInterceptor` or `ExchangeFilterFunction`, or a Feign `RequestInterceptor` | `side: "client"` |
 
 Interceptors link with `intercepts` to the clients that register them,
-with `order` as registered. A `requests` link names the clients it goes
+with `order` as registered: `phase: around` for code that wraps the
+request, `before` for code that only runs ahead of it (a Feign
+`RequestInterceptor`). `binding: registration` marks an interceptor that
+the client's own setup registers, `binding: global` one that applies to
+every client of its kind (a Feign `RequestInterceptor` bean outside any
+client's `configuration`); global ones come first. The link starts at
+the method that runs; for a lambda, which views leave out, at the method
+that writes it. A `requests` link names the clients it goes
 through in `clients`, so that a chain passes their interceptors
 (rule 7).

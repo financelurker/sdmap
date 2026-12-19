@@ -372,8 +372,13 @@ defmodule SdmSpring.Analyzer do
     {clients, client_problems, unresolved_urls} =
       HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
 
-    {http_clients, unresolved_interceptors} =
+    {bean_clients, unresolved_interceptors} =
       HttpClientSetup.clients(java, classes, &class_bytes(archive, &1))
+
+    {feign_clients, unresolved_feign} =
+      HttpClientSetup.feign_clients(java, classes, &class_bytes(archive, &1))
+
+    http_clients = bean_clients ++ feign_clients
 
     clients = Enum.map(clients, &with_clients(&1, java, http_clients))
 
@@ -386,7 +391,7 @@ defmodule SdmSpring.Analyzer do
     file_access = Resources.analyze(java, classes, code, resources, values)
     file_triggers = FileTriggers.analyze(java, classes, code, files, values)
 
-    {remotes, requests} = remotes(java, classes, clients)
+    {remotes, requests} = remotes(java, classes, clients, feign_clients)
     problems = client_problems ++ channel_problems
     unresolved = for {class, text, {:unresolved, _}} <- problems, uniq: true, do: {class, text}
 
@@ -485,7 +490,7 @@ defmodule SdmSpring.Analyzer do
           config_warnings(java, files) ++
           placeholder_warnings(java, problems) ++
           url_warnings(java, unresolved_urls) ++
-          interceptor_warnings(java, unresolved_interceptors) ++
+          interceptor_warnings(java, unresolved_interceptors ++ unresolved_feign) ++
           event_warnings ++
           war_warnings ++
           data.diagnostics ++
@@ -1371,7 +1376,7 @@ defmodule SdmSpring.Analyzer do
   ## Remote endpoints
 
   # The operations that Feign clients and Spring's HTTP clients request.
-  defp remotes(java, classes, clients) do
+  defp remotes(java, classes, clients, feign_clients) do
     feign =
       for r <- Clients.remote_endpoints(java, classes),
           m <- r.methods,
@@ -1382,7 +1387,8 @@ defmodule SdmSpring.Analyzer do
             service: r.service,
             method: m,
             heuristic: false,
-            resolved_from: []
+            resolved_from: [],
+            clients: feign_clients_of(java, classes, feign_clients, m)
           }
 
     found =
@@ -1482,48 +1488,46 @@ defmodule SdmSpring.Analyzer do
     end
   end
 
+  # The Feign clients whose interface declares or inherits a method.
+  defp feign_clients_of(java, classes, feign_clients, method) do
+    for c <- feign_clients,
+        class = Enum.find(classes, &(&1.key == c.bean)),
+        class != nil,
+        Enum.any?(Java.hierarchy(java, class), &(&1.id == method.parent)),
+        do: c.bean
+  end
+
   defp client_id(%Element{source: source}, bean),
     do: SdmSpec.Id.element_id("component", source, HttpClientSetup.client_key(bean))
 
-  # The setup of HTTP (`setup http`): a component for each client bean,
-  # which represents its @Bean method, and for each class it registers as
-  # an interceptor, linked to the clients with `intercepts` in the order
-  # they run.
+  # The setup of HTTP (`setup http`): a component for each client, which
+  # represents its @Bean method, if any, and for each
+  # interceptor, which represents its class or the @Bean method of its
+  # lambda, linked to the clients with `intercepts` in the order they run.
   defp http_setup(_java, [], _beans, _existing), do: {[], []}
 
   defp http_setup(java, clients, beans, existing) do
     artifact = java.artifact
     by_id = Map.merge(java.by_id, beans)
 
-    client_things =
-      for c <- clients,
-          do: %{
-            framework: "spring",
-            key: HttpClientSetup.client_key(c.bean),
-            name: c.bean,
-            kind: "client",
-            members: %{"name" => c.bean, "class" => c.type},
-            resolved_from: [],
-            methods: [c.method]
-          }
+    client_things = Enum.map(clients, &client_thing/1)
 
     interceptor_things =
-      for class <-
+      for i <-
             clients
             |> Enum.flat_map(& &1.interceptors)
-            |> Enum.map(& &1.class)
-            |> Enum.uniq()
-            |> Enum.sort() do
+            |> Enum.uniq_by(& &1.id)
+            |> Enum.sort_by(& &1.id) do
         represented =
-          case java.types[class] do
+          case represented(java, i.represents) do
             nil -> []
             element -> [SdmSdk.Grpc.representative(element, by_id, existing)]
           end
 
         %{
           framework: "spring",
-          key: HttpClientSetup.interceptor_key(class),
-          name: class |> String.split(".") |> List.last(),
+          key: HttpClientSetup.interceptor_key(i.id),
+          name: i.name,
           kind: "interceptor",
           members: %{"side" => "client"},
           resolved_from: [],
@@ -1552,9 +1556,9 @@ defmodule SdmSpring.Analyzer do
                 artifact.source,
                 HttpClientSetup.client_key(c.bean)
               ),
-              phase: "around",
+              phase: i.phase,
               mechanism: "pipeline",
-              binding: "registration",
+              binding: if(i.global, do: "global", else: "registration"),
               stage: "transport",
               order: order
             )
@@ -1562,27 +1566,56 @@ defmodule SdmSpring.Analyzer do
     {elements, links ++ intercepts}
   end
 
-  # The method of an interceptor class that runs (`intercept`, `filter`),
-  # if the map holds it, else the interceptor's component.
-  defp interceptor_code(java, %{class: class, runs: runs}) do
+  # A client bean stands for its @Bean method. A Feign client stands for
+  # nothing: its interface's methods are the requests, which its
+  # interceptors frame, not every call of them.
+  defp client_thing(c) do
+    %{
+      framework: "spring",
+      key: HttpClientSetup.client_key(c.bean),
+      name: c.name,
+      kind: "client",
+      members: %{"name" => c.name, "class" => c.type},
+      resolved_from: [],
+      methods: List.wrap(c.method)
+    }
+  end
+
+  # A class, or else a method, by its key.
+  defp represented(_java, nil), do: nil
+
+  defp represented(java, key),
+    do: java.types[key] || java.by_id[SdmSpec.Id.element_id("method", java.artifact.source, key)]
+
+  # The method whose code runs: a lambda's body, else the method `runs`
+  # of the interceptor's class, if the map holds it; else the
+  # interceptor's component.
+  defp interceptor_code(java, %{id: id, code: code, runs: runs}) do
     method =
-      with %Element{} = element <- java.types[class] do
-        Enum.find(
-          Java.methods(java, element),
-          &(Java.method_name(&1) == runs and "bridge" not in (&1.attributes["access"] || []) and
-              "synthetic" not in (&1.attributes["access"] || []))
-        )
+      case code do
+        nil ->
+          with %Element{} = element <- java.types[id] do
+            Enum.find(
+              Java.methods(java, element),
+              &(Java.method_name(&1) == runs and
+                  "bridge" not in (&1.attributes["access"] || []) and
+                  "synthetic" not in (&1.attributes["access"] || []))
+            )
+          end
+
+        key ->
+          java.by_id[SdmSpec.Id.element_id("method", java.artifact.source, key)]
       end
 
     case method do
-      %Element{id: id} ->
-        id
+      %Element{id: method_id} ->
+        method_id
 
       _ ->
         SdmSpec.Id.element_id(
           "component",
           java.artifact.source,
-          HttpClientSetup.interceptor_key(class)
+          HttpClientSetup.interceptor_key(id)
         )
     end
   end

@@ -46,7 +46,9 @@ defmodule SdmUml.Sequence do
   for the bodies of lambdas), in the order of their keys, also if there
   is only one: more may come at run time. An
   abstract method without implementations in the map gets a fragment
-  that says so. A call of an overridable method that nothing overrides,
+  that says so, unless it requests or publishes to a contract itself (a
+  declarative client, such as a Feign interface): then it is a plain
+  message, with its contracts below it. A call of an overridable method that nothing overrides,
   and of an inherited one that nothing in the map overrides or
   implements, is a plain message. There is no limit on the number of
   alternatives besides the limit on messages.
@@ -649,7 +651,14 @@ defmodule SdmUml.Sequence do
     |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
   end
 
-  defp expand_calls(id, depth, path, by_id, {calls, _, dispatches, builders, _} = graph, count) do
+  defp expand_calls(
+         id,
+         depth,
+         path,
+         by_id,
+         {calls, crossings, dispatches, builders, _} = graph,
+         count
+       ) do
     calls
     |> Map.get(id, [])
     |> Enum.reduce({[], count}, fn to, {acc, count} ->
@@ -659,6 +668,11 @@ defmodule SdmUml.Sequence do
       case {Map.get(dispatches, {id, to}), called} do
         _ when prepared != nil ->
           prepare(prepared, acc, count)
+
+        # An abstract method that requests or publishes itself, such as
+        # of a declarative client.
+        {[], _called} when is_map_key(crossings, to) ->
+          call(to, depth, path, by_id, graph, acc, count)
 
         {methods, %SdmSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
           {node, count} = dispatched(methods, called, depth, path, by_id, graph, count + 1)

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through (`clients`), outside what intercepts the contract with
   `side: "out"`. `SdmUml.Sequence.aspects/2` gives `outgoing` for it, and
   `crossings/2` the clients of each use.
+- Sequence diagrams show the call of an abstract method that requests or
+  publishes to a contract itself (a declarative client, such as a Feign
+  interface) as a plain message with its contracts below it, instead of
+  a fragment that says nothing in the map implements it.
 - `SdmUml.View.project/3` keeps the clients that a visible call names in
   `clients` in every view that selects one of their layers, without
   shadowing what they represent.

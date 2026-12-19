@@ -237,6 +237,20 @@ defmodule SdmUml.SequenceTest do
     assert Sequence.dispatches(concrete, links) == %{}
   end
 
+  test "an abstract method that requests itself, such as of a declarative client, is a call" do
+    {elements, links} = dispatching()
+    links = Enum.reject(links, &(&1.type == "implements"))
+    api = Enum.find(elements, &(&1.key == "p.Api#run()"))
+    remote = element("operation", "http - GET /run", name: "GET /run")
+    elements = elements ++ [remote]
+    [d] = SdmUml.sequences(elements, links ++ [Link.new("requests", api.id, remote.id)], 3)
+
+    refute d.text =~ "alt "
+    refute d.text =~ "no implementation in the map"
+    assert d.text =~ "run#40;#41;\n"
+    assert d.text =~ "GET /run"
+  end
+
   test "a method inherited from a library type is no alternative, and without any a call" do
     {elements, links} = dispatching()
 
