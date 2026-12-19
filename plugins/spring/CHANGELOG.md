@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Querydsl: `selectFrom` and `from` read, `update`, `delete` and
+  `insert` write the tables of the entity whose query class's static
+  field the statement names (`QOrder.order` for `Order`), on
+  `JPAQueryFactory`, `JPAQuery` and Hibernate's Querydsl classes.
+
 - Spring Data REST (`SdmSpring.DataRest`): with Spring Data REST bundled
   or `@RepositoryRestResource` on a class, each exported repository
   serves HTTP operations under its path (`@RepositoryRestResource(path)`,
