@@ -1115,6 +1115,70 @@ defmodule SdmUml.BuildTest do
                ])
     end
 
+    test "leave out of Other what a behaviour already uses", ctx do
+      find_m = Enum.find(ctx.elements, &(&1.name == "find()"))
+
+      op =
+        element("operation", "grpc - shop.v1.Orders/Place",
+          parent: ctx.ids.bean.parent,
+          name: "shop.v1.Orders/Place",
+          attributes: %{"contract" => %{"technology" => "grpc"}}
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [op]
+      links = [Link.new("requests", find_m.id, op.id) | ctx.links]
+
+      [root] = Build.build(elements, links, {elements, links})
+
+      refute Enum.any?(root.children, &(&1.name == "Other"))
+
+      assert [%{name: "Orders/Place"}] =
+               bean_node(elements, links, {elements, links}).behaviours
+               |> Enum.find(&(&1.name == "find"))
+               |> Map.get(:uses)
+    end
+
+    test "leave a method that another element represents to that one", ctx do
+      find_m = Enum.find(ctx.elements, &(&1.name == "find()"))
+
+      channel =
+        element("component", "spring channel find",
+          parent: ctx.ids.owners.parent,
+          name: "find",
+          layers: ["setup"],
+          attributes: %{"setup" => %{"kind" => "channel"}}
+        )
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [channel]
+      links = ctx.links ++ [Link.new("represents", channel.id, find_m.id)]
+
+      node = bean_node(elements, links, {elements, links})
+
+      assert names(node.behaviours) == ["list"]
+      assert names(node.operations) == []
+    end
+
+    test "offer a gRPC method in several namespaces once", ctx do
+      list = Enum.find(ctx.elements, &(&1.name == "list()"))
+
+      ops =
+        for namespace <- ["shop", "shop-eu", "shop-us"] do
+          element("operation", "grpc #{namespace} g.v1.Pricing/GetQuote",
+            parent: ctx.ids.owners.parent,
+            name: "g.v1.Pricing/GetQuote",
+            attributes: %{"contract" => %{"technology" => "grpc", "namespace" => namespace}}
+          )
+        end
+
+      elements = (ctx.elements -- [ctx.ids.service]) ++ ops
+      links = ctx.links ++ for(op <- ops, do: Link.new("exposes", list.id, op.id))
+
+      node = bean_node(elements, links, {elements, links})
+
+      assert [_, %{name: "Pricing/GetQuote", element: first}] = node.contracts
+      assert first == ops |> Enum.map(& &1.id) |> Enum.min()
+    end
+
     test "name a file trigger they handle by its folder and patterns, and draw a folder as one",
          ctx do
       [find_m] = for n <- ["find()"], do: Enum.find(ctx.elements, &(&1.name == n))
@@ -1200,6 +1264,75 @@ defmodule SdmUml.BuildTest do
       grpc_api = Enum.find(root.children, &(&1.name == "gRPC API"))
       assert [%{name: "Greeter/SayHello"}] = grpc_api.operations
       refute Enum.any?(find(root, "HTTP API").operations, &(&1.element == grpc_op.id))
+    end
+
+    test "a gRPC method in several namespaces is one entry of the interface, with one port",
+         ctx do
+      artifact = ctx.ids.bean.parent
+      list = Enum.find(ctx.elements, &(&1.key == ctx.ids.owners.key <> "#list()"))
+
+      ops =
+        for namespace <- ["shop", "shop-eu"] do
+          element("operation", "grpc #{namespace} g.Greeter/SayHello",
+            parent: artifact,
+            name: "g.Greeter/SayHello",
+            attributes: %{"contract" => %{"technology" => "grpc", "namespace" => namespace}}
+          )
+        end
+
+      reply =
+        element("data_type", "grpc g.Reply",
+          parent: artifact,
+          name: "Reply",
+          layers: ["grpc"],
+          attributes: %{"grpc" => %{"kind" => "message", "name" => "g.Reply"}}
+        )
+
+      elements = ctx.elements ++ ops ++ [reply]
+
+      links =
+        ctx.links ++
+          for op <- ops,
+              l <- [
+                Link.new("exposes", list.id, op.id),
+                Link.new("carries", op.id, reply.id, %{"role" => "response"})
+              ],
+              do: l
+
+      [root] = Build.build(elements, links, {elements, links})
+      apis = for c <- root.children, c.name == "gRPC API", do: c
+
+      assert [%{operations: [%{name: "Greeter/SayHello", element: first}]}] = apis
+      assert first == ops |> Enum.map(& &1.id) |> Enum.min()
+    end
+
+    test "generated code lists the classes it stands for, without behaviours", ctx do
+      %{bean: bean, row: row} = ctx.ids
+
+      root_setup =
+        element("component", "setup", parent: bean.parent, name: "Setup", layers: ["setup"])
+
+      grpc =
+        element("component", "setup grpc", parent: root_setup.id, name: "gRPC", layers: ["setup"])
+
+      generated =
+        element("component", "x descriptors",
+          parent: grpc.id,
+          name: "gRPC generated code",
+          layers: ["setup"],
+          attributes: %{"setup" => %{"kind" => "descriptors"}}
+        )
+
+      elements = ctx.elements ++ [root_setup, grpc, generated]
+      links = [Link.new("represents", generated.id, row.id) | ctx.links]
+
+      [root] = Build.build(elements, links, {elements, links})
+      [node] = (find(root, "Setup") |> find("gRPC")).children
+
+      assert node.element == generated.id
+      assert node.stereotypes == ["descriptors"]
+      assert names(node.attributes) == ["Row"]
+      assert node.behaviours == []
     end
 
     test "the setup of each technology is a frame in Setup with what it builds", ctx do

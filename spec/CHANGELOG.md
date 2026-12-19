@@ -210,6 +210,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- gRPC: the setup kind `descriptors` stands for all generated classes of
+  an artifact other than messages: the descriptor classes (`…Proto`) and
+  the service classes (`…Grpc`) with their nested stubs and service bases.
+
 - Local names: the message key of a label (`label_key`) comes after a
   field binding and before the constant label, since it stays when the
   text changes.

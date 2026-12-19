@@ -193,6 +193,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A bean no longer shows a method as a behaviour that another element
+  represents (a `@Bean` method that a setup box stands for, such as a
+  gRPC channel, stub or interceptor, an HTTP client or a message
+  template): the method shows once, at its own representer.
+- The same gRPC method in several namespaces (one per profile) is one
+  entry of the bean that serves it and of the component's "gRPC API",
+  with its short name, as it already was among the uses of a behaviour.
+  `SdmUml.Build.same_operations/1` is public for the outputs.
+- "Other" no longer lists an operation that a behaviour of the component
+  already shows among its uses; an empty "Other" goes away.
+- The messages that an interface's operations carry give the interface no
+  second port.
+- Setup components of kind `descriptors` list the classes they stand for
+  by name, without behaviours.
+
 - A behaviour that requests the same gRPC method in several namespaces
   (such as a target that depends on the Spring profile) shows it once
   under "Uses & effects", like a channel on several brokers, instead of

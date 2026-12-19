@@ -13,7 +13,10 @@ defmodule SdmWebmap.Uml do
       their own inner diagrams), the edges between them, the details and
       links of the elements shown in it, and its Mermaid text
     * `uml/search.js`: the name, type, key and location of every element
-      shown, loaded when the search or a link is first used
+      shown, loaded when the search or a link is first used; the parts of
+      generated code (the nested classes and members of a class that a
+      setup component of kind `descriptors` stands for) are `unlisted`:
+      links lead to them, the search does not list them
     * `uml/f/<box>.js`: the activities of the behaviours of a bean and of
       the helpers they reach (see `SdmWebmap.Activity`), loaded when the
       page draws one of them, with the data structures of the messages
@@ -134,7 +137,7 @@ defmodule SdmWebmap.Uml do
           MapSet.member?(shadowed, l.from) or MapSet.member?(shadowed, l.to),
           do: l
 
-    beans = beans(full_links, numbers)
+    beans = beans(full_links, numbers, by_id)
     builders = SdmUml.Prepare.builders(full_elements)
     resolve = SdmUml.Structure.resolver(full_elements, full_links)
     data_models = SdmUml.DataModel.index(full_elements, full_links)
@@ -149,7 +152,8 @@ defmodule SdmWebmap.Uml do
       hashes: hashes,
       by_id: by_id,
       numbers: numbers,
-      links: links(input.links ++ shadowed_links, numbers),
+      links:
+        links(input.links ++ shadowed_links, numbers, SdmUml.Build.same_operations(full_elements)),
       shown: @shown_attributes,
       mermaid: mermaid,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
@@ -222,7 +226,7 @@ defmodule SdmWebmap.Uml do
         {"uml/e/#{n}.js", script("element", [n, json])}
       end
 
-    search = search(by_id, numbers, locations)
+    search = search(by_id, numbers, locations, unlisted(others.shadows, full_links, by_id))
 
     [
       {"uml/map.js", script("map", [map])},
@@ -706,18 +710,24 @@ defmodule SdmWebmap.Uml do
   defp member_lines(%Box{behaviours: bs} = box), do: box.lines ++ Enum.map(bs.items, & &1.line)
 
   # For each element number: its links out and in to shown elements, as
-  # [direction, other element number, link type, heuristic].
-  defp links(links, numbers) do
+  # [direction, other element number, link type, heuristic]. A link to a
+  # gRPC operation that the map shows as the same operation in another
+  # namespace (see `SdmUml.Build.same_operations/1`) goes to that one, once.
+  defp links(links, numbers, same) do
+    number = fn id -> numbers[id] || numbers[same[id]] end
+
     links
-    |> Enum.filter(&(Map.has_key?(numbers, &1.from) and Map.has_key?(numbers, &1.to)))
     |> Enum.flat_map(fn l ->
       h = if Map.get(l.attributes, "heuristic") == true, do: 1, else: 0
-      from = numbers[l.from]
-      to = numbers[l.to]
-      [{from, ["out", to, l.type, h]}, {to, ["in", from, l.type, h]}]
+
+      case {number.(l.from), number.(l.to)} do
+        {nil, _} -> []
+        {_, nil} -> []
+        {from, to} -> [{from, ["out", to, l.type, h]}, {to, ["in", from, l.type, h]}]
+      end
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {n, list} -> {n, Enum.sort(list)} end)
+    |> Map.new(fn {n, list} -> {n, list |> Enum.sort() |> Enum.uniq()} end)
   end
 
   # For each method: the methods it calls, in order, as [method number,
@@ -922,9 +932,11 @@ defmodule SdmWebmap.Uml do
   end
 
   # For each shown class that a shown bean represents: the bean's number
-  # (the lowest, if several represent it).
-  defp beans(links, numbers) do
+  # (the lowest, if several represent it). Generated code (a setup
+  # component of kind `descriptors`) is no bean: calls of it are internal.
+  defp beans(links, numbers, by_id) do
     for %{type: "represents", from: bean, to: class} <- links,
+        not generated_code?(by_id[bean]),
         b = numbers[bean],
         c = numbers[class],
         b != nil and c != nil,
@@ -1554,9 +1566,27 @@ defmodule SdmWebmap.Uml do
   defp label_of(nil), do: "…"
   defp label_of(%SdmSdk.Element{} = e), do: SdmUml.Signature.label(e)
 
+  defp generated_code?(%SdmSdk.Element{attributes: %{"setup" => %{"kind" => "descriptors"}}}),
+    do: true
+
+  defp generated_code?(_element), do: false
+
+  # The elements that generated code hides without standing for them
+  # itself: the nested classes and members of its classes.
+  defp unlisted(shadows, links, by_id) do
+    represented = for %{type: "represents", to: to} <- links, into: MapSet.new(), do: to
+
+    for {id, by} <- shadows,
+        generated_code?(by_id[by]),
+        not MapSet.member?(represented, id),
+        into: MapSet.new(),
+        do: id
+  end
+
   # The shown elements in number order: [name, type, key, path, member?],
-  # with each distinct path of box files listed once.
-  defp search(by_id, numbers, locations) do
+  # with each distinct path of box files listed once, and the numbers of
+  # the `unlisted` ones (see `unlisted/3`) in order.
+  defp search(by_id, numbers, locations, unlisted) do
     entries = numbers |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
     paths = entries |> Enum.map(&elem(locations[&1], 0)) |> Enum.uniq()
     path_index = paths |> Enum.with_index() |> Map.new()
@@ -1568,7 +1598,8 @@ defmodule SdmWebmap.Uml do
           e = by_id[id]
           {path, member} = locations[id]
           [e.name, e.type, e.key, path_index[path], member]
-        end
+        end,
+      "unlisted" => for(id <- entries, MapSet.member?(unlisted, id), do: numbers[id])
     }
   end
 end

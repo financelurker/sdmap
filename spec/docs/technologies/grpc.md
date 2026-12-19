@@ -84,7 +84,7 @@ per service, a framework's level its bean, and the code level its class.
 | `channel` | A channel to a target | `name` (the framework's channel or client name, if any), `target` (as configured), `namespace` (by `grpc_namespace`) |
 | `stub` | A stub bean built on a channel | `stub` (the stub class) |
 | `interceptor` | A server or client interceptor | `side` (`server` or `client`) |
-| `descriptors` | The generated descriptor classes (`…Proto`) of the artifact | none |
+| `descriptors` | The generated classes of the artifact other than messages: the descriptor classes (`…Proto`) and the service classes (`…Grpc`, with their nested stubs and service bases) | none |
 
 Configuration values carry `resolved_from` as contracts do, with the
 member as `part` (such as `port` or `target`). Interceptors

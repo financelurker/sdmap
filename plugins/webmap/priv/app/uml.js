@@ -4719,7 +4719,9 @@
     // that contain it, then keys that contain it; each in index order.
     var ranks = [[], [], [], []];
     var entries = searchIndex.entries;
+    var unlisted = searchIndex.unlistedSet || (searchIndex.unlistedSet = new Set(searchIndex.unlisted || []));
     for (var i = 0; i < entries.length && ranks[0].length < MAX_HITS; i++) {
+      if (unlisted.has(i)) continue;
       var s = entries[i];
       var name = s[0].toLowerCase();
       var at = name.indexOf(q);

@@ -66,6 +66,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `descriptors` setup thing, now named "gRPC generated code", also
+  represents the generated service classes (`…Grpc`), and with them their
+  stubs and service bases, so that diagrams show generated code behind it
+  instead of in the artifact's code.
+
 - gRPC interceptors are linked from their own `interceptCall` method
   where the class declares it (else from the interceptor as before), with
   `mechanism: pipeline`, `phase: around` and `binding`, so chains follow

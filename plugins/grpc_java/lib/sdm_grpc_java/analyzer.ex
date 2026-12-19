@@ -77,9 +77,10 @@ defmodule SdmGrpcJava.Analyzer do
       `order` where the call fixes it (the interceptor that runs first
       gets 0); found by pairing calls, so `heuristic: true`
 
-    * a `descriptors` thing (key `grpc_java descriptors`) representing
-      the outer classes (`…Proto`) that embed the descriptors of the
-      artifact's `.proto` files
+    * a `descriptors` thing (key `grpc_java descriptors`, named "gRPC
+      generated code") representing the outer classes (`…Proto`) that
+      embed the descriptors of the artifact's `.proto` files and the
+      generated service classes (`…Grpc`)
 
   Messages: the descriptor that each generated outer class embeds
   (`SdmGrpcJava.Descriptors`, also from bundled libraries) gives a
@@ -333,7 +334,8 @@ defmodule SdmGrpcJava.Analyzer do
       SdmSdk.Grpc.setup(
         artifact,
         setup_things(code, table, by_key) ++
-          interceptor_things(interceptions, by_key) ++ descriptor_things(own_protos, by_key),
+          interceptor_things(interceptions, by_key) ++
+          descriptor_things(own_protos, own_generated, by_key),
         Map.merge(by_id, Map.new(services, &{&1.id, &1})),
         existing ++ represents ++ type_links
       )
@@ -531,14 +533,19 @@ defmodule SdmGrpcJava.Analyzer do
         do: e
   end
 
-  # The outer classes that hold the descriptors of the artifact's `.proto`
-  # files, as one thing of the setup.
-  defp descriptor_things([], _by_key), do: []
+  # The generated classes of the artifact other than messages, as one
+  # thing of the setup: the outer classes that hold the descriptors of its
+  # `.proto` files and the service classes (`…Grpc`, with their stubs and
+  # service bases nested in them).
+  defp descriptor_things(protos, generated, by_key) do
+    names = Enum.map(protos, & &1.name) ++ Map.keys(generated.services)
 
-  defp descriptor_things(protos, by_key) do
-    case for(p <- protos, e = by_key[p.name], e != nil, do: e) do
-      [] -> []
-      classes -> [thing("grpc_java descriptors", "gRPC descriptors", "descriptors", %{}, classes)]
+    case for(n <- Enum.sort(names), e = by_key[n], e != nil, do: e) do
+      [] ->
+        []
+
+      classes ->
+        [thing("grpc_java descriptors", "gRPC generated code", "descriptors", %{}, classes)]
     end
   end
 

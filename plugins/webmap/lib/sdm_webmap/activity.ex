@@ -330,7 +330,9 @@ defmodule SdmWebmap.Activity do
   `implementations` (see `SdmUml.Sequence.implementations/2`) and through
   the callbacks of its accesses (see `SdmUml.Aspects.callbacks/2`), with its
   direct ones (`all`); each sorted. Contracts that the output does not
-  show are named "…". Methods without any are left out.
+  show are named "…"; the same gRPC method in several namespaces is one
+  effect (see `SdmUml.Build.same_operations/1`). Methods without any are
+  left out.
 
   A table that a query reaches only through joins of associations is a
   joined effect (see `t:joined/0`): where the effect of its root's table
@@ -352,11 +354,16 @@ defmodule SdmWebmap.Activity do
     callbacks = SdmUml.Aspects.callbacks(by_id, links)
     runs = runs_for(callbacks)
     entity_tables = entity_tables(links, by_id)
+    same = SdmUml.Build.same_operations(Map.values(by_id))
+    canon = fn l -> %{l | to: Map.get(same, l.to, l.to)} end
 
     found =
       for l <- links,
           leaves?(l, by_id),
-          e <- [joined(l, effect(l, by_id, served), entity_tables) | method_messages(l, carried)],
+          e <- [
+            joined(l, effect(canon.(l), by_id, served), entity_tables)
+            | method_messages(l, carried)
+          ],
           from <- accessing(l, runs),
           do: {from, e}
 
@@ -406,7 +413,7 @@ defmodule SdmWebmap.Activity do
     by_contract =
       for l <- links,
           l.type in ["requests", "publishes"],
-          e <- [effect(l, by_id, served) | messages(l, carried)],
+          e <- [effect(canon.(l), by_id, served) | messages(l, carried)],
           reduce: %{} do
         acc -> Map.update(acc, l.to, bit[e], &(&1 ||| bit[e]))
       end

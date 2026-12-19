@@ -292,6 +292,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
     assert Enum.sort(represents) == [
              {"grpc_java channel dns:///Orders.Shop.svc:8443",
               "org.sdm.grpc.app.OrderClient#<init>()V"},
+             {"grpc_java descriptors", "org.sdm.grpc.greeter.GreeterGrpc"},
              {"grpc_java descriptors", "org.sdm.grpc.greeter.GreeterProto"},
              {"grpc_java interceptor org.sdm.grpc.app.AuditInterceptor",
               "org.sdm.grpc.app.AuditInterceptor"},

@@ -181,6 +181,7 @@ defmodule SdmUml.Build do
       |> Map.get(nil, [])
       |> Enum.sort_by(&{&1.name, &1.id})
       |> Enum.map(&root(&1, children, full, {served, directions}))
+      |> Enum.map(&without_used_others(&1, full))
 
     owners = owners(roots)
     relations = relations(elements, by_id, links) ++ events_between(elements, by_id, links)
@@ -303,10 +304,15 @@ defmodule SdmUml.Build do
       name: Map.get(@api_names, technology, technology <> " API"),
       stereotypes: ["interface"],
       port: :provided,
-      operations: short_members(Enum.sort_by(ops, &{&1.name, &1.key})),
+      operations: short_members(Enum.sort_by(one_per_name(technology, ops), &{&1.name, &1.key})),
       layers: layers_of(ops)
     }
   end
+
+  # The same gRPC method in several namespaces is one entry, the first of
+  # them by id (see `same_operations/1`).
+  defp one_per_name("grpc", ops), do: ops |> Enum.sort_by(& &1.id) |> Enum.uniq_by(& &1.name)
+  defp one_per_name(_technology, ops), do: ops
 
   # Operations by their short names (see `contract_name/1`): `Greeter/Chat`
   # for `sdm.greeter.v1.Greeter/Chat`, unless two of them would then share
@@ -427,8 +433,8 @@ defmodule SdmUml.Build do
   end
 
   defp setup_node(c, full) do
-    node = representer(c, full)
     {kind, members} = Map.pop(setup_of(c), "kind")
+    node = if kind == "descriptors", do: generated_node(c, full), else: representer(c, full)
 
     configured =
       for {k, v} <- Enum.sort(members),
@@ -439,6 +445,26 @@ defmodule SdmUml.Build do
       node
       | stereotypes: if(is_binary(kind), do: [kind], else: []),
         attributes: configured ++ node.attributes
+    }
+  end
+
+  # Generated code (kind `descriptors`) has no behaviour worth a box: the
+  # node lists the classes it stands for by name.
+  defp generated_node(c, full) do
+    classes =
+      for id <- Map.get(full.represents, c.id, []),
+          e = full.by_id[id],
+          e != nil,
+          do: %Member{element: e.id, name: e.name}
+
+    %Node{
+      id: c.id,
+      element: c.id,
+      kind: :class,
+      name: c.name,
+      layers: c.layers,
+      representer: true,
+      attributes: Enum.sort_by(classes, &{&1.name, &1.element})
     }
   end
 
@@ -477,6 +503,7 @@ defmodule SdmUml.Build do
     %{
       by_id: by_id,
       children: Enum.group_by(elements, & &1.parent),
+      representer_of: for({from, to} <- pairs.("represents"), into: %{}, do: {to, from}),
       represents:
         "represents"
         |> pairs.()
@@ -534,14 +561,17 @@ defmodule SdmUml.Build do
     |> Map.new()
   end
 
-  # The same gRPC method in several namespaces (such as one whose target
-  # depends on the profile) is one use of a behaviour, as the first of
-  # them by id, like a channel (see `same_channels/1`): for each of the
-  # others, that one. Its full name already names the service; which
-  # namespace applies where is a matter of a runtime view, and the map
-  # keeps every one of them. Other operations (`GET /health`) may share a
-  # name across services, so they stay apart.
-  defp same_operations(elements) do
+  @doc """
+  The same gRPC method in several namespaces (such as one whose target
+  depends on the profile) is one contract of a diagram, as the first of
+  them by id, like a channel: for each of the others, the id of that one.
+  Its full name already names the service; which namespace applies where
+  is a matter of a runtime view, and the map keeps every one of them.
+  Other operations (`GET /health`) may share a name across services, so
+  they stay apart.
+  """
+  @spec same_operations([SdmSdk.Element.t()]) :: %{String.t() => String.t()}
+  def same_operations(elements) do
     elements
     |> Enum.filter(
       &(&1.type == "operation" and get_in(&1.attributes, ["contract", "technology"]) == "grpc")
@@ -599,13 +629,20 @@ defmodule SdmUml.Build do
 
       represented ->
         represented = represented |> Enum.map(&full.by_id[&1]) |> Enum.sort_by(&{&1.key, &1.id})
-        methods = Enum.flat_map(represented, &methods_of(&1, full))
+        # A method with a representer of its own (such as a `@Bean`
+        # method that a setup box stands for) shows there, not here.
+        methods =
+          represented
+          |> Enum.flat_map(&methods_of(&1, full))
+          |> Enum.reject(&(Map.get(full.representer_of, &1.id, c.id) != c.id))
+
         realizing = Enum.filter(methods, &Map.has_key?(full.offered, &1.id))
 
         contracts =
           realizing
           |> Enum.flat_map(&full.offered[&1.id])
           |> Enum.map(&Map.get(full.same, &1, &1))
+          |> Enum.map(&Map.get(full.same_operations, &1, &1))
           |> Enum.uniq()
           |> Enum.map(&full.by_id[&1])
           |> Enum.sort_by(&{contract_name(&1), &1.id})
@@ -1612,6 +1649,34 @@ defmodule SdmUml.Build do
     )
   end
 
+  # Contracts that a behaviour of the root shows among its uses (the
+  # requested gRPC methods and HTTP endpoints of its beans) are not
+  # listed in "Other" a second time; the same gRPC method in several
+  # namespaces counts as one (`same_operations/1`).
+  defp without_used_others(root, nil), do: root
+
+  defp without_used_others(root, full) do
+    canonical = &Map.get(full.same_operations, &1, &1)
+    used = root |> used_contracts() |> MapSet.new(canonical)
+
+    children =
+      Enum.flat_map(root.children, fn
+        %Node{id: id} = other when id == root.id <> "/other" ->
+          kept = Enum.reject(other.children, &MapSet.member?(used, canonical.(&1.element)))
+          if kept == [], do: [], else: [%{other | children: kept}]
+
+        child ->
+          [child]
+      end)
+
+    %{root | children: children}
+  end
+
+  defp used_contracts(node) do
+    own = for b <- node.behaviours, u <- b.uses, do: u.operation || u.element
+    own ++ Enum.flat_map(node.children, &used_contracts/1)
+  end
+
   defp layers_of(elements),
     do: elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
 
@@ -1760,6 +1825,11 @@ defmodule SdmUml.Build do
   end
 
   defp add_edges(root, owners, listened, relations, types) do
+    # The messages an interface's operations carry are no use of the
+    # interface: they get no port of their own (the behaviours that serve
+    # the operations show them).
+    ports = for c <- root.children, c.port, into: MapSet.new(), do: c.id
+
     by_container =
       relations
       |> Enum.flat_map(fn {from, to, kind, label, heuristic} ->
@@ -1768,7 +1838,8 @@ defmodule SdmUml.Build do
         with pa when is_list(pa) <- owners[from],
              pb when is_list(pb) <- target,
              {:ok, container, a, b} <- split(pa, pb),
-             true <- hd(pa) == root.id do
+             true <- hd(pa) == root.id,
+             false <- label == "carries" and MapSet.member?(ports, a) do
           [{container, {a, b, kind}, label, heuristic}]
         else
           _ -> []
@@ -1824,11 +1895,12 @@ defmodule SdmUml.Build do
     {links, same, represented_by} =
       case full do
         nil ->
-          {links, same_channels(elements), %{}}
+          {links, Map.merge(same_channels(elements), same_operations(elements)), %{}}
 
         full ->
           by = for {c, classes} <- full.represents, k <- classes, do: {k, c}
-          {full.links, full.same, Enum.group_by(by, &elem(&1, 0), &elem(&1, 1))}
+          same = Map.merge(full.same, full.same_operations)
+          {full.links, same, Enum.group_by(by, &elem(&1, 0), &elem(&1, 1))}
       end
 
     links
