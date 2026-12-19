@@ -174,6 +174,7 @@ defmodule SdmSpring.Analyzer do
     Events,
     FileTriggers,
     Grpc,
+    GrpcBeans,
     HttpClients,
     HttpClientSetup,
     Java,
@@ -1281,7 +1282,12 @@ defmodule SdmSpring.Analyzer do
   # method over the profiles. An operation that an earlier analyzer
   # already created is linked, not created again.
   defp grpc(java, classes, values, archive, beans, bean_links) do
-    uses = Grpc.uses(java, classes, &class_bytes(archive, &1), archive.links)
+    read = &class_bytes(archive, &1)
+
+    {channel_beans, bean_uses} =
+      GrpcBeans.beans(java, classes, read, CodeValues.callers_of(archive.links))
+
+    uses = Grpc.uses(java, classes, read, archive.links, grpc_bean_uses(java, bean_uses))
     servers = if uses == [], do: [], else: grpc_servers(values)
 
     found =
@@ -1306,9 +1312,13 @@ defmodule SdmSpring.Analyzer do
               u.use.link,
               u.use.method.id,
               elements[key].id,
-              use_attributes(
-                Enum.all?(same, & &1.use.heuristic),
-                Enum.flat_map(same, &Map.get(&1.use, :lines, []))
+              same
+              |> Enum.flat_map(&Map.get(&1.use, :clients, []))
+              |> clients_attribute(
+                use_attributes(
+                  Enum.all?(same, & &1.use.heuristic),
+                  Enum.flat_map(same, &Map.get(&1.use, :lines, []))
+                )
               )
             )
 
@@ -1330,6 +1340,7 @@ defmodule SdmSpring.Analyzer do
       SdmSdk.Grpc.setup(
         java.artifact,
         grpc_setup(java, classes, uses, values) ++
+          grpc_bean_channels(channel_beans, values) ++
           for(i <- interceptors, do: interceptor_thing(i, by_id, existing)),
         Map.merge(by_id, Map.new(services, &{&1.id, &1})),
         archive.links ++ represents
@@ -1338,6 +1349,45 @@ defmodule SdmSpring.Analyzer do
     intercepts = grpc_intercepts(java.artifact, interceptors, uses, values, by_id)
     {new ++ services ++ setup, links ++ carries ++ represents ++ builds ++ intercepts}
   end
+
+  # Calls through channel beans, as uses of gRPC methods: heuristic, in the
+  # namespace of the bean's target, through the bean's channel.
+  defp grpc_bean_uses(java, bean_uses) do
+    for u <- bean_uses,
+        u.channel.target != nil,
+        do: %{
+          method: u.method,
+          link: "requests",
+          rpc: u.rpc,
+          channel: nil,
+          heuristic: true,
+          lines: u.lines,
+          target: u.channel.target,
+          clients: [
+            SdmSpec.Id.element_id(
+              "component",
+              java.artifact.source,
+              SdmSdk.Grpc.channel_key("spring", u.channel.bean)
+            )
+          ]
+        }
+  end
+
+  # The channel beans, with their targets in the configuration without a
+  # profile, each representing its @Bean method.
+  defp grpc_bean_channels(channel_beans, values) do
+    for c <- channel_beans do
+      {target, from} =
+        if c.target, do: configured(values, c.target, "target"), else: {nil, []}
+
+      SdmSdk.Grpc.channel("spring", c.bean, target, from, [c.method])
+    end
+  end
+
+  defp clients_attribute([], attributes), do: attributes
+
+  defp clients_attribute(ids, attributes),
+    do: Map.put(attributes, "clients", ids |> Enum.uniq() |> Enum.sort())
 
   # The messages that each new operation takes and gives, as `grpc_java`
   # recorded them.
@@ -1437,6 +1487,13 @@ defmodule SdmSpring.Analyzer do
       {namespace, froms |> List.flatten() |> Enum.filter(&(&1["part"] == "namespace"))}
     end)
     |> Enum.sort_by(&(elem(&1, 0) || ""))
+  end
+
+  defp grpc_namespaces(%{target: target}, values, _servers) do
+    for profile <- ConfigValues.profiles(values),
+        {:ok, value, sources} <- [ConfigValues.resolve_profile(values, profile, target)],
+        uniq: true,
+        do: {Contract.grpc_namespace(value), resolved_from("namespace", sources)}
   end
 
   defp grpc_namespaces(%{channel: nil}, _values, servers), do: servers

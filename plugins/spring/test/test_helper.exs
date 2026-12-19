@@ -250,6 +250,13 @@ defmodule SdmSpring.TestHelper do
   @doc "The LogNet app, as `grpc_app/0` gives the Spring gRPC app."
   def lognet_app, do: grpc_input(@lognet_app, @lognet_jar_golden, @lognet_java_golden)
 
+  @checkout_app Path.expand("../../jar/test/fixtures/grpc-shop/checkout-client.jar", __DIR__)
+  @checkout_jar_golden Path.expand("../../jar/test/golden/checkout-client.jsonl", __DIR__)
+  @checkout_java_golden Path.expand("../../grpc_java/test/golden/checkout-client.jsonl", __DIR__)
+
+  @doc "The shop's checkout client, with channel and stub beans, as `grpc_app/0` gives the Spring gRPC app."
+  def checkout_app, do: grpc_input(@checkout_app, @checkout_jar_golden, @checkout_java_golden)
+
   defp grpc_input(app, jar_golden, grpc_java_golden) do
     elements =
       enriched(

@@ -630,6 +630,76 @@ defmodule SdmSpring.AnalyzerTest do
     end
   end
 
+  describe "gRPC channel and stub beans" do
+    setup do
+      input = checkout_app()
+      c = analyze(input)
+      [c: c, input: input, by_id: Map.new(input.elements ++ c.elements, &{&1.id, &1})]
+    end
+
+    test "a stub call on an injected channel or stub bean requests in the namespace of its target",
+         ctx do
+      channel = Enum.find(ctx.c.elements, &(&1.key == "spring channel shopChannel"))
+
+      requests =
+        for l <- ctx.c.links,
+            l.type == "requests",
+            do:
+              {ctx.by_id[l.from].key |> String.split("(") |> hd(), ctx.by_id[l.to].key,
+               l.attributes}
+
+      # RefundService names its channel by @Qualifier, ReturnService gets
+      # the stub bean warehouseStub built on shopChannel. QuoteService gets
+      # one of three channels, unnamed, and StockService a channel whose
+      # target the code reads from the environment: no link.
+      attributes = fn line ->
+        %{"clients" => [channel.id], "heuristic" => true, "lines" => [line]}
+      end
+
+      assert Enum.sort(requests) == [
+               {"org.sdm.shop.client.RefundService#refund", "grpc shop shop.v1.Pricing/GetQuote",
+                attributes.(22)},
+               {"org.sdm.shop.client.RefundService#refund",
+                "grpc shop-staging shop.v1.Pricing/GetQuote", attributes.(22)},
+               {"org.sdm.shop.client.ReturnService#restock",
+                "grpc shop shop.v1.Warehouse/Reserve", attributes.(18)},
+               {"org.sdm.shop.client.ReturnService#restock",
+                "grpc shop-staging shop.v1.Warehouse/Reserve", attributes.(18)}
+             ]
+    end
+
+    test "each channel bean is a channel of the setup that represents its @Bean method", ctx do
+      channels =
+        for e <- ctx.c.elements,
+            get_in(e.attributes, ["setup", "kind"]) == "channel",
+            into: %{} do
+          [method] =
+            for l <- ctx.c.links,
+                l.type == "represents",
+                l.from == e.id,
+                do: ctx.by_id[l.to].key |> String.split("#") |> List.last()
+
+          {e.key, {e.attributes["setup"]["target"], method}}
+        end
+
+      assert channels == %{
+               "spring channel legacyChannel" =>
+                 {"dns:///legacy:9090", "legacyChannel()Lio/grpc/ManagedChannel;"},
+               "spring channel shopChannel" =>
+                 {"dns:///shop:9090", "shopChannel(Ljava/lang/String;)Lio/grpc/ManagedChannel;"},
+               "spring channel stockChannel" => {nil, "stockChannel()Lio/grpc/ManagedChannel;"}
+             }
+    end
+
+    test "the result does not depend on the order of the input elements", ctx do
+      expected = canonical(ctx.c)
+
+      check all(elements <- constant(ctx.input.elements) |> map(&Enum.shuffle/1), max_runs: 5) do
+        assert canonical(analyze(%{ctx.input | elements: elements})) == expected
+      end
+    end
+  end
+
   describe "Kafka in the shop app" do
     setup do
       c = analyze(input(shop(), shop_elements()))

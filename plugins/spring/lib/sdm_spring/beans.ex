@@ -120,6 +120,38 @@ defmodule SdmSpring.Beans do
     (params ++ fields ++ xml) |> Enum.uniq() |> Enum.sort()
   end
 
+  @doc """
+  Where a bean gets other beans injected, as fields are recorded (`name`,
+  `type`, `annotations`): the parameters of its constructor (the only one,
+  or those annotated `@Autowired` or `@Inject`) and the fields annotated
+  `@Autowired`, `@Inject` or `@Resource`, without those annotated `@Value`.
+  A parameter has a name only if the class file records it.
+  """
+  @spec injection_points(Java.t(), SdmSdk.Element.t()) :: [map()]
+  def injection_points(java, class) do
+    constructors =
+      case Enum.filter(Java.methods(java, class), &(Java.method_name(&1) == "<init>")) do
+        [one] -> [one]
+        many -> Enum.filter(many, &injection_point?(java, Java.annotations(&1)))
+      end
+
+    params =
+      for m <- constructors,
+          names = m.attributes["parameter_names"] || [],
+          {{type, annotations}, i} <- Enum.with_index(parameters(m)),
+          not Java.has?(java, annotations, @value),
+          do: %{"name" => Enum.at(names, i), "type" => type, "annotations" => annotations}
+
+    fields =
+      for f <- Map.get(class.attributes, "fields", []),
+          a = Map.get(f, "annotations", []),
+          injection_point?(java, a) or Enum.any?(@resource, &Java.has?(java, a, &1)),
+          not Java.has?(java, a, @value),
+          do: f
+
+    params ++ fields
+  end
+
   defp injection_point?(java, annotations),
     do: Enum.any?([@autowired | @inject], &Java.has?(java, annotations, &1))
 

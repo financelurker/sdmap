@@ -20,6 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@RabbitListener` method that the factory runs (`containerFactory`,
   else `rabbitListenerContainerFactory`).
 
+- gRPC channel and stub beans (`SdmSpring.GrpcBeans`): a `@Bean` method
+  that returns a `ManagedChannel` or `Channel` is a channel of the setup
+  (`spring channel <bean>`) with the target it passes to the channel
+  builder (a constant, a `@Value` field or parameter, a
+  `@ConfigurationProperties` property). A stub call in a bean that gets
+  the channel bean injected and builds its stub on it, or that gets a
+  stub bean built on it, `requests` the gRPC method in the namespace of
+  the target, per profile, `heuristic: true`, with `lines` and `clients`.
+  Spring's injection is read by `@Qualifier`, else name, else the only
+  bean of the type; with several and no hint, and for a target the code
+  reads from the environment, there is no link.
+
 - Querydsl: `selectFrom` and `from` read, `update`, `delete` and
   `insert` write the tables of the entity whose query class's static
   field the statement names (`QOrder.order` for `Order`), on

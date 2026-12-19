@@ -235,14 +235,15 @@ defmodule SdmCliClientsTest do
     tmp_dir: dir
   } do
     config = build(dir, "shop")
-    refund = "org.sdm.shop.client.RefundService#refund(Ljava/lang/String;Ljava/lang/String;)J"
+    # QuoteService gets one of three channel beans, unnamed.
+    quote = "org.sdm.shop.client.QuoteService#quote(Ljava/lang/String;Ljava/lang/String;)J"
 
-    assert [{21, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", target}] =
-             activities(dir)[refund]
+    assert [{22, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", target}] =
+             activities(dir)[quote]
 
     assert is_integer(target)
 
-    assert {0, out, _} = run(["query", "chain", refund, "--depth", "2", "--config", config])
+    assert {0, out, _} = run(["query", "chain", quote, "--depth", "2", "--config", config])
     assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Pricing\/GetQuote\t.*\talways\t/m
     assert out =~ ~r/^  exposes\tcomponent\tgrpc org\.sdm\.shop\.server\.PricingEndpoint\t/m
   end
@@ -265,6 +266,40 @@ defmodule SdmCliClientsTest do
     assert {0, out, _} = run(["query", "chain", stock, "--depth", "1", "--config", config])
     assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Warehouse\/Reserve\t/m
     refute out =~ "grpc audit_target"
+  end
+
+  test "a stub on a channel or stub bean that Spring injects reaches the host of its target", %{
+    tmp_dir: dir
+  } do
+    config = build(dir, "shop")
+    client = "org.sdm.shop.client."
+    refund = client <> "RefundService#refund(Ljava/lang/String;Ljava/lang/String;)J"
+
+    restock =
+      client <> "ReturnService#restock(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+
+    hold = client <> "StockService#hold(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+
+    assert [{22, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", _}] =
+             activities(dir)[refund]
+
+    assert [{18, "Warehouse/Reserve → WarehouseEndpoint.reserve(…) (heuristic)", _}] =
+             activities(dir)[restock]
+
+    # In the namespace of shopChannel's target, per profile; staging's
+    # shop is not in the map.
+    assert {0, out, _} = run(["query", "chain", refund, "--depth", "1", "--config", config])
+    assert out =~ ~r/^requests\toperation\tgrpc shop shop\.v1\.Pricing\/GetQuote\t/m
+
+    assert out =~
+             ~r/^requests\toperation\tgrpc shop-staging shop\.v1\.Pricing\/GetQuote\t.*\(no provider in the map\)$/m
+
+    assert {0, out, _} = run(["query", "chain", restock, "--depth", "1", "--config", config])
+    assert out =~ ~r/^requests\toperation\tgrpc shop shop\.v1\.Warehouse\/Reserve\t/m
+
+    # stockChannel's target comes from the environment: only the fallback.
+    assert {0, out, _} = run(["query", "chain", hold, "--depth", "1", "--config", config])
+    assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Warehouse\/Reserve\t/m
   end
 
   test "a Feign call is a call of its client, also one level deep, and always requests", %{

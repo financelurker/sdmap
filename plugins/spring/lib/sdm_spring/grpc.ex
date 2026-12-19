@@ -40,6 +40,13 @@ defmodule SdmSpring.Grpc do
   Interceptors that Spring gRPC applies (`interceptors/3`) are setup
   things too (key `spring interceptor <class or method>`).
 
+  Calls of stubs on channels that the application's own `@Bean` methods
+  build (`SdmSpring.GrpcBeans`) are clients too, with or without Spring
+  gRPC: they `requests` the operation in the namespace of the channel
+  bean's target, per profile, heuristic, with `clients` naming the
+  channel (key `spring channel <bean>`, a setup thing with the bean's
+  `target`, representing its `@Bean` method).
+
   The `grpc_java` analyzer links what plain grpc-java code sets up itself.
   A method that it already linked to a gRPC method gets no second link
   here, and classes of other frameworks (such as grpc-spring's
@@ -83,7 +90,9 @@ defmodule SdmSpring.Grpc do
           required(:rpc) => rpc(),
           required(:channel) => String.t() | nil,
           required(:heuristic) => boolean(),
-          optional(:lines) => [pos_integer()]
+          optional(:lines) => [pos_integer()],
+          optional(:target) => String.t(),
+          optional(:clients) => [String.t()]
         }
 
   @doc """
@@ -116,27 +125,32 @@ defmodule SdmSpring.Grpc do
   end
 
   @doc """
-  The uses of gRPC methods that Spring gRPC sets up among `classes`, sorted.
-  `read` gives a class's class file bytes; `links` are the links of earlier
-  analyzers.
+  The uses of gRPC methods that Spring gRPC sets up among `classes`, and
+  `others` (such as calls through channel beans, `SdmSpring.GrpcBeans`),
+  sorted. `read` gives a class's class file bytes; `links` are the links
+  of earlier analyzers.
   """
   @spec uses(
           Java.t(),
           [SdmSdk.Element.t()],
           (SdmSdk.Element.t() -> {:ok, binary()} | {:error, term()}),
-          [SdmSdk.Link.t()]
+          [SdmSdk.Link.t()],
+          [use()]
         ) :: [use()]
-  def uses(java, classes, read, links) do
-    if spring_grpc?(java, classes) do
-      linked = linked(java, links)
+  def uses(java, classes, read, links, others \\ []) do
+    found =
+      if spring_grpc?(java, classes),
+        do: services(java, classes) ++ clients(java, classes, read),
+        else: []
 
-      (services(java, classes) ++ clients(java, classes, read))
-      |> Enum.reject(&MapSet.member?(linked, {&1.method.id, &1.rpc["address"]}))
-      |> Enum.uniq()
-      |> Enum.sort_by(&{&1.rpc["address"], &1.method.key, &1.link, &1.channel || ""})
-    else
-      []
-    end
+    linked = linked(java, links)
+
+    (found ++ others)
+    |> Enum.reject(&MapSet.member?(linked, {&1.method.id, &1.rpc["address"]}))
+    |> Enum.uniq()
+    |> Enum.sort_by(
+      &{&1.rpc["address"], &1.method.key, &1.link, &1.channel || "", &1[:target] || ""}
+    )
   end
 
   # Methods that earlier analyzers already linked to a gRPC method.

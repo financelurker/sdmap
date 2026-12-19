@@ -7,3 +7,6 @@ grpc:
   client:
     shop:
       address: discovery:///shop
+shop:
+  grpc:
+    target: dns:///shop:9090

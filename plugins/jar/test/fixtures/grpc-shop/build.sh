@@ -10,18 +10,22 @@
 #                       beans of the application "shop"
 #   checkout-client.jar grpc-spring: CheckoutService with two stubs
 #                       injected by @GrpcClient("shop")
-#                       (grpc.client.shop.address); RefundService builds
-#                       its stub on a ManagedChannel @Bean of
-#                       ChannelConfig, which no framework analyzer
-#                       resolves; AuditClient and StockCheck build
-#                       their stubs on channels of GrpcChannels, plain
-#                       code
+#                       (grpc.client.shop.address); ChannelConfig's
+#                       ManagedChannel and stub @Beans, which plain
+#                       Spring injects: RefundService (by @Qualifier),
+#                       ReturnService (a stub bean), QuoteService (one
+#                       of three channels, unnamed) and StockService (a
+#                       target from an environment variable); and
+#                       AuditClient and StockCheck, which build their
+#                       stubs on channels of GrpcChannels, plain code
 #
 # The gRPC code in api/ comes from protoc 37.0 (protobuf 4.37.0) with
 # protoc-gen-grpc-java 1.86.0; the message classes stand in for protoc's
 # (only what the code uses). The annotations and placeholders of
-# ../grpc-app/stubs/, ../spring-grpc-app/stubs/ and ../grpc-spring-app/stubs/
-# carry the real names and are compiled but not packaged.
+# ../grpc-app/stubs/, ../spring-grpc-app/stubs/, ../grpc-spring-app/stubs/
+# and the Spring bean annotations of ../shop-app/stubs/ and
+# ../http-clients-app/stubs/ carry the real names and are compiled but
+# not packaged.
 #
 #   ./build.sh          rebuild the two JARs
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes
@@ -56,7 +60,9 @@ DEVH=../grpc-spring-app
 mkdir -p "$WORK/stubs"
 # shellcheck disable=SC2046
 $JAVAC -d "$WORK/stubs" $(sources $GRPC/stubs) $(sources $SPRING/stubs) \
-  $(sources $DEVH/stubs/net/devh/boot/grpc/client)
+  $(sources $DEVH/stubs/net/devh/boot/grpc/client) \
+  $(sources ../shop-app/stubs/org/springframework/beans) \
+  $(sources ../http-clients-app/stubs/org/springframework/beans)
 
 # Stand-ins for the bundled libraries: only their coordinates.
 for lib in grpc:$GRPC/lib:grpc-stub-1.86.0 spring:$SPRING/lib:spring-grpc-core-1.1.2 \

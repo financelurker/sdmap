@@ -5,13 +5,33 @@ package org.sdm.shop.client;
 
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import org.sdm.shop.api.WarehouseGrpc;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
 public class ChannelConfig {
+    @Value("${shop.grpc.legacy-target:dns:///legacy:9090}")
+    private String legacyTarget;
+
     @Bean
-    public ManagedChannel shopChannel() {
-        return ManagedChannelBuilder.forTarget("dns:///shop:9090").usePlaintext().build();
+    public ManagedChannel shopChannel(@Value("${shop.grpc.target}") String target) {
+        return ManagedChannelBuilder.forTarget(target).usePlaintext().build();
+    }
+
+    @Bean
+    public ManagedChannel legacyChannel() {
+        return ManagedChannelBuilder.forTarget(legacyTarget).usePlaintext().build();
+    }
+
+    @Bean
+    public ManagedChannel stockChannel() {
+        return ManagedChannelBuilder.forTarget(System.getenv("STOCK_TARGET")).usePlaintext().build();
+    }
+
+    @Bean
+    public WarehouseGrpc.WarehouseBlockingStub warehouseStub(ManagedChannel shopChannel) {
+        return WarehouseGrpc.newBlockingStub(shopChannel);
     }
 }
