@@ -255,6 +255,28 @@ defmodule SdmJpa.AnalyzerTest do
     refute Analyzer.applies?(%{elements: Enum.reject(shop_elements(), &(&1.type == "class"))})
   end
 
+  test "reads properties, secondary tables, formulas, order and map key columns" do
+    input = with_flyway()
+    c = analyze(input)
+    carrier = "org.sdm.shop.shipping.Carrier"
+    by_id = Map.new(c.elements ++ input.elements, &{&1.id, &1})
+
+    fields =
+      for %{type: "maps", from: from, to: to, attributes: a} <- c.links,
+          by_id[from].key == carrier,
+          into: %{},
+          do: {by_id[to].name, Enum.map(a["fields"], &{&1["field"], &1["column"]})}
+
+    # The id is on a getter: the state is in the properties; @Transient and
+    # @Formula ones have no column, @Column(table) is in the secondary table.
+    assert fields == %{
+             "carrier" => [{"id", "id"}, {"name", "carrier_name"}],
+             "carrier_contract" => [{"id", "id"}, {"terms", "terms"}],
+             "carrier_hubs" => [{"hubs", "carrier_id"}, {"hubs", "hubs"}, {"hubs", "hubs_order"}],
+             "carrier_rates" => [{"rates", "carrier_id"}, {"rates", "rates"}, {"rates", "zone"}]
+           }
+  end
+
   test "maps entities to the tables that flyway found, and creates the others" do
     input = with_flyway()
     c = analyze(input)
@@ -263,6 +285,10 @@ defmodule SdmJpa.AnalyzerTest do
            |> then(&maps(c, &1))
            |> Enum.reject(&(elem(&1, 0) in @catalog))
            |> Enum.sort() == [
+             {"Carrier", "carrier"},
+             {"Carrier", "carrier_contract"},
+             {"Carrier", "carrier_hubs"},
+             {"Carrier", "carrier_rates"},
              {"CustomerAccount", "customer"},
              {"OrderAudit", "shop.order_audit"},
              {"PurchaseOrder", "shop.orders"}
@@ -331,6 +357,19 @@ defmodule SdmJpa.AnalyzerTest do
 
     assert names.(analyze(input(bare, shop_elements()))) ==
              ["customer", "shop.order_audit", "shop.orders"]
+  end
+
+  test "tables without a schema of their own are in the configured default schema" do
+    props = "spring.jpa.properties.hibernate.default_schema=sales\n"
+
+    {:ok, {_, jar}} =
+      :zip.create(~c"app.jar", [{~c"BOOT-INF/classes/application.properties", props}], [:memory])
+
+    names = fn c -> c |> order_tables() |> Enum.map(& &1.name) |> Enum.sort() end
+
+    # @Table(schema = "shop") keeps its own; the customers move to sales.
+    assert names.(analyze(input(jar, shop_elements()))) ==
+             ["sales.customer", "shop.order_audit", "shop.orders"]
   end
 
   test "reports a naming strategy it does not know" do
@@ -469,6 +508,32 @@ defmodule SdmJpa.AnalyzerTest do
     assert Enum.all?(c.elements, &(&1.source == "boot"))
     targets = for l <- c.links, l.type == "maps", uniq: true, do: l.to
     assert Enum.sort(targets) == c.elements |> Enum.map(& &1.id) |> Enum.sort()
+  end
+
+  test "a module's tables are in the default schema of the application that bundles it" do
+    boot =
+      Element.new("artifact", "boot", "artifact",
+        name: "boot",
+        attributes: %{"group" => "org.sdm", "artifact" => "boot-app", "version" => "1.0.0"}
+      )
+
+    library =
+      Element.new("library", "boot", "pkg:maven/org.sdm/shop-app@1.0.0",
+        name: "shop-app 1.0.0",
+        parent: boot.id,
+        attributes: %{"group" => "org.sdm", "artifact" => "shop-app", "version" => "1.0.0"}
+      )
+
+    props = "spring.jpa.properties.hibernate.default_schema=sales\n"
+    {:ok, {_, jar}} = :zip.create(~c"boot.jar", [{~c"application.properties", props}], [:memory])
+    Process.put({:artifact, "boot"}, jar)
+
+    base = input()
+    c = analyze(%{base | elements: [boot, library | base.elements]})
+    names = c.elements |> Enum.map(& &1.name) |> MapSet.new()
+
+    assert "sales.product" in names
+    assert "shop.orders" in names
   end
 
   test "a to-many field maps to its join table, its collection table or the target's table" do

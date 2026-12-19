@@ -55,8 +55,12 @@ artifact, in its namespace, and the module's entities map to them. A
 module that no artifact of the map bundles keeps its own tables.
 
 Table names come from `@Table(name, schema)`, else from the entity's name
-(`@Entity(name)`, else the simple class name). Both go through the physical
-naming strategy, chosen in this order:
+(`@Entity(name)`, else the simple class name). A table without a schema of
+its own (also a join, collection or secondary table) is in the default
+schema of the application's configuration
+(`spring.jpa.properties.hibernate.default_schema`, default profile), if
+it sets one. Names and schemas go through the physical naming strategy,
+chosen in this order:
 
 1. `spring.jpa.hibernate.naming.physical-strategy` in the application's
    configuration (default profile): Hibernate's
@@ -77,7 +81,19 @@ written.
 {"analyzers": [{"type": "jpa", "options": {"naming": "standard"}}]}
 ```
 
-Properties accessed through getters (`@Id` on a method) are not read yet.
+The state of an entity is in its fields, or in its properties (getters)
+if `@Access(PROPERTY)` is on the class or `@Id` is on a getter (JPA's
+access type; a class that says neither takes its super class's): then
+`getName()` is the field `name`, with the getter's annotations.
+`@Access` on a single field or getter puts it in the other place.
+
+More of the mapping:
+
+| Annotation | Effect |
+|---|---|
+| `@SecondaryTable(s)` | another table of the entity, with its id (`pkJoinColumns`, else the id's column) and the fields whose `@Column(table)` names it |
+| `@OrderColumn`, `@MapKeyColumn` | a column in the table of the collection (`name`, else `<field>_ORDER`, `<field>_KEY`) |
+| Hibernate's `@Formula` | no column: the value is computed when the entity loads |
 
 ## Lifecycle callbacks
 

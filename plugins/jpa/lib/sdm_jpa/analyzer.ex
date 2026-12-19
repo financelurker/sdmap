@@ -12,7 +12,11 @@ defmodule SdmJpa.Analyzer do
   `@DiscriminatorValue`, `@Embeddable`, `@AttributeOverride(s)`, and on
   fields `@Id`, `@EmbeddedId`, `@Embedded`, `@Column(name)`,
   `@JoinColumn(name)` with `@ManyToOne` or `@OneToOne`, and `@Transient`. Static and transient fields are not
-  mapped. Nothing is executed.
+  mapped. Nothing is executed. With property access the getters stand
+  for the fields (`SdmJpa.Access`). `@SecondaryTable(s)` adds a table for
+  the fields whose `@Column(table)` names it, `@OrderColumn` and
+  `@MapKeyColumn` add a column to the table of a collection, and a field
+  with Hibernate's `@Formula` has no column.
 
   The table of an entity is the name of `@Table`, else the entity's name
   (`@Entity(name)`, else the simple class name), both through the physical
@@ -77,12 +81,13 @@ defmodule SdmJpa.Analyzer do
   @behaviour SdmSdk.Analyzer
 
   alias SdmJavaArchive.Zip
-  alias SdmJpa.{Callbacks, Envers, Naming, OrmXml}
+  alias SdmJpa.{Access, Callbacks, Envers, Naming, OrmXml}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
   alias SdmSpringConfig.Values
 
   @strategy_key "spring.jpa.hibernate.naming.physical-strategy"
+  @default_schema_key "spring.jpa.properties.hibernate.default_schema"
 
   @packages ["jakarta.persistence.", "javax.persistence."]
   @to_one ["ManyToOne", "OneToOne"]
@@ -182,6 +187,8 @@ defmodule SdmJpa.Analyzer do
           into: %{},
           do: {e.key, e}
 
+    classes = Access.apply(classes, methods_of(artifact, input, classes))
+
     case for({key, e} <- classes, entity?(e), into: %{}, do: {key, e}) do
       entities when entities == %{} ->
         %{tables: [], audit_tables: [], elements: [], links: [], enrichments: [], diagnostics: []}
@@ -191,13 +198,30 @@ defmodule SdmJpa.Analyzer do
     end
   end
 
+  # The methods of the artifact's classes, by the class's id.
+  defp methods_of(artifact, input, classes) do
+    ids = MapSet.new(Map.values(classes), & &1.id)
+
+    input.elements
+    |> Enum.filter(
+      &(&1.type == "method" and &1.source == artifact.source and MapSet.member?(ids, &1.parent))
+    )
+    |> Enum.group_by(& &1.parent)
+  end
+
   defp analyze_entities(artifact, input, classes, entities) do
     archive = archive(artifact, input.read)
     config = config(archive)
     {orm, orm_diagnostics} = orm(artifact, archive)
     {strategy, diagnostics} = strategy(artifact, input, config)
     homes = SdmSql.homes(artifact, input.elements)
-    ctx = %{classes: classes, entities: entities, strategy: strategy}
+
+    ctx = %{
+      classes: classes,
+      entities: entities,
+      strategy: strategy,
+      default_schema: default_schema(config, homes, artifact, input.read)
+    }
 
     by_class =
       entities
@@ -280,6 +304,27 @@ defmodule SdmJpa.Analyzer do
   defp affix(config) do
     {prefix_key, suffix_key} = Envers.keys()
     {setting(config, prefix_key) || "", setting(config, suffix_key) || "_AUD"}
+  end
+
+  # The default schema of the artifact's configuration; for a module, the
+  # one that all applications bundling it configure.
+  defp default_schema(config, homes, artifact, read) do
+    case setting(config, @default_schema_key) do
+      nil ->
+        values =
+          for {home, _ns} <- homes,
+              home.id != artifact.id,
+              uniq: true,
+              do: home |> archive(read) |> config() |> setting(@default_schema_key)
+
+        case values do
+          [value] -> value
+          _ -> nil
+        end
+
+      schema ->
+        schema
+    end
   end
 
   defp setting(nil, _key), do: nil
@@ -446,17 +491,68 @@ defmodule SdmJpa.Analyzer do
         joined(class, lineage, root, overrides, ctx)
 
       "TABLE_PER_CLASS" ->
+        fields = fields_of(lineage, overrides, ctx)
+
         if abstract?(class),
           do: [],
-          else: [mapping(class, class, fields_of(lineage, overrides, ctx), ctx)]
+          else: [mapping(class, class, fields, ctx) | secondary(class, lineage, fields, ctx)]
 
       _single_table ->
+        fields = fields_of(lineage, overrides, ctx)
+
         [
-          mapping(class, root, fields_of(lineage, overrides, ctx), ctx,
+          mapping(class, root, fields, ctx,
             discriminator: discriminator(class, root, strategy, ctx)
           )
+          | secondary(class, lineage, fields, ctx)
         ]
     end
+  end
+
+  # The table of `@Table(name, schema)`, else of the entity's name.
+  defp primary_table(owner, ctx) do
+    table = annotation(owner.attributes["annotations"], "Table")
+    name = Naming.apply(ctx.strategy, value(table, "name") || entity_name(owner))
+    {name, schema_of(table, ctx)}
+  end
+
+  # `@SecondaryTable(s)` of the classes of the lineage: a table for each,
+  # with the id (by `pkJoinColumns`, else the id's column) and the fields
+  # whose `@Column(table)` names it, referring to the entity's table.
+  defp secondary(class, lineage, fields, ctx) do
+    ids = Enum.filter(fields, & &1.id)
+
+    for c <- lineage,
+        t <- secondary_tables(c.attributes["annotations"]),
+        name = value(t, "name"),
+        is_binary(name),
+        uniq: true,
+        do: secondary_mapping(class, c, t, Naming.apply(ctx.strategy, name), {ids, fields}, ctx)
+  end
+
+  defp secondary_mapping(class, declarer, table, name, {ids, fields}, ctx) do
+    own = Enum.filter(fields, &(&1.table == name))
+
+    id_fields =
+      case first_column(table, "pkJoinColumns") do
+        nil -> ids
+        pk -> for f <- ids, do: %{f | column: Naming.apply(ctx.strategy, pk)}
+      end
+
+    mapping(class, declarer, id_fields ++ own, ctx,
+      table: {name, schema_of(table, ctx)},
+      references: [class]
+    )
+  end
+
+  defp secondary_tables(annotations) do
+    many =
+      case raw(annotation(annotations, "SecondaryTables"), "value") do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    List.wrap(annotation(annotations, "SecondaryTable")) ++ many
   end
 
   # A table for each entity of the lineage, with the fields declared there;
@@ -528,12 +624,10 @@ defmodule SdmJpa.Analyzer do
   end
 
   defp mapping(class, owner, fields, ctx, opts \\ []) do
-    annotations = owner.attributes["annotations"]
-    table = annotation(annotations, "Table")
-    name = Naming.apply(ctx.strategy, value(table, "name") || entity_name(owner))
+    {name, schema} = opts[:table] || primary_table(owner, ctx)
 
-    schema =
-      with s when is_binary(s) <- value(table, "schema"), do: Naming.apply(ctx.strategy, s)
+    # A field whose column is in a secondary table is not in this one.
+    fields = Enum.filter(fields, &(&1.table in [nil, name] or opts[:table] != nil))
 
     discriminator = opts[:discriminator]
 
@@ -638,13 +732,14 @@ defmodule SdmJpa.Analyzer do
       one_to_many && annotation(annotations, "JoinTable") == nil && join_column != nil ->
         [
           table_mapping(class, target.name, target.schema,
-            fields: [
-              %{
-                field: f["name"],
-                column: Naming.apply(ctx.strategy, join_column),
-                type: class.named.key
-              }
-            ],
+            fields:
+              [
+                %{
+                  field: f["name"],
+                  column: Naming.apply(ctx.strategy, join_column),
+                  type: class.named.key
+                }
+              ] ++ list_columns(f, ctx),
             references: [class.class]
           )
         ]
@@ -667,10 +762,11 @@ defmodule SdmJpa.Analyzer do
     inverse = Naming.apply(ctx.strategy, inverse)
 
     table_mapping(class, Naming.apply(ctx.strategy, name), schema_of(join_table, ctx),
-      fields: [
-        %{field: f["name"], column: join, type: class.named.key},
-        %{field: f["name"], column: inverse, type: target.class.key}
-      ],
+      fields:
+        [
+          %{field: f["name"], column: join, type: class.named.key},
+          %{field: f["name"], column: inverse, type: target.class.key}
+        ] ++ list_columns(f, ctx),
       primary_key: [join, inverse],
       references: [class.class, target.class]
     )
@@ -698,9 +794,38 @@ defmodule SdmJpa.Analyzer do
       end
 
     table_mapping(class, Naming.apply(ctx.strategy, name), schema_of(table, ctx),
-      fields: [%{field: f["name"], column: join, type: class.named.key} | values],
+      fields:
+        [%{field: f["name"], column: join, type: class.named.key} | values] ++
+          list_columns(f, ctx),
       references: [class.class]
     )
+  end
+
+  # The columns that keep the order of a list (`@OrderColumn`) and the
+  # keys of a map (`@MapKeyColumn`), in the table of the collection; JPA
+  # names them after the field, with `_ORDER` and `_KEY`.
+  defp list_columns(f, ctx) do
+    annotations = f["annotations"]
+
+    for {simple, suffix, type} <- [
+          {"OrderColumn", "_ORDER", "int"},
+          {"MapKeyColumn", "_KEY", map_key(f)}
+        ],
+        a = annotation(annotations, simple),
+        a != nil,
+        do: %{
+          field: f["name"],
+          column: Naming.apply(ctx.strategy, value(a, "name") || f["name"] <> suffix),
+          type: type
+        }
+  end
+
+  # The key type of a map field, from its generic type.
+  defp map_key(f) do
+    case Regex.run(~r/<([\w.$]+),/, f["generic_type"] || "") do
+      [_, key] -> key
+      _ -> "java.lang.Object"
+    end
   end
 
   # The names JPA derives for a join table and a collection table. Spring
@@ -741,16 +866,22 @@ defmodule SdmJpa.Analyzer do
     }
   end
 
-  defp schema_of(annotation, ctx),
-    do:
-      with(s when is_binary(s) <- value(annotation, "schema"), do: Naming.apply(ctx.strategy, s))
+  # The schema of `@Table`, `@JoinTable`, `@CollectionTable` or
+  # `@SecondaryTable`, else the default schema of the configuration.
+  defp schema_of(annotation, ctx) do
+    case value(annotation, "schema") || ctx[:default_schema] do
+      s when is_binary(s) and s != "" -> Naming.apply(ctx.strategy, s)
+      _ -> nil
+    end
+  end
 
   defp pk(%{primary_key: [first | _]}), do: first
   defp pk(_), do: "id"
 
-  # The class of a collection's elements, from its generic type.
+  # The class of a collection's elements (a map's values), from its
+  # generic type.
   defp element_type(f) do
-    case Regex.run(~r/<([\w.$]+)>\z/, f["generic_type"] || "") do
+    case Regex.run(~r/<(?:[\w.$]+,\s*)?([\w.$]+)>\z/, f["generic_type"] || "") do
       [_, type] -> type
       _ -> nil
     end
@@ -852,9 +983,14 @@ defmodule SdmJpa.Analyzer do
     column =
       if to_one?, do: join_column(f, ctx), else: column_name(f, ctx.strategy)
 
+    table =
+      with t when is_binary(t) <- value(annotation(f["annotations"], "Column"), "table"),
+           do: Naming.apply(ctx.strategy, t)
+
     %{
       field: path,
       column: overrides[path] || column,
+      table: table,
       type: f["type"],
       declared_in: owner,
       id: annotation(f["annotations"], "Id") != nil,
@@ -901,9 +1037,16 @@ defmodule SdmJpa.Analyzer do
     for f <- List.wrap(class.attributes["fields"]),
         not Enum.any?(f["access"] || [], &(&1 in ["static", "transient"])),
         annotation(f["annotations"], "Transient") == nil,
+        not formula?(f),
         not collection?(f),
         do: f
   end
+
+  # A Hibernate `@Formula` is computed by SQL when the entity loads: no
+  # column of its own.
+  defp formula?(f),
+    do:
+      Enum.any?(List.wrap(f["annotations"]), &(&1["type"] == "org.hibernate.annotations.Formula"))
 
   defp collection?(f),
     do:
