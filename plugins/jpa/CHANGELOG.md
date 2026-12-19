@@ -114,6 +114,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The inverse side of a `@OneToOne` (`mappedBy`) no longer gets a join
+  column and a reference in its entity's table; the foreign key is in the
+  other entity's table.
+
 - The tables of a module are named with the physical naming strategy of
   the applications that bundle it: the one they all configure, else
   Spring Boot's `snake` if only Spring Boot applications bundle it

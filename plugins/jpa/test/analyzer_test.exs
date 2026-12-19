@@ -336,6 +336,33 @@ defmodule SdmJpa.AnalyzerTest do
     assert c.diagnostics == []
   end
 
+  test "an inverse one-to-one relation has no column in its entity's table" do
+    one_to_one = %{"type" => "jakarta.persistence.OneToOne", "values" => %{"mappedBy" => "order"}}
+
+    audit = %{
+      "name" => "audit",
+      "type" => "org.sdm.shop.order.OrderAudit",
+      "annotations" => [one_to_one]
+    }
+
+    elements =
+      Enum.map(shop_elements(), fn
+        %{key: "org.sdm.shop.order.PurchaseOrder"} = e ->
+          put_in(e.attributes["fields"], e.attributes["fields"] ++ [audit])
+
+        e ->
+          e
+      end)
+
+    orders =
+      Enum.find(order_tables(analyze(input(shop(), elements))), &(&1.name == "shop.orders"))
+
+    assert Enum.map(orders.attributes["sql"]["columns"], & &1["name"]) ==
+             ~w(id customer_name status)
+
+    refute Map.has_key?(orders.attributes["sql"], "references")
+  end
+
   test "creates every table without flyway, with mapped columns only" do
     c = analyze(input())
     tables = Map.new(order_tables(c), &{&1.name, &1})
