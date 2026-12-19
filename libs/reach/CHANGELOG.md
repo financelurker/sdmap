@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `stub_address/3`: the gRPC method that a call of a stub method makes,
+  used by `SdmUml.Requests` and the core's abstract chain alike.
 - `SdmReach`, moved from the core (`SdmCore.Query.Reach`) so that outputs
   follow a call to its handler by the same rules as the query: `from/2`,
   `to/2`, `ends?/2` and `contract_id/1` as before, `offerers/2` for the

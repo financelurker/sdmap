@@ -590,6 +590,63 @@ defmodule SdmCore.QueryTest do
            ]
   end
 
+  test "a gRPC stub call is the request, and a declarative client always requests" do
+    {elements, links, owner} = beans()
+    place = Enum.find(elements, &(&1.key == "shop.Orders#place()V"))
+    validate = Enum.find(elements, &(&1.key == "shop.Orders#validate()V"))
+    quote_op = contract("operation", "call", "grpc", "shop.Pricing/GetQuote")
+    stock = contract("operation", "call", "http", "GET /stock")
+    stub_key = "shop.PricingStub#getQuote()V"
+
+    stub =
+      el("method", stub_key,
+        name: "getQuote()",
+        attributes: %{"grpc" => %{"role" => "stub", "address" => "shop.Pricing/GetQuote"}}
+      )
+
+    # A Feign method: abstract, its request has no lines.
+    api =
+      el("method", "shop.StockApi#stock()V",
+        name: "stock()",
+        attributes: %{"access" => ["abstract"]}
+      )
+
+    nodes =
+      [%{"kind" => "initial"}] ++
+        for(
+          {m, l} <- [{validate.key, 40}, {stub_key, 41}, {api.key, 42}],
+          do: %{"kind" => "call", "method" => m, "line" => l}
+        ) ++
+        [%{"kind" => "final"}]
+
+    flow = %{"nodes" => nodes, "edges" => for(i <- 0..3, do: %{"from" => i, "to" => i + 1})}
+
+    buy =
+      el("method", "shop.Orders#buy()V",
+        name: "buy()",
+        parent: place.parent,
+        attributes: %{"control_flow" => flow}
+      )
+
+    links =
+      links ++
+        [
+          Link.new("calls", buy.id, validate.id, %{"order" => 0}),
+          Link.new("calls", buy.id, stub.id, %{"order" => 1}),
+          Link.new("calls", buy.id, api.id, %{"order" => 2}),
+          Link.new("requests", buy.id, quote_op.id, %{"lines" => [41]}),
+          Link.new("requests", api.id, stock.id)
+        ]
+
+    elements = [buy, stub, api, quote_op, stock | elements]
+    {:ok, _, page} = Query.chain(elements, links, "buy()", abstract: owner, depth: 1)
+
+    assert Enum.map(page.items, &{&1.element.key, &1.condition, &1.after}) == [
+             {"grpc ns shop.Pricing/GetQuote", :always, ["Orders.validate()"]},
+             {"http ns GET /stock", :always, ["Orders.validate()"]}
+           ]
+  end
+
   property "the chain with abstractions does not depend on the order of elements and links" do
     {elements, links, owner} = beans()
     {:ok, _, expected} = Query.chain(elements, links, "http ns POST /orders", abstract: owner)

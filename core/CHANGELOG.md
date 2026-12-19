@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `chain` with abstractions does not list the call of a gRPC stub among
+  the calls before a use (it is the request), and a use of an abstract
+  method, such as a Feign client's, happens whenever it is called instead
+  of under an unknown condition.
+
 ### Added
 
 - `chain` passes, on a call that leaves code along a link with `clients`,

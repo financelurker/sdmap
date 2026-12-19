@@ -230,7 +230,12 @@ defmodule SdmCore.Query.Abstract do
       visited = MapSet.put(visited, target.id)
       {below, visited} = walk(target, Flow.condition(flow, nodes), access, visited)
       below = Enum.map(below, &%{&1 | pos: pos, rank: rank})
-      internal = if below == [], do: [{pos, name(target, access)} | internal], else: internal
+      # A call of a gRPC stub makes the request it stands for.
+      internal =
+        if below == [] and SdmReach.stub_address(method, target.key, target) == nil,
+          do: [{pos, name(target, access)} | internal],
+          else: internal
+
       {Enum.reverse(below, uses), internal, visited}
     end
   end
@@ -249,7 +254,7 @@ defmodule SdmCore.Query.Abstract do
       link: link,
       via: method,
       contract: contract,
-      condition: combine(prefix, use_condition(link, flow, nodes)),
+      condition: combine(prefix, use_condition(link, method, flow, nodes)),
       pos: first(nodes),
       rank: rank
     }
@@ -257,10 +262,17 @@ defmodule SdmCore.Query.Abstract do
 
   # A use found at calls has their condition. Reading, writing or requiring
   # a contract without lines belongs to the method as a whole (a
-  # repository method and its table), so it happens when the method runs;
-  # a request or message without lines may happen anywhere in it.
-  defp use_condition(link, _flow, []) when link.type in @whole_method, do: :always
-  defp use_condition(_link, flow, nodes), do: Flow.condition(flow, nodes)
+  # repository method and its table), so it happens when the method runs,
+  # and so does any use of an abstract method (a declarative client such
+  # as a Feign method); a request or message without lines may happen
+  # anywhere in it.
+  defp use_condition(link, method, flow, []) do
+    if link.type in @whole_method or "abstract" in List.wrap(method.attributes["access"]),
+      do: :always,
+      else: Flow.condition(flow, [])
+  end
+
+  defp use_condition(_link, _method, flow, nodes), do: Flow.condition(flow, nodes)
 
   defp before?(a, b) when is_integer(a) and is_integer(b), do: a < b
   defp before?(_a, _b), do: false

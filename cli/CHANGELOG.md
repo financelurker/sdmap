@@ -357,6 +357,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `diagram sequence` in the code view shows a call of a Feign client method
+  as a call also at the last level of `--depth`, not as an alternative
+  without implementation.
 - `sdm` writes UTF-8 in any locale; with a locale that is not UTF-8, the
   release wrote characters such as `…` and `→` as `\x{…}` escapes.
 

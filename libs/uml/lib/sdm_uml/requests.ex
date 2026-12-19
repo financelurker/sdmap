@@ -9,10 +9,8 @@ defmodule SdmUml.Requests do
 
   A `requests` or `publishes` link of a method is placed at a `call` node:
 
-    1. **gRPC, exactly:** a call of a stub method (the `grpc_java`
-       enrichment `grpc.role: "stub"`, or a method of the `stub` class of
-       one of the method's `grpc.requests` named after the gRPC method)
-       with address A makes the method's links to the gRPC operations with
+    1. **gRPC, exactly:** a call of a stub method
+       (`SdmReach.stub_address/3`) with address A makes the method's links to the gRPC operations with
        address A (several namespaces stay alternatives).
     2. **By `lines`:** on each line of the link's `lines`, the call into a
        client library (not code of the application, no call that prepares
@@ -124,46 +122,29 @@ defmodule SdmUml.Requests do
     |> Enum.uniq_by(fn {code, _} -> code.id end)
   end
 
+  @doc """
+  How diagrams name a contract: its name, a gRPC method without the
+  package of its service (`Pricing/GetQuote`).
+  """
+  @spec contract_name(Element.t()) :: String.t()
+  def contract_name(%Element{attributes: %{"contract" => %{"technology" => "grpc"}}, name: name}) do
+    case String.split(name, "/", parts: 2) do
+      [service, method] -> (service |> String.split(".") |> List.last()) <> "/" <> method
+      _ -> name
+    end
+  end
+
+  def contract_name(%Element{name: name}), do: name
+
   # Rule 1: calls of gRPC stub methods.
   defp exact(calls, links, method, index) do
-    stubs = get_in(method.attributes, ["grpc", "requests"]) || []
-
     for {i, key, _line} <- calls,
-        address = stub_address(key, stubs, index),
+        address = SdmReach.stub_address(method, key, index.by_key[key]),
         address != nil,
         ls = Enum.filter(links, &(grpc_address(&1, index) == address)),
         ls != [],
         into: %{},
         do: {i, ls}
-  end
-
-  defp stub_address(key, stubs, index) do
-    case index.by_key[key] do
-      %Element{attributes: %{"grpc" => %{"role" => "stub", "address" => address}}} ->
-        address
-
-      _ ->
-        requested_address(key, stubs)
-    end
-  end
-
-  defp requested_address(key, stubs) do
-    {class, name} = split(key)
-
-    hit =
-      Enum.find(stubs, fn s ->
-        s["stub"] == class and is_binary(s["address"]) and rpc_name(s["address"]) == name
-      end)
-
-    hit && hit["address"]
-  end
-
-  # "pkg.Service/GetQuote" is called as `getQuote`.
-  defp rpc_name(address) do
-    case address |> String.split("/") |> List.last() do
-      <<first::utf8, rest::binary>> -> String.downcase(<<first::utf8>>) <> rest
-      other -> other
-    end
   end
 
   defp grpc_address(link, index) do

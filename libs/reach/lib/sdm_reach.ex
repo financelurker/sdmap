@@ -148,6 +148,38 @@ defmodule SdmReach do
   @spec contract_id(Element.t()) :: String.t()
   def contract_id(element), do: get_in(element.attributes, ["contract", "id"]) || element.id
 
+  @doc """
+  The address of the gRPC method that a call of the method `key` (its
+  element `callee`, if the map has it) from `caller` makes, or `nil`: a
+  stub method (the `grpc_java` enrichment `grpc.role: "stub"`), or a
+  method of the `stub` class of one of the caller's `grpc.requests` named
+  after the gRPC method (`getQuote` for `pkg.Pricing/GetQuote`).
+  """
+  @spec stub_address(Element.t(), String.t(), Element.t() | nil) :: String.t() | nil
+  def stub_address(_caller, _key, %Element{
+        attributes: %{"grpc" => %{"role" => "stub", "address" => address}}
+      }),
+      do: address
+
+  def stub_address(%Element{} = caller, key, _callee) do
+    [class | rest] = String.split(key, "#", parts: 2)
+    name = rest |> List.first("") |> String.split("(", parts: 2) |> hd()
+
+    hit =
+      Enum.find(get_in(caller.attributes, ["grpc", "requests"]) || [], fn s ->
+        s["stub"] == class and is_binary(s["address"]) and rpc_name(s["address"]) == name
+      end)
+
+    hit && hit["address"]
+  end
+
+  defp rpc_name(address) do
+    case address |> String.split("/") |> List.last() do
+      <<first::utf8, rest::binary>> -> String.downcase(<<first::utf8>>) <> rest
+      other -> other
+    end
+  end
+
   # The triggers of the same technology, namespace and address.
   defp triggers(contract, access) do
     case Map.get(contract.attributes, "contract") do
