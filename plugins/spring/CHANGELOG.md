@@ -431,6 +431,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A view controller method that branches on something other than an
+  error check (such as a `boolean` parameter) no longer calls every path
+  a success: such paths are `unspecified`, unless another path is an
+  error or there is only one.
+- A `void` handler method renders the view that Spring derives from each
+  constant path of its mapping (`/vets/summary` gives `vets/summary`),
+  unless it writes the response itself.
 - `RestTemplate`, `RestClient` and `WebClient` calls whose URL was not a
   single string constant, such as `"/orders/" + id + "/items"`, were
   silently left out.

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Dialect.Presents` has `object_errors` and `SdmSdk.Ui.presents/3`
+  the option `:object_errors` (`"all"` or `"global"`): a node shows the
+  validation errors of the object as a whole. Joined links keep `"all"`,
+  which includes the global ones.
 - `SdmSdk.Dialect.Mark` has `dynamic_text`: a dialect says that a node's
   text in the markup is built at run time and is no label; `label` then
   holds its constant part, if any.

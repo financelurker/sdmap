@@ -288,13 +288,19 @@ a user interface; analyzers of user interfaces build on them.
 
 `views` lists what the method returns as a view, one entry per path
 through its code that returns one, sorted by `line`, `kind`, `target` and
-`outcome`:
+`outcome`. A method that returns nothing (`void`) and does not write the
+response itself (no parameter for the servlet response, an
+`OutputStream` or a `Writer`) renders the view that Spring derives from
+the request path: one entry per constant path of its mapping, without
+leading and trailing slashes and the file extension (`/vets/summary.html`
+gives `vets/summary`), with `outcome: ok` and no `line`. A path with a
+variable names no view, since the name would be the value at run time:
 
 | Member | Meaning |
 |---|---|
 | `kind` | `view` (a view name), `redirect` or `forward` (a `redirect:` or `forward:` URL, or a `RedirectView`) |
 | `target` | The view name or URL as written, without the prefix; a part that the code computes is `{}`, such as `/owners/{}` for `"redirect:/owners/" + owner.getId()` |
-| `outcome` | `ok` or `error`: whether the path ends a success or an error, always with `heuristic: true`. It is told by the last of these on the path: a branch on `hasErrors()`, `hasFieldErrors()` or `hasGlobalErrors()` of Spring's `Errors` or `BindingResult` (the true branch is an error, the false one a success) and a call of their `reject` or `rejectValue` (an error). A path through an exception handler is an error; any other path a success |
+| `outcome` | `ok`, `error` or `unspecified`: whether the path ends a success or an error, always with `heuristic: true`. It is told by the last of these on the path: a branch on `hasErrors()`, `hasFieldErrors()` or `hasGlobalErrors()` of Spring's `Errors` or `BindingResult` (the true branch is an error, the false one a success) and a call of their `reject` or `rejectValue` (an error). A path through an exception handler is an error. Any other path is a success if it is the method's only view or another path of the method is an error; otherwise the method branches on something that the analysis does not tell apart, and the path is `unspecified` |
 | `condition` | For an `error`, what tells it: `hasErrors()` (or the other checks), `rejectValue(…)`, `reject(…)`, or `catch` and the exception's class |
 | `line` | The source line of the return in the method |
 
@@ -424,7 +430,7 @@ way for every technology:
   them (a member `views` of one of its attributes, such as
   [`spring.views`](#model-attributes-and-views)), they say more than
   `renders`, and the analyzer follows them instead: each view's `outcome`
-  (`ok` or `error`) is an outcome of the interaction, and it `leads_to`
+  (`ok`, `error` or `unspecified`) is an outcome of the interaction, and it `leads_to`
   the screens and areas that show the templates whose `view_name` is the
   view's target. A redirect or a forward to a path leads where the code
   serving `GET` of that path, in the same namespace, leads when it
@@ -1297,10 +1303,11 @@ A `presents` link has these attributes:
 | `shows` | The fields that the element shows |
 | `edits` | The fields that the element lets the human change |
 | `errors` | The fields whose validation errors the element shows, such as a Thymeleaf `th:errors` of a form's object |
+| `object_errors` | The validation errors of the object as a whole that the element shows: `all` (every error of the object, of its fields and of the object itself, such as Thymeleaf's `th:errors="*{*}"`) or `global` (only the errors of the object that belong to no field, such as a failed check across fields or a conflict with a change made meanwhile; Thymeleaf's `#fields.hasGlobalErrors()`). Frameworks tell field errors from object errors in the same way (Spring's `Errors`, JSF's `h:messages globalOnly`, form-level validators of web frameworks); `all` includes `global` |
 | `heuristic` | `true` if the link is inferred, such as from the name of an input field or from an expression; often the case |
 
 A link has `input` or `output` (`carries`), or a non-empty `shows`,
-`edits` or `errors` (`presents`). An empty `input` or `output` stands for the object
+`edits` or `errors`, or `object_errors` (`presents`). An empty `input` or `output` stands for the object
 as a whole, whose fields are not known. One link holds both directions,
 since an edit form shows and takes the same object, and there is at most
 one link of a type between two elements.

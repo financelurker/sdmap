@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A form's messages of the object as a whole (`th:errors="*{*}"`,
+  `*{all}`, `*{global}`, `#fields.allErrors()`, `#fields.globalErrors()`,
+  `#fields.errors('*')`) are recorded as `presents` with `object_errors`,
+  so the map no longer says such a form shows no validation errors.
+
 ### Added
 
 - Dialect `thymeleaf_spring` of the analyzer `html`, for templates of

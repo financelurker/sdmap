@@ -472,7 +472,8 @@ defmodule SdmSdk.Ui do
   A `presents` link: the screen, area or UI element `from` shows, edits
   or shows the validation errors of fields of the class or data type
   `to`. Options `:shows`, `:edits`, `:errors` (field paths, sorted and
-  deduplicated here; empty lists are left out) and `:heuristic`.
+  deduplicated here; empty lists are left out), `:object_errors` (`"all"`
+  or `"global"`: the errors of the object as a whole) and `:heuristic`.
 
       iex> SdmSdk.Ui.presents("a", "b", edits: ["lastName"], shows: ["b", "a", "b"]).attributes
       %{"edits" => ["lastName"], "shows" => ["a", "b"]}
@@ -487,12 +488,17 @@ defmodule SdmSdk.Ui do
           into: %{},
           do: {Atom.to_string(key), paths}
 
-    Link.new(
-      "presents",
-      id(from),
-      id(to),
-      put_if(attributes, Keyword.get(opts, :heuristic, false), "heuristic", true)
-    )
+    object_errors = Keyword.get(opts, :object_errors)
+
+    if object_errors not in [nil, "all", "global"],
+      do: raise(ArgumentError, "object_errors must be \"all\" or \"global\"")
+
+    attributes =
+      attributes
+      |> put_if(object_errors != nil, "object_errors", object_errors)
+      |> put_if(Keyword.get(opts, :heuristic, false), "heuristic", true)
+
+    Link.new("presents", id(from), id(to), attributes)
   end
 
   @doc """
@@ -553,8 +559,13 @@ defmodule SdmSdk.Ui do
 
     names = for a <- list, a["name"] != nil, do: a["name"]
 
+    # All errors of the object include its global ones.
+    object_errors =
+      list |> Enum.map(& &1["object_errors"]) |> Enum.reject(&is_nil/1) |> Enum.min(fn -> nil end)
+
     lists
     |> put_if(names != [], "name", Enum.min(names, fn -> nil end))
+    |> put_if(object_errors != nil, "object_errors", object_errors)
     |> put_if(Enum.any?(list, &(&1["heuristic"] == true)), "heuristic", true)
   end
 

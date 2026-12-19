@@ -385,10 +385,15 @@ defmodule SdmSpec.UiTest do
       assert errors(add_link(:form, "presents", :owner, %{"edits" => ["firstName"]})) == []
 
       assert errors(add_link(:form, "presents", :owner, %{"shows" => [], "edits" => []})) ==
-               ["must name a field in edits or errors or shows"]
+               ["must name a field in edits or errors or shows or have object_errors"]
 
       assert errors(add_link(:form, "presents", :owner, %{})) ==
-               ["must name a field in edits or errors or shows"]
+               ["must name a field in edits or errors or shows or have object_errors"]
+
+      # The errors of the object as a whole name no field.
+      assert errors(add_link(:form, "presents", :owner, %{"object_errors" => "all"})) == []
+      assert errors(add_link(:form, "presents", :owner, %{"object_errors" => "global"})) == []
+      assert errors(add_link(:form, "presents", :owner, %{"object_errors" => "some"})) != []
 
       assert errors(add_link(:controller, "presents", :owner, %{"shows" => ["lastName"]})) ==
                ["must lead from a screen, an area or a ui_element to a class or a data_type"]

@@ -25,6 +25,7 @@ defmodule SdmThymeleafSpring.Dialect do
   | `th:field="*{lastName}"` | The field `presents` it (`edits`) |
   | `th:text`, `th:utext`, `th:value` with `${owner.lastName}` or `*{lastName}` | The element (or the screen or area around it) `presents` the field (`shows`); `th:each="pet : ${owner.pets}"` makes `${pet.name}` the path `pets.name` |
   | `th:errors="*{lastName}"`, `#fields.hasErrors('lastName')`, `#fields.errors('lastName')`, `th:errorclass` | It `presents` the field's validation errors (`errors`) |
+  | `th:errors="*{*}"`, `*{all}`, `#fields.errors('*')`, `#fields.allErrors()`; `th:errors="*{global}"`, `#fields.errors('global')`, `#fields.globalErrors()` | It `presents` the validation errors of the form's object as a whole (`object_errors`: `all`, or `global` for those of no field); a check such as `#fields.hasAnyErrors()` only decides whether it is shown |
   | `th:text`, `th:utext`, a button's `th:value` with `#{key}`; `<label for>` | The text of the key in `spring.messages.basename`'s bundle as the label |
 
   A field path is recorded only if every part is a field of the class
@@ -390,9 +391,20 @@ defmodule SdmThymeleafSpring.Dialect do
           {class, field} <- [field(path, el.id, ctx)],
           do: {el.id, class, field}
 
+    # The errors of the form's object as a whole, of a `th:object` that
+    # is a model attribute itself (not a path into one).
+    object_errors =
+      for el <- ctx.elements,
+          {name, value} <- Enum.sort(ctx.attributes[el.id]),
+          kind = Expressions.object_errors(name, value),
+          kind != nil,
+          %{class: class, prefix: []} <- [base({:selection, []}, el.id, ctx)],
+          do: %Presents{node: el.id, target: class.id, object_errors: kind, heuristic: true}
+
     presents =
       Enum.map(edits, &presents(&1, :edits)) ++
-        Enum.map(shows, &presents(&1, :shows)) ++ Enum.map(errors, &presents(&1, :errors))
+        Enum.map(shows, &presents(&1, :shows)) ++
+        Enum.map(errors, &presents(&1, :errors)) ++ object_errors
 
     {presents, carries(ctx, edits)}
   end

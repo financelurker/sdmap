@@ -45,16 +45,16 @@ stateDiagram-v2
   state "«screen»<br/>Owners" as s3
   state "«screen»<br/>Veterinarians<br/>in templates/vets" as s4
   state "«screen»<br/>Welcome<br/>in templates" as s5
-  s0 --> s0 : Update Owner #183; ok
+  s0 --> s0 : Update Owner
   s0 --> s1 : Find owners #183; ok
   s0 --> s2 : Cancel #183; ok
-  s0 --> s2 : Update Owner #183; ok
+  s0 --> s2 : Update Owner
   s0 --> s4 : Veterinarians #183; ok
   s0 --> s5 : Home #183; ok
-  s1 --> s1 : Find Owner #183; ok
+  s1 --> s1 : Find Owner
   s1 --> s1 : Find owners #183; ok
   s1 --> s2 : Add Owner #183; ok
-  s1 --> s3 : Find Owner #183; ok
+  s1 --> s3 : Find Owner
   s1 --> s4 : Veterinarians #183; ok
   s1 --> s5 : Home #183; ok
   s2 --> s0 : Edit Owner #183; ok
@@ -142,7 +142,7 @@ Structure:
 | Interaction | Offered at | Requests | Served by | Carries | Outcomes |
 |---|---|---|---|---|---|
 | GET / | Edit owner › link Home; Find owners › link Home; Owner details › link Home; Owners › link Home | http GET / | WelcomeController.welcome\(\) | — | ok (heuristic) → Welcome (heuristic) |
-| GET /owners | Find owners › button Find Owner | http GET /owners | OwnerController.processFindForm\(String\) | — | ok (heuristic) → Find owners (heuristic), Owners (heuristic) |
+| GET /owners | Find owners › button Find Owner | http GET /owners | OwnerController.processFindForm\(String\) | — | unspecified (heuristic) → Find owners (heuristic), Owners (heuristic) |
 | GET /owners/1 | Edit owner › link Cancel; Owners › link George Franklin | http GET /owners/1 | OwnerController.showOwner\(int\) (heuristic) | — | ok (heuristic) → Owner details (heuristic) |
 | GET /owners/1/edit | Owner details › link Edit Owner | http GET /owners/1/edit | OwnerController.initUpdateOwnerForm\(int\) (heuristic) | — | ok (heuristic) → Edit owner (heuristic) |
 | GET /owners/1/pets/new | Owner details › link Add New Pet | http GET /owners/1/pets/new | not served by code of the map | — | next state not known |
@@ -150,7 +150,7 @@ Structure:
 | GET /owners/find | Edit owner › link Find owners; Find owners › link Find owners; Owner details › button Back to search; Owner details › link Find owners; Owners › link Find owners | http GET /owners/find | OwnerController.initFindForm\(\) | — | ok (heuristic) → Find owners (heuristic) |
 | GET /owners/new | Find owners › link Add Owner | http GET /owners/new | OwnerController.showOwner\(int\) (heuristic) | — | ok (heuristic) → Owner details (heuristic) |
 | GET /vets.html | Edit owner › link Veterinarians; Find owners › link Veterinarians; Owner details › link Veterinarians; Owners › link Veterinarians | http GET /vets.html | VetController.showVetList\(\) | — | ok (heuristic) → Veterinarians (heuristic) |
-| POST /owners/1/edit | Edit owner › button Update Owner | http POST /owners/1/edit | OwnerController.processUpdateOwnerForm\(int, boolean\) (heuristic) | — | ok (heuristic) → Edit owner (heuristic), Owner details (heuristic) |
+| POST /owners/1/edit | Edit owner › button Update Owner | http POST /owners/1/edit | OwnerController.processUpdateOwnerForm\(int, boolean\) (heuristic) | — | unspecified (heuristic) → Edit owner (heuristic), Owner details (heuristic) |
 | script confirmDelete | Owner details › button Delete Owner | — | a script in the browser (its body is not analyzed) | — | next state not known |
 
 ## UI › petclinic-app 1.0.0 › templates/vets

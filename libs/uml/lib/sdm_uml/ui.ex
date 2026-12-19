@@ -70,13 +70,16 @@ defmodule SdmUml.Ui do
 
   @typedoc """
   What a screen, area or UI element `presents` of a class or data type
-  (its name): the fields it shows, edits and shows the errors of.
+  (its name): the fields it shows, edits and shows the errors of, and
+  whether it shows the errors of the object as a whole (`"all"` or
+  `"global"`).
   """
   @type presented :: %{
           class: String.t(),
           shows: [String.t()],
           edits: [String.t()],
           errors: [String.t()],
+          object_errors: String.t() | nil,
           heuristic: boolean()
         }
 
@@ -544,6 +547,7 @@ defmodule SdmUml.Ui do
         shows: Map.get(link.attributes, "shows", []),
         edits: Map.get(link.attributes, "edits", []),
         errors: Map.get(link.attributes, "errors", []),
+        object_errors: link.attributes["object_errors"],
         heuristic: link.attributes["heuristic"] == true
       }
     end

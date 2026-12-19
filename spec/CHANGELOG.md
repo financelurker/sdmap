@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `object_errors` of `presents` links: an element shows the validation
+  errors of the object as a whole, `all` of them or only the `global`
+  ones that belong to no field. A `presents` link may have it instead of
+  a field list.
 - Matching contracts: a technology whose addresses name the service fully
   may let a contract of unknown namespace (`null`) meet contracts of any
   namespace with the same address, by a `matches` link with the new
@@ -214,6 +218,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an artifact other than messages: the descriptor classes (`…Proto`) and
   the service classes (`…Grpc`) with their nested stubs and service bases.
 
+- `spring.views`: a path that no error check tells apart is `ok` only if
+  it is the method's only view or another path is an error; otherwise
+  its `outcome` is the new value `unspecified`, since the method branches
+  on something else. A `void` handler that does not write the response
+  itself renders the view Spring derives from each constant path of its
+  mapping.
 - Local names: the message key of a label (`label_key`) comes after a
   field binding and before the constant label, since it stays when the
   text changes.

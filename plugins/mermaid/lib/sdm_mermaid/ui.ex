@@ -173,6 +173,10 @@ defmodule SdmMermaid.Ui do
         [Atom.to_string(verb), " ", Enum.map_join(paths, ", ", &Markdown.escape/1)]
       end
 
+    # The errors of the object as a whole: all of them, or only those
+    # that belong to no field.
+    fields = if p.object_errors, do: fields ++ [["errors (", p.object_errors, ")"]], else: fields
+
     [
       Markdown.escape(p.class),
       ": ",

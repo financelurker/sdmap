@@ -720,7 +720,7 @@ defmodule SdmHtmlAnalyzer.Page do
   # The `presents` links of the elements that the dialects name (or of
   # the nearest screen, area or UI element holding the node), and the
   # `carries` links of the interactions that a node or the elements
-  # inside it offer, joined by their ends.
+  # inside it offer (of a form: those that send it), joined by their ends.
   defp information(ctx, structure, links) do
     presents =
       for p <- ctx.dialect.presents,
@@ -733,6 +733,7 @@ defmodule SdmHtmlAnalyzer.Page do
               shows: p.shows,
               edits: p.edits,
               errors: p.errors,
+              object_errors: p.object_errors,
               heuristic: p.heuristic
             )
 
@@ -745,7 +746,7 @@ defmodule SdmHtmlAnalyzer.Page do
       for c <- ctx.dialect.carries,
           Map.has_key?(ctx.index, c.node),
           not outside?(c.node, ctx),
-          id <- [c.node | descendant_ids(ctx.index[c.node])],
+          id <- carrier_ids(ctx.index[c.node], ctx),
           element = structure[id],
           element != nil,
           interaction <- Map.get(offered, element.id, []),
@@ -762,6 +763,15 @@ defmodule SdmHtmlAnalyzer.Page do
   end
 
   defp descendant_ids(el), do: el |> descendants() |> Enum.map(& &1.id)
+
+  # The nodes whose interactions carry what a node's `carries` says: a
+  # form and the submit elements that send it (a link or another button
+  # in a form sends none of its fields); any other node and the elements
+  # inside it.
+  defp carrier_ids(%Element{namespace: :html, name: "form"} = form, ctx),
+    do: [form.id | Enum.map(submits(form, ctx), & &1.id)]
+
+  defp carrier_ids(el, _ctx), do: [el.id | descendant_ids(el)]
 
   ## Requests and offers
 

@@ -278,6 +278,10 @@ defmodule SdmHtmlAnalyzer.Test.Information do
            ]
          }}
 
+      "templates/p.html" ->
+        form = Enum.find(elements, &(&1.name == "form"))
+        {:ok, %Result{carries: [%Carries{node: form.id, target: owner.id, input: ["q"]}]}}
+
       "templates/owners/ownerDetails.html" ->
         link = by.("href", "pets/new")
         top = by.("id", "top")
@@ -985,6 +989,23 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
                "errors" => ["telephone"],
                "heuristic" => true
              }
+    end
+
+    test "of a form, only what sends it carries its fields", %{owner: owner} do
+      page = """
+      <form action="/owners" method="get">
+        <input name="q"><button id="find">Find</button><button id="clear" type="button">Clear</button>
+        <a id="add" href="/owners/new">Add</a>
+      </form>
+      """
+
+      files = [{"templates/p.html", page}]
+      dialects = [{Information, %{}}]
+      c = analyze(page_input(page, dialects: dialects, elements: elements(files) ++ [owner]))
+      ids = Map.new(c.elements, &{&1.id, &1.key})
+      carried = for l <- c.links, l.type == "carries", do: ids[l.from]
+
+      assert carried == ["web petclinic GET /owners"]
     end
 
     test "a node that is no element presents through what holds it; unknown classes are left out",

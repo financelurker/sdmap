@@ -368,6 +368,7 @@ defmodule SdmMermaidTest do
         "heuristic" => true
       }),
       Link.new("presents", list.id, owner.id, %{"shows" => ["lastName", "pets.name"]}),
+      Link.new("presents", edit.id, owner.id, %{"object_errors" => "all"}),
       Link.new("leads_to", i_list.id, list.id, leads)
     ]
 

@@ -79,6 +79,64 @@ defmodule SdmThymeleafSpring.Expressions do
   defp error_field(_node, acc), do: acc
 
   @doc ~S"""
+  Whether an attribute shows the validation errors of the form's object
+  as a whole: `"all"` for every error (`th:errors="*{*}"` or `*{all}`,
+  `#fields.errors('*')`, `#fields.allErrors()`), `"global"` for those of
+  no field (`th:errors="*{global}"`, `#fields.errors('global')`,
+  `#fields.globalErrors()`), else `nil`. Only what gives the messages
+  counts; a check such as `#fields.hasAnyErrors()` only decides whether
+  something is shown. `"all"` wins, since it includes the global ones.
+
+      iex> SdmThymeleafSpring.Expressions.object_errors("errors", "*{*}")
+      "all"
+      iex> SdmThymeleafSpring.Expressions.object_errors("each", "err : ${#fields.globalErrors()}")
+      "global"
+      iex> SdmThymeleafSpring.Expressions.object_errors("if", "${#fields.hasAnyErrors()}")
+      nil
+  """
+  @spec object_errors(String.t(), String.t() | nil) :: String.t() | nil
+  def object_errors(_name, nil), do: nil
+
+  def object_errors(name, value) do
+    selected =
+      case {name, Regex.run(~r/\A\s*\*\{\s*(\*|all|global)\s*\}\s*\z/, value)} do
+        {"errors", [_, "global"]} -> ["global"]
+        {"errors", [_, _all]} -> ["all"]
+        _ -> []
+      end
+
+    called =
+      for {_kind, inner} <- expressions(value),
+          {:ok, node} <- [SdmSpel.parse(inner)],
+          kind <- Tree.walk(node, [], &object_error/2),
+          do: kind
+
+    cond do
+      "all" in (selected ++ called) -> "all"
+      "global" in (selected ++ called) -> "global"
+      true -> nil
+    end
+  end
+
+  defp object_error(
+         %Node{
+           kind: :compound,
+           children: [%Node{kind: :variable, value: "fields"}, %Node{kind: :method} = m | _]
+         },
+         acc
+       ) do
+    case {m.value, m.children} do
+      {"allErrors", _} -> ["all" | acc]
+      {"globalErrors", _} -> ["global" | acc]
+      {"errors", [%Node{kind: :string, value: f} | _]} when f in ["*", "all"] -> ["all" | acc]
+      {"errors", [%Node{kind: :string, value: "global"} | _]} -> ["global" | acc]
+      _ -> acc
+    end
+  end
+
+  defp object_error(_node, acc), do: acc
+
+  @doc ~S"""
   The variable and the iterated expression of a `th:each` value
   (`pet : ${owner.pets}`, also with a status variable `pet, stat : …`).
 

@@ -115,10 +115,17 @@ defmodule SdmSpring.ViewsTest do
     assert [%{"name" => "owner", "heuristic" => true, "type" => @owner, "source" => "code"} | _] =
              f[@owners <> "showOwner(I)Lorg/springframework/web/servlet/ModelAndView;"]["model"]
 
+    # A branch on something else than an error check: neither path is
+    # told apart as a success or an error.
     assert views(f, @welcome <> "about(Z)Lorg/springframework/web/servlet/ModelAndView;") == [
-             {"view", "about/details", "ok", nil},
-             {"view", "about/summary", "ok", nil}
+             {"view", "about/details", "unspecified", nil},
+             {"view", "about/summary", "unspecified", nil}
            ]
+
+    # A method that returns nothing renders the view of its constant path,
+    # without the extension; a path with a variable names none.
+    assert views(f, @welcome <> "legal()V") == [{"view", "about/legal", "ok", nil}]
+    refute Map.has_key?(f, @welcome <> "page()V")
 
     assert views(f, @welcome <> "home()Ljava/lang/String;") == [{"forward", "/", "ok", nil}]
 

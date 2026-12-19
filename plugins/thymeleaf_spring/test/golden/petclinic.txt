@@ -141,6 +141,7 @@
       shows: [],
       edits: ["firstName"],
       errors: [],
+      object_errors: nil,
       heuristic: true
     },
     %SdmSdk.Dialect.Presents{
@@ -149,6 +150,7 @@
       shows: [],
       edits: [],
       errors: ["lastName"],
+      object_errors: nil,
       heuristic: true
     },
     %SdmSdk.Dialect.Presents{
@@ -157,6 +159,7 @@
       shows: [],
       edits: ["lastName"],
       errors: [],
+      object_errors: nil,
       heuristic: true
     },
     %SdmSdk.Dialect.Presents{
@@ -165,6 +168,7 @@
       shows: [],
       edits: [],
       errors: ["lastName"],
+      object_errors: nil,
       heuristic: true
     },
     %SdmSdk.Dialect.Presents{
@@ -173,6 +177,7 @@
       shows: [],
       edits: ["telephone"],
       errors: [],
+      object_errors: nil,
       heuristic: true
     }
   ],
@@ -243,6 +248,7 @@
       shows: [],
       edits: ["lastName"],
       errors: [],
+      object_errors: nil,
       heuristic: true
     },
     %SdmSdk.Dialect.Presents{
@@ -251,6 +257,7 @@
       shows: [],
       edits: [],
       errors: ["lastName"],
+      object_errors: nil,
       heuristic: true
     }
   ],
@@ -323,6 +330,7 @@
       shows: ["firstName"],
       edits: [],
       errors: [],
+      object_errors: nil,
       heuristic: true
     },
     %SdmSdk.Dialect.Presents{
@@ -331,6 +339,7 @@
       shows: ["lastName"],
       edits: [],
       errors: [],
+      object_errors: nil,
       heuristic: true
     },
     %SdmSdk.Dialect.Presents{
@@ -339,6 +348,7 @@
       shows: ["telephone"],
       edits: [],
       errors: [],
+      object_errors: nil,
       heuristic: true
     },
     %SdmSdk.Dialect.Presents{
@@ -347,6 +357,7 @@
       shows: ["pets.name"],
       edits: [],
       errors: [],
+      object_errors: nil,
       heuristic: true
     }
   ],
