@@ -996,6 +996,27 @@
         }
         // Calls that only prepare a message: one step on the caller's lane.
         if (c[0] === "prepare") { push({ kind: "prepare", to: own, text: c[1] }); continue; }
+        // A request (see SdmWebmap.Uml): a message to the lane of its
+        // handler, a ref to the handler's flow and the reply back; with
+        // several handlers, an alt fragment with a ref for each; with none
+        // in the map, a note that says so.
+        if (c[0] === "request") {
+          var hs = c[3];
+          if (!hs.length) { push({ kind: "note", to: own, text: c[1] + " → no provider in the map" }); continue; }
+          if (hs.length > 1) {
+            push({ kind: "alt", to: own, alt: { text: c[1], head: true, last: false } });
+            for (var q = 0; q < hs.length && !more; q++) {
+              push({ kind: "ref", to: lane(has(hs[q][2]) ? hs[q][2] : hs[q][1]), method: hs[q][0],
+                alt: { guard: hs[q][1], first: q === 0, last: q === hs.length - 1 } });
+            }
+            continue;
+          }
+          var h = hs[0], at = lane(has(h[2]) ? h[2] : h[1]);
+          push({ kind: "msg", to: at, text: c[1], method: h[0] });
+          push({ kind: "ref", to: at, method: h[0] });
+          push({ kind: "reply", to: at, text: c[2] });
+          continue;
+        }
         if (typeof c[0] === "string") {
           if (has(c[3])) push({ kind: c[0], to: lane(c[3]), text: c[1] });
           else push({ kind: c[0], to: own, text: (nameFor(c[2]) || "?") + "." + c[1] });
@@ -1182,6 +1203,19 @@
             labelFor(st.method) || "…", Math.floor((xb - xa - 2 * p) / cw)).__pick = call;
           // The data structure the method takes and gives, under the arrow.
           drawStructureFrame(st.method, [xa + p, y + p / 4, xb - xa - 2 * p, z.row / 2 - p / 2], { x: wx, y: wy, k: k }, here + "/s");
+        } else if (st.kind === "msg" || st.kind === "reply") {
+          // A request goes to its handler's lane; its reply comes back dashed.
+          var reply = st.kind === "reply", req = pickOf(here, st.method || owner, st.method ? "jump" : null);
+          var x1 = reply ? xb : xa, x2 = reply ? xa : xb;
+          el("line", { x1: x1, y1: y, x2: x2, y2: y, "class": "flow-hit" }, g).__pick = req;
+          el("line", { x1: x1, y1: y, x2: x2 + (reply ? 2 : -2), y2: y, "class": (reply ? "flow-reply" : "flow-request") + mark(req), "marker-end": "url(#m-flow)" }, g).__pick = req;
+          if (showText && st.text) D.text({ x: (xa + xb) / 2, y: y - p / 2, "class": "line " + (reply ? "flow-text" : "flow-request-text"), "text-anchor": "middle" }, g,
+            st.text, Math.floor((Math.abs(xb - xa) - 2 * p) / cw)).__pick = req;
+        } else if (st.kind === "note") {
+          var ncols = Math.min(st.text.length + 2, Math.floor((z.laneW - z.lw - 2 * p) / cw));
+          var nw = ncols * cw + 2 * p;
+          el("rect", { x: xb - z.lw / 2 + p, y: y - lh / 2, width: nw, height: lh, rx: p, "class": "flow-note" }, g);
+          if (showText) D.text({ x: xb - z.lw / 2 + 2 * p, y: y + f / 2 - 3, "class": "line flow-note-text" }, g, st.text, ncols);
         } else if (st.kind === "prepare") {
           var pcols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var pw = pcols * cw + 2 * p;

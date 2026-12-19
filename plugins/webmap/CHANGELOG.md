@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The sequence shows a call that makes a request or publishes at its
+  place: an arrow, labelled with technology, contract and the messages it
+  sends, to the lifeline of each handler, with a `ref` to the handler's
+  sequence and a dashed reply with the messages it receives; a note where
+  the map has no handler. Getters and setters of a message stay on the
+  caller's lifeline, and each step that prepares a message is shown.
 - A call that makes a request or publishes is an action of its own in the
   activity, "contract → handler", that opens the handler's activity, with
   a branch per handler where several may handle it and "no provider in

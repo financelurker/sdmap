@@ -1018,26 +1018,17 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  # The contracts' names, a gRPC method without its package
-  # (`Pricing/GetQuote`).
+  # The contracts' names (see `SdmUml.Requests.contract_name/1`).
   defp contract_label(links, env) do
     links
     |> Enum.map(fn l ->
       case env.by_id[l.to] do
         nil -> @hidden
-        %{attributes: %{"contract" => %{"technology" => "grpc"}}, name: name} -> short_rpc(name)
-        %{name: name} -> name
+        contract -> SdmUml.Requests.contract_name(contract)
       end
     end)
     |> Enum.uniq()
     |> Enum.join(" | ")
-  end
-
-  defp short_rpc(name) do
-    case String.split(name, "/", parts: 2) do
-      [service, method] -> (service |> String.split(".") |> List.last()) <> "/" <> method
-      _ -> name
-    end
   end
 
   defp handler_label(h, env) do

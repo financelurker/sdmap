@@ -314,6 +314,91 @@ defmodule SdmWebmap.UmlTest do
            ]
   end
 
+  test "a call that makes a request is a request step that leads to its handler" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    b = Enum.find(base.elements, &(&1.key == "com.x.B"))
+    c = Enum.find(base.elements, &(&1.key == "com.x.C"))
+    run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
+    address = "shop.v1.Pricing/GetQuote"
+
+    stub =
+      Element.new("method", "s", "com.g.PricingStub#getQuote(Lshop/Basket;)Lshop/Quote;",
+        name: "getQuote(Basket)",
+        attributes: %{"grpc" => %{"role" => "stub", "address" => address}}
+      )
+
+    y = Element.new("method", "s", "com.x.B#y()V", name: "y()", parent: b.id, layers: ["java"])
+
+    handler =
+      Element.new("method", "s", "com.x.C#getQuote(Lshop/Basket;)V",
+        name: "getQuote(Basket)",
+        parent: c.id,
+        layers: ["java"]
+      )
+
+    contract =
+      Element.new("operation", "s", "grpc " <> address,
+        name: address,
+        parent: artifact.id,
+        attributes: %{"contract" => %{"technology" => "grpc", "address" => address}}
+      )
+
+    message = fn key, name ->
+      Element.new("data_type", "s", key, name: name, parent: artifact.id)
+    end
+
+    basket = message.("grpc shop.v1.Basket", "Basket")
+    reply = message.("grpc shop.v1.Quote", "Quote")
+
+    nodes = [
+      %{"kind" => "call", "method" => stub.key, "line" => 3},
+      %{"kind" => "call", "method" => y.key, "line" => 4}
+    ]
+
+    run = put_in(run.attributes["control_flow"], %{"nodes" => nodes})
+
+    links = [
+      Link.new("calls", run.id, y.id, %{"order" => 1}),
+      Link.new("requests", run.id, contract.id),
+      Link.new("exposes", handler.id, contract.id),
+      Link.new("carries", contract.id, basket.id, %{"role" => "request"}),
+      Link.new("carries", contract.id, reply.id, %{"role" => "response"})
+    ]
+
+    others = Enum.reject(base.elements, &(&1.id == run.id))
+
+    files =
+      files(%{
+        base
+        | elements:
+            Enum.sort_by([run, stub, y, handler, contract, basket, reply | others], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+      })
+
+    elements =
+      for {"uml/" <> _, content} <- files,
+          {f, [_ | _] = args} = call(content),
+          f in ["map", "diagram"],
+          reduce: %{} do
+        acc -> Map.merge(acc, List.last(args)["elements"] || %{})
+      end
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+
+    # The stub call is the request, in its place; no lane for the stub.
+    assert elements["#{number.(run)}"]["calls"] == [
+             [
+               "request",
+               "grpc Pricing/GetQuote (Basket)",
+               "Quote",
+               [[number.(handler), number.(c)]]
+             ],
+             [number.(y), number.(b)]
+           ]
+  end
+
   test "a dispatched call of an extension point lists the methods it may reach" do
     base = input()
     b = Enum.find(base.elements, &(&1.key == "com.x.B"))
