@@ -88,6 +88,24 @@ defmodule SdmSpring.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
+  test "Querydsl reads and writes the table of the entity of its query class" do
+    input = shop_with_tables()
+    c = analyze(input)
+    keys = Map.new(input.elements ++ c.elements, &{&1.id, &1.name || &1.key})
+
+    found =
+      for l <- c.links,
+          l.type in ["reads", "writes"],
+          String.starts_with?(keys[l.from] || "", "all(") or
+            String.starts_with?(keys[l.from] || "", "purge("),
+          do: {keys[l.from] |> String.split("(") |> hd(), l.type, keys[l.to]}
+
+    assert Enum.sort(found) == [
+             {"all", "reads", "shop.orders"},
+             {"purge", "writes", "shop.orders"}
+           ]
+  end
+
   test "Spring Data REST exports public repositories under their paths and base path" do
     input = shop_with_tables()
     c = analyze(input)

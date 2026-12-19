@@ -28,6 +28,11 @@ defmodule SdmSpring.EntityManager do
       (`new X()`); no class if the type is not known. The type comes from `SdmJavaArchive.ClassFile.parse/2`
       with the option `arguments: argument_targets()`.
 
+  Querydsl's queries name the entity by the static field of its query
+  class (`QOrder.order`): `selectFrom` and `from` read, `update`, `delete`
+  and `insert` write, `{:entity, type, classes, false}`, with the entity
+  by Querydsl's naming of query classes (`p.QOrder` for `p.Order`).
+
   A query that the code assembles (`"select p from Product p where " +
   condition`, a `StringBuilder`, `String.format`) or passes in as a
   parameter is `{:assembled, value, native?}`, with the value that
@@ -50,10 +55,17 @@ defmodule SdmSpring.EntityManager do
                 c <- ~w(CriteriaQuery AbstractQuery Subquery),
                 do: "#{p}.persistence.criteria.#{c}"
 
+  @querydsl for c <- ~w(jpa.impl.JPAQueryFactory jpa.JPQLQueryFactory jpa.impl.JPAQuery
+                       jpa.JPAQueryBase jpa.impl.AbstractJPAQuery jpa.JPQLQuery
+                       jpa.hibernate.HibernateQueryFactory jpa.hibernate.HibernateQuery),
+                do: "com.querydsl." <> c
+  @querydsl_reads ~w(selectFrom from)
+  @querydsl_writes ~w(update delete insert)
+
   # Byte patterns of the class names above, to skip classes without them.
   @markers ~w(jakarta/persistence/EntityManager javax/persistence/EntityManager
               org/hibernate/ HibernateTemplate HibernateOperations
-              persistence/criteria/)
+              persistence/criteria/ com/querydsl/)
 
   @queries %{
     "createQuery" => false,
@@ -120,12 +132,14 @@ defmodule SdmSpring.EntityManager do
       do: {owner, name}
     ) ++
       for(owner <- @builders, name <- @class_writes, do: {owner, name}) ++
-      for owner <- @criteria, do: {owner, "from"}
+      for(owner <- @criteria, do: {owner, "from"}) ++
+      for owner <- @querydsl, name <- @querydsl_reads ++ @querydsl_writes, do: {owner, name}
   end
 
   defp site_uses(m, %{call: {owner, name, descriptor} = call} = site) do
     found =
       cond do
+        owner in @querydsl -> querydsl(name, site)
         owner in @builders -> entity("writes", site)
         owner in @criteria -> entity("reads", site)
         String.starts_with?(descriptor, "(Ljava/lang/String;") -> by_name(m, name, site)
@@ -166,6 +180,33 @@ defmodule SdmSpring.EntityManager do
     Enum.find_value(Map.get(m, :addresses, []), fn a ->
       if a.call == site.call and a.occurrence == site.occurrence, do: List.first(a.arguments)
     end)
+  end
+
+  # The entities of the query classes whose static field of their own type
+  # the statement reads (`QOrder.order`).
+  defp querydsl(name, %{fields: fields}) do
+    entities =
+      for {owner, _field, "L" <> descriptor} <- fields,
+          String.trim_trailing(descriptor, ";") == String.replace(owner, ".", "/"),
+          entity = querydsl_entity(owner),
+          entity != nil,
+          uniq: true,
+          do: entity
+
+    if entities != [],
+      do: {:entity, if(name in @querydsl_reads, do: "reads", else: "writes"), entities, false}
+  end
+
+  defp querydsl_entity(owner) do
+    {package, simple} =
+      case String.split(owner, ".") |> Enum.split(-1) do
+        {package, [simple]} -> {package, simple}
+      end
+
+    case simple do
+      "Q" <> rest when rest != "" -> Enum.join(package ++ [rest], ".")
+      _ -> nil
+    end
   end
 
   defp entity(type, %{classes: classes}), do: {:entity, type, Enum.reverse(classes), false}
