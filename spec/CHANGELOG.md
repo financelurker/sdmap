@@ -25,9 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [`amqp`](docs/technologies/amqp.md): how a send reaches its queue
   (the routing key through the default exchange).
 - [`amqp`](docs/technologies/amqp.md): the setup of AMQP (`setup amqp`)
-  with the kinds `listener_factory` and `interceptor`; consumer
-  interceptors intercept the listener methods of the factory that
-  registers them.
+  with the kinds `template`, `listener_factory` and `interceptor`.
+  Producer interceptors intercept templates, which `publishes` links
+  name in `clients`; consumer interceptors intercept the listener
+  methods of the factory that registers them.
 - [`kafka`](docs/technologies/kafka.md): the setup of Kafka (`setup
   kafka`) with the kinds `template`, `listener_factory` and
   `interceptor`. Producer interceptors intercept templates, which

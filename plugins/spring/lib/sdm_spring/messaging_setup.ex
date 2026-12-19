@@ -43,6 +43,9 @@ defmodule SdmSpring.MessagingSetup do
   `SimpleRabbitListenerContainerFactory` `@Bean` is a RabbitMQ factory
   the same way: its `setAfterReceivePostProcessors` run `before` each
   `@RabbitListener` it runs (default `rabbitListenerContainerFactory`).
+  A `RabbitTemplate` `@Bean` is a RabbitMQ template, whose
+  `setBeforePublishPostProcessors` and `addBeforePublishPostProcessors`
+  run `before` each send on it.
 
   Everything is read, never run; the result is sorted.
   """
@@ -73,6 +76,11 @@ defmodule SdmSpring.MessagingSetup do
     {@kafka_factory, "setBatchInterceptor"} => "intercept"
   }
   @rabbit_factory "org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory"
+  @rabbit_template "org.springframework.amqp.rabbit.core.RabbitTemplate"
+  @rabbit_template_registrations %{
+    {@rabbit_template, "setBeforePublishPostProcessors"} => "postProcessMessage",
+    {@rabbit_template, "addBeforePublishPostProcessors"} => "postProcessMessage"
+  }
   @rabbit_registrations %{
     {@rabbit_factory, "setAfterReceivePostProcessors"} => "postProcessMessage"
   }
@@ -91,9 +99,20 @@ defmodule SdmSpring.MessagingSetup do
        "rabbitListenerContainerFactory"}
   }
 
-  @sends for t <- [@kafka_template, @kafka_operations],
-             name <- ["send", "sendDefault"],
+  @rabbit_operations [
+    "org.springframework.amqp.rabbit.core.RabbitOperations",
+    "org.springframework.amqp.core.AmqpTemplate"
+  ]
+  @sends for(
+           t <- [@kafka_template, @kafka_operations],
+           name <- ["send", "sendDefault"],
+           do: {t, name}
+         ) ++
+           for(
+             t <- [@rabbit_template | @rabbit_operations],
+             name <- ["convertAndSend", "send"],
              do: {t, name}
+           )
 
   @typedoc """
   A template or listener container factory: its bean name, class, `@Bean`
@@ -110,9 +129,9 @@ defmodule SdmSpring.MessagingSetup do
   @typedoc "Reads the class file of a class: its bytes, or why not."
   @type read :: (SdmSdk.Element.t() -> {:ok, binary()} | {:error, term()})
 
-  @doc "The key of a template's setup component, by its bean name."
-  @spec template_key(String.t()) :: String.t()
-  def template_key(bean), do: "spring kafka template " <> bean
+  @doc "The key of a template's setup component, by system (`kafka`, `rabbitmq`) and bean name."
+  @spec template_key(String.t(), String.t()) :: String.t()
+  def template_key(system, bean), do: "spring #{system} template " <> bean
 
   @doc "The key of a listener container factory's setup component, by system (`kafka`, `rabbitmq`) and bean name."
   @spec factory_key(String.t(), String.t()) :: String.t()
@@ -227,6 +246,17 @@ defmodule SdmSpring.MessagingSetup do
   end
 
   @doc """
+  The RabbitMQ templates (`RabbitTemplate` `@Bean` methods) with the
+  post processors they run before each send
+  (`setBeforePublishPostProcessors`, `addBeforePublishPostProcessors`),
+  sorted by bean name, and those whose class could not be read.
+  """
+  @spec rabbit_templates(Java.t(), [SdmSdk.Element.t()], read()) ::
+          {[bean()], [Registrations.unresolved()]}
+  def rabbit_templates(java, classes, read),
+    do: built(java, classes, read, [@rabbit_template], @rabbit_template_registrations, &none/2)
+
+  @doc """
   The RabbitMQ listener container factories
   (`SimpleRabbitListenerContainerFactory` `@Bean` methods) with their
   `setAfterReceivePostProcessors`, sorted by bean name, and the post
@@ -266,7 +296,8 @@ defmodule SdmSpring.MessagingSetup do
   def send_receivers(java, classes, read) do
     for class <- classes,
         {:ok, bytes} <- [read.(class)],
-        :binary.match(bytes, "org/springframework/kafka/core/Kafka") != :nomatch,
+        :binary.match(bytes, ["org/springframework/kafka/core/Kafka", "org/springframework/amqp/"]) !=
+          :nomatch,
         {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @sends)],
         methods = Map.new(Java.methods(java, class), &{&1.key, &1}),
         m <- parsed.methods,
@@ -287,6 +318,7 @@ defmodule SdmSpring.MessagingSetup do
     do: Registrations.clients_of(java, templates, class, receiver, &assignable?/2)
 
   defp assignable?(@kafka_operations, @kafka_template), do: true
+  defp assignable?(field_type, @rabbit_template), do: field_type in @rabbit_operations
   defp assignable?(_field_type, _bean_type), do: false
 
   # The beans that @Bean methods returning one of `types` build, each

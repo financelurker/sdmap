@@ -19,15 +19,19 @@ default exchange, the routing key is the queue's name; a send to
 another exchange reaches queues only through that exchange's bindings.
 
 **Setup.** The [setup](../data-model.md#setup) of the technology `amqp`
-(`setup amqp`) holds the listener container factories that the code
-builds, each a `component` with `setup.kind`:
+(`setup amqp`) holds the templates and listener container factories
+that the code builds, each a `component` with `setup.kind`:
 
 | Kind | What | `setup` members besides `kind` |
 |---|---|---|
+| `template` | A template that sends, such as a Spring `RabbitTemplate` bean | `name` (such as its bean name), `class` (its class) |
 | `listener_factory` | A factory of the containers that run listeners, such as a Spring `SimpleRabbitListenerContainerFactory` | `name` (such as its bean name), `class` (its class) |
-| `interceptor` | Code that runs before each message is handed to a listener, such as a Spring AMQP `MessagePostProcessor` after receive | `side: "consumer"` |
+| `interceptor` | Code that runs before each message is sent or handed to a listener, such as a Spring AMQP `MessagePostProcessor` before publish or after receive | `side` (`producer` or `consumer`) |
 
-An interceptor links with `intercepts` to each listener method that the
-factory registering it runs, as in [`kafka`](kafka.md): `phase: before`,
+A producer interceptor links with `intercepts` to the templates that
+register it, and a `publishes` link names the templates its sends go
+through in `clients`. A consumer interceptor links with `intercepts` to
+each listener method that the factory registering it runs. As in
+[`kafka`](kafka.md), both have `phase: before`,
 `mechanism: pipeline`, `stage: transport`, `order` as registered and
 `binding: registration`.

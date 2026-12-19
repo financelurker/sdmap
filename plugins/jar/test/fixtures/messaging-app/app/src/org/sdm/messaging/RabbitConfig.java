@@ -4,10 +4,11 @@
 package org.sdm.messaging;
 
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** The default Rabbit listener container factory, which decompresses. */
+/** The Rabbit template, which compresses, and the default listener container factory, which decompresses. */
 @Configuration
 public class RabbitConfig {
     @Bean
@@ -15,5 +16,12 @@ public class RabbitConfig {
         SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
         factory.setAfterReceivePostProcessors(new DecompressingPostProcessor());
         return factory;
+    }
+
+    @Bean
+    public RabbitTemplate rabbitTemplate() {
+        RabbitTemplate template = new RabbitTemplate();
+        template.setBeforePublishPostProcessors(new CompressingPostProcessor());
+        return template;
     }
 }

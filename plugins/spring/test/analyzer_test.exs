@@ -187,7 +187,7 @@ defmodule SdmSpring.AnalyzerTest do
            ]
   end
 
-  test "Kafka sends name their template; templates and Kafka and RabbitMQ listener factories run their interceptors" do
+  test "sends name their template; Kafka and RabbitMQ templates and listener factories run their interceptors" do
     input = messaging_app()
     c = analyze(input)
     n = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
@@ -202,8 +202,8 @@ defmodule SdmSpring.AnalyzerTest do
     assert Enum.sort(publishes) == [
              {"audit", "kafka kafka audit", ["spring kafka template auditTemplate"]},
              {"isolated", "kafka kafka isolated", ["spring kafka template isolatedTemplate"]},
-             {"ship", "amqp - shipments", []},
-             {"shipNamed", "amqp - shipments", []}
+             {"ship", "amqp - shipments", ["spring rabbitmq template rabbitTemplate"]},
+             {"shipNamed", "amqp - shipments", ["spring rabbitmq template rabbitTemplate"]}
            ]
 
     intercepts =
@@ -225,6 +225,8 @@ defmodule SdmSpring.AnalyzerTest do
              {"spring kafka template auditTemplate", 1, "TracingProducerInterceptor", "before",
               "registration"},
              {"spring kafka template isolatedTemplate", 0, "MetricsProducerInterceptor", "before",
+              "registration"},
+             {"spring rabbitmq template rabbitTemplate", 0, "CompressingPostProcessor", "before",
               "registration"}
            ]
 

@@ -387,13 +387,20 @@ defmodule SdmSpring.Analyzer do
     {rabbit_factories, unresolved_rabbit} =
       MessagingSetup.rabbit_factories(java, classes, &class_bytes(archive, &1))
 
+    {rabbit_templates, unresolved_rabbit_templates} =
+      MessagingSetup.rabbit_templates(java, classes, &class_bytes(archive, &1))
+
     {channels, listens, channel_problems} =
       channels(
         java,
         classes,
         values,
         &class_bytes(archive, &1),
-        publish_templates(java, kafka_templates, receivers)
+        publish_templates(
+          java,
+          [{"kafka", kafka_templates}, {"rabbitmq", rabbit_templates}],
+          receivers
+        )
       )
 
     {events, event_links, event_warnings} = events(java, classes, &class_bytes(archive, &1))
@@ -491,7 +498,7 @@ defmodule SdmSpring.Analyzer do
         java,
         classes,
         {"rabbitmq", {"amqp", "AMQP"}},
-        {[], rabbit_factories},
+        {rabbit_templates, rabbit_factories},
         Map.new(components ++ grpc_elements ++ http_elements ++ kafka_elements, &{&1.id, &1}),
         archive.links ++ represents
       )
@@ -551,7 +558,7 @@ defmodule SdmSpring.Analyzer do
               unresolved_feign ++
               unresolved_templates ++
               unresolved_factories ++
-              unresolved_rabbit
+              unresolved_rabbit ++ unresolved_rabbit_templates
           ) ++
           event_warnings ++
           war_warnings ++
@@ -1775,23 +1782,29 @@ defmodule SdmSpring.Analyzer do
   ## Messaging setup
 
   # The templates that each Kafka send is made on, by its method and line.
-  defp publish_templates(java, templates, receivers) do
+  # The setup keys of the templates that each send is made on.
+  defp publish_templates(java, by_system, receivers) do
     for {{method_id, line}, receiver} <- receivers,
         method = java.by_id[method_id],
         class = java.by_id[method.parent],
-        beans = MessagingSetup.templates_of(java, templates, class, receiver),
-        beans != [],
+        keys =
+          for(
+            {system, templates} <- by_system,
+            bean <- MessagingSetup.templates_of(java, templates, class, receiver),
+            do: MessagingSetup.template_key(system, bean)
+          ),
+        keys != [],
         into: %{},
-        do: {{method_id, line}, beans}
+        do: {{method_id, line}, keys}
   end
 
-  # A Kafka `publishes` link names the templates its sends are made on.
+  # A `publishes` link names the templates its sends are made on.
   defp with_templates(attributes, java, "publishes", method, lines, publish_templates) do
     ids =
       for line <- List.wrap(lines),
-          bean <- Map.get(publish_templates, {method.id, line}, []),
+          key <- Map.get(publish_templates, {method.id, line}, []),
           uniq: true,
-          do: setup_id(java, MessagingSetup.template_key(bean))
+          do: setup_id(java, key)
 
     if ids == [], do: attributes, else: Map.put(attributes, "clients", Enum.sort(ids))
   end
@@ -1835,7 +1848,10 @@ defmodule SdmSpring.Analyzer do
       SdmSdk.Setup.things(
         java.artifact,
         tech,
-        Enum.map(templates, &bean_thing(MessagingSetup.template_key(&1.bean), &1, "template")) ++
+        Enum.map(
+          templates,
+          &bean_thing(MessagingSetup.template_key(system, &1.bean), &1, "template")
+        ) ++
           Enum.map(
             factories,
             &bean_thing(MessagingSetup.factory_key(system, &1.bean), &1, "listener_factory")
@@ -1853,7 +1869,7 @@ defmodule SdmSpring.Analyzer do
             messaging_intercepts(
               java,
               {key, i},
-              setup_id(java, MessagingSetup.template_key(t.bean)),
+              setup_id(java, MessagingSetup.template_key(system, t.bean)),
               order
             )
 
