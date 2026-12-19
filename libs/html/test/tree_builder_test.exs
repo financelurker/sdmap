@@ -6,8 +6,8 @@ defmodule SdmHtml.TreeBuilderTest do
 
   alias SdmHtml.{Element, Text}
 
-  defp parse(src) do
-    {:ok, doc} = SdmHtml.parse(src)
+  defp parse(src, opts \\ []) do
+    {:ok, doc} = SdmHtml.parse(src, opts)
     doc
   end
 
@@ -41,6 +41,13 @@ defmodule SdmHtml.TreeBuilderTest do
     doc = parse("<div/>x</div><br/>")
     assert shape(doc) == [{"div", ["x"]}, "br"]
     assert codes(doc) == [{:non_void_html_element_start_tag_with_trailing_solidus, "div"}]
+  end
+
+  test "with self_closing :all, a trailing solidus closes every element" do
+    doc = parse(~s(<td/><a href="/x"/><th:block th:each="i"/>y<div>z</div>), self_closing: :all)
+    assert shape(doc) == ["td", "a", "th:block", "y", {"div", ["z"]}]
+    assert doc.diagnostics == []
+    assert_raise ArgumentError, fn -> SdmHtml.parse("", self_closing: :some) end
   end
 
   test "p is closed by block elements, in button scope" do

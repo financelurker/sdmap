@@ -65,6 +65,7 @@ defmodule SdmHtml.TreeBuilder do
       count: 0,
       max_depth: Keyword.fetch!(opts, :max_depth),
       max_nodes: Keyword.fetch!(opts, :max_nodes),
+      close_all: Keyword.get(opts, :self_closing, :void) == :all,
       depth_hit: false,
       full: false
     }
@@ -144,7 +145,7 @@ defmodule SdmHtml.TreeBuilder do
       }
     end
 
-    void? = if ns == :html, do: name in @void, else: self_closing
+    void? = void?(s, name, ns, self_closing)
 
     s =
       if ns == :html and self_closing and not void?,
@@ -167,6 +168,11 @@ defmodule SdmHtml.TreeBuilder do
         s |> push(at, element) |> text_state(name, ns) |> foreign()
     end
   end
+
+  # Whether the element has no children: void HTML elements, foreign ones
+  # with `/>`, and, with `self_closing: :all`, any element with `/>`.
+  defp void?(s, name, :html, self_closing), do: name in @void or (s.close_all and self_closing)
+  defp void?(_s, _name, _ns, self_closing), do: self_closing
 
   defp text_state(%{full: true} = s, _, _), do: s
   defp text_state(s, name, :html) when name in @rcdata, do: switch(s, :rcdata, name)

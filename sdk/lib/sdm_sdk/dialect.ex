@@ -100,7 +100,17 @@ defmodule SdmSdk.Dialect do
   @callback analyze(Document.t(), Context.t()) ::
               {:ok, Result.t()} | {:error, Diagnostic.t()}
 
-  @optional_callbacks applies?: 1
+  @doc """
+  Whether the template engine reads the document of this `key` (as the
+  base analyzer keys documents) so that a start tag ending in `/>`
+  closes the element, whatever its name, as Thymeleaf's parser does.
+  The base analyzer then parses it that way. It MUST be a pure and cheap
+  function of `key` and the dialect's `options`. A dialect that does not
+  implement it says no.
+  """
+  @callback self_closing?(key :: String.t(), options :: map()) :: boolean()
+
+  @optional_callbacks applies?: 1, self_closing?: 2
 
   @prefix ~r/^[a-z][a-z0-9_.:-]*[:-]$/
 
@@ -187,6 +197,23 @@ defmodule SdmSdk.Dialect do
       step(m, document, %{context | options: options}, acc)
     end)
     |> then(fn {results, warnings} -> {Enum.reverse(results), Enum.reverse(warnings)} end)
+  end
+
+  @doc """
+  Whether any dialect of `language` that applies to this run reads the
+  document of `key` with `/>` closing every element (see
+  `c:self_closing?/2`). A dialect that raises counts as no.
+  """
+  @spec self_closing?([entry()], String.t(), String.t(), Context.t()) :: boolean()
+  def self_closing?(entries, language, key, %Context{} = context) do
+    Enum.any?(entries, fn {m, options} ->
+      Code.ensure_loaded(m)
+
+      m.language() == language and function_exported?(m, :self_closing?, 2) and
+        guarded(fn ->
+          applies?(m, %{context | options: options}) and m.self_closing?(key, options || %{})
+        end) == {:ok, true}
+    end)
   end
 
   defp step(m, document, context, {results, warnings} = acc) do

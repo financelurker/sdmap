@@ -5,7 +5,7 @@
 ```mermaid
 stateDiagram-v2
   state "«screen»<br/>Welcome<br/>+ layout" as s0
-  state "«area»<br/>layout<br/>#9888; 3<br/>in templates/fragments" as s1
+  state "«area»<br/>layout<br/>#9888; 1<br/>in templates/fragments" as s1
   state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s2
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s3
   s1 --> s0 : Home #183; ok
@@ -29,7 +29,7 @@ No interactions are offered here.
 
 ```mermaid
 stateDiagram-v2
-  state "«area»<br/>layout<br/>#9888; 3" as s0
+  state "«area»<br/>layout<br/>#9888; 1" as s0
   state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s1
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s2
   state "«screen»<br/>Welcome<br/>+ layout<br/>in templates" as s3
@@ -42,7 +42,7 @@ Screens and areas are states, the interactions offered on them transitions.
 
 ### Shared area layout ⚠
 
-templates/fragments/layout.html &gt; layout · fragment · ⚠ 3 diagnostics
+templates/fragments/layout.html &gt; layout · fragment · ⚠ 1 diagnostic
 
 Structure:
 
@@ -54,8 +54,6 @@ Structure:
 Diagnostics:
 
 - ⚠ style\_not\_analyzed at BOOT-INF/classes/templates/fragments/layout.html:9:74 (html)
-- ⚠ malformed\_markup: non\_void\_html\_element\_start\_tag\_with\_trailing\_solidus at BOOT-INF/classes/templates/fragments/layout.html:18:3 (html)
-- ⚠ malformed\_markup: unclosed\_element at BOOT-INF/classes/templates/fragments/layout.html:18:3 (html)
 
 ### Interactions
 
@@ -75,7 +73,7 @@ stateDiagram-v2
   state "«screen»<br/>Find owners<br/>+ layout" as s1
   state "«screen»<br/>Owner details<br/>+ layout<br/>#9888; 1" as s2
   state "«screen»<br/>Owners<br/>+ layout<br/>#9888; 1" as s3
-  state "«area»<br/>layout<br/>#9888; 3<br/>in templates/fragments" as s4
+  state "«area»<br/>layout<br/>#9888; 1<br/>in templates/fragments" as s4
   state "«screen»<br/>Veterinarians<br/>+ layout<br/>in templates/vets" as s5
   state "«screen»<br/>Welcome<br/>+ layout<br/>in templates" as s6
   s0 --> s0 : Update Owner #183; error
@@ -170,7 +168,7 @@ Diagnostics:
 ```mermaid
 stateDiagram-v2
   state "«screen»<br/>Veterinarians<br/>+ layout" as s0
-  state "«area»<br/>layout<br/>#9888; 3<br/>in templates/fragments" as s1
+  state "«area»<br/>layout<br/>#9888; 1<br/>in templates/fragments" as s1
   state "«screen»<br/>Find owners<br/>+ layout<br/>in templates/owners" as s2
   state "«screen»<br/>Welcome<br/>+ layout<br/>in templates" as s3
   s1 --> s0 : Veterinarians #183; ok

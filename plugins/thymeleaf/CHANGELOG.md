@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Templates (below `prefix`, with `suffix`) are parsed with `/>` closing
+  every element, as Thymeleaf's parser does.
+- The assignments of `th:attr` (such as `href=@{…}`) count as the
+  attributes they set; one written as its own attribute wins.
+- A link path written as one text literal (`@{'/vets.html?page=1'}`) is
+  resolved instead of reported as `unresolved_address`.
 - Inline expressions (`[[…]]`, `[(…)]`) in the text of a link or button
   are no longer taken as its label: only the constant rest, if any, is,
   unless `th:inline="none"`.

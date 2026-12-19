@@ -34,6 +34,10 @@ defmodule SdmThymeleaf.Expressions do
       {:ok, {:local, "/owners/{}/pets/new", true}}
       iex> SdmThymeleaf.Expressions.link("@{https://User:pw@Example.com:8443/docs?x=1}")
       {:ok, {:external, "example.com", "/docs"}}
+      iex> SdmThymeleaf.Expressions.link("@{'/vets.html?page=1'}")
+      {:ok, {:local, "/vets.html", false}}
+      iex> SdmThymeleaf.Expressions.link("@{'/vets/' + ${id}}")
+      :error
       iex> SdmThymeleaf.Expressions.link("@{__${link}__}")
       :error
       iex> SdmThymeleaf.Expressions.link("@{/a} + ${b}")
@@ -51,7 +55,16 @@ defmodule SdmThymeleaf.Expressions do
 
   defp target("~/" <> rest), do: local("/" <> rest)
 
-  defp target(path) do
+  # A path written as one text literal: `'/vets.html?page=1'`.
+  defp target("'" <> rest = path) do
+    if String.ends_with?(rest, "'") and not String.contains?(String.trim_trailing(rest, "'"), "'"),
+      do: target(String.trim_trailing(rest, "'")),
+      else: target_path(path)
+  end
+
+  defp target(path), do: target_path(path)
+
+  defp target_path(path) do
     case Regex.run(~r{\A(?:https?:)?//([^/?#]*)(.*)\z}is, path) do
       [_, authority, rest] -> external(authority, rest)
       nil -> if String.starts_with?(path, "/"), do: local(path), else: :error
@@ -163,6 +176,47 @@ defmodule SdmThymeleaf.Expressions do
       {:at, i} -> i
       _ -> nil
     end
+  end
+
+  @doc ~S"""
+  The assignments of a `th:attr` value, by attribute name in lower case:
+  `name=expression`, separated by commas outside parentheses, braces
+  and text literals. What is no assignment is left out.
+
+      iex> SdmThymeleaf.Expressions.assignments("href=@{/a(x=1,y=2)}, title=\#{t}")
+      [{"href", "@{/a(x=1,y=2)}"}, {"title", "\#{t}"}]
+      iex> SdmThymeleaf.Expressions.assignments("alt='a, b'")
+      [{"alt", "'a, b'"}]
+  """
+  @spec assignments(String.t() | nil) :: [{String.t(), String.t()}]
+  def assignments(nil), do: []
+
+  def assignments(value) do
+    for part <- top_level_split(value),
+        [name, expression] <- [String.split(part, "=", parts: 2)],
+        name = name |> String.trim() |> String.downcase(),
+        Regex.match?(~r/\A[a-z][a-z0-9_:.-]*\z/, name),
+        do: {name, String.trim(expression)}
+  end
+
+  # Splits at commas outside brackets and text literals.
+  defp top_level_split(value) do
+    {parts, current, _, _} =
+      for <<c <- value>>, reduce: {[], [], 0, false} do
+        {parts, current, depth, quoted} ->
+          cond do
+            c == ?' -> {parts, [c | current], depth, not quoted}
+            quoted -> {parts, [c | current], depth, quoted}
+            c in [?(, ?{, ?[] -> {parts, [c | current], depth + 1, quoted}
+            c in [?), ?}, ?]] -> {parts, [c | current], depth - 1, quoted}
+            c == ?, and depth == 0 -> {[current | parts], [], depth, quoted}
+            true -> {parts, [c | current], depth, quoted}
+          end
+      end
+
+    [current | parts]
+    |> Enum.reverse()
+    |> Enum.map(&(&1 |> Enum.reverse() |> :erlang.list_to_binary()))
   end
 
   @doc ~S"""

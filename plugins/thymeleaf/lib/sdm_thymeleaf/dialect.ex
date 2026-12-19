@@ -20,6 +20,7 @@ defmodule SdmThymeleaf.Dialect do
   | `th:each` | likewise `repeated` |
   | `th:text`, `th:utext` (and `th:value` of buttons) with a message expression `#{key}` | `label_key`, and as `label` the key's text in the default message bundle, if it has the key (otherwise the markup's text stays the label). A `<label for>` gives them to its field |
   | text of a link or button with inline expressions (`[[…]]`, `[(…)]`), unless `th:inline="none"` | `dynamic_text`, and as `label` the text without them, if any is left |
+  | `th:attr="href=@{…}, title=…"` | each assignment as the attribute `th:href` and so on; one written as its own attribute wins |
   | `th:on…` | `script_not_analyzed`: the handler is built at run time |
   | other attributes of the standard dialect | nothing: they do not change what can be operated |
   | anything else | `unknown_dialect_attribute`, once per name and document |
@@ -37,7 +38,9 @@ defmodule SdmThymeleaf.Dialect do
       `["messages"]`, as Spring Boot)
 
   The dialect applies to every run; a document without Thymeleaf
-  attributes gives an empty result.
+  attributes gives an empty result. Documents below `prefix` with
+  `suffix` are templates, which Thymeleaf's parser reads with `/>`
+  closing every element (`self_closing?/2`).
   """
 
   @behaviour SdmSdk.Dialect
@@ -83,6 +86,12 @@ defmodule SdmThymeleaf.Dialect do
 
   @impl true
   def prefixes, do: ["data-th-", "th:"]
+
+  @impl true
+  def self_closing?(key, options) do
+    options = Map.merge(@defaults, options)
+    String.starts_with?(key, options["prefix"]) and String.ends_with?(key, options["suffix"])
+  end
 
   @impl true
   def validate_options(options) do
@@ -165,12 +174,22 @@ defmodule SdmThymeleaf.Dialect do
 
   # The Thymeleaf attributes of an element: `%{name => attribute}`, the
   # name without its prefix, in lower case; `th:x` wins over `data-th-x`.
+  # The assignments of `th:attr` count as such attributes, unless the
+  # element has them itself.
   defp own(%Element{attributes: attributes}) do
-    for a <- Enum.reverse(attributes),
-        name = local(String.downcase(a.name)),
-        name != nil,
-        into: %{},
-        do: {name, a}
+    own =
+      for a <- Enum.reverse(attributes),
+          name = local(String.downcase(a.name)),
+          name != nil,
+          into: %{},
+          do: {name, a}
+
+    assigned =
+      for {name, value} <- Expressions.assignments(own["attr"] && own["attr"].value),
+          into: %{},
+          do: {name, %{own["attr"] | value: value}}
+
+    Map.merge(assigned, own)
   end
 
   defp local("th:" <> name) when name != "", do: name

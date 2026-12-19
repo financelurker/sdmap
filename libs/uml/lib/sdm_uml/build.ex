@@ -503,7 +503,10 @@ defmodule SdmUml.Build do
     %{
       by_id: by_id,
       children: Enum.group_by(elements, & &1.parent),
-      representer_of: for({from, to} <- pairs.("represents"), into: %{}, do: {to, from}),
+      representer_of:
+        pairs.("represents")
+        |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+        |> Map.new(fn {to, froms} -> {to, Enum.min(froms)} end),
       represents:
         "represents"
         |> pairs.()

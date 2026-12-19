@@ -88,6 +88,9 @@ defmodule SdmHtml do
       (200,000)
     * `:max_diagnostics`: further ones are counted in one
       `:too_many_diagnostics` (1,000)
+    * `:self_closing`: `:void` (as browsers do: `/>` closes only void
+      and foreign elements) or `:all` (`/>` closes every element, as the
+      parsers of template engines such as Thymeleaf do) (`:void`)
   """
   @type option ::
           {:encoding, String.t() | nil}
@@ -98,6 +101,7 @@ defmodule SdmHtml do
           | {:max_nodes, non_neg_integer()}
           | {:max_character_references, non_neg_integer()}
           | {:max_diagnostics, non_neg_integer()}
+          | {:self_closing, :void | :all}
 
   @defaults [
     encoding: nil,
@@ -107,7 +111,8 @@ defmodule SdmHtml do
     max_attributes: 256,
     max_nodes: 500_000,
     max_character_references: 200_000,
-    max_diagnostics: 1_000
+    max_diagnostics: 1_000,
+    self_closing: :void
   ]
 
   @doc "The default options of `parse/2`."
@@ -140,6 +145,9 @@ defmodule SdmHtml do
 
   defp options(opts) do
     opts = Keyword.merge(@defaults, opts)
+
+    if opts[:self_closing] not in [:void, :all],
+      do: raise(ArgumentError, "self_closing must be :void or :all")
 
     case Encoding.label(opts[:default_encoding]) do
       {:ok, name} ->

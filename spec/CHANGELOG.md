@@ -214,6 +214,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `represents`: a `template` or `resource_file` may be the `to` of
+  several `represents` links from `area` elements, the fragments of its
+  document; every other element still has at most one representer.
 - gRPC: the setup kind `descriptors` stands for all generated classes of
   an artifact other than messages: the descriptor classes (`…Proto`) and
   the service classes (`…Grpc`) with their nested stubs and service bases.

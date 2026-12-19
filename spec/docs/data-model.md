@@ -1410,7 +1410,10 @@ higher layer of abstraction: a Spring bean (`component`) represents its
 class. An element represents the element it links to **together with all
 its descendants** (a class with its methods and nested classes). An element
 can represent several elements, and each element is the `to` of at most
-one `represents` link. A representing element can itself be represented,
+one `represents` link. The one exception is a `template` or
+`resource_file` whose document only defines fragments (such as a layout):
+each fragment (`area`) of it represents the file, so that what starts
+from the file finds every fragment. A representing element can itself be represented,
 so representers form **chains**: a gRPC service represents a Spring bean,
 which represents a class. Following representers never leads in a circle.
 The layers of representing elements are the map's **abstractions**.

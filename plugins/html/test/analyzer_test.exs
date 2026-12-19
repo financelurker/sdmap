@@ -377,6 +377,8 @@ defmodule SdmHtmlAnalyzer.Test.Labels do
   def prefixes, do: ["y-"]
   @impl true
   def validate_options(_), do: :ok
+  @impl true
+  def self_closing?(key, _options), do: String.starts_with?(key, "templates/")
 
   @impl true
   def analyze(document, _context) do
@@ -846,6 +848,24 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
                |> Enum.filter(&(&1["code"] == "unresolved_address"))
     end
 
+    test "a template that a dialect reads so is parsed with /> closing every element" do
+      page = ~s(<span y-key="x"/><a id="b" href="/b">B</a>)
+
+      malformed = fn c ->
+        for d <- by_key(c)["templates/p.html"].attributes["diagnostics"] || [],
+            d["code"] == "malformed_markup",
+            do: d["detail"]
+      end
+
+      c = analyze(page_input(page, dialects: [{SdmHtmlAnalyzer.Test.Labels, %{}}]))
+      assert malformed.(c) == []
+      assert by_key(c)["templates/p.html > link b"]
+
+      assert "non_void_html_element_start_tag_with_trailing_solidus" in malformed.(
+               analyze(page_input(page))
+             )
+    end
+
     test "parser diagnostics are malformed markup with their code as detail" do
       keys = by_key(analyze(input()))
 
@@ -1074,9 +1094,11 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
       assert linked(c, "includes", layout) == [@layout <> " > nav"]
       assert Enum.any?(c.elements, &(&1.parent == nav.id and &1.type == "ui_element"))
 
-      # What the document as a whole holds is recorded at its first fragment.
+      # What the document as a whole holds is recorded at its first
+      # fragment; each fragment represents the file.
       assert layout.attributes["embedded_code"] != []
       assert linked(c, "represents", layout) == [@layout]
+      assert linked(c, "represents", nav) == [@layout]
     end
 
     test "includes link the screen to the shared area or are reported", %{c: c} do

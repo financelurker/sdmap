@@ -19,9 +19,10 @@ defmodule SdmSpec.Rules do
     * `links` are sorted by `from`, then `type`, then `to`, without
       duplicates, and both ends are elements of the map.
     * A `represents` link joins two different elements; an element is the
-      `to` of at most one `represents` link, and following `represents`
-      links from an element to the element that represents it never leads
-      in a circle.
+      `to` of at most one `represents` link, except a `template` or
+      `resource_file`, which each `area` (the fragments of its document)
+      may represent, and following `represents` links from an element to
+      the element that represents it never leads in a circle.
     * A contract element (see `SdmSpec.Contract`) has a `contract`
       attribute whose `concept` is the concept of its type and whose `id`
       is the contract id of its concept, technology, namespace and
@@ -143,7 +144,7 @@ defmodule SdmSpec.Rules do
       sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]}) ++
       element_errors ++
       link_errors ++
-      represents_errors(links) ++
+      represents_errors(links, Map.new(elements, &{&1["id"], &1["type"]})) ++
       contract_errors(elements) ++
       realization_errors(elements, links) ++
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
@@ -556,10 +557,15 @@ defmodule SdmSpec.Rules do
   defp article(<<vowel, _::binary>> = type) when vowel in ~c"aeiou", do: "an " <> type
   defp article(type), do: "a " <> type
 
-  defp represents_errors(links) do
+  defp represents_errors(links, types) do
     represents =
       for {%{"type" => "represents"} = link, index} <- Enum.with_index(links),
           do: {link, "/links/#{index}"}
+
+    # The fragments of a document all stand for its file.
+    fragment? = fn {link, _} ->
+      types[link["from"]] == "area" and types[link["to"]] in ["template", "resource_file"]
+    end
 
     self_errors =
       for {%{"from" => id, "to" => id}, path} <- represents,
@@ -567,6 +573,7 @@ defmodule SdmSpec.Rules do
 
     twice_errors =
       represents
+      |> Enum.reject(fragment?)
       |> Enum.group_by(fn {link, _} -> link["to"] end, fn {_, path} -> path end)
       |> Enum.flat_map(fn {_to, paths} ->
         for path <- paths |> Enum.sort_by(&link_index/1) |> tl(),
