@@ -280,6 +280,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `http` operations may carry `http.variables`: the path variables in
+  the order of the `{}` of the address, with `name` and `type`
+  (`integer`, `number`, `boolean`, `uuid`, `text`).
+  `SdmSpec.Pattern.variables_fit?/2` tells whether constant path segments
+  fit them; contracts whose segments do not fit are not matched.
 - Link `reads_resource`: method → `resource_file` of its artifact that it
   reads from the classpath (structural, not a realization, since the
   file is part of the artifact and no interface to another system).

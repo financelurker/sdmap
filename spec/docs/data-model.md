@@ -241,7 +241,7 @@ the attributes naming files give the full path inside the artifact.
 
 | Type | Key | Attributes |
 |---|---|---|
-| `operation` (technology `http`) | see [contract keys](#contract-elements) | `contract`; `http`: `method`, `path` (as written, such as `/owners/{id}`), `produces`, `consumes`, and for a requested endpoint `service` (as written in the code). The method `ANY` stands for a mapping without HTTP method |
+| `operation` (technology `http`) | see [contract keys](#contract-elements) | `contract`; `http`: `method`, `path` (as written, such as `/owners/{id}`), `produces`, `consumes`, for a served endpoint `variables` (the path variables in the order of the `{}` of the address, each with `name` and `type`: `integer`, `number`, `boolean`, `uuid` or `text`), and for a requested endpoint `service` (as written in the code). The method `ANY` stands for a mapping without HTTP method |
 | `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`), `required` (the profiles in which the key is [required from the environment](#requirements-on-the-environment), sorted), `secret` (`true` for a secret key and for a key that a secret key's value delegates to). Values are never recorded (see [Configuration values](#configuration-values)). |
 | `config_source` (technology `env`, `jvm_property`, `argument` or `file`) | see [contract keys](#contract-elements) | `contract`; `env`, `jvm_property`, `argument`: `name`; `file`: `path`, `config_tree` (`true` for a directory of files, one per key); `secret` (`true` if a secret key requires or binds it) |
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema_files` (every schema file that creates the table, sorted), and from the first of them `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
@@ -933,7 +933,10 @@ rules.
 Two contracts with different contract ids, of the same technology and the
 same namespace (both `null`, or equal), and of the same concept or one
 `data` and one `trigger`, whose addresses overlap by the rules of their
-technology, are joined by a `matches` link:
+technology, are joined by a `matches` link, unless a constant path
+segment of one does not fit the type of the path variable of the other
+at its place (`http.variables`, `SdmSpec.Pattern.variables_fit?/2`), such
+as `GET /owners/new` and `GET /owners/{}` with an `integer` variable:
 
 - it leads from the contract with the smaller element id to the one with
   the greater, so that one pair has one link;
@@ -1386,7 +1389,7 @@ then `detail`:
 
 | Member | Meaning |
 |---|---|
-| `code` | What it is, matching `^[a-z][a-z0-9_]*$`: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves; see [UI flow](#ui-flow)), `unresolved_fragment` (a part included from another document, such as a template's fragment, that cannot be resolved statically or that no document of the artifact defines), or another code |
+| `code` | What it is, matching `^[a-z][a-z0-9_]*$`: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves, also one whose constant path does not fit the types of the path variables of the only patterns that would serve it, such as `/owners/new` for an `integer` variable; see [UI flow](#ui-flow)), `unresolved_fragment` (a part included from another document, such as a template's fragment, that cannot be resolved statically or that no document of the artifact defines), or another code |
 | `analyzer` | The analyzer that reports it |
 | `path`, `line`, `column` | Where, if known |
 | `detail` | A short constant text, such as the name of the attribute or an expression as written. Secret detection runs on it; a detail it flags is left out |

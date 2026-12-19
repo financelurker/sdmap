@@ -5,7 +5,7 @@
 ```mermaid
 stateDiagram-v2
   state "«screen»<br/>Welcome" as s0
-  state "«screen»<br/>Find owners<br/>in templates/owners" as s1
+  state "«screen»<br/>Find owners<br/>#9888; 1<br/>in templates/owners" as s1
   state "«screen»<br/>Veterinarians<br/>in templates/vets" as s2
   s0 --> s0 : Home #183; ok
   s0 --> s1 : Find owners #183; ok
@@ -40,7 +40,7 @@ Structure:
 ```mermaid
 stateDiagram-v2
   state "«screen»<br/>Edit owner" as s0
-  state "«screen»<br/>Find owners" as s1
+  state "«screen»<br/>Find owners<br/>#9888; 1" as s1
   state "«screen»<br/>Owner details<br/>#9888; 3" as s2
   state "«screen»<br/>Owners" as s3
   state "«screen»<br/>Veterinarians<br/>in templates/vets" as s4
@@ -53,7 +53,6 @@ stateDiagram-v2
   s0 --> s5 : Home #183; ok
   s1 --> s1 : Find Owner
   s1 --> s1 : Find owners #183; ok
-  s1 --> s2 : Add Owner #183; ok
   s1 --> s3 : Find Owner
   s1 --> s4 : Veterinarians #183; ok
   s1 --> s5 : Home #183; ok
@@ -68,7 +67,7 @@ stateDiagram-v2
   s3 --> s5 : Home #183; ok
 ```
 
-Screens and areas are states, the interactions offered on them transitions; 3 interactions have no known next state and no transition.
+Screens and areas are states, the interactions offered on them transitions; 4 interactions have no known next state and no transition.
 
 ### Screen Edit owner
 
@@ -87,9 +86,9 @@ Structure:
   - button Update Owner → POST /owners/1/edit
 - link Cancel → GET /owners/1
 
-### Screen Find owners
+### Screen Find owners ⚠
 
-templates/owners/findOwners.html · page
+templates/owners/findOwners.html · page · ⚠ 1 diagnostic
 
 Structure:
 
@@ -101,6 +100,10 @@ Structure:
   - field lastName “Last name”
   - button Find Owner → GET /owners
 - link Add Owner → GET /owners/new
+
+Diagnostics:
+
+- ⚠ unserved\_request: GET /owners/new at BOOT-INF/classes/templates/owners/findOwners.html:20:1 (ui)
 
 ### Screen Owner details ⚠
 
@@ -148,7 +151,7 @@ Structure:
 | GET /owners/1/pets/new | Owner details › link Add New Pet | http GET /owners/1/pets/new | not served by code of the map | — | next state not known |
 | GET /owners/1/visits | Owner details › button Show visits | http GET /owners/1/visits | not served by code of the map | — | next state not known |
 | GET /owners/find | Edit owner › link Find owners; Find owners › link Find owners; Owner details › button Back to search; Owner details › link Find owners; Owners › link Find owners | http GET /owners/find | OwnerController.initFindForm\(\) | — | ok (heuristic) → Find owners (heuristic) |
-| GET /owners/new | Find owners › link Add Owner | http GET /owners/new | OwnerController.showOwner\(int\) (heuristic) | — | ok (heuristic) → Owner details (heuristic) |
+| GET /owners/new | Find owners › link Add Owner | http GET /owners/new | not served by code of the map | — | next state not known |
 | GET /vets.html | Edit owner › link Veterinarians; Find owners › link Veterinarians; Owner details › link Veterinarians; Owners › link Veterinarians | http GET /vets.html | VetController.showVetList\(\) | — | ok (heuristic) → Veterinarians (heuristic) |
 | POST /owners/1/edit | Edit owner › button Update Owner | http POST /owners/1/edit | OwnerController.processUpdateOwnerForm\(int, boolean\) (heuristic) | — | unspecified (heuristic) → Edit owner (heuristic), Owner details (heuristic) |
 | script confirmDelete | Owner details › button Delete Owner | — | a script in the browser (its body is not analyzed) | — | next state not known |
@@ -160,7 +163,7 @@ Structure:
 ```mermaid
 stateDiagram-v2
   state "«screen»<br/>Veterinarians" as s0
-  state "«screen»<br/>Find owners<br/>in templates/owners" as s1
+  state "«screen»<br/>Find owners<br/>#9888; 1<br/>in templates/owners" as s1
   state "«screen»<br/>Welcome<br/>in templates" as s2
   s0 --> s0 : Veterinarians #183; ok
   s0 --> s1 : Find owners #183; ok

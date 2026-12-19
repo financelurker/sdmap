@@ -273,6 +273,78 @@ defmodule SdmSpec.Pattern do
       when is_binary(technology) and is_binary(pattern) and is_binary(address),
       do: false
 
+  @doc """
+  Whether the constant path segments of each of two `http` contracts fit
+  the types of the path variables of the other, from their element
+  `attributes`: `http.variables`, a list of `%{"name", "type"}` in the
+  order of the `{}` of the contract's address. A segment that is only
+  `{}` and has the type `integer`, `number`, `boolean` or `uuid` takes
+  only constant segments of that form, as a framework converts them; for
+  example, `new` does not fit an `integer`. Everything else fits: other
+  types, segments with wildcards or placeholders, variables within other
+  text, paths of different length or with `**`, and contracts without
+  `variables`.
+
+      iex> typed = %{
+      ...>   "contract" => %{"technology" => "http", "address" => "GET /owners/{}"},
+      ...>   "http" => %{"variables" => [%{"name" => "ownerId", "type" => "integer"}]}
+      ...> }
+      iex> request = fn path -> %{"contract" => %{"technology" => "http", "address" => "GET " <> path}} end
+      iex> SdmSpec.Pattern.variables_fit?(request.("/owners/new"), typed)
+      false
+      iex> SdmSpec.Pattern.variables_fit?(typed, request.("/owners/7"))
+      true
+      iex> SdmSpec.Pattern.variables_fit?(request.("/owners/{}"), typed)
+      true
+  """
+  @spec variables_fit?(map(), map()) :: boolean()
+  def variables_fit?(a, b) when is_map(a) and is_map(b), do: fit?(a, b) and fit?(b, a)
+
+  defp fit?(
+         %{
+           "contract" => %{"technology" => "http", "address" => typed},
+           "http" => %{"variables" => [_ | _] = variables}
+         },
+         %{"contract" => %{"technology" => "http", "address" => other}}
+       ) do
+    with [_, typed_path] <- String.split(typed, " ", parts: 2),
+         [_, other_path] <- String.split(other, " ", parts: 2),
+         ts = segments(typed_path),
+         os = segments(other_path),
+         true <- length(ts) == length(os) and @any not in ts and @any not in os do
+      ts
+      |> Enum.zip(os)
+      |> Enum.map_reduce(variables, fn {t, o}, left ->
+        {here, rest} = Enum.split(left, length(String.split(t, "{}")) - 1)
+        {t != "{}" or (match?([_], here) and value_fits?(hd(here), o)), rest}
+      end)
+      |> elem(0)
+      |> Enum.all?()
+    else
+      _ -> true
+    end
+  end
+
+  defp fit?(_a, _b), do: true
+
+  defp segments(path), do: path |> split_segments() |> Enum.reject(&(&1 == ""))
+
+  defp value_fits?(%{"type" => type}, value) do
+    case typed(type) do
+      nil -> true
+      form -> String.contains?(value, ["{", "*", "?", "$"]) or Regex.match?(form, value)
+    end
+  end
+
+  defp value_fits?(_variable, _value), do: true
+
+  # The constant values that a framework converts to the type.
+  defp typed("integer"), do: ~r/\A[-+]?[0-9]+\z/
+  defp typed("number"), do: ~r/\A[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?\z/
+  defp typed("boolean"), do: ~r/\A(true|false|on|off|yes|no|1|0)\z/i
+  defp typed("uuid"), do: ~r/\A[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}\z/i
+  defp typed(_type), do: nil
+
   defp covers_segments?([], []), do: true
   defp covers_segments?([:any | rest] = p, a), do: covers_segments?(rest, a) or covers_any?(p, a)
   defp covers_segments?(_p, [:any | _]), do: false

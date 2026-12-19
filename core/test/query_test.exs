@@ -229,6 +229,27 @@ defmodule SdmCore.QueryTest do
     for l <- links, l.type == "matches", do: assert(l.from < l.to)
   end
 
+  test "a constant path segment that does not fit a typed path variable meets nothing" do
+    op = fn address, source, http ->
+      Element.new("operation", source, SdmSpec.Contract.key("http", nil, address),
+        name: address,
+        attributes: %{
+          "contract" => SdmSpec.Contract.attribute("call", "http", nil, address),
+          "http" => http
+        }
+      )
+    end
+
+    typed =
+      op.("GET /owners/{}", "server", %{"variables" => [%{"name" => "id", "type" => "integer"}]})
+
+    elements = [typed, op.("GET /owners/new", "client", %{}), op.("GET /owners/7", "client", %{})]
+    key = Map.new(elements, &{&1.id, &1.key})
+
+    assert for(l <- SdmCore.Matches.links(elements), do: Enum.sort([key[l.from], key[l.to]])) ==
+             [["http - GET /owners/7", "http - GET /owners/{}"]]
+  end
+
   test "a gRPC method of unknown namespace meets those of the same address in any namespace" do
     op = fn tech, ns, address, source ->
       Element.new("operation", source, SdmSpec.Contract.key(tech, ns, address),

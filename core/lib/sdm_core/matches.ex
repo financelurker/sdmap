@@ -11,7 +11,9 @@ defmodule SdmCore.Matches do
   the same technology and namespace (both `null`, or equal), the same
   concept or one `data` and one `trigger`, and if their address patterns
   (`SdmSpec.Pattern.contract_paths/1`) overlap by the rules of their
-  technology (`SdmSpec.Pattern.best_overlap/3`). The link leads from the
+  technology (`SdmSpec.Pattern.best_overlap/3`), unless a constant path
+  segment of one does not fit a typed path variable of the other
+  (`SdmSpec.Pattern.variables_fit?/2`). The link leads from the
   smaller element id to the greater, carries `heuristic: true` and
   `basis` (`pattern` or `suffix`).
 
@@ -97,7 +99,8 @@ defmodule SdmCore.Matches do
           technology: technology,
           namespace: contract["namespace"],
           contract_id: contract_id,
-          paths: paths
+          paths: paths,
+          attributes: attributes
         }
       ]
     else
@@ -116,7 +119,8 @@ defmodule SdmCore.Matches do
         b <- Enum.drop(sorted, i + 1),
         a.contract_id != b.contract_id,
         basis = Pattern.best_overlap(technology, a.paths, b.paths),
-        basis != nil do
+        basis != nil,
+        Pattern.variables_fit?(a.attributes, b.attributes) do
       Link.new("matches", a.id, b.id, %{"heuristic" => true, "basis" => Atom.to_string(basis)})
     end
   end

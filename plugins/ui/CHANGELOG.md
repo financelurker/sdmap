@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A request whose constant path segment does not fit the typed path
+  variable of the only pattern that would serve it, such as
+  `GET /owners/new` for `/owners/{ownerId}` with an `int`, is no longer
+  served by that code and leads nowhere; it is an `unserved_request`.
+
 ### Added
 
 - Outcomes from the views of the serving code (`spring.views`): each
