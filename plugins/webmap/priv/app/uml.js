@@ -1754,7 +1754,7 @@
     switch (nd[0]) {
       case "create": case "object": case "step": return [nd[2] || ""];
       case "action": return [nd[2] || ""];
-      case "lambda": return ["λ"];
+      case "lambda": return [nd[2] ? "λ: " + nd[2] : "λ"];
       case "pipeline": return [nd[2] || ""];
       case "throw": return ["throw"];
       case "internal":

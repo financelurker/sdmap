@@ -950,12 +950,22 @@ defmodule SdmWebmap.Uml do
     end)
   end
 
+  # The calls of a lambda body: in the order of its control flow, with
+  # its requests in their place, if it makes any.
+  defp lambda_calls(lambda, env, seen) do
+    placement = SdmUml.Requests.place(lambda, env.requests)
+
+    if placement.calls == %{},
+      do: visible_calls(lambda.id, env, seen),
+      else: flow_calls(lambda, placement, env)
+  end
+
   defp visible_call(id, to, target, env, seen) do
     methods = Map.get(env.dispatches, {id, to})
 
     cond do
       "synthetic" in Map.get(target.attributes, "access", []) ->
-        visible_calls(to, env, [to | seen])
+        lambda_calls(target, env, [to | seen])
 
       is_list(methods) ->
         [{:alt, target, methods}]

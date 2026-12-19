@@ -94,7 +94,9 @@ its tables with their columns, types and primary keys.
   that method's flow drawn small inside, to zoom into; the bean's private
   helpers followed into; getters and setters as marks of the state they
   read (◇) or write (◆), on the lifeline of their bean, or of the bean
-  itself for objects that are no beans. Branches and loops are not shown.
+  itself for objects that are no beans. A lambda's body is followed into
+  too, so a request it makes is an arrow to its handler, as from the
+  method itself. Branches and loops are not shown.
   A flow longer than 22 steps goes on in sections side by side, and stops
   after 200 steps.
 - **Cross-cutting behaviour:** what the map's `intercepts` links say runs
@@ -139,6 +141,9 @@ its tables with their columns, types and primary keys.
   browser. A lambda is an action of its own, unless it is handed straight
   to a call folded into an internal step: then it is a chip on that call
   (`TransactionTemplate.execute(λ:59)`), and the step opens its body. A
+  lambda whose body makes a request stays a node of its own, named after
+  it (`λ: Pricing/GetQuote → PricingEndpoint.getQuote(…)`); it stands
+  before the call it is handed to, where the code creates it. A
   chain of operators of a Java stream or a Reactor Mono or Flux is one
   node, a tube of steps one below the other joined by object flow: each
   object node names the element type and how many there are (`Order [*]`,

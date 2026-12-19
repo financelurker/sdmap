@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A request made in a lambda shows in the sequence, as an arrow to its
+  handler with a `ref` and a reply, as one made by the method itself; in
+  the activity the lambda is a node of its own, named after its request
+  (`λ: Warehouse/Reserve → WarehouseEndpoint.reserve(…)`), instead of a
+  chip on the call it is handed to.
 - The sequence shows a call that makes a request or publishes at its
   place: an arrow, labelled with technology, contract and the messages it
   sends, to the lifeline of each handler, with a `ref` to the handler's
