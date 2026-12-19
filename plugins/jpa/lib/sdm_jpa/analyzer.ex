@@ -16,7 +16,8 @@ defmodule SdmJpa.Analyzer do
   for the fields (`SdmJpa.Access`). `@SecondaryTable(s)` adds a table for
   the fields whose `@Column(table)` names it, `@OrderColumn` and
   `@MapKeyColumn` add a column to the table of a collection, and a field
-  with Hibernate's `@Formula` has no column.
+  with Hibernate's `@Formula` or on the inverse side of a `@OneToOne`
+  (`mappedBy`) has no column.
 
   JPA's XML mapping files (`META-INF/orm.xml` and the `<mapping-file>`s of
   `persistence.xml`) map classes as the annotations do and win over them
@@ -1113,8 +1114,14 @@ defmodule SdmJpa.Analyzer do
         annotation(f["annotations"], "Transient") == nil,
         not formula?(f),
         not collection?(f),
+        not inverse_one_to_one?(f),
         do: f
   end
+
+  # The inverse side of a one-to-one relation (`mappedBy`): its foreign key
+  # is in the other entity's table.
+  defp inverse_one_to_one?(f),
+    do: value(annotation(f["annotations"], "OneToOne"), "mappedBy") != nil
 
   # A Hibernate `@Formula` is computed by SQL when the entity loads: no
   # column of its own.
