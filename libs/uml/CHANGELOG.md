@@ -178,6 +178,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Component diagrams: a delegation that leaves the bottom of a part and
+  the lines between that part and one below keep a track apart where only
+  a place between whole track steps along a narrow part is clear; they
+  ran close beside each other there.
+
 - Data models of a `JOINED` inheritance hierarchy: a class's own table is
   the one that holds the fields it declares itself (`CardPayment` →
   `card_payment`), not whichever sorts first, and foreign keys to the class
