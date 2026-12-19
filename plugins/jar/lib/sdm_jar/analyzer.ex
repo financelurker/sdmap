@@ -67,7 +67,19 @@ defmodule SdmJar.Analyzer do
   several equally specific default methods, which javac never produces, is
   reported as a warning and gets no link. In the control flow, each call
   of a method, a method reference included, is `dispatch: true` where the
-  `calls` link to that method is.
+  `calls` link to that method is, and then names its `receiver`, the class
+  the bytecode names, where that is not the method's class.
+
+  A virtual call that names a type of a bundled library, which own classes
+  extend or implement directly, leads to an inherited `method` of that
+  type: the type is a `class` with only its `kind`, a child of its
+  `library`, so that the own methods that implement the call link to it.
+  If another `jar` source of the map holds the type as an own class with
+  every such method, the links lead there and the type is left out.
+
+  Nested classes are named after their outer class's part of the name;
+  the class body of an enum constant (`Op$1`) after the constant (`ADD`),
+  as the enum's static initializer creates them.
 
   An EAR is an archive with `META-INF/application.xml` or with a `.war`
   at its top level and no classes of its own at `BOOT-INF/classes/` or
@@ -154,12 +166,61 @@ defmodule SdmJar.Analyzer do
         analyze_source(source, input.read, limits, opts)
       end
 
+    {elements, links} =
+      external_in_sources(
+        Enum.flat_map(results, & &1.elements),
+        Enum.flat_map(results, & &1.links)
+      )
+
     {:ok,
      %Contribution{
-       elements: Enum.flat_map(results, & &1.elements),
-       links: Enum.flat_map(results, & &1.links),
+       elements: elements,
+       links: links,
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
+  end
+
+  # An external type of one source (a class in a library, see
+  # external_element/4) that another source of the map holds as a class of
+  # its own, with every method that calls name: the links lead to those
+  # methods instead, and the external type is left out.
+  defp external_in_sources(elements, links) do
+    libraries = for %Element{type: "library", id: id} <- elements, into: MapSet.new(), do: id
+
+    {external, own} =
+      elements
+      |> Enum.filter(&(&1.type == "class"))
+      |> Enum.split_with(&MapSet.member?(libraries, &1.parent))
+
+    own =
+      own
+      |> Enum.sort_by(&{&1.key, &1.source})
+      |> Enum.uniq_by(& &1.key)
+      |> Map.new(&{&1.key, &1})
+
+    methods = for %Element{type: "method"} = e <- elements, do: e
+    by_id = Map.new(methods, &{&1.id, &1})
+
+    moved =
+      for class <- external,
+          target = own[class.key],
+          target != nil,
+          stubs = Enum.filter(methods, &(&1.parent == class.id)),
+          targets =
+            Enum.map(stubs, fn m ->
+              SdmSpec.Id.element_id("method", target.source, m.key)
+            end),
+          Enum.all?(targets, &Map.has_key?(by_id, &1)),
+          {from, to} <- [{class.id, target.id} | Enum.zip(Enum.map(stubs, & &1.id), targets)],
+          into: %{},
+          do: {from, to}
+
+    move = &Map.get(moved, &1, &1)
+
+    {Enum.reject(elements, &Map.has_key?(moved, &1.id)),
+     links
+     |> Enum.map(&%{&1 | from: move.(&1.from), to: move.(&1.to)})
+     |> Enum.uniq()}
   end
 
   defp analyze_source(source, read, limits, opts) do
@@ -244,11 +305,11 @@ defmodule SdmJar.Analyzer do
           })
       )
 
-    {libraries, lib_warnings} = libraries(jar, lib_prefixes, artifact)
+    {libraries, lib_warnings, bundled} = libraries(jar, lib_prefixes, artifact)
     {classes, package_infos, class_warnings} = classes(jar, classes_prefix, opts)
 
     {java_elements, links, call_warnings} =
-      java(jar.source.id, artifact, classes, package_infos, jar.loc)
+      java(jar.source.id, artifact, classes, package_infos, bundled, jar.loc)
 
     {api_elements, api_links} =
       api(jar.source.id, artifact, classes, java_elements, api_namespace(coordinates), module)
@@ -418,15 +479,32 @@ defmodule SdmJar.Analyzer do
         purl = lib.attrs["purl"]
         key = if purl && not MapSet.member?(dup_purls, purl), do: purl, else: "path:" <> lib.path
 
-        Element.new("library", jar.source.id, key,
-          name: lib.name,
-          parent: artifact.id,
-          layers: ["libraries"],
-          attributes: lib.attrs
-        )
+        {Element.new("library", jar.source.id, key,
+           name: lib.name,
+           parent: artifact.id,
+           layers: ["libraries"],
+           attributes: lib.attrs
+         ), Map.get(lib, :classes, [])}
       end
 
-    {elements, List.flatten(warnings)}
+    # The library of each class that a library holds; the first by key.
+    bundled =
+      for {lib, classes} <- Enum.sort_by(elements, &elem(&1, 0).key, :desc),
+          class <- classes,
+          into: %{},
+          do: {class, lib.id}
+
+    {Enum.map(elements, &elem(&1, 0)), List.flatten(warnings), bundled}
+  end
+
+  # The names of the classes in a library, without module descriptors and
+  # versioned or other entries under META-INF.
+  defp library_classes(entries) do
+    for %{name: name} <- entries,
+        String.ends_with?(name, ".class"),
+        not String.starts_with?(name, "META-INF/"),
+        Path.basename(name) not in ["module-info.class", "package-info.class"],
+        do: name |> String.replace_suffix(".class", "") |> String.replace("/", ".")
   end
 
   defp library(jar, entry) do
@@ -453,7 +531,7 @@ defmodule SdmJar.Analyzer do
                 })
           }
 
-      {lib, []}
+      {Map.put(lib, :classes, library_classes(entries)), []}
     else
       {:error, reason} -> {base, [entry_problem({entry.name, reason}, jar.loc)]}
     end
@@ -545,9 +623,9 @@ defmodule SdmJar.Analyzer do
 
   ## Java elements and links
 
-  defp java(source, artifact, classes, package_infos, loc) do
+  defp java(source, artifact, classes, package_infos, bundled, loc) do
     by_name = Map.new(classes, &{&1.name, &1})
-    hierarchy = Hierarchy.new(classes)
+    hierarchy = Hierarchy.new(classes, Map.keys(bundled))
 
     packages =
       classes
@@ -564,9 +642,15 @@ defmodule SdmJar.Analyzer do
          )}
       end)
 
-    class_elements = Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages)})
+    constants = enum_constants(classes)
+
+    class_elements =
+      Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages, constants)})
 
     {resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy)
+
+    class_elements =
+      Map.merge(class_elements, external_elements(source, resolved, hierarchy, bundled))
 
     own_methods =
       for class <- classes, method <- class.methods, into: %{} do
@@ -581,7 +665,7 @@ defmodule SdmJar.Analyzer do
           types != nil,
           into: %{} do
         method = %{name: name, descriptor: descriptor}
-        {target, inherited_element(source, by_name[class], method, types, class_elements)}
+        {target, inherited_element(source, %{name: class}, method, types, class_elements)}
       end
 
     method_elements = Map.merge(inherited_methods, own_methods)
@@ -910,11 +994,21 @@ defmodule SdmJar.Analyzer do
     node = Map.put(node, "method", target)
 
     if MapSet.member?(dispatched, target),
-      do: Map.put(node, "dispatch", true),
+      do: Map.put(node, "dispatch", true) |> receiver(key, target),
       else: node
   end
 
   defp resolve_node(node, _resolved, _dispatched), do: node
+
+  # A dispatched call names the class of the object it is made on, its
+  # `receiver`, where that is not the class of the method it resolves to:
+  # only methods of that class or below can run.
+  defp receiver(node, key, target) do
+    case {String.split(key, "#", parts: 2), String.split(target, "#", parts: 2)} do
+      {[named, _], [resolved, _]} when named != resolved -> Map.put(node, "receiver", named)
+      _ -> node
+    end
+  end
 
   defp method_key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"
 
@@ -936,7 +1030,7 @@ defmodule SdmJar.Analyzer do
   defp package_key(""), do: "(default package)"
   defp package_key(pkg), do: pkg
 
-  defp class_element(source, class, by_name, packages) do
+  defp class_element(source, class, by_name, packages, constants) do
     {parent, name} =
       case outer_class(class.name, by_name) do
         nil ->
@@ -944,7 +1038,7 @@ defmodule SdmJar.Analyzer do
 
         outer ->
           {SdmSpec.Id.element_id("class", source, outer),
-           String.replace_prefix(class.name, outer <> "$", "")}
+           constants[class.name] || String.replace_prefix(class.name, outer <> "$", "")}
       end
 
     Element.new("class", source, class.name,
@@ -1006,6 +1100,53 @@ defmodule SdmJar.Analyzer do
       "access" => field.access,
       "annotations" => field.annotations
     })
+  end
+
+  # The enum constant that each class body of an enum constant stands for
+  # (javac names it like `Op$1`): the static initializer creates the
+  # constants in the order the enum declares them, each as its enum or as
+  # its class body. Without a control flow, or if the two do not match up,
+  # none.
+  defp enum_constants(classes) do
+    for %{kind: "enum", name: enum} = class <- classes,
+        init = Enum.find(class.methods, &(&1.name == "<clinit>")),
+        %{"nodes" => nodes} <- [init && init.control_flow],
+        names = for(f <- class.fields, "enum" in f.access, do: f.name),
+        created =
+          nodes
+          |> Enum.filter(&(&1["kind"] == "create" and enum_body?(&1["class"], enum)))
+          |> Enum.take(length(names)),
+        length(created) == length(names),
+        {%{"class" => body}, name} <- Enum.zip(created, names),
+        body != enum,
+        into: %{},
+        do: {body, name}
+  end
+
+  defp enum_body?(class, enum),
+    do: class == enum or Regex.match?(~r/\A\$[0-9]+\z/, String.replace_prefix(class, enum, ""))
+
+  # The external types that calls name, in the library that holds them.
+  defp external_elements(source, resolved, hierarchy, bundled) do
+    external = Hierarchy.external(hierarchy)
+
+    for {_ref, {:ok, {class, _, _}}} <- resolved,
+        kind = external[class],
+        kind != nil,
+        into: %{},
+        do: {class, external_element(source, class, kind, bundled[class])}
+  end
+
+  # A type of a bundled library that classes of the artifact extend or
+  # implement and that calls name (see SdmJavaArchive.Hierarchy.new/2):
+  # only its name and kind, in the library; its methods are inherited ones.
+  defp external_element(source, class, kind, library) do
+    Element.new("class", source, class,
+      name: class |> String.split(".") |> List.last(),
+      parent: library,
+      layers: ["java"],
+      attributes: %{"kind" => kind}
+    )
   end
 
   defp method_element(source, class, method, class_elements) do

@@ -31,7 +31,9 @@ defmodule SdmJavaArchive.Hierarchy do
   super types are unknown. A reference that no known class declares, but
   that a library type may declare (see `resolve/2`), is **inherited**:
   `inherit/2` adds it as a method of the class it names, so that methods
-  of the known classes can override or implement it. The search through super classes ends after
+  of the known classes can override or implement it. A reference that
+  names an **external** type (see `new/2`) is inherited, too: `inherit/2`
+  adds the type with that method. The search through super classes ends after
   #{64} steps, so that a cycle in malformed bytecode cannot hang it.
 
   Everything is a pure function of the classes given; the result does not
@@ -58,12 +60,22 @@ defmodule SdmJavaArchive.Hierarchy do
   @typedoc "The hierarchy of a set of classes."
   @opaque t :: %{
             classes: %{String.t() => ClassFile.t()},
-            methods: %{ref() => ClassFile.method()}
+            methods: %{ref() => ClassFile.method()},
+            external: %{String.t() => String.t()}
           }
 
-  @doc "The hierarchy of the given classes. Classes are keyed by name; the last of a name wins."
-  @spec new([ClassFile.t()]) :: t()
-  def new(classes) do
+  @doc """
+  The hierarchy of the given classes. Classes are keyed by name; the last
+  of a name wins.
+
+  `external` names types whose code is not among the classes but is known
+  to exist elsewhere (such as in a bundled library). Of these, the ones
+  that a class extends or implements directly are **external** types: a
+  call that names one of them is inherited (see `resolve/2`), so that the
+  methods that implement it are found.
+  """
+  @spec new([ClassFile.t()], [String.t()]) :: t()
+  def new(classes, external \\ []) do
     by_name = classes |> Enum.sort_by(& &1.name) |> Map.new(&{&1.name, &1})
 
     methods =
@@ -71,7 +83,18 @@ defmodule SdmJavaArchive.Hierarchy do
         {{name, method.name, method.descriptor}, method}
       end
 
-    %{classes: by_name, methods: methods}
+    known = MapSet.new(external)
+
+    external =
+      for {_, class} <- Enum.sort(by_name),
+          {type, kind} <- [
+            {class.super, "class"} | Enum.map(class.interfaces, &{&1, "interface"})
+          ],
+          type in known and not Map.has_key?(by_name, type),
+          into: %{},
+          do: {type, kind}
+
+    %{classes: by_name, methods: methods, external: external}
   end
 
   @doc """
@@ -146,7 +169,15 @@ defmodule SdmJavaArchive.Hierarchy do
       {:implements, ["java.util.function.Consumer"]}
   """
   @spec library_types(t(), ref()) :: {:overrides | :implements, [String.t(), ...]} | nil
-  def library_types(hierarchy, {class, name, descriptor} = ref) do
+  def library_types(hierarchy, {class, _name, _descriptor} = ref) do
+    case hierarchy.external[class] do
+      nil -> known_library_types(hierarchy, ref)
+      "interface" -> if hierarchy.classes[class], do: nil, else: {:implements, [class]}
+      "class" -> if hierarchy.classes[class], do: nil, else: {:overrides, [class]}
+    end
+  end
+
+  defp known_library_types(hierarchy, {class, name, descriptor} = ref) do
     with %{} <- hierarchy.classes[class],
          :unresolved <- declared(hierarchy, ref) do
       chain =
@@ -207,11 +238,24 @@ defmodule SdmJavaArchive.Hierarchy do
 
     classes =
       Enum.reduce(added, hierarchy.classes, fn {{class, _, _}, method}, classes ->
-        Map.update!(classes, class, &%{&1 | methods: &1.methods ++ [method]})
+        stub = %{
+          name: class,
+          kind: hierarchy.external[class],
+          access: [],
+          super: nil,
+          interfaces: [],
+          methods: [method]
+        }
+
+        Map.update(classes, class, stub, &%{&1 | methods: &1.methods ++ [method]})
       end)
 
     %{hierarchy | classes: classes, methods: Map.merge(hierarchy.methods, Map.new(added))}
   end
+
+  @doc "The external types (see `new/2`), each with its kind: class or interface."
+  @spec external(t()) :: %{String.t() => String.t()}
+  def external(hierarchy), do: hierarchy.external
 
   @doc """
   The library types an inherited method that `inherit/2` added may come

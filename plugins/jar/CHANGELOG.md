@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls that name an interface or class of a bundled library, which
+  classes of the artifact implement or extend directly, reach those
+  classes' methods: the type is in the map, in its library, with the
+  called methods as inherited ones (or, if another source of the map
+  holds the type, the links lead there).
+- Dispatched calls in control flows name their `receiver`, the class the
+  code calls the method on, where it differs from the method's class.
+- The class body of an enum constant is named after the constant (`ADD`
+  instead of `1`).
 - The class attribute `type_parameters` names a generic class's type
   parameters (see the spec).
 - Calls in a method's `control_flow` carry the number constants and class

@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `receiver` of `call` nodes in control flows: the class a dispatched call
+  names where that is not the class of the method it resolves to, so that
+  outputs show only the methods that objects of that class may run.
+- Calls that name a type of a bundled library: the map holds the type, in
+  its `library`, with the methods that calls name as inherited ones, so
+  that such calls reach the methods of the map that implement them; or
+  the class of another source of the map that holds the type.
+- The name of a class body of an enum constant is the constant's name.
 - `object_errors` of `presents` links: an element shows the validation
   errors of the object as a whole, `all` of them or only the `global`
   ones that belong to no field. A `presents` link may have it instead of
