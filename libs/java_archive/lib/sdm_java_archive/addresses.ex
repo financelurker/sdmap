@@ -41,8 +41,10 @@ defmodule SdmJavaArchive.Addresses do
       context, for example) and `ResourceUtils.getFile` / `getURL` are
       the location as written; `getFile`, `getURL` and `getURI` keep the
       value;
+    * lists: `List.of`, `Arrays.asList` and `Collections.singletonList`
+      are arrays of their arguments (a detail `{:array, values}`);
     * properties: a call without arguments that returns a text, path,
-      URI, URL or Spring resource, such as a getter or a record's
+      URI, URL, Spring resource or list, such as a getter or a record's
       accessor, is the property of the class it is called on
       (`{:property, member}`), named without `get` (`getDir()` and
       `dir()` are both `dir`), unless that class belongs to the Java
@@ -176,7 +178,13 @@ defmodule SdmJavaArchive.Addresses do
   @platform ~w(java. javax. jakarta. jdk. sun. com.sun.)
   # What a property can hold, as the return type in a descriptor.
   @property_types ~w(Ljava/lang/String; Ljava/io/File; Ljava/nio/file/Path; Ljava/net/URI;
-                     Ljava/net/URL; Lorg/springframework/core/io/Resource;)
+                     Ljava/net/URL; Lorg/springframework/core/io/Resource; Ljava/util/List;)
+  # Static methods that make a list of their arguments, or of an array.
+  @lists [
+    {"java.util.List", "of"},
+    {"java.util.Arrays", "asList"},
+    {"java.util.Collections", "singletonList"}
+  ]
 
   @doc """
   The calls of `targets` (class and method name) in a method's
@@ -445,6 +453,13 @@ defmodule SdmJavaArchive.Addresses do
     if match?({:object, _}, state.heap[ref]),
       do: push_result(state, descriptor),
       else: push(state, receiver)
+  end
+
+  defp invoke(state, {class, name, descriptor}, nil, args) when {class, name} in @lists do
+    case {descriptor, args} do
+      {"([" <> _, [array]} -> push(state, array)
+      _ -> allocate(state, {:array, args |> Enum.with_index(&{&2, &1}) |> Map.new()})
+    end
   end
 
   defp invoke(state, {class, name, "()" <> returns}, receiver, [])

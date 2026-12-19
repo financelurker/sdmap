@@ -242,6 +242,39 @@ defmodule SdmJavaArchive.AddressesTest do
       assert [%{elements: [nil]}] = scan([{:string, "/a"}, {:invoke, @use, :static}])
     end
 
+    test "a list of objects is an array, and a getter of a list a property" do
+      template = "org.springframework.web.client.RestTemplate"
+      set = {template, "setInterceptors", "(Ljava/util/List;)V"}
+      get = {template, "getInterceptors", "()Ljava/util/List;"}
+      add = {"java.util.List", "add", "(Ljava/lang/Object;)Z"}
+      of = {"java.util.List", "of", "(Ljava/lang/Object;)Ljava/util/List;"}
+      init = {"com.x.AuthInterceptor", "<init>", "()V"}
+
+      instructions = [
+        {:load, 1},
+        {:new, "com.x.AuthInterceptor"},
+        :dup,
+        {:invoke, init, :special},
+        {:invoke, of, :static},
+        {:invoke, set, :virtual},
+        {:load, 1},
+        {:invoke, get, :virtual},
+        {:load, 2},
+        {:invoke, add, :interface},
+        :pop
+      ]
+
+      targets = MapSet.new([{template, "setInterceptors"}, {"java.util.List", "add"}])
+
+      assert [
+               %{call: ^set, elements: [[{:object, "com.x.AuthInterceptor"}]]},
+               %{
+                 call: ^add,
+                 receiver: [{:property, {^template, "interceptors", "()Ljava/util/List;"}}]
+               }
+             ] = Addresses.scan(instructions, targets, "(L#{template};Lcom/x/Tracing;)V", false)
+    end
+
     test "gives an instance field as the receiver, also through a local variable" do
       template = "org.springframework.web.client.RestTemplate"
       get = {template, "getForObject", "(Ljava/lang/String;)Ljava/lang/Object;"}

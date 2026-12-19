@@ -3,6 +3,7 @@
 
 package org.sdm.clients;
 
+import java.util.List;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,6 +22,14 @@ public class HttpClientConfig {
     @Bean
     public RestTemplate auditClient(RestTemplateBuilder builder, TracingInterceptor tracing) {
         return builder.additionalInterceptors(tracing, new AuthInterceptor()).build();
+    }
+
+    @Bean
+    public RestTemplate ledgerClient(TracingInterceptor tracing) {
+        RestTemplate template = new RestTemplate();
+        template.setInterceptors(List.of(tracing));
+        template.getInterceptors().add(new AuthInterceptor());
+        return template;
     }
 
     @Bean

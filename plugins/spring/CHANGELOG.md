@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that returns a `RestTemplate`, `RestClient` or `WebClient`, and an
   `interceptor` for each class it registers
   (`RestTemplateBuilder.additionalInterceptors` and `interceptors`,
+  `RestTemplate.setInterceptors` and `getInterceptors().add`,
   `RestClient.Builder.requestInterceptor`, `WebClient.Builder.filter`),
   linked with `intercepts` in the order registered. Each request names
   the client bean it is made on (`clients`), read from the field it is

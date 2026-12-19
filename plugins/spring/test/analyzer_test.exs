@@ -185,10 +185,11 @@ defmodule SdmSpring.AnalyzerTest do
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
-  # HttpClientConfig builds four clients: paymentClient (AuthInterceptor),
+  # HttpClientConfig builds five clients: paymentClient (AuthInterceptor),
   # auditClient (the TracingInterceptor bean it takes, then
-  # AuthInterceptor), catalogClient (AuthInterceptor and a lambda) and the
-  # WebClient stockClient (LoggingFilter). PaymentService calls two of
+  # AuthInterceptor), ledgerClient (the same, by setInterceptors and
+  # getInterceptors().add), catalogClient (AuthInterceptor and a lambda)
+  # and the WebClient stockClient (LoggingFilter). PaymentService calls two of
   # them, by field name and by @Qualifier; CatalogService through a local
   # variable. The Feign clients InventoryApi and PricingApi both run the
   # component CorrelationInterceptor (global); InventoryApi also the
@@ -243,6 +244,8 @@ defmodule SdmSpring.AnalyzerTest do
              {"spring http client catalogClient", 1,
               "catalogClient()Lorg/springframework/web/client/RestClient;", "around",
               "registration"},
+             {"spring http client ledgerClient", 0, intercept, "around", "registration"},
+             {"spring http client ledgerClient", 1, intercept, "around", "registration"},
              {inventory, 0, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
              {inventory, 1, "inventoryKey()Lfeign/RequestInterceptor;", "before", "registration"},
              {inventory, 2, "apply(Lfeign/RequestTemplate;)V", "before", "global"},

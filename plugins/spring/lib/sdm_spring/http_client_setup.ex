@@ -13,6 +13,7 @@ defmodule SdmSpring.HttpClientSetup do
   method registers on the builder, read from the bytecode with
   `SdmJavaArchive.Addresses`, in the order of the code:
   `RestTemplateBuilder.additionalInterceptors` and `interceptors`,
+  `RestTemplate.setInterceptors` and `getInterceptors().add`,
   `RestClient.Builder.requestInterceptor` and `WebClient.Builder.filter`.
   The class of each is that of the object the code creates (`new
   AuthInterceptor()`), or the declared type of the bean method's
@@ -60,6 +61,8 @@ defmodule SdmSpring.HttpClientSetup do
   @registrations %{
     {@template_builder, "additionalInterceptors"} => "intercept",
     {@template_builder, "interceptors"} => "intercept",
+    {@rest_template, "setInterceptors"} => "intercept",
+    {"java.util.List", "add"} => {"intercept", "interceptors"},
     {@rest_client <> "$Builder", "requestInterceptor"} => "intercept",
     {@web_client <> "$Builder", "filter"} => "filter"
   }

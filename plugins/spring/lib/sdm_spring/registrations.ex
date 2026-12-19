@@ -10,7 +10,9 @@ defmodule SdmSpring.Registrations do
 
   A registration is a call such as `RestTemplateBuilder.interceptors` or
   `KafkaTemplate.setProducerInterceptor`, given as `{class, method}` with
-  the name of the method that the registered code runs. Each argument,
+  the name of the method that the registered code runs; or with that name
+  and a property, for a call on the list a getter returns (`add` on
+  `getInterceptors()` is `{"intercept", "interceptors"}`). Each argument,
   or each element of a varargs array, is one interceptor. Its class is
   that of the object the code creates (`new AuthInterceptor()`), or the
   declared type of the bean method's parameter or of the field it passes;
@@ -46,8 +48,13 @@ defmodule SdmSpring.Registrations do
   @typedoc "An interceptor whose class the code does not show: where it is registered."
   @type unresolved :: %{method: SdmSdk.Element.t(), line: pos_integer() | nil}
 
-  @typedoc "Registrations: `{class, method}` of the call, and the method the registered code runs."
-  @type registrations :: %{{String.t(), String.t()} => String.t()}
+  @typedoc """
+  Registrations: `{class, method}` of the call, and the method the
+  registered code runs, or that and the property the call's receiver must be.
+  """
+  @type registrations :: %{
+          {String.t(), String.t()} => String.t() | {String.t(), String.t()}
+        }
 
   @doc """
   The interceptors that `method` of `class` registers, in the order of
@@ -77,9 +84,13 @@ defmodule SdmSpring.Registrations do
 
     {interceptors, unresolved, _lambdas} =
       code.addresses
-      |> Enum.filter(&Map.has_key?(registrations, registration(&1)))
       |> Enum.flat_map(fn site ->
-        Enum.map(arguments(site), &{site, registrations[registration(site)], &1})
+        case {registrations[registration(site)], site.receiver} do
+          {nil, _} -> []
+          {{runs, p}, [{:property, {_, p, _}}]} -> Enum.map(arguments(site), &{site, runs, &1})
+          {{_runs, _property}, _receiver} -> []
+          {runs, _} -> Enum.map(arguments(site), &{site, runs, &1})
+        end
       end)
       |> Enum.reduce({[], [], lambdas}, &register(&1, &2, context))
 
