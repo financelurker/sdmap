@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmHtml.parse/2` takes `self_closing: :all`: `/>` closes every element,
+  as template engines such as Thymeleaf read it, and is no diagnostic.
 - `SdmHtml.Url`: splits URLs into scheme, host and path and resolves
   paths of the application, moved here from the HTML analyzer so that the
   analyzers of the dialects and of JavaScript share it.

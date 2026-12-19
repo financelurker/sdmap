@@ -176,6 +176,8 @@ defmodule SdmSpec.UiTest do
          "layers" => ["ui"]
        }}
 
+  defp el_of(type, key, attributes), do: elem(el(nil, type, key, :artifact, attributes), 1)
+
   defp contract(name, type, concept, technology, namespace, address, attributes) do
     attributes =
       Map.put(attributes, "contract", Contract.attribute(concept, technology, namespace, address))
@@ -255,6 +257,28 @@ defmodule SdmSpec.UiTest do
   end
 
   describe "links" do
+    test "the fragments of a document all represent its file; screens do not" do
+      layout = "templates/fragments/layout.html"
+
+      fragments = fn {elements, links} ->
+        {[
+           {:layout_template, el_of("template", layout, %{"path" => @classes <> layout})},
+           {:menu, el_of("area", layout <> " > menuItem", %{"ui" => %{"kind" => "fragment"}})}
+           | elements
+         ],
+         [
+           {:nav, "represents", :layout_template, %{}},
+           {:menu, "represents", :layout_template, %{}} | links
+         ]}
+      end
+
+      assert errors(fragments) == []
+
+      assert "is already represented by another element" in errors(
+               add_link(:details, "represents", :edit_template)
+             )
+    end
+
     test "offers leads from the structure or from code to an interaction" do
       assert errors(add_link(:it, "offers", :find_owners)) == []
       assert errors(add_link(:nav, "offers", :find_owners)) == []

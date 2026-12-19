@@ -85,7 +85,7 @@ defmodule SdmHtmlAnalyzer.Analyzer do
   defines fragments, such as a layout) has no screen: what is outside
   its fragments is never shown and is left out, and what belongs to the
   document as a whole (such as parser diagnostics) is recorded at its
-  first fragment, which also `represents` its file. Includes become
+  first fragment. Each of its fragments `represents` its file. Includes become
   `includes` links from the screen or area that shows them (the one
   around the node for `:replace`, the node's own for `:insert`) to the
   shared area, conditional only if every such include is; an include of
@@ -208,9 +208,9 @@ defmodule SdmHtmlAnalyzer.Analyzer do
 
     represents =
       for page <- pages,
-          page.representative != nil,
-          target <- represented(page.representative, by_id),
-          do: Link.new("represents", page.representative.id, target)
+          from <- representers(page),
+          target <- represented(from, by_id),
+          do: Link.new("represents", from.id, target)
 
     {pages, include_links} = resolve_includes(pages, by_id)
 
@@ -270,8 +270,19 @@ defmodule SdmHtmlAnalyzer.Analyzer do
     |> Map.new(fn {source, ns} -> {source, ns |> Enum.uniq() |> Enum.sort_by(&(&1 || ""))} end)
   end
 
-  # The file a page's screen, or the first shared area of a fragment
-  # document, represents: the template or resource of the document's key.
+  # What represents a page's file: its screen, or each fragment of a
+  # fragment document.
+  defp representers(%{representative: nil}), do: []
+
+  defp representers(%{representative: %{type: "area"} = first} = page) do
+    shared = MapSet.new(page.shared)
+    [first | for(e <- page.elements, e.id != first.id, MapSet.member?(shared, e.id), do: e)]
+  end
+
+  defp representers(page), do: [page.representative]
+
+  # The file that a page's screen, or a fragment of a fragment document,
+  # represents: the template or resource of the document's key.
   defp represented(element, by_id) do
     key = if element.type == "screen", do: element.key, else: shared_document(element.key)
 
@@ -404,7 +415,13 @@ defmodule SdmHtmlAnalyzer.Analyzer do
   defp page(artifact, key, entry, bytes, namespaces, run, loc) do
     case Zip.read(bytes, entry) do
       {:ok, content} ->
-        case SdmHtml.parse(content) do
+        # A template engine may read `/>` as closing every element.
+        closing =
+          if SdmSdk.Dialect.self_closing?(run.dialects, "html", key, run.context),
+            do: :all,
+            else: :void
+
+        case SdmHtml.parse(content, self_closing: closing) do
           {:ok, tree} ->
             document = %Document{
               language: "html",

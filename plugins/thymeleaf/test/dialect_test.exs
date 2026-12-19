@@ -154,6 +154,47 @@ defmodule SdmThymeleaf.DialectTest do
       assert external.namespace == "docs.example.com" and external.address == "GET /pets"
     end
 
+    test "th:attr sets addresses, a written th:href wins; a text literal is a path" do
+      key = "templates/attr.html"
+
+      html = """
+      <div>
+        <a id="attr" th:attr="href=@{/vets.html}, title=\#{reload}">Reload</a>
+        <a id="both" th:href="@{/owners}" th:attr="href=@{/vets.html}">Owners</a>
+        <a id="literal" th:href="@{'/vets.html?page=1'}">First</a>
+      </div>
+      """
+
+      files = Map.put(files(), @root <> key, html)
+
+      {[{"thymeleaf", result}], []} =
+        SdmSdk.Dialect.run([{Dialect, @options}], document(key, files), Context.new([], []))
+
+      ids =
+        for e <- SdmHtml.Tree.nodes(document(key, files).tree),
+            is_struct(e, SdmHtml.Element),
+            id = SdmHtml.Tree.attribute(e, "id"),
+            id != nil,
+            into: %{},
+            do: {id, e.id}
+
+      by_node = Map.new(result.addresses, &{&1.node, &1.address})
+
+      assert by_node == %{
+               ids["attr"] => "GET /vets.html",
+               ids["both"] => "GET /owners",
+               ids["literal"] => "GET /vets.html"
+             }
+
+      assert result.diagnostics == []
+    end
+
+    test "templates are read with /> closing every element" do
+      assert Dialect.self_closing?("templates/owners/x.html", %{})
+      refute Dialect.self_closing?("static/x.html", %{})
+      assert Dialect.self_closing?("views/x.htm", %{"prefix" => "views/", "suffix" => ".htm"})
+    end
+
     test "what needs evaluating is an unresolved address with the expression" do
       details =
         for d <- run("templates/owners/edge.html").diagnostics,

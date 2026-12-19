@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional dialect callback `self_closing?/2` and
+  `SdmSdk.Dialect.self_closing?/4`: whether a template engine reads a
+  document with `/>` closing every element, so that the base analyzer
+  parses it that way.
 - `SdmSdk.Dialect.Presents` has `object_errors` and `SdmSdk.Ui.presents/3`
   the option `:object_errors` (`"all"` or `"global"`): a node shows the
   validation errors of the object as a whole. Joined links keep `"all"`,

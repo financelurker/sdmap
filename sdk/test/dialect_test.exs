@@ -31,6 +31,7 @@ defmodule SdmSdk.DialectTest do
     def language, do: "html"
     def prefixes, do: ["th:", "data-th-"]
     def validate_options(_), do: :ok
+    def self_closing?(key, options), do: String.starts_with?(key, options["prefix"] || "t/")
 
     def analyze(doc, context) do
       offers =
@@ -296,6 +297,15 @@ defmodule SdmSdk.DialectTest do
         assert Dialect.run(e, %{doc | tree: nodes}, context()) == expected
       end
     end
+  end
+
+  test "self_closing?/4 asks the dialects of the language that apply" do
+    c = context()
+    assert Dialect.self_closing?([{Htmx, %{}}, {Thymeleaf, %{}}], "html", "t/a.html", c)
+    refute Dialect.self_closing?([{Thymeleaf, %{}}], "html", "static/a.html", c)
+    assert Dialect.self_closing?([{Thymeleaf, %{"prefix" => "v/"}}], "html", "v/a.html", c)
+    refute Dialect.self_closing?([{Thymeleaf, %{}}], "js", "t/a.html", c)
+    refute Dialect.self_closing?([{Htmx, %{}}, {BadApplies, %{}}], "html", "t/a.html", c)
   end
 
   test "Result.sort/1 removes repeats and sorts every list" do

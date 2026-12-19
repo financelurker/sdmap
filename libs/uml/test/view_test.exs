@@ -141,6 +141,24 @@ defmodule SdmUml.ViewTest do
     assert Link.new("calls", service.id, bean.id) in links
   end
 
+  test "of several fragments that represent one file, the first by id shadows it" do
+    artifact = Element.new("artifact", "s", "app", layers: [])
+    file = Element.new("template", "s", "t/layout.html", parent: artifact.id, layers: ["files"])
+
+    [x, y] =
+      for n <- ["a", "b"],
+          do:
+            Element.new("area", "s", "t/layout.html > " <> n, parent: artifact.id, layers: ["ui"])
+
+    links = [Link.new("represents", x.id, file.id), Link.new("represents", y.id, file.id)]
+    view = %{name: "ui", layers: ["files", "ui"], abstractions: ["ui"]}
+
+    for order <- [links, Enum.reverse(links)] do
+      {_, _, shadow} = View.project_with_shadows([artifact, file, x, y], order, view)
+      assert shadow[file.id] == min(x.id, y.id)
+    end
+  end
+
   test "a package whose classes are all hidden is hidden too" do
     m = small()
     other = Element.new("component", "s", "p.B", parent: m.ids.artifact.id, layers: ["spring"])

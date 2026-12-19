@@ -112,14 +112,20 @@ defmodule SdmUml.View do
 
   # The shadower of each represented element that has one: the last
   # element in the view on the chain of its representers. The map's rules
-  # forbid circles and a second representer; the walk is bounded all the
-  # same, so a broken map cannot hang it.
+  # forbid circles and a second representer (but for the fragments of a
+  # file); the walk is bounded all the same, so a broken map cannot hang
+  # it.
   defp shadowers(represents, by_id, in_view?) do
+    # The fragments of a document all represent its file: the first one
+    # by id stands for it.
     up =
-      for l <- represents,
-          Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
-          into: %{},
-          do: {l.to, l.from}
+      for(
+        l <- represents,
+        Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
+        do: {l.to, l.from}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {to, froms} -> {to, Enum.min(froms)} end)
 
     steps = map_size(up)
 

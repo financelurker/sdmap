@@ -195,6 +195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Of several elements that represent one element (the fragments of a
+  file), the one with the smallest id shadows it in views, whatever the
+  order of the links.
 - A bean no longer shows a method as a behaviour that another element
   represents (a `@Bean` method that a setup box stands for, such as a
   gRPC channel, stub or interceptor, an HTTP client or a message
