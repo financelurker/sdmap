@@ -11,7 +11,9 @@ defmodule SdmUml.View do
   layers; an element that represents others (the `from` of a `represents`
   link) only if, in addition, one of its layers is a selected abstraction.
   Elements that are not in the view stay only as containers of elements
-  that are.
+  that are. A client that a link names in `clients` is in the view if one
+  of its layers is selected, without shadowing anything unless it is in
+  the view as an abstraction as well.
 
   Representing elements in the view shadow what they represent: an element
   is hidden by the last element in the view on the chain of its
@@ -56,6 +58,7 @@ defmodule SdmUml.View do
 
     in_view? = fn e -> in_view?(e, selected, abstractions, representing) end
     representer = shadowers(represents, by_id, in_view?)
+    clients = clients(links, selected, by_id)
 
     shadow = Map.new(elements, &{&1.id, shadower(&1, by_id, representer)})
     emptied = emptied(elements, shadow)
@@ -64,7 +67,7 @@ defmodule SdmUml.View do
       for e <- elements,
           shadow[e.id] == nil,
           not MapSet.member?(emptied, e.id),
-          in_view?.(e),
+          in_view?.(e) or MapSet.member?(clients, e.id),
           do: e.id
 
     kept = keep_containers(visible, by_id, shadow)
@@ -85,6 +88,20 @@ defmodule SdmUml.View do
 
     shadows = for {id, by} <- shadow, by != nil, into: %{}, do: {id, by}
     {elements, links, shadows}
+  end
+
+  # The clients that links name (`clients`) of a selected layer: in the
+  # view so that what intercepts them runs on the calls through them,
+  # without shadowing what they represent.
+  defp clients(links, selected, by_id) do
+    for %Link{attributes: %{"clients" => ids}} <- links,
+        is_list(ids),
+        id <- ids,
+        e = by_id[id],
+        e != nil,
+        e.layers == [] or Enum.any?(e.layers, &MapSet.member?(selected, &1)),
+        into: MapSet.new(),
+        do: id
   end
 
   defp in_view?(e, selected, abstractions, representing) do

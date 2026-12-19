@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Aspect.Index.outgoing/2`: the code that a call leaving along a
+  `requests` or `publishes` link passes, outside in: what intercepts the
+  clients the link names (`clients`), then what intercepts its contract
+  with `side: out` (rule 7).
 - `SdmSdk.Analyzer.Input` has the new field `analyzers`: the types of the
   analyzers of the build (known and not excluded by the configuration).
   An analyzer that marks code of another language leaves what that

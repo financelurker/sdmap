@@ -24,7 +24,8 @@ defmodule SdmGrpcSpring.Analyzer do
       grpc-spring uses it), by `SdmSpec.Contract.grpc_namespace/1`. A
       call whose client the bytecode does not tell (several clients of
       the stub's type in one class) gets a link for each, with
-      `heuristic: true`.
+      `heuristic: true`. A `requests` link names the channels of its
+      clients (`clients`), so that what intercepts them runs there.
 
   For each class with exposing methods, it adds a gRPC service
   `component` that represents the class's bean (the `spring` analyzer's,
@@ -241,6 +242,27 @@ defmodule SdmGrpcSpring.Analyzer do
     Interceptors.find(classes, methods_of)
   end
 
+  # A call is heuristic where every use behind it is; it names the
+  # channels of the clients it goes through (`clients`).
+  defp use_attributes(artifact, same) do
+    clients =
+      for u <- same,
+          name = u.use.client,
+          name != nil,
+          uniq: true,
+          do: SdmSpec.Id.element_id("component", artifact.source, channel_key(name))
+
+    %{}
+    |> then(
+      &if Enum.all?(same, fn u -> u.use.heuristic end),
+        do: Map.put(&1, "heuristic", true),
+        else: &1
+    )
+    |> then(&if clients == [], do: &1, else: Map.put(&1, "clients", Enum.sort(clients)))
+  end
+
+  defp channel_key(name), do: SdmSdk.Grpc.channel_key("grpc_spring", name)
+
   defp build(artifact, uses, values, by_id, existing, interceptors) do
     profiles = Values.profiles(values)
     servers = server_namespaces(values, profiles)
@@ -267,7 +289,7 @@ defmodule SdmGrpcSpring.Analyzer do
               u.use.link,
               u.use.method.id,
               operations[key].id,
-              if(Enum.all?(same, & &1.use.heuristic), do: %{"heuristic" => true}, else: %{})
+              use_attributes(artifact, same)
             )
 
     elements =

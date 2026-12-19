@@ -281,6 +281,17 @@ defmodule SdmSpecTest do
         assert [_ | _] = errors.(type, %{"entities" => []})
         assert [_ | _] = errors.(type, %{"entities" => [""]})
       end
+
+      for type <- ~w(requests publishes) do
+        assert errors.(type, %{"clients" => ~w(a1 b2), "heuristic" => true}) == []
+
+        assert [{"/links/0/attributes/clients", "must be sorted, each once"}] =
+                 errors.(type, %{"clients" => ~w(b2 a1)})
+
+        assert [{"/links/0/attributes/clients", _}] = errors.(type, %{"clients" => ~w(a1 a1)})
+        assert [_ | _] = errors.(type, %{"clients" => []})
+        assert [_ | _] = errors.(type, %{"clients" => [""]})
+      end
     end
 
     test "check when a listens link runs" do

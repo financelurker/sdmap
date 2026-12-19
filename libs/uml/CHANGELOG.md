@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.View.project/3` keeps the clients that a visible call names in
+  `clients` in every view that selects one of their layers, without
+  shadowing what they represent.
 - The UI structure diagrams record the hints of an element's offers
   (`event`, `target`, `swap`) per address.
 - User interfaces: members and structure nodes carry what they present

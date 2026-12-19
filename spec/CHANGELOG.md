@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- "Representation and views": a client that a link names in `clients` is
+  in every view that selects one of its layers, so that what intercepts it
+  still runs on the calls through it; it shadows nothing there.
+- `clients` of `requests` and `publishes` links: the ids of the setup
+  components (a gRPC channel, an HTTP client, a message template) that a
+  call goes through, sorted, each once. Chain rule 7: leaving code along
+  such a link passes the code that intercepts those clients first, then
+  that of the contract with `side: out`.
 - [`web`](docs/technologies/web.md): an interaction that a script handles
   in the browser, without a request, has the address `script` and the
   name of the function it calls, such as `script confirmDelete`.

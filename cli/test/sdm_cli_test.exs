@@ -816,6 +816,40 @@ defmodule SdmCliTest do
     end
   end
 
+  test "query chain passes the interceptor of the channel a gRPC call goes through", %{
+    tmp_dir: dir
+  } do
+    File.cp!(Path.join(@grpc_fixtures, "grpc-app/grpc-app.jar"), Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config = Path.join(dir, "sdm.json")
+
+    File.write!(
+      config,
+      JSON.encode!(project_config("gRPC client", [source], nil) |> Map.delete("analyzers"))
+    )
+
+    {0, _, _} = run(["run", "--config", config])
+    method = "org.sdm.grpc.app.OrderClient#find(Ljava/lang/String;)Ljava/lang/String;"
+    args = ["query", "chain", method, "--depth", "1", "--view", "code", "--config", config]
+    assert {0, out, _} = run(args)
+
+    # TracingInterceptor wraps the channel that OrderClient builds.
+    [intercepts, requests] =
+      out
+      |> String.split("\n")
+      |> Enum.filter(&(&1 =~ ~r/^(intercepts|requests)\t/))
+
+    assert intercepts =~ "org.sdm.grpc.app.TracingInterceptor#interceptCall"
+    assert requests =~ "grpc orders.shop.svc shop.orders.v1.OrderService/GetOrder"
+  end
+
   # The snapshot id depends on the time of acquire.
   defp mask_snapshots(out),
     do: Regex.replace(~r/"snapshot":"[0-9a-f]{64}"/, out, ~s|"snapshot":"(masked)"|)

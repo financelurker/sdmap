@@ -53,6 +53,37 @@ defmodule SdmUml.ViewTest do
     refute Enum.any?(links, &(&1.type == "represents"))
   end
 
+  test "a client that a call names stays in a view without shadowing what it represents" do
+    m = small()
+    %{a1: a1, b1: b1, artifact: artifact} = m.ids
+
+    channel =
+      Element.new("component", "s", "grpc channel x", parent: artifact.id, layers: ["spring"])
+
+    op = Element.new("operation", "s", "grpc x Svc/Call", parent: artifact.id, layers: [])
+
+    links =
+      m.links ++
+        [
+          Link.new("represents", channel.id, a1.id),
+          Link.new("requests", b1.id, op.id, %{"clients" => [channel.id]}),
+          Link.new("intercepts", m.ids.a2.id, channel.id)
+        ]
+
+    elements = m.elements ++ [channel, op]
+    code = %{name: "code", layers: @all, abstractions: []}
+    {shown, shown_links} = View.project(elements, links, code)
+
+    assert {"component", "grpc channel x"} in keys(shown)
+    # It does not shadow the method that builds it.
+    assert {"method", "p.A#a1()V"} in keys(shown)
+    assert Enum.any?(shown_links, &(&1.type == "intercepts" and &1.to == channel.id))
+
+    # Outside the selected layers, it is left out.
+    {shown, _} = View.project(elements, links, %{code | layers: ["java"]})
+    refute {"component", "grpc channel x"} in keys(shown)
+  end
+
   test "with its abstraction, a bean hides its class and takes over its links" do
     m = small()
     %{bean: bean, b1: b1, b: b} = m.ids

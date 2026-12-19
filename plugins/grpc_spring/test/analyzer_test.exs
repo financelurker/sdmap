@@ -45,7 +45,14 @@ defmodule SdmGrpcSpring.AnalyzerTest do
       [class, method] = String.split(by_id[l.from].key, "#")
       short = class |> String.split(".") |> List.last()
       name = method |> String.split("(") |> hd()
-      {"#{short}.#{name}", l.type, by_id[l.to].key, l.attributes}
+
+      attributes =
+        case l.attributes do
+          %{"clients" => ids} -> %{l.attributes | "clients" => Enum.map(ids, &by_id[&1].key)}
+          a -> a
+        end
+
+      {"#{short}.#{name}", l.type, by_id[l.to].key, attributes}
     end)
     |> Enum.sort()
   end
@@ -67,15 +74,17 @@ defmodule SdmGrpcSpring.AnalyzerTest do
              {"GreeterService.sayHello", "exposes",
               "grpc greeter-devh sdm.greeter.v1.Greeter/SayHello", %{}},
              {"MirrorClient.mirror", "requests", "grpc mirror-a sdm.greeter.v1.Greeter/SayHello",
-              %{"heuristic" => true}},
+              %{"clients" => ["grpc_spring channel mirror-a"], "heuristic" => true}},
              {"MirrorClient.mirror", "requests", "grpc mirror-b sdm.greeter.v1.Greeter/SayHello",
-              %{"heuristic" => true}},
+              %{"clients" => ["grpc_spring channel mirror-b"], "heuristic" => true}},
              {"OrderGateway.place", "requests",
-              "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder", %{}},
+              "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder",
+              %{"clients" => ["grpc_spring channel orders"]}},
              {"PricingClient.quote", "requests", "grpc pricing sdm.greeter.v1.Greeter/SayHello",
-              %{}},
+              %{"clients" => ["grpc_spring channel pricing"]}},
              {"PricingClient.quote", "requests",
-              "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello", %{}}
+              "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello",
+              %{"clients" => ["grpc_spring channel pricing"]}}
            ]
   end
 

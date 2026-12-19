@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query chain` passes the interceptors of the client a call goes
+  through, such as the client interceptor of a gRPC channel (with
+  `--view code`).
 - `query aspects`, `chain`, `impact` and `path` and sequence diagrams
   include the default entity listeners and callbacks of JPA's
   `orm.xml`.
