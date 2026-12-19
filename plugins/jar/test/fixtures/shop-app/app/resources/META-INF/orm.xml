@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.1">
+  <package>org.sdm.shop.shipping</package>
+  <entity class="Parcel" metadata-complete="true">
+    <table name="parcels"/>
+    <named-query name="Parcel.heavy">
+      <query>select p from Parcel p where p.weight &gt; 10</query>
+    </named-query>
+    <attributes>
+      <id name="id"/>
+      <basic name="trackingCode"><column name="tracking_code"/></basic>
+      <basic name="weight"/>
+      <many-to-one name="carrier"><join-column name="carrier_ref"/></many-to-one>
+      <element-collection name="labels">
+        <collection-table name="parcel_labels"><join-column name="parcel_ref"/></collection-table>
+        <column name="label"/>
+      </element-collection>
+      <transient name="scratch"/>
+    </attributes>
+  </entity>
+  <entity class="Carrier">
+    <attributes>
+      <basic name="name"><column name="display_name"/></basic>
+    </attributes>
+  </entity>
+</entity-mappings>
