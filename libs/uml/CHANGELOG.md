@@ -184,6 +184,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A behaviour that requests the same gRPC method in several namespaces
+  (such as a target that depends on the Spring profile) shows it once
+  under "Uses & effects", like a channel on several brokers, instead of
+  once per namespace under the same name.
 - Sequence diagrams: the call of an abstract method that requests or
   publishes itself, such as of an OpenFeign client, costs no level of
   depth, so its request and the interceptors that frame it show at
