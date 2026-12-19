@@ -336,6 +336,71 @@ defmodule SdmJpa.AnalyzerTest do
     assert c.diagnostics == []
   end
 
+  # The JAR with an entry replaced.
+  defp with_entry(jar, name, content) do
+    {:ok, files} = :zip.extract(jar, [:memory])
+
+    files =
+      List.keyreplace(files, String.to_charlist(name), 0, {String.to_charlist(name), content})
+
+    {:ok, {_, bytes}} = :zip.create(~c"app.jar", files, [:memory])
+    bytes
+  end
+
+  test "a relation's targetEntity names the entity it joins" do
+    many_to_one = %{
+      "type" => "jakarta.persistence.ManyToOne",
+      "values" => %{"targetEntity" => %{"class" => "org.sdm.shop.order.CustomerAccount"}}
+    }
+
+    buyer = %{"name" => "buyer", "type" => "java.lang.Object", "annotations" => [many_to_one]}
+
+    elements =
+      Enum.map(shop_elements(), fn
+        %{key: "org.sdm.shop.order.PurchaseOrder"} = e ->
+          put_in(e.attributes["fields"], e.attributes["fields"] ++ [buyer])
+
+        e ->
+          e
+      end)
+
+    orders =
+      Enum.find(order_tables(analyze(input(shop(), elements))), &(&1.name == "shop.orders"))
+
+    assert "buyer_account_id" in Enum.map(orders.attributes["sql"]["columns"], & &1["name"])
+    assert orders.attributes["sql"]["references"] == ["customer"]
+  end
+
+  test "the named queries of orm.xml outside the entities are on the artifact" do
+    entry = "BOOT-INF/classes/META-INF/orm.xml"
+    {:ok, [{_, xml}]} = :zip.extract(shop(), [:memory, {:file_list, [String.to_charlist(entry)]}])
+    query = "<named-query name=\"Parcel.all\"><query>select p from Parcel p</query></named-query>"
+    xml = String.replace(xml, "<entity class=\"Parcel\"", query <> "<entity class=\"Parcel\"")
+    c = analyze(input(with_entry(shop(), entry, xml)))
+    artifact = Enum.find(shop_elements(), &(&1.type == "artifact"))
+
+    assert [%{attributes: %{"jpa" => %{"named_queries" => queries}}}] =
+             Enum.filter(c.enrichments, &(&1.element == artifact.id))
+
+    assert queries == [%{"name" => "Parcel.all", "query" => "select p from Parcel p"}]
+  end
+
+  test "with metadata-complete in orm.xml, a callback annotation does not count" do
+    entry = "BOOT-INF/classes/META-INF/orm.xml"
+
+    {:ok, [{_, xml}]} =
+      :zip.extract(callbacks(), [:memory, {:file_list, [String.to_charlist(entry)]}])
+
+    complete = "<entity class=\"OrderLine\" metadata-complete=\"true\"/>"
+    xml = String.replace(xml, "</entity-mappings>", complete <> "</entity-mappings>")
+    elements = callbacks_elements()
+    c = analyze(input(with_entry(callbacks(), entry, xml), elements))
+
+    # Neither @PrePersist on priced() nor @ExcludeDefaultListeners count.
+    assert [{"org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V", _, _}] =
+             Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.OrderLine"))
+  end
+
   test "an inverse one-to-one relation has no column in its entity's table" do
     one_to_one = %{"type" => "jakarta.persistence.OneToOne", "values" => %{"mappedBy" => "order"}}
 

@@ -21,7 +21,7 @@ It applies to an artifact with a class annotated with `@Entity`
 |---|---|
 | `maps` | The entity class → each table its objects are stored in (`dataset`, technology `sql`, in the application's namespace like the `flyway` tables), with `fields` (inherited ones with `declared_in`, embedded ones by path) and, in a hierarchy with a discriminator, `discriminator`; `collection: true` on a link of a to-many field (join, collection or target table) |
 | `dataset` | A table that `flyway` did not find: columns of the mapped fields (`@Column`, `@JoinColumn` of `@ManyToOne`/`@OneToOne`; not the inverse side of a `@OneToOne` (`mappedBy`), static, transient or `@Transient` fields, nor collections), primary key from `@Id` or the fields of an `@EmbeddedId`, the discriminator column of a single-table hierarchy, references to the tables of related entities; attribute `jpa` with its `entities` |
-| Layer `jpa`, attribute `jpa` | On the entity class: `entity` (its name), `table`, and `named_queries`: each `@NamedQuery` (`name`, `query`), `@NamedNativeQuery` (also `native: true`) and `@NamedStoredProcedureQuery` (`name`, `procedure`), sorted by name |
+| Layer `jpa`, attribute `jpa` | On the entity class: `entity` (its name), `table`, and `named_queries`: each `@NamedQuery` (`name`, `query`), `@NamedNativeQuery` (also `native: true`) and `@NamedStoredProcedureQuery` (`name`, `procedure`), sorted by name. On the artifact: `named_queries` of the XML mapping files outside the entities |
 
 Inherited fields come from super classes of the artifact that are
 entities or `@MappedSuperclass`; `@AttributeOverride(s)` on a class

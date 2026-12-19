@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A relation's `targetEntity` (`target-entity` in `orm.xml`) names the
+  entity it joins, for its join column, references and join tables.
+- The named queries of `orm.xml` outside the entities: on the artifact
+  (attribute `jpa.named_queries`).
+
 - Entity mappings in Hibernate's XML mapping files (all `*.hbm.xml` of
   the classpath, by name), as the annotations would map them
   (`SdmJpa.HbmMapping`): `<class>` with `<subclass>`, `<joined-subclass>`
@@ -113,6 +118,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default.
 
 ### Fixed
+
+- With `metadata-complete` in `orm.xml`, callback annotations on the
+  methods of the class no longer count.
 
 - The inverse side of a `@OneToOne` (`mappedBy`) no longer gets a join
   column and a reference in its entity's table; the foreign key is in the

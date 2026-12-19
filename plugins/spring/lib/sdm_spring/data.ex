@@ -53,8 +53,8 @@ defmodule SdmSpring.Data do
     * JPA's `EntityManager`, Hibernate's `Session` and Spring's
       `HibernateTemplate` read and write the tables of what their calls
       use (`SdmSpring.EntityManager`): the tables a query names
-      (heuristic), a named query's (by the entities' `jpa.named_queries`)
-      or its procedure, and the entity's tables. A JPQL query's joins of
+      (heuristic), a named query's (by the `jpa.named_queries` of the
+      entities and the artifact) or its procedure, and the entity's tables. A JPQL query's joins of
       associations also read the tables of the entities and collections
       they reach (`SdmSpring.Joins`).
     * The SQL or query of a call is what the code assembles
@@ -166,7 +166,12 @@ defmodule SdmSpring.Data do
   def analyze(java, classes, tables, links, read, elements, named_file \\ nil) do
     class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
     known = elements ++ tables
-    named = Map.merge(file_queries(named_file), named_queries(class_by_id))
+
+    named =
+      file_queries(named_file)
+      |> Map.merge(unit_queries(elements, java.artifact))
+      |> Map.merge(named_queries(class_by_id))
+
     entity_java = with_all_classes(java, class_by_id)
     projection_ctx = projection_context(entity_java, class_by_id, links)
     values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
@@ -1030,6 +1035,16 @@ defmodule SdmSpring.Data do
     for {name, query} <- SdmJavaArchive.Properties.parse_properties(content),
         into: %{},
         do: {name, %{"name" => name, "query" => query}}
+  end
+
+  # The named queries of the XML mapping files outside the entities, on
+  # the artifact (`jpa.named_queries`), by name.
+  defp unit_queries(elements, artifact) do
+    for %{id: id} = e <- elements,
+        id == artifact.id,
+        q <- List.wrap(get_in(e.attributes, ["jpa", "named_queries"])),
+        into: %{},
+        do: {q["name"], q}
   end
 
   # The named queries of the entities (`jpa.named_queries`) by name; the
