@@ -1284,6 +1284,20 @@ defmodule SdmSpring.AnalyzerTest do
       assert {facade <> "add(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Product;",
               "product", h} in writes
 
+      # A method of the generic service that calls one of its own (update
+      # calls keep), through the subclass bound to Product.
+      admin = "CatalogAdmin#"
+
+      assert {admin <> "change(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Product;",
+              "product", h} in writes
+
+      # The subclass calls the generic method itself (super.keep).
+      assert {"ProductCatalogService#rename(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Product;",
+              "product", h} in writes
+
+      # A field of the generic type binds the entity (GenericDao<Tag>).
+      assert {admin <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag", h} in reads
+
       # The generic classes themselves get no links.
       refute Enum.any?(reads ++ writes, fn {from, _, _} ->
                from =~ ~r/^(GenericDao|EntityService)#/
