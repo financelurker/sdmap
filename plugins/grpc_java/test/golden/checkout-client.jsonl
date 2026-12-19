@@ -43,8 +43,10 @@
 {"attributes":{"grpc":{"address":"shop.v1.Pricing/GetQuote","request":"shop.v1.Basket","response":"shop.v1.Quote","role":"stub","streaming":"unary"}},"enrich":"4b30a2a918261b6524f0adc43ac8b9ac739fd4bea02717680342f177ae31bb03","layers":["grpc"]}
 {"attributes":{"grpc":{"requests":[{"address":"shop.v1.Warehouse/Reserve","lines":[13],"request":"shop.v1.Basket","response":"shop.v1.Reservation","streaming":"unary","stub":"org.sdm.shop.api.WarehouseGrpc$WarehouseBlockingStub"}]}},"enrich":"4f4ed5c845cc50565732978dcc898af542f85b970e03177b92e7eb64d99c3eeb","layers":[]}
 {"attributes":{"grpc":{"address":"shop.v1.Warehouse/Reserve","request":"shop.v1.Basket","response":"shop.v1.Reservation","role":"stub","streaming":"unary"}},"enrich":"52468d1651b5a2fdf00ba69167ccce37a241b7876dfab0436a0a545e93c2e528","layers":["grpc"]}
+{"attributes":{"grpc":{"requests":[{"address":"shop.v1.Pricing/GetQuote","lines":[26],"request":"shop.v1.Basket","response":"shop.v1.Quote","streaming":"unary","stub":"org.sdm.shop.api.PricingGrpc$PricingBlockingStub"}]}},"enrich":"547f13cfe867130497528e09083f2c53b2f0646105ac53266f10e5eac76ed320","layers":[]}
 {"attributes":{"grpc":{"requests":[{"address":"shop.v1.Warehouse/Reserve","lines":[18],"request":"shop.v1.Basket","response":"shop.v1.Reservation","streaming":"unary","stub":"org.sdm.shop.api.WarehouseGrpc$WarehouseBlockingStub"}]}},"enrich":"60df497dedfa9cd849431ea3e362d20073e164611cad4cf50c11f039dd053733","layers":[]}
 {"attributes":{"grpc":{"address":"shop.v1.Warehouse/Reserve","request":"shop.v1.Basket","response":"shop.v1.Reservation","role":"stub","streaming":"unary"}},"enrich":"60e25d16a981c5fa3fe04587b07f11c9aca7ca28c261774832009bfe3eaa971f","layers":["grpc"]}
+{"attributes":{"grpc":{"requests":[{"address":"shop.v1.Pricing/GetQuote","lines":[30],"request":"shop.v1.Basket","response":"shop.v1.Quote","streaming":"unary","stub":"org.sdm.shop.api.PricingGrpc$PricingBlockingStub"}]}},"enrich":"6698b1396982255260691f818c1d975dc4ad636124f7a837b57457fd6499587d","layers":[]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"67bcb32437bbc610eba329e9a6d05a15f72e3a066c6e553d17e13037dfa7c21f","layers":["grpc"]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"687ad326c132f27c26b0445f4cdd2048ef60729797acfa04c4b83b3dcf32c351","layers":["grpc"]}
 {"attributes":{"grpc":{"address":"shop.v1.Pricing/GetQuote","request":"shop.v1.Basket","response":"shop.v1.Quote","role":"descriptor","streaming":"unary"}},"enrich":"6b7109f5ecab6e9c1253d8b2c24ebf7497b1faddf6de69629ad488addfb3b1c9","layers":["grpc"]}
@@ -61,6 +63,7 @@
 {"attributes":{"grpc":{"generated":true}},"enrich":"b2cd7ba252b19f394bd7bf01eb5cb1762940b02476368a33f7c4e4440f1647b9","layers":["grpc"]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"b939036eb618b5fdb73941cabab56e8f088e4fbe48bed65c1b8564260f194600","layers":["grpc"]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"bd2c193aeed37b0fe9cadcbb3f14e1680a298142c9b21207e653f134513fbee9","layers":["grpc"]}
+{"attributes":{"grpc":{"requests":[{"address":"shop.v1.Warehouse/Reserve","lines":[38],"request":"shop.v1.Basket","response":"shop.v1.Reservation","streaming":"unary","stub":"org.sdm.shop.api.WarehouseGrpc$WarehouseBlockingStub"}]}},"enrich":"bdfb713309edbbd274ff1e043477f8741e281a0ce597f121d49aea1b1a8cedbe","layers":[]}
 {"attributes":{"grpc":{"address":"shop.v1.Warehouse/Reserve","request":"shop.v1.Basket","response":"shop.v1.Reservation","role":"stub","streaming":"unary"}},"enrich":"c154f83dfac6ddd008973a09a6bf855da1311a82ae1d0c6fb1eaa98cc308b9c4","layers":["grpc"]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"c655076deb6d3e0b4e886c13b4288a179cacfa31159d416384e035939e3a0b85","layers":["grpc"]}
 {"attributes":{"grpc":{"requests":[{"address":"shop.v1.Pricing/GetQuote","lines":[13],"request":"shop.v1.Basket","response":"shop.v1.Quote","streaming":"unary","stub":"org.sdm.shop.api.PricingGrpc$PricingBlockingStub"}]}},"enrich":"c9ffbd87ca31fee5cae09dfb67341a6ea6325448bf96e14d75c594464cc08e1a","layers":[]}
@@ -74,3 +77,4 @@
 {"attributes":{"grpc":{"generated":true}},"enrich":"ea7a982526a9892e691b4fbe3c02f7246b84464a29e01091e06b1ea7b5b8d6c5","layers":["grpc"]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"f769da81648f80214cdcbefb8c50b192d8e619143386faffcf8682120180f080","layers":["grpc"]}
 {"attributes":{"grpc":{"generated":true}},"enrich":"f997a84913662607ef8ed64920632474a9a8109b64fd0dca958aea8ee8f4c2a1","layers":["grpc"]}
+{"attributes":{"grpc":{"requests":[{"address":"shop.v1.Warehouse/Reserve","lines":[34],"request":"shop.v1.Basket","response":"shop.v1.Reservation","streaming":"unary","stub":"org.sdm.shop.api.WarehouseGrpc$WarehouseBlockingStub"}]}},"enrich":"fa336258f92f10d7904ba78e1ad89eadf1563c71b61b8c7b49758d581a7ef043","layers":[]}
