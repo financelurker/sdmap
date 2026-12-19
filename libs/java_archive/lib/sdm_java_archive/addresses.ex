@@ -88,14 +88,18 @@ defmodule SdmJavaArchive.Addresses do
   of the object an instance method is called on, such as the `File` of
   `file.delete()`, read like an argument; `nil` for a static method or a
   constructor. `details` says, for each argument, what else the scan knows
-  of it (see `t:detail/0`).
+  of it (see `t:detail/0`), and `elements`, for an argument that is an
+  array the code creates, the details of its elements in index order
+  (such as the objects of `additionalInterceptors(new A(), new B())`),
+  else `nil`.
   """
   @type site :: %{
           call: member(),
           occurrence: non_neg_integer(),
           arguments: [value() | nil],
           receiver: value() | nil,
-          details: [detail()]
+          details: [detail()],
+          elements: [[detail()] | nil]
         }
 
   @typedoc """
@@ -303,7 +307,8 @@ defmodule SdmJavaArchive.Addresses do
         occurrence: n,
         arguments: arguments,
         receiver: on,
-        details: Enum.map(args, &detail(state, &1))
+        details: Enum.map(args, &detail(state, &1)),
+        elements: Enum.map(args, &element_details(state, &1))
       }
 
       %{state | sites: [site | state.sites]}
@@ -482,6 +487,17 @@ defmodule SdmJavaArchive.Addresses do
   end
 
   defp detail(_state, _value), do: nil
+
+  # The details of the elements of an array the code creates, in index
+  # order; nil for any other value.
+  defp element_details(state, {:ref, ref}) do
+    case state.heap[ref] do
+      {:array, items} -> items |> in_order(0) |> Enum.map(&detail(state, &1))
+      _ -> nil
+    end
+  end
+
+  defp element_details(_state, _value), do: nil
 
   # A reference that the scan could not follow may be a text; a number or
   # an array is not.

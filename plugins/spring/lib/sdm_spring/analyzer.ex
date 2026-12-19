@@ -84,7 +84,12 @@ defmodule SdmSpring.Analyzer do
       `WebClient` (see `SdmSpring.HttpClients`), with `requests` links
       from the requesting methods (`heuristic: true` for those found in
       the bytecode, and the source `lines` of the calls that request);
-      its namespace is the host of the URL
+      its namespace is the host of the URL; a request names the client
+      bean it is made on (`clients`)
+    * the setup of HTTP (`setup http`): a `client` for each `@Bean`
+      method that builds a `RestTemplate`, `RestClient` or `WebClient`,
+      and an `interceptor` for each class it registers, with `intercepts`
+      links in the order registered (see `SdmSpring.HttpClientSetup`)
 
     * `reads`, `writes` and `requests` links of Spring Data repositories
       and Spring JDBC to the tables (`dataset`) and stored routines
@@ -160,6 +165,7 @@ defmodule SdmSpring.Analyzer do
     FileTriggers,
     Grpc,
     HttpClients,
+    HttpClientSetup,
     Java,
     JaxRs,
     Messaging,
@@ -366,6 +372,11 @@ defmodule SdmSpring.Analyzer do
     {clients, client_problems, unresolved_urls} =
       HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
 
+    {http_clients, unresolved_interceptors} =
+      HttpClientSetup.clients(java, classes, &class_bytes(archive, &1))
+
+    clients = Enum.map(clients, &with_clients(&1, java, http_clients))
+
     code = %{
       java: java,
       read: &class_bytes(archive, &1),
@@ -421,6 +432,14 @@ defmodule SdmSpring.Analyzer do
     {grpc_elements, grpc_links} =
       grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
 
+    {http_elements, http_links} =
+      http_setup(
+        java,
+        http_clients,
+        Map.new(components, &{&1.id, &1}),
+        archive.links ++ represents
+      )
+
     %{
       elements:
         templates ++
@@ -435,6 +454,7 @@ defmodule SdmSpring.Analyzer do
           sources ++
           data.elements ++
           grpc_elements ++
+          http_elements ++
           file_access.elements ++
           file_triggers.elements ++ aspects.elements,
       links:
@@ -450,6 +470,7 @@ defmodule SdmSpring.Analyzer do
           source_links ++
           data.links ++
           grpc_links ++
+          http_links ++
           file_access.links ++
           file_triggers.links ++ aspects.links ++ aop.links ++ web_aspects.links,
       enrichments:
@@ -464,6 +485,7 @@ defmodule SdmSpring.Analyzer do
           config_warnings(java, files) ++
           placeholder_warnings(java, problems) ++
           url_warnings(java, unresolved_urls) ++
+          interceptor_warnings(java, unresolved_interceptors) ++
           event_warnings ++
           war_warnings ++
           data.diagnostics ++
@@ -1398,17 +1420,19 @@ defmodule SdmSpring.Analyzer do
   end
 
   # One link per requesting method, heuristic only if every way it was
-  # found is.
+  # found is, with the clients it goes through, if any.
   defp request_links(group, element) do
     for {_, [r | _] = rs} <- group |> Enum.group_by(& &1.method.id) |> Enum.sort() do
       heuristic = Enum.all?(rs, & &1.heuristic)
+      clients = rs |> Enum.flat_map(&Map.get(&1, :clients, [])) |> Enum.uniq() |> Enum.sort()
+      attributes = use_attributes(heuristic, Enum.map(rs, &Map.get(&1, :line)))
 
-      Link.new(
-        "requests",
-        r.method.id,
-        element.id,
-        use_attributes(heuristic, Enum.map(rs, &Map.get(&1, :line)))
-      )
+      attributes =
+        if clients == [],
+          do: attributes,
+          else: Map.put(attributes, "clients", Enum.map(clients, &client_id(element, &1)))
+
+      Link.new("requests", r.method.id, element.id, attributes)
     end
   end
 
@@ -1442,6 +1466,135 @@ defmodule SdmSpring.Analyzer do
         :unresolved_placeholder,
         "#{class.key}: the address #{inspect(text)} stays as written: #{placeholder_reason(reason)}",
         %{"source" => java.artifact.source, "item" => "artifact", "element" => class.id}
+      )
+    end
+  end
+
+  ## HTTP clients
+
+  # The ids of the setup components of the clients a request is made on.
+  defp with_clients(request, java, http_clients) do
+    class = java.by_id[request.method.parent]
+
+    case HttpClientSetup.clients_of(java, http_clients, class, Map.get(request, :receiver)) do
+      [] -> request
+      beans -> Map.put(request, :clients, beans)
+    end
+  end
+
+  defp client_id(%Element{source: source}, bean),
+    do: SdmSpec.Id.element_id("component", source, HttpClientSetup.client_key(bean))
+
+  # The setup of HTTP (`setup http`): a component for each client bean,
+  # which represents its @Bean method, and for each class it registers as
+  # an interceptor, linked to the clients with `intercepts` in the order
+  # they run.
+  defp http_setup(_java, [], _beans, _existing), do: {[], []}
+
+  defp http_setup(java, clients, beans, existing) do
+    artifact = java.artifact
+    by_id = Map.merge(java.by_id, beans)
+
+    client_things =
+      for c <- clients,
+          do: %{
+            framework: "spring",
+            key: HttpClientSetup.client_key(c.bean),
+            name: c.bean,
+            kind: "client",
+            members: %{"name" => c.bean, "class" => c.type},
+            resolved_from: [],
+            methods: [c.method]
+          }
+
+    interceptor_things =
+      for class <-
+            clients
+            |> Enum.flat_map(& &1.interceptors)
+            |> Enum.map(& &1.class)
+            |> Enum.uniq()
+            |> Enum.sort() do
+        represented =
+          case java.types[class] do
+            nil -> []
+            element -> [SdmSdk.Grpc.representative(element, by_id, existing)]
+          end
+
+        %{
+          framework: "spring",
+          key: HttpClientSetup.interceptor_key(class),
+          name: class |> String.split(".") |> List.last(),
+          kind: "interceptor",
+          members: %{"side" => "client"},
+          resolved_from: [],
+          methods: represented
+        }
+      end
+
+    {elements, links} =
+      SdmSdk.Setup.things(
+        artifact,
+        {"http", "HTTP"},
+        client_things ++ interceptor_things,
+        by_id,
+        existing
+      )
+
+    intercepts =
+      for c <- clients,
+          {i, order} <- Enum.with_index(c.interceptors),
+          uniq: true,
+          do:
+            SdmSdk.Aspect.intercepts(
+              interceptor_code(java, i),
+              SdmSpec.Id.element_id(
+                "component",
+                artifact.source,
+                HttpClientSetup.client_key(c.bean)
+              ),
+              phase: "around",
+              mechanism: "pipeline",
+              binding: "registration",
+              stage: "transport",
+              order: order
+            )
+
+    {elements, links ++ intercepts}
+  end
+
+  # The method of an interceptor class that runs (`intercept`, `filter`),
+  # if the map holds it, else the interceptor's component.
+  defp interceptor_code(java, %{class: class, runs: runs}) do
+    method =
+      with %Element{} = element <- java.types[class] do
+        Enum.find(
+          Java.methods(java, element),
+          &(Java.method_name(&1) == runs and "bridge" not in (&1.attributes["access"] || []) and
+              "synthetic" not in (&1.attributes["access"] || []))
+        )
+      end
+
+    case method do
+      %Element{id: id} ->
+        id
+
+      _ ->
+        SdmSpec.Id.element_id(
+          "component",
+          java.artifact.source,
+          HttpClientSetup.interceptor_key(class)
+        )
+    end
+  end
+
+  defp interceptor_warnings(java, unresolved) do
+    for u <- unresolved do
+      at = if u.line, do: " (line #{u.line})", else: ""
+
+      Diagnostic.warning(
+        :interceptor_not_resolved,
+        "#{u.method.key}#{at}: an HTTP client registers an interceptor whose class the code does not show, such as a lambda",
+        %{"source" => java.artifact.source, "item" => "artifact", "element" => u.method.id}
       )
     end
   end

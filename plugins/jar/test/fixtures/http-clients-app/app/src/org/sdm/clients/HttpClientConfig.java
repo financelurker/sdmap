@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: 2026 financelurker
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package org.sdm.clients;
+
+import org.springframework.boot.web.client.RestTemplateBuilder;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestTemplate;
+import org.springframework.web.reactive.function.client.WebClient;
+
+/** The HTTP clients of the application, each with its interceptors. */
+@Configuration
+public class HttpClientConfig {
+    @Bean
+    public RestTemplate paymentClient(RestTemplateBuilder builder) {
+        return builder.additionalInterceptors(new AuthInterceptor()).build();
+    }
+
+    @Bean
+    public RestTemplate auditClient(RestTemplateBuilder builder, TracingInterceptor tracing) {
+        return builder.additionalInterceptors(tracing, new AuthInterceptor()).build();
+    }
+
+    @Bean
+    public RestClient catalogClient() {
+        return RestClient.builder()
+                .baseUrl("http://catalog")
+                .requestInterceptor(new AuthInterceptor())
+                .requestInterceptor((request, body, execution) -> execution.execute(request, body))
+                .build();
+    }
+
+    @Bean("stockClient")
+    public WebClient stock() {
+        return WebClient.builder().baseUrl("http://stock").filter(new LoggingFilter()).build();
+    }
+}

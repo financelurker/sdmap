@@ -195,6 +195,62 @@ defmodule SdmJavaArchive.AddressesTest do
                )
     end
 
+    test "details the objects that an array argument holds" do
+      builder = "org.springframework.boot.web.client.RestTemplateBuilder"
+      interceptor = "org.springframework.http.client.ClientHttpRequestInterceptor"
+      add = {builder, "additionalInterceptors", "([L#{interceptor};)L#{builder};"}
+
+      instructions = [
+        {:load, 1},
+        {:int, 2},
+        :new_array,
+        :dup,
+        {:int, 0},
+        {:load, 2},
+        :array_store,
+        :dup,
+        {:int, 1},
+        {:new, "com.x.AuthInterceptor"},
+        :dup,
+        {:invoke, {"com.x.AuthInterceptor", "<init>", "()V"}, :special},
+        :array_store,
+        {:invoke, add, :virtual}
+      ]
+
+      assert [%{call: ^add, elements: [[nil, {:object, "com.x.AuthInterceptor"}]]}] =
+               Addresses.scan(
+                 instructions,
+                 MapSet.new([{builder, "additionalInterceptors"}]),
+                 "(L#{builder};Lcom/x/Tracing;)Lorg/springframework/web/client/RestTemplate;",
+                 false
+               )
+
+      assert [%{elements: [nil]}] = scan([{:string, "/a"}, {:invoke, @use, :static}])
+    end
+
+    test "gives an instance field as the receiver, also through a local variable" do
+      template = "org.springframework.web.client.RestTemplate"
+      get = {template, "getForObject", "(Ljava/lang/String;)Ljava/lang/Object;"}
+      field = {"com.x.Shop", "rest", "L#{String.replace(template, ".", "/")};"}
+
+      instructions = [
+        {:load, 0},
+        {:get, field, :instance},
+        {:store, 1},
+        {:load, 1},
+        {:string, "/a"},
+        {:invoke, get, :virtual}
+      ]
+
+      assert [%{call: ^get, receiver: [{:field, ^field}]}] =
+               Addresses.scan(
+                 instructions,
+                 MapSet.new([{template, "getForObject"}]),
+                 "()V",
+                 false
+               )
+    end
+
     test "gives the receiver of an instance call, not of a static call or a constructor" do
       delete = {"java.io.File", "delete", "()Z"}
       targets = MapSet.new([{"java.io.File", "delete"}, {"java.io.File", "<init>"}])

@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- HTTP clients: a `client` in the setup of HTTP for each `@Bean` method
+  that returns a `RestTemplate`, `RestClient` or `WebClient`, and an
+  `interceptor` for each class it registers
+  (`RestTemplateBuilder.additionalInterceptors` and `interceptors`,
+  `RestClient.Builder.requestInterceptor`, `WebClient.Builder.filter`),
+  linked with `intercepts` in the order registered. Each request names
+  the client bean it is made on (`clients`), read from the field it is
+  called on: by `@Qualifier`, by name, or as the only client of its type.
+  An interceptor whose class the code does not show, such as a lambda, is
+  a warning (`interceptor_not_resolved`).
 - Generic DAOs and services resolve deeper (`SdmSpring.Daos`): a method
   of the generic class that calls one of its own open methods (`update(e)`
   calls `save(e)`) reads and writes as that one does; a subclass that
