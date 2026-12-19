@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: 2026 financelurker
+// SPDX-License-Identifier: AGPL-3.0-only
+
+syntax = "proto3";
+package shop.v1;
+option java_package = "org.sdm.shop.api";
+option java_multiple_files = true;
+option java_outer_classname = "ShopProto";
+
+service Pricing {
+  rpc GetQuote (Basket) returns (Quote);
+}
+service Warehouse {
+  rpc Reserve (Basket) returns (Reservation);
+}
+message Basket {
+  string customer = 1;
+  repeated string items = 2;
+}
+message Quote {
+  int64 total_cents = 1;
+}
+message Reservation {
+  string id = 1;
+}

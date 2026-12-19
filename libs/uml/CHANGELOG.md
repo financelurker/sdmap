@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Requests`: which call in a method's control flow makes each of
+  its requests and publications (a gRPC stub call exactly, otherwise the
+  client library call on a line of `lines`, with its fluent chain), and
+  which code handles them (`SdmReach.offerers/2`).
 - Sequence diagrams frame a message to a contract that leaves code with
   what it passes there (rule 7): what intercepts the clients it goes
   through (`clients`), outside what intercepts the contract with

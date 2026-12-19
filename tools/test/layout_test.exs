@@ -21,6 +21,7 @@ defmodule SdmTools.LayoutTest do
     {:ok, core} = Layout.allowed_deps("core")
     refute Layout.dep_allowed?(core, "plugins/jar")
     refute Layout.dep_allowed?(core, "libs/java_archive")
+    assert Layout.dep_allowed?(core, "libs/reach")
   end
 
   test "lists libraries and plugins as projects" do

@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call that makes a request or publishes is an action of its own in the
+  activity, "contract → handler", that opens the handler's activity, with
+  a branch per handler where several may handle it and "no provider in
+  the map" where none does. It splits internal and prepare steps, a stub
+  or client field read on its line is its input, and its messages are
+  drawn from the call's side (sent message in, received message out).
 - Activities frame the effect of a call that leaves code with what it
   passes there: what intercepts the client it goes through, such as a
   gRPC channel's client interceptor, then what intercepts the contract

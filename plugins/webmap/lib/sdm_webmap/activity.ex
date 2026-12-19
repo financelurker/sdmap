@@ -42,6 +42,20 @@ defmodule SdmWebmap.Activity do
       a step with such calls is a `prepare` step instead, labelled
       "Prepare <message>", with what it results in (the message, or its
       builder if no call builds it) as outputs.
+    * A call that makes a request or publishes (see `SdmUml.Requests`)
+      is an action of its own, never part of an internal or prepare step:
+      "contract → handler" (a gRPC method without its package), which
+      targets the handler's method, so that it opens there, with the
+      contracts and the messages they carry as effects. Where several
+      methods may handle it, it is a decision with a branch for each;
+      where the map has none, the action says "no provider in the map".
+      A call of its fluent chain is part of it, and a field read on the
+      same line whose type is the class of the call (the stub, the
+      `RestTemplate`) is its input. Links found by a heuristic add
+      "(heuristic)".
+    * The messages of an action's or lambda's effects are drawn from the
+      call's side: what it sends goes in, what it receives comes out. The
+      activity's own effects and `messages` keep the method's side.
     * A `return` is no node: its path leads to the final node.
     * A lambda is a `lambda` action, with the key of its body's activity
       if that is a method of the bean. A lambda body always has its
@@ -142,6 +156,7 @@ defmodule SdmWebmap.Activity do
           optional(:builders) => SdmUml.Prepare.builders(),
           optional(:offered) => %{String.t() => [effect()]},
           optional(:aspects) => Aspects.t(),
+          optional(:requests) => SdmUml.Requests.t(),
           by_key: %{String.t() => SdmSdk.Element.t()},
           by_id: %{String.t() => SdmSdk.Element.t()},
           numbers: %{String.t() => non_neg_integer()},
@@ -176,13 +191,16 @@ defmodule SdmWebmap.Activity do
   @typedoc """
   The effects of the methods (see `effects/3`): all effects, sorted, as
   a tuple, and for each method with any, its direct ones and all it
-  reaches as bit sets over that tuple. `joined` is the bit set of the
+  reaches as bit sets over that tuple, and for each contract that code
+  requests or publishes to, the bit set of its effect and the messages it
+  carries (`by_contract`). `joined` is the bit set of the
   joined tables (see `t:joined/0`), `roots` the bits of the effects of
   each one's root tables, in order.
   """
   @type effects :: %{
           all: tuple(),
           by_method: %{String.t() => {non_neg_integer(), pos_integer()}},
+          by_contract: %{String.t() => pos_integer()},
           joined: non_neg_integer(),
           roots: %{non_neg_integer() => [pos_integer()]}
         }
@@ -372,9 +390,18 @@ defmodule SdmWebmap.Activity do
 
     {joined, roots} = join_roots(all)
 
+    by_contract =
+      for l <- links,
+          l.type in ["requests", "publishes"],
+          e <- [effect(l, by_id, served) | messages(l, carried)],
+          reduce: %{} do
+        acc -> Map.update(acc, l.to, bit[e], &(&1 ||| bit[e]))
+      end
+
     %{
       all: List.to_tuple(all),
       by_method: Map.new(reached, fn {id, mask} -> {id, {Map.get(direct, id, 0), mask}} end),
+      by_contract: by_contract,
       joined: joined,
       roots: roots
     }
@@ -649,6 +676,18 @@ defmodule SdmWebmap.Activity do
     end
   end
 
+  # The effects of an action as JSON: as `effects_json/2`, but a message
+  # from the action's side: what it sends goes in, what it receives comes
+  # out.
+  defp action_effects_json(effects, env) do
+    for e <- effects_json(effects, env) do
+      case e do
+        [name, tech, "message", dir | rest] -> [name, tech, "message", opposite(dir) | rest]
+        other -> other
+      end
+    end
+  end
+
   # Effects as JSON: `[name, technology, shape, direction, deep]` each,
   # the direct ones first (`deep` 0), then the others (`deep` 1); at most
   # @max_effects, then the number of all of them if there are more. A
@@ -754,7 +793,8 @@ defmodule SdmWebmap.Activity do
   defp with_helpers(%SdmSdk.Element{attributes: attributes} = method, env, own) do
     case Map.get(attributes, "control_flow") do
       %{"nodes" => [_ | _] = nodes, "edges" => edges} = flow when is_list(edges) ->
-        {activity, helpers} = activity(nodes, flow, attributes, env, own)
+        placement = placement(method, env)
+        {activity, helpers, requests} = activity(nodes, flow, attributes, env, own, placement)
         {direct, _all} = leaving(method, env)
 
         activity =
@@ -762,7 +802,7 @@ defmodule SdmWebmap.Activity do
             do: activity,
             else: Map.put(activity, "effects", effects_json({direct, direct}, env))
 
-        activity = with_aspects(activity, method, env)
+        activity = with_aspects(activity, method, env, requests)
 
         case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
           [] ->
@@ -784,13 +824,13 @@ defmodule SdmWebmap.Activity do
   # `[node, effect, frames]` for each direct effect of a call that leaves
   # code with any, by its place in the node's effects (node -1 for those
   # of the activity). Left out where there are none.
-  defp with_aspects(activity, method, env) do
+  defp with_aspects(activity, method, env, requests) do
     case Map.get(env, :aspects) do
       %{methods: m, contracts: c} = index
       when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 ->
         own = Aspects.own(index, method.id)
-        effects = leaving_frames(activity, method, index, env)
-        nodes = call_frames(activity, method, index, env)
+        effects = leaving_frames(activity, method, index, env, requests)
+        nodes = call_frames(activity, method, index, env, requests)
 
         aspects = %{"own" => own, "nodes" => nodes}
         aspects = if effects == [], do: aspects, else: Map.put(aspects, "effects", effects)
@@ -804,9 +844,11 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  defp call_frames(activity, method, index, env) do
+  # A call that makes a request (see `request/3`) is no call of its
+  # handler's method: its frames are those of what it leaves by.
+  defp call_frames(activity, method, index, env, requests) do
     for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
-        kind == "action" and is_integer(target),
+        kind == "action" and is_integer(target) and not MapSet.member?(requests, i),
         callee = env.ids[target],
         callee != nil,
         frames = Aspects.call(index, callee, parent_of(callee, env), method.parent),
@@ -816,14 +858,14 @@ defmodule SdmWebmap.Activity do
 
   # The frames of the direct effects of the activity and of its calls
   # that leave code (see `SdmWebmap.Activity.Aspects.leaving/3`).
-  defp leaving_frames(activity, method, index, env) do
+  defp leaving_frames(activity, method, index, env, requests) do
     own = effect_frames(-1, method.id, Map.get(activity, "effects", []), index, env)
 
     calls =
       for {[kind, _line, _text, target, _ins, _outs, [_file, effects] | _], i} <-
             Enum.with_index(activity["nodes"]),
-          kind in ["action", "lambda"] and is_integer(target),
-          callee = env.ids[target],
+          kind in ["action", "lambda"],
+          callee = if(MapSet.member?(requests, i), do: method.id, else: env.ids[target]),
           callee != nil,
           frame <- effect_frames(i, callee, effects, index, env),
           do: frame
@@ -848,11 +890,16 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  defp activity(raw_nodes, flow, attributes, env, own) do
-    nodes =
+  defp activity(raw_nodes, flow, attributes, env, own, placement) do
+    classified =
       raw_nodes
       |> Enum.with_index()
-      |> Map.new(fn {n, i} -> {i, classify(n, env, own)} end)
+      |> Map.new(fn {n, i} -> {i, place_node(n, i, placement, env, own)} end)
+
+    {classified, ins} = used_fields(classified, raw_nodes, placement, env)
+
+    nodes =
+      classified
       |> pipelines(raw_nodes, flow, env, own)
       |> callbacks(flow)
 
@@ -863,7 +910,7 @@ defmodule SdmWebmap.Activity do
           do: {f, t, guard(e)}
 
     {nodes, edges, flow} = branch(nodes, edges, flow)
-    graph = %{nodes: nodes, edges: edges, ins: %{}, outs: %{}, attached: %{}}
+    graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
     graph = detach(graph)
     {graph, rep} = fold(graph)
@@ -883,7 +930,125 @@ defmodule SdmWebmap.Activity do
       "truncated" => Map.get(flow, "truncated") == true
     }
 
-    {activity, helpers(kept, graph)}
+    requests =
+      for {i, j} <- index,
+          match?({:request, _, _, _, _}, graph.nodes[i]),
+          into: MapSet.new(),
+          do: j
+
+    {activity, helpers(kept, graph), requests}
+  end
+
+  # Where the method's requests and publications are made (see
+  # `SdmUml.Requests`).
+  defp placement(method, env) do
+    case Map.get(env, :requests) do
+      nil -> %{calls: %{}, joined: %{}, unplaced: []}
+      index -> SdmUml.Requests.place(method, index)
+    end
+  end
+
+  # A call that makes requests is a node of its own (see `request/3`); a
+  # call of its fluent chain is part of it.
+  defp place_node(n, i, placement, env, own) do
+    cond do
+      links = placement.calls[i] -> request(line(n), links, env)
+      Map.has_key?(placement.joined, i) -> {:return, nil}
+      true -> classify(n, env, own)
+    end
+  end
+
+  # A field read that a later call on the same line is made on (a stub, a
+  # `RestTemplate`): an input of that call, not of the node after it.
+  defp used_fields(nodes, raw_nodes, placement, env) do
+    raw = Enum.with_index(raw_nodes)
+
+    for {%{"kind" => "read"} = n, i} <- raw,
+        {:object, :in, text} <- [nodes[i]],
+        {_text, type} = field(n["class"], n["field"], env),
+        type != nil,
+        j = user(raw, i, line(n), type),
+        j = Map.get(placement.joined, j, j),
+        reduce: {nodes, %{}} do
+      {nodes, ins} ->
+        {Map.put(nodes, i, {:return, nil}), Map.update(ins, j, [text], &(&1 ++ [text]))}
+    end
+  end
+
+  defp user(_raw, _i, nil, _type), do: nil
+
+  defp user(raw, i, line, type) do
+    Enum.find_value(raw, fn
+      {%{"kind" => "call", "method" => m, "line" => ^line}, j} when j > i and is_binary(m) ->
+        if m |> String.split("#", parts: 2) |> hd() == type, do: j
+
+      _ ->
+        nil
+    end)
+  end
+
+  # A call that makes requests or publishes (`links`, see
+  # `SdmUml.Requests`): an action "contract → handler" that targets the
+  # handler's method, with the contracts and their messages as effects; a
+  # decision with a branch for each where several may handle it; "no
+  # provider in the map" where nothing in the map does.
+  defp request(line, links, env) do
+    contract = contract_label(links, env)
+    effects = Enum.reduce(links, 0, &(Map.get(env.effects.by_contract, &1.to, 0) ||| &2))
+    effects = {effects, effects}
+
+    mark =
+      if Enum.all?(links, &(&1.attributes["heuristic"] == true)), do: " (heuristic)", else: ""
+
+    request = fn h ->
+      {:request, line, contract <> " → " <> handler_label(h, env) <> mark, env.numbers[h.id],
+       effects}
+    end
+
+    case SdmUml.Requests.handlers(links, env.requests) do
+      [] ->
+        {:request, line, contract <> " → no provider in the map" <> mark, nil, effects}
+
+      [{h, _}] ->
+        request.(h)
+
+      handlers ->
+        {:dispatch, line, contract <> mark,
+         for({h, _} <- handlers, do: {class_label(h, env), request.(h)})}
+    end
+  end
+
+  # The contracts' names, a gRPC method without its package
+  # (`Pricing/GetQuote`).
+  defp contract_label(links, env) do
+    links
+    |> Enum.map(fn l ->
+      case env.by_id[l.to] do
+        nil -> @hidden
+        %{attributes: %{"contract" => %{"technology" => "grpc"}}, name: name} -> short_rpc(name)
+        %{name: name} -> name
+      end
+    end)
+    |> Enum.uniq()
+    |> Enum.join(" | ")
+  end
+
+  defp short_rpc(name) do
+    case String.split(name, "/", parts: 2) do
+      [service, method] -> (service |> String.split(".") |> List.last()) <> "/" <> method
+      _ -> name
+    end
+  end
+
+  defp handler_label(h, env) do
+    owner =
+      case bean_of(h, env) do
+        nil -> simple(owner_key(h, env) || h.key |> String.split("#") |> hd())
+        bean -> name_of(bean, env)
+      end
+
+    args = if Map.get(h.attributes, "parameters", []) == [], do: "()", else: "(…)"
+    owner <> "." <> (h.name |> String.split("(", parts: 2) |> hd()) <> args
   end
 
   defp edge_json({f, t, g}, index), do: [index[f], index[t], g]
@@ -1316,7 +1481,7 @@ defmodule SdmWebmap.Activity do
     raw = List.to_tuple(raw_nodes)
 
     keep? = fn i ->
-      elem(raw, i)["lambda"] == true or elem(nodes[i], 0) not in [:action, :dispatch]
+      elem(raw, i)["lambda"] == true or elem(nodes[i], 0) not in [:action, :dispatch, :request]
     end
 
     for chain <- Pipeline.chains(raw, Map.get(flow, "edges", []), keep?), reduce: nodes do
@@ -1923,7 +2088,7 @@ defmodule SdmWebmap.Activity do
 
       {:action, line, label, n, effects} ->
         file = if not boundary?(env.by_id[env.ids[n]], env), do: file(n, env)
-        ["action", line, label, n, ins, outs, [file, effects_json(effects, env)]]
+        ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
 
       {:object, dir, text} ->
         ["object", nil, text, nil, ins, outs, Atom.to_string(dir)]
@@ -1965,6 +2130,11 @@ defmodule SdmWebmap.Activity do
     ]
   end
 
+  defp calling_json({:request, line, label, n, effects}, ins, outs, env) do
+    file = if n, do: file(n, env)
+    ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
+  end
+
   defp calling_json({:lambda, line, helper, effects, ends}, ins, outs, env),
     do: [
       "lambda",
@@ -1973,7 +2143,7 @@ defmodule SdmWebmap.Activity do
       nil,
       ins,
       outs,
-      [ref(helper, env), effects_json(effects, env) | end_json(ends)]
+      [ref(helper, env), action_effects_json(effects, env) | end_json(ends)]
     ]
 
   defp calling_json({:fold, line, calls, reaches, steps, []}, ins, outs, env),
