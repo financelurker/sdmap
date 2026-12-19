@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EntityManager` named queries are also found among the named queries
   of the artifact (`jpa.named_queries`), as the `jpa` analyzer gives them
   for `orm.xml` queries outside the entities.
+- RabbitMQ sends: `convertAndSend` and `send` on a `RabbitTemplate`
+  (`RabbitOperations`, `AmqpTemplate`) through the default exchange
+  publish to the queue that the routing key names: exactly with the
+  exchange `""`, by a heuristic with the routing key alone or
+  `spring.rabbitmq.template.routing-key`. Sends to other exchanges are
+  not read.
 
 - RabbitMQ setup: a `listener_factory` in the setup of AMQP for each
   `@Bean` `SimpleRabbitListenerContainerFactory`, whose

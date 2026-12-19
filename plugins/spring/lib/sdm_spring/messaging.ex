@@ -29,6 +29,15 @@ defmodule SdmSpring.Messaging do
       such as a constructor parameter `@Value("${topics.orders}") String
       topic` stored in the field; found in the bytecode, so heuristic;
     * `sendDefault` sends to `spring.kafka.template.default-topic`.
+
+  And for RabbitMQ, a call of `convertAndSend` or `send` on a
+  `RabbitTemplate` (`RabbitOperations`, `AmqpTemplate`) through the
+  default exchange, where the routing key names the queue: with the
+  exchange `""` and a constant routing key exactly; with a constant
+  routing key alone, or with none
+  (`spring.rabbitmq.template.routing-key`), by a heuristic, since the
+  template's exchange may be configured. Sends to another exchange reach
+  queues only through its bindings, which are not read.
   """
 
   alias SdmJavaArchive.ClassFile
@@ -107,6 +116,14 @@ defmodule SdmSpring.Messaging do
     "org.springframework.kafka.core.KafkaOperations"
   ]
   @marker "org/springframework/kafka/core/Kafka"
+  @rabbit_sends for t <- [
+                      "org.springframework.amqp.rabbit.core.RabbitTemplate",
+                      "org.springframework.amqp.rabbit.core.RabbitOperations",
+                      "org.springframework.amqp.core.AmqpTemplate"
+                    ],
+                    name <- ["convertAndSend", "send"],
+                    do: {t, name}
+  @rabbit_marker "org/springframework/amqp/"
 
   @typedoc """
   A sender: messaging system, channel name as written (a `${…}`
@@ -118,8 +135,8 @@ defmodule SdmSpring.Messaging do
           {String.t(), String.t(), SdmSdk.Element.t(), boolean(), pos_integer() | nil}
 
   @doc """
-  The Kafka senders among `classes`, sorted; `read` gives a class's class
-  file bytes.
+  The Kafka and RabbitMQ senders among `classes`, sorted; `read` gives a
+  class's class file bytes.
   """
   @spec senders(Java.t(), [SdmSdk.Element.t()], (SdmSdk.Element.t() ->
                                                    {:ok, binary()} | {:error, term()})) ::
@@ -140,7 +157,15 @@ defmodule SdmSpring.Messaging do
           send <- template_sends(java, class, parsed),
           do: send
 
-    (replies ++ calls)
+    rabbit =
+      for class <- classes,
+          {:ok, bytes} <- [read.(class)],
+          :binary.match(bytes, @rabbit_marker) != :nomatch,
+          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @rabbit_sends)],
+          send <- rabbit_sends(java, class, parsed),
+          do: send
+
+    (replies ++ calls ++ rabbit)
     |> Enum.uniq_by(fn {s, c, m, h, l} -> {s, c, m.id, h, l} end)
     |> Enum.sort_by(fn {s, c, m, h, l} -> {s, c, m.key, h, l || 0} end)
   end
@@ -185,4 +210,36 @@ defmodule SdmSpring.Messaging do
 
   # A parameter or a computed topic is not known.
   defp send_topic(_java, _class, _site, _fallback), do: nil
+
+  defp rabbit_sends(java, class, parsed) do
+    methods = Map.new(Java.methods(java, class), &{&1.key, &1})
+
+    for m <- parsed.methods,
+        element = methods["#{class.key}##{m.name}#{m.descriptor}"],
+        element != nil,
+        site <- m.addresses,
+        {queue, heuristic} <- [rabbit_queue(site)],
+        queue != nil,
+        do: {"rabbitmq", queue, element, heuristic, Java.call_line(element, site)}
+  end
+
+  # Through the default exchange (""), the routing key names the queue:
+  # exactly when the call names that exchange; by a heuristic when it uses
+  # the template's exchange, which is the default one unless configured.
+  # A send to another exchange reaches queues only through its bindings,
+  # which are not read.
+  defp rabbit_queue(%{call: {_, _, "(Ljava/lang/String;Ljava/lang/String;" <> _}} = site) do
+    case site.arguments do
+      [[{:text, ""}], [{:text, queue}] | _] -> {queue, false}
+      _ -> {nil, false}
+    end
+  end
+
+  defp rabbit_queue(%{call: {_, _, "(Ljava/lang/String;" <> _}, arguments: [[{:text, q}] | _]}),
+    do: {q, true}
+
+  defp rabbit_queue(%{call: {_, "convertAndSend", "(Ljava/lang/Object;)V"}}),
+    do: {"${spring.rabbitmq.template.routing-key}", true}
+
+  defp rabbit_queue(_site), do: {nil, false}
 end

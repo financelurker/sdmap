@@ -14,6 +14,10 @@ placeholder stays as written; patterns that name no fixed channel have no contra
 
 **Attribute `amqp`:** `queue`, the queue name as written.
 
+A send links with `publishes` to the queue it reaches. Through the
+default exchange, the routing key is the queue's name; a send to
+another exchange reaches queues only through that exchange's bindings.
+
 **Setup.** The [setup](../data-model.md#setup) of the technology `amqp`
 (`setup amqp`) holds the listener container factories that the code
 builds, each a `component` with `setup.kind`:
