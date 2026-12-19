@@ -124,7 +124,10 @@ strings, as are integers beyond the range of attribute values.
 | `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
 
 `access` lists the Java modifiers that apply, sorted, such as
-`["final", "public"]`. A nested class's parent is its outer class.
+`["final", "public"]`. A nested class's parent is its outer class. Its
+name is the part of its key after the outer class's, such as `Entry` for
+`com.example.Outer$Entry`; for the class body of an enum constant (such
+as `com.example.Op$1`), it is the constant's name (`ADD`).
 
 `inherited` marks a method that a class of the map inherits from a type
 outside the map, such as a library or the JDK, and that the map holds
@@ -183,7 +186,7 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true`; `arguments` (see below) |
+  | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `arguments` (see below) |
   | `create` | create object action | `class`; `method`: the constructor, if known |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
   | `decision` | decision node | `condition`, or `computed: true` |
@@ -770,6 +773,17 @@ it reaches the methods of the map that override or implement it, or code
 outside the map. A class's inherited method overrides or implements the
 nearest inherited method of its super types, if any, like any other
 method.
+
+A call may also name the outside type itself, as `gateway.charge(..)`
+with a field of an interface `PaymentGateway` from a library that the
+artifact bundles. If classes of the map extend or implement that type
+directly, the map holds the type as a `class` whose parent is the
+`library` that contains it, with only its `kind`, and each method that
+such calls name as an inherited method of it (`inherited` lists the type
+itself). So the call has a `calls` link, and the methods of the map that
+implement it link to it. If another source of the map holds the type as
+a class of its own, with every one of these methods, the links lead to
+those methods instead, and the type is not repeated.
 
 A lambda or method reference implements the method of a functional
 interface without being declared in a class that implements it, as in

@@ -500,6 +500,103 @@ defmodule SdmJar.AnalyzerTest do
     assert {"java.util.function.Supplier#get()Ljava/lang/Object;", nil} in flow_calls
     # A method reference stands for a call of the method it names.
     assert {"org.sdm.dispatch.Polite#text()Ljava/lang/String;", true} in flow_calls
+
+    # The class the call names, where the method it resolves to is declared
+    # above it: Product.label() resolves to LabelBase.label().
+    receivers =
+      for %{"kind" => "call", "receiver" => r} = n <-
+            run_element.attributes["control_flow"]["nodes"],
+          do: {n["method"], r}
+
+    assert receivers == [
+             {"org.sdm.dispatch.Greeting#shout()Ljava/lang/String;", "org.sdm.dispatch.Polite"},
+             {"org.sdm.dispatch.WarmHello#hello()Ljava/lang/String;", "org.sdm.dispatch.Both"},
+             {"org.sdm.dispatch.LabelBase#label()Ljava/lang/String;", "org.sdm.dispatch.Product"}
+           ]
+  end
+
+  @external_app Path.expand("fixtures/external/external-app.jar", __DIR__)
+  @external_api Path.expand("fixtures/external/external-api.jar", __DIR__)
+  @charge "org.sdm.ext.api.Gateway#charge(Ljava/lang/String;)Ljava/lang/String;"
+  @buy "org.sdm.ext.app.Shop#buy(Ljava/lang/String;)Ljava/lang/String;"
+
+  test "links calls of a bundled library's interface to the classes that implement it" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@external_app)))
+    by_id = Map.new(c.elements, &{&1.id, &1})
+    gateway = Enum.find(c.elements, &(&1.key == "org.sdm.ext.api.Gateway"))
+
+    assert gateway.type == "class"
+    assert gateway.attributes == %{"kind" => "interface"}
+    assert by_id[gateway.parent].type == "library"
+
+    charge = Enum.find(c.elements, &(&1.key == @charge))
+    assert charge.parent == gateway.id
+    assert charge.attributes["inherited"] == ["org.sdm.ext.api.Gateway"]
+
+    assert {@buy, @charge, %{"order" => 0, "dispatch" => true}} in calls_by_key(c)
+
+    implementations =
+      for %Link{type: "implements", to: to, from: from} <- c.links,
+          to == charge.id,
+          do: by_id[from].key
+
+    assert Enum.sort(implementations) == [
+             "org.sdm.ext.app.CardGateway#charge(Ljava/lang/String;)Ljava/lang/String;",
+             "org.sdm.ext.app.CashGateway#charge(Ljava/lang/String;)Ljava/lang/String;"
+           ]
+  end
+
+  test "leads calls of a library's interface to another source that holds it" do
+    sources = [{"api", File.read!(@external_api)}, {"app", File.read!(@external_app)}]
+
+    input = %{
+      input(<<>>)
+      | sources:
+          for {id, bytes} <- sources do
+            sha = SdmSpec.Id.digest(bytes)
+
+            %SdmSdk.Analyzer.SnapshotSource{
+              id: id,
+              type: "jar",
+              mode: :pinned,
+              items: [%{key: "artifact", sha256: sha, size: byte_size(bytes), revision: sha}]
+            }
+          end,
+        read: fn id, "artifact" -> {:ok, Map.new(sources)[id]} end
+    }
+
+    {:ok, c} = Analyzer.analyze(input)
+    by_id = Map.new(c.elements, &{&1.id, &1})
+
+    assert [%{source: "api"} = gateway] =
+             Enum.filter(c.elements, &(&1.key == "org.sdm.ext.api.Gateway"))
+
+    assert [%{source: "api"} = charge] = Enum.filter(c.elements, &(&1.key == @charge))
+    assert charge.parent == gateway.id
+
+    assert [{"app", "api"}] =
+             for(
+               %Link{type: "calls", to: to, from: from} <- c.links,
+               to == charge.id,
+               do: {by_id[from].source, by_id[to].source}
+             )
+
+    assert 2 == Enum.count(c.links, &(&1.type == "implements" and &1.to == charge.id))
+    assert Enum.all?(c.links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
+  end
+
+  test "names the class bodies of enum constants after the constants" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@external_app)))
+
+    names =
+      for %{type: "class", key: "org.sdm.ext.app.Op" <> _} = e <- c.elements,
+          do: {e.key, e.name}
+
+    assert Enum.sort(names) == [
+             {"org.sdm.ext.app.Op", "Op"},
+             {"org.sdm.ext.app.Op$1", "ADD"},
+             {"org.sdm.ext.app.Op$2", "SUB"}
+           ]
   end
 
   test "marks no lambda body as dispatched, and links bridges to the method they call" do

@@ -318,6 +318,37 @@ defmodule SdmJavaArchive.HierarchyTest do
            ]
   end
 
+  test "a call that names an external type is inherited, and its implementations link to it" do
+    classes = [
+      class("a.Card", interfaces: ["x.Gateway"], methods: [method("charge")]),
+      class("a.Cash", interfaces: ["x.Gateway"], methods: [method("charge")]),
+      class("a.Sub", super: "x.Base", methods: [method("run")])
+    ]
+
+    hierarchy = Hierarchy.new(classes, ["x.Gateway", "x.Base", "x.Other"])
+    charge = {"x.Gateway", "charge", "()V"}
+    run = {"x.Base", "run", "()V"}
+
+    assert Hierarchy.external(hierarchy) == %{"x.Base" => "class", "x.Gateway" => "interface"}
+    assert Hierarchy.resolve(hierarchy, charge) == {:inherited, charge}
+    assert Hierarchy.library_types(hierarchy, run) == {:overrides, ["x.Base"]}
+    # Known elsewhere, but no class of the hierarchy extends or implements it.
+    assert Hierarchy.resolve(hierarchy, {"x.Other", "m", "()V"}) == :unresolved
+    # Not known to exist: as before.
+    assert resolve(classes, "x.Gateway", "charge") == :unresolved
+
+    hierarchy = Hierarchy.inherit(hierarchy, [charge, run])
+
+    assert Hierarchy.inherited(hierarchy, charge) == ["x.Gateway"]
+    assert Hierarchy.overridable?(hierarchy, charge)
+
+    assert Hierarchy.overrides(hierarchy) == [
+             {{"a.Card", "charge", "()V"}, charge, [], :implements},
+             {{"a.Cash", "charge", "()V"}, charge, [], :implements},
+             {{"a.Sub", "run", "()V"}, run, [], :overrides}
+           ]
+  end
+
   property "the result does not depend on the order of the classes" do
     classes = [
       interface("a.Hello", methods: [method("hi")]),

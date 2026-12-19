@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.Hierarchy.new/2` takes the types known to exist
+  outside the classes, such as in bundled libraries; a call that names
+  one that the classes extend or implement directly is inherited, and
+  `SdmJavaArchive.Hierarchy.external/1` lists them.
 - `SdmJavaArchive.Addresses`: a class constant (`X.class`) has the detail
   `{:class, name}`, and its name (`X.class.getName()`) is a text.
 - `SdmJavaArchive.Addresses` sites have `elements`: for an argument that

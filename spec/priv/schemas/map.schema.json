@@ -328,6 +328,7 @@
         "field": {"$ref": "#/$defs/text"},
         "lambda": {"const": true},
         "dispatch": {"const": true},
+        "receiver": {"$ref": "#/$defs/text"},
         "arguments": {
           "type": "array",
           "minItems": 1,
