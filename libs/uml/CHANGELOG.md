@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams frame a message to a contract that leaves code with
+  what it passes there (rule 7): what intercepts the clients it goes
+  through (`clients`), outside what intercepts the contract with
+  `side: "out"`. `SdmUml.Sequence.aspects/2` gives `outgoing` for it, and
+  `crossings/2` the clients of each use.
 - `SdmUml.View.project/3` keeps the clients that a visible call names in
   `clients` in every view that selects one of their layers, without
   shadowing what they represent.

@@ -1758,15 +1758,18 @@
 
   // Effects as JSON (each, then the number of all if there are more) to
   // their sides: what is taken in (ins) and given out (outs), at most
-  // EFFECTS_PER_SIDE each, then "+ n more" on the right.
-  function effectSides(list, ins, outs) {
+  // EFFECTS_PER_SIDE each, then "+ n more" on the right. `rings` holds,
+  // by an effect's place in the list, the frames of what its call passes
+  // as it leaves code.
+  function effectSides(list, ins, outs, rings) {
     if (!list || !list.length) return;
     var nIn = 0, nOut = 0, total = 0, items = 0;
-    list.forEach(function (e) {
+    list.forEach(function (e, i) {
       if (typeof e === "number") { total = e; return; }
       items++;
-      if (e[3] === "in") { if (nIn < EFFECTS_PER_SIDE) { ins.push({ effect: e }); nIn++; } }
-      else if (nOut < EFFECTS_PER_SIDE) { outs.push({ effect: e }); nOut++; }
+      var t = rings && rings[i] ? { effect: e, rings: rings[i] } : { effect: e };
+      if (e[3] === "in") { if (nIn < EFFECTS_PER_SIDE) { ins.push(t); nIn++; } }
+      else if (nOut < EFFECTS_PER_SIDE) { outs.push(t); nOut++; }
     });
     var shown = nIn + nOut;
     if (Math.max(total, items) > shown) outs.push({ more: Math.max(total, items) - shown });
@@ -1774,10 +1777,30 @@
 
   // What stands left (ins) and right (outs) of a node: its object nodes,
   // then its effects.
-  function sides(nd) {
+  function sides(nd, rings) {
     var ins = nd[4].slice(), outs = nd[5].slice();
-    effectSides(effectsOf(nd), ins, outs);
+    effectSides(effectsOf(nd), ins, outs, rings);
     return { ins: ins, outs: outs };
+  }
+
+  // The frames round the effects of the calls of an activity that leave
+  // code (see SdmWebmap.Activity.Aspects), for its node `node` (-1 for
+  // those of the activity), by the effect's place.
+  function effectRings(a, node) {
+    var rings = {};
+    if (a.aspects && a.aspects.effects) a.aspects.effects.forEach(function (t) { if (t[0] === node) rings[t[1]] = t[2]; });
+    return rings;
+  }
+
+  // The box of an effect inside the frames round it.
+  function effectInner(o) {
+    if (!o.text.rings) return o;
+    var r = ringsRoom(o.text.rings);
+    return { x: o.x + r.side, y: o.y + r.top, w: o.w - 2 * r.side, h: o.h - r.top - r.bottom, text: o.text, node: o.node, input: o.input };
+  }
+
+  function drawEffectRings(o, g, showText) {
+    if (o.text.rings) drawRings(ringBoxes(o.text.rings, [o.x, o.y, o.w, o.h]), g, showText);
   }
 
   // The technology of an effect, then how many tables it joins and
@@ -1795,8 +1818,15 @@
     if (t.more) return objectSize("+ " + t.more + " more");
     var cw = metrics.char_width, lh = metrics.line_height;
     var cols = Math.max(Math.min(OBJECT_COLS, t.effect[0].length), Math.ceil(effectTech(t.effect).length * 0.8));
-    var w = (cols + 4) * cw;
-    return [w, 2.9 * lh + bodyHeight(structureOf(t.effect), w)];
+    var w = (cols + 4) * cw, s = [w, 2.9 * lh + bodyHeight(structureOf(t.effect), w)];
+    if (!t.rings) return s;
+    // The frames round it are as wide as their labels need, up to twice
+    // an object's text.
+    var room = ringsRoom(t.rings), ring = aspectRing(), rw = s[0] + 2 * room.side;
+    t.rings.forEach(function (a, q) {
+      rw = Math.max(rw, Math.min(2 * OBJECT_COLS, ringCols(a)) * cw + 2 * metrics.padding + 2 * q * ring.side);
+    });
+    return [rw, s[1] + room.top + room.bottom];
   }
 
   // ---- Data structures ----
@@ -2369,7 +2399,7 @@
         list.forEach(function (t, q) { var o = sideSize(t); w = Math.max(w, o[0]); h += o[1] + (q ? p : 0); });
         return [w, h];
       };
-      var sd = sides(nd), ins = stack(sd.ins), outs = stack(sd.outs);
+      var sd = sides(nd, effectRings(a, ni)), ins = stack(sd.ins), outs = stack(sd.outs);
       var cond = nd[0] === "decision" ? Math.min(ACTIVITY_COLS, (nd[2] || "computed").length + 2) * cw + p : 0;
       return {
         w: s[0], h: s[1],
@@ -2584,7 +2614,7 @@
     // it takes in (left), its result and those it gives out (right).
     var own = { ins: [], outs: [] };
     effectSides(a.messages, own.ins, own.outs);
-    effectSides(a.effects, own.ins, own.outs);
+    effectSides(a.effects, own.ins, own.outs, effectRings(a, -1));
     var params = a.params.map(function (t) { return { text: t, s: objectSize(t) }; })
       .concat(own.ins.map(function (t) { return { text: t, s: sideSize(t) }; }));
     var results = (a.result ? [{ text: a.result, s: objectSize(a.result) }] : [])
@@ -2964,11 +2994,13 @@
     lay.objects.forEach(function (o) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(o.x, o.y, o.w, o.h)) return;
       flowNodes += 3;
-      var nn = lay.nodes[o.node], ef = o.text.effect, cy = o.y + (ef ? 0.95 * metrics.line_height : o.h / 2);
+      var nn = lay.nodes[o.node], ef = o.text.effect, io = effectInner(o);
+      var cy = io.y + (ef ? 0.95 * metrics.line_height : o.h / 2);
       var line = o.input ? [o.x + o.w, cy, nn.x - nn.w / 2, cy] : [nn.x + nn.w / 2, cy, o.x, cy];
       if (ef) {
         el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" }, g);
-        drawEffect(o, g, showText, px);
+        drawEffectRings(o, g, showText);
+        drawEffect(io, g, showText, px);
       } else if (o.text.more) {
         if (showText) D.text({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
       } else {
@@ -2985,7 +3017,7 @@
       var index = isParam && o.x + o.w / 2 < fr[0] + fr[2] / 2 ? lefts++ : -1;
       if (!visible(o.x, o.y, o.w, o.h)) return;
       flowNodes += 2;
-      if (o.text.effect) { drawEffect(o, g, showText, px); return; }
+      if (o.text.effect) { drawEffectRings(o, g, showText); drawEffect(effectInner(o), g, showText, px); return; }
       if (o.text.more) {
         if (showText) D.text({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
         return;

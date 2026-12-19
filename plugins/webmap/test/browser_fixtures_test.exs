@@ -29,7 +29,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
     * `aspects`: the sample app with cross-cutting behaviour: a security
       check and an audit filter on the owner pages, transactions on the
-      owner service and a cache on the repository's lookup
+      owner service, a cache on the repository's lookup and a gRPC call
+      of the owner page through a channel with a client interceptor
 
   Run with `SDM_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
@@ -1238,6 +1239,55 @@ defmodule SdmWebmap.BrowserFixturesTest do
       )
     ]
 
-    {elements ++ framework ++ [filter_class, do_filter], links ++ intercepts}
+    # show also records the visit over gRPC, through the channel "audit",
+    # whose client interceptor TracingInterceptor.interceptCall runs round
+    # the call.
+    channel =
+      Element.new("component", artifact.source, "grpc_spring channel audit",
+        name: "audit",
+        parent: artifact.id,
+        layers: ["setup"]
+      )
+
+    record =
+      Element.new("operation", artifact.source, "grpc - audit.v1.Audit/Record",
+        name: "audit.v1.Audit/Record",
+        parent: artifact.id,
+        attributes: %{
+          "contract" => SdmSpec.Contract.attribute("call", "grpc", nil, "audit.v1.Audit/Record")
+        }
+      )
+
+    tracing_class =
+      Element.new("class", artifact.source, "org.sdm.sample.web.TracingInterceptor",
+        name: "TracingInterceptor",
+        parent: package.id,
+        layers: ["java"],
+        attributes: %{"kind" => "class"}
+      )
+
+    intercept_call =
+      Element.new(
+        "method",
+        artifact.source,
+        "org.sdm.sample.web.TracingInterceptor#interceptCall(Lio/grpc/MethodDescriptor;Lio/grpc/CallOptions;Lio/grpc/Channel;)Lio/grpc/ClientCall;",
+        name: "interceptCall(MethodDescriptor, CallOptions, Channel)",
+        parent: tracing_class.id,
+        layers: ["java"]
+      )
+
+    client = [
+      Link.new("requests", show.id, record.id, %{"clients" => [channel.id]}),
+      SdmSdk.Aspect.intercepts(intercept_call.id, channel.id,
+        phase: "around",
+        mechanism: "pipeline",
+        binding: "registration",
+        stage: "invocation"
+      )
+    ]
+
+    {elements ++
+       framework ++ [filter_class, do_filter, channel, record, tracing_class, intercept_call],
+     links ++ intercepts ++ client}
   end
 end

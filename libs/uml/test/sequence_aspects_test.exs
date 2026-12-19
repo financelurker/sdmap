@@ -200,6 +200,102 @@ defmodule SdmUml.SequenceAspectsTest do
              ["handle()", "doFilter()", "preHandle()", "place()", "audit()", "afterCompletion()"]
   end
 
+  # Shop.order requests the gRPC operation Get through the channel
+  # "orders": the channel's client interceptor Tracing.interceptCall and
+  # Metrics.count, which intercepts the operation as it leaves code
+  # (side "out"), frame the request, the client's outside.
+  defp client_call do
+    artifact = element("artifact", "app.jar", name: "app")
+    pkg = element("package", "p", parent: artifact.id)
+    class = fn name -> element("class", "p." <> name, name: name, parent: pkg.id) end
+    [shop, tracing, metrics] = Enum.map(~w(Shop Tracing Metrics), class)
+
+    m = fn class, name ->
+      element("method", "#{class.key}##{name}()", name: "#{name}()", parent: class.id)
+    end
+
+    order = m.(shop, "order")
+    intercept = m.(tracing, "interceptCall")
+    count = m.(metrics, "count")
+    channel = element("component", "grpc channel orders", name: "orders", parent: artifact.id)
+    get = element("operation", "grpc Orders/Get", name: "Orders/Get", parent: artifact.id)
+    endpoint = element("operation", "http - POST /buy", name: "POST /buy", parent: artifact.id)
+
+    links = [
+      Link.new("exposes", order.id, endpoint.id),
+      Link.new("requests", order.id, get.id, %{"clients" => [channel.id]}),
+      Aspect.intercepts(count.id, get.id,
+        side: "out",
+        phase: "before",
+        mechanism: "pipeline",
+        binding: "global",
+        stage: "transport"
+      ),
+      Aspect.intercepts(intercept.id, channel.id,
+        phase: "around",
+        mechanism: "pipeline",
+        binding: "registration",
+        stage: "invocation"
+      )
+    ]
+
+    elements = [
+      artifact,
+      pkg,
+      shop,
+      tracing,
+      metrics,
+      order,
+      intercept,
+      count,
+      channel,
+      get,
+      endpoint
+    ]
+
+    {elements, links}
+  end
+
+  test "a request that leaves code is framed by its client's interceptors, then the contract's" do
+    {elements, links} = client_call()
+    by_id = Map.new(elements, &{&1.id, &1})
+    [entry] = Sequence.entry_points(elements, links)
+
+    diagram = fn elements, links ->
+      Sequence.mermaid(
+        entry,
+        2,
+        by_id,
+        Sequence.calls(links),
+        Sequence.crossings(elements, links),
+        %{},
+        %{},
+        Sequence.aspects(elements, links)
+      )
+    end
+
+    text = diagram.(elements, links)
+    assert diagram.(Enum.reverse(elements), Enum.reverse(links)) == text
+
+    assert body(text) == [
+             "p0->>p1: order#40;#41;",
+             "rect rgba(127, 127, 127, 0.12)",
+             "Note over p1,p4: Tracing.interceptCall around",
+             "p1->>p2: interceptCall#40;#41;",
+             "rect rgba(127, 127, 127, 0.12)",
+             "Note over p1,p4: Metrics.count before",
+             "p1->>p3: count#40;#41;",
+             "p1->>p4: Orders/Get",
+             "end",
+             "end"
+           ]
+
+    plain = Enum.map(links, &%{&1 | attributes: Map.delete(&1.attributes, "clients")})
+    lines = body(diagram.(elements, plain))
+    refute Enum.any?(lines, &(&1 =~ "interceptCall"))
+    assert "Note over p1,p3: Metrics.count before" in lines
+  end
+
   test "without aspects there are no frames" do
     {elements, links} = shop()
     by_id = Map.new(elements, &{&1.id, &1})

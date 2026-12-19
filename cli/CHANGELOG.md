@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `diagram sequence` frames a request with the interceptors of the client
+  it goes through, such as a gRPC channel's client interceptor, and those
+  of its contract with `side: "out"`.
 - `query chain` passes the interceptors of the client a call goes
   through, such as the client interceptor of a gRPC channel (with
   `--view code`).

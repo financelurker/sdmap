@@ -816,9 +816,10 @@ defmodule SdmCliTest do
     end
   end
 
-  test "query chain passes the interceptor of the channel a gRPC call goes through", %{
-    tmp_dir: dir
-  } do
+  test "query chain and sequence diagrams pass the interceptor of the channel a gRPC call goes through",
+       %{
+         tmp_dir: dir
+       } do
     File.cp!(Path.join(@grpc_fixtures, "grpc-app/grpc-app.jar"), Path.join(dir, "app.jar"))
 
     source = %{
@@ -848,6 +849,19 @@ defmodule SdmCliTest do
 
     assert intercepts =~ "org.sdm.grpc.app.TracingInterceptor#interceptCall"
     assert requests =~ "grpc orders.shop.svc shop.orders.v1.OrderService/GetOrder"
+
+    # In the sequence diagram the interceptor frames the request.
+    diagram = ["diagram", "sequence", method, "--view", "code"]
+    assert {0, text, _} = run(diagram ++ ["--config", config])
+
+    assert text =~
+             ~r/rect .*\n  Note over p1,p3: TracingInterceptor.interceptCall around\n  p1->>p2: interceptCall/
+
+    assert text =~ "  p1->>p3: shop.orders.v1.OrderService/GetOrder\n  end"
+
+    # The same from the map as from the query index.
+    dir |> Path.join("sdm/cache/index-*") |> Path.wildcard() |> Enum.each(&File.rm_rf!/1)
+    assert {0, ^text, _} = run(diagram ++ ["--config", config])
   end
 
   # The snapshot id depends on the time of acquire.
