@@ -30,6 +30,8 @@ defmodule SdmJar.AnalyzerTest do
   @pipelines Path.expand("fixtures/pipeline-app/pipeline-app.jar", __DIR__)
   @http_clients_golden Path.expand("golden/http-clients-app.jsonl", __DIR__)
   @http_clients Path.expand("fixtures/http-clients-app/http-clients-app.jar", __DIR__)
+  @messaging_golden Path.expand("golden/messaging-app.jsonl", __DIR__)
+  @messaging Path.expand("fixtures/messaging-app/messaging-app.jar", __DIR__)
   @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
   @aspects Path.expand("fixtures/aspects-app/aspects-app.jar", __DIR__)
   @aspects_golden Path.expand("golden/aspects-app.jsonl", __DIR__)
@@ -185,6 +187,16 @@ defmodule SdmJar.AnalyzerTest do
     if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@http_clients_golden, actual)
 
     assert actual == File.read!(@http_clients_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the messaging app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@messaging)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@messaging_golden, actual)
+
+    assert actual == File.read!(@messaging_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

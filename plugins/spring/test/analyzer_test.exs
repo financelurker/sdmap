@@ -20,6 +20,7 @@ defmodule SdmSpring.AnalyzerTest do
   @grpc_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
   @pipelines_golden Path.expand("golden/pipeline-app.jsonl", __DIR__)
   @http_clients_golden Path.expand("golden/http-clients-app.jsonl", __DIR__)
+  @messaging_golden Path.expand("golden/messaging-app.jsonl", __DIR__)
 
   # The contribution in a canonical, diff-friendly form: one JSON value per
   # line, elements by id, links by from, type and to, then enrichments by
@@ -93,6 +94,61 @@ defmodule SdmSpring.AnalyzerTest do
 
     assert actual == File.read!(@grpc_golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the messaging app" do
+    actual = canonical(analyze(messaging_app()))
+    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@messaging_golden, actual)
+
+    assert actual == File.read!(@messaging_golden),
+           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  # KafkaConfig builds auditTemplate on Boot's producer factory (the
+  # TracingProducerInterceptor of application.yml, then
+  # SigningProducerInterceptor) and isolatedTemplate on its own (none),
+  # and the factory auditFactory (AuditRecordInterceptor). Boot's
+  # kafkaListenerContainerFactory applies the GlobalRecordInterceptor
+  # bean.
+  test "Kafka sends name their template; templates and listener factories run their interceptors" do
+    input = messaging_app()
+    c = analyze(input)
+    n = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+    method = fn key -> key |> String.split("#") |> List.last() |> String.split("(") |> hd() end
+    short = fn key -> key |> String.split("#") |> hd() |> String.split(".") |> List.last() end
+
+    publishes =
+      for l <- c.links,
+          l.type == "publishes",
+          do: {method.(n[l.from]), n[l.to], Enum.map(l.attributes["clients"] || [], &n[&1])}
+
+    assert Enum.sort(publishes) == [
+             {"audit", "kafka kafka audit", ["spring kafka template auditTemplate"]},
+             {"isolated", "kafka kafka isolated", ["spring kafka template isolatedTemplate"]}
+           ]
+
+    intercepts =
+      for l <- c.links,
+          l.type == "intercepts",
+          do:
+            {n[l.to] |> String.split(".") |> List.last(), l.attributes["order"],
+             short.(n[l.from]), l.attributes["phase"], l.attributes["binding"]}
+
+    assert Enum.sort(intercepts) == [
+             {"Listeners#onAudit(Ljava/lang/String;)V", 0, "AuditRecordInterceptor", "before",
+              "registration"},
+             {"Listeners#onOrder(Ljava/lang/String;)V", 0, "GlobalRecordInterceptor", "before",
+              "global"},
+             {"spring kafka template auditTemplate", 0, "TracingProducerInterceptor", "before",
+              "global"},
+             {"spring kafka template auditTemplate", 1, "SigningProducerInterceptor", "before",
+              "registration"}
+           ]
+
+    assert Enum.filter(c.diagnostics, &(&1.code == :interceptor_not_resolved)) == []
+
+    # The same, whatever the order of the elements.
+    assert canonical(analyze(%{input | elements: Enum.reverse(input.elements)})) == canonical(c)
   end
 
   test "matches the golden file for the HTTP clients app" do

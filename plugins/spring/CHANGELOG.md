@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Kafka setup: a `template` in the setup of Kafka for each `@Bean`
+  method that returns a `KafkaTemplate` (or Boot's `kafkaTemplate`, if it
+  has interceptors), with its `ProducerInterceptor`s
+  (`spring.kafka.producer.properties.interceptor.classes` on templates
+  built on Boot's producer factory, `binding: global`, then
+  `setProducerInterceptor`), running `before` each send; each Kafka
+  `publishes` link names the template it is made on (`clients`), read
+  from the field it is called on. A `listener_factory` for each `@Bean`
+  `ConcurrentKafkaListenerContainerFactory` (and Boot's
+  `kafkaListenerContainerFactory` with the only `RecordInterceptor`
+  component), whose `setRecordInterceptor` and `setBatchInterceptor`
+  intercept `before` each listener that the factory runs
+  (`containerFactory`, else the default name).
+
 - HTTP clients: a `client` in the setup of HTTP for each `@Bean` method
   that returns a `RestTemplate`, `RestClient` or `WebClient`, and an
   `interceptor` for each class it registers

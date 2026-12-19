@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query chain` and `diagram sequence` pass the producer interceptors of
+  the Kafka template a send is made on and the interceptors of the
+  listener container factory that runs a listener.
+
 - `query chain` and `diagram sequence` pass the interceptors of the
   Spring HTTP client bean a request is made on, in the order registered,
   and of OpenFeign clients (their `RequestInterceptor` beans).

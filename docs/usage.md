@@ -230,8 +230,9 @@ not pass a proxy. A call that leaves the application, such as a gRPC
 request, passes the client interceptors of the client it goes through
 (a gRPC channel, the Spring `RestTemplate`, `RestClient` or
 `WebClient` bean whose field the code calls it on, or an OpenFeign
-client with its `RequestInterceptor` beans), then what intercepts its
-contract on the way out;
+client with its `RequestInterceptor` beans, or the Kafka template with
+its producer interceptors), then what intercepts its contract on the way
+out; a Kafka listener passes what its listener container factory registers;
 sequence diagrams and the web map's activities frame it with them.
 `aspects ELEMENT` lists what intercepts a method,
 contract or class, with stage, phase and pattern, and, for an advice

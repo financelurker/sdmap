@@ -39,15 +39,13 @@ defmodule SdmSpring.HttpClientSetup do
   """
 
   alias SdmJavaArchive.ClassFile
-  alias SdmSpring.{Beans, Java}
+  alias SdmSpring.{Beans, Java, Registrations}
 
   @rest_template "org.springframework.web.client.RestTemplate"
   @rest_operations "org.springframework.web.client.RestOperations"
   @rest_client "org.springframework.web.client.RestClient"
   @web_client "org.springframework.web.reactive.function.client.WebClient"
   @template_builder "org.springframework.boot.web.client.RestTemplateBuilder"
-  @qualifier "org.springframework.beans.factory.annotation.Qualifier"
-  @bean "org.springframework.context.annotation.Bean"
 
   @types [@rest_template, @rest_client, @web_client]
 
@@ -84,26 +82,11 @@ defmodule SdmSpring.HttpClientSetup do
           interceptors: [interceptor()]
         }
 
-  @typedoc """
-  An interceptor: `id`, which names its setup component (its class, or
-  for a lambda the key of its body), its `name`, the key of the method
-  whose code runs (`code`: a lambda's `@Bean` method; `nil` to look it up as the method `runs` of
-  the class), what its component stands for (`represents`: a class or a
-  `@Bean` method, by key), its `phase`, and whether it applies to every
-  client of its kind (`global`).
-  """
-  @type interceptor :: %{
-          id: String.t(),
-          name: String.t(),
-          runs: String.t(),
-          code: String.t() | nil,
-          represents: String.t() | nil,
-          phase: String.t(),
-          global: boolean()
-        }
+  @typedoc "An interceptor, see `SdmSpring.Registrations`."
+  @type interceptor :: Registrations.interceptor()
 
   @typedoc "An interceptor whose class the code does not show: where it is registered."
-  @type unresolved :: %{method: SdmSdk.Element.t(), line: pos_integer() | nil}
+  @type unresolved :: Registrations.unresolved()
 
   @typedoc "Reads the class file of a class: its bytes, or why not."
   @type read :: (SdmSdk.Element.t() -> {:ok, binary()} | {:error, term()})
@@ -143,75 +126,20 @@ defmodule SdmSpring.HttpClientSetup do
   end
 
   defp client(method, parsed, class) do
-    signature = Java.signature(method)
+    {interceptors, unresolved} =
+      Registrations.registered(method, parsed, class, @registrations, @interfaces, "around")
 
-    code =
-      Enum.find(parsed.methods, %{addresses: [], lambdas: []}, fn m ->
-        "#{m.name}#{m.descriptor}" == signature
-      end)
-
-    sites = code.addresses
-    lambdas = for {target, {iface, _, _}} <- code.lambdas, iface in @interfaces, do: target
-
-    {interceptors, unresolved, _lambdas} =
-      sites
-      |> Enum.filter(&Map.has_key?(@registrations, registration(&1)))
-      |> Enum.flat_map(fn site -> Enum.map(arguments(site), &{site, &1}) end)
-      |> Enum.reduce({[], [], lambdas}, &registered(&1, &2, method, class))
+    bean = Registrations.bean_name(method)
 
     client = %{
-      bean: bean_name(method),
-      name: bean_name(method),
+      bean: bean,
+      name: bean,
       type: method.attributes["returns"],
       method: method,
-      interceptors: Enum.reverse(interceptors)
+      interceptors: interceptors
     }
 
-    {client, Enum.reverse(unresolved)}
-  end
-
-  # One registered interceptor: its class, else the next lambda of the
-  # method, else unresolved.
-  defp registered({site, argument}, {found, missing, lambdas}, method, class) do
-    runs = @registrations[registration(site)]
-
-    case {interceptor_class(argument, method, class), lambdas} do
-      {nil, [target | rest]} ->
-        {[lambda_interceptor(target, method, runs, "around", false) | found], missing, rest}
-
-      {nil, []} ->
-        {found, [%{method: method, line: Java.call_line(method, site)} | missing], lambdas}
-
-      {c, _} ->
-        {[class_interceptor(c, runs, "around", false) | found], missing, lambdas}
-    end
-  end
-
-  defp class_interceptor(class, runs, phase, global) do
-    %{
-      id: class,
-      name: class |> String.split(".") |> List.last(),
-      runs: runs,
-      code: nil,
-      represents: class,
-      phase: phase,
-      global: global
-    }
-  end
-
-  # A lambda, named by its body: its code is the @Bean method that writes
-  # it, since the lambda's own method is synthetic and views leave it out,
-  # and its component stands for that method.
-  defp lambda_interceptor({class, name, descriptor}, method, runs, phase, global) do
-    %{
-      id: "#{class}##{name}#{descriptor}",
-      name: Java.method_name(method) <> " lambda",
-      runs: runs,
-      code: method.key,
-      represents: method.key,
-      phase: phase,
-      global: global
-    }
+    {client, unresolved}
   end
 
   @doc """
@@ -239,7 +167,7 @@ defmodule SdmSpring.HttpClientSetup do
       for class <- classes,
           Beans.stereotypes(java, class) != [],
           @request_interceptor in (class.attributes["interfaces"] || []),
-          do: class_interceptor(class.key, "apply", "before", true)
+          do: Registrations.class_interceptor(class.key, "apply", "before", true)
 
     {beans, unresolved} = feign_beans(java, classes, read)
 
@@ -310,9 +238,14 @@ defmodule SdmSpring.HttpClientSetup do
         end)
 
     cond do
-      lambda != nil -> {:ok, lambda_interceptor(lambda, method, "apply", "before", false)}
-      created != nil -> {:ok, class_interceptor(created, "apply", "before", false)}
-      true -> {:error, %{method: method, line: nil}}
+      lambda != nil ->
+        {:ok, Registrations.lambda_interceptor(lambda, method, "apply", "before", false)}
+
+      created != nil ->
+        {:ok, Registrations.class_interceptor(created, "apply", "before", false)}
+
+      true ->
+        {:error, %{method: method, line: nil}}
     end
   end
 
@@ -323,84 +256,15 @@ defmodule SdmSpring.HttpClientSetup do
     end
   end
 
-  defp registration(%{call: {class, name, _}}), do: {class, name}
-
-  # Each interceptor a registration passes: the elements of an array (the
-  # varargs of additionalInterceptors), else the argument itself, each as
-  # its value and its detail.
-  defp arguments(%{arguments: [value | _], details: [detail | _], elements: [elements | _]}) do
-    case {detail, elements} do
-      {{:array, values}, list} when is_list(list) -> Enum.zip(values, list)
-      _ -> [{value, detail}]
-    end
-  end
-
-  defp arguments(_site), do: []
-
-  defp interceptor_class({_value, {:object, class}}, _method, _class), do: concrete(class)
-
-  defp interceptor_class({[{:parameter, i}], _detail}, method, _class),
-    do: concrete(Enum.at(method.attributes["parameters"] || [], i))
-
-  defp interceptor_class({[{:field, {_owner, _name, descriptor}}], _detail}, _method, _class),
-    do: concrete(type_of(descriptor))
-
-  defp interceptor_class(_argument, _method, _class), do: nil
-
-  defp concrete(class) when class in @interfaces, do: nil
-  defp concrete(class), do: class
-
-  defp type_of("L" <> rest), do: rest |> String.trim_trailing(";") |> String.replace("/", ".")
-  defp type_of(_descriptor), do: nil
-
-  defp bean_name(method) do
-    annotations = Java.annotations(method)
-
-    case Enum.find(annotations, &(&1["type"] == @bean)) do
-      nil ->
-        Java.method_name(method)
-
-      bean ->
-        Java.string(bean, "name") || Java.string(bean, "value") || Java.method_name(method)
-    end
-  end
-
   @doc """
   The bean names of the clients that a request (`SdmSpring.HttpClients`)
   of a method of `class` is made on, sorted; `[]` if its receiver names
   none of `clients`.
   """
   @spec clients_of(Java.t(), [client()], SdmSdk.Element.t(), term()) :: [String.t()]
-  def clients_of(java, clients, class, [{:field, {owner, name, _descriptor}}]) do
-    owner_class = java.types[owner] || class
+  def clients_of(java, clients, class, receiver),
+    do: Registrations.clients_of(java, clients, class, receiver, &assignable?/2)
 
-    case java |> Java.fields(owner_class) |> Map.get(name) do
-      nil -> []
-      field -> field_clients(clients, field)
-    end
-  end
-
-  def clients_of(_java, _clients, _class, _receiver), do: []
-
-  defp field_clients(clients, field) do
-    typed = Enum.filter(clients, &assignable?(field["type"], &1.type))
-
-    qualifier =
-      Enum.find_value(field["annotations"] || [], fn a ->
-        if a["type"] == @qualifier, do: Java.string(a, "value")
-      end)
-
-    named = fn name -> for c <- typed, c.bean == name, do: c.bean end
-
-    cond do
-      qualifier != nil -> named.(qualifier)
-      named.(field["name"]) != [] -> named.(field["name"])
-      length(typed) == 1 -> Enum.map(typed, & &1.bean)
-      true -> []
-    end
-  end
-
-  defp assignable?(type, type), do: true
   defp assignable?(@rest_operations, @rest_template), do: true
   defp assignable?(_field_type, _client_type), do: false
 end
