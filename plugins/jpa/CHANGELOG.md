@@ -14,6 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Entity mappings in JPA's XML mapping files (`META-INF/orm.xml` and the
+  `<mapping-file>`s of `persistence.xml`), as the annotations would map
+  them (`SdmJpa.OrmMapping`): `<entity>`, `<mapped-superclass>` and
+  `<embeddable>` with `access`, `<table>`, `<secondary-table>`,
+  `<inheritance>`, discriminator, `<attribute-override>` and named
+  queries; and in `<attributes>` ids, basics, versions, relations,
+  element collections, embedded and transient attributes with their
+  columns, join columns, join, collection, order and map key tables and
+  columns. The XML wins over the annotations; `metadata-complete` and
+  `<xml-mapping-metadata-complete/>` make them not count. The schema of a
+  file is the default of its tables, the persistence unit's default schema
+  the default where the configuration sets none. A class that only the
+  XML maps is an entity too; the analyzer applies to a map with an entity
+  or a bundled JPA API or provider (Jakarta or `javax` Persistence,
+  Hibernate, EclipseLink, OpenJPA). A file that maps a class the artifact does
+  not have gives the warning `mapping_class_unknown`.
+
 - The default schema of the configuration
   (`spring.jpa.properties.hibernate.default_schema`): tables without a
   schema of their own are in it, as Hibernate creates them. This changes

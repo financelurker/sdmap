@@ -250,9 +250,21 @@ defmodule SdmJpa.AnalyzerTest do
            ]
   end
 
-  test "applies to an artifact with an entity" do
+  test "applies to an artifact with an entity or a JPA library, whose XML may map entities" do
     assert Analyzer.applies?(input())
-    refute Analyzer.applies?(%{elements: Enum.reject(shop_elements(), &(&1.type == "class"))})
+    plain = Enum.reject(shop_elements(), &(&1.type == "class"))
+    refute Analyzer.applies?(%{elements: plain})
+
+    hibernate = %SdmSdk.Element{
+      id: "lib",
+      type: "library",
+      key: "pkg:maven/org.hibernate.orm/hibernate-core@6.4.0",
+      name: "hibernate-core 6.4.0",
+      source: "app",
+      attributes: %{"group" => "org.hibernate.orm", "artifact" => "hibernate-core"}
+    }
+
+    assert Analyzer.applies?(%{elements: [hibernate | plain]})
   end
 
   test "reads properties, secondary tables, formulas, order and map key columns" do
@@ -270,7 +282,8 @@ defmodule SdmJpa.AnalyzerTest do
     # The id is on a getter: the state is in the properties; @Transient and
     # @Formula ones have no column, @Column(table) is in the secondary table.
     assert fields == %{
-             "carrier" => [{"id", "id"}, {"name", "carrier_name"}],
+             # orm.xml renames the column of `@Column(name = "carrier_name")`.
+             "carrier" => [{"id", "id"}, {"name", "display_name"}],
              "carrier_contract" => [{"id", "id"}, {"terms", "terms"}],
              "carrier_hubs" => [{"hubs", "carrier_id"}, {"hubs", "hubs"}, {"hubs", "hubs_order"}],
              "carrier_rates" => [{"rates", "carrier_id"}, {"rates", "rates"}, {"rates", "zone"}]
@@ -291,6 +304,8 @@ defmodule SdmJpa.AnalyzerTest do
              {"Carrier", "carrier_rates"},
              {"CustomerAccount", "customer"},
              {"OrderAudit", "shop.order_audit"},
+             {"Parcel", "parcel_labels"},
+             {"Parcel", "parcels"},
              {"PurchaseOrder", "shop.orders"}
            ]
 

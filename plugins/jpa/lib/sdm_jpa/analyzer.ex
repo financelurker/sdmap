@@ -18,6 +18,13 @@ defmodule SdmJpa.Analyzer do
   `@MapKeyColumn` add a column to the table of a collection, and a field
   with Hibernate's `@Formula` has no column.
 
+  JPA's XML mapping files (`META-INF/orm.xml` and the `<mapping-file>`s of
+  `persistence.xml`) map classes as the annotations do and win over them
+  (`SdmJpa.OrmMapping`); a class the XML maps needs no annotation, and the
+  analyzer applies to a map with a bundled JPA API or provider too. A file
+  that maps a class the artifact does not have gives the warning
+  `mapping_class_unknown`.
+
   The table of an entity is the name of `@Table`, else the entity's name
   (`@Entity(name)`, else the simple class name), both through the physical
   naming strategy (`SdmJpa.Naming`). The strategy is, in this order: the
@@ -81,7 +88,7 @@ defmodule SdmJpa.Analyzer do
   @behaviour SdmSdk.Analyzer
 
   alias SdmJavaArchive.Zip
-  alias SdmJpa.{Access, Callbacks, Envers, Naming, OrmXml}
+  alias SdmJpa.{Access, Callbacks, Envers, Naming, OrmMapping, OrmXml}
   alias SdmSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmSpec.Contract
   alias SdmSpringConfig.Values
@@ -91,6 +98,14 @@ defmodule SdmJpa.Analyzer do
 
   @packages ["jakarta.persistence.", "javax.persistence."]
   @to_one ["ManyToOne", "OneToOne"]
+  @jpa_groups [
+    "jakarta.persistence",
+    "javax.persistence",
+    "org.hibernate",
+    "org.hibernate.orm",
+    "org.eclipse.persistence",
+    "org.apache.openjpa"
+  ]
   @max_lineage 16
   @max_embedding 4
 
@@ -109,7 +124,14 @@ defmodule SdmJpa.Analyzer do
 
   @doc "Applies if a class is annotated with `@Entity` (Jakarta or `javax`)."
   @impl true
-  def applies?(input), do: Enum.any?(input.elements, &entity?/1)
+  def applies?(input), do: Enum.any?(input.elements, &(entity?(&1) or jpa_library?(&1)))
+
+  # A bundled JPA API or provider: its XML mapping files may map classes
+  # without annotations.
+  defp jpa_library?(%{type: "library", attributes: %{"group" => group}}),
+    do: group in @jpa_groups
+
+  defp jpa_library?(_), do: false
 
   defp entity?(%{type: "class", attributes: %{"annotations" => annotations}}),
     do: annotation(annotations, "Entity") != nil
@@ -187,16 +209,34 @@ defmodule SdmJpa.Analyzer do
           into: %{},
           do: {e.key, e}
 
-    classes = Access.apply(classes, methods_of(artifact, input, classes))
+    archive = if classes != %{}, do: archive(artifact, input.read)
+    files = mapping_files(archive)
+    mapping = OrmMapping.read(files)
+
+    {classes, methods} =
+      OrmMapping.classes(classes, methods_of(artifact, input, classes), mapping)
+
+    classes = classes |> Access.apply(methods) |> OrmMapping.attributes(mapping)
+    unknown = OrmMapping.unknown(mapping, classes, location(artifact))
 
     case for({key, e} <- classes, entity?(e), into: %{}, do: {key, e}) do
       entities when entities == %{} ->
-        %{tables: [], audit_tables: [], elements: [], links: [], enrichments: [], diagnostics: []}
+        %{
+          tables: [],
+          audit_tables: [],
+          elements: [],
+          links: [],
+          enrichments: [],
+          diagnostics: unknown
+        }
 
       entities ->
-        analyze_entities(artifact, input, classes, entities)
+        found = analyze_entities(artifact, input, classes, entities, {archive, files, mapping})
+        %{found | diagnostics: found.diagnostics ++ unknown}
     end
   end
+
+  defp location(artifact), do: %{"source" => artifact.source, "item" => "artifact"}
 
   # The methods of the artifact's classes, by the class's id.
   defp methods_of(artifact, input, classes) do
@@ -209,10 +249,9 @@ defmodule SdmJpa.Analyzer do
     |> Enum.group_by(& &1.parent)
   end
 
-  defp analyze_entities(artifact, input, classes, entities) do
-    archive = archive(artifact, input.read)
+  defp analyze_entities(artifact, input, classes, entities, {archive, files, mapping}) do
     config = config(archive)
-    {orm, orm_diagnostics} = orm(artifact, archive)
+    {orm, orm_diagnostics} = OrmXml.read(files, location(artifact))
     {strategy, diagnostics} = strategy(artifact, input, config)
     homes = SdmSql.homes(artifact, input.elements)
 
@@ -220,7 +259,7 @@ defmodule SdmJpa.Analyzer do
       classes: classes,
       entities: entities,
       strategy: strategy,
-      default_schema: default_schema(config, homes, artifact, input.read)
+      default_schema: default_schema(config, homes, artifact, input.read, mapping)
     }
 
     by_class =
@@ -308,6 +347,11 @@ defmodule SdmJpa.Analyzer do
 
   # The default schema of the artifact's configuration; for a module, the
   # one that all applications bundling it configure.
+  # The default schema of the configuration, else of the persistence
+  # unit's defaults in the XML mapping files.
+  defp default_schema(config, homes, artifact, read, mapping),
+    do: default_schema(config, homes, artifact, read) || mapping.schema
+
   defp default_schema(config, homes, artifact, read) do
     case setting(config, @default_schema_key) do
       nil ->
@@ -420,10 +464,11 @@ defmodule SdmJpa.Analyzer do
   defp config(nil), do: nil
   defp config(a), do: Values.read(config_files(a.bytes, a.entries, a.prefix))
 
-  # What the XML mapping files of the artifact say about callbacks.
-  defp orm(_artifact, nil), do: {OrmXml.empty(), []}
+  # The XML mapping files of the artifact, in the order of
+  # `OrmXml.paths/1`.
+  defp mapping_files(nil), do: []
 
-  defp orm(artifact, a) do
+  defp mapping_files(a) do
     by_name = Map.new(a.entries, &{&1.name, &1})
     content = &with(%{} = e <- by_name[a.prefix <> &1], {:ok, c} <- Zip.read(a.bytes, e), do: c)
 
@@ -433,13 +478,10 @@ defmodule SdmJpa.Analyzer do
         _ -> nil
       end
 
-    files =
-      for path <- OrmXml.paths(persistence),
-          c = content.(path),
-          is_binary(c),
-          do: %{entry: a.prefix <> path, content: c}
-
-    OrmXml.read(files, %{"source" => artifact.source, "item" => "artifact"})
+    for path <- OrmXml.paths(persistence),
+        c = content.(path),
+        is_binary(c),
+        do: %{entry: a.prefix <> path, content: c}
   end
 
   defp configured_strategy(nil), do: :none
