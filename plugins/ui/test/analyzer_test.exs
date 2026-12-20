@@ -416,4 +416,24 @@ defmodule SdmUi.AnalyzerTest do
     assert Analyzer.validate_options(%{"x" => 1}) ==
              {:error, [{"/x", "is not an option of the ui analyzer"}]}
   end
+
+  test "reports its progress; the result does not depend on it" do
+    test = self()
+
+    in1 =
+      (fn ->
+         {elements, links} = after_html()
+         input(elements, links)
+       end).()
+
+    report = fn done, total, unit -> send(test, {:progress, done, total, unit}) end
+    assert canonical(analyze_input(%{in1 | progress: report})) == canonical(analyze_input(in1))
+    assert_received {:progress, total, total, unit}
+    assert unit =~ "steps"
+  end
+
+  defp analyze_input(input) do
+    {:ok, c} = Analyzer.analyze(input)
+    c
+  end
 end

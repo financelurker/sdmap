@@ -145,7 +145,13 @@ defmodule SdmJsAnalyzer.Analyzer do
           list != [],
           artifact = artifacts[source.id],
           artifact != nil do
-        analyze_source(artifact, list, input.read, limits, ctx)
+        analyze_source(
+          artifact,
+          list,
+          input.read,
+          limits,
+          Map.put(ctx, :progress, input.progress)
+        )
       end
 
     found = Enum.flat_map(results, & &1.found)
@@ -167,6 +173,13 @@ defmodule SdmJsAnalyzer.Analyzer do
        enrichments: enrichments,
        diagnostics: Enum.flat_map(results, & &1.warnings) ++ warnings
      }}
+  end
+
+  # The items of one script, reported as `done` of `total` scripts.
+  defp script(entry, holder, artifact, files, namespaces, ctx, {done, total}) do
+    items = entry(entry, holder, artifact, files, namespaces, ctx)
+    ctx.progress.(done, total, "scripts of #{artifact.source}")
+    items
   end
 
   # The js entries of an element's `embedded_code`.
@@ -233,10 +246,16 @@ defmodule SdmJsAnalyzer.Analyzer do
 
       ctx = Map.put(ctx, :declared, declared(holders, artifact, files, ctx))
 
-      found =
+      scripts =
         for holder <- Enum.sort_by(holders, & &1.id),
             entry <- js_code(holder),
-            item <- entry(entry, holder, artifact, files, namespaces, ctx),
+            do: {holder, entry}
+
+      total = length(scripts)
+
+      found =
+        for {{holder, entry}, done} <- Enum.with_index(scripts, 1),
+            item <- script(entry, holder, artifact, files, namespaces, ctx, {done, total}),
             do: item
 
       %{found: found, warnings: Enum.reject(warnings, &is_nil/1)}

@@ -274,10 +274,17 @@ defmodule SdmJpa.Analyzer do
       default_schema: default_schema(config, bundling, mapping)
     }
 
+    total = map_size(entities)
+
     by_class =
       entities
       |> Enum.sort()
-      |> Enum.map(fn {_key, class} -> {class, entity(class, ctx)} end)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {{_key, class}, done} ->
+        mappings = entity(class, ctx)
+        input.progress.(done, total, "entities of #{artifact.source}")
+        {class, mappings}
+      end)
 
     primary = for {class, [first | _]} <- by_class, into: %{}, do: {class.key, first}
     addresses = Map.new(primary, fn {key, m} -> {key, m.address} end)

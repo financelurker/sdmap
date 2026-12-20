@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The analyzer reports its progress over the steps of building each artifact through `progress` in
+  its input, for the progress bar of `sdm run`; its result does not
+  depend on it.
+
 - Served `http` operations record their path variables with the types
   of the handlers' `@PathVariable` parameters (`http.variables`).
 - `EntityManager` named queries are also found among the named queries
