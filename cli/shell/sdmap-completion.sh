@@ -5,7 +5,7 @@
 # the release instead of the container image, source this file alone,
 # for example by linking it into ~/.bashrc.d:
 #
-#   ln -s /path/to/software-documentation-map/cli/shell/sdmap-completion.sh ~/.bashrc.d/
+#   ln -s /path/to/sdmap/cli/shell/sdmap-completion.sh ~/.bashrc.d/
 #
 # Completes the commands, their options, and files after --config; after
 # diagram, the kind of diagram (sequence, structure) and its options; after query, its

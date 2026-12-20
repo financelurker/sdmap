@@ -16,8 +16,8 @@ Both build byte-identical maps, which CI checks. Either way, build from a
 full clone of this repository:
 
 ```sh
-git clone https://github.com/financelurker/software-documentation-map.git
-cd software-documentation-map
+git clone https://github.com/financelurker/sdmap.git
+cd sdmap
 ```
 
 ## Container image

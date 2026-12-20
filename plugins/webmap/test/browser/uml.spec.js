@@ -763,7 +763,7 @@ test.describe("sample-app activities", () => {
     expect(await texts(page, "#uml-panel h3")).toEqual(["Belongs to", "Type", "Used in (4)"]);
     // Only signatures that pass an Owner on, not every use of the class.
     expect(await texts(page, "#uml-panel h3.flow-used + ul li")).toEqual([
-      "findAll(): List<Owner>", "list(): List<Owner>", "all(): List<Owner>", "findById(id: long): Optional<Owner>"
+      "list(): List<Owner>", "all(): List<Owner>", "findById(id: long): Optional<Owner>", "findAll(): List<Owner>"
     ]);
     expect(await texts(page, "#uml-panel h3 + p a")).toContain("Owner");
     await expect(page.locator("#uml-panel .pin-type")).toHaveCount(0);

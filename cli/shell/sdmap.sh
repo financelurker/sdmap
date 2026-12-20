@@ -5,7 +5,7 @@
 # Source this file from your shell, for example by linking it into
 # ~/.bashrc.d, so that every new shell loads the version of your checkout:
 #
-#   ln -s /path/to/software-documentation-map/cli/shell/sdmap.sh ~/.bashrc.d/sdmap.sh
+#   ln -s /path/to/sdmap/cli/shell/sdmap.sh ~/.bashrc.d/sdmap.sh
 #
 #   sdmap acquire           # runs the image in the folder that holds sdmap.json
 #   sdmap build
