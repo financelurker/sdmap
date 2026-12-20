@@ -214,6 +214,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `injects` links of a parameter or field that is a collection, map,
+  `Optional` or provider of beans (`List<Strategy>`,
+  `Map<String, Strategy>`, `ObjectProvider<Strategy>`) lead to the class
+  of its element type instead of the container.
+
 - The XML reader moved to the shared library `sdm_xml` (`SdmXml`, before
   `SdmSpring.Xml`), which `sdm_jpa` uses as well; it reads as before.
 - gRPC interceptors are linked from their own `interceptCall` method

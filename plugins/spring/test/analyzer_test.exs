@@ -1739,6 +1739,32 @@ defmodule SdmSpring.AnalyzerTest do
            )
   end
 
+  test "a collection, map or provider of beans injects beans of its element type" do
+    constructor =
+      "org.sdm.sample.owner.OwnerService#<init>(Lorg/sdm/sample/owner/OwnerRepository;)V"
+
+    for generic <- [
+          "java.util.List<org.sdm.sample.owner.OwnerRepository>",
+          "java.util.Map<java.lang.String, org.sdm.sample.owner.OwnerRepository>",
+          "org.springframework.beans.factory.ObjectProvider<? extends org.sdm.sample.owner.OwnerRepository>"
+        ] do
+      elements =
+        Enum.map(jar_elements(), fn
+          %{key: ^constructor} = e ->
+            base = generic |> String.split("<") |> hd()
+            attributes = %{e.attributes | "parameters" => [base]}
+            %{e | attributes: Map.put(attributes, "generic_parameters", [generic])}
+
+          e ->
+            e
+        end)
+
+      injects = links(analyze(input(fixture(), elements)), "injects")
+
+      assert {"org.sdm.sample.owner.OwnerService", "org.sdm.sample.owner.OwnerRepository"} in injects
+    end
+  end
+
   test "resolves the artifact's own meta-annotations" do
     elements =
       Enum.map(jar_elements(), fn
