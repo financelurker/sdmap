@@ -12,11 +12,11 @@ defmodule SdmapSpring.ViewsTest do
   doctest SdmapSpring.Views
 
   @golden Path.expand("golden/mvc-app.jsonl", __DIR__)
-  @owners "org.sdm.mvc.owner.OwnerController#"
-  @pets "org.sdm.mvc.owner.PetController#"
-  @visits "org.sdm.mvc.owner.VisitController#"
-  @welcome "org.sdm.mvc.system.WelcomeController#"
-  @owner "org.sdm.mvc.owner.Owner"
+  @owners "io.sdmap.mvc.owner.OwnerController#"
+  @pets "io.sdmap.mvc.owner.PetController#"
+  @visits "io.sdmap.mvc.owner.VisitController#"
+  @welcome "io.sdmap.mvc.system.WelcomeController#"
+  @owner "io.sdmap.mvc.owner.Owner"
 
   # The `spring` attribute of each method of the MVC app with model
   # attributes or views, by method key.
@@ -74,7 +74,7 @@ defmodule SdmapSpring.ViewsTest do
   test "a rejection before the check is decided by the check" do
     key =
       @pets <>
-        "processCreationForm(L#{path(@owner)};Lorg/sdm/mvc/owner/Pet;" <>
+        "processCreationForm(L#{path(@owner)};Lio/sdmap/mvc/owner/Pet;" <>
         "Lorg/springframework/validation/BindingResult;Lorg/springframework/ui/ModelMap;)" <>
         "Ljava/lang/String;"
 
@@ -134,7 +134,7 @@ defmodule SdmapSpring.ViewsTest do
 
     visit =
       @visits <>
-        "processNewVisitForm(L#{path(@owner)};ILorg/sdm/mvc/owner/Visit;" <>
+        "processNewVisitForm(L#{path(@owner)};ILio/sdmap/mvc/owner/Visit;" <>
         "Lorg/springframework/validation/BindingResult;)Ljava/lang/String;"
 
     assert {"view", "pets/createOrUpdateVisitForm", "error",
@@ -159,16 +159,16 @@ defmodule SdmapSpring.ViewsTest do
                "name" => "types",
                "source" => "method",
                "type" => "java.util.Collection",
-               "generic_type" => "java.util.Collection<org.sdm.mvc.owner.PetType>"
+               "generic_type" => "java.util.Collection<io.sdmap.mvc.owner.PetType>"
              }
            ] = f[init_pet]["model"]
 
     visit = @visits <> "initNewVisitForm(ILjava/util/Map;)Ljava/lang/String;"
-    assert model(f, visit) == [{"visit", "code", "org.sdm.mvc.owner.Visit"}]
+    assert model(f, visit) == [{"visit", "code", "io.sdmap.mvc.owner.Visit"}]
 
     new_visit =
       @visits <>
-        "processNewVisitForm(L#{path(@owner)};ILorg/sdm/mvc/owner/Visit;" <>
+        "processNewVisitForm(L#{path(@owner)};ILio/sdmap/mvc/owner/Visit;" <>
         "Lorg/springframework/validation/BindingResult;)Ljava/lang/String;"
 
     assert [
@@ -183,7 +183,7 @@ defmodule SdmapSpring.ViewsTest do
 
   test "model attributes of a void method and of an advice that applies" do
     f = facts()
-    site = "org.sdm.mvc.system.SiteModel#"
+    site = "io.sdmap.mvc.system.SiteModel#"
 
     assert [
              %{"name" => "featured", "source" => "method", "method" => ^site <> "featured" <> _},

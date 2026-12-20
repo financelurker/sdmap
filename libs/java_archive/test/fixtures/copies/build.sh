@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Builds copies.jar, a plain JAR of the classes in src/, whose methods
-# copy values between objects in the shapes that SdmJavaArchive.Copies reads.
+# copy values between objects in the shapes that SdmapJavaArchive.Copies reads.
 #
 #   ./build.sh          rebuild copies.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

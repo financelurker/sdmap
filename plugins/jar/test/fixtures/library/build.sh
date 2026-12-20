@@ -25,11 +25,11 @@ sources() { find "$1" -name '*.java' | LC_ALL=C sort; }
 
 JAVAC="javac --release 17 -encoding UTF-8 -g:source,lines,vars -implicit:none -Xlint:-module"
 
-mkdir -p "$WORK/classes/META-INF/maven/org.sdm/library"
+mkdir -p "$WORK/classes/META-INF/maven/io.sdmap/library"
 # shellcheck disable=SC2046
 $JAVAC -d "$WORK/classes" $(sources src)
-printf 'groupId=org.sdm\nartifactId=library\nversion=1.0.0\n' \
-  > "$WORK/classes/META-INF/maven/org.sdm/library/pom.properties"
+printf 'groupId=io.sdmap\nartifactId=library\nversion=1.0.0\n' \
+  > "$WORK/classes/META-INF/maven/io.sdmap/library/pom.properties"
 printf 'Manifest-Version: 1.0\nCreated-By: SDM test fixture\n\n' > "$WORK/lib.mf"
 
 # jar FILE [EXCLUDED]: the classes as a JAR, without the entry EXCLUDED.

@@ -11,7 +11,7 @@ defmodule SdmapJavaArchive.AddressesTest do
   # Classes built by javac from test/fixtures/addresses (build.sh); Inline
   # is compiled with -XDstringConcat=inline (StringBuilder, as for Java 8).
   @jar Path.expand("fixtures/addresses/addresses.jar", __DIR__)
-  @exporter "org.sdm.addresses.Exporter"
+  @exporter "io.sdmap.addresses.Exporter"
   @files "java.nio.file.Files"
   @targets [
     {@files, "writeString"},
@@ -25,7 +25,7 @@ defmodule SdmapJavaArchive.AddressesTest do
   defp class(name) do
     jar = File.read!(@jar)
     {:ok, entries, _} = Zip.entries(jar)
-    entry = Enum.find(entries, &(&1.name == "org/sdm/addresses/" <> name <> ".class"))
+    entry = Enum.find(entries, &(&1.name == "io/sdmap/addresses/" <> name <> ".class"))
     {:ok, bytes} = Zip.read(jar, entry)
     {:ok, class} = ClassFile.parse(bytes, addresses: @targets)
     class
@@ -48,7 +48,7 @@ defmodule SdmapJavaArchive.AddressesTest do
     assert first("Exporter", "field") == [field("prefix", "Ljava/lang/String;") | rest]
 
     assert first("Inline", "field") ==
-             [{:field, {"org.sdm.addresses.Inline", "prefix", "Ljava/lang/String;"}} | rest]
+             [{:field, {"io.sdmap.addresses.Inline", "prefix", "Ljava/lang/String;"}} | rest]
   end
 
   test "a format specifier is a value it cannot know, whatever the arguments" do
@@ -104,7 +104,7 @@ defmodule SdmapJavaArchive.AddressesTest do
   test "without the option, methods have no addresses" do
     jar = File.read!(@jar)
     {:ok, entries, _} = Zip.entries(jar)
-    entry = Enum.find(entries, &(&1.name == "org/sdm/addresses/Exporter.class"))
+    entry = Enum.find(entries, &(&1.name == "io/sdmap/addresses/Exporter.class"))
     {:ok, bytes} = Zip.read(jar, entry)
     {:ok, class} = ClassFile.parse(bytes)
     assert Enum.all?(class.methods, &(&1.addresses == []))
@@ -413,7 +413,7 @@ defmodule SdmapJavaArchive.AddressesTest do
     end
 
     test "a getter or accessor is a property of its class, a platform method is not" do
-      props = "org.sdm.AppProperties"
+      props = "io.sdmap.AppProperties"
 
       call = fn name, returns ->
         [
@@ -424,15 +424,15 @@ defmodule SdmapJavaArchive.AddressesTest do
       end
 
       assert [%{arguments: [[{:property, {^props, "exportDir", "()Ljava/nio/file/Path;"}}]]}] =
-               scan(call.("getExportDir", "Ljava/nio/file/Path;"), "(Lorg/sdm/AppProperties;)V")
+               scan(call.("getExportDir", "Ljava/nio/file/Path;"), "(Lio/sdmap/AppProperties;)V")
 
       assert [%{arguments: [[{:property, {^props, "CSVPath", _}}]]}] =
-               scan(call.("getCSVPath", "Ljava/lang/String;"), "(Lorg/sdm/AppProperties;)V")
+               scan(call.("getCSVPath", "Ljava/lang/String;"), "(Lio/sdmap/AppProperties;)V")
 
       assert [%{arguments: [[{:property, {^props, "template", _}}]]}] =
                scan(
                  call.("template", "Lorg/springframework/core/io/Resource;"),
-                 "(Lorg/sdm/AppProperties;)V"
+                 "(Lio/sdmap/AppProperties;)V"
                )
 
       # Not a property: a platform method, a number, or a call with arguments.
@@ -445,7 +445,7 @@ defmodule SdmapJavaArchive.AddressesTest do
       assert [%{arguments: [[:unknown]]}] = scan(lower, "(Ljava/lang/String;)V")
 
       assert [%{arguments: [[:unknown]]}] =
-               scan(call.("getSize", "I"), "(Lorg/sdm/AppProperties;)V")
+               scan(call.("getSize", "I"), "(Lio/sdmap/AppProperties;)V")
     end
 
     test "keeps at most one site per call within the cap, in order" do
@@ -461,8 +461,8 @@ defmodule SdmapJavaArchive.AddressesTest do
 
   describe "render/2" do
     test "writes a field or property by the given function, and one {} for unknown parts" do
-      field = {"org.sdm.A", "dir", "Ljava/lang/String;"}
-      property = {"org.sdm.B", "name", "()Ljava/lang/String;"}
+      field = {"io.sdmap.A", "dir", "Ljava/lang/String;"}
+      property = {"io.sdmap.B", "name", "()Ljava/lang/String;"}
 
       text = fn
         ^field -> "${export.dir}"

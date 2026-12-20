@@ -58,24 +58,24 @@ defmodule SdmapCliCallbacksTest do
   end
 
   @commands [
-    ["query", "aspects", "class:org.sdm.cb.Order"],
-    ["query", "aspects", "org.sdm.cb.Stamped#touch()V"],
-    ["query", "chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
-    ["query", "chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;", "--view", "code"],
-    ["query", "chain", "org.sdm.cb.OrderService#closeAll()I"],
-    ["query", "impact", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
-    ["query", "impact", "org.sdm.cb.OrderService#cancel(J)V"],
-    ["diagram", "sequence", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    ["query", "aspects", "class:io.sdmap.cb.Order"],
+    ["query", "aspects", "io.sdmap.cb.Stamped#touch()V"],
+    ["query", "chain", "io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;"],
+    ["query", "chain", "io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;", "--view", "code"],
+    ["query", "chain", "io.sdmap.cb.OrderService#closeAll()I"],
+    ["query", "impact", "io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;"],
+    ["query", "impact", "io.sdmap.cb.OrderService#cancel(J)V"],
+    ["diagram", "sequence", "io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;"],
     [
       "diagram",
       "sequence",
-      "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;",
+      "io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;",
       "--view",
       "code"
     ],
-    ["diagram", "sequence", "org.sdm.cb.OrderService#closeAll()I", "--view", "code"],
-    ["diagram", "sequence", "org.sdm.cb.OrderService#late()Ljava/util/List;", "--view", "code"],
-    ["diagram", "sequence", "org.sdm.cb.OrderService#total()J", "--view", "code"]
+    ["diagram", "sequence", "io.sdmap.cb.OrderService#closeAll()I", "--view", "code"],
+    ["diagram", "sequence", "io.sdmap.cb.OrderService#late()Ljava/util/List;", "--view", "code"],
+    ["diagram", "sequence", "io.sdmap.cb.OrderService#total()J", "--view", "code"]
   ]
 
   test "aspects, chain, impact and sequence diagrams show the callbacks of an entity, twice alike",

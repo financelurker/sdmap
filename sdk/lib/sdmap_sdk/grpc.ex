@@ -243,8 +243,8 @@ defmodule SdmapSdk.Grpc do
   @doc """
   The key of the `data_type` of a message or enum: `grpc <full name>`.
 
-      iex> SdmapSdk.Grpc.data_type_key("sdm.greeter.v1.HelloRequest")
-      "grpc sdm.greeter.v1.HelloRequest"
+      iex> SdmapSdk.Grpc.data_type_key("io.sdmap.greeter.v1.HelloRequest")
+      "grpc io.sdmap.greeter.v1.HelloRequest"
   """
   @spec data_type_key(String.t()) :: String.t()
   def data_type_key(full_name), do: "grpc " <> full_name

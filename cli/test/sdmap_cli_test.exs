@@ -201,7 +201,7 @@ defmodule SdmapCliTest do
 
     assert %{
              "name" => "Greeting lib",
-             "purl" => "pkg:maven/org.sdm/greeting-lib@1.0.0",
+             "purl" => "pkg:maven/io.sdmap/greeting-lib@1.0.0",
              "include" => "bundle",
              "path" => "../module/sdmap/json"
            } = library["attributes"]["map"]
@@ -369,7 +369,7 @@ defmodule SdmapCliTest do
 
     # Where the owner's data meets a human, and the chain from saving it.
     {0, impact, ""} =
-      run(["query", "impact", "class:org.sdm.petclinic.owner.Owner", "--config", path])
+      run(["query", "impact", "class:io.sdmap.petclinic.owner.Owner", "--config", path])
 
     assert impact =~
              "\n## shown to users\n\n- carried by «web» GET /owners, input lastName (heuristic)\n"
@@ -394,7 +394,7 @@ defmodule SdmapCliTest do
     {0, chain, ""} = run(["query", "chain", save, "--view", "code", "--config", path])
     assert chain =~ ~r/\Aoffers\tui_element\t.* > button Update Owner\t/
     assert chain =~ ~r/\n    exposes\tmethod\t.*#processUpdateOwnerForm\(/
-    assert chain =~ ~r/\ncarries\tclass\torg.sdm.petclinic.owner.Owner\tOwner\t/
+    assert chain =~ ~r/\ncarries\tclass\tio.sdmap.petclinic.owner.Owner\tOwner\t/
   end
 
   test "building twice gives byte-identical output", %{tmp_dir: dir} do
@@ -479,11 +479,11 @@ defmodule SdmapCliTest do
     ~w(find owner --type class --type component --view code),
     ~w(find api --limit 3),
     ["show", "GET /api/ping"],
-    ["show", "component:org.sdm.sample.owner.OwnerService"],
-    ~w(show org.sdm.sample.owner.OwnerApi --view code),
+    ["show", "component:io.sdmap.sample.owner.OwnerService"],
+    ~w(show io.sdmap.sample.owner.OwnerApi --view code),
     ["links", "GET /api/ping", "--direction", "in", "--depth", "3"],
-    ~w(links class:org.sdm.sample.owner.OwnerService --direction both --depth 2 --view code),
-    ~w[links org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3 --view code],
+    ~w(links class:io.sdmap.sample.owner.OwnerService --direction both --depth 2 --view code),
+    ~w[links io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3 --view code],
     ~w(find welcome --type method --format json --view code),
     ~w(find welcome --type method --format json),
     ["entries", "--type", "scheduled_job", "--format", "json"],
@@ -495,7 +495,7 @@ defmodule SdmapCliTest do
     ~w(views),
     ~w(views --format json),
     ~w(complete owner),
-    ~w(complete org.sdm.sample.owner.o --limit 3),
+    ~w(complete io.sdmap.sample.owner.o --limit 3),
     ~w(complete own --view code --format json),
     ~w(complete zzz)
   ]
@@ -633,7 +633,7 @@ defmodule SdmapCliTest do
         {method, l["type"], by_id[l["to"]]["name"]}
       end
 
-    catalog = "org.sdm.files.catalog.Catalog#"
+    catalog = "io.sdmap.files.catalog.Catalog#"
     # Spring's Resource, and the JDK, on the same file.
     assert {catalog <> "overrides", "reads", "/etc/catalog/overrides.json"} in found
     assert {catalog <> "localOverrides", "reads", "/etc/catalog/overrides.json"} in found
@@ -645,7 +645,7 @@ defmodule SdmapCliTest do
 
     # A writes invoice files into a folder; the file inbound adapter of B
     # polls it, so the chain goes on from the written data to B's code.
-    writer = "org.sdm.files.exchange.InvoiceWriter#write(JLjava/lang/String;)V"
+    writer = "io.sdmap.files.exchange.InvoiceWriter#write(JLjava/lang/String;)V"
     assert {0, chain, ""} = run(["query", "chain", writer, "--config", config])
     assert [written, started] = String.split(chain, "\n", trim: true)
     assert written =~ ~r/^writes\tdataset\t.*\t\/exchange\/invoices\/\t/
@@ -807,10 +807,10 @@ defmodule SdmapCliTest do
     # channel target, Spring gRPC 1.0's channel address, a channel named by
     # its address) and grpc-spring (a client's address, the GLOBAL address).
     clients = ~w(
-      org.sdm.clients.plain.TargetClient org.sdm.clients.plain.AddressClient
-      org.sdm.clients.spring.ImportedClient org.sdm.clients.spring.FactoryClient
-      org.sdm.clients.spring.DirectClient
-      org.sdm.clients.devh.NamedClient org.sdm.clients.devh.GlobalClient
+      io.sdmap.clients.plain.TargetClient io.sdmap.clients.plain.AddressClient
+      io.sdmap.clients.spring.ImportedClient io.sdmap.clients.spring.FactoryClient
+      io.sdmap.clients.spring.DirectClient
+      io.sdmap.clients.devh.NamedClient io.sdmap.clients.devh.GlobalClient
     )
 
     for client <- clients do
@@ -818,13 +818,13 @@ defmodule SdmapCliTest do
       method = "#{client}#greet(Ljava/lang/String;)Ljava/lang/#{returns};"
       assert {0, out, _} = run(["query", "chain", method, "--depth", "2", "--config", config])
 
-      assert out =~ "requests\toperation\tgrpc greeter sdm.greeter.v1.Greeter/SayHello",
+      assert out =~ "requests\toperation\tgrpc greeter io.sdmap.greeter.v1.Greeter/SayHello",
              "#{client} requests no SayHello of the greeter:\n#{out}"
 
       # A channel named by its address is not read as a placeholder's key.
       refute out =~ "grpc ///"
 
-      assert out =~ "exposes\tcomponent\tgrpc org.sdm.sgrpc.GreeterEndpoint",
+      assert out =~ "exposes\tcomponent\tgrpc io.sdmap.sgrpc.GreeterEndpoint",
              "#{client} does not reach the greeter's service:\n#{out}"
     end
   end
@@ -850,7 +850,7 @@ defmodule SdmapCliTest do
     )
 
     {0, _, _} = run(["run", "--config", config])
-    method = "org.sdm.grpc.app.OrderClient#find(Ljava/lang/String;)Ljava/lang/String;"
+    method = "io.sdmap.grpc.app.OrderClient#find(Ljava/lang/String;)Ljava/lang/String;"
     args = ["query", "chain", method, "--depth", "1", "--view", "code", "--config", config]
     assert {0, out, _} = run(args)
 
@@ -860,7 +860,7 @@ defmodule SdmapCliTest do
       |> String.split("\n")
       |> Enum.filter(&(&1 =~ ~r/^(intercepts|requests)\t/))
 
-    assert intercepts =~ "org.sdm.grpc.app.TracingInterceptor#interceptCall"
+    assert intercepts =~ "io.sdmap.grpc.app.TracingInterceptor#interceptCall"
     assert requests =~ "grpc orders.shop.svc shop.orders.v1.OrderService/GetOrder"
 
     # In the sequence diagram the interceptor frames the request.
@@ -901,7 +901,7 @@ defmodule SdmapCliTest do
     )
 
     {0, _, _} = run(["run", "--config", config])
-    method = "org.sdm.clients.PaymentService#pay(Ljava/lang/String;)Ljava/lang/String;"
+    method = "io.sdmap.clients.PaymentService#pay(Ljava/lang/String;)Ljava/lang/String;"
     args = ["query", "chain", method, "--depth", "1", "--view", "code", "--config", config]
     assert {0, out, _} = run(args)
 
@@ -915,12 +915,12 @@ defmodule SdmapCliTest do
           do: {type, key |> String.split("#") |> hd()}
 
     assert steps == [
-             {"intercepts", "org.sdm.clients.TracingInterceptor"},
-             {"intercepts", "org.sdm.clients.AuthInterceptor"},
-             {"intercepts", "org.sdm.clients.TimingInterceptor"},
+             {"intercepts", "io.sdmap.clients.TracingInterceptor"},
+             {"intercepts", "io.sdmap.clients.AuthInterceptor"},
+             {"intercepts", "io.sdmap.clients.TimingInterceptor"},
              {"requests", "http audit POST /events"},
-             {"intercepts", "org.sdm.clients.AuthInterceptor"},
-             {"intercepts", "org.sdm.clients.TimingInterceptor"},
+             {"intercepts", "io.sdmap.clients.AuthInterceptor"},
+             {"intercepts", "io.sdmap.clients.TimingInterceptor"},
              {"requests", "http payments POST /charges"}
            ]
 
@@ -938,7 +938,7 @@ defmodule SdmapCliTest do
     # A Feign client runs the global CorrelationInterceptor, then the
     # lambda of its own configuration, then the interceptors named in
     # application.properties, before each request.
-    report = "org.sdm.clients.feign.StockReport#report()Ljava/lang/String;"
+    report = "io.sdmap.clients.feign.StockReport#report()Ljava/lang/String;"
     args = ["query", "chain", report, "--depth", "2", "--view", "code", "--config", config]
     assert {0, out, _} = run(args)
 
@@ -950,18 +950,18 @@ defmodule SdmapCliTest do
 
     assert steps == [
              {"intercepts",
-              "org.sdm.clients.feign.CorrelationInterceptor#apply(Lfeign/RequestTemplate;)V"},
+              "io.sdmap.clients.feign.CorrelationInterceptor#apply(Lfeign/RequestTemplate;)V"},
              {"intercepts",
-              "org.sdm.clients.feign.InventoryFeignConfig#inventoryKey()Lfeign/RequestInterceptor;"},
+              "io.sdmap.clients.feign.InventoryFeignConfig#inventoryKey()Lfeign/RequestInterceptor;"},
              {"intercepts",
-              "org.sdm.clients.feign.TenantInterceptor#apply(Lfeign/RequestTemplate;)V"},
+              "io.sdmap.clients.feign.TenantInterceptor#apply(Lfeign/RequestTemplate;)V"},
              {"requests", "http inventory GET /stock"},
              {"intercepts",
-              "org.sdm.clients.feign.CorrelationInterceptor#apply(Lfeign/RequestTemplate;)V"},
+              "io.sdmap.clients.feign.CorrelationInterceptor#apply(Lfeign/RequestTemplate;)V"},
              {"intercepts",
-              "org.sdm.clients.feign.TenantInterceptor#apply(Lfeign/RequestTemplate;)V"},
+              "io.sdmap.clients.feign.TenantInterceptor#apply(Lfeign/RequestTemplate;)V"},
              {"intercepts",
-              "org.sdm.clients.feign.PricingKeyInterceptor#apply(Lfeign/RequestTemplate;)V"},
+              "io.sdmap.clients.feign.PricingKeyInterceptor#apply(Lfeign/RequestTemplate;)V"},
              {"requests", "http pricing GET /prices"}
            ]
 
@@ -1014,7 +1014,7 @@ defmodule SdmapCliTest do
     )
 
     {0, _, _} = run(["run", "--config", config])
-    method = "org.sdm.messaging.AuditPublisher#audit(Ljava/lang/String;)V"
+    method = "io.sdmap.messaging.AuditPublisher#audit(Ljava/lang/String;)V"
     args = ["query", "chain", method, "--depth", "3", "--view", "code", "--config", config]
     assert {0, out, _} = run(args)
 
@@ -1027,11 +1027,11 @@ defmodule SdmapCliTest do
           do: {type, key |> String.split("#") |> hd()}
 
     assert steps == [
-             {"intercepts", "org.sdm.messaging.SigningProducerInterceptor"},
-             {"intercepts", "org.sdm.messaging.TracingProducerInterceptor"},
+             {"intercepts", "io.sdmap.messaging.SigningProducerInterceptor"},
+             {"intercepts", "io.sdmap.messaging.TracingProducerInterceptor"},
              {"publishes", "kafka kafka audit"},
-             {"intercepts", "org.sdm.messaging.AuditRecordInterceptor"},
-             {"listens", "org.sdm.messaging.Listeners"}
+             {"intercepts", "io.sdmap.messaging.AuditRecordInterceptor"},
+             {"listens", "io.sdmap.messaging.Listeners"}
            ]
 
     diagram = [
@@ -1091,9 +1091,9 @@ defmodule SdmapCliTest do
 
     # A class and the bean that represents it share the key; each view
     # has only one of them.
-    assert {0, out, ""} = q.(["show", "org.sdm.sample.owner.OwnerApi"])
+    assert {0, out, ""} = q.(["show", "io.sdmap.sample.owner.OwnerApi"])
     assert out =~ "type\tcomponent\n"
-    assert {0, out, ""} = q.(["show", "org.sdm.sample.owner.OwnerApi", "--view", "code"])
+    assert {0, out, ""} = q.(["show", "io.sdmap.sample.owner.OwnerApi", "--view", "code"])
     assert out =~ "type\tclass\n"
 
     assert {2, _, err} = q.(["entries", "--view", "nope"])
@@ -1227,7 +1227,7 @@ defmodule SdmapCliTest do
     assert {0, ^deep, ""} = run(args ++ ["--depth", "2"])
 
     # A method by its key, called by "Caller".
-    key = "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
+    key = "io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
 
     assert {0, out, ""} =
              run(["diagram", "sequence", key, "--view", "code", "--config", config])
@@ -1269,7 +1269,7 @@ defmodule SdmapCliTest do
     assert structure == @find_by_id_structure
 
     # The same by key; a class on its own; errors.
-    find_key = "org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"
+    find_key = "io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"
     assert {0, ^structure, ""} = run(["diagram", "structure", find_key, "--config", config])
 
     assert {0, owner, ""} = run(["diagram", "structure", "Owner", "--config", config])

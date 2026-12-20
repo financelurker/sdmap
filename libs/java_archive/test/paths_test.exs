@@ -8,11 +8,11 @@ defmodule SdmapJavaArchive.PathsTest do
 
   # Classes built by javac from test/fixtures/paths (build.sh).
   @jar Path.expand("fixtures/paths/paths.jar", __DIR__)
-  @pkg "org.sdm.paths."
+  @pkg "io.sdmap.paths."
   @has_errors {@pkg <> "Errors", "hasErrors", "()Z"}
   @reject {@pkg <> "Errors", "rejectValue", "(Ljava/lang/String;Ljava/lang/String;)V"}
   @add_attribute {@pkg <> "Model", "addAttribute",
-                  "(Ljava/lang/String;Ljava/lang/Object;)Lorg/sdm/paths/Model;"}
+                  "(Ljava/lang/String;Ljava/lang/Object;)Lio/sdmap/paths/Model;"}
   @targets [
     {@pkg <> "Model", "addAttribute"},
     {@pkg <> "Errors", "rejectValue"},
@@ -23,7 +23,7 @@ defmodule SdmapJavaArchive.PathsTest do
   defp class(opts \\ [paths: @targets]) do
     jar = File.read!(@jar)
     {:ok, entries, _} = Zip.entries(jar)
-    entry = Enum.find(entries, &(&1.name == "org/sdm/paths/Views.class"))
+    entry = Enum.find(entries, &(&1.name == "io/sdmap/paths/Views.class"))
     {:ok, bytes} = Zip.read(jar, entry)
     {:ok, class} = ClassFile.parse(bytes, opts)
     class

@@ -12,7 +12,7 @@ defmodule SdmapSpring.WebAspectsTest do
   alias SdmapSpring.Analyzer
 
   @golden Path.expand("golden/web-aspects-app.jsonl", __DIR__)
-  @w "org.sdm.web."
+  @w "io.sdmap.web."
   @do_filter "#doFilter(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;" <>
                "Ljakarta/servlet/FilterChain;)V"
   @request "Ljakarta/servlet/http/HttpServletRequest;Ljakarta/servlet/http/HttpServletResponse;"
@@ -158,7 +158,7 @@ defmodule SdmapSpring.WebAspectsTest do
                orders => %{
                  "phase" => "after_throwing",
                  "binding" => "pattern",
-                 "pattern" => "org.sdm.web.api",
+                 "pattern" => "io.sdmap.web.api",
                  "error_handling" => %{
                    "exceptions" => ["java.lang.IllegalArgumentException"],
                    "status" => "BAD_REQUEST"

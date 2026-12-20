@@ -45,8 +45,8 @@ defmodule SdmapSql do
   (without version, so it stays the same across releases), else the id of
   its source in the project's configuration, which the team chooses.
 
-      iex> SdmapSql.namespace(%{source: "app", attributes: %{"group" => "org.sdm", "artifact" => "shop"}})
-      "org.sdm:shop"
+      iex> SdmapSql.namespace(%{source: "app", attributes: %{"group" => "io.sdmap", "artifact" => "shop"}})
+      "io.sdmap:shop"
 
       iex> SdmapSql.namespace(%{source: "app", attributes: %{}})
       "app"

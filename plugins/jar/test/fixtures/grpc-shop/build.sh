@@ -101,8 +101,8 @@ MF
   jar_from "$APP" "$WORK/$out.mf" "$WORK/$out.jar"
 }
 
-app server shop-server org.sdm.shop.server.ShopServer grpc-stub-1.86.0 spring-grpc-core-1.1.2
-app client checkout-client org.sdm.shop.client.CheckoutApplication grpc-stub-1.86.0 \
+app server shop-server io.sdmap.shop.server.ShopServer grpc-stub-1.86.0 spring-grpc-core-1.1.2
+app client checkout-client io.sdmap.shop.client.CheckoutApplication grpc-stub-1.86.0 \
   grpc-spring-boot-starter-3.1.0
 
 status=0

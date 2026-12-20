@@ -14,7 +14,7 @@ Golden file of `libs/uml/test/mermaid_test.exs`.
 flowchart TB
   n0["«interface»<br/>HTTP API"]
   subgraph n1["Code"]
-    n8["org.sdm.sample"]
+    n8["io.sdmap.sample"]
   end
   subgraph n2["Database"]
     n9["«table»<br/>owners"]
@@ -59,7 +59,7 @@ classDiagram
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
 flowchart TB
-  subgraph n0["org.sdm.sample"]
+  subgraph n0["io.sdmap.sample"]
     n1["jobs"]
     n2["owner"]
     n3["«application»<br/>SampleApplication"]
@@ -67,7 +67,7 @@ flowchart TB
   end
 ```
 
-## sample-app 0.1.0 / Code / org.sdm.sample
+## sample-app 0.1.0 / Code / io.sdmap.sample
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
@@ -85,18 +85,18 @@ flowchart TB
   end
   n2["«application»<br/>SampleApplication"]
   n3["«configuration_properties»<br/>SampleProperties"]
+  n6 -.->|"use"| n5
+  n6 -->|"nested in"| n5
+  n10 -.->|"use"| n5
+  n10 -.->|"call, inject, use"| n9
+  n5 -.->|"use"| n6
   n9 -.->|"use"| n6
   n9 -.->|"use"| n5
   n8 -.->|"call, inject, use"| n10
-  n6 -.->|"use"| n5
-  n6 -->|"nested in"| n5
-  n5 -.->|"use"| n6
   n7 -.->|"call, inject, use"| n10
-  n10 -.->|"call, inject, use"| n9
-  n10 -.->|"use"| n5
 ```
 
-## sample-app 0.1.0 / Code / org.sdm.sample / jobs
+## sample-app 0.1.0 / Code / io.sdmap.sample / jobs
 
 ```mermaid
 classDiagram
@@ -108,7 +108,7 @@ classDiagram
   }
 ```
 
-## sample-app 0.1.0 / Code / org.sdm.sample / owner
+## sample-app 0.1.0 / Code / io.sdmap.sample / owner
 
 ```mermaid
 classDiagram
@@ -161,18 +161,18 @@ classDiagram
     ~archive() int
     +welcome(long) String
   }
+  n1 ..> n0 : use
+  n1 --> n0 : nested in
+  n5 ..> n0 : use
+  n5 ..> n4 : call, inject, use
+  n0 ..> n1 : use
   n4 ..> n1 : use
   n4 ..> n0 : use
   n3 ..> n5 : call, inject, use
-  n1 ..> n0 : use
-  n1 --> n0 : nested in
-  n0 ..> n1 : use
   n2 ..> n5 : call, inject, use
-  n5 ..> n4 : call, inject, use
-  n5 ..> n0 : use
 ```
 
-## sample-app 0.1.0 / Code / org.sdm.sample / SampleApplication
+## sample-app 0.1.0 / Code / io.sdmap.sample / SampleApplication
 
 ```mermaid
 classDiagram
@@ -183,7 +183,7 @@ classDiagram
   }
 ```
 
-## sample-app 0.1.0 / Code / org.sdm.sample / SampleProperties
+## sample-app 0.1.0 / Code / io.sdmap.sample / SampleProperties
 
 ```mermaid
 classDiagram

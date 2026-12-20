@@ -297,46 +297,46 @@ defmodule SdmapJar.AnalyzerTest do
     api = api(c)
 
     assert api |> Map.keys() |> Enum.sort() == [
-             "org.sdm.lib.Greeter#<init>(Ljava/lang/String;)V",
-             "org.sdm.lib.Greeter#create()Lorg/sdm/lib/Greeter;",
-             "org.sdm.lib.Greeter#greet(Ljava/lang/String;)Ljava/lang/String;",
-             "org.sdm.lib.Greeter#greet(Ljava/util/List;)Ljava/lang/String;",
-             "org.sdm.lib.Greeter#hello()Ljava/lang/String;",
-             "org.sdm.lib.Greeter#prefix()Ljava/lang/String;",
-             "org.sdm.lib.Greeter$Options#<init>()V",
-             "org.sdm.lib.Greeter$Options#loud()Z",
-             "org.sdm.lib.Sealed#<init>()V",
-             "org.sdm.lib.Sealed#size()I",
-             "org.sdm.lib.Shape#area()D",
-             "org.sdm.lib.Shape#describe()Ljava/lang/String;",
-             "org.sdm.lib.Version#<init>()V",
-             "org.sdm.lib.Version#compareTo(Lorg/sdm/lib/Version;)I",
-             "org.sdm.lib.internal.Helper#<init>()V",
-             "org.sdm.lib.internal.Helper#help()Ljava/lang/String;",
-             "org.sdm.lib.spi.Plugin#start()V"
+             "io.sdmap.lib.Greeter#<init>(Ljava/lang/String;)V",
+             "io.sdmap.lib.Greeter#create()Lio/sdmap/lib/Greeter;",
+             "io.sdmap.lib.Greeter#greet(Ljava/lang/String;)Ljava/lang/String;",
+             "io.sdmap.lib.Greeter#greet(Ljava/util/List;)Ljava/lang/String;",
+             "io.sdmap.lib.Greeter#hello()Ljava/lang/String;",
+             "io.sdmap.lib.Greeter#prefix()Ljava/lang/String;",
+             "io.sdmap.lib.Greeter$Options#<init>()V",
+             "io.sdmap.lib.Greeter$Options#loud()Z",
+             "io.sdmap.lib.Sealed#<init>()V",
+             "io.sdmap.lib.Sealed#size()I",
+             "io.sdmap.lib.Shape#area()D",
+             "io.sdmap.lib.Shape#describe()Ljava/lang/String;",
+             "io.sdmap.lib.Version#<init>()V",
+             "io.sdmap.lib.Version#compareTo(Lio/sdmap/lib/Version;)I",
+             "io.sdmap.lib.internal.Helper#<init>()V",
+             "io.sdmap.lib.internal.Helper#help()Ljava/lang/String;",
+             "io.sdmap.lib.spi.Plugin#start()V"
            ]
 
     # Each contract is exposed by the method of the same key.
     for {address, {_java, method}} <- api, do: assert(method == address)
 
     assert {%{"access" => "protected", "exported" => true}, _} =
-             api["org.sdm.lib.Greeter#prefix()Ljava/lang/String;"]
+             api["io.sdmap.lib.Greeter#prefix()Ljava/lang/String;"]
 
     assert {%{"static" => true, "exported" => false}, _} =
-             api["org.sdm.lib.internal.Helper#help()Ljava/lang/String;"]
+             api["io.sdmap.lib.internal.Helper#help()Ljava/lang/String;"]
 
-    assert {%{"deprecated" => true}, _} = api["org.sdm.lib.Greeter#hello()Ljava/lang/String;"]
+    assert {%{"deprecated" => true}, _} = api["io.sdmap.lib.Greeter#hello()Ljava/lang/String;"]
     # Exported to one module only: not exported to all.
-    assert {%{"exported" => false}, _} = api["org.sdm.lib.spi.Plugin#start()V"]
+    assert {%{"exported" => false}, _} = api["io.sdmap.lib.spi.Plugin#start()V"]
 
     op = Enum.find(c.elements, &(&1.name == "Greeter.greet(String)"))
 
     assert op.key ==
-             "java org.sdm:library org.sdm.lib.Greeter#greet(Ljava/lang/String;)Ljava/lang/String;"
+             "java io.sdmap:library io.sdmap.lib.Greeter#greet(Ljava/lang/String;)Ljava/lang/String;"
 
-    assert op.attributes["contract"]["namespace"] == "org.sdm:library"
+    assert op.attributes["contract"]["namespace"] == "io.sdmap:library"
     assert op.layers == ["java"]
-    assert Enum.find(c.elements, &(&1.type == "artifact")).attributes["module"] == "org.sdm.lib"
+    assert Enum.find(c.elements, &(&1.type == "artifact")).attributes["module"] == "io.sdmap.lib"
   end
 
   test "leaves out exported without a module descriptor" do
@@ -352,7 +352,7 @@ defmodule SdmapJar.AnalyzerTest do
 
     assert {%{"access" => "public"}, _} =
              api(c)[
-               "org.sdm.sample.owner.OwnerService#<init>(Lorg/sdm/sample/owner/OwnerRepository;)V"
+               "io.sdmap.sample.owner.OwnerService#<init>(Lio/sdmap/sample/owner/OwnerRepository;)V"
              ]
   end
 
@@ -393,7 +393,7 @@ defmodule SdmapJar.AnalyzerTest do
 
     {:ok, c} = Analyzer.analyze(input(zip(files)))
     assert c.diagnostics == []
-    assert {%{"exported" => true}, _} = api(c)["org.sdm.lib.Sealed#size()I"]
+    assert {%{"exported" => true}, _} = api(c)["io.sdmap.lib.Sealed#size()I"]
   end
 
   test "links classes whose fields code copies into each other, with the fields and methods" do
@@ -404,10 +404,10 @@ defmodule SdmapJar.AnalyzerTest do
       for %Link{type: "copies"} = l <- c.links,
           do: {keys[l.from], keys[l.to], l.attributes}
 
-    mapper = "org.sdm.copies.Mapper#"
+    mapper = "io.sdmap.copies.Mapper#"
 
     assert Enum.sort(copies) == [
-             {"org.sdm.copies.Customer", "org.sdm.copies.CustomerDto",
+             {"io.sdmap.copies.Customer", "io.sdmap.copies.CustomerDto",
               %{
                 "fields" => [
                   %{
@@ -421,17 +421,19 @@ defmodule SdmapJar.AnalyzerTest do
                   %{"from" => "visits", "to" => "visits"}
                 ],
                 "methods" => [
-                  mapper <> "conditional(Lorg/sdm/copies/Customer;Lorg/sdm/copies/CustomerDto;)V",
-                  mapper <> "toDto(Lorg/sdm/copies/Customer;)Lorg/sdm/copies/CustomerDto;",
-                  mapper <> "viaVariable(Lorg/sdm/copies/Customer;Lorg/sdm/copies/CustomerDto;)V"
+                  mapper <>
+                    "conditional(Lio/sdmap/copies/Customer;Lio/sdmap/copies/CustomerDto;)V",
+                  mapper <> "toDto(Lio/sdmap/copies/Customer;)Lio/sdmap/copies/CustomerDto;",
+                  mapper <>
+                    "viaVariable(Lio/sdmap/copies/Customer;Lio/sdmap/copies/CustomerDto;)V"
                 ]
               }},
              # The canonical constructor of the record stores each parameter.
-             {"org.sdm.copies.Customer", "org.sdm.copies.CustomerView",
+             {"io.sdmap.copies.Customer", "io.sdmap.copies.CustomerView",
               %{
                 "fields" => [%{"from" => "id", "to" => "id"}, %{"from" => "name", "to" => "name"}],
                 "methods" => [
-                  mapper <> "toView(Lorg/sdm/copies/Customer;)Lorg/sdm/copies/CustomerView;"
+                  mapper <> "toView(Lio/sdmap/copies/Customer;)Lio/sdmap/copies/CustomerView;"
                 ]
               }}
            ]
@@ -451,8 +453,8 @@ defmodule SdmapJar.AnalyzerTest do
     calls = calls_by_key(c)
 
     run =
-      "org.sdm.dispatch.Client#run(Lorg/sdm/dispatch/Greeting;Lorg/sdm/dispatch/Polite;" <>
-        "Lorg/sdm/dispatch/Fixed;Lorg/sdm/dispatch/Both;Lorg/sdm/dispatch/Product;)Ljava/lang/String;"
+      "io.sdmap.dispatch.Client#run(Lio/sdmap/dispatch/Greeting;Lio/sdmap/dispatch/Polite;" <>
+        "Lio/sdmap/dispatch/Fixed;Lio/sdmap/dispatch/Both;Lio/sdmap/dispatch/Product;)Ljava/lang/String;"
 
     from_run =
       for {^run, to, attributes} <- calls,
@@ -460,29 +462,29 @@ defmodule SdmapJar.AnalyzerTest do
 
     assert Enum.sort_by(from_run, &elem(&1, 1)) == [
              # A method reference of kind REF_invokeVirtual.
-             {"org.sdm.dispatch.Polite#text()Ljava/lang/String;", 0, true},
+             {"io.sdmap.dispatch.Polite#text()Ljava/lang/String;", 0, true},
              # invokeinterface of an abstract interface method.
-             {"org.sdm.dispatch.Greeting#text()Ljava/lang/String;", 1, true},
+             {"io.sdmap.dispatch.Greeting#text()Ljava/lang/String;", 1, true},
              # Polite.shout() is the default method of Greeting.
-             {"org.sdm.dispatch.Greeting#shout()Ljava/lang/String;", 2, true},
+             {"io.sdmap.dispatch.Greeting#shout()Ljava/lang/String;", 2, true},
              # A method of a final class.
-             {"org.sdm.dispatch.Fixed#value()Ljava/lang/String;", 3, nil},
+             {"io.sdmap.dispatch.Fixed#value()Ljava/lang/String;", 3, nil},
              # Both.hello(): the default method of the more specific interface.
-             {"org.sdm.dispatch.WarmHello#hello()Ljava/lang/String;", 4, true},
+             {"io.sdmap.dispatch.WarmHello#hello()Ljava/lang/String;", 4, true},
              # Product.label(): declared in its super class.
-             {"org.sdm.dispatch.LabelBase#label()Ljava/lang/String;", 5, true},
+             {"io.sdmap.dispatch.LabelBase#label()Ljava/lang/String;", 5, true},
              # A private method (invokevirtual since Java 11) and a static one.
-             {"org.sdm.dispatch.Client#helper()Ljava/lang/String;", 6, nil},
-             {"org.sdm.dispatch.Client#twice(Ljava/lang/String;)Ljava/lang/String;", 7, nil}
+             {"io.sdmap.dispatch.Client#helper()Ljava/lang/String;", 6, nil},
+             {"io.sdmap.dispatch.Client#twice(Ljava/lang/String;)Ljava/lang/String;", 7, nil}
            ]
 
     # super.text() is invokespecial: never dispatched.
-    assert {"org.sdm.dispatch.Loud#text()Ljava/lang/String;",
-            "org.sdm.dispatch.Polite#text()Ljava/lang/String;", %{"order" => 0}} in calls
+    assert {"io.sdmap.dispatch.Loud#text()Ljava/lang/String;",
+            "io.sdmap.dispatch.Polite#text()Ljava/lang/String;", %{"order" => 0}} in calls
 
     # A default method calling an abstract one of its own interface.
-    assert {"org.sdm.dispatch.Greeting#shout()Ljava/lang/String;",
-            "org.sdm.dispatch.Greeting#text()Ljava/lang/String;",
+    assert {"io.sdmap.dispatch.Greeting#shout()Ljava/lang/String;",
+            "io.sdmap.dispatch.Greeting#text()Ljava/lang/String;",
             %{"order" => 0, "dispatch" => true}} in calls
 
     assert c.diagnostics == []
@@ -494,12 +496,12 @@ defmodule SdmapJar.AnalyzerTest do
       for %{"kind" => "call"} = n <- run_element.attributes["control_flow"]["nodes"],
           do: {n["method"], n["dispatch"]}
 
-    assert {"org.sdm.dispatch.Greeting#shout()Ljava/lang/String;", true} in flow_calls
-    assert {"org.sdm.dispatch.LabelBase#label()Ljava/lang/String;", true} in flow_calls
-    assert {"org.sdm.dispatch.Fixed#value()Ljava/lang/String;", nil} in flow_calls
+    assert {"io.sdmap.dispatch.Greeting#shout()Ljava/lang/String;", true} in flow_calls
+    assert {"io.sdmap.dispatch.LabelBase#label()Ljava/lang/String;", true} in flow_calls
+    assert {"io.sdmap.dispatch.Fixed#value()Ljava/lang/String;", nil} in flow_calls
     assert {"java.util.function.Supplier#get()Ljava/lang/Object;", nil} in flow_calls
     # A method reference stands for a call of the method it names.
-    assert {"org.sdm.dispatch.Polite#text()Ljava/lang/String;", true} in flow_calls
+    assert {"io.sdmap.dispatch.Polite#text()Ljava/lang/String;", true} in flow_calls
 
     # The class the call names, where the method it resolves to is declared
     # above it: Product.label() resolves to LabelBase.label().
@@ -509,21 +511,22 @@ defmodule SdmapJar.AnalyzerTest do
           do: {n["method"], r}
 
     assert receivers == [
-             {"org.sdm.dispatch.Greeting#shout()Ljava/lang/String;", "org.sdm.dispatch.Polite"},
-             {"org.sdm.dispatch.WarmHello#hello()Ljava/lang/String;", "org.sdm.dispatch.Both"},
-             {"org.sdm.dispatch.LabelBase#label()Ljava/lang/String;", "org.sdm.dispatch.Product"}
+             {"io.sdmap.dispatch.Greeting#shout()Ljava/lang/String;", "io.sdmap.dispatch.Polite"},
+             {"io.sdmap.dispatch.WarmHello#hello()Ljava/lang/String;", "io.sdmap.dispatch.Both"},
+             {"io.sdmap.dispatch.LabelBase#label()Ljava/lang/String;",
+              "io.sdmap.dispatch.Product"}
            ]
   end
 
   @external_app Path.expand("fixtures/external/external-app.jar", __DIR__)
   @external_api Path.expand("fixtures/external/external-api.jar", __DIR__)
-  @charge "org.sdm.ext.api.Gateway#charge(Ljava/lang/String;)Ljava/lang/String;"
-  @buy "org.sdm.ext.app.Shop#buy(Ljava/lang/String;)Ljava/lang/String;"
+  @charge "io.sdmap.ext.api.Gateway#charge(Ljava/lang/String;)Ljava/lang/String;"
+  @buy "io.sdmap.ext.app.Shop#buy(Ljava/lang/String;)Ljava/lang/String;"
 
   test "links calls of a bundled library's interface to the classes that implement it" do
     {:ok, c} = Analyzer.analyze(input(File.read!(@external_app)))
     by_id = Map.new(c.elements, &{&1.id, &1})
-    gateway = Enum.find(c.elements, &(&1.key == "org.sdm.ext.api.Gateway"))
+    gateway = Enum.find(c.elements, &(&1.key == "io.sdmap.ext.api.Gateway"))
 
     assert gateway.type == "class"
     assert gateway.attributes == %{"kind" => "interface"}
@@ -531,7 +534,7 @@ defmodule SdmapJar.AnalyzerTest do
 
     charge = Enum.find(c.elements, &(&1.key == @charge))
     assert charge.parent == gateway.id
-    assert charge.attributes["inherited"] == ["org.sdm.ext.api.Gateway"]
+    assert charge.attributes["inherited"] == ["io.sdmap.ext.api.Gateway"]
 
     assert {@buy, @charge, %{"order" => 0, "dispatch" => true}} in calls_by_key(c)
 
@@ -541,8 +544,8 @@ defmodule SdmapJar.AnalyzerTest do
           do: by_id[from].key
 
     assert Enum.sort(implementations) == [
-             "org.sdm.ext.app.CardGateway#charge(Ljava/lang/String;)Ljava/lang/String;",
-             "org.sdm.ext.app.CashGateway#charge(Ljava/lang/String;)Ljava/lang/String;"
+             "io.sdmap.ext.app.CardGateway#charge(Ljava/lang/String;)Ljava/lang/String;",
+             "io.sdmap.ext.app.CashGateway#charge(Ljava/lang/String;)Ljava/lang/String;"
            ]
   end
 
@@ -569,7 +572,7 @@ defmodule SdmapJar.AnalyzerTest do
     by_id = Map.new(c.elements, &{&1.id, &1})
 
     assert [%{source: "api"} = gateway] =
-             Enum.filter(c.elements, &(&1.key == "org.sdm.ext.api.Gateway"))
+             Enum.filter(c.elements, &(&1.key == "io.sdmap.ext.api.Gateway"))
 
     assert [%{source: "api"} = charge] = Enum.filter(c.elements, &(&1.key == @charge))
     assert charge.parent == gateway.id
@@ -589,13 +592,13 @@ defmodule SdmapJar.AnalyzerTest do
     {:ok, c} = Analyzer.analyze(input(File.read!(@external_app)))
 
     names =
-      for %{type: "class", key: "org.sdm.ext.app.Op" <> _} = e <- c.elements,
+      for %{type: "class", key: "io.sdmap.ext.app.Op" <> _} = e <- c.elements,
           do: {e.key, e.name}
 
     assert Enum.sort(names) == [
-             {"org.sdm.ext.app.Op", "Op"},
-             {"org.sdm.ext.app.Op$1", "ADD"},
-             {"org.sdm.ext.app.Op$2", "SUB"}
+             {"io.sdmap.ext.app.Op", "Op"},
+             {"io.sdmap.ext.app.Op$1", "ADD"},
+             {"io.sdmap.ext.app.Op$2", "SUB"}
            ]
   end
 
@@ -607,24 +610,24 @@ defmodule SdmapJar.AnalyzerTest do
       Enum.find(
         c.elements,
         &(&1.key ==
-            "org.sdm.dispatch.Callbacks#run(Lorg/sdm/dispatch/Handler;Lorg/sdm/dispatch/Greeting;)V")
+            "io.sdmap.dispatch.Callbacks#run(Lio/sdmap/dispatch/Handler;Lio/sdmap/dispatch/Greeting;)V")
       )
 
     flow_calls =
       for %{"kind" => "call"} = n <- run.attributes["control_flow"]["nodes"],
           do: {n["method"], n["lambda"], n["dispatch"]}
 
-    assert {"org.sdm.dispatch.Handler#handle(Ljava/lang/Object;)V", nil, true} in flow_calls
+    assert {"io.sdmap.dispatch.Handler#handle(Ljava/lang/Object;)V", nil, true} in flow_calls
 
     assert [{_body, true, nil}] =
              Enum.filter(flow_calls, fn {m, _, _} -> String.contains?(m, "#lambda$") end)
 
     # The bridge of TextHandler implements Handler.handle(Object) and calls
     # handle(String), which a sub class could override.
-    bridge = "org.sdm.dispatch.TextHandler#handle(Ljava/lang/Object;)V"
+    bridge = "io.sdmap.dispatch.TextHandler#handle(Ljava/lang/Object;)V"
     assert "bridge" in Enum.find(c.elements, &(&1.key == bridge)).attributes["access"]
 
-    assert {bridge, "org.sdm.dispatch.TextHandler#handle(Ljava/lang/String;)V",
+    assert {bridge, "io.sdmap.dispatch.TextHandler#handle(Ljava/lang/String;)V",
             %{"order" => 0, "dispatch" => true}} in calls
   end
 
@@ -639,38 +642,39 @@ defmodule SdmapJar.AnalyzerTest do
 
     assert Enum.sort(links) == [
              # Implementing methods without code: abstract interface methods.
-             {"implements", "org.sdm.dispatch.Casual#text", "org.sdm.dispatch.Greeting#text",
+             {"implements", "io.sdmap.dispatch.Casual#text", "io.sdmap.dispatch.Greeting#text",
               %{}},
              # Product implements Labeled with the method it inherits.
-             {"implements", "org.sdm.dispatch.LabelBase#label", "org.sdm.dispatch.Labeled#label",
-              %{"via" => ["org.sdm.dispatch.Product"]}},
+             {"implements", "io.sdmap.dispatch.LabelBase#label",
+              "io.sdmap.dispatch.Labeled#label", %{"via" => ["io.sdmap.dispatch.Product"]}},
              # Lambdas and a method reference implement interface methods of
              # the artifact, also one inherited from a library type. A method
              # reference to a method that implements it already (polite::text)
              # adds nothing, nor does one to a JDK method (String::trim).
-             {"implements", "org.sdm.dispatch.Lambdas#lambda$consumer$1",
-              "org.sdm.dispatch.MyConsumer#accept", %{"lambda" => true}},
-             {"implements", "org.sdm.dispatch.Lambdas#lambda$lambda$0",
-              "org.sdm.dispatch.Greeting#text", %{"lambda" => true}},
-             {"implements", "org.sdm.dispatch.Lambdas#name", "org.sdm.dispatch.Greeting#text",
+             {"implements", "io.sdmap.dispatch.Lambdas#lambda$consumer$1",
+              "io.sdmap.dispatch.MyConsumer#accept", %{"lambda" => true}},
+             {"implements", "io.sdmap.dispatch.Lambdas#lambda$lambda$0",
+              "io.sdmap.dispatch.Greeting#text", %{"lambda" => true}},
+             {"implements", "io.sdmap.dispatch.Lambdas#name", "io.sdmap.dispatch.Greeting#text",
               %{"lambda" => true}},
              # The nearest: Polite.text, and Greeting.text through Polite.
-             {"implements", "org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Greeting#text", %{}},
+             {"implements", "io.sdmap.dispatch.Loud#text", "io.sdmap.dispatch.Greeting#text",
+              %{}},
              # The bridge accept(Object) implements a method of a library
              # interface that MyConsumer inherits.
-             {"implements", "org.sdm.dispatch.MyConsumerImpl#accept",
-              "org.sdm.dispatch.MyConsumer#accept", %{}},
-             {"implements", "org.sdm.dispatch.Polite#text", "org.sdm.dispatch.Greeting#text",
+             {"implements", "io.sdmap.dispatch.MyConsumerImpl#accept",
+              "io.sdmap.dispatch.MyConsumer#accept", %{}},
+             {"implements", "io.sdmap.dispatch.Polite#text", "io.sdmap.dispatch.Greeting#text",
               %{}},
              # The bridge handle(Object) of a generic interface.
-             {"implements", "org.sdm.dispatch.TextHandler#handle",
-              "org.sdm.dispatch.Handler#handle", %{}},
+             {"implements", "io.sdmap.dispatch.TextHandler#handle",
+              "io.sdmap.dispatch.Handler#handle", %{}},
              # The bridge get(int) overrides a method of a library super
              # class that Words inherits.
-             {"overrides", "org.sdm.dispatch.Letters#get", "org.sdm.dispatch.Words#get", %{}},
+             {"overrides", "io.sdmap.dispatch.Letters#get", "io.sdmap.dispatch.Words#get", %{}},
              # Overriding methods with code: a class's method, a default method.
-             {"overrides", "org.sdm.dispatch.Loud#text", "org.sdm.dispatch.Polite#text", %{}},
-             {"overrides", "org.sdm.dispatch.WarmHello#hello", "org.sdm.dispatch.Hello#hello",
+             {"overrides", "io.sdmap.dispatch.Loud#text", "io.sdmap.dispatch.Polite#text", %{}},
+             {"overrides", "io.sdmap.dispatch.WarmHello#hello", "io.sdmap.dispatch.Hello#hello",
               %{}}
            ]
   end
@@ -680,8 +684,8 @@ defmodule SdmapJar.AnalyzerTest do
     by_key = Map.new(c.elements, &{&1.key, &1})
     calls = calls_by_key(c)
 
-    accept = by_key["org.sdm.dispatch.MyConsumer#accept(Ljava/lang/Object;)V"]
-    assert accept.parent == by_key["org.sdm.dispatch.MyConsumer"].id
+    accept = by_key["io.sdmap.dispatch.MyConsumer#accept(Ljava/lang/Object;)V"]
+    assert accept.parent == by_key["io.sdmap.dispatch.MyConsumer"].id
     assert accept.name == "accept(Object)"
 
     assert accept.attributes == %{
@@ -691,11 +695,11 @@ defmodule SdmapJar.AnalyzerTest do
              "inherited" => ["java.util.function.Consumer"]
            }
 
-    get = by_key["org.sdm.dispatch.Words#get(I)Ljava/lang/Object;"]
+    get = by_key["io.sdmap.dispatch.Words#get(I)Ljava/lang/Object;"]
     assert get.attributes["inherited"] == ["java.util.AbstractList"]
 
     run =
-      "org.sdm.dispatch.Inherited#run(Lorg/sdm/dispatch/MyConsumer;Lorg/sdm/dispatch/Words;)" <>
+      "io.sdmap.dispatch.Inherited#run(Lio/sdmap/dispatch/MyConsumer;Lio/sdmap/dispatch/Words;)" <>
         "Ljava/lang/String;"
 
     assert {run, accept.key, %{"order" => 0, "dispatch" => true}} in calls
@@ -708,7 +712,7 @@ defmodule SdmapJar.AnalyzerTest do
     assert {accept.key, true} in flow_calls
 
     # Only methods that calls name: Words.size() is not called.
-    refute Map.has_key?(by_key, "org.sdm.dispatch.Words#size()I")
+    refute Map.has_key?(by_key, "io.sdmap.dispatch.Words#size()I")
     # A method of a JDK type itself stays outside the map.
     refute Enum.any?(c.elements, &String.starts_with?(&1.key, "java."))
   end
@@ -726,27 +730,30 @@ defmodule SdmapJar.AnalyzerTest do
     artifact = by_key[{"artifact", "artifact"}]
     assert artifact.name == "sample-app 0.1.0"
     assert artifact.attributes["layout"] == "spring-boot"
-    assert artifact.attributes["start_class"] == "org.sdm.sample.SampleApplication"
+    assert artifact.attributes["start_class"] == "io.sdmap.sample.SampleApplication"
 
-    lib = by_key[{"library", "pkg:maven/org.sdm/greeting-lib@1.0.0"}]
+    lib = by_key[{"library", "pkg:maven/io.sdmap/greeting-lib@1.0.0"}]
     assert lib.parent == artifact.id
     assert lib.layers == ["libraries"]
 
-    status = by_key[{"class", "org.sdm.sample.owner.Owner$Status"}]
+    status = by_key[{"class", "io.sdmap.sample.owner.Owner$Status"}]
     assert status.name == "Status"
-    assert status.parent == by_key[{"class", "org.sdm.sample.owner.Owner"}].id
+    assert status.parent == by_key[{"class", "io.sdmap.sample.owner.Owner"}].id
 
     # Library classes are not part of the artifact's own structure.
-    refute Map.has_key?(by_key, {"class", "org.sdm.greeting.Greeter"})
+    refute Map.has_key?(by_key, {"class", "io.sdmap.greeting.Greeter"})
 
-    show = by_key[{"method", "org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;"}]
-    welcome = by_key[{"method", "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"}]
+    show = by_key[{"method", "io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;"}]
+
+    welcome =
+      by_key[{"method", "io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"}]
+
     assert show.name == "show(long)"
     assert Link.new("calls", show.id, welcome.id, %{"order" => 0, "dispatch" => true}) in c.links
 
     # welcome calls findById, then its lambda body: ranked in code order.
     find =
-      by_key[{"method", "org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}]
+      by_key[{"method", "io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}]
 
     calls = for %Link{type: "calls", from: from} = l <- c.links, from == welcome.id, do: l
 
@@ -768,20 +775,20 @@ defmodule SdmapJar.AnalyzerTest do
     by_key = Map.new(c.elements, &{{&1.type, &1.key}, &1})
 
     find =
-      by_key[{"method", "org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}]
+      by_key[{"method", "io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}]
 
     assert find.attributes["returns"] == "java.util.Optional"
-    assert find.attributes["generic_returns"] == "java.util.Optional<org.sdm.sample.owner.Owner>"
+    assert find.attributes["generic_returns"] == "java.util.Optional<io.sdmap.sample.owner.Owner>"
     assert find.attributes["parameter_names"] == ["id"]
     # A generic form only where it says more than the erased one.
     refute Map.has_key?(find.attributes, "generic_parameters")
 
-    repository = by_key[{"class", "org.sdm.sample.owner.OwnerRepository"}]
+    repository = by_key[{"class", "io.sdmap.sample.owner.OwnerRepository"}]
     owners = Enum.find(repository.attributes["fields"], &(&1["name"] == "owners"))
     assert owners["type"] == "java.util.List"
-    assert owners["generic_type"] == "java.util.List<org.sdm.sample.owner.Owner>"
+    assert owners["generic_type"] == "java.util.List<io.sdmap.sample.owner.Owner>"
 
-    status = by_key[{"class", "org.sdm.sample.owner.Owner$Status"}]
+    status = by_key[{"class", "io.sdmap.sample.owner.Owner$Status"}]
     refute Enum.any?(status.attributes["fields"], &Map.has_key?(&1, "generic_type"))
   end
 
@@ -838,12 +845,12 @@ defmodule SdmapJar.AnalyzerTest do
              %{
                severity: :warning,
                code: :invalid_class_file,
-               location: %{"entry" => "BOOT-INF/classes/org/sdm/sample/owner/OwnerApi.class"}
+               location: %{"entry" => "BOOT-INF/classes/io/sdmap/sample/owner/OwnerApi.class"}
              }
            ] = c.diagnostics
 
-    assert Enum.any?(c.elements, &(&1.key == "org.sdm.sample.owner.OwnerService"))
-    refute Enum.any?(c.elements, &(&1.key == "org.sdm.sample.owner.OwnerApi"))
+    assert Enum.any?(c.elements, &(&1.key == "io.sdmap.sample.owner.OwnerService"))
+    refute Enum.any?(c.elements, &(&1.key == "io.sdmap.sample.owner.OwnerApi"))
   end
 
   test "reports an unreadable JAR as an error of its source only" do
@@ -902,17 +909,17 @@ defmodule SdmapJar.AnalyzerTest do
 
     assert types == [
              {"artifact", "artifact"},
-             {"class", "org.sdm.greeting.Greeter"},
-             {"method", "org.sdm.greeting.Greeter#<init>()V"},
+             {"class", "io.sdmap.greeting.Greeter"},
+             {"method", "io.sdmap.greeting.Greeter#<init>()V"},
              {"method",
-              "org.sdm.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
+              "io.sdmap.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
              {"operation",
-              "java org.sdm:greeting-lib org.sdm.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
-             {"package", "org.sdm.greeting"}
+              "java io.sdmap:greeting-lib io.sdmap.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
+             {"package", "io.sdmap.greeting"}
            ]
 
     assert Enum.find(c.elements, &(&1.type == "artifact")).attributes["purl"] ==
-             "pkg:maven/org.sdm/greeting-lib@1.0.0"
+             "pkg:maven/io.sdmap/greeting-lib@1.0.0"
   end
 
   defp pom(group, artifact, version) do
@@ -972,7 +979,7 @@ defmodule SdmapJar.AnalyzerTest do
 
   test "gives each method with code its control flow, unless switched off" do
     method = fn c, key -> Enum.find(c.elements, &(&1.type == "method" and &1.key == key)) end
-    key = "org.sdm.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
+    key = "io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
 
     {:ok, on} = Analyzer.analyze(input(fixture()))
     flow = method.(on, key).attributes["control_flow"]

@@ -14,7 +14,7 @@ defmodule SdmapJavaArchive.ControlFlowTest do
   defp class(name) do
     jar = File.read!(@jar)
     {:ok, entries, _} = Zip.entries(jar)
-    entry = Enum.find(entries, &(&1.name == "org/sdm/flow/" <> name <> ".class"))
+    entry = Enum.find(entries, &(&1.name == "io/sdmap/flow/" <> name <> ".class"))
     {:ok, bytes} = Zip.read(jar, entry)
     bytes
   end
@@ -107,12 +107,12 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     flows = flows()
 
     assert %{
-             "class" => "org.sdm.flow.NotFound",
-             "method" => "org.sdm.flow.NotFound#<init>(Ljava/lang/String;)V"
+             "class" => "io.sdmap.flow.NotFound",
+             "method" => "io.sdmap.flow.NotFound#<init>(Ljava/lang/String;)V"
            } =
              Enum.find(flows["find"]["nodes"], &(&1["kind"] == "create"))
 
-    assert [%{"lambda" => true, "method" => "org.sdm.flow.Flows#lambda$later$0" <> _}] =
+    assert [%{"lambda" => true, "method" => "io.sdmap.flow.Flows#lambda$later$0" <> _}] =
              Enum.filter(flows["later"]["nodes"], &(&1["kind"] == "call"))
   end
 

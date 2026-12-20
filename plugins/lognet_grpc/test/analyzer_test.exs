@@ -62,17 +62,17 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
 
     assert uses(input, analyze(input)) == [
              {"GreeterService.chat", "exposes",
-              "grpc greeter-lognet sdm.greeter.v1.Greeter/Chat"},
+              "grpc greeter-lognet io.sdmap.greeter.v1.Greeter/Chat"},
              {"GreeterService.chat", "exposes",
-              "grpc greeter-lognet-eu sdm.greeter.v1.Greeter/Chat"},
+              "grpc greeter-lognet-eu io.sdmap.greeter.v1.Greeter/Chat"},
              {"GreeterService.sayHello", "exposes",
-              "grpc greeter-lognet sdm.greeter.v1.Greeter/SayHello"},
+              "grpc greeter-lognet io.sdmap.greeter.v1.Greeter/SayHello"},
              {"GreeterService.sayHello", "exposes",
-              "grpc greeter-lognet-eu sdm.greeter.v1.Greeter/SayHello"},
+              "grpc greeter-lognet-eu io.sdmap.greeter.v1.Greeter/SayHello"},
              {"InternalGreeter.streamGreetings", "exposes",
-              "grpc greeter-lognet sdm.greeter.v1.Greeter/StreamGreetings"},
+              "grpc greeter-lognet io.sdmap.greeter.v1.Greeter/StreamGreetings"},
              {"InternalGreeter.streamGreetings", "exposes",
-              "grpc greeter-lognet-eu sdm.greeter.v1.Greeter/StreamGreetings"}
+              "grpc greeter-lognet-eu io.sdmap.greeter.v1.Greeter/StreamGreetings"}
            ]
   end
 
@@ -80,12 +80,14 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
     c = analyze(input())
 
     [eu] =
-      for e <- c.elements, e.key == "grpc greeter-lognet-eu sdm.greeter.v1.Greeter/Chat", do: e
+      for e <- c.elements,
+          e.key == "grpc greeter-lognet-eu io.sdmap.greeter.v1.Greeter/Chat",
+          do: e
 
     assert eu.layers == ["grpc"]
 
     assert eu.attributes["grpc"] == %{
-             "service" => "sdm.greeter.v1.Greeter",
+             "service" => "io.sdmap.greeter.v1.Greeter",
              "method" => "Chat",
              "streaming" => "bidi"
            }
@@ -111,11 +113,11 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
     c = analyze(input)
 
     [operation] =
-      for e <- c.elements, e.key == "grpc greeter-lognet sdm.greeter.v1.Greeter/Chat", do: e
+      for e <- c.elements, e.key == "grpc greeter-lognet io.sdmap.greeter.v1.Greeter/Chat", do: e
 
     [method] =
       for e <- input.elements,
-          String.starts_with?(e.key, "org.sdm.lgrpc.GreeterService#chat"),
+          String.starts_with?(e.key, "io.sdmap.lgrpc.GreeterService#chat"),
           do: e
 
     other = %{operation | id: SdmapSpec.Id.digest("elsewhere"), key: "grpc - x"}
@@ -170,7 +172,7 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
     services =
       for e <- c.elements, e.type == "component", "grpc" in e.layers do
         assert e.attributes["framework"] == "grpc"
-        assert e.attributes["grpc"]["services"] == ["sdm.greeter.v1.Greeter"]
+        assert e.attributes["grpc"]["services"] == ["io.sdmap.greeter.v1.Greeter"]
 
         represented =
           for l <- c.links, l.type == "represents", l.from == e.id, do: by_id[l.to].key
@@ -179,14 +181,14 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
       end
 
     assert services == [
-             {"grpc org.sdm.lgrpc.GreeterService", ["org.sdm.lgrpc.GreeterService"]},
-             {"grpc org.sdm.lgrpc.InternalGreeter", ["org.sdm.lgrpc.InternalGreeter"]}
+             {"grpc io.sdmap.lgrpc.InternalGreeter", ["io.sdmap.lgrpc.InternalGreeter"]},
+             {"grpc io.sdmap.lgrpc.GreeterService", ["io.sdmap.lgrpc.GreeterService"]}
            ]
   end
 
   test "a gRPC service component represents the bean of its class, if the map has one" do
     input = input()
-    [class] = for e <- input.elements, e.key == "org.sdm.lgrpc.GreeterService", do: e
+    [class] = for e <- input.elements, e.key == "io.sdmap.lgrpc.GreeterService", do: e
     bean = SdmapSdk.Element.new("component", class.source, class.key, parent: class.parent)
     bean_link = Link.new("represents", bean.id, class.id)
 
@@ -194,7 +196,7 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
 
     [service] =
       for e <- c.elements,
-          e.key == "grpc org.sdm.lgrpc.GreeterService",
+          e.key == "grpc io.sdmap.lgrpc.GreeterService",
           do: e
 
     assert for(l <- c.links, l.type == "represents", l.from == service.id, do: l.to) == [
@@ -263,11 +265,11 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
           do: {e.key, e.attributes["setup"]}
 
     assert interceptors == %{
-             "lognet_grpc interceptor org.sdm.lgrpc.AuthInterceptor" => %{
+             "lognet_grpc interceptor io.sdmap.lgrpc.AuthInterceptor" => %{
                "kind" => "interceptor",
                "side" => "server"
              },
-             "lognet_grpc interceptor org.sdm.lgrpc.MetricsInterceptor" => %{
+             "lognet_grpc interceptor io.sdmap.lgrpc.MetricsInterceptor" => %{
                "kind" => "interceptor",
                "side" => "server"
              }
@@ -289,9 +291,9 @@ defmodule SdmapLognetGrpc.AnalyzerTest do
 
     # InternalGreeter turns the global interceptors off.
     assert Enum.sort(intercepts) == [
-             {"AuthInterceptor", "grpc org.sdm.lgrpc.GreeterService", %{}},
-             {"AuthInterceptor", "grpc org.sdm.lgrpc.InternalGreeter", %{}},
-             {"MetricsInterceptor", "grpc org.sdm.lgrpc.GreeterService",
+             {"AuthInterceptor", "grpc io.sdmap.lgrpc.GreeterService", %{}},
+             {"AuthInterceptor", "grpc io.sdmap.lgrpc.InternalGreeter", %{}},
+             {"MetricsInterceptor", "grpc io.sdmap.lgrpc.GreeterService",
               %{"global" => true, "order" => 1}}
            ]
   end

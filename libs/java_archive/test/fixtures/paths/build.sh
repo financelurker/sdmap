@@ -4,7 +4,7 @@
 #
 # Builds paths.jar, a plain JAR of the classes in src/, whose methods
 # branch, catch exceptions and call helpers in the shapes that
-# SdmJavaArchive.Paths follows.
+# SdmapJavaArchive.Paths follows.
 #
 #   ./build.sh          rebuild paths.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

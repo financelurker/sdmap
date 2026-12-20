@@ -61,7 +61,7 @@ cat > "$WORK/app.mf" <<MF
 Manifest-Version: 1.0
 Created-By: SDM test fixture
 Main-Class: org.springframework.boot.loader.launch.JarLauncher
-Start-Class: org.sdm.web.WebApplication
+Start-Class: io.sdmap.web.WebApplication
 Spring-Boot-Classes: BOOT-INF/classes/
 Spring-Boot-Lib: BOOT-INF/lib/
 

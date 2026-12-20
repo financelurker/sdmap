@@ -386,7 +386,7 @@ test.describe("sample-app", () => {
     await shot(page, "sample-app", "2-method");
 
     // A package: its diagram comes with Mermaid text.
-    await page.fill("#uml-search", "org.sdm.sample.owner");
+    await page.fill("#uml-search", "io.sdmap.sample.owner");
     await page.locator("#uml-results li").first().click();
     await settle(page);
     await page.locator("#uml-panel .mermaid-toggle").click();
@@ -439,7 +439,7 @@ test.describe("sample-app", () => {
     await loadSearch(page);
     for (const [frame, bean] of [["Services (1)", "OwnerService"], ["Persistence (1)", "OwnerRepository"]]) {
       const at = await page.evaluate((q) => SDMAP_UML.searchIndex().entries.findIndex(
-        (e) => e[1] === "component" && e[2] === q), "org.sdm.sample.owner." + bean);
+        (e) => e[1] === "component" && e[2] === q), "io.sdmap.sample.owner." + bean);
       expect(at).toBeGreaterThanOrEqual(0);
       await flyTo(page, at);
       await page.click("#uml-out");

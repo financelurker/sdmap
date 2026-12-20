@@ -4,7 +4,7 @@
 #
 # Builds three small Spring Boot apps that call the greeter that
 # ../spring-grpc-app/spring-grpc-app.jar serves (spring.application.name
-# "greeter", sdm.greeter.v1.Greeter), each configured another way:
+# "greeter", io.sdmap.greeter.v1.Greeter), each configured another way:
 #
 #   plain-client.jar   plain grpc-java: forTarget("dns:///Greeter:443") and
 #                      forAddress("greeter", 9090)
@@ -74,7 +74,7 @@ app() {
   mkdir -p "$APP/BOOT-INF/classes" "$APP/BOOT-INF/lib" "$APP/META-INF"
   # shellcheck disable=SC2046
   $JAVAC -cp "$WORK/stubs" -d "$APP/BOOT-INF/classes" \
-    $(sources $GRPC/app/src/org/sdm/grpc/greeter) $(sources "$name/src")
+    $(sources $GRPC/app/src/io/sdmap/grpc/greeter) $(sources "$name/src")
   cp -R "$name/resources/." "$APP/BOOT-INF/classes/"
   mv "$APP/BOOT-INF/classes/META-INF/maven" "$APP/META-INF/maven"
   rmdir "$APP/BOOT-INF/classes/META-INF"
@@ -92,9 +92,9 @@ MF
   jar_from "$APP" "$WORK/$name.mf" "$WORK/$name-client.jar"
 }
 
-app plain org.sdm.clients.plain.TargetClient grpc-stub-1.86.0
-app spring org.sdm.clients.spring.ClientApplication grpc-stub-1.86.0 spring-grpc-core-1.1.2
-app devh org.sdm.clients.devh.NamedClient grpc-stub-1.86.0 grpc-spring-boot-starter-3.1.0
+app plain io.sdmap.clients.plain.TargetClient grpc-stub-1.86.0
+app spring io.sdmap.clients.spring.ClientApplication grpc-stub-1.86.0 spring-grpc-core-1.1.2
+app devh io.sdmap.clients.devh.NamedClient grpc-stub-1.86.0 grpc-spring-boot-starter-3.1.0
 
 status=0
 for name in plain spring devh; do

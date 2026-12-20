@@ -7,4 +7,4 @@ spring:
     bootstrap-servers: kafka:9092
     producer:
       properties:
-        interceptor.classes: org.sdm.messaging.MetricsProducerInterceptor
+        interceptor.classes: io.sdmap.messaging.MetricsProducerInterceptor

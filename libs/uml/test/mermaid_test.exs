@@ -52,7 +52,7 @@ defmodule SdmapUml.MermaidTest do
     assert {"sample-app 0.1.0", :flowchart} in paths
     assert {"sample-app 0.1.0 / HTTP API", :class_diagram} in paths
     assert {"sample-app 0.1.0 / Code", :flowchart} in paths
-    assert {"sample-app 0.1.0 / Code / org.sdm.sample / owner", :class_diagram} in paths
+    assert {"sample-app 0.1.0 / Code / io.sdmap.sample / owner", :class_diagram} in paths
     assert {"sample-app 0.1.0 / Database", :class_diagram} in paths
     refute Enum.any?(paths, fn {path, _} -> String.ends_with?(path, "OwnerService") end)
   end

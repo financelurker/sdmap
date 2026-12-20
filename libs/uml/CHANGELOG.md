@@ -372,7 +372,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Diagrams name contracts without what their technology or package
   already says, written out in full: the gRPC API lists `Greeter/Chat`
-  for `sdm.greeter.v1.Greeter/Chat` (two methods that would then share a
+  for `io.sdmap.greeter.v1.Greeter/Chat` (two methods that would then share a
   name keep their full names), the regions beside a bean list
   `OrderPlaced`, `orders` and `DB_HOST` (their technology is shown below
   them), a bean's entries `«kafka» orders`, and Other `Orders/Place`.

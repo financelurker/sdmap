@@ -13,7 +13,7 @@ defmodule SdmapJavaArchive.ArgumentsTest do
   defp class(name) do
     jar = File.read!(@jar)
     {:ok, entries, _} = Zip.entries(jar)
-    entry = Enum.find(entries, &(&1.name == "org/sdm/flow/" <> name <> ".class"))
+    entry = Enum.find(entries, &(&1.name == "io/sdmap/flow/" <> name <> ".class"))
     {:ok, bytes} = Zip.read(jar, entry)
     bytes
   end
@@ -26,19 +26,19 @@ defmodule SdmapJavaArchive.ArgumentsTest do
 
   test "finds the type of the argument of each call by where it comes from" do
     assert arguments("origins", arguments: [@sink]) == [
-             {0, {:exact, "org.sdm.flow.Owner"}},
-             {1, {:declared, "org.sdm.flow.Owner"}},
-             {2, {:declared, "org.sdm.flow.Owner"}},
-             {3, {:declared, "org.sdm.flow.NotFound"}},
-             {4, {:declared, "org.sdm.flow.NotFound"}},
+             {0, {:exact, "io.sdmap.flow.Owner"}},
+             {1, {:declared, "io.sdmap.flow.Owner"}},
+             {2, {:declared, "io.sdmap.flow.Owner"}},
+             {3, {:declared, "io.sdmap.flow.NotFound"}},
+             {4, {:declared, "io.sdmap.flow.NotFound"}},
              {5, {:declared, "java.lang.Long"}}
            ]
   end
 
   test "follows values stored in local variables" do
     assert arguments("variables", arguments: [@sink]) == [
-             {0, {:exact, "org.sdm.flow.Owner"}},
-             {1, {:declared, "org.sdm.flow.Owner"}}
+             {0, {:exact, "io.sdmap.flow.Owner"}},
+             {1, {:declared, "io.sdmap.flow.Owner"}}
            ]
   end
 
@@ -58,14 +58,14 @@ defmodule SdmapJavaArchive.ArgumentsTest do
   test "lists the class constants of a method in code order" do
     {:ok, c} = ClassFile.parse(class("Arguments"))
     m = Enum.find(c.methods, &(&1.name == "supports"))
-    assert m.classes == ["org.sdm.flow.Owner", "org.sdm.flow.NotFound"]
+    assert m.classes == ["io.sdmap.flow.Owner", "io.sdmap.flow.NotFound"]
 
     # The sequence holds them too, between the calls: `int.class` is a
     # static field read (Integer.TYPE), no class constant.
     assert [
-             {:class, "org.sdm.flow.Owner"},
+             {:class, "io.sdmap.flow.Owner"},
              {:call, {"java.lang.Class", "isAssignableFrom", _}},
-             {:class, "org.sdm.flow.NotFound"},
+             {:class, "io.sdmap.flow.NotFound"},
              {:field, {"java.lang.Integer", "TYPE", _}}
            ] = m.sequence
   end

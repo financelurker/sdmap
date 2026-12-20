@@ -49,12 +49,12 @@ defmodule SdmapFilesTest do
   end
 
   test "a relative name is read in the package first, then anywhere" do
-    files = %{"org/sdm/a/x.json" => "a", "org/sdm/b/x.json" => "b", "x.json" => "root"}
-    assert SdmapFiles.resources(files, "x.json", "org/sdm/a") == {:ok, ["a"]}
-    assert SdmapFiles.resources(files, "x.json", "org/sdm/c") == {:ok, ["a", "b", "root"]}
+    files = %{"io/sdmap/a/x.json" => "a", "io/sdmap/b/x.json" => "b", "x.json" => "root"}
+    assert SdmapFiles.resources(files, "x.json", "io/sdmap/a") == {:ok, ["a"]}
+    assert SdmapFiles.resources(files, "x.json", "io/sdmap/c") == {:ok, ["a", "b", "root"]}
     assert SdmapFiles.resources(files, "x.json", nil) == {:ok, ["root"]}
     assert SdmapFiles.resources(files, "**/x.json", nil) == {:ok, ["a", "b", "root"]}
-    assert SdmapFiles.resources(files, "org/sdm/?/x.json", nil) == {:ok, ["a", "b"]}
+    assert SdmapFiles.resources(files, "io/sdmap/?/x.json", nil) == {:ok, ["a", "b"]}
   end
 
   test "names with regular expression characters match literally" do

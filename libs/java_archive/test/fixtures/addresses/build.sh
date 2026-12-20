@@ -4,7 +4,7 @@
 #
 # Builds addresses.jar, a plain JAR of the classes in src/ and inline/,
 # whose methods assemble paths and URIs in the shapes that
-# SdmJavaArchive.Addresses reads. inline/ is compiled with
+# SdmapJavaArchive.Addresses reads. inline/ is compiled with
 # -XDstringConcat=inline, so that its concatenation uses StringBuilder as
 # code compiled for Java 8 does. The Spring class in stubs/ is a
 # placeholder with the real name; it is compiled but not packaged.

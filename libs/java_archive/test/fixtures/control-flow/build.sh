@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Builds control-flow.jar, a plain JAR of the classes in src/, whose methods
-# have the shapes of control flow that SdmJavaArchive.ControlFlow reads.
+# have the shapes of control flow that SdmapJavaArchive.ControlFlow reads.
 #
 #   ./build.sh          rebuild control-flow.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes
