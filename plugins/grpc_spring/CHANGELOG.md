@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_grpc_spring` are documented in this file.
+All notable changes to `sdmap_grpc_spring` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `grpc.client.<name>.address`, per profile.
 
 ### Changed
+
+- Renamed the Mix application `sdm_grpc_spring` to `sdmap_grpc_spring` and its modules from
+  `SdmGrpcSpring` to `SdmapGrpcSpring`.
 
 - gRPC interceptors are linked from their own `interceptCall` method
   where the class declares it (else from the interceptor as before), with

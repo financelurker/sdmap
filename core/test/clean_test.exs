@@ -1,21 +1,21 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.CleanTest do
+defmodule SdmapCore.CleanTest do
   use ExUnit.Case, async: true
 
-  import SdmCore.TestHelper
+  import SdmapCore.TestHelper
 
   @moduletag :tmp_dir
 
   test "clean removes only what SDMap wrote into the cache and the snapshot", %{tmp_dir: dir} do
     path = write_config(dir)
-    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
-    {:ok, _} = SdmCore.build(path, plugins())
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
+    {:ok, _} = SdmapCore.build(path, plugins())
     File.write!(Path.join(dir, "sdmap/cache/mine.txt"), "keep")
     File.write!(Path.join(dir, "snapshot/mine.txt"), "keep")
 
-    assert {:ok, %{removed: removed, diagnostics: []}} = SdmCore.clean(path)
+    assert {:ok, %{removed: removed, diagnostics: []}} = SdmapCore.clean(path)
     assert removed == ["out/one", "out/two", "sdmap/cache", "snapshot"]
     assert File.ls!(Path.join(dir, "sdmap/cache")) == ["mine.txt"]
     assert File.ls!(Path.join(dir, "snapshot")) == ["mine.txt"]
@@ -25,6 +25,6 @@ defmodule SdmCore.CleanTest do
 
   test "clean without anything built removes nothing", %{tmp_dir: dir} do
     path = write_config(dir)
-    assert {:ok, %{removed: [], diagnostics: []}} = SdmCore.clean(path)
+    assert {:ok, %{removed: [], diagnostics: []}} = SdmapCore.clean(path)
   end
 end

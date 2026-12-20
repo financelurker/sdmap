@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.ViewTest do
+defmodule SdmapUml.ViewTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmSdk.{Element, Link}
-  alias SdmUml.{Node, View}
+  alias SdmapSdk.{Element, Link}
+  alias SdmapUml.{Node, View}
 
   @all ["java", "spring"]
 
@@ -304,7 +304,7 @@ defmodule SdmUml.ViewTest do
     test "frames the beans by stereotype and keeps the plain classes in the code", %{
       view: {elements, links}
     } do
-      [app] = SdmUml.diagrams(elements, links)
+      [app] = SdmapUml.diagrams(elements, links)
       names = Enum.map(app.children, & &1.name)
 
       assert ["HTTP API", "Web", "Services", "Persistence", "Setup", "Components", "Code" | _] =
@@ -325,7 +325,7 @@ defmodule SdmUml.ViewTest do
     test "draws the links of hidden classes between the frames of their beans", %{
       view: {elements, links}
     } do
-      [app] = SdmUml.diagrams(elements, links)
+      [app] = SdmapUml.diagrams(elements, links)
       edges = for e <- app.edges, do: {name(app, e.from), name(app, e.to)}
       assert {"Web", "Services"} in edges
       assert {"Services", "Persistence"} in edges

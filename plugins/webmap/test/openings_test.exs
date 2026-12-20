@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmWebmap.OpeningsTest do
+defmodule SdmapWebmap.OpeningsTest do
   @moduledoc """
   Random applications of beans and classes that are no beans, with methods
   of every visibility that call each other and read tables: wherever a
@@ -12,7 +12,7 @@ defmodule SdmWebmap.OpeningsTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Link}
+  alias SdmapSdk.{Element, Link}
 
   @accesses [["public"], ["protected"], ["private"], [], ["public", "static"]]
 
@@ -36,7 +36,7 @@ defmodule SdmWebmap.OpeningsTest do
       Element.new("dataset", "s", "sql - t",
         name: "t",
         parent: artifact.id,
-        attributes: %{"contract" => SdmSpec.Contract.attribute("data", "sql", nil, "t")}
+        attributes: %{"contract" => SdmapSpec.Contract.attribute("data", "sql", nil, "t")}
       )
 
     shaped =
@@ -71,7 +71,7 @@ defmodule SdmWebmap.OpeningsTest do
 
     layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
 
-    %SdmSdk.Output.Input{
+    %SdmapSdk.Output.Input{
       name: "app",
       sources: [%{id: "s", type: "jar", mode: :pinned, snapshot: String.duplicate("a", 64)}],
       elements: Enum.sort_by(elements, & &1.id),
@@ -143,7 +143,7 @@ defmodule SdmWebmap.OpeningsTest do
   # The activities of each file of a view (f/ and c/), by the name the
   # page loads it by.
   defp activities(input) do
-    for {path, content} <- SdmWebmap.Uml.files(input),
+    for {path, content} <- SdmapWebmap.Uml.files(input),
         [_, base] <- [Regex.run(~r{^(uml/(?:v/[^/]+/)?)(?:f|c)/}, path)],
         reduce: %{} do
       acc ->

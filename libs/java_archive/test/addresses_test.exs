@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaArchive.AddressesTest do
+defmodule SdmapJavaArchive.AddressesTest do
   use ExUnit.Case, async: true
 
-  alias SdmJavaArchive.{Addresses, ClassFile, Zip}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
 
   doctest Addresses
 

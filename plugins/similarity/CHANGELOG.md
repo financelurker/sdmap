@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_similarity` are documented in this file.
+All notable changes to `sdmap_similarity` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Inferencer `match` (`SdmSimilarity.Match`): rates each `matches` link
+- Inferencer `match` (`SdmapSimilarity.Match`): rates each `matches` link
   with a value from 0 to 100 by fixed rules (its basis, the constant
   segments both paths share, a shared namespace, how many candidates the
   contracts have), as inferences of kind `match` with method
@@ -28,3 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   classes and records, tables, Protocol Buffers messages) hold the same
   data, by schema matching of their field names and types, as inferences
   of kind `similar` with the field pairs.
+
+### Changed
+
+- Renamed the Mix application `sdm_similarity` to `sdmap_similarity` and its modules from
+  `SdmSimilarity` to `SdmapSimilarity`.

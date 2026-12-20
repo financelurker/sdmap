@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmTools.SpdxTest do
+defmodule SdmapTools.SpdxTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmTools.Spdx
+  alias SdmapTools.Spdx
 
   defp header(id), do: "# SPDX-FileCopyrightText: 2026 x\n# SPDX-License-Identifier: #{id}\n"
 

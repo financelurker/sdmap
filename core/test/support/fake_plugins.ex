@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.Test.Connector do
+defmodule SdmapCore.Test.Connector do
   @moduledoc false
-  @behaviour SdmSdk.Connector
+  @behaviour SdmapSdk.Connector
 
   @impl true
   def type, do: "fake"
@@ -20,20 +20,20 @@ defmodule SdmCore.Test.Connector do
     items = source.options["items"]
 
     if Map.has_key?(items, "fail") do
-      {:error, SdmSdk.Diagnostic.error(:failed, "asked to fail")}
+      {:error, SdmapSdk.Diagnostic.error(:failed, "asked to fail")}
     else
       {:ok,
        for {key, content} <- items do
-         %SdmSdk.Item{key: key, content: {:binary, content}, origin: "options", revision: "r1"}
+         %SdmapSdk.Item{key: key, content: {:binary, content}, origin: "options", revision: "r1"}
        end}
     end
   end
 end
 
-defmodule SdmCore.Test.Analyzer do
+defmodule SdmapCore.Test.Analyzer do
   @moduledoc false
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Element, Link}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Element, Link}
 
   @impl true
   def type, do: "fake"
@@ -80,15 +80,15 @@ defmodule SdmCore.Test.Analyzer do
      %Contribution{
        elements: Enum.flat_map(found, &elem(&1, 0)),
        links: Enum.flat_map(found, &elem(&1, 1)),
-       diagnostics: [SdmSdk.Diagnostic.warning(:note, "analyzed")]
+       diagnostics: [SdmapSdk.Diagnostic.warning(:note, "analyzed")]
      }}
   end
 end
 
-defmodule SdmCore.Test.Dependent do
+defmodule SdmapCore.Test.Dependent do
   @moduledoc false
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Element}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Element}
 
   @impl true
   def type, do: "dependent"
@@ -111,9 +111,9 @@ defmodule SdmCore.Test.Dependent do
   end
 end
 
-defmodule SdmCore.Test.Crashing do
+defmodule SdmapCore.Test.Crashing do
   @moduledoc false
-  @behaviour SdmSdk.Analyzer
+  @behaviour SdmapSdk.Analyzer
 
   @impl true
   def type, do: "crashing"
@@ -127,10 +127,10 @@ defmodule SdmCore.Test.Crashing do
   def analyze(_input), do: raise("boom")
 end
 
-defmodule SdmCore.Test.Enricher do
+defmodule SdmapCore.Test.Enricher do
   @moduledoc false
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Enrichment}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Enrichment}
 
   @impl true
   def type, do: "enricher"
@@ -168,11 +168,11 @@ defmodule SdmCore.Test.Enricher do
   end
 end
 
-defmodule SdmCore.Test.Screens do
+defmodule SdmapCore.Test.Screens do
   @moduledoc false
   # A screen with a diagnostic under every artifact the fake analyzer found.
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Ui}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Ui}
 
   @impl true
   def type, do: "screens"
@@ -196,12 +196,12 @@ defmodule SdmCore.Test.Screens do
   end
 end
 
-defmodule SdmCore.Test.Diagnoser do
+defmodule SdmapCore.Test.Diagnoser do
   @moduledoc false
   # Adds diagnostics to the screens of the screens analyzer, in two
   # enrichments, one of them repeating what the screen has.
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Enrichment, Ui}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Enrichment, Ui}
 
   @impl true
   def type, do: "diagnoser"
@@ -237,9 +237,9 @@ defmodule SdmCore.Test.Diagnoser do
   end
 end
 
-defmodule SdmCore.Test.Output do
+defmodule SdmapCore.Test.Output do
   @moduledoc false
-  @behaviour SdmSdk.Output
+  @behaviour SdmapSdk.Output
 
   @impl true
   def type, do: "lines"
@@ -272,10 +272,10 @@ defmodule SdmCore.Test.Output do
   end
 end
 
-defmodule SdmCore.Test.Auto do
+defmodule SdmapCore.Test.Auto do
   @moduledoc false
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Enrichment}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Enrichment}
 
   @impl true
   def type, do: "auto"
@@ -302,10 +302,10 @@ defmodule SdmCore.Test.Auto do
   end
 end
 
-defmodule SdmCore.Test.Afterward do
+defmodule SdmapCore.Test.Afterward do
   @moduledoc false
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Enrichment}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Enrichment}
 
   @impl true
   def type, do: "afterward"
@@ -334,10 +334,10 @@ defmodule SdmCore.Test.Afterward do
   end
 end
 
-defmodule SdmCore.Test.Pairs do
+defmodule SdmapCore.Test.Pairs do
   @moduledoc false
-  @behaviour SdmSdk.Inferencer
-  alias SdmSdk.{Inference, Inferencer.Result}
+  @behaviour SdmapSdk.Inferencer
+  alias SdmapSdk.{Inference, Inferencer.Result}
 
   @impl true
   def type, do: "pairs"
@@ -363,15 +363,15 @@ defmodule SdmCore.Test.Pairs do
     {:ok,
      %Result{
        inferences: [Inference.new("family", classes, value, "pairs", "fake 1") | pairs],
-       diagnostics: [SdmSdk.Diagnostic.warning(:note, "estimated")]
+       diagnostics: [SdmapSdk.Diagnostic.warning(:note, "estimated")]
      }}
   end
 end
 
-defmodule SdmCore.Test.Summary do
+defmodule SdmapCore.Test.Summary do
   @moduledoc false
-  @behaviour SdmSdk.Inferencer
-  alias SdmSdk.{Inference, Inferencer.Result}
+  @behaviour SdmapSdk.Inferencer
+  alias SdmapSdk.{Inference, Inferencer.Result}
 
   @impl true
   def type, do: "summary"
@@ -389,10 +389,10 @@ defmodule SdmCore.Test.Summary do
   end
 end
 
-defmodule SdmCore.Test.Broken do
+defmodule SdmapCore.Test.Broken do
   @moduledoc false
-  @behaviour SdmSdk.Inferencer
-  alias SdmSdk.{Inference, Inferencer.Result}
+  @behaviour SdmapSdk.Inferencer
+  alias SdmapSdk.{Inference, Inferencer.Result}
 
   @impl true
   def type, do: "broken"
@@ -412,7 +412,7 @@ defmodule SdmCore.Test.Broken do
         raise "boom"
 
       "error" ->
-        {:error, SdmSdk.Diagnostic.error(:no_model, "no model")}
+        {:error, SdmapSdk.Diagnostic.error(:no_model, "no model")}
 
       "unknown_element" ->
         {:ok, %Result{inferences: [%{ok | elements: [a, String.duplicate("0", 64)]}]}}
@@ -457,10 +457,10 @@ defmodule SdmCore.Test.Broken do
   end
 end
 
-defmodule SdmCore.Test.Files do
+defmodule SdmapCore.Test.Files do
   @moduledoc false
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Element}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Element}
 
   @impl true
   def type, do: "files"
@@ -481,11 +481,11 @@ defmodule SdmCore.Test.Files do
             {"dataset", "data", "/out/#{s.id}/orders/"},
             {"trigger", "trigger", "/in/orders/"}
           ] do
-        Element.new(type, s.id, SdmSpec.Contract.key("file", nil, folder),
+        Element.new(type, s.id, SdmapSpec.Contract.key("file", nil, folder),
           name: folder,
           layers: [],
           attributes: %{
-            "contract" => SdmSpec.Contract.attribute(concept, "file", nil, folder),
+            "contract" => SdmapSpec.Contract.attribute(concept, "file", nil, folder),
             "file" => %{"path" => folder, "patterns" => ["{}.csv"]}
           }
         )
@@ -495,12 +495,12 @@ defmodule SdmCore.Test.Files do
   end
 end
 
-defmodule SdmCore.Test.Hosting do
+defmodule SdmapCore.Test.Hosting do
   @moduledoc false
   # Hosts dialects, as the `html` analyzer does: records on each class the
   # dialects it got, with their options. Runs only if listed.
-  @behaviour SdmSdk.Analyzer
-  alias SdmSdk.{Analyzer.Contribution, Enrichment}
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Enrichment}
 
   @impl true
   def type, do: "hosting"
@@ -527,9 +527,9 @@ defmodule SdmCore.Test.Hosting do
   end
 end
 
-defmodule SdmCore.Test.Dialect do
+defmodule SdmapCore.Test.Dialect do
   @moduledoc false
-  @behaviour SdmSdk.Dialect
+  @behaviour SdmapSdk.Dialect
 
   @impl true
   def type, do: "zeta"
@@ -546,12 +546,12 @@ defmodule SdmCore.Test.Dialect do
   end
 
   @impl true
-  def analyze(_document, _context), do: {:ok, %SdmSdk.Dialect.Result{}}
+  def analyze(_document, _context), do: {:ok, %SdmapSdk.Dialect.Result{}}
 end
 
-defmodule SdmCore.Test.OtherDialect do
+defmodule SdmapCore.Test.OtherDialect do
   @moduledoc false
-  @behaviour SdmSdk.Dialect
+  @behaviour SdmapSdk.Dialect
 
   @impl true
   def type, do: "alpha"
@@ -564,5 +564,5 @@ defmodule SdmCore.Test.OtherDialect do
   @impl true
   def validate_options(_), do: :ok
   @impl true
-  def analyze(_document, _context), do: {:ok, %SdmSdk.Dialect.Result{}}
+  def analyze(_document, _context), do: {:ok, %SdmapSdk.Dialect.Result{}}
 end

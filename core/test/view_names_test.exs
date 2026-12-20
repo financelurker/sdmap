@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.ViewNamesTest do
+defmodule SdmapCore.ViewNamesTest do
   use ExUnit.Case, async: true
 
-  import SdmCore.TestHelper
+  import SdmapCore.TestHelper
 
-  alias SdmCore.ViewNames
+  alias SdmapCore.ViewNames
 
   @moduletag :tmp_dir
 
@@ -14,8 +14,8 @@ defmodule SdmCore.ViewNamesTest do
 
   test "a build puts the names of the default views into the cache", %{tmp_dir: dir} do
     path = write_config(dir)
-    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
-    {:ok, _} = SdmCore.build(path, plugins())
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
+    {:ok, _} = SdmapCore.build(path, plugins())
 
     # The test map has no abstractions, so its only default view is code.
     assert File.read!(views_file(dir)) == "code\n"
@@ -23,11 +23,11 @@ defmodule SdmCore.ViewNamesTest do
 
   test "the configured views keep their order, and clean removes the file", %{tmp_dir: dir} do
     path = write_config(dir, %{"views" => [%{"name" => "zeta"}, %{"name" => "alpha"}]})
-    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
-    {:ok, _} = SdmCore.build(path, plugins())
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
+    {:ok, _} = SdmapCore.build(path, plugins())
     assert File.read!(views_file(dir)) == "zeta\nalpha\n"
 
-    {:ok, _} = SdmCore.clean(path)
+    {:ok, _} = SdmapCore.clean(path)
     refute File.exists?(views_file(dir))
   end
 

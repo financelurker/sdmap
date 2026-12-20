@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.StructureTest do
+defmodule SdmapUml.StructureTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Link}
-  alias SdmUml.{Mermaid, Structure}
+  alias SdmapSdk.{Element, Link}
+  alias SdmapUml.{Mermaid, Structure}
 
   doctest Structure
 

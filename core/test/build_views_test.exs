@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.BuildViewsTest do
+defmodule SdmapCore.BuildViewsTest do
   use ExUnit.Case, async: true
 
-  alias SdmCore.Build
-  alias SdmSdk.{Element, Link}
+  alias SdmapCore.Build
+  alias SdmapSdk.{Element, Link}
 
   describe "views" do
     defp layered(key, layers), do: %{Element.new("class", "s", key) | layers: layers}

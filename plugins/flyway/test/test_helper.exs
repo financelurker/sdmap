@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmFlyway.TestHelper do
+defmodule SdmapFlyway.TestHelper do
   @moduledoc false
 
   # The shop app of the JAR plugin's tests, and what the jar analyzer finds
@@ -20,7 +20,7 @@ defmodule SdmFlyway.TestHelper do
     for line <- String.split(File.read!(@shop_golden), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "key") do
-      %SdmSdk.Element{
+      %SdmapSdk.Element{
         id: json["id"],
         type: json["type"],
         key: json["key"],
@@ -39,10 +39,10 @@ defmodule SdmFlyway.TestHelper do
     {:ok, {_, bytes}} = :zip.create(~c"app.jar", entries, [:memory])
 
     artifact =
-      SdmSdk.Element.new("artifact", "app", "app", attributes: %{"layout" => "plain"})
+      SdmapSdk.Element.new("artifact", "app", "app", attributes: %{"layout" => "plain"})
 
     library =
-      SdmSdk.Element.new("library", "app", "path:lib/flyway-core-9.jar",
+      SdmapSdk.Element.new("library", "app", "path:lib/flyway-core-9.jar",
         parent: artifact.id,
         attributes: %{"path" => "lib/flyway-core-9.jar"}
       )
@@ -52,9 +52,9 @@ defmodule SdmFlyway.TestHelper do
 
   @doc "An analyzer input with the JAR as jar source `app`."
   def input(bytes \\ shop(), elements \\ shop_elements(), options \\ %{}) do
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    source = %SdmSdk.Analyzer.SnapshotSource{
+    source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
       type: "jar",
       mode: :pinned,
@@ -69,7 +69,7 @@ defmodule SdmFlyway.TestHelper do
       ]
     }
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn "app", "artifact" -> {:ok, bytes} end,
       elements: elements,

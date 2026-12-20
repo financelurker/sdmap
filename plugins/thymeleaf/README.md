@@ -3,9 +3,9 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Thymeleaf plugin (`sdm_thymeleaf`)
+# Thymeleaf plugin (`sdmap_thymeleaf`)
 
-A dialect of the [HTML analyzer](../html/) (`SdmSdk.Dialect`, language
+A dialect of the [HTML analyzer](../html/) (`SdmapSdk.Dialect`, language
 `html`): it reads what the attributes of Thymeleaf's standard dialect say
 about the user interface of a template. Attributes are written `th:x` or
 `data-th-x`. Expressions are only read, never evaluated: SpEL in `${…}`
@@ -14,7 +14,7 @@ guessed.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmThymeleaf.Dialect` | dialect `thymeleaf` (in `html`, prefixes `th:`, `data-th-`) | Addresses of link expressions, bindings, fragments and includes, conditions, repetition, message keys and diagnostics |
+| `SdmapThymeleaf.Dialect` | dialect `thymeleaf` (in `html`, prefixes `th:`, `data-th-`) | Addresses of link expressions, bindings, fragments and includes, conditions, repetition, message keys and diagnostics |
 
 | Attribute | Result |
 |---|---|

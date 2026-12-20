@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Java archive library (`sdm_java_archive`)
+# Java archive library (`sdmap_java_archive`)
 
 Defensive readers for Java archives, shared by the SDMap plugins that analyze
 Java artifacts: the JAR plugin (`plugins/jar`) and framework plugins built on
@@ -12,11 +12,11 @@ analyzer or output of its own.
 
 | Module | Does |
 |---|---|
-| `SdmJavaArchive.Zip` | Lists and reads JAR, WAR and ZIP entries in memory, with limits on entries, sizes and compression ratio; rejects unsafe paths |
-| `SdmJavaArchive.ClassFile` | Parses class files: classes, fields, methods, annotations, calls, string constants |
-| `SdmJavaArchive.Descriptor` | Decodes field and method descriptors into Java types |
-| `SdmJavaArchive.ModifiedUtf8` | Decodes the modified UTF-8 of class files |
-| `SdmJavaArchive.Properties` | Reads `.properties` files and JAR manifests |
+| `SdmapJavaArchive.Zip` | Lists and reads JAR, WAR and ZIP entries in memory, with limits on entries, sizes and compression ratio; rejects unsafe paths |
+| `SdmapJavaArchive.ClassFile` | Parses class files: classes, fields, methods, annotations, calls, string constants |
+| `SdmapJavaArchive.Descriptor` | Decodes field and method descriptors into Java types |
+| `SdmapJavaArchive.ModifiedUtf8` | Decodes the modified UTF-8 of class files |
+| `SdmapJavaArchive.Properties` | Reads `.properties` files and JAR manifests |
 
 Nothing is executed or loaded, and nothing is unpacked to disk.
 

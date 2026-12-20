@@ -1,22 +1,22 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.InferTest do
+defmodule SdmapCore.InferTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmCore.TestHelper
+  import SdmapCore.TestHelper
 
-  alias SdmCore.{Config, Infer, Plugins}
-  alias SdmSdk.{Element, Link}
+  alias SdmapCore.{Config, Infer, Plugins}
+  alias SdmapSdk.{Element, Link}
 
   @moduletag :tmp_dir
 
   defp build(dir, overrides) do
     File.mkdir_p!(dir)
     path = write_config(dir, overrides)
-    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
-    SdmCore.build(path, plugins())
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
+    SdmapCore.build(path, plugins())
   end
 
   defp classes(map), do: for(e <- map["elements"], e["type"] == "class", do: e["id"])
@@ -70,7 +70,7 @@ defmodule SdmCore.InferTest do
     assert [%{"value" => 4}] = by_method["summary"]
 
     assert map["inferences"] == Enum.sort_by(map["inferences"], & &1["id"])
-    assert SdmSpec.validate(:map, map) == :ok
+    assert SdmapSpec.validate(:map, map) == :ok
 
     assert Enum.any?(
              report.diagnostics,
@@ -87,17 +87,17 @@ defmodule SdmCore.InferTest do
     # Without the snapshot's blobs, only the cache can give the same map.
     File.rm_rf!(Path.join(dir, "snapshot/blobs"))
     path = Path.join(dir, "sdmap.json")
-    {:ok, second} = SdmCore.build(path, plugins())
+    {:ok, second} = SdmapCore.build(path, plugins())
     assert second.map == first.map
 
     write_config(dir, %{"inferencers" => [%{"type" => "pairs", "options" => %{"value" => 62}}]})
-    {:ok, third} = SdmCore.build(path, plugins())
+    {:ok, third} = SdmapCore.build(path, plugins())
     refute third.map == first.map
   end
 
   test "an inferencer gets the estimates of the ones before it" do
     config = config([%{"type" => "summary"}, %{"type" => "pairs"}])
-    plugins = Plugins.new([SdmCore.Test.Pairs, SdmCore.Test.Summary])
+    plugins = Plugins.new([SdmapCore.Test.Pairs, SdmapCore.Test.Summary])
     [a, b, c] = Enum.map(~w(x.A x.B x.C), &Element.new("class", "s", &1))
     result = Infer.run(config, plugins, [a, b, c], [])
 
@@ -116,7 +116,7 @@ defmodule SdmCore.InferTest do
           %{"type" => "pairs"}
         ])
 
-      plugins = Plugins.new([SdmCore.Test.Broken, SdmCore.Test.Pairs])
+      plugins = Plugins.new([SdmapCore.Test.Broken, SdmapCore.Test.Pairs])
       elements = Enum.map(~w(x.A x.B x.C), &Element.new("class", "s", &1))
       result = Infer.run(config, plugins, elements, [])
 
@@ -130,7 +130,7 @@ defmodule SdmCore.InferTest do
 
   test "a match joins exactly two contracts" do
     config = config([%{"type" => "broken", "options" => %{"how" => "match_three"}}])
-    plugins = Plugins.new([SdmCore.Test.Broken])
+    plugins = Plugins.new([SdmapCore.Test.Broken])
     elements = Enum.map(~w(x.A x.B x.C), &Element.new("class", "s", &1))
     assert [%{status: :failed}] = Infer.run(config, plugins, elements, []).inferencers
     assert [%{status: :ran}] = Infer.run(config, plugins, Enum.take(elements, 2), []).inferencers
@@ -141,7 +141,7 @@ defmodule SdmCore.InferTest do
     [a, b | _] = elements
     links = [Link.new("references", a.id, b.id)]
     config = config([%{"type" => "summary"}, %{"type" => "pairs"}])
-    plugins = Plugins.new([SdmCore.Test.Pairs, SdmCore.Test.Summary])
+    plugins = Plugins.new([SdmapCore.Test.Pairs, SdmapCore.Test.Summary])
     expected = Infer.run(config, plugins, elements, links)
 
     check all(shuffled <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1)) do

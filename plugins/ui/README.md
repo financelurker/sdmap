@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# UI plugin (`sdm_ui`)
+# UI plugin (`sdmap_ui`)
 
 Builds the flow of user interfaces, the same way for every technology, as
 the specification's [User interfaces](../../spec/docs/data-model.md#user-interfaces)
@@ -13,7 +13,7 @@ operate and where; this analyzer runs after them and reads only the map.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmUi.Analyzer` | analyzer `ui` (runs after `html`, `js` and `spring`) | `leads_to` links and the `outcomes` of interactions, `unserved_request` diagnostics |
+| `SdmapUi.Analyzer` | analyzer `ui` (runs after `html`, `js` and `spring`) | `leads_to` links and the `outcomes` of interactions, `unserved_request` diagnostics |
 
 It applies when the map has an `interaction`. It has no options.
 

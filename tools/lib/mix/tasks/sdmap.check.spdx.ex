@@ -5,7 +5,7 @@ defmodule Mix.Tasks.Sdmap.Check.Spdx do
   @shortdoc "Checks SPDX license headers against the folder layout"
   @moduledoc """
   Checks that every source file carries the SPDX license identifier of its
-  folder, as defined by `SdmTools.Layout`, in a header or in an annotation
+  folder, as defined by `SdmapTools.Layout`, in a header or in an annotation
   of the repository's `REUSE.toml`.
 
       mix sdmap.check.spdx [ROOT]
@@ -16,7 +16,7 @@ defmodule Mix.Tasks.Sdmap.Check.Spdx do
 
   use Mix.Task
 
-  alias SdmTools.{Report, Reuse, Spdx}
+  alias SdmapTools.{Report, Reuse, Spdx}
 
   @impl Mix.Task
   def run(args) do

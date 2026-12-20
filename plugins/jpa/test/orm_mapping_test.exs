@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJpa.OrmMappingTest do
+defmodule SdmapJpa.OrmMappingTest do
   use ExUnit.Case, async: true
 
-  alias SdmJpa.OrmMapping
+  alias SdmapJpa.OrmMapping
 
   @jpa "jakarta.persistence."
 
@@ -23,7 +23,7 @@ defmodule SdmJpa.OrmMappingTest do
   defp ann(simple, values \\ %{}), do: %{"type" => @jpa <> simple, "values" => values}
 
   defp class(key, annotations, fields) do
-    %SdmSdk.Element{
+    %SdmapSdk.Element{
       id: "class " <> key,
       type: "class",
       key: key,
@@ -37,7 +37,7 @@ defmodule SdmJpa.OrmMappingTest do
     do: %{"name" => name, "type" => "java.lang.String", "annotations" => annotations}
 
   defp method(class, name, annotations) do
-    %SdmSdk.Element{
+    %SdmapSdk.Element{
       id: "method " <> name,
       type: "method",
       key: class.key <> "#" <> name <> "()",

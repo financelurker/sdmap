@@ -855,7 +855,7 @@
   // ---- Behaviours ----
 
   // A bean shows a box for each of its behaviours (the methods that offer
-  // its entries and its public operations, see SdmUml.Layout.Box), one
+  // its entries and its public operations, see SdmapUml.Layout.Box), one
   // below the other, with the contracts they use in regions beside the
   // bean (see drawRegions), and in each box the behaviour's flow as
   // a sequence diagram, made here from the calls of the map. Its lifelines
@@ -904,7 +904,7 @@
   }
 
   // How a flow names a method: as the code reads it (with parameter
-  // names and result, see SdmUml.Signature), where its element is loaded.
+  // names and result, see SdmapUml.Signature), where its element is loaded.
   function labelFor(n) {
     var e = elementOf(n);
     return e && e.label ? e.label : nameFor(n);
@@ -922,7 +922,7 @@
   // A text broken into lines of at most `cols` characters, at most `limit`
   // of them (12 by default), the last one cut with "…" if the text is
   // longer. A line ends at the last good break that keeps at least half
-  // of it, as in the layout of the boxes (SdmUml.Layout.Text.wrap/3):
+  // of it, as in the layout of the boxes (SdmapUml.Layout.Text.wrap/3):
   // after ".", "$", "#", "/", "," or a space, or before "(" or a space;
   // then at a camelCase hump or after "_" or "-"; else at the limit.
   function wrap(text, cols, limit) {
@@ -992,7 +992,7 @@
         }
         // Calls that only prepare a message: one step on the caller's lane.
         if (c[0] === "prepare") { push({ kind: "prepare", to: own, text: c[1] }); continue; }
-        // A request (see SdmWebmap.Uml): a message to the lane of its
+        // A request (see SdmapWebmap.Uml): a message to the lane of its
         // handler, a ref to the handler's flow and the reply back; with
         // several handlers, an alt fragment with a ref for each; with none
         // in the map, a note that says so.
@@ -1041,7 +1041,7 @@
     return { lanes: lanes, steps: steps, more: more, complete: complete, spans: spans };
   }
 
-  // The frames of cross-cutting behaviour (see SdmWebmap.Activity.Aspects)
+  // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
   // round the whole flow of a method, and round its call of `callee`,
   // outermost first, as far as the method's element is loaded.
   function ownRings(n) {
@@ -1096,7 +1096,7 @@
       if (st.kind === "ref") refLines = Math.max(refLines, wrap(refLabel(st, m.lanes[0]), refCols(laneW, lw)).length);
     });
     var row = (refLines + 1) * lh;
-    // The frames of cross-cutting behaviour (see SdmWebmap.Activity.Aspects)
+    // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
     // take room: those round the whole flow beside each section and above
     // and below the steps they frame, those round a ref frame above and
     // below its row (and, on its sides, from the ref frame itself).
@@ -1595,7 +1595,7 @@
   // ---- Activities ----
 
   // A behaviour box shows the activity of its method, from the bean's file f/<box>.js (see
-  // SdmWebmap.Activity), or its sequence diagram (see above). Activities
+  // SdmapWebmap.Activity), or its sequence diagram (see above). Activities
   // show by default; the toolbar switches all boxes, the dot at the top
   // right of a box this box alone. The activity is laid out here, in
   // layers: once per method, then kept (ACTIVITY_LAYOUTS at most).
@@ -1814,7 +1814,7 @@
   }
 
   // The frames round the effects of the calls of an activity that leave
-  // code (see SdmWebmap.Activity.Aspects), for its node `node` (-1 for
+  // code (see SdmapWebmap.Activity.Aspects), for its node `node` (-1 for
   // those of the activity), by the effect's place.
   function effectRings(a, node) {
     var rings = {};
@@ -1862,8 +1862,8 @@
   // ---- Data structures ----
 
   // The data structure that a message carries, or that a method takes and
-  // gives (SdmUml.Structure), is one flat class diagram, laid out on the
-  // server (SdmUml.Structure.Layout, see SdmWebmap.Uml.structure_json/2):
+  // gives (SdmapUml.Structure), is one flat class diagram, laid out on the
+  // server (SdmapUml.Structure.Layout, see SdmapWebmap.Uml.structure_json/2):
   // every class of the map it reaches once, all at one size, with
   // associations (role and multiplicity at the target; one line without
   // arrow heads for one that runs both ways), generalizations and dashed
@@ -1990,7 +1990,7 @@
   //
   // In a table's data model, a column, the field that maps to it and the
   // properties derived from that field stand for the same data (the
-  // structure's `chains`, see SdmUml.DataModel). A click on one of them
+  // structure's `chains`, see SdmapUml.DataModel). A click on one of them
   // highlights all of them, until the next click elsewhere. A property
   // computed from several fields is in the chain of each, and a click on
   // it highlights them all.
@@ -2093,7 +2093,7 @@
   // shows it. The panel then shows who produces it and who consumes it,
   // each from the entries they are reached from, and the structures a
   // class is used in, from a file of the element's own (uml/e/<n>.js,
-  // see SdmWebmap.Lineage), loaded when it is selected. The file also
+  // see SdmapWebmap.Lineage), loaded when it is selected. The file also
   // holds the element, which the page may not have loaded otherwise.
 
   // The numbers of the elements that have such a file, as a set.
@@ -2373,7 +2373,7 @@
   function ringText(t) { return t[0] + (t[2] ? " · " + t[2] : ""); }
 
   // Draws the frames of cross-cutting behaviour (see
-  // SdmWebmap.Activity.Aspects), outermost first, each with its label at
+  // SdmapWebmap.Activity.Aspects), outermost first, each with its label at
   // its top left: dashed, purple for code of the application, orange for
   // what a framework provides. The label shows where text does; the
   // detail (phase and settings) follows it where there is room.

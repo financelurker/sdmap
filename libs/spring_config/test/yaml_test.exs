@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpringConfig.YamlTest do
+defmodule SdmapSpringConfig.YamlTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSpringConfig.Yaml
+  alias SdmapSpringConfig.Yaml
 
-  doctest SdmSpringConfig.Yaml
+  doctest SdmapSpringConfig.Yaml
 
   test "reads the keys of a typical Spring Boot configuration" do
     yaml = """

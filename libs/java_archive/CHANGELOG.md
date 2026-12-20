@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_java_archive` are documented in this file.
+All notable changes to `sdmap_java_archive` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -14,25 +14,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SdmJavaArchive.ControlFlow`: a call on `this` (slot 0, loaded right
+- `SdmapJavaArchive.ControlFlow`: a call on `this` (slot 0, loaded right
   before the call's arguments, in an instance method that never stores
   to it) has `"this": true`. `build/6` takes whether the method is an
   instance method.
-- `SdmJavaArchive.Hierarchy.new/2` takes the types known to exist
+- `SdmapJavaArchive.Hierarchy.new/2` takes the types known to exist
   outside the classes, such as in bundled libraries; a call that names
   one that the classes extend or implement directly is inherited, and
-  `SdmJavaArchive.Hierarchy.external/1` lists them.
-- `SdmJavaArchive.Addresses`: a class constant (`X.class`) has the detail
+  `SdmapJavaArchive.Hierarchy.external/1` lists them.
+- `SdmapJavaArchive.Addresses`: a class constant (`X.class`) has the detail
   `{:class, name}`, and its name (`X.class.getName()`) is a text.
-- `SdmJavaArchive.Addresses` sites have `elements`: for an argument that
+- `SdmapJavaArchive.Addresses` sites have `elements`: for an argument that
   is an array the code creates, the details of its elements, such as the
   objects of `additionalInterceptors(new A(), new B())`.
-- `SdmJavaArchive.Addresses` reads `List.of`, `Arrays.asList` and
+- `SdmapJavaArchive.Addresses` reads `List.of`, `Arrays.asList` and
   `Collections.singletonList` as arrays of their arguments, and a getter
   that returns a list as a property, such as the receiver of
   `getInterceptors().add(…)`.
-- `SdmJavaArchive.Paths` and the option `paths` of
-  `SdmJavaArchive.ClassFile.parse/2`: for each method, the value it
+- `SdmapJavaArchive.Paths` and the option `paths` of
+  `SdmapJavaArchive.ClassFile.parse/2`: for each method, the value it
   returns on each path through its bytecode (texts as `Addresses` reads
   them, static types, objects it creates with their constructor
   arguments and calls), the conditions on boolean calls and the calls of
@@ -43,7 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The call sites of `SdmJavaArchive.Addresses.scan/4` have `details`:
+- Renamed the Mix application `sdm_java_archive` to `sdmap_java_archive` and its modules from
+  `SdmJavaArchive` to `SdmapJavaArchive`.
+
+- The call sites of `SdmapJavaArchive.Addresses.scan/4` have `details`:
   for each argument, an integer constant, the values of an array it
   creates (such as varargs) or the class of an object it creates, so
   that registrations such as
@@ -51,43 +54,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A method's `sequence` keeps its class constants (`{:class, name}`,
   for `X.class`) in code order, and the call sites of
-  `SdmJavaArchive.ClassFile.call_sites/2` list the class constants of
+  `SdmapJavaArchive.ClassFile.call_sites/2` list the class constants of
   their statement as `classes`, as in `find(Owner.class, id)`.
-- `SdmJavaArchive.Hierarchy.overrides/1` gives each pair its kind as a
+- `SdmapJavaArchive.Hierarchy.overrides/1` gives each pair its kind as a
   fourth element: `:implements` for a method without code, `:overrides`
   for one with code.
 
 ### Added
 
-- `SdmJavaArchive.Signature.class/1` gives the class's type parameters
+- `SdmapJavaArchive.Signature.class/1` gives the class's type parameters
   by name as `type_parameters` (`["T", "ID"]`).
-- `SdmJavaArchive.ControlFlow`: a call node has `"arguments"` when the
+- `SdmapJavaArchive.ControlFlow`: a call node has `"arguments"` when the
   call is given number constants or class literals, one entry per
   parameter, the constant or `nil` (`[nil, "4"]` for `flatMap(…, 4)`).
   Class literals are decoded as constants (`TimeoutException.class`), and
   `invokedynamic` carries how many values it captures. Strings still
   never appear.
-- `SdmJavaArchive.Addresses` follows Spring's resources: `new
+- `SdmapJavaArchive.Addresses` follows Spring's resources: `new
   ClassPathResource(path)` is `classpath:` and the path, `new
   FileSystemResource`, `PathResource` and `FileUrlResource` are `file:`
   and the path, `new UrlResource(url)` and `ResourceLoader.getResource`
   and `ResourceUtils.getFile` / `getURL` keep the location as written;
   `getFile`, `getURL` and `getURI` keep the value.
-- `SdmJavaArchive.Addresses`: a call without arguments that returns a
+- `SdmapJavaArchive.Addresses`: a call without arguments that returns a
   text, path, URI, URL or Spring resource, outside the Java platform, is
   the part `{:property, member}`, named without `get` (`getExportDir()`
   is `exportDir`). `render/2` writes it like a field, and adjacent parts
   that are not known give one `{}`.
 
-- `SdmJavaArchive.Addresses` follows Apache Commons IO's
+- `SdmapJavaArchive.Addresses` follows Apache Commons IO's
   `FileUtils.getFile` (parts joined with `/`, with or without a parent
   `File`).
 
-- `SdmJavaArchive.Addresses`: each site has the `receiver` of an instance
+- `SdmapJavaArchive.Addresses`: each site has the `receiver` of an instance
   call, such as the `File` of `file.delete()`, read like an argument.
 
-- `SdmJavaArchive.Addresses` and the option `addresses:` of
-  `SdmJavaArchive.ClassFile.parse/2`: for calls of the named methods, how
+- `SdmapJavaArchive.Addresses` and the option `addresses:` of
+  `SdmapJavaArchive.ClassFile.parse/2`: for calls of the named methods, how
   the code assembles each argument from constants, fields, parameters and
   values it does not know: string concatenation (both `invokedynamic` and
   `StringBuilder`/`StringBuffer`), `String.format`, `formatted`, `concat`,
@@ -98,57 +101,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The scan is conservative: any instruction it does not model forgets
   what it knows.
 
-- `SdmJavaArchive.Copies` and the option `copies: true` of
-  `SdmJavaArchive.ClassFile.parse/2`: each method gets the values its code
+- `SdmapJavaArchive.Copies` and the option `copies: true` of
+  `SdmapJavaArchive.ClassFile.parse/2`: each method gets the values its code
   copies from one object into another (`copies`: from a getter call or
   field read, through at most one conversion, to a setter call, field
   write or constructor argument) and the parameters it stores in fields
   of its class (`parameter_fields`). The scan is conservative: any
   instruction it does not model forgets what it knows.
-- `SdmJavaArchive.ClassFile`: each method's `classes` lists the class
+- `SdmapJavaArchive.ClassFile`: each method's `classes` lists the class
   constants (`X.class`) it loads, in code order, without repeats.
 
-- `SdmJavaArchive.Signature.field/1` and `method/1` read the generic
-  signatures of fields and methods. `SdmJavaArchive.ClassFile` gives each
+- `SdmapJavaArchive.Signature.field/1` and `method/1` read the generic
+  signatures of fields and methods. `SdmapJavaArchive.ClassFile` gives each
   field and method its `signature`, and each method its
   `parameter_names`, from `MethodParameters` or else from the
   `LocalVariableTable` of its code; a malformed table gives no names,
   never an error.
 
-- `SdmJavaArchive.ClassFile.parse/2` takes the option `arguments`: for each
+- `SdmapJavaArchive.ClassFile.parse/2` takes the option `arguments`: for each
   call of the named methods, each method's `arguments` gives the type of
   the last argument, exact for an object just created and declared for a
   value from a call, a field, a cast, a variable or a parameter.
 
-- `SdmJavaArchive.ClassFile`: each method's `lambdas` lists the lambdas and
+- `SdmapJavaArchive.ClassFile`: each method's `lambdas` lists the lambdas and
   method references it creates with `LambdaMetafactory`, each with the
   method it calls and the interface method it implements.
 
-- `SdmJavaArchive.Hierarchy.resolve/2` returns `{:inherited, ref}` for a
+- `SdmapJavaArchive.Hierarchy.resolve/2` returns `{:inherited, ref}` for a
   method that a known class inherits from a type that is not known (a
   library or the JDK). `library_types/2` names the types it may come from,
   `inherit/2` adds such methods to the hierarchy, so that known methods
   override or implement them, and `inherited/2` tells them apart.
 
-- A call site of `SdmJavaArchive.ClassFile.call_sites/2` has its
+- A call site of `SdmapJavaArchive.ClassFile.call_sites/2` has its
   `occurrence`: how many calls of the same method come before it in the
   method, to find it among the `call` nodes of the control flow.
 
-- `SdmJavaArchive.ClassFile` reads the module descriptor of a
+- `SdmapJavaArchive.ClassFile` reads the module descriptor of a
   `module-info.class` (`module`: name, exports with their target modules,
   requires).
-- `SdmJavaArchive.Hierarchy.overrides/1`: which method overrides or
+- `SdmapJavaArchive.Hierarchy.overrides/1`: which method overrides or
   implements which, the nearest ones only, including interface methods
   that a class implements with a method it inherits.
-- `SdmJavaArchive.Hierarchy`: the type hierarchy of parsed classes, the
+- `SdmapJavaArchive.Hierarchy`: the type hierarchy of parsed classes, the
   resolution of method references as the JVM resolves them (super classes,
   then the most specific default method of super interfaces) and whether a
   method can be overridden.
 - The field `invocations` of a parsed method: each call with the way it is
   invoked (`:static`, `:special`, `:virtual` or `:interface`, for lambdas
   and method references the kind of their method handle).
-- `SdmJavaArchive.ControlFlow` and the option `control_flow: true` of
-  `SdmJavaArchive.ClassFile.parse/2`: the control flow of each method as a
+- `SdmapJavaArchive.ControlFlow` and the option `control_flow: true` of
+  `SdmapJavaArchive.ClassFile.parse/2`: the control flow of each method as a
   graph of calls, object creation, field reads and writes, decisions with
   named or computed conditions, merges, throws and returns, with guarded
   edges, exception regions and source lines, cut at 500 nodes. Jumps and
@@ -163,13 +166,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them as `fields`. Boxing calls (`Long.valueOf` …) no longer count as
   calls between a call and its constants.
 
-- `SdmJavaArchive.Signature` reads generic class signatures, and each
+- `SdmapJavaArchive.Signature` reads generic class signatures, and each
   parsed class has a `signature` with its generic super class and
   interfaces, written as in Java source.
-- `SdmJavaArchive.ClassFile.call_sites/2` pairs the calls of given methods
+- `SdmapJavaArchive.ClassFile.call_sites/2` pairs the calls of given methods
   with the string constants loaded before them, marked `heuristic` when a
   call in between may have taken them.
-- `SdmJavaArchive.Properties.entries/1` reads the keys and values of a
+- `SdmapJavaArchive.Properties.entries/1` reads the keys and values of a
   `.properties` file, for analyzers that derive addresses from
   configuration values without recording them.
 
@@ -183,13 +186,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `call_order` of each parsed method: its calls in the order of their first
   occurrence in the bytecode, next to the sorted `calls`.
 - The ZIP reader, class file parser, descriptor and modified UTF-8 decoders,
-  and properties reader, moved here from `sdm_jar` so that framework plugins
-  can use them. Their modules are now named `SdmJavaArchive.*`.
-- `SdmJavaArchive.Properties.keys/1` reads the keys of a `.properties` file
+  and properties reader, moved here from `sdmap_jar` so that framework plugins
+  can use them. Their modules are now named `SdmapJavaArchive.*`.
+- `SdmapJavaArchive.Properties.keys/1` reads the keys of a `.properties` file
   as `java.util.Properties` does, without its values.
-- `SdmJavaArchive.Zip` reads ZIP64 archives, such as JARs with more than
+- `SdmapJavaArchive.Zip` reads ZIP64 archives, such as JARs with more than
   65,535 entries, within the same limits as other archives.
-- `SdmJavaArchive.Zip` reads archives behind a prefix, such as the launch
+- `SdmapJavaArchive.Zip` reads archives behind a prefix, such as the launch
   script of a fully executable Spring Boot JAR, whether their offsets count
   from the start of the file or of the archive. Such JARs were rejected as
   `corrupt_central_directory` before.
@@ -200,10 +203,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text, so that a condition on a call with a text argument is named
   (`countByStatus(…) > 0`) instead of "computed".
 
-- `SdmJavaArchive.ClassFile`: a call of a method of an array, such as
+- `SdmapJavaArchive.ClassFile`: a call of a method of an array, such as
   `clone()`, names `java.lang.Object` instead of the element type.
 
-- `SdmJavaArchive.ClassFile.parse/1` rejects a class whose own name,
+- `SdmapJavaArchive.ClassFile.parse/1` rejects a class whose own name,
   superclass or interface is an array type
   (`:invalid_constant_reference`) instead of returning a class without a
   name.

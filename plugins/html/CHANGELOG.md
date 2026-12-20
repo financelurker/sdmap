@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_html_analyzer` are documented in this file.
+All notable changes to `sdmap_html_analyzer` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -47,11 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `element`, so that the `js` analyzer can add what the handler offers.
 - `embedded_code` is reported as `script_not_analyzed` or
   `style_not_analyzed` only if the build has no analyzer of its language
-  (`SdmSdk.Analyzer.Input` `analyzers`); with the `js` analyzer, that
+  (`SdmapSdk.Analyzer.Input` `analyzers`); with the `js` analyzer, that
   analyzer reports what it cannot read.
 - Addresses of dialects carry hints (`event`, `target`, `swap`) for their
   `offers` links, and may be requested without being offered
-  (`SdmSdk.Dialect.Address` `offer: false`).
+  (`SdmapSdk.Dialect.Address` `offer: false`).
 - Information of dialects: a node that `presents` fields becomes a
   `presents` link of its element (or of the screen or area around it),
   and a node that carries a class makes each interaction offered by it,
@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the document.
 
 ### Changed
+
+- Renamed the Mix application `sdm_html_analyzer` to `sdmap_html_analyzer` and its modules from
+  `SdmHtmlAnalyzer` to `SdmapHtmlAnalyzer`.
 
 - An address that a dialect replaces is no `unresolved_address` of the
   node any more, even if another dialect could not resolve it.
@@ -82,7 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and buttons offer, `requests` links to the `http` operations they send
   to, embedded code (positions only) and diagnostics, with the option
   `exclude` for third-party resources (default `**/webjars/**`).
-- Hosts the dialects of HTML (`SdmSdk.Dialect`): runs them on each
+- Hosts the dialects of HTML (`SdmapSdk.Dialect`): runs them on each
   document in their fixed order and builds what they recognize into the
   elements; reports `unknown_dialect_attribute` for the attributes of a
   dialect that recognized nothing in a document.

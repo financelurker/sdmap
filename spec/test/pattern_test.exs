@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSpec.PatternTest do
+defmodule SdmapSpec.PatternTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSpec.Pattern
+  alias SdmapSpec.Pattern
 
   doctest Pattern
 

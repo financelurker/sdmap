@@ -1,20 +1,20 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtml.TokenizerTest do
+defmodule SdmapHtml.TokenizerTest do
   use ExUnit.Case, async: true
 
-  alias SdmHtml.{Attribute, Element, Text}
+  alias SdmapHtml.{Attribute, Element, Text}
 
   defp parse(src, opts \\ []) do
-    {:ok, doc} = SdmHtml.parse(src, opts)
+    {:ok, doc} = SdmapHtml.parse(src, opts)
     doc
   end
 
   defp codes(doc), do: Enum.map(doc.diagnostics, & &1.code)
 
   defp text(src),
-    do: src |> parse() |> SdmHtml.Tree.nodes() |> Enum.map_join(&SdmHtml.Tree.text/1)
+    do: src |> parse() |> SdmapHtml.Tree.nodes() |> Enum.map_join(&SdmapHtml.Tree.text/1)
 
   describe "character references" do
     test "named, with and without a semicolon" do
@@ -35,7 +35,7 @@ defmodule SdmHtml.TokenizerTest do
 
     test "unknown names stay as written" do
       doc = parse("&nosuch; &x")
-      assert SdmHtml.Tree.text(hd(doc.children)) == "&nosuch; &x"
+      assert SdmapHtml.Tree.text(hd(doc.children)) == "&nosuch; &x"
       assert codes(doc) == [:unknown_named_character_reference]
     end
 
@@ -69,7 +69,7 @@ defmodule SdmHtml.TokenizerTest do
           "<script>&amp;</script><style>&amp;</style><textarea>&amp;</textarea><title>&amp;</title>"
         )
 
-      assert Enum.map(doc.children, &SdmHtml.Tree.text/1) == ["&amp;", "&amp;", "&", "&"]
+      assert Enum.map(doc.children, &SdmapHtml.Tree.text/1) == ["&amp;", "&amp;", "&", "&"]
     end
   end
 
@@ -151,7 +151,7 @@ defmodule SdmHtml.TokenizerTest do
   describe "comments, doctype, CDATA" do
     test "comments" do
       doc = parse("<!-- a -- b --><!----><!--><!--->x<!-- y --!><!-- z")
-      comments = for %SdmHtml.Comment{text: t} <- SdmHtml.Tree.nodes(doc), do: t
+      comments = for %SdmapHtml.Comment{text: t} <- SdmapHtml.Tree.nodes(doc), do: t
       assert comments == [" a -- b ", "", "", "", " y ", " z"]
 
       assert codes(doc) == [
@@ -165,7 +165,7 @@ defmodule SdmHtml.TokenizerTest do
     test "bogus comments" do
       doc = parse("<?xml version='1.0'?><!foo></ x>")
 
-      assert for(%SdmHtml.Comment{text: t} <- doc.children, do: t) == [
+      assert for(%SdmapHtml.Comment{text: t} <- doc.children, do: t) == [
                "?xml version='1.0'?",
                "foo",
                " x"
@@ -178,20 +178,22 @@ defmodule SdmHtml.TokenizerTest do
           ~s(<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" 'http://www.w3.org/TR/html4/strict.dtd'>)
         ).children
 
-      assert %SdmHtml.Doctype{name: "html", public_id: "-//W3C//DTD HTML 4.01//EN"} = d
+      assert %SdmapHtml.Doctype{name: "html", public_id: "-//W3C//DTD HTML 4.01//EN"} = d
       assert d.system_id == "http://www.w3.org/TR/html4/strict.dtd"
 
-      assert [%SdmHtml.Doctype{name: "html", public_id: nil}] = parse("<!doctype html>").children
-      assert [%SdmHtml.Doctype{name: nil}] = parse("<!DOCTYPE>").children
+      assert [%SdmapHtml.Doctype{name: "html", public_id: nil}] =
+               parse("<!doctype html>").children
 
-      assert [%SdmHtml.Doctype{system_id: "about:legacy-compat"}] =
+      assert [%SdmapHtml.Doctype{name: nil}] = parse("<!DOCTYPE>").children
+
+      assert [%SdmapHtml.Doctype{system_id: "about:legacy-compat"}] =
                parse(~s(<!DOCTYPE html SYSTEM "about:legacy-compat">)).children
     end
 
     test "CDATA is text in SVG and a comment in HTML" do
       doc = parse("<svg><![CDATA[a<b]]></svg><![CDATA[c]]>")
 
-      assert [%Element{children: [%Text{text: "a<b"}]}, %SdmHtml.Comment{text: "[CDATA[c]]"}] =
+      assert [%Element{children: [%Text{text: "a<b"}]}, %SdmapHtml.Comment{text: "[CDATA[c]]"}] =
                doc.children
 
       assert codes(doc) == [:cdata_in_html_content]

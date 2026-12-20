@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmGrpcJava.TestHelper do
+defmodule SdmapGrpcJava.TestHelper do
   @moduledoc false
 
   # The gRPC app of the JAR plugin's tests, and what the jar analyzer finds
@@ -58,7 +58,7 @@ defmodule SdmGrpcJava.TestHelper do
     for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "key") do
-      %SdmSdk.Element{
+      %SdmapSdk.Element{
         id: json["id"],
         type: json["type"],
         key: json["key"],
@@ -73,9 +73,9 @@ defmodule SdmGrpcJava.TestHelper do
 
   @doc "An analyzer input with the JAR as jar source `app`."
   def input(bytes \\ app(), elements \\ app_elements(), options \\ %{}) do
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    source = %SdmSdk.Analyzer.SnapshotSource{
+    source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
       type: "jar",
       mode: :pinned,
@@ -90,7 +90,7 @@ defmodule SdmGrpcJava.TestHelper do
       ]
     }
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn "app", "artifact" -> {:ok, bytes} end,
       elements: elements,

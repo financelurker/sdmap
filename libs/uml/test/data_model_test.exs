@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.DataModelTest do
+defmodule SdmapUml.DataModelTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Link}
-  alias SdmUml.DataModel
+  alias SdmapSdk.{Element, Link}
+  alias SdmapUml.DataModel
 
   defp table(name, columns, pk, references) do
     %Element{
@@ -101,7 +101,7 @@ defmodule SdmUml.DataModelTest do
         }
       end
 
-    Enum.map_join([head | boxes ++ edges], &(SdmSpec.CanonicalJson.encode!(&1) <> "\n"))
+    Enum.map_join([head | boxes ++ edges], &(SdmapSpec.CanonicalJson.encode!(&1) <> "\n"))
   end
 
   defp assert_golden(actual, golden) do

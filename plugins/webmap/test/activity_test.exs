@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmWebmap.ActivityTest do
+defmodule SdmapWebmap.ActivityTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.Element
-  alias SdmWebmap.Activity
+  alias SdmapSdk.Element
+  alias SdmapWebmap.Activity
 
   # A bean Svc (number 10, class 1) with a helper (4) and a behaviour (5),
   # a bean Repo (11, class 2) with save() (3), a class Item (6) that is no
@@ -177,9 +177,9 @@ defmodule SdmWebmap.ActivityTest do
   # Repo is a bean.
   defp indexed(env) do
     represents =
-      SdmSdk.Link.new("represents", env.ids[11], env.ids[2])
+      SdmapSdk.Link.new("represents", env.ids[11], env.ids[2])
 
-    index = SdmUml.Dispatch.index(Map.values(env.by_id), [represents], env.implementations)
+    index = SdmapUml.Dispatch.index(Map.values(env.by_id), [represents], env.implementations)
     Map.put(env, :dispatch, index)
   end
 
@@ -413,7 +413,7 @@ defmodule SdmWebmap.ActivityTest do
     assert ["action", 7, "SubBean.run()", 23, [], [], ["c-item", []]] = Enum.at(a["nodes"], 1)
 
     # Where the method runs other code for objects of Sub (see
-    # `SdmUml.Dispatch.variants/1`): the action opens its activity for Sub,
+    # `SdmapUml.Dispatch.variants/1`): the action opens its activity for Sub,
     # which its class's file holds next to its own.
     varied =
       Map.merge(coded, %{classes: %{item.id => "c-item"}, variants: %{flowing.id => [sub]}})
@@ -809,7 +809,7 @@ defmodule SdmWebmap.ActivityTest do
       )
 
     by_id = Map.merge(e.by_id, Map.new([remote | ops], &{&1.id, &1}))
-    links = for op <- ops, do: SdmSdk.Link.new("requests", remote.id, op.id)
+    links = for op <- ops, do: SdmapSdk.Link.new("requests", remote.id, op.id)
     first = ops |> Enum.map(& &1.id) |> Enum.min()
 
     effects = Activity.effects(links, by_id, %{})
@@ -846,11 +846,11 @@ defmodule SdmWebmap.ActivityTest do
     # The reads of a class and the offer of an operation do not leave; a
     # contract that the output hides is "…".
     links = [
-      SdmSdk.Link.new("requests", remote.id, op.id),
-      SdmSdk.Link.new("reads", save.id, table.id),
-      SdmSdk.Link.new("writes", save.id, String.duplicate("f", 64)),
-      SdmSdk.Link.new("reads", remote.id, e.by_key["com.x.Item"].id),
-      SdmSdk.Link.new("exposes", remote.id, op.id)
+      SdmapSdk.Link.new("requests", remote.id, op.id),
+      SdmapSdk.Link.new("reads", save.id, table.id),
+      SdmapSdk.Link.new("writes", save.id, String.duplicate("f", 64)),
+      SdmapSdk.Link.new("reads", remote.id, e.by_key["com.x.Item"].id),
+      SdmapSdk.Link.new("exposes", remote.id, op.id)
     ]
 
     effects = Activity.effects(links, by_id, %{})
@@ -932,8 +932,8 @@ defmodule SdmWebmap.ActivityTest do
     helper = e.by_key["com.x.Svc#helper()V"]
 
     links = [
-      SdmSdk.Link.new("requests", remote.id, op.id),
-      SdmSdk.Link.new("calls", remote.id, helper.id)
+      SdmapSdk.Link.new("requests", remote.id, op.id),
+      SdmapSdk.Link.new("calls", remote.id, helper.id)
     ]
 
     e =
@@ -979,17 +979,17 @@ defmodule SdmWebmap.ActivityTest do
     via = fn path -> %{"via" => [%{"entity" => "com.x.Product", "path" => path}]} end
 
     links = [
-      SdmSdk.Link.new("maps", entity.id, product.id),
+      SdmapSdk.Link.new("maps", entity.id, product.id),
       # find() names the product and joins its tags and prices; the
       # region is named and joined.
-      SdmSdk.Link.new("reads", find.id, product.id),
-      SdmSdk.Link.new("reads", find.id, tag.id, via.("tags")),
-      SdmSdk.Link.new("reads", find.id, price.id, via.("prices")),
-      SdmSdk.Link.new("reads", find.id, region.id, Map.put(via.("region"), "named", true)),
-      SdmSdk.Link.new("calls", find.id, helper.id),
+      SdmapSdk.Link.new("reads", find.id, product.id),
+      SdmapSdk.Link.new("reads", find.id, tag.id, via.("tags")),
+      SdmapSdk.Link.new("reads", find.id, price.id, via.("prices")),
+      SdmapSdk.Link.new("reads", find.id, region.id, Map.put(via.("region"), "named", true)),
+      SdmapSdk.Link.new("calls", find.id, helper.id),
       # lone() joins the tags, but its root's table is not among its effects.
-      SdmSdk.Link.new("reads", lone.id, tag.id, via.("tags")),
-      SdmSdk.Link.new("calls", lone.id, helper.id)
+      SdmapSdk.Link.new("reads", lone.id, tag.id, via.("tags")),
+      SdmapSdk.Link.new("calls", lone.id, helper.id)
     ]
 
     elements = [product, tag, price, region, entity, find, lone]
@@ -1150,13 +1150,13 @@ defmodule SdmWebmap.ActivityTest do
     reserve_b = Element.new("method", "s", "com.b.Store#reserve()V", name: "reserve()")
 
     links = [
-      SdmSdk.Link.new("requests", m.id, quote_op.id),
-      SdmSdk.Link.new("requests", m.id, reserve_op.id, %{"lines" => [4]}),
-      SdmSdk.Link.new("exposes", handler.id, quote_op.id),
-      SdmSdk.Link.new("exposes", reserve_a.id, reserve_op.id),
-      SdmSdk.Link.new("exposes", reserve_b.id, reserve_op.id),
-      SdmSdk.Link.new("carries", quote_op.id, basket.id, %{"role" => "request"}),
-      SdmSdk.Link.new("carries", quote_op.id, reply.id, %{"role" => "response"})
+      SdmapSdk.Link.new("requests", m.id, quote_op.id),
+      SdmapSdk.Link.new("requests", m.id, reserve_op.id, %{"lines" => [4]}),
+      SdmapSdk.Link.new("exposes", handler.id, quote_op.id),
+      SdmapSdk.Link.new("exposes", reserve_a.id, reserve_op.id),
+      SdmapSdk.Link.new("exposes", reserve_b.id, reserve_op.id),
+      SdmapSdk.Link.new("carries", quote_op.id, basket.id, %{"role" => "request"}),
+      SdmapSdk.Link.new("carries", quote_op.id, reply.id, %{"role" => "response"})
     ]
 
     new = [quote_op, reserve_op, basket, reply, endpoint, bean, handler, reserve_a, reserve_b, m]
@@ -1172,7 +1172,7 @@ defmodule SdmWebmap.ActivityTest do
       ids: Map.merge(e.ids, Map.new(numbered, fn {x, n} -> {n, x.id} end)),
       beans: Map.put(e.beans, 24, 25),
       effects: Activity.effects(links, by_id, %{}),
-      requests: SdmUml.Requests.index(elements, links)
+      requests: SdmapUml.Requests.index(elements, links)
     })
   end
 
@@ -1239,7 +1239,7 @@ defmodule SdmWebmap.ActivityTest do
     e = with_requests(m)
 
     links = [
-      SdmSdk.Link.new(
+      SdmapSdk.Link.new(
         "requests",
         m.id,
         e.by_id
@@ -1250,7 +1250,7 @@ defmodule SdmWebmap.ActivityTest do
       )
     ]
 
-    e = %{e | requests: SdmUml.Requests.index(Map.values(e.by_id), links)}
+    e = %{e | requests: SdmapUml.Requests.index(Map.values(e.by_id), links)}
 
     assert [
              _,
@@ -1272,10 +1272,10 @@ defmodule SdmWebmap.ActivityTest do
     by_id = Map.new([op, req, rep], &{&1.id, &1})
 
     links = [
-      SdmSdk.Link.new("requests", "m", op.id),
-      SdmSdk.Link.new("exposes", "server", op.id),
-      SdmSdk.Link.new("carries", op.id, req.id, %{"role" => "request"}),
-      SdmSdk.Link.new("carries", op.id, rep.id, %{"role" => "response"})
+      SdmapSdk.Link.new("requests", "m", op.id),
+      SdmapSdk.Link.new("exposes", "server", op.id),
+      SdmapSdk.Link.new("carries", op.id, req.id, %{"role" => "request"}),
+      SdmapSdk.Link.new("carries", op.id, rep.id, %{"role" => "response"})
     ]
 
     effects = Activity.effects(links, by_id, %{})
@@ -1303,8 +1303,8 @@ defmodule SdmWebmap.ActivityTest do
     by_id = Map.new([queue, msg], &{&1.id, &1})
 
     links = [
-      SdmSdk.Link.new("publishes", "m", queue.id),
-      SdmSdk.Link.new("carries", queue.id, msg.id)
+      SdmapSdk.Link.new("publishes", "m", queue.id),
+      SdmapSdk.Link.new("carries", queue.id, msg.id)
     ]
 
     effects = Activity.effects(links, by_id, %{})
@@ -1328,10 +1328,10 @@ defmodule SdmWebmap.ActivityTest do
     by_id = Map.new([op, req, rep, serve], &{&1.id, &1})
 
     links = [
-      SdmSdk.Link.new("exposes", serve.id, op.id),
-      SdmSdk.Link.new("requests", "client", op.id),
-      SdmSdk.Link.new("carries", op.id, req.id, %{"role" => "request"}),
-      SdmSdk.Link.new("carries", op.id, rep.id, %{"role" => "response"})
+      SdmapSdk.Link.new("exposes", serve.id, op.id),
+      SdmapSdk.Link.new("requests", "client", op.id),
+      SdmapSdk.Link.new("carries", op.id, req.id, %{"role" => "request"}),
+      SdmapSdk.Link.new("carries", op.id, rep.id, %{"role" => "response"})
     ]
 
     offered = Activity.offered(links, by_id)
@@ -1393,9 +1393,9 @@ defmodule SdmWebmap.ActivityTest do
     by_id = Map.merge(e.by_id, Map.new(added, &{&1.id, &1}))
 
     links = [
-      SdmSdk.Link.new("calls", norm.id, deep.id),
-      SdmSdk.Link.new("calls", deep.id, e.by_key["com.x.Svc#run()V"].id),
-      SdmSdk.Link.new("publishes", deep.id, channel.id)
+      SdmapSdk.Link.new("calls", norm.id, deep.id),
+      SdmapSdk.Link.new("calls", deep.id, e.by_key["com.x.Svc#run()V"].id),
+      SdmapSdk.Link.new("publishes", deep.id, channel.id)
     ]
 
     e =
@@ -1477,7 +1477,7 @@ defmodule SdmWebmap.ActivityTest do
       Element.new(type, "s", "file - " <> path,
         name: path,
         attributes: %{
-          "contract" => SdmSpec.Contract.attribute(concept, "file", nil, path),
+          "contract" => SdmapSpec.Contract.attribute(concept, "file", nil, path),
           "file" => Map.merge(%{"path" => path}, extra)
         }
       )
@@ -1489,9 +1489,9 @@ defmodule SdmWebmap.ActivityTest do
     by_id = Map.new([arrive, folder, sheet], &{&1.id, &1})
 
     links = [
-      SdmSdk.Link.new("handles", "m0", arrive.id),
-      SdmSdk.Link.new("writes", "m0", folder.id),
-      SdmSdk.Link.new("reads", "m0", sheet.id)
+      SdmapSdk.Link.new("handles", "m0", arrive.id),
+      SdmapSdk.Link.new("writes", "m0", folder.id),
+      SdmapSdk.Link.new("reads", "m0", sheet.id)
     ]
 
     assert Activity.offered(links, by_id) == %{
@@ -1521,15 +1521,15 @@ defmodule SdmWebmap.ActivityTest do
 
     links = [
       # m0 -> m1 <-> m2 -> m3 (writes t); m4 alone; m5 calls m4.
-      SdmSdk.Link.new("calls", m0, m1),
-      SdmSdk.Link.new("calls", m1, m2),
-      SdmSdk.Link.new("calls", m2, m1),
-      SdmSdk.Link.new("calls", m2, m3),
-      SdmSdk.Link.new("writes", m3, t.id),
-      SdmSdk.Link.new("calls", m5, m4),
+      SdmapSdk.Link.new("calls", m0, m1),
+      SdmapSdk.Link.new("calls", m1, m2),
+      SdmapSdk.Link.new("calls", m2, m1),
+      SdmapSdk.Link.new("calls", m2, m3),
+      SdmapSdk.Link.new("writes", m3, t.id),
+      SdmapSdk.Link.new("calls", m5, m4),
       # m4 calls an interface method that Impl#x() implements, which reads t.
-      SdmSdk.Link.new("calls", m4, "iface"),
-      SdmSdk.Link.new("reads", impl.id, t.id)
+      SdmapSdk.Link.new("calls", m4, "iface"),
+      SdmapSdk.Link.new("reads", impl.id, t.id)
     ]
 
     effects = Activity.effects(links, by_id, %{"iface" => [impl]})
@@ -1552,9 +1552,10 @@ defmodule SdmWebmap.ActivityTest do
   property "the effects do not depend on the order of the links" do
     links =
       for {f, t} <- [{"a", "b"}, {"b", "c"}, {"c", "a"}, {"c", "d"}, {"e", "d"}],
-          do: SdmSdk.Link.new("calls", f, t)
+          do: SdmapSdk.Link.new("calls", f, t)
 
-    links = links ++ [SdmSdk.Link.new("requests", "d", "op"), SdmSdk.Link.new("reads", "a", "ds")]
+    links =
+      links ++ [SdmapSdk.Link.new("requests", "d", "op"), SdmapSdk.Link.new("reads", "a", "ds")]
 
     by_id = %{
       "op" => Element.new("operation", "s", "op", name: "GET /x"),

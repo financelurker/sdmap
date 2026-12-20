@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJar.ConnectorTest do
+defmodule SdmapJar.ConnectorTest do
   use ExUnit.Case, async: true
 
-  alias SdmJar.Connector
-  alias SdmSdk.{Item, Source}
+  alias SdmapJar.Connector
+  alias SdmapSdk.{Item, Source}
 
   @moduletag :tmp_dir
 
@@ -22,7 +22,7 @@ defmodule SdmJar.ConnectorTest do
   setup %{tmp_dir: dir} do
     File.mkdir_p!(Path.join(dir, "build"))
     File.write!(Path.join(dir, "build/app.jar"), "jar bytes")
-    %{revision: "sha256:" <> SdmSpec.Id.digest("jar bytes")}
+    %{revision: "sha256:" <> SdmapSpec.Id.digest("jar bytes")}
   end
 
   test "delivers the JAR with its digest as revision", %{tmp_dir: dir, revision: revision} do

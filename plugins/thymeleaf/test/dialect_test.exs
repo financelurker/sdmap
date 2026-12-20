@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmThymeleaf.DialectTest do
+defmodule SdmapThymeleaf.DialectTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.Dialect.{Address, Binding, Context, Document, Include, Mark, Result}
-  alias SdmThymeleaf.Dialect
+  alias SdmapSdk.Dialect.{Address, Binding, Context, Document, Include, Mark, Result}
+  alias SdmapThymeleaf.Dialect
 
-  doctest SdmThymeleaf
-  doctest SdmThymeleaf.Expressions
-  doctest SdmThymeleaf.Messages
+  doctest SdmapThymeleaf
+  doctest SdmapThymeleaf.Expressions
+  doctest SdmapThymeleaf.Messages
 
   @fixtures Path.expand("fixtures/petclinic", __DIR__)
   @golden Path.expand("golden/petclinic.txt", __DIR__)
@@ -27,7 +27,7 @@ defmodule SdmThymeleaf.DialectTest do
 
   defp document(key, files \\ files()) do
     path = @root <> key
-    {:ok, tree} = SdmHtml.parse(Map.fetch!(files, path))
+    {:ok, tree} = SdmapHtml.parse(Map.fetch!(files, path))
 
     %Document{
       language: "html",
@@ -46,17 +46,21 @@ defmodule SdmThymeleaf.DialectTest do
 
   defp run(key, options \\ @options) do
     {[{"thymeleaf", result}], []} =
-      SdmSdk.Dialect.run([{Dialect, options}], document(key), Context.new([], []))
+      SdmapSdk.Dialect.run([{Dialect, options}], document(key), Context.new([], []))
 
     result
   end
 
   defp node(key, fun) do
-    document(key).tree |> SdmHtml.Tree.nodes() |> Enum.find(fun) |> Map.fetch!(:id)
+    document(key).tree |> SdmapHtml.Tree.nodes() |> Enum.find(fun) |> Map.fetch!(:id)
   end
 
   defp with_attribute(key, name, value),
-    do: node(key, &(is_struct(&1, SdmHtml.Element) and SdmHtml.Tree.attribute(&1, name) == value))
+    do:
+      node(
+        key,
+        &(is_struct(&1, SdmapHtml.Element) and SdmapHtml.Tree.attribute(&1, name) == value)
+      )
 
   test "the pet clinic matches the golden file" do
     actual =
@@ -131,7 +135,7 @@ defmodule SdmThymeleaf.DialectTest do
       key = "templates/owners/edge.html"
       r = run(key)
       by_node = Map.new(r.addresses, &{&1.node, &1})
-      form = node(key, &(is_struct(&1, SdmHtml.Element) and &1.name == "form" and &1.id > 0))
+      form = node(key, &(is_struct(&1, SdmapHtml.Element) and &1.name == "form" and &1.id > 0))
 
       assert by_node[with_attribute(key, "th:action", "@{/owners/{id}/pets(id=${owner.id})}")] ==
                %Address{
@@ -168,12 +172,12 @@ defmodule SdmThymeleaf.DialectTest do
       files = Map.put(files(), @root <> key, html)
 
       {[{"thymeleaf", result}], []} =
-        SdmSdk.Dialect.run([{Dialect, @options}], document(key, files), Context.new([], []))
+        SdmapSdk.Dialect.run([{Dialect, @options}], document(key, files), Context.new([], []))
 
       ids =
-        for e <- SdmHtml.Tree.nodes(document(key, files).tree),
-            is_struct(e, SdmHtml.Element),
-            id = SdmHtml.Tree.attribute(e, "id"),
+        for e <- SdmapHtml.Tree.nodes(document(key, files).tree),
+            is_struct(e, SdmapHtml.Element),
+            id = SdmapHtml.Tree.attribute(e, "id"),
             id != nil,
             into: %{},
             do: {id, e.id}
@@ -200,7 +204,9 @@ defmodule SdmThymeleaf.DialectTest do
              })
 
       # A template of the map with a view name, such as below another prefix.
-      t = SdmSdk.Element.new("template", "app", "views/x.html", attributes: %{"view_name" => "x"})
+      t =
+        SdmapSdk.Element.new("template", "app", "views/x.html", attributes: %{"view_name" => "x"})
+
       assert Dialect.self_closing?("views/x.html", Context.new([t], []))
     end
 
@@ -213,18 +219,18 @@ defmodule SdmThymeleaf.DialectTest do
 
       templates =
         for {key, view} <- [{"views/p.html", "p"}, {"views/fragments/nav.html", "fragments/nav"}],
-            do: SdmSdk.Element.new("template", "app", key, attributes: %{"view_name" => view})
+            do: SdmapSdk.Element.new("template", "app", key, attributes: %{"view_name" => view})
 
       context = Context.new(templates, [])
       doc = document("views/p.html", files)
 
-      {[{"thymeleaf", r}], []} = SdmSdk.Dialect.run([{Dialect, @options}], doc, context)
+      {[{"thymeleaf", r}], []} = SdmapSdk.Dialect.run([{Dialect, @options}], doc, context)
       assert [%Include{document: "views/fragments/nav.html", fragment: "nav"}] = r.includes
 
       {:ok, tree, []} = Dialect.expand(doc, %{context | options: @options})
 
-      assert [%SdmHtml.Element{origin: "BOOT-INF/classes/views/fragments/nav.html"}] =
-               SdmHtml.Tree.elements(%{doc.tree | children: tree.children}, "nav")
+      assert [%SdmapHtml.Element{origin: "BOOT-INF/classes/views/fragments/nav.html"}] =
+               SdmapHtml.Tree.elements(%{doc.tree | children: tree.children}, "nav")
     end
 
     test "what needs evaluating is an unresolved address with the expression" do
@@ -274,16 +280,16 @@ defmodule SdmThymeleaf.DialectTest do
       files = Map.put(files(), @root <> key, html)
 
       {[{"thymeleaf", result}], []} =
-        SdmSdk.Dialect.run([{Dialect, @options}], document(key, files), Context.new([], []))
+        SdmapSdk.Dialect.run([{Dialect, @options}], document(key, files), Context.new([], []))
 
       tree = document(key, files).tree
       marks = Map.new(result.marks, &{&1.node, &1})
 
       id = fn value ->
         tree
-        |> SdmHtml.Tree.nodes()
+        |> SdmapHtml.Tree.nodes()
         |> Enum.find(
-          &(is_struct(&1, SdmHtml.Element) and SdmHtml.Tree.attribute(&1, "id") == value)
+          &(is_struct(&1, SdmapHtml.Element) and SdmapHtml.Tree.attribute(&1, "id") == value)
         )
         |> Map.fetch!(:id)
       end
@@ -360,17 +366,17 @@ defmodule SdmThymeleaf.DialectTest do
         files_with([{"templates/m.html", @menu}, {"templates/fragments/forms.html", @forms}])
 
       {doc, []} = expanded("templates/m.html", files)
-      nodes = SdmHtml.Tree.nodes(doc.tree)
+      nodes = SdmapHtml.Tree.nodes(doc.tree)
       assert Enum.map(nodes, & &1.id) == Enum.to_list(0..(length(nodes) - 1))
 
       {[{"thymeleaf", r}], []} =
-        SdmSdk.Dialect.run([{Dialect, @options}], doc, Context.new([], []))
+        SdmapSdk.Dialect.run([{Dialect, @options}], doc, Context.new([], []))
 
       [a] =
-        for %SdmHtml.Element{name: "a", origin: nil} = a <- nodes, a.line == 3, a.id > 6, do: a
+        for %SdmapHtml.Element{name: "a", origin: nil} = a <- nodes, a.line == 3, a.id > 6, do: a
 
       assert Enum.any?(r.addresses, &(&1.node == a.id and &1.address == "GET /owners/find"))
-      span = hd(for %SdmHtml.Element{name: "span"} = sp <- a.children, do: sp)
+      span = hd(for %SdmapHtml.Element{name: "span"} = sp <- a.children, do: sp)
       assert Enum.any?(r.marks, &(&1.node == span.id and &1.label == "Find owners"))
       assert [%{name: "item"}] = r.fragments
       refute Enum.any?(r.diagnostics, &(&1.code == "unresolved_address"))
@@ -384,26 +390,26 @@ defmodule SdmThymeleaf.DialectTest do
         files_with([{"templates/m.html", @menu}, {"templates/fragments/forms.html", @forms}])
 
       {doc, []} = expanded("templates/m.html", files)
-      nodes = SdmHtml.Tree.nodes(doc.tree)
+      nodes = SdmapHtml.Tree.nodes(doc.tree)
 
       host =
         Enum.find(
           nodes,
-          &(is_struct(&1, SdmHtml.Element) and SdmHtml.Tree.attribute(&1, "id") == "in")
+          &(is_struct(&1, SdmapHtml.Element) and SdmapHtml.Tree.attribute(&1, "id") == "in")
         )
 
-      refute SdmHtml.Tree.attribute?(host, "th:insert")
-      [%SdmHtml.Element{name: "div", origin: origin} = div] = host.children
+      refute SdmapHtml.Tree.attribute?(host, "th:insert")
+      [%SdmapHtml.Element{name: "div", origin: origin} = div] = host.children
       assert origin == @root <> "templates/fragments/forms.html"
-      refute SdmHtml.Tree.attribute?(div, "th:fragment")
+      refute SdmapHtml.Tree.attribute?(div, "th:fragment")
 
       # The switch keeps the text field, which no longer depends on it.
-      inputs = for %SdmHtml.Element{name: "input"} = i <- nodes, do: i
+      inputs = for %SdmapHtml.Element{name: "input"} = i <- nodes, do: i
       assert [%{attributes: attributes}] = inputs
       assert Enum.map(attributes, &{&1.name, &1.value}) == [{"th:field", "*{lastName}"}]
 
       {[{"thymeleaf", r}], []} =
-        SdmSdk.Dialect.run([{Dialect, @options}], doc, Context.new([], []))
+        SdmapSdk.Dialect.run([{Dialect, @options}], doc, Context.new([], []))
 
       [input] = inputs
       assert %Binding{name: "lastName"} = Enum.find(r.bindings, &(&1.node == input.id))
@@ -413,12 +419,14 @@ defmodule SdmThymeleaf.DialectTest do
     test "calls beyond the depth limit stay, with limit_exceeded" do
       html = ~s[<div th:fragment="f (x)"><p th:replace="~{::f ('a')}"></p></div>]
       {doc, diagnostics} = expanded("templates/r.html", files_with([{"templates/r.html", html}]))
-      assert length(for %SdmHtml.Element{name: "div"} <- SdmHtml.Tree.nodes(doc.tree), do: 1) == 9
+
+      assert length(for %SdmapHtml.Element{name: "div"} <- SdmapHtml.Tree.nodes(doc.tree), do: 1) ==
+               9
 
       assert [%{code: "limit_exceeded", detail: "fragment_depth_limit_exceeded", node: node}] =
                diagnostics
 
-      assert {:ok, %SdmHtml.Element{name: "p"}} = SdmHtml.Tree.fetch(doc.tree, node)
+      assert {:ok, %SdmapHtml.Element{name: "p"}} = SdmapHtml.Tree.fetch(doc.tree, node)
     end
 
     test "expanding is deterministic and leaves documents without calls alone" do
@@ -463,8 +471,8 @@ defmodule SdmThymeleaf.DialectTest do
   end
 
   test "the plugin lists the dialect" do
-    assert SdmThymeleaf.plugins() == [Dialect]
-    assert SdmSdk.compatible?(Dialect.sdk_version())
+    assert SdmapThymeleaf.plugins() == [Dialect]
+    assert SdmapSdk.compatible?(Dialect.sdk_version())
   end
 
   property "the result is the same for any context and on a second run" do
@@ -473,10 +481,10 @@ defmodule SdmThymeleaf.DialectTest do
 
     check all(
             elements <-
-              list_of(constant(SdmSdk.Element.new("template", "app", key)), max_length: 3)
+              list_of(constant(SdmapSdk.Element.new("template", "app", key)), max_length: 3)
           ) do
       {[{"thymeleaf", r}], []} =
-        SdmSdk.Dialect.run([{Dialect, @options}], document(key), Context.new(elements, []))
+        SdmapSdk.Dialect.run([{Dialect, @options}], document(key), Context.new(elements, []))
 
       assert r == expected
       assert %Result{} = r

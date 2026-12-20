@@ -1,19 +1,19 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtmx.DialectTest do
+defmodule SdmapHtmx.DialectTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmHtmx.Dialect
-  alias SdmSdk.Dialect.{Address, Context, Document, Result, UiDiagnostic}
+  alias SdmapHtmx.Dialect
+  alias SdmapSdk.Dialect.{Address, Context, Document, Result, UiDiagnostic}
 
-  doctest SdmHtmx
+  doctest SdmapHtmx
 
   @fixture Path.expand("fixtures/owner-details.html", __DIR__)
 
   defp document(html) do
-    {:ok, tree} = SdmHtml.parse(html)
+    {:ok, tree} = SdmapHtml.parse(html)
 
     %Document{
       language: "html",
@@ -27,18 +27,18 @@ defmodule SdmHtmx.DialectTest do
 
   defp run(html) do
     {[{"htmx", result}], []} =
-      SdmSdk.Dialect.run([{Dialect, %{}}], document(html), Context.new([], []))
+      SdmapSdk.Dialect.run([{Dialect, %{}}], document(html), Context.new([], []))
 
     result
   end
 
   # The node's id attribute, for readable assertions.
   defp ids(html) do
-    {:ok, tree} = SdmHtml.parse(html)
+    {:ok, tree} = SdmapHtml.parse(html)
 
-    for %SdmHtml.Element{} = el <- SdmHtml.Tree.nodes(tree),
+    for %SdmapHtml.Element{} = el <- SdmapHtml.Tree.nodes(tree),
         into: %{},
-        do: {el.id, SdmHtml.Tree.attribute(el, "id")}
+        do: {el.id, SdmapHtml.Tree.attribute(el, "id")}
   end
 
   setup_all do
@@ -127,14 +127,14 @@ defmodule SdmHtmx.DialectTest do
         end)
 
       {[{"htmx", result}], []} =
-        SdmSdk.Dialect.run([{Dialect, %{}}], shuffled, Context.new([], []))
+        SdmapSdk.Dialect.run([{Dialect, %{}}], shuffled, Context.new([], []))
 
       assert result.addresses |> Enum.map(&Map.from_struct/1) |> Enum.sort() ==
                expected.addresses |> Enum.map(&Map.from_struct/1) |> Enum.sort()
     end
   end
 
-  defp shuffle_attributes(%SdmHtml.Element{} = el),
+  defp shuffle_attributes(%SdmapHtml.Element{} = el),
     do: %{
       el
       | attributes: Enum.shuffle(el.attributes),

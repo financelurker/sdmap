@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmWebmap.Activity.AspectsTest do
+defmodule SdmapWebmap.Activity.AspectsTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.{Aspect, Element, Link}
-  alias SdmWebmap.Activity.Aspects
+  alias SdmapSdk.{Aspect, Element, Link}
+  alias SdmapWebmap.Activity.Aspects
 
   # An artifact with a class Service (methods run and helper) in a
   # package, an operation that run exposes, a framework interceptor for
@@ -266,7 +266,7 @@ defmodule SdmWebmap.Activity.AspectsTest do
     assert Aspects.index(Enum.reverse(links), by_id) == index
 
     # What the callback writes is an effect of the call that runs it.
-    effects = SdmWebmap.Activity.effects(links, by_id, %{})
+    effects = SdmapWebmap.Activity.effects(links, by_id, %{})
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["order_log", "orders"]
     assert effects.by_method[c.run.id] == {0b10, 0b11}
@@ -317,7 +317,7 @@ defmodule SdmWebmap.Activity.AspectsTest do
       Link.new("writes", envers.id, revinfo.id)
     ]
 
-    effects = SdmWebmap.Activity.effects(links, by_id, %{})
+    effects = SdmapWebmap.Activity.effects(links, by_id, %{})
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["orders", "orders_aud", "revinfo"]
     # Its own write and the audit of orders, then REVINFO through Envers.

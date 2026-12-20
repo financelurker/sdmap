@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtml.PropertyTest do
+defmodule SdmapHtml.PropertyTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmHtml.{Element, Text, Tree}
+  alias SdmapHtml.{Element, Text, Tree}
 
   @pieces ~w(< > </ / = " ' & ; # x - ! ? <div <p <li <td <tr <table </table> <ul </div> </p> <a
              <form </form> <input <br/> <script> </script> <style> </style> <textarea> </textarea>
@@ -85,7 +85,7 @@ defmodule SdmHtml.PropertyTest do
   property "any bytes parse without raising" do
     check all(bytes <- binary(max_length: 300), enc <- encoding(), max_runs: 500) do
       opts = [encoding: enc]
-      assert {:ok, doc} = SdmHtml.parse(bytes, opts)
+      assert {:ok, doc} = SdmapHtml.parse(bytes, opts)
       check(doc, bytes, opts)
     end
   end
@@ -93,14 +93,14 @@ defmodule SdmHtml.PropertyTest do
   property "HTML-like input parses without raising, within the limits" do
     check all(src <- html(), limits <- limits(), enc <- encoding(), max_runs: 500) do
       opts = [{:encoding, enc} | Map.to_list(limits)]
-      assert {:ok, doc} = SdmHtml.parse(src, opts)
+      assert {:ok, doc} = SdmapHtml.parse(src, opts)
       check(doc, src, opts)
     end
   end
 
   property "HTML-like input without limits keeps all content in the tree" do
     check all(src <- html()) do
-      assert {:ok, doc} = SdmHtml.parse(src)
+      assert {:ok, doc} = SdmapHtml.parse(src)
       check(doc, src, [])
     end
   end
@@ -108,7 +108,7 @@ defmodule SdmHtml.PropertyTest do
   property "parsing is deterministic" do
     check all(src <- html(), limits <- limits()) do
       opts = Map.to_list(limits)
-      assert SdmHtml.parse(src, opts) == SdmHtml.parse(src, opts)
+      assert SdmapHtml.parse(src, opts) == SdmapHtml.parse(src, opts)
     end
   end
 
@@ -125,7 +125,7 @@ defmodule SdmHtml.PropertyTest do
         |> Enum.map_join(" ", fn {v, i} -> "a#{i}=#{quote}#{v}#{quote}" end)
 
       src = "<p #{attrs}>"
-      {:ok, %{children: [%Element{attributes: parsed}]}} = SdmHtml.parse(src)
+      {:ok, %{children: [%Element{attributes: parsed}]}} = SdmapHtml.parse(src)
       assert Enum.map(parsed, & &1.value) == values
       for a <- parsed, do: assert(binary_part(src, a.value_offset, a.value_length) == a.value)
     end
@@ -142,7 +142,7 @@ defmodule SdmHtml.PropertyTest do
             {"utf-16be", :unicode.characters_to_binary(text, :utf8, {:utf16, :big})}
           ] do
         {:ok, %{children: [%Text{text: parsed, length: length}]}} =
-          SdmHtml.parse(bytes, encoding: enc)
+          SdmapHtml.parse(bytes, encoding: enc)
 
         assert parsed == text
         assert length == byte_size(bytes)

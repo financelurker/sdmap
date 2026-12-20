@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSpec.ContractTest do
+defmodule SdmapSpec.ContractTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSpec.Contract
+  alias SdmapSpec.Contract
 
   doctest Contract
 
@@ -15,7 +15,7 @@ defmodule SdmSpec.ContractTest do
 
   test "the contract id is the documented digest" do
     assert Contract.id("call", "http", nil, "GET /owners/{}") ==
-             SdmSpec.Id.digest(~s(["call","http",null,"GET /owners/{}"]))
+             SdmapSpec.Id.digest(~s(["call","http",null,"GET /owners/{}"]))
 
     refute Contract.id("call", "http", nil, "GET /a") ==
              Contract.id("call", "http", "svc", "GET /a")
@@ -163,7 +163,7 @@ defmodule SdmSpec.ContractTest do
       assert [%{"type" => "operation"}] =
                Enum.filter(example()["elements"], &(&1["type"] == "operation"))
 
-      assert SdmSpec.validate(:map, example()) == :ok
+      assert SdmapSpec.validate(:map, example()) == :ok
     end
 
     test "report a contract without contract attribute" do
@@ -172,7 +172,7 @@ defmodule SdmSpec.ContractTest do
       map = update_in(map, ["elements", Access.at(i), "attributes"], &Map.delete(&1, "contract"))
 
       assert {:error, [{"/elements/#{i}/attributes", "is missing the member contract"}]} ==
-               SdmSpec.validate(:map, map)
+               SdmapSpec.validate(:map, map)
     end
 
     test "resolved_from names the part, key, file and profile of each value used" do
@@ -187,13 +187,13 @@ defmodule SdmSpec.ContractTest do
         "profile" => "default"
       }
 
-      assert SdmSpec.validate(:map, put_in(map, at, [source])) == :ok
+      assert SdmapSpec.validate(:map, put_in(map, at, [source])) == :ok
 
       assert {:error, [{_, _}]} =
-               SdmSpec.validate(:map, put_in(map, at, [%{source | "part" => "value"}]))
+               SdmapSpec.validate(:map, put_in(map, at, [%{source | "part" => "value"}]))
 
       assert {:error, [{_, _}]} =
-               SdmSpec.validate(:map, put_in(map, at, [Map.put(source, "value", "petclinic")]))
+               SdmapSpec.validate(:map, put_in(map, at, [Map.put(source, "value", "petclinic")]))
     end
 
     test "report a wrong contract id, concept or namespace" do
@@ -203,17 +203,19 @@ defmodule SdmSpec.ContractTest do
       path = "/elements/#{i}/attributes/contract"
 
       wrong_id = put_in(map, at ++ ["address"], "GET /other")
-      assert {:error, [{^path, "id must be the contract id"}]} = SdmSpec.validate(:map, wrong_id)
+
+      assert {:error, [{^path, "id must be the contract id"}]} =
+               SdmapSpec.validate(:map, wrong_id)
 
       wrong_concept = put_in(map, at ++ ["concept"], "message")
 
       assert {:error, [{^path, "concept must be call for this element type"}]} =
-               SdmSpec.validate(:map, wrong_concept)
+               SdmapSpec.validate(:map, wrong_concept)
 
       dash = put_in(map, at ++ ["namespace"], "-")
 
       assert {:error, [{^path, "namespace must be null when it is unknown, not -"}]} =
-               SdmSpec.validate(:map, dash)
+               SdmapSpec.validate(:map, dash)
     end
 
     test "report realization links of the wrong concept or direction" do
@@ -222,7 +224,7 @@ defmodule SdmSpec.ContractTest do
 
       listens = put_in(map, ["links", Access.at(j), "type"], "listens")
 
-      assert SdmSpec.validate(:map, listens) ==
+      assert SdmapSpec.validate(:map, listens) ==
                {:error, [{"/links/#{j}", "must lead to a contract of the concept message"}]}
 
       %{"from" => from, "to" => to} = Enum.at(map["links"], j)
@@ -233,7 +235,7 @@ defmodule SdmSpec.ContractTest do
 
       k = Enum.find_index(links, &(&1 == reversed))
 
-      assert {:error, errors} = SdmSpec.validate(:map, %{map | "links" => links})
+      assert {:error, errors} = SdmapSpec.validate(:map, %{map | "links" => links})
       assert {"/links/#{k}", "must lead from an element that is not a contract"} in errors
     end
 
@@ -242,7 +244,7 @@ defmodule SdmSpec.ContractTest do
       j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
       binds = put_in(map, ["links", Access.at(j), "type"], "binds")
 
-      assert {:error, errors} = SdmSpec.validate(:map, binds)
+      assert {:error, errors} = SdmapSpec.validate(:map, binds)
 
       assert Enum.any?(errors, fn {_, message} ->
                message == "must lead from a config_property to a config_source"
@@ -261,7 +263,7 @@ defmodule SdmSpec.ContractTest do
 
       element = fn type, key, attributes ->
         %{
-          "id" => SdmSpec.Id.element_id(type, artifact["source"], key),
+          "id" => SdmapSpec.Id.element_id(type, artifact["source"], key),
           "type" => type,
           "key" => key,
           "name" => key,
@@ -301,7 +303,7 @@ defmodule SdmSpec.ContractTest do
     end
 
     test "a data_type, and carries and intercepts links, are valid" do
-      assert SdmSpec.validate(:map, with_grpc_parts(example())) == :ok
+      assert SdmapSpec.validate(:map, with_grpc_parts(example())) == :ok
     end
 
     test "a carries link names its role" do
@@ -309,10 +311,10 @@ defmodule SdmSpec.ContractTest do
       j = Enum.find_index(map["links"], &(&1["type"] == "carries"))
 
       assert {:error, [_]} =
-               SdmSpec.validate(:map, put_in(map, ["links", Access.at(j), "attributes"], %{}))
+               SdmapSpec.validate(:map, put_in(map, ["links", Access.at(j), "attributes"], %{}))
 
       assert {:error, [_]} =
-               SdmSpec.validate(
+               SdmapSpec.validate(
                  :map,
                  put_in(map, ["links", Access.at(j), "attributes", "role"], "both")
                )
@@ -327,13 +329,13 @@ defmodule SdmSpec.ContractTest do
         |> put_in(["links", Access.at(j), "type"], "carries")
         |> put_in(["links", Access.at(j), "attributes"], %{"role" => "response"})
 
-      assert {:error, errors} = SdmSpec.validate(:map, carries)
+      assert {:error, errors} = SdmapSpec.validate(:map, carries)
 
       assert {"/links/#{j}",
               "must lead from an operation to a data_type, or from an interaction to a class or a data_type"} in errors
 
       intercepts = put_in(map, ["links", Access.at(j), "type"], "intercepts")
-      assert {:error, errors} = SdmSpec.validate(:map, intercepts)
+      assert {:error, errors} = SdmapSpec.validate(:map, intercepts)
       assert {"/links/#{j}", "must have a side when it leads to a contract"} in errors
     end
 
@@ -355,7 +357,7 @@ defmodule SdmSpec.ContractTest do
         })
         |> resort()
 
-      assert SdmSpec.validate(:map, filter) == :ok
+      assert SdmapSpec.validate(:map, filter) == :ok
 
       # From an operation, or to a config_source, is not allowed.
       k = Enum.find_index(filter["links"], &(&1["attributes"]["side"] == "in"))
@@ -365,7 +367,7 @@ defmodule SdmSpec.ContractTest do
         |> update_in(["links", Access.at(k)], &%{&1 | "from" => &1["to"], "to" => &1["from"]})
         |> resort()
 
-      assert {:error, errors} = SdmSpec.validate(:map, reversed)
+      assert {:error, errors} = SdmapSpec.validate(:map, reversed)
       assert Enum.any?(errors, fn {_, m} -> m == "must lead from a method or a component" end)
 
       assert Enum.any?(errors, fn {_, m} ->
@@ -385,31 +387,31 @@ defmodule SdmSpec.ContractTest do
             {"global", false}
           ] do
         bad = put_in(map, ["links", Access.at(j), "attributes", k], v)
-        assert {:error, _} = SdmSpec.validate(:map, bad), "#{k}: #{inspect(v)}"
+        assert {:error, _} = SdmapSpec.validate(:map, bad), "#{k}: #{inspect(v)}"
       end
 
       event = put_in(map, ["links", Access.at(j), "attributes", "event"], "persist")
-      assert {:error, errors} = SdmSpec.validate(:map, event)
+      assert {:error, errors} = SdmapSpec.validate(:map, event)
       assert {"/links/#{j}", "must have an event only with mechanism callback"} in errors
 
       callback = put_in(map, ["links", Access.at(j), "attributes", "mechanism"], "callback")
       callback = put_in(callback, ["links", Access.at(j), "attributes", "event"], "persist")
-      assert SdmSpec.validate(:map, callback) == :ok
+      assert SdmapSpec.validate(:map, callback) == :ok
 
       events =
         put_in(callback, ["links", Access.at(j), "attributes", "event"], ~w(persist update))
 
-      assert SdmSpec.validate(:map, events) == :ok
+      assert SdmapSpec.validate(:map, events) == :ok
 
       unsorted =
         put_in(events, ["links", Access.at(j), "attributes", "event"], ~w(update persist))
 
-      assert {:error, errors} = SdmSpec.validate(:map, unsorted)
+      assert {:error, errors} = SdmapSpec.validate(:map, unsorted)
       assert {"/links/#{j}", "must sort the events in event without duplicates"} in errors
 
       for bad <- [[], ["persist"], ["persist", "persist"], ["Persist", "update"]] do
         invalid = put_in(events, ["links", Access.at(j), "attributes", "event"], bad)
-        assert {:error, _} = SdmSpec.validate(:map, invalid), inspect(bad)
+        assert {:error, _} = SdmapSpec.validate(:map, invalid), inspect(bad)
       end
     end
 
@@ -419,10 +421,10 @@ defmodule SdmSpec.ContractTest do
       at = ["links", Access.at(j), "attributes", "stage"]
 
       for stage <- ~w(transport dispatch invocation handling) do
-        assert SdmSpec.validate(:map, put_in(map, at, stage)) == :ok
+        assert SdmapSpec.validate(:map, put_in(map, at, stage)) == :ok
       end
 
-      assert {:error, _} = SdmSpec.validate(:map, put_in(map, at, "routing"))
+      assert {:error, _} = SdmapSpec.validate(:map, put_in(map, at, "routing"))
     end
 
     test "a scope narrows an intercepts link to a container" do
@@ -432,7 +434,7 @@ defmodule SdmSpec.ContractTest do
 
       # The example's interceptor leads to a component: no scope there.
       scoped = put_in(map, ["links", Access.at(j), "attributes", "scope"], scope)
-      assert {:error, errors} = SdmSpec.validate(:map, scoped)
+      assert {:error, errors} = SdmapSpec.validate(:map, scoped)
 
       assert {"/links/#{j}",
               "must have scope.represented_by only when it leads to an artifact, a library or a package"} in errors
@@ -444,13 +446,13 @@ defmodule SdmSpec.ContractTest do
         |> update_in(["links", Access.at(j)], &%{&1 | "to" => package["id"]})
         |> resort()
 
-      assert SdmSpec.validate(:map, to_package) == :ok
+      assert SdmapSpec.validate(:map, to_package) == :ok
 
       k = Enum.find_index(to_package["links"], &(&1["attributes"]["scope"] != nil))
 
       for bad <- [%{}, %{"represented_by" => %{}}, %{"represented_by" => %{"framework" => 1}}] do
         invalid = put_in(to_package, ["links", Access.at(k), "attributes", "scope"], bad)
-        assert {:error, _} = SdmSpec.validate(:map, invalid), inspect(bad)
+        assert {:error, _} = SdmapSpec.validate(:map, invalid), inspect(bad)
       end
     end
 
@@ -466,13 +468,16 @@ defmodule SdmSpec.ContractTest do
         |> put_in(["links", Access.at(j), "attributes", "scope"], %{"methods" => methods})
         |> resort()
 
-      assert SdmSpec.validate(:map, to_class) == :ok
+      assert SdmapSpec.validate(:map, to_class) == :ok
 
       k = Enum.find_index(to_class["links"], &(&1["attributes"]["scope"] != nil))
       at = ["links", Access.at(k), "attributes", "scope"]
 
       assert {:error, [{_, "must have scope.represented_by only when it leads to" <> _}]} =
-               SdmSpec.validate(:map, put_in(to_class, at, %{"represented_by" => %{"a" => "b"}}))
+               SdmapSpec.validate(
+                 :map,
+                 put_in(to_class, at, %{"represented_by" => %{"a" => "b"}})
+               )
 
       for {bad, message} <- [
             {%{}, "must name a rule in scope.methods"},
@@ -481,11 +486,11 @@ defmodule SdmSpec.ContractTest do
              "must sort scope.methods.access_none without duplicates"}
           ] do
         assert {:error, [{_, ^message}]} =
-                 SdmSpec.validate(:map, put_in(to_class, at, %{"methods" => bad}))
+                 SdmapSpec.validate(:map, put_in(to_class, at, %{"methods" => bad}))
       end
 
       assert {:error, _} =
-               SdmSpec.validate(:map, put_in(to_class, at ++ ["methods"], %{"other" => true}))
+               SdmapSpec.validate(:map, put_in(to_class, at ++ ["methods"], %{"other" => true}))
     end
 
     test "the concerns of an interceptor are sorted" do
@@ -498,7 +503,7 @@ defmodule SdmSpec.ContractTest do
           "mechanism" => "proxy"
         })
 
-      assert SdmSpec.validate(:map, sorted) == :ok
+      assert SdmapSpec.validate(:map, sorted) == :ok
 
       unsorted =
         put_in(sorted, ["elements", Access.at(i), "attributes", "aspect", "concerns"], [
@@ -506,7 +511,7 @@ defmodule SdmSpec.ContractTest do
           "security"
         ])
 
-      assert {:error, [{path, "must be sorted"}]} = SdmSpec.validate(:map, unsorted)
+      assert {:error, [{path, "must be sorted"}]} = SdmapSpec.validate(:map, unsorted)
       assert path == "/elements/#{i}/attributes/aspect/concerns"
     end
 
@@ -517,7 +522,7 @@ defmodule SdmSpec.ContractTest do
       method = Enum.at(map["links"], j)["from"]
 
       file = %{
-        "id" => SdmSpec.Id.element_id("resource_file", artifact["source"], "rates/eur.csv"),
+        "id" => SdmapSpec.Id.element_id("resource_file", artifact["source"], "rates/eur.csv"),
         "type" => "resource_file",
         "key" => "rates/eur.csv",
         "name" => "rates/eur.csv",
@@ -540,10 +545,10 @@ defmodule SdmSpec.ContractTest do
           "links" => Enum.sort_by(map["links"] ++ [reads], &{&1["from"], &1["type"], &1["to"]})
       }
 
-      assert SdmSpec.validate(:map, valid) == :ok
+      assert SdmapSpec.validate(:map, valid) == :ok
 
       wrong = put_in(map, ["links", Access.at(j), "type"], "reads_resource")
-      assert {:error, errors} = SdmSpec.validate(:map, wrong)
+      assert {:error, errors} = SdmapSpec.validate(:map, wrong)
       assert {"/links/#{j}", "must lead from a method to a resource_file"} in errors
     end
 
@@ -553,10 +558,10 @@ defmodule SdmSpec.ContractTest do
       artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
 
       contract = fn type, concept, address, patterns ->
-        key = SdmSpec.Contract.key("file", nil, address)
+        key = SdmapSpec.Contract.key("file", nil, address)
 
         %{
-          "id" => SdmSpec.Id.element_id(type, artifact["source"], key),
+          "id" => SdmapSpec.Id.element_id(type, artifact["source"], key),
           "type" => type,
           "key" => key,
           "name" => "file " <> address,
@@ -564,7 +569,7 @@ defmodule SdmSpec.ContractTest do
           "parent" => artifact["id"],
           "layers" => ["files"],
           "attributes" => %{
-            "contract" => SdmSpec.Contract.attribute(concept, "file", nil, address),
+            "contract" => SdmapSpec.Contract.attribute(concept, "file", nil, address),
             "file" => %{"path" => address, "patterns" => patterns}
           }
         }
@@ -593,7 +598,7 @@ defmodule SdmSpec.ContractTest do
 
     test "matches links join contracts whose patterns meet" do
       map = with_files(example(), [{:written, :read, @suffix}, {:written, :arrives, @suffix}])
-      assert SdmSpec.validate(:map, map) == :ok
+      assert SdmapSpec.validate(:map, map) == :ok
     end
 
     test "by basis namespace a gRPC method of unknown namespace meets one of a known namespace" do
@@ -601,17 +606,19 @@ defmodule SdmSpec.ContractTest do
       artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
 
       op = fn ns, address ->
-        key = SdmSpec.Contract.key("grpc", ns, address)
+        key = SdmapSpec.Contract.key("grpc", ns, address)
 
         %{
-          "id" => SdmSpec.Id.element_id("operation", artifact["source"], key),
+          "id" => SdmapSpec.Id.element_id("operation", artifact["source"], key),
           "type" => "operation",
           "key" => key,
           "name" => address,
           "source" => artifact["source"],
           "parent" => artifact["id"],
           "layers" => ["grpc"],
-          "attributes" => %{"contract" => SdmSpec.Contract.attribute("call", "grpc", ns, address)}
+          "attributes" => %{
+            "contract" => SdmapSpec.Contract.attribute("call", "grpc", ns, address)
+          }
         }
       end
 
@@ -627,7 +634,7 @@ defmodule SdmSpec.ContractTest do
           "attributes" => %{"basis" => "namespace", "heuristic" => true}
         }
 
-        SdmSpec.validate(:map, %{
+        SdmapSpec.validate(:map, %{
           map
           | "elements" => Enum.sort_by(map["elements"] ++ [unknown, other], & &1["id"]),
             "links" => Enum.sort_by(map["links"] ++ [link], &{&1["from"], &1["type"], &1["to"]})
@@ -641,7 +648,7 @@ defmodule SdmSpec.ContractTest do
       namespace = %{"basis" => "namespace", "heuristic" => true}
 
       assert {:error, [_ | _]} =
-               SdmSpec.validate(:map, with_files(map, [{:written, :read, namespace}]))
+               SdmapSpec.validate(:map, with_files(map, [{:written, :read, namespace}]))
     end
 
     test "a matches link names its basis and is heuristic" do
@@ -651,7 +658,7 @@ defmodule SdmSpec.ContractTest do
             %{"basis" => "pattern"}
           ] do
         map = with_files(example(), [{:written, :read, attributes}])
-        assert {:error, [_ | _]} = SdmSpec.validate(:map, map)
+        assert {:error, [_ | _]} = SdmapSpec.validate(:map, map)
       end
     end
 
@@ -663,14 +670,14 @@ defmodule SdmSpec.ContractTest do
       turned =
         put_in(map, ["links", Access.at(j)], %{link | "from" => link["to"], "to" => link["from"]})
 
-      assert {:error, errors} = SdmSpec.validate(:map, turned)
+      assert {:error, errors} = SdmapSpec.validate(:map, turned)
       assert {"/links/#{j}", "must lead from the contract with the smaller id"} in errors
 
       artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
       [from, to] = Enum.sort([artifact["id"], link["to"]])
       code = put_in(map, ["links", Access.at(j)], %{link | "from" => from, "to" => to})
 
-      assert {:error, errors} = SdmSpec.validate(:map, code)
+      assert {:error, errors} = SdmapSpec.validate(:map, code)
       assert Enum.any?(errors, &match?({_, "must lead from a contract to a contract"}, &1))
     end
 
@@ -682,7 +689,7 @@ defmodule SdmSpec.ContractTest do
       [from, to] = Enum.sort([operation["id"], link["to"]])
       mixed = put_in(map, ["links", Access.at(j)], %{link | "from" => from, "to" => to})
 
-      assert {:error, errors} = SdmSpec.validate(:map, mixed)
+      assert {:error, errors} = SdmapSpec.validate(:map, mixed)
 
       assert Enum.any?(errors, fn {_, message} ->
                message == "must join contracts of the same technology and namespace"
@@ -694,7 +701,7 @@ defmodule SdmSpec.ContractTest do
       j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
       maps = put_in(map, ["links", Access.at(j), "type"], "maps")
 
-      assert {:error, errors} = SdmSpec.validate(:map, maps)
+      assert {:error, errors} = SdmapSpec.validate(:map, maps)
       assert {"/links/#{j}", "must lead from a class to a dataset"} in errors
     end
   end

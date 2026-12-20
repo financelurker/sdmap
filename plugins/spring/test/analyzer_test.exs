@@ -1,19 +1,19 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.AnalyzerTest do
+defmodule SdmapSpring.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmSpring.TestHelper
+  import SdmapSpring.TestHelper
 
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
-  alias SdmSpring.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
+  alias SdmapSpring.Analyzer
 
-  doctest SdmSpring.Web
-  doctest SdmSpring.Environment
-  doctest SdmSpring.Java
+  doctest SdmapSpring.Web
+  doctest SdmapSpring.Environment
+  doctest SdmapSpring.Java
 
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
@@ -576,8 +576,8 @@ defmodule SdmSpring.AnalyzerTest do
             String.starts_with?(e.key, "org.sdm.sgrpc.GreeterEndpoint#sayHello"),
             do: e
 
-      other = %{operation | id: SdmSpec.Id.digest("elsewhere"), key: "grpc - x"}
-      earlier = SdmSdk.Link.new("exposes", endpoint.id, other.id, %{})
+      other = %{operation | id: SdmapSpec.Id.digest("elsewhere"), key: "grpc - x"}
+      earlier = SdmapSdk.Link.new("exposes", endpoint.id, other.id, %{})
       input = %{ctx.input | elements: [other | ctx.input.elements], links: [earlier]}
       c = analyze(input)
 
@@ -1287,12 +1287,12 @@ defmodule SdmSpring.AnalyzerTest do
             into: %{} do
           ns = "org.sdm:boot-app"
           contract = %{contract | "namespace" => ns}
-          key = SdmSpec.Contract.key("sql", ns, contract["address"])
+          key = SdmapSpec.Contract.key("sql", ns, contract["address"])
 
           {e.id,
            %{
              e
-             | id: SdmSpec.Id.element_id(e.type, "boot", key),
+             | id: SdmapSpec.Id.element_id(e.type, "boot", key),
                source: "boot",
                key: key,
                parent: boot.id,
@@ -1919,7 +1919,7 @@ defmodule SdmSpring.AnalyzerTest do
     ]
 
     c = analyze(input(fixture(), elements))
-    n = Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
+    n = Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})
     exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
 
     assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
@@ -1939,7 +1939,7 @@ defmodule SdmSpring.AnalyzerTest do
       %{"type" => "org.springframework.web.bind.annotation." <> type, "values" => values}
     end
 
-    origin = fn key -> %{"map" => "Pet API", "id" => SdmSpec.Id.digest(key)} end
+    origin = fn key -> %{"map" => "Pet API", "id" => SdmapSpec.Id.digest(key)} end
 
     # The interface lives in a module; the sdmap analyzer bundled it below
     # the library, with the id of its source "petapi".
@@ -1988,7 +1988,7 @@ defmodule SdmSpring.AnalyzerTest do
 
     elements = [module_package, api, api_get, impl, impl_get | jar_elements()]
     c = analyze(input(fixture(), elements))
-    n = Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
+    n = Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})
     exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
 
     assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes

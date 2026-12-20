@@ -3,14 +3,14 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Web map output (`sdm_webmap`)
+# Web map output (`sdmap_webmap`)
 
 Output `webmap`: renders the map as a static web page that works offline,
 opened straight from disk. No server and no network access are needed.
 
 ## UML view
 
-The map as nested UML diagrams (built by [`sdm_uml`](../../libs/uml)): a
+The map as nested UML diagrams (built by [`sdmap_uml`](../../libs/uml)): a
 component diagram of the artifact, a package diagram of its code, a class
 diagram per package, down to the members of each class.
 
@@ -148,7 +148,7 @@ its tables with their columns, types and primary keys.
   node, a tube of steps one below the other joined by object flow: each
   object node names the element type and how many there are (`Order [*]`,
   `Price [0..1]`), each step says what it does in fixed words by its
-  operator (see the table in `SdmWebmap.Activity.Pipeline`), with the
+  operator (see the table in `SdmapWebmap.Activity.Pipeline`), with the
   constants it is given ("group into batches of 100"), its lambda or
   method reference as a chip, what a step that calls and waits receives
   as an accept event, and failing steps in red. The tube keeps one

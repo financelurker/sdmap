@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# LogNet plugin (`sdm_lognet_grpc`)
+# LogNet plugin (`sdmap_lognet_grpc`)
 
 Adds the gRPC services that LogNet's
 [grpc-spring-boot-starter](https://github.com/LogNet/grpc-spring-boot-starter)
@@ -11,12 +11,12 @@ Adds the gRPC services that LogNet's
 contracts of the technology [`grpc`](../../spec/docs/technologies/grpc.md).
 It builds on the `jar` analyzer and on the enrichments of the
 [`grpc_java`](../grpc_java/) analyzer, and reads the application's Spring
-configuration files through [`sdm_spring_config`](../../libs/spring_config/).
+configuration files through [`sdmap_spring_config`](../../libs/spring_config/).
 Nothing in the JAR is executed or loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmLognetGrpc.Analyzer` | analyzer `lognet_grpc` (requires `jar`, `grpc_java`) | Links the services that LogNet registers |
+| `SdmapLognetGrpc.Analyzer` | analyzer `lognet_grpc` (requires `jar`, `grpc_java`) | Links the services that LogNet registers |
 
 ## What it finds
 

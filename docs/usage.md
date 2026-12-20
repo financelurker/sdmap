@@ -171,7 +171,7 @@ See [`plugins/similarity`](../plugins/similarity/).
 If your product bundles modules that are SDMap projects of their own, name
 their `map.json` as sources of type `sdmap`: the bundled libraries then
 refer to the modules' maps, or contain their elements. See
-[`plugins/sdm_map`](../plugins/sdm_map/).
+[`plugins/map_references`](../plugins/map_references/).
 
 ## Cache
 

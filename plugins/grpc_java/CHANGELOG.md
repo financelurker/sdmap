@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_grpc_java` are documented in this file.
+All notable changes to `sdmap_grpc_java` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Channel` built with a constant target, such as `GrpcChannels.shop()`)
   `requests` the host of that target, as if it built the channel itself.
 
-- Analyzer `grpc_fallback` (`SdmGrpcJava.Fallback`): runs after the
+- Analyzer `grpc_fallback` (`SdmapGrpcJava.Fallback`): runs after the
   analyzers of the gRPC frameworks and links each stub call that none of
   them links (a channel from a bean, a parameter or another class, a
   target that is not a constant) to its gRPC method in the unknown
@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`clients`, the setup component `grpc_java channel <target>`), so that
   the client interceptors of a channel run on its calls.
 - gRPC messages: the analyzer reads the `FileDescriptorProto` that each
-  generated outer class (`…Proto`) embeds, with `sdm_protobuf_wire`, and
+  generated outer class (`…Proto`) embeds, with `sdmap_protobuf_wire`, and
   adds a `data_type` for each message and enum (key `grpc <full name>`,
   attribute `grpc` with `kind`, `name`, `file` and `fields` or `values`,
   attribute `java` with the generated `class`), representing the message
@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so that framework analyzers can tell which channel the stub uses.
 
 ### Changed
+
+- Renamed the Mix application `sdm_grpc_java` to `sdmap_grpc_java` and its modules from
+  `SdmGrpcJava` to `SdmapGrpcJava`.
 
 - The `descriptors` setup thing, now named "gRPC generated code", also
   represents the generated service classes (`…Grpc`), and with them their

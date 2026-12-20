@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSpec.CanonicalJsonTest.Reference do
+defmodule SdmapSpec.CanonicalJsonTest.Reference do
   @moduledoc false
   # The encoder as it was before it was made faster, to check that the
   # faster one gives the same bytes and errors.
@@ -106,11 +106,11 @@ defmodule SdmSpec.CanonicalJsonTest.Reference do
   defp fail(reason), do: throw({:canonical_json, reason})
 end
 
-defmodule SdmSpec.CanonicalJsonTest do
+defmodule SdmapSpec.CanonicalJsonTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSpec.CanonicalJson
+  alias SdmapSpec.CanonicalJson
 
   doctest CanonicalJson
 

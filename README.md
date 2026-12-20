@@ -96,41 +96,41 @@ lockfile, license and changelog, and is released on its own.
 
 | Folder | Package | Contents | License |
 |---|---|---|---|
-| [`spec/`](spec/) | `sdm_spec` | Open specification: data model, snapshot and configuration ([docs](spec/docs/README.md)) | Apache-2.0 (schemas, code), CC-BY-4.0 (text) |
-| [`sdk/`](sdk/) | `sdm_sdk` | Plugin SDK and behaviours | Apache-2.0 |
-| [`core/`](core/) | `sdm_core` | Builds the map from a snapshot | AGPL-3.0-only |
-| [`cli/`](cli/) | `sdm_cli` | Command line interface | AGPL-3.0-only |
-| [`libs/java_archive/`](libs/java_archive/) | `sdm_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
-| [`libs/files/`](libs/files/) | `sdm_files` | Files and classpath resources as contracts, shared by plugins | AGPL-3.0-only |
-| [`libs/protobuf_wire/`](libs/protobuf_wire/) | `sdm_protobuf_wire` | Reader of the Protocol Buffers wire format and of file descriptors, shared by plugins | AGPL-3.0-only |
-| [`libs/aspectj/`](libs/aspectj/) | `sdm_aspectj` | Parser and matcher of AspectJ pointcut expressions, shared by plugins | AGPL-3.0-only |
-| [`libs/sql/`](libs/sql/) | `sdm_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
-| [`libs/html/`](libs/html/) | `sdm_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
-| [`libs/xml/`](libs/xml/) | `sdm_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
-| [`libs/spel/`](libs/spel/) | `sdm_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
-| [`libs/js/`](libs/js/) | `sdm_js` | Parser of JavaScript expressions and statement lists, as in event handler attributes, with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
-| [`libs/spring_config/`](libs/spring_config/) | `sdm_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
-| [`libs/reach/`](libs/reach/) | `sdm_reach` | Where a chain goes on from a contract and the code that offers it, shared by the query and outputs | AGPL-3.0-only |
-| [`libs/uml/`](libs/uml/) | `sdm_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |
-| [`plugins/jar/`](plugins/jar/) | `sdm_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
-| [`plugins/spring/`](plugins/spring/) | `sdm_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
-| [`plugins/flyway/`](plugins/flyway/) | `sdm_flyway` | Analyzer for Flyway database migrations | AGPL-3.0-only |
-| [`plugins/html/`](plugins/html/) | `sdm_html_analyzer` | Analyzer for HTML documents and templates: screens, forms, links, buttons and the requests they send; hosts the dialects of HTML | AGPL-3.0-only |
-| [`plugins/thymeleaf/`](plugins/thymeleaf/) | `sdm_thymeleaf` | Dialect `thymeleaf` of the HTML analyzer: link expressions, bindings, fragments (shared areas such as a layout's navigation), conditions and message keys | AGPL-3.0-only |
-| [`plugins/thymeleaf_spring/`](plugins/thymeleaf_spring/) | `sdm_thymeleaf_spring` | Dialect `thymeleaf_spring` of the HTML analyzer: joins Thymeleaf templates with Spring MVC controllers (the page's URL, model classes and fields a form carries and shows, validation errors, message texts) | AGPL-3.0-only |
-| [`plugins/htmx/`](plugins/htmx/) | `sdm_htmx` | Dialect `htmx` of the HTML analyzer: the requests `hx-get`, `hx-post`, `hx-put`, `hx-patch` and `hx-delete` send, with their trigger, target and swap | AGPL-3.0-only |
-| [`plugins/js/`](plugins/js/) | `sdm_js_analyzer` | Analyzer for JavaScript in HTML event handlers: the functions a handler calls and the pages it navigates to (parses, never runs scripts) | AGPL-3.0-only |
-| [`plugins/ui/`](plugins/ui/) | `sdm_ui` | Analyzer for the flow of user interfaces of every technology: where interactions lead, and requests that no code serves | AGPL-3.0-only |
-| [`plugins/jpa/`](plugins/jpa/) | `sdm_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
-| [`plugins/java_io/`](plugins/java_io/) | `sdm_java_io` | Analyzer for the files and classpath resources that Java code reads and writes (`java.io`, `java.nio.file`, `Class.getResource`) | AGPL-3.0-only |
-| [`plugins/grpc_java/`](plugins/grpc_java/) | `sdm_grpc_java` | Analyzer for gRPC services and clients in Java code (grpc-java) | AGPL-3.0-only |
-| [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdm_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
-| [`plugins/lognet_grpc/`](plugins/lognet_grpc/) | `sdm_lognet_grpc` | Analyzer for gRPC services of LogNet's grpc-spring-boot-starter | AGPL-3.0-only |
-| [`plugins/webmap/`](plugins/webmap/) | `sdm_webmap` | Offline web map output | AGPL-3.0-only |
-| [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams and user interfaces as Mermaid text and Markdown | AGPL-3.0-only |
-| [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |
-| [`plugins/similarity/`](plugins/similarity/) | `sdm_similarity` | Inferencers that estimate which data structures hold the same data, and how likely matching contracts meet | AGPL-3.0-only |
-| [`plugins/sdm_map/`](plugins/sdm_map/) | `sdmap` | References to the maps of bundled modules | AGPL-3.0-only |
+| [`spec/`](spec/) | `sdmap_spec` | Open specification: data model, snapshot and configuration ([docs](spec/docs/README.md)) | Apache-2.0 (schemas, code), CC-BY-4.0 (text) |
+| [`sdk/`](sdk/) | `sdmap_sdk` | Plugin SDK and behaviours | Apache-2.0 |
+| [`core/`](core/) | `sdmap_core` | Builds the map from a snapshot | AGPL-3.0-only |
+| [`cli/`](cli/) | `sdmap_cli` | Command line interface | AGPL-3.0-only |
+| [`libs/java_archive/`](libs/java_archive/) | `sdmap_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
+| [`libs/files/`](libs/files/) | `sdmap_files` | Files and classpath resources as contracts, shared by plugins | AGPL-3.0-only |
+| [`libs/protobuf_wire/`](libs/protobuf_wire/) | `sdmap_protobuf_wire` | Reader of the Protocol Buffers wire format and of file descriptors, shared by plugins | AGPL-3.0-only |
+| [`libs/aspectj/`](libs/aspectj/) | `sdmap_aspectj` | Parser and matcher of AspectJ pointcut expressions, shared by plugins | AGPL-3.0-only |
+| [`libs/sql/`](libs/sql/) | `sdmap_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
+| [`libs/html/`](libs/html/) | `sdmap_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
+| [`libs/xml/`](libs/xml/) | `sdmap_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
+| [`libs/spel/`](libs/spel/) | `sdmap_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
+| [`libs/js/`](libs/js/) | `sdmap_js` | Parser of JavaScript expressions and statement lists, as in event handler attributes, with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
+| [`libs/spring_config/`](libs/spring_config/) | `sdmap_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
+| [`libs/reach/`](libs/reach/) | `sdmap_reach` | Where a chain goes on from a contract and the code that offers it, shared by the query and outputs | AGPL-3.0-only |
+| [`libs/uml/`](libs/uml/) | `sdmap_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |
+| [`plugins/jar/`](plugins/jar/) | `sdmap_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
+| [`plugins/spring/`](plugins/spring/) | `sdmap_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
+| [`plugins/flyway/`](plugins/flyway/) | `sdmap_flyway` | Analyzer for Flyway database migrations | AGPL-3.0-only |
+| [`plugins/html/`](plugins/html/) | `sdmap_html_analyzer` | Analyzer for HTML documents and templates: screens, forms, links, buttons and the requests they send; hosts the dialects of HTML | AGPL-3.0-only |
+| [`plugins/thymeleaf/`](plugins/thymeleaf/) | `sdmap_thymeleaf` | Dialect `thymeleaf` of the HTML analyzer: link expressions, bindings, fragments (shared areas such as a layout's navigation), conditions and message keys | AGPL-3.0-only |
+| [`plugins/thymeleaf_spring/`](plugins/thymeleaf_spring/) | `sdmap_thymeleaf_spring` | Dialect `thymeleaf_spring` of the HTML analyzer: joins Thymeleaf templates with Spring MVC controllers (the page's URL, model classes and fields a form carries and shows, validation errors, message texts) | AGPL-3.0-only |
+| [`plugins/htmx/`](plugins/htmx/) | `sdmap_htmx` | Dialect `htmx` of the HTML analyzer: the requests `hx-get`, `hx-post`, `hx-put`, `hx-patch` and `hx-delete` send, with their trigger, target and swap | AGPL-3.0-only |
+| [`plugins/js/`](plugins/js/) | `sdmap_js_analyzer` | Analyzer for JavaScript in HTML event handlers: the functions a handler calls and the pages it navigates to (parses, never runs scripts) | AGPL-3.0-only |
+| [`plugins/ui/`](plugins/ui/) | `sdmap_ui` | Analyzer for the flow of user interfaces of every technology: where interactions lead, and requests that no code serves | AGPL-3.0-only |
+| [`plugins/jpa/`](plugins/jpa/) | `sdmap_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
+| [`plugins/java_io/`](plugins/java_io/) | `sdmap_java_io` | Analyzer for the files and classpath resources that Java code reads and writes (`java.io`, `java.nio.file`, `Class.getResource`) | AGPL-3.0-only |
+| [`plugins/grpc_java/`](plugins/grpc_java/) | `sdmap_grpc_java` | Analyzer for gRPC services and clients in Java code (grpc-java) | AGPL-3.0-only |
+| [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdmap_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
+| [`plugins/lognet_grpc/`](plugins/lognet_grpc/) | `sdmap_lognet_grpc` | Analyzer for gRPC services of LogNet's grpc-spring-boot-starter | AGPL-3.0-only |
+| [`plugins/webmap/`](plugins/webmap/) | `sdmap_webmap` | Offline web map output | AGPL-3.0-only |
+| [`plugins/mermaid/`](plugins/mermaid/) | `sdmap_mermaid` | UML diagrams and user interfaces as Mermaid text and Markdown | AGPL-3.0-only |
+| [`plugins/json/`](plugins/json/) | `sdmap_json` | The map as one JSON document | AGPL-3.0-only |
+| [`plugins/similarity/`](plugins/similarity/) | `sdmap_similarity` | Inferencers that estimate which data structures hold the same data, and how likely matching contracts meet | AGPL-3.0-only |
+| [`plugins/map_references/`](plugins/map_references/) | `sdmap` | References to the maps of bundled modules | AGPL-3.0-only |
 | [`agents/`](agents/) | not published | Agent Skill and `AGENTS.md` section for coding agents | Apache-2.0 |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 

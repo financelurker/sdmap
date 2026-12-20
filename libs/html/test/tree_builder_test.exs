@@ -1,23 +1,23 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtml.TreeBuilderTest do
+defmodule SdmapHtml.TreeBuilderTest do
   use ExUnit.Case, async: true
 
-  alias SdmHtml.{Element, Text}
+  alias SdmapHtml.{Element, Text}
 
   defp parse(src, opts \\ []) do
-    {:ok, doc} = SdmHtml.parse(src, opts)
+    {:ok, doc} = SdmapHtml.parse(src, opts)
     doc
   end
 
   # The tree as nested `{name, children}` and text, without positions.
-  defp shape(%SdmHtml.Document{children: c}), do: Enum.map(c, &shape/1)
+  defp shape(%SdmapHtml.Document{children: c}), do: Enum.map(c, &shape/1)
   defp shape(%Element{name: n, children: []}), do: n
   defp shape(%Element{name: n, children: c}), do: {n, Enum.map(c, &shape/1)}
   defp shape(%Text{text: t}), do: t
-  defp shape(%SdmHtml.Comment{}), do: :comment
-  defp shape(%SdmHtml.Doctype{}), do: :doctype
+  defp shape(%SdmapHtml.Comment{}), do: :comment
+  defp shape(%SdmapHtml.Doctype{}), do: :doctype
 
   defp codes(doc), do: Enum.map(doc.diagnostics, &{&1.code, &1.detail})
 
@@ -47,7 +47,7 @@ defmodule SdmHtml.TreeBuilderTest do
     doc = parse(~s(<td/><a href="/x"/><th:block th:each="i"/>y<div>z</div>), self_closing: :all)
     assert shape(doc) == ["td", "a", "th:block", "y", {"div", ["z"]}]
     assert doc.diagnostics == []
-    assert_raise ArgumentError, fn -> SdmHtml.parse("", self_closing: :some) end
+    assert_raise ArgumentError, fn -> SdmapHtml.parse("", self_closing: :some) end
   end
 
   test "p is closed by block elements, in button scope" do
@@ -182,7 +182,7 @@ defmodule SdmHtml.TreeBuilderTest do
 
   test "ids are in document order" do
     doc = parse("<!--c--><div><p>a</p>b<br></div>t")
-    ids = doc |> SdmHtml.Tree.nodes() |> Enum.map(& &1.id)
+    ids = doc |> SdmapHtml.Tree.nodes() |> Enum.map(& &1.id)
     assert ids == Enum.to_list(0..(doc.node_count - 1))
   end
 

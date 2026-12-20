@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaArchive.PathsTest do
+defmodule SdmapJavaArchive.PathsTest do
   use ExUnit.Case, async: true
 
-  alias SdmJavaArchive.{ClassFile, Zip}
+  alias SdmapJavaArchive.{ClassFile, Zip}
 
   # Classes built by javac from test/fixtures/paths (build.sh).
   @jar Path.expand("fixtures/paths/paths.jar", __DIR__)

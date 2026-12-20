@@ -1,17 +1,17 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.LayoutTest do
+defmodule SdmapUml.LayoutTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmSpec.CanonicalJson
-  alias SdmUml.{Edge, Layout, Member, Node}
-  alias SdmUml.Layout.{Box, Diagram, Line, Path, Port, Text}
+  alias SdmapSpec.CanonicalJson
+  alias SdmapUml.{Edge, Layout, Member, Node}
+  alias SdmapUml.Layout.{Box, Diagram, Line, Path, Port, Text}
 
-  doctest SdmUml.Layout.Text
+  doctest SdmapUml.Layout.Text
 
   @golden Elixir.Path.expand("golden/sample-app.layout.jsonl", __DIR__)
 
@@ -19,7 +19,7 @@ defmodule SdmUml.LayoutTest do
   @cw Layout.char_width()
   @lh Layout.line_height()
   @margin Layout.margin()
-  # Packed diagrams (see `SdmUml.Node`) have a smaller margin: no edges.
+  # Packed diagrams (see `SdmapUml.Node`) have a smaller margin: no edges.
   @min_margin 60
 
   ## Golden file
@@ -92,7 +92,7 @@ defmodule SdmUml.LayoutTest do
 
   test "matches the golden file for the sample app" do
     {elements, links} = sample_app()
-    actual = elements |> SdmUml.diagrams(links) |> Layout.layout() |> canonical()
+    actual = elements |> SdmapUml.diagrams(links) |> Layout.layout() |> canonical()
 
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
@@ -472,12 +472,12 @@ defmodule SdmUml.LayoutTest do
 
   test "the sample app follows the drawing rules" do
     {elements, links} = sample_app()
-    assert check_layout(elements |> SdmUml.diagrams(links) |> Layout.layout()) == 29
+    assert check_layout(elements |> SdmapUml.diagrams(links) |> Layout.layout()) == 29
   end
 
   property "random maps with hostile names follow the drawing rules" do
     check all({elements, links} <- hostile_map(), max_runs: 50) do
-      check_layout(elements |> SdmUml.diagrams(links) |> Layout.layout())
+      check_layout(elements |> SdmapUml.diagrams(links) |> Layout.layout())
     end
   end
 
@@ -543,10 +543,13 @@ defmodule SdmUml.LayoutTest do
 
   property "the layout depends only on the map" do
     check all({elements, links} <- hostile_map(), seed <- StreamData.integer(), max_runs: 25) do
-      expected = elements |> SdmUml.diagrams(links) |> Layout.layout()
+      expected = elements |> SdmapUml.diagrams(links) |> Layout.layout()
       :rand.seed(:exsss, seed)
 
-      assert elements |> Enum.shuffle() |> SdmUml.diagrams(Enum.shuffle(links)) |> Layout.layout() ==
+      assert elements
+             |> Enum.shuffle()
+             |> SdmapUml.diagrams(Enum.shuffle(links))
+             |> Layout.layout() ==
                expected
     end
   end
@@ -725,7 +728,7 @@ defmodule SdmUml.LayoutTest do
           name: "list",
           parameters: [],
           element: "m",
-          uses: [%SdmUml.Use{element: "e", name: "GET /owners", side: :in, start: true}]
+          uses: [%SdmapUml.Use{element: "e", name: "GET /owners", side: :in, start: true}]
         }
       ],
       representer: true
@@ -744,7 +747,7 @@ defmodule SdmUml.LayoutTest do
 
   describe "behaviours of a bean" do
     defp contract_use(name, side),
-      do: %SdmUml.Use{element: "e:" <> name, name: name, side: side, start: side == :in}
+      do: %SdmapUml.Use{element: "e:" <> name, name: name, side: side, start: side == :in}
 
     defp bean(contracts, operations, attributes \\ []) do
       %Node{
@@ -921,7 +924,7 @@ defmodule SdmUml.LayoutTest do
 
     test "show the response of an operation right below its request, with its structure" do
       message = fn op, name, back, structure ->
-        %SdmUml.Use{
+        %SdmapUml.Use{
           element: "e:" <> name,
           name: name,
           side: :in,
@@ -1492,7 +1495,7 @@ defmodule SdmUml.LayoutTest do
 
     test "end in ports that lead on to the beans with the event's contracts" do
       use = fn name, side ->
-        %SdmUml.Use{element: name, name: name, side: side, start: side == :in, shape: "channel"}
+        %SdmapUml.Use{element: name, name: name, side: side, start: side == :in, shape: "channel"}
       end
 
       bean = fn id, uses ->
@@ -1555,7 +1558,7 @@ defmodule SdmUml.LayoutTest do
 
     test "that end on the side of a part away from its beans' ports cross over within it" do
       use = fn name, side ->
-        %SdmUml.Use{element: name, name: name, side: side, start: side == :in, shape: "channel"}
+        %SdmapUml.Use{element: name, name: name, side: side, start: side == :in, shape: "channel"}
       end
 
       bean = fn id, uses ->
@@ -1648,7 +1651,7 @@ defmodule SdmUml.LayoutTest do
     setup do
       use = fn element, side, opts ->
         struct(
-          %SdmUml.Use{element: element, name: element, side: side, start: side == :in},
+          %SdmapUml.Use{element: element, name: element, side: side, start: side == :in},
           opts
         )
       end

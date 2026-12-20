@@ -1,19 +1,19 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.MapServerTest do
+defmodule SdmapCore.MapServerTest do
   use ExUnit.Case, async: true
 
-  import SdmCore.TestHelper
+  import SdmapCore.TestHelper
 
-  alias SdmCore.{MapServer, Query}
-  alias SdmCore.Query.Index
+  alias SdmapCore.{MapServer, Query}
+  alias SdmapCore.Query.Index
 
   @moduletag :tmp_dir
 
   defp acquired(dir, overrides \\ %{}) do
     path = write_config(dir, overrides)
-    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
     path
   end
 
@@ -53,14 +53,14 @@ defmodule SdmCore.MapServerTest do
     assert {:error, [%{code: :no_map}]} = MapServer.current(server)
     assert %{state: :failed, name: nil} = MapServer.status(server)
 
-    {:ok, built} = SdmCore.build(path, plugins())
+    {:ok, built} = SdmapCore.build(path, plugins())
     assert {:ok, %{stale: false, map: loaded}} = MapServer.current(server)
     assert loaded.map["name"] == built.map["name"]
     assert loaded.elements == length(built.map["elements"])
     assert %{state: :ready, stale: false, requests: 2} = MapServer.status(server)
 
     # The index answers like the map's lists.
-    {:ok, _config, cached} = SdmCore.build_map(path, plugins(), cache: :only)
+    {:ok, _config, cached} = SdmapCore.build_map(path, plugins(), cache: :only)
     assert Query.find(loaded.index, "x", [], 10) == Query.find(cached.elements, "x", [], 10)
 
     for element <- cached.elements do
@@ -73,12 +73,12 @@ defmodule SdmCore.MapServerTest do
     tmp_dir: dir
   } do
     path = acquired(dir)
-    {:ok, _} = SdmCore.build(path, plugins())
+    {:ok, _} = SdmapCore.build(path, plugins())
     server = start_supervised!({MapServer, config: path, plugins: plugins()})
     assert {:ok, %{stale: false, map: old}} = MapServer.current(server)
 
     File.write!(path, JSON.encode!(more_items(dir)))
-    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
 
     # The old map still answers, marked stale.
     assert {:ok, %{stale: true, map: ^old}} = MapServer.current(server)
@@ -86,7 +86,7 @@ defmodule SdmCore.MapServerTest do
     assert key == old.key
 
     # After the build, the server loads the new map in the background.
-    {:ok, built} = SdmCore.build(path, plugins())
+    {:ok, built} = SdmapCore.build(path, plugins())
     new = await_fresh(server).map
     assert new.key != old.key
     assert new.elements == length(built.map["elements"])
@@ -98,7 +98,7 @@ defmodule SdmCore.MapServerTest do
     tmp_dir: dir
   } do
     path = acquired(dir)
-    {:ok, _} = SdmCore.build(path, plugins())
+    {:ok, _} = SdmapCore.build(path, plugins())
     test = self()
 
     project = fn elements, links, view ->
@@ -110,7 +110,7 @@ defmodule SdmCore.MapServerTest do
     assert {:ok, %{stale: false, map: loaded}} = MapServer.current(server)
     assert [%{view: %{name: "code"}, index: index}] = loaded.views
     assert_received {:projected, "code"}
-    {:ok, _config, built} = SdmCore.build_map(path, plugins(), cache: :only)
+    {:ok, _config, built} = SdmapCore.build_map(path, plugins(), cache: :only)
     assert Query.find(index, "", [], 50) == Query.find(built.elements, "", [], 50)
 
     # Other views: the same map, loaded again with them.
@@ -128,7 +128,7 @@ defmodule SdmCore.MapServerTest do
     tmp_dir: dir
   } do
     path = acquired(dir)
-    {:ok, _config, built} = SdmCore.build_map(path, plugins(), cache: :off)
+    {:ok, _config, built} = SdmapCore.build_map(path, plugins(), cache: :off)
     [first, second | _] = Enum.map(built.elements, & &1.id)
     test = self()
 
@@ -138,7 +138,7 @@ defmodule SdmCore.MapServerTest do
       {elements, links, %{second => first}}
     end
 
-    {:ok, _} = SdmCore.build(path, plugins(), project: project)
+    {:ok, _} = SdmapCore.build(path, plugins(), project: project)
     assert_received {:projected, "code"}
 
     server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})

@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.JaxRsTest do
+defmodule SdmapSpring.JaxRsTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.Analyzer.{Input, SnapshotSource}
-  alias SdmSdk.Element
-  alias SdmSpring.Analyzer
+  alias SdmapSdk.Analyzer.{Input, SnapshotSource}
+  alias SdmapSdk.Element
+  alias SdmapSpring.Analyzer
 
   defp annotation(type, values \\ %{}), do: %{"type" => type, "values" => values}
 
@@ -100,7 +100,7 @@ defmodule SdmSpring.JaxRsTest do
     test "finds the endpoints of a resource whose interface maps them (#{ns})" do
       elements = elements(unquote(ns))
       c = analyze(elements)
-      n = Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
+      n = Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})
 
       endpoints =
         for e <- c.elements, e.type == "operation" do

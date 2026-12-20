@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.WarTest do
+defmodule SdmapSpring.WarTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.Analyzer.{Input, SnapshotSource}
-  alias SdmSdk.Element
-  alias SdmSpring.Analyzer
+  alias SdmapSdk.Analyzer.{Input, SnapshotSource}
+  alias SdmapSdk.Element
+  alias SdmapSpring.Analyzer
 
-  doctest SdmSpring.War
+  doctest SdmapSpring.War
 
   @web_xml """
   <?xml version="1.0" encoding="UTF-8"?>
@@ -155,7 +155,7 @@ defmodule SdmSpring.WarTest do
   end
 
   defp names(c, elements \\ elements()),
-    do: Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
+    do: Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})
 
   test "prefixes endpoints with the dispatcher's path and finds URL handler beans" do
     c = analyze(war(files()))

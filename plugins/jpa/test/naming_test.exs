@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJpa.NamingTest do
+defmodule SdmapJpa.NamingTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmJpa.Naming
+  alias SdmapJpa.Naming
 
-  doctest SdmJpa.Naming
+  doctest SdmapJpa.Naming
 
   test "knows Hibernate's and Spring Boot's strategies by class name" do
     assert Naming.from_class(

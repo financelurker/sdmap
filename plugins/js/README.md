@@ -3,16 +3,16 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# JavaScript plugin (`sdm_js_analyzer`)
+# JavaScript plugin (`sdmap_js_analyzer`)
 
 An analyzer for the JavaScript in HTML event handlers. It runs after the
 [HTML analyzer](../html/), which marks the code of `on…` attributes and
 `javascript:` URLs as `embedded_code` of the language `js`. The code is
-parsed with [`sdm_js`](../../libs/js/) and never run.
+parsed with [`sdmap_js`](../../libs/js/) and never run.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmJsAnalyzer.Analyzer` | analyzer `js` (after `html`) | Interactions and requests of event handlers |
+| `SdmapJsAnalyzer.Analyzer` | analyzer `js` (after `html`) | Interactions and requests of event handlers |
 
 | Handler code | Result |
 |---|---|

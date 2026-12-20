@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSdk.GrpcTest do
+defmodule SdmapSdk.GrpcTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.{Element, Grpc, Link}
+  alias SdmapSdk.{Element, Grpc, Link}
 
-  doctest SdmSdk.Grpc
+  doctest SdmapSdk.Grpc
 
   # An artifact with class p.Greeter (methods sayHello, chat, helper), a
   # gRPC operation for each of the first two, and their exposes links.
@@ -117,7 +117,7 @@ defmodule SdmSdk.GrpcTest do
            }
 
     named = Grpc.intercepts(artifact, "x", "p.Other", service, order: 2)
-    assert named.from == SdmSpec.Id.element_id("component", "s", "x interceptor p.Other")
+    assert named.from == SdmapSpec.Id.element_id("component", "s", "x interceptor p.Other")
     assert named.attributes["binding"] == "registration"
     assert named.attributes["order"] == 2
     refute Map.has_key?(named.attributes, "global")

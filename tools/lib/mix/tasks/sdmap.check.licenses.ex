@@ -6,10 +6,10 @@ defmodule Mix.Tasks.Sdmap.Check.Licenses do
   @moduledoc """
   Checks every locked dependency of every project in the repository: it must
   come from Hex, be fetched, and use only licenses from
-  `SdmTools.Layout.allowed_licenses/0`. Packages locked in a
+  `SdmapTools.Layout.allowed_licenses/0`. Packages locked in a
   `package-lock.json` (JavaScript test tools) must come from the npm
   registry under the same licenses. Vendored third-party files (see
-  `SdmTools.Layout.vendored?/1`) are listed and checked the same way.
+  `SdmapTools.Layout.vendored?/1`) are listed and checked the same way.
 
       mix sdmap.check.licenses [ROOT]
 
@@ -19,7 +19,7 @@ defmodule Mix.Tasks.Sdmap.Check.Licenses do
 
   use Mix.Task
 
-  alias SdmTools.{Layout, Licenses, Report, Reuse, Spdx}
+  alias SdmapTools.{Layout, Licenses, Report, Reuse, Spdx}
 
   @impl Mix.Task
   def run(args) do

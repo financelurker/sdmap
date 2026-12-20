@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCli.MixProject do
+defmodule SdmapCli.MixProject do
   use Mix.Project
 
   @version "0.0.0-dev"
@@ -9,7 +9,7 @@ defmodule SdmCli.MixProject do
 
   def project do
     [
-      app: :sdm_cli,
+      app: :sdmap_cli,
       version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
@@ -29,26 +29,26 @@ defmodule SdmCli.MixProject do
 
   defp deps do
     [
-      {:sdm_core, sdm_dep("core", "~> 0.0.0-dev")},
-      {:sdm_jar, sdm_dep("plugins/jar", "~> 0.0.0-dev")},
-      {:sdm_spring, sdm_dep("plugins/spring", "~> 0.0.0-dev")},
-      {:sdm_flyway, sdm_dep("plugins/flyway", "~> 0.0.0-dev")},
-      {:sdm_html_analyzer, sdm_dep("plugins/html", "~> 0.0.0-dev")},
-      {:sdm_thymeleaf, sdm_dep("plugins/thymeleaf", "~> 0.0.0-dev")},
-      {:sdm_thymeleaf_spring, sdm_dep("plugins/thymeleaf_spring", "~> 0.0.0-dev")},
-      {:sdm_htmx, sdm_dep("plugins/htmx", "~> 0.0.0-dev")},
-      {:sdm_js_analyzer, sdm_dep("plugins/js", "~> 0.0.0-dev")},
-      {:sdm_ui, sdm_dep("plugins/ui", "~> 0.0.0-dev")},
-      {:sdm_jpa, sdm_dep("plugins/jpa", "~> 0.0.0-dev")},
-      {:sdm_java_io, sdm_dep("plugins/java_io", "~> 0.0.0-dev")},
-      {:sdm_grpc_java, sdm_dep("plugins/grpc_java", "~> 0.0.0-dev")},
-      {:sdm_grpc_spring, sdm_dep("plugins/grpc_spring", "~> 0.0.0-dev")},
-      {:sdm_lognet_grpc, sdm_dep("plugins/lognet_grpc", "~> 0.0.0-dev")},
-      {:sdm_webmap, sdm_dep("plugins/webmap", "~> 0.0.0-dev")},
-      {:sdm_mermaid, sdm_dep("plugins/mermaid", "~> 0.0.0-dev")},
-      {:sdm_json, sdm_dep("plugins/json", "~> 0.0.0-dev")},
-      {:sdm_map, sdm_dep("plugins/sdm_map", "~> 0.0.0-dev")},
-      {:sdm_similarity, sdm_dep("plugins/similarity", "~> 0.0.0-dev")},
+      {:sdmap_core, sdmap_dep("core", "~> 0.0.0-dev")},
+      {:sdmap_jar, sdmap_dep("plugins/jar", "~> 0.0.0-dev")},
+      {:sdmap_spring, sdmap_dep("plugins/spring", "~> 0.0.0-dev")},
+      {:sdmap_flyway, sdmap_dep("plugins/flyway", "~> 0.0.0-dev")},
+      {:sdmap_html_analyzer, sdmap_dep("plugins/html", "~> 0.0.0-dev")},
+      {:sdmap_thymeleaf, sdmap_dep("plugins/thymeleaf", "~> 0.0.0-dev")},
+      {:sdmap_thymeleaf_spring, sdmap_dep("plugins/thymeleaf_spring", "~> 0.0.0-dev")},
+      {:sdmap_htmx, sdmap_dep("plugins/htmx", "~> 0.0.0-dev")},
+      {:sdmap_js_analyzer, sdmap_dep("plugins/js", "~> 0.0.0-dev")},
+      {:sdmap_ui, sdmap_dep("plugins/ui", "~> 0.0.0-dev")},
+      {:sdmap_jpa, sdmap_dep("plugins/jpa", "~> 0.0.0-dev")},
+      {:sdmap_java_io, sdmap_dep("plugins/java_io", "~> 0.0.0-dev")},
+      {:sdmap_grpc_java, sdmap_dep("plugins/grpc_java", "~> 0.0.0-dev")},
+      {:sdmap_grpc_spring, sdmap_dep("plugins/grpc_spring", "~> 0.0.0-dev")},
+      {:sdmap_lognet_grpc, sdmap_dep("plugins/lognet_grpc", "~> 0.0.0-dev")},
+      {:sdmap_webmap, sdmap_dep("plugins/webmap", "~> 0.0.0-dev")},
+      {:sdmap_mermaid, sdmap_dep("plugins/mermaid", "~> 0.0.0-dev")},
+      {:sdmap_json, sdmap_dep("plugins/json", "~> 0.0.0-dev")},
+      {:sdmap_map_references, sdmap_dep("plugins/map_references", "~> 0.0.0-dev")},
+      {:sdmap_similarity, sdmap_dep("plugins/similarity", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}
@@ -59,7 +59,7 @@ defmodule SdmCli.MixProject do
   # command line tool (rel/sdmap); the start script that Mix generates is
   # renamed to bin/sdmap-release, because its commands (version, eval, start,
   # ...) would clash with those of the CLI. LICENSES/ gets the license texts
-  # and the list of all applications in the release, see SdmCli.Release.
+  # and the list of all applications in the release, see SdmapCli.Release.
   defp releases do
     [
       sdmap: [
@@ -80,7 +80,7 @@ defmodule SdmCli.MixProject do
     File.rm_rf!(licenses)
     File.mkdir_p!(licenses)
 
-    for file <- SdmCli.Release.license_files() do
+    for file <- SdmapCli.Release.license_files() do
       File.cp!(Path.join("..", file.source), Path.join(licenses, file.target))
     end
 
@@ -93,7 +93,7 @@ defmodule SdmCli.MixProject do
 
     File.write!(
       Path.join(licenses, "DEPENDENCIES.md"),
-      SdmCli.Release.dependencies(applications)
+      SdmapCli.Release.dependencies(applications)
     )
 
     Mix.shell().info("""
@@ -107,7 +107,7 @@ defmodule SdmCli.MixProject do
 
   # The licenses in the package section of a sibling project's mix.exs, or
   # nil for applications of Elixir and Erlang/OTP.
-  defp app_licenses(:sdm_cli), do: package()[:licenses]
+  defp app_licenses(:sdmap_cli), do: package()[:licenses]
 
   defp app_licenses(app) do
     case Mix.Project.deps_paths()[app] do
@@ -122,7 +122,7 @@ defmodule SdmCli.MixProject do
   # Sibling projects in this repository are path dependencies during
   # development. Set SDMAP_HEX=1 to resolve them from Hex instead, which is
   # required when publishing, because Hex packages cannot depend on paths.
-  defp sdm_dep(dir, requirement) do
+  defp sdmap_dep(dir, requirement) do
     if System.get_env("SDMAP_HEX") == "1", do: requirement, else: [path: "../#{dir}"]
   end
 

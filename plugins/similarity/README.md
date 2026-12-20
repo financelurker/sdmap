@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Similarity of data structures (`sdm_similarity`)
+# Similarity of data structures (`sdmap_similarity`)
 
 Inferencer `similarity`: estimates which data structures of a map hold the
 same data, also across technologies: Java data classes and records,
@@ -55,7 +55,7 @@ structure, a row per meaning.
 
 ## Contracts that meet: inferencer `match`
 
-The package also holds the inferencer `match` (`SdmSimilarity.Match`).
+The package also holds the inferencer `match` (`SdmapSimilarity.Match`).
 It rates each `matches` link (see the specification's
 [Matching contracts](../../spec/docs/data-model.md#matching-contracts)):
 how likely the two contracts meet at run time, such as a folder that one

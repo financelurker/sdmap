@@ -3,12 +3,12 @@
 
 ExUnit.start()
 
-defmodule SdmUml.TestHelper do
+defmodule SdmapUml.TestHelper do
   @moduledoc false
 
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Link}
+  alias SdmapSdk.{Element, Link}
 
   # The sample app as the JAR and Spring analyzers see it: the golden files
   # of both plugins, with the Spring enrichments applied as the core does.
@@ -24,7 +24,7 @@ defmodule SdmUml.TestHelper do
   def sample_app do
     {elements, links} = sample_app(:raw)
     layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
-    SdmUml.View.project(elements, links, %{name: "code", layers: layers, abstractions: []})
+    SdmapUml.View.project(elements, links, %{name: "code", layers: layers, abstractions: []})
   end
 
   @doc "The elements and links of the sample app as the analyzers found them."

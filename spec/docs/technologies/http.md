@@ -42,14 +42,14 @@ So `@GetMapping("/owners/{ownerId}/")` in Java and
 ``http.get(`/owners/${id}`)`` in TypeScript (after the analyzer has turned
 the template expression into a variable) both have the address
 `GET /owners/{}`. The method `ANY` stands for a mapping without a method.
-The reference implementation is `SdmSpec.Contract.http_address/2`.
+The reference implementation is `SdmapSpec.Contract.http_address/2`.
 
 **Matching:** two operations of `http`
 [match](../data-model.md#matching-contracts) by `pattern` if their
 methods are the same (or one is `ANY`) and some path matches both paths,
 with `{}` for a path variable (at least one character within one
 segment), `*` for any text within one segment, also none, and `**` for
-any number of segments (`SdmSpec.Pattern.overlap/3`). So a request of
+any number of segments (`SdmapSpec.Pattern.overlap/3`). So a request of
 `GET /files/{}/{}` matches an operation served as `GET /files/**`. Paths
 do not match by `suffix`.
 

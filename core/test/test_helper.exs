@@ -3,24 +3,24 @@
 
 ExUnit.start(capture_log: true)
 
-defmodule SdmCore.TestHelper do
+defmodule SdmapCore.TestHelper do
   @moduledoc false
 
   @plugins [
-    SdmCore.Test.Connector,
-    SdmCore.Test.Analyzer,
-    SdmCore.Test.Dependent,
-    SdmCore.Test.Crashing,
-    SdmCore.Test.Enricher,
-    SdmCore.Test.Auto,
-    SdmCore.Test.Afterward,
-    SdmCore.Test.Pairs,
-    SdmCore.Test.Summary,
-    SdmCore.Test.Broken,
-    SdmCore.Test.Output,
-    SdmCore.Test.Hosting,
-    SdmCore.Test.Dialect,
-    SdmCore.Test.OtherDialect
+    SdmapCore.Test.Connector,
+    SdmapCore.Test.Analyzer,
+    SdmapCore.Test.Dependent,
+    SdmapCore.Test.Crashing,
+    SdmapCore.Test.Enricher,
+    SdmapCore.Test.Auto,
+    SdmapCore.Test.Afterward,
+    SdmapCore.Test.Pairs,
+    SdmapCore.Test.Summary,
+    SdmapCore.Test.Broken,
+    SdmapCore.Test.Output,
+    SdmapCore.Test.Hosting,
+    SdmapCore.Test.Dialect,
+    SdmapCore.Test.OtherDialect
   ]
 
   def plugins, do: @plugins

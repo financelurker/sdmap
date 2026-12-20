@@ -5,8 +5,8 @@ defmodule Mix.Tasks.Sdmap.Check.Deps do
   @shortdoc "Checks the dependency direction between the repository's projects"
   @moduledoc """
   Checks that the repository's Mix projects depend on each other only in the
-  allowed direction, as defined by `SdmTools.Layout`, and only through
-  `sdm_dep/2`.
+  allowed direction, as defined by `SdmapTools.Layout`, and only through
+  `sdmap_dep/2`.
 
       mix sdmap.check.deps [ROOT]
 
@@ -15,7 +15,7 @@ defmodule Mix.Tasks.Sdmap.Check.Deps do
 
   use Mix.Task
 
-  alias SdmTools.{DepGraph, Layout, Report}
+  alias SdmapTools.{DepGraph, Layout, Report}
 
   @impl Mix.Task
   def run(args) do
@@ -36,13 +36,13 @@ defmodule Mix.Tasks.Sdmap.Check.Deps do
     do: "#{project}: depends on itself through #{Enum.join(path, " -> ")}"
 
   defp format({project, :unknown_project}),
-    do: "#{project}: unknown project, add it to SdmTools.Layout"
+    do: "#{project}: unknown project, add it to SdmapTools.Layout"
 
-  defp format({project, :non_literal_sdm_dep}),
-    do: "#{project}: sdm_dep/2 needs a string literal as folder"
+  defp format({project, :non_literal_sdmap_dep}),
+    do: "#{project}: sdmap_dep/2 needs a string literal as folder"
 
   defp format({project, {:literal_path, path}}),
-    do: "#{project}: path dependency #{inspect(path)}, use sdm_dep/2 instead"
+    do: "#{project}: path dependency #{inspect(path)}, use sdmap_dep/2 instead"
 
   defp format({project, {:scm_dep, key}}),
     do: "#{project}: #{key} dependencies are not allowed"

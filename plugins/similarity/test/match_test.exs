@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSimilarity.MatchTest do
+defmodule SdmapSimilarity.MatchTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Inferencer.Input, Link}
-  alias SdmSimilarity.Match
+  alias SdmapSdk.{Element, Inferencer.Input, Link}
+  alias SdmapSimilarity.Match
 
   defp file(type, path, patterns, namespace \\ nil) do
     concept = if type == "trigger", do: "trigger", else: "data"
@@ -14,7 +14,7 @@ defmodule SdmSimilarity.MatchTest do
     Element.new(type, "s", "#{type} #{namespace} #{path} #{Enum.join(patterns, ",")}",
       name: path,
       attributes: %{
-        "contract" => SdmSpec.Contract.attribute(concept, "file", namespace, path),
+        "contract" => SdmapSpec.Contract.attribute(concept, "file", namespace, path),
         "file" => %{"path" => path, "patterns" => patterns}
       }
     )

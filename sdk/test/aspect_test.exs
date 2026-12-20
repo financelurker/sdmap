@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSdk.AspectTest do
+defmodule SdmapSdk.AspectTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.{Aspect, Element}
+  alias SdmapSdk.{Aspect, Element}
 
-  doctest SdmSdk.Aspect
+  doctest SdmapSdk.Aspect
 
   defp artifact, do: Element.new("artifact", "s", "app")
 

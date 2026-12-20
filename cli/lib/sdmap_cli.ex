@@ -1,0 +1,589 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapCli do
+  @moduledoc """
+  Command line interface of the Software Documentation Map (SDMap).
+
+      sdmap acquire | build | run | clean [options]
+      sdmap query find TERM | show ELEMENT | links ELEMENT | entries | chain ELEMENT | views [options]
+      sdmap diagram sequence ENTRY | structure ENTRY [options]
+      sdmap diagnose map [options]
+      sdmap update | version
+      sdmap help [COMMAND]
+
+  `sdmap help` prints the overview of all commands and the exit codes;
+  `sdmap help COMMAND` or `sdmap COMMAND --help` prints the usage, description
+  and options of one command. The help is kept in `SdmapCli.Help`, the one
+  place that describes the commands and their options.
+
+  `acquire` reads the configured sources into the snapshot; `build` turns
+  the snapshot into the map and writes the configured outputs, offline;
+  `run` does both. `build`, `run` and `diagram` take what the analyzers
+  found from the map cache (see `SdmapCore.MapCache`) when nothing changed.
+  `clean` removes what SDMap wrote. `query` answers small questions about the
+  built map from the cache (see `SdmapCli.Query`). `diagram sequence` prints
+  the Mermaid sequence diagram of an entry point (see `SdmapUml.Sequence`),
+  with `--structures` also the class diagram of each data structure it
+  passes; `diagram structure` the class diagram of one method's, class's or
+  data type's structure (see `SdmapUml.Structure`).
+  `diagnose map` measures how smoothly the UML view of the web map runs
+  (see `SdmapWebmap.Fuzz`). `update` only exists for the Bash function in
+  `cli/shell/sdmap.sh` and prints a hint here.
+
+  Exit codes:
+
+    * `0`: done; warnings may have been printed
+    * `1`: done, but with errors (for example a source that could not be
+      read, or an analyzer that failed); the rest was still processed
+    * `2`: nothing was done (wrong usage, invalid configuration, missing
+      snapshot)
+
+  Problems are printed to standard error, a summary to standard output. A
+  usage error prints the error, the usage of the command and where to find
+  its help, not the whole help.
+
+  The CLI bundles the built-in plugins: connector and analyzer `jar`
+  (`SdmapJar`), analyzers `spring` (`SdmapSpring`), `flyway` (`SdmapFlyway`),
+  `html` (`SdmapHtmlAnalyzer`) with the dialects `thymeleaf` (`SdmapThymeleaf`),
+  `thymeleaf_spring` (`SdmapThymeleafSpring`) and `htmx` (`SdmapHtmx`),
+  `js` (`SdmapJsAnalyzer`), `ui` (`SdmapUi`) and `jpa` (`SdmapJpa`), `java_io` (`SdmapJavaIo`), `grpc_java` and `grpc_fallback` (`SdmapGrpcJava`), `grpc_spring`
+  (`SdmapGrpcSpring`), `lognet_grpc` (`SdmapLognetGrpc`),
+  connector and analyzer
+  `sdmap` (`SdmapMapReferences`), inferencers `similarity` (`SdmapSimilarity`) and
+  `match` (`SdmapSimilarity.Match`), which run only if the configuration
+  lists them, and outputs `webmap`
+  (`SdmapWebmap`), `mermaid` (`SdmapMermaid`) and `json` (`SdmapJson`).
+  """
+
+  alias SdmapSdk.Diagnostic
+
+  alias SdmapCli.{Help, Steps}
+
+  @doc "The commands of the CLI, in the order of the help."
+  @spec commands() :: [String.t()]
+  defdelegate commands, to: Help
+
+  @update_hint """
+  sdmap update does nothing in this installation. It is a command of the Bash
+  function sdmap in cli/shell/sdmap.sh of the SDMap repository, which pulls the
+  repository, rebuilds the container image and reloads itself. Source that
+  file from your shell, or define your own alias or function to update sdmap.
+  """
+
+  @doc "The plugin modules the CLI bundles."
+  @spec plugins() :: [module()]
+  def plugins,
+    do:
+      SdmapJar.plugins() ++
+        SdmapSpring.plugins() ++
+        SdmapFlyway.plugins() ++
+        SdmapHtmlAnalyzer.plugins() ++
+        SdmapThymeleaf.plugins() ++
+        SdmapThymeleafSpring.plugins() ++
+        SdmapHtmx.plugins() ++
+        SdmapJsAnalyzer.plugins() ++
+        SdmapUi.plugins() ++
+        SdmapJpa.plugins() ++
+        SdmapJavaIo.plugins() ++
+        SdmapGrpcJava.plugins() ++
+        SdmapGrpcSpring.plugins() ++
+        SdmapLognetGrpc.plugins() ++
+        SdmapMapReferences.plugins() ++
+        [SdmapSimilarity, SdmapSimilarity.Match, SdmapWebmap, SdmapMermaid, SdmapJson]
+
+  @doc """
+  Entry point of the `sdmap` command of the release (`bin/sdmap`, see
+  `cli/rel/sdmap`): starts the CLI's applications, runs the command and ends
+  the VM with its exit code.
+
+  The release evaluates this on a VM that has loaded the applications but
+  started none, so they are started first. Standard output and standard
+  error take UTF-8 in any locale.
+  """
+  @spec main([String.t()]) :: no_return()
+  def main(args) do
+    # Text is UTF-8 whatever the locale: with a locale that is not, the VM
+    # would write characters above U+00FF as `\x{…}` escapes.
+    :ok = :io.setopts(:standard_io, encoding: :unicode)
+    :ok = :io.setopts(:standard_error, encoding: :unicode)
+    {:ok, _} = Application.ensure_all_started(:sdmap_cli)
+    :ok = log_to_stderr()
+    args |> run() |> System.halt()
+  end
+
+  # Logs go to standard error, one line each, so that standard output holds
+  # only what a command answers.
+  defp log_to_stderr do
+    {:ok, handler} = :logger.get_handler_config(:default)
+    :ok = :logger.remove_handler(:default)
+
+    formatter =
+      Logger.Formatter.new(format: "$time [$level] $message\n", colors: [enabled: false])
+
+    config = Map.put(handler.config, :type, :standard_error)
+
+    :logger.add_handler(:default, :logger_std_h, %{handler | config: config, formatter: formatter})
+  end
+
+  @doc "Runs a command and returns its exit code."
+  @spec run([String.t()]) :: non_neg_integer()
+  def run(args) do
+    case help_request(args) do
+      {:help, topic} ->
+        IO.write(Help.render(topic, Help.terminal(:stdio)))
+        0
+
+      {:error, message} ->
+        usage_error(message, nil)
+
+      nil ->
+        run_command(args)
+    end
+  end
+
+  defp run_command(args) do
+    case parse(args) do
+      {:ok, {"diagram", kind, entry}, opts} ->
+        Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
+        served_or(args, opts[:config], fn -> diagram(kind, entry, opts) end)
+
+      {:ok, {"query", query}} ->
+        Logger.configure(level: :warning)
+        {args, query} = SdmapCli.Query.with_color(args, query)
+        served_or(args, query.config, fn -> SdmapCli.Query.run(query, plugins(), &print/1) end)
+
+      {:ok, {"map-server", command}, opts} ->
+        Logger.configure(level: :warning)
+        SdmapCli.MapServer.run(command, opts, plugins())
+
+      {:ok, {"diagnose", "map"}, opts} ->
+        Logger.configure(level: :warning)
+        diagnose_map(opts)
+
+      {:ok, command, opts} ->
+        Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
+        command(command, opts)
+
+      {:error, message} ->
+        usage_error(message, List.first(args))
+    end
+  end
+
+  # A running map server answers; otherwise the command runs here. Options
+  # that only make sense here (--no-cache, --verbose) skip the server.
+  defp served_or(args, config, run_here) do
+    if Enum.any?(args, &(&1 in ["--no-cache", "--verbose"])) do
+      run_here.()
+    else
+      case SdmapCli.MapServer.forward(args, config || "sdmap.json") do
+        {:ok, code} -> code
+        :unavailable -> run_here.()
+      end
+    end
+  end
+
+  @doc false
+  # How the map server takes a command line: a query, a sequence diagram,
+  # or something it leaves to the client.
+  @spec parse_for_server([String.t()]) ::
+          {:query, map()} | {:diagram, String.t(), String.t(), keyword()} | :unsupported
+  def parse_for_server(args) do
+    case help_request(args) do
+      nil ->
+        case parse(args) do
+          # The map server keeps no estimates: these run in the client.
+          {:ok, {"query", %{command: c}}} when c in ["similar", "family"] -> :unsupported
+          {:ok, {"query", query}} -> {:query, query}
+          {:ok, {"diagram", kind, entry}, opts} -> served_diagram(kind, entry, opts)
+          _ -> :unsupported
+        end
+
+      _ ->
+        :unsupported
+    end
+  end
+
+  defp served_diagram(kind, entry, opts) do
+    if opts[:similar], do: :unsupported, else: {:diagram, kind, entry, opts}
+  end
+
+  defp usage_error(message, command) do
+    IO.write(:stderr, Help.usage_error(message, command, Help.terminal(:stderr)))
+    2
+  end
+
+  @help_flags ["-h", "--help"]
+
+  # `sdmap`, `sdmap help [COMMAND]`, `sdmap --help` and `sdmap COMMAND ... --help`
+  # print the help instead of running anything. `update` takes any
+  # arguments, so its --help is left to it.
+  defp help_request([]), do: {:help, :overview}
+  defp help_request(["help"]), do: {:help, :overview}
+  defp help_request([flag | _]) when flag in @help_flags, do: {:help, :overview}
+
+  defp help_request(["help", command]) do
+    if Help.command?(command),
+      do: {:help, command},
+      else: {:error, "unknown command: #{command}"}
+  end
+
+  defp help_request(["help" | _]), do: {:error, "help takes at most one command"}
+  defp help_request(["update" | _]), do: nil
+
+  defp help_request([command | rest]) do
+    if Help.command?(command) and Enum.any?(rest, &(&1 in @help_flags)),
+      do: {:help, command},
+      else: nil
+  end
+
+  @max_depth 20
+
+  @doc false
+  # The options each command accepts, for OptionParser. A test checks that
+  # the help lists exactly these. acquire, build, run and version share one
+  # parser, which rejects --no-cache for acquire.
+  @spec strict(String.t()) :: keyword()
+  def strict("diagram"),
+    do: [
+      config: :string,
+      verbose: :boolean,
+      depth: :integer,
+      no_cache: :boolean,
+      view: :string,
+      structures: :boolean,
+      similar: :boolean
+    ]
+
+  def strict("diagnose"),
+    do: [
+      config: :string,
+      output: :string,
+      seed: [:integer, :keep],
+      steps: :integer,
+      slowdown: :integer,
+      browser: :string
+    ]
+
+  def strict("query"), do: SdmapCli.Query.options()
+  def strict("map-server"), do: SdmapCli.MapServer.options()
+  def strict("clean"), do: [config: :string]
+  def strict("acquire"), do: [config: :string, verbose: :boolean, details: :boolean]
+
+  def strict(_build_or_run),
+    do: [config: :string, verbose: :boolean, details: :boolean, no_cache: :boolean]
+
+  defp diagram_sequence(entry, opts) do
+    depth = Keyword.get(opts, :depth, 1)
+
+    cond do
+      Keyword.has_key?(opts, :similar) ->
+        {:error, "diagram sequence takes no --similar"}
+
+      depth in 1..@max_depth ->
+        {:ok, {"diagram", "sequence", entry}, opts}
+
+      true ->
+        {:error, "--depth must be from 1 to #{@max_depth}"}
+    end
+  end
+
+  defp diagram_structure(entry, opts) do
+    cond do
+      Keyword.has_key?(opts, :structures) or Keyword.has_key?(opts, :depth) ->
+        {:error, "diagram structure takes neither --structures nor --depth"}
+
+      Keyword.get(opts, :similar, false) and Keyword.has_key?(opts, :view) ->
+        {:error, "diagram structure --similar takes no --view: it shows the whole map"}
+
+      true ->
+        {:ok, {"diagram", "structure", entry}, opts}
+    end
+  end
+
+  defp parse(["diagram" | rest]) do
+    case OptionParser.parse(rest, strict: strict("diagram")) do
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown or invalid option #{option}"}
+
+      {opts, ["sequence", entry], []} ->
+        diagram_sequence(entry, opts)
+
+      {opts, ["structure", entry], []} ->
+        diagram_structure(entry, opts)
+
+      {_opts, [kind | _], []} when kind in ["sequence", "structure"] ->
+        {:error, "diagram #{kind} needs exactly one ENTRY"}
+
+      {_opts, _args, []} ->
+        {:error, "diagram needs a kind of diagram: sequence or structure"}
+    end
+  end
+
+  @max_steps 1000
+  @max_slowdown 20
+
+  defp parse(["diagnose" | rest]) do
+    case OptionParser.parse(rest, strict: strict("diagnose")) do
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown or invalid option #{option}"}
+
+      {opts, ["map"], []} ->
+        check_diagnose(opts)
+
+      {_opts, _args, []} ->
+        {:error, "diagnose needs exactly one thing to diagnose: map"}
+    end
+  end
+
+  defp parse(["query" | rest]) do
+    case OptionParser.parse(rest, strict: strict("query")) do
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown or invalid option #{option}"}
+
+      {opts, args, []} ->
+        with {:ok, query} <- SdmapCli.Query.check(opts, args), do: {:ok, {"query", query}}
+    end
+  end
+
+  defp parse(["map-server" | rest]) do
+    case OptionParser.parse(rest, strict: strict("map-server")) do
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown or invalid option #{option}"}
+
+      {opts, [command], []} ->
+        cond do
+          command not in SdmapCli.MapServer.commands() ->
+            {:error, "map-server needs one of: start, stop, restart, status"}
+
+          Keyword.get(opts, :idle_timeout, 0) < 0 ->
+            {:error, "--idle-timeout must be 0 or more minutes"}
+
+          Keyword.get(opts, :max_memory, 1) < 1 ->
+            {:error, "--max-memory must be at least 1 MB"}
+
+          true ->
+            {:ok, {"map-server", command}, opts}
+        end
+
+      {_opts, _args, []} ->
+        {:error, "map-server needs one of: start, stop, restart, status"}
+    end
+  end
+
+  defp parse(["clean" | rest]) do
+    case OptionParser.parse(rest, strict: strict("clean")) do
+      {opts, [], []} -> {:ok, "clean", opts}
+      {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
+      {_opts, [arg | _], []} -> {:error, "clean takes no arguments: #{arg}"}
+    end
+  end
+
+  defp parse(args) do
+    case OptionParser.parse(args, strict: strict("build")) do
+      {opts, ["acquire"], []} ->
+        if opts[:no_cache],
+          do: {:error, "unknown option --no-cache"},
+          else: {:ok, "acquire", opts}
+
+      {opts, [command], []} when command in ["build", "run"] ->
+        {:ok, command, opts}
+
+      {_opts, ["version"], []} ->
+        {:ok, "version", []}
+
+      {_opts, ["update" | _], _invalid} ->
+        {:ok, "update", []}
+
+      {_opts, [], []} ->
+        {:ok, "help", []}
+
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown option #{option}"}
+
+      {_opts, [command | _], []} ->
+        {:error, "unknown command or extra arguments: #{command}"}
+    end
+  end
+
+  defp check_diagnose(opts) do
+    seeds = Keyword.get_values(opts, :seed)
+
+    cond do
+      not Enum.all?(seeds, &(&1 in 1..4_294_967_295)) ->
+        {:error, "--seed must be from 1 to 4294967295"}
+
+      Keyword.get(opts, :steps, 60) not in 1..@max_steps ->
+        {:error, "--steps must be from 1 to #{@max_steps}"}
+
+      Keyword.get(opts, :slowdown, 4) not in 1..@max_slowdown ->
+        {:error, "--slowdown must be from 1 to #{@max_slowdown}"}
+
+      true ->
+        {:ok, {"diagnose", "map"}, opts}
+    end
+  end
+
+  defp command("help", _opts) do
+    IO.write(Help.render(:overview, Help.terminal(:stdio)))
+    0
+  end
+
+  defp command("update", _opts) do
+    IO.write(:stderr, @update_hint)
+    2
+  end
+
+  defp command("version", _opts) do
+    IO.puts(
+      "sdmap #{version()} (specification #{SdmapSpec.version()}, SDK #{SdmapSdk.version()})"
+    )
+
+    0
+  end
+
+  defp command("acquire", opts), do: steps(opts, &acquire(&1, config_path(opts)))
+  defp command("build", opts), do: steps(opts, &build(&1, config_path(opts), opts))
+
+  defp command("run", opts) do
+    steps(opts, fn steps ->
+      case acquire(steps, config_path(opts)) do
+        2 -> 2
+        code -> max(code, build(steps, config_path(opts), opts))
+      end
+    end)
+  end
+
+  defp command("clean", opts) do
+    # A running map server would keep answering from a map that is gone.
+    :ok = SdmapCli.MapServer.stop_quietly(config_path(opts))
+
+    finish(SdmapCore.clean(config_path(opts)), fn report ->
+      if report.removed == [],
+        do: "nothing to remove",
+        else: "removed " <> Enum.join(report.removed, ", ")
+    end)
+  end
+
+  defp config_path(opts), do: Keyword.get(opts, :config, "sdmap.json")
+
+  defp cache_option(opts), do: [cache: not Keyword.get(opts, :no_cache, false)]
+
+  # acquire, build and run report step by step on standard error (see
+  # SdmapCli.Steps); progress only in a terminal and without --verbose.
+  defp steps(opts, fun) do
+    settings = %{
+      progress: Help.tty?(:stderr) and not Keyword.get(opts, :verbose, false),
+      color: Help.terminal(:stderr).color,
+      details: Keyword.get(opts, :details, false),
+      width: Help.terminal(:stderr).width
+    }
+
+    steps = Steps.start(settings, config_path(opts))
+    Steps.finish(steps, fun.(steps))
+  end
+
+  defp acquire(steps, config) do
+    result = SdmapCore.acquire(config, plugins(), progress: Steps.progress(steps))
+    Steps.acquired(steps, result, config)
+  end
+
+  defp build(steps, config, opts) do
+    build_opts =
+      cache_option(opts) ++
+        [project: &SdmapCli.View.project_with_shadows/3, progress: Steps.progress(steps)]
+
+    :ok = Steps.building(steps)
+    Steps.built(steps, SdmapCore.build(config, plugins(), build_opts))
+  end
+
+  # The diagram goes to standard output, everything else to standard error.
+  defp diagram(kind, entry, opts) do
+    {code, out, err} = SdmapCli.Diagram.run(kind, entry, opts, plugins())
+    IO.write(out)
+    IO.write(:stderr, err)
+    code
+  end
+
+  # The report goes to standard output, problems to standard error. Neither
+  # names the map's content or paths.
+  defp diagnose_map(opts) do
+    with {:ok, config} <- SdmapCore.Config.load(Keyword.get(opts, :config, "sdmap.json")),
+         {:ok, dir} <- webmap_dir(config.outputs, opts[:output]),
+         {:ok, report} <-
+           SdmapWebmap.Fuzz.run(dir,
+             seeds: Keyword.get_values(opts, :seed) |> default_seeds(),
+             steps: Keyword.get(opts, :steps, 60),
+             slowdown: Keyword.get(opts, :slowdown, 4),
+             browser: opts[:browser]
+           ) do
+      IO.write(SdmapWebmap.Fuzz.format(report))
+      if Enum.any?(report.runs, &Map.has_key?(&1, :error)), do: 1, else: 0
+    else
+      {:error, diagnostics} when is_list(diagnostics) ->
+        Enum.each(diagnostics, &print/1)
+        2
+
+      {:error, message} when is_binary(message) ->
+        IO.puts(:stderr, "error: " <> message)
+        2
+
+      {:error, reason} ->
+        IO.puts(:stderr, "error: " <> SdmapWebmap.Fuzz.reason(reason))
+        2
+    end
+  end
+
+  defp default_seeds([]), do: SdmapWebmap.Fuzz.default_seeds()
+  defp default_seeds(seeds), do: seeds
+
+  defp webmap_dir(outputs, wanted) do
+    case {Enum.filter(outputs, &(&1.type == "webmap")), wanted} do
+      {[], _} ->
+        {:error, "the configuration has no webmap output"}
+
+      {[output], nil} ->
+        {:ok, output.dir}
+
+      {_several, nil} ->
+        {:error, "the configuration has several webmap outputs; pick one with --output PATH"}
+
+      {webmaps, path} ->
+        case Enum.find(webmaps, &(&1.path == path)) do
+          nil -> {:error, "no webmap output with that --output path in the configuration"}
+          output -> {:ok, output.dir}
+        end
+    end
+  end
+
+  defp finish({:error, diagnostics}, _summary) do
+    Enum.each(diagnostics, &print/1)
+    2
+  end
+
+  defp finish({:ok, report}, summary) do
+    Enum.each(report.diagnostics, &print/1)
+    IO.puts(summary.(report))
+    if Enum.any?(report.diagnostics, &(&1.severity == :error)), do: 1, else: 0
+  end
+
+  @doc "Formats a diagnostic as one line."
+  @spec format(Diagnostic.t()) :: String.t()
+  def format(%Diagnostic{} = d) do
+    where =
+      d.location
+      |> Enum.sort()
+      |> Enum.map_join(", ", fn {k, v} -> "#{k}=#{v}" end)
+
+    "#{d.severity}: #{d.message} [#{d.code}]" <> if(where == "", do: "", else: " (#{where})")
+  end
+
+  defp print(d), do: IO.puts(:stderr, format(d))
+
+  defp version do
+    case Application.spec(:sdmap_cli, :vsn) do
+      nil -> "unknown"
+      vsn -> List.to_string(vsn)
+    end
+  end
+end

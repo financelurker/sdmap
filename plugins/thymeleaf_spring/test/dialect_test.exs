@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmThymeleafSpring.DialectTest do
+defmodule SdmapThymeleafSpring.DialectTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.Dialect.{Address, Carries, Context, Document, Mark, Presents}
-  alias SdmSdk.{Element, Link}
-  alias SdmThymeleafSpring.Dialect
+  alias SdmapSdk.Dialect.{Address, Carries, Context, Document, Mark, Presents}
+  alias SdmapSdk.{Element, Link}
+  alias SdmapThymeleafSpring.Dialect
 
-  doctest SdmThymeleafSpring.Config
-  doctest SdmThymeleafSpring.Expressions
+  doctest SdmapThymeleafSpring.Config
+  doctest SdmapThymeleafSpring.Expressions
 
   # The templates, messages and configuration of the pet clinic that the
   # jar fixture packs.
@@ -72,13 +72,13 @@ defmodule SdmThymeleafSpring.DialectTest do
       )
 
     [verb, url] = String.split(path, " ", parts: 2)
-    address = SdmSpec.Contract.http_address(verb, url)
+    address = SdmapSpec.Contract.http_address(verb, url)
 
     op =
-      el("operation", SdmSpec.Contract.key("http", "petclinic", address),
+      el("operation", SdmapSpec.Contract.key("http", "petclinic", address),
         name: address,
         attributes: %{
-          "contract" => SdmSpec.Contract.attribute("call", "http", "petclinic", address)
+          "contract" => SdmapSpec.Contract.attribute("call", "http", "petclinic", address)
         }
       )
 
@@ -127,7 +127,7 @@ defmodule SdmThymeleafSpring.DialectTest do
 
   defp document(key, files) do
     path = @root <> key
-    {:ok, tree} = SdmHtml.parse(Map.fetch!(files, path))
+    {:ok, tree} = SdmapHtml.parse(Map.fetch!(files, path))
 
     %Document{
       language: "html",
@@ -145,7 +145,7 @@ defmodule SdmThymeleafSpring.DialectTest do
   end
 
   defp run(key, context \\ context(), files \\ files()) do
-    {results, []} = SdmSdk.Dialect.run([{Dialect, %{}}], document(key, files), context)
+    {results, []} = SdmapSdk.Dialect.run([{Dialect, %{}}], document(key, files), context)
 
     case results do
       [{"thymeleaf_spring", result}] -> result
@@ -154,14 +154,14 @@ defmodule SdmThymeleafSpring.DialectTest do
   end
 
   defp tree_node(key, fun, files) do
-    document(key, files).tree |> SdmHtml.Tree.nodes() |> Enum.find(fun) |> Map.fetch!(:id)
+    document(key, files).tree |> SdmapHtml.Tree.nodes() |> Enum.find(fun) |> Map.fetch!(:id)
   end
 
   defp with_attribute(key, name, value, files \\ files()),
     do:
       tree_node(
         key,
-        &(is_struct(&1, SdmHtml.Element) and SdmHtml.Tree.attribute(&1, name) == value),
+        &(is_struct(&1, SdmapHtml.Element) and SdmapHtml.Tree.attribute(&1, name) == value),
         files
       )
 

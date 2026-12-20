@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmWebmap.BrowserFixturesTest do
+defmodule SdmapWebmap.BrowserFixturesTest do
   @moduledoc """
   Writes the web maps that the browser tests (`test/browser/`) open:
 
@@ -37,7 +37,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
   use ExUnit.Case, async: true
 
-  alias SdmSdk.{Element, Link}
+  alias SdmapSdk.{Element, Link}
 
   @moduletag :browser_fixtures
 
@@ -132,7 +132,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
       |> Enum.uniq()
       |> Enum.sort()
 
-    input = %SdmSdk.Output.Input{
+    input = %SdmapSdk.Output.Input{
       name: name,
       sources: [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}],
       elements: Enum.sort_by(elements, & &1.id),
@@ -146,7 +146,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         ) ++ [%{name: "code", layers: layers, abstractions: []}]
     }
 
-    {:ok, files} = SdmWebmap.render(input, %{})
+    {:ok, files} = SdmapWebmap.render(input, %{})
     File.rm_rf!(dir)
 
     for {path, content} <- files do
@@ -313,7 +313,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         name: "audit",
         parent: artifact.id,
         attributes: %{
-          "contract" => SdmSpec.Contract.attribute("message", "kafka", nil, "audit")
+          "contract" => SdmapSpec.Contract.attribute("message", "kafka", nil, "audit")
         }
       )
 
@@ -392,7 +392,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         name: "owners",
         parent: artifact.id,
         attributes: %{
-          "contract" => SdmSpec.Contract.attribute("data", "sql", nil, "owners")
+          "contract" => SdmapSpec.Contract.attribute("data", "sql", nil, "owners")
         }
       )
 
@@ -403,7 +403,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         name: "visits",
         parent: artifact.id,
         attributes: %{
-          "contract" => SdmSpec.Contract.attribute("data", "sql", nil, "visits")
+          "contract" => SdmapSpec.Contract.attribute("data", "sql", nil, "visits")
         }
       )
 
@@ -488,7 +488,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         parent: artifact.id,
         attributes: %{
           "contract" =>
-            SdmSpec.Contract.attribute("call", "grpc", nil, "billing.v1.Billing/Charge")
+            SdmapSpec.Contract.attribute("call", "grpc", nil, "billing.v1.Billing/Charge")
         }
       )
 
@@ -706,7 +706,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
       parent: artifact.id,
       layers: ["database"],
       attributes: %{
-        "contract" => SdmSpec.Contract.attribute("data", "sql", nil, name),
+        "contract" => SdmapSpec.Contract.attribute("data", "sql", nil, name),
         "sql" => %{
           "columns" => for({n, t} <- columns, do: %{"name" => n, "type" => t}),
           "primary_key" => ["id"]
@@ -719,7 +719,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
     Element.new("channel", "app", "kafka - " <> name,
       name: name,
       parent: artifact.id,
-      attributes: %{"contract" => SdmSpec.Contract.attribute("message", "kafka", nil, name)}
+      attributes: %{"contract" => SdmapSpec.Contract.attribute("message", "kafka", nil, name)}
     )
   end
 
@@ -778,7 +778,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
       [first, _] = Enum.sort([a.id, b.id])
       pairs = if first == a.id, do: pairs, else: Enum.map(pairs, &swap/1)
 
-      SdmSdk.Inference.new("similar", [a.id, b.id], value, "schema_matching", "rules 1", %{
+      SdmapSdk.Inference.new("similar", [a.id, b.id], value, "schema_matching", "rules 1", %{
         "fields" => for({f, s} <- pairs, do: %{"first" => f, "second" => s, "value" => 90})
       })
     end
@@ -790,7 +790,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         {"email", "email"}
       ]),
       estimate.(customer, audit, 52, [{"id", "id"}]),
-      SdmSdk.Inference.new(
+      SdmapSdk.Inference.new(
         "family",
         [customer.id, dto.id, table.id],
         83,
@@ -1172,7 +1172,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
     page = Enum.find_value(links, &(&1.type == "exposes" and &1.from == show.id and &1.to))
 
     framework =
-      SdmSdk.Aspect.framework_interceptors(
+      SdmapSdk.Aspect.framework_interceptors(
         artifact,
         [
           %{framework: "spring", concern: "security", name: "Security", mechanism: "pipeline"},
@@ -1207,10 +1207,10 @@ defmodule SdmWebmap.BrowserFixturesTest do
         layers: ["java"]
       )
 
-    id = &SdmSdk.Aspect.id(artifact, "spring", &1)
+    id = &SdmapSdk.Aspect.id(artifact, "spring", &1)
 
     intercepts = [
-      SdmSdk.Aspect.intercepts(id.("security"), page,
+      SdmapSdk.Aspect.intercepts(id.("security"), page,
         side: "in",
         phase: "before",
         mechanism: "pipeline",
@@ -1218,20 +1218,20 @@ defmodule SdmWebmap.BrowserFixturesTest do
         pattern: "/owners/**",
         settings: %{"security" => %{"rule" => "hasRole('OWNER')"}}
       ),
-      SdmSdk.Aspect.intercepts(do_filter.id, page,
+      SdmapSdk.Aspect.intercepts(do_filter.id, page,
         side: "in",
         phase: "around",
         mechanism: "pipeline",
         binding: "global",
         order: 10
       ),
-      SdmSdk.Aspect.intercepts(id.("transaction"), service.id,
+      SdmapSdk.Aspect.intercepts(id.("transaction"), service.id,
         phase: "around",
         mechanism: "proxy",
         binding: "annotation",
         settings: %{"transaction" => %{"propagation" => "requires_new"}}
       ),
-      SdmSdk.Aspect.intercepts(id.("caching"), find.id,
+      SdmapSdk.Aspect.intercepts(id.("caching"), find.id,
         phase: "around",
         mechanism: "proxy",
         binding: "annotation",
@@ -1254,7 +1254,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
         name: "audit.v1.Audit/Record",
         parent: artifact.id,
         attributes: %{
-          "contract" => SdmSpec.Contract.attribute("call", "grpc", nil, "audit.v1.Audit/Record")
+          "contract" => SdmapSpec.Contract.attribute("call", "grpc", nil, "audit.v1.Audit/Record")
         }
       )
 
@@ -1278,7 +1278,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
     client = [
       Link.new("requests", show.id, record.id, %{"clients" => [channel.id]}),
-      SdmSdk.Aspect.intercepts(intercept_call.id, channel.id,
+      SdmapSdk.Aspect.intercepts(intercept_call.id, channel.id,
         phase: "around",
         mechanism: "pipeline",
         binding: "registration",

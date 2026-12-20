@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaArchive.ArgumentsTest do
+defmodule SdmapJavaArchive.ArgumentsTest do
   use ExUnit.Case, async: true
 
-  alias SdmJavaArchive.{ClassFile, Zip}
+  alias SdmapJavaArchive.{ClassFile, Zip}
 
   # Classes built by javac from test/fixtures/control-flow/src (build.sh).
   @jar Path.expand("fixtures/control-flow/control-flow.jar", __DIR__)

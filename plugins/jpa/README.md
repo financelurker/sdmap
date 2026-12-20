@@ -3,16 +3,16 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# JPA plugin (`sdm_jpa`)
+# JPA plugin (`sdmap_jpa`)
 
 Links the JPA entities of a Java application to the database tables they
 map. It builds on the `jar` analyzer and reads the annotations it
 recorded; the application's configuration files are read through
-[`sdm_spring_config`](../../libs/spring_config/). Nothing is executed.
+[`sdmap_spring_config`](../../libs/spring_config/). Nothing is executed.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmJpa.Analyzer` | analyzer `jpa` (requires `jar`, runs after `flyway`) | Links each entity to its table with `maps`; creates the tables no earlier analyzer found |
+| `SdmapJpa.Analyzer` | analyzer `jpa` (requires `jar`, runs after `flyway`) | Links each entity to its table with `maps`; creates the tables no earlier analyzer found |
 
 It applies to an artifact with a class annotated with `@Entity`
 (`jakarta.persistence` or `javax.persistence`).

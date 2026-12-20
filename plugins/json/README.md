@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# JSON output (`sdm_json`)
+# JSON output (`sdmap_json`)
 
 Output `json`: writes the map as one JSON document, `map.json`, in the form
 of the specification's [map schema](../../spec/priv/schemas/map.schema.json):

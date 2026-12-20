@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmWebmap.FuzzTest do
+defmodule SdmapWebmap.FuzzTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmWebmap.Fuzz
-  alias SdmWebmap.Fuzz.Browser
+  alias SdmapWebmap.Fuzz
+  alias SdmapWebmap.Fuzz.Browser
 
   test "the random numbers match xorshift32 of the first, JavaScript version" do
     # Values of the JavaScript xorshift32 for seed 7.

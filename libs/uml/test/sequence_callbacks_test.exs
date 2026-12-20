@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.SequenceCallbacksTest do
+defmodule SdmapUml.SequenceCallbacksTest do
   use ExUnit.Case, async: true
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmSdk.{Aspect, Link}
-  alias SdmUml.{Aspects, Sequence}
+  alias SdmapSdk.{Aspect, Link}
+  alias SdmapUml.{Aspects, Sequence}
 
   # POST /orders reaches Controller.handle, which calls Repo.save and
   # Repo.closeAll. save writes the table orders, which the entity Order

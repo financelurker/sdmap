@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJs.PropertyTest do
+defmodule SdmapJs.PropertyTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmJs.{Node, Tree}
+  alias SdmapJs.{Node, Tree}
 
   @pieces [
     "a",
@@ -106,24 +106,24 @@ defmodule SdmJs.PropertyTest do
       text = Enum.join(parts)
 
       for fun <- [:parse_expression, :parse_statements] do
-        result = apply(SdmJs, fun, [text])
+        result = apply(SdmapJs, fun, [text])
         checked(text, result)
-        assert apply(SdmJs, fun, [text]) == result
+        assert apply(SdmapJs, fun, [text]) == result
       end
     end
   end
 
   property "any bytes never raise" do
     check all(bytes <- binary(max_length: 200)) do
-      checked(bytes, SdmJs.parse_expression(bytes))
-      checked(bytes, SdmJs.parse_statements(bytes))
+      checked(bytes, SdmapJs.parse_expression(bytes))
+      checked(bytes, SdmapJs.parse_statements(bytes))
     end
   end
 
   property "a printed tree parses to the same tree" do
     check all(tree <- expression()) do
       text = print(tree)
-      assert {:ok, node} = SdmJs.parse_expression(text), text
+      assert {:ok, node} = SdmapJs.parse_expression(text), text
       assert shape(node) == tree, text
     end
   end

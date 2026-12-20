@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSpec.UiTest do
+defmodule SdmapSpec.UiTest do
   use ExUnit.Case, async: true
 
-  alias SdmSpec.{Contract, Id}
+  alias SdmapSpec.{Contract, Id}
 
   @source "app"
   @classes "BOOT-INF/classes/"
@@ -230,7 +230,7 @@ defmodule SdmSpec.UiTest do
   end
 
   defp errors(change) do
-    case SdmSpec.validate(:map, map(change)) do
+    case SdmapSpec.validate(:map, map(change)) do
       :ok -> []
       {:error, errors} -> Enum.map(errors, &elem(&1, 1))
     end
@@ -253,7 +253,7 @@ defmodule SdmSpec.UiTest do
   end
 
   test "a map of screens, areas, UI elements and the interactions they offer is valid" do
-    assert SdmSpec.validate(:map, map()) == :ok
+    assert SdmapSpec.validate(:map, map()) == :ok
   end
 
   describe "links" do

@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.FileAppTest do
+defmodule SdmapSpring.FileAppTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmSpring.TestHelper
+  import SdmapSpring.TestHelper
 
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
-  alias SdmSpring.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
+  alias SdmapSpring.Analyzer
 
   @golden Path.expand("golden/file-app.jsonl", __DIR__)
 
@@ -55,7 +55,7 @@ defmodule SdmSpring.FileAppTest do
     assert archive.layers == ["files"]
 
     assert archive.attributes["contract"] ==
-             SdmSpec.Contract.attribute("data", "file", nil, "/data/catalog/archive.zip")
+             SdmapSpec.Contract.attribute("data", "file", nil, "/data/catalog/archive.zip")
 
     link = Enum.find(c.links, &(&1.to == archive.id))
     assert link.attributes["heuristic"] == true
@@ -105,7 +105,7 @@ defmodule SdmSpring.FileAppTest do
     assert [%{"key" => "exchange.receipts"}] = receipts.attributes["resolved_from"]
 
     assert receipts.attributes["contract"] ==
-             SdmSpec.Contract.attribute("trigger", "file", nil, "/exchange/receipts/")
+             SdmapSpec.Contract.attribute("trigger", "file", nil, "/exchange/receipts/")
   end
 
   test "the adapter starts the code of its channel or the handler of its flow", %{c: c} do

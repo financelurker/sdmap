@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.QueryImpactTest do
+defmodule SdmapCore.QueryImpactTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmCore.Query
-  alias SdmCore.Query.{Flow, Index}
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.Contract
+  alias SdmapCore.Query
+  alias SdmapCore.Query.{Flow, Index}
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.Contract
 
   ## An order flow: POST /orders and the channel cart.checked-out start
   ## OrderService.place, which reads customers, may reject, reserves each

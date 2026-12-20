@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.DispatchTest do
+defmodule SdmapUml.DispatchTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Link}
-  alias SdmUml.Dispatch
+  alias SdmapSdk.{Element, Link}
+  alias SdmapUml.Dispatch
 
   defp class(key, attributes \\ %{}, parent \\ nil) do
     name = key |> String.split(~r/[.$]/) |> List.last()

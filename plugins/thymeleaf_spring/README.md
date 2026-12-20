@@ -3,9 +3,9 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Thymeleaf with Spring plugin (`sdm_thymeleaf_spring`)
+# Thymeleaf with Spring plugin (`sdmap_thymeleaf_spring`)
 
-A dialect of the [HTML analyzer](../html/) (`SdmSdk.Dialect`, language
+A dialect of the [HTML analyzer](../html/) (`SdmapSdk.Dialect`, language
 `html`) that joins Thymeleaf templates with the Spring MVC code that
 shows them. It owns no attribute prefix: it reads the `th:` attributes
 that the [`thymeleaf`](../thymeleaf/) dialect owns and, read-only, what
@@ -13,12 +13,12 @@ the [`spring`](../spring/) analyzer found in the controllers
 (`spring.views`, `spring.model`, the `http` operations they expose). It
 applies only if the map has the library `thymeleaf-spring` (Maven group
 `org.thymeleaf`, such as `thymeleaf-spring6`). Expressions are parsed
-with [`sdm_spel`](../../libs/spel/), never evaluated, and nothing is
+with [`sdmap_spel`](../../libs/spel/), never evaluated, and nothing is
 guessed: what cannot be followed is left out.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmThymeleafSpring.Dialect` | dialect `thymeleaf_spring` (in `html`, no prefixes) | The page's URL, model objects and their fields, error display and message texts of Spring |
+| `SdmapThymeleafSpring.Dialect` | dialect `thymeleaf_spring` (in `html`, no prefixes) | The page's URL, model objects and their fields, error display and message texts of Spring |
 
 **The page of a template.** A template's view name is its key without
 `spring.thymeleaf.prefix` and `spring.thymeleaf.suffix`. The handler

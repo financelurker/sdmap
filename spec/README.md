@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# SDMap specification (`sdm_spec`)
+# SDMap specification (`sdmap_spec`)
 
 The open, versioned specification of the Software Documentation Map: the map
 data model and the map-to-map reference format, with machine-readable schemas.

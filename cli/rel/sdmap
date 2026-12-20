@@ -21,7 +21,7 @@ while [ -h "$self" ]; do
 done
 
 run() {
-  "$(dirname "$self")/sdmap-release" eval 'SdmCli.main(System.argv())' "$@"
+  "$(dirname "$self")/sdmap-release" eval 'SdmapCli.main(System.argv())' "$@"
 }
 
 # In a terminal, acquire, build and run hide the cursor while they show
@@ -31,5 +31,5 @@ if [ -t 2 ]; then
   trap 'exit 130' INT TERM
   run "$@"
 else
-  exec "$(dirname "$self")/sdmap-release" eval 'SdmCli.main(System.argv())' "$@"
+  exec "$(dirname "$self")/sdmap-release" eval 'SdmapCli.main(System.argv())' "$@"
 fi

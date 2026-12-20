@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_jar` are documented in this file.
+All notable changes to `sdmap_jar` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -20,14 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed the Mix application `sdm_jar` to `sdmap_jar` and its modules from
+  `SdmJar` to `SdmapJar`.
+
 - A method that implements a method without code (an abstract or
   interface method) is linked to it by `implements` instead of
   `overrides`; `overrides` now stands only for methods with code.
 - The ZIP reader, class file parser and properties reader moved to the
-  library `sdm_java_archive` (`libs/java_archive`), so that framework
-  plugins can use them. `SdmJar.Zip`, `SdmJar.ClassFile`,
-  `SdmJar.Descriptor`, `SdmJar.ModifiedUtf8` and `SdmJar.Properties` are now
-  `SdmJavaArchive.*`. The analyzer's results are unchanged.
+  library `sdmap_java_archive` (`libs/java_archive`), so that framework
+  plugins can use them. `SdmapJar.Zip`, `SdmapJar.ClassFile`,
+  `SdmapJar.Descriptor`, `SdmapJar.ModifiedUtf8` and `SdmapJar.Properties` are now
+  `SdmapJavaArchive.*`. The analyzer's results are unchanged.
 
 ### Added
 

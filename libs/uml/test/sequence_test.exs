@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.SequenceTest do
+defmodule SdmapUml.SequenceTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmSdk.{Element, Link}
-  alias SdmUml.Sequence
+  alias SdmapSdk.{Element, Link}
+  alias SdmapUml.Sequence
 
   @golden Path.expand("golden/sample-app.sequences.md", __DIR__)
 
@@ -28,7 +28,7 @@ defmodule SdmUml.SequenceTest do
     """
 
     sections =
-      for d <- SdmUml.sequences(elements, links, 3),
+      for d <- SdmapUml.sequences(elements, links, 3),
           do: "## #{Enum.join(d.path, " / ")}\n\n```mermaid\n#{d.text}```\n"
 
     actual = Enum.join([header | sections], "\n")
@@ -43,7 +43,7 @@ defmodule SdmUml.SequenceTest do
     {elements, links} = sample_app()
 
     [show] =
-      for d <- SdmUml.sequences(elements, links, 1),
+      for d <- SdmapUml.sequences(elements, links, 1),
           d.path == ["Sequences", "GET /owners/#{"{id}"}"],
           do: d
 
@@ -53,7 +53,7 @@ defmodule SdmUml.SequenceTest do
            ]
 
     [deeper] =
-      for d <- SdmUml.sequences(elements, links, 2), d.path == show.path, do: d
+      for d <- SdmapUml.sequences(elements, links, 2), d.path == show.path, do: d
 
     # welcome calls findById, then, in its lambda body, Owner.name().
     assert messages(deeper.text) == [
@@ -118,7 +118,7 @@ defmodule SdmUml.SequenceTest do
 
   test "follows order, inlines lambda bodies and marks recursion" do
     {elements, links} = small()
-    [d] = SdmUml.sequences(elements, links, 5)
+    [d] = SdmapUml.sequences(elements, links, 5)
 
     assert d.text =~ "participant p0 as GET /a\n  participant p1 as A\n  participant p2 as B\n"
 
@@ -174,7 +174,7 @@ defmodule SdmUml.SequenceTest do
 
   test "a dispatched call shows one alternative per implementation with code" do
     {elements, links} = dispatching()
-    [d] = SdmUml.sequences(elements, links, 3)
+    [d] = SdmapUml.sequences(elements, links, 3)
 
     lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
     from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;: One"))
@@ -196,7 +196,7 @@ defmodule SdmUml.SequenceTest do
     {elements, links} = dispatching()
     one = Enum.find(elements, &(&1.key == "p.One#run()"))
     links = Enum.reject(links, &(&1.from == one.id))
-    [d] = SdmUml.sequences(elements, links, 3)
+    [d] = SdmapUml.sequences(elements, links, 3)
     lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
     from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;: Two"))
 
@@ -209,7 +209,7 @@ defmodule SdmUml.SequenceTest do
            ]
 
     plain = Enum.map(links, &if(&1.type == "calls", do: %{&1 | attributes: %{}}, else: &1))
-    [d] = SdmUml.sequences(elements, plain, 3)
+    [d] = SdmapUml.sequences(elements, plain, 3)
     assert d.text =~ "participant p2 as Api"
     refute d.text =~ "alt "
   end
@@ -217,7 +217,7 @@ defmodule SdmUml.SequenceTest do
   test "an abstract method that nothing in the map implements says so" do
     {elements, links} = dispatching()
     links = Enum.reject(links, &(&1.type == "implements"))
-    [d] = SdmUml.sequences(elements, links, 3)
+    [d] = SdmapUml.sequences(elements, links, 3)
     lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
     from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;"))
 
@@ -243,7 +243,7 @@ defmodule SdmUml.SequenceTest do
     api = Enum.find(elements, &(&1.key == "p.Api#run()"))
     remote = element("operation", "http - GET /run", name: "GET /run")
     elements = elements ++ [remote]
-    [d] = SdmUml.sequences(elements, links ++ [Link.new("requests", api.id, remote.id)], 3)
+    [d] = SdmapUml.sequences(elements, links ++ [Link.new("requests", api.id, remote.id)], 3)
 
     refute d.text =~ "alt "
     refute d.text =~ "no implementation in the map"
@@ -251,7 +251,9 @@ defmodule SdmUml.SequenceTest do
     assert d.text =~ "GET /run"
 
     # Its request is the call's own, so it costs no level of depth.
-    [shallow] = SdmUml.sequences(elements, links ++ [Link.new("requests", api.id, remote.id)], 1)
+    [shallow] =
+      SdmapUml.sequences(elements, links ++ [Link.new("requests", api.id, remote.id)], 1)
+
     assert shallow.text =~ "GET /run"
   end
 
@@ -393,9 +395,9 @@ defmodule SdmUml.SequenceTest do
     by_name = Map.new(elements, &{&1.name, &1})
 
     contract = fn type, concept, tech, address, source ->
-      Element.new(type, source, SdmSpec.Contract.key(tech, "ns", address),
+      Element.new(type, source, SdmapSpec.Contract.key(tech, "ns", address),
         name: address,
-        attributes: %{"contract" => SdmSpec.Contract.attribute(concept, tech, "ns", address)}
+        attributes: %{"contract" => SdmapSpec.Contract.attribute(concept, tech, "ns", address)}
       )
     end
 
@@ -420,7 +422,7 @@ defmodule SdmUml.SequenceTest do
 
   test "crosses contracts to the methods on the other side" do
     {elements, links} = across()
-    [d | _] = SdmUml.sequences(elements, links, 5)
+    [d | _] = SdmapUml.sequences(elements, links, 5)
 
     assert d.text =~
              "participant p3 as orders\n  participant p4 as S\n  participant p5 as GET /stock\n"
@@ -450,7 +452,7 @@ defmodule SdmUml.SequenceTest do
         if l.type == "listens", do: %{l | attributes: %{"synchronous" => true}}, else: l
       end
 
-    [d | _] = SdmUml.sequences(elements, links, 5)
+    [d | _] = SdmapUml.sequences(elements, links, 5)
     assert "p1->>p3: orders" in messages(d.text)
     assert "p3->>p4: on#40;#41;" in messages(d.text)
   end
@@ -466,13 +468,13 @@ defmodule SdmUml.SequenceTest do
     {elements, links} = across()
     s = Enum.find(elements, &(&1.name == "S"))
     get = Enum.find(elements, &(&1.name == "get()"))
-    address = SdmSpec.Contract.java_address("q.S", "get", "()V")
+    address = SdmapSpec.Contract.java_address("q.S", "get", "()V")
 
     api =
-      Element.new("operation", "inv", SdmSpec.Contract.key("java", "g:a", address),
+      Element.new("operation", "inv", SdmapSpec.Contract.key("java", "g:a", address),
         name: "S.get()",
         parent: s.id,
-        attributes: %{"contract" => SdmSpec.Contract.attribute("call", "java", "g:a", address)}
+        attributes: %{"contract" => SdmapSpec.Contract.attribute("call", "java", "g:a", address)}
       )
 
     elements = [api | elements]
@@ -499,7 +501,7 @@ defmodule SdmUml.SequenceTest do
     calls =
       for {m, i} <- Enum.with_index(many), do: Link.new("calls", a.id, m.id, %{"order" => 10 + i})
 
-    [d] = SdmUml.sequences(elements ++ many, links ++ calls, 1)
+    [d] = SdmapUml.sequences(elements ++ many, links ++ calls, 1)
 
     # The entry message plus the limit.
     assert length(Regex.scan(~r/->>/, d.text)) == Sequence.max_messages() + 1
@@ -507,7 +509,7 @@ defmodule SdmUml.SequenceTest do
 
     # Exactly the maximum is not cut.
     exact = Enum.take(calls, Sequence.max_messages() - 3)
-    [d] = SdmUml.sequences(elements ++ many, links ++ exact, 1)
+    [d] = SdmapUml.sequences(elements ++ many, links ++ exact, 1)
     assert length(Regex.scan(~r/->>/, d.text)) == Sequence.max_messages() + 1
     refute d.text =~ "more calls not shown"
   end
@@ -548,7 +550,7 @@ defmodule SdmUml.SequenceTest do
     elements = [artifact, pkg, a, b, hello, builder, go, new, set, build, get, send, endpoint]
     links = [Link.new("exposes", go.id, endpoint.id) | calls]
 
-    [d] = SdmUml.sequences([data_type | elements], links, 2)
+    [d] = SdmapUml.sequences([data_type | elements], links, 2)
 
     assert messages(d.text) == [
              "p0->>p1: go#40;#41;",
@@ -559,7 +561,7 @@ defmodule SdmUml.SequenceTest do
 
     # The builder is no lifeline; without the data type, each call is a message.
     refute d.text =~ "Hello.Builder"
-    [d] = SdmUml.sequences(elements, links, 2)
+    [d] = SdmapUml.sequences(elements, links, 2)
     assert length(messages(d.text)) == 6
   end
 
@@ -582,14 +584,14 @@ defmodule SdmUml.SequenceTest do
       exposes = for e <- elements, e.type == "method", do: Link.new("exposes", e.id, endpoint.id)
       elements = [endpoint | elements]
       links = links ++ exposes
-      expected = SdmUml.sequences(elements, links, 3)
+      expected = SdmapUml.sequences(elements, links, 3)
 
       for d <- expected, line <- String.split(d.text, "\n", trim: true) do
         assert Enum.any?(@lines, &Regex.match?(&1, line)), "unexpected line #{inspect(line)}"
       end
 
       :rand.seed(:exsss, seed)
-      assert SdmUml.sequences(Enum.shuffle(elements), Enum.shuffle(links), 3) == expected
+      assert SdmapUml.sequences(Enum.shuffle(elements), Enum.shuffle(links), 3) == expected
     end
   end
 

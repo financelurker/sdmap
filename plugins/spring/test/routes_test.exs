@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.RoutesTest do
+defmodule SdmapSpring.RoutesTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.Analyzer.{Input, SnapshotSource}
-  alias SdmSdk.Element
-  alias SdmSpring.{Analyzer, Java, Routes}
+  alias SdmapSdk.Analyzer.{Input, SnapshotSource}
+  alias SdmapSdk.Element
+  alias SdmapSpring.{Analyzer, Java, Routes}
 
   @pkg "org.springframework.web.servlet.function."
   @router_descriptor "()Lorg/springframework/web/servlet/function/RouterFunction;"
@@ -172,7 +172,7 @@ defmodule SdmSpring.RoutesTest do
     }
 
     {:ok, c} = Analyzer.analyze(input)
-    n = Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})
+    n = Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})
 
     assert [%{name: "GET /owners"}] = Enum.filter(c.elements, &(&1.type == "operation"))
 

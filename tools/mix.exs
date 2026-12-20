@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmTools.MixProject do
+defmodule SdmapTools.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :sdm_tools,
+      app: :sdmap_tools,
       version: "0.0.0-dev",
       elixir: "~> 1.20",
       deps: deps(),

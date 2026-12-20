@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmWebmap.DrawingRulesTest do
+defmodule SdmapWebmap.DrawingRulesTest do
   # The "Drawing rules" of the README, checked on the page's source: the
   # diagrams draw every shape through the drawing gate of uml-draw.js,
   # which cuts or leaves out what is far larger than the screen.

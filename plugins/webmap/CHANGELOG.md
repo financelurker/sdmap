@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_webmap` are documented in this file.
+All notable changes to `sdmap_webmap` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on it.
 - The sequence shows a dispatched call as the activity does, at each
   place that makes it: one `alt` per call, with the same targets (from
-  `SdmUml.Dispatch`) and the same names of their classes
+  `SdmapUml.Dispatch`) and the same names of their classes
   (`Outer.NestedStrategy`, `Op.ADD`, `λ:10` for a lambda of the caller's
   class, which is a row of its own); a call with only one target is a
   call of it, on the lifeline of the class or bean that runs it, also
@@ -168,10 +168,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed the Mix application `sdm_webmap` to `sdmap_webmap` and its modules from
+  `SdmWebmap` to `SdmapWebmap`.
+
 - A dispatched call in an activity has a branch for each class that its
   object may be of, named after the class (`Outer.Inner`, `Op.ADD` for an
   enum constant's body), running the method the class declares or
-  inherits (`SdmUml.Dispatch`). Abstract classes and interfaces have no
+  inherits (`SdmapUml.Dispatch`). Abstract classes and interfaces have no
   branch; a call on a field that gets beans injected branches only to
   beans, without lambdas, and one on a field with type arguments only to
   classes with those. A single target is called directly and named after
@@ -193,15 +196,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   show once the members read. Structures no longer show as ghosts.
 
 - Frames of cross-cutting behaviour are sorted from the outside in by
-  `stage`, then `order`, as `SdmSdk.Aspect.Index.outside_in/1` sorts them,
+  `stage`, then `order`, as `SdmapSdk.Aspect.Index.outside_in/1` sorts them,
   so a servlet filter is outside a handler interceptor.
 - Each structure (data model, class diagram of a data type or of a
   method's parameters) is laid out once per build, however many files
   of activities show it; builds of large maps are much faster.
-- Structures show their lines as `sdm_uml` now routes them, around the
+- Structures show their lines as `sdmap_uml` now routes them, around the
   boxes; an association that runs both ways is one line without arrow
   heads.
-- Activity frames of cross-cutting behaviour follow `SdmSdk.Aspect.Index`:
+- Activity frames of cross-cutting behaviour follow `SdmapSdk.Aspect.Index`:
   a link to a package or artifact with a `scope` frames only the methods
   of the classes in that scope.
 - A message or event beside a bean shows the class diagram of what it
@@ -381,7 +384,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   structure passed at a place as one flat class diagram (every class
   once, with its fields, associations with role and multiplicity, enum
   constants and generalizations), laid out by
-  `SdmUml.Structure.Layout`. The envelope of a gRPC message in an
+  `SdmapUml.Structure.Layout`. The envelope of a gRPC message in an
   activity holds the class diagram of the message; in a sequence diagram,
   a frame "Data structure of …" under the message of a call and in a
   `ref` frame holds the class diagram of the method's parameters and
@@ -396,7 +399,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and who consumes it (writes and reads, publishes and consumes, calls
   and serves, sends and receives), each with the entry it is reached
   from and the chain of calls from there, computed by
-  `SdmWebmap.Lineage`, and for a class the structures it is used in.
+  `SdmapWebmap.Lineage`, and for a class the structures it is used in.
   Each such element has a file of its own (`uml/e/<number>.js`), listed
   in the map as `element_files`. An effect in an activity names the
   number of its element as a seventh field, a box of a structure as a
@@ -512,7 +515,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The box of the gRPC messages (and other data types) is compact, with
   the messages packed closely by file and name, instead of a wide strip
   with much empty space when the generated code links messages to each
-  other; selecting a message shows those links (see `sdm_uml`).
+  other; selecting a message shows those links (see `sdmap_uml`).
 
 - Activities follow a dispatched call through a generic interface to the
   method that implements it, also in a bean (it ended at the bridge
@@ -622,11 +625,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browser no longer lays out and paints all text again on every redraw,
   which caused single missed frames while zooming and jumping deep inside
   large diagrams. Fades are rounded to sixteenths so that small zoom steps
-  change fewer elements. `SdmWebmap.Fuzz` also reports redraws and frames
+  change fewer elements. `SdmapWebmap.Fuzz` also reports redraws and frames
   slower than 20 ms (one missed frame at 60 Hz).
 - The UML view shows Java packages and folders nested, with paths that
   hold nothing else merged into one box, and packs package grids and rows
-  of boxes more densely (see `sdm_uml`).
+  of boxes more densely (see `sdmap_uml`).
 - Components (such as Spring beans) are left out of the map view for now;
   the classes they represent are shown in the code.
 
@@ -707,7 +710,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their members in the same box, drawn smaller, and `spring` switches
   back. Each level has a diagram file of its own, loaded when shown; a
   search hit on a class shows its bean at the `java` level.
-- `SdmWebmap.Fuzz`: measures how smoothly the UML view of a built map runs,
+- `SdmapWebmap.Fuzz`: measures how smoothly the UML view of a built map runs,
   by driving a headless Chromium-based browser over the DevTools protocol
   (through a pipe, without a network port and without new dependencies)
   along repeatable random paths of zoom, pinch, pan, jumps, view switches

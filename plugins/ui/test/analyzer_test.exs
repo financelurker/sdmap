@@ -1,17 +1,17 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUi.AnalyzerTest do
+defmodule SdmapUi.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmUi.TestHelper
+  import SdmapUi.TestHelper
 
-  alias SdmSdk.{Element, Link, Ui}
-  alias SdmSpec.CanonicalJson
-  alias SdmUi.Analyzer
+  alias SdmapSdk.{Element, Link, Ui}
+  alias SdmapSpec.CanonicalJson
+  alias SdmapUi.Analyzer
 
-  doctest SdmUi
+  doctest SdmapUi
 
   @golden Path.expand("golden/petclinic.jsonl", __DIR__)
   @find "templates/owners/findOwners.html"
@@ -85,7 +85,7 @@ defmodule SdmUi.AnalyzerTest do
 
     test "makes a map that the specification accepts", %{elements: elements, links: links, c: c} do
       {elements, links} = merge(elements, links, c)
-      assert SdmSpec.validate(:map, map_document(elements, links)) == :ok
+      assert SdmapSpec.validate(:map, map_document(elements, links)) == :ok
     end
 
     test "leads from interactions to the screens that the serving code renders", ctx do
@@ -236,7 +236,7 @@ defmodule SdmUi.AnalyzerTest do
       assert diagnostics(ctx.elements, c) == [{"layout.html > nav", "GET /gone", 4}]
 
       {elements, links} = merge(ctx.elements, ctx.links, c)
-      assert SdmSpec.validate(:map, map_document(elements, links)) == :ok
+      assert SdmapSpec.validate(:map, map_document(elements, links)) == :ok
     end
 
     test "keeps outcomes that an interaction has", ctx do
@@ -403,7 +403,7 @@ defmodule SdmUi.AnalyzerTest do
     test "the map is valid and the same in any order", ctx do
       c = analyze(ctx.elements, ctx.links)
       {elements, links} = merge(ctx.elements, ctx.links, c)
-      assert SdmSpec.validate(:map, map_document(elements, links)) == :ok
+      assert SdmapSpec.validate(:map, map_document(elements, links)) == :ok
 
       assert canonical(analyze(Enum.reverse(ctx.elements), Enum.reverse(ctx.links))) ==
                canonical(c)

@@ -3,17 +3,17 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Flyway plugin (`sdm_flyway`)
+# Flyway plugin (`sdmap_flyway`)
 
 Adds the database schema that a Java application's
 [Flyway](https://documentation.red-gate.com/flyway) migrations create to
 the map. It builds on the `jar` analyzer and reads the migrations inside
-the JAR through [`sdm_java_archive`](../../libs/java_archive/) and
-[`sdm_sql`](../../libs/sql/). SQL is only parsed, never executed.
+the JAR through [`sdmap_java_archive`](../../libs/java_archive/) and
+[`sdmap_sql`](../../libs/sql/). SQL is only parsed, never executed.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmFlyway.Analyzer` | analyzer `flyway` (requires `jar`) | Applies the SQL migrations in Flyway's order and records the tables and stored routines that exist after the last one |
+| `SdmapFlyway.Analyzer` | analyzer `flyway` (requires `jar`) | Applies the SQL migrations in Flyway's order and records the tables and stored routines that exist after the last one |
 
 It applies to an artifact that bundles Flyway (a library of the Maven
 group `org.flywaydb`, or a file named `flyway-*.jar`).
@@ -50,7 +50,7 @@ it from running:
 | Option | Default | Meaning |
 |---|---|---|
 | `locations` | `["db/migration"]` | Folders below the classpath root that hold migrations, with their subfolders; `classpath:` is allowed |
-| `max_entries`, `max_entry_size`, `max_total_size`, `max_ratio` | see `SdmJavaArchive.Zip` | Limits for reading the JAR |
+| `max_entries`, `max_entry_size`, `max_total_size`, `max_ratio` | see `SdmapJavaArchive.Zip` | Limits for reading the JAR |
 
 ## License
 

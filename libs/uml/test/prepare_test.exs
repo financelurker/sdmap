@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.PrepareTest do
+defmodule SdmapUml.PrepareTest do
   use ExUnit.Case, async: true
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmUml.Prepare
+  alias SdmapUml.Prepare
 
-  doctest SdmUml.Prepare
+  doctest SdmapUml.Prepare
 
   test "only data types with a Java class have builders, the lowest id wins" do
     java = fn class -> %{"java" => %{"class" => class}} end

@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSpec.ConfigValueTest do
+defmodule SdmapSpec.ConfigValueTest do
   use ExUnit.Case, async: true
 
-  alias SdmSpec.ConfigValue
+  alias SdmapSpec.ConfigValue
 
   doctest ConfigValue
 

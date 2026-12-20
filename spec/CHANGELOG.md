@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Changelog
 
-All notable changes to `sdm_spec` are documented in this file.
+All notable changes to `sdmap_spec` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Matching contracts: a technology whose addresses name the service fully
   may let a contract of unknown namespace (`null`) meet contracts of any
   namespace with the same address, by a `matches` link with the new
-  `basis: namespace`; `grpc` does (`SdmSpec.Contract.open_namespace?/1`).
+  `basis: namespace`; `grpc` does (`SdmapSpec.Contract.open_namespace?/1`).
   A gRPC request whose channel target is not known may so reach any
   service of the map that serves the method.
 - `lines` of `requests` links to gRPC operations: the `grpc_java`,
@@ -106,7 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ui_element` to the `class` or `data_type` whose fields it `shows` or
   `edits`. Field paths follow fields as `maps` does, so that a column of a
   table leads back to the interactions and elements that carry or present
-  it. `SdmSpec.Rules` checks the ends, that a link names fields, and the
+  it. `SdmapSpec.Rules` checks the ends, that a link names fields, and the
   order of the paths.
 - "Model attributes and views": the members `model` and `views` of the
   `spring` attribute of handler methods of view controllers: the
@@ -135,7 +135,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interactions and requests, in "Attributes of HTML elements".
 - The attribute `via` of `reads` links: how joins of associations reach
   a table, as the root entity of the query and the path of fields from it
-  (`entity`, `path`), sorted; `SdmSpec.Rules` checks the order.
+  (`entity`, `path`), sorted; `SdmapSpec.Rules` checks the order.
 - The attribute `scope` of an `intercepts` link to an `artifact`,
   `library` or `package`: `represented_by` names attributes of a
   component, and the link then stands only for the methods of classes
@@ -168,7 +168,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   technology `web`, whose address is the request an interaction sends. A
   screen represents its template, and a UI element may `request` an
   operation. Following a chain starts at an interaction (rule 6).
-  `SdmSpec.Rules` checks the new links, orders and placements.
+  `SdmapSpec.Rules` checks the new links, orders and placements.
 - Cross-cutting behaviour: interceptors, filters, aspects and what a
   framework does for annotations such as `@Transactional` are recorded as
   `intercepts` links from the code that runs to each place where it runs,
@@ -185,7 +185,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose objects an access goes through, with the events it sets off
   (`persist`, `update`, `remove`, `load`), so that readers run their
   callbacks there (chain rule 8). An access without it sets off none.
-- `SdmSpec.Pattern.covers?/3`: whether an HTTP pattern, such as a
+- `SdmapSpec.Pattern.covers?/3`: whether an HTTP pattern, such as a
   filter's URL pattern, covers every path of an address, so that an
   analyzer can tell an `intercepts` link that surely holds from one that
   holds for some requests only.
@@ -224,6 +224,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   elements of a referenced map keep no level either.
 
 ### Changed
+
+- Renamed the Mix application `sdm_spec` to `sdmap_spec` and its modules from
+  `SdmSpec` to `SdmapSpec`.
 
 - Renamed from SDM to SDMap: the schemas are identified by
   `https://sdmap.io/spec/schemas/0.1/…`, the default directories of the
@@ -270,7 +273,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of contracts that a `matches` link joins it with.
 - Technology `http`: a segment `**` or a rest capture such as `{*path}`
   is written `**`, and repeated `*` or `**` become one
-  (`SdmSpec.Contract.http_address/2`). Before, `{*path}` became `{}`.
+  (`SdmapSpec.Contract.http_address/2`). Before, `{*path}` became `{}`.
 - `overrides` is split in two: a method `implements` a method without code
   (an abstract method, or an interface method without a default) and
   `overrides` a method with code (a concrete or default method). Both
@@ -290,7 +293,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same class.
 - gRPC setup: `resolved_from` of a setup component names the member it
   resolved (such as `port` or `target`) as `part`.
-- `SdmSpec.CanonicalJson` encodes about ten times faster, with the same
+- `SdmapSpec.CanonicalJson` encodes about ten times faster, with the same
   bytes and errors: it builds the JSON Pointer of a value only for an
   error, and writes strings without special characters as they are.
 
@@ -299,7 +302,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `http` operations may carry `http.variables`: the path variables in
   the order of the `{}` of the address, with `name` and `type`
   (`integer`, `number`, `boolean`, `uuid`, `text`).
-  `SdmSpec.Pattern.variables_fit?/2` tells whether constant path segments
+  `SdmapSpec.Pattern.variables_fit?/2` tells whether constant path segments
   fit them; contracts whose segments do not fit are not matched.
 - Link `reads_resource`: method → `resource_file` of its artifact that it
   reads from the classpath (structural, not a realization, since the
@@ -307,7 +310,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The attribute `lines` is also allowed on `reads`, `writes` and
   `reads_resource` links.
 
-- `SdmSpec.Pattern.contract_paths/1`: the address patterns that a
+- `SdmapSpec.Pattern.contract_paths/1`: the address patterns that a
   contract element stands for when contracts are matched (for `file`, the
   folder with its `file.patterns`; for `http`, the address).
 
@@ -318,7 +321,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contracts whose patterns overlap, of the same technology and namespace
   and of the same concept (or `data` and `trigger`), are joined by a
   `matches` link (from the smaller element id, `heuristic: true`, `basis`
-  `pattern` or `suffix`). `SdmSpec.Pattern` implements the patterns of
+  `pattern` or `suffix`). `SdmapSpec.Pattern` implements the patterns of
   `file` and `http` and decides exactly whether two of them overlap. The
   validator checks the ends, direction and kinds of `matches` links.
 - Technology `file` also implements the concepts `data` (`dataset`: a file
@@ -337,7 +340,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `status` `ran` or `failed`, sorted by type) and `inferences` (each with
   a content-derived `id`, `kind` `similar` or `family`, sorted
   `elements`, an integer `value` from 0 to 100, `method`, `model` and
-  `attributes`, sorted by id). `SdmSpec.Id.inference_id/3` computes the
+  `attributes`, sorted by id). `SdmapSpec.Id.inference_id/3` computes the
   id; the validator checks ids, order and that the elements exist. A map
   without inferencers has neither member and is unchanged.
 - Configuration: optional `inferencers`, as `analyzers` (`type`,
@@ -350,7 +353,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   class and that both lists are sorted.
 - `maps` links may carry the attribute `fields`: each mapped field of the
   class and its column, as `field` and `column`, sorted.
-- `SdmSpec.Contract.category/1`: the category of a concept for readers
+- `SdmapSpec.Contract.category/1`: the category of a concept for readers
   that group contracts coarser than by concept: `data`, `control` (call,
   message, trigger) or `configuration`. The data model does not change.
 
@@ -403,16 +406,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contracts with the address `package.Service/Method`, the namespace of
   the serving service (a client takes the host of its channel target),
   and the attribute `grpc` (`service`, `method`, `streaming`).
-  `SdmSpec.Contract.grpc_address/2` gives the address and
-  `SdmSpec.Contract.grpc_namespace/1` the host of a channel target.
+  `SdmapSpec.Contract.grpc_address/2` gives the address and
+  `SdmapSpec.Contract.grpc_namespace/1` the host of a channel target.
 - The technology `java`: the public API of Java code, as `operation`
   contracts with the address `class#method(descriptor)`, the namespace
   `group:artifact`, and the attribute `java` (`class`, `method`,
   `descriptor`, `access`, `static`, `deprecated`, `exported`). A map's
   exposed contracts are those of other technologies, or its `java`
-  contracts if it has no others (`SdmSpec.Contract.exposed/2`), so that
+  contracts if it has no others (`SdmapSpec.Contract.exposed/2`), so that
   an application lists its endpoints and a library its API.
-  `SdmSpec.Contract.java_address/3` gives the canonical address.
+  `SdmapSpec.Contract.java_address/3` gives the canonical address.
 - A `call` node of a `control_flow` names the method the call resolves to,
   as the `calls` link does, and may carry `dispatch: true` like that link.
 - "Following a chain" goes on from a `calls` link with `dispatch: true` to
@@ -440,7 +443,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   element type `db_routine`, which `reads` and `writes` tables. The
   attributes of the `flyway` analyzer's elements are specified.
 - Link type `maps`: from a `class` to the `dataset` an object-relational
-  mapper maps it to (structural); `SdmSpec.Rules` checks its ends. The
+  mapper maps it to (structural); `SdmapSpec.Rules` checks its ends. The
   attributes of the `jpa` analyzer are specified.
 - The coordinates of an `artifact` can also come from Spring Boot's
   `META-INF/build-info.properties`.
@@ -450,8 +453,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `jvm_property`, `argument` and `file`; the realization links `requires`
   (role `out`) and `provides` (role `in`); the link `binds` from a
   `config_property` to the sources it can be bound from; the
-  `config_property` attributes `required` and `secret`. The schema and `SdmSpec.Contract` know them, and
-  `SdmSpec.Rules` checks `binds` links.
+  `config_property` attributes `required` and `secret`. The schema and `SdmapSpec.Contract` know them, and
+  `SdmapSpec.Rules` checks `binds` links.
 
 - Technology `kafka`: the namespace is the cluster, the sorted host names
   of its bootstrap servers; the address is the topic after placeholders
@@ -459,7 +462,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Technology `http`: the requesting side's namespace is the host of the
   requested URL; requested paths include the base URL's path, served
-  paths the deployment's prefixes. `SdmSpec.ConfigValue.url/1` keeps only
+  paths the deployment's prefixes. `SdmapSpec.ConfigValue.url/1` keeps only
   scheme, host, port and path of a URL.
 
 - Configuration values: analyzers may derive a contract's address or
@@ -469,7 +472,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as secrets are never used; URLs lose user info, query and fragment;
   placeholders resolve with defaults up to a depth of 8; one contract per
   profile value. Contracts record the configuration values used in the
-  new attribute `resolved_from`. Reference code `SdmSpec.ConfigValue`.
+  new attribute `resolved_from`. Reference code `SdmapSpec.ConfigValue`.
 - Class attributes `generic_super` and `generic_interfaces`: the super
   class and interfaces with type arguments, from the generic signature.
 
@@ -482,7 +485,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   link types `publishes`, `reads`, `writes` and `handles`; the rule for
   following a chain of interactions; and the technologies `http`, `kafka`,
   `amqp`, `jms`, `sql` and `schedule` with their canonical addresses
-  (`docs/technologies/`). Reference implementation `SdmSpec.Contract`.
+  (`docs/technologies/`). Reference implementation `SdmapSpec.Contract`.
 
 - `property` attribute of a `method`: marks a plain getter (`"access":
   "read"`) or setter (`"access": "write"`) of a field of its own class,
@@ -532,10 +535,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   artifacts (`libraries`, `classes`).
 - JSON Schemas for the map, the snapshot manifest and the configuration, with
   an example of each.
-- Reference code: canonical JSON encoding (`SdmSpec.CanonicalJson`),
-  content-derived identifiers (`SdmSpec.Id`), a validator for the JSON Schema
-  subset the schemas use (`SdmSpec.Schema`), the rules schemas cannot express
-  (`SdmSpec.Rules`), and `SdmSpec.validate/2`.
+- Reference code: canonical JSON encoding (`SdmapSpec.CanonicalJson`),
+  content-derived identifiers (`SdmapSpec.Id`), a validator for the JSON Schema
+  subset the schemas use (`SdmapSpec.Schema`), the rules schemas cannot express
+  (`SdmapSpec.Rules`), and `SdmapSpec.validate/2`.
 - Attributes of Java elements (`artifact`, `library`, `package`, `class`,
   `method`).
 - Attributes of Spring elements (`http_endpoint`, `config_property`,

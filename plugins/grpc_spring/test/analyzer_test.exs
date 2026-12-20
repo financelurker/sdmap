@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmGrpcSpring.AnalyzerTest do
+defmodule SdmapGrpcSpring.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmGrpcSpring.TestHelper
+  import SdmapGrpcSpring.TestHelper
 
-  alias SdmGrpcSpring.Analyzer
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
+  alias SdmapGrpcSpring.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
 
   @golden Path.expand("golden/grpc-spring-app.jsonl", __DIR__)
 
@@ -139,7 +139,7 @@ defmodule SdmGrpcSpring.AnalyzerTest do
           String.starts_with?(e.key, "org.sdm.dgrpc.GreeterService#sayHello"),
           do: e
 
-    other = %{operation | id: SdmSpec.Id.digest("elsewhere"), key: "grpc - x"}
+    other = %{operation | id: SdmapSpec.Id.digest("elsewhere"), key: "grpc - x"}
     earlier = Link.new("exposes", method.id, other.id, %{})
     c = analyze(%{input | elements: [other | input.elements], links: [earlier]})
 

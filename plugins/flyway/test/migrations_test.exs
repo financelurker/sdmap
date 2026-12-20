@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmFlyway.MigrationsTest do
+defmodule SdmapFlyway.MigrationsTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmFlyway.Migrations
+  alias SdmapFlyway.Migrations
 
-  doctest SdmFlyway.Migrations
+  doctest SdmapFlyway.Migrations
 
   defp parsed(paths), do: for(p <- paths, {:ok, m} <- [Migrations.parse(p)], do: m)
 

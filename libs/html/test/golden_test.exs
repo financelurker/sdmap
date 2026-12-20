@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtml.GoldenTest do
+defmodule SdmapHtml.GoldenTest do
   use ExUnit.Case, async: true
 
-  alias SdmHtml.{Comment, Doctype, Element, Text}
+  alias SdmapHtml.{Comment, Doctype, Element, Text}
 
   @fixtures Path.expand("fixtures", __DIR__)
   @golden Path.expand("golden", __DIR__)
@@ -13,7 +13,7 @@ defmodule SdmHtml.GoldenTest do
     @fixture fixture
     test "golden #{fixture}" do
       bytes = File.read!(Path.join(@fixtures, @fixture))
-      {:ok, doc} = SdmHtml.parse(bytes)
+      {:ok, doc} = SdmapHtml.parse(bytes)
       actual = dump(doc)
       golden = Path.join(@golden, Path.rootname(@fixture) <> ".txt")
 
@@ -22,7 +22,7 @@ defmodule SdmHtml.GoldenTest do
       assert actual == File.read!(golden),
              "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
 
-      assert {:ok, doc} == SdmHtml.parse(bytes)
+      assert {:ok, doc} == SdmapHtml.parse(bytes)
     end
   end
 

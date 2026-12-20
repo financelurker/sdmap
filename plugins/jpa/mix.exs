@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJpa.MixProject do
+defmodule SdmapJpa.MixProject do
   use Mix.Project
 
   @version "0.0.0-dev"
@@ -9,7 +9,7 @@ defmodule SdmJpa.MixProject do
 
   def project do
     [
-      app: :sdm_jpa,
+      app: :sdmap_jpa,
       version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
@@ -29,12 +29,12 @@ defmodule SdmJpa.MixProject do
 
   defp deps do
     [
-      {:sdm_spec, sdm_dep("spec", "~> 0.0.0-dev")},
-      {:sdm_sdk, sdm_dep("sdk", "~> 0.0.0-dev")},
-      {:sdm_java_archive, sdm_dep("libs/java_archive", "~> 0.0.0-dev")},
-      {:sdm_sql, sdm_dep("libs/sql", "~> 0.0.0-dev")},
-      {:sdm_spring_config, sdm_dep("libs/spring_config", "~> 0.0.0-dev")},
-      {:sdm_xml, sdm_dep("libs/xml", "~> 0.0.0-dev")},
+      {:sdmap_spec, sdmap_dep("spec", "~> 0.0.0-dev")},
+      {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
+      {:sdmap_java_archive, sdmap_dep("libs/java_archive", "~> 0.0.0-dev")},
+      {:sdmap_sql, sdmap_dep("libs/sql", "~> 0.0.0-dev")},
+      {:sdmap_spring_config, sdmap_dep("libs/spring_config", "~> 0.0.0-dev")},
+      {:sdmap_xml, sdmap_dep("libs/xml", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
@@ -46,7 +46,7 @@ defmodule SdmJpa.MixProject do
   # development, named by their folder relative to the repository root. Set
   # SDMAP_HEX=1 to resolve them from Hex instead, which is required when
   # publishing, because Hex packages cannot depend on paths.
-  defp sdm_dep(dir, requirement) do
+  defp sdmap_dep(dir, requirement) do
     if System.get_env("SDMAP_HEX") == "1", do: requirement, else: [path: "../../#{dir}"]
   end
 

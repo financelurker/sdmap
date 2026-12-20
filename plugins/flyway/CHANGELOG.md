@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_flyway` are documented in this file.
+All notable changes to `sdmap_flyway` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -18,3 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   order and adds the resulting tables (`dataset`) and stored routines
   (`db_routine` with an `operation` of the concept `call`), with
   `exposes`, `reads` and `writes` links.
+
+### Changed
+
+- Renamed the Mix application `sdm_flyway` to `sdmap_flyway` and its modules from
+  `SdmFlyway` to `SdmapFlyway`.

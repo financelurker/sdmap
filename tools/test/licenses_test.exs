@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmTools.LicensesTest do
+defmodule SdmapTools.LicensesTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmTools.Licenses
+  alias SdmapTools.Licenses
 
   defp entry(dep, scm, licenses), do: %{project: "core", dep: dep, scm: scm, licenses: licenses}
 

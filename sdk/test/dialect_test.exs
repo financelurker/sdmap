@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSdk.DialectTest do
+defmodule SdmapSdk.DialectTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Diagnostic, Dialect, Element, Enrichment}
+  alias SdmapSdk.{Diagnostic, Dialect, Element, Enrichment}
 
-  alias SdmSdk.Dialect.{
+  alias SdmapSdk.Dialect.{
     Address,
     Binding,
     Context,
@@ -24,7 +24,7 @@ defmodule SdmSdk.DialectTest do
   # `{ref, attributes}`, where `ref` is the node's index path.
   defmodule Thymeleaf do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
 
     def type, do: "thymeleaf"
     def sdk_version, do: "0.1.0"
@@ -87,7 +87,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule Htmx do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "htmx"
     def sdk_version, do: "0.1.0"
     def language, do: "html"
@@ -109,7 +109,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule Integration do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "thymeleaf_spring"
     def sdk_version, do: "0.1.0"
     def language, do: "html"
@@ -121,7 +121,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule Clash do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "another"
     def sdk_version, do: "0.1.0"
     def language, do: "html"
@@ -132,7 +132,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule Raising do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "raising"
     def sdk_version, do: "0.1.0"
     def language, do: "html"
@@ -143,7 +143,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule Invalid do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "invalid"
     def sdk_version, do: "0.1.0"
     def language, do: "html"
@@ -154,7 +154,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule BadApplies do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "bad_applies"
     def sdk_version, do: "0.1.0"
     def language, do: "html"
@@ -166,7 +166,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule Vue do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "vue"
     def sdk_version, do: "0.1.0"
     def language, do: "js"
@@ -177,7 +177,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule Expanding do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "expanding"
     def sdk_version, do: "0.1.0"
     def language, do: "html"
@@ -193,7 +193,7 @@ defmodule SdmSdk.DialectTest do
 
   defmodule BadExpand do
     @moduledoc false
-    @behaviour SdmSdk.Dialect
+    @behaviour SdmapSdk.Dialect
     def type, do: "bad_expand"
     def sdk_version, do: "0.1.0"
     def language, do: "html"

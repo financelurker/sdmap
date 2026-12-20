@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.QueryTest do
+defmodule SdmapCore.QueryTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmCore.Query
-  alias SdmCore.Query.Index
-  alias SdmSdk.{Element, Link}
+  alias SdmapCore.Query
+  alias SdmapCore.Query.Index
+  alias SdmapSdk.{Element, Link}
 
   defp el(type, key, opts \\ []), do: Element.new(type, "app", key, opts)
 
@@ -106,10 +106,10 @@ defmodule SdmCore.QueryTest do
   defp contract(type, concept, technology, address, opts \\ []) do
     {source, opts} = Keyword.pop(opts, :source, "app")
 
-    Element.new(type, source, SdmSpec.Contract.key(technology, "ns", address),
+    Element.new(type, source, SdmapSpec.Contract.key(technology, "ns", address),
       name: address,
       attributes: %{
-        "contract" => SdmSpec.Contract.attribute(concept, technology, "ns", address)
+        "contract" => SdmapSpec.Contract.attribute(concept, technology, "ns", address)
       }
     )
     |> Map.merge(Map.new(opts))
@@ -168,10 +168,10 @@ defmodule SdmCore.QueryTest do
   # A file contract (namespace unknown) with the file name patterns of its
   # folder.
   defp file_contract(type, concept, folder, patterns, source) do
-    Element.new(type, source, SdmSpec.Contract.key("file", nil, folder),
+    Element.new(type, source, SdmapSpec.Contract.key("file", nil, folder),
       name: folder,
       attributes: %{
-        "contract" => SdmSpec.Contract.attribute(concept, "file", nil, folder),
+        "contract" => SdmapSpec.Contract.attribute(concept, "file", nil, folder),
         "file" => %{"path" => folder, "patterns" => patterns}
       }
     )
@@ -202,7 +202,7 @@ defmodule SdmCore.QueryTest do
         Link.new("writes", import.id, table.id),
         Link.new("requests", import.id, requested.id),
         Link.new("exposes", archive.id, served.id)
-      ] ++ SdmCore.Matches.links(elements)
+      ] ++ SdmapCore.Matches.links(elements)
 
     {elements, links}
   end
@@ -231,10 +231,10 @@ defmodule SdmCore.QueryTest do
 
   test "a constant path segment that does not fit a typed path variable meets nothing" do
     op = fn address, source, http ->
-      Element.new("operation", source, SdmSpec.Contract.key("http", nil, address),
+      Element.new("operation", source, SdmapSpec.Contract.key("http", nil, address),
         name: address,
         attributes: %{
-          "contract" => SdmSpec.Contract.attribute("call", "http", nil, address),
+          "contract" => SdmapSpec.Contract.attribute("call", "http", nil, address),
           "http" => http
         }
       )
@@ -246,15 +246,15 @@ defmodule SdmCore.QueryTest do
     elements = [typed, op.("GET /owners/new", "client", %{}), op.("GET /owners/7", "client", %{})]
     key = Map.new(elements, &{&1.id, &1.key})
 
-    assert for(l <- SdmCore.Matches.links(elements), do: Enum.sort([key[l.from], key[l.to]])) ==
+    assert for(l <- SdmapCore.Matches.links(elements), do: Enum.sort([key[l.from], key[l.to]])) ==
              [["http - GET /owners/7", "http - GET /owners/{}"]]
   end
 
   test "a gRPC method of unknown namespace meets those of the same address in any namespace" do
     op = fn tech, ns, address, source ->
-      Element.new("operation", source, SdmSpec.Contract.key(tech, ns, address),
+      Element.new("operation", source, SdmapSpec.Contract.key(tech, ns, address),
         name: address,
-        attributes: %{"contract" => SdmSpec.Contract.attribute("call", tech, ns, address)}
+        attributes: %{"contract" => SdmapSpec.Contract.attribute("call", tech, ns, address)}
       )
     end
 
@@ -268,7 +268,7 @@ defmodule SdmCore.QueryTest do
     ]
 
     key = Map.new(elements, &{&1.id, &1.key})
-    links = SdmCore.Matches.links(elements)
+    links = SdmapCore.Matches.links(elements)
 
     # Only gRPC, only the same address, and from the smaller id.
     assert Enum.sort(for l <- links, do: {key[l.from], key[l.to], l.attributes}) ==
@@ -293,7 +293,7 @@ defmodule SdmCore.QueryTest do
                )
              ])
 
-    assert SdmCore.Matches.links(Enum.reverse(elements)) == links
+    assert SdmapCore.Matches.links(Enum.reverse(elements)) == links
   end
 
   defp ordered(elements, a, b, attributes) do
@@ -339,10 +339,10 @@ defmodule SdmCore.QueryTest do
 
   property "matches do not depend on the order of the elements" do
     {elements, _} = file_services()
-    expected = SdmCore.Matches.links(elements)
+    expected = SdmapCore.Matches.links(elements)
 
     check all(e <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1)) do
-      assert SdmCore.Matches.links(e) == expected
+      assert SdmapCore.Matches.links(e) == expected
     end
   end
 

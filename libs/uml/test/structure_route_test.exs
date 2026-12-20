@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.Structure.RouteTest do
+defmodule SdmapUml.Structure.RouteTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmUml.Structure.Route
+  alias SdmapUml.Structure.Route
 
   # Boxes in a grid of cells, some cells empty, each box smaller than its
   # cell, so that no two overlap.
