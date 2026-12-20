@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJs.declared_functions/2`: the names of the functions that a script
+  declares at its top level, read from its tokens only, so that whole
+  programs can be read without parsing them.
 - `SdmJs.parse_expression/2` and `SdmJs.parse_statements/2`: a parser for
   JavaScript expressions and the simple statement lists of event
   handlers, with byte offsets for every node and diagnostics with line

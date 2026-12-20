@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmSdk.Ui.script_address/2`: the address `script <name> in <file>` of
+  an interaction whose function a script of the page itself declares;
+  `SdmSdk.Ui.script_address?/1` accepts it.
 - Optional dialect callback `expand/2` and `SdmSdk.Dialect.expand/3`: a
   dialect may rebuild a document's tree as its template engine does
   before the dialects analyze it, such as by putting a fragment in place

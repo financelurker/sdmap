@@ -29,8 +29,15 @@ An interaction that sends no request and is handled by a script in the
 browser has the address `script` and the name of the function that the
 script calls, as written: a dotted path of names, such as
 `script confirmDelete` for `onclick="confirmDelete(this.dataset.id)"`,
-or `script owners.remove`. Calls of the same function are the same
-interaction, from whatever element and event. What the function does is
+or `script owners.remove`. A function that a script of the page itself
+declares has the key of the file that declares it in its address, after
+`in`, such as `script confirmDelete in templates/owners/ownerDetails.html`:
+two pages that declare functions of the same name offer two
+interactions, while a function of a shared fragment, such as a layout,
+is one interaction of that fragment's file. A function that no script of
+the page declares, such as one of a shared script file, has the address
+without a file. Calls of the same function are the same interaction,
+from whatever element and event. What the function does is
 not part of the address; an analyzer that does not read its body says so
 in its documentation. Such an interaction `requests` nothing. Script code
 that an analyzer cannot read is reported as a `script_not_analyzed`

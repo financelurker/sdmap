@@ -77,6 +77,76 @@ defmodule SdmJs do
   def parse_statements(text, opts \\ []) when is_binary(text) and is_list(opts),
     do: run(text, opts, &Parser.statements/2)
 
+  @doc ~S"""
+  The names of the functions that a script declares at its top level, in
+  order: `function name(…)`, `async function name(…)`, and `var`, `let`
+  or `const name =` a function or an arrow function. It only splits the
+  script into tokens, so it reads whole programs; functions declared
+  inside blocks or other functions do not count.
+
+      iex> SdmJs.declared_functions("function a() { function b() {} }\nconst c = (x) => x; let d = 1")
+      {:ok, ["a", "c"]}
+  """
+  @spec declared_functions(binary(), [option()]) ::
+          {:ok, [String.t()]} | {:error, Diagnostic.t()}
+  def declared_functions(text, opts \\ []) when is_binary(text) and is_list(opts),
+    do: run(text, opts, fn tokens, _depth -> declared(tokens, 0, true, []) end)
+
+  # Walks the tokens with the depth of brackets and whether a statement
+  # starts here (at the start, after `;`, after a block, on a new line).
+  defp declared([{:eof, _, _, _, _} | _], _depth, _start, acc),
+    do: acc |> Enum.reverse() |> Enum.uniq()
+
+  defp declared([{_, _, _, _, true} | _] = tokens, 0, false, acc),
+    do: declared(tokens, 0, true, acc)
+
+  defp declared([{:identifier, "async", _, _, _} | rest], 0, true, acc),
+    do: declared(rest, 0, true, acc)
+
+  defp declared(
+         [{:keyword, "function", _, _, _}, {:identifier, name, _, _, _} | rest],
+         0,
+         true,
+         acc
+       ),
+       do: declared(rest, 0, false, [name | acc])
+
+  defp declared(
+         [{kind, k, _, _, _}, {:identifier, name, _, _, _}, {:punct, "=", _, _, _} | rest],
+         0,
+         true,
+         acc
+       )
+       when (kind == :keyword and k in ["var", "const"]) or (kind == :identifier and k == "let") do
+    declared(rest, 0, false, if(function_value?(rest), do: [name | acc], else: acc))
+  end
+
+  defp declared([{:punct, p, _, _, _} | rest], depth, _start, acc) when p in ["{", "(", "["],
+    do: declared(rest, depth + 1, false, acc)
+
+  defp declared([{:punct, p, _, _, _} | rest], depth, _start, acc) when p in ["}", ")", "]"] do
+    depth = max(depth - 1, 0)
+    declared(rest, depth, depth == 0 and p == "}", acc)
+  end
+
+  defp declared([{:punct, ";", _, _, _} | rest], depth, _start, acc),
+    do: declared(rest, depth, depth == 0, acc)
+
+  defp declared([_ | rest], depth, _start, acc), do: declared(rest, depth, false, acc)
+
+  defp function_value?([{:keyword, "function", _, _, _} | _]), do: true
+  defp function_value?([{:identifier, "async", _, _, _} | _]), do: true
+  defp function_value?([{:identifier, _, _, _, _}, {:punct, "=>", _, _, _} | _]), do: true
+  defp function_value?([{:punct, "(", _, _, _} | rest]), do: arrow?(rest, 1)
+  defp function_value?(_tokens), do: false
+
+  # Whether the parentheses that open before `tokens` close before `=>`.
+  defp arrow?([{:punct, "(", _, _, _} | rest], depth), do: arrow?(rest, depth + 1)
+  defp arrow?([{:punct, ")", _, _, _} | rest], 1), do: match?([{:punct, "=>", _, _, _} | _], rest)
+  defp arrow?([{:punct, ")", _, _, _} | rest], depth), do: arrow?(rest, depth - 1)
+  defp arrow?([{:eof, _, _, _, _} | _], _depth), do: false
+  defp arrow?([_ | rest], depth), do: arrow?(rest, depth)
+
   defp run(text, opts, parse) do
     opts = Keyword.merge(@defaults, opts)
 

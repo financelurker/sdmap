@@ -21,3 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   element's own link or submit; a navigation to a constant path becomes
   a `GET` request the element offers. Scripts and handlers it cannot read
   are `script_not_analyzed` diagnostics.
+- A function that a script of the page itself declares is offered as
+  `script <name> in <file>`, with the file that declares it, so that
+  functions of the same name on different pages are not one interaction.
