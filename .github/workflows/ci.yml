@@ -214,3 +214,21 @@ jobs:
         with:
           name: petclinic-uml-screenshots
           path: ${{ runner.temp }}/petclinic-screenshots
+
+  # One check for the ruleset of `main` to require, so that adding or
+  # renaming a job or matrix entry needs no change to the ruleset. It fails
+  # when any job above failed or was cancelled or skipped.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [project, repository, fixtures, browser, petclinic]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the results of all jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then exit 1; fi
+          done
