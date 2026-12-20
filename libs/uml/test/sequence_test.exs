@@ -33,10 +33,10 @@ defmodule SdmUml.SequenceTest do
 
     actual = Enum.join([header | sections], "\n")
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "depth 1 shows the entry method's own calls only, lambda bodies inlined" do

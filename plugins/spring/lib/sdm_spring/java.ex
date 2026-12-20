@@ -6,7 +6,7 @@ defmodule SdmSpring.Java do
   An index over the Java elements of one artifact, as the `jar` analyzer
   found them, with helpers to read their annotations.
 
-  Classes that the `sdm_map` analyzer bundled from the maps of the
+  Classes that the `sdmap` analyzer bundled from the maps of the
   artifact's modules serve as super types, annotation classes and injected
   types, so that a controller can inherit mappings from an interface in a
   module; endpoints and beans still come from the artifact's own classes.
@@ -87,7 +87,7 @@ defmodule SdmSpring.Java do
 
   @doc """
   Indexes the elements below `artifact`, from the elements of the map: its
-  own, and those that the `sdm_map` analyzer bundled below its libraries
+  own, and those that the `sdmap` analyzer bundled below its libraries
   from the maps of its modules.
   """
   @spec index(Element.t(), [Element.t()]) :: t()

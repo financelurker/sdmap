@@ -168,7 +168,7 @@ defmodule SdmSpring.TestHelper do
   @doc """
   The Spring AOP app: two `@Aspect` beans with named, combined and
   unsupported pointcuts over services, a repository and a controller, an
-  advisor bean and an XML `<aop:config>` that SDM does not read yet.
+  advisor bean and an XML `<aop:config>` that SDMap does not read yet.
   """
   def aop_app(elements \\ aop_app_elements()),
     do: %{input(File.read!(@aop_app), elements) | links: golden_links(@aop_golden)}

@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The analyzer reports its progress over the sources through `progress`
   in its input, and over the analyses of each source's artifact, one step
-  each, through `nested`, for the progress bars of `sdm run`; its result
+  each, through `nested`, for the progress bars of `sdmap run`; its result
   does not depend on it.
 
 - Served `http` operations record their path variables with the types
@@ -468,7 +468,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `requests` and `publishes` links found at calls in the bytecode
   (`RestTemplate`, `RestClient`, `WebClient`, `KafkaTemplate`) carry the
   source `lines` of those calls, from the method's control flow, so that
-  `sdm query chain` can tell under which conditions they happen.
+  `sdmap query chain` can tell under which conditions they happen.
 
 - Requirements on the environment (`SdmSpring.Environment`): keys read
   without value or default (`@Value`, `@PropertySource`, validated
@@ -568,7 +568,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bundled Spring library or an annotation from `org.springframework`), so
   it starts without being listed in the configuration.
 - Super types, annotation classes and injected types are also looked up
-  among classes that the `sdm_map` analyzer bundled from the maps of the
+  among classes that the `sdmap` analyzer bundled from the maps of the
   artifact's modules, so a controller inherits mappings from an interface
   in a module.
 - WARs without Spring Boot: endpoints get the servlet path that `web.xml`

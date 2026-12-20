@@ -119,7 +119,7 @@ A listener class that is not in the artifact and not known is reported
 (`listener_not_found`). Default listeners of `orm.xml` are not read.
 
 ```sh
-sdm query aspects class:org.sdm.cb.Order
+sdmap query aspects class:org.sdm.cb.Order
 ```
 
 ## License

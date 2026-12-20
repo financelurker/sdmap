@@ -43,7 +43,7 @@ defmodule SdmSdk.SetupTest do
 
     assert Enum.sort(Map.keys(by_key)) == ["setup", "setup grpc", "x channel a"]
     assert by_key["setup"].parent == e.artifact.id
-    assert by_key["setup"].attributes == %{"framework" => "sdm"}
+    assert by_key["setup"].attributes == %{"framework" => "sdmap"}
     assert by_key["setup grpc"].parent == by_key["setup"].id
     assert by_key["setup grpc"].name == "gRPC"
     assert by_key["x channel a"].parent == by_key["setup grpc"].id

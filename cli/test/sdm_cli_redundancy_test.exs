@@ -54,18 +54,18 @@ defmodule SdmCliRedundancyTest do
         }
       end
 
-    config = Path.join(dir, "sdm.json")
+    config = Path.join(dir, "sdmap.json")
 
     File.write!(
       config,
       JSON.encode!(%{
         "config_version" => "0.1.0",
         "name" => name,
-        "snapshot" => "sdm/snapshot",
+        "snapshot" => "sdmap/snapshot",
         "sources" => sources,
         "outputs" => [
-          %{"type" => "json", "path" => "sdm/json"},
-          %{"type" => "webmap", "path" => "sdm/map"}
+          %{"type" => "json", "path" => "sdmap/json"},
+          %{"type" => "webmap", "path" => "sdmap/map"}
         ]
       })
     )
@@ -84,8 +84,8 @@ defmodule SdmCliRedundancyTest do
   # The data of the web map's script files in `uml/<folder>/`, as
   # `{function, arguments}`.
   defp scripts(dir, glob) do
-    for file <- Path.wildcard(Path.join(dir, "sdm/map/uml/" <> glob)),
-        [_, function, args] <- [Regex.run(~r/\ASDM_UML\.(\w+)\((.*)\);\n\z/s, File.read!(file))],
+    for file <- Path.wildcard(Path.join(dir, "sdmap/map/uml/" <> glob)),
+        [_, function, args] <- [Regex.run(~r/\ASDMAP_UML\.(\w+)\((.*)\);\n\z/s, File.read!(file))],
         do: {function, JSON.decode!("[" <> args <> "]")}
   end
 
@@ -109,7 +109,7 @@ defmodule SdmCliRedundancyTest do
   end
 
   defp generated_keys(dir) do
-    map = dir |> Path.join("sdm/json/map.json") |> File.read!() |> JSON.decode!()
+    map = dir |> Path.join("sdmap/json/map.json") |> File.read!() |> JSON.decode!()
 
     for e <- map["elements"],
         get_in(e, ["attributes", "grpc", "generated"]) == true,

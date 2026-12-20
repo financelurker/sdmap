@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed from SDM to SDMap: the connector and analyzer have the type
+  `sdmap`; sources of type `sdm_map` are no longer recognized.
+
 ### Removed
 
 - Bundled elements no longer carry a visibility level, and the source's
@@ -19,11 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Connector `sdm_map`: delivers the map of another project, named by a path
+- Connector `sdmap`: delivers the map of another project, named by a path
   to its `map.json` or to the directory that holds it, with the option
   `include` (`reference` or `bundle`).
-- Analyzer `sdm_map`: matches such a map to a `library` element by purl and
+- Analyzer `sdmap`: matches such a map to a `library` element by purl and
   SHA-256, records the reference in the library's attribute `map`, and with
   `include` `bundle` bundles the referenced map's elements below the
   library.
-- The analyzer applies when there is a source of type `sdm_map`.
+- The analyzer applies when there is a source of type `sdmap`.

@@ -3,7 +3,7 @@
 
 defmodule SdmUi do
   @moduledoc """
-  UI plugin of the Software Documentation Map (SDM).
+  UI plugin of the Software Documentation Map (SDMap).
 
     * `SdmUi.Analyzer` (type `ui`) runs after the analyzers that offer
       interactions and builds, for every technology alike, what happens

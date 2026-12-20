@@ -513,15 +513,15 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
   end
 
   defp golden(path, actual) do
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(path, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(path, actual)
 
     assert actual == File.read!(path),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   defp dialects, do: [{Thymeleaf, %{}}, {Failing, %{}}, {Claims, %{}}]
 
-  # The map of the input and the contribution, as SDM would write it.
+  # The map of the input and the contribution, as SDMap would write it.
   defp map_document(input, c) do
     enriched =
       Enum.reduce(c.enrichments, Map.new(input.elements, &{&1.id, &1}), fn en, acc ->

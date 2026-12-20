@@ -35,7 +35,7 @@ defmodule SdmWebmap.Uml do
   full map.
 
   Each file is a script that hands its data to a function of the page
-  (`SDM_UML.map`, `SDM_UML.diagram`, `SDM_UML.search`, `SDM_UML.flows`), because pages
+  (`SDMAP_UML.map`, `SDMAP_UML.diagram`, `SDMAP_UML.search`, `SDMAP_UML.flows`), because pages
   opened from disk may load scripts but not fetch files. A box's file is
   named after a digest of the box's id, so names are stable and safe.
 
@@ -688,7 +688,7 @@ defmodule SdmWebmap.Uml do
 
   defp script(function, args) do
     [
-      "SDM_UML.",
+      "SDMAP_UML.",
       function,
       "(",
       Enum.intersperse(Enum.map(args, &CanonicalJson.encode!/1), ","),

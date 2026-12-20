@@ -3,49 +3,49 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Builds the web map and the Mermaid diagrams of spring-petclinic with the
-# sdm release and checks that the build is deterministic: a second build,
+# sdmap release and checks that the build is deterministic: a second build,
 # with another time zone, locale and scheduler count, must give
 # byte-identical files, and the queries impact and path the same answers.
 #
-#   .github/scripts/petclinic-map.sh SDM PETCLINIC_JAR WORK_DIR
+#   .github/scripts/petclinic-map.sh SDMAP PETCLINIC_JAR WORK_DIR
 set -eu
 
-SDM=$(realpath "$1")
+SDMAP=$(realpath "$1")
 JAR=$(realpath "$2")
 WORK=$3
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cp "$JAR" "$WORK/app.jar"
-cat > "$WORK/sdm.json" <<'JSON'
+cat > "$WORK/sdmap.json" <<'JSON'
 {
   "config_version": "0.1.0",
   "name": "Spring PetClinic",
-  "snapshot": "sdm/snapshot",
+  "snapshot": "sdmap/snapshot",
   "sources": [
     {"id": "petclinic", "type": "jar", "mode": "refreshed", "options": {"path": "app.jar"}}
   ],
   "analyzers": [{"type": "jar"}, {"type": "spring"}],
   "outputs": [
-    {"type": "webmap", "path": "sdm/map"},
-    {"type": "mermaid", "path": "sdm/mermaid"},
-    {"type": "json", "path": "sdm/json"}
+    {"type": "webmap", "path": "sdmap/map"},
+    {"type": "mermaid", "path": "sdmap/mermaid"},
+    {"type": "json", "path": "sdmap/json"}
   ]
 }
 JSON
 
 cd "$WORK"
-"$SDM" version
-"$SDM" acquire
-"$SDM" build
-cp -R sdm/map first-build
-cp -R sdm/mermaid first-mermaid
-cp -R sdm/json first-json
+"$SDMAP" version
+"$SDMAP" acquire
+"$SDMAP" build
+cp -R sdmap/map first-build
+cp -R sdmap/mermaid first-mermaid
+cp -R sdmap/json first-json
 
-TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDM" build
-diff -r first-build sdm/map
-diff -r first-mermaid sdm/mermaid
-diff -r first-json sdm/json
+TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDMAP" build
+diff -r first-build sdmap/map
+diff -r first-mermaid sdmap/mermaid
+diff -r first-json sdmap/json
 echo "second build is byte-identical"
 rm -rf first-build first-mermaid first-json
 
@@ -57,9 +57,9 @@ for args in 'impact|owners' 'impact|POST /owners/new' 'path|POST /owners/new|own
   # shellcheck disable=SC2086
   set -- $args
   unset IFS
-  "$SDM" query "$@" --format json > first-query.json
-  "$SDM" query "$@"
-  TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDM" query "$@" --format json > second-query.json
+  "$SDMAP" query "$@" --format json > first-query.json
+  "$SDMAP" query "$@"
+  TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDMAP" query "$@" --format json > second-query.json
   cmp first-query.json second-query.json
 done
 set +f

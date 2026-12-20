@@ -225,6 +225,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed from SDM to SDMap: the schemas are identified by
+  `https://sdmap.io/spec/schemas/0.1/…`, the default directories of the
+  configuration are `sdmap/snapshot`, `sdmap/cache` and `sdmap/map`, and
+  elements that SDMap itself adds (setup, aspects) have
+  `framework: "sdmap"`. Element ids do not change.
+
 - `web` interactions handled by a script: a function that a script of
   the page itself declares has the file that declares it in its address
   (`script <name> in <file>`), so that functions of the same name on
@@ -482,7 +488,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "read"`) or setter (`"access": "write"`) of a field of its own class,
   found by what the method does, not by its name.
 - Configuration: optional `cache`, the directory of the map cache (default
-  `sdm/cache`); it must not contain or be contained in the snapshot path or
+  `sdmap/cache`); it must not contain or be contained in the snapshot path or
   an output path.
 
 - Identity and realization: `represents` says that an element is the same
@@ -520,7 +526,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keys of `template` and `resource_file` elements for files of a web
   application outside the classpath: `/` and the file's path in the WAR.
 - The configuration's `analyzers` is optional: analyzers start on their own
-  when they apply, and the map lists every analyzer SDM knew for the build.
+  when they apply, and the map lists every analyzer SDMap knew for the build.
 - Attribute `spring_boot_version` of `artifact` elements (from the JAR's
   manifest), and the attribute `spring` that the `spring` analyzer adds to
   artifacts (`libraries`, `classes`).

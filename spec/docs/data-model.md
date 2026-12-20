@@ -37,7 +37,7 @@ it was acquired:
 
 ## Analyzers
 
-Each analyzer entry records an analyzer that SDM knew for the build (every
+Each analyzer entry records an analyzer that SDMap knew for the build (every
 analyzer of the plugins it was run with) and what became of it, so that a
 reader can tell an analyzer that found nothing from one that did not run.
 Entries are sorted by `type`.
@@ -528,8 +528,8 @@ artifact, so that a viewer can show it apart from the code that uses it:
 
 | Component | Key | Attributes |
 |---|---|---|
-| The setup of the artifact | `setup` | `framework: "sdm"`; layer `setup`; its `parent` is the artifact |
-| The setup of one technology | `setup <technology>`, such as `setup grpc` | `framework: "sdm"`, `setup`: `technology`; layer `setup`; its `parent` is the setup of the artifact |
+| The setup of the artifact | `setup` | `framework: "sdmap"`; layer `setup`; its `parent` is the artifact |
+| The setup of one technology | `setup <technology>`, such as `setup grpc` | `framework: "sdmap"`, `setup`: `technology`; layer `setup`; its `parent` is the setup of the artifact |
 | A thing that the setup builds | defined by the analyzer that finds it | `framework` (the analyzer's type), `setup`: `kind` (such as `server`, `channel`, `stub`, `interceptor`; the technology defines the kinds) and what configures it, as the technology defines; layer `setup`; its `parent` is the setup of its technology. It `represents` the methods that build it, or, for a class that only builds it (such as an interceptor), that class |
 
 Any analyzer that finds such a thing creates the setup components it needs
@@ -560,7 +560,7 @@ provides, with no code in the map (such as Spring's transactions behind
 
 | Component | Key | Attributes |
 |---|---|---|
-| The aspects of the artifact | `aspects` | `framework: "sdm"`; layer `aspects`; its `parent` is the artifact |
+| The aspects of the artifact | `aspects` | `framework: "sdmap"`; layer `aspects`; its `parent` is the artifact |
 | An interceptor that a framework provides | `aspect <framework> <concern>`, such as `aspect spring transaction` | `framework` (the analyzer's type), `aspect`; layer `aspects`; its `parent` is the aspects of the artifact; it represents nothing |
 
 As for the setup, their keys are fixed, so every analyzer arrives at the
@@ -862,7 +862,7 @@ An estimate must not lead to an element that is not in the map.
 ## Interaction concepts and contracts
 
 Programs interact with each other, and with the world around them, in a
-few ways that do not depend on the technology used. SDM names them
+few ways that do not depend on the technology used. SDMap names them
 **concepts**. A **technology** (such as HTTP or Kafka) implements one or
 more concepts, and a **framework** (such as Spring MVC or OpenFeign) makes
 a technology easy to use in code; frameworks are found by analyzers and
@@ -1085,7 +1085,7 @@ A chain of interactions is followed like this:
 
 Some code runs at many places without being called there: an interceptor,
 a filter, an aspect, or what a framework does for an annotation such as
-`@Transactional`. SDM calls it **cross-cutting behaviour** and records
+`@Transactional`. SDMap calls it **cross-cutting behaviour** and records
 each place where it runs as an `intercepts` link. It is neither identity
 (`represents`) nor realization: it is inserted into a flow that the code
 of that place does not show.
@@ -1204,7 +1204,7 @@ terminal (TUI) and command-line (CLI) interfaces.
 
 Out of scope are permissions and roles (the human is a general actor),
 appearance (layout, position, size, colours, CSS, themes), language
-variants and accessibility. SDM does not know appearance statically and
+variants and accessibility. SDMap does not know appearance statically and
 does not pretend to: structure is recorded abstractly, never as a
 wireframe.
 
@@ -1374,7 +1374,7 @@ The analyzer of a language has the language's name as its type, such as
 `js`. It reports what it cannot analyze of the code marked in its
 language, with `script_not_analyzed` or `style_not_analyzed` and its own
 type as `analyzer`. The analyzer that marks the code reports these only
-if the build has no analyzer of that language (one that SDM knows and the
+if the build has no analyzer of that language (one that SDMap knows and the
 configuration does not exclude), so that a diagnostic never stays behind
 for code that was analyzed, and code that no analyzer reads never goes
 unreported.

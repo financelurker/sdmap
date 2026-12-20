@@ -4,7 +4,7 @@
 defmodule SdmCli.Diagram.Abstract do
   @moduledoc """
   The sequence diagram of a view with abstractions: the chain of
-  `sdm query chain` in that view (`SdmCore.Query.Abstract`) drawn as a
+  `sdmap query chain` in that view (`SdmCore.Query.Abstract`) drawn as a
   Mermaid `sequenceDiagram`.
 
   Lifelines are what the view shows, in the order they first take part: the beans whose methods offer and use

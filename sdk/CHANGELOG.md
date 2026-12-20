@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `progress` in `SdmSdk.Analyzer.Input`: an analyzer may call it with the
-  items done, their total and their unit, so that SDM can show a progress
+  items done, their total and their unit, so that SDMap can show a progress
   bar. Its result must not depend on the call. By default it does nothing
   (`SdmSdk.Analyzer.no_progress/3`), so existing analyzers keep working.
 - `nested` in `SdmSdk.Analyzer.Input`: for work inside one item of
@@ -93,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files only through it.
 
 - An `SdmSdk.Enrichment` may add entries to the attribute `diagnostics`
-  of a screen or area that has it already; SDM joins them without repeats
+  of a screen or area that has it already; SDMap joins them without repeats
   and sorted. `SdmSdk.Ui.contribute/4` turns the diagnostics an existing
   element does not have yet into such an enrichment instead of a
   conflict.
@@ -142,6 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed from SDM to SDMap: the setup and aspects elements have
+  `framework: "sdmap"` (`SdmSdk.Setup`, `SdmSdk.Aspect`).
+
 - `SdmSdk.Ui.siblings/1` names repeated siblings as the specification
   now says: the first keeps its local name, each later one gets its
   number among the siblings of that name, from 2 (`button save (2)`),
@@ -159,7 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - `SdmSdk.Element` has no `visibility` and `SdmSdk.Output.Input` no
-  `visibility_levels`: SDM has no visibility levels any more, and an
+  `visibility_levels`: SDMap has no visibility levels any more, and an
   output gets every element.
 
 ### Added
@@ -206,7 +209,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SdmSdk.Analyzer.Contribution` (empty by default, so existing analyzers
   are unaffected).
 - Analyzers may set the `visibility` of an element they create, for example
-  one taken over from a referenced map; SDM keeps the more restrictive of it
+  one taken over from a referenced map; SDMap keeps the more restrictive of it
   and the source's level.
 - `SdmSdk.Output.Input` carries the map's `analyzers` with their version and
   status (empty by default, so existing outputs are unaffected).

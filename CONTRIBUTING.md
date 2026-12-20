@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 Thank you for your interest in Software Documentation Map.
 
-**External contributions are not accepted yet.** SDM is dual licensed, so
+**External contributions are not accepted yet.** SDMap is dual licensed, so
 every contribution needs a signed Contributor License Agreement (CLA) that
 allows commercial relicensing. The CLA process is not set up yet. Until it is,
 please open an issue instead of a pull request.

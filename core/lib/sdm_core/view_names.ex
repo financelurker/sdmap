@@ -5,12 +5,12 @@ defmodule SdmCore.ViewNames do
   @moduledoc """
   The names of the map's views (`SdmCore.Build.views/3`), kept in the cache
   as `views.txt` for the shell completion of `--view`, which reads them in
-  a few milliseconds instead of starting SDM.
+  a few milliseconds instead of starting SDMap.
 
   The file has one name per line, in the order of the views, the default
-  view first. `sdm build` and `sdm run` write it; a file that already has
+  view first. `sdmap build` and `sdmap run` write it; a file that already has
   the same names is left alone. It is only a hint: if it cannot be
-  written, the build goes on, and `sdm query views` gives the same names
+  written, the build goes on, and `sdmap query views` gives the same names
   from the map itself.
   """
 

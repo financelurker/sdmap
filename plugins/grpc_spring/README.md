@@ -85,7 +85,7 @@ grpc-spring services and clients, built on the generated code of
 ```
 
 After a change to the analyzer, update the golden file with
-`SDM_UPDATE_GOLDEN=1 mix test` and review its diff.
+`SDMAP_UPDATE_GOLDEN=1 mix test` and review its diff.
 
 ## License
 

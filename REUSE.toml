@@ -3,7 +3,7 @@
 #
 # Licenses of files that cannot carry an SPDX header, and of vendored
 # third-party files. See https://reuse.software/spec-3.3/ and
-# tools/lib/sdm_tools/reuse.ex for the subset of the format SDM accepts.
+# tools/lib/sdm_tools/reuse.ex for the subset of the format SDMap accepts.
 
 version = 1
 

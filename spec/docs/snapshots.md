@@ -5,12 +5,12 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Snapshots
 
-SDM works in two steps:
+SDMap works in two steps:
 
 1. **Acquire**: connectors read the sources and write a **snapshot**, a
    self-contained directory holding everything the build needs.
-2. **Build**: SDM turns the snapshot and the configuration into the map and
-   its outputs, offline. The same snapshot, configuration and SDM version
+2. **Build**: SDMap turns the snapshot and the configuration into the map and
+   its outputs, offline. The same snapshot, configuration and SDMap version
    always give byte-identical results.
 
 ## Layout

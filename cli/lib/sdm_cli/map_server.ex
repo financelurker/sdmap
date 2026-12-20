@@ -3,9 +3,9 @@
 
 defmodule SdmCli.MapServer do
   @moduledoc """
-  `sdm map-server start|stop|restart|status`: a background process that
+  `sdmap map-server start|stop|restart|status`: a background process that
   keeps the map of a project in memory (`SdmCore.MapServer`) and answers
-  `sdm query` and `sdm diagram` from it in milliseconds.
+  `sdmap query` and `sdmap diagram` from it in milliseconds.
 
   **Files** in the cache directory of the configuration:
 
@@ -28,7 +28,7 @@ defmodule SdmCli.MapServer do
   anything else gets exit code #{125}, and the client runs the command
   itself. Standard output follows the stderr lines until the connection
   closes, so a client in Bash can read the lines with `read` and the rest
-  with `cat` (see `cli/shell/sdm.sh`).
+  with `cat` (see `cli/shell/sdmap.sh`).
 
   Answers are the same bytes as without the server; an answer from a stale
   map (see `SdmCore.MapServer`) says so on standard error.
@@ -52,23 +52,23 @@ defmodule SdmCli.MapServer do
   @spec unsupported() :: pos_integer()
   def unsupported, do: @unsupported
 
-  @doc "The subcommands of `sdm map-server`."
+  @doc "The subcommands of `sdmap map-server`."
   @spec commands() :: [String.t()]
   def commands, do: ~w(start stop restart status serve)
 
-  @doc "The options of `sdm map-server`."
+  @doc "The options of `sdmap map-server`."
   @spec options() :: keyword()
   def options, do: [config: :string, idle_timeout: :integer, max_memory: :integer]
 
   ## Commands
 
   @doc """
-  Runs `sdm map-server SUBCOMMAND` and returns the exit code: `0` done,
+  Runs `sdmap map-server SUBCOMMAND` and returns the exit code: `0` done,
   `2` failed, `3` (`status`) not running.
   """
   @spec run(String.t(), keyword(), [module()]) :: non_neg_integer()
   def run(command, opts, plugins) do
-    config_path = Path.expand(Keyword.get(opts, :config, "sdm.json"))
+    config_path = Path.expand(Keyword.get(opts, :config, "sdmap.json"))
 
     case load_config(config_path) do
       {:ok, config} -> command(command, config, config_path, opts, plugins)
@@ -143,7 +143,7 @@ defmodule SdmCli.MapServer do
   # Starts `serve` in the background, then waits until the map is loaded.
   defp start(config, config_path, opts) do
     case executable() do
-      {:ok, sdm} ->
+      {:ok, sdmap} ->
         File.mkdir_p!(config.cache_dir)
         log = Path.join(config.cache_dir, @log_file)
         args = ["map-server", "serve", "--config", config_path] ++ serve_options(opts)
@@ -151,26 +151,26 @@ defmodule SdmCli.MapServer do
         {_, 0} =
           System.cmd("sh", [
             "-c",
-            ~s(sdm="$1"; log="$2"; shift 2; nohup "$sdm" "$@" >>"$log" 2>&1 </dev/null &),
+            ~s(sdmap="$1"; log="$2"; shift 2; nohup "$sdmap" "$@" >>"$log" 2>&1 </dev/null &),
             "sh",
-            sdm,
+            sdmap,
             log | args
           ])
 
         await_ready(config, config_path, log)
 
       :error ->
-        error("sdm map-server start needs the sdm release; use sdm map-server serve")
+        error("sdmap map-server start needs the sdmap release; use sdmap map-server serve")
     end
   end
 
-  # bin/sdm of the release this runs in. The release's start script sets
+  # bin/sdmap of the release this runs in. The release's start script sets
   # RELEASE_ROOT; without it (for example under mix), there is none.
   defp executable do
     with root when is_binary(root) <- System.get_env("RELEASE_ROOT"),
-         sdm = Path.join([root, "bin", "sdm"]),
-         true <- File.regular?(sdm) do
-      {:ok, sdm}
+         sdmap = Path.join([root, "bin", "sdmap"]),
+         true <- File.regular?(sdmap) do
+      {:ok, sdmap}
     else
       _ -> :error
     end
@@ -570,7 +570,7 @@ defmodule SdmCli.MapServer do
 
   @doc """
   Stops the map server of the configuration at `config_path`, if one runs,
-  without printing anything; for `sdm clean`.
+  without printing anything; for `sdmap clean`.
   """
   @spec stop_quietly(Path.t()) :: :ok
   def stop_quietly(config_path) do

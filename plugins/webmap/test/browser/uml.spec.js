@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 financelurker
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Opens each map in SDM_BROWSER_MAPS and checks that the UML view draws it
+// Opens each map in SDMAP_BROWSER_MAPS and checks that the UML view draws it
 // cleanly at every zoom level: no script errors, text inside its boxes,
 // boxes apart from each other, inner diagrams inside their parents. Some
 // maps get extra checks by name:
@@ -13,17 +13,17 @@
 //   * pipelines: Java streams, Reactor Mono and Flux, and callbacks
 //   * aspects: frames of cross-cutting behaviour in activities and sequences
 //
-// Screenshots of every step go to SDM_BROWSER_SCREENSHOTS.
+// Screenshots of every step go to SDMAP_BROWSER_SCREENSHOTS.
 
 const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { renderProblems } = require("./checks.js");
 
-const mapsDir = process.env.SDM_BROWSER_MAPS;
-const shotsDir = process.env.SDM_BROWSER_SCREENSHOTS || path.join(__dirname, "test-results", "screenshots");
+const mapsDir = process.env.SDMAP_BROWSER_MAPS;
+const shotsDir = process.env.SDMAP_BROWSER_SCREENSHOTS || path.join(__dirname, "test-results", "screenshots");
 
-if (!mapsDir) throw new Error("set SDM_BROWSER_MAPS to the directory of the built maps");
+if (!mapsDir) throw new Error("set SDMAP_BROWSER_MAPS to the directory of the built maps");
 
 const maps = fs
   .readdirSync(mapsDir)
@@ -45,7 +45,7 @@ async function open(page, name) {
   page.on("pageerror", (e) => errors.push("page error: " + e.message));
   page.on("dialog", (d) => { errors.push("dialog: " + d.message()); d.dismiss(); });
   await page.goto("file://" + path.join(path.resolve(mapsDir), name, "index.html"));
-  await page.waitForFunction(() => window.SDM_UML && SDM_UML.stats().frame > 0);
+  await page.waitForFunction(() => window.SDMAP_UML && SDMAP_UML.stats().frame > 0);
   await settle(page);
   return errors;
 }
@@ -56,7 +56,7 @@ async function open(page, name) {
 // the picture before the last redraw.
 async function settle(page) {
   await page.waitForFunction(() => {
-    const s = SDM_UML.stats();
+    const s = SDMAP_UML.stats();
     return !s.flying && s.loading === 0 && !s.activities && !s.redraw;
   }, null, { timeout: 60000 });
 }
@@ -73,16 +73,16 @@ async function expectClean(page, where) {
 }
 
 async function loadSearch(page) {
-  await page.evaluate(() => SDM_UML.loadSearch());
-  await page.waitForFunction(() => SDM_UML.searchIndex() !== null);
-  return page.evaluate(() => SDM_UML.searchIndex().entries.length);
+  await page.evaluate(() => SDMAP_UML.loadSearch());
+  await page.waitForFunction(() => SDMAP_UML.searchIndex() !== null);
+  return page.evaluate(() => SDMAP_UML.searchIndex().entries.length);
 }
 
 // Flies to element n (its number in the search index), as a search hit does.
 async function flyTo(page, n) {
   const found = await page.evaluate((n) => new Promise((done) => {
-    const place = SDM_UML.place(n);
-    SDM_UML.flyTo(place[0], place[1], done);
+    const place = SDMAP_UML.place(n);
+    SDMAP_UML.flyTo(place[0], place[1], done);
   }), n);
   await settle(page);
   return found;
@@ -107,13 +107,13 @@ for (const name of maps) {
       expect(await page.locator("#uml g.inner g.inner").count(), "diagrams inside the areas at Fit").toBe(0);
 
       // Zoom into the middle of the world step by step.
-      const start = await page.evaluate(() => SDM_UML.stats().camera);
+      const start = await page.evaluate(() => SDMAP_UML.stats().camera);
       const size = page.viewportSize();
       const cx = start.x + size.width / 2 / start.k;
       const cy = start.y + size.height / 2 / start.k;
       for (let step = 1; step <= 6; step++) {
         const k = start.k * Math.pow(4, step);
-        await page.evaluate(([x, y, k]) => SDM_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
+        await page.evaluate(([x, y, k]) => SDMAP_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
         await settle(page);
         await expectClean(page, "zoom step " + step);
       }
@@ -231,22 +231,22 @@ async function expectSelectable(page, where) {
     await page.mouse.click(t.x, t.y);
     const what = where + ": " + t.kind + " at " + Math.round(t.x) + "," + Math.round(t.y);
     if (t.expected.any) {
-      expect(await page.evaluate(() => SDM_UML.selection()), what).not.toBe(null);
+      expect(await page.evaluate(() => SDMAP_UML.selection()), what).not.toBe(null);
     } else if ("element" in t.expected) {
       // An element elsewhere is selected once the search index is loaded.
-      await page.waitForFunction((e) => { const s = SDM_UML.selection(); return s && s.element === e; }, t.expected.element, { timeout: 15000 }).catch(() => {});
-      const s = await page.evaluate(() => SDM_UML.selection());
+      await page.waitForFunction((e) => { const s = SDMAP_UML.selection(); return s && s.element === e; }, t.expected.element, { timeout: 15000 }).catch(() => {});
+      const s = await page.evaluate(() => SDMAP_UML.selection());
       expect(s && { element: s.element, node: s.node }, what).toEqual(t.expected);
     } else if ("member" in t.expected) {
-      const s = await page.evaluate(() => SDM_UML.selection());
+      const s = await page.evaluate(() => SDMAP_UML.selection());
       expect(s && { h: s.h, member: s.member }, what).toEqual(t.expected);
     } else {
-      const s = await page.evaluate(() => SDM_UML.selection());
+      const s = await page.evaluate(() => SDMAP_UML.selection());
       expect(s && { h: s.h }, what).toEqual(t.expected);
     }
   }
   // A click never moves the camera; the tests wait for nothing to fly.
-  expect(await page.evaluate(() => SDM_UML.stats().flying), where + ": flying after clicks").toBe(false);
+  expect(await page.evaluate(() => SDMAP_UML.stats().flying), where + ": flying after clicks").toBe(false);
   return clicked;
 }
 
@@ -261,9 +261,9 @@ for (const name of maps) {
       for (let step = 0; step < 10; step++) {
         clicked += (await expectSelectable(page, "zoom step " + step)).length;
         await page.evaluate(([fx, fy]) => {
-          const c = SDM_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+          const c = SDMAP_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
           const k = c.k * 1.8, px = r.width * fx, py = r.height * fy;
-          SDM_UML.zoomTo(c.x + px / c.k - px / k, c.y + py / c.k - py / k, k);
+          SDMAP_UML.zoomTo(c.x + px / c.k - px / k, c.y + py / c.k - py / k, k);
         }, [0.4, 0.45]);
         await settle(page);
       }
@@ -302,7 +302,7 @@ for (const name of maps) {
   test.describe(name, () => {
     test("keeps a name readable once it is, while zooming in", async ({ page }) => {
       const errors = await open(page, name);
-      const start = await page.evaluate(() => SDM_UML.stats().camera);
+      const start = await page.evaluate(() => SDMAP_UML.stats().camera);
       const size = page.viewportSize();
       const cx = start.x + size.width / 2 / start.k;
       const cy = start.y + size.height / 2 / start.k;
@@ -311,7 +311,7 @@ for (const name of maps) {
       // Small steps, so that no level of detail is skipped.
       for (let step = 0; step <= 50; step++) {
         const k = start.k * Math.pow(1.15, step);
-        await page.evaluate(([x, y, k]) => SDM_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
+        await page.evaluate(([x, y, k]) => SDMAP_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
         await settle(page);
         const now = await readableNames(page);
         for (const h of Object.keys(now)) {
@@ -327,7 +327,7 @@ for (const name of maps) {
 
     test("draws every zoom level crisp once the camera rests", async ({ page, browserName }) => {
       const errors = await open(page, name);
-      const start = await page.evaluate(() => SDM_UML.stats().camera);
+      const start = await page.evaluate(() => SDMAP_UML.stats().camera);
       const size = page.viewportSize();
       const cx = start.x + size.width / 2 / start.k;
       const cy = start.y + size.height / 2 / start.k;
@@ -336,11 +336,11 @@ for (const name of maps) {
       // used to leave half transparent pictures.
       for (let step = 0; step <= 24; step++) {
         const k = start.k * Math.pow(1.37, step);
-        await page.evaluate(([x, y, k]) => SDM_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
+        await page.evaluate(([x, y, k]) => SDMAP_UML.zoomTo(x, y, k), [cx - size.width / 2 / k, cy - size.height / 2 / k, k]);
         await settle(page);
         const found = await page.evaluate((firefox) => {
           const svg = document.getElementById("uml");
-          const c = SDM_UML.stats().camera;
+          const c = SDMAP_UML.stats().camera;
           const out = [];
           // No scaled bitmap: no CSS transform left from moving.
           if (svg.style.transform) out.push("transform " + svg.style.transform);
@@ -438,7 +438,7 @@ test.describe("sample-app", () => {
     // Where the beans lie depends on the layout, so fly to each of them.
     await loadSearch(page);
     for (const [frame, bean] of [["Services (1)", "OwnerService"], ["Persistence (1)", "OwnerRepository"]]) {
-      const at = await page.evaluate((q) => SDM_UML.searchIndex().entries.findIndex(
+      const at = await page.evaluate((q) => SDMAP_UML.searchIndex().entries.findIndex(
         (e) => e[1] === "component" && e[2] === q), "org.sdm.sample.owner." + bean);
       expect(at).toBeGreaterThanOrEqual(0);
       await flyTo(page, at);
@@ -449,10 +449,10 @@ test.describe("sample-app", () => {
     }
     await expectClean(page, "view augmented, zoomed in");
     await shot(page, "sample-app", "6-view-augmented");
-    await page.evaluate(() => SDM_UML.loadSearch());
-    await page.waitForFunction(() => SDM_UML.searchIndex() !== null);
+    await page.evaluate(() => SDMAP_UML.loadSearch());
+    await page.waitForFunction(() => SDMAP_UML.searchIndex() !== null);
     const bean = await page.evaluate(() => {
-      const entries = SDM_UML.searchIndex().entries;
+      const entries = SDMAP_UML.searchIndex().entries;
       const at = entries.findIndex((e) => e[1] === "component" && e[0] === "OwnerService");
       const classes = entries.filter((e) => e[1] === "class" && e[0] === "OwnerService").length;
       return { at, classes };
@@ -494,7 +494,7 @@ test.describe("sample-app", () => {
 
     // World coordinates of each inner port's circle or socket, by port.
     const places = async () => page.evaluate(() => {
-      const c = SDM_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const c = SDMAP_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
       const out = {};
       document.querySelectorAll("#uml g.port.inner").forEach((g, n) => {
         const r = g.querySelector(".ball, .socket").getBoundingClientRect();
@@ -562,15 +562,15 @@ test.describe("sample-app", () => {
 // The element number of the first element with this name.
 async function numberOf(page, name, type) {
   await loadSearch(page);
-  return page.evaluate(([t, ty]) => SDM_UML.searchIndex().entries.findIndex((e) => e[0] === t && (!ty || e[1] === ty)), [name, type]);
+  return page.evaluate(([t, ty]) => SDMAP_UML.searchIndex().entries.findIndex((e) => e[0] === t && (!ty || e[1] === ty)), [name, type]);
 }
 
 // Zooms in on the middle of the screen by a factor.
 async function zoomIn(page, factor) {
   await page.evaluate((f) => {
-    const c = SDM_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+    const c = SDMAP_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
     const k = c.k * f;
-    SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+    SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
   }, factor);
   await settle(page);
 }
@@ -580,11 +580,11 @@ async function zoomToNode(page, selector) {
   const r = await page.locator(selector).first().boundingBox();
   await page.evaluate((r) => {
     const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
-    const c = SDM_UML.stats().camera;
+    const c = SDMAP_UML.stats().camera;
     const x = c.x + (r.x - stage.left) / c.k, y = c.y + (r.y - stage.top) / c.k;
     const w = r.width / c.k, h = r.height / c.k;
     const k = Math.min(stage.width / w, stage.height / h) * 0.9;
-    SDM_UML.zoomTo(x + w / 2 - stage.width / 2 / k, y + h / 2 - stage.height / 2 / k, k);
+    SDMAP_UML.zoomTo(x + w / 2 - stage.width / 2 / k, y + h / 2 - stage.height / 2 / k, k);
   }, r);
   await settle(page);
 }
@@ -699,13 +699,13 @@ test.describe("sample-app activities", () => {
 
     // A click on the action selects the method it calls and marks the
     // action, without moving.
-    const before = await page.evaluate(() => SDM_UML.stats().camera);
+    const before = await page.evaluate(() => SDMAP_UML.stats().camera);
     const action = page.locator(box + " > g.activity > rect.act-node.kind-action");
     await action.click({ position: { x: 30, y: 6 } });
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("welcome(long)");
     await expect(page.locator(box + " > g.activity > rect.act-node.kind-action.selected")).toHaveCount(1);
-    expect(await page.evaluate(() => SDM_UML.stats().camera)).toEqual(before);
+    expect(await page.evaluate(() => SDMAP_UML.stats().camera)).toEqual(before);
     const link = page.url();
 
     // A double click flies to the service's behaviour, Back returns.
@@ -717,7 +717,7 @@ test.describe("sample-app activities", () => {
     expect((await texts(page, welcome + " > text.behaviour"))[0]).toMatch(/^welcome\(long\)/);
     await page.goBack();
     await settle(page);
-    const after = await page.evaluate(() => SDM_UML.stats().camera);
+    const after = await page.evaluate(() => SDMAP_UML.stats().camera);
     expect(after.k).toBeCloseTo(before.k, 6);
     expect(after.x).toBeCloseTo(before.x, 3);
     expect(after.y).toBeCloseTo(before.y, 3);
@@ -776,9 +776,9 @@ test.describe("sample-app activities", () => {
     // show(long) serves GET /owners/{id} and is a behaviour of the bean
     // OwnerController: a jump lands on the bean's box with its activity,
     // not on the class one level further down.
-    const bean = await page.evaluate((n) => SDM_UML.place(n)[0], await numberOf(page, "OwnerController", "component"));
+    const bean = await page.evaluate((n) => SDMAP_UML.place(n)[0], await numberOf(page, "OwnerController", "component"));
     const show = await numberOf(page, "show(long)");
-    expect(await page.evaluate((n) => SDM_UML.place(n), show)).toEqual([bean, show]);
+    expect(await page.evaluate((n) => SDMAP_UML.place(n), show)).toEqual([bean, show]);
     expect(await flyTo(page, show)).toBe(true);
     await expect(page.locator("#uml g.activity:has(> text.act-title:text-is(\"act show(long)\"))")).toHaveCount(1);
     await expect(page.locator("#uml-panel h2")).toHaveText("show(long)");
@@ -811,7 +811,7 @@ test.describe("sample-app activities", () => {
 
     // A link restores the single switch.
     await page.goto(link);
-    await page.waitForFunction(() => window.SDM_UML && SDM_UML.stats().frame > 0);
+    await page.waitForFunction(() => window.SDMAP_UML && SDMAP_UML.stats().frame > 0);
     await settle(page);
     expect(await page.locator("#uml-flow-mode").inputValue()).toBe("activity");
     expect(page.url()).toMatch(/switched=[0-9a-f]+:[0-9]+/);
@@ -829,7 +829,7 @@ test.describe("behaviours", () => {
     await expectClean(page, "column");
     // The bean's box, selected by the flight, by its key: it is long, and
     // its header is off screen.
-    const key = await page.evaluate(() => SDM_UML.selection().h);
+    const key = await page.evaluate(() => SDMAP_UML.selection().h);
     const clinic = "#uml g.box[data-h=\"" + key + "\"]";
     // The flight shows the whole long bean, with its name readable. Its
     // behaviours open with its ports, at the bean level: farther out they
@@ -849,14 +849,14 @@ test.describe("behaviours", () => {
     const at = {};
     for (let i = 0; i < 40 && Object.keys(at).length < 23; i++) {
       const seen = await page.locator(clinic + " g.behaviour").evaluateAll((gs) => {
-        const c = SDM_UML.stats().camera;
+        const c = SDMAP_UML.stats().camera;
         return gs.map((g) => [Array.from(g.querySelectorAll(":scope > text.behaviour")).map((t) => t.textContent).join(" "),
           c.y + g.getBoundingClientRect().top / c.k]);
       });
       for (const [n, y] of seen) if (n) at[n] = y;
       await page.evaluate(() => {
-        const c = SDM_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
-        SDM_UML.zoomTo(c.x, c.y + r.height / 2 / c.k, c.k);
+        const c = SDMAP_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        SDMAP_UML.zoomTo(c.x, c.y + r.height / 2 / c.k, c.k);
       });
       await settle(page);
     }
@@ -907,7 +907,7 @@ test.describe("behaviours regions", () => {
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
     await shot(page, "behaviours", "regions");
     await expectClean(page, "regions");
-    const regions = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDM_UML.selection().h)) + "\"] > g.regions";
+    const regions = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDMAP_UML.selection().h)) + "\"] > g.regions";
     expect(await texts(page, regions + " > text.region-title")).toEqual(["Triggers", "Uses & effects"]);
     expect(await texts(page, regions + " text.contract-name")).toEqual(["POST /import", "audit", "owners", "visits"]);
     // Each contract by its shape and category; one deeper in the flow is
@@ -943,7 +943,7 @@ test.describe("contracts", () => {
   test("shows a bean's contracts and its behaviours at the same zoom, many triggers on one bus", async ({ page }) => {
     const errors = await open(page, "contracts");
     expect(await flyTo(page, await numberOf(page, "EventHub", "component"))).toBe(true);
-    const bean = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDM_UML.selection().h)) + "\"]";
+    const bean = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDMAP_UML.selection().h)) + "\"]";
     await page.keyboard.press("Escape");
     // From far out to close: the contracts never show without the
     // behaviours they lead to.
@@ -1170,14 +1170,14 @@ test.describe("behaviours activities", () => {
     // Only the files of the two beans count: others nearby may load too.
     const beans = ["ClinicService", "ImportController"];
     const keys = await page.evaluate((names) => {
-      const e = SDM_UML.searchIndex().entries;
-      return names.map((n) => SDM_UML.place(e.findIndex((x) => x[0] === n && x[1] === "component"))[0].slice(-1)[0]);
+      const e = SDMAP_UML.searchIndex().entries;
+      return names.map((n) => SDMAP_UML.place(e.findIndex((x) => x[0] === n && x[1] === "component"))[0].slice(-1)[0]);
     }, beans);
-    await page.waitForFunction((ks) => ks.every((k) => SDM_UML.activityFiles()[k]), keys);
+    await page.waitForFunction((ks) => ks.every((k) => SDMAP_UML.activityFiles()[k]), keys);
     const layouts = await page.evaluate((ks) => {
       const out = {};
-      const files = SDM_UML.activityFiles();
-      ks.slice().sort().forEach((f) => files[f].forEach((m) => { out[f + ":" + m] = SDM_UML.activityLayout(f, m); }));
+      const files = SDMAP_UML.activityFiles();
+      ks.slice().sort().forEach((f) => files[f].forEach((m) => { out[f + ":" + m] = SDMAP_UML.activityLayout(f, m); }));
       return out;
     }, keys);
     // importOwners(), operation01(), operation02(), the helper check() and
@@ -1200,7 +1200,7 @@ test.describe("behaviours activities", () => {
         expect(r.pts[r.pts.length - 1][1] > bottom, key + " handler below").toBe(true);
       }
     }
-    if (process.env.SDM_UPDATE_GOLDEN) {
+    if (process.env.SDMAP_UPDATE_GOLDEN) {
       fs.mkdirSync(path.dirname(golden), { recursive: true });
       fs.writeFileSync(golden, JSON.stringify(layouts, null, 1) + "\n");
     }
@@ -1297,7 +1297,7 @@ test.describe("messages", () => {
     expect(await flyTo(page, await numberOf(page, "BillingServer", "component"))).toBe(true);
     await shot(page, "messages", "regions");
     await expectClean(page, "regions of BillingServer");
-    const regions = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDM_UML.selection().h)) + "\"] > g.regions";
+    const regions = "#uml g.box[data-h=\"" + (await page.evaluate(() => SDMAP_UML.selection().h)) + "\"] > g.regions";
     expect(await texts(page, regions + " > text.region-title")).toEqual(["Triggers"]);
     expect(await texts(page, regions + " text.contract-name")).toEqual(["Invoice", "Receipt"]);
     await expect(page.locator(regions + " > g.contract.shape-message")).toHaveCount(2);
@@ -1348,7 +1348,7 @@ test.describe("messages", () => {
     // World coordinates of the start of the part's line: where the port
     // meets the part's border.
     const start = async () => page.evaluate(() => {
-      const c = SDM_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const c = SDMAP_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
       const p = document.querySelector("#uml g.inner > g.feeds > path.feed");
       const m = p.getScreenCTM(), q = p.getPointAtLength(0);
       return [c.x + (m.a * q.x + m.c * q.y + m.e - st.left) / c.k, c.y + (m.b * q.x + m.d * q.y + m.f - st.top) / c.k];
@@ -1452,11 +1452,11 @@ test.describe("messages", () => {
     // Selected in each structure on screen: the envelope on the frame and
     // the Invoice beside the bean.
     expect(await page.locator("rect.struct-box.selected").count()).toBeGreaterThan(0);
-    const before = await page.evaluate(() => SDM_UML.stats().camera);
+    const before = await page.evaluate(() => SDMAP_UML.stats().camera);
     await page.locator("text.struct-name").filter({ hasText: /^Customer$/ }).first().dblclick({ force: true });
     await settle(page);
-    expect(await page.evaluate(() => SDM_UML.stats().camera)).not.toEqual(before);
-    expect(await page.evaluate(() => SDM_UML.selection().element)).toBe(await numberOf(page, "Customer"));
+    expect(await page.evaluate(() => SDMAP_UML.stats().camera)).not.toEqual(before);
+    expect(await page.evaluate(() => SDMAP_UML.selection().element)).toBe(await numberOf(page, "Customer"));
     expect(errors).toEqual([]);
   });
 
@@ -1472,9 +1472,9 @@ test.describe("messages", () => {
     // The request comes in on the left border, the response goes out on
     // the right one, each an envelope.
     const borders = await page.evaluate(() => {
-      const files = SDM_UML.activityFiles(), out = [];
+      const files = SDMAP_UML.activityFiles(), out = [];
       Object.keys(files).sort().forEach((f) => files[f].forEach((m) => {
-        SDM_UML.activityLayout(f, m).borders.forEach((b) => { if (b.text.effect) out.push([b.text.effect[0], b.text.effect[2], b.input]); });
+        SDMAP_UML.activityLayout(f, m).borders.forEach((b) => { if (b.text.effect) out.push([b.text.effect[0], b.text.effect[2], b.input]); });
       }));
       return out;
     });
@@ -1517,15 +1517,15 @@ test.describe("messages", () => {
     await expectClean(page, "structure of Invoice");
     // The Receipt refers to itself: named once, with ↻, not opened again.
     const receipt = await page.evaluate(() => {
-      const files = SDM_UML.activityFiles(), out = [];
+      const files = SDMAP_UML.activityFiles(), out = [];
       Object.keys(files).sort().forEach((f) => files[f].forEach((m) => {
-        SDM_UML.activityLayout(f, m).borders.forEach((b) => { if (b.text.effect && b.text.effect[0] === "Receipt") out.push(b.h); });
+        SDMAP_UML.activityLayout(f, m).borders.forEach((b) => { if (b.text.effect && b.text.effect[0] === "Receipt") out.push(b.h); });
       }));
       return out;
     });
     expect(receipt.length).toBeGreaterThan(0);
     // Its structure refers to itself: a dashed back edge.
-    const back = await page.evaluate(() => SDM_UML.structureOf("grpc billing.v1.Receipt").edges.filter((e) => e[0] === "back").length);
+    const back = await page.evaluate(() => SDMAP_UML.structureOf("grpc billing.v1.Receipt").edges.filter((e) => e[0] === "back").length);
     expect(back).toBe(1);
     expect(errors).toEqual([]);
   });
@@ -1615,23 +1615,23 @@ test.describe("behaviours zoom", () => {
     // the frame of check() and its title stay drawn.
     await zoomToNode(page, check + " > rect.act-node.kind-action");
     await zoomIn(page, 0.5);
-    const inCheck = await page.evaluate(() => SDM_UML.room());
+    const inCheck = await page.evaluate(() => SDMAP_UML.room());
     expect(inCheck).not.toBe(null);
-    const before = await page.evaluate(() => SDM_UML.stats().camera);
+    const before = await page.evaluate(() => SDMAP_UML.stats().camera);
     const q2 = page.locator(check + " > text.act-text", { hasText: "OwnerRepository.query2()" });
     // The layer lets events through to the map; the page finds the node
     // under a click itself.
     const qb = await q2.boundingBox();
     await page.mouse.click(qb.x + qb.width / 2, qb.y + qb.height / 2);
     await expect(page.locator("#uml-panel h2")).toHaveText("query2()");
-    expect(await page.evaluate(() => SDM_UML.room())).toBe(inCheck);
+    expect(await page.evaluate(() => SDMAP_UML.room())).toBe(inCheck);
     await page.mouse.dblclick(qb.x + qb.width / 2, qb.y + qb.height / 2);
-    await page.waitForFunction(() => !SDM_UML.stats().flying && SDM_UML.room() === null);
+    await page.waitForFunction(() => !SDMAP_UML.stats().flying && SDMAP_UML.room() === null);
     await settle(page);
     await page.goBack();
-    await page.waitForFunction((r) => SDM_UML.room() === r, inCheck);
+    await page.waitForFunction((r) => SDMAP_UML.room() === r, inCheck);
     await settle(page);
-    const after = await page.evaluate(() => SDM_UML.stats().camera);
+    const after = await page.evaluate(() => SDMAP_UML.stats().camera);
     expect(after.k).toBeCloseTo(before.k, 6);
     await expect(page.locator(check + " > text.act-title")).toHaveCount(1);
 
@@ -1641,18 +1641,18 @@ test.describe("behaviours zoom", () => {
     await zoomUntil(page, "#uml-deep g.act-steps >> nth=-1 >> rect.kind-step.helper", "#uml-deep text.act-recursive", 8);
     await expect(page.locator("#uml-deep text.act-recursive").first()).toHaveText("↻");
     // The camera is in rooms: only the layer of inner activities shows.
-    expect(await page.evaluate(() => SDM_UML.room())).toMatch(/^[0-9a-f]+:\d+(\/s?\d+)+$/);
+    expect(await page.evaluate(() => SDMAP_UML.room())).toMatch(/^[0-9a-f]+:\d+(\/s?\d+)+$/);
     await expect(page.locator("#uml.deep-only")).toHaveCount(1);
     await shot(page, "behaviours", "zoom-recursion");
     await expectClean(page, "recursive call of check()");
 
     // The link names the room; opened anew, the page goes back into it.
-    const room = await page.evaluate(() => SDM_UML.room());
+    const room = await page.evaluate(() => SDMAP_UML.room());
     expect(decodeURIComponent(page.url())).toContain("in=" + room);
     const url = page.url();
     await page.goto("about:blank");
     await page.goto(url);
-    await page.waitForFunction((r) => window.SDM_UML && SDM_UML.room() === r, room, { timeout: 15000 });
+    await page.waitForFunction((r) => window.SDMAP_UML && SDMAP_UML.room() === r, room, { timeout: 15000 });
     await settle(page);
     await expect(page.locator("#uml-deep text.act-recursive").first()).toHaveText("↻");
     // The selection, query2() picked in a room, is restored there too.
@@ -1662,12 +1662,12 @@ test.describe("behaviours zoom", () => {
     expect(url).toContain("element=");
     await page.goto("about:blank");
     await page.goto(url.replace(/element=[^&]*&?/, ""));
-    await page.waitForFunction((r) => window.SDM_UML && SDM_UML.room() === r, room, { timeout: 15000 });
+    await page.waitForFunction((r) => window.SDMAP_UML && SDMAP_UML.room() === r, room, { timeout: 15000 });
     await settle(page);
 
     // Zoomed out, the camera leaves the rooms again, back to the map.
-    for (let i = 0; i < 40 && (await page.evaluate(() => SDM_UML.room())) !== null; i++) await zoomIn(page, 0.25);
-    expect(await page.evaluate(() => SDM_UML.room())).toBe(null);
+    for (let i = 0; i < 40 && (await page.evaluate(() => SDMAP_UML.room())) !== null; i++) await zoomIn(page, 0.25);
+    expect(await page.evaluate(() => SDMAP_UML.room())).toBe(null);
     await expect(page.locator("#uml.deep-only")).toHaveCount(0);
     expect(page.url()).not.toContain("in=");
     expect(errors).toEqual([]);
@@ -1733,8 +1733,8 @@ test.describe("behaviours zoom", () => {
   test("lands where it flies to when a flight starts in a room", async ({ page }) => {
     const errors = await open(page, "behaviours");
     await openCheck(page);
-    for (let i = 0; i < 4 && (await page.evaluate(() => SDM_UML.room())) === null; i++) await zoomToNode(page, act("check()"));
-    expect(await page.evaluate(() => SDM_UML.room())).not.toBe(null);
+    for (let i = 0; i < 4 && (await page.evaluate(() => SDMAP_UML.room())) === null; i++) await zoomToNode(page, act("check()"));
+    expect(await page.evaluate(() => SDMAP_UML.room())).not.toBe(null);
     const target = await numberOf(page, "importOwners()");
 
     // The frames of the flight run by hand: one just after the start, while
@@ -1745,8 +1745,8 @@ test.describe("behaviours zoom", () => {
       window.__frames = [];
       window.__raf = window.requestAnimationFrame;
       window.requestAnimationFrame = (f) => window.__frames.push(f);
-      const place = SDM_UML.place(n);
-      SDM_UML.flyTo(place[0], place[1], () => { window.__landed = true; });
+      const place = SDMAP_UML.place(n);
+      SDMAP_UML.flyTo(place[0], place[1], () => { window.__landed = true; });
     }, target);
     await page.waitForFunction(() => window.__frames.length > 0);
     const frame = (dt) => page.evaluate((dt) => {
@@ -1755,17 +1755,17 @@ test.describe("behaviours zoom", () => {
     }, dt);
     await frame(20);
     await page.waitForTimeout(300);
-    expect(await page.evaluate(() => SDM_UML.room()), "room entered during the flight").not.toBe(null);
+    expect(await page.evaluate(() => SDMAP_UML.room()), "room entered during the flight").not.toBe(null);
     await frame(10000);
     await page.evaluate(() => { window.requestAnimationFrame = window.__raf; });
     expect(await page.evaluate(() => window.__landed)).toBe(true);
     await settle(page);
-    const landed = await page.evaluate(() => SDM_UML.stats().camera);
+    const landed = await page.evaluate(() => SDMAP_UML.stats().camera);
 
     // A second flight to the same place, frame by frame, ends at the same
     // camera.
     await flyTo(page, target);
-    const again = await page.evaluate(() => SDM_UML.stats().camera);
+    const again = await page.evaluate(() => SDMAP_UML.stats().camera);
     expect(landed.k).toBeCloseTo(again.k, 6);
     expect(landed.x).toBeCloseTo(again.x, 6);
     expect(landed.y).toBeCloseTo(again.y, 6);
@@ -1774,8 +1774,8 @@ test.describe("behaviours zoom", () => {
 
   // Where the map point under the mouse is now, in the camera's units.
   const under = (page, x, y) => page.evaluate(([x, y]) => {
-    const c = SDM_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
-    return { x: c.x + (x - r.left) / c.k, y: c.y + (y - r.top) / c.k, k: c.k, room: SDM_UML.room() };
+    const c = SDMAP_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+    return { x: c.x + (x - r.left) / c.k, y: c.y + (y - r.top) / c.k, k: c.k, room: SDMAP_UML.room() };
   }, [x, y]);
 
   test("keeps what it drags under the mouse when it leaves a room", async ({ page }) => {
@@ -1784,7 +1784,7 @@ test.describe("behaviours zoom", () => {
     const check = act("check()");
     await zoomToNode(page, check + " > rect.act-node.kind-action");
     await zoomIn(page, 0.5);
-    const inCheck = await page.evaluate(() => SDM_UML.room());
+    const inCheck = await page.evaluate(() => SDMAP_UML.room());
     expect(inCheck).not.toBe(null);
     const label = page.locator(check + " > text.act-text", { hasText: "OwnerRepository.query2()" });
     const box = await page.locator("#uml").boundingBox();
@@ -1797,8 +1797,8 @@ test.describe("behaviours zoom", () => {
     let left = 0;
     for (let i = 1; i <= 20 && left < 2; i++) {
       await page.mouse.move(x, y + 20 * i);
-      await page.waitForFunction(() => !SDM_UML.stats().redraw);
-      if ((await page.evaluate(() => SDM_UML.room())) !== inCheck) left++;
+      await page.waitForFunction(() => !SDMAP_UML.stats().redraw);
+      if ((await page.evaluate(() => SDMAP_UML.room())) !== inCheck) left++;
       const now = await label.boundingBox();
       expect(now, "label after " + 20 * i + " px").not.toBe(null);
       expect(Math.abs(now.x - start.x), "label x after " + 20 * i + " px").toBeLessThan(1);
@@ -1818,7 +1818,7 @@ test.describe("behaviours zoom", () => {
     await page.mouse.move(x + 50, y + 30);
     const grabbed = await under(page, x + 50, y + 30);
     await page.mouse.wheel(0, -300);
-    await page.waitForFunction((k) => SDM_UML.stats().camera.k !== k, grabbed.k);
+    await page.waitForFunction((k) => SDMAP_UML.stats().camera.k !== k, grabbed.k);
     await page.mouse.move(x + 80, y + 50);
     await page.mouse.move(x + 50, y + 30);
     const now = await under(page, x + 50, y + 30);
@@ -1841,14 +1841,14 @@ test.describe("behaviours zoom", () => {
     (await expectSelectable(page, "helper check()")).forEach((k) => kinds.add(k));
     // Into the helper's activity until the camera is in it as a room, where
     // the map is hidden and only the layer shows.
-    for (let i = 0; i < 4 && (await page.evaluate(() => SDM_UML.room())) === null; i++) await zoomToNode(page, "#uml-deep g.activity");
-    expect(await page.evaluate(() => SDM_UML.room())).not.toBe(null);
+    for (let i = 0; i < 4 && (await page.evaluate(() => SDMAP_UML.room())) === null; i++) await zoomToNode(page, "#uml-deep g.activity");
+    expect(await page.evaluate(() => SDMAP_UML.room())).not.toBe(null);
     (await expectSelectable(page, "room of check()")).forEach((k) => kinds.add(k));
     expect([...kinds].sort()).toEqual(expect.arrayContaining(["behaviour", "deep node", "node"]));
     // Beside the nodes, a click in the room picks the method of its activity.
     const corner = await page.locator("#uml-stage").boundingBox();
     await page.mouse.click(corner.x + corner.width - 5, corner.y + corner.height - 5);
-    expect(await page.evaluate(() => SDM_UML.selection()), "room background").not.toBe(null);
+    expect(await page.evaluate(() => SDMAP_UML.selection()), "room background").not.toBe(null);
     expect(errors).toEqual([]);
   });
 
@@ -1960,7 +1960,7 @@ test.describe("hostile", () => {
     const count = await loadSearch(page);
     for (let n = 0; n < count; n++) {
       await flyTo(page, n);
-      const name = await page.evaluate((n) => SDM_UML.searchIndex().entries[n][0], n);
+      const name = await page.evaluate((n) => SDMAP_UML.searchIndex().entries[n][0], n);
       await expect(page.locator("#uml-panel h2")).toHaveText(name);
     }
     await shot(page, "hostile", "2-last");
@@ -2044,10 +2044,10 @@ test.describe("large", () => {
     let both = 0;
     for (let i = 0; i < 12; i++) {
       await page.evaluate(() => {
-        const c = SDM_UML.stats().camera;
+        const c = SDMAP_UML.stats().camera;
         const r = document.getElementById("uml").parentNode.getBoundingClientRect();
         const k = c.k * 1.5;
-        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+        SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       });
       await settle(page);
       const step = await page.evaluate(() => {
@@ -2086,10 +2086,10 @@ test.describe("large", () => {
     const outlines = page.locator("#uml g.kind-package g.outlines > path.frame");
     for (let i = 0; i < 12 && (await outlines.count()) === 0; i++) {
       await page.evaluate(() => {
-        const c = SDM_UML.stats().camera;
+        const c = SDMAP_UML.stats().camera;
         const r = document.getElementById("uml").parentNode.getBoundingClientRect();
         const k = c.k * 1.5;
-        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+        SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       });
       await settle(page);
     }
@@ -2126,10 +2126,10 @@ test.describe("large", () => {
     // Zoom in until classes show, so that boxes, text and outlines are drawn.
     for (let i = 0; i < 8; i++) {
       await page.evaluate(() => {
-        const c = SDM_UML.stats().camera;
+        const c = SDMAP_UML.stats().camera;
         const r = document.getElementById("uml").parentNode.getBoundingClientRect();
         const k = c.k * 1.5;
-        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+        SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       });
       await settle(page);
     }
@@ -2146,8 +2146,8 @@ test.describe("large", () => {
     const before = await page.evaluate(() => {
       window.__marked = [...document.querySelectorAll("#uml g.camera *")];
       window.__marked.forEach((n) => { n.__mark = true; });
-      const c = SDM_UML.stats().camera;
-      SDM_UML.zoomTo(c.x, c.y, c.k);
+      const c = SDMAP_UML.stats().camera;
+      SDMAP_UML.zoomTo(c.x, c.y, c.k);
       return window.__marked.length;
     });
     expect(before, "elements drawn").toBeGreaterThan(50);
@@ -2156,8 +2156,8 @@ test.describe("large", () => {
 
     // Panning a little keeps most of them.
     await page.evaluate(() => {
-      const c = SDM_UML.stats().camera;
-      SDM_UML.zoomTo(c.x + 40 / c.k, c.y + 30 / c.k, c.k);
+      const c = SDMAP_UML.stats().camera;
+      SDMAP_UML.zoomTo(c.x + 40 / c.k, c.y + 30 / c.k, c.k);
     });
     await settle(page);
     const afterPan = await page.evaluate(() => [...document.querySelectorAll("#uml g.camera *")].filter((n) => n.__mark).length);
@@ -2167,24 +2167,24 @@ test.describe("large", () => {
     // that a redraw from nothing gives.
     for (const f of [2, 2, 0.5, 0.5]) {
       await page.evaluate((f) => {
-        const c = SDM_UML.stats().camera;
+        const c = SDMAP_UML.stats().camera;
         const r = document.getElementById("uml").parentNode.getBoundingClientRect();
         const k = c.k * f;
-        SDM_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
+        SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       }, f);
       await settle(page);
     }
     await page.evaluate(() => {
-      const c = SDM_UML.stats().camera;
-      SDM_UML.zoomTo(c.x - 40 / c.k, c.y - 30 / c.k, c.k);
+      const c = SDMAP_UML.stats().camera;
+      SDMAP_UML.zoomTo(c.x - 40 / c.k, c.y - 30 / c.k, c.k);
     });
     await settle(page);
     const reused = await picture();
     await page.evaluate(() => {
       const camera = document.querySelector("#uml g.camera");
       while (camera.firstChild) camera.removeChild(camera.firstChild);
-      const c = SDM_UML.stats().camera;
-      SDM_UML.zoomTo(c.x, c.y, c.k);
+      const c = SDMAP_UML.stats().camera;
+      SDMAP_UML.zoomTo(c.x, c.y, c.k);
     });
     const fresh = await picture();
     expect(reused.length).toBeGreaterThan(2000);
@@ -2199,7 +2199,7 @@ test.describe("large", () => {
 
     // The start shows the outer boxes and the diagrams right inside them,
     // a handful out of 402.
-    expect(await page.evaluate(() => SDM_UML.stats().diagrams)).toBeLessThanOrEqual(3);
+    expect(await page.evaluate(() => SDMAP_UML.stats().diagrams)).toBeLessThanOrEqual(3);
     expect(await nodes()).toBeLessThan(MAX_SVG_NODES);
 
     // Zoomed in on the grid of packages, only the diagrams of packages that
@@ -2211,14 +2211,14 @@ test.describe("large", () => {
     await page.evaluate(() => {
       const r = document.getElementById("uml").parentNode.getBoundingClientRect();
       const sx = 520 - r.left, sy = 470 - r.top;
-      const c = SDM_UML.stats().camera;
+      const c = SDMAP_UML.stats().camera;
       const k = c.k * Math.pow(Math.exp(120 * 0.0015), 12) * 4;
       const wx = c.x + sx / c.k, wy = c.y + sy / c.k;
-      SDM_UML.zoomTo(wx - sx / k, wy - sy / k, k);
+      SDMAP_UML.zoomTo(wx - sx / k, wy - sy / k, k);
     });
     await settle(page);
     const grid = await page.evaluate(() => ({
-      stats: SDM_UML.stats(),
+      stats: SDMAP_UML.stats(),
       shown: document.querySelectorAll("#uml g.kind-package > g.inner").length
     }));
     expect(grid.shown, "packages showing their classes").toBeGreaterThan(0);
@@ -2232,14 +2232,14 @@ test.describe("large", () => {
     // Fitted to the package diagram, the packages show; their classes are
     // still too small to make out and stay hidden.
     const code = await page.evaluate(() => {
-      const ix = SDM_UML.searchIndex();
+      const ix = SDMAP_UML.searchIndex();
       const n = ix.entries.findIndex((e) => e[1] === "package");
       // The component, Code and com.example, which holds the packages.
       return ix.paths[ix.entries[n][3]].slice(0, 3);
     });
-    await page.evaluate((path) => new Promise((done) => SDM_UML.flyTo(path, null, done)), code);
+    await page.evaluate((path) => new Promise((done) => SDMAP_UML.flyTo(path, null, done)), code);
     await settle(page);
-    expect(await page.evaluate(() => SDM_UML.stats().boxes), "boxes shown in the package diagram").toBeGreaterThan(100);
+    expect(await page.evaluate(() => SDMAP_UML.stats().boxes), "boxes shown in the package diagram").toBeGreaterThan(100);
     expect(await page.locator("#uml g.kind-package g.kind-package g.kind-package > g.inner").count(), "packages showing their classes").toBe(0);
     await expectClean(page, "package diagram");
     await shot(page, "large", "0-packages");
@@ -2249,8 +2249,8 @@ test.describe("large", () => {
     for (const n of sample(150, count)) {
       // Wait for each flight to land but not for its diagrams to load: the
       // reader keeps searching.
-      await page.evaluate((n) => new Promise((done) => { const p = SDM_UML.place(n); SDM_UML.flyTo(p[0], p[1], done); }), n);
-      const s = await page.evaluate(() => SDM_UML.stats());
+      await page.evaluate((n) => new Promise((done) => { const p = SDMAP_UML.place(n); SDMAP_UML.flyTo(p[0], p[1], done); }), n);
+      const s = await page.evaluate(() => SDMAP_UML.stats());
       most = {
         diagrams: Math.max(most.diagrams, s.diagrams),
         loading: Math.max(most.loading, s.loading),
@@ -2268,7 +2268,7 @@ test.describe("large", () => {
     console.log("large map, most at once: " + JSON.stringify(most));
 
     // Panning a little moves what is drawn already instead of redrawing it.
-    const frame = () => page.evaluate(() => SDM_UML.stats().frame);
+    const frame = () => page.evaluate(() => SDMAP_UML.stats().frame);
     const box = await page.locator("#uml").boundingBox();
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
     const first = await frame();
@@ -2319,10 +2319,10 @@ test.describe("shop data model", () => {
     const r = await member(page, text).boundingBox();
     await page.evaluate((r) => {
       const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
-      const c = SDM_UML.stats().camera;
+      const c = SDMAP_UML.stats().camera;
       const k = c.k * stage.width / 4 / r.width;
       const x = c.x + (r.x + r.width / 2 - stage.left) / c.k, y = c.y + (r.y + r.height / 2 - stage.top) / c.k;
-      SDM_UML.zoomTo(x - stage.width / 2 / k, y - stage.height / 2 / k, k);
+      SDMAP_UML.zoomTo(x - stage.width / 2 / k, y - stage.height / 2 / k, k);
     }, r);
     await settle(page);
     const b = await member(page, text).boundingBox();
@@ -2371,7 +2371,7 @@ test.describe("shop data model", () => {
     await clickMember(page, "price_amount: BigDecimal");
     await expect.poll(() => chained(page)).toEqual(["-amount: BigDecimal", "/priceAmount: BigDecimal", "price_amount: BigDecimal"]);
     await expect(page.locator("#uml g.table-model rect.struct-chain")).toHaveCount(3);
-    expect((await page.evaluate(() => SDM_UML.chain())).length).toBe(3);
+    expect((await page.evaluate(() => SDMAP_UML.chain())).length).toBe(3);
     await shot(page, "shop", "data-model-chain");
     // A computed property highlights every field it is computed from, and
     // what stands for them, but not what the fields have in common.
@@ -2384,7 +2384,7 @@ test.describe("shop data model", () => {
     await page.mouse.click(5, 300);
     await settle(page);
     await expect.poll(() => chained(page)).toEqual([]);
-    expect(await page.evaluate(() => SDM_UML.chain())).toBe(null);
+    expect(await page.evaluate(() => SDMAP_UML.chain())).toBe(null);
     expect(errors).toEqual([]);
   });
 });

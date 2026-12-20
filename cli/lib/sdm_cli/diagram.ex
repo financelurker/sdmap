@@ -3,32 +3,32 @@
 
 defmodule SdmCli.Diagram do
   @moduledoc """
-  `sdm diagram sequence ENTRY`: the Mermaid sequence diagram of an entry
+  `sdmap diagram sequence ENTRY`: the Mermaid sequence diagram of an entry
   point or a method, from the built map. With `--structures`, the output
   is Markdown instead: each sequence diagram under a heading, then, for
   each method it sends a message to whose parameters or result refer to
   classes of the map, the class diagram of that data structure
   (`SdmUml.Structure`), each once, in the order of their first message.
 
-  `sdm diagram structure ENTRY`: the Mermaid class diagram of the data
+  `sdmap diagram structure ENTRY`: the Mermaid class diagram of the data
   structure of one method, class or data type, named by id, key or name,
   or a method as `Class#method` (the class by key or name, the method by
   name with or without parameter types).
 
-  `sdm diagram structure ENTRY --similar`: Markdown instead, a table of a
+  `sdmap diagram structure ENTRY --similar`: Markdown instead, a table of a
   class, table or message and the structures that hold the same data,
   proven or estimated, a column each ("compare all", see
   `SdmCli.Similar.table/3`). It reads the whole map, with its estimates,
   from the map cache, or builds it; the map server leaves it to the client.
 
-  `--view NAME` picks the view, as for `sdm query`; without it, the first
+  `--view NAME` picks the view, as for `sdmap query`; without it, the first
   one. In a view with abstractions (the default `augmented` of a map with
   Spring beans), the diagram shows the chain from contract to contract
   (`SdmCli.Diagram.Abstract`); in a view without (`code`), every call
   (`SdmUml.Sequence`).
 
   Without the map server, the map comes from the map cache, or is built if
-  the cache does not have it (as `sdm build` would, without outputs). With
+  the cache does not have it (as `sdmap build` would, without outputs). With
   a running map server, it comes from the server's index, and only the
   part of the map the diagram can reach is read (see `served/1`); the
   diagram is the same.
@@ -108,7 +108,7 @@ defmodule SdmCli.Diagram do
       direct.()
     else
       SdmCli.Store.answer(
-        Keyword.get(opts, :config, "sdm.json"),
+        Keyword.get(opts, :config, "sdmap.json"),
         plugins,
         fn store -> execute(kind, entry, opts, served(%{map: store, stale: false})) end,
         direct
@@ -118,7 +118,7 @@ defmodule SdmCli.Diagram do
 
   # The table of a structure and its partners, from the whole map.
   defp similar(entry, opts, plugins) do
-    config_path = Keyword.get(opts, :config, "sdm.json")
+    config_path = Keyword.get(opts, :config, "sdmap.json")
     cache = [cache: not Keyword.get(opts, :no_cache, false)]
 
     case SdmCore.build_map(config_path, plugins, cache) do
@@ -166,7 +166,7 @@ defmodule SdmCli.Diagram do
   @doc "The map from the cache, or built, for this one diagram."
   @spec direct([module()], keyword()) :: source()
   def direct(plugins, opts) do
-    config_path = Keyword.get(opts, :config, "sdm.json")
+    config_path = Keyword.get(opts, :config, "sdmap.json")
     cache = [cache: not Keyword.get(opts, :no_cache, false)]
 
     fn ->
@@ -687,7 +687,7 @@ defmodule SdmCli.Diagram do
   defp methods(start, depth, {by_id, calls, crossings, dispatches, builders, aspects}),
     do: Sequence.methods(start, depth, by_id, calls, crossings, dispatches, builders, aspects)
 
-  # The chain of `sdm query chain` in the view, drawn: `depth` counts the
+  # The chain of `sdmap query chain` in the view, drawn: `depth` counts the
   # contracts crossed, so the chain goes two steps (a use and what offers
   # it) further for each.
   defp draw_abstract(found, abstract, entry, depth, structures?) do

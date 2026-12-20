@@ -26,17 +26,17 @@ defmodule SdmCliTest do
     config = %{
       "config_version" => "0.1.0",
       "name" => "Sample app",
-      "snapshot" => "sdm/snapshot",
+      "snapshot" => "sdmap/snapshot",
       "sources" => [source],
       "analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}],
       "outputs" => [
-        %{"type" => "webmap", "path" => "sdm/map"},
-        %{"type" => "mermaid", "path" => "sdm/mermaid"},
-        %{"type" => "json", "path" => "sdm/json"}
+        %{"type" => "webmap", "path" => "sdmap/map"},
+        %{"type" => "mermaid", "path" => "sdmap/mermaid"},
+        %{"type" => "json", "path" => "sdmap/json"}
       ]
     }
 
-    path = Path.join(dir, "sdm.json")
+    path = Path.join(dir, "sdmap.json")
     File.write!(path, JSON.encode!(config))
     path
   end
@@ -69,7 +69,7 @@ defmodule SdmCliTest do
   # of analyzers and spec are left out, so that a release does not change
   # the file.
   defp map_lines(dir) do
-    data = dir |> Path.join("sdm/json/map.json") |> File.read!() |> JSON.decode!()
+    data = dir |> Path.join("sdmap/json/map.json") |> File.read!() |> JSON.decode!()
 
     data =
       update_in(data["sources"], fn sources ->
@@ -90,24 +90,27 @@ defmodule SdmCliTest do
     assert err =~ ~r/^    Acquired 1 source in \d+\.\d s\n\n    Finished in \d+\.\d s\n$/
     assert {0, "", err} = run(["build", "--config", config])
     assert err =~ ~r/^       Built map Sample app, \d+ elements, \d+ links in /m
-    assert err =~ ~r/^       Wrote \S*sdm\/map, \S*sdm\/mermaid, \S*sdm\/json in /m
-    written = File.read!(Path.join(dir, "sdm/json/map.json"))
+    assert err =~ ~r/^       Wrote \S*sdmap\/map, \S*sdmap\/mermaid, \S*sdmap\/json in /m
+    written = File.read!(Path.join(dir, "sdmap/json/map.json"))
 
     # Built again, the map comes from the cache and the outputs stay as they
     # are; --no-cache analyzes and writes them.
     assert {0, "", err} = run(["build", "--config", config])
     assert err =~ ~r/^      Reused cached map in \d+\.\d s \(snapshot unchanged\)$/m
-    assert err =~ ~r/^        Kept \S*sdm\/map, \S*sdm\/mermaid, \S*sdm\/json \(unchanged\)$/m
+
+    assert err =~
+             ~r/^        Kept \S*sdmap\/map, \S*sdmap\/mermaid, \S*sdmap\/json \(unchanged\)$/m
+
     refute err =~ "Wrote"
-    assert File.read!(Path.join(dir, "sdm/json/map.json")) == written
+    assert File.read!(Path.join(dir, "sdmap/json/map.json")) == written
     assert {0, "", err} = run(["build", "--no-cache", "--config", config])
     assert err =~ ~r/^    Analyzed \d+ analyzers in /m
     refute err =~ "unchanged"
 
-    assert File.exists?(Path.join(dir, "sdm/map/index.html"))
-    assert File.read!(Path.join(dir, "sdm/mermaid/README.md")) =~ "```mermaid\n"
+    assert File.exists?(Path.join(dir, "sdmap/map/index.html"))
+    assert File.read!(Path.join(dir, "sdmap/mermaid/README.md")) =~ "```mermaid\n"
 
-    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
     assert SdmSpec.validate(:map, map) == :ok
     assert map["name"] == "Sample app"
 
@@ -122,20 +125,20 @@ defmodule SdmCliTest do
              {"jpa", "not_applicable"},
              {"js", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
-             {"sdm_map", "not_applicable"},
+             {"sdmap", "not_applicable"},
              {"spring", "ran"},
              {"ui", "not_applicable"}
            ]
 
     actual = map_lines(dir)
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "a product bundles the map of a module it contains", %{tmp_dir: dir} do
-    # The module: the library inside the sample app, as its own SDM project.
+    # The module: the library inside the sample app, as its own SDMap project.
     module = Path.join(dir, "module")
     product = Path.join(dir, "product")
     File.mkdir_p!(module)
@@ -163,8 +166,8 @@ defmodule SdmCliTest do
         [%{"type" => "jar"}]
       )
 
-    File.write!(Path.join(module, "sdm.json"), JSON.encode!(module_config))
-    assert {0, "", _} = run(["run", "--config", Path.join(module, "sdm.json")])
+    File.write!(Path.join(module, "sdmap.json"), JSON.encode!(module_config))
+    assert {0, "", _} = run(["run", "--config", Path.join(module, "sdmap.json")])
 
     File.cp!(@fixture, Path.join(product, "app.jar"))
 
@@ -180,18 +183,18 @@ defmodule SdmCliTest do
           },
           %{
             "id" => "greeting",
-            "type" => "sdm_map",
+            "type" => "sdmap",
             "mode" => "refreshed",
-            "options" => %{"path" => "../module/sdm/json", "include" => "bundle"}
+            "options" => %{"path" => "../module/sdmap/json", "include" => "bundle"}
           }
         ],
-        [%{"type" => "jar"}, %{"type" => "spring"}, %{"type" => "sdm_map"}]
+        [%{"type" => "jar"}, %{"type" => "spring"}, %{"type" => "sdmap"}]
       )
 
-    File.write!(Path.join(product, "sdm.json"), JSON.encode!(product_config))
-    assert {0, "", _} = run(["run", "--config", Path.join(product, "sdm.json")])
+    File.write!(Path.join(product, "sdmap.json"), JSON.encode!(product_config))
+    assert {0, "", _} = run(["run", "--config", Path.join(product, "sdmap.json")])
 
-    map = JSON.decode!(File.read!(Path.join(product, "sdm/json/map.json")))
+    map = JSON.decode!(File.read!(Path.join(product, "sdmap/json/map.json")))
     assert SdmSpec.validate(:map, map) == :ok
 
     [library] = for e <- map["elements"], e["type"] == "library", do: e
@@ -200,7 +203,7 @@ defmodule SdmCliTest do
              "name" => "Greeting lib",
              "purl" => "pkg:maven/org.sdm/greeting-lib@1.0.0",
              "include" => "bundle",
-             "path" => "../module/sdm/json"
+             "path" => "../module/sdmap/json"
            } = library["attributes"]["map"]
 
     assert library["attributes"]["map"]["sha256"] == library["attributes"]["sha256"]
@@ -218,10 +221,10 @@ defmodule SdmCliTest do
     %{
       "config_version" => "0.1.0",
       "name" => name,
-      "snapshot" => "sdm/snapshot",
+      "snapshot" => "sdmap/snapshot",
       "sources" => sources,
       "analyzers" => analyzers,
-      "outputs" => [%{"type" => "json", "path" => "sdm/json"}]
+      "outputs" => [%{"type" => "json", "path" => "sdmap/json"}]
     }
   end
 
@@ -238,7 +241,7 @@ defmodule SdmCliTest do
     File.write!(config, JSON.encode!(doc))
     {0, "", _} = run(["run", "--config", config])
 
-    read = &(Path.join(&1, "sdm/json/map.json") |> File.read!() |> JSON.decode!())
+    read = &(Path.join(&1, "sdmap/json/map.json") |> File.read!() |> JSON.decode!())
     assert read.(auto)["elements"] == read.(listed)["elements"]
     assert read.(auto)["analyzers"] == read.(listed)["analyzers"]
     assert map_lines(auto) == map_lines(listed)
@@ -265,19 +268,19 @@ defmodule SdmCliTest do
       |> project_config([source], [])
       |> Map.delete("analyzers")
       |> Map.put("outputs", [
-        %{"type" => "mermaid", "path" => "sdm/mermaid"},
-        %{"type" => "json", "path" => "sdm/json"}
+        %{"type" => "mermaid", "path" => "sdmap/mermaid"},
+        %{"type" => "json", "path" => "sdmap/json"}
       ])
 
-    path = Path.join(dir, "sdm.json")
+    path = Path.join(dir, "sdmap.json")
     File.write!(path, JSON.encode!(config))
 
     {0, "", _} = run(["run", "--config", path])
-    first = tree(Path.join(dir, "sdm/mermaid"))
+    first = tree(Path.join(dir, "sdmap/mermaid"))
     {0, "", _} = run(["build", "--no-cache", "--config", path])
-    assert tree(Path.join(dir, "sdm/mermaid")) == first
+    assert tree(Path.join(dir, "sdmap/mermaid")) == first
 
-    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
     assert SdmSpec.validate(:map, map) == :ok
 
     ran = for a <- map["analyzers"], a["status"] == "ran", do: a["type"]
@@ -286,10 +289,10 @@ defmodule SdmCliTest do
     # The README from the first section of the user interface on.
     [_, ui] = String.split(first["README.md"], "\n## UI › ", parts: 2)
     actual = "## UI › " <> ui
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@petclinic_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@petclinic_golden, actual)
 
     assert actual == File.read!(@petclinic_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
 
     assert actual =~ "s2 --> s0 : Edit Owner #183; ok\n"
     assert actual =~ "unserved\\_request: GET /owners/1/pets/new"
@@ -322,27 +325,27 @@ defmodule SdmCliTest do
       |> project_config([source], [])
       |> Map.delete("analyzers")
       |> Map.put("outputs", [
-        %{"type" => "mermaid", "path" => "sdm/mermaid"},
-        %{"type" => "json", "path" => "sdm/json"}
+        %{"type" => "mermaid", "path" => "sdmap/mermaid"},
+        %{"type" => "json", "path" => "sdmap/json"}
       ])
 
-    path = Path.join(dir, "sdm.json")
+    path = Path.join(dir, "sdmap.json")
     File.write!(path, JSON.encode!(config))
 
     {0, "", _} = run(["run", "--config", path])
-    first = tree(Path.join(dir, "sdm/mermaid"))
+    first = tree(Path.join(dir, "sdmap/mermaid"))
     {0, "", _} = run(["build", "--no-cache", "--config", path])
-    assert tree(Path.join(dir, "sdm/mermaid")) == first
+    assert tree(Path.join(dir, "sdmap/mermaid")) == first
 
-    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
     assert SdmSpec.validate(:map, map) == :ok
 
     [_, ui] = String.split(first["README.md"], "\n## UI › ", parts: 2)
     actual = "## UI › " <> ui
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@thymeleaf_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@thymeleaf_golden, actual)
 
     assert actual == File.read!(@thymeleaf_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
 
     # The navigation of the layout is one shared area, not part of every
     # screen: each of its links is offered once.
@@ -398,16 +401,16 @@ defmodule SdmCliTest do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])
     {0, _, _} = run(["build", "--config", config])
-    first = tree(Path.join(dir, "sdm"))
+    first = tree(Path.join(dir, "sdmap"))
     {0, _, _} = run(["build", "--config", config])
-    assert tree(Path.join(dir, "sdm")) == first
+    assert tree(Path.join(dir, "sdmap")) == first
   end
 
   test "a build from the map cache gives the same output as an analysis", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])
     {0, "", _} = run(["build", "--config", config, "--no-cache"])
-    outputs = for out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdm/" <> out))
+    outputs = for out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdmap/" <> out))
 
     {0, sequence, ""} =
       run([
@@ -419,9 +422,9 @@ defmodule SdmCliTest do
       ])
 
     # Without the JAR in the snapshot, only the cache can give the same map.
-    File.rm_rf!(Path.join(dir, "sdm/snapshot/blobs"))
+    File.rm_rf!(Path.join(dir, "sdmap/snapshot/blobs"))
     assert {0, "", _} = run(["build", "--config", config])
-    assert for(out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdm/" <> out))) == outputs
+    assert for(out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdmap/" <> out))) == outputs
 
     assert {0, ^sequence, ""} =
              run([
@@ -442,31 +445,31 @@ defmodule SdmCliTest do
     tmp_dir: dir
   } do
     config = setup_project(dir)
-    File.mkdir_p!(Path.join(dir, "sdm/notes"))
+    File.mkdir_p!(Path.join(dir, "sdmap/notes"))
     {0, _, _} = run(["run", "--config", config])
 
     assert {0, out, ""} = run(["clean", "--config", config])
-    assert out == "removed sdm/cache, sdm/json, sdm/map, sdm/mermaid, sdm/snapshot\n"
-    assert File.ls!(Path.join(dir, "sdm")) == ["notes"]
+    assert out == "removed sdmap/cache, sdmap/json, sdmap/map, sdmap/mermaid, sdmap/snapshot\n"
+    assert File.ls!(Path.join(dir, "sdmap")) == ["notes"]
     assert File.exists?(Path.join(dir, "app.jar"))
     assert {0, "nothing to remove\n", ""} = run(["clean", "--config", config])
 
-    File.rmdir!(Path.join(dir, "sdm/notes"))
+    File.rmdir!(Path.join(dir, "sdmap/notes"))
     {0, _, _} = run(["run", "--config", config])
     {0, _, ""} = run(["clean", "--config", config])
-    refute File.exists?(Path.join(dir, "sdm"))
+    refute File.exists?(Path.join(dir, "sdmap"))
     assert {2, _, err} = run(["clean", "--snapshot", "--config", config])
     assert err =~ "unknown option --snapshot"
   end
 
-  test "clean keeps an output directory that SDM did not create", %{tmp_dir: dir} do
+  test "clean keeps an output directory that SDMap did not create", %{tmp_dir: dir} do
     config = setup_project(dir)
-    File.mkdir_p!(Path.join(dir, "sdm/json"))
-    File.write!(Path.join(dir, "sdm/json/mine.txt"), "keep")
+    File.mkdir_p!(Path.join(dir, "sdmap/json"))
+    File.write!(Path.join(dir, "sdmap/json/mine.txt"), "keep")
     assert {1, out, err} = run(["clean", "--config", config])
     assert out == "nothing to remove\n"
     assert err =~ "[not_removed]"
-    assert File.read!(Path.join(dir, "sdm/json/mine.txt")) == "keep"
+    assert File.read!(Path.join(dir, "sdmap/json/mine.txt")) == "keep"
   end
 
   @queries [
@@ -514,34 +517,34 @@ defmodule SdmCliTest do
     assert {0, out, ""} = run(["query", "views", "--config", config])
     names = for line <- String.split(out, "\n", trim: true), do: hd(String.split(line, "\t"))
     assert names == ["augmented", "code"]
-    assert File.read!(Path.join(dir, "sdm/cache/views.txt")) == "augmented\ncode\n"
+    assert File.read!(Path.join(dir, "sdmap/cache/views.txt")) == "augmented\ncode\n"
 
     # Queries never read the snapshot.
-    File.rm_rf!(Path.join(dir, "sdm/snapshot/blobs"))
+    File.rm_rf!(Path.join(dir, "sdmap/snapshot/blobs"))
 
     actual =
       Enum.map_join(@queries, "\n", fn args ->
         assert {0, out, ""} =
                  run(["query" | args] ++ ["--config", config])
 
-        "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
+        "$ sdmap query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
       end)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@queries_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@queries_golden, actual)
 
     assert actual == File.read!(@queries_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
 
     # The build wrote the query index, which answered; without it, or with
     # it damaged, the queries read the map cache and answer the same.
-    [store] = Path.wildcard(Path.join(dir, "sdm/cache/index-*"))
+    [store] = Path.wildcard(Path.join(dir, "sdmap/cache/index-*"))
     values = Path.join(store, "0/values.bin")
     File.write!(values, :binary.copy(<<0>>, byte_size(File.read!(values))))
 
     for args <- [~w(entries), ["show", "GET /api/ping"]] do
       assert {0, out, err} = run(["query" | args] ++ ["--config", config])
       assert err =~ "[invalid_cache]"
-      block = "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
+      block = "$ sdmap query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
       assert String.contains?(actual <> "\n", block)
     end
 
@@ -550,7 +553,7 @@ defmodule SdmCliTest do
     without =
       Enum.map_join(@queries, "\n", fn args ->
         assert {0, out, ""} = run(["query" | args] ++ ["--config", config])
-        "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
+        "$ sdmap query " <> Enum.join(args, " ") <> "\n" <> mask_snapshots(out)
       end)
 
     assert without == actual
@@ -592,7 +595,7 @@ defmodule SdmCliTest do
 
     from_index = diagrams.()
     assert {0, "sequenceDiagram" <> _, _} = hd(from_index)
-    dir |> Path.join("sdm/cache/index-*") |> Path.wildcard() |> Enum.each(&File.rm_rf!/1)
+    dir |> Path.join("sdmap/cache/index-*") |> Path.wildcard() |> Enum.each(&File.rm_rf!/1)
     assert diagrams.() == from_index
   end
 
@@ -610,12 +613,12 @@ defmodule SdmCliTest do
       "options" => %{"path" => "app.jar"}
     }
 
-    config = Path.join(dir, "sdm.json")
+    config = Path.join(dir, "sdmap.json")
     plain = project_config("Files", [source], [%{"type" => "jar"}])
     File.write!(config, JSON.encode!(Map.put(plain, "inferencers", [%{"type" => "match"}])))
     assert {0, _, _} = run(["run", "--config", config])
 
-    map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
+    map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
     status = Map.new(map["analyzers"], &{&1["type"], &1["status"]})
     assert status["spring"] == "ran"
     assert status["java_io"] == "ran"
@@ -674,7 +677,7 @@ defmodule SdmCliTest do
       "options" => %{"path" => "app.jar"}
     }
 
-    config = Path.join(dir, "sdm.json")
+    config = Path.join(dir, "sdmap.json")
 
     plain =
       project_config("Shop", [source], [
@@ -791,7 +794,7 @@ defmodule SdmCliTest do
         }
       end
 
-    config = Path.join(dir, "sdm.json")
+    config = Path.join(dir, "sdmap.json")
 
     File.write!(
       config,
@@ -839,7 +842,7 @@ defmodule SdmCliTest do
       "options" => %{"path" => "app.jar"}
     }
 
-    config = Path.join(dir, "sdm.json")
+    config = Path.join(dir, "sdmap.json")
 
     File.write!(
       config,
@@ -870,7 +873,7 @@ defmodule SdmCliTest do
     assert text =~ "  p1->>p3: shop.orders.v1.OrderService/GetOrder\n  end"
 
     # The same from the map as from the query index.
-    dir |> Path.join("sdm/cache/index-*") |> Path.wildcard() |> Enum.each(&File.rm_rf!/1)
+    dir |> Path.join("sdmap/cache/index-*") |> Path.wildcard() |> Enum.each(&File.rm_rf!/1)
     assert {0, ^text, _} = run(diagram ++ ["--config", config])
   end
 
@@ -890,7 +893,7 @@ defmodule SdmCliTest do
       "options" => %{"path" => "app.jar"}
     }
 
-    config = Path.join(dir, "sdm.json")
+    config = Path.join(dir, "sdmap.json")
 
     File.write!(
       config,
@@ -1003,7 +1006,7 @@ defmodule SdmCliTest do
       "options" => %{"path" => "app.jar"}
     }
 
-    config = Path.join(dir, "sdm.json")
+    config = Path.join(dir, "sdmap.json")
 
     File.write!(
       config,
@@ -1122,15 +1125,15 @@ defmodule SdmCliTest do
   test "run builds exactly what a separate build builds", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["run", "--config", config])
-    first = tree(Path.join(dir, "sdm/map"))
+    first = tree(Path.join(dir, "sdmap/map"))
     {0, _, _} = run(["build", "--config", config])
-    assert tree(Path.join(dir, "sdm/map")) == first
+    assert tree(Path.join(dir, "sdmap/map")) == first
   end
 
   test "run still builds when a source fails, and exits with 1", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["run", "--config", config])
-    File.rm_rf!(Path.join(dir, "sdm/map"))
+    File.rm_rf!(Path.join(dir, "sdmap/map"))
 
     # The source fails now and keeps its previous snapshot entry.
     config = setup_project(dir, "pinned", "sha256:" <> String.duplicate("0", 64))
@@ -1139,13 +1142,13 @@ defmodule SdmCliTest do
     assert err =~ ~r/^    Acquired 0 of 1 source in \d+\.\d s; app kept from the last snapshot$/m
     assert err =~ ~r/^       Built map Sample app, /m
     assert err =~ ~r/^    Finished in \d+\.\d s, 1 error; the map uses an old snapshot of app$/m
-    assert File.exists?(Path.join(dir, "sdm/map/index.html"))
+    assert File.exists?(Path.join(dir, "sdmap/map/index.html"))
   end
 
   test "run does not build when acquire does nothing", %{tmp_dir: dir} do
     assert {2, "", err} = run(["run", "--config", Path.join(dir, "missing.json")])
     assert err =~ "[unreadable_config]"
-    refute File.exists?(Path.join(dir, "sdm"))
+    refute File.exists?(Path.join(dir, "sdmap"))
   end
 
   test "a pinned revision that does not match is an error of that source", %{tmp_dir: dir} do
@@ -1302,7 +1305,7 @@ defmodule SdmCliTest do
     assert err =~ "unknown or invalid option --max-visibility"
 
     # No outputs are written.
-    refute File.exists?(Path.join(dir, "sdm/map"))
+    refute File.exists?(Path.join(dir, "sdmap/map"))
   end
 
   test "diagnose map checks its usage, the map and the browser", %{tmp_dir: dir} do
@@ -1335,7 +1338,7 @@ defmodule SdmCliTest do
     refute err =~ dir
 
     assert {2, "", err} =
-             run(["diagnose", "map", "--config", config, "--output", "sdm/other"])
+             run(["diagnose", "map", "--config", config, "--output", "sdmap/other"])
 
     assert err =~ "no webmap output with that --output path"
   end
@@ -1351,28 +1354,28 @@ defmodule SdmCliTest do
     assert {0, "", _} = run(["run", "--config", config])
 
     args = ["diagnose", "map", "--config", config, "--seed", "3", "--seed", "8", "--steps", "6"]
-    assert {0, out, ""} = run(args ++ ["--slowdown", "1", "--output", "sdm/map"])
+    assert {0, out, ""} = run(args ++ ["--slowdown", "1", "--output", "sdmap/map"])
 
     assert out =~
-             ~r/^sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown 1, 6 steps per seed\n/
+             ~r/^sdmap diagnose map: \S+( \(without sandbox\))?, CPU slowdown 1, 6 steps per seed\n/
 
     assert out =~
              ~r/\nseed 3: \d+ frames, \d+ redraws, slower than 20 ms: \d+, 34 ms: \d+, .*page errors: 0\n/
 
     assert out =~ ~r/\nseed 8: \d+ frames/
 
-    for word <- ["Owner", "owner", "sdm.sample", "Sample", "CleanupJob", "sdm/map", dir] do
+    for word <- ["Owner", "owner", "sdm.sample", "Sample", "CleanupJob", "sdmap/map", dir] do
       refute out =~ word, "the report quotes #{inspect(word)}"
     end
 
     # Every line is one of the known shapes, made of numbers and step names.
     line =
-      ~r/^(sdm diagnose map: \S+( \(without sandbox\))?, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, \d+ redraws, slower than 20 ms: \d+, 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
+      ~r/^(sdmap diagnose map: \S+( \(without sandbox\))?, CPU slowdown \d+, \d+ steps per seed|map: \d+ search entries|frame times depend on the machine: compare runs on the same machine, not absolute values|seed \d+: \d+ frames, \d+ redraws, slower than 20 ms: \d+, 34 ms: \d+, 50 ms: \d+, 100 ms: \d+, slowest \d+ ms, page errors: \d+| +\d+ ms  (wheel in|wheel out|pinch|pan|jump|fit|start) +zoom +-?\d+\.\d doublings over Fit, boxes \d+, edges \d+, diagrams \d+, loading \d+|)$/
 
     for l <- String.split(out, "\n"), do: assert(l =~ line, "unexpected line: " <> l)
 
     # The temporary browser profile is gone.
-    assert Path.wildcard(Path.join(System.tmp_dir!(), "sdm-diagnose-#{System.pid()}-*")) == []
+    assert Path.wildcard(Path.join(System.tmp_dir!(), "sdmap-diagnose-#{System.pid()}-*")) == []
   end
 
   test "version and help" do
@@ -1386,8 +1389,8 @@ defmodule SdmCliTest do
   test "update does nothing and points to the shell function, whatever follows" do
     for args <- [["update"], ["update", "-v", "--", "--no-cache"], ["--verbose", "update", "x"]] do
       assert {2, "", err} = run(args)
-      assert err =~ "sdm update does nothing in this installation"
-      assert err =~ "cli/shell/sdm.sh"
+      assert err =~ "sdmap update does nothing in this installation"
+      assert err =~ "cli/shell/sdmap.sh"
     end
   end
 
@@ -1407,7 +1410,7 @@ defmodule SdmCliTest do
     await_server(config, tries - 1)
   end
 
-  test "the map server answers queries and diagrams like sdm without it", %{tmp_dir: dir} do
+  test "the map server answers queries and diagrams like sdmap without it", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])
     {0, _, _} = run(["build", "--config", config])
@@ -1471,11 +1474,11 @@ defmodule SdmCliTest do
       # Commands the server does not answer are left to the container.
       assert shell_served(dir, ["version"]) == {125, "", ""}
 
-      # The completion asks the server for elements, without starting sdm.
-      assert shell_complete(dir, "sdm query impact ownerserv") ==
+      # The completion asks the server for elements, without starting sdmap.
+      assert shell_complete(dir, "sdmap query impact ownerserv") ==
                ["OwnerService", "OwnerService.all\\(\\)", "OwnerService.welcome\\(long\\)"]
 
-      assert shell_complete(dir, "sdm diagram sequence 'OwnerService.w") ==
+      assert shell_complete(dir, "sdmap diagram sequence 'OwnerService.w") ==
                ["'OwnerService.welcome(long)"]
 
       # The server answered them all.
@@ -1515,7 +1518,7 @@ defmodule SdmCliTest do
 
       # A damaged query index: the answer comes without the server, which
       # says why, and is the same.
-      [values] = Path.wildcard(Path.join(dir, "sdm/cache/index-*/0/values.bin"))
+      [values] = Path.wildcard(Path.join(dir, "sdmap/cache/index-*/0/values.bin"))
       File.write!(values, :binary.copy(<<0>>, File.stat!(values).size))
       assert {0, damaged, err} = run(entries ++ ["--config", config])
       assert err =~ "[invalid_cache]"
@@ -1527,34 +1530,34 @@ defmodule SdmCliTest do
     end
 
     assert {3, _, _} = run(["map-server", "status", "--config", config])
-    refute File.exists?(Path.join(dir, "sdm/cache/map-server.state"))
+    refute File.exists?(Path.join(dir, "sdmap/cache/map-server.state"))
   end
 
-  # Asks the map server of the project in `dir` with _sdm_served of the
+  # Asks the map server of the project in `dir` with _sdmap_served of the
   # shell function; standard error goes through a file.
   defp shell_served(dir, args) do
     err = Path.join(dir, "shell.err")
-    script = ~S(. "$1"; dir="$2"; err="$3"; shift 3; _sdm_served "$dir" "$@" 2>"$err")
-    sh = Path.expand("../shell/sdm.sh", __DIR__)
+    script = ~S(. "$1"; dir="$2"; err="$3"; shift 3; _sdmap_served "$dir" "$@" 2>"$err")
+    sh = Path.expand("../shell/sdmap.sh", __DIR__)
     {out, code} = System.cmd("bash", ["-c", script, "bash", sh, dir, err | args])
     {code, out, File.read!(err)}
   end
 
-  # Completes `line` in `dir` with the Bash completion of sdm.sh, whose sdm
+  # Completes `line` in `dir` with the Bash completion of sdmap.sh, whose sdmap
   # would start a container, and returns the candidates.
   defp shell_complete(dir, line) do
     script = """
     . "$1"
-    sdm() { echo "sdm started" >&2; }
+    sdmap() { echo "sdmap started" >&2; }
     COMP_LINE="$2"
     COMP_POINT=${#COMP_LINE}
     read -ra COMP_WORDS <<<"$COMP_LINE"
     COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
-    _sdm_complete
+    _sdmap_complete
     printf '%s\\n' "${COMPREPLY[@]}"
     """
 
-    sh = Path.expand("../shell/sdm.sh", __DIR__)
+    sh = Path.expand("../shell/sdmap.sh", __DIR__)
 
     {out, 0} =
       System.cmd("bash", ["-c", script, "bash", sh, line], cd: dir, stderr_to_stdout: true)
@@ -1576,8 +1579,8 @@ defmodule SdmCliTest do
   test "the map server protocol takes complete requests only" do
     alias SdmCli.MapServer
 
-    request = "SDM1\0tok\0/x/sdm.json\x002\0query\0entries\0"
-    assert MapServer.parse_request(request) == {:ok, "tok", "/x/sdm.json", ["query", "entries"]}
+    request = "SDM1\0tok\0/x/sdmap.json\x002\0query\0entries\0"
+    assert MapServer.parse_request(request) == {:ok, "tok", "/x/sdmap.json", ["query", "entries"]}
 
     for cut <- 0..(byte_size(request) - 1) do
       assert MapServer.parse_request(binary_part(request, 0, cut)) == :more

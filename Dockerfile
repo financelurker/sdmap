@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Container image of the sdm command line tool, built from this repository
-# as a Mix release (see cli/mix.exs) in /opt/sdm.
+# Container image of the sdmap command line tool, built from this repository
+# as a Mix release (see cli/mix.exs) in /opt/sdmap.
 # Works with Docker and Podman alike.
 #
-#   docker build -t sdm .                                  # Alpine (default)
-#   docker build -t sdm:debian --build-arg BASE=debian .   # Debian
-#   docker run --rm -v "$PWD":/work sdm build
+#   docker build -t sdmap .                                  # Alpine (default)
+#   docker build -t sdmap:debian --build-arg BASE=debian .   # Debian
+#   docker run --rm -v "$PWD":/work sdmap build
 #
 # --build-arg BROWSER=chromium adds Chromium from the base's packages, for
-# sdm diagnose map (a few hundred MB more); without it, that command finds
+# sdmap diagnose map (a few hundred MB more); without it, that command finds
 # no browser in the image.
 #
 # With SELinux enforcing, mount with :Z (-v "$PWD":/work:Z).
@@ -60,9 +60,9 @@ RUN if [ "$BROWSER" = chromium ]; then \
       echo "BROWSER must be empty or chromium" >&2; exit 1; \
     fi
 # The release brings its own Erlang runtime; the runtime base provides the
-# system libraries it links against. bin/sdm is the command line tool.
-COPY --from=build /src/cli/_build/prod/rel/sdm /opt/sdm
-ENV PATH=/opt/sdm/bin:$PATH
+# system libraries it links against. bin/sdmap is the command line tool.
+COPY --from=build /src/cli/_build/prod/rel/sdmap /opt/sdmap
+ENV PATH=/opt/sdmap/bin:$PATH
 WORKDIR /work
-ENTRYPOINT ["sdm"]
+ENTRYPOINT ["sdmap"]
 CMD ["help"]

@@ -62,10 +62,10 @@ defmodule SdmJavaArchive.ControlFlowTest do
       |> Enum.sort()
       |> Enum.map_join("\n", fn {name, flow} -> text(name, flow) end)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "the control flow changed; run SDM_UPDATE_GOLDEN=1 mix test to accept it"
+           "the control flow changed; run SDMAP_UPDATE_GOLDEN=1 mix test to accept it"
   end
 
   test "names simple conditions and marks computed ones with their line" do

@@ -3,7 +3,7 @@
 
 defmodule SdmTools.Report do
   @moduledoc """
-  Shared argument handling and output for the `sdm.check.*` Mix tasks.
+  Shared argument handling and output for the `sdmap.check.*` Mix tasks.
   """
 
   @doc "Returns the repository root from the task arguments, `..` by default."

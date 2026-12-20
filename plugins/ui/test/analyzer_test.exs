@@ -43,13 +43,13 @@ defmodule SdmUi.AnalyzerTest do
   end
 
   defp golden(path, actual) do
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1" do
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1" do
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, actual)
     end
 
     assert actual == File.read!(path),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   defp analyze(elements, links) do

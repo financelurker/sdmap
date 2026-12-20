@@ -65,18 +65,18 @@ defmodule SdmCliClientsTest do
         }
       end
 
-    config = Path.join(dir, "sdm.json")
+    config = Path.join(dir, "sdmap.json")
 
     File.write!(
       config,
       JSON.encode!(%{
         "config_version" => "0.1.0",
         "name" => name,
-        "snapshot" => "sdm/snapshot",
+        "snapshot" => "sdmap/snapshot",
         "sources" => sources,
         "outputs" => [
-          %{"type" => "json", "path" => "sdm/json"},
-          %{"type" => "webmap", "path" => "sdm/map"}
+          %{"type" => "json", "path" => "sdmap/json"},
+          %{"type" => "webmap", "path" => "sdmap/map"}
         ]
       })
     )
@@ -86,7 +86,7 @@ defmodule SdmCliClientsTest do
   end
 
   defp read_map(dir) do
-    map = dir |> Path.join("sdm/json/map.json") |> File.read!() |> JSON.decode!()
+    map = dir |> Path.join("sdmap/json/map.json") |> File.read!() |> JSON.decode!()
 
     elements =
       for e <- map["elements"],
@@ -155,7 +155,7 @@ defmodule SdmCliClientsTest do
 
   # The data of the web map's script files in `uml/<folder>/`.
   defp parts(dir, folder) do
-    for file <- Path.wildcard(Path.join(dir, "sdm/map/uml/#{folder}/*.js")),
+    for file <- Path.wildcard(Path.join(dir, "sdmap/map/uml/#{folder}/*.js")),
         [_, json] <- [Regex.run(~r/^[^(]*\("[^"]*",(.*)\);?\s*$/s, File.read!(file))],
         %{} = part <- JSON.decode!("[" <> json <> "]"),
         entry <- part,

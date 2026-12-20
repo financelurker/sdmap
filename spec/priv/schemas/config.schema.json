@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/financelurker/software-documentation-map/spec/schemas/0.1/config.schema.json",
-  "title": "SDM project configuration",
-  "description": "What SDM acquires, how it builds the map and which outputs it renders. Spec version 0.1.0.",
+  "$id": "https://sdmap.io/spec/schemas/0.1/config.schema.json",
+  "title": "SDMap project configuration",
+  "description": "What SDMap acquires, how it builds the map and which outputs it renders. Spec version 0.1.0.",
   "type": "object",
   "required": ["config_version", "name", "snapshot", "sources", "outputs"],
   "additionalProperties": false,

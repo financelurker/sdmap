@@ -66,20 +66,20 @@ defmodule SdmJpa.AnalyzerTest do
 
   test "matches the golden file for the shop app with the flyway tables" do
     actual = canonical(analyze(with_flyway()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   @callbacks_golden Path.expand("golden/callbacks-app.jsonl", __DIR__)
 
   test "matches the golden file for the callbacks app" do
     actual = canonical(analyze(input(callbacks(), callbacks_elements())))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@callbacks_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@callbacks_golden, actual)
 
     assert actual == File.read!(@callbacks_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   # The callbacks of the callbacks app: {code, entity, attributes}, by

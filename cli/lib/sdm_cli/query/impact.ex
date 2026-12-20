@@ -3,7 +3,7 @@
 
 defmodule SdmCli.Query.Impact do
   @moduledoc """
-  The answers of `sdm query impact` and `sdm query path` as text and as
+  The answers of `sdmap query impact` and `sdmap query path` as text and as
   JSON (see `SdmCore.Query.impact/4` and `SdmCore.Query.path/5`).
 
   `impact` gives Markdown in up to four sections, each only if it has

@@ -3,7 +3,7 @@
 
 defmodule SdmThymeleaf do
   @moduledoc """
-  Thymeleaf plugin of the Software Documentation Map (SDM).
+  Thymeleaf plugin of the Software Documentation Map (SDMap).
 
     * `SdmThymeleaf.Dialect` (type `thymeleaf`) is a dialect of the
       `html` analyzer: it reads the link expressions, bindings,

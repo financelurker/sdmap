@@ -6,7 +6,7 @@ defmodule SdmSdk.Output do
   Behaviour of outputs: plugins that render the map into files.
 
   An output is a pure function of the map and its options, like an analyzer.
-  It returns the files as data; SDM checks the paths and writes them. Equal
+  It returns the files as data; SDMap checks the paths and writes them. Equal
   input MUST give byte-identical files.
   """
 

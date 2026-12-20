@@ -3,24 +3,24 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Map references (`sdm_map`)
+# Map references (`sdmap`)
 
-Connector and analyzer `sdm_map`: connect the map of a project to the maps
+Connector and analyzer `sdmap`: connect the map of a project to the maps
 of the artifacts it bundles, as the specification's
 [References between maps](../../spec/docs/map-references.md) defines it.
-The typical case is a product built from several modules, each its own SDM
+The typical case is a product built from several modules, each its own SDMap
 project: the product's JAR bundles the module JARs, and each module has its
 own map.
 
 The module writes its map with the [`json`](../json/) output. The product
-names that map as a source; the analyzer `sdm_map` then starts on its own:
+names that map as a source; the analyzer `sdmap` then starts on its own:
 
 ```json
 {
   "sources": [
     {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/app.jar"}},
-    {"id": "orders", "type": "sdm_map", "mode": "refreshed",
-     "options": {"path": "../orders/sdm/json", "include": "reference"}}
+    {"id": "orders", "type": "sdmap", "mode": "refreshed",
+     "options": {"path": "../orders/sdmap/json", "include": "reference"}}
   ]
 }
 ```
@@ -39,7 +39,7 @@ acquired with.
 ## What the analyzer does
 
 The analyzer requires `jar`, applies when there is a source of type
-`sdm_map`, and has no options. A referenced map belongs to
+`sdmap`, and has no options. A referenced map belongs to
 a `library` element if the library's purl and SHA-256 equal those of an
 `artifact` element of the map; equal coordinates with another digest, for
 example a rebuilt snapshot version, do not match and are reported with the

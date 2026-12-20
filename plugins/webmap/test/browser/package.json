@@ -1,5 +1,5 @@
 {
-  "name": "sdm-webmap-browser-tests",
+  "name": "sdmap-webmap-browser-tests",
   "private": true,
   "description": "Browser tests of the web map: open built maps in Chromium and Firefox and check how they render",
   "license": "AGPL-3.0-only",

@@ -3,7 +3,7 @@
 
 defmodule SdmHtmlAnalyzer do
   @moduledoc """
-  HTML plugin of the Software Documentation Map (SDM).
+  HTML plugin of the Software Documentation Map (SDMap).
 
     * `SdmHtmlAnalyzer.Analyzer` (type `html`) builds on the `jar`
       analyzer and adds the user interfaces that the HTML documents and

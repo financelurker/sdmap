@@ -27,7 +27,7 @@ defmodule SdmCore.QueryStoreTest do
 
   defp open(config), do: QueryStore.open(config, Plugins.new(plugins()))
 
-  defp store_dir(dir), do: dir |> Path.join("sdm/cache/index-*") |> Path.wildcard()
+  defp store_dir(dir), do: dir |> Path.join("sdmap/cache/index-*") |> Path.wildcard()
 
   test "a build writes the query index, which answers like the map", %{tmp_dir: dir} do
     {path, config, report} = built(dir)
@@ -82,7 +82,7 @@ defmodule SdmCore.QueryStoreTest do
     one = Path.join(dir, "one")
     [store] = store_dir(one)
     File.touch!(Path.join(store, "manifest.json"), {{2000, 1, 1}, {0, 0, 0}})
-    {:ok, _} = SdmCore.build(Path.join(one, "sdm.json"), plugins(), project: &project/3)
+    {:ok, _} = SdmCore.build(Path.join(one, "sdmap.json"), plugins(), project: &project/3)
     assert File.stat!(Path.join(store, "manifest.json")).mtime == {{2000, 1, 1}, {0, 0, 0}}
   end
 

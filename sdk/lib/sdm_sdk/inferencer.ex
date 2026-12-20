@@ -60,7 +60,7 @@ defmodule SdmSdk.Inferencer do
   defmodule Result do
     @moduledoc """
     What an inferencer estimated, and its warnings. Order does not matter;
-    SDM sorts. SDM leaves out the whole result, and reports why, if an
+    SDMap sorts. SDMap leaves out the whole result, and reports why, if an
     estimate names an element that is not in the map, is not of a valid
     kind or value, or has the id of another estimate.
     """

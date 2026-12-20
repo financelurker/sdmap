@@ -3,11 +3,11 @@
 
 defmodule SdmMap.Analyzer do
   @moduledoc """
-  Analyzer `sdm_map`: connects the maps that `sdm_map` sources deliver to
+  Analyzer `sdmap`: connects the maps that `sdmap` sources deliver to
   the `library` elements of this map, as the specification's "References
   between maps" defines it.
 
-  For each `sdm_map` source, in the order of their ids:
+  For each `sdmap` source, in the order of their ids:
 
     1. The map document is read and validated against the map schema. A
        document that is too large, not JSON or not a valid map is reported
@@ -37,7 +37,7 @@ defmodule SdmMap.Analyzer do
   alias SdmSdk.{Diagnostic, Element, Enrichment, Link}
 
   @impl true
-  def type, do: "sdm_map"
+  def type, do: "sdmap"
 
   @impl true
   def sdk_version, do: "0.1.0"
@@ -45,15 +45,15 @@ defmodule SdmMap.Analyzer do
   @impl true
   def requires, do: ["jar"]
 
-  @doc "Applies if the snapshot has a source of type `sdm_map`."
+  @doc "Applies if the snapshot has a source of type `sdmap`."
   @impl true
-  def applies?(input), do: Enum.any?(input.sources, &(&1.type == "sdm_map"))
+  def applies?(input), do: Enum.any?(input.sources, &(&1.type == "sdmap"))
 
   @impl true
   def validate_options(options) do
     case Enum.sort(Map.keys(options)) do
       [] -> :ok
-      keys -> {:error, for(k <- keys, do: {"/" <> k, "is not an option of the sdm_map analyzer"})}
+      keys -> {:error, for(k <- keys, do: {"/" <> k, "is not an option of the sdmap analyzer"})}
     end
   end
 
@@ -69,7 +69,7 @@ defmodule SdmMap.Analyzer do
 
     acc =
       input.sources
-      |> Enum.filter(&(&1.type == "sdm_map"))
+      |> Enum.filter(&(&1.type == "sdmap"))
       |> Enum.sort_by(& &1.id)
       |> Enum.reduce(initial, fn source, acc ->
         case load(source, input.read) do

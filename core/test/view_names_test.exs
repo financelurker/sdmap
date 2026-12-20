@@ -10,7 +10,7 @@ defmodule SdmCore.ViewNamesTest do
 
   @moduletag :tmp_dir
 
-  defp views_file(dir), do: Path.join(dir, "sdm/cache/views.txt")
+  defp views_file(dir), do: Path.join(dir, "sdmap/cache/views.txt")
 
   test "a build puts the names of the default views into the cache", %{tmp_dir: dir} do
     path = write_config(dir)

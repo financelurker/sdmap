@@ -210,7 +210,7 @@
 
   function has(v) { return v !== null && v !== undefined; }
 
-  window.SDM_LOD = {
+  window.SDMAP_LOD = {
     T: T, scale: scale, text: text, line: line, component: component, boxForm: boxForm, ghost: ghost,
     box: box, inner: inner, eventLevel: eventLevel, port: port, rows: rows, area: area, structure: structure
   };

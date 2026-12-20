@@ -3,17 +3,17 @@
 
 defmodule SdmCli do
   @moduledoc """
-  Command line interface of the Software Documentation Map (SDM).
+  Command line interface of the Software Documentation Map (SDMap).
 
-      sdm acquire | build | run | clean [options]
-      sdm query find TERM | show ELEMENT | links ELEMENT | entries | chain ELEMENT | views [options]
-      sdm diagram sequence ENTRY | structure ENTRY [options]
-      sdm diagnose map [options]
-      sdm update | version
-      sdm help [COMMAND]
+      sdmap acquire | build | run | clean [options]
+      sdmap query find TERM | show ELEMENT | links ELEMENT | entries | chain ELEMENT | views [options]
+      sdmap diagram sequence ENTRY | structure ENTRY [options]
+      sdmap diagnose map [options]
+      sdmap update | version
+      sdmap help [COMMAND]
 
-  `sdm help` prints the overview of all commands and the exit codes;
-  `sdm help COMMAND` or `sdm COMMAND --help` prints the usage, description
+  `sdmap help` prints the overview of all commands and the exit codes;
+  `sdmap help COMMAND` or `sdmap COMMAND --help` prints the usage, description
   and options of one command. The help is kept in `SdmCli.Help`, the one
   place that describes the commands and their options.
 
@@ -21,7 +21,7 @@ defmodule SdmCli do
   the snapshot into the map and writes the configured outputs, offline;
   `run` does both. `build`, `run` and `diagram` take what the analyzers
   found from the map cache (see `SdmCore.MapCache`) when nothing changed.
-  `clean` removes what SDM wrote. `query` answers small questions about the
+  `clean` removes what SDMap wrote. `query` answers small questions about the
   built map from the cache (see `SdmCli.Query`). `diagram sequence` prints
   the Mermaid sequence diagram of an entry point (see `SdmUml.Sequence`),
   with `--structures` also the class diagram of each data structure it
@@ -29,7 +29,7 @@ defmodule SdmCli do
   data type's structure (see `SdmUml.Structure`).
   `diagnose map` measures how smoothly the UML view of the web map runs
   (see `SdmWebmap.Fuzz`). `update` only exists for the Bash function in
-  `cli/shell/sdm.sh` and prints a hint here.
+  `cli/shell/sdmap.sh` and prints a hint here.
 
   Exit codes:
 
@@ -50,7 +50,7 @@ defmodule SdmCli do
   `js` (`SdmJsAnalyzer`), `ui` (`SdmUi`) and `jpa` (`SdmJpa`), `java_io` (`SdmJavaIo`), `grpc_java` and `grpc_fallback` (`SdmGrpcJava`), `grpc_spring`
   (`SdmGrpcSpring`), `lognet_grpc` (`SdmLognetGrpc`),
   connector and analyzer
-  `sdm_map` (`SdmMap`), inferencers `similarity` (`SdmSimilarity`) and
+  `sdmap` (`SdmMap`), inferencers `similarity` (`SdmSimilarity`) and
   `match` (`SdmSimilarity.Match`), which run only if the configuration
   lists them, and outputs `webmap`
   (`SdmWebmap`), `mermaid` (`SdmMermaid`) and `json` (`SdmJson`).
@@ -65,10 +65,10 @@ defmodule SdmCli do
   defdelegate commands, to: Help
 
   @update_hint """
-  sdm update does nothing in this installation. It is a command of the Bash
-  function sdm in cli/shell/sdm.sh of the SDM repository, which pulls the
+  sdmap update does nothing in this installation. It is a command of the Bash
+  function sdmap in cli/shell/sdmap.sh of the SDMap repository, which pulls the
   repository, rebuilds the container image and reloads itself. Source that
-  file from your shell, or define your own alias or function to update sdm.
+  file from your shell, or define your own alias or function to update sdmap.
   """
 
   @doc "The plugin modules the CLI bundles."
@@ -92,8 +92,8 @@ defmodule SdmCli do
         SdmMap.plugins() ++ [SdmSimilarity, SdmSimilarity.Match, SdmWebmap, SdmMermaid, SdmJson]
 
   @doc """
-  Entry point of the `sdm` command of the release (`bin/sdm`, see
-  `cli/rel/sdm`): starts the CLI's applications, runs the command and ends
+  Entry point of the `sdmap` command of the release (`bin/sdmap`, see
+  `cli/rel/sdmap`): starts the CLI's applications, runs the command and ends
   the VM with its exit code.
 
   The release evaluates this on a VM that has loaded the applications but
@@ -175,7 +175,7 @@ defmodule SdmCli do
     if Enum.any?(args, &(&1 in ["--no-cache", "--verbose"])) do
       run_here.()
     else
-      case SdmCli.MapServer.forward(args, config || "sdm.json") do
+      case SdmCli.MapServer.forward(args, config || "sdmap.json") do
         {:ok, code} -> code
         :unavailable -> run_here.()
       end
@@ -214,7 +214,7 @@ defmodule SdmCli do
 
   @help_flags ["-h", "--help"]
 
-  # `sdm`, `sdm help [COMMAND]`, `sdm --help` and `sdm COMMAND ... --help`
+  # `sdmap`, `sdmap help [COMMAND]`, `sdmap --help` and `sdmap COMMAND ... --help`
   # print the help instead of running anything. `update` takes any
   # arguments, so its --help is left to it.
   defp help_request([]), do: {:help, :overview}
@@ -434,7 +434,7 @@ defmodule SdmCli do
   end
 
   defp command("version", _opts) do
-    IO.puts("sdm #{version()} (specification #{SdmSpec.version()}, SDK #{SdmSdk.version()})")
+    IO.puts("sdmap #{version()} (specification #{SdmSpec.version()}, SDK #{SdmSdk.version()})")
     0
   end
 
@@ -461,7 +461,7 @@ defmodule SdmCli do
     end)
   end
 
-  defp config_path(opts), do: Keyword.get(opts, :config, "sdm.json")
+  defp config_path(opts), do: Keyword.get(opts, :config, "sdmap.json")
 
   defp cache_option(opts), do: [cache: not Keyword.get(opts, :no_cache, false)]
 
@@ -504,7 +504,7 @@ defmodule SdmCli do
   # The report goes to standard output, problems to standard error. Neither
   # names the map's content or paths.
   defp diagnose_map(opts) do
-    with {:ok, config} <- SdmCore.Config.load(Keyword.get(opts, :config, "sdm.json")),
+    with {:ok, config} <- SdmCore.Config.load(Keyword.get(opts, :config, "sdmap.json")),
          {:ok, dir} <- webmap_dir(config.outputs, opts[:output]),
          {:ok, report} <-
            SdmWebmap.Fuzz.run(dir,

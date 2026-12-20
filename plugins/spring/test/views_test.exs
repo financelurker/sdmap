@@ -46,10 +46,10 @@ defmodule SdmSpring.ViewsTest do
         CanonicalJson.encode!(%{"method" => key, "spring" => spring}) <> "\n"
       end)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
 
     assert facts() == facts()
   end

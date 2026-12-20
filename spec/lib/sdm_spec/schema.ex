@@ -3,7 +3,7 @@
 
 defmodule SdmSpec.Schema do
   @moduledoc """
-  A validator for the subset of JSON Schema (draft 2020-12) that the SDM
+  A validator for the subset of JSON Schema (draft 2020-12) that the SDMap
   schemas use.
 
   Supported keywords: `type`, `properties`, `required`,

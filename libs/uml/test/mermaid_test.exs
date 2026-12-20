@@ -38,10 +38,10 @@ defmodule SdmUml.MermaidTest do
     {elements, links} = sample_app()
     actual = elements |> SdmUml.diagrams(links) |> SdmUml.mermaid() |> markdown()
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "has a diagram for every node with children and for members shown only in flowcharts" do

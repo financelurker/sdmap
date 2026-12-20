@@ -18,7 +18,7 @@ later view of the runtime environment can show that two applications
 share one database.
 
 **Address:** the name of the table or routine, qualified by its schema if
-one is named (`schema.table`), in lower case: SDM treats SQL identifiers
+one is named (`schema.table`), in lower case: SDMap treats SQL identifiers
 as case-insensitive, quoted or not. Overloaded routines of the same name
 are one operation.
 

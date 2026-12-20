@@ -615,7 +615,7 @@ defmodule SdmSpecTest do
           "outputs" => [
             output,
             output,
-            %{output | "path" => "sdm/snapshot/x"}
+            %{output | "path" => "sdmap/snapshot/x"}
           ],
           "analyzers" => [%{"type" => "jar"}, %{"type" => "jar"}],
           "views" => [%{"name" => "code"}, %{"name" => "code", "layers" => ["java"]}]

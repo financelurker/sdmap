@@ -18,7 +18,7 @@ defmodule SdmCore.MapServerTest do
   end
 
   defp more_items(dir) do
-    {:ok, config} = dir |> Path.join("sdm.json") |> File.read!() |> JSON.decode()
+    {:ok, config} = dir |> Path.join("sdmap.json") |> File.read!() |> JSON.decode()
 
     put_in(
       config,
@@ -163,9 +163,9 @@ defmodule SdmCore.MapServerTest do
     # Without the index, the server keeps the shadows in memory.
     stop_supervised!(MapServer)
 
-    for name <- File.ls!(Path.join(dir, "sdm/cache")),
+    for name <- File.ls!(Path.join(dir, "sdmap/cache")),
         String.starts_with?(name, "index-"),
-        do: File.rm_rf!(Path.join([dir, "sdm/cache", name]))
+        do: File.rm_rf!(Path.join([dir, "sdmap/cache", name]))
 
     server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
     assert {:ok, %{map: loaded}} = MapServer.current(server)

@@ -3,8 +3,8 @@
 
 defmodule SdmCli.Help do
   @moduledoc """
-  The help of the CLI: an overview of all commands (`sdm help`) and the
-  usage, description and options of each command (`sdm help COMMAND`).
+  The help of the CLI: an overview of all commands (`sdmap help`) and the
+  usage, description and options of each command (`sdmap help COMMAND`).
 
   The help is kept as data here and laid out by `render/2`, a pure function
   of the topic, the width and whether to use colors. Only `terminal/1`
@@ -33,7 +33,7 @@ defmodule SdmCli.Help do
   @default_width 80
   @gap 3
 
-  @config {"--config FILE", "Configuration file (default: `sdm.json`)"}
+  @config {"--config FILE", "Configuration file (default: `sdmap.json`)"}
   @verbose {"--verbose", "Log what happens, such as whether the map cache was used"}
   @no_cache {"--no-cache", "Analyze in any case and replace the cached map"}
   @details {"--details",
@@ -49,22 +49,22 @@ defmodule SdmCli.Help do
   @commands %{
     "acquire" => %{
       summary: "Read the configured sources into the snapshot",
-      usage: ["sdm acquire [options]"],
+      usage: ["sdmap acquire [options]"],
       about: [
         "Reads the configured sources into the snapshot. This is the only step that " <>
           "reads the sources; `build` then works offline from the snapshot. If single " <>
           "sources fail, their previous snapshot entries are kept and the errors are reported."
       ],
       options: [@config, {"--verbose", "Log what happens"}, @details, @help],
-      examples: ["sdm acquire", "sdm acquire --config release/sdm.json"]
+      examples: ["sdmap acquire", "sdmap acquire --config release/sdmap.json"]
     },
     "build" => %{
       summary: "Build the map and its outputs from the snapshot, offline",
-      usage: ["sdm build [options]"],
+      usage: ["sdmap build [options]"],
       about: [
         "Turns the snapshot into the map and writes the configured outputs, offline.",
         "It takes what the analyzers found from the map cache if the snapshot, the " <>
-          "configuration and SDM are the same as when it was written, and analyzes " <>
+          "configuration and SDMap are the same as when it was written, and analyzes " <>
           "otherwise. The result is the same either way."
       ],
       options: [
@@ -74,11 +74,11 @@ defmodule SdmCli.Help do
         @no_cache,
         @help
       ],
-      examples: ["sdm build", "sdm build --no-cache --verbose"]
+      examples: ["sdmap build", "sdmap build --no-cache --verbose"]
     },
     "run" => %{
       summary: "Acquire, then build",
-      usage: ["sdm run [options]"],
+      usage: ["sdmap run [options]"],
       about: [
         "Runs `acquire`, then `build`. The two steps stay separate: the build still " <>
           "reads only the snapshot. If acquire does nothing (exit code 2), the build " <>
@@ -89,35 +89,35 @@ defmodule SdmCli.Help do
           "that disappears at the end. Standard output stays empty."
       ],
       options: [@config, @verbose, @details, @no_cache, @help],
-      examples: ["sdm run", "sdm run --details"]
+      examples: ["sdmap run", "sdmap run --details"]
     },
     "clean" => %{
       summary: "Remove the outputs, the map cache and the snapshot",
-      usage: ["sdm clean [options]"],
+      usage: ["sdmap clean [options]"],
       about: [
-        "Removes what SDM wrote for the project: the output directories (only those " <>
-          "with SDM's marker file), the map cache and the snapshot, including the " <>
+        "Removes what SDMap wrote for the project: the output directories (only those " <>
+          "with SDMap's marker file), the map cache and the snapshot, including the " <>
           "entries of frozen sources. It prints what it removed. The sources themselves " <>
           "are never touched."
       ],
       options: [@config, @help],
-      examples: ["sdm clean"]
+      examples: ["sdmap clean"]
     },
     "query" => %{
       summary: "Query the built map: find, links, chain, impact, path and more",
       usage: [
-        "sdm query find TERM [options]",
-        "sdm query show ELEMENT [options]",
-        "sdm query links ELEMENT [options]",
-        "sdm query entries [options]",
-        "sdm query chain ELEMENT [options]",
-        "sdm query impact ELEMENT [options]",
-        "sdm query path FROM TO [options]",
-        "sdm query aspects ELEMENT [options]",
-        "sdm query views [options]",
-        "sdm query similar ELEMENT [options]",
-        "sdm query family ELEMENT [options]",
-        "sdm query complete WORD [options]"
+        "sdmap query find TERM [options]",
+        "sdmap query show ELEMENT [options]",
+        "sdmap query links ELEMENT [options]",
+        "sdmap query entries [options]",
+        "sdmap query chain ELEMENT [options]",
+        "sdmap query impact ELEMENT [options]",
+        "sdmap query path FROM TO [options]",
+        "sdmap query aspects ELEMENT [options]",
+        "sdmap query views [options]",
+        "sdmap query similar ELEMENT [options]",
+        "sdmap query family ELEMENT [options]",
+        "sdmap query complete WORD [options]"
       ],
       about: [
         "Answers small questions about the built map, read only from the map cache " <>
@@ -200,24 +200,24 @@ defmodule SdmCli.Help do
         @help
       ],
       examples: [
-        "sdm query find Owner --type class",
-        "sdm query find welcome --view code",
-        "sdm query links 'GET /owners/{id}' --direction out --depth 2",
-        "sdm query entries --format json",
-        "sdm query entries --technology java --exported",
-        "sdm query chain 'GET /owners/{id}'",
-        "sdm query impact 'POST /orders'",
-        "sdm query impact 'POST /orders' --details",
-        "sdm query path 'POST /orders' 'kafka orders.placed'",
-        "sdm query aspects class:org.example.OrderService",
-        "sdm query views",
-        "sdm query similar class:org.example.Owner",
-        "sdm query family class:org.example.Owner"
+        "sdmap query find Owner --type class",
+        "sdmap query find welcome --view code",
+        "sdmap query links 'GET /owners/{id}' --direction out --depth 2",
+        "sdmap query entries --format json",
+        "sdmap query entries --technology java --exported",
+        "sdmap query chain 'GET /owners/{id}'",
+        "sdmap query impact 'POST /orders'",
+        "sdmap query impact 'POST /orders' --details",
+        "sdmap query path 'POST /orders' 'kafka orders.placed'",
+        "sdmap query aspects class:org.example.OrderService",
+        "sdmap query views",
+        "sdmap query similar class:org.example.Owner",
+        "sdmap query family class:org.example.Owner"
       ]
     },
     "diagram" => %{
       summary: "Print Mermaid sequence diagrams and data structures",
-      usage: ["sdm diagram sequence ENTRY [options]", "sdm diagram structure ENTRY [options]"],
+      usage: ["sdmap diagram sequence ENTRY [options]", "sdmap diagram structure ENTRY [options]"],
       about: [
         "Builds the map from the snapshot like `build`, offline, but writes no outputs: " <>
           "it prints a Mermaid diagram to standard output.",
@@ -258,20 +258,20 @@ defmodule SdmCli.Help do
         @help
       ],
       examples: [
-        "sdm diagram sequence 'GET /owners/{id}' --depth 3",
-        "sdm diagram sequence CleanupJob.run > cleanup.mmd",
-        "sdm diagram sequence 'GET /owners/{id}' --view code --depth 3 --structures > owners.md",
-        "sdm diagram structure 'OwnerRepository#findById'",
-        "sdm diagram structure owners --similar > owners.md"
+        "sdmap diagram sequence 'GET /owners/{id}' --depth 3",
+        "sdmap diagram sequence CleanupJob.run > cleanup.mmd",
+        "sdmap diagram sequence 'GET /owners/{id}' --view code --depth 3 --structures > owners.md",
+        "sdmap diagram structure 'OwnerRepository#findById'",
+        "sdmap diagram structure owners --similar > owners.md"
       ]
     },
     "map-server" => %{
       summary: "Keep the map in memory, so that query and diagram answer at once",
       usage: [
-        "sdm map-server start [options]",
-        "sdm map-server stop [options]",
-        "sdm map-server restart [options]",
-        "sdm map-server status [options]"
+        "sdmap map-server start [options]",
+        "sdmap map-server stop [options]",
+        "sdmap map-server restart [options]",
+        "sdmap map-server status [options]"
       ],
       about: [
         "Starts, stops or shows a background process that keeps the map of the project " <>
@@ -294,14 +294,14 @@ defmodule SdmCli.Help do
         @help
       ],
       examples: [
-        "sdm map-server start",
-        "sdm map-server status",
-        "sdm map-server start --idle-timeout 60"
+        "sdmap map-server start",
+        "sdmap map-server status",
+        "sdmap map-server start --idle-timeout 60"
       ]
     },
     "diagnose" => %{
       summary: "Measure how smoothly the UML view of the web map runs",
-      usage: ["sdm diagnose map [options]"],
+      usage: ["sdmap diagnose map [options]"],
       about: [
         "Drives a headless Chromium, Chrome or Edge along random but repeatable paths " <>
           "through the UML view of the built web map (zoom, pinch, pan, jumps, Fit) " <>
@@ -320,18 +320,18 @@ defmodule SdmCli.Help do
         {"--steps N", "Steps per path, 1 to 1000 (default: 60)"},
         {"--slowdown N", "CPU slowdown, 1 (none) to 20 (default: 4)"},
         {"--browser PATH",
-         "The browser to drive (default: `$SDM_BROWSER`, else the first one on the `PATH`)"},
+         "The browser to drive (default: `$SDMAP_BROWSER`, else the first one on the `PATH`)"},
         @config,
         @help
       ],
-      examples: ["sdm diagnose map", "sdm diagnose map --seed 1 --seed 2 --slowdown 1"]
+      examples: ["sdmap diagnose map", "sdmap diagnose map --seed 1 --seed 2 --slowdown 1"]
     },
     "update" => %{
-      summary: "Update sdm (only in the shell function of cli/shell/sdm.sh)",
-      usage: ["sdm update"],
+      summary: "Update sdmap (only in the shell function of cli/shell/sdmap.sh)",
+      usage: ["sdmap update"],
       about: [
-        "Does nothing here: it exists so that the Bash function `sdm` in " <>
-          "`cli/shell/sdm.sh`, which runs the container image, can offer `sdm update`. " <>
+        "Does nothing here: it exists so that the Bash function `sdmap` in " <>
+          "`cli/shell/sdmap.sh`, which runs the container image, can offer `sdmap update`. " <>
           "There it pulls the repository, rebuilds the image and reloads the function. " <>
           "The CLI itself prints a hint and exits with code 2, whatever arguments follow."
       ],
@@ -340,20 +340,20 @@ defmodule SdmCli.Help do
     },
     "version" => %{
       summary: "Print the version",
-      usage: ["sdm version"],
-      about: ["Prints the version of sdm, of the specification and of the plugin SDK."],
+      usage: ["sdmap version"],
+      about: ["Prints the version of sdmap, of the specification and of the plugin SDK."],
       options: [@help],
       examples: []
     },
     "help" => %{
       summary: "Print this help, or the help of one command",
-      usage: ["sdm help [<command>]"],
+      usage: ["sdmap help [<command>]"],
       about: [
         "Prints the overview of all commands or the help of one command, as wide as " <>
-          "the terminal. `sdm <command> --help` does the same."
+          "the terminal. `sdmap <command> --help` does the same."
       ],
       options: [],
-      examples: ["sdm help query"]
+      examples: ["sdmap help query"]
     }
   }
 
@@ -454,7 +454,7 @@ defmodule SdmCli.Help do
         do: [{:h, "Usage:"} | usage_lines(command, width)],
         else: []
 
-    more = if command?(command || ""), do: "sdm help #{command}", else: "sdm help"
+    more = if command?(command || ""), do: "sdmap help #{command}", else: "sdmap help"
     what = if command?(command || ""), do: "for its options.", else: "for the commands."
 
     lines =
@@ -477,13 +477,13 @@ defmodule SdmCli.Help do
         [[{:h, title}] | table(rows, w, width)] ++ [[]]
       end)
 
-    paragraph("sdm builds a map of a software release from its sources.", width) ++
+    paragraph("sdmap builds a map of a software release from its sources.", width) ++
       [
         [],
         [
           {:h, "Usage:"},
           {:p, " "},
-          {:l, "sdm"},
+          {:l, "sdmap"},
           {:p, " "},
           {:m, "<command>"},
           {:p, " [options]"}
@@ -495,8 +495,8 @@ defmodule SdmCli.Help do
       named_table(@exit_codes, width) ++
       [[]] ++
       paragraph(
-        "Most commands read `sdm.json` in the current directory; `--config FILE` picks " <>
-          "another. Run `sdm help <command>` for its usage and options.",
+        "Most commands read `sdmap.json` in the current directory; `--config FILE` picks " <>
+          "another. Run `sdmap help <command>` for its usage and options.",
         width
       )
   end

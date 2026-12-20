@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: CC-BY-4.0
 -->
 
-# SDM specification 0.1.0
+# SDMap specification 0.1.0
 
 Status: **draft, unreleased**. Version 0.1.0 is completed by the first
 technical slice (a Java artifact rendered as a web map) and may still change
@@ -40,4 +40,4 @@ While the major version is 0, a minor version may break compatibility; from
 ## Not yet specified
 
 Views and roles, and the vocabulary of
-further element and link types. They are added when SDM first needs them.
+further element and link types. They are added when SDMap first needs them.

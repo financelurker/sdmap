@@ -6,12 +6,12 @@ defmodule SdmSdk.Item do
   One item a connector delivers for the snapshot.
 
   * `key`: unique within the source, for example `"artifact"`
-  * `content`: the bytes, either in memory or as a file SDM copies from
+  * `content`: the bytes, either in memory or as a file SDMap copies from
   * `origin`: where the item was read from, for example a path or URL
   * `revision`: which version of the item this is, for example
     `"sha256:<digest>"` or a commit id
 
-  SDM computes digest and size, and records the retrieval time.
+  SDMap computes digest and size, and records the retrieval time.
   """
 
   @enforce_keys [:key, :content, :origin, :revision]

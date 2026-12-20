@@ -196,7 +196,7 @@ defmodule SdmUi.TestHelper do
     }
   end
 
-  @doc "A map document of `elements` and `links`, as SDM writes it."
+  @doc "A map document of `elements` and `links`, as SDMap writes it."
   def map_document(elements, links) do
     %{
       "spec_version" => "0.1.0",

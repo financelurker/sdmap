@@ -3,13 +3,13 @@
 
 defmodule SdmCore.Clean do
   @moduledoc """
-  Removes what SDM wrote for a project: the output directories, the map
+  Removes what SDMap wrote for a project: the output directories, the map
   cache and the snapshot, so that the project folder is as before the first
   run.
 
-  Only what SDM itself creates is removed:
+  Only what SDMap itself creates is removed:
 
-    * an output directory only if it has SDM's marker file (see
+    * an output directory only if it has SDMap's marker file (see
       `SdmCore.Writer`); a directory without it is reported and kept,
     * from the cache directory only the cache's own files (`map-*.bin`,
       `map-*.json` of earlier versions, the output entries `output-*.json`,
@@ -29,7 +29,7 @@ defmodule SdmCore.Clean do
   alias SdmCore.{Config, OutputCache, QueryStore, ViewNames}
   alias SdmSdk.Diagnostic
 
-  @marker ".sdm-output"
+  @marker ".sdmap-output"
   @cache_file ~r/\A(map-[0-9a-f]{64}\.(json|bin)|\.map-[0-9a-f]{64}\.(json|bin)\.\d+\.tmp)\z/
 
   @typedoc "What was removed (paths relative to the configuration's folder) and what was kept."
@@ -75,7 +75,7 @@ defmodule SdmCore.Clean do
       {:ok, names} ->
         if @marker in names or names == [],
           do: rm_rf(dir),
-          else: {:error, "the output directory was not created by SDM; kept it"}
+          else: {:error, "the output directory was not created by SDMap; kept it"}
 
       {:error, reason} ->
         {:error, "cannot read the output directory: #{:file.format_error(reason)}"}
@@ -93,7 +93,7 @@ defmodule SdmCore.Clean do
   defp snapshot(dir),
     do: remove_own(dir, &(&1 in ["manifest.json", "manifest.json.tmp", "blobs"]))
 
-  # Removes the entries of `dir` that SDM owns, then `dir` if it is empty.
+  # Removes the entries of `dir` that SDMap owns, then `dir` if it is empty.
   defp remove_own(dir, own?) do
     case File.ls(dir) do
       {:error, :enoent} ->

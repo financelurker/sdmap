@@ -86,7 +86,7 @@ defmodule SdmCore.InferTest do
 
     # Without the snapshot's blobs, only the cache can give the same map.
     File.rm_rf!(Path.join(dir, "snapshot/blobs"))
-    path = Path.join(dir, "sdm.json")
+    path = Path.join(dir, "sdmap.json")
     {:ok, second} = SdmCore.build(path, plugins())
     assert second.map == first.map
 
@@ -158,6 +158,6 @@ defmodule SdmCore.InferTest do
       "inferencers" => inferencers
     }
 
-    Config.from_doc(doc, "/nowhere/sdm.json")
+    Config.from_doc(doc, "/nowhere/sdmap.json")
   end
 end

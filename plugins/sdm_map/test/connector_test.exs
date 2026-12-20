@@ -12,7 +12,7 @@ defmodule SdmMap.ConnectorTest do
   defp source(dir, options, mode \\ :refreshed, revision \\ nil),
     do: %Source{
       id: "module",
-      type: "sdm_map",
+      type: "sdmap",
       mode: mode,
       base_dir: Path.join(dir, "product"),
       revision: revision,
@@ -21,8 +21,8 @@ defmodule SdmMap.ConnectorTest do
 
   setup %{tmp_dir: dir} do
     File.mkdir_p!(Path.join(dir, "product"))
-    File.mkdir_p!(Path.join(dir, "module/sdm/json"))
-    File.write!(Path.join(dir, "module/sdm/json/map.json"), "{}")
+    File.mkdir_p!(Path.join(dir, "module/sdmap/json"))
+    File.write!(Path.join(dir, "module/sdmap/json/map.json"), "{}")
     %{revision: "sha256:" <> SdmSpec.Id.digest("{}")}
   end
 
@@ -32,17 +32,17 @@ defmodule SdmMap.ConnectorTest do
   } do
     assert {:ok,
             [
-              %Item{key: "map", origin: "../module/sdm/json", revision: ^revision} = map,
+              %Item{key: "map", origin: "../module/sdmap/json", revision: ^revision} = map,
               %Item{key: "reference", content: {:binary, reference}}
-            ]} = Connector.acquire(source(dir, %{"path" => "../module/sdm/json"}))
+            ]} = Connector.acquire(source(dir, %{"path" => "../module/sdmap/json"}))
 
     {:file, file} = map.content
     assert File.read!(file) == "{}"
-    assert reference == ~s({"include":"reference","path":"../module/sdm/json"})
+    assert reference == ~s({"include":"reference","path":"../module/sdmap/json"})
   end
 
   test "takes a file as the map, and the option include", %{tmp_dir: dir} do
-    options = %{"path" => "../module/sdm/json/map.json", "include" => "bundle"}
+    options = %{"path" => "../module/sdmap/json/map.json", "include" => "bundle"}
 
     assert {:ok, [_, %Item{content: {:binary, reference}}]} =
              Connector.acquire(source(dir, options))
@@ -51,7 +51,7 @@ defmodule SdmMap.ConnectorTest do
   end
 
   test "checks the pinned revision", %{tmp_dir: dir, revision: revision} do
-    options = %{"path" => "../module/sdm/json"}
+    options = %{"path" => "../module/sdmap/json"}
     assert {:ok, [_, _]} = Connector.acquire(source(dir, options, :pinned, revision))
 
     assert {:error, %{code: :revision_mismatch}} =
@@ -64,7 +64,7 @@ defmodule SdmMap.ConnectorTest do
   end
 
   test "validates options" do
-    assert Connector.validate_options(%{"path" => "../m/sdm/json"}) == :ok
+    assert Connector.validate_options(%{"path" => "../m/sdmap/json"}) == :ok
     assert Connector.validate_options(%{"path" => "m.json", "include" => "bundle"}) == :ok
     assert {:error, [{"", "is missing the member path"}]} = Connector.validate_options(%{})
 

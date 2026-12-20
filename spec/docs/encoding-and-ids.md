@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ## Canonical JSON
 
-Every SDM document, and every value an identifier is computed from, is
+Every SDMap document, and every value an identifier is computed from, is
 encoded so that equal values always give equal bytes:
 
 - No whitespace outside strings.

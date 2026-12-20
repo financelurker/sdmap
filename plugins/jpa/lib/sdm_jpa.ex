@@ -3,7 +3,7 @@
 
 defmodule SdmJpa do
   @moduledoc """
-  JPA plugin of the Software Documentation Map (SDM).
+  JPA plugin of the Software Documentation Map (SDMap).
 
     * `SdmJpa.Analyzer` (type `jpa`) builds on the `jar` analyzer and links
       JPA entities to the tables they map, creating the tables that no

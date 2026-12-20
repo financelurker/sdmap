@@ -41,15 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they show and the message texts of `spring.messages.basename`; the
   flow of the pet clinic fixture shows "Save owner" ending with `error`
   on the edit form or `ok` on the owner's details.
-- `sdm query impact` lists, for a class, a data type or a table, where
+- `sdmap query impact` lists, for a class, a data type or a table, where
   its data meets a human (`information`, also in the JSON answer), and
-  `sdm query chain` goes from an interaction to the classes it carries.
+  `sdmap query chain` goes from an interaction to the classes it carries.
 
 - `query chain`, `impact` and `path` and sequence diagrams follow JPA
   cascades: saving an entity writes the tables of the entities it
   cascades to and runs their callbacks.
 
-- `sdm diagram sequence` frames a call that saves, removes or finds an
+- `sdmap diagram sequence` frames a call that saves, removes or finds an
   entity with its callbacks, as the web map does.
 
 - The CLI bundles the dialect `thymeleaf` (`sdm_thymeleaf`) of the
@@ -58,14 +58,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keys get their texts. A test builds the pet clinic fixture
   `petclinic-thymeleaf-app` end to end.
 
-- `sdm query chain` and `impact` pass the JPA callbacks of a save, remove
+- `sdmap query chain` and `impact` pass the JPA callbacks of a save, remove
   or find (see `sdm_core`). The views show methods that run as
   cross-cutting behaviour, such as package-private callbacks, as well.
 
 - The output `mermaid` documents user interfaces: their flow, screens and
   interactions (see `sdm_mermaid`). A test builds the pet clinic fixture
   `petclinic-app` (plain HTML pages) end to end.
-- `sdm query aspects` lists the callbacks of an entity class, such as
+- `sdmap query aspects` lists the callbacks of an entity class, such as
   JPA lifecycle callbacks, with their events (`event persist, update`).
 
 - The CLI bundles the analyzer `ui` (`sdm_ui`): where the interactions
@@ -78,23 +78,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one.
 - `diagram sequence` frames the calls that cross-cutting behaviour
   intercepts, in both views.
-- `sdm query aspects ELEMENT`: what intercepts a method, contract or
+- `sdmap query aspects ELEMENT`: what intercepts a method, contract or
   class, from the outside in with stage, phase and pattern, and where code
-  that intercepts runs. `sdm query chain` shows the code that intercepts a
+  that intercepts runs. `sdmap query chain` shows the code that intercepts a
   place as `intercepts` steps with stage and phase.
 - Bash completion of elements: after `query show`, `links`, `chain`,
   `impact`, `similar`, `family` and `path`, and after `diagram sequence`
   and `structure`, a Tab completes the names and keys of the map that
   start with the word, ignoring case, quoted for the shell. The project's
-  map server answers at once; without it, `sdm` answers from the cache
-  (slower; the function of `sdm.sh` starts a container for it). A hint once
+  map server answers at once; without it, `sdmap` answers from the cache
+  (slower; the function of `sdmap.sh` starts a container for it). A hint once
   per shell says to start the map server.
-- `sdm query complete WORD [--view NAME] [--limit N]`, for the completion:
+- `sdmap query complete WORD [--view NAME] [--limit N]`, for the completion:
   the names and keys in the view that start with `WORD`, ignoring case,
   one per line as they are; if cut, a last line `# N results, showing M;
   common prefix:` with their common prefix after a tab.
 
 ### Changed
+
+- Renamed from SDM to SDMap: the command is `sdmap` (release `sdmap`,
+  `bin/sdmap`, container image `sdmap`), the default configuration file
+  is `sdmap.json`, the default directories are below `sdmap/`, and the
+  environment variables are `SDMAP_*` (for example `SDMAP_IMAGE`,
+  `SDMAP_ENGINE`). The shell functions are in `cli/shell/sdmap.sh` and
+  `cli/shell/sdmap-completion.sh`. JSON query results have the format
+  `sdmap-query/1`.
 
 - `acquire`, `build` and `run` write their steps like `cargo` on standard
   error (`Acquired`, `Analyzed`, `Built`, `Wrote`, `Finished`), with a
@@ -125,8 +133,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer is unchanged, except that `called` of a trigger is now right for
   every trigger.
 
-- `_sdm_served` and `_sdm_cache_dir`, the shell client of the map server,
-  moved from `shell/sdm.sh` to `shell/sdm-completion.sh`, which `sdm.sh`
+- `_sdmap_served` and `_sdmap_cache_dir`, the shell client of the map server,
+  moved from `shell/sdmap.sh` to `shell/sdmap-completion.sh`, which `sdmap.sh`
   loads, so that the completion of the release can ask the server too.
 
 ### Removed
@@ -140,7 +148,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it is drawn over itself in one write, only when it changed and at most
   ten times a second, and a line that replaces it erases it in the same
   write. In a terminal, the cursor is hidden while the progress shows;
-  `bin/sdm` shows it again however the command ends.
+  `bin/sdmap` shows it again however the command ends.
 - Durations of a minute or more read `1 min 5 s` or `1 h 2 min 5 s`
   instead of `65.0 s`; units that are 0 are left out.
 - `query impact` names a gRPC method without the package of its
@@ -149,20 +157,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `sdm query impact ELEMENT`: for a method, a contract (an endpoint, a
+- `sdmap query impact ELEMENT`: for a method, a contract (an endpoint, a
   channel, a table …), a class or bean (its methods) or a data type (the
   operations that carry it), every entry from which it can be reached
   (`upstream triggers`) and every table, request and message it sets off
   (`downstream effects`), as two flat lists over the whole map, without a
   depth.
-- `sdm query path FROM TO`: the effects on the way from one element to
+- `sdmap query path FROM TO`: the effects on the way from one element to
   another, the decisions that must hold, numbered and listed in full
   under `conditions`, and the branches that leave the way (`side exits`);
   `[no_path]` says if there is none, and whether there is one the other
   way.
-- `--color auto|always|never` for `sdm query impact` and `path`: ANSI
+- `--color auto|always|never` for `sdmap query impact` and `path`: ANSI
   colors in the text, by default when standard output is a terminal that
-  takes them, as `sdm help` does.
+  takes them, as `sdmap help` does.
 
 - The CLI bundles the inferencer `match` (`SdmSimilarity.Match`), which
   rates how likely two contracts joined by a `matches` link meet at run
@@ -174,58 +182,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LICENSES/` in the release: the license texts of everything it bundles and
   `DEPENDENCIES.md`, every application in the release with version and
   license.
-- `sdm query family ELEMENT`: the families of data structures that hold a
+- `sdmap query family ELEMENT`: the families of data structures that hold a
   class, table or message, each as a matrix of its meanings and the field
   of each structure.
-- `sdm diagram structure ELEMENT --similar`: a structure and those that
+- `sdmap diagram structure ELEMENT --similar`: a structure and those that
   hold the same data side by side, as one Markdown table, proven ones
   first, then estimated ones by value (`~ 0.83`).
-- `sdm query similar` lists the field pairs of proven partners too.
+- `sdmap query similar` lists the field pairs of proven partners too.
 
-- `sdm query similar ELEMENT` lists the data structures that hold the same
+- `sdmap query similar ELEMENT` lists the data structures that hold the same
   data as a class, table or message: those that links prove first, then
   the estimates of the map's inferencers, the highest value first, as
   `~ 0.83` with the field pairs. The map server leaves it to the client.
 - The built-in inferencer `similarity` (`sdm_similarity`): estimates which
   data structures hold the same data, across Java, SQL and protobuf.
 
-- `sdm diagram structure ENTRY` prints the Mermaid class diagram of the
+- `sdmap diagram structure ENTRY` prints the Mermaid class diagram of the
   data structure of a method (its parameters and result), a class or a
   data type; a method can be named as `Class#method`.
-- `sdm diagram sequence --structures` prints Markdown: the sequence
+- `sdmap diagram sequence --structures` prints Markdown: the sequence
   diagram, then the class diagram of each data structure its messages
   pass, each once, in the order of the messages.
 
-- `sdm diagram sequence` shows calls that only prepare a message (with
+- `sdmap diagram sequence` shows calls that only prepare a message (with
   the builder of a gRPC message) as one note "Prepare <message>".
 
-- `sdm build` and `sdm run` write the query index into the cache, and
-  `sdm query` and `sdm diagram sequence` answer from it without loading
+- `sdmap build` and `sdmap run` write the query index into the cache, and
+  `sdmap query` and `sdmap diagram sequence` answer from it without loading
   the map: on a map of 400,846 elements in about half a second instead of
   25 to 50 seconds. Without the index, or with a damaged one, they read
   the map cache as before.
 
-- `sdm map-server` opens the query index instead of loading the map, which
+- `sdmap map-server` opens the query index instead of loading the map, which
   takes milliseconds instead of minutes on a large map; `status` says
   whether the map came from the query index or the map cache.
 
-- `sdm query views` lists the views of the map, the default first, with
+- `sdmap query views` lists the views of the map, the default first, with
   their layers and abstractions. Bash completion offers the view names
-  after `--view`, read from `views.txt` in the cache, or from `sdm query
+  after `--view`, read from `views.txt` in the cache, or from `sdmap query
   views` before the first build.
 
-- `sdm build` and `sdm run` leave unchanged outputs as they are and say so
-  (`kept sdm/map (unchanged)`); `--no-cache` renders them all.
+- `sdmap build` and `sdmap run` leave unchanged outputs as they are and say so
+  (`kept sdmap/map (unchanged)`); `--no-cache` renders them all.
 
-- `sdm diagram sequence --view NAME`, by default the first view: in a view
+- `sdmap diagram sequence --view NAME`, by default the first view: in a view
   with abstractions, the diagram draws the abstract chain (beans,
   channels, tables and outside services as lifelines; uses of contracts as
   messages, reads of tables included; `opt` and `alt` for their
   conditions; notes for the calls that reach no contract). `--view code` draws every call, as before. The
-  JSON answer of `sdm query chain` has `calls` on methods that offer a
+  JSON answer of `sdmap query chain` has `calls` on methods that offer a
   contract: their calls that reach no contract.
 
-- `sdm query chain` in a view with abstractions (the default `augmented`)
+- `sdmap query chain` in a view with abstractions (the default `augmented`)
   shows the chain from contract to contract: a method offering a contract
   as its bean, then the contracts that its code uses, through helpers,
   lambdas and other beans (tables it reads included), each with when it
@@ -243,7 +251,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The CLI bundles the analyzer `grpc_java` (`sdm_grpc_java`), which maps
   generated grpc-java code to gRPC methods and links plain grpc-java
   services and clients to `grpc` contracts.
-- `sdm query --view NAME`: a query sees the map in one of its views, as
+- `sdmap query --view NAME`: a query sees the map in one of its views, as
   the web map shows it (`augmented`, `code` or the configured `views`);
   without `--view`, the first view. In every view only public and
   protected types and members are shown, without synthetic and bridge
@@ -255,9 +263,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - The escript (`mix escript.build`); the release replaces it.
-- The option `--max-visibility` of `sdm query` and `sdm diagram sequence`:
-  SDM has no visibility levels any more, and queries and diagrams use the
-  whole map. `sdm query show` no longer prints a `visibility` line, and
+- The option `--max-visibility` of `sdmap query` and `sdmap diagram sequence`:
+  SDMap has no visibility levels any more, and queries and diagrams use the
+  whole map. `sdmap query show` no longer prints a `visibility` line, and
   the `query` object of `--format json` has no `max_visibility`.
 
 ### Changed
@@ -265,31 +273,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `query chain` and `diagram sequence` go on through `matches` links and
   from written data to the code that a matching `trigger` starts.
 
-- `sdm` is built as a Mix release instead of an escript
-  (`MIX_ENV=prod mix release`, then `_build/prod/rel/sdm/bin/sdm`). The
-  release brings its own Erlang runtime; `bin/sdm` is the command line tool
-  with the same commands, output and exit codes, and `bin/sdm-release` is
+- `sdmap` is built as a Mix release instead of an escript
+  (`MIX_ENV=prod mix release`, then `_build/prod/rel/sdmap/bin/sdmap`). The
+  release brings its own Erlang runtime; `bin/sdmap` is the command line tool
+  with the same commands, output and exit codes, and `bin/sdmap-release` is
   the start script that Mix generates. The container image runs the release
-  from `/opt/sdm`; `cli/shell/sdm.sh` and its completion work as before.
-  `sdm map-server start` starts the server with `bin/sdm` of the release.
-- `sdm diagram sequence` labels messages and notes with parameter names
+  from `/opt/sdmap`; `cli/shell/sdmap.sh` and its completion work as before.
+  `sdmap map-server start` starts the server with `bin/sdmap` of the release.
+- `sdmap diagram sequence` labels messages and notes with parameter names
   and result, such as `findById(id: long): Optional<Owner>`.
 
-- `sdm diagram sequence` in a view with abstractions: a message to a
+- `sdmap diagram sequence` in a view with abstractions: a message to a
   synchronous listener (`synchronous: true`, such as a Spring event
   listener) and to its channel is a synchronous arrow.
 
-- `sdm diagram` follows `implements` links like `overrides` links from
+- `sdmap diagram` follows `implements` links like `overrides` links from
   dispatched calls.
 
-- `sdm query` without `--view` now uses the first view of the map
+- `sdmap query` without `--view` now uses the first view of the map
   (`augmented` for a map with Spring beans) instead of the whole map:
   beans stand in for their classes and methods. Add `--view code` for
   classes and methods.
 
-- `sdm query chain` follows calls through interfaces and overridable
+- `sdmap query chain` follows calls through interfaces and overridable
   methods to their implementations: such steps are marked `(by dispatch)`
-  in text and `"dispatch": true` in JSON. `sdm diagram sequence` shows the
+  in text and `"dispatch": true` in JSON. `sdmap diagram sequence` shows the
   implementations a call of an extension point may reach as an `alt`
   fragment named after the called method, also if it is only one, and
   says so when the map has none.
@@ -297,31 +305,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   faster: a cache hit checks the SHA-256 of the cache file instead of
   checking every element against the specification again, and the map is
   stored in Erlang's external term format instead of JSON (on a map of
-  253,539 elements, `sdm query` took 295.5 s and now 13.0 s). The first
+  253,539 elements, `sdmap query` took 295.5 s and now 13.0 s). The first
   build after the update analyzes again, because the cache format changed.
 
-- `sdm query` and `sdm diagram sequence` use the specification's contract
+- `sdmap query` and `sdmap diagram sequence` use the specification's contract
   types: `--type operation`, `channel`, `dataset` or `trigger` in place of
   `http_endpoint`, `remote_endpoint`, `message_channel`, `db_table` and
   `scheduled_job`. Jobs are sequence entries through `handles` links.
 
 ### Added
 
-- `sdm query entries` leaves out the public Java API unless the map
+- `sdmap query entries` leaves out the public Java API unless the map
   exposes nothing else, as a library, and then says so on standard error
   (`[java_api]`). `--technology T` lists the contracts of the named
   technologies, `java` included; `--exported` keeps only Java API in
   packages that the module exports. The JSON query has `technologies`
   and `exported`.
-- `sdm map-server start|stop|restart|status`: keeps the map in memory, so
-  that `sdm query` and `sdm diagram sequence` for the same configuration
+- `sdmap map-server start|stop|restart|status`: keeps the map in memory, so
+  that `sdmap query` and `sdmap diagram sequence` for the same configuration
   answer in milliseconds; on a map of 253,539 elements, 7 to 60 ms for
   most questions and up to about 220 ms for `find` with a one-letter term,
   against about 13 s without the server. The answers are the same bytes as
   without it; after a change of the configuration or snapshot they are
   marked stale until the new map is built. The server listens on
   127.0.0.1 with a token, `--idle-timeout` and `--max-memory` stop it, and
-  `sdm clean` stops it. The shell function talks to it directly, without
+  `sdmap clean` stops it. The shell function talks to it directly, without
   a container or a BEAM, and starts it as a detached container. With Bash
   completion.
 
@@ -329,32 +337,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tables and stored routines of an application's Flyway migrations.
 - The CLI bundles the analyzer `jpa` (`sdm_jpa`), which links JPA entities
   to their tables.
-- `sdm query chain ELEMENT [--depth N]`: what happens from a method or a
+- `sdmap query chain ELEMENT [--depth N]`: what happens from a method or a
   contract on, across HTTP operations and message channels to the code on
-  the other side, as an indented list or JSON. `sdm diagram sequence`
+  the other side, as an indented list or JSON. `sdmap diagram sequence`
   crosses contracts too, and listener methods are entries.
 
-- `sdm query find|show|links|entries`: small, deterministic answers about
+- `sdmap query find|show|links|entries`: small, deterministic answers about
   the built map for people and coding agents, read only from the map cache
   (`[no_map]` if the snapshot is not built yet). Text output with escaped
-  control characters, or canonical JSON (`sdm-query/1`). With Bash
+  control characters, or canonical JSON (`sdmap-query/1`). With Bash
   completion.
 
 - `build`, `run` and `diagram sequence` reuse the map cache when the
-  snapshot, configuration and SDM are unchanged, so they no longer analyze
+  snapshot, configuration and SDMap are unchanged, so they no longer analyze
   the same JARs again; `--no-cache` analyzes in any case. `--verbose` logs
   whether the cache was used and how long each analyzer took.
-- `sdm clean`: removes the outputs, the map cache and the snapshot, only
-  what SDM wrote. With Bash completion.
+- `sdmap clean`: removes the outputs, the map cache and the snapshot, only
+  what SDMap wrote. With Bash completion.
 
-- `sdm diagnose map [--output PATH] [--seed N]... [--steps N] [--slowdown N]
+- `sdmap diagnose map [--output PATH] [--seed N]... [--steps N] [--slowdown N]
   [--browser PATH]`: drives a headless Chromium, Chrome or Edge through the
   UML view of the built web map along repeatable random paths and prints
   frame times. The output holds only numbers and step names, so it can be
   shared from confidential projects. With Bash completion. The container
   image gets Chromium with `--build-arg BROWSER=chromium`. It also prints
   how often the view was redrawn and how many frames were slower than 20 ms.
-- `sdm diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]`: prints
+- `sdmap diagram sequence ENTRY [--depth N] [--max-visibility LEVEL]`: prints
   the Mermaid sequence diagram of one entry point or method, built offline
   from the snapshot, without writing outputs; with Bash completion.
 - Initial project skeleton.
@@ -366,35 +374,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Container image definition (`Dockerfile` in the repository root) with an
   Alpine base (default) and a Debian base (`--build-arg BASE=debian`); CI
   checks that both build the same map as the escript.
-- Bash function `sdm` in `cli/shell/sdm.sh` to run the container image like
-  an installed command; `sdm update` updates it from the repository.
+- Bash function `sdmap` in `cli/shell/sdmap.sh` to run the container image like
+  an installed command; `sdmap update` updates it from the repository.
 - Command `run`: acquire, then build, in one go. The build does not run if
   acquire does nothing; failing single sources do not stop it. The exit code
   is the higher one of the two steps.
-- Bash completion of `sdm` in `cli/shell/sdm-completion.sh` (commands,
-  options and `.json` files after `--config`); `cli/shell/sdm.sh` loads it,
-  so `sdm update` reloads it together with the function.
-- `sdm update` prints one line per step and shows the output of git and the
+- Bash completion of `sdmap` in `cli/shell/sdmap-completion.sh` (commands,
+  options and `.json` files after `--config`); `cli/shell/sdmap.sh` loads it,
+  so `sdmap update` reloads it together with the function.
+- `sdmap update` prints one line per step and shows the output of git and the
   image build only for a step that fails; `-v` or `--verbose` shows all of
   it. Bash completion of its options.
 - Command `update` in the CLI, which does nothing but print a hint (exit
-  code 2): the shell function `sdm` handles `sdm update` itself; with the
+  code 2): the shell function `sdmap` handles `sdmap update` itself; with the
   escript, define your own alias or function.
 - Bundles the `mermaid` output.
 - Bundles the `json` output.
-- Bundles the `sdm_map` connector and analyzer.
+- Bundles the `sdmap` connector and analyzer.
 - The configuration no longer needs to list analyzers; `jar`, `spring` and
-  `sdm_map` start on their own when they apply.
+  `sdmap` start on their own when they apply.
 
 ### Changed
 
-- `sdm help` is a short overview: the commands in groups, one line each,
-  and the exit codes. `sdm help COMMAND` and `sdm COMMAND --help` (or `-h`)
+- `sdmap help` is a short overview: the commands in groups, one line each,
+  and the exit codes. `sdmap help COMMAND` and `sdmap COMMAND --help` (or `-h`)
   print the usage, description, options with their defaults, and examples
   of one command. The help is as wide as the terminal (paragraphs at most
   100 columns); without a terminal it is 80 columns wide, or `COLUMNS`. In
   a terminal it uses a few standard ANSI colors, unless `NO_COLOR` is set
-  or `TERM` is `dumb`. Bash completion offers `sdm help COMMAND` and
+  or `TERM` is `dumb`. Bash completion offers `sdmap help COMMAND` and
   `--help`.
 - A usage error prints the error, the usage of the command and where to
   find its help, instead of the whole help.
@@ -404,8 +412,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `diagram sequence` in the code view shows a call of a Feign client method
   as a call also at the last level of `--depth`, not as an alternative
   without implementation.
-- `sdm` writes UTF-8 in any locale; with a locale that is not UTF-8, the
+- `sdmap` writes UTF-8 in any locale; with a locale that is not UTF-8, the
   release wrote characters such as `…` and `→` as `\x{…}` escapes.
 
-- `--help` after a command (such as `sdm build --help`) no longer runs the
+- `--help` after a command (such as `sdmap build --help`) no longer runs the
   command.

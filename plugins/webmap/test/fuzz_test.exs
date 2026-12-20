@@ -64,7 +64,7 @@ defmodule SdmWebmap.FuzzTest do
     }
 
     assert Fuzz.format(report) == """
-           sdm diagnose map: HeadlessChrome/1.2.3, CPU slowdown 4, 4 steps per seed
+           sdmap diagnose map: HeadlessChrome/1.2.3, CPU slowdown 4, 4 steps per seed
            map: 12 search entries
            frame times depend on the machine: compare runs on the same machine, not absolute values
 
@@ -89,7 +89,7 @@ defmodule SdmWebmap.FuzzTest do
     }
 
     assert Fuzz.format(report) =~
-             ~r/^sdm diagnose map: Chrome\/1 \(without sandbox\), CPU slowdown 1,/
+             ~r/^sdmap diagnose map: Chrome\/1 \(without sandbox\), CPU slowdown 1,/
   end
 
   @tag :tmp_dir

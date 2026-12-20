@@ -12,7 +12,7 @@ defmodule SdmSdk.Analyzer do
   `progress` in its input: it MAY call it to say how far it has got, but its
   result MUST NOT depend on that call.
 
-  SDM runs analyzers one after another, each after the analyzers it
+  SDMap runs analyzers one after another, each after the analyzers it
   `requires/0` and, if they run, after those it should run after
   (`c:runs_after/0`), and passes each one the elements and links found so
   far.
@@ -78,7 +78,7 @@ defmodule SdmSdk.Analyzer do
 
   @doc """
   Whether the analyzer can work on the input, which holds the snapshot's
-  sources and what earlier analyzers found; `options` are empty. SDM asks
+  sources and what earlier analyzers found; `options` are empty. SDMap asks
   every analyzer that is not listed in the configuration, after each
   analyzer that ran, and runs it if it answers `true`. A listed analyzer
   always runs.
@@ -95,7 +95,7 @@ defmodule SdmSdk.Analyzer do
   are there. Unlike `c:requires/0`, this analyzer still runs if they do
   not.
 
-  SDM holds this analyzer back while one of them is ready to run (its
+  SDMap holds this analyzer back while one of them is ready to run (its
   requirements have run, and it is listed or applies). One that is not
   ready yet does not hold it back: it may never become ready. If every
   ready analyzer is held back by another one, the first of them by type
@@ -154,7 +154,7 @@ defmodule SdmSdk.Analyzer do
       analyzer passes them to `SdmSdk.Dialect.run/3`, which picks those of
       a document's language.
     * `analyzers`: the types of the analyzers of this build, sorted: those
-      that SDM knows and the configuration does not exclude, whether or
+      that SDMap knows and the configuration does not exclude, whether or
       not they apply. It follows from the configuration alone. An analyzer
       that marks code of another language (`embedded_code`) reads it to
       leave what that language's analyzer reports to it: the analyzer of
@@ -200,10 +200,10 @@ defmodule SdmSdk.Analyzer do
   defmodule Contribution do
     @moduledoc """
     What an analyzer found: new elements and links, enrichments of elements
-    found by earlier analyzers, and warnings. Order does not matter; SDM
+    found by earlier analyzers, and warnings. Order does not matter; SDMap
     sorts.
 
-    SDM leaves out the whole contribution, and reports why, if an element
+    SDMap leaves out the whole contribution, and reports why, if an element
     has the id of an existing element, a link's ends do not exist, an
     enrichment names an element that earlier analyzers did not find, or an
     enrichment sets an attribute that the element already has or that

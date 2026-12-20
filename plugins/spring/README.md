@@ -65,7 +65,7 @@ bundled libraries of the artifact's own Maven group.
 Mappings are inherited from the artifact's own interfaces and super
 classes, as Spring does it, for example from interfaces generated from an
 OpenAPI description. If such an interface or base class lives in a module
-JAR whose map is bundled with `sdm_map` (`"include": "bundle"`), the
+JAR whose map is bundled with `sdmap` (`"include": "bundle"`), the
 analyzer finds it there too, and also injections of the module's beans.
 
 In a WAR without Spring Boot, the analyzer reads `WEB-INF/web.xml`: the
@@ -100,7 +100,7 @@ The tests use the sample app of the JAR plugin
 (`plugins/jar/test/fixtures/sample-app/`) and that plugin's golden file as
 the `jar` analyzer's result, since plugins do not depend on each other.
 After a change, update this plugin's golden file with
-`SDM_UPDATE_GOLDEN=1 mix test` and review its diff.
+`SDMAP_UPDATE_GOLDEN=1 mix test` and review its diff.
 
 ## License
 

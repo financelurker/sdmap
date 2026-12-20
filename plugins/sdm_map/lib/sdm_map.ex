@@ -4,11 +4,11 @@
 defmodule SdmMap do
   @moduledoc """
   References to the maps of other projects, for the Software Documentation
-  Map (SDM), as the specification's "References between maps" defines them.
+  Map (SDMap), as the specification's "References between maps" defines them.
 
-    * `SdmMap.Connector` (type `sdm_map`) delivers another project's map,
+    * `SdmMap.Connector` (type `sdmap`) delivers another project's map,
       such as the `map.json` of its `json` output, for the snapshot.
-    * `SdmMap.Analyzer` (type `sdm_map`) matches it to a bundled `library`
+    * `SdmMap.Analyzer` (type `sdmap`) matches it to a bundled `library`
       element by purl and SHA-256, records the reference on the library and,
       if configured, bundles the referenced map's elements below it.
 

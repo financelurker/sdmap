@@ -3,9 +3,9 @@
 
 defmodule SdmSdk do
   @moduledoc """
-  Plugin SDK of the Software Documentation Map (SDM).
+  Plugin SDK of the Software Documentation Map (SDMap).
 
-  SDM is extended through plugins, each implementing one behaviour:
+  SDMap is extended through plugins, each implementing one behaviour:
 
     * `SdmSdk.Connector` reads a source and delivers items for the snapshot
       (the acquire step)
@@ -19,15 +19,15 @@ defmodule SdmSdk do
       (the build step, only if configured)
     * `SdmSdk.Output` renders the finished map into files (the build step)
 
-  Data passes between SDM and plugins as plain structs: `SdmSdk.Element`,
+  Data passes between SDMap and plugins as plain structs: `SdmSdk.Element`,
   `SdmSdk.Link`, `SdmSdk.Item` and `SdmSdk.Diagnostic`. Plugins never write
-  files or open network connections during the build; SDM does the writing.
+  files or open network connections during the build; SDMap does the writing.
 
   ## Versioning
 
   The behaviours are versioned together as the SDK version (`version/0`),
   following Semantic Versioning. Every plugin states the SDK version it was
-  written for in `sdk_version/0`; SDM refuses plugins for which
+  written for in `sdk_version/0`; SDMap refuses plugins for which
   `compatible?/1` is false.
   """
 

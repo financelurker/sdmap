@@ -32,7 +32,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
       owner service, a cache on the repository's lookup and a gRPC call
       of the owner page through a channel with a client interceptor
 
-  Run with `SDM_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
+  Run with `SDMAP_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
 
   use ExUnit.Case, async: true
@@ -57,8 +57,8 @@ defmodule SdmWebmap.BrowserFixturesTest do
                 )
 
   setup do
-    case System.get_env("SDM_BROWSER_FIXTURES") do
-      nil -> flunk("set SDM_BROWSER_FIXTURES to the directory to write to")
+    case System.get_env("SDMAP_BROWSER_FIXTURES") do
+      nil -> flunk("set SDMAP_BROWSER_FIXTURES to the directory to write to")
       dir -> [dir: dir]
     end
   end
@@ -1161,7 +1161,7 @@ defmodule SdmWebmap.BrowserFixturesTest do
 
   # The sample app with interceptors that a framework provides
   # (security, transactions, a cache) and one of its own code (an audit
-  # filter), attached as the analyzers of SDM will attach them.
+  # filter), attached as the analyzers of SDMap will attach them.
   defp aspects_map do
     {elements, links} = sample_app()
     by_key = Map.new(elements, &{&1.key, &1})

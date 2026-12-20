@@ -51,10 +51,10 @@ defmodule SdmLognetGrpc.AnalyzerTest do
 
   test "matches the golden file for the LogNet app" do
     actual = canonical(analyze(input()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "links the services that LogNet registers, in the namespace of each profile" do

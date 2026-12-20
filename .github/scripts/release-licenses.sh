@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Checks the LICENSES folder of the sdm release: the license texts are there,
+# Checks the LICENSES folder of the sdmap release: the license texts are there,
 # and DEPENDENCIES.md lists every application in lib/ and the runtime system
 # (erts-*) with its version. Application names have no hyphen, so the first
 # one in a folder name starts the version.

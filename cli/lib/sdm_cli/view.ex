@@ -3,7 +3,7 @@
 
 defmodule SdmCli.View do
   @moduledoc """
-  The views of `sdm query --view`: what a query sees of the map in a view.
+  The views of `sdmap query --view`: what a query sees of the map in a view.
 
   The views are those of the web map (`SdmCore.Build.views/3`): the
   configuration's `views`, or without them `augmented` (all abstractions)

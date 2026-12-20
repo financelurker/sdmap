@@ -18,8 +18,8 @@ const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 
-const mapsDir = process.env.SDM_BROWSER_MAPS;
-if (!mapsDir) throw new Error("set SDM_BROWSER_MAPS to the directory of the built maps");
+const mapsDir = process.env.SDMAP_BROWSER_MAPS;
+if (!mapsDir) throw new Error("set SDMAP_BROWSER_MAPS to the directory of the built maps");
 
 const MAPS = ["behaviours", "contracts", "messages", "sample-app", "similar", "long-names", "hostile", "large"];
 const STOPS = ["component", "method"];
@@ -29,7 +29,7 @@ const PER_KIND = 2;
 
 async function settle(page) {
   await page.waitForFunction(() => {
-    const s = SDM_UML.stats();
+    const s = SDMAP_UML.stats();
     return !s.flying && s.loading === 0 && !s.activities && !s.redraw;
   }, null, { timeout: 60000 });
 }
@@ -110,7 +110,7 @@ test.describe("clicks", () => {
       const errors = [];
       page.on("pageerror", (e) => errors.push(String(e)));
       await page.goto("file://" + path.join(path.resolve(mapsDir), name, "index.html"));
-      await page.waitForFunction(() => window.SDM_UML && SDM_UML.stats().frame > 0);
+      await page.waitForFunction(() => window.SDMAP_UML && SDMAP_UML.stats().frame > 0);
       await settle(page);
       const wrong = [];
       let clicked = 0;
@@ -118,7 +118,7 @@ test.describe("clicks", () => {
         for (const c of await page.evaluate(shapes, PER_KIND)) {
           if (!(await page.evaluate(still, c))) continue;
           await page.mouse.click(c.x, c.y);
-          const s = await page.evaluate(() => SDM_UML.selection());
+          const s = await page.evaluate(() => SDMAP_UML.selection());
           clicked++;
           const ok = s && (c.expect === "any" || (c.expect === "edge" ? !!s.edge : !s.edge && s.element !== null));
           if (!ok) wrong.push(stop + ": " + c.kind + " selects " + JSON.stringify(s));
@@ -129,24 +129,24 @@ test.describe("clicks", () => {
         }
       };
       await check("fit");
-      await page.evaluate(() => SDM_UML.loadSearch());
-      await page.waitForFunction(() => SDM_UML.searchIndex() !== null);
+      await page.evaluate(() => SDMAP_UML.loadSearch());
+      await page.waitForFunction(() => SDMAP_UML.searchIndex() !== null);
       for (const type of STOPS) {
         const n = await page.evaluate((type) => {
-          const e = SDM_UML.searchIndex().entries;
+          const e = SDMAP_UML.searchIndex().entries;
           const some = e.map((x, i) => [x[0], i]).filter((x) => e[x[1]][1] === type)
             .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
           return some.length ? some[0][1] : null;
         }, type);
         if (n === null) continue;
-        await page.evaluate((n) => new Promise((done) => { const p = SDM_UML.place(n); SDM_UML.flyTo(p[0], p[1], done); }), n);
+        await page.evaluate((n) => new Promise((done) => { const p = SDMAP_UML.place(n); SDMAP_UML.flyTo(p[0], p[1], done); }), n);
         await settle(page);
-        const base = await page.evaluate(() => SDM_UML.stats().camera);
+        const base = await page.evaluate(() => SDMAP_UML.stats().camera);
         for (const z of ZOOMS) {
           await page.evaluate(([c, z]) => {
             const r = document.getElementById("uml").parentNode.getBoundingClientRect();
             const k = c.k * z, cx = c.x + r.width / 2 / c.k, cy = c.y + r.height / 2 / c.k;
-            SDM_UML.zoomTo(cx - r.width / 2 / k, cy - r.height / 2 / k, k);
+            SDMAP_UML.zoomTo(cx - r.width / 2 / k, cy - r.height / 2 / k, k);
           }, [base, z]);
           await settle(page);
           await check(type + " x" + z);

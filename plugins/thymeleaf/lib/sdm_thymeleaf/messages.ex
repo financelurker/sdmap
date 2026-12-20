@@ -6,7 +6,7 @@ defmodule SdmThymeleaf.Messages do
   The default message bundle of an artifact: the texts of
   `<basename>.properties` below the classpath root, for the first base
   name that the artifact has. Language variants (`messages_de.properties`)
-  are never read: a readable name needs one fixed rule, and SDM records no
+  are never read: a readable name needs one fixed rule, and SDMap records no
   language variants.
   """
 

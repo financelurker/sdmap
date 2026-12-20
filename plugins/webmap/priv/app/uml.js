@@ -19,9 +19,9 @@
   var MAX_DIAGRAMS = 200;
   var MAX_LOADING = 6;
   var MAX_BOXES = 4000;
-  // What shows at which zoom is decided in uml-lod.js (SDM_LOD, its
+  // What shows at which zoom is decided in uml-lod.js (SDMAP_LOD, its
   // thresholds in LOD.T); the pieces are drawn by uml-draw.js.
-  var LOD = window.SDM_LOD, T = LOD.T;
+  var LOD = window.SDMAP_LOD, T = LOD.T;
   var D = null;
   var RENDER_MS = 60;
   var MAX_HITS = 30;
@@ -102,7 +102,7 @@
   var lastRender = 0;
 
   // Data scripts call these.
-  window.SDM_UML = {
+  window.SDMAP_UML = {
     map: function (d) { data = d; flowFiles = null; elementFlows = {}; if (!started) start(); },
     diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; searchLoaded(); },
@@ -259,7 +259,7 @@
 
   function start() {
     metrics = data.metrics;
-    D = window.SDM_UML_DRAW({ el: el, setText: setText, limit: T.shape.limit, gen: function () { return gen; } });
+    D = window.SDMAP_UML_DRAW({ el: el, setText: setText, limit: T.shape.limit, gen: function () { return gen; } });
     svg = document.getElementById("uml");
     panel = document.getElementById("uml-panel");
     status = document.getElementById("uml-status");

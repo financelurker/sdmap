@@ -55,14 +55,14 @@ defmodule SdmCli.MixProject do
     ]
   end
 
-  # One release, sdm, with its own Erlang runtime (ERTS). bin/sdm is the
-  # command line tool (rel/sdm); the start script that Mix generates is
-  # renamed to bin/sdm-release, because its commands (version, eval, start,
+  # One release, sdmap, with its own Erlang runtime (ERTS). bin/sdmap is the
+  # command line tool (rel/sdmap); the start script that Mix generates is
+  # renamed to bin/sdmap-release, because its commands (version, eval, start,
   # ...) would clash with those of the CLI. LICENSES/ gets the license texts
   # and the list of all applications in the release, see SdmCli.Release.
   defp releases do
     [
-      sdm: [
+      sdmap: [
         include_executables_for: [:unix],
         quiet: true,
         steps: [:assemble, &finish_release/1]
@@ -72,9 +72,9 @@ defmodule SdmCli.MixProject do
 
   defp finish_release(release) do
     bin = Path.join(release.path, "bin")
-    File.rename!(Path.join(bin, "sdm"), Path.join(bin, "sdm-release"))
-    File.cp!("rel/sdm", Path.join(bin, "sdm"))
-    File.chmod!(Path.join(bin, "sdm"), 0o755)
+    File.rename!(Path.join(bin, "sdmap"), Path.join(bin, "sdmap-release"))
+    File.cp!("rel/sdmap", Path.join(bin, "sdmap"))
+    File.chmod!(Path.join(bin, "sdmap"), 0o755)
 
     licenses = Path.join(release.path, "LICENSES")
     File.rm_rf!(licenses)
@@ -97,9 +97,9 @@ defmodule SdmCli.MixProject do
     )
 
     Mix.shell().info("""
-    Release sdm written to #{Path.relative_to_cwd(release.path)}. Run it with:
+    Release sdmap written to #{Path.relative_to_cwd(release.path)}. Run it with:
 
-        #{Path.relative_to_cwd(Path.join(bin, "sdm"))} help
+        #{Path.relative_to_cwd(Path.join(bin, "sdmap"))} help
     """)
 
     release
@@ -120,10 +120,10 @@ defmodule SdmCli.MixProject do
   end
 
   # Sibling projects in this repository are path dependencies during
-  # development. Set SDM_HEX=1 to resolve them from Hex instead, which is
+  # development. Set SDMAP_HEX=1 to resolve them from Hex instead, which is
   # required when publishing, because Hex packages cannot depend on paths.
   defp sdm_dep(dir, requirement) do
-    if System.get_env("SDM_HEX") == "1", do: requirement, else: [path: "../#{dir}"]
+    if System.get_env("SDMAP_HEX") == "1", do: requirement, else: [path: "../#{dir}"]
   end
 
   defp package do

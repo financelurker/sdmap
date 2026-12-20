@@ -3,9 +3,9 @@
 
 defmodule SdmSpec.CanonicalJson do
   @moduledoc """
-  The canonical JSON encoding of SDM documents.
+  The canonical JSON encoding of SDMap documents.
 
-  Every document SDM writes, and every value an identifier is computed from,
+  Every document SDMap writes, and every value an identifier is computed from,
   is encoded this way, so that equal values always give equal bytes:
 
     * no whitespace outside strings

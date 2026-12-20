@@ -29,7 +29,7 @@ defmodule SdmJpa.Naming do
   @doc """
   The strategy for a class name, as configured in
   `spring.jpa.hibernate.naming.physical-strategy`, or `:error` for a class
-  SDM does not know (a custom strategy).
+  SDMap does not know (a custom strategy).
   """
   @spec from_class(String.t()) :: {:ok, strategy()} | :error
   def from_class(class), do: Map.fetch(@strategies, String.trim(class))

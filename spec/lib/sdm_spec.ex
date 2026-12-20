@@ -3,7 +3,7 @@
 
 defmodule SdmSpec do
   @moduledoc """
-  Open specification of the Software Documentation Map (SDM), version 0.1.0.
+  Open specification of the Software Documentation Map (SDMap), version 0.1.0.
 
   This package ships the machine-readable schemas of the map, the snapshot
   manifest and the project configuration, together with reference code:

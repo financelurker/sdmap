@@ -333,25 +333,25 @@ inside them, one below the other and in sections where there are many,
 with the contracts they use beside the bean; activities
 show their nodes apart from each other, with the same layout in every
 browser (`test/browser/golden/activity-layouts.json`, updated with
-`SDM_UPDATE_GOLDEN=1`), jump from an action and back, and switch to the
+`SDMAP_UPDATE_GOLDEN=1`), jump from an action and back, and switch to the
 sequence in the link; a map of
 20,000 classes stays under fixed limits of loaded
 diagrams and drawn SVG elements; at Fit and at several zoom levels, a
 click on every kind of shape that is drawn selects something, and a line
 the line itself. Playwright is a test tool only and never
-part of SDM. To run the tests locally:
+part of SDMap. To run the tests locally:
 
 ```sh
-SDM_BROWSER_FIXTURES=/tmp/maps mix test --only browser_fixtures   # builds the test maps
+SDMAP_BROWSER_FIXTURES=/tmp/maps mix test --only browser_fixtures   # builds the test maps
 cd test/browser
 npm ci --ignore-scripts && npx playwright install chromium firefox
-SDM_BROWSER_MAPS=/tmp/maps npx playwright test
+SDMAP_BROWSER_MAPS=/tmp/maps npx playwright test
 ```
 
-`SDM_BROWSER_SCREENSHOTS` sets where screenshots go (default
-`test/browser/test-results/screenshots`), `SDM_CHROMIUM` a Chromium
-binary to use instead of Playwright's own, `SDM_BROWSER_ENGINES` the
-browsers to run in (default `chromium,firefox`), and `SDM_BROWSER_WORKERS`
+`SDMAP_BROWSER_SCREENSHOTS` sets where screenshots go (default
+`test/browser/test-results/screenshots`), `SDMAP_CHROMIUM` a Chromium
+binary to use instead of Playwright's own, `SDMAP_BROWSER_ENGINES` the
+browsers to run in (default `chromium,firefox`), and `SDMAP_BROWSER_WORKERS`
 how many tests run side by side (default half the CPU cores; CI uses 4,
 one per core).
 

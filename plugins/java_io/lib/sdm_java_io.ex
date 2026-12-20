@@ -3,7 +3,7 @@
 
 defmodule SdmJavaIo do
   @moduledoc """
-  Java I/O plugin of the Software Documentation Map (SDM).
+  Java I/O plugin of the Software Documentation Map (SDMap).
 
     * `SdmJavaIo.Analyzer` (type `java_io`) builds on the `jar` analyzer
       and finds the files and folders that the code reads and writes

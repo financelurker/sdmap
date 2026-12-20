@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/financelurker/software-documentation-map/spec/schemas/0.1/snapshot.schema.json",
-  "title": "SDM snapshot manifest",
+  "$id": "https://sdmap.io/spec/schemas/0.1/snapshot.schema.json",
+  "title": "SDMap snapshot manifest",
   "description": "The manifest of a snapshot: what each source delivered and where it came from. Spec version 0.1.0.",
   "type": "object",
   "required": ["snapshot_version", "sources"],
