@@ -44,7 +44,7 @@ sdm query find TERM [--type T]...         # elements whose key or name contains 
 sdm query show ELEMENT                    # attributes, parents, link counts
 sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth 1-5]
 sdm query chain ELEMENT [--depth 1-20]     # calls, then across HTTP/Kafka contracts to the other side
-sdm query impact ELEMENT                  # every entry that reaches it + every effect it sets off, as flat lists
+sdm query impact ELEMENT [--details]      # every entry that reaches it + every effect it sets off, as Markdown
 sdm query path FROM TO [--depth 1-20]      # effects and decisions between two elements; side exits
 sdm query similar ELEMENT                 # classes, tables, messages with the same data: proven, then estimated (~ 0.83)
 sdm query family ELEMENT                  # the family of such structures, as a matrix of their fields
@@ -93,9 +93,10 @@ id12  via id12`; entries add the realizing methods).
 - **Impact of changing a method or a table:** `sdm query impact ELEMENT`
   (a method key or `TYPE:KEY`, a contract name such as `"POST /orders"` or a
   table, or a class, bean or message type for all its methods or operations):
-  `upstream triggers` are the entries that reach it; `downstream effects`
-  every table, request and message it sets off, also across contracts
-  (`after kafka …`). Both cover the whole map, without a depth. For the
+  `## triggered by` lists the entries that reach it; `## effects` every
+  table, request and message it sets off, also across contracts (indented
+  under the request or message they lie behind). `--details` adds ids and
+  keys in double quotes that other queries take as ELEMENT. Both cover the whole map, without a depth. For the
   decisions between a trigger and an effect, run `sdm query path TRIGGER
   EFFECT` (`◇ c1`, full text under `conditions`).
   `sdm query path "POST /orders" orders` then shows what must hold for one

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `impact` says for every trigger whether code of the map sends to it
+  (`called`); it said so only for the element itself and `false` for the
+  others.
+
 - Contracts whose constant path segments do not fit the typed path
   variables of the other are no longer joined by `matches`.
 - `chain` with abstractions does not list the call of a gRPC stub among
@@ -22,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of under an unknown condition.
 
 ### Added
+
+- Each effect of `impact` says whether code of the map receives the
+  request or the message (`received`).
 
 - `matches` links with `basis: namespace` between a gRPC method of unknown
   namespace and those of the same address in a known namespace.

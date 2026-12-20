@@ -350,6 +350,23 @@ defmodule SdmCore.QueryImpactTest do
     assert flat(r.downstream) == ["writes shipments via on(String)"]
   end
 
+  test "whether code of the map sends to a trigger, and receives a request or a message" do
+    {elements, links} = map()
+    {:ok, r} = Query.impact(elements, links, "shipments", [])
+
+    assert Enum.map(r.upstream, &{&1.entry.name, &1.called}) ==
+             [{"cart.checked-out", false}, {"orders.placed", true}, {"POST /orders", false}]
+
+    {:ok, r} = Query.impact(elements, links, service_key(), [])
+
+    received = for e <- r.downstream, do: {e.link.type, e.element.name, e.received}
+
+    assert {"publishes", "orders.rejected", false} in received
+    assert {"publishes", "orders.placed", true} in received
+    assert {"requests", "POST /payments", false} in received
+    assert {"reads", "customers", true} in received
+  end
+
   test "path: the effects on the way, the decisions that must hold, the target" do
     {elements, links} = map()
     {:ok, r} = Query.path(elements, links, "POST /orders", "orders.placed", [])

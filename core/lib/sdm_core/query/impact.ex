@@ -81,22 +81,25 @@ defmodule SdmCore.Query.Impact do
   An effect: the first `link` of its kind to `element` (the contract),
   the methods that make it (`via`, in the order found), the contract it
   lies behind (`through`: the last request, message or data it was
-  reached across, or nil) and whether it may happen only by dispatch or
-  through a `matches` link (`possible`).
+  reached across, or nil), whether it may happen only by dispatch or
+  through a `matches` link (`possible`) and, for a request or a message,
+  whether a method of the map receives it (`received`; `true` for other
+  links).
   """
   @type effect :: %{
           link: Link.t(),
           element: Element.t(),
           via: [Element.t()],
           through: Element.t() | nil,
-          possible: boolean()
+          possible: boolean(),
+          received: boolean()
         }
 
   @typedoc """
   A trigger: an entry of the map (`entry`) and the methods that receive
-  it on the way to the target (`via`). An entry that is a target itself
-  has `self: true` and `called`: whether code of the map requests, sends
-  or writes to it.
+  it on the way to the target (`via`), `self: true` if it is a target
+  itself, and `called`: whether code of the map requests, sends or writes
+  to it.
   """
   @type trigger :: %{
           entry: Element.t(),
@@ -143,7 +146,12 @@ defmodule SdmCore.Query.Impact do
       for entry <- found,
           contract?(entry) and access.entry?.(entry),
           not MapSet.member?(own, entry.id) do
-        %{entry: entry, via: receiving(entry, ids, access), self: false, called: false}
+        %{
+          entry: entry,
+          via: receiving(entry, ids, access),
+          self: false,
+          called: access.users.(entry) != []
+        }
       end
       |> Enum.sort_by(&{&1.entry.type, &1.entry.key, &1.entry.id})
 
@@ -194,7 +202,15 @@ defmodule SdmCore.Query.Impact do
           put_in(state.effects[key], %{e | via: via})
 
         :error ->
-          e = %{link: link, element: contract, via: [method], through: through, possible: false}
+          e = %{
+            link: link,
+            element: contract,
+            via: [method],
+            through: through,
+            possible: false,
+            received: received?(link, contract, access)
+          }
+
           %{state | effects: Map.put(state.effects, key, e), order: [key | state.order]}
       end
 
@@ -210,6 +226,12 @@ defmodule SdmCore.Query.Impact do
       walk(steps(element, through, access, possible) ++ rest, access, possible, state)
     end
   end
+
+  # Whether a method of the map receives a request or a message.
+  defp received?(%Link{type: type}, contract, access) when type in ["requests", "publishes"],
+    do: Enum.any?(access.receivers.(contract), fn {l, _m, _p} -> l.type != "intercepts" end)
+
+  defp received?(_link, _contract, _access), do: true
 
   defp steps(element, through, access, possible) do
     cond do
