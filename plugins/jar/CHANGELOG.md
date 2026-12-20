@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer reads the bundled libraries of an artifact in parallel; its
+  result and the order of its progress do not change.
 - Renamed the Mix application `sdm_jar` to `sdmap_jar` and its modules from
   `SdmJar` to `SdmapJar`.
 

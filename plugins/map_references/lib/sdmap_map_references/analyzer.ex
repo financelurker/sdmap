@@ -45,6 +45,20 @@ defmodule SdmapMapReferences.Analyzer do
   @impl true
   def requires, do: ["jar"]
 
+  @impl true
+  def provides,
+    do: [
+      "class",
+      "exposes:java",
+      "library.map",
+      "method",
+      "operation:java",
+      "package"
+    ]
+
+  @impl true
+  def reads, do: ["library"]
+
   @doc "Applies if the snapshot has a source of type `sdmap`."
   @impl true
   def applies?(input), do: Enum.any?(input.sources, &(&1.type == "sdmap"))

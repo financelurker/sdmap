@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer reads the bundled libraries of an artifact in parallel; its
+  result does not change.
 - Renamed the Mix application `sdm_grpc_java` to `sdmap_grpc_java` and its modules from
   `SdmGrpcJava` to `SdmapGrpcJava`.
 

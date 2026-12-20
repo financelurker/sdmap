@@ -190,6 +190,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzers run in an order that follows from what they provide,
+  read, fill and require (`SdmapCore.Order`), never from the names of
+  other analyzers; the `matches` links are found as a step of that order,
+  once every analyzer that adds contracts has run, so that analyzers can
+  read them. Analyzers that wait for each other are reported
+  (`analyzer_cycle`), and a contribution with a kind the analyzer does
+  not provide is left out.
+- The map found so far is sorted once after each analyzer that ran,
+  instead of again for every analyzer that is asked whether it applies,
+  and `matches` links are found on all schedulers, so the analysis takes
+  less time; the map is the same.
+- Analyzers read a snapshot file that an earlier analyzer of the same
+  build read from memory, up to 2 GiB, instead of reading and checking
+  it again.
 - Renamed the Mix application `sdm_core` to `sdmap_core` and its modules from
   `SdmCore` to `SdmapCore`.
 

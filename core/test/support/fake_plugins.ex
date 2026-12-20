@@ -42,6 +42,10 @@ defmodule SdmapCore.Test.Analyzer do
   @impl true
   def requires, do: []
   @impl true
+  def provides, do: ["artifact", "class", "references"]
+  @impl true
+  def reads, do: []
+  @impl true
   def validate_options(_), do: :ok
 
   # One artifact per source; one class per item, whose content names the
@@ -97,6 +101,10 @@ defmodule SdmapCore.Test.Dependent do
   @impl true
   def requires, do: ["fake"]
   @impl true
+  def provides, do: ["method"]
+  @impl true
+  def reads, do: ["class"]
+  @impl true
   def validate_options(_), do: :ok
 
   # A method under every class the fake analyzer found.
@@ -122,6 +130,10 @@ defmodule SdmapCore.Test.Crashing do
   @impl true
   def requires, do: []
   @impl true
+  def provides, do: []
+  @impl true
+  def reads, do: []
+  @impl true
   def validate_options(_), do: :ok
   @impl true
   def analyze(_input), do: raise("boom")
@@ -138,6 +150,10 @@ defmodule SdmapCore.Test.Enricher do
   def sdk_version, do: "0.1.0"
   @impl true
   def requires, do: ["fake"]
+  @impl true
+  def provides, do: ["class.content", "class.extra", "class.java", "class.role"]
+  @impl true
+  def reads, do: ["class"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -157,6 +173,11 @@ defmodule SdmapCore.Test.Enricher do
 
   defp enrichments("unknown", _classes),
     do: [Enrichment.new(String.duplicate("0", 64), layers: ["extra"])]
+
+  # An attribute that `provides/0` does not name.
+  defp enrichments("undeclared", classes),
+    do:
+      for(c <- classes, do: Enrichment.new(c.id, attributes: %{"role" => "bean", "hidden" => 1}))
 
   defp enrichments("layer", classes),
     do: for(c <- classes, do: Enrichment.new(c.id, layers: ["Not A Layer"]))
@@ -180,6 +201,10 @@ defmodule SdmapCore.Test.Screens do
   def sdk_version, do: "0.1.0"
   @impl true
   def requires, do: ["fake"]
+  @impl true
+  def provides, do: ["screen"]
+  @impl true
+  def reads, do: ["artifact"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -209,6 +234,10 @@ defmodule SdmapCore.Test.Diagnoser do
   def sdk_version, do: "0.1.0"
   @impl true
   def requires, do: ["screens"]
+  @impl true
+  def provides, do: ["screen.diagnostics"]
+  @impl true
+  def reads, do: ["screen"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -284,6 +313,10 @@ defmodule SdmapCore.Test.Auto do
   @impl true
   def requires, do: ["fake"]
   @impl true
+  def provides, do: ["class.auto"]
+  @impl true
+  def reads, do: ["class"]
+  @impl true
   def validate_options(_), do: :ok
 
   # Applies to classes of the package x, which the fake analyzer finds in
@@ -313,9 +346,12 @@ defmodule SdmapCore.Test.Afterward do
   def sdk_version, do: "0.1.0"
   @impl true
   def requires, do: ["fake"]
-  # Before `auto` by type, but runs after it if it runs; `missing` never does.
   @impl true
-  def runs_after, do: ["auto", "missing"]
+  def provides, do: ["class.saw_auto"]
+  @impl true
+  # Before `auto` by type, but reads what it adds, so runs after it if it
+  # runs.
+  def reads, do: ["class", "class.auto"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -469,6 +505,10 @@ defmodule SdmapCore.Test.Files do
   @impl true
   def requires, do: []
   @impl true
+  def provides, do: ["dataset", "trigger"]
+  @impl true
+  def reads, do: []
+  @impl true
   def validate_options(_), do: :ok
 
   # Per source, a folder that the source writes and one whose files start
@@ -508,6 +548,10 @@ defmodule SdmapCore.Test.Hosting do
   def sdk_version, do: "0.1.0"
   @impl true
   def requires, do: ["fake"]
+  @impl true
+  def provides, do: ["class.analyzers", "class.dialects"]
+  @impl true
+  def reads, do: ["class"]
   @impl true
   def validate_options(_), do: :ok
 

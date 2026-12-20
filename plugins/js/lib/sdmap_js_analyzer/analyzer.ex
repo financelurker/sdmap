@@ -92,7 +92,33 @@ defmodule SdmapJsAnalyzer.Analyzer do
   def requires, do: ["jar"]
 
   @impl true
-  def runs_after, do: ["html"]
+  def provides,
+    do: [
+      "area.diagnostics",
+      "interaction:web",
+      "offers:web",
+      "operation:http",
+      "requests:http",
+      "screen.diagnostics"
+    ]
+
+  @doc """
+  Reads the screens and UI elements, with their embedded code, that the
+  analyzer of a markup language found.
+  """
+  @impl true
+  def reads,
+    do: [
+      "area",
+      "artifact",
+      "exposes:http",
+      "interaction:web",
+      "offers:web",
+      "operation:http",
+      "screen",
+      "template",
+      "ui_element"
+    ]
 
   @doc "Applies if an element of the map holds code of the language `js`."
   @impl true

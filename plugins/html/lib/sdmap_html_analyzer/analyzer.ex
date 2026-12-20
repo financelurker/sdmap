@@ -133,7 +133,36 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   def requires, do: ["jar"]
 
   @impl true
-  def runs_after, do: ["spring"]
+  def provides,
+    do: [
+      "area",
+      "carries:web",
+      "includes",
+      "interaction:web",
+      "offers:web",
+      "operation:http",
+      "presents",
+      "represents",
+      "requests:http",
+      "screen",
+      "ui_element"
+    ]
+
+  @doc "Reads the templates and resource files that a framework found, and what its code exposes."
+  @impl true
+  def reads,
+    do: [
+      "artifact",
+      "class",
+      "data_type",
+      "exposes:http",
+      "library",
+      "method",
+      "method.spring",
+      "operation:http",
+      "resource_file",
+      "template"
+    ]
 
   @doc """
   Applies if the map has an HTML file of an artifact: a `template` or

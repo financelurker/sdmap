@@ -60,6 +60,20 @@ defmodule SdmapFlyway.Analyzer do
   @impl true
   def requires, do: ["jar"]
 
+  @impl true
+  def provides,
+    do: [
+      "dataset:sql",
+      "db_routine",
+      "exposes:sql",
+      "operation:sql",
+      "reads:sql",
+      "writes:sql"
+    ]
+
+  @impl true
+  def reads, do: ["artifact", "library"]
+
   @doc """
   Applies if an artifact bundles Flyway: a library of the Maven group
   `org.flywaydb`, or, without coordinates, a file name starting with

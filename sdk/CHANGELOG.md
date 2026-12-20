@@ -142,6 +142,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Breaking: analyzers declare what they `provides/0` and `reads/0`
+  (element types, link types, optionally with the technology of their
+  contracts such as `requests:grpc`, and `type.name` for what enrichments
+  add), and optionally what they `fills/0` as a fallback. SDMap orders
+  them by these declarations. `runs_after/0`, which named other
+  analyzers, is gone.
 - Renamed the Mix application `sdm_sdk` to `sdmap_sdk` and its modules from
   `SdmSdk` to `SdmapSdk`.
 

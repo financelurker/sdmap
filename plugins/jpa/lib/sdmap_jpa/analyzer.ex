@@ -125,9 +125,21 @@ defmodule SdmapJpa.Analyzer do
   @impl true
   def requires, do: ["jar"]
 
-  @doc "Runs after `flyway`, if it runs: entities then map the tables it found."
   @impl true
-  def runs_after, do: ["flyway"]
+  def provides,
+    do: [
+      "artifact.jpa",
+      "class.jpa",
+      "component",
+      "dataset:sql",
+      "intercepts",
+      "maps:sql",
+      "writes:sql"
+    ]
+
+  @doc "Reads the tables (`dataset`) found so far: entities map those of a schema."
+  @impl true
+  def reads, do: ["artifact", "class", "dataset:sql", "library", "method"]
 
   @doc "Applies if a class is annotated with `@Entity` (Jakarta or `javax`)."
   @impl true

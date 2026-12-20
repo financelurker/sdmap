@@ -8,9 +8,8 @@ defmodule SdmapUi.Flow do
 
   From each `interaction` it follows the elements that `offers` it, their
   `requests` links to operations, the code that `exposes` those
-  operations (the same contract id, or the same technology and namespace
-  with overlapping address patterns whose path variables fit, by
-  `SdmapSpec.Pattern`), the templates
+  operations (the same contract id, or else the same technology and
+  namespace and joined by `matches`), the templates
   that code `renders`, and the screens and areas that `represents` those
   templates. Nothing here depends on the order of the input.
   """
@@ -104,6 +103,7 @@ defmodule SdmapUi.Flow do
     exposes = forward.("exposes", :any, ["operation"])
     renders = forward.("renders", :any, ["template"])
     represents = forward.("represents", @states, ["template"])
+    matches = forward.("matches", ["operation"], ["operation"])
 
     by_view =
       for e <- Map.values(by_id),
@@ -123,7 +123,8 @@ defmodule SdmapUi.Flow do
       requests: requests,
       exposed_by: backward.(exposes),
       renders: renders,
-      shown_by: backward.(represents)
+      shown_by: backward.(represents),
+      matched: Map.merge(matches, backward.(matches), fn _, a, b -> Enum.sort(a ++ b) end)
     }
   end
 
@@ -168,7 +169,7 @@ defmodule SdmapUi.Flow do
         by_contract
         |> Map.get(contract_id, [])
         |> case do
-          [] -> overlapping(op, Map.get(by_space, space(op), []))
+          [] -> overlapping(op, Map.get(by_space, space(op), []), index)
           exact -> exact
         end
         |> Enum.flat_map(&Map.fetch!(index.exposed_by, &1.id))
@@ -177,10 +178,10 @@ defmodule SdmapUi.Flow do
     end
   end
 
-  # The operations among `others` whose address patterns overlap with
-  # those of `op`, by the rules of its technology, and whose path
-  # variables take its constant segments.
-  defp overlapping(op, others) do
+  # The operations among `others` that `matches` joins with `op`. A path
+  # that a view redirects to has no operation in the map: its address
+  # patterns are compared by the rules of `matches` (`SdmapSpec.Pattern`).
+  defp overlapping(%Element{id: ""} = op, others, _index) do
     paths = Pattern.contract_paths(op.attributes)
     technology = contract(op)["technology"]
 
@@ -188,6 +189,11 @@ defmodule SdmapUi.Flow do
       Pattern.best_overlap(technology, paths, Pattern.contract_paths(other.attributes)) != nil and
         Pattern.variables_fit?(op.attributes, other.attributes)
     end)
+  end
+
+  defp overlapping(op, others, index) do
+    matched = Map.get(index.matched, op.id, [])
+    Enum.filter(others, &(&1.id in matched))
   end
 
   defp contract(%Element{attributes: %{"contract" => %{"id" => _} = contract}}), do: contract

@@ -176,11 +176,42 @@ defmodule SdmapUi.TestHelper do
     ids = MapSet.new(found, & &1.id)
     before = Enum.reject(elements(), &MapSet.member?(ids, &1.id))
 
-    merge(before, links(), %SdmapSdk.Analyzer.Contribution{
-      elements: found,
-      links: links,
-      enrichments: enrichments
-    })
+    {elements, links} =
+      merge(before, links(), %SdmapSdk.Analyzer.Contribution{
+        elements: found,
+        links: links,
+        enrichments: enrichments
+      })
+
+    {elements, links ++ matches(elements)}
+  end
+
+  @doc """
+  The `matches` links between operations that SDMap adds before `ui`
+  runs (`SdmapCore.Matches`, which plugins cannot call): the same
+  technology and namespace, overlapping address patterns whose path
+  variables fit.
+  """
+  def matches(elements) do
+    ops =
+      for %Element{type: "operation", attributes: %{"contract" => c} = a} = e <- elements,
+          paths = SdmapSpec.Pattern.contract_paths(a),
+          paths != [],
+          do: {e, c, paths}
+
+    for {a, ca, pa} <- ops,
+        {b, cb, pb} <- ops,
+        a.id < b.id,
+        ca["id"] != cb["id"],
+        {ca["technology"], ca["namespace"]} == {cb["technology"], cb["namespace"]},
+        basis = SdmapSpec.Pattern.best_overlap(ca["technology"], pa, pb),
+        basis != nil,
+        SdmapSpec.Pattern.variables_fit?(a.attributes, b.attributes),
+        do:
+          Link.new("matches", a.id, b.id, %{
+            "heuristic" => true,
+            "basis" => Atom.to_string(basis)
+          })
   end
 
   defp element(json) do

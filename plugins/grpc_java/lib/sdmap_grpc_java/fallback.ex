@@ -39,9 +39,18 @@ defmodule SdmapGrpcJava.Fallback do
   @impl true
   def requires, do: ["grpc_java"]
 
-  @doc "After every analyzer that links gRPC clients."
   @impl true
-  def runs_after, do: ["grpc_java", "spring", "grpc_spring", "lognet_grpc"]
+  def provides, do: []
+
+  @doc """
+  Links the calls of gRPC stubs that no other analyzer linked, after all
+  analyzers that link gRPC requests.
+  """
+  @impl true
+  def fills, do: ["carries:grpc", "operation:grpc", "requests:grpc"]
+
+  @impl true
+  def reads, do: ["artifact", "data_type", "method", "method.grpc"]
 
   @doc "Applies if a method calls gRPC methods on stubs."
   @impl true

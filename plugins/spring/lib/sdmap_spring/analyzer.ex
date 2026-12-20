@@ -239,13 +239,67 @@ defmodule SdmapSpring.Analyzer do
   @impl true
   def requires, do: ["jar"]
 
+  @impl true
+  def provides,
+    do: [
+      "artifact.spring",
+      "binds",
+      "carries",
+      "channel",
+      "class.spring",
+      "component",
+      "config_property",
+      "config_source",
+      "dataset",
+      "dataset.spring",
+      "derives",
+      "exposes",
+      "handles",
+      "injects",
+      "intercepts",
+      "listens",
+      "method.spring",
+      "operation",
+      "publishes",
+      "reads",
+      "reads_config",
+      "reads_resource",
+      "renders",
+      "represents",
+      "requests",
+      "requires",
+      "resource_file",
+      "template",
+      "trigger",
+      "writes"
+    ]
+
   @doc """
-  Runs after `flyway`, `jpa` and `grpc_java`, if they run: a table that
-  they found is enriched, not created again, and gRPC services and
-  clients build on what `grpc_java` recorded.
+  Reads the tables (`dataset`) found so far, which it enriches instead
+  of creating them again, the entities (`class.jpa`, `maps`) and what
+  gRPC analysis recorded (`class.grpc`, `method.grpc`, `exposes`,
+  `requests`).
   """
   @impl true
-  def runs_after, do: ["flyway", "jpa", "grpc_java"]
+  def reads,
+    do: [
+      "artifact",
+      "calls",
+      "class",
+      "class.grpc",
+      "class.jpa",
+      "component",
+      "data_type",
+      "dataset",
+      "exposes:grpc",
+      "library",
+      "maps",
+      "method",
+      "method.grpc",
+      "operation",
+      "package",
+      "requests:grpc"
+    ]
 
   @doc """
   Applies if the `jar` analyzer found Spring: an artifact with a Spring Boot
