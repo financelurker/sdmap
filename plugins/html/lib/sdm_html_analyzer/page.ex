@@ -38,7 +38,8 @@ defmodule SdmHtmlAnalyzer.Page do
     results: [],
     dialects: [],
     namespaces: [nil],
-    analyzers: []
+    analyzers: [],
+    origins: %{}
   ]
 
   @typedoc """
@@ -57,6 +58,9 @@ defmodule SdmHtmlAnalyzer.Page do
     * `analyzers`: the types of the analyzers of the build; the code of a
       language that has an analyzer of its own is left to it, and gets no
       `script_not_analyzed` or `style_not_analyzed` here
+    * `origins`: the bytes of the files that elements copied in by a
+      dialect's expansion come from (`SdmHtml.Element` `origin`), by
+      path, for the positions of their attribute values
   """
   @type t :: %__MODULE__{
           artifact: SdmSdk.Element.t(),
@@ -67,7 +71,8 @@ defmodule SdmHtmlAnalyzer.Page do
           results: [{String.t(), SdmSdk.Dialect.Result.t()}],
           dialects: [SdmSdk.Dialect.entry()],
           namespaces: [String.t() | nil],
-          analyzers: [String.t()]
+          analyzers: [String.t()],
+          origins: %{String.t() => binary()}
         }
 
   @typedoc """
@@ -229,6 +234,11 @@ defmodule SdmHtmlAnalyzer.Page do
 
   defp area_holder(id, ctx), do: holder(id, ctx, &(&1 in [:area, :shared]))
   defp any_holder(id, ctx), do: holder(id, ctx, fn _ -> true end)
+
+  # The file a node is in: the page's, or the one an element was copied
+  # in from.
+  defp path_of(%Element{origin: origin}, _ctx) when is_binary(origin), do: origin
+  defp path_of(_node, ctx), do: ctx.page.path
 
   # The nearest area above (not at) a node.
   defp container(id, ctx) do
@@ -518,7 +528,7 @@ defmodule SdmHtmlAnalyzer.Page do
       kind: kind,
       label: label(el, ctx),
       label_key: mark.label_key,
-      location: Ui.location(ctx.page.path, el.line, el.column),
+      location: Ui.location(path_of(el, ctx), el.line, el.column),
       conditional: mark.conditional,
       repeated: mark.repeated
     }
@@ -575,7 +585,7 @@ defmodule SdmHtmlAnalyzer.Page do
       label: label,
       label_key: mark.label_key,
       source_order: order,
-      location: Ui.location(ctx.page.path, el.line, el.column),
+      location: Ui.location(path_of(el, ctx), el.line, el.column),
       conditional: mark.conditional,
       repeated: mark.repeated
     }
@@ -639,10 +649,23 @@ defmodule SdmHtmlAnalyzer.Page do
   defp own_label(%Element{name: name} = el, ctx) when name in ["select", "textarea"],
     do: field_label(el, ctx)
 
-  defp own_label(%Element{name: name} = el, _ctx) when name in ["a", "button"],
-    do: el |> Tree.text() |> normalize()
+  defp own_label(%Element{name: name} = el, ctx) when name in ["a", "button"],
+    do: el.children |> Enum.map_join(&shown(&1, ctx)) |> normalize()
 
   defp own_label(_el, _ctx), do: nil
+
+  # The text a node shows: an element in a link or button that a dialect
+  # gives a label (such as the text of a message key) shows that label.
+  defp shown(%Text{text: text}, _ctx), do: text
+
+  defp shown(%Element{} = el, ctx) do
+    case ctx.dialect.marks[el.id] do
+      %Mark{label: label} when is_binary(label) -> label
+      _ -> Enum.map_join(el.children, &shown(&1, ctx))
+    end
+  end
+
+  defp shown(_node, _ctx), do: ""
 
   # `<label for="id">`, or else a `<label>` around the field.
   defp field_label(el, ctx) do
@@ -699,7 +722,7 @@ defmodule SdmHtmlAnalyzer.Page do
           conditional: include.conditional == true,
           unresolved:
             Ui.diagnostic("unresolved_fragment", @analyzer,
-              path: ctx.page.path,
+              path: path_of(el, ctx),
               line: el.line,
               column: el.column,
               detail: include.document <> " :: " <> include.fragment
@@ -795,7 +818,7 @@ defmodule SdmHtmlAnalyzer.Page do
       for {id, _from, {:unresolved, el, detail}} <- found do
         {area_holder(id, ctx),
          Ui.diagnostic("unresolved_address", @analyzer,
-           path: ctx.page.path,
+           path: path_of(el, ctx),
            line: el.line,
            column: el.column,
            detail: detail
@@ -1031,7 +1054,7 @@ defmodule SdmHtmlAnalyzer.Page do
     found =
       for %Element{namespace: :html} = el <- nodes,
           not outside?(el.id, ctx),
-          entry <- code_of(el, ctx),
+          entry <- code_of(el, Map.put(ctx, :path, path_of(el, ctx))),
           do: {el, entry}
 
     entries =
@@ -1041,7 +1064,7 @@ defmodule SdmHtmlAnalyzer.Page do
 
     diagnostics =
       for {el, entry} <- found,
-          d <- code_diagnostics(entry, ctx.page),
+          d <- code_diagnostics(entry, ctx.page.analyzers),
           do: {area_holder(el.id, ctx), d}
 
     {entries, diagnostics}
@@ -1103,13 +1126,13 @@ defmodule SdmHtmlAnalyzer.Page do
   defp attribute(el, name), do: Enum.find(el.attributes, &(&1.name == name))
 
   defp attribute_code(language, kind, a, ctx) do
-    {line, column} = value_position(a, ctx.page)
+    {line, column} = value_position(a, ctx.path, ctx.page)
 
     compact(%{
       "language" => language,
       "kind" => kind,
       "attribute" => if(kind in ["handler", "style_attribute"], do: a.name),
-      "path" => ctx.page.path,
+      "path" => ctx.path,
       "offset" => a.value_offset,
       "length" => a.value_length,
       "line" => line,
@@ -1128,7 +1151,7 @@ defmodule SdmHtmlAnalyzer.Page do
       %{
         "language" => language,
         "kind" => kind,
-        "path" => ctx.page.path,
+        "path" => ctx.path,
         "offset" => t.offset,
         "length" => t.length,
         "line" => t.line,
@@ -1141,12 +1164,12 @@ defmodule SdmHtmlAnalyzer.Page do
   # an analyzer of the code's language, which reports what it cannot
   # analyze itself; and `external_resource` for a reference outside the
   # artifact.
-  defp code_diagnostics(entry, page) do
+  defp code_diagnostics(entry, analyzers) do
     code = if entry["language"] == "css", do: "style_not_analyzed", else: "script_not_analyzed"
-    at = [path: page.path, line: entry["line"], column: entry["column"]]
+    at = [path: entry["path"], line: entry["line"], column: entry["column"]]
 
     analyzed =
-      if entry["language"] in page.analyzers,
+      if entry["language"] in analyzers,
         do: [],
         else: [Ui.diagnostic(code, @analyzer, at ++ [detail: entry["attribute"]])]
 
@@ -1156,11 +1179,17 @@ defmodule SdmHtmlAnalyzer.Page do
   end
 
   # Line and column of an attribute's value, counted from the attribute's
-  # name in the original bytes.
-  defp value_position(a, page) do
-    from = a.offset
-    segment = binary_part(page.bytes, from, a.value_offset - from)
-    advance(chars(segment, page.tree.encoding), a.line, a.column)
+  # name in the original bytes (of the file it comes from; if that cannot
+  # be read, the attribute's own position).
+  defp value_position(a, path, page) do
+    case if(path == page.path, do: page.bytes, else: page.origins[path]) do
+      nil ->
+        {a.line, a.column}
+
+      bytes ->
+        segment = binary_part(bytes, a.offset, a.value_offset - a.offset)
+        advance(chars(segment, page.tree.encoding), a.line, a.column)
+    end
   end
 
   defp chars(bytes, "utf-16" <> _ = encoding) do
@@ -1206,7 +1235,7 @@ defmodule SdmHtmlAnalyzer.Page do
 
       {holder,
        Ui.diagnostic(d.code, type,
-         path: ctx.page.path,
+         path: path_of(ctx.index[d.node], ctx),
          line: d.line,
          column: d.column,
          detail: d.detail
@@ -1232,13 +1261,13 @@ defmodule SdmHtmlAnalyzer.Page do
         owner = owner(prefixes, a.name),
         owner != nil,
         not MapSet.member?(ctx.dialect.types, owner) do
-      {area_holder(el.id, ctx), a}
+      {area_holder(el.id, ctx), a, path_of(el, ctx)}
     end
-    |> Enum.uniq_by(fn {holder, a} -> {holder, a.name} end)
-    |> Enum.map(fn {holder, a} ->
+    |> Enum.uniq_by(fn {holder, a, _} -> {holder, a.name} end)
+    |> Enum.map(fn {holder, a, path} ->
       {holder,
        Ui.diagnostic("unknown_dialect_attribute", @analyzer,
-         path: ctx.page.path,
+         path: path,
          line: a.line,
          column: a.column,
          detail: a.name

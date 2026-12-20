@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fragments that a dialect expands into a page are analyzed as part of
+  it and located in the file they come from; the label of a link or
+  button uses the label a dialect gives an element in its text, such as
+  a message's text.
 - A document that a dialect reads as a template with `/>` closing every
   element (such as a Thymeleaf template) is parsed that way: no wrong
   nesting and no `malformed_markup` for `<a … />` or `<th:block … />`.

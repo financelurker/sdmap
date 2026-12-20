@@ -110,7 +110,19 @@ defmodule SdmSdk.Dialect do
   """
   @callback self_closing?(key :: String.t(), options :: map()) :: boolean()
 
-  @optional_callbacks applies?: 1, self_closing?: 2
+  @doc """
+  Rebuilds the document's tree as the template engine would before it is
+  shown, such as by putting a fragment called with constant arguments in
+  place of the call. Returns the new tree, in the base analyzer's form,
+  and diagnostics about nodes of it (such as a call left in place at a
+  limit). The base analyzer runs every dialect on the new tree. It MUST
+  only parse, never evaluate, and MUST bound what it adds. A dialect that
+  does not implement it leaves the tree as it is.
+  """
+  @callback expand(Document.t(), Context.t()) ::
+              {:ok, tree(), [SdmSdk.Dialect.UiDiagnostic.t()]}
+
+  @optional_callbacks applies?: 1, self_closing?: 2, expand: 2
 
   @prefix ~r/^[a-z][a-z0-9_.:-]*[:-]$/
 
@@ -214,6 +226,46 @@ defmodule SdmSdk.Dialect do
           applies?(m, %{context | options: options}) and m.self_closing?(key, options || %{})
         end) == {:ok, true}
     end)
+  end
+
+  @doc """
+  Lets the dialects of `document`'s language that apply and implement
+  `c:expand/2` rebuild its tree, one after another in their fixed order
+  (`order/1`). Returns the document with the last tree, the diagnostics
+  of each dialect that expanded (`{type, diagnostics}`), and warnings: a
+  dialect that raises, exits or returns something else is reported as
+  `:dialect_failed`, and the tree stays as it was before it.
+  """
+  @spec expand([entry()], Document.t(), Context.t()) ::
+          {Document.t(), [{String.t(), [SdmSdk.Dialect.UiDiagnostic.t()]}], [Diagnostic.t()]}
+  def expand(entries, %Document{} = document, %Context{} = context) do
+    {ordered, _} = order(entries)
+
+    ordered
+    |> Enum.filter(fn {m, _} ->
+      Code.ensure_loaded(m)
+      m.language() == document.language and function_exported?(m, :expand, 2)
+    end)
+    |> Enum.reduce({document, [], []}, fn {m, options}, acc ->
+      expand_step(m, %{context | options: options}, acc)
+    end)
+    |> then(fn {doc, found, warnings} -> {doc, Enum.reverse(found), Enum.reverse(warnings)} end)
+  end
+
+  defp expand_step(m, context, {doc, found, warnings}) do
+    case guarded(fn -> applies?(m, context) and m.expand(doc, context) end) do
+      {:ok, false} ->
+        {doc, found, warnings}
+
+      {:ok, {:ok, tree, ds}} when is_list(ds) ->
+        {%{doc | tree: tree}, [{m.type(), ds} | found], warnings}
+
+      {:ok, _} ->
+        {doc, found, [failed(m, doc, "returned an invalid tree") | warnings]}
+
+      {:error, reason} ->
+        {doc, found, [failed(m, doc, reason) | warnings]}
+    end
   end
 
   defp step(m, document, context, {results, warnings} = acc) do

@@ -173,6 +173,34 @@ defmodule SdmSdk.DialectTest do
     def analyze(_, _), do: raise("never runs on html")
   end
 
+  defmodule Expanding do
+    @moduledoc false
+    @behaviour SdmSdk.Dialect
+    def type, do: "expanding"
+    def sdk_version, do: "0.1.0"
+    def language, do: "html"
+    def prefixes, do: []
+    def validate_options(_), do: :ok
+    def analyze(_, _), do: {:ok, %Result{}}
+
+    def expand(doc, context) do
+      tree = doc.tree ++ [{[9], %{"added" => context.options["tag"]}}]
+      {:ok, tree, [%UiDiagnostic{node: [9], code: "limit_exceeded"}]}
+    end
+  end
+
+  defmodule BadExpand do
+    @moduledoc false
+    @behaviour SdmSdk.Dialect
+    def type, do: "bad_expand"
+    def sdk_version, do: "0.1.0"
+    def language, do: "html"
+    def prefixes, do: []
+    def validate_options(_), do: :ok
+    def analyze(_, _), do: {:ok, %Result{}}
+    def expand(_, _), do: raise("broken")
+  end
+
   defp document do
     %Document{
       language: "html",
@@ -306,6 +334,16 @@ defmodule SdmSdk.DialectTest do
     assert Dialect.self_closing?([{Thymeleaf, %{"prefix" => "v/"}}], "html", "v/a.html", c)
     refute Dialect.self_closing?([{Thymeleaf, %{}}], "js", "t/a.html", c)
     refute Dialect.self_closing?([{Htmx, %{}}, {BadApplies, %{}}], "html", "t/a.html", c)
+  end
+
+  test "expand/3 lets dialects that expand rebuild the tree in their order" do
+    entries = [{Htmx, %{}}, {BadExpand, %{}}, {Expanding, %{"tag" => "x"}}, {Vue, %{}}]
+    {doc, found, warnings} = Dialect.expand(entries, document(), context())
+
+    assert doc.tree == document().tree ++ [{[9], %{"added" => "x"}}]
+    assert found == [{"expanding", [%UiDiagnostic{node: [9], code: "limit_exceeded"}]}]
+    assert [%Diagnostic{code: :dialect_failed}] = warnings
+    assert Dialect.expand([{Htmx, %{}}], document(), context()) == {document(), [], []}
   end
 
   test "Result.sort/1 removes repeats and sorts every list" do

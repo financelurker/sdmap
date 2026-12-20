@@ -11,7 +11,7 @@ defmodule SdmThymeleaf.Dialect do
 
   | Attribute | Result |
   |---|---|
-  | `th:href` (links), `th:action` (forms), `th:formaction` (buttons) | the address of a link expression `@{…}`, which replaces the one of the markup; a link with only `th:href` is a link all the same. What cannot be resolved without evaluating is reported as `unresolved_address`, with the expression as written |
+  | `th:href` (links), `th:action` (forms), `th:formaction` (buttons) | the address of a link expression `@{…}`, which replaces the one of the markup; a link with only `th:href` is a link all the same. What cannot be resolved without evaluating is reported as `unresolved_address`, with the expression as written, except one preprocessed from parameters of the fragment around it (`@{__${link}__}`), whose callers give the address |
   | `th:method`, `th:formmethod` | the HTTP method of a form's address; `put`, `patch` and `delete` as a hidden `_method` input would make them |
   | `th:object`, `th:field` | bindings `object` and `field` by name (`*{lastName}`, `${owner}`); types are not known here |
   | `th:fragment` | a fragment, which the `html` analyzer records as a shared area |
@@ -24,6 +24,12 @@ defmodule SdmThymeleaf.Dialect do
   | `th:on…` | `script_not_analyzed`: the handler is built at run time |
   | other attributes of the standard dialect | nothing: they do not change what can be operated |
   | anything else | `unknown_dialect_attribute`, once per name and document |
+
+  Before that, a fragment that `th:replace` or `th:insert` calls with
+  constant arguments (text literals, message expressions) is put in place
+  of the call, with the arguments in place of its parameters
+  (`expand/2`, `SdmThymeleaf.Expand`); its elements are read as the
+  caller's, located in the fragment's file.
 
   A document is a **fragment document**, which is no screen of its own,
   if it defines a fragment and every element of its `<body>` is in a
@@ -48,7 +54,7 @@ defmodule SdmThymeleaf.Dialect do
   alias SdmHtml.{Element, Tree}
   alias SdmSdk.Dialect.{Address, Binding, Fragment, Include, Mark, Result, UiDiagnostic}
   alias SdmSpec.Contract
-  alias SdmThymeleaf.{Expressions, Messages}
+  alias SdmThymeleaf.{Expand, Expressions, Messages}
 
   @defaults %{"prefix" => "templates/", "suffix" => ".html", "messages" => ["messages"]}
   @max_detail 200
@@ -92,6 +98,14 @@ defmodule SdmThymeleaf.Dialect do
     options = Map.merge(@defaults, options)
     String.starts_with?(key, options["prefix"]) and String.ends_with?(key, options["suffix"])
   end
+
+  @doc """
+  Puts fragments called with constant arguments in place of the call
+  (`SdmThymeleaf.Expand`).
+  """
+  @impl true
+  def expand(document, context),
+    do: Expand.expand(document, Map.merge(@defaults, context.options || %{}))
 
   @impl true
   def validate_options(options) do
@@ -323,9 +337,20 @@ defmodule SdmThymeleaf.Dialect do
       for el <- ctx.elements,
           el.namespace == :html,
           {name, method} <- requests(el, ctx),
-          do: address(el, ctx.attributes[el.id][name], method)
+          a = ctx.attributes[el.id][name],
+          not placeholder?(a.value, ctx.params[el.id]),
+          do: address(el, a, method)
 
     {for({:ok, a} <- found, do: a), for({:error, d} <- found, do: d)}
+  end
+
+  # A value preprocessed from parameters of the fragment around it, such
+  # as `@{__${link}__}`: the copies at the callers give the address.
+  defp placeholder?(value, params) do
+    case Regex.scan(~r/__\$\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}__/, value) do
+      [] -> false
+      found -> Enum.all?(found, fn [_, p] -> MapSet.member?(params, p) end)
+    end
   end
 
   # The attributes of an element that hold a link expression for a
@@ -474,16 +499,28 @@ defmodule SdmThymeleaf.Dialect do
 
     label_for =
       with "label" <- el.name,
-           target when is_binary(target) <- Tree.attribute(el, "for"),
+           target when is_binary(target) <- label_target(el, ctx),
            key when key != nil <- message(el, ctx),
-           %Element{} = field <-
-             Enum.find(ctx.elements, &(Tree.attribute(&1, "id") == target)) do
+           %Element{} = field <- Enum.find(ctx.elements, &(field_id(&1, ctx) == target)) do
         [put_label(%Mark{node: field.id}, key, bundle)]
       else
         _ -> []
       end
 
     if own == %Mark{node: el.id}, do: label_for, else: [own | label_for]
+  end
+
+  # The field a `<label>` is for: `for`, or a text literal in `th:for`.
+  defp label_target(el, ctx),
+    do: Tree.attribute(el, "for") || Expressions.text(value(ctx, el.id, "for") || "")
+
+  # A field's id: `id`, or the name `th:field` binds, which Thymeleaf
+  # writes as the id.
+  defp field_id(el, ctx) do
+    case Expressions.binding(value(ctx, el.id, "field")) do
+      {:ok, name} -> Tree.attribute(el, "id") || name
+      :error -> Tree.attribute(el, "id")
+    end
   end
 
   defp put_label(mark, nil, _bundle), do: mark

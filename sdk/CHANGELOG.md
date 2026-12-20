@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional dialect callback `expand/2` and `SdmSdk.Dialect.expand/3`: a
+  dialect may rebuild a document's tree as its template engine does
+  before the dialects analyze it, such as by putting a fragment in place
+  of its call.
 - Optional dialect callback `self_closing?/2` and
   `SdmSdk.Dialect.self_closing?/4`: whether a template engine reads a
   document with `/>` closing every element, so that the base analyzer

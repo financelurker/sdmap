@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A fragment that `th:replace` or `th:insert` calls with constant
+  arguments (text literals, message expressions) is put in place of the
+  call with the arguments in place of its parameters, so that the pet
+  clinic's navigation shows Home, Find Owners, Veterinarians and Error
+  with their addresses, and its forms show named and labelled fields. A
+  `th:switch` of a constant keeps only its matching case. A link built
+  only from the parameters of the fragment around it is no longer an
+  unresolved address.
 - Templates (below `prefix`, with `suffix`) are parsed with `/>` closing
   every element, as Thymeleaf's parser does.
 - The assignments of `th:attr` (such as `href=@{…}`) count as the

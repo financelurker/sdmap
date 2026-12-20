@@ -50,4 +50,17 @@ defmodule SdmHtml.TreeTest do
   test "every node can be fetched by its id", %{doc: doc} do
     for node <- Tree.nodes(doc), do: assert(Tree.fetch(doc, node.id) == {:ok, node})
   end
+
+  test "renumber gives ids in document order after nodes are copied in", %{doc: doc} do
+    {:ok, other} = SdmHtml.parse("<a href=/x>y</a>")
+    [a] = Tree.elements(other, "a")
+    [form | rest] = doc.children |> Enum.drop(1)
+    copied = %{form | children: [%{a | origin: "f.html"} | form.children]}
+    renumbered = Tree.renumber(%{doc | children: [hd(doc.children), copied | rest]})
+
+    assert renumbered.node_count == doc.node_count + 2
+    assert Enum.map(Tree.nodes(renumbered), & &1.id) == Enum.to_list(0..(doc.node_count + 1))
+    assert {:ok, %Element{name: "a", origin: "f.html"}} = Tree.fetch(renumbered, 2)
+    assert Tree.renumber(doc) == doc
+  end
 end
