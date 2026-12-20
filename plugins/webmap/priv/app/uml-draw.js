@@ -64,39 +64,74 @@
 
     // ---- The drawing gate ----
 
-    // Every large shape is drawn through here (see "Drawing rules" in the
-    // README): one far larger than the drawn area is cut to it. Software
-    // rendering paints, dashes and layers a shape by its full size, so a
-    // frame millions of pixels wide cost the browser seconds per frame.
+    // Every shape is drawn through here (see "Drawing rules" in the
+    // README). Software rendering paints, dashes and layers a shape by its
+    // full size, so a frame millions of pixels wide cost the browser
+    // seconds per frame. The gate cuts rects and lines more than
+    // env.limit times as wide or high as the drawn area to that area, and
+    // leaves out a circle or curve that large, which cannot be cut.
     //
-    // `area` is the drawn area in the units of the shape's parent:
-    // { x, y, w, h, px }, px being the screen pixels of one unit.
-
-    // Whether a shape w x h is too large to be drawn whole.
-    function tooLarge(w, h, area) {
-      return w > env.limit * area.w || h > env.limit * area.h;
+    // The drawn area of a parent comes from its nearest ancestor that has
+    // one (uml.js gives the layers theirs at each redraw), through the
+    // translate and scale of the groups between: { x, y, w, h, px, font },
+    // px being the screen pixels of one unit and font the inherited font
+    // size (a length the transforms below scale, as they scale a shape).
+    // Outside the layers (markers, patterns) nothing is cut.
+    var TRANSFORM = /translate\(([^,]+),([^)]+)\)(?:\s*scale\(([^)]+)\))?/;
+    function area(node) {
+      var gen = env.gen(), chain = [], n = node, a = null;
+      for (; n; n = n.parentNode) {
+        if (n.__drawn) { a = n.__drawn; break; }
+        if (n.__areaGen === gen) { a = n.__area; break; }
+        chain.push(n);
+      }
+      if (!a) return null;
+      for (var i = chain.length - 1; i >= 0; i--) {
+        var m = TRANSFORM.exec(chain[i].getAttribute("transform") || "");
+        var f = chain[i].getAttribute("font-size");
+        if (m) {
+          var tx = +m[1], ty = +m[2], k = m[3] ? +m[3] : 1;
+          a = { x: (a.x - tx) / k, y: (a.y - ty) / k, w: a.w / k, h: a.h / k, px: a.px * k, font: a.font };
+        }
+        if (f) a = { x: a.x, y: a.y, w: a.w, h: a.h, px: a.px, font: +f };
+        chain[i].__area = a;
+        chain[i].__areaGen = gen;
+      }
+      return a;
     }
 
-    // The period of the dashes of a class, in the units of the shape (0
-    // if it has none), read once from the style sheet with a hidden probe.
+    // Whether a shape w x h is too large to be drawn whole.
+    function tooLarge(w, h, a) {
+      return !!a && (w > env.limit * a.w || h > env.limit * a.h);
+    }
+
+    // The period of the dashes of a class in `parent`, in the units of
+    // the shape (0 if it has none), and whether it is in screen pixels;
+    // read once per class and parent class with a hidden probe.
     var periods = {};
-    function period(cls, area) {
-      var known = periods[cls];
+    function period(parent, cls, a) {
+      var key = cls + "|" + (parent.getAttribute("class") || ""), known = periods[key];
       if (known === undefined) {
-        var root = env.root(), probe = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        var probe = document.createElementNS("http://www.w3.org/2000/svg", "rect");
         probe.setAttribute("class", cls);
         probe.setAttribute("visibility", "hidden");
-        root.appendChild(probe);
+        parent.appendChild(probe);
         var style = getComputedStyle(probe);
         var dash = (style.strokeDasharray || "").split(/[ ,]+/).map(parseFloat).filter(function (v) { return v > 0; });
         if (dash.length % 2) dash = dash.concat(dash);
-        known = periods[cls] = {
-          length: dash.reduce(function (a, b) { return a + b; }, 0),
+        known = periods[key] = {
+          length: dash.reduce(function (x, y) { return x + y; }, 0),
           fixed: style.vectorEffect === "non-scaling-stroke"
         };
-        root.removeChild(probe);
+        parent.removeChild(probe);
       }
-      return known.fixed ? known.length / area.px : known.length;
+      return { q: known.fixed ? known.length / a.px : known.length, px: known.fixed ? a.px : 1 };
+    }
+
+    function copy(attrs) {
+      var a = {};
+      for (var n in attrs) a[n] = attrs[n];
+      return a;
     }
 
     // The span [a, a + l] cut to [lo, hi] with a margin, its ends moved
@@ -112,12 +147,13 @@
       return [s0, Math.max(s0, s1)];
     }
 
-    // The part of the rect (x, y, w, h) the gate lets through, as
-    // [x, y, w, h], and whether it was cut.
-    function bounds(x, y, w, h, cls, area) {
-      if (tooLarge(w, h, area)) {
-        var q = period(cls, area), pad = area.w * 0.02;
-        var sx = span(x, w, area.x, area.x + area.w, pad, q), sy = span(y, h, area.y, area.y + area.h, pad, q);
+    // The part of the rect (x, y, w, h) in `parent` the gate lets through,
+    // as { x, y, w, h }, and whether it was cut.
+    function bounds(parent, x, y, w, h, cls) {
+      var a = area(parent);
+      if (tooLarge(w, h, a)) {
+        var q = period(parent, cls, a).q, pad = a.w * 0.02;
+        var sx = span(x, w, a.x, a.x + a.w, pad, q), sy = span(y, h, a.y, a.y + a.h, pad, q);
         if (sx[0] > x || sy[0] > y || sx[1] < x + w || sy[1] < y + h) {
           return { x: sx[0], y: sy[0], w: sx[1] - sx[0], h: sy[1] - sy[0], clipped: true };
         }
@@ -125,11 +161,10 @@
       return { x: x, y: y, w: w, h: h, clipped: false };
     }
 
-    // A rect through the gate: `attrs` without x, y, width and height. A
-    // cut rect gets the class "clipped" and its whole size as data-rect.
-    function rect(parent, x, y, w, h, attrs, area, key) {
-      var a = {}, cls = attrs["class"] || "", b = bounds(x, y, w, h, cls, area);
-      for (var n in attrs) a[n] = attrs[n];
+    // A rect: `attrs` without x, y, width and height. A cut rect gets the
+    // class "clipped" and its whole size as data-rect.
+    function rect(parent, x, y, w, h, attrs, key) {
+      var a = copy(attrs), cls = attrs["class"] || "", b = bounds(parent, x, y, w, h, cls);
       if (b.clipped) {
         a["class"] = cls + " clipped";
         a["data-rect"] = [x, y, w, h].join(",");
@@ -138,28 +173,115 @@
       return el("rect", a, parent, key);
     }
 
-    // An upright or level line through the gate, cut like a rect's side
-    // (its dashes start at (x1, y1)).
-    function rule(parent, x1, y1, x2, y2, attrs, area, key) {
-      var a = {}, cls = attrs["class"] || "";
-      for (var n in attrs) a[n] = attrs[n];
-      var l = Math.abs(x2 - x1) + Math.abs(y2 - y1);
-      if (tooLarge(Math.abs(x2 - x1), Math.abs(y2 - y1), area)) {
-        // Along the line, from (x1, y1): where the drawn area begins and ends.
-        var level = y1 === y2, dir = (level ? x2 - x1 : y2 - y1) < 0 ? -1 : 1;
-        var lo = level ? area.x : area.y, hi = lo + (level ? area.w : area.h), from = level ? x1 : y1;
-        var t = dir > 0 ? [lo - from, hi - from] : [from - hi, from - lo];
-        var cut = span(0, l, t[0], t[1], area.w * 0.02, period(cls, area));
-        var ux = level ? dir : 0, uy = level ? 0 : dir;
-        a["class"] = cls + " clipped";
-        x2 = x1 + ux * cut[1]; y2 = y1 + uy * cut[1];
-        x1 = x1 + ux * cut[0]; y1 = y1 + uy * cut[0];
+    // Many rects [x, y, w, h] as one path, each cut like a rect.
+    function rects(parent, list, attrs, key) {
+      var a = copy(attrs);
+      a.d = list.map(function (r) {
+        var b = bounds(parent, r[0], r[1], r[2], r[3], attrs["class"] || "");
+        return rectPath(b.x, b.y, b.w, b.h);
+      }).join("");
+      return el("path", a, parent, key);
+    }
+
+    // Where the segment from p to q, as t in [0, 1], lies in the box
+    // [x0, y0, x1, y1] (Liang-Barsky), or null.
+    function within(px, py, qx, qy, box) {
+      var t0 = 0, t1 = 1, dx = qx - px, dy = qy - py;
+      var ps = [-dx, dx, -dy, dy], qs = [px - box[0], box[2] - px, py - box[1], box[3] - py];
+      for (var i = 0; i < 4; i++) {
+        if (ps[i] === 0) { if (qs[i] < 0) return null; continue; }
+        var r = qs[i] / ps[i];
+        if (ps[i] < 0) { if (r > t1) return null; if (r > t0) t0 = r; }
+        else { if (r < t0) return null; if (r < t1) t1 = r; }
       }
-      a.x1 = x1; a.y1 = y1; a.x2 = x2; a.y2 = y2;
-      return el("line", a, parent, key);
+      return [t0, t1];
+    }
+
+    // A line through the points [x0, y0, x1, y1, ...] as a polyline, a
+    // path or (two points) a line; a path can also have several such runs
+    // [[x0, y0, ...], ...]. A cut one keeps the pieces in the drawn area,
+    // as one path (one polyline or line if one piece), with arrow heads
+    // only on ends it kept and its dashes where they were.
+    function poly(tag, parent, pts, attrs, key) {
+      var a = copy(attrs), ins = Array.isArray(pts[0]) ? pts : [pts];
+      var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, i, k;
+      ins.forEach(function (q) {
+        for (var j = 0; j + 1 < q.length; j += 2) {
+          x0 = Math.min(x0, q[j]); x1 = Math.max(x1, q[j]); y0 = Math.min(y0, q[j + 1]); y1 = Math.max(y1, q[j + 1]);
+        }
+      });
+      var ar = area(parent);
+      if (!tooLarge(x1 - x0, y1 - y0, ar)) return el(tag, geometry(tag, a, ins), parent, key);
+      var pad = ar.w * 0.02, box = [ar.x - pad, ar.y - pad, ar.x + ar.w + pad, ar.y + ar.h + pad];
+      var runs = [], run, len = 0, first = null, start = false, end = false;
+      for (k = 0; k < ins.length; k++) {
+        var q = ins[k], last = q.length - 4;
+        run = null;
+        for (i = 0; i + 3 < q.length; i += 2) {
+          var px = q[i], py = q[i + 1], qx = q[i + 2], qy = q[i + 3];
+          var l = Math.sqrt((qx - px) * (qx - px) + (qy - py) * (qy - py)), t = within(px, py, qx, qy, box);
+          if (t) {
+            if (!run || t[0] > 0) {
+              run = [px + (qx - px) * t[0], py + (qy - py) * t[0]];
+              runs.push(run);
+              if (first === null) first = len + l * t[0];
+            }
+            run.push(px + (qx - px) * t[1], py + (qy - py) * t[1]);
+            if (t[0] === 0 && i === 0 && k === 0) start = true;
+            if (t[1] === 1 && i === last && k === ins.length - 1) end = true;
+            if (t[1] < 1) run = null;
+          } else run = null;
+          len += l;
+        }
+      }
+      var cls = attrs["class"] || "";
+      if (!start) a["marker-start"] = null;
+      if (!end) a["marker-end"] = null;
+      a["class"] = cls + " clipped";
+      var d = period(parent, cls, ar);
+      if (d.q > 0 && first !== null) a["stroke-dashoffset"] = (first % d.q) * d.px;
+      if (runs.length > 1) tag = "path";
+      return el(tag, geometry(tag, a, runs.length ? runs : [[]]), parent, key);
+    }
+
+    // The attributes `a` with the points of the runs for an element `tag`.
+    function geometry(tag, a, runs) {
+      var r = runs[0];
+      if (tag === "line") {
+        a.x1 = r.length ? r[0] : 0; a.y1 = r.length ? r[1] : 0; a.x2 = r.length ? r[2] : 0; a.y2 = r.length ? r[3] : 0;
+      } else if (tag === "polyline") a.points = points(r);
+      else a.d = runs.filter(function (q) { return q.length; }).map(function (q) { return pathOf(q); }).join("");
+      return a;
+    }
+
+    // A circle; left out (with no radius) when too large.
+    function circle(parent, cx, cy, r, attrs, key) {
+      var a = copy(attrs);
+      a.cx = cx; a.cy = cy; a.r = r;
+      if (tooLarge(2 * r, 2 * r, area(parent))) { a.r = 0; a["class"] = (attrs["class"] || "") + " clipped"; }
+      return el("circle", a, parent, key);
+    }
+
+    // A path `d` within the rect `box` [x, y, w, h] that cannot be cut (an
+    // arc, a curve, a symbol); left out (empty) when too large.
+    function curve(parent, d, box, attrs, key) {
+      var a = copy(attrs);
+      a.d = d;
+      if (tooLarge(box[2], box[3], area(parent))) { a.d = ""; a["class"] = (attrs["class"] || "") + " clipped"; }
+      return el("path", a, parent, key);
     }
 
     // ---- Text ----
+
+    // A text element. One whose letters are taller than the screen (half
+    // the drawn area) is hidden: no one reads a single letter that large,
+    // and browsers painted such letters as smears or ran out of memory.
+    function label(parent, attrs, key) {
+      var a = copy(attrs), ar = area(parent);
+      var f = has(attrs["font-size"]) ? +attrs["font-size"] : ar && ar.font;
+      if (ar && f > ar.h / 2) a.display = "none";
+      return el("text", a, parent, key);
+    }
 
     // A text cut to `cols` characters, with "…" where it is cut.
     function cut(text, cols) {
@@ -169,7 +291,7 @@
 
     // A text element cut to `cols`, with the full text as its title if cut.
     function text(attrs, parent, s, cols, key) {
-      var t = el("text", attrs, parent, key);
+      var t = label(parent, attrs, key);
       var shown = has(cols) ? cut(s, cols) : s;
       setText(t, shown);
       if (shown !== s) setText(el("title", {}, t), s);
@@ -181,8 +303,8 @@
     // `top - height` of the font above the baseline.
     function bars(parent, lines, f, cls, key, shape) {
       var top = shape ? shape[0] : 0.7, height = shape ? shape[1] : 0.5;
-      var d = lines.map(function (l) { return rectPath(l[0], l[1] - top * f, l[2], height * f); });
-      if (d.length) return el("path", { d: d.join(""), "class": cls || "bars" }, parent, key);
+      var list = lines.map(function (l) { return [l[0], l[1] - top * f, l[2], height * f]; });
+      if (list.length) return rects(parent, list, { "class": cls || "bars" }, key);
       return null;
     }
 
@@ -190,27 +312,25 @@
 
     // A polyline through `pts` with its class and arrow heads.
     function line(parent, pts, cls, ends, key) {
-      return el("polyline", {
-        points: points(pts),
+      return poly("polyline", parent, pts, {
         "class": cls,
         "marker-start": ends && ends.start ? "url(#" + ends.start + ")" : null,
         "marker-end": ends && ends.end ? "url(#" + ends.end + ")" : null
-      }, parent, key);
+      }, key);
     }
 
     // A path through `pts` with its class and arrow heads.
     function path(parent, pts, cls, ends, key) {
-      return el("path", {
-        d: pathOf(pts),
+      return poly("path", parent, pts, {
         "class": cls,
         "marker-start": ends && ends.start ? "url(#" + ends.start + ")" : null,
         "marker-end": ends && ends.end ? "url(#" + ends.end + ")" : null
-      }, parent, key);
+      }, key);
     }
 
     // A straight line from (x1, y1) to (x2, y2).
     function segment(parent, x1, y1, x2, y2, cls, end, key) {
-      return el("line", { x1: x1, y1: y1, x2: x2, y2: y2, "class": cls, "marker-end": end ? "url(#" + end + ")" : null }, parent, key);
+      return poly("line", parent, [x1, y1, x2, y2], { "class": cls, "marker-end": end ? "url(#" + end + ")" : null }, key);
     }
 
     // An arrow head drawn as a shape, as large as `r` (for lines whose
@@ -221,7 +341,7 @@
       var a = unit(q[m - 4], q[m - 3], q[m - 2], q[m - 1]), len = r * 1.4, half = r * 0.55;
       var tip = [q[m - 2], q[m - 1]], base = [tip[0] - a[0] * len, tip[1] - a[1] * len];
       var d = "M" + (base[0] - a[1] * half) + "," + (base[1] + a[0] * half) + " L" + tip[0] + "," + tip[1] + " L" + (base[0] + a[1] * half) + "," + (base[1] - a[0] * half);
-      return el("path", { d: open ? d : d + " z", "class": cls }, parent, key);
+      return curve(parent, open ? d : d + " z", [tip[0] - len, tip[1] - len, 2 * len, 2 * len], { "class": cls }, key);
     }
 
     // ---- Arrow heads as markers ----
@@ -266,21 +386,21 @@
     // box; and a square on the border, half as wide as the ball.
     function port(pg, x, y, u, dist, r, kind) {
       var cx = x + u[0] * dist, cy = y + u[1] * dist;
-      el("line", { x1: x, y1: y, x2: x + u[0] * (dist - r), y2: y + u[1] * (dist - r), "class": "stub" }, pg);
-      if (kind === "provided") el("circle", { cx: cx, cy: cy, r: r, "class": "ball" }, pg);
+      poly("line", pg, [x, y, x + u[0] * (dist - r), y + u[1] * (dist - r)], { "class": "stub" });
+      if (kind === "provided") circle(pg, cx, cy, r, { "class": "ball" });
       else {
         var a0 = Math.atan2(-u[1], -u[0]);
         var p0 = [cx + r * Math.cos(a0 - Math.PI / 2), cy + r * Math.sin(a0 - Math.PI / 2)];
         var p1 = [cx + r * Math.cos(a0 + Math.PI / 2), cy + r * Math.sin(a0 + Math.PI / 2)];
-        el("path", { d: "M" + p0[0] + "," + p0[1] + " A" + r + "," + r + " 0 0 1 " + p1[0] + "," + p1[1], "class": "socket" }, pg);
+        curve(pg, "M" + p0[0] + "," + p0[1] + " A" + r + "," + r + " 0 0 1 " + p1[0] + "," + p1[1], [cx - r, cy - r, 2 * r, 2 * r], { "class": "socket" });
       }
-      el("rect", { x: x - r / 2, y: y - r / 2, width: r, height: r, "class": "square" }, pg);
+      rect(pg, x - r / 2, y - r / 2, r, r, { "class": "square" });
     }
 
     // A small port on the side of a shape, where a line meets it (a
     // behaviour's port to its contracts, a call's port).
     function dot(parent, cx, cy, r, cls, key) {
-      return el("circle", { cx: cx, cy: cy, r: r, "class": cls }, parent, key);
+      return circle(parent, cx, cy, r, { "class": cls }, key);
     }
 
     // ---- Shapes of contracts ----
@@ -345,7 +465,7 @@
     return {
       points: points, pathOf: pathOf, flat: flat, rectPath: rectPath, unit: unit,
       visible: visible, covers: covers, inView: inView,
-      bounds: bounds, rect: rect, rule: rule,
+      area: area, label: label, bounds: bounds, rect: rect, rects: rects, poly: poly, circle: circle, curve: curve,
       cut: cut, text: text, bars: bars,
       line: line, path: path, segment: segment, head: head, markers: markers,
       port: port, dot: dot, shape: shape

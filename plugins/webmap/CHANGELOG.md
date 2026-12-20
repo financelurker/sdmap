@@ -125,6 +125,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Firefox no longer runs out of memory and closes the page when zooming
+  deep into nested diagrams. Text whose letters are taller than the
+  screen is hidden, and every shape of the diagrams (lines, ports,
+  contracts, circles and symbols too) is cut to the drawn area or left
+  out when it is far larger than the screen. Tests check that the
+  diagrams draw nothing past the drawing gate and that no shape grows
+  beyond nine times the screen.
 - The map no longer stalls for seconds while zooming in and out of deep
   diagrams on computers without a graphics card. Frames, regions, nodes,
   steps and lifelines far larger than the screen are cut to the drawn

@@ -259,7 +259,7 @@
 
   function start() {
     metrics = data.metrics;
-    D = window.SDM_UML_DRAW({ el: el, setText: setText, limit: T.shape.limit, root: function () { return svg; } });
+    D = window.SDM_UML_DRAW({ el: el, setText: setText, limit: T.shape.limit, gen: function () { return gen; } });
     svg = document.getElementById("uml");
     panel = document.getElementById("uml-panel");
     status = document.getElementById("uml-status");
@@ -348,8 +348,8 @@
     D.markers(d);
     // Hatching of a call where the map ends (see "Where the map ends").
     var hatch = el("pattern", { id: "p-ends", width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, d);
-    el("rect", { width: 8, height: 8, "class": "hatch-ground" }, hatch);
-    el("line", { x1: 0, y1: 0, x2: 0, y2: 8, "class": "hatch-line" }, hatch);
+    D.rect(hatch, 0, 0, 8, 8, { "class": "hatch-ground" });
+    D.poly("line", hatch, [0, 0, 0, 8], { "class": "hatch-line" });
   }
 
   // ---- Camera ----
@@ -535,6 +535,11 @@
     var view = { x: cam.x - w * OVERSCAN, y: cam.y - h * OVERSCAN, w: w * (1 + 2 * OVERSCAN), h: h * (1 + 2 * OVERSCAN) };
     drawn = { x: view.x, y: view.y, w: view.w, h: view.h, k: cam.k, cx: cam.x, cy: cam.y };
     camera(w, h);
+    // What the drawing gate cuts to, in the units of each layer: the world
+    // in the map, screen pixels from the camera in the deep layer.
+    var font = metrics.font_size;
+    viewport.__drawn = { x: view.x, y: view.y, w: view.w, h: view.h, px: cam.k, font: font };
+    deep.__drawn = { x: (view.x - cam.x) * cam.k, y: (view.y - cam.y) * cam.k, w: view.w * cam.k, h: view.h * cam.k, px: 1, font: font };
     near = [];
     fitZoom = fitRect(0, 0, Math.max(data.world[0], 1), Math.max(data.world[1], 1), 24).k;
     zoom = LOD.component(cam.k / fitZoom);
@@ -574,12 +579,6 @@
   // LOD.scale).
   function scaleOf(s) { return LOD.scale(s, cam.k, metrics.font_size, fitZoom); }
 
-  // The drawn area `view` (world units) in the units of a group whose
-  // unit is s world units from (ox, oy): what the drawing gate cuts to.
-  function areaOf(view, ox, oy, s) {
-    return { x: (view.x - ox) / s, y: (view.y - oy) / s, w: view.w / s, h: view.h / s, px: s * cam.k };
-  }
-
   function drawBox(b, ox, oy, s, parent, view, path, inComponent) {
     var r = b.rect;
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
@@ -603,16 +602,15 @@
     var g = el("g", { "class": "box kind-" + b.kind + (cardBoxes[b.h] ? " card" : ""), "data-h": b.h }, parent, b.h);
     var isSelected = selected && selected.h === b.h && !has(selected.member);
     // A box much larger than the drawn area is cut to it (see
-    // "Drawing rules" in the README).
-    var lv = areaOf(view, ox, oy, s);
-    var fcls = isSelected ? "frame selected" : "frame", fb = D.bounds(r[0], r[1], r[2], r[3], fcls, lv);
-    D.rect(g, r[0], r[1], r[2], r[3], { "class": fcls }, lv);
+    // "Drawing rules" in the README), and so are its state and separators.
+    var fcls = isSelected ? "frame selected" : "frame", fb = D.bounds(g, r[0], r[1], r[2], r[3], fcls);
+    D.rect(g, r[0], r[1], r[2], r[3], { "class": fcls });
     var fx = fb.x, fy = fb.y, fx2 = fb.x + fb.w, fy2 = fb.y + fb.h;
     if (b.state && r[1] + b.state[0] < fy2 && r[1] + b.state[0] + b.state[1] > fy) {
-      el("rect", { x: fx, y: Math.max(fy, r[1] + b.state[0]), width: fx2 - fx, height: Math.min(fy2, r[1] + b.state[0] + b.state[1]) - Math.max(fy, r[1] + b.state[0]), "class": "state" }, g);
+      D.rect(g, fx, Math.max(fy, r[1] + b.state[0]), fx2 - fx, Math.min(fy2, r[1] + b.state[0] + b.state[1]) - Math.max(fy, r[1] + b.state[0]), { "class": "state" });
     }
     b.separators.forEach(function (y) {
-      if (r[1] + y >= fy && r[1] + y <= fy2) el("line", { x1: fx, y1: r[1] + y, x2: fx2, y2: r[1] + y, "class": "separator" }, g);
+      if (r[1] + y >= fy && r[1] + y <= fy2) D.poly("line", g, [fx, r[1] + y, fx2, r[1] + y], { "class": "separator" });
     });
     g.__box = { box: b, path: here };
     positions[b.h] = { x: wx, y: wy, w: ww, h: wh };
@@ -645,7 +643,7 @@
     var modelShown = fit && fit.shows === "full";
     if (modelShown) {
       var mg = el("g", { "class": "table-model" }, g);
-      el("rect", { x: body[0] + 1, y: body[1], width: body[2] - 2, height: body[3] - 1, "class": "struct-body" }, mg);
+      D.rect(mg, body[0] + 1, body[1], body[2] - 2, body[3] - 1, { "class": "struct-body" });
       drawStructure(mg, model, fit.x, fit.y, fit.k, s * cam.k);
     }
     if (detail.text === "text") {
@@ -658,7 +656,7 @@
     // lines from its ports to them, in its own units.
     if (detail.contents) {
       if (b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
-      if (b.regions) drawRegions(b, g, s, detail.readable, here, lv);
+      if (b.regions) drawRegions(b, g, s, detail.readable, here);
       if (!b.inner && b.feeds) {
         drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), "full", false, squareHalf(b));
       }
@@ -667,7 +665,7 @@
     // read, so there is no zoom level without a readable name. For a
     // while both show; the label's background covers the header below it.
     if (detail.label) tinyLabel(b, g, sc, detail.text === "text");
-    if (b.ports) drawPorts(b, g, here, detail, lv);
+    if (b.ports) drawPorts(b, g, here, detail);
 
     if (!inner) return;
     if (!id.load) {
@@ -678,7 +676,7 @@
       // Shows that something is on its way, in a box large enough to
       // see it.
       if (id.pending) {
-        D.rect(g, r[0] + i[0], r[1] + i[1], i[2] / i[4], i[3] / i[4], { "class": "pending" }, lv);
+        D.rect(g, r[0] + i[0], r[1] + i[1], i[2] / i[4], i[3] / i[4], { "class": "pending" });
       }
       wanted.push(ih);
       return;
@@ -749,9 +747,9 @@
     Object.keys(outlines).sort().forEach(function (kind) {
       var og = el("g", { "class": "outlines kind-" + kind }, ig, kind);
       var o = outlines[kind];
-      var opath = el("path", { d: o.d.join(""), "class": "frame" }, og);
+      var opath = D.rects(og, o.d, { "class": "frame" });
       opath.__outline = o;
-      o.selected.forEach(function (q) { el("rect", { x: q[0], y: q[1], width: q[2], height: q[3], "class": "frame selected" }, og); });
+      o.selected.forEach(function (q) { D.rect(og, q[0], q[1], q[2], q[3], { "class": "frame selected" }); });
     });
   }
 
@@ -807,11 +805,11 @@
     d.data.boxes.forEach(function (c) {
       var q = c.rect;
       if (!LOD.ghost(q[2] * s * cam.k, q[3] * s * cam.k)) return;
-      if (D.visible(ox + q[0] * s, oy + q[1] * s, q[2] * s, q[3] * s, view)) shapes.push(D.rectPath(q[0], q[1], q[2], q[3]));
+      if (D.visible(ox + q[0] * s, oy + q[1] * s, q[2] * s, q[3] * s, view)) shapes.push(q);
     });
     if (!shapes.length) return;
     var gg = el("g", { transform: "translate(" + (r[0] + i[0]) + "," + (r[1] + i[1]) + ") scale(" + (1 / i[4]) + ")", "class": "ghost" }, g, "ghost");
-    el("path", { d: shapes.join("") }, gg);
+    D.rects(gg, shapes, {});
   }
 
   // A bean's own level as ghosts: its behaviours and its contracts, in the
@@ -819,7 +817,7 @@
   function drawBeanGhost(b, s, g) {
     var r = b.rect, shapes = [];
     var add = function (x, y, w, h) {
-      if (LOD.ghost(w * s * cam.k, h * s * cam.k)) shapes.push(D.rectPath(r[0] + x, r[1] + y, w, h));
+      if (LOD.ghost(w * s * cam.k, h * s * cam.k)) shapes.push([r[0] + x, r[1] + y, w, h]);
     };
     var bs = b.behaviours;
     if (bs) bs.items.forEach(function (it) {
@@ -829,7 +827,7 @@
     if (b.regions) [b.regions.left, b.regions.right].forEach(function (reg) {
       if (reg) reg[5].forEach(function (c) { add(c[0], c[1], c[2], c[3]); });
     });
-    if (shapes.length) el("path", { d: shapes.join("") }, el("g", { "class": "ghost" }, g, "ghost"));
+    if (shapes.length) D.rects(el("g", { "class": "ghost" }, g, "ghost"), shapes, {});
   }
 
   // The lines of a box's text as grey bars, one path for the box.
@@ -849,7 +847,7 @@
     positions[c.h] = { x: wx, y: wy, w: ww, h: wh };
     if (has(c.element) && !positions["e:" + c.element]) positions["e:" + c.element] = positions[c.h];
     var o = outlines[c.kind] = outlines[c.kind] || { d: [], boxes: [], selected: [], path: path };
-    o.d.push(D.rectPath(r[0], r[1], r[2], r[3]));
+    o.d.push(r);
     o.boxes.push(c);
     if (selected && selected.h === c.h && !has(selected.member)) o.selected.push(r);
   }
@@ -1156,7 +1154,6 @@
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
     var visible = function (ux, uy, uw, uh) { return D.visible(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
-    var garea = areaOf(view, wx, wy, k);
     var names = [null].concat(m.lanes);
     var cx = function (i, ox) { return ox + (i + 0.5) * z.lw; };
     var labelOf = function (n) { return nameFor(n) || "…"; };
@@ -1166,15 +1163,15 @@
       var top = z.title;
       flowRings(m, z, s, ox, g, showText);
       if (z.sections > 1 && showText) {
-        setText(el("text", { x: ox, y: f, "class": "line flow-section" }, g), "Section " + (s + 1) + "/" + z.sections);
+        setText(D.label(g, { x: ox, y: f, "class": "line flow-section" }), "Section " + (s + 1) + "/" + z.sections);
       }
       flowNodes += 3 * names.length;
       names.forEach(function (l, i) {
         var c = cx(i, ox);
         // A head stands for its bean; the caller's for the flow's method.
         var head = pickOf(key + "/h" + s + "." + i, has(l) ? l : owner, has(l) ? "jump" : null);
-        el("rect", { x: c - z.lw / 2 + p, y: top, width: z.lw - 2 * p, height: z.head - p, "class": "flow-head" + mark(head) }, g).__pick = head;
-        D.rule(g, c, top + z.head - p, c, z.h, { "class": "lifeline" + mark(head) }, garea).__pick = head;
+        D.rect(g, c - z.lw / 2 + p, top, z.lw - 2 * p, z.head - p, { "class": "flow-head" + mark(head) }).__pick = head;
+        D.poly("line", g, [c, top + z.head - p, c, z.h], { "class": "lifeline" + mark(head) }).__pick = head;
         if (showText) {
           var names = wrap(l === null ? "Caller" : labelOf(l), headCols(z.lw));
           names.forEach(function (name, q) {
@@ -1196,8 +1193,8 @@
           var call = pickOf(here, st.method, "jump");
           // A wide transparent line under the message, so that it is easy
           // to hit.
-          el("line", { x1: xa, y1: y, x2: xb, y2: y, "class": "flow-hit" }, g).__pick = call;
-          el("line", { x1: xa, y1: y, x2: xb - 2, y2: y, "class": "flow-msg" + mark(call), "marker-end": "url(#m-flow)" }, g).__pick = call;
+          D.poly("line", g, [xa, y, xb, y], { "class": "flow-hit" }).__pick = call;
+          D.poly("line", g, [xa, y, xb - 2, y], { "class": "flow-msg" + mark(call), "marker-end": "url(#m-flow)" }).__pick = call;
           if (showText) D.text({ x: (xa + xb) / 2, y: y - p / 2, "class": "line flow-text", "text-anchor": "middle" }, g,
             labelFor(st.method) || "…", Math.floor((xb - xa - 2 * p) / cw)).__pick = call;
           // The data structure the method takes and gives, under the arrow.
@@ -1206,26 +1203,26 @@
           // A request goes to its handler's lane; its reply comes back dashed.
           var reply = st.kind === "reply", req = pickOf(here, st.method || owner, st.method ? "jump" : null);
           var x1 = reply ? xb : xa, x2 = reply ? xa : xb;
-          el("line", { x1: x1, y1: y, x2: x2, y2: y, "class": "flow-hit" }, g).__pick = req;
-          el("line", { x1: x1, y1: y, x2: x2 + (reply ? 2 : -2), y2: y, "class": (reply ? "flow-reply" : "flow-request") + mark(req), "marker-end": "url(#m-flow)" }, g).__pick = req;
+          D.poly("line", g, [x1, y, x2, y], { "class": "flow-hit" }).__pick = req;
+          D.poly("line", g, [x1, y, x2 + (reply ? 2 : -2), y], { "class": (reply ? "flow-reply" : "flow-request") + mark(req), "marker-end": "url(#m-flow)" }).__pick = req;
           if (showText && st.text) D.text({ x: (xa + xb) / 2, y: y - p / 2, "class": "line " + (reply ? "flow-text" : "flow-request-text"), "text-anchor": "middle" }, g,
             st.text, Math.floor((Math.abs(xb - xa) - 2 * p) / cw)).__pick = req;
         } else if (st.kind === "note") {
           var ncols = Math.min(st.text.length + 2, Math.floor((z.laneW - z.lw - 2 * p) / cw));
           var nw = ncols * cw + 2 * p;
-          el("rect", { x: xb - z.lw / 2 + p, y: y - lh / 2, width: nw, height: lh, rx: p, "class": "flow-note" }, g);
+          D.rect(g, xb - z.lw / 2 + p, y - lh / 2, nw, lh, { rx: p, "class": "flow-note" });
           if (showText) D.text({ x: xb - z.lw / 2 + 2 * p, y: y + f / 2 - 3, "class": "line flow-note-text" }, g, st.text, ncols);
         } else if (st.kind === "prepare") {
           var pcols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var pw = pcols * cw + 2 * p;
-          el("rect", { x: xb - pw / 2, y: y - lh / 2, width: pw, height: lh, rx: p, "class": "flow-prepare" }, g);
+          D.rect(g, xb - pw / 2, y - lh / 2, pw, lh, { rx: p, "class": "flow-prepare" });
           if (showText) D.text({ x: xb, y: y + f / 2 - 3, "class": "line flow-prepare-text", "text-anchor": "middle" }, g,
             st.text, pcols);
         } else if (st.kind === "get" || st.kind === "set") {
           var cols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var w = cols * cw + 2 * p;
-          if (to !== from) el("line", { x1: xa, y1: y, x2: xb - w / 2, y2: y, "class": "flow-state-access" }, g);
-          el("rect", { x: xb - w / 2, y: y - lh / 2, width: w, height: lh, rx: lh / 2, "class": "flow-state " + st.kind }, g);
+          if (to !== from) D.poly("line", g, [xa, y, xb - w / 2, y], { "class": "flow-state-access" });
+          D.rect(g, xb - w / 2, y - lh / 2, w, lh, { rx: lh / 2, "class": "flow-state " + st.kind });
           if (showText) D.text({ x: xb, y: y + f / 2 - 3, "class": "line flow-state-text", "text-anchor": "middle" }, g,
             (st.kind === "get" ? "◇ " : "◆ ") + st.text, cols);
         } else {
@@ -1234,7 +1231,7 @@
         }
       });
       if (m.more && s === z.sections - 1 && showText) {
-        setText(el("text", { x: ox + p, y: z.after[s], "class": "line flow-more" }, g),
+        setText(D.label(g, { x: ox + p, y: z.after[s], "class": "line flow-more" }),
           "… more calls not shown");
       }
     }
@@ -1272,10 +1269,10 @@
     var x = ox + p / 4, w = z.laneW - p / 2, top = y - z.row / 2, bottom = y + z.row / 2 - (a.last ? p / 4 : 0);
     if (a.head) top += p / 4;
     var pick = st.kind === "ref" ? pickOf(key + "a", st.method, "jump") : null;
-    var d = "M" + x + "," + top + "V" + bottom + (a.last ? "H" + (x + w) : "M" + (x + w) + "," + bottom) + "V" + top + (a.head ? "H" + x : "");
-    var frame = el("path", { d: d, "class": "flow-alt" }, g);
+    var right = [x + w, bottom, x + w, top].concat(a.head ? [x, top] : []);
+    var frame = D.poly("path", g, a.last ? [[x, top, x, bottom].concat(right)] : [[x, top, x, bottom], right], { "class": "flow-alt" });
     if (pick) frame.__pick = pick;
-    if (!a.head && !a.first) el("line", { x1: x, y1: top, x2: x + w, y2: top, "class": "flow-alt-sep" }, g);
+    if (!a.head && !a.first) D.poly("line", g, [x, top, x + w, top], { "class": "flow-alt-sep" });
     if (!showText) return;
     if (a.head) {
       D.text({ x: x + p / 2, y: top + f, "class": "line flow-alt-text" }, g, "alt " + a.text, Math.floor((w - p) / cw));
@@ -1312,15 +1309,15 @@
       drawRings(ringBoxes(st.rings, [x, top - rr.top, w, h + rr.top + rr.bottom]), g, showText, call);
       x += rr.side; w -= 2 * rr.side;
     }
-    el("rect", { x: x, y: top, width: w, height: h, "class": "flow-ref" + mark(call) }, g).__pick = call;
+    D.rect(g, x, top, w, h, { "class": "flow-ref" + mark(call) }).__pick = call;
     var tag = 4 * cw;
-    el("path", { d: "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", "class": "flow-ref-tag" }, g).__pick = call;
+    D.curve(g, "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", [x, top, tag, lh * 0.6 + p / 2], { "class": "flow-ref-tag" }).__pick = call;
     // The name takes up to two thirds of the frame, in as many lines as it
     // needs (see wrap and flowSize); the nested flow the rest.
     var lines = wrap(refLabel(st, names[1]), refCols(z.laneW, z.lw));
     var cols = lines.reduce(function (n, l) { return Math.max(n, l.length); }, 0);
     if (showText) {
-      var rt = el("text", { x: x + p / 2, y: top + f * 0.8, "class": "line flow-ref-tag-text" }, g);
+      var rt = D.label(g, { x: x + p / 2, y: top + f * 0.8, "class": "line flow-ref-tag-text" });
       setText(rt, "ref");
       rt.__pick = call;
       lines.forEach(function (l, q) {
@@ -1387,7 +1384,7 @@
   // faint. The contracts, the behaviours and the lines between them show
   // together.
   // A click on a line picks its contract, on a port or a bus the behaviour.
-  function drawRegions(b, g, s, textShown, path, area) {
+  function drawRegions(b, g, s, textShown, path) {
     var r = b.rect, bs = b.behaviours, sc = bs.inner[2];
     var p = metrics.padding, lh = metrics.line_height;
     var sel = selected && selected.h === b.h && has(selected.member) ? selected.member : null;
@@ -1408,8 +1405,8 @@
     ["in", "out"].forEach(function (side) {
       var reg = sides[side];
       if (!reg) return;
-      D.rect(rg, r[0] + reg[0], r[1] + reg[1], reg[2], reg[3], { rx: p, "class": "region" }, area);
-      if (textShown) setText(el("text", { x: r[0] + reg[0] + reg[2] / 2, y: r[1] + reg[1] + lh, "class": "line region-title" }, rg), reg[4]);
+      D.rect(rg, r[0] + reg[0], r[1] + reg[1], reg[2], reg[3], { rx: p, "class": "region" });
+      if (textShown) setText(D.label(rg, { x: r[0] + reg[0] + reg[2] / 2, y: r[1] + reg[1] + lh, "class": "line region-title" }), reg[4]);
       reg[5].forEach(function (c) {
         var used = !anySel || c[11].some(function (n) { return users[n]; });
         drawContract(c, r, rg, textShown, used, c === chosen, s * cam.k);
@@ -1436,7 +1433,7 @@
         var inward = port[0] === "in" && !c[12];
         var from = inward ? [cx, cy] : [px, py], to = inward ? [px, py] : [cx, cy];
         var cls = "region-link cat-" + c[8] + (c[9] && port[0] === "in" ? " start" : "") + (c[10] ? " deep" : "") + (faint ? " faint" : "") + (lit(n, c) ? " selected" : "");
-        el("line", { x1: from[0], y1: from[1], x2: to[0], y2: to[1], "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }, rg).__pick = pickOf(null, c[4], "jump");
+        D.poly("line", rg, [from[0], from[1], to[0], to[1]], { "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" }).__pick = pickOf(null, c[4], "jump");
         D.dot(rg, px, py, p / 2, "region-port cat-" + c[8] + (faint ? " faint" : "")).__pick = own;
       });
       ["in", "out"].forEach(function (side) {
@@ -1468,14 +1465,14 @@
         // for a response that goes back to the caller.
         var toContract = !left || c[12];
         var cls = "region-link cat-" + c[8] + (c[9] && left ? " start" : "") + (c[10] ? " deep" : "") + faintness + (lit(n, c) ? " selected" : "");
-        el("line", toContract ? { x1: bx, y1: cy, x2: cx, y2: cy, "class": cls, "marker-end": "url(#m-region-" + c[8] + ")" } : { x1: cx, y1: cy, x2: bx, y2: cy, "class": cls }, rg).__pick = pickOf(null, c[4], "jump");
+        D.poly("line", rg, toContract ? [bx, cy, cx, cy] : [cx, cy, bx, cy], { "class": cls, "marker-end": toContract ? "url(#m-region-" + c[8] + ")" : null }).__pick = pickOf(null, c[4], "jump");
       });
       var bcls = "region-link bus cat-" + cat + (start ? " start" : "") + state;
-      el("line", { x1: bx, y1: Math.min.apply(null, ys), x2: bx, y2: Math.max.apply(null, ys), "class": bcls }, rg).__pick = own;
-      el("line", left ? { x1: bx, y1: py, x2: px, y2: py, "class": bcls, "marker-end": "url(#m-region-" + (cat === "mixed" ? cats[0] : cat) + ")" } : { x1: px, y1: py, x2: bx, y2: py, "class": bcls }, rg).__pick = own;
+      D.poly("line", rg, [bx, Math.min.apply(null, ys), bx, Math.max.apply(null, ys)], { "class": bcls }).__pick = own;
+      D.poly("line", rg, left ? [bx, py, px, py] : [px, py, bx, py], { "class": bcls, "marker-end": left ? "url(#m-region-" + (cat === "mixed" ? cats[0] : cat) + ")" : null }).__pick = own;
       D.dot(rg, px, py, p / 2, "region-port bus cat-" + cat + (faint ? " faint" : "")).__pick = own;
       if (textShown) {
-        var t = el("text", { x: bx + (left ? 0.4 : -0.4) * p, y: py - 0.4 * p, "class": "line bus-count" + (left ? "" : " end") }, rg);
+        var t = D.label(rg, { x: bx + (left ? 0.4 : -0.4) * p, y: py - 0.4 * p, "class": "line bus-count" + (left ? "" : " end") });
         setText(t, String(list.length));
       }
     }
@@ -1497,26 +1494,26 @@
     // around its name and the structure in a box below it.
     var whole = !file || c[7] === "message" || c[7] === "table";
     var sh = D.shape(c[7], x, top, w, whole ? bh : head, file ? head : null);
-    el("path", { d: sh.d, "class": "contract-shape" }, cg);
-    if (!whole) el("path", { d: D.rectPath(x, top + head, w, bh - head), "class": "contract-shape" }, cg);
+    D.curve(cg, sh.d, [x, top, w, whole ? bh : head], { "class": "contract-shape" });
+    if (!whole) D.rect(cg, x, top + head, w, bh - head, { "class": "contract-shape" });
     var nx = sh.name[0], ny = sh.name[1] + lh / 4;
     if (file) {
       var st = methodStructures[file], body = [x + p, top + head, w - 2 * p, bh - head - p];
       if (!st && textShown) loadStructure(file);
-      el("rect", { x: body[0], y: body[1], width: body[2], height: body[3], "class": "struct-body" }, cg);
+      D.rect(cg, body[0], body[1], body[2], body[3], { "class": "struct-body" });
       if (st) drawStructureBody(cg, st, body, px);
     }
     // A call has a port on its side, as in an activity.
     if (c[7] === "call") D.dot(cg, x, top + bh / 2, p / 1.5, "contract-shape");
     if (c[11].length > 1) {
-      el("circle", { cx: x + w, cy: top, r: lh / 2.4, "class": "contract-count" }, cg);
-      if (textShown) setText(el("text", { x: x + w, y: top + lh / 6, "class": "line contract-count" }, cg), String(c[11].length));
+      D.circle(cg, x + w, top, lh / 2.4, { "class": "contract-count" });
+      if (textShown) setText(D.label(cg, { x: x + w, y: top + lh / 6, "class": "line contract-count" }), String(c[11].length));
     }
     var cols = Math.floor((w - 2 * p) / metrics.char_width);
     if (!textShown) return;
-    setText(el("text", { x: nx, y: ny, "class": "line contract-name" }, cg), D.cut(c[5], cols));
+    setText(D.label(cg, { x: nx, y: ny, "class": "line contract-name" }), D.cut(c[5], cols));
     var tech = [c[6], c[10] ? "deeper" : null].filter(has).join(" · ");
-    if (tech) setText(el("text", { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }, cg), D.cut(tech, cols));
+    if (tech) setText(D.label(cg, { x: x + w / 2, y: top + bh + lh * 0.8, "class": "line contract-tech" }), D.cut(tech, cols));
   }
 
   // How many lines of name the behaviour boxes of a bean have room for.
@@ -1532,15 +1529,14 @@
     if (f) {
       var fy = wy + f[1] * s;
       if (fy > view.y + view.h || fy + f[3] * s < view.y) return;
-      D.rect(bg, r[0] + f[0], r[1] + f[1], f[2], f[3], { rx: metrics.padding, "class": "behaviours-frame" }, areaOf(view, wx - r[0] * s, wy - r[1] * s, s));
-      if (LOD.text(scaleOf(s).font) === "text") setText(el("text", { x: r[0] + f[0] + f[4][0], y: r[1] + f[1] + f[4][1], "class": "line behaviours" }, bg), f[4][3]);
+      D.rect(bg, r[0] + f[0], r[1] + f[1], f[2], f[3], { rx: metrics.padding, "class": "behaviours-frame" });
+      if (LOD.text(scaleOf(s).font) === "text") setText(D.label(bg, { x: r[0] + f[0] + f[4][0], y: r[1] + f[1] + f[4][1], "class": "line behaviours" }), f[4][3]);
     }
     var sc = bs.inner[2], is = s / sc;
     var ox = wx + bs.inner[0] * s, oy = wy + bs.inner[1] * s;
     var isc = scaleOf(is);
     var ig = sc === 1 ? bg : null;
     var lx = sc === 1 ? r[0] + bs.inner[0] : 0, ly = sc === 1 ? r[1] + bs.inner[1] : 0;
-    var iarea = areaOf(view, ox - lx * is, oy - ly * is, is);
     var outline = [];
     var textShown = LOD.text(isc.font) === "text";
     var p = metrics.padding, lh = metrics.line_height;
@@ -1553,20 +1549,20 @@
       if (!D.visible(X, Y, W, H, view)) return;
       if (!ig) ig = el("g", { transform: "translate(" + (r[0] + bs.inner[0]) + "," + (r[1] + bs.inner[1]) + ") scale(" + (1 / sc) + ")" }, bg);
       var isSel = has(member) && selected && selected.member === member;
-      if (form === "outline" && !isSel) { outline.push(D.rectPath(lx + it[0], ly + it[1], it[2], it[3])); return; }
+      if (form === "outline" && !isSel) { outline.push([lx + it[0], ly + it[1], it[2], it[3]]); return; }
       var bx = lx + it[0], by = ly + it[1];
       var ng = el("g", { "class": "behaviour kind-" + it[5] }, ig, "b" + n);
       // A click anywhere in the box picks its method.
       ng.__pick = has(member) ? { node: null, element: member, go: null, box: b, path: path } : null;
-      D.rect(ng, bx, by, it[2], it[3], { rx: p, "class": "behaviour-frame" + (isSel ? " selected" : "") }, iarea);
+      D.rect(ng, bx, by, it[2], it[3], { rx: p, "class": "behaviour-frame" + (isSel ? " selected" : "") });
       if (textShown) {
-        var t = el("text", { x: bx + line[0], y: by + line[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null }, ng);
+        var t = D.label(ng, { x: bx + line[0], y: by + line[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null });
         setText(t, line[3]);
         if (line[5]) setText(el("title", {}, t), line[5]);
         t.__line = { member: member, box: b, path: path };
         // A long name goes on in more lines (it[6]).
         it[6].forEach(function (more) {
-          var mt = el("text", { x: bx + more[0], y: by + more[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null }, ng);
+          var mt = D.label(ng, { x: bx + more[0], y: by + more[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null });
           setText(mt, more[3]);
           if (more[5]) setText(el("title", {}, mt), more[5]);
           mt.__line = { member: member, box: b, path: path };
@@ -1580,7 +1576,7 @@
       var at = { x: ox - lx * is, y: oy - ly * is };
       // The dot that switches this box between activity and sequence.
       if (b.flows && textShown) {
-        var dot = el("circle", { cx: bx + it[2] - p - lh / 3, cy: by + p + lh / 2, r: lh / 3, "class": "flow-switch" + (showsActivity(b, member) ? " activity" : "") }, ng);
+        var dot = D.circle(ng, bx + it[2] - p - lh / 3, by + p + lh / 2, lh / 3, { "class": "flow-switch" + (showsActivity(b, member) ? " activity" : "") });
         dot.__flowSwitch = { box: b, member: member };
         setText(el("title", {}, dot), showsActivity(b, member) ? "Show the sequence" : "Show the activity");
       }
@@ -1593,7 +1589,7 @@
       if (!model) return;
       drawFlow(model, ng, area, is, at, view, 0, b.h + ":" + member + "/q", member);
     });
-    if (outline.length) el("path", { d: outline.join(""), "class": "behaviour-frame" }, ig);
+    if (outline.length) D.rects(ig, outline, { "class": "behaviour-frame" });
   }
 
   // ---- Activities ----
@@ -1975,7 +1971,7 @@
     if (shows === "text") {
       var attrs = { x: x, y: y, "font-size": fs, "class": cls };
       if (anchor) attrs["text-anchor"] = anchor;
-      var t = el("text", attrs, g);
+      var t = D.label(g, attrs);
       if (parts.length === 1) setText(t, text);
       else {
         // A text the last redraw made may be reused: its own text goes
@@ -2042,22 +2038,22 @@
       var pick = has(b[9]) ? pickOf("data:" + b[9], b[9], "jump") : null;
       var bg = el("g", { "class": "struct-class" }, sg);
       bg.__pick = pick;
-      el("rect", { x: bx, y: by, width: bw, height: bh, rx: 0.2 * f, "class": "struct-box kind-" + (b[4] || "class") + (b[7] ? " root" : "") + mark(pick) }, bg);
+      D.rect(bg, bx, by, bw, bh, { rx: 0.2 * f, "class": "struct-box kind-" + (b[4] || "class") + (b[7] ? " root" : "") + mark(pick) });
       // Members too small to read: the name alone, as large as fits.
       if (!membersRead) {
         var nf = Math.min(0.3 * bh, 1.5 * bw / Math.max(b[5].length, 1), 4 * f);
         structLine(bg, bx + bw / 2, by + bh / 2 + 0.35 * nf, [[b[5], ""]], nf, "struct-name", q, "middle");
         return;
       }
-      el("rect", { x: bx, y: by, width: bw, height: head, "class": "struct-head kind-" + (b[4] || "class") }, bg);
-      el("line", { x1: bx, y1: by + head, x2: bx + bw, y2: by + head, "class": "struct-sep" }, bg);
+      D.rect(bg, bx, by, bw, head, { "class": "struct-head kind-" + (b[4] || "class") });
+      D.poly("line", bg, [bx, by + head, bx + bw, by + head], { "class": "struct-sep" });
       if (b[4]) structLine(bg, bx + bw / 2, by + 0.95 * f, [["«" + b[4] + "»", ""]], 0.7 * f, "struct-stereotype", q, "middle");
       structLine(bg, bx + bw / 2, by + 2.0 * f, [[b[5], ""]], 0.95 * f, "struct-name", q, "middle");
       b[6].forEach(function (m, i) {
         var at = m.indexOf(": "), ref = b[8].indexOf(i) >= 0;
         var parts = at < 0 ? [[m, "struct-member-name"]] : [[m.slice(0, at + 2), "struct-member-name"], [m.slice(at + 2), ref ? "struct-type ref" : "struct-type"]];
         var on = chained(s, bi, i), top = by + head + lh * i;
-        if (on) el("rect", { x: bx + 1, y: top + 2, width: bw - 2, height: lh, "class": "struct-chain" }, bg);
+        if (on) D.rect(bg, bx + 1, top + 2, bw - 2, lh, { "class": "struct-chain" });
         var t = structLine(bg, bx + 0.5 * f, top + lh - 7, parts, f, "struct-member" + (on ? " chained" : ""), q);
         if (t && chainsOf(s, bi, i).length) t.__member = { s: s, box: bi, member: i };
       });
@@ -2085,7 +2081,7 @@
     var g = el("g", { transform: "translate(" + (X - cam.x) * cam.k + "," + (Y - cam.y) * cam.k + ") scale(" + px + ")", "class": "struct-place" }, deep, key);
     g.__pick = pickOf(null, n, null);
     flowNodes += 2;
-    el("rect", { x: 0, y: 0, width: fw * k, height: fh * k, rx: 6 * k, "class": "struct-frame" }, g);
+    D.rect(g, 0, 0, fw * k, fh * k, { rx: 6 * k, "class": "struct-frame" });
     structLine(g, STRUCT_PAD * k, 26 * k, [["Data structure of " + s.title, ""]], 18 * k, "struct-title", px);
     drawStructureBody(g, s, [0, STRUCT_TITLE * k, fw * k, s.size[1] * k], px);
   }
@@ -2271,12 +2267,12 @@
     // The element it stands for is picked as a whole (see "Data flow");
     // a class in its structure as itself.
     var pick = has(e[6]) ? pickOf("data:" + e[6], e[6], "jump") : null;
-    el("path", { d: d, "class": cls + mark(pick) }, g).__pick = pick;
+    D.curve(g, d, [x, y, w, h], { "class": cls + mark(pick) }).__pick = pick;
     // A call has a port on the side of the node that makes it.
     if (e[2] === "call") D.dot(g, o.input ? x + w : x, y + h / 2, lh * 0.22, cls + " port").__pick = pick;
     if (st && px) {
       var body = [x + p, y + top, w - 2 * p, h - top - p];
-      el("rect", { x: body[0], y: body[1], width: body[2], height: body[3], "class": "struct-body" }, g).__pick = pick;
+      D.rect(g, body[0], body[1], body[2], body[3], { "class": "struct-body" }).__pick = pick;
       drawStructureBody(g, st, body, px);
     }
     if (!showText) return;
@@ -2385,7 +2381,7 @@
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
     list.forEach(function (r) {
       var b = r.box, kind = r.a[1] === "framework" ? " framework" : callbacksRing(r.a) ? " callbacks" : "";
-      var rect = el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p, "class": "act-aspect" + kind }, g);
+      var rect = D.rect(g, b[0], b[1], b[2], b[3], { rx: p, "class": "act-aspect" + kind });
       if (pick) rect.__pick = pick;
       if (!showText) return;
       var cols = Math.max(4, Math.floor((b[2] - 2 * p) / cw));
@@ -2967,17 +2963,16 @@
     // ones are millions of pixels large, and their dashes and strokes cost
     // the browser seconds.
     var around = function (ux, uy, uw, uh) { return D.covers(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
-    var garea = areaOf(view, wx, wy, k);
     var fr = lay.frame;
     if (lay.rings && lay.rings.length) drawRings(lay.rings.filter(function (r) { var b = r.box; return !around(b[0], b[1], b[2], b[3]); }), g, showText, g.__pick);
-    if (!around(fr[0], fr[1], fr[2], fr[3])) D.rect(g, fr[0], fr[1], fr[2], fr[3], { rx: p, "class": "act-frame" }, garea);
+    if (!around(fr[0], fr[1], fr[2], fr[3])) D.rect(g, fr[0], fr[1], fr[2], fr[3], { rx: p, "class": "act-frame" });
     if (showText && visible(fr[0], fr[1], fr[2], 2 * lh)) {
       D.text({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title, Math.floor((fr[2] - 2 * p) / cw));
     }
     flowNodes += 2;
     lay.regions.forEach(function (r) {
       r.boxes.forEach(function (b) {
-        if (visible(b[0], b[1], b[2], b[3]) && !around(b[0], b[1], b[2], b[3])) D.rect(g, b[0], b[1], b[2], b[3], { rx: p, "class": "act-region" }, garea);
+        if (visible(b[0], b[1], b[2], b[3]) && !around(b[0], b[1], b[2], b[3])) D.rect(g, b[0], b[1], b[2], b[3], { rx: p, "class": "act-region" });
       });
       // The exception's edge, with a zigzag where it leaves the region.
       var q0 = r.pts[0], q1 = r.pts[1], dz = Math.min(q1[1] - q0[1], 2 * lh), my = q0[1] + dz / 2, z = dz / 4;
@@ -3020,7 +3015,7 @@
       nodeRects[inner.path] = [wx + oa[0] * k, wy + oa[1] * k, oa[2] * k, oa[3] * k];
       var open = showText ? opening(a.nodes[i], nn, inner) : null;
       if (!open || !around(nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h)) {
-        drawActivityNode(a.nodes[i], nn, g, showText && !open, inner.pick, garea);
+        drawActivityNode(a.nodes[i], nn, g, showText && !open, inner.pick);
         if (open) drawTag(a.nodes[i], nn, g).__pick = inner.pick;
       }
       if (open) open();
@@ -3033,14 +3028,14 @@
       var cy = io.y + (ef ? 0.95 * metrics.line_height : o.h / 2);
       var line = o.input ? [o.x + o.w, cy, nn.x - nn.w / 2, cy] : [nn.x + nn.w / 2, cy, o.x, cy];
       if (ef) {
-        el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" }, g);
+        D.poly("line", g, [line[0], line[1], line[2], line[3]], { "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" });
         drawEffectRings(o, g, showText);
         drawEffect(io, g, showText, px);
       } else if (o.text.more) {
         if (showText) D.text({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
       } else {
-        el("line", { x1: line[0], y1: line[1], x2: line[2], y2: line[3], "class": "act-data", "marker-end": "url(#m-data)" }, g);
-        el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-object" }, g);
+        D.poly("line", g, [line[0], line[1], line[2], line[3]], { "class": "act-data", "marker-end": "url(#m-data)" });
+        D.rect(g, o.x, o.y, o.w, o.h, { "class": "act-object" });
         if (showText) objectText(o, g);
       }
     });
@@ -3058,23 +3053,23 @@
         return;
       }
       var pick = has(owner) ? { node: path + ":" + found.h + ":" + found.m + "/pin" + index, element: owner, go: null, param: { i: index, type: o.text } } : null;
-      el("rect", { x: o.x, y: o.y, width: o.w, height: o.h, "class": "act-param" + mark(pick) }, g).__pick = pick;
+      D.rect(g, o.x, o.y, o.w, o.h, { "class": "act-param" + mark(pick) }).__pick = pick;
       if (showText) objectText(o, g, pick);
     });
   }
 
-  function drawActivityNode(nd, nn, g, showText, pick, area) {
+  function drawActivityNode(nd, nn, g, showText, pick) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var x = nn.x, y = nn.y, w = nn.w, h = nn.h, kind = nd[0];
-    if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick, area); return; }
-    if (kind === "initial") { el("circle", { cx: x, cy: y, r: h / 2, "class": "act-initial" }, g).__pick = pick; return; }
+    if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick); return; }
+    if (kind === "initial") { D.circle(g, x, y, h / 2, { "class": "act-initial" }).__pick = pick; return; }
     if (kind === "final") {
-      el("circle", { cx: x, cy: y, r: h / 2, "class": "act-final" + mark(pick) }, g).__pick = pick;
-      el("circle", { cx: x, cy: y, r: h / 4, "class": "act-initial" }, g).__pick = pick;
+      D.circle(g, x, y, h / 2, { "class": "act-final" + mark(pick) }).__pick = pick;
+      D.circle(g, x, y, h / 4, { "class": "act-initial" }).__pick = pick;
       return;
     }
     if (kind === "merge" || kind === "decision") {
-      el("path", { d: "M" + x + "," + (y - h / 2) + "l" + w / 2 + "," + h / 2 + "l" + (-w / 2) + "," + h / 2 + "l" + (-w / 2) + "," + (-h / 2) + "z", "class": "act-decision" + mark(pick) }, g).__pick = pick;
+      D.poly("path", g, [x, y - h / 2, x + w / 2, y, x, y + h / 2, x - w / 2, y, x, y - h / 2], { "class": "act-decision" + mark(pick) }).__pick = pick;
       if (kind === "decision" && showText) {
         var cond = nd[6] ? "computed" + (has(nd[1]) ? " (line " + nd[1] + ")" : "") : nd[2];
         D.text({ x: x + w / 2 + p, y: y - p, "class": "line act-guard" + (nd[6] ? " computed" : "") }, g, cond, ACTIVITY_COLS).__pick = pick;
@@ -3082,7 +3077,7 @@
       return;
     }
     var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (endsAll(nd) ? " ends" : "");
-    D.rect(g, x - w / 2, y - h / 2, w, h, { rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }, area).__pick = pick;
+    D.rect(g, x - w / 2, y - h / 2, w, h, { rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }).__pick = pick;
     var rows = nodeRows(nd);
     if (showText) {
       rows.forEach(function (r, q) {
@@ -3092,7 +3087,7 @@
     // A call behaviour action has the rake.
     if (kind === "action") {
       var rx = x + w / 2 - p, ry = y + h / 2 - p;
-      el("path", { d: "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", "class": "act-rake" }, g).__pick = pick;
+      D.curve(g, "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", [rx - 6, ry - 8, 8, 8], { "class": "act-rake" }).__pick = pick;
     }
   }
 
@@ -3148,11 +3143,11 @@
     return [x0 + p, y0 + 2.7 * lh, geo.fw - 2 * p, f[1] - 2.7 * lh - p - rh];
   }
 
-  function drawPipeline(nd, nn, g, showText, pick, area) {
+  function drawPipeline(nd, nn, g, showText, pick) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var geo = pipelineGeometry(nd), top = nn.y - nn.h / 2, left = nn.x - nn.w / 2;
     var bars = [], bar = function (bx, by, n) { bars.push([bx, by, Math.max(2, n) * cw * 0.9]); };
-    D.rect(g, left, top, nn.w, nn.h, { rx: 2 * p, "class": "act-node kind-pipeline" + mark(pick) }, area).__pick = pick;
+    D.rect(g, left, top, nn.w, nn.h, { rx: 2 * p, "class": "act-node kind-pipeline" + mark(pick) }).__pick = pick;
     if (showText) D.text({ x: left + p, y: top + 1.25 * lh, "class": "line act-text pipe-head" }, g, nd[2] || "", Math.floor((nn.w - 2 * p) / cw)).__pick = pick;
     else bar(left + p, top + 1.25 * lh, (nd[2] || "").length);
     var objs = geo.parts.objects, fx = nn.x - geo.fw / 2;
@@ -3160,25 +3155,25 @@
       var oy = top + o[0];
       if (j > 0) {
         var prev = geo.parts.filters[j - 1];
-        el("line", { x1: nn.x, y1: top + prev[0] + prev[1], x2: nn.x, y2: oy, "class": "act-data", "marker-end": "url(#m-data)" }, g);
+        D.poly("line", g, [nn.x, top + prev[0] + prev[1], nn.x, oy], { "class": "act-data", "marker-end": "url(#m-data)" });
       }
       if (j < geo.parts.filters.length) {
-        el("line", { x1: nn.x, y1: oy + geo.objH, x2: nn.x, y2: top + geo.parts.filters[j][0], "class": "act-data", "marker-end": "url(#m-data)" }, g);
+        D.poly("line", g, [nn.x, oy + geo.objH, nn.x, top + geo.parts.filters[j][0]], { "class": "act-data", "marker-end": "url(#m-data)" });
       }
-      el("rect", { x: nn.x - geo.ow / 2, y: oy, width: geo.ow, height: geo.objH, "class": "act-object" }, g).__pick = pick;
+      D.rect(g, nn.x - geo.ow / 2, oy, geo.ow, geo.objH, { "class": "act-object" }).__pick = pick;
       if (showText) D.text({ x: nn.x, y: oy + geo.objH / 2 + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, o[1], OBJECT_COLS).__pick = pick;
       else bar(nn.x - o[1].length * cw * 0.45, oy + geo.objH / 2 + f / 2 - 2, o[1].length);
     });
     geo.parts.filters.forEach(function (fl) {
       var st = fl[2], fy = top + fl[0], style = st[4] ? " " + st[4] : "";
-      el("rect", { x: fx, y: fy, width: geo.fw, height: fl[1], rx: p, "class": "pipe-filter" + style }, g).__pick = pick;
+      D.rect(g, fx, fy, geo.fw, fl[1], { rx: p, "class": "pipe-filter" + style }).__pick = pick;
       var ty = fy + 1.15 * lh, tx = fx + p;
       if (showText) {
         D.text({ x: tx, y: ty, "class": "line act-text pipe-label" + style }, g, st[0], 2 * ACTIVITY_COLS).__pick = pick;
         tx += (st[0].length + 1.5) * cw;
         st[1].forEach(function (c) {
           var w = (c[1].length + 2) * cw;
-          el("rect", { x: tx, y: ty - 0.95 * lh, width: w, height: 1.3 * lh, rx: 0.65 * lh, "class": "pipe-chip " + c[0] }, g).__pick = pick;
+          D.rect(g, tx, ty - 0.95 * lh, w, 1.3 * lh, { rx: 0.65 * lh, "class": "pipe-chip " + c[0] }).__pick = pick;
           D.text({ x: tx + w / 2, y: ty, "class": "line act-text pipe-chip-text", "text-anchor": "middle" }, g, c[1], 2 * ACTIVITY_COLS).__pick = pick;
           tx += w + cw;
         });
@@ -3189,7 +3184,7 @@
       }
       if (has(st[5])) {
         var b = pipelineBody(nd, nn, fl);
-        el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p / 2, "class": "pipe-body" }, g).__pick = pick;
+        D.rect(g, b[0], b[1], b[2], b[3], { rx: p / 2, "class": "pipe-body" }).__pick = pick;
         if (!showText) for (var q = 0; q < 3; q++) bar(b[0] + p, b[1] + (q + 1.4) * lh, (geo.fw / cw) * (0.8 - q * 0.2));
       }
       if (st[6]) drawReceive(st[6], nn.x, fy + fl[1] - p - PIPE_RECEIVE * lh / 2, g, showText, bar, pick);
@@ -3203,7 +3198,7 @@
     var cw = metrics.char_width, lh = metrics.line_height, f = metrics.font_size;
     var w = (text.length + 4) * cw, h = 1.4 * lh, x = cx - w / 2, y = cy - h / 2, n = h / 2;
     var d = "M" + x + "," + y + "H" + (x + w) + "V" + (y + h) + "H" + x + "L" + (x + n) + "," + cy + "Z";
-    el("path", { d: d, "class": "act-node kind-accept" }, g).__pick = pick;
+    D.curve(g, d, [x, y, w, h], { "class": "act-node kind-accept" }).__pick = pick;
     if (showText) D.text({ x: cx + n / 2, y: cy + f / 2 - 2, "class": "line act-text", "text-anchor": "middle" }, g, text, 2 * ACTIVITY_COLS).__pick = pick;
     else bar(cx - text.length * cw * 0.45, cy + f / 2 - 2, text.length);
   }
@@ -3468,12 +3463,11 @@
     var x0 = area[0] + (area[2] - w * fs) / 2, y0 = area[1];
     var sg = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "act-steps" }, g);
     var wx = inner.at.x + x0 * inner.unit, wy = inner.at.y + y0 * inner.unit, view = inner.view;
-    var sarea = areaOf(view, wx, wy, k);
     var showText = LOD.text(scaleOf(k).font) === "text";
     steps.forEach(function (st, q) {
       var bx = z.boxes[q], y = bx.y, sh = bx.h, Y = wy + y * k;
       var shown = D.visible(wx, Y, sw * k, sh * k, view);
-      if (q > 0 && shown) el("line", { x1: sw / 2, y1: y - gap + 2, x2: sw / 2, y2: y - 2, "class": "act-edge", "marker-end": "url(#m-flow)" }, sg);
+      if (q > 0 && shown) D.poly("line", sg, [sw / 2, y - gap + 2, sw / 2, y - 2], { "class": "act-edge", "marker-end": "url(#m-flow)" });
       if (shown && flowNodes < FLOW_MAX_NODES) {
         flowNodes += 3;
         var nn = { x: sw / 2, y: y + sh / 2, w: sw, h: sh };
@@ -3487,7 +3481,7 @@
         var open = showText && has(st[1]) && bigEnough(sa, k) ? activityOpening(refFile(inner.h, st[1]), refKey(st[1]), st[0], sa, sub) : null;
         var big = D.covers(wx, Y, sw * k, sh * k, view);
         if (has(st[3]) && sub.pick) sub.pick.ends = [{ label: st[0], reason: st[3] }];
-        if (!big) D.rect(sg, 0, y, sw, sh, { rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }, sarea).__pick = sub.pick;
+        if (!big) D.rect(sg, 0, y, sw, sh, { rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }).__pick = sub.pick;
         if (open) {
           if (!big) drawTag(["step", null, st[0]], nn, sg).__pick = sub.pick;
           open();
@@ -3760,7 +3754,7 @@
   // The ports at the ends of the lines between parts, drawn after the parts.
   var linePorts = [];
 
-  function drawPorts(b, g, path, detail, area) {
+  function drawPorts(b, g, path, detail) {
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
     b.ports.forEach(function (p, n) {
@@ -3776,12 +3770,9 @@
       var dist = Math.sqrt(Math.pow(cx - p.at[0], 2) + Math.pow(cy - p.at[1], 2));
       D.port(pg, p.at[0], p.at[1], D.unit(p.at[0], p.at[1], cx, cy), dist, r, p.kind);
       // A transparent target, so that the thin shapes are easy to hit.
-      if (down) el("rect", { x: cx - r, y: p.at[1], width: 2 * r, height: cy + r - p.at[1], "class": "hit" }, pg);
-      else el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
-      // A name taller than the drawn area is left out: no one reads it,
-      // and the browser painted its huge letters as smears over the map.
-      var tall = metrics.font_size * (p.scale || 1) > area.h;
-      if (detail.readable && p.label && !tall) {
+      if (down) D.rect(pg, cx - r, p.at[1], 2 * r, cy + r - p.at[1], { "class": "hit" });
+      else D.rect(pg, Math.min(p.at[0], cx - r), cy - r, Math.abs(cx - p.at[0]) + r, 2 * r, { "class": "hit" });
+      if (detail.readable && p.label) {
         var l = p.label;
         var t = D.text({ x: l[0], y: l[1], "class": "line label port-label" }, pg, l[3]);
         if (l[5]) setText(el("title", {}, t), l[5]);
@@ -3928,12 +3919,12 @@
     var name = D.cut(nameOf(b), maxChars);
     var lg = el("g", { "class": "tiny-label" }, g);
     var x0 = fr[0], y0 = fr[1];
-    if (overText) el("rect", { x: x0 + 1 / unit, y: y0 + 1 / unit, width: fr[2] - 2 / unit, height: Math.min(L.px + 6, hpx - 2) / unit, "class": "cover" }, lg);
+    if (overText) D.rect(lg, x0 + 1 / unit, y0 + 1 / unit, fr[2] - 2 / unit, Math.min(L.px + 6, hpx - 2) / unit, { "class": "cover" });
     // Centred, as the name in the box's header is.
     var lw = name.length * L.px * metrics.char_width / metrics.font_size + 4;
     var lx = x0 + (fr[2] - lw / unit) / 2;
-    el("rect", { x: lx, y: y0 + 2 / unit, width: lw / unit, height: (L.px + 4) / unit }, lg);
-    setText(el("text", { x: lx + 2 / unit, y: y0 + (L.px + 2) / unit, "font-size": L.px / unit }, lg), name);
+    D.rect(lg, lx, y0 + 2 / unit, lw / unit, (L.px + 4) / unit, {});
+    setText(D.label(lg, { x: lx + 2 / unit, y: y0 + (L.px + 2) / unit, "font-size": L.px / unit }), name);
   }
 
   // A line outside the drawn area is left out (a class can have hundreds),
@@ -3945,7 +3936,7 @@
     if (has(member) && !positions["e:" + member]) positions["e:" + member] = { x: wx + l[0] * s, y: y, w: l[2] * s, h: h };
     if (y > view.y + view.h || y + h < view.y) return;
     if (has(member) && selected && selected.member === member) cls += " selected";
-    var t = el("text", { x: box.rect[0] + l[0], y: box.rect[1] + l[1], "class": cls, "data-element": has(member) ? member : null }, parent, n);
+    var t = D.label(parent, { x: box.rect[0] + l[0], y: box.rect[1] + l[1], "class": cls, "data-element": has(member) ? member : null }, n);
     setText(t, l[3]);
     if (l[5]) setText(el("title", {}, t), l[5]);
     t.__line = { member: member, box: box, path: path, row: true };
@@ -3976,15 +3967,14 @@
     var withPorts = !!p[7] && p.portsShown && p.portGeo;
     clipPolyline(withPorts ? betweenPorts(p[4], p.portGeo) : p[4], rect).forEach(function (piece, m) {
       // A wide transparent line under it, so that a thin line is easy to hit.
-      el("polyline", { points: D.points(piece.points), "class": "edge-hit" }, parent, n + "." + m + ".hit").__edge = edge;
-      el("polyline", {
-        points: D.points(piece.points),
+      D.poly("polyline", parent, piece.points, { "class": "edge-hit" }, n + "." + m + ".hit").__edge = edge;
+      D.poly("polyline", parent, piece.points, {
         "class": cls,
         "stroke-dashoffset": piece.offset > 0 ? piece.offset * s * cam.k : null,
         // A hairline has no arrow head, as no hairline has (see LOD.line).
         // A line of a kind without an arrow head (a bundle of events) has none.
         "marker-end": piece.end && marker && !withPorts && !p.thin ? "url(#" + marker + ")" : null
-      }, parent, n + "." + m).__edge = edge;
+      }, n + "." + m).__edge = edge;
     });
     // A line per event ends in ports, as the parts' other
     // contracts do: a socket where it is emitted, a ball where it is
@@ -3992,7 +3982,7 @@
     // Drawn after the parts, on their borders as the parts' own ports are.
     if (withPorts) linePorts.push(function () { drawLinePorts(p[4], parent, n, p.portGeo, kind, edge); });
     if (p[5] && labels) {
-      var t = el("text", { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") + (on ? " selected" : "") }, parent, n);
+      var t = D.label(parent, { x: p[5][0], y: p[5][1], "class": "line label" + (p[3] ? " heuristic" : "") + (on ? " selected" : "") }, n);
       t.__edge = edge;
       setText(t, p[5][3]);
       if (p[5][5] || p[3]) setText(el("title", {}, t), (p[5][5] || p[5][3]) + (p[3] ? " (heuristic)" : ""));
@@ -4349,14 +4339,7 @@
     var t = clipSegment(a.x, a.y, dx, dy, rect);
     if (!t) return;
     var dash = cls.indexOf("heuristic") >= 0 ? 6 / cam.k + " " + 6 / cam.k : null;
-    el("line", {
-      x1: a.x + t[0] * dx, y1: a.y + t[0] * dy, x2: a.x + t[1] * dx, y2: a.y + t[1] * dy,
-      "class": cls,
-      "stroke-width": 2 / cam.k,
-      "stroke-dasharray": dash,
-      "stroke-dashoffset": dash && t[0] > 0 ? t[0] * Math.sqrt(dx * dx + dy * dy) : null,
-      "marker-end": marker && t[1] === 1 ? marker : null
-    }, overlay);
+    D.poly("line", overlay, [a.x + t[0] * dx, a.y + t[0] * dy, a.x + t[1] * dx, a.y + t[1] * dy], { "class": cls, "stroke-width": 2 / cam.k, "stroke-dasharray": dash, "stroke-dashoffset": dash && t[0] > 0 ? t[0] * Math.sqrt(dx * dx + dy * dy) : null, "marker-end": marker && t[1] === 1 ? marker : null });
   }
 
   function value(v) {
