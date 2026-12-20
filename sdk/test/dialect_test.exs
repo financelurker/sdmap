@@ -31,7 +31,9 @@ defmodule SdmSdk.DialectTest do
     def language, do: "html"
     def prefixes, do: ["th:", "data-th-"]
     def validate_options(_), do: :ok
-    def self_closing?(key, options), do: String.starts_with?(key, options["prefix"] || "t/")
+
+    def self_closing?(key, context),
+      do: String.starts_with?(key, context.options["prefix"] || "t/")
 
     def analyze(doc, context) do
       offers =

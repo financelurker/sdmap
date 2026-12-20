@@ -1121,6 +1121,24 @@ defmodule SdmSpring.AnalyzerTest do
     refute {"org.sdm.sample.SampleProperties", "sample.greeting"} in reads
   end
 
+  test "files below spring.thymeleaf.prefix are templates with their view names" do
+    jar =
+      with_config([
+        {"application.properties", "spring.thymeleaf.prefix=classpath:/views/\n"},
+        {"views/owners/list.html", "<p>x</p>"},
+        {"views/owners/notes.txt", "x"}
+      ])
+
+    c = analyze(input(jar))
+
+    views =
+      for e <- c.elements, e.type == "template", into: %{}, do: {e.key, e.attributes["view_name"]}
+
+    assert views["views/owners/list.html"] == "owners/list"
+    assert views["templates/owners/details.html"] == "owners/details"
+    refute Map.has_key?(views, "views/owners/notes.txt")
+  end
+
   test "finds tables, templates, jobs and other files" do
     c = analyze(input())
     assert names_of(c, "dataset") == ["owners"]

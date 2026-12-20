@@ -190,9 +190,41 @@ defmodule SdmThymeleaf.DialectTest do
     end
 
     test "templates are read with /> closing every element" do
-      assert Dialect.self_closing?("templates/owners/x.html", %{})
-      refute Dialect.self_closing?("static/x.html", %{})
-      assert Dialect.self_closing?("views/x.htm", %{"prefix" => "views/", "suffix" => ".htm"})
+      c = Context.new([], [])
+      assert Dialect.self_closing?("templates/owners/x.html", c)
+      refute Dialect.self_closing?("static/x.html", c)
+
+      assert Dialect.self_closing?("views/x.htm", %{
+               c
+               | options: %{"prefix" => "views/", "suffix" => ".htm"}
+             })
+
+      # A template of the map with a view name, such as below another prefix.
+      t = SdmSdk.Element.new("template", "app", "views/x.html", attributes: %{"view_name" => "x"})
+      assert Dialect.self_closing?("views/x.html", Context.new([t], []))
+    end
+
+    test "a fragment's template is found by its view name in the map" do
+      files = %{
+        (@root <> "views/p.html") => ~s[<div th:replace="~{fragments/nav :: nav ('X')}"></div>],
+        (@root <> "views/fragments/nav.html") =>
+          ~s[<nav th:fragment="nav (t)"><a th:href="@{/x}">X</a></nav>]
+      }
+
+      templates =
+        for {key, view} <- [{"views/p.html", "p"}, {"views/fragments/nav.html", "fragments/nav"}],
+            do: SdmSdk.Element.new("template", "app", key, attributes: %{"view_name" => view})
+
+      context = Context.new(templates, [])
+      doc = document("views/p.html", files)
+
+      {[{"thymeleaf", r}], []} = SdmSdk.Dialect.run([{Dialect, @options}], doc, context)
+      assert [%Include{document: "views/fragments/nav.html", fragment: "nav"}] = r.includes
+
+      {:ok, tree, []} = Dialect.expand(doc, %{context | options: @options})
+
+      assert [%SdmHtml.Element{origin: "BOOT-INF/classes/views/fragments/nav.html"}] =
+               SdmHtml.Tree.elements(%{doc.tree | children: tree.children}, "nav")
     end
 
     test "what needs evaluating is an unresolved address with the expression" do

@@ -38,9 +38,11 @@ defmodule SdmSpring.Analyzer do
       in the namespace of the application (`SdmSql.namespace/1`); a
       table that the `flyway` or `jpa` analyzer found gets the attribute `spring`
       with its `schema_files` instead
-    * `template` for each file below `templates/` and, in a WAR, each JSP
-      of the web application (`.jsp`, `.jspx`, `.jspf`), whose view name
-      comes from the view resolvers declared in Spring XML
+    * `template` for each file below `templates/`, each file below the
+      folder of `spring.thymeleaf.prefix` (in any profile) with its
+      `suffix`, and, in a WAR, each JSP of the web application (`.jsp`,
+      `.jspx`, `.jspf`), whose view name comes from the view resolvers
+      declared in Spring XML
     * `trigger` (technology `schedule`) for each schedule of a
       `@Scheduled` annotation, with `handles` links from its methods
     * `resource_file` for every other file; in a WAR also the files of the
@@ -365,15 +367,16 @@ defmodule SdmSpring.Analyzer do
   defp build(java, archive) do
     {java, views, war_filters, war_warnings} = with_war(java, archive)
     {files, file_warnings} = files(archive)
-    templates = for f <- files, template?(f), do: template(java, f, views)
-    resources = for f <- files, not template?(f), do: resource(java, f)
+    values = ConfigValues.read(files)
+    views = views ++ thymeleaf_views(values)
+    templates = for f <- files, template?(f, views), do: template(java, f, views)
+    resources = for f <- files, not template?(f, views), do: resource(java, f)
 
     {tables, table_warnings} = tables(java, files)
     {known_tables, tables} = Enum.split_with(tables, &Map.has_key?(java.by_id, &1.id))
 
     classes = Java.classes(java)
     {routes, route_warnings} = routes(java, archive, classes)
-    values = ConfigValues.read(files)
     served = endpoints(java, classes, routes, deployments(values))
     endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
     {jobs, job_links} = jobs(java, classes)
@@ -749,9 +752,30 @@ defmodule SdmSpring.Analyzer do
 
   @jsp [".jsp", ".jspx", ".jspf"]
 
-  defp template?(f) do
+  defp template?(f, views) do
     String.starts_with?(f.path, "templates/") or
-      (String.starts_with?(f.path, "/") and String.downcase(Path.extname(f.path)) in @jsp)
+      (String.starts_with?(f.path, "/") and String.downcase(Path.extname(f.path)) in @jsp) or
+      Enum.any?(views, &(&1[:thymeleaf] == true and view_of(f.path, &1) != nil))
+  end
+
+  # The folders and suffixes of Thymeleaf's templates other than
+  # `templates/`, from `spring.thymeleaf.prefix` and `.suffix` in any
+  # profile; a prefix outside the artifact (`file:`, a URL) has none here.
+  defp thymeleaf_views(values) do
+    suffixes =
+      case ConfigValues.value(values, "spring.thymeleaf.suffix") do
+        [] -> [".html"]
+        candidates -> Enum.map(candidates, &String.trim(&1.value))
+      end
+
+    for c <- ConfigValues.value(values, "spring.thymeleaf.prefix"),
+        prefix = c.value |> String.trim() |> String.replace(~r/\Aclasspath\*?:/, ""),
+        not String.contains?(prefix, [":", ".."]),
+        prefix = String.trim_leading(prefix, "/"),
+        prefix not in ["", "templates/"],
+        suffix <- suffixes,
+        uniq: true,
+        do: %{prefix: prefix, suffix: suffix, thymeleaf: true}
   end
 
   defp template(java, f, views) do
@@ -770,19 +794,22 @@ defmodule SdmSpring.Analyzer do
   # it has.
   defp view_name("templates/" <> path, _views), do: Path.rootname(path)
 
-  defp view_name(path, views) do
-    Enum.find_value(views, fn %{prefix: prefix, suffix: suffix} ->
-      prefix = "/" <> String.trim_leading(prefix, "/")
+  defp view_name(path, views), do: Enum.find_value(views, &view_of(path, &1))
 
-      if String.starts_with?(path, prefix) and String.ends_with?(path, suffix) and
-           byte_size(path) > byte_size(prefix) + byte_size(suffix) do
-        binary_part(
-          path,
-          byte_size(prefix),
-          byte_size(path) - byte_size(prefix) - byte_size(suffix)
-        )
-      end
-    end)
+  # A JSP resolver's prefix is a path in the WAR, Thymeleaf's one below
+  # the classpath root.
+  defp view_of(path, %{prefix: prefix, suffix: suffix} = view) do
+    prefix =
+      if view[:thymeleaf] == true, do: prefix, else: "/" <> String.trim_leading(prefix, "/")
+
+    if String.starts_with?(path, prefix) and String.ends_with?(path, suffix) and
+         byte_size(path) > byte_size(prefix) + byte_size(suffix) do
+      binary_part(
+        path,
+        byte_size(prefix),
+        byte_size(path) - byte_size(prefix) - byte_size(suffix)
+      )
+    end
   end
 
   defp resource(java, f) do

@@ -378,7 +378,7 @@ defmodule SdmHtmlAnalyzer.Test.Labels do
   @impl true
   def validate_options(_), do: :ok
   @impl true
-  def self_closing?(key, _options), do: String.starts_with?(key, "templates/")
+  def self_closing?(key, _context), do: String.starts_with?(key, "templates/")
 
   @impl true
   def analyze(document, _context) do
