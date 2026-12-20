@@ -125,7 +125,7 @@ defmodule SdmSpring.ViewsTest do
     # A method that returns nothing renders the view of its constant path,
     # without the extension; a path with a variable names none.
     assert views(f, @welcome <> "legal()V") == [{"view", "about/legal", "ok", nil}]
-    refute Map.has_key?(f, @welcome <> "page()V")
+    refute Map.has_key?(f[@welcome <> "page()V"], "views")
 
     assert views(f, @welcome <> "home()Ljava/lang/String;") == [{"forward", "/", "ok", nil}]
 
@@ -179,6 +179,25 @@ defmodule SdmSpring.ViewsTest do
     created = f[@owners <> "processCreationForm(L#{path(@owner)};" <> binding_redirect()]["model"]
     flash = for m <- created, m["flash"], do: m["name"]
     assert flash == ["error", "message"]
+  end
+
+  test "model attributes of a void method and of an advice that applies" do
+    f = facts()
+    site = "org.sdm.mvc.system.SiteModel#"
+
+    assert [
+             %{"name" => "featured", "source" => "method", "method" => ^site <> "featured" <> _},
+             %{"name" => "siteName", "source" => "method", "method" => ^site <> "site" <> _} =
+               added
+           ] = f[@welcome <> "welcome()Ljava/lang/String;"]["model"]
+
+    refute Map.has_key?(added, "line")
+
+    # The advice names this package only.
+    refute Enum.any?(
+             f[@owners <> "initFindForm()Ljava/lang/String;"]["model"],
+             &(&1["name"] == "featured")
+           )
   end
 
   test "texts other than view names never appear" do

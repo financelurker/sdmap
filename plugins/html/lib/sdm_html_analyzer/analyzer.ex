@@ -25,7 +25,8 @@ defmodule SdmHtmlAnalyzer.Analyzer do
 
     * a `screen` for each document (`ui.kind` `page`, `label` from its
       `<title>`), which `represents` the `template` or `resource_file`
-      of the same key if the map has one;
+      of the same key if the map has one; a text with bytes that could
+      not be decoded (U+FFFD) gives no label, of any element;
     * an `area` for each `form` (`form`), `nav` (`navigation`), `menu`,
       `dialog`, and element with the role `navigation`, `menu`,
       `menubar`, `toolbar` or `dialog`, within the nearest area above it;

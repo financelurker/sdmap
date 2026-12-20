@@ -10,8 +10,11 @@ defmodule SdmSpring.Views do
 
   Model attributes come from
 
-    * the controller's `@ModelAttribute` methods (`source: "method"`),
-      which Spring calls before every handler of the controller;
+    * the `@ModelAttribute` methods of the controller and of each
+      `@ControllerAdvice` that applies to it (`source: "method"`), which
+      Spring calls before every handler of the controller: the attribute
+      a method returns, or those that a method returning nothing adds to
+      its `Model` in its code;
     * the handler's `@ModelAttribute` parameters, and parameters that
       Spring binds as model attributes without the annotation: of a type
       that is not simple (`String`, numbers, dates, …) and not one that
@@ -49,7 +52,7 @@ defmodule SdmSpring.Views do
   """
 
   alias SdmJavaArchive.{Addresses, ClassFile}
-  alias SdmSpring.{Java, Web}
+  alias SdmSpring.{Java, Web, WebAspects}
 
   @model_attribute "org.springframework.web.bind.annotation.ModelAttribute"
   @models ~w(org.springframework.ui.Model org.springframework.ui.ModelMap
@@ -95,15 +98,20 @@ defmodule SdmSpring.Views do
   def facts(java, classes, handlers, read) do
     controllers = Enum.filter(classes, &Web.view_controller?(java, &1))
 
+    advices =
+      for class <- classes, a = WebAspects.advice(java, class), a != nil, do: {class, a}
+
     parsed =
       controllers
       |> Enum.flat_map(&Java.super_classes(java, &1))
+      |> Kernel.++(Enum.map(advices, &elem(&1, 0)))
       |> Enum.uniq_by(& &1.id)
       |> Map.new(&{&1.id, parse(&1, read)})
 
     for controller <- controllers,
         hierarchy = Java.super_classes(java, controller),
-        shared = model_methods(java, hierarchy),
+        applying = for({c, a} <- advices, WebAspects.in_scope?(java, a, controller), do: c),
+        shared = model_methods(java, hierarchy ++ applying, parsed),
         mappings = mappings(java, controller),
         class <- hierarchy,
         method <- Java.methods(java, class),
@@ -160,18 +168,25 @@ defmodule SdmSpring.Views do
 
   ## Model attributes
 
-  # The controller's @ModelAttribute methods that are not handlers, for
-  # every handler of the controller.
-  defp model_methods(java, hierarchy) do
-    for class <- hierarchy,
+  # The @ModelAttribute methods that are not handlers, of the controller
+  # and of the advice that applies to it, for every handler of the
+  # controller: the attribute a method returns, or those that a method
+  # returning nothing adds to its model.
+  defp model_methods(java, classes, parsed) do
+    for class <- classes,
         m <- Java.methods(java, class),
         annotation <- Java.find(java, Java.annotations(m), @model_attribute),
         not Web.mapped?(java, m),
-        type = m.attributes["returns"],
-        type not in [nil, "void"],
-        entry = named(annotation, type, m.attributes["generic_returns"]),
-        entry != nil,
-        do: entry |> Map.put("source", "method") |> Map.put("method", m.key)
+        entry <- method_attributes(m, annotation, parsed[class.id]),
+        do: entry |> Map.delete("line") |> Map.put("source", "method") |> Map.put("method", m.key)
+  end
+
+  defp method_attributes(m, annotation, paths) do
+    case m.attributes["returns"] do
+      nil -> []
+      "void" -> code_attributes(m, paths && paths[m.key])
+      type -> List.wrap(named(annotation, type, m.attributes["generic_returns"]))
+    end
   end
 
   defp parameter_attributes(java, method) do

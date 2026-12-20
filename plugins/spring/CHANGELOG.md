@@ -437,6 +437,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with its suffix are templates with their view names, so that the UI
   flow of an application that keeps its templates elsewhere than
   `templates/` has its transitions again.
+- The model of a view controller's handlers holds the attributes of the
+  `@ModelAttribute` methods of each `@ControllerAdvice` that applies to
+  it (`basePackages`, `basePackageClasses`, `assignableTypes`,
+  `annotations`), and those that a `@ModelAttribute` method returning
+  nothing adds to its `Model`, so that their pages show the data.
 - A view controller method that branches on something other than an
   error check (such as a `boolean` parameter) no longer calls every path
   a success: such paths are `unspecified`, unless another path is an

@@ -596,8 +596,8 @@ defmodule SdmSpring.WebAspects do
 
     advised =
       for class <- ctx.classes,
-          a <-
-            Enum.flat_map(@advices, &Java.find(java, Java.annotations(class), &1)) |> Enum.take(1),
+          a = advice(java, class),
+          a != nil,
           {binding, pattern} = scope_binding(a),
           target <- Enum.filter(controllers, &in_scope?(java, a, &1)),
           {from, phase, settings, heuristic} <- advice_methods(java, class),
@@ -694,9 +694,22 @@ defmodule SdmSpring.WebAspects do
     end
   end
 
-  # Spring's HandlerTypePredicate: any of the selectors holds; none means
-  # every controller.
-  defp in_scope?(java, a, controller) do
+  @doc """
+  The `@ControllerAdvice` or `@RestControllerAdvice` annotation of
+  `class`, or nil.
+  """
+  @spec advice(Java.t(), Element.t()) :: map() | nil
+  def advice(java, class) do
+    @advices |> Enum.flat_map(&Java.find(java, Java.annotations(class), &1)) |> List.first()
+  end
+
+  @doc """
+  Whether the advice annotation `a` applies to `controller`, as Spring's
+  `HandlerTypePredicate` tells: any of its selectors holds, and without
+  selectors it applies to every controller.
+  """
+  @spec in_scope?(Java.t(), map(), Element.t()) :: boolean()
+  def in_scope?(java, a, controller) do
     packages =
       strings(a, "value") ++
         strings(a, "basePackages") ++ Enum.map(classes(a, "basePackageClasses"), &package/1)
