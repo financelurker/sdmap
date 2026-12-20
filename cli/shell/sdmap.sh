@@ -79,6 +79,7 @@ sdmap() {
   if [ -f "$dir/sdmap.json" ] && _sdmap_servable "$@"; then
     case "${1:-} ${2:-}" in
       "map-server start" | "map-server restart")
+        _sdmap_image_present "$engine" "$image" || return
         _sdmap_map_server_start "$engine" "$image" "$dir" "${opts[@]}" -- "$@"
         return
         ;;
@@ -88,7 +89,18 @@ sdmap() {
     if [ "$code" -ne 125 ]; then return "$code"; fi
   fi
 
+  _sdmap_image_present "$engine" "$image" || return
   "$engine" run "${opts[@]}" "$image" "$@"
+}
+
+# Whether the image is there. Without this check, the engine would look for
+# a missing image in a registry (Podman even asks which one); sdmap update
+# builds it instead. Arguments: engine, image.
+_sdmap_image_present() {
+  if ! "$1" image inspect "$2" >/dev/null 2>&1; then
+    printf 'sdmap: image %s not found; run sdmap update\n' "$2" >&2
+    return 2
+  fi
 }
 
 # Whether the map server may answer this command line: query, diagram and

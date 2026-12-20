@@ -147,6 +147,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The shell function `sdmap` of `cli/shell/sdmap.sh` says when the
+  container image is missing (`sdmap: image sdmap not found; run sdmap
+  update`, exit code 2) instead of letting the engine look for it in a
+  registry, where Podman asked which one to pull it from.
+
 - The progress display of `acquire`, `build` and `run` no longer flickers:
   it is drawn over itself in one write, only when it changed and at most
   ten times a second, and a line that replaces it erases it in the same

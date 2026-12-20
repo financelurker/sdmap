@@ -18,7 +18,8 @@ defmodule SdmapUpdateTest do
   ]
 
   # A checkout with the shell files, cloned from a local upstream, and a fake
-  # podman that prints its arguments and exits with $FAKE_PODMAN_EXIT.
+  # podman that prints its arguments and exits with $FAKE_PODMAN_EXIT; with
+  # $FAKE_PODMAN_NO_IMAGE set, it has no image.
   setup %{tmp_dir: dir} do
     upstream = Path.join(dir, "upstream")
     checkout = Path.join(dir, "checkout")
@@ -40,6 +41,7 @@ defmodule SdmapUpdateTest do
 
     File.write!(podman, """
     #!/bin/sh
+    if [ "$1 $2" = "image inspect" ] && [ -n "${FAKE_PODMAN_NO_IMAGE:-}" ]; then exit 125; fi
     echo "podman output: $*"
     echo "podman error output" >&2
     exit "${FAKE_PODMAN_EXIT:-0}"
@@ -78,6 +80,16 @@ defmodule SdmapUpdateTest do
 
     {_, status} = System.cmd("bash", ["--norc", "--noprofile", "-c", wrapper], env: env)
     {File.read!(out), File.read!(err), status}
+  end
+
+  test "runs the image when it is there", ctx do
+    assert {"podman output: run --rm -i sdmap version\n", "podman error output\n", 0} =
+             bash(ctx, "sdmap version")
+  end
+
+  test "names a missing image and runs nothing, so the engine pulls nothing", ctx do
+    assert {"", "sdmap: image sdmap not found; run sdmap update\n", 2} =
+             bash(ctx, "sdmap version", [{"FAKE_PODMAN_NO_IMAGE", "1"}])
   end
 
   test "is quiet by default and names the new commits", ctx do
