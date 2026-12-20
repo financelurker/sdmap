@@ -42,9 +42,14 @@
     // The small label: its font, and the least width (px) and characters
     // it needs.
     label: { px: 11, minWidth: 40, minChars: 3 },
-    // Boxes: none below HIDE px, a plain outline below OUTLINE px, cut to
-    // the drawn area when HUGE times as large as it.
-    box: { hide: 2, outline: 40, huge: 200 },
+    // Boxes: none below HIDE px, a plain outline below OUTLINE px.
+    box: { hide: 2, outline: 40 },
+    // Shapes (frames, regions, nodes, lifelines) more than LIMIT times as
+    // wide or high as the drawn area are cut to it (see "Drawing rules" in
+    // the README). Measured without a graphics card: from 2 to 10 no frame
+    // took over 50 ms on deep maps, at 200 many took seconds; below 4 the
+    // browser's layer work (Layerize) grew at ordinary zoom levels.
+    shape: { limit: 4 },
     // Inner diagrams: loaded once their text would be LOAD px large
     // (started ahead from PREFETCH of that), shaded while loading once
     // PENDING px wide, shown once their typical box (the median width) is

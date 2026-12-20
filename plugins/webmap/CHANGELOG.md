@@ -121,6 +121,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The map no longer stalls for seconds while zooming in and out of deep
+  diagrams on computers without a graphics card. Frames, regions, nodes,
+  steps and lifelines far larger than the screen are cut to the drawn
+  area, with their dashes kept in place; before, the browser painted
+  them whole, up to millions of pixels wide. "Drawing rules" in the
+  README says how new shapes keep it so.
 - Dragging the map keeps what it grabbed under the mouse. Deep in an
   activity, a drag that left or entered an opened node, or a turn of the
   wheel during a drag, made the map jump far away, often to where

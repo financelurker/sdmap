@@ -62,6 +62,103 @@
       return x >= view.x && x <= view.x + view.w && y >= view.y && y <= view.y + view.h;
     }
 
+    // ---- The drawing gate ----
+
+    // Every large shape is drawn through here (see "Drawing rules" in the
+    // README): one far larger than the drawn area is cut to it. Software
+    // rendering paints, dashes and layers a shape by its full size, so a
+    // frame millions of pixels wide cost the browser seconds per frame.
+    //
+    // `area` is the drawn area in the units of the shape's parent:
+    // { x, y, w, h, px }, px being the screen pixels of one unit.
+
+    // Whether a shape w x h is too large to be drawn whole.
+    function tooLarge(w, h, area) {
+      return w > env.limit * area.w || h > env.limit * area.h;
+    }
+
+    // The period of the dashes of a class, in the units of the shape (0
+    // if it has none), read once from the style sheet with a hidden probe.
+    var periods = {};
+    function period(cls, area) {
+      var known = periods[cls];
+      if (known === undefined) {
+        var root = env.root(), probe = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        probe.setAttribute("class", cls);
+        probe.setAttribute("visibility", "hidden");
+        root.appendChild(probe);
+        var style = getComputedStyle(probe);
+        var dash = (style.strokeDasharray || "").split(/[ ,]+/).map(parseFloat).filter(function (v) { return v > 0; });
+        if (dash.length % 2) dash = dash.concat(dash);
+        known = periods[cls] = {
+          length: dash.reduce(function (a, b) { return a + b; }, 0),
+          fixed: style.vectorEffect === "non-scaling-stroke"
+        };
+        root.removeChild(probe);
+      }
+      return known.fixed ? known.length / area.px : known.length;
+    }
+
+    // The span [a, a + l] cut to [lo, hi] with a margin, its ends moved
+    // out to whole dash periods `q` from a, so that the dashes stay where
+    // they were while the view moves.
+    function span(a, l, lo, hi, pad, q) {
+      var s0 = Math.max(a, lo - pad), s1 = Math.min(a + l, hi + pad);
+      if (q > 0) {
+        s0 = Math.max(a, a + Math.floor((s0 - a) / q) * q);
+        s1 = Math.min(a + l, a + Math.ceil((s1 - a) / q) * q);
+      }
+      // A shape beside the drawn area keeps an empty piece.
+      return [s0, Math.max(s0, s1)];
+    }
+
+    // The part of the rect (x, y, w, h) the gate lets through, as
+    // [x, y, w, h], and whether it was cut.
+    function bounds(x, y, w, h, cls, area) {
+      if (tooLarge(w, h, area)) {
+        var q = period(cls, area), pad = area.w * 0.02;
+        var sx = span(x, w, area.x, area.x + area.w, pad, q), sy = span(y, h, area.y, area.y + area.h, pad, q);
+        if (sx[0] > x || sy[0] > y || sx[1] < x + w || sy[1] < y + h) {
+          return { x: sx[0], y: sy[0], w: sx[1] - sx[0], h: sy[1] - sy[0], clipped: true };
+        }
+      }
+      return { x: x, y: y, w: w, h: h, clipped: false };
+    }
+
+    // A rect through the gate: `attrs` without x, y, width and height. A
+    // cut rect gets the class "clipped" and its whole size as data-rect.
+    function rect(parent, x, y, w, h, attrs, area, key) {
+      var a = {}, cls = attrs["class"] || "", b = bounds(x, y, w, h, cls, area);
+      for (var n in attrs) a[n] = attrs[n];
+      if (b.clipped) {
+        a["class"] = cls + " clipped";
+        a["data-rect"] = [x, y, w, h].join(",");
+      }
+      a.x = b.x; a.y = b.y; a.width = b.w; a.height = b.h;
+      return el("rect", a, parent, key);
+    }
+
+    // An upright or level line through the gate, cut like a rect's side
+    // (its dashes start at (x1, y1)).
+    function rule(parent, x1, y1, x2, y2, attrs, area, key) {
+      var a = {}, cls = attrs["class"] || "";
+      for (var n in attrs) a[n] = attrs[n];
+      var l = Math.abs(x2 - x1) + Math.abs(y2 - y1);
+      if (tooLarge(Math.abs(x2 - x1), Math.abs(y2 - y1), area)) {
+        // Along the line, from (x1, y1): where the drawn area begins and ends.
+        var level = y1 === y2, dir = (level ? x2 - x1 : y2 - y1) < 0 ? -1 : 1;
+        var lo = level ? area.x : area.y, hi = lo + (level ? area.w : area.h), from = level ? x1 : y1;
+        var t = dir > 0 ? [lo - from, hi - from] : [from - hi, from - lo];
+        var cut = span(0, l, t[0], t[1], area.w * 0.02, period(cls, area));
+        var ux = level ? dir : 0, uy = level ? 0 : dir;
+        a["class"] = cls + " clipped";
+        x2 = x1 + ux * cut[1]; y2 = y1 + uy * cut[1];
+        x1 = x1 + ux * cut[0]; y1 = y1 + uy * cut[0];
+      }
+      a.x1 = x1; a.y1 = y1; a.x2 = x2; a.y2 = y2;
+      return el("line", a, parent, key);
+    }
+
     // ---- Text ----
 
     // A text cut to `cols` characters, with "…" where it is cut.
@@ -248,6 +345,7 @@
     return {
       points: points, pathOf: pathOf, flat: flat, rectPath: rectPath, unit: unit,
       visible: visible, covers: covers, inView: inView,
+      bounds: bounds, rect: rect, rule: rule,
       cut: cut, text: text, bars: bars,
       line: line, path: path, segment: segment, head: head, markers: markers,
       port: port, dot: dot, shape: shape
