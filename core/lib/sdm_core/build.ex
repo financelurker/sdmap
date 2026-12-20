@@ -88,7 +88,10 @@ defmodule SdmCore.Build do
       `SdmSdk.Analyzer.Input`), then `{:analyzer, type, {:done,
       diagnostics}}` or `{:analyzer, type, {:failed, diagnostics}}`, with
       the analyzer's own diagnostics;
-    * `{:map, :started}`: the map document is built and checked;
+    * `{:map, :started}`: the map document is built and checked; then
+      `{:map, {:built, elements, links, diagnostics}}` with the numbers of
+      its elements and links and all diagnostics of the map so far,
+      including those of the analyzers;
     * `{:outputs, total}`, then for each output `{:output, dir, :started}`
       and `{:output, dir, :written | :kept | :failed}`.
 
@@ -101,7 +104,9 @@ defmodule SdmCore.Build do
              :started
              | {:progress, non_neg_integer(), pos_integer(), String.t()}
              | {:done | :failed, [Diagnostic.t()]}}
-          | {:map, :started}
+          | {:map,
+             :started
+             | {:built, non_neg_integer(), non_neg_integer(), [Diagnostic.t()]}}
           | {:outputs, non_neg_integer()}
           | {:output, Path.t(), :started | :written | :kept | :failed}
 
@@ -197,6 +202,10 @@ defmodule SdmCore.Build do
       diagnostics =
         cache_diagnostics ++
           put_warnings ++ analysis.diagnostics ++ view_warnings(config, elements, links)
+
+      progress(opts).(
+        {:map, {:built, length(map["elements"]), length(map["links"]), diagnostics}}
+      )
 
       {:ok,
        %{

@@ -41,8 +41,16 @@ defmodule SdmCompletionTest do
 
     assert complete("sdm r", dir) == ["run"]
     assert complete("sdm run --c", dir) == ["--config"]
-    assert complete("sdm build -", dir) == ["--config", "--help", "--no-cache", "--verbose"]
-    assert complete("sdm acquire -", dir) == ["--config", "--help", "--verbose"]
+
+    assert complete("sdm build -", dir) == [
+             "--config",
+             "--details",
+             "--help",
+             "--no-cache",
+             "--verbose"
+           ]
+
+    assert complete("sdm acquire -", dir) == ["--config", "--details", "--help", "--verbose"]
     assert complete("sdm clean -", dir) == ["--config", "--help"]
     assert complete("sdm cl", dir) == ["clean"]
 

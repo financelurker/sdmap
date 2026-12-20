@@ -157,20 +157,25 @@ defmodule SdmCoreTest do
 
     assert {:analyzer, "dependent", {:done, []}} in rest
 
-    assert Enum.drop_while(rest, &(elem(&1, 0) == :analyzer)) == [
+    assert [
              {:map, :started},
+             {:map, {:built, 8, links, diagnostics}},
              {:outputs, 2},
-             {:output, one, :started},
-             {:output, one, :written},
-             {:output, two, :started},
-             {:output, two, :written}
-           ]
+             {:output, ^one, :started},
+             {:output, ^one, :written},
+             {:output, ^two, :started},
+             {:output, ^two, :written}
+           ] = Enum.drop_while(rest, &(elem(&1, 0) == :analyzer))
+
+    assert links == length(first.map["links"])
+    assert diagnostics == first.diagnostics
 
     {:ok, second} = SdmCore.build(config, plugins(), progress: progress)
 
     assert events() == [
              {:cache, :hit},
              {:map, :started},
+             {:map, {:built, 8, links, diagnostics}},
              {:outputs, 2},
              {:output, one, :started},
              {:output, one, :kept},

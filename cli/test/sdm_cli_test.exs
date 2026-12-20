@@ -84,19 +84,25 @@ defmodule SdmCliTest do
 
   test "acquire and build the sample app into a web map", %{tmp_dir: dir} do
     config = setup_project(dir)
-    assert {0, out, ""} = run(["acquire", "--config", config])
-    assert out =~ "acquired 1 source(s)"
-    assert {0, out, ""} = run(["build", "--config", config])
-    assert out =~ ~s(built map "Sample app")
-    assert out =~ "; wrote "
+    # Steps go to standard error, as cargo writes them; standard output
+    # stays empty.
+    assert {0, "", err} = run(["acquire", "--config", config])
+    assert err =~ ~r/^    Acquired 1 source in \d+\.\d s\n\n    Finished in \d+\.\d s\n$/
+    assert {0, "", err} = run(["build", "--config", config])
+    assert err =~ ~r/^       Built map Sample app, \d+ elements, \d+ links in /m
+    assert err =~ ~r/^       Wrote \S*sdm\/map, \S*sdm\/mermaid, \S*sdm\/json in /m
     written = File.read!(Path.join(dir, "sdm/json/map.json"))
 
-    # Built again, the outputs stay as they are; --no-cache writes them.
-    assert {0, out, ""} = run(["build", "--config", config])
-    assert out =~ ~r/; kept \S*sdm\/map, \S*sdm\/mermaid, \S*sdm\/json \(unchanged\)\n$/
+    # Built again, the map comes from the cache and the outputs stay as they
+    # are; --no-cache analyzes and writes them.
+    assert {0, "", err} = run(["build", "--config", config])
+    assert err =~ ~r/^      Reused cached map in \d+\.\d s \(snapshot unchanged\)$/m
+    assert err =~ ~r/^        Kept \S*sdm\/map, \S*sdm\/mermaid, \S*sdm\/json \(unchanged\)$/m
+    refute err =~ "Wrote"
     assert File.read!(Path.join(dir, "sdm/json/map.json")) == written
-    assert {0, out, ""} = run(["build", "--no-cache", "--config", config])
-    refute out =~ "unchanged"
+    assert {0, "", err} = run(["build", "--no-cache", "--config", config])
+    assert err =~ ~r/^    Analyzed \d+ analyzers in /m
+    refute err =~ "unchanged"
 
     assert File.exists?(Path.join(dir, "sdm/map/index.html"))
     assert File.read!(Path.join(dir, "sdm/mermaid/README.md")) =~ "```mermaid\n"
@@ -158,7 +164,7 @@ defmodule SdmCliTest do
       )
 
     File.write!(Path.join(module, "sdm.json"), JSON.encode!(module_config))
-    assert {0, _, ""} = run(["run", "--config", Path.join(module, "sdm.json")])
+    assert {0, "", _} = run(["run", "--config", Path.join(module, "sdm.json")])
 
     File.cp!(@fixture, Path.join(product, "app.jar"))
 
@@ -183,7 +189,7 @@ defmodule SdmCliTest do
       )
 
     File.write!(Path.join(product, "sdm.json"), JSON.encode!(product_config))
-    assert {0, _, ""} = run(["run", "--config", Path.join(product, "sdm.json")])
+    assert {0, "", _} = run(["run", "--config", Path.join(product, "sdm.json")])
 
     map = JSON.decode!(File.read!(Path.join(product, "sdm/json/map.json")))
     assert SdmSpec.validate(:map, map) == :ok
@@ -225,12 +231,12 @@ defmodule SdmCliTest do
     File.mkdir_p!(listed)
     File.mkdir_p!(auto)
 
-    {0, _, ""} = run(["run", "--config", setup_project(listed)])
+    {0, "", _} = run(["run", "--config", setup_project(listed)])
 
     config = setup_project(auto)
     doc = config |> File.read!() |> JSON.decode!() |> Map.delete("analyzers")
     File.write!(config, JSON.encode!(doc))
-    {0, _, ""} = run(["run", "--config", config])
+    {0, "", _} = run(["run", "--config", config])
 
     read = &(Path.join(&1, "sdm/json/map.json") |> File.read!() |> JSON.decode!())
     assert read.(auto)["elements"] == read.(listed)["elements"]
@@ -266,9 +272,9 @@ defmodule SdmCliTest do
     path = Path.join(dir, "sdm.json")
     File.write!(path, JSON.encode!(config))
 
-    {0, _, ""} = run(["run", "--config", path])
+    {0, "", _} = run(["run", "--config", path])
     first = tree(Path.join(dir, "sdm/mermaid"))
-    {0, _, ""} = run(["build", "--no-cache", "--config", path])
+    {0, "", _} = run(["build", "--no-cache", "--config", path])
     assert tree(Path.join(dir, "sdm/mermaid")) == first
 
     map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
@@ -323,9 +329,9 @@ defmodule SdmCliTest do
     path = Path.join(dir, "sdm.json")
     File.write!(path, JSON.encode!(config))
 
-    {0, _, ""} = run(["run", "--config", path])
+    {0, "", _} = run(["run", "--config", path])
     first = tree(Path.join(dir, "sdm/mermaid"))
-    {0, _, ""} = run(["build", "--no-cache", "--config", path])
+    {0, "", _} = run(["build", "--no-cache", "--config", path])
     assert tree(Path.join(dir, "sdm/mermaid")) == first
 
     map = JSON.decode!(File.read!(Path.join(dir, "sdm/json/map.json")))
@@ -400,7 +406,7 @@ defmodule SdmCliTest do
   test "a build from the map cache gives the same output as an analysis", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])
-    {0, _, ""} = run(["build", "--config", config, "--no-cache"])
+    {0, "", _} = run(["build", "--config", config, "--no-cache"])
     outputs = for out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdm/" <> out))
 
     {0, sequence, ""} =
@@ -414,7 +420,7 @@ defmodule SdmCliTest do
 
     # Without the JAR in the snapshot, only the cache can give the same map.
     File.rm_rf!(Path.join(dir, "sdm/snapshot/blobs"))
-    assert {0, _, ""} = run(["build", "--config", config])
+    assert {0, "", _} = run(["build", "--config", config])
     assert for(out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdm/" <> out))) == outputs
 
     assert {0, ^sequence, ""} =
@@ -427,7 +433,7 @@ defmodule SdmCliTest do
              ])
 
     assert {1, _, err} = run(["build", "--config", config, "--no-cache"])
-    assert err =~ "error:"
+    assert err =~ "error[corrupt_snapshot]"
     assert {2, _, err} = run(["acquire", "--no-cache", "--config", config])
     assert err =~ "unknown option --no-cache"
   end
@@ -1106,9 +1112,10 @@ defmodule SdmCliTest do
 
   test "run acquires and builds the sample app in one go", %{tmp_dir: dir} do
     config = setup_project(dir)
-    assert {0, out, ""} = run(["run", "--config", config])
-    assert out =~ "acquired 1 source(s)"
-    assert out =~ ~s(built map "Sample app")
+    assert {0, "", err} = run(["run", "--config", config])
+    assert err =~ ~r/^    Acquired 1 source in /
+    assert err =~ ~r/^       Built map Sample app, /m
+    assert err =~ ~r/\n\n    Finished in \d+\.\d s\n$/
     assert map_lines(dir) == File.read!(@golden)
   end
 
@@ -1127,9 +1134,11 @@ defmodule SdmCliTest do
 
     # The source fails now and keeps its previous snapshot entry.
     config = setup_project(dir, "pinned", "sha256:" <> String.duplicate("0", 64))
-    assert {1, out, err} = run(["run", "--config", config])
-    assert err =~ "[revision_mismatch]"
-    assert out =~ ~s(built map "Sample app")
+    assert {1, "", err} = run(["run", "--config", config])
+    assert err =~ ~r/^error\[revision_mismatch\] .*\n  .*source "app"/m
+    assert err =~ ~r/^    Acquired 0 of 1 source in \d+\.\d s; app kept from the last snapshot$/m
+    assert err =~ ~r/^       Built map Sample app, /m
+    assert err =~ ~r/^    Finished in \d+\.\d s, 1 error; the map uses an old snapshot of app$/m
     assert File.exists?(Path.join(dir, "sdm/map/index.html"))
   end
 
@@ -1142,7 +1151,7 @@ defmodule SdmCliTest do
   test "a pinned revision that does not match is an error of that source", %{tmp_dir: dir} do
     config = setup_project(dir, "pinned", "sha256:" <> String.duplicate("0", 64))
     assert {1, _out, err} = run(["acquire", "--config", config])
-    assert err =~ "error: the JAR does not match the pinned revision"
+    assert err =~ "error[revision_mismatch] the JAR does not match the pinned revision"
     assert err =~ "[revision_mismatch]"
   end
 
@@ -1183,7 +1192,7 @@ defmodule SdmCliTest do
 
   test "diagram sequence prints the sequence of an entry point, offline", %{tmp_dir: dir} do
     config = setup_project(dir)
-    assert {0, _, ""} = run(["acquire", "--config", config])
+    assert {0, "", _} = run(["acquire", "--config", config])
 
     # In the default view, the beans and the contracts they use.
     assert {0, abstract, ""} =
@@ -1318,7 +1327,7 @@ defmodule SdmCliTest do
     assert {2, "", err} = run(["diagnose", "map", "--config", config])
     assert err == "error: the web map has not been built yet (no index.html)\n"
 
-    assert {0, _, ""} = run(["run", "--config", config])
+    assert {0, "", _} = run(["run", "--config", config])
     missing = Path.join(dir, "no-browser")
 
     assert {2, "", err} = run(["diagnose", "map", "--config", config, "--browser", missing])
@@ -1339,7 +1348,7 @@ defmodule SdmCliTest do
   @tag timeout: 180_000
   test "diagnose map fuzzes the web map and prints only numbers", %{tmp_dir: dir} do
     config = setup_project(dir)
-    assert {0, _, ""} = run(["run", "--config", config])
+    assert {0, "", _} = run(["run", "--config", config])
 
     args = ["diagnose", "map", "--config", config, "--seed", "3", "--seed", "8", "--steps", "6"]
     assert {0, out, ""} = run(args ++ ["--slowdown", "1", "--output", "sdm/map"])

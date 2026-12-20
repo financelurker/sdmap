@@ -96,6 +96,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `acquire`, `build` and `run` write their steps like `cargo` on standard
+  error (`Acquired`, `Analyzed`, `Built`, `Wrote`, `Finished`), with a
+  progress display and bars in a terminal; standard output stays empty.
+  Warnings and errors are printed as blocks (`warning[code] message`) as
+  soon as they are known; warnings name Java classes without their package
+  and say where they come from only with the new option `--details`.
+  Logs of `--verbose` go to standard error, one line each.
+
 - `query impact` answers in Markdown: the sections `## element`,
   `## triggered by`, `## effects` and, for data, `## shown to users`, each
   only if it has items. Technologies are stereotypes (`«sql» orders`),
