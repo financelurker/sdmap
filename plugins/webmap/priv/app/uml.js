@@ -4157,15 +4157,19 @@
     }, { passive: false });
     svg.addEventListener("pointerdown", function (e) {
       land();
-      drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
+      drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, moved: false };
       svg.setPointerCapture(e.pointerId);
     });
     svg.addEventListener("pointermove", function (e) {
       if (!drag) return;
       var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
-      cam.x = drag.cx - dx / cam.k;
-      cam.y = drag.cy - dy / cam.k;
+      // By the step since the last move, in the camera's units of now: a
+      // redraw may have entered or left a room, or the wheel zoomed, since.
+      cam.x -= (e.clientX - drag.lx) / cam.k;
+      cam.y -= (e.clientY - drag.ly) / cam.k;
+      drag.lx = e.clientX;
+      drag.ly = e.clientY;
       render(false);
     });
     svg.addEventListener("pointerup", function (e) {

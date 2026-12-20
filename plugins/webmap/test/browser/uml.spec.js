@@ -1772,6 +1772,63 @@ test.describe("behaviours zoom", () => {
     expect(errors).toEqual([]);
   });
 
+  // Where the map point under the mouse is now, in the camera's units.
+  const under = (page, x, y) => page.evaluate(([x, y]) => {
+    const c = SDM_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+    return { x: c.x + (x - r.left) / c.k, y: c.y + (y - r.top) / c.k, k: c.k, room: SDM_UML.room() };
+  }, [x, y]);
+
+  test("keeps what it drags under the mouse when it leaves a room", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await openCheck(page);
+    const check = act("check()");
+    await zoomToNode(page, check + " > rect.act-node.kind-action");
+    await zoomIn(page, 0.5);
+    const inCheck = await page.evaluate(() => SDM_UML.room());
+    expect(inCheck).not.toBe(null);
+    const label = page.locator(check + " > text.act-text", { hasText: "OwnerRepository.query2()" });
+    const box = await page.locator("#uml").boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const start = await label.boundingBox();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    // Down in steps, each held until the redraw after it: the camera
+    // leaves the room on the way, and the label follows the mouse.
+    let left = 0;
+    for (let i = 1; i <= 20 && left < 2; i++) {
+      await page.mouse.move(x, y + 20 * i);
+      await page.waitForFunction(() => !SDM_UML.stats().redraw);
+      if ((await page.evaluate(() => SDM_UML.room())) !== inCheck) left++;
+      const now = await label.boundingBox();
+      expect(now, "label after " + 20 * i + " px").not.toBe(null);
+      expect(Math.abs(now.x - start.x), "label x after " + 20 * i + " px").toBeLessThan(1);
+      expect(Math.abs(now.y - (start.y + 20 * i)), "label y after " + 20 * i + " px").toBeLessThan(1);
+    }
+    expect(left, "steps outside the room").toBe(2);
+    await page.mouse.up();
+    expect(errors).toEqual([]);
+  });
+
+  test("keeps what it drags under the mouse when the wheel zooms during the drag", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    const box = await page.locator("#uml").boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 50, y + 30);
+    const grabbed = await under(page, x + 50, y + 30);
+    await page.mouse.wheel(0, -300);
+    await page.waitForFunction((k) => SDM_UML.stats().camera.k !== k, grabbed.k);
+    await page.mouse.move(x + 80, y + 50);
+    await page.mouse.move(x + 50, y + 30);
+    const now = await under(page, x + 50, y + 30);
+    expect(now.room).toBe(grabbed.room);
+    expect(Math.abs(now.x - grabbed.x) * now.k, "x on screen").toBeLessThan(1);
+    expect(Math.abs(now.y - grabbed.y) * now.k, "y on screen").toBeLessThan(1);
+    await page.mouse.up();
+    expect(errors).toEqual([]);
+  });
+
   test("selects the nodes of activities at every depth with a click", async ({ page }) => {
     const errors = await open(page, "behaviours");
     await loadSearch(page);
