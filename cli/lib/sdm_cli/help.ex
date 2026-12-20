@@ -135,10 +135,12 @@ defmodule SdmCli.Help do
               "the conditions under which each is used"},
            {"impact ELEMENT",
             "What sets off `ELEMENT` (a method, a contract, or a class, bean or data type " <>
-              "for its methods or operations) and what it sets off, as two lists over the " <>
-              "whole map: the entries it is reached from (`upstream triggers`) and every " <>
-              "contract it reads, writes, calls and sends to (`downstream effects`); for a " <>
-              "class, data type or table also where its data meets a human (`information`)"},
+              "for its methods or operations) and what it sets off, as Markdown over the " <>
+              "whole map: the entries it is reached from (`triggered by`) and every " <>
+              "contract it reads, writes, calls and sends to (`effects`, those behind a " <>
+              "request, message or table indented); for a class, data type or table also " <>
+              "where its data meets a human (`shown to users`). A section shows only if it " <>
+              "has items"},
            {"path FROM TO",
             "What lies between two elements, such as a trigger and an effect of `impact`: " <>
               "the effects on the way, the decisions that must hold, and the branches that " <>
@@ -178,6 +180,9 @@ defmodule SdmCli.Help do
         {"--color auto|always|never",
          "`impact`, `path`: ANSI colors in the text; `auto` when standard output is a " <>
            "terminal, `NO_COLOR` is unset and `TERM` is not `dumb` (default: auto)"},
+        {"--details",
+         "`impact`: also the methods each item comes through (`via`), its id and its key, " <>
+           "in double quotes, to copy into other queries"},
         {"--view NAME",
          "The view of the map, as in the web map, such as `augmented` or `code` " <>
            "(default: the first view); only public and protected code is shown; not for `views`, " <>
@@ -196,6 +201,7 @@ defmodule SdmCli.Help do
         "sdm query entries --technology java --exported",
         "sdm query chain 'GET /owners/{id}'",
         "sdm query impact 'POST /orders'",
+        "sdm query impact 'POST /orders' --details",
         "sdm query path 'POST /orders' 'kafka orders.placed'",
         "sdm query aspects class:org.example.OrderService",
         "sdm query views",

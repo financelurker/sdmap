@@ -96,6 +96,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact` answers in Markdown: the sections `## element`,
+  `## triggered by`, `## effects` and, for data, `## shown to users`, each
+  only if it has items. Technologies are stereotypes (`«sql» orders`),
+  verbs are `read`, `write`, `publish` and `request`, and an effect behind
+  a request, message or table stands indented under the effect it lies
+  behind instead of `after …`. The methods (`via …`), the element itself
+  among the triggers and the summary line are gone. Notes say when no
+  code of the map publishes a trigger or receives a message or request.
+  `--details` adds the methods, the id (8 digits) and the key of each
+  item in double quotes, ready to copy into another query. The JSON
+  answer is unchanged, except that `called` of a trigger is now right for
+  every trigger.
+
 - `_sdm_served` and `_sdm_cache_dir`, the shell client of the map server,
   moved from `shell/sdm.sh` to `shell/sdm-completion.sh`, which `sdm.sh`
   loads, so that the completion of the release can ask the server too.

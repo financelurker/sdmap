@@ -6,14 +6,16 @@ defmodule SdmCli.Query.Impact do
   The answers of `sdm query impact` and `sdm query path` as text and as
   JSON (see `SdmCore.Query.impact/4` and `SdmCore.Query.path/5`).
 
-  `impact` gives two flat lists: the `upstream triggers`, each with the
-  method that receives it (`via`), and the `downstream effects`, each
-  with the methods that make it and, if it lies behind a request, a
-  message or written data, the contract it comes `after`. For a class, a
-  data type or a table, an `information` section follows if the map has
-  any: the interactions that carry it and the parts of the user interface
-  that present it, with the fields they name. A last line starting with
-  `#` sums up the answer.
+  `impact` gives Markdown in up to four sections, each only if it has
+  items: the `element`; what it is `triggered by`, the entries of the
+  map; its `effects`, an effect that lies behind a request, a message or
+  written data indented under the effect that leads there; and, for a
+  class, a data type or a table, where it is `shown to users`: the
+  interactions that carry it and the parts of the user interface that
+  present it, with the fields they name. Technologies and kinds stand as
+  stereotypes (`«sql»`). With `--details`, each item adds the methods it
+  comes through (`via`), its id (the first 8 digits) and its key, in
+  double quotes, so that they can be copied into other queries.
 
   `path` gives a tree: effects on the way, decisions (`◇`) with the
   branch they need and their side exits, loops (`↻`) and the target. A
@@ -21,8 +23,8 @@ defmodule SdmCli.Query.Impact do
   condition is cut to #{40} characters in the tree; the `conditions`
   section at the end gives each one in full, with its method and line.
 
-  With colors on, the text marks headings, link types, decisions and the
-  target with ANSI colors; without, the bytes are the same as before.
+  With colors on, the text marks section headings, link types, decisions
+  and the target with ANSI colors; without, the bytes are the same as before.
   The JSON answers never hold colors. The JSON answer of `path` holds the
   tree: items with a `kind` (`effect`, `call`, `handler`, `decision`,
   `loop`, `must`, `crossing`, `target`, `catch`, `cut`), decisions by
@@ -41,56 +43,175 @@ defmodule SdmCli.Query.Impact do
   ## Text
 
   @doc """
-  The text of an answer of `impact`, cut to `limit` items in each
-  section; `color`: whether to use ANSI colors.
+  The text of an answer of `impact`, as Markdown: the sections
+  `element`, `triggered by`, `effects` and, for data, `shown to users`,
+  each only if it has items, cut to `limit` items each. An effect that
+  lies behind a request, a message or written data stands, indented,
+  under the effect that leads there. With `details` in the result, each
+  item adds the methods that make it (`via`), its id and its key, in
+  double quotes; `color`: whether to use ANSI colors.
   """
   @spec impact_text(map(), label(), pos_integer(), boolean()) :: [String.t()]
   def impact_text(result, label, limit, color \\ false) do
-    st = state(label, color)
+    st =
+      label
+      |> state(color)
+      |> Map.merge(%{
+        details: Map.get(result, :details, false),
+        lookup: Map.get(result, :lookup, fn _id -> nil end)
+      })
 
-    up =
-      case result.upstream do
-        [] -> ["  (none in the map)"]
-        triggers -> Enum.map(Enum.take(triggers, limit), &trigger_line(&1, st))
-      end
-
-    down =
-      case result.downstream do
-        [] -> ["  (none)"]
-        effects -> Enum.map(Enum.take(effects, limit), &effect_entry(&1, st))
-      end
-
-    [paint(st, :heading, "upstream triggers")] ++
-      up ++
-      more_line(length(result.upstream), limit, "  ") ++
-      ["", paint(st, :heading, "downstream effects")] ++
-      down ++
-      more_line(length(result.downstream), limit, "  ") ++
-      information_lines(Map.get(result, :information, []), limit, st) ++
-      [paint(st, :dim, "# " <> impact_summary(result))]
+    [
+      {"element", element_lines(result.element, st)},
+      {"triggered by", trigger_lines(result, limit, st)},
+      {"effects", effect_lines(result, limit, st)},
+      {"shown to users", shown_lines(result, limit, st)}
+    ]
+    |> Enum.reject(fn {_heading, lines} -> lines == [] end)
+    |> Enum.map(fn {heading, lines} -> [paint(st, :section, "## " <> heading), "" | lines] end)
+    |> Enum.intersperse([""])
+    |> List.flatten()
   end
 
-  # Where the data meets a human: only when there is something to say.
-  defp information_lines([], _limit, _st), do: []
+  defp element_lines(element, st) do
+    name = if element.type == "method", do: st.label.(element), else: display(element)
 
-  defp information_lines(entries, limit, st) do
-    ["", paint(st, :heading, "information")] ++
-      Enum.map(Enum.take(entries, limit), &information_line(&1, st)) ++
-      more_line(length(entries), limit, "  ")
+    ["- «#{stereotype(element)}» " <> paint(st, :heading, name)] ++
+      if(element.source, do: ["- source: #{Query.text(element.source)}"], else: []) ++
+      if st.details do
+        ["- key #{quoted(element.key)}", "- id #{quoted(short_id(element))}"] ++
+          case ancestors(element, st) do
+            [] ->
+              []
+
+            parents ->
+              ["- in: " <> Enum.map_join(parents, " > ", &"#{&1.type} #{Query.text(&1.name)}")]
+          end
+      else
+        []
+      end
   end
 
-  defp information_line(%{link: link, element: element, class: class}, st) do
-    verb = if link.type == "carries", do: "carried by", else: "presented by"
+  # The entries that set the element off, without the element itself.
+  defp trigger_lines(result, limit, st) do
+    triggers = Enum.reject(result.upstream, & &1.self)
 
-    notes =
-      [fields(link), if(link.attributes["heuristic"] == true, do: "(heuristic)")]
-      |> Enum.reject(&(&1 in [nil, ""]))
-      |> Enum.map(&paint(st, :dim, &1))
+    lines =
+      for t <- Enum.take(triggers, limit) do
+        note = if not t.called and message?(t.entry), do: ["no publisher in the map"], else: []
 
-    Enum.join(
-      ["  #{Query.text(class.name)}: #{verb} #{element.type} #{name(element, st)}" | notes],
-      "\t"
-    )
+        [
+          "- «#{stereotype(t.entry)}» #{display(t.entry)}#{notes(note)}"
+          | detail_lines(t, "  ", st)
+        ]
+      end
+
+    List.flatten(lines) ++ more_line(length(triggers), limit, "- ")
+  end
+
+  defp effect_lines(result, limit, st) do
+    shown = Enum.take(result.downstream, limit)
+    ids = MapSet.new(shown, & &1.element.id)
+    roots = Enum.filter(shown, &(&1.through == nil or not MapSet.member?(ids, &1.through.id)))
+    {lines, done} = nest(roots, shown, 0, MapSet.new(), st)
+    # Effects that only lie behind each other (a cycle) start at the top.
+    rest = Enum.reject(shown, &MapSet.member?(done, effect_key(&1)))
+    {rest_lines, _done} = nest(rest, shown, 0, done, st)
+
+    cut =
+      if Map.get(result, :cut, false),
+        do: ["- … the search stopped at its bound; the lists may miss some"],
+        else: []
+
+    lines ++ rest_lines ++ more_line(length(result.downstream), limit, "- ") ++ cut
+  end
+
+  # The lines of effects, each followed by those that lie behind it; an
+  # effect lies behind the first effect on its `through`.
+  defp nest(effects, all, depth, done, st) do
+    Enum.flat_map_reduce(effects, done, fn e, done ->
+      if MapSet.member?(done, effect_key(e)) do
+        {[], done}
+      else
+        done = MapSet.put(done, effect_key(e))
+        {lines, done} = nest(behind(e, all), all, depth + 1, done, st)
+        {effect_item(e, depth, st) ++ lines, done}
+      end
+    end)
+  end
+
+  # The effects behind `e`, if it is the first effect on its contract.
+  defp behind(e, all) do
+    if Enum.find(all, &(&1.element.id == e.element.id)) == e,
+      do: Enum.filter(all, &(&1.through != nil and &1.through.id == e.element.id)),
+      else: []
+  end
+
+  defp effect_key(e), do: {e.link.type, e.element.id}
+
+  defp effect_item(e, depth, st) do
+    indent = String.duplicate("  ", depth)
+
+    note =
+      [
+        if(e.possible, do: "possible"),
+        if(not Map.get(e, :received, true), do: unreceived(e.link.type))
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    verb = paint(st, link_style(e.link.type), verb(e.link.type))
+    line = "#{indent}- #{verb} «#{stereotype(e.element)}» #{display(e.element)}#{notes(note)}"
+    [line | detail_lines(e, indent <> "  ", st)]
+  end
+
+  defp unreceived("publishes"), do: "no listener in the map"
+  defp unreceived(_type), do: "no provider in the map"
+
+  @verbs %{
+    "reads" => "read",
+    "writes" => "write",
+    "publishes" => "publish",
+    "requests" => "request"
+  }
+
+  defp verb(type), do: Map.get(@verbs, type, type)
+
+  # Where the data meets a human: the interactions that carry it and the
+  # parts of the user interface that present it, with the fields.
+  defp shown_lines(result, limit, st) do
+    entries = Map.get(result, :information, [])
+
+    lines =
+      for %{link: link, element: x, class: class} <- Enum.take(entries, limit) do
+        verb = if link.type == "carries", do: "carried by", else: "shown by"
+        of = if class.id == result.element.id, do: "", else: " for #{Query.text(class.name)}"
+        fields = fields(link)
+        fields = if fields == "", do: "", else: ", " <> fields
+        note = if link.attributes["heuristic"] == true, do: ["heuristic"], else: []
+        line = "- #{verb} #{shown_name(x, st)}#{of}#{fields}#{notes(note)}"
+        [line | if(st.details, do: ["  - " <> id_key(x)], else: [])]
+      end
+
+    List.flatten(lines) ++ more_line(length(entries), limit, "- ")
+  end
+
+  # A part of the user interface by its kind and label, with its screen.
+  defp shown_name(element, st) do
+    case get_in(element.attributes, ["ui", "kind"]) do
+      kind when is_binary(kind) ->
+        label = String.replace_prefix(element.name, kind <> " ", "")
+
+        screen =
+          case Enum.find(Enum.reverse(ancestors(element, st)), &(&1.type == "screen")) do
+            nil -> ""
+            s -> " (screen #{Query.text(s.name)})"
+          end
+
+        "«#{Query.text(kind)}» #{Query.text(label)}#{screen}"
+
+      _ ->
+        "«#{stereotype(element)}» #{display(element)}"
+    end
   end
 
   # The fields a `carries` or `presents` link names, by role.
@@ -99,44 +220,77 @@ defmodule SdmCli.Query.Impact do
         value = link.attributes[role],
         is_list(value) do
       case value do
-        [] -> "#{role}: all"
-        paths -> "#{role}: " <> Enum.map_join(paths, ", ", &Query.text/1)
+        [] -> "#{role} all"
+        paths -> "#{role} " <> Enum.map_join(paths, ", ", &Query.text/1)
       end
     end
     |> Enum.join("; ")
   end
 
-  defp trigger_line(%{self: true} = t, st) do
-    note =
-      if t.called,
-        do: "(the element itself; code of this map also uses it)",
-        else: "(the element itself; no code of this map uses it)"
+  # With details: the methods an item comes through, its id and its key.
+  defp detail_lines(_item, _indent, %{details: false}), do: []
 
-    "  #{contract(t.entry)}\t#{paint(st, :dim, note)}"
+  defp detail_lines(item, indent, st) do
+    element = Map.get(item, :entry) || item.element
+
+    via =
+      case item.via |> Enum.map(st.label) |> Enum.uniq() do
+        [] -> []
+        names -> ["#{indent}- via " <> Enum.map_join(names, ", ", &quoted/1)]
+      end
+
+    via ++ ["#{indent}- " <> id_key(element)]
   end
 
-  defp trigger_line(t, st),
-    do: "  #{contract(t.entry)}\t#{paint(st, :dim, "via " <> methods(t.via, st))}"
+  defp id_key(element), do: "id #{quoted(short_id(element))}, key #{quoted(element.key)}"
 
-  defp effect_entry(e, st) do
-    notes =
-      [
-        "via " <> methods(e.via, st),
-        if(e.through, do: "after " <> contract(e.through)),
-        if(e.possible, do: "(possible)")
-      ]
-      |> Enum.reject(&is_nil/1)
-      |> Enum.map(&paint(st, :dim, &1))
+  defp notes([]), do: ""
+  defp notes(notes), do: " (" <> Enum.join(notes, ", ") <> ")"
 
-    Enum.join(["  " <> effect_text(e, st) | notes], "\t")
+  # A value to copy: escaped, in double quotes.
+  defp quoted(value),
+    do: "\"" <> (value |> Query.text() |> String.replace("\"", "\\\"")) <> "\""
+
+  defp short_id(element), do: String.slice(element.id, 0, 8)
+
+  defp ancestors(%{parent: nil}, _st), do: []
+
+  defp ancestors(%{parent: parent}, st) do
+    case st.lookup.(parent) do
+      nil -> []
+      p -> ancestors(p, st) ++ [p]
+    end
   end
 
-  # The methods of an item, at most #{3} by name.
-  defp methods(methods, st) do
-    {shown, rest} = Enum.split(methods, 3)
-    names = Enum.map_join(shown, ", ", st.label)
-    if rest == [], do: names, else: "#{names} and #{length(rest)} more"
+  # The technology of a contract, the kind of a part of the user
+  # interface, `bean` for a component, or else the type.
+  defp stereotype(element) do
+    case {element.attributes["contract"], get_in(element.attributes, ["ui", "kind"])} do
+      {%{"technology" => t}, _} when is_binary(t) -> Query.text(t)
+      {_, kind} when is_binary(kind) -> Query.text(kind)
+      _ when element.type == "component" -> "bean"
+      _ -> element.type
+    end
   end
+
+  # The name without the technology and the namespace that the stereotype
+  # and the key give.
+  defp display(element) do
+    name =
+      case element.attributes["contract"] do
+        %{"technology" => t} = c when is_binary(t) ->
+          [t, c["namespace"]]
+          |> Enum.reject(&(&1 in [nil, "-"]))
+          |> Enum.reduce(element.name, &String.replace_prefix(&2, &1 <> " ", ""))
+
+        _ ->
+          element.name
+      end
+
+    Query.text(name)
+  end
+
+  defp message?(element), do: SdmSpec.Contract.concept(element.type) == "message"
 
   @doc "The text of an answer of `path`; no lines if there is no path."
   @spec path_text(map(), label(), pos_integer(), boolean()) :: [String.t()]
@@ -180,6 +334,7 @@ defmodule SdmCli.Query.Impact do
   # green, notes dim. Text from the map is escaped before (`Query.text/1`),
   # so it cannot hold escapes of its own.
   @styles %{
+    section: "\e[1;36m",
     heading: "\e[1m",
     writes: "\e[31m",
     reads: "\e[34m",
@@ -512,16 +667,6 @@ defmodule SdmCli.Query.Impact do
   end
 
   ## Summaries
-
-  defp impact_summary(result) do
-    counts =
-      count(length(result.upstream), "upstream trigger") <>
-        ", " <> count(length(result.downstream), "downstream effect")
-
-    if Map.get(result, :cut, false),
-      do: counts <> "; the search stopped at its bound, the lists may miss some",
-      else: counts <> "; the way with its decisions: sdm query path FROM TO"
-  end
 
   defp path_summary(result, st) do
     musts = result.paths |> Enum.flat_map(&musts(&1.items)) |> Enum.uniq_by(&decision_key/1)

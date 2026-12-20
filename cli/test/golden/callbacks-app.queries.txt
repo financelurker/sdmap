@@ -45,27 +45,39 @@ $ sdm query chain org.sdm.cb.OrderService#closeAll()I
 writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	always	(ends the chain)
 
 $ sdm query impact org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
-upstream triggers
-  java org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;	via OrderService.place
+## element
 
-downstream effects
-  writes sql order_lines	via OrderRepository.save
-  writes sql orders	via OrderRepository.save
-  writes sql order_log	via OrderListener.created
-  writes sql revinfo	via Aspects.Hibernate Envers
-  writes sql orders_aud	via OrderRepository.save
-# 1 upstream trigger, 5 downstream effects; the way with its decisions: sdm query path FROM TO
+- «method» OrderService.place
+- source: app
+
+## triggered by
+
+- «java» OrderService.place()
+
+## effects
+
+- write «sql» order_lines
+- write «sql» orders
+- write «sql» order_log
+- write «sql» REVINFO
+- write «sql» orders_AUD
 
 $ sdm query impact org.sdm.cb.OrderService#cancel(J)V
-upstream triggers
-  java org.sdm.cb.OrderService#cancel(J)V	via OrderService.cancel
+## element
 
-downstream effects
-  writes sql order_lines	via OrderRepository.deleteById
-  writes sql orders	via OrderRepository.deleteById
-  writes sql revinfo	via Aspects.Hibernate Envers
-  writes sql orders_aud	via OrderRepository.deleteById
-# 1 upstream trigger, 4 downstream effects; the way with its decisions: sdm query path FROM TO
+- «method» OrderService.cancel
+- source: app
+
+## triggered by
+
+- «java» OrderService.cancel(long)
+
+## effects
+
+- write «sql» order_lines
+- write «sql» orders
+- write «sql» REVINFO
+- write «sql» orders_AUD
 
 $ sdm diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
 sequenceDiagram

@@ -363,15 +363,18 @@ defmodule SdmCliTest do
       run(["query", "impact", "class:org.sdm.petclinic.owner.Owner", "--config", path])
 
     assert impact =~
-             "\ninformation\n  Owner: carried by interaction web GET /owners\tinput: lastName\t(heuristic)\n"
+             "\n## shown to users\n\n- carried by «web» GET /owners, input lastName (heuristic)\n"
 
     assert impact =~
-             "  Owner: carried by interaction web POST /owners/{}/edit\t" <>
-               "input: firstName, lastName, telephone\t(heuristic)\n"
+             "- carried by «web» POST /owners/{}/edit, " <>
+               "input firstName, lastName, telephone (heuristic)\n"
 
     assert impact =~
-             "  Owner: presented by screen Owner details\t" <>
-               "shows: firstName, lastName, pets.name, telephone\t(heuristic)\n"
+             "- shown by «field» First Name (screen Edit owner), edits firstName (heuristic)\n"
+
+    assert impact =~
+             "- shown by «page» Owner details, " <>
+               "shows firstName, lastName, pets.name, telephone (heuristic)\n"
 
     [save] =
       for e <- map["elements"],

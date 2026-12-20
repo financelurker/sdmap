@@ -113,7 +113,8 @@ defmodule SdmCli.Query do
       direction: :string,
       depth: :integer,
       view: :string,
-      color: :string
+      color: :string,
+      details: :boolean
     ]
 
   @doc """
@@ -144,6 +145,7 @@ defmodule SdmCli.Query do
          exported: Keyword.get(opts, :exported, false),
          view: opts[:view],
          color: color,
+         details: Keyword.get(opts, :details, false),
          config: Keyword.get(opts, :config, "sdm.json")
        }}
     end
@@ -189,18 +191,28 @@ defmodule SdmCli.Query do
   defp command(_), do: {:error, "query needs one of: #{Enum.join(@commands, ", ")}"}
 
   @only %{
-    "show" => [:limit, :type, :direction, :depth, :technology, :exported, :color],
-    "find" => [:direction, :depth, :technology, :exported, :color],
-    "entries" => [:direction, :depth, :color],
-    "links" => [:technology, :exported, :color],
-    "chain" => [:type, :direction, :technology, :exported, :color],
+    "show" => [:limit, :type, :direction, :depth, :technology, :exported, :color, :details],
+    "find" => [:direction, :depth, :technology, :exported, :color, :details],
+    "entries" => [:direction, :depth, :color, :details],
+    "links" => [:technology, :exported, :color, :details],
+    "chain" => [:type, :direction, :technology, :exported, :color, :details],
     "impact" => [:type, :direction, :depth, :technology, :exported],
-    "path" => [:type, :direction, :technology, :exported],
-    "aspects" => [:type, :direction, :depth, :technology, :exported, :color],
-    "views" => [:limit, :type, :direction, :depth, :technology, :exported, :view, :color],
-    "similar" => [:type, :direction, :depth, :technology, :exported, :view, :color],
-    "family" => [:type, :direction, :depth, :technology, :exported, :view, :color],
-    "complete" => [:type, :direction, :depth, :technology, :exported, :color]
+    "path" => [:type, :direction, :technology, :exported, :details],
+    "aspects" => [:type, :direction, :depth, :technology, :exported, :color, :details],
+    "views" => [
+      :limit,
+      :type,
+      :direction,
+      :depth,
+      :technology,
+      :exported,
+      :view,
+      :color,
+      :details
+    ],
+    "similar" => [:type, :direction, :depth, :technology, :exported, :view, :color, :details],
+    "family" => [:type, :direction, :depth, :technology, :exported, :view, :color, :details],
+    "complete" => [:type, :direction, :depth, :technology, :exported, :color, :details]
   }
 
   defp allowed(command, opts) do
@@ -428,7 +440,16 @@ defmodule SdmCli.Query do
     whole = found.whole
 
     with {:ok, result} <- Query.impact(whole.elements, whole.links, q.arg, []) do
-      {:ok, [Map.merge(result, %{label: labeler(found), limit: q.limit, color: color?(q)})], 1}
+      result =
+        Map.merge(result, %{
+          label: labeler(found),
+          limit: q.limit,
+          color: color?(q),
+          details: q.details,
+          lookup: lookup(found)
+        })
+
+      {:ok, [result], 1}
     end
   end
 
@@ -525,18 +546,21 @@ defmodule SdmCli.Query do
 
   # Names a method by the element that shows it in the view (a bean) or
   # its class, and its name without parameters: `OrderService.place`.
+  # The element of an id in the whole map, or nil.
+  defp lookup(found) do
+    case found.whole.elements do
+      %Index{} = index ->
+        &Index.element(index, &1)
+
+      list ->
+        by_id = Map.new(list, &{&1.id, &1})
+        &Map.get(by_id, &1)
+    end
+  end
+
   defp labeler(found) do
     whole = found.whole
-
-    element =
-      case whole.elements do
-        %Index{} = index ->
-          &Index.element(index, &1)
-
-        list ->
-          by_id = Map.new(list, &{&1.id, &1})
-          &Map.get(by_id, &1)
-      end
+    element = lookup(found)
 
     fn method ->
       owner = whole.owner.(method.id)

@@ -185,21 +185,29 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   after_throwing, only on failure)`); a call within one class passes no
   proxy.
 - `impact ELEMENT`: what a method or a contract sets off and what sets it
-  off, as two flat lists over the whole map, without the decisions and
-  without a depth. `upstream triggers` are the entries of the map (those
-  `entries` lists) from which the element can be reached, each with the
-  method that receives it (`via CheckoutListener.onCheckout`); an entry
-  that is the element itself says whether code of the map uses it.
-  `downstream effects` are the contracts that the element and the code it
-  calls (also by dispatch) read, write, request and send to, and on the
+  off, as Markdown over the whole map, without the decisions and without
+  a depth. Each section shows only if it has items. `element` names it
+  with its stereotype (`«bean» OrderService`, `«sql» inventory`: the
+  technology of a contract, the kind of a part of the user interface, or
+  the type) and its source. `triggered by` lists the entries of the map
+  (those `entries` lists) from which the element can be reached, other
+  than the element itself; a message channel that no code of the map
+  sends to says `(no publisher in the map)`. `effects` lists the
+  contracts that the element and the code it calls (also by dispatch)
+  read, write, request and send to (`read «sql» customers`), and on the
   other side of a request, message or watched data that code of the map
-  receives, what that code does: each once, in the order of the code,
-  with the methods that make it (`via Orders.save`), the contract it lies
-  behind (`after kafka orders.placed`) and `(possible)` if only a call by
-  dispatch or a `matches` link leads to it. Each method and contract is
+  receives, what that code does, indented under the effect it lies
+  behind: each once, in the order of the code, with `(possible)` if only
+  a call by dispatch or a `matches` link leads to it, and `(no listener
+  in the map)` or `(no provider in the map)` if no code of the map
+  receives the message or the request. Each method and contract is
   visited once, so the lists are complete; a search stops only after
-  100,000 visits, and the last line then says so. `--limit` cuts each
-  list. For the decisions between a trigger and an effect, ask `path`. It
+  100,000 visits, and a last item then says so. `--limit` cuts each
+  section. `--details` adds the key, the id (its first 8 digits) and the
+  artifact, package and class the element is in, and under each item the
+  methods it comes through (`via "Orders.save"`) and its id and key
+  (`id "0b84ee98", key "sql org.sdm:order-app orders"`): in double
+  quotes, so that either can be copied into another query. For the decisions between a trigger and an effect, ask `path`. It
   reads the whole map in every view; the view only names the methods. A
   class or a bean stands for its methods and a data type (such as a gRPC
   message) for the operations that carry it. A package or an artifact is
@@ -207,10 +215,11 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   method (such as an audit aspect that writes a table) are the method's
   effects too, and such code is set off by the entries of the places it
   intercepts. For a class, a data type or a table, a last section
-  `information` lists where its data meets a human: the interactions
-  that carry it (`carried by interaction POST /owners/{}/edit`) and the
-  screens and fields that present it, with the fields they name
-  (`shows: lastName`). It follows `maps` from a table to its classes and
+  `shown to users` lists where its data meets a human: the interactions
+  that carry it (`carried by «web» POST /owners/{}/edit, input
+  firstName`) and the screens and fields that present it, with their
+  screen and the fields they name (`shown by «field» Last Name (screen
+  Find owners), edits lastName`). It follows `maps` from a table to its classes and
   `copies` and `derives` to the classes whose values reach them, such as
   a form object.
 - `path FROM TO`: what lies between two elements (as for `impact`),
@@ -224,9 +233,9 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   included. If there is no path, standard output is empty and standard
   error says so (`[no_path]`), and whether there is one the other way.
 
-  The text of `impact` and `path` has ANSI colors (writes red, reads
-  blue, requests and messages magenta, decisions yellow, the target
-  green, notes dim) with `--color always`, and with `--color auto` (the
+  The text of `impact` and `path` has ANSI colors (section headings bold
+  cyan, writes red, reads blue, requests and messages magenta, decisions
+  yellow, the target green, notes dim) with `--color always`, and with `--color auto` (the
   default) when standard output is a terminal, `NO_COLOR` is unset and
   `TERM` is not `dumb`. `--color never` and output to a pipe or a file
   give the same bytes as before. With the map server, the client decides.

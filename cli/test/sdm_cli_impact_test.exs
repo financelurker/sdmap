@@ -73,6 +73,7 @@ defmodule SdmCliImpactTest do
     ["impact", "shipments", "--format", "json"],
     ["impact", @service, "--limit", "2"],
     ["impact", "POST /orders", "--color", "always"],
+    ["impact", @service, "--details"],
     ["path", "POST /orders", "kafka orders.placed", "--color", "always"],
     ["path", "POST /orders", "kafka orders.placed", "--depth", "2"],
     ["path", "POST /orders", "kafka orders.placed"],
@@ -102,6 +103,25 @@ defmodule SdmCliImpactTest do
 
     assert actual == File.read!(@golden),
            "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "the ids and keys that --details prints name the same elements", %{config: config} do
+    {0, out, ""} = query(["impact", @service, "--details"], config)
+    pairs = Regex.scan(~r/id "([0-9a-f]{8})", key "((?:[^"\\]|\\.)*)"/, out)
+    assert length(pairs) == 10
+
+    for [_, id, key] <- pairs do
+      {0, by_id, ""} = query(["show", id, "--format", "json"], config)
+      {0, by_key, ""} = query(["show", key, "--format", "json"], config)
+      [%{"element" => element}] = JSON.decode!(by_id)["results"]
+      assert String.starts_with?(element["id"], id)
+      assert JSON.decode!(by_key)["results"] == JSON.decode!(by_id)["results"]
+    end
+  end
+
+  test "only impact takes --details", %{config: config} do
+    assert {2, "", err} = query(["path", "POST /orders", "shipments", "--details"], config)
+    assert err =~ "query path has no option --details"
   end
 
   test "both views give the same answers; only the names of methods may differ", %{config: config} do

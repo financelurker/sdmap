@@ -209,14 +209,40 @@ module descriptor exports.
 
 `impact` shows, for a method or a contract (or a class, bean or message
 type, for its methods or the operations that carry it), the entries from which it can
-be reached (`upstream triggers`) and what it sets off (`downstream
-effects`): the tables it reads and writes, the requests it makes and the
-messages it sends, also in the code it calls and on the other side of a
-request or message that the map's code receives. Both are flat lists over
-the whole map, without the decisions, so they are complete and quick.
-For a class, a data type or a table, `impact` adds where its data meets a
-human (`information`): the interactions of the user interface that carry
-it and the screens and fields that present it. `chain` from such an
+be reached (`triggered by`) and what it sets off (`effects`): the tables
+it reads and writes, the requests it makes and the messages it sends,
+also in the code it calls and on the other side of a request or message
+that the map's code receives, indented under the request or message they
+lie behind. Both cover the whole map, without the decisions, so they are
+complete and quick. For a class, a data type or a table, `impact` adds
+where its data meets a human (`shown to users`): the interactions of the
+user interface that carry it and the screens and fields that present it.
+The answer is Markdown, with technologies as stereotypes (`«sql»`), and
+shows only the sections that have items; `--details` adds to each item
+the methods it comes through, its id and its key, in double quotes, to
+copy into other queries:
+
+```text
+## element
+
+- «method» OrderService.place
+- source: app
+
+## triggered by
+
+- «kafka» cart.checked-out (no publisher in the map)
+- «http» POST /orders
+
+## effects
+
+- read «sql» customers
+- publish «kafka» orders.rejected (no listener in the map)
+- request «http» POST /payments (no provider in the map)
+- write «sql» orders
+- publish «kafka» orders.placed
+  - write «sql» shipments
+```
+ `chain` from such an
 interaction goes on to the classes it carries.
 `path FROM TO` then shows what lies between two elements, such as a
 trigger and an effect from `impact`: the effects on the way, the decisions

@@ -41,7 +41,7 @@ _SDM_CLEAN_OPTIONS="--config --help"
 _SDM_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --view --structures --similar --help"
 
 # The options of query (each subcommand takes a part of them).
-_SDM_QUERY_OPTIONS="--config --format --view --limit --type --technology --exported --direction --depth --color --help"
+_SDM_QUERY_OPTIONS="--config --format --view --limit --type --technology --exported --direction --depth --color --details --help"
 
 # The options of diagnose map.
 _SDM_MAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
