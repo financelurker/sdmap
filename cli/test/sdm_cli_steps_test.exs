@@ -43,29 +43,44 @@ defmodule SdmCliStepsTest do
     assert Steps.block(d, %{@plain | color: true}) =~ "\e[1;31merror[unreadable]\e[0m "
   end
 
-  test "in a terminal, progress is drawn below the steps and cleared before each line" do
-    err =
-      capture_io(:stderr, fn ->
-        steps = Steps.start(%{progress: true, color: false, details: false, width: 80}, "none")
-        report = Steps.progress(steps)
-        :ok = Steps.building(steps)
-        report.({:cache, :miss})
-        report.({:analyzer, "jar", :started})
-        report.({:analyzer, "jar", {:progress, 5, 10, "classes"}})
-        report.({:analyzer, "jar", {:done, []}})
-        report.({:map, :started})
-        report.({:map, {:built, 3, 2, []}})
-        report.({:outputs, 1})
-        report.({:output, "/tmp/out", :started})
-        report.({:output, "/tmp/out", :written})
-        assert Steps.built(steps, {:ok, %{diagnostics: [], outputs: ["/x/out"], kept: []}}) == 0
-        assert Steps.finish(steps, 0) == 0
-      end)
+  defp run_build(settings) do
+    capture_io(:stderr, fn ->
+      steps =
+        Steps.start(
+          Map.merge(%{progress: true, color: false, details: false, width: 80}, settings),
+          "none"
+        )
+
+      report = Steps.progress(steps)
+      :ok = Steps.building(steps)
+      report.({:cache, :miss})
+      report.({:analyzer, "jar", :started})
+      for done <- 1..10, do: report.({:analyzer, "jar", {:progress, done, 10, "classes"}})
+      report.({:analyzer, "jar", {:progress, 10, 10, "classes"}})
+      report.({:analyzer, "jar", {:done, []}})
+      report.({:map, :started})
+      report.({:map, {:built, 3, 2, []}})
+      report.({:outputs, 1})
+      report.({:output, "/tmp/out", :started})
+      report.({:output, "/tmp/out", :written})
+      assert Steps.built(steps, {:ok, %{diagnostics: [], outputs: ["/x/out"], kept: []}}) == 0
+      assert Steps.finish(steps, 0) == 0
+    end)
+  end
+
+  test "in a terminal, progress is drawn below the steps and overwritten without flicker" do
+    err = run_build(%{interval: 0})
 
     assert err =~ ~r/   Analyzing jar  0 done, \d+\.\d s/
     assert err =~ ~r/         jar █{10}░{10}  5\/10 classes/u
     assert err =~ ~r/     Writing ░{20}  0\/1 outputs  \/tmp\/out/u
-    assert err =~ ~r/\r\e\[K\e\[1A\e\[K    Analyzed 1 analyzer in /
+
+    # A line replaces the display in the same write that erases it, and the
+    # display is redrawn over itself: nothing is erased on its own. An
+    # unchanged display is not drawn again.
+    refute err =~ ~r/\r(\e\[\d+A)?\e\[J(\r|\e|$)/
+    draws = String.split(err, "\r")
+    refute Enum.any?(Enum.chunk_every(draws, 2, 1, :discard), fn [a, b] -> a == b end)
 
     # On the screen, only the lines of the steps remain.
     assert [
@@ -78,17 +93,42 @@ defmodule SdmCliStepsTest do
            ] = screen(err)
   end
 
-  # What a terminal shows: "\r\e[K" clears the line, "\e[1A\e[K" goes up
-  # a line and clears it.
+  test "progress is drawn at most once per interval" do
+    err = run_build(%{interval: 60_000})
+    assert length(Regex.scan(~r/classes/, err)) <= 1
+    assert ["    Analyzed 1 analyzer in " <> _ | _] = screen(err)
+  end
+
+  # What a terminal shows: "\r" goes to the first column, "\e[nA" n lines
+  # up, "\e[K" erases the rest of the line and "\e[J" also all lines below.
   defp screen(text) do
-    ~r/\r\e\[K|\e\[1A\e\[K|\n/
+    ~r/\r|\e\[\d+A|\e\[K|\e\[J|\n/
     |> Regex.split(text, include_captures: true)
-    |> Enum.reduce([""], fn
-      "\r\e[K", [_ | done] -> ["" | done]
-      "\e[1A\e[K", [_ | done] -> ["" | tl(done)]
-      "\n", lines -> ["" | lines]
-      part, [line | done] -> [line <> part | done]
+    |> Enum.reduce({[""], 0, 0}, fn
+      "\r", {lines, row, _col} ->
+        {lines, row, 0}
+
+      "\e[K", {lines, row, col} ->
+        {List.update_at(lines, row, &String.slice(&1, 0, col)), row, col}
+
+      "\e[J", {lines, row, col} ->
+        {lines |> Enum.take(row + 1) |> List.update_at(row, &String.slice(&1, 0, col)), row, col}
+
+      "\n", {lines, row, _col} ->
+        {if(row + 1 == length(lines), do: lines ++ [""], else: lines), row + 1, 0}
+
+      "\e[" <> up, {lines, row, col} ->
+        {lines, row - String.to_integer(String.trim_trailing(up, "A")), col}
+
+      part, {lines, row, col} ->
+        line = Enum.at(lines, row)
+
+        new =
+          String.slice(String.pad_trailing(line, col), 0, col) <>
+            part <> String.slice(line, (col + String.length(part))..-1//1)
+
+        {List.replace_at(lines, row, new), row, col + String.length(part)}
     end)
-    |> Enum.reverse()
+    |> elem(0)
   end
 end
