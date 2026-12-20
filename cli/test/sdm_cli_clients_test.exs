@@ -233,6 +233,16 @@ defmodule SdmCliClientsTest do
     assert {0, out, _} = run(["diagram", "sequence", @checkout, "--config", config])
     assert out =~ "->>p2: shop.v1.Pricing/GetQuote"
     refute out =~ ~r/Note over p1: .*(getQuote|reserve)/
+
+    # Impact names each method without the package of its service; the key
+    # of --details keeps the full name.
+    assert {0, out, _} = run(["query", "impact", @checkout, "--config", config])
+    assert out =~ "- request «grpc» Pricing/GetQuote\n"
+    assert out =~ "- request «grpc» Warehouse/Reserve\n"
+    refute out =~ "shop.v1."
+
+    assert {0, out, _} = run(["query", "impact", @checkout, "--details", "--config", config])
+    assert out =~ ~s(key "grpc shop shop.v1.Pricing/GetQuote")
   end
 
   test "a request made in a lambda names the lambda's node and shows in the web sequence", %{

@@ -274,14 +274,18 @@ defmodule SdmCli.Query.Impact do
   end
 
   # The name without the technology and the namespace that the stereotype
-  # and the key give.
+  # and the key give, and a gRPC method without the package of its
+  # service, as diagrams name it.
   defp display(element) do
     name =
       case element.attributes["contract"] do
         %{"technology" => t} = c when is_binary(t) ->
           [t, c["namespace"]]
           |> Enum.reject(&(&1 in [nil, "-"]))
-          |> Enum.reduce(element.name, &String.replace_prefix(&2, &1 <> " ", ""))
+          |> Enum.reduce(
+            SdmUml.Requests.contract_name(element),
+            &String.replace_prefix(&2, &1 <> " ", "")
+          )
 
         _ ->
           element.name
