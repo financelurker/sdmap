@@ -50,7 +50,7 @@ same method and model and the attribute
   `name` (the most common field name) and `fields`, each with `element`
   (an id) and `field`; the meanings with the most fields first
 
-`sdm query family` and the web map show it as a matrix: a column per
+`sdmap query family` and the web map show it as a matrix: a column per
 structure, a row per meaning.
 
 ## Contracts that meet: inferencer `match`

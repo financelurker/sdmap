@@ -17,7 +17,7 @@ defmodule SdmJar.Analyzer do
       and in an EAR for each module (a `.war`, `.jar` or `.rar` at its top
       level) and each JAR in `lib/`, with name and version from its
       `pom.properties`; libraries are not analyzed further (their code is
-      described by their own maps, see the `sdm_map` plugin)
+      described by their own maps, see the `sdmap` plugin)
     * a `package`, `class` and `method` for the artifact's own classes, with
       access flags, annotations, fields and, from generic signatures, the
       generic super class and interfaces, the generic types of fields

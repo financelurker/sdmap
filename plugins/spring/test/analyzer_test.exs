@@ -74,18 +74,18 @@ defmodule SdmSpring.AnalyzerTest do
 
   test "matches the golden file for the sample app" do
     actual = canonical(analyze(input()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the shop app, after the flyway and jpa analyzers" do
     actual = canonical(analyze(shop_with_tables()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@shop_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@shop_golden, actual)
 
     assert actual == File.read!(@shop_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "Querydsl reads and writes the table of the entity of its query class" do
@@ -144,18 +144,18 @@ defmodule SdmSpring.AnalyzerTest do
 
   test "matches the golden file for the Spring gRPC app, after the grpc_java analyzer" do
     actual = canonical(analyze(grpc_app()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_golden, actual)
 
     assert actual == File.read!(@grpc_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the messaging app" do
     actual = canonical(analyze(messaging_app()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@messaging_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@messaging_golden, actual)
 
     assert actual == File.read!(@messaging_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   # KafkaConfig builds a producer factory (TracingProducerInterceptor in
@@ -260,10 +260,10 @@ defmodule SdmSpring.AnalyzerTest do
 
   test "matches the golden file for the HTTP clients app" do
     actual = canonical(analyze(http_clients_app()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@http_clients_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@http_clients_golden, actual)
 
     assert actual == File.read!(@http_clients_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   # HttpClientConfig builds six clients: paymentClient (AuthInterceptor),
@@ -356,10 +356,10 @@ defmodule SdmSpring.AnalyzerTest do
 
   test "matches the golden file for the pipeline app" do
     actual = canonical(analyze(pipeline_app()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@pipelines_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@pipelines_golden, actual)
 
     assert actual == File.read!(@pipelines_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   describe "Spring gRPC" do
@@ -1941,7 +1941,7 @@ defmodule SdmSpring.AnalyzerTest do
 
     origin = fn key -> %{"map" => "Pet API", "id" => SdmSpec.Id.digest(key)} end
 
-    # The interface lives in a module; the sdm_map analyzer bundled it below
+    # The interface lives in a module; the sdmap analyzer bundled it below
     # the library, with the id of its source "petapi".
     module_package =
       Element.new("package", "petapi", "org.sdm.api",

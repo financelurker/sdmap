@@ -36,7 +36,7 @@ defmodule SdmJpa.Analyzer do
   agree; the option `naming`; Spring Boot's `snake` if the artifact, or
   every application that bundles it, was packaged by Spring Boot (a Spring
   Boot version or layout); else Hibernate's `standard`. A
-  strategy class that SDM does not know is reported
+  strategy class that SDMap does not know is reported
   (`unknown_naming_strategy`) and the next source is used. Columns are named the same way; a join column
   without a name is the field's name, `_`, and the referenced entity's id
   column. A relation's `targetEntity` names the entity it joins, else

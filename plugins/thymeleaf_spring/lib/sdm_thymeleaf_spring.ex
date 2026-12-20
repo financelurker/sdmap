@@ -4,7 +4,7 @@
 defmodule SdmThymeleafSpring do
   @moduledoc """
   Thymeleaf with Spring MVC, a plugin of the Software Documentation Map
-  (SDM).
+  (SDMap).
 
     * `SdmThymeleafSpring.Dialect` (type `thymeleaf_spring`) is a dialect
       of the `html` analyzer that applies where `thymeleaf-spring` is in

@@ -45,7 +45,7 @@ defmodule SdmMermaidTest do
 
   test "matches the golden README for the sample app" do
     {"README.md", actual} = hd(render(sample()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
     assert actual == File.read!(@golden)
   end
 
@@ -377,7 +377,7 @@ defmodule SdmMermaidTest do
 
   test "writes the user interfaces: flow, screens and interactions per group" do
     [{"README.md", readme} | files] = render(ui_app())
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@ui_golden, readme)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@ui_golden, readme)
     assert readme == File.read!(@ui_golden)
 
     flows = for {path, text} <- files, String.starts_with?(text, "stateDiagram-v2"), do: path

@@ -34,8 +34,8 @@ defmodule SdmCli.ReleaseTest do
              "| `erts` | 17.1.3 | Erlang/OTP | Apache-2.0 |",
              "| `kernel` | 11.0.5 | Erlang/OTP | Apache-2.0 |",
              "| `logger` | 1.20.5 | Elixir | Apache-2.0 |",
-             "| `sdm_cli` | 0.0.0-dev | SDM | AGPL-3.0-only |",
-             "| `sdm_spec` | 0.0.0-dev | SDM | Apache-2.0, CC-BY-4.0 |"
+             "| `sdm_cli` | 0.0.0-dev | SDMap | AGPL-3.0-only |",
+             "| `sdm_spec` | 0.0.0-dev | SDMap | Apache-2.0, CC-BY-4.0 |"
            ]
   end
 

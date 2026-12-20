@@ -3,20 +3,20 @@
 
 defmodule SdmCli.Query do
   @moduledoc """
-  `sdm query`: answers small questions about the built map (see
+  `sdmap query`: answers small questions about the built map (see
   `SdmCore.Query`) without building it.
 
-      sdm query find TERM [--type T]... [--limit N]
-      sdm query show ELEMENT
-      sdm query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
-      sdm query entries [--type T]... [--technology T]... [--exported] [--limit N]
-      sdm query chain ELEMENT [--depth N] [--limit N]
-      sdm query impact ELEMENT [--limit N] [--color auto|always|never]
-      sdm query path FROM TO [--depth N] [--limit N] [--color auto|always|never]
-      sdm query views
-      sdm query similar ELEMENT [--limit N]
-      sdm query family ELEMENT [--limit N]
-      sdm query complete WORD [--limit N]
+      sdmap query find TERM [--type T]... [--limit N]
+      sdmap query show ELEMENT
+      sdmap query links ELEMENT [--direction in|out|both] [--type LINK]... [--depth N] [--limit N]
+      sdmap query entries [--type T]... [--technology T]... [--exported] [--limit N]
+      sdmap query chain ELEMENT [--depth N] [--limit N]
+      sdmap query impact ELEMENT [--limit N] [--color auto|always|never]
+      sdmap query path FROM TO [--depth N] [--limit N] [--color auto|always|never]
+      sdmap query views
+      sdmap query similar ELEMENT [--limit N]
+      sdmap query family ELEMENT [--limit N]
+      sdmap query complete WORD [--limit N]
 
   and for all of them `[--format text|json] [--config FILE]`, and but for
   `views`, `similar` and `family` `[--view NAME]`.
@@ -50,7 +50,7 @@ defmodule SdmCli.Query do
   always`; never with `--color never`. See `SdmCli.Query.Impact` for
   their output.
 
-  `complete` is for the Bash completion (`cli/shell/sdm-completion.sh`):
+  `complete` is for the Bash completion (`cli/shell/sdmap-completion.sh`):
   the names and keys of the elements in the view that start with WORD,
   ignoring case, one per line as they are, so that the shell can insert
   them (see `SdmCore.Query.complete/3`). If there are more than `--limit`,
@@ -65,7 +65,7 @@ defmodule SdmCli.Query do
   map as `SdmCli.View` describes: projected onto the view, and of the code
   only the public and protected types and members.
 
-  The map comes only from the map cache, which `sdm build` and `sdm run`
+  The map comes only from the map cache, which `sdmap build` and `sdmap run`
   fill; without it, the query fails at once with `no_map` (exit code 2)
   instead of analyzing, which can take minutes.
 
@@ -74,7 +74,7 @@ defmodule SdmCli.Query do
   from the map comes from the analyzed code: control characters in it are
   written as `\\u{…}` escapes and long values are cut, so that it cannot
   change the terminal or the line format. `json` prints one canonical JSON
-  document, `{"format": "sdm-query/1", "map", "sources", "query",
+  document, `{"format": "sdmap-query/1", "map", "sources", "query",
   "results", "total", "truncated"}`, with elements in the form of the map
   schema.
   """
@@ -85,7 +85,7 @@ defmodule SdmCli.Query do
   alias SdmSdk.{Element, Link}
   alias SdmSpec.CanonicalJson
 
-  @format "sdm-query/1"
+  @format "sdmap-query/1"
   @commands ~w(find show links entries chain impact path aspects views similar family complete)
   @max_limit 1000
   @max_depth 5
@@ -96,11 +96,11 @@ defmodule SdmCli.Query do
   # The queries of estimates, which read the map cache.
   @estimates ["similar", "family"]
 
-  @doc "The subcommands of `sdm query`, in the order of the usage text."
+  @doc "The subcommands of `sdmap query`, in the order of the usage text."
   @spec commands() :: [String.t()]
   def commands, do: @commands
 
-  @doc "The options of `sdm query`."
+  @doc "The options of `sdmap query`."
   @spec options() :: keyword()
   def options,
     do: [
@@ -118,7 +118,7 @@ defmodule SdmCli.Query do
     ]
 
   @doc """
-  Checks the parsed arguments of `sdm query`: the subcommand, its one
+  Checks the parsed arguments of `sdmap query`: the subcommand, its one
   argument (if it takes one) and the options it allows. Returns the query.
   """
   @spec check(keyword(), [String.t()]) :: {:ok, map()} | {:error, String.t()}
@@ -146,7 +146,7 @@ defmodule SdmCli.Query do
          view: opts[:view],
          color: color,
          details: Keyword.get(opts, :details, false),
-         config: Keyword.get(opts, :config, "sdm.json")
+         config: Keyword.get(opts, :config, "sdmap.json")
        }}
     end
   end
@@ -292,7 +292,7 @@ defmodule SdmCli.Query do
 
   @doc """
   The map from the query index in the cache (see `SdmCore.QueryStore`),
-  which `sdm build` writes: each question reads only the rows it needs.
+  which `sdmap build` writes: each question reads only the rows it needs.
   """
   @spec stored(SdmCore.QueryStore.t()) :: source()
   def stored(store) do
@@ -419,7 +419,7 @@ defmodule SdmCli.Query do
   def stale_warning(true),
     do:
       "warning: the map server answered from the map it loaded; the configuration or " <>
-        "the snapshot changed since, and the new map is not loaded yet (run sdm build " <>
+        "the snapshot changed since, and the new map is not loaded yet (run sdmap build " <>
         "if it is not built) [stale_map]\n"
 
   # In a view with abstractions, the chain goes from contract to contract
@@ -532,7 +532,7 @@ defmodule SdmCli.Query do
   defp no_path_note(result, from, to) do
     reverse =
       if result.reverse,
-        do: "; there is one the other way (sdm query path #{quote_arg(to)} #{quote_arg(from)})",
+        do: "; there is one the other way (sdmap query path #{quote_arg(to)} #{quote_arg(from)})",
         else: ""
 
     "note: no path from #{text(from)} to #{text(to)} within --depth #{result.depth}#{reverse} [no_path]\n"

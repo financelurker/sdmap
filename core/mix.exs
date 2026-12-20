@@ -43,10 +43,10 @@ defmodule SdmCore.MixProject do
   end
 
   # Sibling projects in this repository are path dependencies during
-  # development. Set SDM_HEX=1 to resolve them from Hex instead, which is
+  # development. Set SDMAP_HEX=1 to resolve them from Hex instead, which is
   # required when publishing, because Hex packages cannot depend on paths.
   defp sdm_dep(dir, requirement) do
-    if System.get_env("SDM_HEX") == "1", do: requirement, else: [path: "../#{dir}"]
+    if System.get_env("SDMAP_HEX") == "1", do: requirement, else: [path: "../#{dir}"]
   end
 
   defp package do

@@ -54,7 +54,7 @@ defmodule SdmCliHelpTest do
     for command <- SdmCli.commands() do
       text = Help.render(command, plain(160))
       [usage | _] = String.split(text, "\n\n")
-      assert length(String.split(usage, "\n")) == length(String.split(usage, "sdm ")) - 1
+      assert length(String.split(usage, "\n")) == length(String.split(usage, "sdmap ")) - 1
 
       for line <- String.split(text, "\n"), line =~ ~r/^  -/ do
         assert line =~ ~r/^  \S.*\S   +\S/, "#{command}: #{line}"
@@ -93,20 +93,20 @@ defmodule SdmCliHelpTest do
 
   test "help, --help and -h print the help, and the command does not run" do
     assert {0, overview, ""} = run(["help"])
-    assert overview =~ "Usage: sdm <command> [options]"
+    assert overview =~ "Usage: sdmap <command> [options]"
     assert {0, ^overview, ""} = run([])
     assert {0, ^overview, ""} = run(["--help"])
     assert {0, ^overview, ""} = run(["-h"])
     refute overview =~ "\e["
 
     assert {0, query, ""} = run(["help", "query"])
-    assert query =~ "Usage: sdm query find TERM [options]"
+    assert query =~ "Usage: sdmap query find TERM [options]"
     assert {0, ^query, ""} = run(["query", "--help"])
     assert {0, ^query, ""} = run(["query", "links", "x", "-h"])
 
     # Without --help this would fail on the missing configuration.
     assert {0, build, ""} = run(["build", "--config", "missing.json", "--help"])
-    assert build =~ "Usage: sdm build [options]"
+    assert build =~ "Usage: sdmap build [options]"
     refute File.exists?("missing.json")
   end
 
@@ -115,23 +115,23 @@ defmodule SdmCliHelpTest do
 
     assert err ==
              "error: query links needs exactly one ELEMENT\n\n" <>
-               "Usage: sdm query find TERM [options]\n" <>
-               "       sdm query show ELEMENT [options]\n" <>
-               "       sdm query links ELEMENT [options]\n" <>
-               "       sdm query entries [options]\n" <>
-               "       sdm query chain ELEMENT [options]\n" <>
-               "       sdm query impact ELEMENT [options]\n" <>
-               "       sdm query path FROM TO [options]\n" <>
-               "       sdm query aspects ELEMENT [options]\n" <>
-               "       sdm query views [options]\n" <>
-               "       sdm query similar ELEMENT [options]\n" <>
-               "       sdm query family ELEMENT [options]\n" <>
-               "       sdm query complete WORD [options]\n" <>
-               "Run sdm help query for its options.\n"
+               "Usage: sdmap query find TERM [options]\n" <>
+               "       sdmap query show ELEMENT [options]\n" <>
+               "       sdmap query links ELEMENT [options]\n" <>
+               "       sdmap query entries [options]\n" <>
+               "       sdmap query chain ELEMENT [options]\n" <>
+               "       sdmap query impact ELEMENT [options]\n" <>
+               "       sdmap query path FROM TO [options]\n" <>
+               "       sdmap query aspects ELEMENT [options]\n" <>
+               "       sdmap query views [options]\n" <>
+               "       sdmap query similar ELEMENT [options]\n" <>
+               "       sdmap query family ELEMENT [options]\n" <>
+               "       sdmap query complete WORD [options]\n" <>
+               "Run sdmap help query for its options.\n"
 
     assert {2, "", err} = run(["frobnicate"])
     assert err =~ "error: unknown command or extra arguments: frobnicate\n"
-    assert err =~ "Run sdm help for the commands.\n"
+    assert err =~ "Run sdmap help for the commands.\n"
     refute err =~ "Usage:"
 
     assert {2, "", err} = run(["help", "nope"])
@@ -141,7 +141,7 @@ defmodule SdmCliHelpTest do
 
   test "the commands in the README are the overview at 80 columns" do
     readme = File.read!(@readme)
-    [_, block] = Regex.run(~r/```text\n(sdm builds a map.*?)```/s, readme)
+    [_, block] = Regex.run(~r/```text\n(sdmap builds a map.*?)```/s, readme)
     assert block == Help.render(:overview, plain(80))
   end
 

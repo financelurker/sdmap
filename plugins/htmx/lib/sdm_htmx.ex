@@ -3,7 +3,7 @@
 
 defmodule SdmHtmx do
   @moduledoc """
-  htmx plugin of the Software Documentation Map (SDM).
+  htmx plugin of the Software Documentation Map (SDMap).
 
     * `SdmHtmx.Dialect` (type `htmx`) is a dialect of the `html`
       analyzer: it reads the requests that `hx-get`, `hx-post` and the

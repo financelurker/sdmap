@@ -107,7 +107,7 @@ defmodule SdmCli.Steps do
   def init({settings, config_path}) do
     if settings.progress do
       # The cursor would blink over the bars; finish/2 shows it again, and
-      # bin/sdm does so too if the command ends otherwise.
+      # bin/sdmap does so too if the command ends otherwise.
       IO.write(:stderr, "\e[?25l")
       Process.send_after(self(), :tick, @interval)
     end

@@ -12,7 +12,7 @@ defmodule SdmTools.DepGraphTest do
     defmodule X.MixProject do
       defp deps, do: [#{deps}]
       defp sdm_dep(dir, requirement) do
-        if System.get_env("SDM_HEX") == "1", do: requirement, else: [path: "../#{"#"}{dir}"]
+        if System.get_env("SDMAP_HEX") == "1", do: requirement, else: [path: "../#{"#"}{dir}"]
       end
     end
     """

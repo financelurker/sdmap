@@ -18,7 +18,7 @@ defmodule SdmCore.MapServer do
 
   Before each question, the server compares the content of the
   configuration file and the snapshot manifest with what it saw last. If they changed, it computes the cache key again (the code
-  part of the key is computed once, since the code of a running SDM does
+  part of the key is computed once, since the code of a running SDMap does
   not change). If the key differs from the loaded one, the map is
   **stale**: the server keeps answering from the loaded map, marks the
   answer stale, and loads the new map in the background as soon as the
@@ -106,7 +106,7 @@ defmodule SdmCore.MapServer do
   end
 
   @doc """
-  What the server is doing, for `sdm map-server status`: `state`
+  What the server is doing, for `sdmap map-server status`: `state`
   (`:loading`, `:ready` or `:failed`), `stale`, `reloading`, the loaded
   map's `key`, `name`, `elements`, `links` and where it came `from`
   (`:query_index` or `:map_cache`), `memory` (bytes of the whole

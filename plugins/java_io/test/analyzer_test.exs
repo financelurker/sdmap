@@ -50,10 +50,10 @@ defmodule SdmJavaIo.AnalyzerTest do
 
   test "matches the golden file for the file app", %{c: c} do
     actual = canonical(c)
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "a fixed file name is the contract, a varying one its folder with patterns", %{

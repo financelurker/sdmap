@@ -3,10 +3,10 @@
 
 defmodule SdmCli.Release do
   @moduledoc """
-  The license files of the `sdm` release, which `mix release` puts into its
+  The license files of the `sdmap` release, which `mix release` puts into its
   `LICENSES/` folder (see the `releases` section of `cli/mix.exs`).
 
-  The release bundles the SDM projects, Elixir and Erlang/OTP, including the
+  The release bundles the SDMap projects, Elixir and Erlang/OTP, including the
   Erlang runtime system (ERTS). `license_files/0` names the license texts
   they need; `dependencies/1` lists every application in the release with
   its version and license, sorted by name.
@@ -57,7 +57,7 @@ defmodule SdmCli.Release do
     Every application in this release, with its version and license. The
     license texts are in this folder.
 
-    - SDM projects: AGPL-3.0-only, except the plugin SDK (`sdm_sdk`) and
+    - SDMap projects: AGPL-3.0-only, except the plugin SDK (`sdm_sdk`) and
       the specification (`sdm_spec`, Apache-2.0 for schemas and code,
       CC-BY-4.0 for text).
     - Elixir: Apache-2.0, https://github.com/elixir-lang/elixir
@@ -80,7 +80,7 @@ defmodule SdmCli.Release do
 
   defp origin(app, licenses) do
     if String.starts_with?(Atom.to_string(app), "sdm_"),
-      do: {"SDM", licenses},
+      do: {"SDMap", licenses},
       else: {"Hex package", licenses}
   end
 

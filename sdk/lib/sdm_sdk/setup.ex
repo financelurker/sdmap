@@ -75,7 +75,7 @@ defmodule SdmSdk.Setup do
         name: "Setup",
         parent: artifact.id,
         layers: ["setup"],
-        attributes: %{"framework" => "sdm"}
+        attributes: %{"framework" => "sdmap"}
       )
 
     frame =
@@ -83,7 +83,7 @@ defmodule SdmSdk.Setup do
         name: name,
         parent: root.id,
         layers: ["setup"],
-        attributes: %{"framework" => "sdm", "setup" => %{"technology" => technology}}
+        attributes: %{"framework" => "sdmap", "setup" => %{"technology" => technology}}
       )
 
     represented = MapSet.new(for l <- existing, l.type == "represents", do: l.to)

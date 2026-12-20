@@ -3,7 +3,7 @@
 
 defmodule SdmFlyway do
   @moduledoc """
-  Flyway plugin of the Software Documentation Map (SDM).
+  Flyway plugin of the Software Documentation Map (SDMap).
 
     * `SdmFlyway.Analyzer` (type `flyway`) builds on the `jar` analyzer and
       adds the database tables and stored routines that an application's

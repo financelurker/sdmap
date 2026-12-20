@@ -27,7 +27,7 @@ defmodule SdmUpdateTest do
     git!(["init", "-q", "-b", "main", upstream], dir)
     File.mkdir_p!(Path.join(upstream, "cli/shell"))
 
-    for file <- ["sdm.sh", "sdm-completion.sh"] do
+    for file <- ["sdmap.sh", "sdmap-completion.sh"] do
       File.cp!(Path.join(@shell_dir, file), Path.join([upstream, "cli/shell", file]))
     end
 
@@ -59,21 +59,21 @@ defmodule SdmUpdateTest do
     String.trim(sha)
   end
 
-  # Runs `script` in a fresh Bash that sourced sdm.sh of the checkout and
+  # Runs `script` in a fresh Bash that sourced sdmap.sh of the checkout and
   # returns {stdout, stderr, exit code}.
   defp bash(ctx, script, env \\ []) do
     out = Path.join(ctx.tmp_dir, "stdout")
     err = Path.join(ctx.tmp_dir, "stderr")
 
     wrapper = """
-    source '#{ctx.checkout}/cli/shell/sdm.sh'
+    source '#{ctx.checkout}/cli/shell/sdmap.sh'
     {
     #{script}
     } >'#{out}' 2>'#{err}'
     """
 
     env =
-      [{"PATH", ctx.bin <> ":" <> System.get_env("PATH")}, {"SDM_ENGINE", "podman"}] ++
+      [{"PATH", ctx.bin <> ":" <> System.get_env("PATH")}, {"SDMAP_ENGINE", "podman"}] ++
         @git_env ++ env
 
     {_, status} = System.cmd("bash", ["--norc", "--noprofile", "-c", wrapper], env: env)
@@ -86,12 +86,12 @@ defmodule SdmUpdateTest do
     git!(["add", "."], ctx.upstream)
     git!(["commit", "-q", "-m", "Second"], ctx.upstream)
 
-    {out, err, 0} = bash(ctx, "sdm update")
+    {out, err, 0} = bash(ctx, "sdmap update")
 
     assert out == """
-           sdm update: pulling #{ctx.checkout} ...
-           sdm update: building image sdm with podman ...
-           sdm update: done (#{before}..#{head(ctx.upstream)})
+           sdmap update: pulling #{ctx.checkout} ...
+           sdmap update: building image sdmap with podman ...
+           sdmap update: done (#{before}..#{head(ctx.upstream)})
            """
 
     assert err == ""
@@ -99,41 +99,45 @@ defmodule SdmUpdateTest do
   end
 
   test "says when the repository is already up to date", ctx do
-    {out, "", 0} = bash(ctx, "sdm update", [{"SDM_IMAGE", "sdm:debian"}])
-    assert out =~ "sdm update: building image sdm:debian with podman ...\n"
-    assert out =~ "sdm update: done (already up to date at #{head(ctx.checkout)})\n"
+    {out, "", 0} = bash(ctx, "sdmap update", [{"SDMAP_IMAGE", "sdmap:debian"}])
+    assert out =~ "sdmap update: building image sdmap:debian with podman ...\n"
+    assert out =~ "sdmap update: done (already up to date at #{head(ctx.checkout)})\n"
   end
 
   test "--verbose shows the output of git and the build", ctx do
     for flag <- ["-v", "--verbose"] do
-      {out, err, 0} = bash(ctx, "sdm update #{flag}")
+      {out, err, 0} = bash(ctx, "sdmap update #{flag}")
       assert out =~ "Already up to date.\n"
-      assert out =~ "podman output: build -t sdm #{ctx.checkout}\n"
+      assert out =~ "podman output: build -t sdmap #{ctx.checkout}\n"
       refute out =~ "podman output: run"
       assert err == "podman error output\n"
     end
   end
 
   test "passes arguments after its own options to the build", ctx do
-    {out, _, 0} = bash(ctx, "sdm update -v --build-arg BASE=debian -v /a:/b")
-    assert out =~ "podman output: build -t sdm --build-arg BASE=debian -v /a:/b #{ctx.checkout}\n"
+    {out, _, 0} = bash(ctx, "sdmap update -v --build-arg BASE=debian -v /a:/b")
 
-    {out, _, 0} = bash(ctx, "sdm update --verbose -- -v /a:/b")
-    assert out =~ "podman output: build -t sdm -v /a:/b #{ctx.checkout}\n"
+    assert out =~
+             "podman output: build -t sdmap --build-arg BASE=debian -v /a:/b #{ctx.checkout}\n"
+
+    {out, _, 0} = bash(ctx, "sdmap update --verbose -- -v /a:/b")
+    assert out =~ "podman output: build -t sdmap -v /a:/b #{ctx.checkout}\n"
   end
 
   test "shows the output of a failing step, returns its exit code and does not reload", ctx do
-    # sdm.sh registers the completion of sdm when it is loaded again.
-    script = "complete -r sdm; sdm update; s=$?; complete -p sdm >/dev/null 2>&1 && s=99; exit $s"
+    # sdmap.sh registers the completion of sdmap when it is loaded again.
+    script =
+      "complete -r sdmap; sdmap update; s=$?; complete -p sdmap >/dev/null 2>&1 && s=99; exit $s"
+
     {out, err, 3} = bash(ctx, script, [{"FAKE_PODMAN_EXIT", "3"}])
 
     refute out =~ "done"
     refute out =~ "podman output"
 
     assert err == """
-           podman output: build -t sdm #{ctx.checkout}
+           podman output: build -t sdmap #{ctx.checkout}
            podman error output
-           sdm update: building image sdm with podman failed (exit code 3)
+           sdmap update: building image sdmap with podman failed (exit code 3)
            """
   end
 
@@ -143,7 +147,7 @@ defmodule SdmUpdateTest do
       read -ra COMP_WORDS <<<'#{line}'
       [[ '#{line}' == *' ' ]] && COMP_WORDS+=('')
       COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
-      _sdm_complete
+      _sdmap_complete
       printf '%s\\n' "${COMPREPLY[@]}"
       """
 
@@ -151,9 +155,9 @@ defmodule SdmUpdateTest do
       String.split(out, "\n", trim: true)
     end
 
-    assert complete.("sdm u") == ["update"]
-    assert complete.("sdm update -") == ["--verbose"]
-    assert complete.("sdm update -v --v") == ["--verbose"]
-    assert complete.("sdm update --build-arg -") == []
+    assert complete.("sdmap u") == ["update"]
+    assert complete.("sdmap update -") == ["--verbose"]
+    assert complete.("sdmap update -v --v") == ["--verbose"]
+    assert complete.("sdmap update --build-arg -") == []
   end
 end

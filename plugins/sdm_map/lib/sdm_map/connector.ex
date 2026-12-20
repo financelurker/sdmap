@@ -3,14 +3,14 @@
 
 defmodule SdmMap.Connector do
   @moduledoc """
-  Connector `sdm_map`: delivers the map of another project.
+  Connector `sdmap`: delivers the map of another project.
 
   ## Options
 
     * `path` (required): the map document, relative to the configuration
       file. A directory stands for the file `map.json` in it, so the output
       directory of the other project's `json` output can be named directly.
-      The path may lead out of this project (`../other/sdm/json`), but must
+      The path may lead out of this project (`../other/sdmap/json`), but must
       not be absolute, because it is recorded in the map.
     * `include`: `reference` (the default) or `bundle`; see the
       specification's "References between maps".
@@ -33,7 +33,7 @@ defmodule SdmMap.Connector do
   @includes ["reference", "bundle"]
 
   @impl true
-  def type, do: "sdm_map"
+  def type, do: "sdmap"
 
   @impl true
   def sdk_version, do: "0.1.0"
@@ -71,7 +71,7 @@ defmodule SdmMap.Connector do
     for key <- Enum.sort(Map.keys(options)), key not in ["path", "include"] do
       if key == "url",
         do: {"/url", "is not supported yet; name the map with path"},
-        else: {"/" <> key, "is not an option of the sdm_map connector"}
+        else: {"/" <> key, "is not an option of the sdmap connector"}
     end
   end
 

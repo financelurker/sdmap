@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Java archive library (`sdm_java_archive`)
 
-Defensive readers for Java archives, shared by the SDM plugins that analyze
+Defensive readers for Java archives, shared by the SDMap plugins that analyze
 Java artifacts: the JAR plugin (`plugins/jar`) and framework plugins built on
 it, such as Spring. It is a library, not a plugin: it has no connector,
 analyzer or output of its own.

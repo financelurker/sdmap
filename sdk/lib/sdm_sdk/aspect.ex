@@ -104,7 +104,7 @@ defmodule SdmSdk.Aspect do
         name: "Aspects",
         parent: artifact.id,
         layers: ["aspects"],
-        attributes: %{"framework" => "sdm"}
+        attributes: %{"framework" => "sdmap"}
       )
 
     components =

@@ -3,7 +3,7 @@
 
 defmodule SdmGrpcJava do
   @moduledoc """
-  grpc-java plugin of the Software Documentation Map (SDM).
+  grpc-java plugin of the Software Documentation Map (SDMap).
 
     * `SdmGrpcJava.Analyzer` (type `grpc_java`) builds on the `jar`
       analyzer. It reads the classes that protoc's grpc-java plugin

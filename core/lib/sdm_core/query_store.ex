@@ -8,7 +8,7 @@ defmodule SdmCore.QueryStore do
   instead of loading and projecting the whole map, which takes most of a
   minute on large maps.
 
-  `sdm build` and `sdm run` write it into the cache directory once per
+  `sdmap build` and `sdmap run` write it into the cache directory once per
   map and views, next to the map cache:
 
       cache/

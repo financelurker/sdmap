@@ -7,15 +7,15 @@ defmodule SdmCore.Build do
 
   The build reads only the snapshot and the configuration. It never uses the
   network, the clock or the environment, so the same snapshot, configuration
-  and SDM version give byte-identical outputs.
+  and SDMap version give byte-identical outputs.
 
   1. Every configured source must have an entry of the same type in the
      snapshot.
   2. Analyzers run one at a time. Each gets the dialects
-     (`SdmSdk.Dialect`) SDM knows, except those with `"enabled": false`,
+     (`SdmSdk.Dialect`) SDMap knows, except those with `"enabled": false`,
      sorted by type, with their options from the configuration; an
      analyzer of a base language, such as `html`, runs those of its
-     language where they apply. Every analyzer SDM knows is a candidate,
+     language where they apply. Every analyzer SDMap knows is a candidate,
      except those with `"enabled": false`. In each round the first
      candidate by type runs whose required analyzers have run and that
      is listed in the configuration or applies to what was found so far
@@ -296,7 +296,7 @@ defmodule SdmCore.Build do
            [
              Diagnostic.error(
                :no_map,
-               "the map of this snapshot is not built yet; run sdm build (or sdm run) first",
+               "the map of this snapshot is not built yet; run sdmap build (or sdmap run) first",
                %{"dir" => config.cache_dir || ""}
              )
            ]}
@@ -451,7 +451,7 @@ defmodule SdmCore.Build do
     listed = Map.new(enabled, &{&1.type, &1})
     excluded = MapSet.new(disabled, & &1.type)
 
-    # Every analyzer SDM knows, except the excluded ones, sorted by type. An
+    # Every analyzer SDMap knows, except the excluded ones, sorted by type. An
     # analyzer that is not listed runs with no options and no pointer.
     candidates =
       for type <- plugins.analyzers |> Map.keys() |> Enum.sort(),
@@ -565,7 +565,7 @@ defmodule SdmCore.Build do
     }
   end
 
-  # Every dialect SDM knows, except the excluded ones, sorted by type, with
+  # Every dialect SDMap knows, except the excluded ones, sorted by type, with
   # the options of its configuration entry, if any.
   defp dialects(config, plugins) do
     {enabled, disabled} = Enum.split_with(config.dialects, & &1.enabled)

@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC-BY-4.0
 # References between maps
 
 A map can refer to the map of an artifact it contains. The typical case is a
-product built from several modules, each its own SDM project: the product's
+product built from several modules, each its own SDMap project: the product's
 JAR bundles the module JARs (as `library` elements), and each module has its
 own map. Other cases follow the same rules: an open source library with a
 published map, or a vendor that gives its customers the map of its product.

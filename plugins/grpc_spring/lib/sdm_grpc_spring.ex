@@ -3,7 +3,7 @@
 
 defmodule SdmGrpcSpring do
   @moduledoc """
-  grpc-spring plugin of the Software Documentation Map (SDM).
+  grpc-spring plugin of the Software Documentation Map (SDMap).
 
     * `SdmGrpcSpring.Analyzer` (type `grpc_spring`) builds on the `jar`
       and `grpc_java` analyzers. It links the gRPC services that

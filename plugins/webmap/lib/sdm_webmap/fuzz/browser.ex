@@ -58,13 +58,13 @@ defmodule SdmWebmap.Fuzz.Browser do
 
   @doc """
   Finds the browser to start: `explicit` (the `--browser` option) if given,
-  else the `SDM_BROWSER` environment variable, else the first of
+  else the `SDMAP_BROWSER` environment variable, else the first of
   #{Enum.map_join(@names, ", ", &"`#{&1}`")} on the `PATH`, else the usual
   places on macOS.
   """
   @spec find(String.t() | nil) :: {:ok, Path.t()} | {:error, :no_browser}
   def find(explicit \\ nil) do
-    case explicit || System.get_env("SDM_BROWSER") do
+    case explicit || System.get_env("SDMAP_BROWSER") do
       path when is_binary(path) and path != "" ->
         if executable?(path), do: {:ok, path}, else: {:error, :no_browser}
 
@@ -139,7 +139,7 @@ defmodule SdmWebmap.Fuzz.Browser do
     profile =
       Path.join(
         System.tmp_dir!(),
-        "sdm-diagnose-#{System.pid()}-#{System.unique_integer([:positive])}"
+        "sdmap-diagnose-#{System.pid()}-#{System.unique_integer([:positive])}"
       )
 
     File.mkdir_p!(profile)

@@ -9,7 +9,7 @@ defmodule SdmJpa.HbmMapping do
 
   The files are all entries of the classpath whose name ends with
   `.hbm.xml`, in the order of their names: which ones Hibernate loads is
-  mostly set in code (`setMappingResources`), which SDM does not run. They
+  mostly set in code (`setMappingResources`), which SDMap does not run. They
   are untrusted and read with `SdmXml` (no entities, no external DTDs,
   limits); a file larger than 4 MiB or one that cannot be read gives the
   warning `mapping_file_unreadable` and is left out.

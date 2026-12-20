@@ -7,7 +7,7 @@ defmodule SdmWebmap.Fuzz do
   and measures how smooth it stays: the gaps between animation frames, how
   many frames were slower than 20 ms (one frame missed at 60 Hz), 34, 50
   and 100 ms, how often the view was redrawn, and the slowest frames
-  with what was drawn at the time. The CLI runs it as `sdm diagnose map`.
+  with what was drawn at the time. The CLI runs it as `sdmap diagnose map`.
 
   A path is a number of steps, each one of: zoom in or out with the mouse
   wheel, pinch (wheel with Ctrl), pan (drag), jump to a search entry, or
@@ -181,7 +181,7 @@ defmodule SdmWebmap.Fuzz do
     window.__frames = [];
     var last = performance.now();
     (function frame(t) {
-      var s = SDM_UML.stats();
+      var s = SDMAP_UML.stats();
       window.__frames.push([t - last, window.__action || null, s.camera.k, s.boxes, s.edges, s.diagrams, s.loading]);
       last = t;
       requestAnimationFrame(frame);
@@ -214,12 +214,12 @@ defmodule SdmWebmap.Fuzz do
       value!(Browser.page_call(browser, "Page.navigate", %{"url" => file_url(index)}))
 
     browser =
-      ok!(Browser.wait_for(browser, "window.SDM_UML && SDM_UML.stats().frame > 0", 120_000))
+      ok!(Browser.wait_for(browser, "window.SDMAP_UML && SDMAP_UML.stats().frame > 0", 120_000))
 
-    browser = ok!(Browser.wait_for(browser, "SDM_UML.stats().loading === 0", 120_000))
-    {_, browser} = value!(Browser.eval(browser, "SDM_UML.loadSearch(), true"))
-    browser = ok!(Browser.wait_for(browser, "SDM_UML.searchIndex() !== null", 120_000))
-    {entries, browser} = value!(Browser.eval(browser, "SDM_UML.searchIndex().entries.length"))
+    browser = ok!(Browser.wait_for(browser, "SDMAP_UML.stats().loading === 0", 120_000))
+    {_, browser} = value!(Browser.eval(browser, "SDMAP_UML.loadSearch(), true"))
+    browser = ok!(Browser.wait_for(browser, "SDMAP_UML.searchIndex() !== null", 120_000))
+    {entries, browser} = value!(Browser.eval(browser, "SDMAP_UML.searchIndex().entries.length"))
 
     {[sx, sy, sw, sh], browser} =
       value!(
@@ -229,8 +229,8 @@ defmodule SdmWebmap.Fuzz do
         )
       )
 
-    {fit, browser} = value!(Browser.eval(browser, "SDM_UML.stats().camera.k"))
-    {first, browser} = value!(Browser.eval(browser, "SDM_UML.stats().frame"))
+    {fit, browser} = value!(Browser.eval(browser, "SDMAP_UML.stats().camera.k"))
+    {first, browser} = value!(Browser.eval(browser, "SDMAP_UML.stats().frame"))
     {_, browser} = value!(Browser.eval(browser, @recorder))
 
     ctx = %{stage: {sx, sy, sw, sh}, fit: fit, entries: entries}
@@ -243,7 +243,7 @@ defmodule SdmWebmap.Fuzz do
 
     {raw, browser} = value!(Browser.eval(browser, "window.__frames"))
     {errors, browser} = value!(Browser.eval(browser, "window.__sdmErrors"))
-    {last, browser} = value!(Browser.eval(browser, "SDM_UML.stats().frame"))
+    {last, browser} = value!(Browser.eval(browser, "SDMAP_UML.stats().frame"))
     frames = Enum.map(raw, &frame(&1, fit))
 
     {summary(seed, frames, errors, last - first), browser, %{entries: entries}}
@@ -282,7 +282,7 @@ defmodule SdmWebmap.Fuzz do
   # first version of this fuzzer (a Playwright script), so seeds keep
   # their paths.
   defp step(browser, rnd, ctx) do
-    {zoom, browser} = value!(Browser.eval(browser, "SDM_UML.stats().camera.k"))
+    {zoom, browser} = value!(Browser.eval(browser, "SDMAP_UML.stats().camera.k"))
     deep = :math.log2(zoom / ctx.fit)
     {r, rnd} = next(rnd)
     action = action(r, deep)
@@ -384,8 +384,8 @@ defmodule SdmWebmap.Fuzz do
       n = floor(a * ctx.entries)
 
       script =
-        "new Promise(function (done) { var p = SDM_UML.place(#{n}); " <>
-          "SDM_UML.flyTo(p[0], p[1], function () { done(true); }); " <>
+        "new Promise(function (done) { var p = SDMAP_UML.place(#{n}); " <>
+          "SDMAP_UML.flyTo(p[0], p[1], function () { done(true); }); " <>
           "setTimeout(function () { done(true); }, 3000); })"
 
       {_, browser} = value!(Browser.eval(browser, script, await: true))
@@ -432,7 +432,7 @@ defmodule SdmWebmap.Fuzz do
         else: ""
 
     header =
-      "sdm diagnose map: #{report.browser}#{if report.sandbox, do: "", else: " (without sandbox)"}, CPU slowdown #{report.slowdown}, " <>
+      "sdmap diagnose map: #{report.browser}#{if report.sandbox, do: "", else: " (without sandbox)"}, CPU slowdown #{report.slowdown}, " <>
         "#{report.steps} steps per seed\n" <>
         map <>
         "frame times depend on the machine: compare runs on the same machine, not absolute values\n"
@@ -468,7 +468,7 @@ defmodule SdmWebmap.Fuzz do
   def reason(:map_not_built), do: "the web map has not been built yet (no index.html)"
 
   def reason(:no_browser),
-    do: "no Chromium, Chrome or Edge found; give one with --browser or SDM_BROWSER"
+    do: "no Chromium, Chrome or Edge found; give one with --browser or SDMAP_BROWSER"
 
   def reason(:unsupported_platform), do: "needs a POSIX shell (Linux or macOS)"
   def reason(:browser_exited), do: "the browser exited"

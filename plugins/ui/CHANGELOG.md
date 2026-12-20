@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The analyzer reports its progress over the interactions of the map
-  through `progress` in its input, for the progress bar of `sdm run`;
+  through `progress` in its input, for the progress bar of `sdmap run`;
   its result does not depend on it.
 
 ### Fixed

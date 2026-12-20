@@ -76,190 +76,190 @@ defmodule SdmJar.AnalyzerTest do
     {:ok, contribution} = Analyzer.analyze(input(fixture()))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the shop app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@shop)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@shop_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@shop_golden, actual)
 
     assert actual == File.read!(@shop_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the events app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@events)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@events_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@events_golden, actual)
 
     assert actual == File.read!(@events_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the aspects app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@aspects)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@aspects_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@aspects_golden, actual)
 
     assert actual == File.read!(@aspects_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the web aspects app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@web_aspects)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@web_aspects_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@web_aspects_golden, actual)
 
     assert actual == File.read!(@web_aspects_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the security app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@security)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@security_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@security_golden, actual)
 
     assert actual == File.read!(@security_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the Spring Security 5 app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@security5)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@security5_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@security5_golden, actual)
 
     assert actual == File.read!(@security5_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the Spring MVC app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@mvc)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@mvc_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@mvc_golden, actual)
 
     assert actual == File.read!(@mvc_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the Spring AOP app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@aop)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@aop_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@aop_golden, actual)
 
     assert actual == File.read!(@aop_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the JPA callbacks app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@callbacks)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@callbacks_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@callbacks_golden, actual)
 
     assert actual == File.read!(@callbacks_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the pipeline app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@pipelines)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@pipelines_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@pipelines_golden, actual)
 
     assert actual == File.read!(@pipelines_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the HTTP clients app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@http_clients)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@http_clients_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@http_clients_golden, actual)
 
     assert actual == File.read!(@http_clients_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the messaging app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@messaging)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@messaging_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@messaging_golden, actual)
 
     assert actual == File.read!(@messaging_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the file app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@files)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@files_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@files_golden, actual)
 
     assert actual == File.read!(@files_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the Spring gRPC app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@spring_grpc)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@spring_grpc_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@spring_grpc_golden, actual)
 
     assert actual == File.read!(@spring_grpc_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the shop's checkout client" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@checkout)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@checkout_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@checkout_golden, actual)
 
     assert actual == File.read!(@checkout_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the grpc-spring app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@grpc_spring)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_spring_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_spring_golden, actual)
 
     assert actual == File.read!(@grpc_spring_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the LogNet app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@lognet)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@lognet_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@lognet_golden, actual)
 
     assert actual == File.read!(@lognet_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the gRPC app" do
     {:ok, contribution} = Analyzer.analyze(input(File.read!(@grpc)))
     actual = canonical(contribution)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@grpc_golden, actual)
 
     assert actual == File.read!(@grpc_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   for {name, jar} <- [{"library", @library}, {"library-plain", @library_plain}] do
@@ -268,10 +268,10 @@ defmodule SdmJar.AnalyzerTest do
       {:ok, contribution} = Analyzer.analyze(input(File.read!(jar)))
       actual = canonical(contribution)
 
-      if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(golden, actual)
+      if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(golden, actual)
 
       assert actual == File.read!(golden),
-             "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+             "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
     end
   end
 

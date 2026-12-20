@@ -3,7 +3,7 @@
 
 defmodule SdmJar do
   @moduledoc """
-  Java JAR plugin of the Software Documentation Map (SDM).
+  Java JAR plugin of the Software Documentation Map (SDMap).
 
     * `SdmJar.Connector` (type `jar`) delivers a JAR file for the snapshot.
     * `SdmJar.Analyzer` (type `jar`) turns it into the Java structure of the

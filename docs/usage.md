@@ -5,14 +5,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Usage
 
-This page shows how to configure a project and what SDM writes. Every
+This page shows how to configure a project and what SDMap writes. Every
 command and option is in the [CLI reference](../cli/README.md#commands); the
 full configuration format is in the
 [specification](../spec/docs/configuration.md).
 
 ## Configure a project
 
-In the root folder of the project you want to map, write `sdm.json`. Paths
+In the root folder of the project you want to map, write `sdmap.json`. Paths
 in it are relative to that folder, so `target/my-app.jar` below is the JAR
 your build produced:
 
@@ -20,11 +20,11 @@ your build produced:
 {
   "config_version": "0.1.0",
   "name": "My app",
-  "snapshot": "sdm/snapshot",
+  "snapshot": "sdmap/snapshot",
   "sources": [
     {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/my-app.jar"}}
   ],
-  "outputs": [{"type": "webmap", "path": "sdm/map"}]
+  "outputs": [{"type": "webmap", "path": "sdmap/map"}]
 }
 ```
 
@@ -33,20 +33,20 @@ your build produced:
 From the same folder:
 
 ```sh
-sdm acquire   # copies the JAR into the snapshot
-sdm build     # writes sdm/map/index.html; open it in a browser
+sdmap acquire   # copies the JAR into the snapshot
+sdmap build     # writes sdmap/map/index.html; open it in a browser
 ```
 
-or both in one go with `sdm run`.
+or both in one go with `sdmap run`.
 
 | Command | What it does |
 |---|---|
-| `sdm acquire` | Reads the configured sources into the snapshot |
-| `sdm build` | Builds the map and its outputs from the snapshot, offline |
-| `sdm run` | `acquire`, then `build` |
-| `sdm query` | Answers questions about the built map ([below](#query-the-map)) |
-| `sdm map-server` | Keeps the map in memory, so that queries answer at once ([below](#query-the-map)) |
-| `sdm clean` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
+| `sdmap acquire` | Reads the configured sources into the snapshot |
+| `sdmap build` | Builds the map and its outputs from the snapshot, offline |
+| `sdmap run` | `acquire`, then `build` |
+| `sdmap query` | Answers questions about the built map ([below](#query-the-map)) |
+| `sdmap map-server` | Keeps the map in memory, so that queries answer at once ([below](#query-the-map)) |
+| `sdmap clean` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
 
 ## Outputs
 
@@ -68,7 +68,7 @@ GitLab draw them, add:
 To give other tools the whole map:
 
 ```json
-{"type": "json", "path": "sdm/json"}
+{"type": "json", "path": "sdmap/json"}
 ```
 
 ## Analyzers
@@ -144,12 +144,12 @@ has a value from 0 to 100, shown as `~ 0.83`: how well the fields of the
 two structures match, not a probability. Pairs that facts already join
 (such as a JPA entity and its table) get no estimate. The web map lists
 both in the panel of a class, a table or a message; so does
-`sdm query similar`:
+`sdmap query similar`:
 
 ```sh
-sdm query similar org.example.Customer
-sdm query family org.example.Customer
-sdm diagram structure org.example.Customer --similar > customer.md
+sdmap query similar org.example.Customer
+sdmap query family org.example.Customer
+sdmap diagram structure org.example.Customer --similar > customer.md
 ```
 
 `query family` shows the groups of structures that hold the same data,
@@ -168,16 +168,16 @@ See [`plugins/similarity`](../plugins/similarity/).
 
 ## Bundled modules
 
-If your product bundles modules that are SDM projects of their own, name
-their `map.json` as sources of type `sdm_map`: the bundled libraries then
+If your product bundles modules that are SDMap projects of their own, name
+their `map.json` as sources of type `sdmap`: the bundled libraries then
 refer to the modules' maps, or contain their elements. See
 [`plugins/sdm_map`](../plugins/sdm_map/).
 
 ## Cache
 
-The build keeps what it found in a cache, `sdm/cache` (set another folder
-with `"cache"` in `sdm.json`). As long as the snapshot, the configuration
-and SDM stay the same, the next `sdm build` or `sdm run` skips the analysis
+The build keeps what it found in a cache, `sdmap/cache` (set another folder
+with `"cache"` in `sdmap.json`). As long as the snapshot, the configuration
+and SDMap stay the same, the next `sdmap build` or `sdmap run` skips the analysis
 of the JARs and only renders the outputs; the result is the same.
 `--no-cache` analyzes again in any case.
 
@@ -187,18 +187,18 @@ published.
 
 ## Query the map
 
-`sdm query` answers small questions about the built map from the cache, for
+`sdmap query` answers small questions about the built map from the cache, for
 example for coding agents:
 
 ```sh
-sdm query entries
-sdm query entries --technology java
-sdm query find Owner
-sdm query links "GET /owners/{id}" --direction in --depth 2
-sdm query similar Owner
-sdm query impact "POST /orders"
-sdm query path "POST /orders" "kafka orders.placed"
-sdm query aspects class:org.example.OrderService
+sdmap query entries
+sdmap query entries --technology java
+sdmap query find Owner
+sdmap query links "GET /owners/{id}" --direction in --depth 2
+sdmap query similar Owner
+sdmap query impact "POST /orders"
+sdmap query path "POST /orders" "kafka orders.placed"
+sdmap query aspects class:org.example.OrderService
 ```
 
 `entries` lists what the map exposes: HTTP endpoints, channels, jobs. The
@@ -283,16 +283,16 @@ update": the callbacks before it, then those after it.
 
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it
-runs, `sdm query` and `sdm diagram` answer in milliseconds, with
+runs, `sdmap query` and `sdmap diagram` answer in milliseconds, with
 the same output:
 
 ```sh
-sdm map-server start
-sdm query find Owner
-sdm map-server stop
+sdmap map-server start
+sdmap query find Owner
+sdmap map-server stop
 ```
 
-The Bash completion completes elements too: `sdm query impact OwnerSe`
+The Bash completion completes elements too: `sdmap query impact OwnerSe`
 and a Tab gives `OwnerService`, or lists the names that start with it. It
 answers at once while the map server runs, and slowly without it.
 
@@ -303,6 +303,6 @@ repository).
 
 ## Clean up
 
-`sdm clean` removes the outputs, the cache and the snapshot, so that the
-project folder is as before the first run. It removes only what SDM wrote,
+`sdmap clean` removes the outputs, the cache and the snapshot, so that the
+project folder is as before the first run. It removes only what SDMap wrote,
 never your sources.

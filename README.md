@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Software Documentation Map
 
-Software Documentation Map (SDM) is meant to generate documentation of a
+Software Documentation Map (SDMap) is meant to generate documentation of a
 software system from many sources: code and Git history, issues and pull
 requests, existing docs, tests and CI, and shippable artifacts. The result is
 a **map**: a graph of a release's elements and their links (requirement to
@@ -14,7 +14,7 @@ findings, docs, and links to other maps), rendered into the outputs each
 project chooses.
 
 > **Early development.** Most of the above is the goal, not the current
-> state. SDM has no release yet, and the configuration format, the map
+> state. SDMap has no release yet, and the configuration format, the map
 > schema and the CLI still change without notice. Try it, but do not build
 > on it yet.
 
@@ -23,7 +23,7 @@ project chooses.
 The first slice works end to end, for one kind of artifact:
 
 - **Sources:** built Java archives (JAR, WAR, EAR), analyzed statically
-  from their bytecode, and the maps of bundled modules that are SDM projects
+  from their bytecode, and the maps of bundled modules that are SDMap projects
   of their own. Nothing else is read yet: no source code, Git history,
   tickets, tests or existing docs.
 - **Analysis:** packages, classes, members and their dependencies; for
@@ -32,7 +32,7 @@ The first slice works end to end, for one kind of artifact:
 - **Outputs:** an offline web map of nested UML diagrams that you zoom from
   the artifact down to class members; the same diagrams as Mermaid text; the
   map as one JSON document.
-- **Queries:** `sdm query` answers questions about the built map, for
+- **Queries:** `sdmap query` answers questions about the built map, for
   example for coding agents ([`agents/`](agents/) has an Agent Skill).
 - **Principles in place:** the build is offline and deterministic (same
   inputs, byte-identical output).
@@ -51,31 +51,31 @@ Build the container image (needs Docker or Podman):
 ```sh
 git clone https://github.com/financelurker/software-documentation-map.git
 cd software-documentation-map
-docker build -t sdm .
+docker build -t sdmap .
 ```
 
-In the root folder of the project you want to map, write `sdm.json`, with
+In the root folder of the project you want to map, write `sdmap.json`, with
 the path of the JAR your build produced:
 
 ```json
 {
   "config_version": "0.1.0",
   "name": "My app",
-  "snapshot": "sdm/snapshot",
+  "snapshot": "sdmap/snapshot",
   "sources": [
     {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/my-app.jar"}}
   ],
-  "outputs": [{"type": "webmap", "path": "sdm/map"}]
+  "outputs": [{"type": "webmap", "path": "sdmap/map"}]
 }
 ```
 
-Then run SDM from that folder and open `sdm/map/index.html` in a browser:
+Then run SDMap from that folder and open `sdmap/map/index.html` in a browser:
 
 ```sh
-docker run --rm -v "$PWD":/work sdm run
+docker run --rm -v "$PWD":/work sdmap run
 ```
 
-On Fedora or RHEL, use `-v "$PWD":/work:Z`. To type just `sdm`, or to use
+On Fedora or RHEL, use `-v "$PWD":/work:Z`. To type just `sdmap`, or to use
 the release without a container, see [Installation](docs/installation.md).
 
 ## Documentation
@@ -87,7 +87,7 @@ the release without a container, see [Installation](docs/installation.md).
 | Every command and option, exit codes | [CLI reference](cli/README.md) |
 | Data model, configuration format, map references | [Specification](spec/docs/README.md) |
 | What each plugin reads or writes | READMEs in [`plugins/`](plugins/) |
-| Teaching coding agents to use SDM | [`agents/`](agents/) |
+| Teaching coding agents to use SDMap | [`agents/`](agents/) |
 
 ## Repository layout
 
@@ -130,7 +130,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdm_mermaid` | UML diagrams and user interfaces as Mermaid text and Markdown | AGPL-3.0-only |
 | [`plugins/json/`](plugins/json/) | `sdm_json` | The map as one JSON document | AGPL-3.0-only |
 | [`plugins/similarity/`](plugins/similarity/) | `sdm_similarity` | Inferencers that estimate which data structures hold the same data, and how likely matching contracts meet | AGPL-3.0-only |
-| [`plugins/sdm_map/`](plugins/sdm_map/) | `sdm_map` | References to the maps of bundled modules | AGPL-3.0-only |
+| [`plugins/sdm_map/`](plugins/sdm_map/) | `sdmap` | References to the maps of bundled modules | AGPL-3.0-only |
 | [`agents/`](agents/) | not published | Agent Skill and `AGENTS.md` section for coding agents | Apache-2.0 |
 | [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
 
@@ -145,9 +145,9 @@ all dependencies and vendored files.
 
 Install the versions in [`.tool-versions`](.tool-versions) (for example with
 `asdf` or `mise`), or use the build stage of the [`Dockerfile`](Dockerfile),
-which has them (`docker build --target build -t sdm-dev .`, then mount the
+which has them (`docker build --target build -t sdmap-dev .`, then mount the
 whole repository, for example
-`docker run --rm -it -v "$PWD":/src -w /src/core sdm-dev mix test`). Work
+`docker run --rm -it -v "$PWD":/src -w /src/core sdmap-dev mix test`). Work
 inside a project folder:
 
 ```sh
@@ -161,15 +161,15 @@ Each project runs `mix format --check-formatted`, `mix credo --strict`,
 
 ```sh
 cd tools
-mix sdm.check.spdx && mix sdm.check.deps && mix sdm.check.licenses
+mix sdmap.check.spdx && mix sdmap.check.deps && mix sdmap.check.licenses
 ```
 
 Sibling projects are path dependencies during development. Publishing a
-package to Hex requires `SDM_HEX=1`, which resolves siblings from Hex instead.
+package to Hex requires `SDMAP_HEX=1`, which resolves siblings from Hex instead.
 
 ## Licensing
 
-SDM is dual licensed. The core, the command line interface, the built-in
+SDMap is dual licensed. The core, the command line interface, the built-in
 plugins and later the server and web app are available under the
 [GNU Affero General Public License v3.0 only](LICENSES/AGPL-3.0-only.txt) and
 under a commercial license from the copyright holder. The plugin SDK is

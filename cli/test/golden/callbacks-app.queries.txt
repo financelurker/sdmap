@@ -1,4 +1,4 @@
-$ sdm query aspects class:org.sdm.cb.Order
+$ sdmap query aspects class:org.sdm.cb.Order
 intercepted	org.sdm.cb.Order	method	org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V	stamp(Object)	1af80e0c0bfd	(invocation, after_returning)	mechanism callback	event persist	binding registration	order 0
 intercepted	org.sdm.cb.Order	component	aspect spring_data audit	Spring Data auditing	d8932c2eed8d	(invocation, before)	mechanism callback	event persist, update	binding registration	order 1
 intercepted	org.sdm.cb.Order	method	org.sdm.cb.OrderListener#check(Lorg/sdm/cb/Order;)V	check(Order)	5619dec8442c	(invocation, before)	mechanism callback	event persist, update	binding registration	order 2
@@ -10,18 +10,18 @@ intercepted	org.sdm.cb.Order	method	org.sdm.cb.Order#loaded()V	loaded()	eff6fa75
 intercepted	org.sdm.cb.Order	method	org.sdm.cb.Order#number()V	number()	9e994317eb5c	(invocation, before)	mechanism callback	event persist	binding annotation	order 8
 intercepted	org.sdm.cb.Order	component	aspect hibernate_envers audit	Hibernate Envers	2b4f1df61eab	(invocation, after_returning)	mechanism callback	event persist, remove, update	binding annotation
 
-$ sdm query aspects org.sdm.cb.Stamped#touch()V
+$ sdmap query aspects org.sdm.cb.Stamped#touch()V
 intercepts	class	org.sdm.cb.Customer	Customer	b57b9a327d81
 intercepts	class	org.sdm.cb.Order	Order	18ee69e493c4
 
-$ sdm query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
+$ sdmap query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
 writes	dataset	sql org.sdm:callbacks-app order_lines	order_lines	a3e2409e899c	always	(ends the chain)
 writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	always	(ends the chain)
 writes	dataset	sql org.sdm:callbacks-app order_log	order_log	585ec9d9be79	(condition unknown)	(ends the chain)
 writes	dataset	sql org.sdm:callbacks-app revinfo	REVINFO	ca987fa8705c	(condition unknown)	(ends the chain)
 writes	dataset	sql org.sdm:callbacks-app orders_aud	orders_AUD	e9156ceff9c1	always	(ends the chain)
 
-$ sdm query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
+$ sdmap query chain org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
 calls	method	org.sdm.cb.Order#<init>()V	Order()	5fead319588c
   calls	method	org.sdm.cb.Stamped#<init>()V	Stamped()	edee6bebbaee
 calls	method	org.sdm.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;	save(Object)	ad7dc188d772
@@ -41,10 +41,10 @@ calls	method	org.sdm.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Objec
     writes	dataset	sql org.sdm:callbacks-app revinfo	REVINFO	ca987fa8705c	(ends the chain)
   writes	dataset	sql org.sdm:callbacks-app orders_aud	orders_AUD	e9156ceff9c1	(ends the chain)
 
-$ sdm query chain org.sdm.cb.OrderService#closeAll()I
+$ sdmap query chain org.sdm.cb.OrderService#closeAll()I
 writes	dataset	sql org.sdm:callbacks-app orders	orders	4a97dc0d5dde	always	(ends the chain)
 
-$ sdm query impact org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
+$ sdmap query impact org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
 ## element
 
 - «method» OrderService.place
@@ -62,7 +62,7 @@ $ sdm query impact org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
 - write «sql» REVINFO
 - write «sql» orders_AUD
 
-$ sdm query impact org.sdm.cb.OrderService#cancel(J)V
+$ sdmap query impact org.sdm.cb.OrderService#cancel(J)V
 ## element
 
 - «method» OrderService.cancel
@@ -79,7 +79,7 @@ $ sdm query impact org.sdm.cb.OrderService#cancel(J)V
 - write «sql» REVINFO
 - write «sql» orders_AUD
 
-$ sdm diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
+$ sdmap diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;
 sequenceDiagram
   actor p0 as Caller
   participant p1 as OrderService
@@ -97,7 +97,7 @@ sequenceDiagram
   end
   p1->>p6: write
 
-$ sdm diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
+$ sdmap diagram sequence org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order; --view code
 sequenceDiagram
   %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as Caller
@@ -125,7 +125,7 @@ sequenceDiagram
   p1->>p3: created#40;order: Order#41;
   end
 
-$ sdm diagram sequence org.sdm.cb.OrderService#closeAll()I --view code
+$ sdmap diagram sequence org.sdm.cb.OrderService#closeAll()I --view code
 sequenceDiagram
   %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as Caller
@@ -135,7 +135,7 @@ sequenceDiagram
   Note over p1: no implementation in the map
   end
 
-$ sdm diagram sequence org.sdm.cb.OrderService#late()Ljava/util/List; --view code
+$ sdmap diagram sequence org.sdm.cb.OrderService#late()Ljava/util/List; --view code
 sequenceDiagram
   %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as Caller
@@ -150,7 +150,7 @@ sequenceDiagram
   p1->>p2: loaded#40;#41;
   end
 
-$ sdm diagram sequence org.sdm.cb.OrderService#total()J --view code
+$ sdmap diagram sequence org.sdm.cb.OrderService#total()J --view code
 sequenceDiagram
   %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as Caller

@@ -7,11 +7,11 @@
 // given and decide nothing about the zoom (see uml-lod.js).
 //
 // uml.js makes them with its own element maker (`el`, which reuses the
-// elements of the last redraw) and text setter: SDM_UML_DRAW(env).
+// elements of the last redraw) and text setter: SDMAP_UML_DRAW(env).
 (function () {
   "use strict";
 
-  window.SDM_UML_DRAW = function (env) {
+  window.SDMAP_UML_DRAW = function (env) {
     var el = env.el, setText = env.setText;
 
     // ---- Geometry ----

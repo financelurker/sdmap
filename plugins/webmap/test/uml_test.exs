@@ -55,9 +55,9 @@ defmodule SdmWebmap.UmlTest do
     |> Enum.map(fn {path, content} -> {path, IO.iodata_to_binary(content)} end)
   end
 
-  # Each file calls one function of SDM_UML with JSON arguments.
+  # Each file calls one function of SDMAP_UML with JSON arguments.
   defp call(content) do
-    [_, function, args] = Regex.run(~r/\ASDM_UML\.(\w+)\((.*)\);\n\z/s, content)
+    [_, function, args] = Regex.run(~r/\ASDMAP_UML\.(\w+)\((.*)\);\n\z/s, content)
     {function, JSON.decode!("[" <> args <> "]")}
   end
 

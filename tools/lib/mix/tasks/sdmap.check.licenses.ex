@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule Mix.Tasks.Sdm.Check.Licenses do
+defmodule Mix.Tasks.Sdmap.Check.Licenses do
   @shortdoc "Checks that all dependencies come from Hex or npm under allowed licenses"
   @moduledoc """
   Checks every locked dependency of every project in the repository: it must
@@ -11,7 +11,7 @@ defmodule Mix.Tasks.Sdm.Check.Licenses do
   registry under the same licenses. Vendored third-party files (see
   `SdmTools.Layout.vendored?/1`) are listed and checked the same way.
 
-      mix sdm.check.licenses [ROOT]
+      mix sdmap.check.licenses [ROOT]
 
   `ROOT` is the repository root and defaults to `..`. Run `mix deps.get` in
   each project first.

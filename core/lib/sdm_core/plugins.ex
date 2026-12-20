@@ -36,7 +36,7 @@ defmodule SdmCore.Plugins do
   @doc """
   Registers plugin modules. Raises `ArgumentError` for a module that is no
   plugin, is written for an incompatible SDK version, or repeats a type of
-  its kind: these are mistakes of the program that assembles SDM, not of the
+  its kind: these are mistakes of the program that assembles SDMap, not of the
   user.
   """
   @spec new([module()]) :: t()
@@ -49,7 +49,7 @@ defmodule SdmCore.Plugins do
       module.module_info(:attributes) |> Keyword.get_values(:behaviour) |> List.flatten()
 
     kinds = for {behaviour, kind} <- @kinds, behaviour in behaviours, do: kind
-    if kinds == [], do: raise(ArgumentError, "#{inspect(module)} is not an SDM plugin")
+    if kinds == [], do: raise(ArgumentError, "#{inspect(module)} is not an SDMap plugin")
 
     unless SdmSdk.compatible?(module.sdk_version()) do
       raise ArgumentError,

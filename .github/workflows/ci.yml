@@ -61,13 +61,13 @@ jobs:
         run: for p in spec sdk core cli libs/java_archive libs/files libs/protobuf_wire libs/aspectj libs/sql libs/html libs/spel libs/js libs/xml libs/spring_config libs/reach libs/uml plugins/jar plugins/spring plugins/flyway plugins/html plugins/thymeleaf plugins/thymeleaf_spring plugins/htmx plugins/js plugins/ui plugins/jpa plugins/java_io plugins/grpc_java plugins/grpc_spring plugins/lognet_grpc plugins/webmap plugins/mermaid plugins/json plugins/similarity plugins/sdm_map tools; do (cd "$p" && mix deps.get --check-locked); done
       - name: SPDX headers
         working-directory: tools
-        run: mix sdm.check.spdx
+        run: mix sdmap.check.spdx
       - name: Project dependencies
         working-directory: tools
-        run: mix sdm.check.deps
+        run: mix sdmap.check.deps
       - name: Dependency licenses
         working-directory: tools
-        run: mix sdm.check.licenses
+        run: mix sdmap.check.licenses
 
   fixtures:
     name: test fixtures are reproducible
@@ -115,7 +115,7 @@ jobs:
       # The sample app, a map with hostile names and a map of 20,000 classes.
       - name: Build the test maps
         working-directory: plugins/webmap
-        run: mix deps.get --check-locked && SDM_BROWSER_FIXTURES="$RUNNER_TEMP/maps" mix test --only browser_fixtures
+        run: mix deps.get --check-locked && SDMAP_BROWSER_FIXTURES="$RUNNER_TEMP/maps" mix test --only browser_fixtures
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
@@ -126,7 +126,7 @@ jobs:
           engine: ${{ matrix.engine }}
       - name: Open the maps in ${{ matrix.name }}
         working-directory: plugins/webmap/test/browser
-        run: SDM_BROWSER_WORKERS=4 SDM_BROWSER_ENGINES=${{ matrix.engine }} SDM_BROWSER_MAPS="$RUNNER_TEMP/maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/screenshots" npx playwright test
+        run: SDMAP_BROWSER_WORKERS=4 SDMAP_BROWSER_ENGINES=${{ matrix.engine }} SDMAP_BROWSER_MAPS="$RUNNER_TEMP/maps" SDMAP_BROWSER_SCREENSHOTS="$RUNNER_TEMP/screenshots" npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -173,27 +173,27 @@ jobs:
         if: steps.petclinic-jar.outputs.cache-hit != 'true'
         working-directory: petclinic
         run: mvn -B -q -s ../.github/maven-settings.xml package -DskipTests
-      - name: Build the sdm release
+      - name: Build the sdmap release
         working-directory: cli
         run: mix deps.get --check-locked && mix release
       - name: Check the license list of the release
-        run: .github/scripts/release-licenses.sh cli/_build/prod/rel/sdm
+        run: .github/scripts/release-licenses.sh cli/_build/prod/rel/sdmap
       - name: Build the map twice and compare
-        run: .github/scripts/petclinic-map.sh cli/_build/prod/rel/sdm/bin/sdm petclinic/target/spring-petclinic-4.0.0-SNAPSHOT.jar petclinic-sdm
+        run: .github/scripts/petclinic-map.sh cli/_build/prod/rel/sdmap/bin/sdmap petclinic/target/spring-petclinic-4.0.0-SNAPSHOT.jar petclinic-sdmap
       # The container images (Alpine, the default, and Debian) must build the
       # same map from the same snapshot as the release above.
       - name: Build the container images
         run: |
-          docker build -t sdm:alpine .
-          docker build -t sdm:debian --build-arg BASE=debian .
+          docker build -t sdmap:alpine .
+          docker build -t sdmap:debian --build-arg BASE=debian .
       - name: Build the map in each container image and compare
         run: |
-          .github/scripts/container-map.sh sdm:alpine petclinic-sdm petclinic-sdm-alpine
-          .github/scripts/container-map.sh sdm:debian petclinic-sdm petclinic-sdm-debian
+          .github/scripts/container-map.sh sdmap:alpine petclinic-sdmap petclinic-sdmap-alpine
+          .github/scripts/container-map.sh sdmap:debian petclinic-sdmap petclinic-sdmap-debian
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: petclinic-map
-          path: petclinic-sdm/sdm/map
+          path: petclinic-sdmap/sdmap/map
           include-hidden-files: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -206,9 +206,9 @@ jobs:
       - name: Open the petclinic map in Chromium
         run: |
           mkdir -p "$RUNNER_TEMP/petclinic-maps"
-          cp -R petclinic-sdm/sdm/map "$RUNNER_TEMP/petclinic-maps/petclinic"
+          cp -R petclinic-sdmap/sdmap/map "$RUNNER_TEMP/petclinic-maps/petclinic"
           cd plugins/webmap/test/browser
-          SDM_BROWSER_WORKERS=4 SDM_BROWSER_ENGINES=chromium SDM_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDM_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
+          SDMAP_BROWSER_WORKERS=4 SDMAP_BROWSER_ENGINES=chromium SDMAP_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDMAP_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

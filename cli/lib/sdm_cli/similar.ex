@@ -4,8 +4,8 @@
 defmodule SdmCli.Similar do
   @moduledoc """
   The data structures that hold the same data as one structure (a class, a
-  table or a protobuf message), for `sdm query similar`, `sdm query family`
-  and `sdm diagram structure --similar`.
+  table or a protobuf message), for `sdmap query similar`, `sdmap query family`
+  and `sdmap diagram structure --similar`.
 
   Partners are proven by facts (`maps`, `copies` and `represents` links
   between two structures) or estimated by an inferencer (inferences of

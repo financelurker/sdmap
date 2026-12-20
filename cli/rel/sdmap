@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# bin/sdm of the sdm release: runs the command line tool with the release's
-# own Erlang runtime, for example `sdm build` or `sdm query find Owner`.
+# bin/sdmap of the sdmap release: runs the command line tool with the release's
+# own Erlang runtime, for example `sdmap build` or `sdmap query find Owner`.
 # Arguments, standard input and output, and the exit code are those of the
-# command. bin/sdm-release next to it is the start script that Mix generates
+# command. bin/sdmap-release next to it is the start script that Mix generates
 # (eval, start, daemon, ...). See the releases section of cli/mix.exs.
 set -e
 
@@ -21,7 +21,7 @@ while [ -h "$self" ]; do
 done
 
 run() {
-  "$(dirname "$self")/sdm-release" eval 'SdmCli.main(System.argv())' "$@"
+  "$(dirname "$self")/sdmap-release" eval 'SdmCli.main(System.argv())' "$@"
 }
 
 # In a terminal, acquire, build and run hide the cursor while they show
@@ -31,5 +31,5 @@ if [ -t 2 ]; then
   trap 'exit 130' INT TERM
   run "$@"
 else
-  exec "$(dirname "$self")/sdm-release" eval 'SdmCli.main(System.argv())' "$@"
+  exec "$(dirname "$self")/sdmap-release" eval 'SdmCli.main(System.argv())' "$@"
 fi

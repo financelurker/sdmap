@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule Mix.Tasks.Sdm.Check.Spdx do
+defmodule Mix.Tasks.Sdmap.Check.Spdx do
   @shortdoc "Checks SPDX license headers against the folder layout"
   @moduledoc """
   Checks that every source file carries the SPDX license identifier of its
   folder, as defined by `SdmTools.Layout`, in a header or in an annotation
   of the repository's `REUSE.toml`.
 
-      mix sdm.check.spdx [ROOT]
+      mix sdmap.check.spdx [ROOT]
 
   `ROOT` is the repository root and defaults to `..`. Exits with an error if
   any file is missing a header or declares the wrong license.

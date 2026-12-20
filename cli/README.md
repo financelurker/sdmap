@@ -3,12 +3,12 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# SDM command line interface (`sdm_cli`)
+# SDMap command line interface (`sdm_cli`)
 
-The `sdm` command line tool.
+The `sdmap` command line tool.
 
 Status: early development. Packaged as a Mix release with its own Erlang
-runtime: `bin/sdm` in the release is the command line tool.
+runtime: `bin/sdmap` in the release is the command line tool.
 
 ## Build
 
@@ -19,7 +19,7 @@ this folder are path dependencies, so `cli/` alone does not build.
 cd cli
 mix local.hex --force            # once per machine; Mix needs Hex
 MIX_ENV=prod mix deps.get
-MIX_ENV=prod mix release         # writes _build/prod/rel/sdm, run bin/sdm in it
+MIX_ENV=prod mix release         # writes _build/prod/rel/sdmap, run bin/sdmap in it
 ```
 
 Both Mix commands need `MIX_ENV=prod`; without it the second one checks the
@@ -30,22 +30,22 @@ Alternatively, build the container image from the repository root (see the
 `--build-arg BASE=debian` selects Debian:
 
 ```sh
-docker build -t sdm .
-docker run --rm -v "$PWD":/work sdm build
+docker build -t sdmap .
+docker run --rm -v "$PWD":/work sdmap build
 ```
 
 On hosts with SELinux enforcing, mount the folder with `:Z`
-(`-v "$PWD":/work:Z`); otherwise reading `sdm.json` fails with "permission
+(`-v "$PWD":/work:Z`); otherwise reading `sdmap.json` fails with "permission
 denied".
 
 ## Commands
 
-`sdm help` prints this overview, as wide as the terminal:
+`sdmap help` prints this overview, as wide as the terminal:
 
 ```text
-sdm builds a map of a software release from its sources.
+sdmap builds a map of a software release from its sources.
 
-Usage: sdm <command> [options]
+Usage: sdmap <command> [options]
 
 Build the map
   acquire      Read the configured sources into the snapshot
@@ -60,7 +60,7 @@ Use the map
 
 Check and maintain
   diagnose     Measure how smoothly the UML view of the web map runs
-  update       Update sdm (only in the shell function of cli/shell/sdm.sh)
+  update       Update sdmap (only in the shell function of cli/shell/sdmap.sh)
   version      Print the version
   help         Print this help, or the help of one command
 
@@ -70,17 +70,17 @@ Exit codes
   2   Nothing was done: wrong usage, invalid configuration, missing snapshot
   3   map-server status: the map server does not run
 
-Most commands read sdm.json in the current directory; --config FILE picks
-another. Run sdm help <command> for its usage and options.
+Most commands read sdmap.json in the current directory; --config FILE picks
+another. Run sdmap help <command> for its usage and options.
 ```
 
-`sdm help COMMAND` or `sdm COMMAND --help` prints the usage, description and
+`sdmap help COMMAND` or `sdmap COMMAND --help` prints the usage, description and
 options of one command. In a terminal the help is colored, unless `NO_COLOR`
 is set or `TERM` is `dumb`; without a terminal it is plain text, 80 columns
 wide or as wide as `COLUMNS`. A usage error prints the error, the usage of the
 command and where to find its help.
 
-The configuration defaults to `sdm.json` in the current directory; its
+The configuration defaults to `sdmap.json` in the current directory; its
 format is described in the specification's
 [configuration.md](../spec/docs/configuration.md).
 
@@ -102,7 +102,7 @@ warning[unknown_naming_strategy] the naming strategy PhysicalNamingStrategySnake
 
     Analyzed 6 analyzers in 1.5 s
        Built map Spring PetClinic, 495 elements, 362 links in 0.1 s
-       Wrote sdm/map, sdm/mermaid, sdm/json in 0.5 s
+       Wrote sdmap/map, sdmap/mermaid, sdmap/json in 0.5 s
 
     Finished in 2.7 s, 1 warning
 ```
@@ -118,8 +118,8 @@ always say where. `--details` also writes a line per source and per
 analyzer. Logs of `--verbose` go to standard error too.
 
 `build`, `run` and `diagram sequence` keep what the analyzers found in the
-map cache (`cache` in the configuration, default `sdm/cache`) and reuse it
-while the snapshot, the configuration and SDM itself are unchanged: then
+map cache (`cache` in the configuration, default `sdmap/cache`) and reuse it
+while the snapshot, the configuration and SDMap itself are unchanged: then
 the JARs are not analyzed again, and the result is the same. A refreshed
 acquire of an unchanged JAR keeps the cache valid, because only the
 retrieval time changes. `--no-cache` analyzes in any case and replaces the
@@ -128,14 +128,14 @@ how long each analyzer and each step of a cache hit took. A map is checked
 against the specification before it is cached; a cache hit checks only the
 SHA-256 the cache file carries, not every element again; the file is in
 Erlang's external term format and is never loaded as code. A cache file that
-cannot be used (damaged, truncated, from another SDM version) is reported
+cannot be used (damaged, truncated, from another SDMap version) is reported
 as warning `[invalid_cache]` and the JARs are analyzed again.
 
 `build` and `run` also write the **query index** into the cache
 (`index-<id>/`): the map and each of its views, projected and indexed
 once, in files from which `query` and `diagram sequence` read only the
 rows a question needs. On a map of 400,846 elements, a query or diagram
-then takes about half a second, most of it the start of `sdm`, instead of
+then takes about half a second, most of it the start of `sdmap`, instead of
 25 to 50 seconds; writing the index adds about three minutes to a build
 of that map and takes about 1.5 GB of disk per view. The index is written
 once per map and views; a query without it, or with a damaged one
@@ -143,14 +143,14 @@ once per map and views; a query without it, or with a damaged one
 
 `build` and `run` also remember in the cache which files each output wrote,
 with their SHA-256. If an output would get the same map, configuration,
-views and SDM code again, and its directory still holds exactly those
+views and SDMap code again, and its directory still holds exactly those
 files, it is not rendered again: the build reports it as
-`kept sdm/map (unchanged)` and leaves the directory as it is. A file
+`kept sdmap/map (unchanged)` and leaves the directory as it is. A file
 changed, removed or added by hand renders the output again. `--no-cache`
 renders every output.
 
-`clean` removes what SDM wrote: every output directory that carries SDM's
-marker file `.sdm-output` (one without it is reported as `[not_removed]`
+`clean` removes what SDMap wrote: every output directory that carries SDMap's
+marker file `.sdmap-output` (one without it is reported as `[not_removed]`
 and kept, exit code 1), the cache's own files, and the snapshot's manifest
 and blobs, including those of `frozen` sources, which the next acquire then
 reads anew. Folders that become empty are
@@ -336,7 +336,7 @@ values longer than 200 characters are cut. `--format json` prints one
 canonical JSON document:
 
 ```json
-{"format": "sdm-query/1", "map": "…", "sources": [{"id": "…", "snapshot": "…"}],
+{"format": "sdmap-query/1", "map": "…", "sources": [{"id": "…", "snapshot": "…"}],
  "query": {…}, "results": […], "total": 120, "truncated": true}
 ```
 
@@ -351,7 +351,7 @@ to standard output, for example with more levels of calls than the `mermaid`
 output writes:
 
 ```sh
-sdm diagram sequence "GET /owners/{id}" --depth 4 > owner.mmd
+sdmap diagram sequence "GET /owners/{id}" --depth 4 > owner.mmd
 ```
 
 `ENTRY` is the name, key or id of an entry element (an HTTP endpoint, a
@@ -387,7 +387,7 @@ the class diagram of that data structure, each once, in the order of the
 messages:
 
 ```sh
-sdm diagram sequence "GET /owners/{id}" --view code --depth 3 --structures > owner.md
+sdmap diagram sequence "GET /owners/{id}" --view code --depth 3 --structures > owner.md
 ```
 
 `diagram structure` prints only the class diagram of one data structure:
@@ -403,7 +403,7 @@ rest. `ENTRY` is the id, key or name of the method, class or data type,
 or a method as `Class#method` (with or without its parameter types):
 
 ```sh
-sdm diagram structure "OwnerRepository#findById"
+sdmap diagram structure "OwnerRepository#findById"
 ```
 
 With `--similar`, `diagram structure` compares a class, a table or a
@@ -418,7 +418,7 @@ and takes no `--view`; without inferencers, standard error says so
 (`[no_inferencers]`).
 
 ```sh
-sdm diagram structure owners --similar > owners.md
+sdmap diagram structure owners --similar > owners.md
 ```
 
 `map-server` keeps the map of one configuration in memory, so that `query`
@@ -431,18 +431,18 @@ cache instead and computes an index of the whole map and one per view in
 memory, once per load; `status` says where the map came from:
 
 ```sh
-sdm map-server start      # loads the map from the cache, waits until it is ready
-sdm query find Owner      # answered by the server
-sdm map-server status     # state, map, memory, requests; exit code 3 if it does not run
-sdm map-server stop       # also: restart
+sdmap map-server start      # loads the map from the cache, waits until it is ready
+sdmap query find Owner      # answered by the server
+sdmap map-server status     # state, map, memory, requests; exit code 3 if it does not run
+sdmap map-server stop       # also: restart
 ```
 
 While it runs, `query` (but for `query similar` and `query family`) and `diagram sequence`
-for the same `sdm.json` go to the server; the answers are the same bytes as without it. Without a
+for the same `sdmap.json` go to the server; the answers are the same bytes as without it. Without a
 server, with `--no-cache` or `--verbose`, or for another configuration,
 the command runs as before. The server reads the map only from the cache.
 If it finds the query index damaged while answering, the command answers
-without it and warns. When `sdm.json` or the snapshot changes, it keeps answering from
+without it and warns. When `sdmap.json` or the snapshot changes, it keeps answering from
 the loaded map and marks each answer stale (a `[stale_map]` warning, and
 `"stale": true` in JSON) until `build` or `run` has cached the new map,
 which it then loads in the background. A new name alone, or a source
@@ -453,7 +453,7 @@ requests with the token from `map-server.state` in the map cache folder
 (readable only by its owner); it logs to `map-server.log` there. It runs
 until it is stopped; `--idle-timeout MIN` stops it after that many minutes
 without a request, and `--max-memory MB` stops it if the loaded map takes
-more. `sdm clean` stops it. The shell function `sdm` (`shell/sdm.sh`)
+more. `sdmap clean` stops it. The shell function `sdmap` (`shell/sdmap.sh`)
 talks to the server itself, without starting a container or a BEAM, and
 starts it as a detached container on the host's network.
 
@@ -467,7 +467,7 @@ noticeable stutter), 34, 50 and 100 ms, and the ten slowest with the step and
 what was drawn:
 
 ```text
-sdm diagnose map: HeadlessChrome/131.0.6778.85, CPU slowdown 4, 60 steps per seed
+sdmap diagnose map: HeadlessChrome/131.0.6778.85, CPU slowdown 4, 60 steps per seed
 map: 6900 search entries, 2 views
 frame times depend on the machine: compare runs on the same machine, not absolute values
 
@@ -488,7 +488,7 @@ but a temporary browser profile, which is removed afterwards.
   so that stutters show on fast machines too.
 - `--output` picks the web map by its `path` in the configuration, if there
   are several.
-- `--browser` is the browser's executable. Without it, `SDM_BROWSER`, else
+- `--browser` is the browser's executable. Without it, `SDMAP_BROWSER`, else
   the first of `chromium`, `chromium-browser`, `google-chrome`,
   `google-chrome-stable`, `chrome`, `microsoft-edge` and `msedge` on the
   `PATH`, else Chromium, Chrome or Edge in `/Applications` on macOS. In the
@@ -504,28 +504,28 @@ container, so compare runs on the same machine rather than absolute values.
 A path that fails (for example a timeout) is reported and the exit code is 1.
 
 `update` does nothing in the CLI: it prints a hint and exits with code 2.
-The Bash function `sdm` in [`shell/sdm.sh`](shell/sdm.sh), which runs the
-container image, handles `sdm update` itself (see
+The Bash function `sdmap` in [`shell/sdmap.sh`](shell/sdmap.sh), which runs the
+container image, handles `sdmap update` itself (see
 [Installation](../docs/installation.md#shell-function)); if you run the release without a container, define your own alias
 or function for updating.
 
 Bash completion for these commands is in
-[`shell/sdm-completion.sh`](shell/sdm-completion.sh); `shell/sdm.sh` loads it.
+[`shell/sdmap-completion.sh`](shell/sdmap-completion.sh); `shell/sdmap.sh` loads it.
 After `--view` it offers the names of the views: `build` and `run` keep
-them in `views.txt` in the cache, so a Tab does not start `sdm`. Before the
+them in `views.txt` in the cache, so a Tab does not start `sdmap`. Before the
 first build, or if the configuration names another `cache` folder, the
-completion asks `sdm query views`.
+completion asks `sdmap query views`.
 
 After `query show`, `links`, `chain`, `impact`, `similar`, `family` and
 `path` (both elements), and after `diagram sequence` and `structure`, a Tab
 completes the element from the map: the names and keys of the elements in
-the view that start with what you typed, ignoring case, as `sdm query
+the view that start with what you typed, ignoring case, as `sdmap query
 complete WORD` gives them. With one match it inserts it, quoted for the
 shell (`new\ CleanupJob\(\)`, or inside the quote you opened); with more
 than 50 it completes only as far as they all agree. While the project's
 map server runs, the completion asks it directly and answers at once.
-Without it, `sdm` answers from the cache, which takes a while (the
-function of `shell/sdm.sh` starts a container for each Tab); a hint once
+Without it, `sdmap` answers from the cache, which takes a while (the
+function of `shell/sdmap.sh` starts a container for each Tab); a hint once
 per shell says to start the map server.
 
 | Exit code | Meaning |
@@ -553,8 +553,8 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 | Analyzer | `grpc_java` | [`sdm_grpc_java`](../plugins/grpc_java/) |
 | Analyzer | `grpc_spring` | [`sdm_grpc_spring`](../plugins/grpc_spring/) |
 | Analyzer | `lognet_grpc` | [`sdm_lognet_grpc`](../plugins/lognet_grpc/) |
-| Connector | `sdm_map` | [`sdm_map`](../plugins/sdm_map/) |
-| Analyzer | `sdm_map` | [`sdm_map`](../plugins/sdm_map/) |
+| Connector | `sdmap` | [`sdmap`](../plugins/sdm_map/) |
+| Analyzer | `sdmap` | [`sdmap`](../plugins/sdm_map/) |
 | Inferencer | `similarity` | [`sdm_similarity`](../plugins/similarity/) |
 | Output | `webmap` | [`sdm_webmap`](../plugins/webmap/) |
 | Output | `mermaid` | [`sdm_mermaid`](../plugins/mermaid/) |

@@ -18,13 +18,13 @@ defmodule SdmCore.OutputCache do
                            in the configuration
 
   The next build with the same key checks the output directory: if it
-  holds exactly these files (and the marker `.sdm-output`) with these
+  holds exactly these files (and the marker `.sdmap-output`) with these
   digests, the output is not rendered again (`fresh?/4`). Any other
   content, a file changed by hand, removed or added, renders it again, as
   does a different key. The digests are computed from the files each
   time, so a change is found whatever the file times say.
 
-  An entry is JSON written by SDM; one that cannot be read or does not
+  An entry is JSON written by SDMap; one that cannot be read or does not
   have the expected form counts as no entry. Nothing in it is ever loaded
   as code.
   """
@@ -33,7 +33,7 @@ defmodule SdmCore.OutputCache do
   alias SdmSpec.{CanonicalJson, Id}
 
   @format 1
-  @marker ".sdm-output"
+  @marker ".sdmap-output"
 
   @typedoc "A file an output wrote: its path in the directory, its size and SHA-256."
   @type file :: %{path: String.t(), size: non_neg_integer(), sha256: String.t()}
@@ -42,7 +42,7 @@ defmodule SdmCore.OutputCache do
   The key of `output`: the digest of the canonical JSON of the entry
   format, the map's cache key `map_key`, the `head` of the map document
   (`name`, `sources`, `analyzers`), the configured views, the output's
-  type, path and options, and the code of SDM's core and of the output's
+  type, path and options, and the code of SDMap's core and of the output's
   plugin (`code/1`).
   """
   @spec key(Config.t(), Config.output(), String.t(), map(), module()) :: Id.t()
@@ -70,7 +70,7 @@ defmodule SdmCore.OutputCache do
   end
 
   @doc """
-  The code an output's files depend on: the MD5 of every module of SDM's
+  The code an output's files depend on: the MD5 of every module of SDMap's
   core, of the output plugin's application and of the `sdm_` applications
   they depend on (see `SdmCore.MapCache.code_of/1`).
   """
@@ -134,7 +134,7 @@ defmodule SdmCore.OutputCache do
     :ok
   end
 
-  @doc "Whether `name` is the name of an entry file, for `sdm clean`."
+  @doc "Whether `name` is the name of an entry file, for `sdmap clean`."
   @spec entry_file?(String.t()) :: boolean()
   def entry_file?(name), do: Regex.match?(~r/\Aoutput-[0-9a-f]{64}\.json(\.\d+\.tmp)?\z/, name)
 

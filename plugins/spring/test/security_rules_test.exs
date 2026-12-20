@@ -308,10 +308,10 @@ defmodule SdmSpring.SecurityRulesTest do
   test "matches the golden files" do
     for {golden, {c, _n}} <- [{@golden, analyze6()}, {@golden5, analyze5()}] do
       actual = canonical(c)
-      if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(golden, actual)
+      if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(golden, actual)
 
       assert actual == File.read!(golden),
-             "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+             "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
     end
   end
 

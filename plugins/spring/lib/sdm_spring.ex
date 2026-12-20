@@ -3,7 +3,7 @@
 
 defmodule SdmSpring do
   @moduledoc """
-  Spring plugin of the Software Documentation Map (SDM).
+  Spring plugin of the Software Documentation Map (SDMap).
 
     * `SdmSpring.Analyzer` (type `spring`) builds on the `jar` analyzer and
       adds what a Spring (Boot) application offers to the outside: HTTP

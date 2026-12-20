@@ -11,7 +11,7 @@ the specification version, the map's name, its sources with acquisition
 mode and snapshot, and its elements and links.
 
 ```json
-{"type": "json", "path": "sdm/json"}
+{"type": "json", "path": "sdmap/json"}
 ```
 
 The document is canonical JSON: object members sorted, no insignificant

@@ -42,10 +42,10 @@ defmodule SdmLognetGrpc.MixProject do
 
   # Sibling projects in this repository are path dependencies during
   # development, named by their folder relative to the repository root. Set
-  # SDM_HEX=1 to resolve them from Hex instead, which is required when
+  # SDMAP_HEX=1 to resolve them from Hex instead, which is required when
   # publishing, because Hex packages cannot depend on paths.
   defp sdm_dep(dir, requirement) do
-    if System.get_env("SDM_HEX") == "1", do: requirement, else: [path: "../../#{dir}"]
+    if System.get_env("SDMAP_HEX") == "1", do: requirement, else: [path: "../../#{dir}"]
   end
 
   defp package do

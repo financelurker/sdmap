@@ -7,7 +7,7 @@ defmodule SdmSdk.Connector do
 
   A connector is the only kind of plugin that may read outside the snapshot,
   such as files or, if the configuration allows it, the network. It returns
-  the items it read; SDM stores them in the snapshot with their provenance.
+  the items it read; SDMap stores them in the snapshot with their provenance.
 
   In mode `:pinned`, the connector MUST return an error if the source does not
   match `revision`. Mode `:frozen` sources are not passed to connectors.

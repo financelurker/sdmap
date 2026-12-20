@@ -14,14 +14,14 @@ defmodule SdmCliAspectsTest do
   @service "class:org.sdm.aop.service.OrderService"
 
   setup_all do
-    dir = Path.join(System.tmp_dir!(), "sdm-aspects-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "sdmap-aspects-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     File.cp!(@fixture, Path.join(dir, "app.jar"))
 
     config = %{
       "config_version" => "0.1.0",
       "name" => "AOP app",
-      "snapshot" => "sdm/snapshot",
+      "snapshot" => "sdmap/snapshot",
       "sources" => [
         %{
           "id" => "app",
@@ -31,10 +31,10 @@ defmodule SdmCliAspectsTest do
         }
       ],
       "analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}],
-      "outputs" => [%{"type" => "json", "path" => "sdm/json"}]
+      "outputs" => [%{"type" => "json", "path" => "sdmap/json"}]
     }
 
-    path = Path.join(dir, "sdm.json")
+    path = Path.join(dir, "sdmap.json")
     File.write!(path, JSON.encode!(config))
     {0, _, _} = run(["acquire", "--config", path])
     {0, _, _} = run(["build", "--config", path])
@@ -82,13 +82,13 @@ defmodule SdmCliAspectsTest do
         assert {0, out, err} = query(args, config)
         assert {0, ^out, ^err} = query(args, config)
         stderr = if err == "", do: "", else: "[stderr] " <> err
-        "$ sdm query " <> Enum.join(args, " ") <> "\n" <> mask(out) <> stderr
+        "$ sdmap query " <> Enum.join(args, " ") <> "\n" <> mask(out) <> stderr
       end)
 
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "an advice lists the places it intercepts", %{config: config} do

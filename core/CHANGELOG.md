@@ -50,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the code that intercepts those clients (such as a gRPC channel's
   client interceptor) before that of the contract.
 - Analyzers get the types of the analyzers of the build
-  (`SdmSdk.Analyzer.Input.analyzers`): every analyzer SDM knows that the
+  (`SdmSdk.Analyzer.Input.analyzers`): every analyzer SDMap knows that the
   configuration does not exclude, sorted.
 
 - `SdmCore.Query.impact/4` for a class, a data type or a table gives its
@@ -190,6 +190,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed from SDM to SDMap: the default map cache is `sdmap/cache`, and
+  output directories are marked by `.sdmap-output`; `clean` no longer
+  removes directories marked `.sdm-output`.
+
 - `SdmCore.Query.chain/4` follows the specification's chain rules for
   patterns: from a contract also to the contracts that a `matches` link
   joins with it, and from `data` that code writes on to the code that
@@ -214,14 +218,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Erlang's external term format and decoded with `binary_to_term` and the
   option `:safe` (no new atoms, no functions), after the digest check. On
   a map of 253,539 elements and 485,577 links, reading the cache took
-  about 260 s and now takes 3.7 s; `sdm query` with a cached map took
+  about 260 s and now takes 3.7 s; `sdmap query` with a cached map took
   295.5 s and now takes 13.0 s. Cache files of earlier formats count as a
   miss and are removed by the next build. With `--verbose`, the log has
   the time of each step of a cache hit. The entry also holds the rank of
   each element: the position of the least restrictive visibility level at
   which `SdmCore.Build.filter/4` shows it.
 
-- `sdm query entries` lists the contracts of the specification's
+- `sdmap query entries` lists the contracts of the specification's
   interaction concepts (`operation`, `channel`, `trigger`) with the methods
   that realize them, found through the realization links; the types
   `http_endpoint`, `remote_endpoint`, `message_channel` and
@@ -264,9 +268,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error `no_map` otherwise.
 
 - Map cache (`SdmCore.MapCache`): the build keeps what the analyzers found
-  in the configured `cache` directory (default `sdm/cache`), keyed by a
+  in the configured `cache` directory (default `sdmap/cache`), keyed by a
   digest of the snapshot without retrieval times, the configuration the
-  analysis depends on and the MD5 of SDM's analyzing code. A build of an
+  analysis depends on and the MD5 of SDMap's analyzing code. A build of an
   unchanged snapshot then skips the analysis and gives the same result. An
   unusable cache file is reported as warning `invalid_cache` and the
   snapshot analyzed again; a cache that cannot be written as warning
@@ -275,9 +279,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   analyze in any case. The log (level info) names the time of each
   analyzer and of the whole analysis.
 - `SdmCore.clean/1` (`SdmCore.Clean`): removes the output directories that
-  carry SDM's marker, the map cache's own files and the snapshot's manifest
+  carry SDMap's marker, the map cache's own files and the snapshot's manifest
   and blobs; an output directory
-  SDM did not create is reported as `not_removed` and kept.
+  SDMap did not create is reported as `not_removed` and kept.
 
 - Views: outputs get the configured `views`, or the default views
   `augmented` (all abstractions, if the map has any) and `code`, with their
@@ -302,7 +306,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every contribution, assigns visibility per source, validates the map
   against the specification, and renders each output filtered to its
   `max_visibility`.
-- Output directories are replaced completely on each build, but only if SDM
+- Output directories are replaced completely on each build, but only if SDMap
   created them.
 - Build applies the enrichments of analyzers to elements of earlier
   analyzers. A contribution whose enrichments name an unknown element, have

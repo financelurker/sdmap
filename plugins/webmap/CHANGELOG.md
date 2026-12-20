@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The output reports its progress through `progress` in its input, for
-  the progress bar of `sdm run`: over the seven steps of preparing its
+  the progress bar of `sdmap run`: over the seven steps of preparing its
   files, then over the files as it makes each; its files do not depend
   on it.
 - The sequence shows a dispatched call as the activity does, at each
@@ -602,7 +602,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named after the called method, with a `ref` per implementation on the
   lane of its bean, guarded by its class, or a row that says that the map
   has no implementation.
-- `sdm diagnose map` starts the browser without background throttling and
+- `sdmap diagnose map` starts the browser without background throttling and
   input flood protection, and reports an input event that is not
   acknowledged within 15 s as a timeout of the run instead of waiting.
 - The API area holds the `operation` elements that the map serves; Database
@@ -635,7 +635,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The sequence diagram in the details panel of the UML view, with its
   larger view and Mermaid text. The flow of each behaviour is drawn in the
   map itself; the details panel keeps attributes, level, links and the
-  diagram's Mermaid text. `sdm diagram sequence` is unchanged.
+  diagram's Mermaid text. `sdmap diagram sequence` is unchanged.
 - The layer switches of the UML view; views replace them.
 
 ### Added
@@ -700,7 +700,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   level, also in a later build of the map.
 - Search hits on a lower level say where they lie, such as
   "in OwnerService (java)" (`where` in `search.js`).
-- `sdm diagnose map` also switches levels, of single boxes and of all.
+- `sdmap diagnose map` also switches levels, of single boxes and of all.
 - Levels in the UML view: a Spring bean shows its endpoints, jobs and
   public operations, and the names of its levels under its name
   (`spring | java`); a click on `java` shows the bean's classes with all

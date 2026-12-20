@@ -3,7 +3,7 @@
 
 defmodule SdmLognetGrpc do
   @moduledoc """
-  LogNet plugin of the Software Documentation Map (SDM).
+  LogNet plugin of the Software Documentation Map (SDMap).
 
     * `SdmLognetGrpc.Analyzer` (type `lognet_grpc`) builds on the `jar`
       and `grpc_java` analyzers. It links the gRPC services that LogNet's

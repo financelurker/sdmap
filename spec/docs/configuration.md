@@ -13,7 +13,7 @@ must not start with `/` or contain `..` segments.
 {
   "config_version": "0.1.0",
   "name": "Spring PetClinic",
-  "snapshot": "sdm/snapshot",
+  "snapshot": "sdmap/snapshot",
   "sources": [
     {
       "id": "petclinic",
@@ -25,7 +25,7 @@ must not start with `/` or contain `..` segments.
   ],
   "analyzers": [{"type": "spring", "options": {"max_entries": 50000}}],
   "outputs": [
-    {"type": "webmap", "path": "sdm/map"}
+    {"type": "webmap", "path": "sdmap/map"}
   ],
   "views": [
     {"name": "augmented", "abstractions": "all"},
@@ -38,7 +38,7 @@ must not start with `/` or contain `..` segments.
 |---|---|
 | `name` | The name of the map |
 | `snapshot` | The snapshot directory |
-| `cache` | Optional: the directory of the map cache, default `sdm/cache`. Implementations MAY keep what the analysis of a snapshot found there and reuse it while the snapshot, the configuration and the implementation are the same; the result MUST be the same as without it. The cache holds what the snapshot holds and needs the same care. |
+| `cache` | Optional: the directory of the map cache, default `sdmap/cache`. Implementations MAY keep what the analysis of a snapshot found there and reuse it while the snapshot, the configuration and the implementation are the same; the result MUST be the same as without it. The cache holds what the snapshot holds and needs the same care. |
 | `sources` | What to acquire. `type` selects the connector, `options` are passed to it. `revision` is required in mode `pinned`. |
 | `analyzers` | Optional. Analyzers start on their own when they apply to the input; an entry here makes an analyzer run in any case and passes it `options`. `"enabled": false` excludes an analyzer; the map then records it as `excluded`. |
 | `inferencers` | Optional. Inferencers estimate, after the analyzers, what the sources do not say for certain, such as which data structures are alike; their estimates go into the map apart from the facts (see [Inferences](data-model.md#inferences)). Only the inferencers listed here run, each with its `options`; `"enabled": false` leaves one out. Without this member, nothing is estimated. |
@@ -76,7 +76,7 @@ that no selected abstraction represents is shown as it is. Each view has
 Outputs that offer views offer them in the order of the configuration; the
 first is the one they show first.
 
-Without `views`, SDM uses default views, derived from the map alone:
+Without `views`, SDMap uses default views, derived from the map alone:
 
 - if the map has `represents` links, `augmented`: all layers and all
   abstractions, so the highest abstraction of each element shows;

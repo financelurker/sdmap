@@ -3,7 +3,7 @@
 
 defmodule SdmCli.Store do
   @moduledoc """
-  Answers `sdm query` and `sdm diagram` from the query index in the cache
+  Answers `sdmap query` and `sdmap diagram` from the query index in the cache
   (see `SdmCore.QueryStore`) when there is one, which takes milliseconds;
   otherwise, or if the index turns out to be damaged, from the map cache
   as before, which takes as long as loading the map.

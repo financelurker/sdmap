@@ -69,7 +69,7 @@ defmodule SdmMap.AnalyzerTest do
   defp source(id, map, include \\ "reference") do
     bytes = %{
       "map" => if(is_binary(map), do: map, else: JSON.encode!(map)),
-      "reference" => JSON.encode!(%{"include" => include, "path" => "../#{id}/sdm/json"})
+      "reference" => JSON.encode!(%{"include" => include, "path" => "../#{id}/sdmap/json"})
     }
 
     items =
@@ -84,7 +84,7 @@ defmodule SdmMap.AnalyzerTest do
 
     {%SnapshotSource{
        id: id,
-       type: "sdm_map",
+       type: "sdmap",
        mode: :frozen,
        items: Enum.sort_by(items, & &1.key)
      }, bytes}
@@ -119,7 +119,7 @@ defmodule SdmMap.AnalyzerTest do
              "purl" => @purl,
              "sha256" => @sha,
              "include" => "reference",
-             "path" => "../module/sdm/json"
+             "path" => "../module/sdmap/json"
            }
   end
 
@@ -206,7 +206,7 @@ defmodule SdmMap.AnalyzerTest do
   test "the first source by id keeps a library that two maps match" do
     c = analyze(product(), [source("b", module_map()), source("a", module_map())])
 
-    assert [%{attributes: %{"map" => %{"path" => "../a/sdm/json"}}}] = c.enrichments
+    assert [%{attributes: %{"map" => %{"path" => "../a/sdmap/json"}}}] = c.enrichments
     assert [%{code: :library_already_referenced, location: %{"source" => "b"}}] = c.diagnostics
   end
 
@@ -245,7 +245,7 @@ defmodule SdmMap.AnalyzerTest do
     }
   end
 
-  test "applies when there is an sdm_map source" do
+  test "applies when there is an sdmap source" do
     {source, _} = source("module", module_map())
     input = %Input{sources: [source], read: nil, elements: [], links: [], options: %{}}
     assert Analyzer.applies?(input)

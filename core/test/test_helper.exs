@@ -56,7 +56,7 @@ defmodule SdmCore.TestHelper do
         overrides
       )
 
-    path = Path.join(dir, "sdm.json")
+    path = Path.join(dir, "sdmap.json")
     File.write!(path, JSON.encode!(config))
     path
   end

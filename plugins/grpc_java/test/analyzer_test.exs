@@ -70,34 +70,34 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
   test "matches the golden file for the gRPC app" do
     actual = canonical(analyze(input()))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
     assert actual == File.read!(@golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the Spring gRPC app" do
     actual = canonical(analyze(input(spring_app(), spring_elements())))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@spring_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@spring_golden, actual)
 
     assert actual == File.read!(@spring_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the grpc-spring app" do
     actual = canonical(analyze(input(devh_app(), devh_elements())))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@devh_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@devh_golden, actual)
 
     assert actual == File.read!(@devh_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "matches the golden file for the shop's checkout client" do
     actual = canonical(analyze(input(checkout_app(), checkout_elements())))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@checkout_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@checkout_golden, actual)
 
     assert actual == File.read!(@checkout_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "links nothing in a grpc-spring app, whose framework sets up all services and stubs" do
@@ -107,10 +107,10 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
   test "matches the golden file for the LogNet app" do
     actual = canonical(analyze(input(lognet_app(), lognet_elements())))
-    if System.get_env("SDM_UPDATE_GOLDEN") == "1", do: File.write!(@lognet_golden, actual)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@lognet_golden, actual)
 
     assert actual == File.read!(@lognet_golden),
-           "golden file differs; run with SDM_UPDATE_GOLDEN=1 to update it and review the diff"
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
   test "links in a LogNet app only the plain grpc-java client" do
@@ -269,7 +269,7 @@ defmodule SdmGrpcJava.AnalyzerTest do
     root = setup["setup"]
     frame = setup["setup grpc"]
     assert frame.parent == root.id and by_id[root.parent].type == "artifact"
-    assert frame.attributes == %{"framework" => "sdm", "setup" => %{"technology" => "grpc"}}
+    assert frame.attributes == %{"framework" => "sdmap", "setup" => %{"technology" => "grpc"}}
 
     assert setup["grpc_java channel dns:///Orders.Shop.svc:8443"].attributes == %{
              "framework" => "grpc_java",

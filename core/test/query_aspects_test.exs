@@ -409,7 +409,7 @@ defmodule SdmCore.QueryAspectsTest do
 
   test "an index in files answers as one in memory" do
     m = map()
-    dir = Path.join(System.tmp_dir!(), "sdm-aspects-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "sdmap-aspects-#{System.unique_integer([:positive])}")
 
     try do
       File.mkdir_p!(dir)

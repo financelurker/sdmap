@@ -3,9 +3,9 @@
 
 defmodule SdmCore do
   @moduledoc """
-  Core of the Software Documentation Map (SDM).
+  Core of the Software Documentation Map (SDMap).
 
-  The core runs the two steps of SDM with the plugins it is given:
+  The core runs the two steps of SDMap with the plugins it is given:
 
     * `acquire/3`: connectors read the sources into a snapshot
       (`SdmCore.Acquire`)

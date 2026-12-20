@@ -101,7 +101,7 @@ defmodule SdmCore.OutputCacheTest do
   test "a broken entry counts as none, and clean removes the entries", %{tmp_dir: dir} do
     path = acquired(dir)
     {:ok, _} = SdmCore.build(path, plugins())
-    cache = Path.join(dir, "sdm/cache")
+    cache = Path.join(dir, "sdmap/cache")
     entries = cache |> File.ls!() |> Enum.filter(&OutputCache.entry_file?/1)
     assert length(entries) == 2
 

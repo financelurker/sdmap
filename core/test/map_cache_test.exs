@@ -25,7 +25,7 @@ defmodule SdmCore.MapCacheTest do
   # The map cache's files, without the entries of the output cache.
   defp cache_files(dir) do
     dir
-    |> Path.join("sdm/cache")
+    |> Path.join("sdmap/cache")
     |> File.ls!()
     |> Enum.reject(&(String.starts_with?(&1, "output-") or &1 == "views.txt"))
     |> Enum.sort()
@@ -38,7 +38,7 @@ defmodule SdmCore.MapCacheTest do
     assert {:ok, first} = SdmCore.build(path, plugins())
     outputs = tree(Path.join(dir, "out"))
     assert [".gitignore", "map-" <> _] = cache_files(dir)
-    assert File.read!(Path.join(dir, "sdm/cache/.gitignore")) == "*\n"
+    assert File.read!(Path.join(dir, "sdmap/cache/.gitignore")) == "*\n"
 
     # Without the snapshot's blobs, only the cache can give the same map.
     File.rm_rf!(Path.join(dir, "snapshot/blobs"))
@@ -55,7 +55,7 @@ defmodule SdmCore.MapCacheTest do
   test "cache: :only takes the map from the cache or fails with no_map", %{tmp_dir: dir} do
     path = acquired(dir)
     assert {:error, [%{code: :no_map}]} = SdmCore.build_map(path, plugins(), cache: :only)
-    refute File.exists?(Path.join(dir, "sdm/cache"))
+    refute File.exists?(Path.join(dir, "sdmap/cache"))
 
     {:ok, built} = SdmCore.build(path, plugins())
     assert {:ok, _config, cached} = SdmCore.build_map(path, plugins(), cache: :only)
@@ -68,7 +68,7 @@ defmodule SdmCore.MapCacheTest do
     [_, name] = cache_files(dir)
 
     [header, body] =
-      dir |> Path.join("sdm/cache/" <> name) |> File.read!() |> String.split("\n", parts: 2)
+      dir |> Path.join("sdmap/cache/" <> name) |> File.read!() |> String.split("\n", parts: 2)
 
     assert %{"format" => 5, "key" => key, "sha256" => digest} = JSON.decode!(header)
     assert header == SdmSpec.CanonicalJson.encode!(JSON.decode!(header))
@@ -81,8 +81,8 @@ defmodule SdmCore.MapCacheTest do
 
   test "an entry of an earlier format is replaced", %{tmp_dir: dir} do
     path = acquired(dir)
-    File.mkdir_p!(Path.join(dir, "sdm/cache"))
-    old = Path.join(dir, "sdm/cache/map-#{key(path)}.json")
+    File.mkdir_p!(Path.join(dir, "sdmap/cache"))
+    old = Path.join(dir, "sdmap/cache/map-#{key(path)}.json")
     File.write!(old, "{}")
     {:ok, _} = SdmCore.build(path, plugins())
     refute File.exists?(old)
@@ -98,7 +98,7 @@ defmodule SdmCore.MapCacheTest do
       {:ok, _} = d |> acquired() |> SdmCore.build(plugins())
     end
 
-    assert tree(Path.join(one, "sdm/cache")) == tree(Path.join(two, "sdm/cache"))
+    assert tree(Path.join(one, "sdmap/cache")) == tree(Path.join(two, "sdmap/cache"))
   end
 
   test "the key ignores retrieval times, the name, outputs and views", %{tmp_dir: dir} do
@@ -176,7 +176,7 @@ defmodule SdmCore.MapCacheTest do
     path = acquired(dir)
     {:ok, first} = SdmCore.build(path, plugins())
     [_, file] = cache_files(dir)
-    file = Path.join(dir, "sdm/cache/" <> file)
+    file = Path.join(dir, "sdmap/cache/" <> file)
     valid = File.read!(file)
     [header, body] = String.split(valid, "\n", parts: 2)
     header = JSON.decode!(header)
@@ -260,7 +260,7 @@ defmodule SdmCore.MapCacheTest do
     path = acquired(dir)
     {:ok, _} = SdmCore.build(path, plugins())
     [_, old] = cache_files(dir)
-    File.write!(Path.join(dir, "sdm/cache/keep-me.txt"), "")
+    File.write!(Path.join(dir, "sdmap/cache/keep-me.txt"), "")
 
     write_config(dir, %{
       "analyzers" => [%{"type" => "dependent"}, %{"type" => "fake", "options" => %{"x" => 1}}]

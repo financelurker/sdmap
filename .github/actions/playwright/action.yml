@@ -23,7 +23,7 @@ runs:
     - name: Keep downloaded system packages for the cache
       shell: bash
       run: |
-        archives=/var/cache/sdm-apt-archives
+        archives=/var/cache/sdmap-apt-archives
         sudo mkdir -p "$archives"
         sudo chown "$(id -u):$(id -g)" "$archives"
         echo "Dir::Cache::Archives \"$archives\";" | sudo tee /etc/apt/apt.conf.d/90sdm-archives > /dev/null
@@ -32,7 +32,7 @@ runs:
       with:
         path: |
           ~/.cache/ms-playwright
-          /var/cache/sdm-apt-archives
+          /var/cache/sdmap-apt-archives
         # The lock file pins the Playwright version, which pins the browser
         # build and the list of system packages.
         key: playwright-${{ runner.os }}-${{ inputs.engine }}-${{ hashFiles('plugins/webmap/test/browser/package-lock.json') }}
@@ -43,7 +43,7 @@ runs:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
         npm ci --ignore-scripts
-        archives=/var/cache/sdm-apt-archives
+        archives=/var/cache/sdmap-apt-archives
         # With the cache restored, the system packages are installed from
         # the cached .deb files with dpkg, without the network: no package
         # index has to be fetched, so no mirror or package source has to

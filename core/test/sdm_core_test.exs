@@ -39,7 +39,7 @@ defmodule SdmCoreTest do
     assert one =~ "method p.Q#run()V\n"
     assert File.read!(Path.join(dir, "out/two/elements.txt")) == one
     assert File.read!(Path.join(dir, "out/one/sub/links.txt")) =~ "references"
-    assert File.exists?(Path.join(dir, "out/one/.sdm-output"))
+    assert File.exists?(Path.join(dir, "out/one/.sdmap-output"))
     assert File.exists?(Path.join(dir, "out/two/extra.txt"))
   end
 
@@ -532,7 +532,7 @@ defmodule SdmCoreTest do
     assert [%{code: :unknown_plugin, location: %{"pointer" => "/outputs/0/type"}}] = errors
   end
 
-  test "analyzers get the dialects SDM knows, sorted, with their options", %{tmp_dir: dir} do
+  test "analyzers get the dialects SDMap knows, sorted, with their options", %{tmp_dir: dir} do
     config =
       write_config(dir, %{
         "analyzers" => [%{"type" => "fake"}, %{"type" => "hosting"}],
@@ -638,15 +638,15 @@ defmodule SdmCoreTest do
     assert Enum.map(errors, &{&1.location["pointer"], &1.message}) == [
              {"/extra", "/extra: is not an allowed member"},
              {"/outputs/0/max_visibility",
-              "/outputs/0/max_visibility: SDM has no visibility levels any more; delete this member"},
+              "/outputs/0/max_visibility: SDMap has no visibility levels any more; delete this member"},
              {"/sources/0/visibility",
-              "/sources/0/visibility: SDM has no visibility levels any more; delete this member"},
+              "/sources/0/visibility: SDMap has no visibility levels any more; delete this member"},
              {"/visibility",
-              "/visibility: SDM has no visibility levels any more; delete this member"}
+              "/visibility: SDMap has no visibility levels any more; delete this member"}
            ]
   end
 
-  test "outputs never replace a directory SDM did not create, nor write unsafe paths", %{
+  test "outputs never replace a directory SDMap did not create, nor write unsafe paths", %{
     tmp_dir: dir
   } do
     config =
@@ -661,7 +661,7 @@ defmodule SdmCoreTest do
     assert [%{code: :foreign_output_dir}] = Enum.reject(report.diagnostics, &(&1.code == :note))
     assert File.read!(Path.join(dir, "mine/keep.txt")) == "precious"
 
-    for bad <- ["../escape.txt", "/abs.txt", "a//b", "a\\b", ".sdm-output"] do
+    for bad <- ["../escape.txt", "/abs.txt", "a//b", "a\\b", ".sdmap-output"] do
       write_config(dir, %{
         "outputs" => [
           %{

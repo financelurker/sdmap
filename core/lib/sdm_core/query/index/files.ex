@@ -27,7 +27,7 @@ defmodule SdmCore.Query.Index.Files do
   rows give the same bytes, since everything is sorted and encoded with
   `:deterministic`.
 
-  The files are SDM's own, but they are read as untrusted data: each
+  The files are SDMap's own, but they are read as untrusted data: each
   offset is checked against the size of its file, each term is decoded
   with `:safe` and must have the form its row has. A file that breaks this
   raises `SdmCore.Query.Index.Files.Invalid`, which the caller turns into

@@ -3,7 +3,7 @@
 
 defmodule SdmJsAnalyzer do
   @moduledoc """
-  JavaScript plugin of the Software Documentation Map (SDM).
+  JavaScript plugin of the Software Documentation Map (SDMap).
 
     * `SdmJsAnalyzer.Analyzer` (type `js`) reads the JavaScript that the
       `html` analyzer marked in documents: the code of event handlers

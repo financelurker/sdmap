@@ -4,7 +4,7 @@
 defmodule SdmJavaArchive do
   @moduledoc """
   Defensive readers for Java archives, shared by the plugins of the Software
-  Documentation Map (SDM) that analyze Java artifacts: the Java analyzer and
+  Documentation Map (SDMap) that analyze Java artifacts: the Java analyzer and
   framework analyzers such as Spring.
 
     * `SdmJavaArchive.Zip` lists and reads the entries of a JAR, WAR or ZIP

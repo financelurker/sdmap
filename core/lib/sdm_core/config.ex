@@ -8,13 +8,13 @@ defmodule SdmCore.Config do
 
   Paths in the configuration are relative to the directory of the
   configuration file; the loaded configuration holds them resolved. The map
-  cache is in `cache`, by default `sdm/cache`; a configuration built
+  cache is in `cache`, by default `sdmap/cache`; a configuration built
   without a `cache_dir` uses no cache.
   """
 
   alias SdmSdk.{Diagnostic, Source}
 
-  @default_cache "sdm/cache"
+  @default_cache "sdmap/cache"
 
   @enforce_keys [
     :path,
@@ -240,7 +240,7 @@ defmodule SdmCore.Config do
 
   defp removed(pointer, "is not an allowed member" = message) do
     if pointer =~ @removed,
-      do: "SDM has no visibility levels any more; delete this member",
+      do: "SDMap has no visibility levels any more; delete this member",
       else: message
   end
 

@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule Mix.Tasks.Sdm.Check.Deps do
+defmodule Mix.Tasks.Sdmap.Check.Deps do
   @shortdoc "Checks the dependency direction between the repository's projects"
   @moduledoc """
   Checks that the repository's Mix projects depend on each other only in the
   allowed direction, as defined by `SdmTools.Layout`, and only through
   `sdm_dep/2`.
 
-      mix sdm.check.deps [ROOT]
+      mix sdmap.check.deps [ROOT]
 
   `ROOT` is the repository root and defaults to `..`.
   """

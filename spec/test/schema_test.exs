@@ -60,7 +60,7 @@ defmodule SdmSpec.SchemaTest do
     end
   end
 
-  test "the SDM schemas use only supported keywords" do
+  test "the SDMap schemas use only supported keywords" do
     for kind <- SdmSpec.kinds() do
       # Walking an empty object through every schema would not reach all
       # subschemas, so walk the schema documents themselves.

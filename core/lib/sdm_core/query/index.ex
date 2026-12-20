@@ -9,7 +9,7 @@ defmodule SdmCore.Query.Index do
   The rows live in a protected ETS table owned by the process that built
   the index; lookups from other processes copy only the rows they read, so
   many questions can be answered at once. Or they live in files
-  (`SdmCore.Query.Index.Files`, see `open/2`), which `sdm build` writes
+  (`SdmCore.Query.Index.Files`, see `open/2`), which `sdmap build` writes
   once so that a question without a map server reads only its rows. The
   rows are only ever read by key, never listed, so their internal order
   cannot reach a result. Lists in

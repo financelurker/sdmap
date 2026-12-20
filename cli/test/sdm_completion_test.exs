@@ -5,7 +5,7 @@ defmodule SdmCompletionTest do
   use ExUnit.Case, async: true
 
   @shell_dir Path.expand("../shell", __DIR__)
-  @completion Path.join(@shell_dir, "sdm-completion.sh")
+  @completion Path.join(@shell_dir, "sdmap-completion.sh")
 
   @moduletag :tmp_dir
 
@@ -21,7 +21,7 @@ defmodule SdmCompletionTest do
     source '#{@completion}'
     COMP_WORDS=(#{quoted})
     COMP_CWORD=#{length(words) - 1}
-    _sdm_complete 2>/dev/null
+    _sdmap_complete 2>/dev/null
     printf '%s\\n' "${COMPREPLY[@]}"
     """
 
@@ -31,18 +31,18 @@ defmodule SdmCompletionTest do
   end
 
   test "the completion offers exactly the commands of the CLI", %{tmp_dir: dir} do
-    assert complete("sdm ", dir) == Enum.sort(SdmCli.commands())
+    assert complete("sdmap ", dir) == Enum.sort(SdmCli.commands())
   end
 
   test "commands, options and configuration files are completed", %{tmp_dir: dir} do
-    File.write!(Path.join(dir, "sdm.json"), "{}")
+    File.write!(Path.join(dir, "sdmap.json"), "{}")
     File.write!(Path.join(dir, "notes.txt"), "")
     File.mkdir!(Path.join(dir, "conf"))
 
-    assert complete("sdm r", dir) == ["run"]
-    assert complete("sdm run --c", dir) == ["--config"]
+    assert complete("sdmap r", dir) == ["run"]
+    assert complete("sdmap run --c", dir) == ["--config"]
 
-    assert complete("sdm build -", dir) == [
+    assert complete("sdmap build -", dir) == [
              "--config",
              "--details",
              "--help",
@@ -50,11 +50,11 @@ defmodule SdmCompletionTest do
              "--verbose"
            ]
 
-    assert complete("sdm acquire -", dir) == ["--config", "--details", "--help", "--verbose"]
-    assert complete("sdm clean -", dir) == ["--config", "--help"]
-    assert complete("sdm cl", dir) == ["clean"]
+    assert complete("sdmap acquire -", dir) == ["--config", "--details", "--help", "--verbose"]
+    assert complete("sdmap clean -", dir) == ["--config", "--help"]
+    assert complete("sdmap cl", dir) == ["clean"]
 
-    assert complete("sdm query ", dir) == [
+    assert complete("sdmap query ", dir) == [
              "chain",
              "entries",
              "family",
@@ -67,29 +67,29 @@ defmodule SdmCompletionTest do
              "views"
            ]
 
-    assert complete("sdm query --format json l", dir) == ["links"]
-    assert complete("sdm query links x ", dir) == []
-    assert complete("sdm query links x --format ", dir) == ["json", "text"]
-    assert complete("sdm query links x --direction ", dir) == ["both", "in", "out"]
-    assert complete("sdm query find x --l", dir) == ["--limit"]
-    assert complete("sdm version -", dir) == ["--help"]
-    assert complete("sdm run --config ", dir) == ["conf", "sdm.json"]
-    assert complete("sdm --verbose b", dir) == ["build"]
-    assert complete("sdm build --config sdm.json --verbose ", dir) == []
-    assert complete("sdm diagram ", dir) == ["sequence", "structure"]
-    assert complete("sdm diagram --depth 2 s", dir) == ["sequence", "structure"]
-    assert complete("sdm diagram --depth 2 st", dir) == ["structure"]
-    assert complete("sdm diagram sequence ", dir) == []
-    assert complete("sdm diagram sequence x --d", dir) == ["--depth"]
+    assert complete("sdmap query --format json l", dir) == ["links"]
+    assert complete("sdmap query links x ", dir) == []
+    assert complete("sdmap query links x --format ", dir) == ["json", "text"]
+    assert complete("sdmap query links x --direction ", dir) == ["both", "in", "out"]
+    assert complete("sdmap query find x --l", dir) == ["--limit"]
+    assert complete("sdmap version -", dir) == ["--help"]
+    assert complete("sdmap run --config ", dir) == ["conf", "sdmap.json"]
+    assert complete("sdmap --verbose b", dir) == ["build"]
+    assert complete("sdmap build --config sdmap.json --verbose ", dir) == []
+    assert complete("sdmap diagram ", dir) == ["sequence", "structure"]
+    assert complete("sdmap diagram --depth 2 s", dir) == ["sequence", "structure"]
+    assert complete("sdmap diagram --depth 2 st", dir) == ["structure"]
+    assert complete("sdmap diagram sequence ", dir) == []
+    assert complete("sdmap diagram sequence x --d", dir) == ["--depth"]
 
-    assert complete("sdm di", dir) == ["diagnose", "diagram"]
-    assert complete("sdm diagnose ", dir) == ["map"]
-    assert complete("sdm diagnose --seed 7 m", dir) == ["map"]
-    assert complete("sdm diagnose map ", dir) == []
-    assert complete("sdm diagnose map --seed ", dir) == []
-    assert complete("sdm diagnose map --sl", dir) == ["--slowdown"]
+    assert complete("sdmap di", dir) == ["diagnose", "diagram"]
+    assert complete("sdmap diagnose ", dir) == ["map"]
+    assert complete("sdmap diagnose --seed 7 m", dir) == ["map"]
+    assert complete("sdmap diagnose map ", dir) == []
+    assert complete("sdmap diagnose map --seed ", dir) == []
+    assert complete("sdmap diagnose map --sl", dir) == ["--slowdown"]
 
-    assert complete("sdm diagnose -", dir) == [
+    assert complete("sdmap diagnose -", dir) == [
              "--browser",
              "--config",
              "--help",
@@ -99,7 +99,7 @@ defmodule SdmCompletionTest do
              "--steps"
            ]
 
-    assert complete("sdm diagram -", dir) == [
+    assert complete("sdmap diagram -", dir) == [
              "--config",
              "--depth",
              "--help",
@@ -112,42 +112,46 @@ defmodule SdmCompletionTest do
   end
 
   test "--view completes the names of the views from the cache", %{tmp_dir: dir} do
-    File.mkdir_p!(Path.join(dir, "sdm/cache"))
-    File.write!(Path.join(dir, "sdm/cache/views.txt"), "augmented\ncode\n")
-    File.mkdir_p!(Path.join(dir, "other/sdm/cache"))
+    File.mkdir_p!(Path.join(dir, "sdmap/cache"))
+    File.write!(Path.join(dir, "sdmap/cache/views.txt"), "augmented\ncode\n")
+    File.mkdir_p!(Path.join(dir, "other/sdmap/cache"))
     # Lines that are no view names are left out.
-    File.write!(Path.join(dir, "other/sdm/cache/views.txt"), "spring\nBad Name\n$(x)\n\nweb\n")
+    File.write!(Path.join(dir, "other/sdmap/cache/views.txt"), "spring\nBad Name\n$(x)\n\nweb\n")
 
-    assert complete("sdm query entries --view ", dir) == ["augmented", "code"]
-    assert complete("sdm query entries --view c", dir) == ["code"]
-    assert complete("sdm diagram sequence x --view a", dir) == ["augmented"]
+    assert complete("sdmap query entries --view ", dir) == ["augmented", "code"]
+    assert complete("sdmap query entries --view c", dir) == ["code"]
+    assert complete("sdmap diagram sequence x --view a", dir) == ["augmented"]
 
-    assert complete("sdm query --config other/sdm.json find x --view ", dir) == ["spring", "web"]
-    assert complete("sdm query find x --view w --config other/sdm.json", dir) == []
-    assert complete("sdm query find x --config other/sdm.json --view w", dir) == ["web"]
-    assert complete("sdm query --view code ", dir) |> Enum.member?("views")
+    assert complete("sdmap query --config other/sdmap.json find x --view ", dir) == [
+             "spring",
+             "web"
+           ]
+
+    assert complete("sdmap query find x --view w --config other/sdmap.json", dir) == []
+    assert complete("sdmap query find x --config other/sdmap.json --view w", dir) == ["web"]
+    assert complete("sdmap query --view code ", dir) |> Enum.member?("views")
   end
 
-  test "--view asks sdm query views without the file in the cache", %{tmp_dir: dir} do
+  test "--view asks sdmap query views without the file in the cache", %{tmp_dir: dir} do
     bin = Path.join(dir, "bin")
     File.mkdir_p!(bin)
-    fake = Path.join(bin, "sdm")
+    fake = Path.join(bin, "sdmap")
 
     File.write!(fake, """
     #!/bin/sh
-    [ "$1 $2 $3 $4" = "query views --config conf/sdm.json" ] || exit 2
+    [ "$1 $2 $3 $4" = "query views --config conf/sdmap.json" ] || exit 2
     printf 'main\\tlayers none\\tabstractions none\\nextra\\tlayers a\\tabstractions none\\n'
     """)
 
     File.chmod!(fake, 0o755)
 
-    assert complete("sdm query entries --config conf/sdm.json --view ", dir, bin) == [
+    assert complete("sdmap query entries --config conf/sdmap.json --view ", dir, bin) == [
              "extra",
              "main"
            ]
 
-    # Without sdm, nothing.
-    assert complete("sdm query entries --view ", dir) == []
+    # Without sdmap, nothing.
+    assert complete("sdmap query entries --view ", dir) == []
   end
 
   # Completes `line` (the cursor at its end) as Bash would, with COMP_LINE
@@ -162,7 +166,7 @@ defmodule SdmCompletionTest do
     COMP_POINT=${#COMP_LINE}
     COMP_WORDS=(#{quoted})
     COMP_CWORD=#{length(words) - 1}
-    _sdm_complete 2>/dev/null
+    _sdmap_complete 2>/dev/null
     printf '%s\n' "${COMPREPLY[@]}"
     """
 
@@ -175,12 +179,12 @@ defmodule SdmCompletionTest do
     String.split(out, "\n", trim: true)
   end
 
-  # A stand-in for the installed sdm: it notes its arguments and answers
-  # sdm query complete.
+  # A stand-in for the installed sdmap: it notes its arguments and answers
+  # sdmap query complete.
   defp fake_sdm(dir) do
     bin = Path.join(dir, "bin")
     File.mkdir_p!(bin)
-    fake = Path.join(bin, "sdm")
+    fake = Path.join(bin, "sdmap")
 
     File.write!(fake, """
     #!/bin/sh
@@ -202,142 +206,156 @@ defmodule SdmCompletionTest do
 
   defp calls(file), do: if(File.exists?(file), do: File.read!(file), else: "")
 
-  test "the element of a query or diagram is completed by sdm query complete", %{tmp_dir: dir} do
+  test "the element of a query or diagram is completed by sdmap query complete", %{tmp_dir: dir} do
     {bin, calls} = fake_sdm(dir)
     words = &(String.split(&1) ++ if(String.ends_with?(&1, " "), do: [""], else: []))
     complete = fn line -> complete_line(line, words.(line), dir, bin) end
 
-    assert complete.("sdm query impact own") == ["OwnerController", "OwnerService"]
+    assert complete.("sdmap query impact own") == ["OwnerController", "OwnerService"]
     assert calls(calls) == "query complete own\n"
 
     for line <- [
-          "sdm query show own",
-          "sdm query links own",
-          "sdm query chain own",
-          "sdm query similar own",
-          "sdm query family own",
-          "sdm query path own",
-          "sdm query path own own",
-          "sdm --verbose query --format json impact --depth 2 own",
-          "sdm diagram sequence own",
-          "sdm diagram structure own"
+          "sdmap query show own",
+          "sdmap query links own",
+          "sdmap query chain own",
+          "sdmap query similar own",
+          "sdmap query family own",
+          "sdmap query path own",
+          "sdmap query path own own",
+          "sdmap --verbose query --format json impact --depth 2 own",
+          "sdmap diagram sequence own",
+          "sdmap diagram structure own"
         ] do
       assert complete.(line) == ["OwnerController", "OwnerService"], line
     end
 
     # --view and --config go with it.
     File.rm!(calls)
-    assert complete.("sdm query impact --view code own") == ["OwnerController", "OwnerService"]
+    assert complete.("sdmap query impact --view code own") == ["OwnerController", "OwnerService"]
 
-    assert complete.("sdm --config conf/sdm.json diagram sequence own") ==
+    assert complete.("sdmap --config conf/sdmap.json diagram sequence own") ==
              ["OwnerController", "OwnerService"]
 
     assert calls(calls) ==
-             "query complete own --view code\nquery complete own --config conf/sdm.json\n"
+             "query complete own --view code\nquery complete own --config conf/sdmap.json\n"
 
     # Not where no element goes.
     File.rm!(calls)
 
     for line <- [
-          "sdm query find own",
-          "sdm query impact own own",
-          "sdm query path own own own",
-          "sdm query views own",
-          "sdm query impact x --limit own",
-          "sdm diagram own",
-          "sdm build own"
+          "sdmap query find own",
+          "sdmap query impact own own",
+          "sdmap query path own own own",
+          "sdmap query views own",
+          "sdmap query impact x --limit own",
+          "sdmap diagram own",
+          "sdmap build own"
         ] do
       assert complete.(line) == [], line
     end
 
     assert calls(calls) == ""
-    assert complete.("sdm query impact x --l") == ["--limit"]
-    assert complete.("sdm query impact --format j") == ["json"]
-    assert complete.("sdm query i") == ["impact"]
+    assert complete.("sdmap query impact x --l") == ["--limit"]
+    assert complete.("sdmap query impact --format j") == ["json"]
+    assert complete.("sdmap query i") == ["impact"]
   end
 
   test "references are inserted as the shell needs them", %{tmp_dir: dir} do
     {bin, _calls} = fake_sdm(dir)
 
     # Escaped, or in the quotes the word opened.
-    assert complete_line("sdm query show new\\ C", ["sdm", "query", "show", "new\\ C"], dir, bin) ==
+    assert complete_line(
+             "sdmap query show new\\ C",
+             ["sdmap", "query", "show", "new\\ C"],
+             dir,
+             bin
+           ) ==
              ["new\\ CleanupJob\\(\\)"]
 
-    assert complete_line("sdm query show 'new C", ["sdm", "query", "show", "'new C"], dir, bin) ==
+    assert complete_line(
+             "sdmap query show 'new C",
+             ["sdmap", "query", "show", "'new C"],
+             dir,
+             bin
+           ) ==
              ["'new CleanupJob()"]
 
     assert complete_line(
-             ~S(sdm query show "new C),
-             ["sdm", "query", "show", ~S("new C)],
+             ~S(sdmap query show "new C),
+             ["sdmap", "query", "show", ~S("new C)],
              dir,
              bin
            ) ==
              [~S{"new CleanupJob()}]
 
-    assert complete_line("sdm query show it", ["sdm", "query", "show", "it"], dir, bin) ==
+    assert complete_line("sdmap query show it", ["sdmap", "query", "show", "it"], dir, bin) ==
              [~S(it\'s)]
 
     # Bash ends a word at a colon: only what follows it is replaced.
     assert complete_line(
-             "sdm query show class:o",
-             ["sdm", "query", "show", "class", ":", "o"],
+             "sdmap query show class:o",
+             ["sdmap", "query", "show", "class", ":", "o"],
              dir,
              bin
            ) ==
              ["org.x.Foo"]
 
     # Too many to list: as far as they all agree, if that is further.
-    assert complete_line("sdm query show org", ["sdm", "query", "show", "org"], dir, bin) ==
+    assert complete_line("sdmap query show org", ["sdmap", "query", "show", "org"], dir, bin) ==
              ["org.x."]
 
-    assert complete_line("sdm query show O", ["sdm", "query", "show", "O"], dir, bin) == []
+    assert complete_line("sdmap query show O", ["sdmap", "query", "show", "O"], dir, bin) == []
   end
 
-  test "without sdm, elements are not completed", %{tmp_dir: dir} do
+  test "without sdmap, elements are not completed", %{tmp_dir: dir} do
     empty = Path.join(dir, "empty")
     File.mkdir_p!(empty)
-    assert complete_line("sdm query show own", ["sdm", "query", "show", "own"], dir, empty) == []
+
+    assert complete_line("sdmap query show own", ["sdmap", "query", "show", "own"], dir, empty) ==
+             []
   end
 
-  test "the function of sdm.sh answers too, with a hint once", %{tmp_dir: dir} do
-    # Without a map server, the function of sdm.sh starts a container.
+  test "the function of sdmap.sh answers too, with a hint once", %{tmp_dir: dir} do
+    # Without a map server, the function of sdmap.sh starts a container.
     script = """
     source '#{@completion}'
-    sdm() { echo "started: $*" >&2; [ "$1 $2 $3" = "query complete own" ] && echo OwnerService; }
-    COMP_LINE='sdm query show own'
+    sdmap() { echo "started: $*" >&2; [ "$1 $2 $3" = "query complete own" ] && echo OwnerService; }
+    COMP_LINE='sdmap query show own'
     COMP_POINT=${#COMP_LINE}
-    COMP_WORDS=(sdm query show own)
+    COMP_WORDS=(sdmap query show own)
     COMP_CWORD=3
-    _sdm_complete
-    _sdm_complete
+    _sdmap_complete
+    _sdmap_complete
     printf '%s\n' "${COMPREPLY[@]}"
     """
 
     {out, 0} =
       System.cmd("bash", ["--norc", "--noprofile", "-c", script], cd: dir, stderr_to_stdout: true)
 
-    # The hint comes once, then the line again; what sdm writes to standard
+    # The hint comes once, then the line again; what sdmap writes to standard
     # error stays off the terminal.
     assert out ==
-             "\nsdm: without the map server, completing elements is slow: " <>
-               "sdm map-server start\nsdm query show own" <> "OwnerService\n"
+             "\nsdmap: without the map server, completing elements is slow: " <>
+               "sdmap map-server start\nsdmap query show own" <> "OwnerService\n"
   end
 
   test "help completes the command to explain, once", %{tmp_dir: dir} do
-    assert complete("sdm help ", dir) == Enum.sort(SdmCli.commands())
-    assert complete("sdm help q", dir) == ["query"]
-    assert complete("sdm help query ", dir) == []
+    assert complete("sdmap help ", dir) == Enum.sort(SdmCli.commands())
+    assert complete("sdmap help q", dir) == ["query"]
+    assert complete("sdmap help query ", dir) == []
   end
 
   test "the options completed for each command are those its help lists", %{tmp_dir: dir} do
     for command <- SdmCli.commands() -- ["update", "help"] do
       expected = command |> SdmCli.Help.options() |> List.delete("-h") |> Enum.sort()
-      assert complete("sdm #{command} --", dir) == expected, command
+      assert complete("sdmap #{command} --", dir) == expected, command
     end
   end
 
-  test "sdm.sh loads the completion" do
-    script = "source '#{Path.join(@shell_dir, "sdm.sh")}'; complete -p sdm"
-    assert {"complete -F _sdm_complete sdm\n", 0} = System.cmd("bash", ["--norc", "-c", script])
+  test "sdmap.sh loads the completion" do
+    script = "source '#{Path.join(@shell_dir, "sdmap.sh")}'; complete -p sdmap"
+
+    assert {"complete -F _sdmap_complete sdmap\n", 0} =
+             System.cmd("bash", ["--norc", "-c", script])
   end
 end

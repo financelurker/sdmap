@@ -51,10 +51,10 @@ defmodule SdmCore.MapCache do
   The cache key: the digest of the canonical JSON of
 
     * the cache format,
-    * the code of SDM that analyzes: the MD5 of every module of the
+    * the code of SDMap that analyzes: the MD5 of every module of the
       applications of the core and the analyzer, inferencer and dialect
       plugins, and of the `sdm_`
-      applications they depend on (versions alone do not change while SDM
+      applications they depend on (versions alone do not change while SDMap
       is developed),
     * the configuration that the analysis depends on: the sources, the
       configured analyzers, inferencers and dialects with their options,
@@ -65,7 +65,7 @@ defmodule SdmCore.MapCache do
   it, nor are paths outside the snapshot.
 
   Option `code` takes the result of `code/1` for these plugins, for a
-  long-running caller that asks often: the code of a running SDM does not
+  long-running caller that asks often: the code of a running SDMap does not
   change.
   """
   @spec key(Config.t(), Snapshot.manifest(), Plugins.t(), keyword()) :: Id.t()
@@ -129,7 +129,7 @@ defmodule SdmCore.MapCache do
 
   defp without_time(item), do: Map.delete(item, "retrieved_at")
 
-  @doc "The part of the key that stands for the code of SDM and the plugins."
+  @doc "The part of the key that stands for the code of SDMap and the plugins."
   @spec code(Plugins.t()) :: [[String.t()]]
   def code(plugins),
     do:
