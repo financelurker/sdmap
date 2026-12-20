@@ -275,6 +275,32 @@ such as a long row of packages, only the diagrams actually drawn load.
 The layout is computed during the build with integer coordinates, so
 every element stays in the same place from build to build.
 
+### Drawing rules
+
+The map must stay smooth on a computer without a graphics card, where the
+browser paints every shape in software. The cost of a shape is its size
+on screen, not the number of elements: one frame a million pixels wide,
+dashed, cost seconds per frame deep inside a diagram. So the drawing code
+follows these rules:
+
+- A shape that can grow with the zoom (a frame, a region, a node, a step,
+  a lifeline) is drawn through the drawing gate in `uml-draw.js`
+  (`D.rect`, `D.rule`). The gate cuts a shape more than four times
+  as wide or high as the drawn area to that area plus a small margin
+  (`LOD.T.shape.limit`). A cut rect has the class `clipped` and keeps its
+  whole rect in `data-rect`, so tests still see where it is.
+- The gate moves the cut edges by whole dash periods, so dashes stay in
+  place while the map moves.
+- A shape that can grow with the zoom is dashed (`stroke-dasharray`)
+  only when drawn through the gate: dashes on a huge shape cost the most.
+- A new kind of shape that can grow with the zoom goes through the gate,
+  or is left out once it covers the whole drawn area. Text cannot be cut:
+  a name taller than the drawn area (such as a port's name far out of
+  view) is left out.
+- A change to these rules or to the limit is measured on large maps
+  (the `large` test map and maps with deep nesting) without a graphics
+  card.
+
 ## Files
 
 | Path | Content |

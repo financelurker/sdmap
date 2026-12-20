@@ -259,7 +259,7 @@
 
   function start() {
     metrics = data.metrics;
-    D = window.SDM_UML_DRAW({ el: el, setText: setText });
+    D = window.SDM_UML_DRAW({ el: el, setText: setText, limit: T.shape.limit, root: function () { return svg; } });
     svg = document.getElementById("uml");
     panel = document.getElementById("uml-panel");
     status = document.getElementById("uml-status");
@@ -574,6 +574,12 @@
   // LOD.scale).
   function scaleOf(s) { return LOD.scale(s, cam.k, metrics.font_size, fitZoom); }
 
+  // The drawn area `view` (world units) in the units of a group whose
+  // unit is s world units from (ox, oy): what the drawing gate cuts to.
+  function areaOf(view, ox, oy, s) {
+    return { x: (view.x - ox) / s, y: (view.y - oy) / s, w: view.w / s, h: view.h / s, px: s * cam.k };
+  }
+
   function drawBox(b, ox, oy, s, parent, view, path, inComponent) {
     var r = b.rect;
     var wx = ox + r[0] * s, wy = oy + r[1] * s, ww = r[2] * s, wh = r[3] * s;
@@ -596,24 +602,12 @@
     // of boxes slow. Its parts are placed at the box's offset instead.
     var g = el("g", { "class": "box kind-" + b.kind + (cardBoxes[b.h] ? " card" : ""), "data-h": b.h }, parent, b.h);
     var isSelected = selected && selected.h === b.h && !has(selected.member);
-    // A box much larger than the drawn area is cut to it: deep inside a
-    // diagram, the frames of the outer boxes are millions of pixels wide,
-    // and the browser's compositor spent seconds on such huge shapes.
-    var lv = [(view.x - ox) / s, (view.y - oy) / s, (view.x + view.w - ox) / s, (view.y + view.h - oy) / s];
-    // Only boxes far larger than the drawn area are cut: cutting all that
-    // reach beyond it made the browser's layer work (Layerize) three times
-    // slower at ordinary zoom levels.
-    var huge = r[2] > T.box.huge * (lv[2] - lv[0]) || r[3] > T.box.huge * (lv[3] - lv[1]);
-    var pad = huge ? (lv[2] - lv[0]) * 0.02 : Infinity;
-    var fx = Math.max(r[0], lv[0] - pad), fy = Math.max(r[1], lv[1] - pad);
-    // A huge box that lies beside the drawn area keeps an empty frame.
-    var fx2 = Math.max(fx, Math.min(r[0] + r[2], lv[2] + pad)), fy2 = Math.max(fy, Math.min(r[1] + r[3], lv[3] + pad));
-    var clipped = fx > r[0] || fy > r[1] || fx2 < r[0] + r[2] || fy2 < r[1] + r[3];
-    el("rect", {
-      x: fx, y: fy, width: Math.max(0, fx2 - fx), height: fy2 - fy,
-      "class": (isSelected ? "frame selected" : "frame") + (clipped ? " clipped" : ""),
-      "data-rect": clipped ? r.join(",") : null
-    }, g);
+    // A box much larger than the drawn area is cut to it (see
+    // "Drawing rules" in the README).
+    var lv = areaOf(view, ox, oy, s);
+    var fcls = isSelected ? "frame selected" : "frame", fb = D.bounds(r[0], r[1], r[2], r[3], fcls, lv);
+    D.rect(g, r[0], r[1], r[2], r[3], { "class": fcls }, lv);
+    var fx = fb.x, fy = fb.y, fx2 = fb.x + fb.w, fy2 = fb.y + fb.h;
     if (b.state && r[1] + b.state[0] < fy2 && r[1] + b.state[0] + b.state[1] > fy) {
       el("rect", { x: fx, y: Math.max(fy, r[1] + b.state[0]), width: fx2 - fx, height: Math.min(fy2, r[1] + b.state[0] + b.state[1]) - Math.max(fy, r[1] + b.state[0]), "class": "state" }, g);
     }
@@ -664,7 +658,7 @@
     // lines from its ports to them, in its own units.
     if (detail.contents) {
       if (b.behaviours) drawBehaviours(b, g, wx, wy, s, view, here);
-      if (b.regions) drawRegions(b, g, s, detail.readable, here);
+      if (b.regions) drawRegions(b, g, s, detail.readable, here, lv);
       if (!b.inner && b.feeds) {
         drawFeeds(b, el("g", { transform: "translate(" + r[0] + "," + r[1] + ")", "class": "bean-feeds" }, g, "bean-feeds"), "full", false, squareHalf(b));
       }
@@ -673,7 +667,7 @@
     // read, so there is no zoom level without a readable name. For a
     // while both show; the label's background covers the header below it.
     if (detail.label) tinyLabel(b, g, sc, detail.text === "text");
-    if (b.ports) drawPorts(b, g, here, detail);
+    if (b.ports) drawPorts(b, g, here, detail, lv);
 
     if (!inner) return;
     if (!id.load) {
@@ -684,9 +678,7 @@
       // Shows that something is on its way, in a box large enough to
       // see it.
       if (id.pending) {
-        var px0 = Math.max(r[0] + i[0], lv[0] - pad), py0 = Math.max(r[1] + i[1], lv[1] - pad);
-        var px1 = Math.min(r[0] + i[0] + i[2] / i[4], lv[2] + pad), py1 = Math.min(r[1] + i[1] + i[3] / i[4], lv[3] + pad);
-        if (px1 > px0 && py1 > py0) el("rect", { x: px0, y: py0, width: px1 - px0, height: py1 - py0, "class": "pending" }, g);
+        D.rect(g, r[0] + i[0], r[1] + i[1], i[2] / i[4], i[3] / i[4], { "class": "pending" }, lv);
       }
       wanted.push(ih);
       return;
@@ -1164,6 +1156,7 @@
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var wx = at.x + x0 * unit, wy = at.y + y0 * unit;
     var visible = function (ux, uy, uw, uh) { return D.visible(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
+    var garea = areaOf(view, wx, wy, k);
     var names = [null].concat(m.lanes);
     var cx = function (i, ox) { return ox + (i + 0.5) * z.lw; };
     var labelOf = function (n) { return nameFor(n) || "…"; };
@@ -1181,7 +1174,7 @@
         // A head stands for its bean; the caller's for the flow's method.
         var head = pickOf(key + "/h" + s + "." + i, has(l) ? l : owner, has(l) ? "jump" : null);
         el("rect", { x: c - z.lw / 2 + p, y: top, width: z.lw - 2 * p, height: z.head - p, "class": "flow-head" + mark(head) }, g).__pick = head;
-        el("line", { x1: c, y1: top + z.head - p, x2: c, y2: z.h, "class": "lifeline" + mark(head) }, g).__pick = head;
+        D.rule(g, c, top + z.head - p, c, z.h, { "class": "lifeline" + mark(head) }, garea).__pick = head;
         if (showText) {
           var names = wrap(l === null ? "Caller" : labelOf(l), headCols(z.lw));
           names.forEach(function (name, q) {
@@ -1394,7 +1387,7 @@
   // faint. The contracts, the behaviours and the lines between them show
   // together.
   // A click on a line picks its contract, on a port or a bus the behaviour.
-  function drawRegions(b, g, s, textShown, path) {
+  function drawRegions(b, g, s, textShown, path, area) {
     var r = b.rect, bs = b.behaviours, sc = bs.inner[2];
     var p = metrics.padding, lh = metrics.line_height;
     var sel = selected && selected.h === b.h && has(selected.member) ? selected.member : null;
@@ -1415,7 +1408,7 @@
     ["in", "out"].forEach(function (side) {
       var reg = sides[side];
       if (!reg) return;
-      el("rect", { x: r[0] + reg[0], y: r[1] + reg[1], width: reg[2], height: reg[3], rx: p, "class": "region" }, rg);
+      D.rect(rg, r[0] + reg[0], r[1] + reg[1], reg[2], reg[3], { rx: p, "class": "region" }, area);
       if (textShown) setText(el("text", { x: r[0] + reg[0] + reg[2] / 2, y: r[1] + reg[1] + lh, "class": "line region-title" }, rg), reg[4]);
       reg[5].forEach(function (c) {
         var used = !anySel || c[11].some(function (n) { return users[n]; });
@@ -1539,7 +1532,7 @@
     if (f) {
       var fy = wy + f[1] * s;
       if (fy > view.y + view.h || fy + f[3] * s < view.y) return;
-      el("rect", { x: r[0] + f[0], y: r[1] + f[1], width: f[2], height: f[3], rx: metrics.padding, "class": "behaviours-frame" }, bg);
+      D.rect(bg, r[0] + f[0], r[1] + f[1], f[2], f[3], { rx: metrics.padding, "class": "behaviours-frame" }, areaOf(view, wx - r[0] * s, wy - r[1] * s, s));
       if (LOD.text(scaleOf(s).font) === "text") setText(el("text", { x: r[0] + f[0] + f[4][0], y: r[1] + f[1] + f[4][1], "class": "line behaviours" }, bg), f[4][3]);
     }
     var sc = bs.inner[2], is = s / sc;
@@ -1547,6 +1540,7 @@
     var isc = scaleOf(is);
     var ig = sc === 1 ? bg : null;
     var lx = sc === 1 ? r[0] + bs.inner[0] : 0, ly = sc === 1 ? r[1] + bs.inner[1] : 0;
+    var iarea = areaOf(view, ox - lx * is, oy - ly * is, is);
     var outline = [];
     var textShown = LOD.text(isc.font) === "text";
     var p = metrics.padding, lh = metrics.line_height;
@@ -1564,7 +1558,7 @@
       var ng = el("g", { "class": "behaviour kind-" + it[5] }, ig, "b" + n);
       // A click anywhere in the box picks its method.
       ng.__pick = has(member) ? { node: null, element: member, go: null, box: b, path: path } : null;
-      el("rect", { x: bx, y: by, width: it[2], height: it[3], rx: p, "class": "behaviour-frame" + (isSel ? " selected" : "") }, ng);
+      D.rect(ng, bx, by, it[2], it[3], { rx: p, "class": "behaviour-frame" + (isSel ? " selected" : "") }, iarea);
       if (textShown) {
         var t = el("text", { x: bx + line[0], y: by + line[1], "class": "line behaviour" + (isSel ? " selected" : ""), "data-element": has(member) ? member : null }, ng);
         setText(t, line[3]);
@@ -2973,16 +2967,17 @@
     // ones are millions of pixels large, and their dashes and strokes cost
     // the browser seconds.
     var around = function (ux, uy, uw, uh) { return D.covers(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
+    var garea = areaOf(view, wx, wy, k);
     var fr = lay.frame;
     if (lay.rings && lay.rings.length) drawRings(lay.rings.filter(function (r) { var b = r.box; return !around(b[0], b[1], b[2], b[3]); }), g, showText, g.__pick);
-    if (!around(fr[0], fr[1], fr[2], fr[3])) el("rect", { x: fr[0], y: fr[1], width: fr[2], height: fr[3], rx: p, "class": "act-frame" }, g);
+    if (!around(fr[0], fr[1], fr[2], fr[3])) D.rect(g, fr[0], fr[1], fr[2], fr[3], { rx: p, "class": "act-frame" }, garea);
     if (showText && visible(fr[0], fr[1], fr[2], 2 * lh)) {
       D.text({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title, Math.floor((fr[2] - 2 * p) / cw));
     }
     flowNodes += 2;
     lay.regions.forEach(function (r) {
       r.boxes.forEach(function (b) {
-        if (visible(b[0], b[1], b[2], b[3]) && !around(b[0], b[1], b[2], b[3])) el("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: p, "class": "act-region" }, g);
+        if (visible(b[0], b[1], b[2], b[3]) && !around(b[0], b[1], b[2], b[3])) D.rect(g, b[0], b[1], b[2], b[3], { rx: p, "class": "act-region" }, garea);
       });
       // The exception's edge, with a zigzag where it leaves the region.
       var q0 = r.pts[0], q1 = r.pts[1], dz = Math.min(q1[1] - q0[1], 2 * lh), my = q0[1] + dz / 2, z = dz / 4;
@@ -3025,7 +3020,7 @@
       nodeRects[inner.path] = [wx + oa[0] * k, wy + oa[1] * k, oa[2] * k, oa[3] * k];
       var open = showText ? opening(a.nodes[i], nn, inner) : null;
       if (!open || !around(nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h)) {
-        drawActivityNode(a.nodes[i], nn, g, showText && !open, inner.pick);
+        drawActivityNode(a.nodes[i], nn, g, showText && !open, inner.pick, garea);
         if (open) drawTag(a.nodes[i], nn, g).__pick = inner.pick;
       }
       if (open) open();
@@ -3068,10 +3063,10 @@
     });
   }
 
-  function drawActivityNode(nd, nn, g, showText, pick) {
+  function drawActivityNode(nd, nn, g, showText, pick, area) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var x = nn.x, y = nn.y, w = nn.w, h = nn.h, kind = nd[0];
-    if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick); return; }
+    if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick, area); return; }
     if (kind === "initial") { el("circle", { cx: x, cy: y, r: h / 2, "class": "act-initial" }, g).__pick = pick; return; }
     if (kind === "final") {
       el("circle", { cx: x, cy: y, r: h / 2, "class": "act-final" + mark(pick) }, g).__pick = pick;
@@ -3087,7 +3082,7 @@
       return;
     }
     var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (endsAll(nd) ? " ends" : "");
-    el("rect", { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }, g).__pick = pick;
+    D.rect(g, x - w / 2, y - h / 2, w, h, { rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }, area).__pick = pick;
     var rows = nodeRows(nd);
     if (showText) {
       rows.forEach(function (r, q) {
@@ -3153,11 +3148,11 @@
     return [x0 + p, y0 + 2.7 * lh, geo.fw - 2 * p, f[1] - 2.7 * lh - p - rh];
   }
 
-  function drawPipeline(nd, nn, g, showText, pick) {
+  function drawPipeline(nd, nn, g, showText, pick, area) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var geo = pipelineGeometry(nd), top = nn.y - nn.h / 2, left = nn.x - nn.w / 2;
     var bars = [], bar = function (bx, by, n) { bars.push([bx, by, Math.max(2, n) * cw * 0.9]); };
-    el("rect", { x: left, y: top, width: nn.w, height: nn.h, rx: 2 * p, "class": "act-node kind-pipeline" + mark(pick) }, g).__pick = pick;
+    D.rect(g, left, top, nn.w, nn.h, { rx: 2 * p, "class": "act-node kind-pipeline" + mark(pick) }, area).__pick = pick;
     if (showText) D.text({ x: left + p, y: top + 1.25 * lh, "class": "line act-text pipe-head" }, g, nd[2] || "", Math.floor((nn.w - 2 * p) / cw)).__pick = pick;
     else bar(left + p, top + 1.25 * lh, (nd[2] || "").length);
     var objs = geo.parts.objects, fx = nn.x - geo.fw / 2;
@@ -3473,6 +3468,7 @@
     var x0 = area[0] + (area[2] - w * fs) / 2, y0 = area[1];
     var sg = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "act-steps" }, g);
     var wx = inner.at.x + x0 * inner.unit, wy = inner.at.y + y0 * inner.unit, view = inner.view;
+    var sarea = areaOf(view, wx, wy, k);
     var showText = LOD.text(scaleOf(k).font) === "text";
     steps.forEach(function (st, q) {
       var bx = z.boxes[q], y = bx.y, sh = bx.h, Y = wy + y * k;
@@ -3491,7 +3487,7 @@
         var open = showText && has(st[1]) && bigEnough(sa, k) ? activityOpening(refFile(inner.h, st[1]), refKey(st[1]), st[0], sa, sub) : null;
         var big = D.covers(wx, Y, sw * k, sh * k, view);
         if (has(st[3]) && sub.pick) sub.pick.ends = [{ label: st[0], reason: st[3] }];
-        if (!big) el("rect", { x: 0, y: y, width: sw, height: sh, rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }, sg).__pick = sub.pick;
+        if (!big) D.rect(sg, 0, y, sw, sh, { rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }, sarea).__pick = sub.pick;
         if (open) {
           if (!big) drawTag(["step", null, st[0]], nn, sg).__pick = sub.pick;
           open();
@@ -3764,7 +3760,7 @@
   // The ports at the ends of the lines between parts, drawn after the parts.
   var linePorts = [];
 
-  function drawPorts(b, g, path, detail) {
+  function drawPorts(b, g, path, detail, area) {
     // Ports are placed relative to the box, which has no transform itself.
     var host = el("g", { transform: "translate(" + b.rect[0] + "," + b.rect[1] + ")", "class": "ports" }, g);
     b.ports.forEach(function (p, n) {
@@ -3782,7 +3778,10 @@
       // A transparent target, so that the thin shapes are easy to hit.
       if (down) el("rect", { x: cx - r, y: p.at[1], width: 2 * r, height: cy + r - p.at[1], "class": "hit" }, pg);
       else el("rect", { x: Math.min(p.at[0], cx - r), y: cy - r, width: Math.abs(cx - p.at[0]) + r, height: 2 * r, "class": "hit" }, pg);
-      if (detail.readable && p.label) {
+      // A name taller than the drawn area is left out: no one reads it,
+      // and the browser painted its huge letters as smears over the map.
+      var tall = metrics.font_size * (p.scale || 1) > area.h;
+      if (detail.readable && p.label && !tall) {
         var l = p.label;
         var t = D.text({ x: l[0], y: l[1], "class": "line label port-label" }, pg, l[3]);
         if (l[5]) setText(el("title", {}, t), l[5]);

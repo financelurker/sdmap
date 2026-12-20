@@ -11,8 +11,8 @@
 /* global document */
 
 function renderProblems(limit) {
-  // The screen rect of a box's frame; a frame cut to the drawn area keeps
-  // the box's full rect in data-rect.
+  // The screen rect of a frame; a frame cut to the drawn area keeps its
+  // full rect in data-rect.
   const frameRect = (rect) => {
     if (!rect.dataset.rect) return rect.getBoundingClientRect();
     const [x, y, w, h] = rect.dataset.rect.split(",").map(Number);
@@ -124,9 +124,9 @@ function renderProblems(limit) {
     if (frame.width < 24 || frame.height < 12) continue;
     const tol = 1.5 + frame.width * 0.002;
     const grid = g.querySelector(":scope > g.behaviours > rect.behaviours-frame");
-    const outer = grid ? grid.getBoundingClientRect() : frame;
+    const outer = grid ? frameRect(grid) : frame;
     const items = Array.from(g.querySelectorAll(":scope > g.behaviours g.behaviour"));
-    const rects = items.map((b) => b.querySelector(":scope > rect.behaviour-frame").getBoundingClientRect());
+    const rects = items.map((b) => frameRect(b.querySelector(":scope > rect.behaviour-frame")));
     rects.forEach((r, i) => {
       if (!inside(r, outer, tol)) report("behaviour outside its bean (" + rectText(r) + " in " + rectText(outer) + ")", items[i]);
       const itol = 1.5 + r.width * 0.002;
@@ -185,7 +185,7 @@ function renderProblems(limit) {
     const bean = regions.parentNode;
     // Behaviours too small for a box of their own are one outline.
     if (bean.querySelector(":scope > g.behaviours path.behaviour-frame")) continue;
-    const items = Array.from(bean.querySelectorAll(":scope > g.behaviours g.behaviour > rect.behaviour-frame")).map((r) => r.getBoundingClientRect());
+    const items = Array.from(bean.querySelectorAll(":scope > g.behaviours g.behaviour > rect.behaviour-frame")).map(frameRect);
     if (items.length === 0) continue;
     const view = svg.parentNode.getBoundingClientRect();
     for (const port of regions.querySelectorAll(":scope > circle.region-port")) {
