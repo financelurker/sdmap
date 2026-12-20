@@ -81,14 +81,19 @@ defmodule SdmCore.Build do
   What a build reports through its option `progress` as it goes, for a
   progress display; none of it reaches the map or an output:
 
-    * `{:cache, :hit | :miss}`: whether the analysis comes from the map
+    * `{:cache, :keyed}` once the key of the map cache is known, then
+      `{:cache, :hit | :miss}`: whether the analysis comes from the map
       cache (only with a cache);
+    * `{:analyzers, total}`: the number of analyzers that may run, before
+      the first one starts; those that do not apply only show at the end;
     * `{:analyzer, type, :started}`, then any number of
       `{:analyzer, type, {:progress, done, total, unit}}` (see
       `SdmSdk.Analyzer.Input`), then `{:analyzer, type, {:done,
       diagnostics}}` or `{:analyzer, type, {:failed, diagnostics}}`, with
       the analyzer's own diagnostics;
-    * `{:map, :started}`: the map document is built and checked; then
+    * `{:map, :started}`: the map document is built and checked, with
+      `{:map, {:checking, done, total}}` over its elements and links (about
+      a hundred times at most); then
       `{:map, {:built, elements, links, diagnostics}}` with the numbers of
       its elements and links and all diagnostics of the map so far,
       including those of the analyzers;
@@ -99,13 +104,15 @@ defmodule SdmCore.Build do
   the process that runs the build.
   """
   @type event ::
-          {:cache, :hit | :miss}
+          {:cache, :keyed | :hit | :miss}
+          | {:analyzers, non_neg_integer()}
           | {:analyzer, String.t(),
              :started
              | {:progress, non_neg_integer(), pos_integer(), String.t()}
              | {:done | :failed, [Diagnostic.t()]}}
           | {:map,
              :started
+             | {:checking, non_neg_integer(), pos_integer()}
              | {:built, non_neg_integer(), non_neg_integer(), [Diagnostic.t()]}}
           | {:outputs, non_neg_integer()}
           | {:output, Path.t(), :started | :written | :kept | :failed}
@@ -196,7 +203,7 @@ defmodule SdmCore.Build do
           map_document(config, manifest, analysis, elements, links)
         end)
 
-      :ok = timed("map check", fn -> check(map, origin) end)
+      :ok = timed("map check", fn -> check_built(map, origin, progress(opts)) end)
       put_warnings = put(config, origin, analysis)
 
       diagnostics =
@@ -226,10 +233,10 @@ defmodule SdmCore.Build do
 
   # A map from the cache was checked before it was put there; only its head,
   # which comes from the configuration and the snapshot, is new.
-  defp check(map, {:cache, _key}),
-    do: check_map(%{Map.delete(map, "inferences") | "elements" => [], "links" => []})
+  defp check_built(map, {:cache, _key}, progress),
+    do: check_map(%{Map.delete(map, "inferences") | "elements" => [], "links" => []}, progress)
 
-  defp check(map, _origin), do: check_map(map)
+  defp check_built(map, _origin, progress), do: check_map(map, progress)
 
   # Only a checked map goes into the cache.
   defp put(config, {:analyzed, key}, analysis) do
@@ -289,6 +296,7 @@ defmodule SdmCore.Build do
 
   defp cached_analysis(config, plugins, manifest, sources, opts) do
     key = cache_key(config, manifest, plugins, opts)
+    progress(opts).({:cache, :keyed})
 
     {fetched, warnings} =
       if Keyword.get(opts, :cache, true),
@@ -440,6 +448,8 @@ defmodule SdmCore.Build do
       for type <- plugins.analyzers |> Map.keys() |> Enum.sort(),
           not MapSet.member?(excluded, type),
           do: Map.get(listed, type, %{type: type, options: %{}, pointer: nil})
+
+    progress.({:analyzers, length(candidates)})
 
     initial = %{
       dialects: dialects(config, plugins),
@@ -873,13 +883,62 @@ defmodule SdmCore.Build do
   end
 
   # The steps above guarantee a valid map; a failure here is a bug.
-  defp check_map(map) do
-    case SdmSpec.validate(:map, map) do
+  defp check_map(map, progress) do
+    case validate_map(map, progress) do
       :ok ->
         :ok
 
       {:error, errors} ->
         raise "internal error: the map violates the specification: #{inspect(Enum.take(errors, 5))}"
+    end
+  end
+
+  # `SdmSpec.validate(:map, map)`, one element and link at a time so that
+  # it can report its progress: the map without them against the schema,
+  # each of them against the schema of its array's items, then the rules.
+  defp validate_map(map, progress) do
+    schema = SdmSpec.schema(:map)
+
+    items =
+      for key <- ["elements", "links"],
+          item_schema = Map.put(schema["properties"][key]["items"], "$defs", schema["$defs"]),
+          {item, index} <- Enum.with_index(map[key]),
+          do: {"/#{key}/#{index}", item_schema, item}
+
+    total = length(items)
+    if total > 0, do: progress.({:map, {:checking, 0, total}})
+    report = every_percent(&progress.({:map, {:checking, &1, &2}}), total)
+
+    errors =
+      schema_errors(schema, %{map | "elements" => [], "links" => []}, "") ++
+        (items
+         |> Enum.with_index(1)
+         |> Enum.flat_map(fn {{pointer, item_schema, item}, done} ->
+           errors = schema_errors(item_schema, item, pointer)
+           report.(done)
+           errors
+         end))
+
+    case errors do
+      [] -> SdmSpec.Rules.check(:map, map)
+      errors -> {:error, errors |> Enum.uniq() |> Enum.sort()}
+    end
+  end
+
+  defp schema_errors(schema, value, pointer) do
+    case SdmSpec.Schema.validate(schema, value) do
+      :ok -> []
+      {:error, errors} -> for {path, message} <- errors, do: {pointer <> path, message}
+    end
+  end
+
+  # Calls `report` with done and total each time another percent is done.
+  defp every_percent(_report, 0), do: fn _done -> :ok end
+
+  defp every_percent(report, total) do
+    fn done ->
+      if div(done * 100, total) != div((done - 1) * 100, total), do: report.(done, total)
+      :ok
     end
   end
 

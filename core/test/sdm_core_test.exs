@@ -147,7 +147,9 @@ defmodule SdmCoreTest do
     two = Path.join(dir, "out/two")
 
     assert [
+             {:cache, :keyed},
              {:cache, :miss},
+             {:analyzers, 7},
              {:analyzer, "fake", :started},
              {:analyzer, "fake", {:progress, 1, 2, "sources"}},
              {:analyzer, "fake", {:progress, 2, 2, "sources"}},
@@ -157,6 +159,11 @@ defmodule SdmCoreTest do
 
     assert {:analyzer, "dependent", {:done, []}} in rest
 
+    {checking, rest} =
+      rest
+      |> Enum.drop_while(&(elem(&1, 0) == :analyzer))
+      |> Enum.split_with(&match?({:map, {:checking, _, _}}, &1))
+
     assert [
              {:map, :started},
              {:map, {:built, 8, links, diagnostics}},
@@ -165,14 +172,17 @@ defmodule SdmCoreTest do
              {:output, ^one, :written},
              {:output, ^two, :started},
              {:output, ^two, :written}
-           ] = Enum.drop_while(rest, &(elem(&1, 0) == :analyzer))
+           ] = rest
 
     assert links == length(first.map["links"])
+    # The map check counts its elements and links, one at a time here.
+    assert checking == for(done <- 0..(8 + links), do: {:map, {:checking, done, 8 + links}})
     assert diagnostics == first.diagnostics
 
     {:ok, second} = SdmCore.build(config, plugins(), progress: progress)
 
     assert events() == [
+             {:cache, :keyed},
              {:cache, :hit},
              {:map, :started},
              {:map, {:built, 8, links, diagnostics}},
