@@ -41,9 +41,13 @@ defmodule SdmUi.Flow do
   @spec unspecified() :: String.t()
   def unspecified, do: "unspecified"
 
-  @doc "The flow of the interactions among `elements` and `links`."
-  @spec build([Element.t()], [Link.t()]) :: t()
-  def build(elements, links) do
+  @doc """
+  The flow of the interactions among `elements` and `links`. `progress` is
+  called with the number of interactions done and their total after each
+  one; the flow does not depend on it.
+  """
+  @spec build([Element.t()], [Link.t()], (non_neg_integer(), pos_integer() -> any())) :: t()
+  def build(elements, links, progress \\ fn _done, _total -> :ok end) do
     by_id = Map.new(elements, &{&1.id, &1})
     index = index(links, by_id)
     served = served_by(by_id, index)
@@ -53,12 +57,18 @@ defmodule SdmUi.Flow do
       |> Enum.filter(&(&1.type == "interaction"))
       |> Enum.sort_by(& &1.id)
 
-    exposed = exposed(by_id, index)
+    redirects = redirects(by_id, index)
+
+    total = length(interactions)
 
     {leads_to, outcomes} =
-      Enum.reduce(interactions, {[], %{}}, fn interaction, {links, outcomes} ->
-        ends = ends(interaction, index, served, exposed)
-        flow(interaction, ends, links, outcomes)
+      interactions
+      |> Enum.with_index(1)
+      |> Enum.reduce({[], %{}}, fn {interaction, done}, {links, outcomes} ->
+        ends = ends(interaction, index, served, redirects)
+        result = flow(interaction, ends, links, outcomes)
+        progress.(done, total)
+        result
       end)
 
     %{
@@ -190,16 +200,16 @@ defmodule SdmUi.Flow do
   # their feedback. From each method that serves its requests: by the
   # method's `views` where it has them, else by the templates it renders
   # (`unspecified`).
-  defp ends(interaction, index, served, exposed) do
+  defp ends(interaction, index, served, redirects) do
     for offerer <- Map.get(index.offered_by, interaction.id, []),
         op_id <- Map.get(index.requests, offerer, []),
         method <- Map.get(served, op_id, []),
-        pair <- method_ends(method, index.by_id[op_id], index, exposed),
+        pair <- method_ends(method, contract(index.by_id[op_id])["namespace"], index, redirects),
         uniq: true,
         do: pair
   end
 
-  defp method_ends(method, op, index, exposed) do
+  defp method_ends(method, namespace, index, redirects) do
     case views(index.by_id[method]) do
       [] ->
         for state <- rendered(method, index),
@@ -208,7 +218,7 @@ defmodule SdmUi.Flow do
       views ->
         for view <- views,
             outcome = view_outcome(view),
-            state <- view_states(view, op, index, exposed, @max_redirects) |> nils() do
+            state <- view_states(view, namespace, index, redirects, @max_redirects) |> nils() do
           {state, outcome}
         end
     end
@@ -265,21 +275,64 @@ defmodule SdmUi.Flow do
 
   # The states a view leads to: the screens and areas showing the
   # templates of its name; for a redirect or a forward, the states that
-  # the code serving `GET` of its path shows when it succeeds.
-  defp view_states(%{"kind" => "view", "target" => name}, _op, index, _exposed, _depth) do
+  # the code serving `GET` of its path in `namespace` shows when it
+  # succeeds, from `redirects`.
+  defp view_states(%{"kind" => "view", "target" => name}, _namespace, index, _redirects, _depth) do
     for template <- Map.get(index.by_view, name, []),
         state <- Map.get(index.shown_by, template, []),
         uniq: true,
         do: state
   end
 
-  defp view_states(_view, _op, _index, _exposed, 0), do: []
+  defp view_states(_view, _namespace, _index, _redirects, 0), do: []
 
-  defp view_states(%{"target" => "/" <> _ = path}, op, index, exposed, depth) do
-    namespace = contract(op)["namespace"]
+  defp view_states(%{"target" => "/" <> _ = path}, namespace, _index, redirects, depth),
+    do: Map.get(redirects, {path, namespace, depth}, [])
+
+  defp view_states(_view, _namespace, _index, _redirects, _depth), do: []
+
+  # The states that a redirect or a forward to a path leads to, by path,
+  # namespace and the redirects left to follow, for each path that a view
+  # names and each namespace of a requested operation. Built once, depth
+  # by depth, so that a chain of redirects is followed once and not again
+  # for each request, however many methods serve the same path.
+  defp redirects(by_id, index) do
+    exposed = exposed(by_id, index)
+
+    paths =
+      for element <- Map.values(by_id),
+          %{"target" => "/" <> _ = path} <- views(element),
+          uniq: true,
+          do: path
+
+    namespaces =
+      for op_id <- index.requests |> Map.values() |> List.flatten(),
+          contract = contract(by_id[op_id]),
+          contract != nil,
+          uniq: true,
+          do: contract["namespace"]
+
+    Enum.reduce(1..@max_redirects, %{}, fn depth, redirects ->
+      for path <- paths, namespace <- namespaces, into: redirects do
+        {{path, namespace, depth}, redirect(path, namespace, depth, exposed, index, redirects)}
+      end
+    end)
+  end
+
+  # The states that `GET` of a path leads to, with the redirects of one
+  # depth less from `redirects`.
+  defp redirect(path, namespace, depth, exposed, index, redirects) do
+    for method <- serving(get(path, namespace), exposed.by_contract, exposed.by_space, index),
+        state <- next_states(method, namespace, index, redirects, depth - 1),
+        uniq: true,
+        do: state
+  end
+
+  # The operation `GET` of a path.
+  defp get(path, namespace) do
     address = SdmSpec.Contract.http_address("GET", path)
 
-    target = %Element{
+    %Element{
       id: "",
       type: "operation",
       key: "",
@@ -289,17 +342,10 @@ defmodule SdmUi.Flow do
         "contract" => SdmSpec.Contract.attribute("call", "http", namespace, address)
       }
     }
-
-    for method <- serving(target, exposed.by_contract, exposed.by_space, index),
-        state <- next_states(method, target, index, exposed, depth - 1),
-        uniq: true,
-        do: state
   end
 
-  defp view_states(_view, _op, _index, _exposed, _depth), do: []
-
   # What a human sees after `GET` of a method succeeds.
-  defp next_states(method, op, index, exposed, depth) do
+  defp next_states(method, namespace, index, redirects, depth) do
     case views(index.by_id[method]) do
       [] ->
         rendered(method, index)
@@ -307,7 +353,7 @@ defmodule SdmUi.Flow do
       views ->
         for view <- views,
             view["outcome"] in [nil, "ok"],
-            state <- view_states(view, op, index, exposed, depth),
+            state <- view_states(view, namespace, index, redirects, depth),
             uniq: true,
             do: state
     end

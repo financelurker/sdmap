@@ -410,6 +410,62 @@ defmodule SdmUi.AnalyzerTest do
     end
   end
 
+  # Many copies of an application serve the same paths, each redirecting
+  # to the next: GET /a to /b/7, GET /b/{} to /c/7, and GET /c/{} shows
+  # the view "c". The states of a redirect are found once per path, not
+  # again for each method that serves it, or this would follow 120 * 120 * 120
+  # chains and match each redirect against all 360 operations.
+  @tag timeout: 5_000
+  test "a chain of redirects that many methods serve is followed once" do
+    artifact = artifact()
+    screen = Ui.screen(artifact, "templates/c.html", %{kind: "page"})
+
+    template =
+      Element.new("template", "app", "templates/c.html",
+        parent: artifact.id,
+        attributes: %{"view_name" => "c"}
+      )
+
+    link = Ui.ui_element(screen, "link a", %{kind: "link"})
+    go = Ui.interaction(artifact, "web", "shop", "GET /a")
+    request = operation("shop", "GET /a")
+
+    steps = [
+      {"GET /a", "redirect", "/b/7"},
+      {"GET /b/{}", "redirect", "/c/7"},
+      {"GET /c/{}", "view", "c"}
+    ]
+
+    copies =
+      for i <- 1..120, {address, kind, target} <- steps do
+        op = %{operation("shop", address) | source: "app#{i}"}
+        op = %{op | id: Element.new("operation", "app#{i}", op.key).id}
+        m = method("#{address} #{i}")
+
+        m = %{
+          m
+          | attributes: %{"spring" => %{"views" => [%{"kind" => kind, "target" => target}]}}
+        }
+
+        {[op, m], Link.new("exposes", m.id, op.id)}
+      end
+
+    elements =
+      [artifact, screen, template, link, go, request] ++
+        Enum.flat_map(copies, &elem(&1, 0))
+
+    links =
+      [
+        Link.new("represents", screen.id, template.id),
+        Ui.offers(link, go),
+        Link.new("requests", link.id, request.id)
+      ] ++ Enum.map(copies, &elem(&1, 1))
+
+    c = analyze(elements, links)
+
+    assert flow(elements, c) == [{"web shop GET /a", "templates/c.html", ["unspecified"]}]
+  end
+
   test "has no options" do
     assert Analyzer.validate_options(%{}) == :ok
 
@@ -428,8 +484,8 @@ defmodule SdmUi.AnalyzerTest do
 
     report = fn done, total, unit -> send(test, {:progress, done, total, unit}) end
     assert canonical(analyze_input(%{in1 | progress: report})) == canonical(analyze_input(in1))
-    assert_received {:progress, total, total, unit}
-    assert unit =~ "steps"
+    assert_received {:progress, total, total, "interactions"}
+    assert total == Enum.count(in1.elements, &(&1.type == "interaction"))
   end
 
   defp analyze_input(input) do

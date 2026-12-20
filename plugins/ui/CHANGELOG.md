@@ -14,12 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The analyzer reports its progress over its two steps through `progress` in
-  its input, for the progress bar of `sdm run`; its result does not
-  depend on it.
+- The analyzer reports its progress over the interactions of the map
+  through `progress` in its input, for the progress bar of `sdm run`;
+  its result does not depend on it.
 
 ### Fixed
 
+- Redirects are followed once per path and not again for each method
+  that serves it. When many methods serve the same paths, such as several
+  copies of an application in one map, the analyzer took minutes; with
+  12 copies of the pet clinic it now takes 0.2 s instead of 75 s, with
+  the same result.
 - A request whose constant path segment does not fit the typed path
   variable of the only pattern that would serve it, such as
   `GET /owners/new` for `/owners/{ownerId}` with an `int`, is no longer
