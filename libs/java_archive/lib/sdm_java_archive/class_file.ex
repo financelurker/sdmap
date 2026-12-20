@@ -636,8 +636,11 @@ defmodule SdmJavaArchive.ClassFile do
 
     control_flow =
       case Map.fetch(m.attrs, "Code") do
-        {:ok, code} when control_flow? -> control_flow(code, pool, bootstrap)
-        _ -> nil
+        {:ok, code} when control_flow? ->
+          control_flow(code, pool, bootstrap, "static" not in access)
+
+        _ ->
+          nil
       end
 
     {calls, call_order, invocations, strings, sequence, lambdas, property} =
@@ -1660,7 +1663,8 @@ defmodule SdmJavaArchive.ClassFile do
          <<_stack::16, _locals::16, len::32, code::binary-size(len), n::16,
            table::binary-size(n * 8), acount::16, rest::binary>>,
          pool,
-         bootstrap
+         bootstrap,
+         this?
        ) do
     {attrs, _} = attributes(rest, acount, pool, [])
 
@@ -1671,10 +1675,10 @@ defmodule SdmJavaArchive.ClassFile do
     lines = line_numbers(Map.get(attrs, "LineNumberTable"))
     locals = local_variables(Map.get(attrs, "LocalVariableTable"), pool)
     instructions = decode(code, 0, pool, bootstrap, [])
-    ControlFlow.build(instructions, len, handlers, lines, locals)
+    ControlFlow.build(instructions, len, handlers, lines, locals, this?)
   end
 
-  defp control_flow(_code, _pool, _bootstrap), do: fail(:invalid_bytecode)
+  defp control_flow(_code, _pool, _bootstrap, _this?), do: fail(:invalid_bytecode)
 
   defp catch_type(_pool, 0), do: nil
   defp catch_type(pool, i), do: Descriptor.class_name(class_ref(pool, i))
@@ -1802,6 +1806,15 @@ defmodule SdmJavaArchive.ClassFile do
   defp instruction(<<0xC4, op, slot::16, _::binary>>, _pc, _pool, _bootstrap)
        when op in 0x15..0x19,
        do: {:load, slot}
+
+  # Stores of references (astore), which may replace `this`.
+  defp instruction(<<0x3A, slot, _::binary>>, _pc, _pool, _bootstrap), do: {:store, slot}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x4B..0x4E,
+    do: {:store, op - 0x4B}
+
+  defp instruction(<<0xC4, 0x3A, slot::16, _::binary>>, _pc, _pool, _bootstrap),
+    do: {:store, slot}
 
   defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x94..0x98, do: :compare
 

@@ -147,6 +147,27 @@ defmodule SdmWebmap.Uml do
     lineage = SdmWebmap.Lineage.flows(full_elements, full_links, implementations)
     used_in = used_in(numbers, by_id, resolve, structures)
     requests = SdmUml.Requests.index(Map.values(by_id), full_links)
+    elements = Map.values(by_id)
+
+    dispatch =
+      SdmUml.Dispatch.index(
+        elements,
+        full_links,
+        SdmUml.Sequence.implementations(elements, full_links)
+      )
+
+    variants = SdmUml.Dispatch.variants(dispatch)
+
+    {calls, calls_on} =
+      calls(
+        full_links,
+        by_id,
+        numbers,
+        beans,
+        {SdmUml.Sequence.dispatches(full_elements, full_links), dispatch, variants},
+        builders,
+        requests
+      )
 
     ctx = %{
       hashes: hashes,
@@ -157,16 +178,10 @@ defmodule SdmWebmap.Uml do
       shown: @shown_attributes,
       mermaid: mermaid,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
-      calls:
-        calls(
-          full_links,
-          by_id,
-          numbers,
-          beans,
-          SdmUml.Sequence.dispatches(full_elements, full_links),
-          builders,
-          requests
-        ),
+      calls: calls,
+      calls_on: calls_on,
+      dispatch: dispatch,
+      variants: variants,
       entries: entries(full_elements, full_links, numbers, beans),
       similar: others.similar,
       flow_boxes: MapSet.new(),
@@ -477,7 +492,7 @@ defmodule SdmWebmap.Uml do
           into: MapSet.new(),
           do: item.element
 
-    implementations = SdmUml.Sequence.implementations(Map.values(ctx.by_id), full_links)
+    implementations = ctx.dispatch.implementations
     called = called_from_outside(full_links, ctx, beans, behaviours, implementations)
 
     by_key =
@@ -507,7 +522,8 @@ defmodule SdmWebmap.Uml do
       classes: class_files(ctx.by_id, full_links),
       calling: calling(full_links, ctx.by_id),
       implementations: implementations,
-      dispatch: SdmUml.Dispatch.index(Map.values(ctx.by_id), full_links, implementations),
+      dispatch: ctx.dispatch,
+      variants: ctx.variants,
       effects: Activity.effects(full_links, ctx.by_id, implementations),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
@@ -740,10 +756,17 @@ defmodule SdmWebmap.Uml do
   # calls of a lambda body (a synthetic method, which the page does not
   # show) count as calls of the method around it. Only shown methods.
   #
-  # A dispatched call of an extension point (see
-  # `SdmUml.Sequence.dispatches/2`) is ["alt", the called method's name
-  # with its class, [the shown methods it may reach, each as a call]],
-  # also with one method or none, since more may come at run time.
+  # A dispatched call (a call node with `dispatch: true`) runs what
+  # `SdmUml.Dispatch.targets/6` gives for it, as in activities, at each
+  # place in the control flow that makes it. With several targets, it is
+  # ["alt", the called method's name with its class, [each target as a
+  # call on the lifeline of its class, nil for a lambda], [the label of
+  # each target]]; also with none for an extension point (see
+  # `SdmUml.Sequence.dispatches/2`), since more may come at run time.
+  # With one target, it is a call of it, on the lifeline of the class
+  # that inherits it, if it does; but an alt of that target for a call on
+  # `this` in the calls of a method for a class below its own (see
+  # `calls_on/5`), so that the sequence names the class there.
   #
   # A run of calls that only prepare messages (see `SdmUml.Prepare`) is
   # ["prepare", the label of the step], whether or not the page shows
@@ -756,7 +779,7 @@ defmodule SdmWebmap.Uml do
   # receives, [the shown methods that handle it, each as a call]]. A
   # getter or setter of a class that no component represents (such as a
   # message) stays on the caller's lifeline.
-  defp calls(links, by_id, numbers, beans, dispatches, builders, requests) do
+  defp calls(links, by_id, numbers, beans, {dispatches, dispatch, variants}, builders, requests) do
     ordered = SdmUml.Sequence.calls(links)
     ids = Map.new(numbers, fn {id, n} -> {n, id} end)
 
@@ -766,6 +789,8 @@ defmodule SdmWebmap.Uml do
       by_key: for(e <- Map.values(by_id), e.type == "method", into: %{}, do: {e.key, e}),
       numbers: numbers,
       dispatches: dispatches,
+      dispatch: dispatch,
+      this: nil,
       builders: builders,
       requests: requests,
       messages: messages(links, by_id),
@@ -775,19 +800,44 @@ defmodule SdmWebmap.Uml do
 
     froms = Map.keys(ordered) ++ Map.keys(requests.links)
 
-    for from <- Enum.uniq(froms),
-        Map.has_key?(numbers, from),
-        match?(%{type: "method"}, by_id[from]),
-        into: %{} do
-      list =
-        from
-        |> method_calls(env)
-        |> prepare_steps()
-        |> uniq_calls()
-        |> Enum.flat_map(&call_json(&1, env, beans))
+    plain =
+      for from <- Enum.uniq(froms),
+          Map.has_key?(numbers, from),
+          match?(%{type: "method"}, by_id[from]),
+          into: %{},
+          do: {from, calls_json(from, env, beans)}
 
-      {from, list}
-    end
+    on =
+      for {from, classes} <- variants,
+          list = plain[from],
+          list != nil,
+          on = calls_on(from, classes, list, env, beans),
+          on != %{},
+          into: %{},
+          do: {from, on}
+
+    {plain, on}
+  end
+
+  defp calls_json(from, env, beans) do
+    from
+    |> method_calls(env)
+    |> prepare_steps()
+    |> uniq_calls()
+    |> Enum.flat_map(&call_json(&1, env, beans))
+  end
+
+  # The calls of a method that runs for an object of a class below its
+  # own (see `SdmUml.Dispatch.variants/1`), by the class's number, where
+  # they differ.
+  defp calls_on(from, classes, plain, env, beans) do
+    for class <- classes,
+        n = env.numbers[class.id],
+        n != nil,
+        list = calls_json(from, %{env | this: class}, beans),
+        list != plain,
+        into: %{},
+        do: {Integer.to_string(n), list}
   end
 
   defp method_calls(from, env) do
@@ -805,20 +855,20 @@ defmodule SdmWebmap.Uml do
     for {%{"kind" => "call", "method" => key}, i} <-
           Enum.with_index(method.attributes["control_flow"]["nodes"]),
         not Map.has_key?(placement.joined, i),
-        call <- flow_call(key, placement.calls[i], method.id, env),
+        call <- flow_call(key, placement.calls[i], {method.id, i}, env),
         do: call
   end
 
-  defp flow_call(_key, [_ | _] = links, _from, _env), do: [{:request, links}]
+  defp flow_call(_key, [_ | _] = links, _site, _env), do: [{:request, links}]
 
-  defp flow_call(key, nil, from, env) do
+  defp flow_call(key, nil, {from, _} = site, env) do
     target = env.by_key[key]
     prepared = SdmUml.Prepare.step(key, env.builders)
 
     cond do
       prepared -> [{:prepare, [prepared]}]
       target == nil or target.id == from -> []
-      true -> visible_call(from, target.id, target, env, [from])
+      true -> visible_call(site, target.id, target, env, [from])
     end
   end
 
@@ -864,6 +914,25 @@ defmodule SdmWebmap.Uml do
 
     [["alt", called_name(called, env.by_id), shown]]
   end
+
+  defp call_json({:alt, called, {owner, _i}, targets}, env, beans) do
+    shown =
+      for {class, m} <- targets,
+          class == nil or Map.has_key?(env.numbers, m.id),
+          do: {target_json(class, m, env, beans), target_label(class, m, owner, env)}
+
+    [
+      [
+        "alt",
+        called_name(called, env.by_id),
+        Enum.map(shown, &elem(&1, 0)),
+        Enum.map(shown, &elem(&1, 1))
+      ]
+    ]
+  end
+
+  defp call_json({:on, method, class}, env, beans),
+    do: [target_json(env.by_id[class], env.by_id[method], env, beans)]
 
   defp call_json({:prepare, prepared}, _env, _beans),
     do: [["prepare", SdmUml.Prepare.label(prepared)]]
@@ -946,6 +1015,33 @@ defmodule SdmWebmap.Uml do
     end
   end
 
+  # A target of a dispatched call as a call: on the lifeline of the
+  # class (and the bean that represents it), nil for a lambda.
+  defp target_json(nil, _method, _env, _beans), do: nil
+
+  defp target_json(class, method, env, beans) do
+    n = env.numbers[class.id] || class_number(method, env.numbers)
+    with_bean([env.numbers[method.id], n], n, beans)
+  end
+
+  # The guard of a target, as the branches of activities name it; a
+  # lambda of the caller's own class (`owner`) without the class.
+  defp target_label(nil, %{parent: owner} = method, owner, _env),
+    do: method |> SdmUml.Sequence.alternative("") |> String.trim()
+
+  defp target_label(nil, method, _owner, env) do
+    class =
+      case env.by_id[method.parent] do
+        %SdmSdk.Element{type: "class"} = c -> SdmUml.Dispatch.class_name(env.dispatch, c)
+        _ -> method.parent || method.key
+      end
+
+    SdmUml.Sequence.alternative(method, class)
+  end
+
+  defp target_label(class, _method, _owner, env),
+    do: SdmUml.Dispatch.class_name(env.dispatch, class)
+
   defp visible_calls(id, env, seen) do
     Enum.flat_map(Map.get(env.ordered, id, []), fn to ->
       target = env.by_id[to]
@@ -973,26 +1069,79 @@ defmodule SdmWebmap.Uml do
       else: flow_calls(lambda, placement, env)
   end
 
-  defp visible_call(id, to, target, env, seen) do
+  # `site` is the id of the calling method, or with the index of the
+  # call's node in its control flow.
+  defp visible_call(site, to, target, env, seen) do
+    id = with {id, _} <- site, do: id
     methods = Map.get(env.dispatches, {id, to})
 
-    cond do
-      "synthetic" in Map.get(target.attributes, "access", []) ->
-        lambda_calls(target, env, [to | seen])
+    if "synthetic" in Map.get(target.attributes, "access", []) do
+      lambda_calls(target, env, [to | seen])
+    else
+      case dispatched(site, target, is_list(methods), env) do
+        [] ->
+          plain_call(to, target, methods, env)
 
-      is_list(methods) ->
-        [{:alt, target, methods}]
-
-      Map.has_key?(env.numbers, to) ->
-        [to]
-
-      accessor = state_access(target) ->
-        [accessor]
-
-      true ->
-        []
+        sites ->
+          Enum.flat_map(sites, &site_calls(&1, to, target, env))
+      end
     end
   end
+
+  defp site_calls(:plain, to, target, env), do: plain_call(to, target, nil, env)
+  defp site_calls(call, _to, _target, _env), do: [call]
+
+  defp plain_call(to, target, methods, env) do
+    cond do
+      is_list(methods) -> [{:alt, target, methods}]
+      Map.has_key?(env.numbers, to) -> [to]
+      accessor = state_access(target) -> [accessor]
+      true -> []
+    end
+  end
+
+  # The dispatched calls of `target` that the caller's control flow
+  # makes (at `site`'s node only, if given), in its order, each with
+  # what it runs: :plain for a call that runs `target` itself (or, unless
+  # it is an extension point, nothing the map knows). Empty if all are
+  # :plain or the flow makes none.
+  defp dispatched(site, target, extension?, env) do
+    {id, at} = with id when is_binary(id) <- site, do: {id, nil}
+    caller = env.by_id[id]
+    nodes = get_in(caller.attributes, ["control_flow", "nodes"]) || []
+
+    sites =
+      for {%{"kind" => "call", "method" => key, "dispatch" => true} = n, i} <-
+            Enum.with_index(nodes),
+          key == target.key and at in [nil, i],
+          do:
+            site_call(
+              SdmUml.Dispatch.targets(env.dispatch, target, n, caller, i, env.this),
+              target,
+              {caller.parent, i},
+              mode(extension?, n, env)
+            )
+
+    if Enum.all?(sites, &(&1 == :plain)), do: [], else: sites
+  end
+
+  # How a call with no or one target shows: :this for a call on `this`
+  # where the method runs for an object of a class below its own.
+  defp mode(_extension?, %{"this" => true}, %{this: %SdmSdk.Element{}}), do: :this
+  defp mode(extension?, _node, _env), do: extension?
+
+  # On `this`, for an object of a class below the method's own, a call
+  # with one target stays an alt, so that the sequence names the class.
+  defp site_call([{_class, _m}] = targets, target, i, :this), do: {:alt, target, i, targets}
+  defp site_call([], target, i, true), do: {:alt, target, i, []}
+  defp site_call([], _target, _i, _mode), do: :plain
+  defp site_call([{nil, _lambda}] = targets, target, i, _), do: {:alt, target, i, targets}
+
+  defp site_call([{class, m}], target, _i, _) do
+    if m.id == target.id and class.id == target.parent, do: :plain, else: {:on, m.id, class.id}
+  end
+
+  defp site_call(targets, target, i, _), do: {:alt, target, i, targets}
 
   # Joins each run of calls that prepare messages into one step.
   defp prepare_steps(calls) do
@@ -1133,6 +1282,11 @@ defmodule SdmWebmap.Uml do
   defp with_calls(json, calls, class),
     do: json |> Map.put("calls", calls) |> Map.put("class", class)
 
+  # The calls of a method for objects of classes below its own, by their
+  # number, where they differ (see `calls/7`).
+  defp with_calls_on(json, nil), do: json
+  defp with_calls_on(json, on), do: Map.put(json, "calls_on", on)
+
   defp diagram(%Box{} = box, ctx) do
     elements = elements(box.children ++ cards(box), ctx)
     # The cards of the events of lines (see `SdmUml.Layout.Path`) follow
@@ -1182,7 +1336,7 @@ defmodule SdmWebmap.Uml do
   defp flat_calls(calls),
     do:
       Enum.flat_map(calls, fn
-        ["alt", _name, alternatives] -> alternatives
+        ["alt", _name, alternatives | _guards] -> Enum.reject(alternatives, &is_nil/1)
         call -> [call]
       end)
 
@@ -1499,6 +1653,7 @@ defmodule SdmWebmap.Uml do
       "links" => Map.get(ctx.links, n, [])
     }
     |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
+    |> with_calls_on(Map.get(ctx.calls_on, id))
     |> with_signature(e, ctx.structures)
     |> with_aspects(e, Map.get(ctx.calls, id, []), ctx)
     |> with_entries(Map.get(ctx.entries, id, []))

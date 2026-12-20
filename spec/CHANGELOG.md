@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `this` of `call` nodes in control flows: the call is made on the object
+  that runs the method, so that outputs that follow a dispatched call into
+  the method of one class show what runs for that class.
 - `receiver` of `call` nodes in control flows: the class a dispatched call
   names where that is not the class of the method it resolves to, so that
   outputs show only the methods that objects of that class may run.

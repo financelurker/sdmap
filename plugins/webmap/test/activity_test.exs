@@ -411,6 +411,19 @@ defmodule SdmWebmap.ActivityTest do
       )
 
     assert ["action", 7, "SubBean.run()", 23, [], [], ["c-item", []]] = Enum.at(a["nodes"], 1)
+
+    # Where the method runs other code for objects of Sub (see
+    # `SdmUml.Dispatch.variants/1`): the action opens its activity for Sub,
+    # which its class's file holds next to its own.
+    varied =
+      Map.merge(coded, %{classes: %{item.id => "c-item"}, variants: %{flowing.id => [sub]}})
+
+    a = Activity.build(method(straight([dispatched])), varied, 10)
+
+    assert ["action", 7, "SubBean.run()", 23, [], [], ["c-item", [], "23@30"]] =
+             Enum.at(a["nodes"], 1)
+
+    assert %{"c-item" => %{"23" => _, "23@30" => _}} = Activity.classes([flowing], varied)
   end
 
   test "an abstract method that nothing in the map implements is a call like any other" do

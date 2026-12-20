@@ -180,6 +180,11 @@ its tables with their columns, types and primary keys.
   its class and the line of its code (`[ImportController λ:60]`) and
   opens like any lambda. Which lambda reaches the call at run time the map
   cannot tell, so every lambda of the interface in the map is a branch.
+  The sequence shows the same targets, one `alt` for each place that
+  makes the call. Zooming into a branch whose class inherits the method
+  shows what runs for that class: a call the method makes on `this`
+  reaches only the methods of that class (`AuditReport.header()` inside
+  `Report.render()` called on an `AuditReport`).
 - **Where the map ends:** a call of the application's own code that the
   map cannot follow is hatched and says why in red, after "⊣": `not in
   the map` (the method is not in the map, for example because a library

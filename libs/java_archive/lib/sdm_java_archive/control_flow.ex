@@ -18,7 +18,10 @@ defmodule SdmJavaArchive.ControlFlow do
         `"lambda": true` for the body of a lambda or method reference, and
         `"arguments"` when it is given number constants or class literals
         (`buffer(100)`, `onErrorResume(TimeoutException.class, …)`): one
-        entry per parameter, the constant's text or `null`;
+        entry per parameter, the constant's text or `null`; and `"this":
+        true` for a call on the object that runs the method (`this`) in
+        an instance method that never stores to that variable, where the
+        bytecode loads it right before the call's arguments;
       * `"create"`: a `new` of `"class"`, with `"method"`, the constructor,
         when the call of the constructor follows in the same block;
       * `"read"` and `"write"`: a `getfield` or `putfield` of the field
@@ -83,6 +86,7 @@ defmodule SdmJavaArchive.ControlFlow do
           | :ret
           | {:const, String.t(), String.t()}
           | {:load, non_neg_integer()}
+          | {:store, non_neg_integer()}
           | :compare
           | {:instanceof, String.t()}
           | :other
@@ -98,22 +102,25 @@ defmodule SdmJavaArchive.ControlFlow do
   @doc """
   Builds the control flow graph of a method from its instructions in
   bytecode order (`{pc, instruction}`), the size of its code, its exception
-  table, its line numbers (`{start_pc, line}`) and its local variables.
+  table, its line numbers (`{start_pc, line}`) and its local variables,
+  and whether it is an instance method (`this?`).
   """
   @spec build(
           [{non_neg_integer(), instruction()}],
           non_neg_integer(),
           [handler()],
           [{non_neg_integer(), non_neg_integer()}],
-          [local()]
+          [local()],
+          boolean()
         ) :: map()
-  def build(instructions, code_size, handlers, lines, locals) do
+  def build(instructions, code_size, handlers, lines, locals, this? \\ false) do
     pcs = MapSet.new(instructions, &elem(&1, 0))
     validate(instructions, code_size, handlers, pcs)
 
     blocks = blocks(instructions, handlers)
     block_at = Map.new(Enum.with_index(blocks), fn {b, i} -> {b.start, i} end)
-    blocks = Enum.map(blocks, &with_nodes(&1, locals))
+    this? = this? and not Enum.any?(instructions, &match?({_, {:store, 0}}, &1))
+    blocks = Enum.map(blocks, &with_nodes(&1, locals, this?))
     succs = Enum.map(Enum.with_index(blocks), fn {b, i} -> successors(b, i, blocks, block_at) end)
 
     {real, resolved} = resolve(blocks, succs)
@@ -208,10 +215,11 @@ defmodule SdmJavaArchive.ControlFlow do
 
   # The nodes of a block: {pc, node}. A `new` takes the constructor that is
   # called after it in the same block.
-  defp with_nodes(block, locals) do
+  defp with_nodes(block, locals, this?) do
     {nodes, _pending, _before} =
       Enum.reduce(block.instrs, {[], %{}, []}, fn {pc, instr} = here, {nodes, pending, before} ->
         {nodes, pending} = node(instr, pc, before, nodes, pending, locals)
+        nodes = if this?, do: on_this(instr, pc, before, nodes, locals), else: nodes
         {nodes, pending, [here | before]}
       end)
 
@@ -270,6 +278,26 @@ defmodule SdmJavaArchive.ControlFlow do
   end
 
   defp node(_instr, _pc, _before, nodes, pending, _locals), do: {nodes, pending}
+
+  # Marks the call just added if its object is `this`: slot 0, loaded
+  # right before its arguments.
+  defp on_this(
+         {:call, {_, name, descriptor}, :instance},
+         pc,
+         before,
+         [{pc, node} | nodes],
+         locals
+       )
+       when name != "<init>" do
+    with {:ok, {params, _}} <- SdmJavaArchive.Descriptor.method(descriptor),
+         {:ok, [{_, {:load, 0}} | _]} <- skip_operands(before, length(params), locals, 1) do
+      [{pc, Map.put(node, "this", true)} | nodes]
+    else
+      _ -> [{pc, node} | nodes]
+    end
+  end
+
+  defp on_this(_instr, _pc, _before, nodes, _locals), do: nodes
 
   # A method of an array of primitives (such as `clone()`) has no class
   # name; arrays inherit their methods from Object.

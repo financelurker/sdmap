@@ -116,6 +116,30 @@ defmodule SdmJavaArchive.ControlFlowTest do
              Enum.filter(flows["later"]["nodes"], &(&1["kind"] == "call"))
   end
 
+  test "marks calls on this, not on another object of the same class" do
+    header = {:call, {"com.x.Report", "header", "(I)V"}, :instance}
+    # other.header(1); this.header(2); in an instance method.
+    code = [
+      {0, {:load, 1}},
+      {1, {:const, "1", "I"}},
+      {2, header},
+      {5, {:load, 0}},
+      {6, {:const, "2", "I"}},
+      {7, header},
+      {10, :return}
+    ]
+
+    on_this = fn code, this? ->
+      flow = SdmJavaArchive.ControlFlow.build(code, 11, [], [], [], this?)
+      for %{"kind" => "call"} = n <- flow["nodes"], do: Map.get(n, "this", false)
+    end
+
+    assert on_this.(code, true) == [false, true]
+    # A static method, or one that stores to slot 0, has no `this`.
+    assert on_this.(code, false) == [false, false]
+    assert on_this.(List.insert_at(code, 0, {0, {:store, 0}}), true) == [false, false]
+  end
+
   test "turns the exception table into regions" do
     flow = flows()["guarded"]
     assert [caught, finally] = flow["regions"]

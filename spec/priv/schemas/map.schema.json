@@ -329,6 +329,7 @@
         "lambda": {"const": true},
         "dispatch": {"const": true},
         "receiver": {"$ref": "#/$defs/text"},
+        "this": {"const": true},
         "arguments": {
           "type": "array",
           "minItems": 1,

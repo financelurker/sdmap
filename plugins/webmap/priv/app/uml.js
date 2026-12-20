@@ -920,10 +920,11 @@
     return e && e.label ? e.label : nameFor(n);
   }
 
-  // The calls of a method, if they are known yet.
-  function callsFor(n) {
+  // The calls of a method, if they are known yet; for an object of class
+  // `cls` (a number), those it makes for that class where they differ.
+  function callsFor(n, cls) {
     var e = elementOf(n);
-    if (e) return e.calls || [];
+    if (e) return has(cls) && e.calls_on && e.calls_on[cls] ? e.calls_on[cls] : e.calls || [];
     if (callsOf.hasOwnProperty(n)) return callsOf[n];
     return null;
   }
@@ -974,23 +975,28 @@
     var lane = function (b) { if (lanes.indexOf(b) < 0) lanes.push(b); return b; };
     var full = function () { return steps.length >= FLOW_MAX; };
     var push = function (s) { if (full()) more = true; else steps.push(s); };
-    var calls = function (n) { if (!known.hasOwnProperty(n)) known[n] = callsFor(n); return known[n]; };
-    function follow(method, depth) {
-      var list = calls(method);
+    var calls = function (n, cls) {
+      var k = n + "@" + cls;
+      if (!known.hasOwnProperty(k)) known[k] = callsFor(n, cls);
+      return known[k];
+    };
+    function follow(method, depth, cls) {
+      var list = calls(method, cls);
       if (list === null) { complete = false; return; }
       for (var i = 0; i < list.length && !more; i++) {
         var c = list[i];
-        // A dispatched call of an extension point: an alt fragment, a row
-        // that names the called method (and says so if the map has no
-        // method it may reach), then a ref per method it may reach, on
-        // the lane of its bean (or class), also of only one.
+        // A dispatched call: an alt fragment, a row that names the called
+        // method (and says so if the map has no method it may reach),
+        // then a ref per method it may reach, on the lane of its bean (or
+        // class), also of only one; a lambda (null) is a row of its own,
+        // named by its label (c[3], as the activity names the branch).
         if (c[0] === "alt") {
-          var alts = c[2];
+          var alts = c[2], guards = c[3] || [];
           push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length, last: !alts.length } });
           for (var j = 0; j < alts.length && !more; j++) {
-            var a = alts[j];
-            push({ kind: "ref", to: lane(has(a[2]) ? a[2] : a[1]), method: a[0],
-              alt: { guard: a[1], first: j === 0, last: j === alts.length - 1 } });
+            var a = alts[j], alt = { guard: a ? a[1] : null, label: guards[j], first: j === 0, last: j === alts.length - 1 };
+            if (!a) push({ kind: "alt", to: own, alt: alt });
+            else push({ kind: "ref", to: lane(has(a[2]) ? a[2] : a[1]), method: a[0], cls: a[1], alt: alt });
           }
           continue;
         }
@@ -1027,7 +1033,7 @@
           if (depth < FLOW_INLINE_DEPTH && !followed[c[0]]) { followed[c[0]] = true; follow(c[0], depth + 1); }
           continue;
         }
-        var ref = { kind: "ref", to: lane(c[2]), method: c[0] }, rings = callRings(method, c[0]);
+        var ref = { kind: "ref", to: lane(c[2]), method: c[0], cls: c[1] }, rings = callRings(method, c[0]);
         if (rings.length) ref.rings = rings;
         push(ref);
       }
@@ -1038,7 +1044,7 @@
       var first = steps.length;
       push({ kind: "call", to: own, method: st[0] });
       followed[st[0]] = true;
-      follow(st[0], 0);
+      follow(st[0], 0, st[1]);
       var rings = ownRings(st[0]);
       if (rings.length && steps.length > first) spans.push({ a: first, b: steps.length - 1, rings: rings });
     });
@@ -1265,8 +1271,8 @@
   // fragment's frame round all its rows, solid, with a dashed line between
   // two alternatives. Its first row names the called method across the
   // whole width, or says that the map has no method it may reach; each
-  // other row has the class of its method as the guard, in the caller's
-  // column.
+  // other row has its label (else the class of its method) as the guard,
+  // in the caller's column.
   function altRow(st, g, ox, y, z, showText, key) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var a = st.alt;
@@ -1284,7 +1290,7 @@
       return;
     }
     D.text({ x: x + p / 2, y: y + f / 2 - 3, "class": "line flow-alt-guard" }, g,
-      "[" + (nameFor(a.guard) || "…") + "]", Math.floor((z.lw - 2 * p) / cw)).__pick = pick;
+      "[" + (a.label || nameFor(a.guard) || "…") + "]", Math.floor((z.lw - 2 * p) / cw)).__pick = pick;
   }
 
   // The name of a ref frame: the method, after its bean unless that is the
@@ -1334,10 +1340,10 @@
     // The nested flow, right of the name.
     var nx = x + tag + p + cols * cw + p, area = [nx, top + 2, x + w - p - nx, h - 4];
     if (depth >= T.flow.refDepth || !LOD.area(area[2], unit * cam.k)) return;
-    var calls = callsFor(st.method);
+    var calls = callsFor(st.method, st.cls);
     if (calls === null) { fetchFlowCalls(st.method); return; }
-    var key = "ref:" + st.to + ":" + st.method, c = flowCache[key];
-    var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, null, st.to]], st.to, {});
+    var key = "ref:" + st.to + ":" + st.method + ":" + st.cls, c = flowCache[key];
+    var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, st.cls, st.to]], st.to, {});
     // What intercepts the method frames the ref already (or not, for a
     // call from its own class through a proxy), not its flow inside.
     inner.spans = [];
@@ -3282,7 +3288,9 @@
   function opening(nd, nn, inner) {
     var kind = nd[0], area = openArea(nn);
     if (!bigEnough(area, inner.unit)) return null;
-    if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(nd[6][0], String(nd[3]), nd[2] || "", area, inner);
+    // An action on an object of a class below the method's own opens the
+    // method's activity for that class, if it has one (its key third).
+    if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(nd[6][0], has(nd[6][2]) ? nd[6][2] : String(nd[3]), nd[2] || "", area, inner);
     if (kind === "lambda" && has(nd[6][0])) return activityOpening(refFile(inner.h, nd[6][0]), refKey(nd[6][0]), "λ", area, inner);
     if ((kind === "internal" || kind === "prepare") && nd[6][2] && nd[6][2].length && !endsAll(nd)) {
       var steps = nd[6][2];

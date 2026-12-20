@@ -32,6 +32,10 @@ defmodule SdmUml.Dispatch do
   lambdas that implement the called method itself, is made on one of
   them: its targets are those lambdas alone.
 
+  A call on `this` (a call node with `this: true`) is made on an object
+  of the caller's class, or of the class given as `this` when the caller
+  runs for an object of that class (see `variants/1`): no lambda.
+
   Everything is a pure function of the elements and links; targets are
   sorted by the key of their class (a lambda's: where it is), then
   of their method.
@@ -91,27 +95,96 @@ defmodule SdmUml.Dispatch do
   @doc """
   The targets of a dispatched call `node` of method `target`, made in the
   control flow of `caller` at `position` among its nodes (the first node
-  equal to `node` if nil; see the module documentation); empty if the
-  map knows none.
+  equal to `node` if nil), for an object of class `this` if given (see
+  the module documentation); empty if the map knows none.
   """
-  @spec targets(t(), Element.t(), map(), Element.t() | nil, non_neg_integer() | nil) ::
-          [target()]
-  def targets(index, %Element{} = target, node, caller, position \\ nil) do
-    receiver = node["receiver"] || owner_key(index, target)
+  @spec targets(
+          t(),
+          Element.t(),
+          map(),
+          Element.t() | nil,
+          non_neg_integer() | nil,
+          Element.t() | nil
+        ) :: [target()]
+  def targets(index, %Element{} = target, node, caller, position \\ nil, this \\ nil) do
     impls = Map.get(index.implementations, target.id, [target])
     {lambdas, methods} = Enum.split_with(impls, &lambda?/1)
 
+    case this_class(index, node, caller, this) do
+      nil -> by_receiver(index, target, node, caller, position, lambdas, methods)
+      key -> found(index, node, key, [], methods, {false, nil})
+    end
+  end
+
+  defp by_receiver(index, target, node, caller, position, lambdas, methods) do
+    receiver = node["receiver"] || owner_key(index, target)
     narrowing = narrowing(index, {node, position}, caller, receiver)
     local = if narrowing == :none, do: local_lambdas(lambdas, node, caller), else: []
 
     cond do
       local != [] -> for m <- Enum.sort_by(local, & &1.key), do: {nil, m}
-      narrowing == :none -> targets(index, node, receiver, lambdas, methods, {false, nil})
-      true -> targets(index, node, receiver, lambdas, methods, narrowing)
+      narrowing == :none -> found(index, node, receiver, lambdas, methods, {false, nil})
+      true -> found(index, node, receiver, lambdas, methods, narrowing)
     end
   end
 
-  defp targets(index, node, receiver, lambdas, methods, {beans?, args}) do
+  # The class of the object of a call on `this`: `this`, else the
+  # caller's class.
+  defp this_class(_index, %{"this" => true}, _caller, %Element{key: key}), do: key
+
+  defp this_class(index, %{"this" => true}, %Element{} = caller, nil) do
+    case index.by_id[caller.parent] do
+      %Element{type: "class", key: key} -> key
+      _ -> nil
+    end
+  end
+
+  defp this_class(_index, _node, _caller, _this), do: nil
+
+  @doc """
+  For each method with code whose control flow makes a dispatched call
+  on `this`: the classes below its own that run it (inherit it) and for
+  which such a call has other targets than for the method's own class,
+  sorted by key. Outputs show what the method runs for an object of each.
+  """
+  @spec variants(t()) :: %{String.t() => [Element.t()]}
+  def variants(index) do
+    methods =
+      for {_, %Element{type: "method"} = m} <- index.by_id, into: %{}, do: {m.key, m}
+
+    for {_, %Element{type: "method"} = m} <- index.by_id,
+        calls = this_calls(m, methods),
+        calls != [],
+        classes = variant_classes(index, m, calls),
+        classes != [],
+        into: %{},
+        do: {m.id, classes}
+  end
+
+  defp this_calls(m, methods) do
+    for {%{"kind" => "call", "dispatch" => true, "this" => true} = n, i} <-
+          Enum.with_index(flow_nodes(m.attributes)),
+        target = methods[n["method"]],
+        target != nil,
+        do: {target, n, i}
+  end
+
+  defp variant_classes(index, m, calls) do
+    own = owner_key(index, m)
+    impls = Map.get(index.implementations, m.id, [m])
+    owners = for x <- impls, code?(x), into: %{}, do: {owner_key(index, x), x}
+
+    for key <- index |> descendants(own) |> Enum.sort(),
+        class = index.classes[key],
+        instantiable?(class),
+        nearest(index, key, owners) == m,
+        Enum.any?(calls, fn {target, n, i} ->
+          targets(index, target, n, m, i, class) != targets(index, target, n, m, i)
+        end),
+        do: class
+  end
+
+  defp found(index, node, receiver, lambdas, methods, {beans?, args}) do
     owners = for m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}
 
     found =
