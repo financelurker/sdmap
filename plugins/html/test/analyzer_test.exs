@@ -979,6 +979,20 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
       # At the depth limit, the text of the link is added beside it.
       assert keys["static/deep.html > link 1"]
     end
+
+    test "a text with bytes that could not be decoded is no label" do
+      page =
+        "<html><head><meta charset=\"iso-8859-2\"><title>Lekarze \xB3\xF3d\xBF</title></head>" <>
+          "<body><a href=\"/vets\">Wr\xF3\xE6</a></body></html>"
+
+      keys = by_key(analyze(input(files: [{"static/legacy.html", page}])))
+      screen = keys["static/legacy.html"]
+
+      assert screen.name == "static/legacy.html"
+      refute screen.attributes["ui"]["label"]
+      assert "unsupported_encoding" in Enum.map(screen.attributes["diagnostics"], & &1["detail"])
+      assert keys["static/legacy.html > link 1"].name == "link 1"
+    end
   end
 
   describe "dialects" do

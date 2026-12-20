@@ -686,12 +686,15 @@ defmodule SdmHtmlAnalyzer.Page do
       end)
   end
 
+  # A text with U+FFFD, which stands for bytes that could not be decoded
+  # (the page's diagnostics tell), is no label: rather none than a garbled
+  # one.
   defp normalize(nil), do: nil
 
   defp normalize(text) do
     case text |> String.split() |> Enum.join(" ") do
       "" -> nil
-      t -> String.slice(t, 0, @max_label)
+      t -> if String.contains?(t, "\uFFFD"), do: nil, else: String.slice(t, 0, @max_label)
     end
   end
 

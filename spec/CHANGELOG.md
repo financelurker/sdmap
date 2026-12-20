@@ -222,6 +222,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `spring.model`: `source: method` also stands for a `@ModelAttribute`
+  method of a `@ControllerAdvice` that applies to the controller, and for
+  one that returns nothing and adds attributes to its `Model`.
 - `represents`: a `template` or `resource_file` may be the `to` of
   several `represents` links from `area` elements, the fragments of its
   document; every other element still has at most one representer.

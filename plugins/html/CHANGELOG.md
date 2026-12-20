@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A text with bytes that could not be decoded (U+FFFD), such as that of a
+  page in an encoding SDM does not read, is no label or title: the
+  element keeps its neutral name instead of a garbled one, and the
+  page's diagnostics tell why.
 - Fragments that a dialect expands into a page are analyzed as part of
   it and located in the file they come from; the label of a link or
   button uses the label a dialect gives an element in its text, such as
