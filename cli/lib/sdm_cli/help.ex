@@ -36,6 +36,8 @@ defmodule SdmCli.Help do
   @config {"--config FILE", "Configuration file (default: `sdm.json`)"}
   @verbose {"--verbose", "Log what happens, such as whether the map cache was used"}
   @no_cache {"--no-cache", "Analyze in any case and replace the cached map"}
+  @details {"--details",
+            "Show each source and analyzer, full class names and where each warning comes from"}
   @help {"-h, --help", "Print this help"}
 
   @groups [
@@ -53,7 +55,7 @@ defmodule SdmCli.Help do
           "reads the sources; `build` then works offline from the snapshot. If single " <>
           "sources fail, their previous snapshot entries are kept and the errors are reported."
       ],
-      options: [@config, {"--verbose", "Log what happens"}, @help],
+      options: [@config, {"--verbose", "Log what happens"}, @details, @help],
       examples: ["sdm acquire", "sdm acquire --config release/sdm.json"]
     },
     "build" => %{
@@ -68,6 +70,7 @@ defmodule SdmCli.Help do
       options: [
         @config,
         {"--verbose", "Log whether the map cache was used and how long each analyzer took"},
+        @details,
         @no_cache,
         @help
       ],
@@ -80,10 +83,13 @@ defmodule SdmCli.Help do
         "Runs `acquire`, then `build`. The two steps stay separate: the build still " <>
           "reads only the snapshot. If acquire does nothing (exit code 2), the build " <>
           "does not run; if single sources fail, the build runs with their previous " <>
-          "snapshot entries. The exit code is the higher one of the two steps."
+          "snapshot entries. The exit code is the higher one of the two steps.",
+        "Like `acquire` and `build`, it writes each step as a line on standard error, " <>
+          "each warning as soon as it is found, and in a terminal a progress display " <>
+          "that disappears at the end. Standard output stays empty."
       ],
-      options: [@config, @verbose, @no_cache, @help],
-      examples: ["sdm run"]
+      options: [@config, @verbose, @details, @no_cache, @help],
+      examples: ["sdm run", "sdm run --details"]
     },
     "clean" => %{
       summary: "Remove the outputs, the map cache and the snapshot",
@@ -402,9 +408,12 @@ defmodule SdmCli.Help do
   defp io_device(:stdio), do: :standard_io
   defp io_device(:stderr), do: :standard_error
 
-  # The standard I/O server knows whether stdout and stderr are terminals;
-  # other group leaders, such as a StringIO in tests, do not.
-  defp tty?(device) do
+  @doc """
+  Whether `device` (`:stdio` or `:stderr`) is a terminal. The standard I/O
+  server knows; other group leaders, such as a StringIO in tests, do not.
+  """
+  @spec tty?(:stdio | :stderr) :: boolean()
+  def tty?(device) do
     key = if device == :stdio, do: :stdout, else: :stderr
 
     case :io.getopts(:standard_io) do

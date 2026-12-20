@@ -29,10 +29,10 @@
 _SDM_COMMANDS="acquire build run clean query diagram map-server diagnose update version help"
 
 # The options of acquire.
-_SDM_OPTIONS="--config --verbose --help"
+_SDM_OPTIONS="--config --verbose --details --help"
 
 # The options of build and run.
-_SDM_BUILD_OPTIONS="--config --verbose --no-cache --help"
+_SDM_BUILD_OPTIONS="--config --verbose --details --no-cache --help"
 
 # The options of clean.
 _SDM_CLEAN_OPTIONS="--config --help"

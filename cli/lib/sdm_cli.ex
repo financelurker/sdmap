@@ -58,7 +58,7 @@ defmodule SdmCli do
 
   alias SdmSdk.Diagnostic
 
-  alias SdmCli.Help
+  alias SdmCli.{Help, Steps}
 
   @doc "The commands of the CLI, in the order of the help."
   @spec commands() :: [String.t()]
@@ -107,7 +107,22 @@ defmodule SdmCli do
     :ok = :io.setopts(:standard_io, encoding: :unicode)
     :ok = :io.setopts(:standard_error, encoding: :unicode)
     {:ok, _} = Application.ensure_all_started(:sdm_cli)
+    :ok = log_to_stderr()
     args |> run() |> System.halt()
+  end
+
+  # Logs go to standard error, one line each, so that standard output holds
+  # only what a command answers.
+  defp log_to_stderr do
+    {:ok, handler} = :logger.get_handler_config(:default)
+    :ok = :logger.remove_handler(:default)
+
+    formatter =
+      Logger.Formatter.new(format: "$time [$level] $message\n", colors: [enabled: false])
+
+    config = Map.put(handler.config, :type, :standard_error)
+
+    :logger.add_handler(:default, :logger_std_h, %{handler | config: config, formatter: formatter})
   end
 
   @doc "Runs a command and returns its exit code."
@@ -252,8 +267,10 @@ defmodule SdmCli do
   def strict("query"), do: SdmCli.Query.options()
   def strict("map-server"), do: SdmCli.MapServer.options()
   def strict("clean"), do: [config: :string]
-  def strict("acquire"), do: [config: :string, verbose: :boolean]
-  def strict(_build_or_run), do: [config: :string, verbose: :boolean, no_cache: :boolean]
+  def strict("acquire"), do: [config: :string, verbose: :boolean, details: :boolean]
+
+  def strict(_build_or_run),
+    do: [config: :string, verbose: :boolean, details: :boolean, no_cache: :boolean]
 
   defp diagram_sequence(entry, opts) do
     depth = Keyword.get(opts, :depth, 1)
@@ -421,14 +438,16 @@ defmodule SdmCli do
     0
   end
 
-  defp command("acquire", opts), do: acquire(config_path(opts))
-  defp command("build", opts), do: build(config_path(opts), opts)
+  defp command("acquire", opts), do: steps(opts, &acquire(&1, config_path(opts)))
+  defp command("build", opts), do: steps(opts, &build(&1, config_path(opts), opts))
 
   defp command("run", opts) do
-    case acquire(config_path(opts)) do
-      2 -> 2
-      code -> max(code, build(config_path(opts), opts))
-    end
+    steps(opts, fn steps ->
+      case acquire(steps, config_path(opts)) do
+        2 -> 2
+        code -> max(code, build(steps, config_path(opts), opts))
+      end
+    end)
   end
 
   defp command("clean", opts) do
@@ -446,32 +465,32 @@ defmodule SdmCli do
 
   defp cache_option(opts), do: [cache: not Keyword.get(opts, :no_cache, false)]
 
-  defp acquire(config) do
-    finish(SdmCore.acquire(config, plugins()), fn report ->
-      acquired = report.sources |> Enum.filter(fn {_, s} -> s == :acquired end) |> length()
-      kept = report.sources |> Enum.filter(fn {_, s} -> s == :kept end) |> length()
-      "acquired #{acquired} source(s), kept #{kept} frozen source(s)"
-    end)
+  # acquire, build and run report step by step on standard error (see
+  # SdmCli.Steps); progress only in a terminal and without --verbose.
+  defp steps(opts, fun) do
+    settings = %{
+      progress: Help.tty?(:stderr) and not Keyword.get(opts, :verbose, false),
+      color: Help.terminal(:stderr).color,
+      details: Keyword.get(opts, :details, false),
+      width: Help.terminal(:stderr).width
+    }
+
+    steps = Steps.start(settings, config_path(opts))
+    Steps.finish(steps, fun.(steps))
   end
 
-  defp build(config, opts) do
-    build_opts = cache_option(opts) ++ [project: &SdmCli.View.project_with_shadows/3]
+  defp acquire(steps, config) do
+    result = SdmCore.acquire(config, plugins(), progress: Steps.progress(steps))
+    Steps.acquired(steps, result, config)
+  end
 
-    finish(SdmCore.build(config, plugins(), build_opts), fn report ->
-      names = &Enum.map_join(&1, ", ", fn dir -> Path.relative_to_cwd(dir) end)
-      written = report.outputs -- report.kept
+  defp build(steps, config, opts) do
+    build_opts =
+      cache_option(opts) ++
+        [project: &SdmCli.View.project_with_shadows/3, progress: Steps.progress(steps)]
 
-      outputs =
-        case {written, report.kept} do
-          {[], []} -> "wrote no output"
-          {written, []} -> "wrote " <> names.(written)
-          {[], kept} -> "kept " <> names.(kept) <> " (unchanged)"
-          {written, kept} -> "wrote #{names.(written)}; kept #{names.(kept)} (unchanged)"
-        end
-
-      "built map #{inspect(report.map["name"])}: #{length(report.map["elements"])} elements, " <>
-        "#{length(report.map["links"])} links; #{outputs}"
-    end)
+    :ok = Steps.building(steps)
+    Steps.built(steps, SdmCore.build(config, plugins(), build_opts))
   end
 
   # The diagram goes to standard output, everything else to standard error.

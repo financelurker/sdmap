@@ -90,6 +90,33 @@ does not run. If single sources fail, the build runs with their previous
 snapshot entries and the errors are reported. `run` exits with the higher
 exit code of the two steps.
 
+`acquire`, `build` and `run` write each step as a line on standard error,
+as `cargo` does; standard output stays empty. Each warning or error is
+printed as soon as it is known, for example when the analyzer that found it
+is done:
+
+```text
+    Acquired 1 source in 0.2 s
+
+warning[unknown_naming_strategy] the naming strategy PhysicalNamingStrategySnakeCaseImpl is not known; table names follow the next source
+
+    Analyzed 6 analyzers in 1.5 s
+       Built map Spring PetClinic, 495 elements, 362 links in 0.1 s
+       Wrote sdm/map, sdm/mermaid, sdm/json in 0.5 s
+
+    Finished in 2.7 s, 1 warning
+```
+
+In a terminal, and without `--verbose`, a progress display below these
+lines shows the running step with a bar, and the running analyzer's own
+bar if it reports one; it disappears at the end. A cache hit says
+`Reused cached map … (snapshot unchanged)`, unchanged outputs `Kept …
+(unchanged)`, and a source that failed `Acquired 2 of 3 sources …;
+messaging kept from the last snapshot`. Warnings name Java classes without
+their package and say where they come from only with `--details`; errors
+always say where. `--details` also writes a line per source and per
+analyzer. Logs of `--verbose` go to standard error too.
+
 `build`, `run` and `diagram sequence` keep what the analyzers found in the
 map cache (`cache` in the configuration, default `sdm/cache`) and reuse it
 while the snapshot, the configuration and SDM itself are unchanged: then

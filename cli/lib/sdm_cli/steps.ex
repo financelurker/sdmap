@@ -1,0 +1,506 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmCli.Steps do
+  @moduledoc """
+  The output of `acquire`, `build` and `run`, step by step as `cargo` does
+  it, all on standard error; standard output stays empty.
+
+  Each finished step prints a line with its status word in front, such as
+  `Acquired 1 source in 0.4 s`. Each diagnostic prints as a block as soon
+  as it is known: an analyzer's when the analyzer is done. In a terminal,
+  and without `--verbose`, a progress display under these lines shows the
+  running step with a bar, and the running analyzer's own bar when it
+  reports one; it overwrites itself and is gone at the end.
+
+  Without `--details`, Java class names in messages lose their package and
+  only errors show where they come from; with it, sources and analyzers
+  get a line each.
+  """
+
+  use GenServer
+
+  alias SdmCore.{Config, Snapshot}
+  alias SdmSdk.Diagnostic
+
+  @word 12
+  @bar 20
+  @tick 200
+
+  @typedoc "The settings: whether to draw progress, use color and show details; the width."
+  @type settings :: %{
+          progress: boolean(),
+          color: boolean(),
+          details: boolean(),
+          width: pos_integer()
+        }
+
+  @doc "Starts the output of one command on the configuration at `config_path`."
+  @spec start(settings(), Path.t()) :: pid()
+  def start(settings, config_path) do
+    {:ok, pid} = GenServer.start_link(__MODULE__, {settings, config_path})
+    pid
+  end
+
+  @doc "Says that the build starts: until it reports a step, it checks the map cache."
+  @spec building(pid()) :: :ok
+  def building(pid), do: GenServer.call(pid, :building, :infinity)
+
+  @doc "The function to pass as option `progress` to `SdmCore.acquire/3` and `SdmCore.build/3`."
+  @spec progress(pid()) :: (term() -> :ok)
+  def progress(pid), do: fn event -> GenServer.call(pid, {:event, event}, :infinity) end
+
+  @doc """
+  Prints the outcome of acquire: its diagnostics and the `Acquired` line.
+  Returns the exit code: 2 if acquire failed, 1 with errors, else 0.
+  """
+  @spec acquired(pid(), {:ok, SdmCore.Acquire.report()} | {:error, [Diagnostic.t()]}, Path.t()) ::
+          0..2
+  def acquired(pid, result, config_path),
+    do: GenServer.call(pid, {:acquired, result, config_path}, :infinity)
+
+  @doc """
+  Prints the outcome of a build: the diagnostics not yet printed and the
+  lines of the outputs. Returns the exit code as `acquired/3` does.
+  """
+  @spec built(pid(), {:ok, SdmCore.Build.report()} | {:error, [Diagnostic.t()]}) :: 0..2
+  def built(pid, result), do: GenServer.call(pid, {:built, result}, :infinity)
+
+  @doc "Prints the last line, `Finished` or `Failed`, ends the output and returns `code`."
+  @spec finish(pid(), 0..2) :: 0..2
+  def finish(pid, code) do
+    :ok = GenServer.call(pid, {:finish, code}, :infinity)
+    GenServer.stop(pid)
+    code
+  end
+
+  ## Server
+
+  @impl true
+  def init({settings, config_path}) do
+    if settings.progress, do: Process.send_after(self(), :tick, @tick)
+
+    {name, sources} =
+      case Config.load(config_path) do
+        {:ok, config} -> {config.name, Enum.map(config.sources, & &1.source)}
+        {:error, _} -> {nil, []}
+      end
+
+    {:ok,
+     Map.merge(settings, %{
+       started: now(),
+       step: nil,
+       drawn: 0,
+       last: nil,
+       printed: [],
+       errors: 0,
+       warnings: 0,
+       sources: %{},
+       old: [],
+       built?: false,
+       analyzers: 0,
+       analyzing: nil,
+       outputs: {0, 0},
+       outputs_started: {nil, 0, now()},
+       build_started: nil,
+       map_started: nil,
+       name: name,
+       config_sources: sources
+     })}
+  end
+
+  @impl true
+  def handle_info(:tick, st) do
+    Process.send_after(self(), :tick, @tick)
+    {:noreply, draw(st)}
+  end
+
+  @impl true
+  def handle_call(:building, _from, st),
+    do: {:reply, :ok, %{st | build_started: now()} |> step(:checking) |> draw()}
+
+  def handle_call({:event, event}, _from, st), do: {:reply, :ok, st |> event(event) |> draw()}
+
+  def handle_call({:acquired, {:error, diagnostics}, _path}, _from, st),
+    do: {:reply, 2, st |> diagnostics(diagnostics) |> step(nil)}
+
+  def handle_call({:acquired, {:ok, report}, path}, _from, st) do
+    st = diagnostics(st, report.diagnostics)
+    {line, color, old} = acquired_line(report.sources, path, st)
+    st = st |> status("Acquired", line, color) |> Map.put(:old, old) |> step(nil)
+    {:reply, code(report.diagnostics), st}
+  end
+
+  def handle_call({:built, {:error, diagnostics}}, _from, st),
+    do: {:reply, 2, st |> diagnostics(diagnostics) |> step(nil)}
+
+  def handle_call({:built, {:ok, report}}, _from, st) do
+    st = st |> diagnostics(report.diagnostics -- st.printed) |> step(nil)
+    written = report.outputs -- report.kept
+    {_, _, t} = st.outputs_started
+    st = if written == [], do: st, else: status(st, "Wrote", "#{dirs(written)} in #{since(t)}")
+
+    st =
+      if report.kept == [], do: st, else: status(st, "Kept", "#{dirs(report.kept)} (unchanged)")
+
+    {:reply, code(report.diagnostics), st}
+  end
+
+  def handle_call({:finish, code}, _from, st) do
+    st = step(st, nil)
+    counts = counts(st)
+
+    {word, text, color} =
+      cond do
+        code == 2 ->
+          no_map = if st.build_started != nil and not st.built?, do: ", no map built", else: ""
+          {"Failed", "in #{since(st.started)}#{counts}#{no_map}", :red}
+
+        st.old != [] and st.built? ->
+          old = Enum.join(st.old, ", ")
+
+          {"Finished", "in #{since(st.started)}#{counts}; the map uses an old snapshot of #{old}",
+           :yellow}
+
+        st.errors > 0 ->
+          {"Finished", "in #{since(st.started)}#{counts}", :yellow}
+
+        true ->
+          {"Finished", "in #{since(st.started)}#{counts}", :green}
+      end
+
+    st = st |> blank() |> status(word, text, color)
+    {:reply, :ok, st}
+  end
+
+  ## Events
+
+  defp event(st, {:sources, n}),
+    do: %{st | sources: %{total: n, done: 0, current: nil, since: now()}} |> step(:acquiring)
+
+  defp event(st, {:source, id, :started}), do: put_in(st.sources.current, id)
+
+  defp event(st, {:source, id, status}) do
+    st = update_in(st.sources.done, &(&1 + 1))
+
+    if st.details and status != :failed,
+      do: status(st, to_string(status) |> String.capitalize(), source_text(id, st)),
+      else: st
+  end
+
+  defp event(st, {:cache, :hit}),
+    do: status(st, "Reused", "cached map in #{since(st.build_started)} (snapshot unchanged)")
+
+  defp event(st, {:cache, :miss}), do: st
+
+  defp event(st, {:analyzer, type, :started}) do
+    since = if st.analyzing, do: st.analyzing.since, else: now()
+
+    %{st | analyzing: %{since: since, current: type, started: now(), bar: nil}}
+    |> step(:analyzing)
+  end
+
+  defp event(st, {:analyzer, _type, {:progress, done, total, unit}}),
+    do: put_in(st.analyzing.bar, {done, total, unit})
+
+  defp event(st, {:analyzer, type, {_done_or_failed, diagnostics}}) do
+    st = %{st | analyzers: st.analyzers + 1}
+    st = diagnostics(st, diagnostics)
+
+    if st.details,
+      do: status(st, "Analyzed", "#{type} in #{since(st.analyzing.started)}"),
+      else: st
+  end
+
+  defp event(st, {:map, :started}) do
+    st =
+      if st.analyzing,
+        do:
+          status(
+            st,
+            "Analyzed",
+            "#{plural(st.analyzers, "analyzer")} in #{since(st.analyzing.since)}"
+          ),
+        else: st
+
+    %{st | map_started: now()} |> step(:building)
+  end
+
+  defp event(st, {:map, {:built, elements, links, diagnostics}}) do
+    st = diagnostics(st, diagnostics -- st.printed)
+    text = "#{map_name(st)}, #{elements} elements, #{links} links in #{since(st.map_started)}"
+    %{st | built?: true} |> status("Built", text) |> step(nil)
+  end
+
+  defp event(st, {:outputs, n}),
+    do: %{st | outputs: {0, n}, outputs_started: {nil, n, now()}} |> step(:writing)
+
+  defp event(st, {:output, dir, :started}) do
+    {_, n, t} = st.outputs_started
+    %{st | outputs_started: {Path.relative_to_cwd(dir), n, t}}
+  end
+
+  defp event(st, {:output, _dir, _status}) do
+    {done, n} = st.outputs
+    %{st | outputs: {done + 1, n}}
+  end
+
+  defp event(st, _unknown), do: st
+
+  ## Lines
+
+  defp acquired_line(sources, path, st) do
+    total = map_size(sources)
+    acquired = Enum.count(sources, fn {_, s} -> s == :acquired end)
+    frozen = for {id, :kept} <- sources, do: id
+    failed = for {id, :failed} <- sources, do: id
+    in_snapshot = snapshot_ids(path)
+    {old, missing} = Enum.split_with(Enum.sort(failed), &(&1 in in_snapshot))
+    t = if st.sources == %{}, do: since(st.started), else: since(st.sources.since)
+
+    count =
+      if acquired == total,
+        do: plural(total, "source"),
+        else: "#{acquired} of #{plural(total, "source")}"
+
+    notes =
+      [
+        if(frozen != [], do: "kept frozen #{Enum.join(Enum.sort(frozen), ", ")}"),
+        if(old != [], do: "#{Enum.join(old, ", ")} kept from the last snapshot"),
+        if(missing != [], do: "#{Enum.join(missing, ", ")} missing")
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    text = Enum.join(["#{count} in #{t}" | notes], "; ")
+    {text, if(failed == [], do: :green, else: :yellow), old}
+  end
+
+  defp snapshot_ids(path) do
+    with {:ok, config} <- Config.load(path),
+         {:ok, manifest} <- Snapshot.read_manifest(config.snapshot_dir) do
+      for s <- manifest["sources"], do: s["id"]
+    else
+      _ -> []
+    end
+  end
+
+  defp source_text(id, st) do
+    case Enum.find(st.config_sources, &(&1.id == id)) do
+      nil ->
+        id
+
+      s ->
+        path = s.options["path"]
+        parts = [s.type, to_string(s.mode)] ++ if(is_binary(path), do: [path], else: [])
+        "#{id} (#{Enum.join(parts, ", ")})"
+    end
+  end
+
+  defp counts(st) do
+    [{st.errors, "error"}, {st.warnings, "warning"}]
+    |> Enum.reject(fn {n, _} -> n == 0 end)
+    |> Enum.map_join(fn {n, word} -> ", " <> plural(n, word) end)
+  end
+
+  defp code(diagnostics),
+    do: if(Enum.any?(diagnostics, &(&1.severity == :error)), do: 1, else: 0)
+
+  defp dirs(dirs), do: Enum.map_join(dirs, ", ", &Path.relative_to_cwd/1)
+
+  defp map_name(%{name: nil}), do: "map"
+  defp map_name(%{name: name}), do: "map #{name}"
+
+  defp plural(1, word), do: "1 #{word}"
+  defp plural(n, word), do: "#{n} #{word}s"
+
+  ## Diagnostics
+
+  defp diagnostics(st, []), do: st
+
+  defp diagnostics(st, list) do
+    st = if st.last == :status, do: blank(st), else: st
+    st = clear(st)
+    Enum.each(list, &IO.write(:stderr, block(&1, st)))
+
+    %{
+      st
+      | last: :diagnostic,
+        printed: st.printed ++ list,
+        errors: st.errors + Enum.count(list, &(&1.severity == :error)),
+        warnings: st.warnings + Enum.count(list, &(&1.severity == :warning))
+    }
+  end
+
+  @doc """
+  A diagnostic as a block: `warning[code] message`, and below it, indented,
+  where it comes from (always for an error, else only with `details`).
+  Without `details`, Java class names in the message lose their package.
+  """
+  @spec block(Diagnostic.t(), %{
+          required(:details) => boolean(),
+          required(:color) => boolean(),
+          optional(atom()) => term()
+        }) :: String.t()
+  def block(%Diagnostic{} = d, %{details: details, color: color}) do
+    head =
+      paint("#{d.severity}[#{d.code}]", if(d.severity == :error, do: :red, else: :yellow), color)
+
+    message = if details, do: d.message, else: short_classes(d.message)
+
+    where =
+      if (details or d.severity == :error) and d.location != %{},
+        do: "  " <> location(d.location) <> "\n",
+        else: ""
+
+    "#{head} #{message}\n#{where}"
+  end
+
+  defp location(location) do
+    location
+    |> Enum.sort()
+    |> Enum.map_join(", ", fn {k, v} -> "#{k} #{inspect(value(v))}" end)
+  end
+
+  defp value(v) when is_binary(v) do
+    cond do
+      v =~ ~r/\A[0-9a-f]{64}\z/ -> String.slice(v, 0, 8)
+      Path.type(v) == :absolute -> Path.relative_to_cwd(v)
+      true -> v
+    end
+  end
+
+  defp value(v), do: to_string(v)
+
+  # org.example.owner.OwnerController -> OwnerController
+  defp short_classes(text),
+    do: Regex.replace(~r/\b(?:[a-z_][a-z0-9_]*\.)+([A-Z][\w$]*)/, text, "\\1")
+
+  ## Drawing
+
+  defp status(st, word, text, color \\ :green) do
+    st = if st.last == :diagnostic, do: blank(st), else: st
+    st = clear(st)
+
+    IO.write(
+      :stderr,
+      paint(String.pad_leading(word, @word), color, st.color) <> " " <> text <> "\n"
+    )
+
+    %{st | last: :status}
+  end
+
+  defp blank(st) do
+    st = clear(st)
+    if st.last != nil, do: IO.write(:stderr, "\n")
+    %{st | last: :blank}
+  end
+
+  defp step(st, step), do: st |> clear() |> Map.put(:step, step)
+
+  defp clear(%{drawn: 0} = st), do: st
+
+  defp clear(st) do
+    IO.write(:stderr, "\r\e[K" <> String.duplicate("\e[1A\e[K", st.drawn - 1))
+    %{st | drawn: 0}
+  end
+
+  defp draw(%{progress: false} = st), do: st
+
+  defp draw(st) do
+    case lines(st) do
+      [] ->
+        clear(st)
+
+      lines ->
+        st = clear(st)
+        # Diagnostics stand apart from what follows them.
+        lines = if st.last == :diagnostic, do: ["" | lines], else: lines
+        IO.write(:stderr, Enum.map_join(lines, "\n", &fit(&1, st.width)))
+        %{st | drawn: length(lines)}
+    end
+  end
+
+  defp lines(%{step: :acquiring, sources: s} = st),
+    do: [
+      line(
+        st,
+        "Acquiring",
+        bar(s.done, s.total, st) <>
+          "  #{s.done}/#{s.total} sources  #{if s.current, do: s.current <> "  "}#{since(s.since)}"
+      )
+    ]
+
+  defp lines(%{step: :analyzing, analyzing: a} = st) do
+    first =
+      line(
+        st,
+        "Analyzing",
+        "#{a.current}  " <> dim("#{st.analyzers} done, #{since(a.since)}", st)
+      )
+
+    case a.bar do
+      nil ->
+        [first]
+
+      {done, total, unit} ->
+        [first, line(st, a.current, bar(done, total, st) <> "  #{done}/#{total} #{unit}")]
+    end
+  end
+
+  defp lines(%{step: :building} = st),
+    do: [line(st, "Building", "#{map_name(st)}, #{since(st.map_started)}")]
+
+  defp lines(%{step: :writing, outputs: {done, n}, outputs_started: {dir, _, t}} = st),
+    do: [
+      line(
+        st,
+        "Writing",
+        bar(done, n, st) <> "  #{done}/#{n} outputs  #{if dir, do: dir <> "  "}#{since(t)}"
+      )
+    ]
+
+  defp lines(%{step: :checking} = st),
+    do: [line(st, "Checking", "map cache, #{since(st.build_started)}")]
+
+  defp lines(_st), do: []
+
+  defp line(st, word, text),
+    do: paint(String.pad_leading(word, @word), :cyan, st.color) <> " " <> text
+
+  defp bar(_done, 0, _st), do: ""
+
+  defp bar(done, total, st) do
+    full = div(@bar * min(done, total), total)
+
+    paint(String.duplicate("█", full), :cyan, st.color) <>
+      dim(String.duplicate("░", @bar - full), st)
+  end
+
+  # Cuts a line to the width, counting only what is not an escape sequence.
+  defp fit(line, width) do
+    {out, _} =
+      Regex.split(~r/\e\[[0-9;]*m/, line, include_captures: true)
+      |> Enum.reduce({"", width - 1}, fn
+        "\e[" <> _ = esc, {acc, left} ->
+          {acc <> esc, left}
+
+        text, {acc, left} ->
+          {acc <> String.slice(text, 0, max(left, 0)), left - String.length(text)}
+      end)
+
+    out
+  end
+
+  defp dim(text, st), do: paint(text, :dim, st.color)
+
+  defp paint(text, _color, false), do: text
+  defp paint(text, :green, true), do: "\e[1;32m#{text}\e[0m"
+  defp paint(text, :yellow, true), do: "\e[1;33m#{text}\e[0m"
+  defp paint(text, :red, true), do: "\e[1;31m#{text}\e[0m"
+  defp paint(text, :cyan, true), do: "\e[1;36m#{text}\e[0m"
+  defp paint(text, :dim, true), do: "\e[2m#{text}\e[0m"
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  defp since(t), do: :erlang.float_to_binary((now() - t) / 1000, decimals: 1) <> " s"
+end
