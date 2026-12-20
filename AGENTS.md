@@ -1,0 +1,63 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Agent notes: Software Documentation Map (SDMap)
+
+SDMap builds a map of a software release (its elements and the links
+between them) from a snapshot of its sources, offline and
+deterministically, and renders it into outputs. See the
+[README](README.md) and [`docs/`](docs/) for the concepts.
+
+The repository holds 36 separate Mix projects. Work in one project at a
+time: read its `AGENTS.md` before you change it. Read other projects only
+when the change crosses into them.
+
+## Layout
+
+| Folder | What | License |
+|---|---|---|
+| `spec/` | The open specification: data model, JSON Schemas | Apache-2.0, text CC-BY-4.0 |
+| `sdk/` | Behaviours and helpers for plugins | Apache-2.0 |
+| `core/` | Builds the map from snapshot and config | AGPL-3.0-only |
+| `cli/` | The `sdmap` command, Mix release, shell functions | AGPL-3.0-only |
+| `libs/*` | Parsers and helpers that several plugins share | AGPL-3.0-only |
+| `plugins/*` | Connectors, analyzers, inferencers, outputs | AGPL-3.0-only |
+| `tools/` | Repository checks (not published) | AGPL-3.0-only |
+| `agents/` | Skill and snippet users copy into their own repositories | Apache-2.0 |
+
+Dependencies point one way: `spec <- sdk <- core <- cli`; libraries and
+plugins use `spec`, `sdk` and libraries; plugins never use each other; the
+CLI bundles plugins and libraries. Siblings are declared with
+`sdmap_dep/2` in `mix.exs`. `mix sdmap.check.deps` enforces this, and
+`SdmapTools.Layout` defines it.
+
+## Rules that hold everywhere
+
+- Same snapshot, config and SDMap version give byte-identical output: sort
+  by stable keys, derive IDs from content, never read the clock, network or
+  environment during a build.
+- Analyzed artifacts are untrusted: parse them, never execute or load them.
+- Code, comments, docs and commits are in English.
+- Every source file starts with an SPDX header matching its folder (table
+  above); files without comment syntax are annotated in `REUSE.toml`.
+- A user-visible change adds an entry under `## [Unreleased]` in the
+  `CHANGELOG.md` of the project it changes.
+- New dependencies need approval and must be MIT, Apache-2.0, BSD or ISC.
+
+## Checking a change
+
+From `tools/`, list the projects your change can break, then check them the
+way CI does:
+
+```sh
+cd tools
+mix sdmap.affected          # list them
+mix sdmap.affected --run    # deps.get, format, compile, credo, dialyzer, test in each
+```
+
+A project is affected when a changed file lies in it, or when it depends on
+an affected project or its tests read an affected project's files. The pull
+request still runs the full suite, including the browser tests, the fixture
+rebuilds and the petclinic check, which `--run` leaves out.
