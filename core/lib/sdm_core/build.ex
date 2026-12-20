@@ -78,6 +78,34 @@ defmodule SdmCore.Build do
   alias SdmSdk.{Diagnostic, Element, Enrichment, Link, Ui}
 
   @typedoc """
+  What a build reports through its option `progress` as it goes, for a
+  progress display; none of it reaches the map or an output:
+
+    * `{:cache, :hit | :miss}`: whether the analysis comes from the map
+      cache (only with a cache);
+    * `{:analyzer, type, :started}`, then any number of
+      `{:analyzer, type, {:progress, done, total, unit}}` (see
+      `SdmSdk.Analyzer.Input`), then `{:analyzer, type, {:done,
+      diagnostics}}` or `{:analyzer, type, {:failed, diagnostics}}`, with
+      the analyzer's own diagnostics;
+    * `{:map, :started}`: the map document is built and checked;
+    * `{:outputs, total}`, then for each output `{:output, dir, :started}`
+      and `{:output, dir, :written | :kept | :failed}`.
+
+  Progress of an analyzer may come from any process; the rest comes from
+  the process that runs the build.
+  """
+  @type event ::
+          {:cache, :hit | :miss}
+          | {:analyzer, String.t(),
+             :started
+             | {:progress, non_neg_integer(), pos_integer(), String.t()}
+             | {:done | :failed, [Diagnostic.t()]}}
+          | {:map, :started}
+          | {:outputs, non_neg_integer()}
+          | {:output, Path.t(), :started | :written | :kept | :failed}
+
+  @typedoc """
   What happened: the map document, the diagnostics, the output
   directories written or kept, and of these the ones kept as they were
   (see `SdmCore.OutputCache`).
@@ -106,7 +134,9 @@ defmodule SdmCore.Build do
   @doc """
   Runs the build. Option `cache: false` analyzes the snapshot even if the
   map cache has it, and replaces the cached entry; it also renders every
-  output, even one that `SdmCore.OutputCache` would keep. Option `project`
+  output, even one that `SdmCore.OutputCache` would keep. Option `progress`
+  is a function that gets each `t:event/0` as the build goes; the result
+  does not depend on it. Option `project`
   (see `t:SdmCore.QueryStore.project/0`) also writes the query index of the
   map and its views into the cache, unless it is there already.
   """
@@ -115,7 +145,10 @@ defmodule SdmCore.Build do
     with :ok <- Plugins.check(plugins, config, [:outputs]),
          {:ok, built} <- map(config, plugins, opts) do
       use_cache = Keyword.get(opts, :cache, true) != false
-      {written, kept, output_diagnostics} = render_outputs(config, plugins, built, use_cache)
+
+      {written, kept, output_diagnostics} =
+        render_outputs(config, plugins, built, use_cache, progress(opts))
+
       put_view_names(config, built)
       store_diagnostics = put_store(config, built, opts)
 
@@ -140,7 +173,8 @@ defmodule SdmCore.Build do
   diagram; the result is the same as in `run/3`. Takes the option `cache`
   as `run/3` does, and also `cache: :only`: then the map comes only from
   the cache, and a miss is the error `no_map`; nothing is analyzed. Option
-  `code` is passed on to `SdmCore.MapCache.key/4`.
+  `code` is passed on to `SdmCore.MapCache.key/4`, `progress` as in
+  `run/3`.
   """
   @spec map(Config.t(), Plugins.t(), keyword()) :: {:ok, built()} | {:error, [Diagnostic.t()]}
   def map(config, plugins, opts \\ []) do
@@ -150,6 +184,7 @@ defmodule SdmCore.Build do
          {:ok, analysis, origin, cache_diagnostics} <-
            analysis(config, plugins, manifest, sources, opts) do
       %{elements: elements, links: links} = analysis
+      progress(opts).({:map, :started})
 
       map =
         timed("map document", fn ->
@@ -174,6 +209,8 @@ defmodule SdmCore.Build do
        }}
     end
   end
+
+  defp progress(opts), do: Keyword.get(opts, :progress, fn _event -> :ok end)
 
   defp map_key({_cache_or_analyzed, key}), do: key
   defp map_key(:analyzed), do: nil
@@ -214,7 +251,7 @@ defmodule SdmCore.Build do
         only_cached(config, plugins, manifest, opts)
 
       is_nil(config.cache_dir) ->
-        {:ok, analyze_snapshot(config, plugins, manifest, sources), :analyzed, []}
+        {:ok, analyze_snapshot(config, plugins, manifest, sources, progress(opts)), :analyzed, []}
 
       true ->
         cached_analysis(config, plugins, manifest, sources, opts)
@@ -252,10 +289,13 @@ defmodule SdmCore.Build do
     case fetched do
       {:ok, analysis} ->
         Logger.info("map taken from the cache")
+        progress(opts).({:cache, :hit})
         {:ok, analysis, {:cache, key}, warnings}
 
       :miss ->
-        {:ok, analyze_snapshot(config, plugins, manifest, sources), {:analyzed, key}, warnings}
+        progress(opts).({:cache, :miss})
+        analysis = analyze_snapshot(config, plugins, manifest, sources, progress(opts))
+        {:ok, analysis, {:analyzed, key}, warnings}
     end
   end
 
@@ -273,10 +313,13 @@ defmodule SdmCore.Build do
     end
   end
 
-  defp analyze_snapshot(config, plugins, manifest, sources) do
+  defp analyze_snapshot(config, plugins, manifest, sources, progress) do
     started = System.monotonic_time(:millisecond)
     read = reader(config.snapshot_dir, manifest)
-    {elements, links, analyzers, diagnostics} = analyze(config, plugins, sources, read)
+
+    {elements, links, analyzers, diagnostics} =
+      analyze(config, plugins, sources, read, progress)
+
     Logger.info("analyzed the snapshot in #{System.monotonic_time(:millisecond) - started} ms")
     inferred = Infer.run(config, plugins, elements, links)
 
@@ -376,7 +419,7 @@ defmodule SdmCore.Build do
 
   ## Analyzers
 
-  defp analyze(config, plugins, sources, read) do
+  defp analyze(config, plugins, sources, read, progress) do
     source_ids = MapSet.new(config.sources, & &1.source.id)
     {enabled, disabled} = Enum.split_with(config.analyzers, & &1.enabled)
     listed = Map.new(enabled, &{&1.type, &1})
@@ -396,7 +439,8 @@ defmodule SdmCore.Build do
       links: [],
       diagnostics: [],
       done: MapSet.new(),
-      status: Map.new(disabled, &{&1.type, :excluded})
+      status: Map.new(disabled, &{&1.type, :excluded}),
+      progress: progress
     }
 
     state = run_rounds(candidates, listed, plugins, sources, read, source_ids, initial)
@@ -545,8 +589,19 @@ defmodule SdmCore.Build do
   end
 
   defp run_analyzer(state, analyzer, module, sources, read, source_ids) do
-    input = input(state, sources, read, analyzer.options)
+    type = analyzer.type
+    report = state.progress
+
+    input = %{
+      input(state, sources, read, analyzer.options)
+      | progress: fn done, total, unit ->
+          report.({:analyzer, type, {:progress, done, total, unit}})
+          :ok
+        end
+    }
+
     loc = location(analyzer)
+    report.({:analyzer, type, :started})
     started = System.monotonic_time(:millisecond)
     result = call_analyzer(module, input, loc)
 
@@ -557,16 +612,21 @@ defmodule SdmCore.Build do
     with {:ok, contribution} <- result,
          {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc),
          {:ok, enriched} <- enrich(contribution.enrichments, state.elements, loc) do
+      found = Enum.map(contribution.diagnostics, &locate(&1, loc))
+      report.({:analyzer, type, {:done, found}})
+
       %{
         state
         | elements: state.elements |> Map.merge(enriched) |> Map.merge(new_elements),
           links: [contribution.links | state.links],
-          diagnostics: state.diagnostics ++ Enum.map(contribution.diagnostics, &locate(&1, loc)),
+          diagnostics: state.diagnostics ++ found,
           done: MapSet.put(state.done, analyzer.type),
           status: Map.put(state.status, analyzer.type, :ran)
       }
     else
       {:error, diagnostics} ->
+        report.({:analyzer, type, {:failed, diagnostics}})
+
         %{
           state
           | diagnostics: state.diagnostics ++ diagnostics,
@@ -818,20 +878,27 @@ defmodule SdmCore.Build do
 
   # Each output is rendered and written, unless the output cache finds it
   # unchanged; then its directory stays as it is.
-  defp render_outputs(config, plugins, built, use_cache) do
+  defp render_outputs(config, plugins, built, use_cache, progress) do
+    progress.({:outputs, length(config.outputs)})
+
     results =
       for output <- config.outputs do
         module = Map.fetch!(plugins.outputs, output.type)
         loc = %{"output" => output.type, "pointer" => output.pointer}
         key = output_key(config, output, built, module)
+        progress.({:output, output.dir, :started})
 
-        if use_cache and key != nil and
-             OutputCache.fresh?(config.cache_dir, output.pointer, key, output.dir) do
-          Logger.info("output #{output.type} unchanged, kept #{output.dir}")
-          {:kept, output.dir}
-        else
-          render_output(config, output, module, built, key, loc)
-        end
+        result =
+          if use_cache and key != nil and
+               OutputCache.fresh?(config.cache_dir, output.pointer, key, output.dir) do
+            Logger.info("output #{output.type} unchanged, kept #{output.dir}")
+            {:kept, output.dir}
+          else
+            render_output(config, output, module, built, key, loc)
+          end
+
+        progress.({:output, output.dir, output_status(result)})
+        result
       end
 
     {for({status, dir} <- results, status in [:ok, :kept], do: dir),
@@ -860,6 +927,10 @@ defmodule SdmCore.Build do
     views = views(config.views, built.elements, built.links)
     ViewNames.put(config.cache_dir, Enum.map(views, & &1.name))
   end
+
+  defp output_status({:ok, _dir}), do: :written
+  defp output_status({:kept, _dir}), do: :kept
+  defp output_status({:error, _diagnostics}), do: :failed
 
   defp output_key(%Config{cache_dir: nil}, _output, _built, _module), do: nil
   defp output_key(_config, _output, %{key: nil}, _module), do: nil

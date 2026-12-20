@@ -25,6 +25,16 @@ defmodule SdmCore.Acquire do
   alias SdmCore.{Config, Plugins, Snapshot}
   alias SdmSdk.{Diagnostic, Item}
 
+  @typedoc """
+  What acquire reports through its option `progress`: `{:sources, total}`
+  first, then for each source, in the order of their ids,
+  `{:source, id, :started}` and `{:source, id, status}` with its status as
+  in `t:report/0`.
+  """
+  @type event ::
+          {:sources, non_neg_integer()}
+          | {:source, String.t(), :started | :acquired | :kept | :failed}
+
   @typedoc "What happened: the diagnostics, and per source `:acquired`, `:kept` or `:failed`."
   @type report :: %{
           diagnostics: [Diagnostic.t()],
@@ -35,18 +45,30 @@ defmodule SdmCore.Acquire do
   Runs acquire. Options:
 
     * `:now`: a function returning the current UTC time, for tests
+    * `:progress`: a function that gets each `t:event/0` as acquire goes,
+      for a progress display; the snapshot does not depend on it
   """
   @spec run(Config.t(), Plugins.t(), keyword()) :: {:ok, report()} | {:error, [Diagnostic.t()]}
   def run(config, plugins, opts \\ []) do
     now = Keyword.get(opts, :now, fn -> DateTime.utc_now() end)
+    progress = Keyword.get(opts, :progress, fn _event -> :ok end)
 
     with :ok <- Plugins.check(plugins, config, [:connectors]),
          {:ok, old} <- existing(config.snapshot_dir) do
       old_entries = Map.new(old["sources"], &{&1["id"], &1})
 
+      progress.({:sources, length(config.sources)})
+
       results =
         for s <- config.sources do
-          {s.source.id, acquire_source(s, old_entries[s.source.id], plugins, config, now)}
+          id = s.source.id
+          progress.({:source, id, :started})
+
+          {status, _entry, _diagnostics} =
+            result = acquire_source(s, old_entries[id], plugins, config, now)
+
+          progress.({:source, id, status})
+          {id, result}
         end
 
       entries = for {_, {_, entry, _}} <- results, entry != nil, do: entry

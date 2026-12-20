@@ -8,7 +8,9 @@ defmodule SdmSdk.Analyzer do
   An analyzer is a pure function of its input. It MUST NOT read files, the
   network, the clock or the environment, and MUST return the same result for
   the same input, whatever order its input lists are in. It only parses the
-  snapshot's content and never executes or loads it.
+  snapshot's content and never executes or loads it. The one exception is
+  `progress` in its input: it MAY call it to say how far it has got, but its
+  result MUST NOT depend on that call.
 
   SDM runs analyzers one after another, each after the analyzers it
   `requires/0` and, if they run, after those it should run after
@@ -23,6 +25,16 @@ defmodule SdmSdk.Analyzer do
   A problem with part of the input is reported as a warning in the
   contribution, and the analyzer goes on. An error stops only this analyzer.
   """
+
+  @typedoc """
+  Reports how far an analyzer has got: items done, their total and their
+  unit (see `SdmSdk.Analyzer.Input`).
+  """
+  @type progress :: (non_neg_integer(), pos_integer(), String.t() -> :ok)
+
+  @doc "The progress function that does nothing, the default of an input."
+  @spec no_progress(non_neg_integer(), pos_integer(), String.t()) :: :ok
+  def no_progress(_done, _total, _unit), do: :ok
 
   @doc "The analyzer type, as used in the configuration."
   @callback type() :: String.t()
@@ -116,9 +128,23 @@ defmodule SdmSdk.Analyzer do
       that marks code of another language (`embedded_code`) reads it to
       leave what that language's analyzer reports to it: the analyzer of
       a language has the language's name as its type, such as `js`.
+    * `progress`: a function to call with how far the analyzer has got:
+      the items done, their total and their unit (a plural noun, such as
+      `"classes"`), for a progress bar. It returns `:ok` and nothing the
+      result may depend on, and it may be called from any process. By
+      default it does nothing.
     """
     @enforce_keys [:sources, :read, :elements, :links, :options]
-    defstruct [:sources, :read, :elements, :links, :options, dialects: [], analyzers: []]
+    defstruct [
+      :sources,
+      :read,
+      :elements,
+      :links,
+      :options,
+      dialects: [],
+      analyzers: [],
+      progress: &SdmSdk.Analyzer.no_progress/3
+    ]
 
     @type t :: %__MODULE__{
             sources: [SnapshotSource.t()],
@@ -127,7 +153,8 @@ defmodule SdmSdk.Analyzer do
             links: [SdmSdk.Link.t()],
             options: map(),
             dialects: [SdmSdk.Dialect.entry()],
-            analyzers: [String.t()]
+            analyzers: [String.t()],
+            progress: SdmSdk.Analyzer.progress()
           }
   end
 

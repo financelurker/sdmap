@@ -45,11 +45,14 @@ defmodule SdmCore.Test.Analyzer do
   def validate_options(_), do: :ok
 
   # One artifact per source; one class per item, whose content names the
-  # class it references (if any).
+  # class it references (if any). Reports progress per source.
   @impl true
   def analyze(input) do
+    total = length(input.sources)
+
     found =
-      for s <- input.sources do
+      for {s, done} <- Enum.with_index(input.sources, 1) do
+        input.progress.(done, total, "sources")
         artifact = Element.new("artifact", s.id, "artifact", layers: [])
 
         classes =
