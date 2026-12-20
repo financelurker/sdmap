@@ -163,7 +163,7 @@ defmodule SdmJar.Analyzer do
 
     results =
       for source <- input.sources, source.type == "jar" do
-        analyze_source(source, input.read, limits, opts)
+        analyze_source(source, input.read, limits, Keyword.put(opts, :progress, input.progress))
       end
 
     {elements, links} =
@@ -305,8 +305,13 @@ defmodule SdmJar.Analyzer do
           })
       )
 
-    {libraries, lib_warnings, bundled} = libraries(jar, lib_prefixes, artifact)
-    {classes, package_infos, class_warnings} = classes(jar, classes_prefix, opts)
+    lib_entries = library_entries(jar, lib_prefixes)
+    class_entries = class_entries(jar, classes_prefix)
+    report = progress(opts[:progress], length(lib_entries) + length(class_entries), jar.source.id)
+    {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report)
+
+    {classes, package_infos, class_warnings} =
+      classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
 
     {java_elements, links, call_warnings} =
       java(jar.source.id, artifact, classes, package_infos, bundled, jar.loc)
@@ -450,19 +455,40 @@ defmodule SdmJar.Analyzer do
 
   ## Libraries
 
-  defp libraries(jar, prefixes, artifact) do
-    jars =
-      for e <- jar.entries,
-          Enum.any?(prefixes, fn {prefix, extensions} ->
-            String.starts_with?(e.name, prefix) and
-              not String.contains?(String.replace_prefix(e.name, prefix, ""), "/") and
-              String.ends_with?(e.name, extensions)
-          end),
-          do: e
+  # Reports `done` of `total` classes and libraries of a source to the
+  # progress function of the input, about a hundred times at most.
+  defp progress(nil, _total, _source), do: fn _done -> :ok end
+  defp progress(_fun, 0, _source), do: fn _done -> :ok end
 
+  defp progress(fun, total, source) do
+    step = max(div(total, 100), 1)
+
+    fn done ->
+      if rem(done, step) == 0 or done == total,
+        do: fun.(done, total, "classes and libraries of #{source}"),
+        else: :ok
+    end
+  end
+
+  defp library_entries(jar, prefixes) do
+    for e <- jar.entries,
+        Enum.any?(prefixes, fn {prefix, extensions} ->
+          String.starts_with?(e.name, prefix) and
+            not String.contains?(String.replace_prefix(e.name, prefix, ""), "/") and
+            String.ends_with?(e.name, extensions)
+        end),
+        do: e
+  end
+
+  defp libraries(jar, jars, artifact, report) do
     {found, warnings} =
       jars
-      |> Enum.map(&library(jar, &1))
+      |> Enum.with_index(1)
+      |> Enum.map(fn {entry, done} ->
+        result = library(jar, entry)
+        report.(done)
+        result
+      end)
       |> Enum.unzip()
 
     # Two bundled JARs with the same coordinates keep their paths as keys.
@@ -557,19 +583,20 @@ defmodule SdmJar.Analyzer do
 
   ## Classes
 
-  defp classes(_jar, nil, _opts), do: {[], %{}, []}
+  defp class_entries(_jar, nil), do: []
 
-  defp classes(jar, prefix, opts) do
-    class_entries =
-      for e <- jar.entries,
-          String.starts_with?(e.name, prefix),
-          rest = String.replace_prefix(e.name, prefix, ""),
-          String.ends_with?(rest, ".class"),
-          not String.starts_with?(rest, "META-INF/"),
-          prefix != "" or not library_dir?(rest),
-          Path.basename(rest) != "module-info.class",
-          do: {e, rest}
+  defp class_entries(jar, prefix) do
+    for e <- jar.entries,
+        String.starts_with?(e.name, prefix),
+        rest = String.replace_prefix(e.name, prefix, ""),
+        String.ends_with?(rest, ".class"),
+        not String.starts_with?(rest, "META-INF/"),
+        prefix != "" or not library_dir?(rest),
+        Path.basename(rest) != "module-info.class",
+        do: {e, rest}
+  end
 
+  defp classes(jar, class_entries, opts, report) do
     parsed =
       class_entries
       |> Task.async_stream(
@@ -578,7 +605,11 @@ defmodule SdmJar.Analyzer do
         ordered: true,
         timeout: :infinity
       )
-      |> Enum.map(fn {:ok, result} -> result end)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {{:ok, result}, done} ->
+        report.(done)
+        result
+      end)
 
     {ok, warnings} =
       Enum.reduce(parsed, {[], []}, fn
