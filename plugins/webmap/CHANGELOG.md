@@ -121,6 +121,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dragging the map keeps what it grabbed under the mouse. Deep in an
+  activity, a drag that left or entered an opened node, or a turn of the
+  wheel during a drag, made the map jump far away, often to where
+  nothing is drawn.
 - An activity shows the same gRPC method in several namespaces as one
   effect, not once per namespace.
 - Generated gRPC code (a setup component of kind `descriptors`) is no bean:
