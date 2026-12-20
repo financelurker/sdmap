@@ -28,3 +28,18 @@ please open an issue instead of a pull request.
   changelog of the affected package.
 - New dependencies must use MIT, Apache-2.0, BSD or ISC licenses and need the
   maintainer's approval.
+
+## Checking a change
+
+The repository holds many Mix projects. Before pushing, check the projects
+a change can break: those it touches, those that depend on them, and those
+whose tests read their files. From `tools/`:
+
+```sh
+mix sdmap.affected          # list the affected projects
+mix sdmap.affected --run    # check them the way CI does
+```
+
+The pull request runs the full suite, including the browser tests, the
+fixture rebuilds and the petclinic check. The `CI passed` check sums up all
+jobs.
