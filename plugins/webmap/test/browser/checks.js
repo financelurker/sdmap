@@ -232,6 +232,19 @@ function renderProblems(limit) {
       report("line beyond the drawn area (" + rectText(r) + ")", line);
     }
   }
+
+  // The geometry budget of the drawing gate (see "Drawing rules" in the
+  // README): no shape is far larger than the drawn area, which is twice
+  // the screen; the gate cuts at four times that.
+  const budget = 9 * Math.max(stage.width, stage.height);
+  for (const root of [svg, document.getElementById("uml-deep")]) {
+    if (!root) continue;
+    for (const shape of root.querySelectorAll("rect, line, polyline, path, circle")) {
+      if (shape.closest("defs")) continue;
+      const r = pointsRect(shape);
+      if (r.width > budget || r.height > budget) report("shape over the geometry budget (" + rectText(r) + ")", shape);
+    }
+  }
   return problems;
 
   // A node's rect on screen from its points (getBBox), without the arrow

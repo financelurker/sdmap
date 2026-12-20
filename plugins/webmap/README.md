@@ -283,20 +283,24 @@ on screen, not the number of elements: one frame a million pixels wide,
 dashed, cost seconds per frame deep inside a diagram. So the drawing code
 follows these rules:
 
-- A shape that can grow with the zoom (a frame, a region, a node, a step,
-  a lifeline) is drawn through the drawing gate in `uml-draw.js`
-  (`D.rect`, `D.rule`). The gate cuts a shape more than four times
-  as wide or high as the drawn area to that area plus a small margin
-  (`LOD.T.shape.limit`). A cut rect has the class `clipped` and keeps its
-  whole rect in `data-rect`, so tests still see where it is.
-- The gate moves the cut edges by whole dash periods, so dashes stay in
-  place while the map moves.
-- A shape that can grow with the zoom is dashed (`stroke-dasharray`)
-  only when drawn through the gate: dashes on a huge shape cost the most.
-- A new kind of shape that can grow with the zoom goes through the gate,
-  or is left out once it covers the whole drawn area. Text cannot be cut:
-  a name taller than the drawn area (such as a port's name far out of
-  view) is left out.
+- Every shape of the diagrams is drawn through the drawing gate in
+  `uml-draw.js`: `D.rect`, `D.rects`, `D.poly` (lines, polylines, paths
+  through points), `D.circle` and `D.curve` (arcs and symbols). The gate
+  finds the drawn area of the group it draws into and cuts a rect or line
+  more than four times as wide or high as that area to the area plus a
+  small margin (`LOD.T.shape.limit`). A circle or curve that large cannot
+  be cut and is left out. A cut shape has the class `clipped`; a cut rect
+  keeps its whole rect in `data-rect`, so tests still see where it is.
+- The gate keeps dashes where they were: it moves the cut edges of a rect
+  by whole dash periods and starts the dashes of a cut line where they
+  stood.
+- Text goes through the gate too (`D.label`, `D.text`). It cannot be cut:
+  a text whose letters are taller than the screen is hidden. Browsers
+  painted such letters as smears, and Firefox ran out of memory on them.
+- Tests hold the rules: `test/drawing_rules_test.exs` fails on any shape
+  that `uml.js` makes without the gate, and every check of the browser
+  tests (`renderProblems`) fails on a shape more than nine times as wide
+  or high as the screen.
 - A change to these rules or to the limit is measured on large maps
   (the `large` test map and maps with deep nesting) without a graphics
   card.
