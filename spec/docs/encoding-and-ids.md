@@ -23,7 +23,7 @@ encoded so that equal values always give equal bytes:
 
 A document file contains the canonical encoding followed by one line feed.
 
-The reference implementation is `SdmSpec.CanonicalJson`.
+The reference implementation is `SdmapSpec.CanonicalJson`.
 
 ## Identifiers
 
@@ -37,4 +37,4 @@ references or timestamps.
   snapshot of a source is identified by the value id of its entry in the
   snapshot manifest.
 
-The reference implementation is `SdmSpec.Id`.
+The reference implementation is `SdmapSpec.Id`.

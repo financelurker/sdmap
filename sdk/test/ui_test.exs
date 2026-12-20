@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSdk.UiTest do
+defmodule SdmapSdk.UiTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Enrichment, Link, Ui}
-  alias SdmSpec.{Contract, Id}
+  alias SdmapSdk.{Element, Enrichment, Link, Ui}
+  alias SdmapSpec.{Contract, Id}
 
-  doctest SdmSdk.Ui
+  doctest SdmapSdk.Ui
 
   @source "app"
   @classes "BOOT-INF/classes/"
@@ -132,7 +132,7 @@ defmodule SdmSdk.UiTest do
 
   describe "elements and links" do
     test "make a map that the specification accepts" do
-      assert SdmSpec.validate(:map, map(pet_clinic())) == :ok
+      assert SdmapSpec.validate(:map, map(pet_clinic())) == :ok
     end
 
     test "have the keys and ids that the specification defines" do

@@ -1,23 +1,23 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtml.LimitsTest do
+defmodule SdmapHtml.LimitsTest do
   use ExUnit.Case, async: true
 
-  alias SdmHtml.{Element, Tree}
+  alias SdmapHtml.{Element, Tree}
 
   defp codes(doc), do: Enum.map(doc.diagnostics, & &1.code)
 
   test "input over max_bytes is refused" do
-    assert {:error, %SdmHtml.Diagnostic{code: :input_too_large}} =
-             SdmHtml.parse("12345", max_bytes: 4)
+    assert {:error, %SdmapHtml.Diagnostic{code: :input_too_large}} =
+             SdmapHtml.parse("12345", max_bytes: 4)
 
-    assert {:ok, _} = SdmHtml.parse("1234", max_bytes: 4)
+    assert {:ok, _} = SdmapHtml.parse("1234", max_bytes: 4)
   end
 
   test "elements deeper than max_depth are added flat" do
     {:ok, doc} =
-      SdmHtml.parse(String.duplicate("<div>", 10) <> "x" <> String.duplicate("</div>", 10),
+      SdmapHtml.parse(String.duplicate("<div>", 10) <> "x" <> String.duplicate("</div>", 10),
         max_depth: 3
       )
 
@@ -32,14 +32,14 @@ defmodule SdmHtml.LimitsTest do
   end
 
   test "raw text at the depth limit stays raw text" do
-    {:ok, doc} = SdmHtml.parse("<div><script><b>x</b></script></div>", max_depth: 2)
+    {:ok, doc} = SdmapHtml.parse("<div><script><b>x</b></script></div>", max_depth: 2)
 
-    assert [%Element{children: [%Element{name: "script"}, %SdmHtml.Text{text: "<b>x</b>"}]}] =
+    assert [%Element{children: [%Element{name: "script"}, %SdmapHtml.Text{text: "<b>x</b>"}]}] =
              doc.children
   end
 
   test "attributes over max_attributes are dropped" do
-    {:ok, doc} = SdmHtml.parse("<p a=1 b=2 c=3 d=4><i x y z>", max_attributes: 2)
+    {:ok, doc} = SdmapHtml.parse("<p a=1 b=2 c=3 d=4><i x y z>", max_attributes: 2)
     [%Element{attributes: a, children: [%Element{attributes: b}]}] = doc.children
     assert Enum.map(a, & &1.name) == ["a", "b"]
     assert Enum.map(b, & &1.name) == ["x", "y"]
@@ -47,27 +47,27 @@ defmodule SdmHtml.LimitsTest do
   end
 
   test "nodes over max_nodes are left out" do
-    {:ok, doc} = SdmHtml.parse("<p>a</p><p>b</p><p>c</p>", max_nodes: 3)
+    {:ok, doc} = SdmapHtml.parse("<p>a</p><p>b</p><p>c</p>", max_nodes: 3)
     assert doc.node_count == 3
     assert Tree.nodes(doc) |> length() == 3
     assert codes(doc) == [:node_limit_exceeded]
   end
 
   test "character references over the limit stay as written" do
-    {:ok, doc} = SdmHtml.parse("&amp;&amp;&amp;&amp;", max_character_references: 2)
+    {:ok, doc} = SdmapHtml.parse("&amp;&amp;&amp;&amp;", max_character_references: 2)
     assert Tree.text(hd(doc.children)) == "&&&amp;&amp;"
     assert codes(doc) == [:character_reference_limit_exceeded]
   end
 
   test "diagnostics over the limit are summed up in one" do
-    {:ok, doc} = SdmHtml.parse(String.duplicate("</x>", 50), max_diagnostics: 5)
+    {:ok, doc} = SdmapHtml.parse(String.duplicate("</x>", 50), max_diagnostics: 5)
     assert length(doc.diagnostics) == 6
     assert List.last(doc.diagnostics).code == :too_many_diagnostics
   end
 
   test "details are cut and never hold values" do
     name = String.duplicate("é", 100)
-    {:ok, doc} = SdmHtml.parse("</x#{name}><p secret=hunter2 secret=x>")
+    {:ok, doc} = SdmapHtml.parse("</x#{name}><p secret=hunter2 secret=x>")
     [d1, d2 | _] = doc.diagnostics
     assert byte_size(d1.detail) <= 64 and String.valid?(d1.detail)
     assert d2.detail == "secret"
@@ -75,7 +75,7 @@ defmodule SdmHtml.LimitsTest do
   end
 
   test "deeply nested input is flattened at the default depth" do
-    {:ok, doc} = SdmHtml.parse(String.duplicate("<div><span>", 100_000))
+    {:ok, doc} = SdmapHtml.parse(String.duplicate("<div><span>", 100_000))
     assert doc.node_count == 200_000
     assert codes(doc) |> Enum.uniq() |> Enum.sort() == [:depth_limit_exceeded, :unclosed_element]
   end
@@ -87,7 +87,7 @@ defmodule SdmHtml.LimitsTest do
         20_000
       )
 
-    {:ok, doc} = SdmHtml.parse("<table>" <> src <> "</table>")
+    {:ok, doc} = SdmapHtml.parse("<table>" <> src <> "</table>")
     assert doc.node_count == 1 + 20_000 * 7
   end
 end

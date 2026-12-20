@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJpa.HbmMappingTest do
+defmodule SdmapJpa.HbmMappingTest do
   use ExUnit.Case, async: true
 
-  alias SdmJpa.HbmMapping
+  alias SdmapJpa.HbmMapping
 
   @jpa "jakarta.persistence."
 

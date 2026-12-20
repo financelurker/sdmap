@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.Query.FlowTest do
+defmodule SdmapCore.Query.FlowTest do
   use ExUnit.Case, async: true
 
-  alias SdmCore.Query.Flow
+  alias SdmapCore.Query.Flow
 
   defp call(method, line), do: %{"kind" => "call", "method" => method, "line" => line}
 

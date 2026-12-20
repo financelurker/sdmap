@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmProtobufWire.MixProject do
+defmodule SdmapProtobufWire.MixProject do
   use Mix.Project
 
   @version "0.0.0-dev"
@@ -9,7 +9,7 @@ defmodule SdmProtobufWire.MixProject do
 
   def project do
     [
-      app: :sdm_protobuf_wire,
+      app: :sdmap_protobuf_wire,
       version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,

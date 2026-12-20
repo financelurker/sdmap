@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmWebmap.UmlTest do
+defmodule SdmapWebmap.UmlTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Link}
+  alias SdmapSdk.{Element, Link}
 
   defp input do
     artifact = Element.new("artifact", "s", "artifact", name: "app 1.0")
@@ -33,7 +33,7 @@ defmodule SdmWebmap.UmlTest do
     lib =
       Element.new("library", "s", "pkg:maven/g/a@1", parent: artifact.id, layers: ["libraries"])
 
-    %SdmSdk.Output.Input{
+    %SdmapSdk.Output.Input{
       name: "Demo",
       sources: [%{id: "s", type: "jar", mode: :pinned, snapshot: String.duplicate("a", 64)}],
       elements: Enum.sort_by([artifact, pkg, run, lib | classes], & &1.id),
@@ -51,7 +51,7 @@ defmodule SdmWebmap.UmlTest do
 
   defp files(input) do
     input
-    |> SdmWebmap.Uml.files()
+    |> SdmapWebmap.Uml.files()
     |> Enum.map(fn {path, content} -> {path, IO.iodata_to_binary(content)} end)
   end
 
@@ -1003,7 +1003,7 @@ defmodule SdmWebmap.UmlTest do
               name: "t#{i}",
               parent: artifact.id,
               attributes: %{
-                "contract" => SdmSpec.Contract.attribute("message", "kafka", nil, "t#{i}")
+                "contract" => SdmapSpec.Contract.attribute("message", "kafka", nil, "t#{i}")
               }
             )
 
@@ -1166,7 +1166,7 @@ defmodule SdmWebmap.UmlTest do
     estimate = fn x, y, value ->
       [p, q] = Enum.sort([x, y], &(&1.id <= &2.id))
       attrs = fields.(p.name |> String.downcase(), q.name |> String.downcase())
-      SdmSdk.Inference.new("similar", [x.id, y.id], value, "schema_matching", "rules 1", attrs)
+      SdmapSdk.Inference.new("similar", [x.id, y.id], value, "schema_matching", "rules 1", attrs)
     end
 
     inferences =

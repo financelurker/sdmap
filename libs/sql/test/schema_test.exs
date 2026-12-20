@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSql.SchemaTest do
+defmodule SdmapSql.SchemaTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSql.Schema
+  alias SdmapSql.Schema
 
-  doctest SdmSql.Schema
-  doctest SdmSql
+  doctest SdmapSql.Schema
+  doctest SdmapSql
 
   @v1 """
   CREATE SCHEMA IF NOT EXISTS shop;
@@ -52,8 +52,8 @@ defmodule SdmSql.SchemaTest do
 
   defp applied do
     Schema.new()
-    |> Schema.apply(SdmSql.statements(@v1), "V1__init.sql")
-    |> Schema.apply(SdmSql.statements(@v2), "V2__changes.sql")
+    |> Schema.apply(SdmapSql.statements(@v1), "V1__init.sql")
+    |> Schema.apply(SdmapSql.statements(@v2), "V2__changes.sql")
   end
 
   test "applies created, altered, renamed and dropped tables in order" do
@@ -88,8 +88,8 @@ defmodule SdmSql.SchemaTest do
 
   property "never raises on arbitrary input" do
     check all(text <- string(:printable, max_length: 200)) do
-      assert is_list(SdmSql.statements(text))
-      assert is_list(SdmSql.statements("CREATE FUNCTION f() AS $$" <> text))
+      assert is_list(SdmapSql.statements(text))
+      assert is_list(SdmapSql.statements("CREATE FUNCTION f() AS $$" <> text))
     end
   end
 end

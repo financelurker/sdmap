@@ -3,20 +3,20 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Java I/O plugin (`sdm_java_io`)
+# Java I/O plugin (`sdmap_java_io`)
 
 Finds the files and folders that Java code reads and writes through the
 JDK and common libraries, as `dataset` contracts of the technology
 [`file`](../../spec/docs/technologies/file.md). It builds on the `jar`
 analyzer and reads the bytecode of the artifact's own classes; the
 application's configuration files are read through
-[`sdm_spring_config`](../../libs/spring_config/). Nothing is executed. It
+[`sdmap_spring_config`](../../libs/spring_config/). Nothing is executed. It
 needs no framework, so plain Java programs are covered as well as Spring
 applications.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmJavaIo.Analyzer` | analyzer `java_io` (requires `jar`) | Links methods to the files and folders they read and write |
+| `SdmapJavaIo.Analyzer` | analyzer `java_io` (requires `jar`) | Links methods to the files and folders they read and write |
 
 It applies to an artifact with a method that calls one of these:
 
@@ -44,7 +44,7 @@ read.
 | `reads_resource` | The calling method → each `resource_file` of the artifact (found by the `spring` analyzer) that a classpath name reads, `heuristic: true`, with the `lines`. A relative name is looked up in the package of the calling class first, then in any package; a name may hold wildcards |
 | Warning `unresolved_file_path` | A path without any segment free of wildcards, such as one only passed in from outside |
 
-The path is what the code assembles (`SdmJavaArchive.Addresses`):
+The path is what the code assembles (`SdmapJavaArchive.Addresses`):
 constants stay, concatenation, `String.format`, `Path.of`, `Paths.get`,
 `Path.resolve`, `new File(parent, child)` and Commons IO's
 `FileUtils.getFile` are followed, and a value
@@ -59,7 +59,7 @@ looked up in its callers, up to three levels. A path with the prefix
 `file:` is a file, one with `classpath:` a resource in the classpath, and
 one with another scheme (`https:`) is left out. Turning a path into a
 contract, and a classpath name into resource files, is shared with the
-`spring` analyzer through [`sdm_files`](../../libs/files/).
+`spring` analyzer through [`sdmap_files`](../../libs/files/).
 
 Files that one system writes and another one reads meet by their
 patterns: the build joins such contracts with `matches` links.

@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmLognetGrpc.TestHelper do
+defmodule SdmapLognetGrpc.TestHelper do
   @moduledoc false
 
   # The LogNet app of the JAR plugin's tests, and what the `jar` and
@@ -46,9 +46,9 @@ defmodule SdmLognetGrpc.TestHelper do
 
   @doc "An analyzer input with the app as jar source `app`."
   def input(bytes \\ app(), elements \\ app_elements(), links \\ app_links()) do
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    source = %SdmSdk.Analyzer.SnapshotSource{
+    source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
       type: "jar",
       mode: :pinned,
@@ -63,7 +63,7 @@ defmodule SdmLognetGrpc.TestHelper do
       ]
     }
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn "app", "artifact" -> {:ok, bytes} end,
       elements: elements,
@@ -76,7 +76,7 @@ defmodule SdmLognetGrpc.TestHelper do
     for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "from") do
-      SdmSdk.Link.new(json["type"], json["from"], json["to"], json["attributes"])
+      SdmapSdk.Link.new(json["type"], json["from"], json["to"], json["attributes"])
     end
   end
 
@@ -84,7 +84,7 @@ defmodule SdmLognetGrpc.TestHelper do
     for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "key") do
-      %SdmSdk.Element{
+      %SdmapSdk.Element{
         id: json["id"],
         type: json["type"],
         key: json["key"],

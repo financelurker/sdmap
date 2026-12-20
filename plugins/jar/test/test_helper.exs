@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmJar.TestHelper do
+defmodule SdmapJar.TestHelper do
   @moduledoc false
 
   @fixture Path.expand("fixtures/sample-app/sample-app.jar", __DIR__)
@@ -13,9 +13,9 @@ defmodule SdmJar.TestHelper do
 
   @doc "An analyzer input with one jar source whose artifact is `bytes`."
   def input(bytes, options \\ %{}) do
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    source = %SdmSdk.Analyzer.SnapshotSource{
+    source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
       type: "jar",
       mode: :pinned,
@@ -30,7 +30,7 @@ defmodule SdmJar.TestHelper do
       ]
     }
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn "app", "artifact" -> {:ok, bytes} end,
       elements: [],

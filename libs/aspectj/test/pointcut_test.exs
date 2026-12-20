@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmAspectJ.PointcutTest do
+defmodule SdmapAspectJ.PointcutTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmAspectJ.Pointcut
+  alias SdmapAspectJ.Pointcut
 
-  doctest SdmAspectJ.Pointcut
+  doctest SdmapAspectJ.Pointcut
 
   @service "com.shop.order.OrderService"
   @api "com.shop.order.OrderApi"

@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.AopTest do
+defmodule SdmapSpring.AopTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmSpring.TestHelper
+  import SdmapSpring.TestHelper
 
-  alias SdmSdk.Aspect.Index
-  alias SdmSdk.Link
-  alias SdmSpec.CanonicalJson
-  alias SdmSpring.Analyzer
+  alias SdmapSdk.Aspect.Index
+  alias SdmapSdk.Link
+  alias SdmapSpec.CanonicalJson
+  alias SdmapSpring.Analyzer
 
   @golden Path.expand("golden/aop-app.jsonl", __DIR__)
   @jar Path.expand("../../jar/test/fixtures/aop-app/aop-app.jar", __DIR__)

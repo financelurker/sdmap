@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_htmx` are documented in this file.
+All notable changes to `sdmap_htmx` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -22,3 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `revealed`, `intersect` or `every` requests and offers nothing.
   Diagnostics `unresolved_address`, `script_not_analyzed` (for `hx-on`)
   and `unknown_dialect_attribute`.
+
+### Changed
+
+- Renamed the Mix application `sdm_htmx` to `sdmap_htmx` and its modules from
+  `SdmHtmx` to `SdmapHtmx`.

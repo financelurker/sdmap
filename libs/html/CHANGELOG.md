@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_html` are documented in this file.
+All notable changes to `sdmap_html` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -14,26 +14,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SdmHtml.Element` has an `origin`: the path of the file an element was
+- `SdmapHtml.Element` has an `origin`: the path of the file an element was
   copied in from by a template engine's expansion, and
-  `SdmHtml.Tree.renumber/1` gives the node ids again in document order
+  `SdmapHtml.Tree.renumber/1` gives the node ids again in document order
   after such a change.
-- `SdmHtml.parse/2` takes `self_closing: :all`: `/>` closes every element,
+- `SdmapHtml.parse/2` takes `self_closing: :all`: `/>` closes every element,
   as template engines such as Thymeleaf read it, and is no diagnostic.
-- `SdmHtml.Url`: splits URLs into scheme, host and path and resolves
+- `SdmapHtml.Url`: splits URLs into scheme, host and path and resolves
   paths of the application, moved here from the HTML analyzer so that the
   analyzers of the dialects and of JavaScript share it.
-- `SdmHtml.parse/2`: a tolerant HTML parser with a tokenizer following
+- `SdmapHtml.parse/2`: a tolerant HTML parser with a tokenizer following
   the WHATWG HTML standard and a simplified tree (void and raw text
   elements, implied end tags, end tag scopes, SVG and MathML), with line,
   column and byte offset for every node and attribute, and diagnostics
   instead of errors for broken markup.
-- Encoding detection (`SdmHtml.Encoding`): byte order mark, an encoding
+- Encoding detection (`SdmapHtml.Encoding`): byte order mark, an encoding
   given by the caller, `<meta charset>`; UTF-8, windows-1252,
   ISO-8859-15, UTF-16LE and UTF-16BE.
 - Limits for input size, depth, attributes, nodes, character references
   and diagnostics.
-- `SdmHtml.Tree`: nodes in document order, a node by id, parents,
+- `SdmapHtml.Tree`: nodes in document order, a node by id, parents,
   ancestors, elements by name, attributes and text.
 - The table of named character references, from the npm package
   `entities` 3.0.1 (BSD-2-Clause), in `vendor/entities/`.
+
+### Changed
+
+- Renamed the Mix application `sdm_html` to `sdmap_html` and its modules from
+  `SdmHtml` to `SdmapHtml`.

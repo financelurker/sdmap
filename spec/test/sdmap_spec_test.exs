@@ -1,0 +1,639 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule SdmapSpecTest do
+  use ExUnit.Case, async: true
+
+  @examples Path.expand("../examples", __DIR__)
+
+  defp example(kind), do: @examples |> Path.join("#{kind}.json") |> File.read!() |> JSON.decode!()
+
+  test "the schemas are drafts 2020-12 of spec version 0.1.0" do
+    for kind <- SdmapSpec.kinds() do
+      schema = SdmapSpec.schema(kind)
+      assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+      assert schema["$id"] =~ "/schemas/0.1/#{kind}.schema.json"
+    end
+
+    assert SdmapSpec.version() == "0.1.0"
+  end
+
+  test "the examples are valid and canonically encoded" do
+    for kind <- SdmapSpec.kinds() do
+      source = File.read!(Path.join(@examples, "#{kind}.json"))
+      doc = JSON.decode!(source)
+
+      assert SdmapSpec.validate(kind, doc) == :ok,
+             "#{kind}: #{inspect(SdmapSpec.validate(kind, doc))}"
+
+      assert SdmapSpec.CanonicalJson.encode!(doc) <> "\n" == source
+    end
+  end
+
+  test "the map example's source names the snapshot entry by its value id" do
+    [entry] = example(:snapshot)["sources"]
+    [source] = example(:map)["sources"]
+    assert source["snapshot"] == SdmapSpec.Id.value_id(entry)
+  end
+
+  test "an inherited method lists the types it may come from" do
+    map = example(:map)
+    [element | rest] = map["elements"]
+
+    with_inherited = fn value ->
+      %{map | "elements" => [put_in(element, ["attributes", "inherited"], value) | rest]}
+    end
+
+    assert SdmapSpec.validate(:map, with_inherited.(["java.util.function.Consumer"])) == :ok
+
+    for broken <- [[], "java.util.function.Consumer", [""]] do
+      assert {:error, [{"/elements/0/attributes/inherited" <> _, _} | _]} =
+               SdmapSpec.validate(:map, with_inherited.(broken))
+    end
+  end
+
+  describe "map rules" do
+    test "check the control flow of a method" do
+      map = example(:map)
+      [element | rest] = map["elements"]
+
+      flow = %{
+        "nodes" => [
+          %{"kind" => "initial"},
+          %{"kind" => "decision", "condition" => "owner == null", "line" => 12},
+          %{
+            "kind" => "call",
+            "method" => "com.example.Owner#name()Ljava/lang/String;",
+            "line" => 13
+          },
+          %{"kind" => "return", "line" => 14},
+          %{"kind" => "final"}
+        ],
+        "edges" => [
+          %{"from" => 0, "to" => 1},
+          %{"from" => 1, "to" => 2, "guard" => "false"},
+          %{"from" => 1, "to" => 3, "guard" => "true"},
+          %{"from" => 2, "to" => 3},
+          %{"from" => 3, "to" => 4}
+        ],
+        "regions" => [%{"nodes" => [2], "handler" => 3, "exception" => "any"}],
+        "truncated" => false
+      }
+
+      with_flow = fn flow ->
+        %{map | "elements" => [put_in(element, ["attributes", "control_flow"], flow) | rest]}
+      end
+
+      assert SdmapSpec.validate(:map, with_flow.(flow)) == :ok
+
+      # The schema: unknown kinds and fields.
+      assert {:error, [{"/elements/0/attributes/control_flow/nodes/1/kind", _}]} =
+               SdmapSpec.validate(
+                 :map,
+                 with_flow.(put_in(flow, ["nodes", Access.at(1), "kind"], "jump"))
+               )
+
+      assert {:error, _} = SdmapSpec.validate(:map, with_flow.(Map.delete(flow, "truncated")))
+
+      # A call on `this`: only `true`.
+      on_this = fn value -> put_in(flow, ["nodes", Access.at(2), "this"], value) end
+      assert SdmapSpec.validate(:map, with_flow.(on_this.(true))) == :ok
+
+      assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/this", _}]} =
+               SdmapSpec.validate(:map, with_flow.(on_this.(false)))
+
+      # The rules: numbers of nodes and order.
+      broken = %{
+        flow
+        | "edges" => [%{"from" => 0, "to" => 9} | Enum.reverse(flow["edges"])],
+          "regions" => [%{"nodes" => [2, 2], "handler" => 7, "exception" => "any"}]
+      }
+
+      assert {:error, errors} = SdmapSpec.validate(:map, with_flow.(broken))
+      paths = Enum.map(errors, &elem(&1, 0))
+      assert "/elements/0/attributes/control_flow/edges/0/to" in paths
+      assert "/elements/0/attributes/control_flow/regions/0/handler" in paths
+      assert "/elements/0/attributes/control_flow/regions/0/nodes" in paths
+
+      assert Enum.any?(
+               paths,
+               &String.starts_with?(&1, "/elements/0/attributes/control_flow/edges/")
+             )
+    end
+
+    test "report unsorted elements, unknown references and circles" do
+      map = example(:map)
+      [a, b | rest] = map["elements"]
+
+      broken = %{
+        map
+        | "elements" => [
+            %{b | "parent" => a["id"]},
+            %{a | "parent" => b["id"], "layers" => ["z", "a"], "source" => "other"}
+            | rest
+          ],
+          "links" => [
+            %{
+              "type" => "calls",
+              "from" => a["id"],
+              "to" => String.duplicate("0", 64),
+              "attributes" => %{}
+            }
+          ]
+      }
+
+      assert {:error, errors} = SdmapSpec.validate(:map, broken)
+
+      # Every element whose parent chain reaches the circle is reported.
+      expected = [
+        {"/elements/0/parent", "must not lead in a circle"},
+        {"/elements/1", "is not sorted after the item before it"},
+        {"/elements/1/layers", "must be sorted"},
+        {"/elements/1/parent", "must not lead in a circle"},
+        {"/elements/1/source", "must be the id of a source of the map"},
+        {"/links/0/to", "must be the id of an element of the map"}
+      ]
+
+      assert expected -- errors == []
+      assert Enum.all?(errors -- expected, &match?({_, "must not lead in a circle"}, &1))
+    end
+
+    test "check the attributes of calls links" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      with_attributes = fn attributes ->
+        %{map | "links" => [%{calls | "attributes" => attributes} | rest]}
+      end
+
+      assert SdmapSpec.validate(:map, with_attributes.(%{"order" => 0, "dispatch" => true})) ==
+               :ok
+
+      assert {:error, [{"/links/0/attributes/dispatch", _}]} =
+               SdmapSpec.validate(:map, with_attributes.(%{"dispatch" => false}))
+
+      assert {:error, [{"/links/0/attributes/order", _}]} =
+               SdmapSpec.validate(:map, with_attributes.(%{"order" => -1}))
+    end
+
+    test "check the lines of requests and publishes links" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      with_lines = fn lines ->
+        link = %{calls | "type" => "requests", "attributes" => %{"lines" => lines}}
+        {:error, errors} = SdmapSpec.validate(:map, %{map | "links" => [link | rest]})
+        for {"/links/0/attributes/lines" <> _ = path, message} <- errors, do: {path, message}
+      end
+
+      assert with_lines.([12, 30]) == []
+      assert [{"/links/0/attributes/lines", "must be sorted"}] = with_lines.([30, 12])
+      assert [{"/links/0/attributes/lines", _} | _] = with_lines.([12, 12])
+      assert [{"/links/0/attributes/lines" <> _, _} | _] = with_lines.([0])
+      assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
+    end
+
+    test "check the field pairs of maps, copies and derives links" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      errors = fn type, attributes ->
+        link = %{calls | "type" => type, "attributes" => attributes}
+
+        case SdmapSpec.validate(:map, %{map | "links" => [link | rest]}) do
+          :ok -> []
+          {:error, errors} -> for {"/links/0/attributes" <> _ = path, m} <- errors, do: {path, m}
+        end
+      end
+
+      column = fn field, column -> %{"field" => field, "column" => column} end
+
+      assert errors.("maps", %{"fields" => [column.("id", "id"), column.("name", "full_name")]}) ==
+               []
+
+      assert [{"/links/0/attributes/fields", "must be sorted"}] =
+               errors.("maps", %{"fields" => [column.("name", "name"), column.("id", "id")]})
+
+      assert [_ | _] = errors.("maps", %{"fields" => [%{"field" => "id"}]})
+
+      copy = %{"from" => "created", "to" => "created", "via" => "java.lang.String#valueOf()"}
+      plain = %{"from" => "id", "to" => "id"}
+
+      assert errors.("copies", %{"fields" => [copy, plain], "methods" => ["a.M#m()V"]}) == []
+
+      assert [{"/links/0/attributes/fields", "must be sorted"}] =
+               errors.("copies", %{"fields" => [plain, copy]})
+
+      assert [{"/links/0/attributes/methods", "must be sorted"}] =
+               errors.("copies", %{"fields" => [plain], "methods" => ["b.M#m()V", "a.M#m()V"]})
+
+      assert [_ | _] = errors.("copies", %{})
+      assert [_ | _] = errors.("copies", %{"fields" => [plain, plain]})
+
+      derived = %{"field" => "label", "path" => "name"}
+      computed = %{"field" => "label", "path" => "name", "expression" => "upper(c.name)"}
+
+      assert errors.("derives", %{"fields" => [derived, computed], "heuristic" => true}) == []
+
+      assert [{"/links/0/attributes/fields", "must be sorted"}] =
+               errors.("derives", %{"fields" => [computed, derived]})
+
+      assert [_ | _] = errors.("derives", %{})
+      assert [_ | _] = errors.("derives", %{"fields" => [%{"field" => "label"}]})
+      assert [_ | _] = errors.("derives", %{"fields" => [Map.put(derived, "expression", "")]})
+
+      tags = %{"entity" => "x.Product", "path" => "tags"}
+      prices = %{"entity" => "x.Product", "path" => "availabilities.prices"}
+
+      assert errors.("reads", %{"via" => [prices, tags], "heuristic" => true}) == []
+
+      assert [{"/links/0/attributes/via", "must be sorted"}] =
+               errors.("reads", %{"via" => [tags, prices]})
+
+      assert [_ | _] = errors.("reads", %{"via" => []})
+      assert [_ | _] = errors.("reads", %{"via" => [%{"entity" => "x.Product"}]})
+      assert [_ | _] = errors.("reads", %{"via" => [%{tags | "path" => "a..b"}]})
+
+      assert errors.("reads", %{"via" => [tags], "named" => true}) == []
+      assert [_ | _] = errors.("reads", %{"named" => true})
+      assert [_ | _] = errors.("reads", %{"via" => [tags], "named" => false})
+
+      order = %{"entity" => "x.Order", "events" => ~w(persist update)}
+      item = %{"entity" => "x.Item", "events" => ["load"]}
+
+      for type <- ~w(reads writes) do
+        assert errors.(type, %{"lifecycle" => [item, order]}) == []
+
+        assert [{"/links/0/attributes/lifecycle", _}] =
+                 errors.(type, %{"lifecycle" => [order, item]})
+
+        assert [{"/links/0/attributes/lifecycle", _}] =
+                 errors.(type, %{"lifecycle" => [item, item]})
+
+        assert [{"/links/0/attributes/lifecycle", _}] =
+                 errors.(type, %{"lifecycle" => [%{order | "events" => ~w(update persist)}]})
+
+        assert [_ | _] = errors.(type, %{"lifecycle" => []})
+        assert [_ | _] = errors.(type, %{"lifecycle" => [%{order | "events" => ["save"]}]})
+        assert [_ | _] = errors.(type, %{"lifecycle" => [%{order | "events" => []}]})
+        assert [_ | _] = errors.(type, %{"lifecycle" => [%{"entity" => "x.Order"}]})
+
+        assert errors.(type, %{"entities" => ~w(x.Book x.Gadget)}) == []
+
+        assert [{"/links/0/attributes/entities", "must be sorted, each once"}] =
+                 errors.(type, %{"entities" => ~w(x.Gadget x.Book)})
+
+        assert [{"/links/0/attributes/entities", _}] =
+                 errors.(type, %{"entities" => ~w(x.Book x.Book)})
+
+        assert [_ | _] = errors.(type, %{"entities" => []})
+        assert [_ | _] = errors.(type, %{"entities" => [""]})
+      end
+
+      for type <- ~w(requests publishes) do
+        assert errors.(type, %{"clients" => ~w(a1 b2), "heuristic" => true}) == []
+
+        assert [{"/links/0/attributes/clients", "must be sorted, each once"}] =
+                 errors.(type, %{"clients" => ~w(b2 a1)})
+
+        assert [{"/links/0/attributes/clients", _}] = errors.(type, %{"clients" => ~w(a1 a1)})
+        assert [_ | _] = errors.(type, %{"clients" => []})
+        assert [_ | _] = errors.(type, %{"clients" => [""]})
+      end
+    end
+
+    test "check when a listens link runs" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      errors = fn attributes ->
+        link = %{calls | "type" => "listens", "attributes" => attributes}
+
+        case SdmapSpec.validate(:map, %{map | "links" => [link | rest]}) do
+          :ok -> []
+          {:error, errors} -> for {"/links/0/attributes/" <> path, _} <- errors, do: path
+        end
+      end
+
+      valid = %{"synchronous" => true, "phase" => "after_commit", "condition" => "#e.big"}
+      assert "synchronous" not in errors.(valid)
+      assert "phase" not in errors.(valid)
+      assert "condition" not in errors.(valid)
+      assert "synchronous" in errors.(%{"synchronous" => false})
+      assert "phase" in errors.(%{"phase" => "After Commit"})
+      assert "condition" in errors.(%{"condition" => ""})
+    end
+
+    test "check overrides and implements links" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+      %{"from" => method, "to" => other} = calls
+      class = Enum.find(map["elements"], &(&1["type"] == "class"))["id"]
+
+      with_link = fn link ->
+        %{map | "links" => Enum.sort_by([link | rest], &{&1["from"], &1["type"], &1["to"]})}
+      end
+
+      for type <- ["overrides", "implements"] do
+        check_overriding(with_link, type, method, other, class)
+      end
+    end
+
+    defp check_overriding(with_link, type, method, other, class) do
+      overrides = %{"type" => type, "from" => method, "to" => other, "attributes" => %{}}
+
+      assert SdmapSpec.validate(:map, with_link.(overrides)) == :ok
+
+      assert SdmapSpec.validate(
+               :map,
+               with_link.(put_in(overrides, ["attributes", "via"], ["a.B", "a.C"]))
+             ) == :ok
+
+      assert {:error, [{_, "must be sorted"}]} =
+               SdmapSpec.validate(
+                 :map,
+                 with_link.(put_in(overrides, ["attributes", "via"], ["a.C", "a.B"]))
+               )
+
+      assert {:error, [{_, "must not be the method that links to it"}]} =
+               SdmapSpec.validate(:map, with_link.(%{overrides | "to" => method}))
+
+      assert {:error, [{_, "must lead from a method to a method"}]} =
+               SdmapSpec.validate(:map, with_link.(%{overrides | "to" => class}))
+
+      assert {:error, [{_, _}]} =
+               SdmapSpec.validate(:map, with_link.(put_in(overrides, ["attributes", "via"], [])))
+
+      lambda = put_in(overrides, ["attributes", "lambda"], true)
+
+      if type == "implements" do
+        assert SdmapSpec.validate(:map, with_link.(lambda)) == :ok
+
+        assert {:error, [{_, "must not be given for a lambda"}]} =
+                 SdmapSpec.validate(
+                   :map,
+                   with_link.(put_in(lambda, ["attributes", "via"], ["a.B"]))
+                 )
+      else
+        assert {:error, [{_, "is only for implements links"}]} =
+                 SdmapSpec.validate(:map, with_link.(lambda))
+      end
+
+      assert {:error, [{_, _}]} =
+               SdmapSpec.validate(
+                 :map,
+                 with_link.(put_in(lambda, ["attributes", "lambda"], false))
+               )
+    end
+
+    test "report duplicate links" do
+      map = example(:map)
+      [link | _] = map["links"]
+
+      assert {:error, [{"/links/1", "duplicates the item before it"}]} =
+               SdmapSpec.validate(:map, %{map | "links" => [link, link]})
+    end
+
+    test "report unsorted analyzers and unknown statuses" do
+      map = example(:map)
+      [jar, spring] = map["analyzers"]
+
+      assert {:error, [{"/analyzers/1", "is not sorted after the item before it"}]} =
+               SdmapSpec.validate(:map, %{map | "analyzers" => [spring, jar]})
+
+      assert {:error, [{"/analyzers/0/status", _}]} =
+               SdmapSpec.validate(:map, %{map | "analyzers" => [%{jar | "status" => "maybe"}]})
+
+      assert {:error, [{"", "is missing the member analyzers"}]} =
+               SdmapSpec.validate(:map, Map.delete(map, "analyzers"))
+    end
+  end
+
+  test "report a represents link to itself, a second representer and circles" do
+    map = example(:map)
+    component = Enum.find(map["elements"], &(&1["type"] == "component"))
+    class = Enum.find(map["elements"], &(&1["type"] == "class"))
+    package = Enum.find(map["elements"], &(&1["type"] == "package"))
+    link = &%{"type" => "represents", "from" => &1["id"], "to" => &2["id"], "attributes" => %{}}
+    sorted = &Enum.sort_by(&1, fn l -> {l["from"], l["type"], l["to"]} end)
+    index = &Enum.find_index(&1, fn l -> l["from"] == &2["id"] and l["to"] == &3["id"] end)
+
+    links = sorted.([link.(component, class), link.(package, class), link.(class, class)])
+    assert {:error, errors} = SdmapSpec.validate(:map, %{map | "links" => links})
+    second = Enum.max([index.(links, component, class), index.(links, package, class)])
+
+    assert {"/links/#{index.(links, class, class)}/to",
+            "must not be the element that represents it"} in errors
+
+    assert {"/links/#{second}/to", "is already represented by another element"} in errors
+
+    circle = sorted.([link.(component, class), link.(class, package), link.(package, component)])
+    assert {:error, errors} = SdmapSpec.validate(:map, %{map | "links" => circle})
+
+    for {from, to} <- [{component, class}, {class, package}, {package, component}] do
+      assert {"/links/#{index.(circle, from, to)}/from",
+              "represents an element that it is represented by, in a circle"} in errors
+    end
+  end
+
+  test "accept a chain of representers" do
+    map = example(:map)
+    component = Enum.find(map["elements"], &(&1["type"] == "component"))
+    class = Enum.find(map["elements"], &(&1["type"] == "class"))
+    package = Enum.find(map["elements"], &(&1["type"] == "package"))
+    link = &%{"type" => "represents", "from" => &1["id"], "to" => &2["id"], "attributes" => %{}}
+
+    links =
+      Enum.sort_by(
+        [link.(component, class), link.(package, component)],
+        &{&1["from"], &1["type"], &1["to"]}
+      )
+
+    assert SdmapSpec.validate(:map, %{map | "links" => links}) == :ok
+  end
+
+  test "accept the example's represents link" do
+    assert [%{"type" => "represents"}] =
+             Enum.filter(example(:map)["links"], &(&1["type"] == "represents"))
+
+    assert SdmapSpec.validate(:map, example(:map)) == :ok
+  end
+
+  describe "inferences" do
+    defp inference(kind, elements, value \\ 83) do
+      %{
+        "id" => SdmapSpec.Id.inference_id(kind, elements, "schema_matching"),
+        "kind" => kind,
+        "elements" => elements,
+        "value" => value,
+        "method" => "schema_matching",
+        "model" => "rules 1",
+        "attributes" => %{}
+      }
+    end
+
+    defp with_inferences(inferences) do
+      example(:map)
+      |> Map.put("inferencers", [
+        %{"type" => "similarity", "version" => "0.1.0", "status" => "ran"}
+      ])
+      |> Map.put("inferences", Enum.sort_by(inferences, & &1["id"]))
+    end
+
+    defp element_ids, do: example(:map)["elements"] |> Enum.map(& &1["id"]) |> Enum.sort()
+
+    test "a map may hold estimates apart from its facts" do
+      [a, b, c | _] = element_ids()
+
+      assert SdmapSpec.validate(
+               :map,
+               with_inferences(
+                 Enum.sort_by(
+                   [
+                     inference("similar", [a, b]),
+                     inference("family", [a, b, c], 61),
+                     inference("match", [b, c], 40)
+                   ],
+                   & &1["id"]
+                 )
+               )
+             ) == :ok
+    end
+
+    test "checks kind, value, id, order and elements of each estimate" do
+      [a, b, c | _] = element_ids()
+
+      errors = fn inference ->
+        {:error, errors} = SdmapSpec.validate(:map, with_inferences([inference]))
+        for {"/inferences/0" <> path, _} <- errors, do: path
+      end
+
+      assert "/elements" in errors.(inference("similar", [a, b, c]))
+      assert "/elements" in errors.(inference("match", [a, b, c]))
+      assert "/value" in errors.(inference("similar", [a, b], 101))
+      assert "/value" in errors.(inference("similar", [a, b], 0.83))
+      assert "/elements" in errors.(inference("family", [b, a]))
+      assert "/id" in errors.(%{inference("similar", [a, b]) | "method" => "other"})
+      assert "/elements/1" in errors.(inference("similar", [a, String.duplicate("f", 64)]))
+    end
+
+    test "inferences are sorted by id" do
+      [a, b, c | _] = element_ids()
+
+      sorted =
+        Enum.sort_by([inference("similar", [a, b]), inference("similar", [a, c])], & &1["id"])
+
+      map = Map.put(with_inferences([]), "inferences", Enum.reverse(sorted))
+      assert {:error, [{"/inferences/1", _}]} = SdmapSpec.validate(:map, map)
+    end
+
+    test "a configuration may list inferencers, each type once" do
+      config =
+        Map.put(example(:config), "inferencers", [%{"type" => "similarity", "options" => %{}}])
+
+      assert SdmapSpec.validate(:config, config) == :ok
+
+      twice = Map.update!(config, "inferencers", &(&1 ++ &1))
+      assert {:error, [{"/inferencers/1" <> _, _}]} = SdmapSpec.validate(:config, twice)
+    end
+
+    test "a configuration may list dialects, each type once" do
+      config =
+        Map.put(example(:config), "dialects", [
+          %{"type" => "thymeleaf", "options" => %{}},
+          %{"type" => "htmx", "enabled" => false}
+        ])
+
+      assert SdmapSpec.validate(:config, config) == :ok
+
+      twice = Map.update!(config, "dialects", &(&1 ++ &1))
+      assert {:error, errors} = SdmapSpec.validate(:config, twice)
+      assert Enum.map(errors, &elem(&1, 0)) == ["/dialects/2/type", "/dialects/3/type"]
+
+      assert {:error, [{"/dialects/0/colour", _}]} =
+               SdmapSpec.validate(
+                 :config,
+                 Map.put(config, "dialects", [%{"type" => "x", "colour" => 1}])
+               )
+    end
+  end
+
+  describe "snapshot rules" do
+    test "report unsorted items" do
+      snapshot = example(:snapshot)
+      [source] = snapshot["sources"]
+      [item] = source["items"]
+      source = %{source | "items" => [%{item | "key" => "b"}, %{item | "key" => "a"}]}
+
+      assert SdmapSpec.validate(:snapshot, %{snapshot | "sources" => [source]}) ==
+               {:error, [{"/sources/0/items/1", "is not sorted after the item before it"}]}
+    end
+  end
+
+  describe "configuration" do
+    test "an analyzer can be disabled" do
+      config = %{example(:config) | "analyzers" => [%{"type" => "spring", "enabled" => false}]}
+      assert SdmapSpec.validate(:config, config) == :ok
+
+      assert {:error, [{"/analyzers/0/enabled", _}]} =
+               SdmapSpec.validate(:config, %{
+                 config
+                 | "analyzers" => [%{"type" => "x", "enabled" => "no"}]
+               })
+    end
+
+    test "reports schema errors with pointers" do
+      config = example(:config)
+      [source] = config["sources"]
+
+      broken = %{
+        config
+        | "sources" => [
+            Map.delete(%{source | "mode" => "sometimes"}, "revision"),
+            Map.delete(source, "revision")
+          ],
+          "snapshot" => "../outside"
+      }
+
+      broken = Map.put(broken, "views", [%{"name" => "Code", "layers" => []}])
+      assert {:error, errors} = SdmapSpec.validate(:config, Map.put(broken, "extra", 1))
+
+      assert errors == [
+               {"/extra", "is not an allowed member"},
+               {"/snapshot", "must match the pattern ^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\]+$"},
+               {"/sources/0/mode", ~s(must be one of "frozen", "pinned", "refreshed")},
+               {"/sources/1", "is missing the member revision"},
+               {"/views/0/layers", "must have at least 1 items"},
+               {"/views/0/name", "must match the pattern ^[a-z][a-z0-9_-]{0,63}$"}
+             ]
+    end
+
+    test "reports rule errors" do
+      config = example(:config)
+      [source] = config["sources"]
+      [output] = config["outputs"]
+
+      broken = %{
+        config
+        | "sources" => [source, source],
+          "outputs" => [
+            output,
+            output,
+            %{output | "path" => "sdmap/snapshot/x"}
+          ],
+          "analyzers" => [%{"type" => "jar"}, %{"type" => "jar"}],
+          "views" => [%{"name" => "code"}, %{"name" => "code", "layers" => ["java"]}]
+      }
+
+      assert SdmapSpec.validate(:config, broken) ==
+               {:error,
+                [
+                  {"/analyzers/1/type", "must be unique"},
+                  {"/outputs/1/path", "must be unique"},
+                  {"/outputs/2/path", "must not overlap the snapshot path"},
+                  {"/sources/1/id", "must be unique"},
+                  {"/views/1/name", "must be unique"}
+                ]}
+    end
+  end
+end

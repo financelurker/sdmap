@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJpa.OrmXmlTest do
+defmodule SdmapJpa.OrmXmlTest do
   use ExUnit.Case, async: true
 
-  alias SdmJpa.OrmXml
+  alias SdmapJpa.OrmXml
 
   @location %{"source" => "app", "item" => "artifact"}
 

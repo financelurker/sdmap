@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtml.EncodingTest do
+defmodule SdmapHtml.EncodingTest do
   use ExUnit.Case, async: true
 
-  alias SdmHtml.{Element, Encoding, Text}
+  alias SdmapHtml.{Element, Encoding, Text}
 
   defp parse(src, opts \\ []) do
-    {:ok, doc} = SdmHtml.parse(src, opts)
+    {:ok, doc} = SdmapHtml.parse(src, opts)
     doc
   end
 
@@ -92,7 +92,7 @@ defmodule SdmHtml.EncodingTest do
 
   test "the default encoding is an option and must be supported" do
     assert parse(<<0xE9>>, default_encoding: "latin1").encoding == "windows-1252"
-    assert_raise ArgumentError, fn -> SdmHtml.parse("x", default_encoding: "nope") end
+    assert_raise ArgumentError, fn -> SdmapHtml.parse("x", default_encoding: "nope") end
   end
 
   test "line breaks" do

@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# SDMap command line interface (`sdm_cli`)
+# SDMap command line interface (`sdmap_cli`)
 
 The `sdmap` command line tool.
 
@@ -545,20 +545,20 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 
 | Kind | Type | Package |
 |---|---|---|
-| Connector | `jar` | [`sdm_jar`](../plugins/jar/) |
-| Analyzer | `jar` | [`sdm_jar`](../plugins/jar/) |
-| Analyzer | `spring` | [`sdm_spring`](../plugins/spring/) |
-| Analyzer | `flyway` | [`sdm_flyway`](../plugins/flyway/) |
-| Analyzer | `jpa` | [`sdm_jpa`](../plugins/jpa/) |
-| Analyzer | `grpc_java` | [`sdm_grpc_java`](../plugins/grpc_java/) |
-| Analyzer | `grpc_spring` | [`sdm_grpc_spring`](../plugins/grpc_spring/) |
-| Analyzer | `lognet_grpc` | [`sdm_lognet_grpc`](../plugins/lognet_grpc/) |
-| Connector | `sdmap` | [`sdmap`](../plugins/sdm_map/) |
-| Analyzer | `sdmap` | [`sdmap`](../plugins/sdm_map/) |
-| Inferencer | `similarity` | [`sdm_similarity`](../plugins/similarity/) |
-| Output | `webmap` | [`sdm_webmap`](../plugins/webmap/) |
-| Output | `mermaid` | [`sdm_mermaid`](../plugins/mermaid/) |
-| Output | `json` | [`sdm_json`](../plugins/json/) |
+| Connector | `jar` | [`sdmap_jar`](../plugins/jar/) |
+| Analyzer | `jar` | [`sdmap_jar`](../plugins/jar/) |
+| Analyzer | `spring` | [`sdmap_spring`](../plugins/spring/) |
+| Analyzer | `flyway` | [`sdmap_flyway`](../plugins/flyway/) |
+| Analyzer | `jpa` | [`sdmap_jpa`](../plugins/jpa/) |
+| Analyzer | `grpc_java` | [`sdmap_grpc_java`](../plugins/grpc_java/) |
+| Analyzer | `grpc_spring` | [`sdmap_grpc_spring`](../plugins/grpc_spring/) |
+| Analyzer | `lognet_grpc` | [`sdmap_lognet_grpc`](../plugins/lognet_grpc/) |
+| Connector | `sdmap` | [`sdmap`](../plugins/map_references/) |
+| Analyzer | `sdmap` | [`sdmap`](../plugins/map_references/) |
+| Inferencer | `similarity` | [`sdmap_similarity`](../plugins/similarity/) |
+| Output | `webmap` | [`sdmap_webmap`](../plugins/webmap/) |
+| Output | `mermaid` | [`sdmap_mermaid`](../plugins/mermaid/) |
+| Output | `json` | [`sdmap_json`](../plugins/json/) |
 
 ## License
 

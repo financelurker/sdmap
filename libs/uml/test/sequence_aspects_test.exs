@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.SequenceAspectsTest do
+defmodule SdmapUml.SequenceAspectsTest do
   use ExUnit.Case, async: true
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmSdk.{Aspect, Link}
-  alias SdmUml.Sequence
+  alias SdmapSdk.{Aspect, Link}
+  alias SdmapUml.Sequence
 
   # POST /orders reaches Controller.handle, which calls Service.place.
   # place calls check in its own class and Mailer.send. A servlet filter

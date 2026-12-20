@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSdk.SetupTest do
+defmodule SdmapSdk.SetupTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.{Element, Link, Setup}
+  alias SdmapSdk.{Element, Link, Setup}
 
-  doctest SdmSdk.Setup
+  doctest SdmapSdk.Setup
 
   defp example do
     artifact = Element.new("artifact", "s", "app")

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSpec.MixProject do
+defmodule SdmapSpec.MixProject do
   use Mix.Project
 
   @version "0.0.0-dev"
@@ -9,7 +9,7 @@ defmodule SdmSpec.MixProject do
 
   def project do
     [
-      app: :sdm_spec,
+      app: :sdmap_spec,
       version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,

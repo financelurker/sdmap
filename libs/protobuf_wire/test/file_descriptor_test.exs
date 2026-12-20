@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmProtobufWire.FileDescriptorTest do
+defmodule SdmapProtobufWire.FileDescriptorTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmProtobufWire.FileDescriptor
+  alias SdmapProtobufWire.FileDescriptor
 
   doctest FileDescriptor
 

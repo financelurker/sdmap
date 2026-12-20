@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# XML reader (`sdm_xml`)
+# XML reader (`sdmap_xml`)
 
 Reads an XML document of an analyzed artifact, such as `web.xml`, a
 Spring bean definition file or JPA's `orm.xml`, into a tree of elements,
@@ -11,8 +11,8 @@ with OTP's `xmerl_sax_parser`. It is shared by the Software
 Documentation Map analyzers and has no dependencies beyond OTP.
 
 ```elixir
-{:ok, root} = SdmXml.parse(~s(<a x="1"><b>hi</b></a>))
-SdmXml.child_text(root, "b")
+{:ok, root} = SdmapXml.parse(~s(<a x="1"><b>hi</b></a>))
+SdmapXml.child_text(root, "b")
 #=> "hi"
 ```
 

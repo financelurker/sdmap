@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaArchive.PropertiesTest do
+defmodule SdmapJavaArchive.PropertiesTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmJavaArchive.Properties
+  alias SdmapJavaArchive.Properties
 
   doctest Properties
 

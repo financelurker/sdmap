@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaArchive.ControlFlowTest do
+defmodule SdmapJavaArchive.ControlFlowTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmJavaArchive.{ClassFile, Zip}
+  alias SdmapJavaArchive.{ClassFile, Zip}
 
   # Classes built by javac from test/fixtures/control-flow/src (build.sh).
   @jar Path.expand("fixtures/control-flow/control-flow.jar", __DIR__)
@@ -130,7 +130,7 @@ defmodule SdmJavaArchive.ControlFlowTest do
     ]
 
     on_this = fn code, this? ->
-      flow = SdmJavaArchive.ControlFlow.build(code, 11, [], [], [], this?)
+      flow = SdmapJavaArchive.ControlFlow.build(code, 11, [], [], [], this?)
       for %{"kind" => "call"} = n <- flow["nodes"], do: Map.get(n, "this", false)
     end
 

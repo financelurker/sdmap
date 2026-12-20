@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmJavaArchive.TestHelper do
+defmodule SdmapJavaArchive.TestHelper do
   @moduledoc false
 
   # The sample app of the JAR plugin's tests: real class files built by javac.

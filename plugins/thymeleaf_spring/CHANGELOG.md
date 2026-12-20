@@ -5,12 +5,17 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_thymeleaf_spring` are documented in this file.
+All notable changes to `sdmap_thymeleaf_spring` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- Renamed the Mix application `sdm_thymeleaf_spring` to `sdmap_thymeleaf_spring` and its modules from
+  `SdmThymeleafSpring` to `SdmapThymeleafSpring`.
 
 ### Fixed
 
@@ -32,4 +37,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `th:each` too; `th:errors`, `th:errorclass` and `#fields.hasErrors`
   show validation errors (`presents` with `errors`); message keys get
   their texts from `spring.messages.basename`. Expressions are parsed
-  with `sdm_spel`, never evaluated.
+  with `sdmap_spel`, never evaluated.

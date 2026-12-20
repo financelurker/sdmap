@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_uml` are documented in this file.
+All notable changes to `sdmap_uml` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -14,11 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SdmUml.Dispatch`: a call on `this` runs the methods of the caller's
+- `SdmapUml.Dispatch`: a call on `this` runs the methods of the caller's
   class and below, or of the class given to `targets/6`, never a lambda.
   `variants/1` names, for each method that makes such a call, the classes
   below its own that inherit it and run other code there.
-- `SdmUml.Dispatch`: what a dispatched call may run, for each class of
+- `SdmapUml.Dispatch`: what a dispatched call may run, for each class of
   the map that its object may be of (the call's `receiver` or a class
   below it that may have objects), the method that runs for it, its own
   or the nearest inherited one, and each lambda that implements it. A
@@ -32,22 +32,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - User interfaces: what a node presents has `object_errors`, whether it
   shows the validation errors of the object as a whole.
-- `SdmUml.Requests.contract_name/1`: how diagrams name a contract (a gRPC
+- `SdmapUml.Requests.contract_name/1`: how diagrams name a contract (a gRPC
   method without the package of its service).
-- `SdmUml.Requests`: which call in a method's control flow makes each of
+- `SdmapUml.Requests`: which call in a method's control flow makes each of
   its requests and publications (a gRPC stub call exactly, otherwise the
   client library call on a line of `lines`, with its fluent chain), and
-  which code handles them (`SdmReach.offerers/2`).
+  which code handles them (`SdmapReach.offerers/2`).
 - Sequence diagrams frame a message to a contract that leaves code with
   what it passes there (rule 7): what intercepts the clients it goes
   through (`clients`), outside what intercepts the contract with
-  `side: "out"`. `SdmUml.Sequence.aspects/2` gives `outgoing` for it, and
+  `side: "out"`. `SdmapUml.Sequence.aspects/2` gives `outgoing` for it, and
   `crossings/2` the clients of each use.
 - Sequence diagrams show the call of an abstract method that requests or
   publishes to a contract itself (a declarative client, such as a Feign
   interface) as a plain message with its contracts below it, instead of
   a fragment that says nothing in the map implements it.
-- `SdmUml.View.project/3` keeps the clients that a visible call names in
+- `SdmapUml.View.project/3` keeps the clients that a visible call names in
   `clients` in every view that selects one of their layers, without
   shadowing what they represent.
 - The UI structure diagrams record the hints of an element's offers
@@ -59,30 +59,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Spring Data repository method, also has the frame of its callbacks in
   sequence diagrams, round its `alt` fragment.
 
-- `SdmUml.Aspects.callbacks/3` gives, by method, the callbacks round its
+- `SdmapUml.Aspects.callbacks/3` gives, by method, the callbacks round its
   reads and writes through the life of entity objects (`lifecycle`), as
   a frame "Callbacks · Order" with the events and the callbacks before
-  and after; `SdmUml.Sequence` draws it round the call, inside the frames
+  and after; `SdmapUml.Sequence` draws it round the call, inside the frames
   of what intercepts it, with the calls of the callback methods.
-  `SdmUml.Sequence.aspects/2` now returns the interceptors and the
+  `SdmapUml.Sequence.aspects/2` now returns the interceptors and the
   callbacks.
 
-- `SdmUml.Ui`: the user interfaces of a map grouped by the folder of their
+- `SdmapUml.Ui`: the user interfaces of a map grouped by the folder of their
   screens, with each group's flow (states, transitions, shared areas once),
   the structure and diagnostics of its screens, and its interactions with
-  requests, serving code and outcomes; `SdmUml.Ui.mermaid/1` writes the
+  requests, serving code and outcomes; `SdmapUml.Ui.mermaid/1` writes the
   flow as a `stateDiagram-v2`.
 
-- `SdmUml.Aspects`: the frames of cross-cutting behaviour, shared by the
+- `SdmapUml.Aspects`: the frames of cross-cutting behaviour, shared by the
   web map and Mermaid sequence diagrams, sorted by stage and with the
   methods of one interceptor class merged into one frame.
-- Sequence diagrams (`SdmUml.Sequence.mermaid/8`, `aspects/2`) frame the
+- Sequence diagrams (`SdmapUml.Sequence.mermaid/8`, `aspects/2`) frame the
   calls that `intercepts` links reach, with advice methods as messages.
-- Data model chains (`SdmUml.DataModel`, `chains`): the members that
+- Data model chains (`SdmapUml.DataModel`, `chains`): the members that
   stand for the same data, a column, the field that maps to it and the
   properties derived from that field; a computed property is in the chain
-  of each field it reads. `SdmUml.Structure` carries them.
-- The data model of a table (`SdmUml.DataModel`): one diagram with the
+  of each field it reads. `SdmapUml.Structure` carries them.
+- The data model of a table (`SdmapUml.DataModel`): one diagram with the
   database on the left (the table and the tables it reaches through
   foreign keys, with their columns, `{PK}` and `{FK}`) and the
   application on the right (the class diagram of the entity that maps to
@@ -91,11 +91,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `«derive»` line from each projection to its entity. The class diagram
   shows a JPA `@Embeddable` with the stereotype `embeddable`.
 - An edge for events names the class of each event (`types` in
-  `SdmUml.Edge`), and a line for one event carries that class as a
-  `card` (`SdmUml.Layout.Path`): its box beside the line, drawn smaller,
+  `SdmapUml.Edge`), and a line for one event carries that class as a
+  `card` (`SdmapUml.Layout.Path`): its box beside the line, drawn smaller,
   so that the event's data structure reads once one zooms in on the
   line. A bean that publishes or listens to an event lists the fields of
-  its class under it (`fields` in `SdmUml.Use`), as it does for a gRPC
+  its class under it (`fields` in `SdmapUml.Use`), as it does for a gRPC
   message.
 - Events between the parts of a component are lines between them, as
   calls are: all lines between two parts are one line (kind `:bundle`)
@@ -107,7 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   beans of its part that emit or consume the event (feeds marked
   `line`), so a bean has a socket or ball for an internal event too.
 - A folder that a behaviour reads or writes has the shape `folder` (see
-  `SdmUml.Use`), a single file still `file`.
+  `SdmapUml.Use`), a single file still `file`.
 - Files and folders as interfaces of a component: the files and folders
   (datasets of the technology `file`) the artifact reads or writes are
   the required interface **Files**, in the compartments `read`, `write`,
@@ -119,6 +119,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed the Mix application `sdm_uml` to `sdmap_uml` and its modules from
+  `SdmUml` to `SdmapUml`.
+
 - Where an interaction is offered names the element's kind and label,
   such as `layout › link “Find owners”`, instead of its local name with
   the message key; the local name stays where there is no label or it
@@ -128,9 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   structure, transitions and where interactions are offered, instead of
   nothing.
 
-- Class diagrams of data structures (`SdmUml.Structure.Layout`) and data
-  models (`SdmUml.DataModel`) route their lines with an orthogonal router
-  (`SdmUml.Structure.Route`, after Wybrow, Marriott and Stuckey 2009):
+- Class diagrams of data structures (`SdmapUml.Structure.Layout`) and data
+  models (`SdmapUml.DataModel`) route their lines with an orthogonal router
+  (`SdmapUml.Structure.Route`, after Wybrow, Marriott and Stuckey 2009):
   each line runs around the boxes, at least the clearance (the font size)
   away from them, with few bends, crossing other lines only at a cost;
   lines on the same track are spread apart. Ports sit where the line can
@@ -144,7 +147,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Data model: a projection shows a property once, also when it is
   computed from several fields, and a DTO's or record's property is typed
   by its accessor or field.
-- `SdmUml.Use` names the data structure a contract carries by its
+- `SdmapUml.Use` names the data structure a contract carries by its
   `structure` (the key of the message's data type or of the event's
   class) in place of `fields`, a list of `name: type` lines; a contract
   with a structure has a slot of a fixed height in its region.
@@ -159,7 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same border, lines along a top or bottom border are spread with room
   for the fanned-out lines of each, and a straight line's label lies in
   the gap below all boxes of the upper row.
-- `SdmUml.Node` marks a node that represents code (a bean) with
+- `SdmapUml.Node` marks a node that represents code (a bean) with
   `representer: true` instead of carrying the represented code as
   `levels`; the layout draws such a node without the code it stands for.
 - The package **Events** holds only the events inside an artifact that
@@ -183,17 +186,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parts are mostly over ten gaps long, the margin, the gaps between
   parts and rows, the tracks of the lines and the component's ports
   with their labels are a whole multiple of their usual size (`scale`
-  in `SdmUml.Layout.Port`), so that they stay visible when a large
+  in `SdmapUml.Layout.Port`), so that they stay visible when a large
   component is zoomed out to show it whole.
 
 - Lines between the rows of a component keep two tracks from the parts
-  (`SdmUml.Layout.Rows`): the lines of a gap lie in its middle, and a
+  (`SdmapUml.Layout.Rows`): the lines of a gap lie in its middle, and a
   line that runs only below lower parts of its row starts two tracks
   below them, not below the highest part. Edges that skip a row run in
   lanes on the side nearer to their parts, left or right, two tracks
   from the parts.
 
-- The boxes of a row keep their own heights (`SdmUml.Layout.Rows`): a
+- The boxes of a row keep their own heights (`SdmapUml.Layout.Rows`): a
   part was as high as the highest of its row and mostly empty. An edge
   between neighbours meets them within the shorter one; the label of a
   vertical edge lies in the gap below the row. The delegations at a
@@ -221,7 +224,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The same gRPC method in several namespaces (one per profile) is one
   entry of the bean that serves it and of the component's "gRPC API",
   with its short name, as it already was among the uses of a behaviour.
-  `SdmUml.Build.same_operations/1` is public for the outputs.
+  `SdmapUml.Build.same_operations/1` is public for the outputs.
 - "Other" no longer lists an operation that a behaviour of the component
   already shows among its uses; an empty "Other" goes away.
 - The messages that an interface's operations carry give the interface no
@@ -280,7 +283,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is one to other systems, in Consumed or Emitted events; before, it
   counted as inside the artifact.
 - An edge straightened between neighbouring rows no longer moves its end
-  next to another line on the same side of a box (`SdmUml.Layout.Rows`):
+  next to another line on the same side of a box (`SdmapUml.Layout.Rows`):
   where that end would come closer than a track to a delegation or edge
   already there, the other end is tried, else the edge runs through the
   gap. Found by the random diagram property with seed 10.
@@ -293,7 +296,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table or service is one of its effects.
 
 - The packages of data types (such as **gRPC messages**) are packed
-  (`SdmUml.Node` member `packed`, `SdmUml.Layout.Diagram.arrange/5`
+  (`SdmapUml.Node` member `packed`, `SdmapUml.Layout.Diagram.arrange/5`
   option `pack`): each class at the highest free place, by file and name,
   40 units apart, about four thirds as wide as high. The edges between
   data types, which come from the code generated for them, are no longer
@@ -303,7 +306,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wide as high and 8 % of it held classes, now 60 %. The classes have no
   empty compartment of operations.
 
-- `SdmUml.Sequence.implementations/2` (and so `dispatches/2`) lists, in
+- `SdmapUml.Sequence.implementations/2` (and so `dispatches/2`) lists, in
   place of a bridge method (such as the `handle(Object)` that javac adds
   to a class implementing `Handler<String>`), the method it calls and the
   methods that override that one. A dispatched call through a generic
@@ -311,14 +314,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- `SdmUml.Node` fields `levels` and `level`, `SdmUml.Layout.Box` fields
+- `SdmapUml.Node` fields `levels` and `level`, `SdmapUml.Layout.Box` fields
   `levels` and `level`, and the `:levels` line style: outputs no longer
   draw several levels in one box.
 
 ### Changed
 
 - **Ports level by level:** a bean that serves an interface of its part
-  has a port of its own (`SdmUml.Layout.Port` field `bean`), one level
+  has a port of its own (`SdmapUml.Layout.Port` field `bean`), one level
   smaller, at the height of the first contract the interface lists. A
   part's feed now ends where that port meets the bean, with its ball or
   socket end as `glyph`; the bean has feeds of its own from its port to
@@ -333,13 +336,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their ends at different places.
 
 - An interface of a component knows who uses each of its entries
-  (`SdmUml.Node` field `users`, `SdmUml.Node.entry_elements/1`). Its
+  (`SdmapUml.Node` field `users`, `SdmapUml.Node.entry_elements/1`). Its
   ports are one per row, the main one at the row that uses most entries,
-  each with its row's share ("15 of 23", `SdmUml.Layout.Port` field
+  each with its row's share ("15 of 23", `SdmapUml.Layout.Port` field
   `share`).
 
 - Nested ports: each part of a component that a delegation reaches has a
-  port of its own there (`SdmUml.Layout.Port` field `inner`, without a
+  port of its own there (`SdmapUml.Layout.Port` field `inner`, without a
   label), a ball or a socket like the component's, and the delegation
   runs straight from the component's port to it. Delegations to a
   border lie as far apart as their ports need, parts are as high and as
@@ -351,15 +354,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on the left), the "Events API" with the channels it publishes to a
   required one (a socket on the right).
 
-- A «component» lays out its parts in rows by layer (`SdmUml.Layout.Rows`,
-  `SdmUml.Node` field `row`): entry (Web, gRPC, Jobs), core (Services,
+- A «component» lays out its parts in rows by layer (`SdmapUml.Layout.Rows`,
+  `SdmapUml.Node` field `row`): entry (Web, gRPC, Jobs), core (Services,
   Components) and data (Persistence), with the other groups as supporting
   tiles below. Edges between parts run at right angles in the gaps
   between the rows, nested instead of crossed. Its ports delegate to the
   part that uses them most (paths of kind `:delegation`); further users
   get secondary ports and paths (`secondary`), and the main port notes
   them ("+2 more"). The interfaces lie as cards outside the frame beside
-  their ports (`SdmUml.Layout.Port` field `card`).
+  their ports (`SdmapUml.Layout.Port` field `card`).
 - The Events API is split by use: published channels stay in the
   provided **Events API**, listened channels move to the required
   **Listened events**, so the component offers events on the left and
@@ -390,7 +393,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used neither way in **unused**). The same channel in several
   namespaces, such as a Kafka topic on a broker per profile, is one
   entry, and edges to each of them end at the interface. Named
-  compartments are `SdmUml.Node` member `sections`; `owns` holds the
+  compartments are `SdmapUml.Node` member `sections`; `owns` holds the
   further elements a node stands for.
 
 - The **Environment** interface lists what the environment provides:
@@ -404,7 +407,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{profiles default, prod; required in prod}`.
 
 - Boxes whose lines are entries of a list (the Configuration keys and the
-  Environment, `SdmUml.Node` member `wide`) grow up to 80 columns wide
+  Environment, `SdmapUml.Node` member `wide`) grow up to 80 columns wide
   before their lines wrap, instead of 48.
 
 - Attributes show their stereotypes, as operations do.
@@ -417,13 +420,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bean grows as high as they need.
 
 - Sequence diagrams label messages to methods with parameter names and
-  result (`SdmUml.Signature.label/1`) instead of the parameter types alone.
+  result (`SdmapUml.Signature.label/1`) instead of the parameter types alone.
 
 - Sequence diagrams: a message to a listener whose `listens` link has
   `synchronous: true` (such as a Spring event listener) is a synchronous
   arrow, and so is the message to its channel.
 
-- `SdmUml.Layout` breaks text too wide for its box into lines instead of
+- `SdmapUml.Layout` breaks text too wide for its box into lines instead of
   shortening it with "…": the box grows in height. A line breaks at the
   last good place that keeps at least half of it (after `.`, `$`, `#`,
   `/`, `,` or a space, before `(`, at a camelCase hump, after `_` or
@@ -432,13 +435,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   last line keeps the `full` text. All behaviour boxes of a bean are as
   high as the longest name needs; each has the lines its name goes on in
   as `continued`. The names of the levels of a box stay on one line.
-- New `SdmUml.Layout.Text.wrap/3` breaks a text into such lines.
+- New `SdmapUml.Layout.Text.wrap/3` breaks a text into such lines.
 
 - A method inherited from a library type (attribute `inherited`) is no
   alternative of a dispatched call; without implementations in the map, a
   call of it is a plain message.
 
-- Sequence diagrams and `SdmUml.Sequence.implementations/2` follow
+- Sequence diagrams and `SdmapUml.Sequence.implementations/2` follow
   `implements` links like `overrides` links: a dispatched call may reach
   the methods that implement the called method, too. Class diagrams leave
   both out.
@@ -451,8 +454,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   may be on the class path at run time. An abstract method that nothing
   in the map implements gets an `alt` fragment that says so. A call of a
   method that nothing overrides stays a plain call.
-  `SdmUml.Sequence.dispatches/2` lists them, by call, and
-  `SdmUml.Sequence.implementations/2` by called method.
+  `SdmapUml.Sequence.dispatches/2` lists them, by call, and
+  `SdmapUml.Sequence.implementations/2` by called method.
 - `overrides` links are not drawn as edges: the generalizations and
   realizations of the classes already show them.
 - Follows the specification's contracts: the HTTP API holds the
@@ -466,7 +469,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Lines from a part's ports into it:** a part of a component with inner
-  ports has `feeds` (`SdmUml.Layout.Box`): from each inner port to each
+  ports has `feeds` (`SdmapUml.Layout.Box`): from each inner port to each
   contract beside its beans that the port's interface lists (a request
   and response message, a topic, an endpoint, a table), along a trunk per
   port beside the part's inner diagram, a track apart, and round beans
@@ -474,17 +477,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the trunks. A contract that a bean only reaches through calls gets no
   line; the part that uses it itself has one.
 
-- `SdmUml.Node` has `level`: the name of a node's own level among the
+- `SdmapUml.Node` has `level`: the name of a node's own level among the
   levels an output adds (default: its first layer).
 
-- **Contracts beside a bean:** `SdmUml.Node` has the bean's `behaviours`,
-  each a `SdmUml.Member` with the contracts it `uses` (`SdmUml.Use`: the
+- **Contracts beside a bean:** `SdmapUml.Node` has the bean's `behaviours`,
+  each a `SdmapUml.Member` with the contracts it `uses` (`SdmapUml.Use`: the
   element, its name, side, technology, shape, category, whether it starts
   the behaviour and whether it lies only deeper in its flow). The uses
   come from the method's own links and those of the methods it calls,
   also through implementations, without entries of other beans.
-  `SdmUml.Layout` puts two regions beside such a bean
-  (`SdmUml.Layout.Box` fields `frame` and `regions`): left, titled
+  `SdmapUml.Layout` puts two regions beside such a bean
+  (`SdmapUml.Layout.Box` fields `frame` and `regions`): left, titled
   "Triggers", what starts its behaviours (`exposes`, `listens`,
   `handles`); right, titled "Uses & effects", everything else they use or
   bring about, reads and needed values included; each contract once, as
@@ -492,22 +495,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behaviour (`ports`) for the line to it. An operation that a behaviour
   serves and that carries messages (such as a gRPC method) shows as its
   request message, with a line per field, and right below it its
-  response, which goes back to the caller (`SdmUml.Use` `shape:
+  response, which goes back to the caller (`SdmapUml.Use` `shape:
   "message"`, `back`, `operation`, `fields`); without messages in the
   map, the operation itself.
 
-- `SdmUml.Structure`: the **data structure** of a method (its parameters
+- `SdmapUml.Structure`: the **data structure** of a method (its parameters
   and result), a class or a gRPC data type as one flat class diagram:
   every class of the map it reaches, once, with fields, associations with
   role and multiplicity (containers such as `List`, `Optional` and `Map`
   unwrapped), enum constants, gRPC message fields and generalizations;
-  at most 60 classes. `SdmUml.Mermaid.structure/1` writes it as a Mermaid
+  at most 60 classes. `SdmapUml.Mermaid.structure/1` writes it as a Mermaid
   `classDiagram`.
-- `SdmUml.Signature.label/1`: a method as the code reads it, with
+- `SdmapUml.Signature.label/1`: a method as the code reads it, with
   parameter names and result, such as `findById(id: long): Optional<Owner>`.
-- `SdmUml.Sequence.methods/7`: the methods a sequence diagram sends
+- `SdmapUml.Sequence.methods/7`: the methods a sequence diagram sends
   messages to, in order.
-- `SdmUml.Structure.Layout.layout/1`: a data structure laid out as a
+- `SdmapUml.Structure.Layout.layout/1`: a data structure laid out as a
   class diagram for viewers that draw it themselves: the root on top, the
   classes in layers below it, each edge orthogonal from border to border
   (out of the side at the row of its field where it can, with at most
@@ -517,16 +520,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Class boxes show **generic types**: a field's `generic_type`, a method's
   `generic_parameters` and `generic_returns`, where the map has them, such
   as `-owners: List<Owner>` and `+findById(long): Optional<Owner>`.
-  `SdmUml.Build.simple_type/1` shortens every name inside type arguments.
+  `SdmapUml.Build.simple_type/1` shortens every name inside type arguments.
 
-- `SdmUml.Sequence.alternative/2`: the label of an alternative of a
+- `SdmapUml.Sequence.alternative/2`: the label of an alternative of a
   dispatched call; for the body of a lambda the class, `λ` and its first
   line, such as `Client λ:12`. Sequence diagrams use it.
 
-- `SdmUml.Prepare`: the calls that only prepare a message (those of the
+- `SdmapUml.Prepare`: the calls that only prepare a message (those of the
   builder of a data type with a Java class). Sequence diagrams show a
   run of them as one note "Prepare <message>" on the caller;
-  `SdmUml.Sequence.tree/7` and `SdmUml.Sequence.mermaid/7` take the
+  `SdmapUml.Sequence.tree/7` and `SdmapUml.Sequence.mermaid/7` take the
   builders as a new, optional argument.
 - `data_type` elements: a package per technology ("gRPC messages" for
   `grpc`) with a class per message or enum, its kind as stereotype and
@@ -545,21 +548,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "gRPC") with a box for each thing it builds: its kind as stereotype and
   its configuration as attributes. The setup of the artifact itself is no
   box.
-- `SdmUml.View.project_with_shadows/3`: the projection and, for each
+- `SdmapUml.View.project_with_shadows/3`: the projection and, for each
   element hidden by a representing element, the element that shows it.
 
-- `SdmUml.Sequence.entry_points/2` takes only the map's exposed contracts
-  (see `SdmSpec.Contract.exposed/2`): the public Java API only if the map
+- `SdmapUml.Sequence.entry_points/2` takes only the map's exposed contracts
+  (see `SdmapSpec.Contract.exposed/2`): the public Java API only if the map
   has no other contracts. The HTTP API interface leaves out `java`
   contracts; the classes show their public methods.
 - Sequence diagrams cross contracts: a request or a published message
   goes to the contract as a lifeline of its own and on to the methods that
   serve the operation or listen on the channel under the same contract id
-  (`SdmUml.Sequence.crossings/2`); messages on channels are asynchronous
+  (`SdmapUml.Sequence.crossings/2`); messages on channels are asynchronous
   (open arrows). Methods that `listens` on a channel are entry points.
 
 - `Box.level`: the name of a box's own level, for boxes with levels.
-- Levels of abstraction per box: `SdmUml.diagrams/3` takes the full map
+- Levels of abstraction per box: `SdmapUml.diagrams/3` takes the full map
   besides the view, and a component that represents code (a Spring bean)
   then shows the contracts its code realizes (endpoints, jobs, channels,
   remote endpoints), then its public operations, and carries the levels
@@ -568,13 +571,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   level and draws a lower level as small as it must be to fit under the
   box's header (`Box.levels`), which names the levels in a line of style
   `:levels`.
-- `SdmUml.View` (and `SdmUml.view/3`): the map as a view shows it, with
+- `SdmapUml.View` (and `SdmapUml.view/3`): the map as a view shows it, with
   the components of its selected abstractions in place of what they
   represent and their links moved to them; along a chain of representers
   (a gRPC service, its Spring bean, its class) the highest selected one
   wins. Components are framed by stereotype: Web, gRPC, Services,
   Persistence, Setup, Components.
-- `SdmUml.Sequence` and `SdmUml.sequences/3`: sequence diagrams of the
+- `SdmapUml.Sequence` and `SdmapUml.sequences/3`: sequence diagrams of the
   map's entry points (methods of `exposes` and `schedules` links) from its
   `calls` links, in their `order`, a given number of levels deep, with
   lambda bodies inlined, recursion marked and at most 500 messages, as
@@ -584,7 +587,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interface (a ball on the left border), the database and the configuration
   as required interfaces (sockets on the right border), each labelled with
   its name and count and carrying the layers of its content. Nodes mark
-  them with `port`; the layout places them as `SdmUml.Layout.Port`s on the
+  them with `port`; the layout places them as `SdmapUml.Layout.Port`s on the
   root component's box and keeps room for them; the Mermaid flowchart of a
   component links them as circles ("provides …", "requires …") to the
   nodes that hold their content.

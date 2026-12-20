@@ -25,7 +25,7 @@ form of the JVM: the class with dots, such as
 `com.example.Owners#find(Ljava/lang/String;)Ljava/util/List;`; a
 constructor is named `<init>`. The descriptor tells overloaded methods
 apart and does not depend on the source code. The reference
-implementation is `SdmSpec.Contract.java_address/3`.
+implementation is `SdmapSpec.Contract.java_address/3`.
 
 The code that offers the API `exposes` its contract: a link from the
 method to the operation.
@@ -51,4 +51,4 @@ contracts of technologies other than `java`, or, if it has none, its
 `java` contracts: the map is then a library, whose entry points are its
 API. Queries and outputs list the exposed contracts unless they are asked
 for `java` contracts; the reference implementation is
-`SdmSpec.Contract.exposed/2`.
+`SdmapSpec.Contract.exposed/2`.

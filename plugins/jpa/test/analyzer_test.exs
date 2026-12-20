@@ -1,17 +1,17 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJpa.AnalyzerTest do
+defmodule SdmapJpa.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmJpa.TestHelper
+  import SdmapJpa.TestHelper
 
-  alias SdmJpa.Analyzer
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
+  alias SdmapJpa.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
 
-  doctest SdmJpa
+  doctest SdmapJpa
 
   @golden Path.expand("golden/shop-app.jsonl", __DIR__)
 
@@ -115,13 +115,13 @@ defmodule SdmJpa.AnalyzerTest do
   end
 
   test "audit tables take the configured prefix and suffix and join entities of one table" do
-    class = fn key -> SdmSdk.Element.new("class", "app", key, name: key) end
+    class = fn key -> SdmapSdk.Element.new("class", "app", key, name: key) end
     book = class.("p.Book")
     gadget = class.("p.Gadget")
     product = %{name: "product", schema: nil, columns: [], primary_key: ["id"]}
 
     tables =
-      SdmJpa.Envers.tables(
+      SdmapJpa.Envers.tables(
         [{book, [product]}, {gadget, [product]}],
         MapSet.new([book.id, gadget.id]),
         {"log_", "_history"}
@@ -132,7 +132,7 @@ defmodule SdmJpa.AnalyzerTest do
              {"REVINFO", "revinfo", []}
            ]
 
-    assert SdmJpa.Envers.tables([{book, [product]}], MapSet.new(), {"", "_AUD"}) == []
+    assert SdmapJpa.Envers.tables([{book, [product]}], MapSet.new(), {"", "_AUD"}) == []
   end
 
   test "links callbacks, listeners, auditing and Envers to each concrete entity in JPA order" do
@@ -255,7 +255,7 @@ defmodule SdmJpa.AnalyzerTest do
     plain = Enum.reject(shop_elements(), &(&1.type == "class"))
     refute Analyzer.applies?(%{elements: plain})
 
-    hibernate = %SdmSdk.Element{
+    hibernate = %SdmapSdk.Element{
       id: "lib",
       type: "library",
       key: "pkg:maven/org.hibernate.orm/hibernate-core@6.4.0",
@@ -331,7 +331,7 @@ defmodule SdmJpa.AnalyzerTest do
            }
 
     assert customer.attributes["contract"] ==
-             SdmSpec.Contract.attribute("data", "sql", "org.sdm:shop-app", "customer")
+             SdmapSpec.Contract.attribute("data", "sql", "org.sdm:shop-app", "customer")
 
     assert c.diagnostics == []
   end

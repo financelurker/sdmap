@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSpec.IdTest do
+defmodule SdmapSpec.IdTest do
   use ExUnit.Case, async: true
 
-  alias SdmSpec.Id
+  alias SdmapSpec.Id
 
   doctest Id
 

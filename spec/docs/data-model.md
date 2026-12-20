@@ -927,7 +927,7 @@ depends on the technology. A technology that allows patterns defines how
 the spellings of frameworks map to this syntax, what its wildcards stand
 for, and when two of its addresses **overlap**: some concrete address
 matches both. The technologies [`file`](technologies/file.md) and
-[`http`](technologies/http.md) do; `SdmSpec.Pattern` implements their
+[`http`](technologies/http.md) do; `SdmapSpec.Pattern` implements their
 rules.
 
 Two contracts with different contract ids, of the same technology and the
@@ -935,7 +935,7 @@ same namespace (both `null`, or equal), and of the same concept or one
 `data` and one `trigger`, whose addresses overlap by the rules of their
 technology, are joined by a `matches` link, unless a constant path
 segment of one does not fit the type of the path variable of the other
-at its place (`http.variables`, `SdmSpec.Pattern.variables_fit?/2`), such
+at its place (`http.variables`, `SdmapSpec.Pattern.variables_fit?/2`), such
 as `GET /owners/new` and `GET /owners/{}` with an `integer` variable:
 
 - it leads from the contract with the smaller element id to the one with
@@ -954,7 +954,7 @@ with namespace `null` and one with a namespace, of the same concept or one
 `matches` link too, by the same rules, with `basis: namespace`. A
 requesting side that cannot tell which service it reaches may reach any
 service that offers the address. [`grpc`](technologies/grpc.md) says so
-(reference implementation: `SdmSpec.Contract.open_namespace?/1`).
+(reference implementation: `SdmapSpec.Contract.open_namespace?/1`).
 
 How likely two such contracts are to meet at run time is an estimate: an
 [inference](#inferences) of the kind `match`, not a fact of the link.
@@ -994,7 +994,7 @@ holds secrets. Analyzers therefore follow these rules:
 7. Only the snapshot is read: never environment variables, system
    properties or command-line arguments.
 
-`SdmSpec.ConfigValue` implements rules 2 and 4.
+`SdmapSpec.ConfigValue` implements rules 2 and 4.
 
 ### Requirements on the environment
 

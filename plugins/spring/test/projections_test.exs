@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.ProjectionsTest do
+defmodule SdmapSpring.ProjectionsTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.Element
-  alias SdmSpring.{Java, Projections}
+  alias SdmapSdk.Element
+  alias SdmapSpring.{Java, Projections}
 
   @query "org.springframework.data.jpa.repository.Query"
   @value "org.springframework.beans.factory.annotation.Value"

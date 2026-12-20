@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Repository tools (`sdm_tools`)
+# Repository tools (`sdmap_tools`)
 
 Checks that keep the repository's license and dependency boundaries intact.
 CI runs them on every pull request. This project is not published.
@@ -18,4 +18,4 @@ defaults to `..`.
 | `mix sdmap.check.licenses` | Every fetched dependency comes from Hex under an allowed license, every package in a `package-lock.json` (JavaScript test tools) comes from the npm registry under an allowed license, and every vendored file declares an allowed license. Run `mix deps.get` in each project first. |
 
 The folder-to-license mapping, the allowed dependency directions and the
-license allowlist live in `SdmTools.Layout`.
+license allowlist live in `SdmapTools.Layout`.

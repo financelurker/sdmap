@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtmlAnalyzer.Test.Thymeleaf do
+defmodule SdmapHtmlAnalyzer.Test.Thymeleaf do
   @moduledoc false
   # A stand-in for a dialect: recognizes a few `th:` attributes.
-  @behaviour SdmSdk.Dialect
+  @behaviour SdmapSdk.Dialect
 
-  alias SdmHtml.{Element, Tree}
-  alias SdmSdk.Dialect.{Address, Binding, Mark, Offer, Result, UiDiagnostic}
+  alias SdmapHtml.{Element, Tree}
+  alias SdmapSdk.Dialect.{Address, Binding, Mark, Offer, Result, UiDiagnostic}
 
   @impl true
   def type, do: "thymeleaf"
@@ -98,14 +98,14 @@ defmodule SdmHtmlAnalyzer.Test.Thymeleaf do
     template = Enum.find(context.elements, &(&1.type == "template" and &1.key =~ "findOwners"))
 
     if template && document.path =~ "findOwners",
-      do: [SdmSdk.Enrichment.new(template.id, attributes: %{"thymeleaf" => %{"ok" => true}})],
+      do: [SdmapSdk.Enrichment.new(template.id, attributes: %{"thymeleaf" => %{"ok" => true}})],
       else: []
   end
 end
 
-defmodule SdmHtmlAnalyzer.Test.Failing do
+defmodule SdmapHtmlAnalyzer.Test.Failing do
   @moduledoc false
-  @behaviour SdmSdk.Dialect
+  @behaviour SdmapSdk.Dialect
 
   @impl true
   def type, do: "zz_failing"
@@ -121,10 +121,10 @@ defmodule SdmHtmlAnalyzer.Test.Failing do
   def analyze(_document, _context), do: raise("broken")
 end
 
-defmodule SdmHtmlAnalyzer.Test.Claims do
+defmodule SdmapHtmlAnalyzer.Test.Claims do
   @moduledoc false
   # Claims `th:` as well, but does not apply.
-  @behaviour SdmSdk.Dialect
+  @behaviour SdmapSdk.Dialect
 
   @impl true
   def type, do: "zz_claims"
@@ -139,19 +139,19 @@ defmodule SdmHtmlAnalyzer.Test.Claims do
   @impl true
   def applies?(_context), do: false
   @impl true
-  def analyze(_document, _context), do: {:ok, %SdmSdk.Dialect.Result{}}
+  def analyze(_document, _context), do: {:ok, %SdmapSdk.Dialect.Result{}}
 end
 
-defmodule SdmHtmlAnalyzer.Test.Fragments do
+defmodule SdmapHtmlAnalyzer.Test.Fragments do
   @moduledoc false
   # A stand-in for a dialect with fragments: the layout is a fragment
   # document with a nested fragment, the edit form includes the layout
   # and a fragment that does not exist.
-  @behaviour SdmSdk.Dialect
+  @behaviour SdmapSdk.Dialect
 
-  alias SdmHtml.{Element, Tree}
-  alias SdmSdk.Diagnostic
-  alias SdmSdk.Dialect.{Fragment, Include, Result, UiDiagnostic}
+  alias SdmapHtml.{Element, Tree}
+  alias SdmapSdk.Diagnostic
+  alias SdmapSdk.Dialect.{Fragment, Include, Result, UiDiagnostic}
 
   @impl true
   def type, do: "zfragments"
@@ -224,16 +224,16 @@ defmodule SdmHtmlAnalyzer.Test.Fragments do
   end
 end
 
-defmodule SdmHtmlAnalyzer.Test.Information do
+defmodule SdmapHtmlAnalyzer.Test.Information do
   @moduledoc false
   # A stand-in for an integration dialect: the edit form carries the owner
   # and its field edits the telephone; the details heading shows a field of
   # a class that is not in the map; the link to a new pet gets the address
   # that the markup could not resolve.
-  @behaviour SdmSdk.Dialect
+  @behaviour SdmapSdk.Dialect
 
-  alias SdmHtml.{Element, Tree}
-  alias SdmSdk.Dialect.{Address, Carries, Presents, Result}
+  alias SdmapHtml.{Element, Tree}
+  alias SdmapSdk.Dialect.{Address, Carries, Presents, Result}
 
   @impl true
   def type, do: "information"
@@ -310,12 +310,12 @@ defmodule SdmHtmlAnalyzer.Test.Information do
   end
 end
 
-defmodule SdmHtmlAnalyzer.Test.Hints do
+defmodule SdmapHtmlAnalyzer.Test.Hints do
   @moduledoc false
   # Reads `x-get` as an htmx-like request with hints; `x-load` requests
   # only, without an offer.
-  @behaviour SdmSdk.Dialect
-  alias SdmSdk.Dialect.{Address, Offer, Result}
+  @behaviour SdmapSdk.Dialect
+  alias SdmapSdk.Dialect.{Address, Offer, Result}
 
   @impl true
   def type, do: "hints"
@@ -330,12 +330,12 @@ defmodule SdmHtmlAnalyzer.Test.Hints do
 
   @impl true
   def analyze(document, _context) do
-    nodes = SdmHtml.Tree.nodes(document.tree)
+    nodes = SdmapHtml.Tree.nodes(document.tree)
 
     addresses =
-      for %SdmHtml.Element{} = el <- nodes,
+      for %SdmapHtml.Element{} = el <- nodes,
           {name, offer?} <- [{"x-get", true}, {"x-load", false}],
-          path = SdmHtml.Tree.attribute(el, name),
+          path = SdmapHtml.Tree.attribute(el, name),
           do: %Address{
             node: el.id,
             technology: "http",
@@ -346,13 +346,13 @@ defmodule SdmHtmlAnalyzer.Test.Hints do
           }
 
     offers =
-      for %SdmHtml.Element{} = el <- nodes,
-          f = SdmHtml.Tree.attribute(el, "x-call"),
+      for %SdmapHtml.Element{} = el <- nodes,
+          f = SdmapHtml.Tree.attribute(el, "x-call"),
           do: %Offer{
             node: el.id,
             technology: "web",
             namespace: "petclinic",
-            address: SdmSdk.Ui.script_address(f),
+            address: SdmapSdk.Ui.script_address(f),
             hints: %{"event" => "change"}
           }
 
@@ -360,12 +360,12 @@ defmodule SdmHtmlAnalyzer.Test.Hints do
   end
 end
 
-defmodule SdmHtmlAnalyzer.Test.Labels do
+defmodule SdmapHtmlAnalyzer.Test.Labels do
   @moduledoc false
   # Gives `y-key` as a message key without text, and marks the text of
   # `y-dynamic` nodes as built at run time.
-  @behaviour SdmSdk.Dialect
-  alias SdmSdk.Dialect.{Mark, Result}
+  @behaviour SdmapSdk.Dialect
+  alias SdmapSdk.Dialect.{Mark, Result}
 
   @impl true
   def type, do: "labels"
@@ -383,9 +383,9 @@ defmodule SdmHtmlAnalyzer.Test.Labels do
   @impl true
   def analyze(document, _context) do
     marks =
-      for %SdmHtml.Element{} = el <- SdmHtml.Tree.nodes(document.tree),
+      for %SdmapHtml.Element{} = el <- SdmapHtml.Tree.nodes(document.tree),
           {key, dynamic} =
-            {SdmHtml.Tree.attribute(el, "y-key"), SdmHtml.Tree.attribute?(el, "y-dynamic")},
+            {SdmapHtml.Tree.attribute(el, "y-key"), SdmapHtml.Tree.attribute?(el, "y-dynamic")},
           key != nil or dynamic,
           do: %Mark{node: el.id, label_key: key, dynamic_text: if(dynamic, do: true)}
 
@@ -393,14 +393,14 @@ defmodule SdmHtmlAnalyzer.Test.Labels do
   end
 end
 
-defmodule SdmHtmlAnalyzer.Test.Copies do
+defmodule SdmapHtmlAnalyzer.Test.Copies do
   @moduledoc false
   # Copies the first link of `parts/x.frag` into each element with
   # `y-copy`, as a template engine's expansion would, reports a limit at
   # `y-limit` and gives the label of `y-label`.
-  @behaviour SdmSdk.Dialect
-  alias SdmHtml.{Element, Tree}
-  alias SdmSdk.Dialect.{Mark, Result, UiDiagnostic}
+  @behaviour SdmapSdk.Dialect
+  alias SdmapHtml.{Element, Tree}
+  alias SdmapSdk.Dialect.{Mark, Result, UiDiagnostic}
 
   @path "BOOT-INF/classes/parts/x.frag"
 
@@ -417,7 +417,7 @@ defmodule SdmHtmlAnalyzer.Test.Copies do
 
   @impl true
   def expand(document, _context) do
-    {:ok, part} = SdmHtml.parse(elem(document.read.(@path), 1))
+    {:ok, part} = SdmapHtml.parse(elem(document.read.(@path), 1))
     copy = part |> Tree.elements("a") |> hd() |> from_file()
 
     tree =
@@ -454,19 +454,19 @@ defmodule SdmHtmlAnalyzer.Test.Copies do
   defp from_file(node), do: node
 end
 
-defmodule SdmHtmlAnalyzer.AnalyzerTest do
+defmodule SdmapHtmlAnalyzer.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmHtmlAnalyzer.TestHelper
+  import SdmapHtmlAnalyzer.TestHelper
 
-  alias SdmHtmlAnalyzer.Analyzer
-  alias SdmHtmlAnalyzer.Test.{Claims, Failing, Fragments, Information, Thymeleaf}
-  alias SdmSdk.{Element, Link, Ui}
-  alias SdmSpec.{CanonicalJson, Contract}
+  alias SdmapHtmlAnalyzer.Analyzer
+  alias SdmapHtmlAnalyzer.Test.{Claims, Failing, Fragments, Information, Thymeleaf}
+  alias SdmapSdk.{Element, Link, Ui}
+  alias SdmapSpec.{CanonicalJson, Contract}
 
-  doctest SdmHtmlAnalyzer
-  doctest SdmHtmlAnalyzer.Glob
+  doctest SdmapHtmlAnalyzer
+  doctest SdmapHtmlAnalyzer.Glob
 
   @golden Path.expand("golden/petclinic.jsonl", __DIR__)
   @golden_dialects Path.expand("golden/petclinic-dialects.jsonl", __DIR__)
@@ -563,7 +563,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
     test "makes a map that the specification accepts" do
       for opts <- [[], [dialects: dialects()]] do
         input = input(opts)
-        assert SdmSpec.validate(:map, map_document(input, analyze(input))) == :ok
+        assert SdmapSpec.validate(:map, map_document(input, analyze(input))) == :ok
       end
     end
 
@@ -824,7 +824,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
       <select id="c" x-call="app.pick"></select>
       """
 
-      c = analyze(page_input(page, dialects: [{SdmHtmlAnalyzer.Test.Hints, %{}}]))
+      c = analyze(page_input(page, dialects: [{SdmapHtmlAnalyzer.Test.Hints, %{}}]))
       keys = by_key(c)
       ids = Map.new(c.elements ++ input().elements, &{&1.id, &1})
       a = keys["templates/p.html > button a"]
@@ -844,7 +844,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
                for(l <- c.links, l.type == "offers", l.from == sel.id, do: l)
 
       assert ids[offer.to].key == Contract.key("web", "petclinic", "script app.pick")
-      assert SdmSpec.validate(:map, map_document(page_input(page), c)) == :ok
+      assert SdmapSpec.validate(:map, map_document(page_input(page), c)) == :ok
     end
 
     test "a key without text stays a key; a dynamic text is no label" do
@@ -854,7 +854,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
       <a id="c" href="/c" y-dynamic>[[${i}]]</a>
       """
 
-      c = analyze(page_input(page, dialects: [{SdmHtmlAnalyzer.Test.Labels, %{}}]))
+      c = analyze(page_input(page, dialects: [{SdmapHtmlAnalyzer.Test.Labels, %{}}]))
 
       ui = fn key ->
         c |> by_key() |> Map.fetch!(key) |> get_in([Access.key(:attributes), "ui"])
@@ -912,7 +912,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
     test "what a dialect's expansion copies in is located in its file" do
       part = ~s(\n\n<a href="/x"><i></i><span y-label="Home">T</span><b y-limit>!</b></a>)
       files = [{"templates/p.html", ~s(<nav><p y-copy></p></nav>)}, {"parts/x.frag", part}]
-      c = analyze(input(files: files, dialects: [{SdmHtmlAnalyzer.Test.Copies, %{}}]))
+      c = analyze(input(files: files, dialects: [{SdmapHtmlAnalyzer.Test.Copies, %{}}]))
 
       assert [link] =
                for(e <- c.elements, e.attributes["ui"]["kind"] == "link", do: e.attributes["ui"])
@@ -938,7 +938,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
             do: d["detail"]
       end
 
-      c = analyze(page_input(page, dialects: [{SdmHtmlAnalyzer.Test.Labels, %{}}]))
+      c = analyze(page_input(page, dialects: [{SdmapHtmlAnalyzer.Test.Labels, %{}}]))
       assert malformed.(c) == []
       assert by_key(c)["templates/p.html > link b"]
 
@@ -1061,7 +1061,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
     test "dialects of other languages are not run" do
       defmodule Js do
         @moduledoc false
-        @behaviour SdmSdk.Dialect
+        @behaviour SdmapSdk.Dialect
         def type, do: "react"
         def sdk_version, do: "0.1.0"
         def language, do: "js"
@@ -1152,7 +1152,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
     end
 
     test "the map is valid and the same in any order", %{input: input, c: c, owner: owner} do
-      assert SdmSpec.validate(:map, map_document(input, c)) == :ok
+      assert SdmapSpec.validate(:map, map_document(input, c)) == :ok
 
       reversed =
         input(
@@ -1222,7 +1222,7 @@ defmodule SdmHtmlAnalyzer.AnalyzerTest do
     end
 
     test "the map is valid and the same in any order", %{input: input, c: c} do
-      assert SdmSpec.validate(:map, map_document(input, c)) == :ok
+      assert SdmapSpec.validate(:map, map_document(input, c)) == :ok
 
       reversed = input(dialects: [{Fragments, %{}}], jar: jar(Enum.reverse(files())))
       assert canonical(analyze(reversed)) == canonical(c)

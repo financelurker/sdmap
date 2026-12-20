@@ -3,18 +3,18 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# grpc-java plugin (`sdm_grpc_java`)
+# grpc-java plugin (`sdmap_grpc_java`)
 
 Adds the gRPC services and clients of Java code that uses
 [grpc-java](https://github.com/grpc/grpc-java) to the map, as contracts of
 the technology [`grpc`](../../spec/docs/technologies/grpc.md). It builds on
 the `jar` analyzer and reads class files through
-[`sdm_java_archive`](../../libs/java_archive/). Nothing in the JAR is
+[`sdmap_java_archive`](../../libs/java_archive/). Nothing in the JAR is
 executed or loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmGrpcJava.Analyzer` | analyzer `grpc_java` (requires `jar`) | Maps the generated `*Grpc` classes to gRPC methods; marks implementations and calls; links services and clients that plain grpc-java code sets up |
+| `SdmapGrpcJava.Analyzer` | analyzer `grpc_java` (requires `jar`) | Maps the generated `*Grpc` classes to gRPC methods; marks implementations and calls; links services and clients that plain grpc-java code sets up |
 
 gRPC is a technology, not a Java library: this plugin knows grpc-java only.
 Frameworks on top of it (Spring gRPC, grpc-spring, LogNet) and other
@@ -47,7 +47,7 @@ grpc-java 1.14 (without `@RpcMethod`) is not recognized.
 | `operation` (technology `grpc`, namespace `null`), `exposes` (heuristic) | Implementations in a class whose constructor is called before `addService` on a server builder in the same method, or in a super class of one |
 | `component` (`framework: "grpc"`, stereotype `grpc_service`, key `grpc <class>`), `represents` | Each class with exposing methods: a gRPC service that represents the class (see the spec's [gRPC abstractions](../../spec/docs/technologies/grpc.md#abstractions)) |
 | `component` (`framework: "grpc_java"`, layer `setup`, attribute `setup`), `represents` | The [setup](../../spec/docs/data-model.md#setup) of gRPC that plain grpc-java code builds: a `server` (methods that call `addService` on a server builder), a `channel` per constant target passed to a channel builder (with `target` and `namespace`), a `stub` per stub class built with a stub factory; each represents the methods that build it (a method that builds a channel and a stub by the channel). An `interceptor` for each own class passed to `ServerInterceptors.intercept`, `ClientInterceptors.intercept` or a builder's `intercept`, representing the class, with `intercepts` links (heuristic, `stage: transport`, `mechanism: pipeline`, `phase: around`, from the class's own `interceptCall` method, else from the interceptor) to the services or channels it applies to (`global` for a server builder's, `order` where the call fixes it). A `descriptors` thing, "gRPC generated code", for the outer classes (`…Proto`) that hold the descriptors of the artifact's `.proto` files and the generated service classes (`…Grpc`). The setup of the artifact and of gRPC are created if the map does not have them |
-| `data_type` (layer `grpc`), `represents`, `carries` | Each message and enum of the `.proto` files whose descriptors the generated code embeds (read with [`sdm_protobuf_wire`](../../libs/protobuf_wire/), never by loading the class): key `grpc <full name>`, attribute `grpc` with `kind`, `name`, `file` and `fields` (`name`, `number`, `type`, `label`, `key_type` for maps) or `values`, attribute `java` with the generated `class`. It represents the message class, its builder, its anonymous nested classes and its `…OrBuilder` interface, if the artifact holds them. Each operation this analyzer creates `carries` its request and response message |
+| `data_type` (layer `grpc`), `represents`, `carries` | Each message and enum of the `.proto` files whose descriptors the generated code embeds (read with [`sdmap_protobuf_wire`](../../libs/protobuf_wire/), never by loading the class): key `grpc <full name>`, attribute `grpc` with `kind`, `name`, `file` and `fields` (`name`, `number`, `type`, `label`, `key_type` for maps) or `values`, attribute `java` with the generated `class`. It represents the message class, its builder, its anonymous nested classes and its `…OrBuilder` interface, if the artifact holds them. Each operation this analyzer creates `carries` its request and response message |
 | `operation` (technology `grpc`), `requests` (heuristic) | Calls of stubs that the calling class builds with `newStub`/`newBlockingStub`/`newBlockingV2Stub`/`newFutureStub`, if that class also passes a constant target to a channel builder (`ManagedChannelBuilder`, `NettyChannelBuilder`, `OkHttpChannelBuilder`: `forTarget`, `forAddress`; `Grpc.newChannelBuilder…`) or calls a channel factory of the artifact (a method returning a `ManagedChannel` or `Channel` that does so); the namespace is the target's host, `lines` the source lines of the stub calls |
 
 ## One source for each statement

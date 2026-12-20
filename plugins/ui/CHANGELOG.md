@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_ui` are documented in this file.
+All notable changes to `sdmap_ui` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The analyzer reports its progress over the interactions of the map
   through `progress` in its input, for the progress bar of `sdmap run`;
   its result does not depend on it.
+
+### Changed
+
+- Renamed the Mix application `sdm_ui` to `sdmap_ui` and its modules from
+  `SdmUi` to `SdmapUi`.
 
 ### Fixed
 

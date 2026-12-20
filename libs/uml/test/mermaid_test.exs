@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.MermaidTest do
+defmodule SdmapUml.MermaidTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmUml.Mermaid
+  alias SdmapUml.Mermaid
 
-  doctest SdmUml.Mermaid
+  doctest SdmapUml.Mermaid
 
   @golden Path.expand("golden/sample-app.md", __DIR__)
 
@@ -36,7 +36,7 @@ defmodule SdmUml.MermaidTest do
 
   test "matches the golden file for the sample app" do
     {elements, links} = sample_app()
-    actual = elements |> SdmUml.diagrams(links) |> SdmUml.mermaid() |> markdown()
+    actual = elements |> SdmapUml.diagrams(links) |> SdmapUml.mermaid() |> markdown()
 
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 
@@ -46,7 +46,7 @@ defmodule SdmUml.MermaidTest do
 
   test "has a diagram for every node with children and for members shown only in flowcharts" do
     {elements, links} = sample_app()
-    diagrams = elements |> SdmUml.diagrams(links) |> SdmUml.mermaid()
+    diagrams = elements |> SdmapUml.diagrams(links) |> SdmapUml.mermaid()
     paths = Enum.map(diagrams, &{Enum.join(&1.path, " / "), &1.type})
 
     assert {"sample-app 0.1.0", :flowchart} in paths
@@ -58,9 +58,9 @@ defmodule SdmUml.MermaidTest do
   end
 
   test "names the section of each member of an interface with sections" do
-    orders = %SdmUml.Member{name: "orders", element: "o", stereotypes: ["kafka"]}
+    orders = %SdmapUml.Member{name: "orders", element: "o", stereotypes: ["kafka"]}
 
-    api = %SdmUml.Node{
+    api = %SdmapUml.Node{
       id: "api",
       kind: :interface,
       name: "Emitted events",
@@ -68,7 +68,7 @@ defmodule SdmUml.MermaidTest do
       sections: [{"publish", [orders]}, {"listen", [orders]}]
     }
 
-    text = Mermaid.diagram(%SdmUml.Node{id: "c", kind: :package, name: "c", children: [api]})
+    text = Mermaid.diagram(%SdmapUml.Node{id: "c", kind: :package, name: "c", children: [api]})
 
     assert text =~ "«kafka» orders #123;publish#125;"
     assert text =~ "«kafka» orders #123;listen#125;"
@@ -112,7 +112,7 @@ defmodule SdmUml.MermaidTest do
 
   property "writes only well-formed lines, whatever the names in the map" do
     check all({elements, links} <- hostile_map(), max_runs: 50) do
-      for d <- elements |> SdmUml.diagrams(links) |> SdmUml.mermaid() do
+      for d <- elements |> SdmapUml.diagrams(links) |> SdmapUml.mermaid() do
         patterns = if d.type == :class_diagram, do: @class_lines, else: @flow_lines
         assert String.ends_with?(d.text, "\n")
 
@@ -132,13 +132,13 @@ defmodule SdmUml.MermaidTest do
 
   property "does not depend on the order of elements and links" do
     check all({elements, links} <- hostile_map(), seed <- StreamData.integer(), max_runs: 25) do
-      expected = elements |> SdmUml.diagrams(links) |> SdmUml.mermaid()
+      expected = elements |> SdmapUml.diagrams(links) |> SdmapUml.mermaid()
       :rand.seed(:exsss, seed)
 
       assert elements
              |> Enum.shuffle()
-             |> SdmUml.diagrams(Enum.shuffle(links))
-             |> SdmUml.mermaid() == expected
+             |> SdmapUml.diagrams(Enum.shuffle(links))
+             |> SdmapUml.mermaid() == expected
     end
   end
 

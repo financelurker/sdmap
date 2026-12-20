@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_spring` are documented in this file.
+All notable changes to `sdmap_spring` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@RabbitListener` method that the factory runs (`containerFactory`,
   else `rabbitListenerContainerFactory`).
 
-- gRPC channel and stub beans (`SdmSpring.GrpcBeans`): a `@Bean` method
+- gRPC channel and stub beans (`SdmapSpring.GrpcBeans`): a `@Bean` method
   that returns a `ManagedChannel` or `Channel` is a channel of the setup
   (`spring channel <bean>`) with the target it passes to the channel
   builder (a constant, a `@Value` field or parameter, a
@@ -57,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   field the statement names (`QOrder.order` for `Order`), on
   `JPAQueryFactory`, `JPAQuery` and Hibernate's Querydsl classes.
 
-- Spring Data REST (`SdmSpring.DataRest`): with Spring Data REST bundled
+- Spring Data REST (`SdmapSpring.DataRest`): with Spring Data REST bundled
   or `@RepositoryRestResource` on a class, each exported repository
   serves HTTP operations under its path (`@RepositoryRestResource(path)`,
   else the entity's name in the plural) below
@@ -113,7 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the method that writes it.
   An interceptor whose class the code does not show, such as a lambda, is
   a warning (`interceptor_not_resolved`).
-- Generic DAOs and services resolve deeper (`SdmSpring.Daos`): a method
+- Generic DAOs and services resolve deeper (`SdmapSpring.Daos`): a method
   of the generic class that calls one of its own open methods (`update(e)`
   calls `save(e)`) reads and writes as that one does; a subclass that
   calls the generic method itself (`super.save(e)`) binds it to its own
@@ -126,7 +126,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tables of the entities that JPA cascades it to (`cascade` `PERSIST`,
   `MERGE`, `REMOVE`, `ALL`, `orphanRemoval`), transitively, with
   `lifecycle` of the events cascaded to them, so that their callbacks
-  run there (`SdmSpring.Cascades`). Loading does not cascade.
+  run there (`SdmapSpring.Cascades`). Loading does not cascade.
 
 - A `reads` link of a table that a JPQL query names itself and also
   reaches through joins (such as `select r from Tag t join t.products p
@@ -145,9 +145,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `merge`, `remove`, `find` …) carry `lifecycle`: the concrete entities
   and the events (`persist`, `update`, `remove`, `load`), so that readers
   run their JPA callbacks. Queries, batch deletes, JDBC and
-  `StatelessSession` carry none (`SdmSpring.Lifecycle`).
+  `StatelessSession` carry none (`SdmapSpring.Lifecycle`).
 - Model attributes and views of handler methods of view controllers
-  (`SdmSpring.Views`), as the members `model` and `views` of the `spring`
+  (`SdmapSpring.Views`), as the members `model` and `views` of the `spring`
   attribute: the attributes of the model with their types (from
   `@ModelAttribute` methods and parameters, parameters bound without the
   annotation, `addAttribute`/`put` on a `Model`, `ModelMap` or `Map`
@@ -158,10 +158,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rejectValue(…)`, an exception handler). Helpers of the same class are
   followed. The golden file of the sample app has the `views` of its
   controller method.
-- Spring AOP as cross-cutting behaviour (`SdmSpring.Aop`): `intercepts`
+- Spring AOP as cross-cutting behaviour (`SdmapSpring.Aop`): `intercepts`
   links from the advice methods of `@Aspect` beans to the methods, classes
   or packages their AspectJ pointcut selects, matched with the new
-  library `sdm_aspectj`; a package link carries
+  library `sdmap_aspectj`; a package link carries
   `scope: {represented_by: {framework: spring}}` and stands for the
   package's Spring components; package and class links name the methods
   the proxy reaches in `scope.methods`. AOP is on with `@EnableAspectJAutoProxy`,
@@ -171,7 +171,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `aspect_not_supported` (XML `<aop:config>`, advisor beans).
 
 - Spring Security's URL rules as cross-cutting behaviour
-  (`SdmSpring.SecurityRules`): `intercepts` links from the interceptor
+  (`SdmapSpring.SecurityRules`): `intercepts` links from the interceptor
   `aspect spring security` to each HTTP endpoint, with the rule that
   guards it (`access`, `roles`, `authorities`, `rule`, `method`, `chain`)
   as Spring picks it: the first filter chain by `@Order` and its first
@@ -182,7 +182,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `web.ignoring()` get no link, and Spring Boot's default chain guards
   every endpoint (`default: true`) when the application defines none.
   Warning `unresolved_pattern` for computed request matchers.
-- Spring Web as cross-cutting behaviour (`SdmSpring.WebAspects`):
+- Spring Web as cross-cutting behaviour (`SdmapSpring.WebAspects`):
   `intercepts` links with `mechanism: pipeline` from servlet filters
   (filter beans, `FilterRegistrationBean`, `@WebFilter`, `web.xml`),
   handler interceptors (`addInterceptors` with `addPathPatterns`,
@@ -194,7 +194,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   computes what it registers, and `aspect_not_enabled` for a `WebFilter`
   outside a reactive application.
 
-- Declarative transactions as cross-cutting behaviour (`SdmSpring.Aspects`):
+- Declarative transactions as cross-cutting behaviour (`SdmapSpring.Aspects`):
   `intercepts` links from the interceptor `aspect spring transaction` to
   the beans' classes or methods that Spring's `@Transactional`, Jakarta's
   or `javax`'s `Transactional` make transactional, also through composed
@@ -203,7 +203,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the annotation; the inherited methods of Spring Data JPA
   repositories are transactional without annotation (`implicit`). Warning
   `aspect_not_enabled` where transactions are not switched on.
-- More declarative cross-cutting behaviour in `SdmSpring.Aspects`, each
+- More declarative cross-cutting behaviour in `SdmapSpring.Aspects`, each
   with its own interceptor `aspect spring <concern>`: `@Async` (`async`),
   Spring's and JSR-107's caching annotations with `@CacheConfig`
   (`caching`), Spring Retry's `@Retryable` with `@Recover` and Spring 7's
@@ -219,13 +219,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed the Mix application `sdm_spring` to `sdmap_spring` and its modules from
+  `SdmSpring` to `SdmapSpring`.
+
 - `injects` links of a parameter or field that is a collection, map,
   `Optional` or provider of beans (`List<Strategy>`,
   `Map<String, Strategy>`, `ObjectProvider<Strategy>`) lead to the class
   of its element type instead of the container.
 
-- The XML reader moved to the shared library `sdm_xml` (`SdmXml`, before
-  `SdmSpring.Xml`), which `sdm_jpa` uses as well; it reads as before.
+- The XML reader moved to the shared library `sdmap_xml` (`SdmapXml`, before
+  `SdmapSpring.Xml`), which `sdmap_jpa` uses as well; it reads as before.
 - gRPC interceptors are linked from their own `interceptCall` method
   where the class declares it (else from the interceptor as before), with
   `mechanism: pipeline`, `phase: around` and `binding`, so chains follow
@@ -244,7 +247,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Spring, and `proxyTargetClass` on any switch of Spring's shared
   auto-proxy creator (transactions, caching, Spring Retry, method
   security) makes all of them use class proxies.
-- Generic DAOs and services (`SdmSpring.Daos`): a method that calls a
+- Generic DAOs and services (`SdmapSpring.Daos`): a method that calls a
   method of a generic class, such as `GenericDao<T>` or
   `EntityService<K, E>`, whose entity the class does not know (the
   EntityManager with a `Class<T>` field, `persist` of a `T`, or a Spring
@@ -257,7 +260,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fragment's code reads and writes.
 - Database access through JPA's `EntityManager`, Hibernate's `Session`
   and `StatelessSession`, and Spring's `HibernateTemplate`
-  (`SdmSpring.EntityManager`): query constants (JPQL, HQL, native SQL),
+  (`SdmapSpring.EntityManager`): query constants (JPQL, HQL, native SQL),
   named queries and named stored procedures (from the entities'
   `jpa.named_queries`), stored procedures by name, the entity of `find`,
   `getReference`, `get`, `load` and Criteria queries by its class constant,
@@ -275,9 +278,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spring Data in modules: repositories find their entity's tables through
   the `maps` links of entities in other artifacts, and a module bundled by
   an application reads and writes the application's tables and routines
-  (`SdmSql.homes/2`). A `JOINED` subclass's repository reads and writes
+  (`SdmapSql.homes/2`). A `JOINED` subclass's repository reads and writes
   each of its tables.
-- Projections (`SdmSpring.Projections`): an interface of the artifact
+- Projections (`SdmapSpring.Projections`): an interface of the artifact
   that a repository method returns instead of its entity
   (`List<OrderSummary>`, `Optional<…>`, `Page<…>`, `Flux<…>` …) gets a
   `derives` link to the entity, with each property of its getters and
@@ -294,7 +297,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OrderSummary.class)`). Inherited fields of entities count.
 - Derived query methods read the tables that the associations of their
   properties reach (`findByCustomerName`, `findByItems_Sku`, also in
-  `OrderBy`; `SdmSpring.DerivedQueries`); joins of sub-queries are
+  `OrderBy`; `SdmapSpring.DerivedQueries`); joins of sub-queries are
   followed; tables reached through joins carry the attribute `via`
   (root entity and path of fields). `@Query` with `#{#entityName}`, and
   named queries `Entity.method` (`@NamedQuery`, `@NamedNativeQuery`,
@@ -310,15 +313,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pass them; an unknown part is no table.
 - JPQL and HQL joins of associations (`join o.customer c`, `join fetch
   o.lines`) read the target entity's tables and the join or collection
-  table of the field (`SdmSpring.Joins`). Joins and projections find
+  table of the field (`SdmapSpring.Joins`). Joins and projections find
   entity classes and their fields in any artifact of the map, such as a
   module of entities that the artifact depends on.
 - A custom base class of Spring Data JPA repositories
   (`@EnableJpaRepositories(repositoryBaseClass = …)`, in the annotation's
   base packages, else its class's package): a call of one of its methods
   on a repository reads or writes the repository entity's tables by what
-  the method does in its code (`SdmSpring.RepositoryBase`, heuristic).
-- Files arriving as triggers (`SdmSpring.FileTriggers`): each folder that
+  the method does in its code (`SdmapSpring.RepositoryBase`, heuristic).
+- Files arriving as triggers (`SdmapSpring.FileTriggers`): each folder that
   a Spring Integration file inbound adapter polls (Java DSL
   `Files.inboundAdapter` with `patternFilter`, `FileReadingMessageSource`
   with `setDirectory` and `SimplePatternFileListFilter`, XML
@@ -328,7 +331,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `@Splitter`, `@Router` or `@Filter` methods of its channel, and in the
   Java DSL the lambdas and method references of the flow.
 
-- Spring's `Resource` (`SdmSpring.Resources`): methods that read a
+- Spring's `Resource` (`SdmapSpring.Resources`): methods that read a
   resource (`getInputStream`, `getContentAsString`,
   `getContentAsByteArray`, `readableChannel`), write one
   (`getOutputStream`, `writableChannel`) or read a pattern
@@ -340,8 +343,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `file` with `reads` or `writes` (`heuristic: true`, `lines`). A
   resource whose location is not known is left out without a warning.
 - HTTP clients: a field or getter of a `@ConfigurationProperties` class
-  in a URL stands for its key (`SdmSpring.CodeValues`, shared with
-  `SdmSpring.Resources`).
+  in a URL stands for its key (`SdmapSpring.CodeValues`, shared with
+  `SdmapSpring.Resources`).
 
 - HTTP clients: a URL that the code assembles keeps its constant parts
   (concatenation, `StringBuilder`, `String.format`, `UriComponentsBuilder`);
@@ -392,7 +395,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The setup of gRPC that Spring gRPC builds: its `server` with the port of
   `spring.grpc.server.port` and a `channel` for each channel name, with
   its configured target and namespace.
-- Spring gRPC (`SdmSpring.Grpc`): `@GrpcService` classes and other beans
+- Spring gRPC (`SdmapSpring.Grpc`): `@GrpcService` classes and other beans
   that implement a gRPC service `expose` its methods (`operation`,
   technology `grpc`) in the namespace of `spring.application.name`;
   calls of stubs that `@ImportGrpcClients` imports, or that a class
@@ -414,7 +417,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   method reaches it by its `calls` link, instead of reading or writing the
   table directly.
 
-- Spring Data and Spring JDBC (`SdmSpring.Data`): repository methods
+- Spring Data and Spring JDBC (`SdmapSpring.Data`): repository methods
   (derived queries, `@Query`, `@Modifying`), calls of inherited repository
   methods, and SQL constants of `JdbcTemplate` (heuristic) `read` and
   `write` tables; `@Procedure` and `SimpleJdbcCall` `request` stored
@@ -422,11 +425,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The analyzer runs after `flyway` and `jpa`: a table that they found is
   not created again from `schema.sql`, but gets the
   attribute `spring` with its `schema_files`. The SQL reader moved to the
-  library `sdm_sql` (`libs/sql`).
-- The readers of configuration files and values (`SdmSpring.Config`,
-  `SdmSpring.ConfigValues`, `SdmSpring.Yaml`) moved to the library
-  `sdm_spring_config` (`libs/spring_config`) as `SdmSpringConfig`,
-  `SdmSpringConfig.Values` and `SdmSpringConfig.Yaml`, so that other
+  library `sdmap_sql` (`libs/sql`).
+- The readers of configuration files and values (`SdmapSpring.Config`,
+  `SdmapSpring.ConfigValues`, `SdmapSpring.Yaml`) moved to the library
+  `sdmap_spring_config` (`libs/spring_config`) as `SdmapSpringConfig`,
+  `SdmapSpringConfig.Values` and `SdmapSpringConfig.Yaml`, so that other
   plugins can read Spring configuration.
 - Tables (`dataset`, technology `sql`) are in the namespace of the
   application, its Maven `group:artifact`, instead of `null`; their ids
@@ -470,7 +473,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source `lines` of those calls, from the method's control flow, so that
   `sdmap query chain` can tell under which conditions they happen.
 
-- Requirements on the environment (`SdmSpring.Environment`): keys read
+- Requirements on the environment (`SdmapSpring.Environment`): keys read
   without value or default (`@Value`, `@PropertySource`, validated
   `@ConfigurationProperties`, placeholders in configuration values and in
   unresolved contract addresses) are `required` per profile and give
@@ -480,7 +483,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to (`binds`), without reading any value or default. `spring.config.import`
   and `@PropertySource` files and direct `System.getenv` and
   `System.getProperty` reads are `requires` links too.
-  `SdmSpring.ConfigValues` keeps the shape of secret values (`secret/3`).
+  `SdmapSpring.ConfigValues` keeps the shape of secret values (`secret/3`).
 
 - Kafka senders: `@SendTo` on Kafka listeners, `KafkaTemplate.send`
   (topic from a constant, or a `String` field with its `@Value`) and
@@ -509,7 +512,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values of secret keys are never used and no value is recorded; the
   operation records where its namespace came from in `resolved_from`. A
   name that differs between profiles gives one operation per name.
-- `SdmSpring.Yaml.entries/1` reads the scalar values of a YAML file along
+- `SdmapSpring.Yaml.entries/1` reads the scalar values of a YAML file along
   with its keys.
 
 - Functional routes of Spring MVC and WebFlux, as a heuristic: in methods
@@ -547,7 +550,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `injects`, `schedules` and heuristic `renders` links; the layer `spring`
   and the attribute `spring` (stereotypes, method roles) on Java elements.
 - Configuration keys from `application.yml`, `application-<profile>.yml`
-  and their `.yaml` forms, read by the new key-only reader `SdmSpring.Yaml`;
+  and their `.yaml` forms, read by the new key-only reader `SdmapSpring.Yaml`;
   skipped lines are reported as `skipped_yaml_line`.
 - Request mappings are inherited from the artifact's own interfaces and
   super classes: the class-level `@RequestMapping` and the mappings of

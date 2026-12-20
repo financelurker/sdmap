@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.Structure.LayoutTest do
+defmodule SdmapUml.Structure.LayoutTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.Element
-  alias SdmUml.Structure
-  alias SdmUml.Structure.Layout
+  alias SdmapSdk.Element
+  alias SdmapUml.Structure
+  alias SdmapUml.Structure.Layout
 
   defp class(key, kind, fields, extra \\ %{}) do
     %Element{
@@ -92,7 +92,7 @@ defmodule SdmUml.Structure.LayoutTest do
         }
       end
 
-    Enum.map_join([head | boxes ++ edges], &(SdmSpec.CanonicalJson.encode!(&1) <> "\n"))
+    Enum.map_join([head | boxes ++ edges], &(SdmapSpec.CanonicalJson.encode!(&1) <> "\n"))
   end
 
   defp assert_golden(actual, golden) do

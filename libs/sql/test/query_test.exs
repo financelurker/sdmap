@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSql.QueryTest do
+defmodule SdmapSql.QueryTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSql.Query
+  alias SdmapSql.Query
 
-  doctest SdmSql.Query
+  doctest SdmapSql.Query
 
   test "reads a constructor expression with DISTINCT, fetch joins and more roots" do
     select =

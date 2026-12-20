@@ -3,11 +3,11 @@
 
 ExUnit.start()
 
-defmodule SdmHtmlAnalyzer.TestHelper do
+defmodule SdmapHtmlAnalyzer.TestHelper do
   @moduledoc false
 
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.Contract
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.Contract
 
   @fixtures Path.expand("fixtures/petclinic", __DIR__)
 
@@ -81,9 +81,9 @@ defmodule SdmHtmlAnalyzer.TestHelper do
     files = Keyword.get(opts, :files, files())
     bytes = Keyword.get_lazy(opts, :jar, fn -> jar(files) end)
     elements = Keyword.get_lazy(opts, :elements, fn -> elements(files) end)
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    source = %SdmSdk.Analyzer.SnapshotSource{
+    source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
       type: "jar",
       mode: :pinned,
@@ -98,7 +98,7 @@ defmodule SdmHtmlAnalyzer.TestHelper do
       ]
     }
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn "app", "artifact" -> {:ok, bytes} end,
       elements: elements,

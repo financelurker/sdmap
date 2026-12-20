@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmLognetGrpc.AnalyzerTest do
+defmodule SdmapLognetGrpc.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmLognetGrpc.TestHelper
+  import SdmapLognetGrpc.TestHelper
 
-  alias SdmLognetGrpc.Analyzer
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
+  alias SdmapLognetGrpc.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
 
   @golden Path.expand("golden/lognet-app.jsonl", __DIR__)
 
@@ -118,7 +118,7 @@ defmodule SdmLognetGrpc.AnalyzerTest do
           String.starts_with?(e.key, "org.sdm.lgrpc.GreeterService#chat"),
           do: e
 
-    other = %{operation | id: SdmSpec.Id.digest("elsewhere"), key: "grpc - x"}
+    other = %{operation | id: SdmapSpec.Id.digest("elsewhere"), key: "grpc - x"}
     earlier = Link.new("exposes", method.id, other.id, %{})
     c = analyze(%{input | elements: [other | input.elements], links: [earlier]})
 
@@ -187,7 +187,7 @@ defmodule SdmLognetGrpc.AnalyzerTest do
   test "a gRPC service component represents the bean of its class, if the map has one" do
     input = input()
     [class] = for e <- input.elements, e.key == "org.sdm.lgrpc.GreeterService", do: e
-    bean = SdmSdk.Element.new("component", class.source, class.key, parent: class.parent)
+    bean = SdmapSdk.Element.new("component", class.source, class.key, parent: class.parent)
     bean_link = Link.new("represents", bean.id, class.id)
 
     c = analyze(%{input | elements: [bean | input.elements], links: [bean_link | input.links]})

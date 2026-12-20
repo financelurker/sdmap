@@ -3,16 +3,16 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# htmx plugin (`sdm_htmx`)
+# htmx plugin (`sdmap_htmx`)
 
-A dialect of the [HTML analyzer](../html/) (`SdmSdk.Dialect`, language
+A dialect of the [HTML analyzer](../html/) (`SdmapSdk.Dialect`, language
 `html`): it reads the requests that [htmx](https://htmx.org/)
 attributes send. Attributes are written `hx-x` or `data-hx-x`. URLs are
 read as written, never evaluated.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmHtmx.Dialect` | dialect `htmx` (in `html`, prefixes `hx-`, `data-hx-`) | Requests of `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete` with trigger, target and swap |
+| `SdmapHtmx.Dialect` | dialect `htmx` (in `html`, prefixes `hx-`, `data-hx-`) | Requests of `hx-get`, `hx-post`, `hx-put`, `hx-patch`, `hx-delete` with trigger, target and swap |
 
 | Attribute | Result |
 |---|---|

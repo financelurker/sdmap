@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaIo.AnalyzerTest do
+defmodule SdmapJavaIo.AnalyzerTest do
   use ExUnit.Case, async: true
 
-  import SdmJavaIo.TestHelper
+  import SdmapJavaIo.TestHelper
 
-  alias SdmJavaIo.Analyzer
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
+  alias SdmapJavaIo.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
 
   @golden Path.expand("golden/file-app.jsonl", __DIR__)
 
@@ -69,7 +69,7 @@ defmodule SdmJavaIo.AnalyzerTest do
     assert backup.attributes["file"] == %{"path" => "/data/backup/", "patterns" => ["{}.csv"]}
 
     assert backup.attributes["contract"] ==
-             SdmSpec.Contract.attribute("data", "file", nil, "/data/backup/")
+             SdmapSpec.Contract.attribute("data", "file", nil, "/data/backup/")
   end
 
   test "a listed folder carries the glob it is listed with", %{c: c, uses: u} do
@@ -202,7 +202,7 @@ defmodule SdmJavaIo.AnalyzerTest do
     drops = Enum.find(c.elements, &(&1.type == "trigger" and &1.name == "/exchange/drops/"))
 
     assert drops.attributes["contract"] ==
-             SdmSpec.Contract.attribute("trigger", "file", nil, "/exchange/drops/")
+             SdmapSpec.Contract.attribute("trigger", "file", nil, "/exchange/drops/")
 
     # Listing a folder without a schedule starts nothing.
     refute Enum.any?(u, &match?({"OrderImport#scan", "handles", _}, &1))

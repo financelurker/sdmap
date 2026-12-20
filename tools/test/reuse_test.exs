@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmTools.ReuseTest do
+defmodule SdmapTools.ReuseTest do
   use ExUnit.Case, async: true
 
-  alias SdmTools.Reuse
+  alias SdmapTools.Reuse
 
   @toml """
   # Files without comment syntax.

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmAspectJ.MixProject do
+defmodule SdmapAspectJ.MixProject do
   use Mix.Project
 
   @version "0.0.0-dev"
@@ -9,7 +9,7 @@ defmodule SdmAspectJ.MixProject do
 
   def project do
     [
-      app: :sdm_aspectj,
+      app: :sdmap_aspectj,
       version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,

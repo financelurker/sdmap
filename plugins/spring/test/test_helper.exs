@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmSpring.TestHelper do
+defmodule SdmapSpring.TestHelper do
   @moduledoc false
 
   # The sample app of the JAR plugin's tests, and what the jar analyzer
@@ -291,7 +291,7 @@ defmodule SdmSpring.TestHelper do
     for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "from") do
-      SdmSdk.Link.new(json["type"], json["from"], json["to"], json["attributes"])
+      SdmapSdk.Link.new(json["type"], json["from"], json["to"], json["attributes"])
     end
   end
 
@@ -299,7 +299,7 @@ defmodule SdmSpring.TestHelper do
     for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "key") do
-      %SdmSdk.Element{
+      %SdmapSdk.Element{
         id: json["id"],
         type: json["type"],
         key: json["key"],
@@ -314,9 +314,9 @@ defmodule SdmSpring.TestHelper do
 
   @doc "An analyzer input with the sample app as jar source `app`."
   def input(bytes \\ fixture(), elements \\ jar_elements(), options \\ %{}) do
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    source = %SdmSdk.Analyzer.SnapshotSource{
+    source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
       type: "jar",
       mode: :pinned,
@@ -331,7 +331,7 @@ defmodule SdmSpring.TestHelper do
       ]
     }
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn "app", "artifact" -> {:ok, bytes} end,
       elements: elements,

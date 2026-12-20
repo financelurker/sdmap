@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.UiTest do
+defmodule SdmapUml.UiTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Link}
+  alias SdmapSdk.{Element, Link}
 
   defp ui(kind, order, extra \\ %{}),
     do: %{"ui" => Map.merge(%{"kind" => kind, "source_order" => order}, extra)}
@@ -191,7 +191,7 @@ defmodule SdmUml.UiTest do
     {elements, links}
   end
 
-  defp groups, do: apply(SdmUml.Ui, :groups, Tuple.to_list(map()))
+  defp groups, do: apply(SdmapUml.Ui, :groups, Tuple.to_list(map()))
 
   defp group(name), do: Enum.find(groups(), &(&1.name == name))
 
@@ -226,7 +226,7 @@ defmodule SdmUml.UiTest do
   end
 
   test "writes the flow as a Mermaid state diagram" do
-    assert SdmUml.Ui.mermaid(group("templates/owners")) == """
+    assert SdmapUml.Ui.mermaid(group("templates/owners")) == """
            stateDiagram-v2
              state "«screen»<br/>Edit owner<br/>+ nav<br/>#9888; 2" as s0
              state "«screen»<br/>Owners<br/>+ nav" as s1
@@ -307,7 +307,7 @@ defmodule SdmUml.UiTest do
           e
       end)
 
-    owners = Enum.find(SdmUml.Ui.groups(elements, links), &(&1.name == "templates/owners"))
+    owners = Enum.find(SdmapUml.Ui.groups(elements, links), &(&1.name == "templates/owners"))
     by_address = Map.new(owners.interactions, &{&1.address, &1})
 
     assert by_address["GET /help"].offered_at == ["Owners › link “Get help”"]
@@ -324,7 +324,7 @@ defmodule SdmUml.UiTest do
           e
       end)
 
-    keyed = Enum.find(SdmUml.Ui.groups(elements, links), &(&1.name == "templates/owners"))
+    keyed = Enum.find(SdmapUml.Ui.groups(elements, links), &(&1.name == "templates/owners"))
 
     assert [%{address: "GET /help", offered_at: ["Owners › link “help.link”"]} | _] =
              keyed.interactions
@@ -337,16 +337,16 @@ defmodule SdmUml.UiTest do
   end
 
   test "a map without screens has no groups" do
-    assert SdmUml.Ui.groups([Element.new("artifact", "app", "app")], []) == []
+    assert SdmapUml.Ui.groups([Element.new("artifact", "app", "app")], []) == []
   end
 
   property "the groups do not depend on the order of elements and links" do
     {elements, links} = map()
-    expected = SdmUml.Ui.groups(elements, links)
+    expected = SdmapUml.Ui.groups(elements, links)
 
     check all(seed <- integer(), max_runs: 25) do
       shuffle = fn list -> Enum.sort_by(list, &:erlang.phash2({&1, seed})) end
-      assert SdmUml.Ui.groups(shuffle.(elements), shuffle.(links)) == expected
+      assert SdmapUml.Ui.groups(shuffle.(elements), shuffle.(links)) == expected
     end
   end
 end

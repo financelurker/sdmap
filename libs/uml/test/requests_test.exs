@@ -1,20 +1,20 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.RequestsTest do
+defmodule SdmapUml.RequestsTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmSdk.Link
-  alias SdmUml.Requests
+  alias SdmapSdk.Link
+  alias SdmapUml.Requests
 
   @stub "shop.api.PricingGrpc$PricingBlockingStub"
   @quote "shop.v1.Pricing/GetQuote"
 
   defp operation(tech, namespace, address) do
-    id = SdmSpec.Contract.id("operation", tech, namespace, address)
+    id = SdmapSpec.Contract.id("operation", tech, namespace, address)
 
     element("operation", id,
       name: address,

@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.QueryStoreTest do
+defmodule SdmapCore.QueryStoreTest do
   use ExUnit.Case, async: true
 
-  import SdmCore.TestHelper
+  import SdmapCore.TestHelper
 
-  alias SdmCore.{Config, Plugins, Query, QueryStore}
-  alias SdmCore.Query.Index
+  alias SdmapCore.{Config, Plugins, Query, QueryStore}
+  alias SdmapCore.Query.Index
 
   @moduletag :tmp_dir
 
@@ -19,8 +19,8 @@ defmodule SdmCore.QueryStoreTest do
 
   defp built(dir, overrides \\ %{}) do
     path = write_config(dir, overrides)
-    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
-    {:ok, report} = SdmCore.build(path, plugins(), project: &project/3)
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
+    {:ok, report} = SdmapCore.build(path, plugins(), project: &project/3)
     {:ok, config} = Config.load(path)
     {path, config, report}
   end
@@ -33,14 +33,14 @@ defmodule SdmCore.QueryStoreTest do
     {path, config, report} = built(dir)
     refute Enum.any?(report.diagnostics, &(&1.code == :cache_not_written))
     assert [store] = store_dir(dir)
-    {:ok, _config, map} = SdmCore.build_map(path, plugins(), cache: :only)
+    {:ok, _config, map} = SdmapCore.build_map(path, plugins(), cache: :only)
 
     assert {:ok, opened} = open(config)
     assert opened.map == Map.take(map.map, ["spec_version", "name", "sources", "analyzers"])
     assert opened.diagnostics == map.diagnostics
 
     assert Enum.map(opened.views, & &1.view) ==
-             SdmCore.Build.views(config.views, map.elements, map.links)
+             SdmapCore.Build.views(config.views, map.elements, map.links)
 
     for term <- ["x", "z", "Q", ""] do
       assert Query.find(opened.index, term, [], 50) == Query.find(map.elements, term, [], 50)
@@ -82,7 +82,7 @@ defmodule SdmCore.QueryStoreTest do
     one = Path.join(dir, "one")
     [store] = store_dir(one)
     File.touch!(Path.join(store, "manifest.json"), {{2000, 1, 1}, {0, 0, 0}})
-    {:ok, _} = SdmCore.build(Path.join(one, "sdmap.json"), plugins(), project: &project/3)
+    {:ok, _} = SdmapCore.build(Path.join(one, "sdmap.json"), plugins(), project: &project/3)
     assert File.stat!(Path.join(store, "manifest.json")).mtime == {{2000, 1, 1}, {0, 0, 0}}
   end
 
@@ -91,7 +91,7 @@ defmodule SdmCore.QueryStoreTest do
     [old] = store_dir(dir)
 
     write_config(dir, %{"views" => [%{"name" => "only"}]})
-    {:ok, _} = SdmCore.build(path, plugins(), project: &project/3)
+    {:ok, _} = SdmapCore.build(path, plugins(), project: &project/3)
     assert [new] = store_dir(dir)
     assert new != old
     {:ok, config} = Config.load(path)
@@ -99,14 +99,14 @@ defmodule SdmCore.QueryStoreTest do
     assert [%{view: %{name: "only"}}] = opened.views
     QueryStore.close(opened)
 
-    {:ok, _} = SdmCore.clean(path)
+    {:ok, _} = SdmapCore.clean(path)
     assert store_dir(dir) == []
   end
 
   test "without a store, or for another snapshot, there is none to open", %{tmp_dir: dir} do
     path = write_config(dir)
-    {:ok, _} = SdmCore.acquire(path, plugins(), now: now())
-    {:ok, _} = SdmCore.build(path, plugins())
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
+    {:ok, _} = SdmapCore.build(path, plugins())
     {:ok, config} = Config.load(path)
     assert open(config) == :miss
   end

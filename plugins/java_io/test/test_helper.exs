@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmJavaIo.TestHelper do
+defmodule SdmapJavaIo.TestHelper do
   @moduledoc false
 
   # The file app of the JAR plugin's tests, and what the jar and spring
@@ -30,7 +30,7 @@ defmodule SdmJavaIo.TestHelper do
 
     elements =
       for json <- lines, Map.has_key?(json, "key") do
-        %SdmSdk.Element{
+        %SdmapSdk.Element{
           id: json["id"],
           type: json["type"],
           key: json["key"],
@@ -45,7 +45,7 @@ defmodule SdmJavaIo.TestHelper do
     links =
       for json <- lines,
           Map.has_key?(json, "from"),
-          do: SdmSdk.Link.new(json["type"], json["from"], json["to"], json["attributes"])
+          do: SdmapSdk.Link.new(json["type"], json["from"], json["to"], json["attributes"])
 
     {elements, links}
   end
@@ -54,9 +54,9 @@ defmodule SdmJavaIo.TestHelper do
   def input(options \\ %{}) do
     bytes = app()
     {elements, links} = jar_result()
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    source = %SdmSdk.Analyzer.SnapshotSource{
+    source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
       type: "jar",
       mode: :pinned,
@@ -71,7 +71,7 @@ defmodule SdmJavaIo.TestHelper do
       ]
     }
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn "app", "artifact" -> {:ok, bytes} end,
       elements: elements,

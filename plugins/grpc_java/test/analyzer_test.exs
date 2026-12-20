@@ -1,18 +1,18 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmGrpcJava.AnalyzerTest do
+defmodule SdmapGrpcJava.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmGrpcJava.TestHelper
+  import SdmapGrpcJava.TestHelper
 
-  alias SdmGrpcJava.Analyzer
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
+  alias SdmapGrpcJava.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
 
-  doctest SdmGrpcJava
-  doctest SdmGrpcJava.Descriptors
+  doctest SdmapGrpcJava
+  doctest SdmapGrpcJava.Descriptors
 
   @golden Path.expand("golden/grpc-app.jsonl", __DIR__)
   @spring_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
@@ -612,10 +612,10 @@ defmodule SdmGrpcJava.AnalyzerTest do
 
     test "a descriptor that cannot be read is a warning, not a crash" do
       assert {:ok, file} =
-               SdmProtobufWire.FileDescriptor.decode(<<10, 7, "a.proto", 18, 1, "p">>)
+               SdmapProtobufWire.FileDescriptor.decode(<<10, 7, "a.proto", 18, 1, "p">>)
 
       assert file.messages == []
-      assert {[], [{"X", _}]} = SdmGrpcJava.Descriptors.read([broken_proto_class()])
+      assert {[], [{"X", _}]} = SdmapGrpcJava.Descriptors.read([broken_proto_class()])
     end
   end
 

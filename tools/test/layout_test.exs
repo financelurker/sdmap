@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmTools.LayoutTest do
+defmodule SdmapTools.LayoutTest do
   use ExUnit.Case, async: true
 
-  alias SdmTools.Layout
+  alias SdmapTools.Layout
 
   test "vendored files are those inside a vendor folder" do
     assert Layout.vendored?("plugins/webmap/priv/vendor/leaflet/leaflet.js")

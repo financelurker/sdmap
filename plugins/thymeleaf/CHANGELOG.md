@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_thymeleaf` are documented in this file.
+All notable changes to `sdmap_thymeleaf` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `prefix`, `suffix` and `messages`.
 
 ### Changed
+
+- Renamed the Mix application `sdm_thymeleaf` to `sdmap_thymeleaf` and its modules from
+  `SdmThymeleaf` to `SdmapThymeleaf`.
 
 - A message key that the bundle does not have gets no `label`, instead of
   the key as its label, so that the integration with Spring can give the

@@ -18,7 +18,7 @@ side uses the host of the channel target it calls, after placeholders are
 resolved by the rules for
 [configuration values](../data-model.md#configuration-values). The host of
 a target is read as follows (reference implementation:
-`SdmSpec.Contract.grpc_namespace/1`):
+`SdmapSpec.Contract.grpc_namespace/1`):
 
 - A target is a [gRPC name](https://github.com/grpc/grpc/blob/master/doc/naming.md),
   `scheme:[//authority/]endpoint`, or `host:port` without a scheme.
@@ -42,7 +42,7 @@ method, and a server that does not name itself may serve any client.
 
 **Address:** the full method name as the `.proto` file defines it: the
 proto package, a dot, the service name, `/` and the method name, such as
-`helloworld.Greeter/SayHello` (`SdmSpec.Contract.grpc_address/2`). Case is
+`helloworld.Greeter/SayHello` (`SdmapSpec.Contract.grpc_address/2`). Case is
 kept. It is the name that gRPC sends on the wire, and the one that code
 generated for any language carries (in Java, `SERVICE_NAME` and the
 `@RpcMethod` annotation of the generated `*Grpc` class), so that a client

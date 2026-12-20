@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.BuildTest do
+defmodule SdmapUml.BuildTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmUml.TestHelper
+  import SdmapUml.TestHelper
 
-  alias SdmSdk.Link
-  alias SdmUml.{Build, Edge, Node}
+  alias SdmapSdk.Link
+  alias SdmapUml.{Build, Edge, Node}
 
-  doctest SdmUml.Build
+  doctest SdmapUml.Build
 
   defp find(nodes, name) when is_list(nodes),
     do: Enum.find(nodes, &(&1.name == name)) || flunk("no node #{name}")
@@ -883,13 +883,21 @@ defmodule SdmUml.BuildTest do
       assert names(node.behaviours) == ["find", "list"]
       [find_b, list_b] = node.behaviours
 
-      assert [%SdmUml.Use{element: t, side: :out, shape: "table", category: "data", deep: false}] =
+      assert [
+               %SdmapUml.Use{
+                 element: t,
+                 side: :out,
+                 shape: "table",
+                 category: "data",
+                 deep: false
+               }
+             ] =
                find_b.uses
 
       assert t == table.id
 
       assert [
-               %SdmUml.Use{
+               %SdmapUml.Use{
                  name: "GET /owners",
                  side: :in,
                  start: true,
@@ -898,9 +906,9 @@ defmodule SdmUml.BuildTest do
                },
                # The private check() of the same class is the bean's own
                # use, the Mailer that check() calls is another class.
-               %SdmUml.Use{name: "audit", side: :out, shape: "channel", deep: true},
-               %SdmUml.Use{name: "events", side: :out, shape: "channel", deep: false},
-               %SdmUml.Use{name: "owners", side: :out, start: false, deep: false}
+               %SdmapUml.Use{name: "audit", side: :out, shape: "channel", deep: true},
+               %SdmapUml.Use{name: "events", side: :out, shape: "channel", deep: false},
+               %SdmapUml.Use{name: "owners", side: :out, start: false, deep: false}
              ] = list_b.uses
 
       assert hd(list_b.uses).element == endpoint.id
@@ -936,7 +944,7 @@ defmodule SdmUml.BuildTest do
       node = bean_node(elements, links, {elements, links})
       list_b = Enum.find(node.behaviours, &(&1.name == "list"))
 
-      assert [%SdmUml.Use{shape: "channel", structure: structure}] =
+      assert [%SdmapUml.Use{shape: "channel", structure: structure}] =
                Enum.filter(list_b.uses, &(&1.element == event.id))
 
       assert structure == placed.key
@@ -988,12 +996,12 @@ defmodule SdmUml.BuildTest do
       [find_b, list_b] = node.behaviours
 
       # Without messages in the map, the operation itself.
-      assert [%SdmUml.Use{name: "Owners/Bare", shape: "call", side: :in, start: true}] =
+      assert [%SdmapUml.Use{name: "Owners/Bare", shape: "call", side: :in, start: true}] =
                find_b.uses
 
       assert [
                _endpoint,
-               %SdmUml.Use{
+               %SdmapUml.Use{
                  name: "GetReply",
                  shape: "message",
                  side: :in,
@@ -1001,7 +1009,7 @@ defmodule SdmUml.BuildTest do
                  back: true,
                  structure: "grpc p.GetReply"
                } = r,
-               %SdmUml.Use{
+               %SdmapUml.Use{
                  name: "GetRequest",
                  shape: "message",
                  side: :in,

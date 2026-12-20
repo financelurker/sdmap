@@ -41,7 +41,7 @@ namespace is not the application.
 or share), as a name, or `null` if it is not known. An analysis of the
 code alone does not know it: its contracts have the namespace `null`.
 
-**Address:** the canonical path pattern (`SdmSpec.Pattern.file_path/1`)
+**Address:** the canonical path pattern (`SdmapSpec.Pattern.file_path/1`)
 of the file, or, if the file name varies, of its folder:
 
 - `/` separates segments, also for `\` in the code; a `file:` prefix is
@@ -77,11 +77,11 @@ analyzer that knows it does writes `**`), `*` for any text within one
 segment, also none, `?` for exactly one character, and `**` for any
 number of segments.
 
-**Matching:** a contract stands for the paths of `SdmSpec.Pattern.file_paths/2`:
+**Matching:** a contract stands for the paths of `SdmapSpec.Pattern.file_paths/2`:
 its address, or for a folder, the folder followed by each of its
 patterns (or by `{}`). Two `data` or `trigger` contracts of `file`
 [match](../data-model.md#matching-contracts) when any of their paths
-overlap (`SdmSpec.Pattern.overlap/3`):
+overlap (`SdmapSpec.Pattern.overlap/3`):
 
 - by `pattern`, if both paths are absolute or both are relative, and
   some path matches both, such as `/data/{}/orders/{}.csv` and

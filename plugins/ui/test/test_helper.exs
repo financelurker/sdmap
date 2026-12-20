@@ -3,11 +3,11 @@
 
 ExUnit.start()
 
-defmodule SdmUi.TestHelper do
+defmodule SdmapUi.TestHelper do
   @moduledoc false
 
-  alias SdmSdk.{Element, Link, Ui}
-  alias SdmSpec.Contract
+  alias SdmapSdk.{Element, Link, Ui}
+  alias SdmapSpec.Contract
 
   # What the html analyzer finds in its pet clinic fixture (plan 0052,
   # step 4), from its golden file: the user interfaces this analyzer reads.
@@ -105,9 +105,9 @@ defmodule SdmUi.TestHelper do
   def input(elements, links) do
     sha = String.duplicate("0", 64)
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [
-        %SdmSdk.Analyzer.SnapshotSource{
+        %SdmapSdk.Analyzer.SnapshotSource{
           id: "app",
           type: "jar",
           mode: :pinned,
@@ -170,13 +170,13 @@ defmodule SdmUi.TestHelper do
 
     enrichments =
       for %{"enrich" => id} = e <- lines,
-          do: SdmSdk.Enrichment.new(id, layers: e["layers"], attributes: e["attributes"])
+          do: SdmapSdk.Enrichment.new(id, layers: e["layers"], attributes: e["attributes"])
 
     # An operation that html created is the one that spring found, too.
     ids = MapSet.new(found, & &1.id)
     before = Enum.reject(elements(), &MapSet.member?(ids, &1.id))
 
-    merge(before, links(), %SdmSdk.Analyzer.Contribution{
+    merge(before, links(), %SdmapSdk.Analyzer.Contribution{
       elements: found,
       links: links,
       enrichments: enrichments

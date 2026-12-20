@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpel.PropertyTest do
+defmodule SdmapSpel.PropertyTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSpel.{Node, Tree}
+  alias SdmapSpel.{Node, Tree}
 
   @pieces [
     "a",
@@ -148,7 +148,7 @@ defmodule SdmSpel.PropertyTest do
 
   property "any input parses or gives a diagnostic, without raising" do
     check all(text <- input(), max_runs: 500) do
-      case SdmSpel.parse(text) do
+      case SdmapSpel.parse(text) do
         {:ok, node} ->
           check_node(node, byte_size(text))
 
@@ -157,7 +157,7 @@ defmodule SdmSpel.PropertyTest do
           assert d.line >= 1 and d.column >= 1
       end
 
-      assert {:ok, template} = SdmSpel.parse_template(text)
+      assert {:ok, template} = SdmapSpel.parse_template(text)
       assert Enum.sum(Enum.map(template.parts, & &1.length)) == byte_size(text)
 
       for %{kind: :expression, node: node} <- template.parts,
@@ -167,19 +167,19 @@ defmodule SdmSpel.PropertyTest do
 
   property "the same input gives the same result" do
     check all(text <- input(), max_runs: 200) do
-      assert SdmSpel.parse(text) == SdmSpel.parse(text)
-      assert SdmSpel.parse_template(text) == SdmSpel.parse_template(text)
+      assert SdmapSpel.parse(text) == SdmapSpel.parse(text)
+      assert SdmapSpel.parse_template(text) == SdmapSpel.parse_template(text)
     end
   end
 
   property "valid expressions parse" do
     check all(text <- expression(), max_runs: 300) do
-      assert {:ok, node} = SdmSpel.parse(text, max_depth: 10_000)
+      assert {:ok, node} = SdmapSpel.parse(text, max_depth: 10_000)
       check_node(node, byte_size(text))
       assert is_list(Tree.references(node))
 
       assert {:ok, %{parts: [%{kind: :expression}], diagnostics: []}} =
-               SdmSpel.parse_template("\#{" <> text <> "}", max_depth: 10_000)
+               SdmapSpel.parse_template("\#{" <> text <> "}", max_depth: 10_000)
     end
   end
 end

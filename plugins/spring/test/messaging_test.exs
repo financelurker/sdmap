@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.MessagingTest do
+defmodule SdmapSpring.MessagingTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.Analyzer.{Input, SnapshotSource}
-  alias SdmSdk.Element
-  alias SdmSpring.Analyzer
+  alias SdmapSdk.Analyzer.{Input, SnapshotSource}
+  alias SdmapSdk.Element
+  alias SdmapSpring.Analyzer
 
   defp annotation(type, values \\ %{}), do: %{"type" => type, "values" => values}
 
@@ -49,7 +49,7 @@ defmodule SdmSpring.MessagingTest do
     }
 
     {:ok, c} = Analyzer.analyze(input)
-    {c, Map.new(elements ++ c.elements, &{&1.id, SdmSpring.TestHelper.label(&1)})}
+    {c, Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})}
   end
 
   defp links(c, n, type), do: for(l <- c.links, l.type == type, do: {n[l.from], n[l.to]})
@@ -172,7 +172,7 @@ defmodule SdmSpring.MessagingTest do
 
     remotes = for e <- c.elements, e.type == "operation", do: {e.key, e.name, e.attributes}
 
-    contract = &SdmSpec.Contract.attribute("call", "http", "inventory", &1)
+    contract = &SdmapSpec.Contract.attribute("call", "http", "inventory", &1)
 
     assert remotes == [
              {"http inventory GET /v1/stock/{}", "inventory GET /v1/stock/{id}",

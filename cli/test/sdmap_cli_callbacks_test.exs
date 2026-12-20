@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapCliCallbacksTest do
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureIO
+
+  # JPA callbacks: Order has callback methods of its own and of its mapped
+  # super class Stamped, a listener, Spring Data auditing and Envers. The
+  # queries show what runs at the events in the life of an Order, and that
+  # saving or removing one runs them while a bulk update does not; the
+  # sequence diagrams frame the save with them.
+  @fixture Path.expand("../../plugins/jar/test/fixtures/callbacks-app/callbacks-app.jar", __DIR__)
+  @golden Path.expand("golden/callbacks-app.queries.txt", __DIR__)
+
+  setup_all do
+    dir = Path.join(System.tmp_dir!(), "sdmap-callbacks-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    File.cp!(@fixture, Path.join(dir, "app.jar"))
+
+    config = %{
+      "config_version" => "0.1.0",
+      "name" => "Callbacks app",
+      "snapshot" => "sdmap/snapshot",
+      "sources" => [
+        %{
+          "id" => "app",
+          "type" => "jar",
+          "mode" => "refreshed",
+          "options" => %{"path" => "app.jar"}
+        }
+      ],
+      "analyzers" => [%{"type" => "jar"}, %{"type" => "jpa"}, %{"type" => "spring"}],
+      "outputs" => [%{"type" => "json", "path" => "sdmap/json"}]
+    }
+
+    path = Path.join(dir, "sdmap.json")
+    File.write!(path, JSON.encode!(config))
+    {0, _, _} = run(["acquire", "--config", path])
+    {0, _, _} = run(["build", "--config", path])
+    on_exit(fn -> File.rm_rf!(dir) end)
+    %{config: path}
+  end
+
+  defp run(args) do
+    parent = self()
+
+    stderr =
+      capture_io(:stderr, fn ->
+        stdout = capture_io(fn -> send(parent, {:code, SdmapCli.run(args)}) end)
+        send(parent, {:stdout, stdout})
+      end)
+
+    assert_received {:code, code}
+    assert_received {:stdout, stdout}
+    {code, stdout, stderr}
+  end
+
+  @commands [
+    ["query", "aspects", "class:org.sdm.cb.Order"],
+    ["query", "aspects", "org.sdm.cb.Stamped#touch()V"],
+    ["query", "chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    ["query", "chain", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;", "--view", "code"],
+    ["query", "chain", "org.sdm.cb.OrderService#closeAll()I"],
+    ["query", "impact", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    ["query", "impact", "org.sdm.cb.OrderService#cancel(J)V"],
+    ["diagram", "sequence", "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;"],
+    [
+      "diagram",
+      "sequence",
+      "org.sdm.cb.OrderService#place()Lorg/sdm/cb/Order;",
+      "--view",
+      "code"
+    ],
+    ["diagram", "sequence", "org.sdm.cb.OrderService#closeAll()I", "--view", "code"],
+    ["diagram", "sequence", "org.sdm.cb.OrderService#late()Ljava/util/List;", "--view", "code"],
+    ["diagram", "sequence", "org.sdm.cb.OrderService#total()J", "--view", "code"]
+  ]
+
+  test "aspects, chain, impact and sequence diagrams show the callbacks of an entity, twice alike",
+       %{config: config} do
+    actual =
+      Enum.map_join(@commands, "\n", fn args ->
+        assert {0, out, err} = run(args ++ ["--config", config])
+        assert {0, ^out, ^err} = run(args ++ ["--config", config])
+        stderr = if err == "", do: "", else: "[stderr] " <> err
+        "$ sdmap " <> Enum.join(args, " ") <> "\n" <> out <> stderr
+      end)
+
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+end

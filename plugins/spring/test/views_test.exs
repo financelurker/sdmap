@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.ViewsTest do
+defmodule SdmapSpring.ViewsTest do
   use ExUnit.Case, async: true
 
-  import SdmSpring.TestHelper
+  import SdmapSpring.TestHelper
 
-  alias SdmSpec.CanonicalJson
-  alias SdmSpring.Analyzer
+  alias SdmapSpec.CanonicalJson
+  alias SdmapSpring.Analyzer
 
-  doctest SdmSpring.Views
+  doctest SdmapSpring.Views
 
   @golden Path.expand("golden/mvc-app.jsonl", __DIR__)
   @owners "org.sdm.mvc.owner.OwnerController#"

@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmJpa.TestHelper do
+defmodule SdmapJpa.TestHelper do
   @moduledoc false
 
   # The shop app of the JAR plugin's tests, and what the jar analyzer finds
@@ -36,7 +36,7 @@ defmodule SdmJpa.TestHelper do
     for line <- String.split(File.read!(path), "\n", trim: true),
         json = JSON.decode!(line),
         Map.has_key?(json, "key") do
-      %SdmSdk.Element{
+      %SdmapSdk.Element{
         id: json["id"],
         type: json["type"],
         key: json["key"],
@@ -51,9 +51,9 @@ defmodule SdmJpa.TestHelper do
 
   @doc "An analyzer input with the JAR as jar source `app`."
   def input(bytes \\ shop(), elements \\ shop_elements(), options \\ %{}) do
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    source = %SdmSdk.Analyzer.SnapshotSource{
+    source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
       type: "jar",
       mode: :pinned,
@@ -68,7 +68,7 @@ defmodule SdmJpa.TestHelper do
       ]
     }
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn
         "app", "artifact" -> {:ok, bytes}

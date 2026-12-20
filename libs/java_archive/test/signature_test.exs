@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaArchive.SignatureTest do
+defmodule SdmapJavaArchive.SignatureTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmJavaArchive.Signature
+  alias SdmapJavaArchive.Signature
 
   doctest Signature
 

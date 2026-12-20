@@ -1,17 +1,17 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtml.TreeTest do
+defmodule SdmapHtml.TreeTest do
   use ExUnit.Case, async: true
 
-  doctest SdmHtml
-  doctest SdmHtml.Url
+  doctest SdmapHtml
+  doctest SdmapHtml.Url
 
-  alias SdmHtml.{Element, Text, Tree}
+  alias SdmapHtml.{Element, Text, Tree}
 
   setup do
     {:ok, doc} =
-      SdmHtml.parse(
+      SdmapHtml.parse(
         ~s(<!--c--><form action=/a><label>Name <b>x</b></label><input name=n required></form><p>t)
       )
 
@@ -52,7 +52,7 @@ defmodule SdmHtml.TreeTest do
   end
 
   test "renumber gives ids in document order after nodes are copied in", %{doc: doc} do
-    {:ok, other} = SdmHtml.parse("<a href=/x>y</a>")
+    {:ok, other} = SdmapHtml.parse("<a href=/x>y</a>")
     [a] = Tree.elements(other, "a")
     [form | rest] = doc.children |> Enum.drop(1)
     copied = %{form | children: [%{a | origin: "f.html"} | form.children]}

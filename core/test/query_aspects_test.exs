@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmCore.QueryAspectsTest do
+defmodule SdmapCore.QueryAspectsTest do
   use ExUnit.Case, async: true
 
-  alias SdmCore.Query
-  alias SdmCore.Query.Index
-  alias SdmSdk.{Aspect, Element, Link}
-  alias SdmSpec.Contract
+  alias SdmapCore.Query
+  alias SdmapCore.Query.Index
+  alias SdmapSdk.{Aspect, Element, Link}
+  alias SdmapSpec.Contract
 
   ## POST /orders reaches Controller.handle through a security filter;
   ## handle calls Service.place, which calls Service.check in its own

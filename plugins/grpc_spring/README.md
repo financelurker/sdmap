@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# grpc-spring plugin (`sdm_grpc_spring`)
+# grpc-spring plugin (`sdmap_grpc_spring`)
 
 Adds the gRPC services and clients that
 [grpc-spring](https://github.com/grpc-ecosystem/grpc-spring) (`net.devh`,
@@ -11,12 +11,12 @@ the `grpc-spring-boot-starter`) sets up to the map, as contracts of the
 technology [`grpc`](../../spec/docs/technologies/grpc.md). It builds on the
 `jar` analyzer and on the enrichments of the
 [`grpc_java`](../grpc_java/) analyzer, and reads the application's Spring
-configuration files through [`sdm_spring_config`](../../libs/spring_config/).
+configuration files through [`sdmap_spring_config`](../../libs/spring_config/).
 Nothing in the JAR is executed or loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmGrpcSpring.Analyzer` | analyzer `grpc_spring` (requires `jar`, `grpc_java`) | Links the services that grpc-spring registers and the stubs it injects |
+| `SdmapGrpcSpring.Analyzer` | analyzer `grpc_spring` (requires `jar`, `grpc_java`) | Links the services that grpc-spring registers and the stubs it injects |
 
 ## What it finds
 

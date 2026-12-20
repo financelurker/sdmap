@@ -1,0 +1,879 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapCore.Query do
+  @moduledoc """
+  Small, precise questions to a built map, for people and coding agents
+  that should not read the whole map.
+
+  Every function works on an `SdmapCore.Query.Index` of a map, or on its
+  elements and links, which it goes through without an index
+  (`SdmapCore.Query.Scan`); both give the same results. It knows no plugin. Results
+  are sorted by stable keys, so the same map and arguments always give the
+  same result, whatever order the elements and links come in. Lists are cut
+  to a limit; the result says how many there were in total.
+
+  An element is named by a **reference**: its id, a unique prefix of its id
+  of at least 8 digits, `TYPE:KEY` (such as `class:com.example.Foo`), its
+  key, or its name, tried in that order. A reference that matches several
+  elements is ambiguous (a Spring bean and its class share their key, for
+  example); the candidates are returned.
+  """
+
+  alias SdmapCore.Query.{Abstract, Aspects, Impact, Index, Information, Scan}
+  alias SdmapReach, as: Reach
+  alias SdmapSdk.{Element, Link}
+
+  # Contracts through which behaviour is reached or reaches out: operations,
+  # channels and triggers. Datasets are state, not entries.
+  @entry_types ~w(operation channel trigger)
+  @max_candidates 20
+
+  @typedoc "The map to ask: an index, or its elements (and links)."
+  @type map_data :: Index.t() | [Element.t()]
+
+  @typedoc "A list cut to a limit, with the number of items before the cut."
+  @type page(item) :: %{items: [item], total: non_neg_integer()}
+
+  @typedoc "Why a reference names no single element."
+  @type ref_error :: {:not_found, String.t()} | {:ambiguous, String.t(), [Element.t()]}
+
+  @typedoc """
+  Why `impact/4` or `path/5` cannot start from an element: it is none of
+  the types they take (see `impact/4`).
+  """
+  @type flow_error :: ref_error() | {:no_start, Element.t()}
+
+  @typedoc "One step of `links/4`: how deep, which way, which link, from which element, to which one."
+  @type hop :: %{
+          depth: pos_integer(),
+          direction: :in | :out,
+          link: Link.t(),
+          via: Element.t(),
+          element: Element.t()
+        }
+
+  @typedoc "An element with its parents and its number of links by direction and type."
+  @type detail :: %{
+          element: Element.t(),
+          ancestors: [Element.t()],
+          links_out: %{String.t() => pos_integer()},
+          links_in: %{String.t() => pos_integer()}
+        }
+
+  @doc "The element types that `entries/5` lists."
+  @spec entry_types() :: [String.t()]
+  def entry_types, do: @entry_types
+
+  @doc """
+  Elements whose key or name contains `term`, ignoring case. Exact matches
+  come first, then those that start with the term, then the rest; within
+  each, by key and id. Option `types` keeps only elements of these types.
+  """
+  @spec find(map_data(), String.t(), [String.t()], pos_integer()) :: page(Element.t())
+  def find(elements, term, types, limit) when is_list(elements),
+    do: Scan.find(elements, term, types, limit)
+
+  def find(%Index{} = index, term, types, limit) do
+    needle = String.downcase(term)
+
+    # Candidates come sorted by key and id, so each rank keeps that order
+    # and only the first `limit` of each are kept.
+    {counts, firsts} =
+      index
+      |> Index.candidates(needle, types)
+      |> Enum.reduce({{0, 0, 0}, {[], [], []}}, fn {id, _key, lk, ln}, {counts, firsts} ->
+        # Every candidate contains the needle.
+        rank =
+          cond do
+            lk == needle or ln == needle -> 0
+            :binary.part(lk, 0, min(byte_size(needle), byte_size(lk))) == needle -> 1
+            :binary.part(ln, 0, min(byte_size(needle), byte_size(ln))) == needle -> 1
+            true -> 2
+          end
+
+        n = elem(counts, rank)
+        counts = put_elem(counts, rank, n + 1)
+
+        if n < limit,
+          do: {counts, put_elem(firsts, rank, [id | elem(firsts, rank)])},
+          else: {counts, firsts}
+      end)
+
+    ids =
+      firsts |> Tuple.to_list() |> Enum.flat_map(&Enum.reverse/1) |> Enum.take(limit)
+
+    %{items: Index.elements(index, ids), total: counts |> Tuple.to_list() |> Enum.sum()}
+  end
+
+  @typedoc """
+  The references that `complete/3` found: the first `limit` of them, how
+  many there are, and the longest prefix that all of them share.
+  """
+  @type completion :: %{items: [String.t()], total: non_neg_integer(), common: String.t()}
+
+  @doc """
+  The references that start with `word`, ignoring case, for completing a
+  reference on the command line: the names and keys of the elements, each
+  once, sorted by their bytes and cut to `limit`. `common` is the longest
+  prefix that all of them share, even those cut off, so that a shell can
+  complete that far. An empty word, and references with control
+  characters, which a shell cannot complete, give none.
+  """
+  @spec complete(map_data(), String.t(), pos_integer()) :: completion()
+  def complete(elements, word, limit) when is_list(elements),
+    do: Scan.complete(elements, word, limit)
+
+  def complete(%Index{}, "", _limit), do: Scan.completion([], 0)
+
+  def complete(%Index{} = index, word, limit) do
+    needle = String.downcase(word)
+    candidates = Index.candidates(index, needle, [])
+
+    keys = for {_id, key, lk, _ln} <- candidates, String.starts_with?(lk, needle), do: key
+
+    # Names are not in the candidates; only the elements whose name
+    # matches are read.
+    names =
+      index
+      |> Index.elements(for {id, _, _, ln} <- candidates, String.starts_with?(ln, needle), do: id)
+      |> Enum.map(& &1.name)
+
+    Scan.completion(keys ++ names, limit)
+  end
+
+  @doc "Resolves a reference to one element."
+  @spec resolve(map_data(), String.t()) :: {:ok, Element.t()} | {:error, ref_error()}
+  def resolve(elements, ref) when is_list(elements),
+    do: Scan.resolve(elements, ref)
+
+  def resolve(%Index{} = index, ref) do
+    lookups = [
+      fn -> index |> Index.element(ref) |> List.wrap() end,
+      fn -> if byte_size(ref) >= 8, do: Index.with_id_prefix(index, ref), else: [] end,
+      fn -> Index.refs(index, :type_key, ref) end,
+      fn -> Index.refs(index, :key, ref) end,
+      fn -> Index.refs(index, :name, ref) end
+    ]
+
+    Enum.find_value(lookups, {:error, {:not_found, ref}}, fn lookup ->
+      case lookup.() |> sort() do
+        [] -> nil
+        [one] -> {:ok, one}
+        many -> {:error, {:ambiguous, ref, Enum.take(many, @max_candidates)}}
+      end
+    end)
+  end
+
+  @doc """
+  One element with its chain of parents (the outermost first) and the
+  number of its outgoing and incoming links by type.
+  """
+  @spec show(map_data(), [Link.t()], String.t()) :: {:ok, detail()} | {:error, ref_error()}
+  def show(elements, links, ref) when is_list(elements),
+    do: Scan.show(elements, links, ref)
+
+  def show(%Index{} = index, _links, ref) do
+    with {:ok, element} <- resolve(index, ref) do
+      {:ok,
+       %{
+         element: element,
+         ancestors: ancestors(element, index, []),
+         links_out: index |> Index.links(:out, element.id) |> Enum.frequencies_by(& &1.type),
+         links_in: index |> Index.links(:in, element.id) |> Enum.frequencies_by(& &1.type)
+       }}
+    end
+  end
+
+  defp ancestors(%{parent: nil}, _index, acc), do: acc
+
+  defp ancestors(%{parent: parent}, index, acc) do
+    case Index.element(index, parent) do
+      nil -> acc
+      p -> ancestors(p, index, [p | acc])
+    end
+  end
+
+  @doc """
+  The elements reached from one element over its links, breadth first, up
+  to `depth` steps: `direction` `:out` follows links from it, `:in` to it,
+  `:both` either way. `types` keeps only links of these types (all if
+  empty). Each element is reached once, at its smallest depth; per depth,
+  hops are sorted by direction, link type, key and id.
+  """
+  @spec links(map_data(), [Link.t()], String.t(), keyword()) ::
+          {:ok, Element.t(), page(hop())} | {:error, ref_error()}
+  def links(elements, links, ref, opts) when is_list(elements),
+    do: Scan.links(elements, links, ref, opts)
+
+  def links(%Index{} = index, _links, ref, opts) do
+    with {:ok, start} <- resolve(index, ref) do
+      directions = directions(Keyword.get(opts, :direction, :out))
+      step = &links_of(index, &1, &2, opts[:types])
+
+      hops =
+        walk(
+          [start],
+          1,
+          Keyword.get(opts, :depth, 1),
+          directions,
+          step,
+          index,
+          %{start.id => true},
+          []
+        )
+
+      {:ok, start, page(hops, Keyword.get(opts, :limit, 50))}
+    end
+  end
+
+  defp links_of(index, direction, id, types),
+    do: for(l <- Index.links(index, direction, id), types in [nil, []] or l.type in types, do: l)
+
+  defp directions(:both), do: [:in, :out]
+  defp directions(direction), do: [direction]
+
+  defp walk([], _depth, _max, _dirs, _step, _index, _seen, acc), do: acc
+
+  defp walk(_frontier, depth, max, _dirs, _step, _index, _seen, acc) when depth > max,
+    do: acc
+
+  defp walk(frontier, depth, max, dirs, step, index, seen, acc) do
+    candidates =
+      for via <- frontier,
+          dir <- dirs,
+          link <- step.(dir, via.id),
+          other = Index.element(index, if(dir == :out, do: link.to, else: link.from)),
+          other != nil,
+          do: %{depth: depth, direction: dir, link: link, via: via, element: other}
+
+    {hops, seen} =
+      candidates
+      |> Enum.sort_by(&{&1.direction, &1.link.type, &1.element.key, &1.element.id, &1.via.id})
+      |> Enum.reduce({[], seen}, fn hop, {hops, seen} ->
+        if Map.has_key?(seen, hop.element.id),
+          do: {hops, seen},
+          else: {[hop | hops], Map.put(seen, hop.element.id, true)}
+      end)
+
+    hops = Enum.reverse(hops)
+    walk(Enum.map(hops, & &1.element), depth + 1, max, dirs, step, index, seen, acc ++ hops)
+  end
+
+  @typedoc """
+  One step of `chain/4`: how deep, the link followed (a `calls` link or a
+  realization link), the element it came from and the element reached;
+  `seen` if the element was already expanded earlier in the chain (it is
+  then not expanded again), `ends` for a contract that ends the chain
+  (stored `data` and `configuration`), `dispatch` for a method that a
+  `calls` link with `dispatch: true` may reach instead of the method it
+  leads to (`link` is then that `calls` link).
+  """
+  @type step :: %{
+          depth: pos_integer(),
+          link: Link.t(),
+          via: Element.t(),
+          element: Element.t(),
+          seen: boolean(),
+          ends: boolean(),
+          dispatch: boolean()
+        }
+
+  @doc """
+  The chain of interactions from one element, as the specification's
+  "Following a chain" describes it, depth first: from code, its `calls`
+  (in their `order`, then by key), each followed, if the call is marked
+  `dispatch: true`, by the methods that override or implement the called
+  one, directly or further down (following `overrides` and `implements`
+  links backwards, by key), and
+  then the contracts it realizes with role `out` (by link type and key); from a contract, the code that
+  realizes a contract with the same contract id, or one that a `matches`
+  link joins with it, with role `in`, in this map (by link type and key),
+  and from an interaction then the classes and data types it `carries`
+  (by key).
+  A `configuration` contract ends the chain; so does a `data` contract,
+  unless a `trigger` stands for data arriving there, and then the chain
+  goes on to the code that handles it (`SdmapReach`). Each element is expanded once; a later step to it is marked
+  `seen`. Steps deeper than `depth` (default 8) are left out.
+
+  With the option `abstract`, a function that gives the element showing an
+  element in a view with abstractions (or `nil`), the chain goes from
+  contract to contract instead, with conditions, as
+  `SdmapCore.Query.Abstract` describes; it reads the whole map, since only
+  the methods hold the control flow. There the option `label`, a function
+  of a method, gives the text that names it in a step's `after` and
+  `calls` (default: its name).
+  """
+  @spec chain(map_data(), [Link.t()], String.t(), keyword()) ::
+          {:ok, Element.t(), page(step())} | {:error, ref_error()}
+  def chain(elements, links, ref, opts) when is_list(elements),
+    do: Scan.chain(elements, links, ref, opts)
+
+  def chain(%Index{} = index, _links, ref, opts) do
+    with {:ok, start} <- resolve(index, ref) do
+      max = Keyword.get(opts, :depth, 8)
+
+      steps =
+        case Keyword.get(opts, :abstract) do
+          nil ->
+            index |> then(&expand(start, 1, max, &1, MapSet.new([start.id]))) |> elem(0)
+
+          owner ->
+            access = %{
+              next: &steps(&1, index),
+              element: &Index.element(index, &1),
+              owner: owner,
+              label: Keyword.get(opts, :label, & &1.name),
+              reads: &reads(&1, index),
+              ends?: &Reach.ends?(&1, reach(index))
+            }
+
+            Abstract.chain(start, access, max)
+        end
+
+      {:ok, start, page(steps, Keyword.get(opts, :limit, 50))}
+    end
+  end
+
+  # The reads links of a method with the contracts they lead to, by key.
+  defp reads(method, index) do
+    for l <- Index.links(index, :out, method.id),
+        l.type == "reads",
+        table = Index.element(index, l.to),
+        table != nil do
+      {l, table}
+    end
+    |> Enum.sort_by(fn {_, t} -> {t.key, t.id} end)
+  end
+
+  # The steps below an element, and the elements expanded so far.
+  defp expand(_element, depth, max, _index, expanded) when depth > max, do: {[], expanded}
+
+  defp expand(element, depth, max, index, expanded) do
+    element
+    |> steps(index)
+    |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
+      ends =
+        SdmapSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(index))
+
+      seen = MapSet.member?(expanded, target.id)
+
+      step = %{
+        depth: depth,
+        link: link,
+        via: element,
+        element: target,
+        seen: seen,
+        ends: ends,
+        dispatch: dispatch
+      }
+
+      if seen or ends do
+        {[step | acc], expanded}
+      else
+        {below, expanded} = expand(target, depth + 1, max, index, MapSet.put(expanded, target.id))
+        {Enum.reverse(below, [step | acc]), expanded}
+      end
+    end)
+    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
+  end
+
+  # What a step leads to from an element, each with whether it is reached
+  # by dispatch: for code, its calls (each followed by the methods it may be
+  # dispatched to) and the contracts it uses; for a contract, the code that
+  # offers a contract of the same id, and for an interaction then the
+  # information it carries.
+  # The steps from an element with the code that intercepts them (rule 7)
+  # and the callbacks of their data (rule 8).
+  defp steps(element, index) do
+    access = Index.aspect_access(index)
+
+    element
+    |> next(index)
+    |> Aspects.unscoped()
+    |> Aspects.around(element, access)
+    |> Aspects.lifecycle(access, &scoped(&1, index))
+  end
+
+  # The steps of code along `reads` and `writes` links with `entities`.
+  defp scoped(id, index) do
+    for l <- Index.links(index, :uses, id),
+        Map.has_key?(l.attributes, "entities"),
+        do: {l, Index.element(index, l.to), false}
+  end
+
+  defp next(element, index) do
+    if SdmapSpec.Contract.concept(element.type) == nil do
+      for l <- Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id),
+          step <- [{l, Index.element(index, l.to), false} | dispatched(l, index)],
+          do: step
+    else
+      {_ends, contracts} = Reach.from(element, reach(index))
+
+      for c <- contracts,
+          l <- Index.links(index, :offered, c.id),
+          m = Index.element(index, l.from),
+          SdmapSpec.Contract.concept(m.type) == nil do
+        {l, m, false}
+      end
+      |> Enum.uniq_by(fn {l, m, _} -> {l.type, m.id} end)
+      |> Enum.sort_by(fn {l, m, _} -> {l.type, m.key, m.id} end)
+      |> Kernel.++(carried(element, index))
+    end
+  end
+
+  # The `carries` links of an interaction to the information it takes in
+  # or gives out, by the key of the class or data type, then its id.
+  defp carried(%Element{type: "interaction"} = element, index) do
+    for l <- Index.links(index, :out, element.id),
+        l.type == "carries",
+        target = Index.element(index, l.to),
+        target != nil do
+      {l, target, false}
+    end
+    |> Enum.sort_by(fn {l, t, _} -> {t.key, l.to} end)
+  end
+
+  defp carried(_element, _index), do: []
+
+  # How `SdmapReach` reads the index.
+  defp reach(index) do
+    %{
+      same: &Index.contracts(index, &1),
+      matched: fn contract ->
+        for l <- Index.links(index, :out, contract.id) ++ Index.links(index, :in, contract.id),
+            l.type == "matches",
+            other = Index.element(index, if(l.from == contract.id, do: l.to, else: l.from)),
+            other != nil,
+            do: other
+      end,
+      offers: fn contract ->
+        for l <- Index.links(index, :offered, contract.id), do: {l, Index.element(index, l.from)}
+      end
+    }
+  end
+
+  # The methods a call marked `dispatch: true` may reach instead of the one
+  # it leads to: those overriding it, directly or further down.
+  defp dispatched(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
+    link.to
+    |> overriders(index, MapSet.new([link.to]))
+    |> MapSet.delete(link.to)
+    |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
+    |> Enum.sort_by(&{&1.key, &1.id})
+    |> Enum.map(&{link, &1, true})
+  end
+
+  defp dispatched(_link, _index), do: []
+
+  defp overriders(id, index, seen) do
+    index
+    |> Index.overriders(id)
+    |> Enum.reduce(seen, fn from, seen ->
+      if MapSet.member?(seen, from),
+        do: seen,
+        else: overriders(from, index, MapSet.put(seen, from))
+    end)
+  end
+
+  @doc """
+  What an element sets off and what sets it off, as
+  `SdmapCore.Query.Impact` describes: `upstream`, the entries from which it
+  can be reached (`SdmapCore.Query.Impact.triggers/2`); `downstream`, the
+  contracts it reads, writes, requests and sends to, directly or further
+  on (`SdmapCore.Query.Impact.effects/2`). Both cover the whole map, without
+  a depth; `cut` is `true` if a search stopped at its bound. On a list of
+  elements, the query indexes them first, so both give the same result.
+
+  The element is a method or a contract, or stands for several (`starts`):
+  a class for its methods, a component for the methods of the class it
+  `represents`, a data type for the operations that carry it (`carries`
+  links). Then both lists hold what any of them sets off or is set off
+  by.
+  """
+  @spec impact(map_data(), [Link.t()], String.t(), keyword()) ::
+          {:ok,
+           %{
+             element: Element.t(),
+             starts: [Element.t()],
+             upstream: [Impact.trigger()],
+             downstream: [Impact.effect()],
+             information: [Information.entry()],
+             cut: boolean()
+           }}
+          | {:error, flow_error()}
+  def impact(elements, links, ref, opts) when is_list(elements),
+    do: indexed(elements, links, &impact(&1, [], ref, opts))
+
+  def impact(%Index{} = index, _links, ref, _opts) do
+    with {:ok, element} <- resolve(index, ref),
+         {:ok, starts} <- starts(index, element) do
+      access = impact_access(index)
+      up = Impact.triggers(starts, access)
+      down = Impact.effects(starts ++ advice(starts, index), access)
+
+      information =
+        Information.of(element, %{
+          incoming: &Index.links(index, :in, &1),
+          element: &Index.element(index, &1)
+        })
+
+      {:ok,
+       %{
+         element: element,
+         starts: starts,
+         upstream: up.triggers,
+         downstream: down.effects,
+         information: information,
+         cut: up.cut or down.cut
+       }}
+    end
+  end
+
+  @typedoc """
+  One piece of cross-cutting behaviour at a place (see `aspects/4`): the
+  method or contract it runs at, the `intercepts` link that applies there
+  (to the place itself or to an element the place is within) and the
+  code that runs (`nil` if the map does not hold it).
+  """
+  @type interceptor :: %{place: Element.t(), link: Link.t(), code: Element.t() | nil}
+
+  @doc """
+  The cross-cutting behaviour of an element (see the specification's
+  "Cross-cutting behaviour"), both ways:
+
+    * `interceptors`: what intercepts it, by place: for a method or a
+      contract, itself; for a class, its objects (callbacks), then its
+      methods; for a component, the
+      methods of the class it `represents`. Places are sorted by key and
+      id, the interceptors of each from the outside in
+      (`SdmapSdk.Aspect.Index.outside_in/1`), as
+      `SdmapSdk.Aspect.Index.resolve/2` finds them;
+    * `places`: where it intercepts, if it is the code that runs (the
+      `from` of `intercepts` links): the methods and contracts, sorted by
+      key and id.
+
+  Both are cut to the option `limit` (default 50) and give their total.
+  """
+  @spec aspects(map_data(), [Link.t()], String.t(), keyword()) ::
+          {:ok,
+           %{element: Element.t(), interceptors: page(interceptor()), places: page(Element.t())}}
+          | {:error, ref_error()}
+  def aspects(elements, links, ref, opts) when is_list(elements),
+    do: indexed(elements, links, &aspects(&1, [], ref, opts))
+
+  def aspects(%Index{} = index, _links, ref, opts) do
+    with {:ok, element} <- resolve(index, ref) do
+      access = Index.aspect_access(index)
+      limit = Keyword.get(opts, :limit, 50)
+
+      interceptors =
+        for place <- aspect_places(index, element),
+            l <- SdmapSdk.Aspect.Index.resolve(access, place.id),
+            do: %{place: place, link: l, code: Index.element(index, l.from)}
+
+      places = index |> Index.elements(Index.places(index, element.id)) |> sort()
+
+      {:ok,
+       %{element: element, interceptors: page(interceptors, limit), places: page(places, limit)}}
+    end
+  end
+
+  # For a class, the class itself comes first: callbacks stand for its
+  # objects (`mechanism: callback`), not for its methods.
+  defp aspect_places(index, element) do
+    methods =
+      case starts(index, element) do
+        {:ok, starts} when element.type != "data_type" -> sort(starts)
+        _ -> []
+      end
+
+    if element.type == "class", do: [element | methods], else: methods
+  end
+
+  # The methods that intercept the methods among `starts` when they are
+  # called from outside (rule 7): their effects are the starts' too.
+  defp advice(starts, index) do
+    access = Index.aspect_access(index)
+
+    for %Element{type: "method"} = m <- starts,
+        l <- SdmapSdk.Aspect.Index.resolve(access, m.id),
+        %Element{type: "method"} = code <- [Index.element(index, l.from)],
+        uniq: true,
+        do: code
+  end
+
+  @doc """
+  The paths from one element to another, as `SdmapCore.Query.Impact.path/4`
+  describes, each with the start it begins at (`from`, see `impact/4` for
+  elements that stand for several); `reverse` says, where there is none,
+  whether there is one the other way. Option `depth` (default 8): the
+  most links followed, calls included.
+  """
+  @spec path(map_data(), [Link.t()], String.t(), String.t(), keyword()) ::
+          {:ok, %{from: Element.t(), to: Element.t(), paths: [map()], reverse: boolean()}}
+          | {:error, flow_error()}
+  def path(elements, links, from, to, opts) when is_list(elements),
+    do: indexed(elements, links, &path(&1, [], from, to, opts))
+
+  def path(%Index{} = index, _links, from_ref, to_ref, opts) do
+    with {:ok, from} <- resolve(index, from_ref),
+         {:ok, froms} <- starts(index, from),
+         {:ok, to} <- resolve(index, to_ref),
+         {:ok, tos} <- starts(index, to) do
+      access = impact_access(index)
+      depth = Keyword.get(opts, :depth, 8)
+      paths = all_paths(froms, tos, access, depth)
+      reverse = paths == [] and all_paths(tos, froms, access, depth) != []
+      {:ok, %{from: from, to: to, paths: paths, reverse: reverse}}
+    end
+  end
+
+  defp indexed(elements, links, fun) do
+    index = Index.new(elements, links)
+
+    try do
+      fun.(index)
+    after
+      Index.delete(index)
+    end
+  end
+
+  defp all_paths(froms, tos, access, depth) do
+    for from <- froms, p <- Impact.path(from, tos, access, depth), do: Map.put(p, :from, from)
+  end
+
+  # The methods and contracts an element stands for, sorted by key and id.
+  defp starts(index, element) do
+    cond do
+      element.type == "method" or SdmapSpec.Contract.concept(element.type) != nil ->
+        {:ok, [element]}
+
+      element.type == "class" ->
+        {:ok, methods_of(index, element)}
+
+      element.type == "component" ->
+        {:ok, represented_methods(index, element)}
+
+      element.type == "data_type" ->
+        {:ok, carriers(index, element)}
+
+      true ->
+        {:error, {:no_start, element}}
+    end
+  end
+
+  defp represented_methods(index, component) do
+    for(
+      l <- Index.links(index, :out, component.id),
+      l.type == "represents",
+      class = Index.element(index, l.to),
+      class != nil and class.type == "class",
+      m <- methods_of(index, class),
+      do: m
+    )
+    |> sort()
+  end
+
+  # The operations that carry a data type (`carries` links).
+  defp carriers(index, data_type) do
+    for(
+      l <- Index.links(index, :in, data_type.id),
+      l.type == "carries",
+      op = Index.element(index, l.from),
+      op != nil,
+      do: op
+    )
+    |> Enum.uniq_by(& &1.id)
+    |> sort()
+  end
+
+  # The methods of a class: those whose key starts with its key and `#`,
+  # found in the search rows without reading every element.
+  defp methods_of(index, class) do
+    prefix = class.key <> "#"
+
+    ids =
+      for {id, key, _, _} <- Index.candidates(index, String.downcase(prefix), ["method"]),
+          String.starts_with?(key, prefix),
+          do: id
+
+    index |> Index.elements(ids) |> Enum.filter(&(&1.parent == class.id)) |> sort()
+  end
+
+  @effect_links ~w(requests publishes writes reads)
+  @offer_links ~w(exposes listens handles)
+
+  # How `SdmapCore.Query.Impact` reads the index.
+  defp impact_access(index) do
+    reach = reach(index)
+    aspects = Index.aspect_access(index)
+    exposed = exposed_entries(index)
+
+    %{
+      element: &Index.element(index, &1),
+      outgoing: fn method ->
+        for {l, t, _} = step <-
+              Aspects.lifecycle(
+                Aspects.around(Aspects.unscoped(next(method, index)), method, aspects) ++
+                  for({l, t} <- reads(method, index), do: {l, t, false}),
+                aspects,
+                &scoped(&1, index)
+              ),
+            l.type in ["calls", "intercepts"] or l.type in @effect_links,
+            t != nil,
+            do: step
+      end,
+      receivers: &receivers(&1, reach, aspects),
+      ends?: &Reach.ends?(&1, reach),
+      callers: &callers(&1, index),
+      users: fn contract ->
+        for c <- Reach.to(contract, reach),
+            l <- Index.links(index, :in, c.id),
+            l.type in @effect_links,
+            m = Index.element(index, l.from),
+            m != nil and m.type == "method",
+            do: m
+      end,
+      offered: fn method ->
+        for l <- Index.links(index, :out, method.id),
+            l.type in @offer_links,
+            c = Index.element(index, l.to),
+            c != nil,
+            do: c
+      end,
+      entry?: &MapSet.member?(exposed, &1.id)
+    }
+  end
+
+  # The methods that receive a contract, each preceded by the code that
+  # intercepts it there, which runs first (rule 7).
+  defp receivers(contract, reach, aspects) do
+    contract
+    |> Reach.offerers(reach)
+    |> Enum.flat_map(fn {l, m, possible} = receiver ->
+      for(
+        {il, code, _} <- Aspects.around([receiver], contract, aspects),
+        il.type == "intercepts",
+        code.type == "method",
+        do: {il, code, possible}
+      ) ++ [{l, m, possible}]
+    end)
+  end
+
+  # The methods that call a method, directly or by dispatch: through a
+  # `calls` link with `dispatch: true` to a method it overrides or
+  # implements, directly or further up.
+  defp callers(method, index) do
+    direct = for l <- Index.links(index, :in, method.id), l.type == "calls", do: l.from
+
+    dispatched =
+      for up <- overridden(method.id, index, MapSet.new([method.id])),
+          up != method.id,
+          l <- Index.links(index, :in, up),
+          l.type == "calls" and l.attributes["dispatch"] == true,
+          do: l.from
+
+    # Code that intercepts runs where it intercepts (rule 7), so those
+    # places lead to it as a call would.
+    (direct ++ dispatched ++ Index.places(index, method.id))
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
+  end
+
+  defp overridden(id, index, seen) do
+    index
+    |> Index.links(:out, id)
+    |> Enum.filter(&(&1.type in ["overrides", "implements"]))
+    |> Enum.reduce(seen, fn l, seen ->
+      if MapSet.member?(seen, l.to),
+        do: seen,
+        else: overridden(l.to, index, MapSet.put(seen, l.to))
+    end)
+  end
+
+  # The ids of the entries that `entries/5` lists by default.
+  defp exposed_entries(index) do
+    {chosen, _fallback} = index |> Index.entry_heads() |> chosen([], false)
+    MapSet.new(chosen, & &1.id)
+  end
+
+  @doc """
+  The contracts of the system that behaviour runs through: the operations
+  it serves or requests (such as HTTP endpoints), the channels it listens
+  on or sends to, and the triggers that start it (such as schedules), each
+  with the methods that realize it (sorted by key and id).
+  Entries are sorted by type, key and id. `types` keeps only these types.
+
+  By default, only the map's **exposed** contracts are listed (see the
+  technology `java` and `SdmapSpec.Contract.exposed/2`): the public Java API
+  (`java` contracts) is left out unless the map has no other contracts,
+  as a library has none; the result then has `fallback: true`. Options:
+
+    * `technologies`: only contracts of these technologies, `java`
+      included if named; no fallback then
+    * `exported`: only `java` contracts whose package the module exports
+      (attribute `exported`); other technologies are kept
+    * `all`: all contracts, the public Java API included, as a view of the
+      code without abstractions shows them; no fallback then
+  """
+  @spec entries(map_data(), [Link.t()], [String.t()], pos_integer(), keyword()) ::
+          %{
+            items: [%{element: Element.t(), methods: [Element.t()]}],
+            total: non_neg_integer(),
+            fallback: boolean()
+          }
+  def entries(data, links, types, limit, opts \\ []) do
+    # Entries are chosen by their heads; only the page is read from an index.
+    {heads, read} =
+      case data do
+        elements when is_list(elements) ->
+          {elements |> Scan.entries(links) |> Enum.map(&head/1), & &1.entry}
+
+        %Index{} = index ->
+          {Index.entry_heads(index), &Index.entry(index, &1)}
+      end
+
+    {chosen, fallback} =
+      chosen(heads, Keyword.get(opts, :technologies, []), Keyword.get(opts, :all, false))
+
+    exported_only? = Keyword.get(opts, :exported, false)
+
+    page =
+      chosen
+      |> Enum.filter(
+        &((types == [] or &1.type in types) and (not exported_only? or exported?(&1)))
+      )
+      |> page(limit)
+
+    page
+    |> Map.put(:items, page.items |> Enum.map(read) |> Enum.reject(&is_nil/1))
+    |> Map.put(:fallback, fallback)
+  end
+
+  defp head(entry) do
+    %{
+      type: entry.element.type,
+      technology: get_in(entry.element.attributes, ["contract", "technology"]),
+      exported: get_in(entry.element.attributes, ["java", "exported"]) == true,
+      entry: entry
+    }
+  end
+
+  # The contracts to list and whether that is the fallback to the Java API.
+  defp chosen(all, [], true), do: {all, false}
+
+  defp chosen(all, [], false) do
+    exposed = SdmapSpec.Contract.exposed(all, & &1.technology)
+    {exposed, exposed != [] and Enum.all?(exposed, &(&1.technology == "java"))}
+  end
+
+  defp chosen(all, techs, _all?), do: {Enum.filter(all, &(&1.technology in techs)), false}
+
+  defp exported?(head), do: head.technology != "java" or head.exported
+
+  defp sort(elements), do: Enum.sort_by(elements, &{&1.key, &1.id})
+
+  defp page(items, limit), do: %{items: Enum.take(items, limit), total: length(items)}
+end

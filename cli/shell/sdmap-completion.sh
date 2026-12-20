@@ -86,7 +86,7 @@ _sdmap_cache_dir() {
 # server over 127.0.0.1, with the token of its state file, and prints the
 # answer: standard error line by line, then standard output. Returns the
 # server's exit code, or 125 if there is no server or it leaves the command
-# to the container. See SdmCli.MapServer for the protocol.
+# to the container. See SdmapCli.MapServer for the protocol.
 _sdmap_served() {
   local state port="" token="" key value code n line i fd
   state="$(_sdmap_cache_dir "$1")/map-server.state" || return 125

@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# JavaScript expression parser (`sdm_js`)
+# JavaScript expression parser (`sdmap_js`)
 
 A parser for JavaScript expressions and simple statement lists, shared
 by the Software Documentation Map analyzers that read JavaScript, such as
@@ -20,9 +20,9 @@ declarative JavaScript in HTML attributes needs, and reports the rest as
 instead of guessing.
 
 ```elixir
-{:ok, node} = SdmJs.parse_statements("event.preventDefault(); return owners.remove(id)")
-[_, %SdmJs.Node{kind: :return, children: [call]}] = node.children
-SdmJs.Tree.callee(call)
+{:ok, node} = SdmapJs.parse_statements("event.preventDefault(); return owners.remove(id)")
+[_, %SdmapJs.Node{kind: :return, children: [call]}] = node.children
+SdmapJs.Tree.callee(call)
 #=> "owners.remove"
 ```
 
@@ -52,7 +52,7 @@ body (`arrow_block`), methods and accessors in object literals
 (`method`), destructuring (`pattern`), tagged templates
 (`tagged_template`) and `new.target`.
 
-`SdmJs.Tree` walks a tree, gives the dotted name of a chain of plain
+`SdmapJs.Tree` walks a tree, gives the dotted name of a chain of plain
 names (`owners.remove`), the callee and arguments of a call, and the text
 of a constant string.
 

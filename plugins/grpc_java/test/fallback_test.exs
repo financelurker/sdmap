@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmGrpcJava.FallbackTest do
+defmodule SdmapGrpcJava.FallbackTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmGrpcJava.Fallback
-  alias SdmSdk.{Analyzer.Input, Element, Link}
-  alias SdmSpec.Contract
+  alias SdmapGrpcJava.Fallback
+  alias SdmapSdk.{Analyzer.Input, Element, Link}
+  alias SdmapSpec.Contract
 
   @quote "shop.v1.Pricing/GetQuote"
   @reserve "shop.v1.Warehouse/Reserve"
@@ -47,7 +47,7 @@ defmodule SdmGrpcJava.FallbackTest do
         attributes: %{"contract" => Contract.attribute("call", "grpc", "shop", @reserve)}
       )
 
-    basket = Element.new("data_type", "app", SdmSdk.Grpc.data_type_key("shop.v1.Basket"))
+    basket = Element.new("data_type", "app", SdmapSdk.Grpc.data_type_key("shop.v1.Basket"))
     plain = Element.new("method", "app", "shop.Other#run()V", name: "run()")
 
     %Input{

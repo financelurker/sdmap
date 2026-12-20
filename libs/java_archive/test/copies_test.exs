@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaArchive.CopiesTest do
+defmodule SdmapJavaArchive.CopiesTest do
   use ExUnit.Case, async: true
 
-  alias SdmJavaArchive.{ClassFile, Copies, Zip}
+  alias SdmapJavaArchive.{ClassFile, Copies, Zip}
 
   # Classes built by javac from test/fixtures/copies/src (build.sh).
   @jar Path.expand("fixtures/copies/copies.jar", __DIR__)

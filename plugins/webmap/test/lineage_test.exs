@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmWebmap.LineageTest do
+defmodule SdmapWebmap.LineageTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.{Element, Link}
-  alias SdmWebmap.Lineage
+  alias SdmapSdk.{Element, Link}
+  alias SdmapWebmap.Lineage
 
   defp method(key), do: Element.new("method", "s", key, name: key <> "()")
 

@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_protobuf_wire` are documented in this file.
+All notable changes to `sdmap_protobuf_wire` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -14,9 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SdmProtobufWire.decode/2`: the fields of one message in the Protocol
+- `SdmapProtobufWire.decode/2`: the fields of one message in the Protocol
   Buffers wire format, with a limit on their number.
-- `SdmProtobufWire.FileDescriptor.decode/2`: the name, package, syntax,
+- `SdmapProtobufWire.FileDescriptor.decode/2`: the name, package, syntax,
   Java options, messages (with map fields resolved), enums and services
   of a serialized `FileDescriptorProto`, with limits on size, depth and
   fields.
+
+### Changed
+
+- Renamed the Mix application `sdm_protobuf_wire` to `sdmap_protobuf_wire` and its modules from
+  `SdmProtobufWire` to `SdmapProtobufWire`.

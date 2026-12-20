@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmFiles.MixProject do
+defmodule SdmapFiles.MixProject do
   use Mix.Project
 
   @version "0.0.0-dev"
@@ -9,7 +9,7 @@ defmodule SdmFiles.MixProject do
 
   def project do
     [
-      app: :sdm_files,
+      app: :sdmap_files,
       version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,
@@ -29,8 +29,8 @@ defmodule SdmFiles.MixProject do
 
   defp deps do
     [
-      {:sdm_spec, sdm_dep("spec", "~> 0.0.0-dev")},
-      {:sdm_sdk, sdm_dep("sdk", "~> 0.0.0-dev")},
+      {:sdmap_spec, sdmap_dep("spec", "~> 0.0.0-dev")},
+      {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
@@ -42,7 +42,7 @@ defmodule SdmFiles.MixProject do
   # development, named by their folder relative to the repository root. Set
   # SDMAP_HEX=1 to resolve them from Hex instead, which is required when
   # publishing, because Hex packages cannot depend on paths.
-  defp sdm_dep(dir, requirement) do
+  defp sdmap_dep(dir, requirement) do
     if System.get_env("SDMAP_HEX") == "1", do: requirement, else: [path: "../../#{dir}"]
   end
 

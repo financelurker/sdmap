@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmHtml.MixProject do
+defmodule SdmapHtml.MixProject do
   use Mix.Project
 
   @version "0.0.0-dev"
@@ -9,7 +9,7 @@ defmodule SdmHtml.MixProject do
 
   def project do
     [
-      app: :sdm_html,
+      app: :sdmap_html,
       version: @version,
       elixir: "~> 1.20",
       start_permanent: Mix.env() == :prod,

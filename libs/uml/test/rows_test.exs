@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.Layout.RowsTest do
+defmodule SdmapUml.Layout.RowsTest do
   use ExUnit.Case, async: true
 
-  alias SdmUml.Layout.Rows
+  alias SdmapUml.Layout.Rows
 
   @opts [margin: 120, gap: 60, row_gap: 60, track: 26, side_spacing: 64, port_room: 64]
 

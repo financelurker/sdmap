@@ -3,10 +3,10 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Mermaid output (`sdm_mermaid`)
+# Mermaid output (`sdmap_mermaid`)
 
 Output `mermaid`: writes the UML diagrams of the map (built by
-[`sdm_uml`](../../libs/uml)) as [Mermaid](https://mermaid.js.org) text, the
+[`sdmap_uml`](../../libs/uml)) as [Mermaid](https://mermaid.js.org) text, the
 same diagrams the web map shows.
 
 ```json

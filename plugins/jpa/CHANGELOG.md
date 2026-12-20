@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_jpa` are documented in this file.
+All notable changes to `sdmap_jpa` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Entity mappings in Hibernate's XML mapping files (all `*.hbm.xml` of
   the classpath, by name), as the annotations would map them
-  (`SdmJpa.HbmMapping`): `<class>` with `<subclass>`, `<joined-subclass>`
+  (`SdmapJpa.HbmMapping`): `<class>` with `<subclass>`, `<joined-subclass>`
   and `<union-subclass>`, `<discriminator>`, `<join>`, `<query>` and
   `<sql-query>`; ids and composite ids, properties, versions, timestamps,
   `<many-to-one>`, `<component>` and the collections (`<set>`, `<bag>`,
@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Entity mappings in JPA's XML mapping files (`META-INF/orm.xml` and the
   `<mapping-file>`s of `persistence.xml`), as the annotations would map
-  them (`SdmJpa.OrmMapping`): `<entity>`, `<mapped-superclass>` and
+  them (`SdmapJpa.OrmMapping`): `<entity>`, `<mapped-superclass>` and
   `<embeddable>` with `access`, `<table>`, `<secondary-table>`,
   `<inheritance>`, discriminator, `<attribute-override>` and named
   queries; and in `<attributes>` ids, basics, versions, relations,
@@ -57,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`spring.jpa.properties.hibernate.default_schema`): tables without a
   schema of their own are in it, as Hibernate creates them. This changes
   the names and ids of the tables of such applications.
-- Property access (`SdmJpa.Access`): with `@Access(PROPERTY)` on the
+- Property access (`SdmapJpa.Access`): with `@Access(PROPERTY)` on the
   class or `@Id` on a getter, the getters are the entity's fields
   (`getName()` → `name`), also for subclasses; `@Access` on a single
   field or getter overrides it.
@@ -72,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<exclude-default-listeners/>` excludes them; `<entity-listeners>` of
   an entity or mapped super class replaces its `@EntityListeners`;
   `<exclude-superclass-listeners/>` and callback methods named in XML
-  count like the annotations (`SdmJpa.OrmXml`). A file that cannot be
+  count like the annotations (`SdmapJpa.OrmXml`). A file that cannot be
   read gives the warning `mapping_file_unreadable`.
 
 - Hibernate Envers' tables: for each table of an audited entity an audit
@@ -81,7 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `…audit_table_suffix` set) and `REVINFO`, which the Envers component
   `writes`: an audit table with `entities`, the entities it audits.
 
-- Lifecycle callbacks as cross-cutting behaviour (`SdmJpa.Callbacks`):
+- Lifecycle callbacks as cross-cutting behaviour (`SdmapJpa.Callbacks`):
   callback methods of an entity and its super classes, the callback
   methods of its `@EntityListeners` (with `@ExcludeSuperclassListeners`),
   Spring Data's `AuditingEntityListener` (component
@@ -120,6 +120,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   found. Table and column names follow the physical naming strategy from
   the application's configuration, the option `naming`, or the platform's
   default.
+
+### Changed
+
+- Renamed the Mix application `sdm_jpa` to `sdmap_jpa` and its modules from
+  `SdmJpa` to `SdmapJpa`.
 
 ### Fixed
 

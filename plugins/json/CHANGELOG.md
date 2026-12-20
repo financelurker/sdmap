@@ -5,12 +5,17 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_json` are documented in this file.
+All notable changes to `sdmap_json` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- Renamed the Mix application `sdm_json` to `sdmap_json` and its modules from
+  `SdmJson` to `SdmapJson`.
 
 ### Removed
 

@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_core` are documented in this file.
+All notable changes to `sdmap_core` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -50,11 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the code that intercepts those clients (such as a gRPC channel's
   client interceptor) before that of the contract.
 - Analyzers get the types of the analyzers of the build
-  (`SdmSdk.Analyzer.Input.analyzers`): every analyzer SDMap knows that the
+  (`SdmapSdk.Analyzer.Input.analyzers`): every analyzer SDMap knows that the
   configuration does not exclude, sorted.
 
-- `SdmCore.Query.impact/4` for a class, a data type or a table gives its
-  `information` (`SdmCore.Query.Information`): the interactions that
+- `SdmapCore.Query.impact/4` for a class, a data type or a table gives its
+  `information` (`SdmapCore.Query.Information`): the interactions that
   carry it and the screens, areas and UI elements that present it,
   following `maps` from a table and `copies` and `derives` to the
   classes whose values reach it.
@@ -69,84 +69,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read or write with `lifecycle` goes through (chain rule 8): before the
   access or after it, with their code followed, so that what a JPA
   listener writes is an effect of the method that saves the entity.
-- `SdmCore.Query.aspects/4` for a class names its callbacks (the
+- `SdmapCore.Query.aspects/4` for a class names its callbacks (the
   objects of the class as a place) before what intercepts its methods.
 
 - Enrichments may add entries to an element's `diagnostics`: the build
   joins them with those it has, without repeats and sorted, instead of
   leaving the contribution out. Every other attribute must still be new.
-- Dialects (`SdmSdk.Dialect`) are a kind of plugin: `SdmCore.Plugins`
+- Dialects (`SdmapSdk.Dialect`) are a kind of plugin: `SdmapCore.Plugins`
   registers them, the configuration's `dialects` gives them options or
   excludes one (unknown types and invalid options are configuration
   errors with JSON Pointers), and every analyzer gets the dialects of the
-  run, sorted by type, in `SdmSdk.Analyzer.Input.dialects`. The map
+  run, sorted by type, in `SdmapSdk.Analyzer.Input.dialects`. The map
   cache's key includes them.
 - Cross-cutting behaviour in the queries, as the specification's chain
-  rule 7 says (`SdmCore.Query.Aspects`, through
-  `SdmSdk.Aspect.Index.resolve/2`): `chain` (also with abstractions)
+  rule 7 says (`SdmapCore.Query.Aspects`, through
+  `SdmapSdk.Aspect.Index.resolve/2`): `chain` (also with abstractions)
   passes the code that intercepts a method or a contract, from the
   outside in, and no proxy within one class; `impact` counts the effects
   of that code and finds its triggers through the places it intercepts;
-  `path` leads through it. New `SdmCore.Query.aspects/4`: what intercepts
+  `path` leads through it. New `SdmapCore.Query.aspects/4`: what intercepts
   an element and where code intercepts. The query index holds where each
   piece of code intercepts (rows `places`); the store format is 3, so
   older stores are rebuilt.
-- `SdmCore.Query.complete/3`: the names and keys of the elements that
+- `SdmapCore.Query.complete/3`: the names and keys of the elements that
   start with a word, ignoring case, each once and sorted, cut to a limit,
   with the longest prefix that all of them share; the same with an index
   and without.
 
-- `SdmCore.Query.impact/4` and `SdmCore.Query.path/5`, built on
-  `SdmCore.Query.Impact`: what an element sets off and what sets it off,
+- `SdmapCore.Query.impact/4` and `SdmapCore.Query.path/5`, built on
+  `SdmapCore.Query.Impact`: what an element sets off and what sets it off,
   as flat lists of triggers and effects over the whole map (searches that
   visit each method and contract once, without a depth), and the path
   between two elements with the decisions it depends on; a class, a
   component or a data type stands for its methods or the operations that
-  carry it. `SdmCore.Query.Flow.analyze/1`, `dependence/2`
+  carry it. `SdmapCore.Query.Flow.analyze/1`, `dependence/2`
   and `decision/2` give the decisions of a method's control flow with
   their branches, how each branch ends (an exception, an early return)
   and which decisions are loops; a `throw` counts as a way out of the
-  method there. `SdmCore.Query.Reach.to/2` is the reverse of `from/2`.
+  method there. `SdmapCore.Query.Reach.to/2` is the reverse of `from/2`.
 
 - Inferencers may return estimates of kind `match` (two contracts that a
   `matches` link joins), as the specification defines them.
 
-- `SdmCore.Matches`: after the analyzers, the build joins contracts whose
+- `SdmapCore.Matches`: after the analyzers, the build joins contracts whose
   address patterns overlap (the technologies `file` and `http`, by
-  `SdmSpec.Pattern`) with `matches` links, as the specification's
+  `SdmapSpec.Pattern`) with `matches` links, as the specification's
   "Matching contracts" defines them.
 
-- Outputs get the map's inferencers (`SdmSdk.Output.Input.inferencers`),
+- Outputs get the map's inferencers (`SdmapSdk.Output.Input.inferencers`),
   `nil` if the configuration lists none.
 
-- Inference stage (`SdmCore.Infer`): after the analyzers, the inferencers
+- Inference stage (`SdmapCore.Infer`): after the analyzers, the inferencers
   that the configuration lists run one after another by type; their
   checked estimates go into the map's `inferencers` and `inferences`,
   apart from the facts, and outputs get them. A failing inferencer is
   reported and left out. Without listed inferencers the map is unchanged.
   The map cache keeps the estimates with the analysis (cache format 5).
-- `SdmCore.Query.chain/4` takes the option `label`: the text that names a
+- `SdmapCore.Query.chain/4` takes the option `label`: the text that names a
   method in the steps of the abstract chain (default: its name).
 
-- `SdmCore.QueryStore`: the query index in files. `SdmCore.Build.run/3`
+- `SdmapCore.QueryStore`: the query index in files. `SdmapCore.Build.run/3`
   with option `project` writes the index of the whole map and of each view
   into the cache directory (`index-<id>/`), once per map and views;
-  `SdmCore.Query.Index.open/2` reads it like an index in memory, row by
-  row (`SdmCore.Query.Index.Files`), checking each row it reads. `clean`
-  removes it. `SdmCore.Query.Index.entry_heads/1` and `entry/2` choose
+  `SdmapCore.Query.Index.open/2` reads it like an index in memory, row by
+  row (`SdmapCore.Query.Index.Files`), checking each row it reads. `clean`
+  removes it. `SdmapCore.Query.Index.entry_heads/1` and `entry/2` choose
   entries without reading their elements.
 
-- `SdmCore.MapServer` with option `project` opens the query index, if a
+- `SdmapCore.MapServer` with option `project` opens the query index, if a
   build wrote it, instead of loading the map cache; option `shared` of
-  `SdmCore.QueryStore.open/3` lets any process read it. The views' shadows
-  are rows of their index (`SdmCore.Query.Index.shadow/2`) in both cases,
+  `SdmapCore.QueryStore.open/3` lets any process read it. The views' shadows
+  are rows of their index (`SdmapCore.Query.Index.shadow/2`) in both cases,
   and `status/1` reports where the map came `from`.
 
-- `SdmCore.ViewNames`: a build writes the names of the map's views to
+- `SdmapCore.ViewNames`: a build writes the names of the map's views to
   `views.txt` in the cache directory, the default first, for the shell
   completion of `--view`; `clean` removes it.
 
-- `SdmCore.OutputCache`: a build keeps an output that would write the same
+- `SdmapCore.OutputCache`: a build keeps an output that would write the same
   files again. Each output's entry in the cache directory holds its key
   (map, map head, views, output configuration, code) and the files it
   wrote with size and SHA-256; with the same key and exactly these files in
@@ -157,27 +157,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A method that offers a contract in the chain with abstractions carries
   `calls`: the calls of its code that reach no contract.
 
-- `SdmCore.Query.chain/4` takes the option `abstract`: in a view with
+- `SdmapCore.Query.chain/4` takes the option `abstract`: in a view with
   abstractions, the chain goes from contract to contract through the
-  whole map (`SdmCore.Query.Abstract`), reads of stored contracts
+  whole map (`SdmapCore.Query.Abstract`), reads of stored contracts
   included, and each use of a contract says
   under which conditions it happens (`condition`, from the methods'
-  control flow, `SdmCore.Query.Flow`), which calls without contracts come
+  control flow, `SdmapCore.Query.Flow`), which calls without contracts come
   before it (`after`), which earlier use it follows on every path
   (`then`), and how the chain ends there (`end`: `data`, `no_provider`).
-- `SdmCore.MapServer`: the `project` function may also return the
+- `SdmapCore.MapServer`: the `project` function may also return the
   elements the view shadows; the server keeps them per view.
 
-- `SdmCore.MapServer.start_link/1` takes the option `project`, a function
+- `SdmapCore.MapServer.start_link/1` takes the option `project`, a function
   that projects the map onto a view. With it, the server keeps an index per
   view (`views` in the loaded map) and loads the map again when the
   configured views change.
-- `SdmCore.Query.entries/5` takes the option `all`: every contract, the
+- `SdmapCore.Query.entries/5` takes the option `all`: every contract, the
   public Java API included, without the fallback.
 
 ### Removed
 
-- `SdmCore.Query.Reach` moved to the library `sdm_reach` (`SdmReach`), so
+- `SdmapCore.Query.Reach` moved to the library `sdmap_reach` (`SdmapReach`), so
   that outputs follow a call to the code that offers its contract by the
   same rules as the query.
 - Visibility levels. The build no longer gives elements a level, filters
@@ -185,20 +185,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   output gets the whole map and the views. A configuration that still has
   `visibility`, a source's `visibility` or an output's `max_visibility` is
   rejected, and the error names each member to delete.
-- `SdmCore.Query.Index.new/3` became `new/2`, and `Index.at/2` is gone:
+- `SdmapCore.Query.Index.new/3` became `new/2`, and `Index.at/2` is gone:
   the index holds the whole map.
 
 ### Changed
+
+- Renamed the Mix application `sdm_core` to `sdmap_core` and its modules from
+  `SdmCore` to `SdmapCore`.
 
 - Renamed from SDM to SDMap: the default map cache is `sdmap/cache`, and
   output directories are marked by `.sdmap-output`; `clean` no longer
   removes directories marked `.sdm-output`.
 
-- `SdmCore.Query.chain/4` follows the specification's chain rules for
+- `SdmapCore.Query.chain/4` follows the specification's chain rules for
   patterns: from a contract also to the contracts that a `matches` link
   joins with it, and from `data` that code writes on to the code that
   handles a `trigger` of the same address or joined by `matches`, instead
-  of ending there (`SdmCore.Query.Reach`). The abstract chain does the
+  of ending there (`SdmapCore.Query.Reach`). The abstract chain does the
   same.
 
 - Queries follow `implements` links like `overrides` links: a dispatched
@@ -207,7 +210,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The map cache file has format 4: its entry has no ranks any more, and
   its key no longer depends on visibility. Caches of format 3 are replaced
   on the next build.
-- `SdmCore.Query.chain/4` follows a call marked `dispatch: true` to every
+- `SdmapCore.Query.chain/4` follows a call marked `dispatch: true` to every
   method that overrides the called one (following `overrides` links
   backwards, transitively, by key). Each step has the new field
   `dispatch`, `true` for such a method.
@@ -223,7 +226,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   miss and are removed by the next build. With `--verbose`, the log has
   the time of each step of a cache hit. The entry also holds the rank of
   each element: the position of the least restrictive visibility level at
-  which `SdmCore.Build.filter/4` shows it.
+  which `SdmapCore.Build.filter/4` shows it.
 
 - `sdmap query entries` lists the contracts of the specification's
   interaction concepts (`operation`, `channel`, `trigger`) with the methods
@@ -233,26 +236,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SdmCore.Query.entries/5` lists only the map's exposed contracts: the
+- `SdmapCore.Query.entries/5` lists only the map's exposed contracts: the
   public Java API (technology `java`) only if the map has no other
   contracts, with `fallback: true`. Options `technologies` and
   `exported` select contracts.
-- `SdmCore.MapServer`: keeps the map of one configuration in memory, loaded
-  only from the map cache, as one `SdmCore.Query.Index` for all visibility
+- `SdmapCore.MapServer`: keeps the map of one configuration in memory, loaded
+  only from the map cache, as one `SdmapCore.Query.Index` for all visibility
   levels. Before each question it compares the configuration file and the
   snapshot manifest with what it saw last; when the map's cache key
   changed, it answers from the loaded map marked stale and loads the new
   map in the background once the cache has it.
-- `SdmCore.Query.Index`: the elements and links of a map indexed in an ETS
+- `SdmapCore.Query.Index`: the elements and links of a map indexed in an ETS
   table, so that `find`, `show`, `links`, `entries` and `chain` cost about
-  as much as their answer. `SdmCore.Query` answers from an index or from
+  as much as their answer. `SdmapCore.Query` answers from an index or from
   lists alike, with the same results.
-- `SdmCore.Build.ranks/3` and `SdmCore.Build.visible/3`: the rank of each
+- `SdmapCore.Build.ranks/3` and `SdmapCore.Build.visible/3`: the rank of each
   element, and the elements and links of a level from the ranks, the same
-  as `SdmCore.Build.filter/4`. `SdmCore.Build.head/2`: the part of the map
+  as `SdmapCore.Build.filter/4`. `SdmapCore.Build.head/2`: the part of the map
   document that comes from the configuration and the manifest.
 
-- `SdmCore.Query.chain/4`: the chain of interactions from a method or a
+- `SdmapCore.Query.chain/4`: the chain of interactions from a method or a
   contract, depth first: calls in the order of the code, the contracts the
   code uses, and across a contract to the code that offers a contract with
   the same contract id. `data` and `configuration` contracts end a chain;
@@ -261,39 +264,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The build runs an analyzer after those it names in `runs_after/0` while
   they are ready to run; it still runs if they never do.
 
-- `SdmCore.Query`: `find`, `show`, `links` and `entries` on a filtered map,
+- `SdmapCore.Query`: `find`, `show`, `links` and `entries` on a filtered map,
   sorted by stable keys and cut to a limit; elements are named by id, id
-  prefix, `TYPE:KEY`, key or name. `SdmCore.Build.map/3` takes
+  prefix, `TYPE:KEY`, key or name. `SdmapCore.Build.map/3` takes
   `cache: :only`, which reads the map only from the cache and returns the
   error `no_map` otherwise.
 
-- Map cache (`SdmCore.MapCache`): the build keeps what the analyzers found
+- Map cache (`SdmapCore.MapCache`): the build keeps what the analyzers found
   in the configured `cache` directory (default `sdmap/cache`), keyed by a
   digest of the snapshot without retrieval times, the configuration the
   analysis depends on and the MD5 of SDMap's analyzing code. A build of an
   unchanged snapshot then skips the analysis and gives the same result. An
   unusable cache file is reported as warning `invalid_cache` and the
   snapshot analyzed again; a cache that cannot be written as warning
-  `cache_not_written`. `SdmCore.build/3`, `SdmCore.build_map/3`,
-  `SdmCore.Build.run/3` and `SdmCore.Build.map/3` take `cache: false` to
+  `cache_not_written`. `SdmapCore.build/3`, `SdmapCore.build_map/3`,
+  `SdmapCore.Build.run/3` and `SdmapCore.Build.map/3` take `cache: false` to
   analyze in any case. The log (level info) names the time of each
   analyzer and of the whole analysis.
-- `SdmCore.clean/1` (`SdmCore.Clean`): removes the output directories that
+- `SdmapCore.clean/1` (`SdmapCore.Clean`): removes the output directories that
   carry SDMap's marker, the map cache's own files and the snapshot's manifest
   and blobs; an output directory
   SDMap did not create is reported as `not_removed` and kept.
 
 - Views: outputs get the configured `views`, or the default views
   `augmented` (all abstractions, if the map has any) and `code`, with their
-  layers and abstractions resolved (`SdmCore.Build.views/3`). A configured
+  layers and abstractions resolved (`SdmapCore.Build.views/3`). A configured
   view whose layers no element has is reported as warning `empty_view`,
   one that names an abstraction no representing element has as warning
   `unknown_abstraction`.
 - The visibility filter hides an element that represents others unless all
   of them are visible, along whole chains of representers.
 
-- `SdmCore.build_map/2` and `SdmCore.Build.map/2`: the map of a build
-  without rendering outputs; `SdmCore.Build.filter/4` is public, for
+- `SdmapCore.build_map/2` and `SdmapCore.Build.map/2`: the map of a build
+  without rendering outputs; `SdmapCore.Build.filter/4` is public, for
   callers that show the map at a visibility level.
 - Initial project skeleton.
 - Loading and validation of the project configuration, with errors that
@@ -318,7 +321,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Analyzers with `"enabled": false` in the configuration do not run. The map
   lists each configured analyzer with the version of its plugin and its
   status (`ran`, `failed`, `skipped` or `excluded`), and outputs get the
-  list in `SdmSdk.Output.Input`.
+  list in `SdmapSdk.Output.Input`.
 - Analyzers start on their own: every analyzer of the plugins is a
   candidate, and one that the configuration does not list runs when it
   applies to what earlier analyzers found. The map lists every analyzer,

@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_mermaid` are documented in this file.
+All notable changes to `sdmap_mermaid` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -32,8 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flow as a Mermaid `stateDiagram-v2`, with shared areas drawn once, then
   each screen and shared area with its structure, offered interactions and
   diagnostics (⚠), and a table of the interactions with their requests,
-  the code serving them and their outcomes (see `sdm_uml`'s
-  `SdmUml.Ui`).
+  the code serving them and their outcomes (see `sdmap_uml`'s
+  `SdmapUml.Ui`).
 
 - Sequence diagrams frame the calls that cross-cutting behaviour
   intercepts, from the outside in by stage, with advice code as messages
@@ -41,17 +41,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renamed the Mix application `sdm_mermaid` to `sdmap_mermaid` and its modules from
+  `SdmMermaid` to `SdmapMermaid`.
+
 - Edges of kind `:event` (events inside one artifact) are drawn as
   dependencies (`..>`) labelled "event <name>".
 
 - The channels of a map are in the package Events and the interface
-  Events API instead of Other (see `sdm_uml`). Mermaid has no named
+  Events API instead of Other (see `sdmap_uml`). Mermaid has no named
   compartments, so each channel of the Events API names its compartment
   as a property: `«kafka» orders {publish}`.
 
 - Attributes show their stereotypes, as operations do, such as
   `«system property» user.home` in the Environment interface (see
-  `sdm_uml`).
+  `sdmap_uml`).
 
 - Sequence diagrams label messages with parameter names and result, such
   as `findById(id: long): Optional<Owner>`.
@@ -59,8 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A sequence diagram shows a call of an extension point (an interface
   method, or a method that other methods in the map override) as an
   `alt` fragment named after the called method, also with only one
-  implementation, and says so when the map has none (see `sdm_uml`).
-- Diagrams follow the specification's contracts (see `sdm_uml`): the HTTP
+  implementation, and says so when the map has none (see `sdmap_uml`).
+- Diagrams follow the specification's contracts (see `sdmap_uml`): the HTTP
   API lists each operation once by its canonical address (`/api/owners`
   and `/api/owners/` are one), and the edge to the Jobs class leads from
   the code that handles a schedule (`handle`).
@@ -90,6 +93,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - In the view `augmented`, a bean lists the contracts its class realizes
   (endpoints, jobs) and its public operations.
-- Packages and folders nest, as in `sdm_uml`: a package with sub-packages is a
+- Packages and folders nest, as in `sdmap_uml`: a package with sub-packages is a
   flowchart of them and its classes, each class with a class diagram of its
   own.

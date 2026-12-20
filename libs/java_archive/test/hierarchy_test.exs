@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJavaArchive.HierarchyTest do
+defmodule SdmapJavaArchive.HierarchyTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmJavaArchive.Hierarchy
+  alias SdmapJavaArchive.Hierarchy
 
   doctest Hierarchy
 

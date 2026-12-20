@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSpec.SchemaTest do
+defmodule SdmapSpec.SchemaTest do
   use ExUnit.Case, async: true
 
-  alias SdmSpec.Schema
+  alias SdmapSpec.Schema
 
   test "checks the supported keywords" do
     schema = %{
@@ -61,10 +61,10 @@ defmodule SdmSpec.SchemaTest do
   end
 
   test "the SDMap schemas use only supported keywords" do
-    for kind <- SdmSpec.kinds() do
+    for kind <- SdmapSpec.kinds() do
       # Walking an empty object through every schema would not reach all
       # subschemas, so walk the schema documents themselves.
-      assert_supported(SdmSpec.schema(kind))
+      assert_supported(SdmapSpec.schema(kind))
     end
   end
 

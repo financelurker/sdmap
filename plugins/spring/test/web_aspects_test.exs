@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.WebAspectsTest do
+defmodule SdmapSpring.WebAspectsTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmSpring.TestHelper
+  import SdmapSpring.TestHelper
 
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
-  alias SdmSpring.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
+  alias SdmapSpring.Analyzer
 
   @golden Path.expand("golden/web-aspects-app.jsonl", __DIR__)
   @w "org.sdm.web."

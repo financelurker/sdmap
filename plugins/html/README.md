@@ -3,20 +3,20 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# HTML plugin (`sdm_html_analyzer`)
+# HTML plugin (`sdmap_html_analyzer`)
 
 Adds the user interfaces that the HTML documents and templates of an
 artifact describe to the map, as the specification's
 [User interfaces](../../spec/docs/data-model.md#user-interfaces) defines
 them. It builds on the `jar` analyzer, runs after `spring` if that runs,
 and reads the documents inside the JAR through
-[`sdm_java_archive`](../../libs/java_archive/) and
-[`sdm_html`](../../libs/html/). HTML is only parsed; nothing in it is
+[`sdmap_java_archive`](../../libs/java_archive/) and
+[`sdmap_html`](../../libs/html/). HTML is only parsed; nothing in it is
 executed or loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmHtmlAnalyzer.Analyzer` | analyzer `html` (requires `jar`, runs after `spring`) | Screens, areas and UI elements of each document, the interactions that links, forms and buttons offer and the requests they send, embedded code and diagnostics; hosts the dialects of HTML |
+| `SdmapHtmlAnalyzer.Analyzer` | analyzer `html` (requires `jar`, runs after `spring`) | Screens, areas and UI elements of each document, the interactions that links, forms and buttons offer and the requests they send, embedded code and diagnostics; hosts the dialects of HTML |
 
 It applies when the map has an HTML file of an artifact (a `template` or
 `resource_file` with the media type `text/html`, which `spring` records).
@@ -49,8 +49,8 @@ Spring), one offer per namespace; without them it is unknown.
 ## Dialects
 
 Dialects such as Thymeleaf are hooks inside this analyzer
-(`SdmSdk.Dialect`, language `html`). Each document is parsed once; each
-dialect that applies gets its tree, an `SdmHtml.Document`, whose node
+(`SdmapSdk.Dialect`, language `html`). Each document is parsed once; each
+dialect that applies gets its tree, an `SdmapHtml.Document`, whose node
 references are the nodes' `id`s (their index in document order), and
 what earlier analyzers found. What they return (offers, addresses,
 field bindings, marks, diagnostics, information, enrichments) becomes part of the
@@ -78,7 +78,7 @@ A dialect's address may carry hints for the offer (`event`, `target`,
 | Option | Default | Meaning |
 |---|---|---|
 | `exclude` | `["**/webjars/**"]` | Glob patterns of document keys (paths below the classpath root) to leave out, such as third-party resources; `*` within a segment, `**` any number of segments, `?` one character |
-| `max_entries`, `max_entry_size`, `max_total_size`, `max_ratio` | see `SdmJavaArchive.Zip` | Limits for reading the JAR |
+| `max_entries`, `max_entry_size`, `max_total_size`, `max_ratio` | see `SdmapJavaArchive.Zip` | Limits for reading the JAR |
 
 ## License
 

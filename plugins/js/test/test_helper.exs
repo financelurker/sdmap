@@ -3,7 +3,7 @@
 
 ExUnit.start()
 
-defmodule SdmJsAnalyzer.TestHelper do
+defmodule SdmapJsAnalyzer.TestHelper do
   @moduledoc false
 
   # Builds what the `jar`, `spring` and `html` analyzers would find for
@@ -13,9 +13,9 @@ defmodule SdmJsAnalyzer.TestHelper do
   # `javascript:` URLs, and the `offers` of links with a path and of
   # submit buttons.
 
-  alias SdmHtml.{Element, Text, Tree}
-  alias SdmSdk.{Link, Ui}
-  alias SdmSpec.Contract
+  alias SdmapHtml.{Element, Text, Tree}
+  alias SdmapSdk.{Link, Ui}
+  alias SdmapSpec.Contract
 
   @fixtures Path.expand("fixtures", __DIR__)
   @root "BOOT-INF/classes/"
@@ -33,7 +33,7 @@ defmodule SdmJsAnalyzer.TestHelper do
   end
 
   def artifact do
-    SdmSdk.Element.new("artifact", "app", "artifact",
+    SdmapSdk.Element.new("artifact", "app", "artifact",
       name: "petclinic.jar",
       attributes: %{"layout" => "spring-boot"}
     )
@@ -41,10 +41,10 @@ defmodule SdmJsAnalyzer.TestHelper do
 
   def map(files \\ files()) do
     artifact = artifact()
-    method = SdmSdk.Element.new("method", "app", "Owners#find()V", parent: artifact.id)
+    method = SdmapSdk.Element.new("method", "app", "Owners#find()V", parent: artifact.id)
 
     exposed =
-      SdmSdk.Element.new("operation", "app", Contract.key("http", "petclinic", "GET /owners"),
+      SdmapSdk.Element.new("operation", "app", Contract.key("http", "petclinic", "GET /owners"),
         name: "GET /owners",
         parent: artifact.id,
         attributes: %{
@@ -61,7 +61,7 @@ defmodule SdmJsAnalyzer.TestHelper do
   end
 
   defp document(artifact, key, bytes) do
-    {:ok, tree} = SdmHtml.parse(bytes)
+    {:ok, tree} = SdmapHtml.parse(bytes)
     path = @root <> key
     nodes = for %Element{} = el <- Tree.nodes(tree), do: el
     parents = parents(tree.children, nil, %{})
@@ -111,7 +111,7 @@ defmodule SdmJsAnalyzer.TestHelper do
   end
 
   defp markup_address(%Element{name: "a"} = el) do
-    case SdmHtml.Url.classify(Tree.attribute(el, "href")) do
+    case SdmapHtml.Url.classify(Tree.attribute(el, "href")) do
       {:local, path} -> Contract.http_address("GET", path)
       _ -> nil
     end
@@ -187,11 +187,11 @@ defmodule SdmJsAnalyzer.TestHelper do
     files = Keyword.get(opts, :files, files())
     bytes = Keyword.get_lazy(opts, :jar, fn -> jar(files) end)
     {elements, links} = map(files)
-    sha = SdmSpec.Id.digest(bytes)
+    sha = SdmapSpec.Id.digest(bytes)
 
-    %SdmSdk.Analyzer.Input{
+    %SdmapSdk.Analyzer.Input{
       sources: [
-        %SdmSdk.Analyzer.SnapshotSource{
+        %SdmapSdk.Analyzer.SnapshotSource{
           id: "app",
           type: "jar",
           mode: :pinned,

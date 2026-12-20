@@ -1,17 +1,17 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmFlyway.AnalyzerTest do
+defmodule SdmapFlyway.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmFlyway.TestHelper
+  import SdmapFlyway.TestHelper
 
-  alias SdmFlyway.Analyzer
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
+  alias SdmapFlyway.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
 
-  doctest SdmFlyway
+  doctest SdmapFlyway
 
   @golden Path.expand("golden/shop-app.jsonl", __DIR__)
 
@@ -80,7 +80,7 @@ defmodule SdmFlyway.AnalyzerTest do
            ]
 
     assert orders.attributes["contract"] ==
-             SdmSpec.Contract.attribute("data", "sql", "org.sdm:shop-app", "shop.orders")
+             SdmapSpec.Contract.attribute("data", "sql", "org.sdm:shop-app", "shop.orders")
 
     assert orders.layers == ["database"]
   end
@@ -127,7 +127,7 @@ defmodule SdmFlyway.AnalyzerTest do
       contract = e.attributes["contract"]
 
       assert contract["id"] ==
-               SdmSpec.Contract.id(
+               SdmapSpec.Contract.id(
                  contract["concept"],
                  "sql",
                  contract["namespace"],

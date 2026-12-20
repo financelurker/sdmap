@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmSpring.CascadesTest do
+defmodule SdmapSpring.CascadesTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmSdk.Element
-  alias SdmSpring.{Cascades, Java}
+  alias SdmapSdk.Element
+  alias SdmapSpring.{Cascades, Java}
 
   defp association(type, opts) do
     values =

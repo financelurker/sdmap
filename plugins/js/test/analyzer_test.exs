@@ -1,18 +1,18 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJsAnalyzer.AnalyzerTest do
+defmodule SdmapJsAnalyzer.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmJsAnalyzer.TestHelper
+  import SdmapJsAnalyzer.TestHelper
 
-  alias SdmJsAnalyzer.Analyzer
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.{CanonicalJson, Contract}
+  alias SdmapJsAnalyzer.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.{CanonicalJson, Contract}
 
-  doctest SdmJsAnalyzer
-  doctest SdmJsAnalyzer.Handler
+  doctest SdmapJsAnalyzer
+  doctest SdmapJsAnalyzer.Handler
 
   @golden Path.expand("golden/petclinic.jsonl", __DIR__)
   @details "templates/owners/ownerDetails.html"
@@ -197,7 +197,7 @@ defmodule SdmJsAnalyzer.AnalyzerTest do
         (input.links ++ c.links) |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
     }
 
-    assert SdmSpec.validate(:map, map) == :ok
+    assert SdmapSpec.validate(:map, map) == :ok
   end
 
   test "an operation the map has is only linked" do

@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmUml.SignatureTest do
+defmodule SdmapUml.SignatureTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.Element
-  alias SdmUml.Signature
+  alias SdmapSdk.Element
+  alias SdmapUml.Signature
 
   doctest Signature
 

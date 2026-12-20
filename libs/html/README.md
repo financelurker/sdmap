@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# HTML parser (`sdm_html`)
+# HTML parser (`sdmap_html`)
 
 A tolerant, deterministic HTML parser, shared by the Software
 Documentation Map analyzers of user interfaces (the `html` analyzer and
@@ -13,9 +13,9 @@ and attribute, and reports broken markup as diagnostics. It has no
 runtime dependencies.
 
 ```elixir
-{:ok, doc} = SdmHtml.parse(~s(<form action="/owners/new" method=post><input name=lastName required></form>))
-[form] = SdmHtml.Tree.elements(doc, "form")
-SdmHtml.Tree.attribute(form, "action")
+{:ok, doc} = SdmapHtml.parse(~s(<form action="/owners/new" method=post><input name=lastName required></form>))
+[form] = SdmapHtml.Tree.elements(doc, "form")
+SdmapHtml.Tree.attribute(form, "action")
 #=> "/owners/new"
 ```
 
@@ -26,7 +26,7 @@ SdmHtml.Tree.attribute(form, "action")
   others, including the escapes of script data), CDATA in SVG and MathML,
   named character references (the full table, longest match, legacy names
   without `;`) and numeric ones.
-- **Simplified tree** (`SdmHtml.Document`): elements, text, comments and
+- **Simplified tree** (`SdmapHtml.Document`): elements, text, comments and
   DOCTYPEs. Void elements, raw text elements, implied end tags (`p`,
   `li`, `dt`/`dd`, `option`/`optgroup`, table sections, rows and cells,
   ruby) and the scopes of end tags follow the standard. Each node has an

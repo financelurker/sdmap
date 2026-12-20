@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# SQL reader (`sdm_sql`)
+# SQL reader (`sdmap_sql`)
 
 A tolerant reader of SQL schema files and migrations, shared by the
 Software Documentation Map plugins `spring` (`schema.sql`) and `flyway`

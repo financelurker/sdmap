@@ -1,0 +1,1107 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapSpring.Data do
+  @moduledoc """
+  Database access through Spring Data and Spring JDBC: which methods read
+  and write which tables (`dataset`, technology `sql`) and call which
+  stored routines (`operation`, technology `sql`, concept `call`).
+
+  A Spring Data repository is an interface of the artifact that extends a
+  repository interface of `org.springframework.data` with type arguments
+  (attribute `generic_interfaces`); the first is its entity. It may extend
+  it through base interfaces of its own (`BaseRepository<T, ID>`), whose
+  type parameters (`type_parameters`) it binds, up to five levels deep. An
+  interface with `@NoRepositoryBean`, or whose entity is a type variable
+  of its own, is such a base and no repository. The entity's table is the
+  one its class `maps` to (links of the `jpa` analyzer).
+
+  A repository of another store than JPA (MongoDB, Elasticsearch,
+  Cassandra, Neo4j, Redis, R2DBC, Spring Data JDBC …) gets the warning
+  `unsupported_data_store` and no links; a JPA repository whose entity
+  maps to no table while other entities of the namespace do gets the
+  warning `unresolved_entity`.
+
+    * Methods of the repository: `@Procedure` (`procedureName`, `value`,
+      else the method's name) `requests` the routine; `@Query` reads and
+      writes the tables it names (native SQL: table names; JPQL: entity
+      names; `\#{#entityName}` stands for the repository's entity), and
+      with `@Modifying` it writes the entity's table if it names none; a
+      method without `@Query` runs the named query `Entity.method`, if
+      there is one (`@NamedQuery`, `@NamedNativeQuery` or
+      `META-INF/jpa-named-queries.properties`), like `@Query`; else a
+      derived query reads (`find…`, `read…`, `get…`, `query…`,
+      `search…`, `stream…`, `exists…`, `count…`) or writes (`delete…`,
+      `remove…`, `save…`) the entity's table, and reads the tables that
+      the associations of its properties reach (`findByCustomerName`,
+      also in `OrderBy`; `SdmapSpring.DerivedQueries`).
+    * A table that joins of associations reach, rather than the query
+      naming it, has the attribute `via`: the root entity and the path
+      of fields from it (`SdmapSpring.Joins`). A table that the query both
+      names and joins has `via` and `named: true`.
+    * Inherited methods (`save`, `findById`, `deleteById` …, which are not
+      in the artifact's bytecode): those that the map holds, because the
+      code calls them (see the `jar` analyzer, attribute `inherited`), read
+      or write the entity's table by their name, like derived queries. A
+      call of one that the map does not hold makes the calling method read
+      or write it.
+    * `SimpleJdbcCall` with `withFunctionName` or `withProcedureName`
+      (schema from `withSchemaName`) `requests` the routine.
+    * `JdbcTemplate`, `NamedParameterJdbcTemplate` and `JdbcClient` read
+      and write the tables their SQL names, as a heuristic (`heuristic:
+      true`).
+    * JPA's `EntityManager`, Hibernate's `Session` and Spring's
+      `HibernateTemplate` read and write the tables of what their calls
+      use (`SdmapSpring.EntityManager`): the tables a query names
+      (heuristic), a named query's (by the `jpa.named_queries` of the
+      entities and the artifact) or its procedure, and the entity's tables. A JPQL query's joins of
+      associations also read the tables of the entities and collections
+      they reach (`SdmapSpring.Joins`).
+    * The SQL or query of a call is what the code assembles
+      (`SdmapJavaArchive.Addresses`: concatenation, `StringBuilder`,
+      `String.format`), with unknown parts as `{}` and parameters
+      followed into the callers that pass them, else the statement's
+      string constant; a text without a constant part is not read.
+    * A call of a method of a custom repository base class
+      (`@EnableJpaRepositories(repositoryBaseClass = …)`) on a
+      repository reads or writes the tables of the repository's entity
+      by what the method's code does (`SdmapSpring.RepositoryBase`,
+      heuristic); other inherited methods by their names.
+    * Callers of generic DAOs and services read and write the tables of
+      the entity a subclass binds (`SdmapSpring.Daos`).
+    * An access that persists, updates or removes entities (attribute
+      `lifecycle`, `SdmapSpring.Lifecycle`) also writes the tables of the
+      entities that JPA cascades it to (`SdmapSpring.Cascades`), with the
+      events cascaded to them.
+
+  Projections that repositories return, that JPQL constructor expressions
+  build and that the code passes to dynamic projections get `derives`
+  links to their entities (`SdmapSpring.Projections`).
+
+  Tables and routines are matched by their address in the application's
+  namespace (`SdmapSql.namespace/1`), the namespace of each application
+  that bundles the artifact if it is a module (`SdmapSql.homes/2`); an
+  unqualified name matches the only table of that name in any schema.
+  An entity's tables are found through the `maps` links of its class,
+  wherever the class is (also in another artifact, such as a module of
+  entities). Links go only to tables that exist in
+  the map; a routine that does not exist gets an `operation`.
+  """
+
+  alias SdmapJavaArchive.{Addresses, ClassFile}
+  alias SdmapSdk.{Diagnostic, Element, Link}
+  alias SdmapSpec.Contract
+  alias SdmapSpring.{CodeValues, Daos, EntityManager, Java, Lifecycle, RepositoryBase}
+
+  @query "org.springframework.data.jpa.repository.Query"
+  @modifying "org.springframework.data.jpa.repository.Modifying"
+  @procedure "org.springframework.data.jpa.repository.query.Procedure"
+  @jdbc_call "org.springframework.jdbc.core.simple.SimpleJdbcCall"
+  @jdbc_templates [
+    "org.springframework.jdbc.core.JdbcTemplate",
+    "org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate"
+  ]
+  @jdbc_methods ~w(query queryForObject queryForList queryForMap queryForRowSet queryForStream
+                   queryForInt queryForLong update batchUpdate execute)
+  @jdbc_client "org.springframework.jdbc.core.simple.JdbcClient"
+  # Bytes of the package of the JDBC classes above, to skip other classes.
+  @jdbc_marker "org/springframework/jdbc/core"
+
+  @reads ~w(find read get query search stream exists count)
+  @writes ~w(delete remove save)
+
+  @no_repository_bean "org.springframework.data.repository.NoRepositoryBean"
+  @max_base_depth 5
+  # Spring Data's modules other than JPA, by their package below
+  # `org.springframework.data`, and the annotations of their entities.
+  @stores %{
+    "mongodb" => "MongoDB",
+    "elasticsearch" => "Elasticsearch",
+    "cassandra" => "Cassandra",
+    "neo4j" => "Neo4j",
+    "redis" => "Redis",
+    "keyvalue" => "key-value",
+    "r2dbc" => "R2DBC",
+    "jdbc" => "Spring Data JDBC",
+    "couchbase" => "Couchbase",
+    "solr" => "Solr",
+    "gemfire" => "GemFire"
+  }
+  @store_entities %{
+    "org.springframework.data.mongodb.core.mapping.Document" => "MongoDB",
+    "org.springframework.data.elasticsearch.annotations.Document" => "Elasticsearch",
+    "org.springframework.data.cassandra.core.mapping.Table" => "Cassandra",
+    "org.springframework.data.neo4j.core.schema.Node" => "Neo4j",
+    "org.springframework.data.redis.core.RedisHash" => "Redis",
+    "org.springframework.data.relational.core.mapping.Table" => "Spring Data JDBC or R2DBC"
+  }
+
+  @typedoc "What the analysis adds: new operations, links and warnings."
+  @type result :: %{
+          elements: [Element.t()],
+          links: [Link.t()],
+          diagnostics: [Diagnostic.t()]
+        }
+
+  @doc """
+  Finds the database access of the artifact's `classes`. `tables` are the
+  datasets the `spring` analyzer creates itself, `links` the links of the
+  map so far (for `maps`), `read` returns a class's bytes, `elements`
+  are the elements of the map so far, and `named_file` is the content of
+  the artifact's `META-INF/jpa-named-queries.properties`, if any.
+
+  Tables and routines are those of the applications that bundle the
+  artifact (`SdmapSql.homes/2`), else its own; with several, the access
+  goes to the tables of each.
+  """
+  @spec analyze(
+          Java.t(),
+          [Element.t()],
+          [Element.t()],
+          [Link.t()],
+          (Element.t() -> {:ok, binary()} | {:error, term()}),
+          [Element.t()],
+          binary() | nil
+        ) :: result()
+  def analyze(java, classes, tables, links, read, elements, named_file \\ nil) do
+    class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
+    known = elements ++ tables
+
+    named =
+      file_queries(named_file)
+      |> Map.merge(unit_queries(elements, java.artifact))
+      |> Map.merge(named_queries(class_by_id))
+
+    entity_java = with_all_classes(java, class_by_id)
+    projection_ctx = projection_context(entity_java, class_by_id, links)
+    values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
+    bases = RepositoryBase.bases(java, read)
+    lifecycles = Lifecycle.entities(entity_keys(class_by_id, links), class_by_id)
+
+    results =
+      for {home, ns} <- SdmapSql.homes(java.artifact, elements) do
+        datasets = datasets(known, ns)
+        table_ids = MapSet.new(Map.values(datasets))
+        entity_tables = entity_tables(class_by_id, links, table_ids)
+
+        ctx = %{
+          java: java,
+          home: home,
+          ns: ns,
+          datasets: datasets,
+          operations: operations(known, ns),
+          entities: entity_tables,
+          keys: projection_ctx.entities,
+          entity_java: entity_java,
+          collections: collection_tables(class_by_id, links, table_ids),
+          values: values,
+          bases: bases,
+          named: named,
+          lifecycles: lifecycles
+        }
+
+        analyze_home(ctx, classes, read)
+      end
+
+    repos = repositories(java, classes, %{})
+
+    sources =
+      for(r <- repos, m <- r.methods, do: {:repository, r.entity, m}) ++
+        Enum.flat_map(results, & &1.projections)
+
+    projections =
+      SdmapSpring.Projections.links(
+        projection_ctx,
+        Enum.uniq(sources)
+      )
+
+    diagnostics =
+      results
+      |> Enum.flat_map(& &1.diagnostics)
+      |> Enum.uniq()
+      |> Enum.sort_by(&{&1.location["element"], &1.code})
+
+    %{
+      elements:
+        results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id),
+      links:
+        (Enum.flat_map(results, & &1.links) ++ projections)
+        |> Enum.uniq_by(&Link.sort_key/1)
+        |> Enum.sort_by(&Link.sort_key/1),
+      diagnostics: diagnostics
+    }
+  end
+
+  defp analyze_home(ctx, classes, read) do
+    all = repositories(ctx.java, classes, ctx.entities)
+    ctx = Map.put(ctx, :dynamic, dynamic_methods(all))
+    repos = Enum.filter(all, &(&1.store == nil))
+    repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
+    found = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
+    {code_access, unresolved, calls, projections} = split_found(found)
+    dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
+    access = repo_access ++ code_access ++ dao_access
+    access = merge_access(access ++ Enum.flat_map(access, &cascades(ctx, &1)))
+
+    new_operations =
+      for {:requests, _method, routine, kind} <- access,
+          not Map.has_key?(ctx.operations, routine),
+          do: operation(ctx, routine, kind)
+
+    new_operations = new_operations |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)
+
+    op_ids =
+      Map.merge(
+        ctx.operations,
+        Map.new(new_operations, &{&1.attributes["contract"]["address"], &1.id})
+      )
+
+    links =
+      for a <- access do
+        case a do
+          {:requests, method, routine, _kind} -> Link.new("requests", method.id, op_ids[routine])
+          {type, method, table, attrs} -> Link.new(type, method.id, table, attrs)
+        end
+      end
+
+    %{
+      elements: new_operations,
+      links: links,
+      diagnostics: repository_warnings(ctx, all),
+      projections: projections
+    }
+  end
+
+  defp repository_warnings(ctx, repos) do
+    for repo <- repos,
+        warning = repository_warning(ctx, repo),
+        warning != nil,
+        do: warning
+  end
+
+  defp repository_warning(ctx, %{store: store} = repo) when store != nil do
+    Diagnostic.warning(
+      :unsupported_data_store,
+      "#{repo.class.key}: a #{store} repository; its data access is not analyzed",
+      location(ctx, repo)
+    )
+  end
+
+  defp repository_warning(%{entities: entities} = ctx, %{tables: []} = repo)
+       when map_size(entities) > 0 do
+    Diagnostic.warning(
+      :unresolved_entity,
+      "#{repo.class.key}: its entity #{repo.entity} maps to no table",
+      location(ctx, repo)
+    )
+  end
+
+  defp repository_warning(_ctx, _repo), do: nil
+
+  defp location(ctx, repo),
+    do: %{"source" => ctx.java.artifact.source, "item" => "artifact", "element" => repo.class.id}
+
+  ## The map so far
+
+  # Tables by address in the namespace: those of the map and those the
+  # analyzer creates.
+  defp datasets(known, ns), do: contracts(known, "dataset", ns)
+
+  defp operations(known, ns), do: contracts(known, "operation", ns)
+
+  defp contracts(known, type, ns) do
+    for e <- known,
+        e.type == type,
+        %{"technology" => "sql", "namespace" => ^ns, "address" => address} <- [
+          e.attributes["contract"]
+        ],
+        into: %{},
+        do: {address, e.id}
+  end
+
+  # Entity classes by class name and entity name, with the tables of the
+  # namespace they map to (more than one for a `JOINED` subclass); join
+  # and collection tables (`collection: true`) are left out. The
+  # entities may be in other artifacts, such as a module of entities.
+  defp entity_tables(class_by_id, links, tables) do
+    for(
+      l <- links,
+      l.type == "maps",
+      l.attributes["collection"] != true,
+      MapSet.member?(tables, l.to),
+      class = class_by_id[l.from],
+      class != nil,
+      name <- Enum.uniq([class.key, entity_name(class)]),
+      do: {name, l.to}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {name, ids} -> {name, ids |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # The class names of the entities: the classes that map to a table.
+  defp entity_keys(class_by_id, links) do
+    for l <- links,
+        l.type == "maps",
+        l.attributes["collection"] != true,
+        class = class_by_id[l.from],
+        class != nil,
+        uniq: true,
+        do: class.key
+  end
+
+  # The join and collection tables of the entities' collection fields, by
+  # class name and field (the `maps` links with `collection`).
+  defp collection_tables(class_by_id, links, tables) do
+    for(
+      l <- links,
+      l.type == "maps",
+      l.attributes["collection"] == true,
+      MapSet.member?(tables, l.to),
+      class = class_by_id[l.from],
+      class != nil,
+      field <- Enum.uniq(for f <- l.attributes["fields"] || [], do: f["field"]),
+      do: {{class.key, field}, l.to}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {key, ids} -> {key, ids |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  defp entity_name_of(java, key) do
+    case java.types[key] do
+      nil -> key |> String.split([".", "$"]) |> List.last()
+      class -> entity_name(class)
+    end
+  end
+
+  defp entity_name(class) do
+    explicit =
+      for %{"type" => t, "values" => %{"name" => n}} <- Java.annotations(class),
+          t in ["jakarta.persistence.Entity", "javax.persistence.Entity"],
+          is_binary(n) and n != "",
+          do: n
+
+    case explicit do
+      [name | _] -> name
+      [] -> class.key |> String.split([".", "$"]) |> List.last()
+    end
+  end
+
+  @doc """
+  Whether the class is a Spring Data repository: an interface without
+  `@NoRepositoryBean` that binds the entity of a Spring Data repository
+  interface, directly or through base interfaces, or that extends one
+  without type arguments. A base whose entity is a type variable is none.
+  """
+  @spec repository?(Java.t(), Element.t()) :: boolean()
+  def repository?(java, class) do
+    base? = class.attributes["kind"] != "interface" or no_repository_bean?(class)
+
+    case repository_entity(java, class) do
+      _ when base? -> false
+      {_, entity} when entity != nil -> true
+      {nil, nil} -> raw_repository?(class)
+      _ -> false
+    end
+  end
+
+  @doc """
+  Whether `class` is a Spring Data repository of JPA: a repository whose
+  entity is known and whose store is no other one (see `repository?/2`).
+  """
+  @spec jpa_repository?(Java.t(), Element.t()) :: boolean()
+  def jpa_repository?(java, class) do
+    repository?(java, class) and
+      case repository_entity(java, class) do
+        {data, entity} when is_binary(data) and is_binary(entity) ->
+          store(java, data, entity) == nil
+
+        _ ->
+          false
+      end
+  end
+
+  @doc """
+  The Spring Data interface that a repository extends and its entity, as
+  `{interface, entity}`; either is nil if unknown.
+  """
+  @spec repository_type(Java.t(), Element.t()) :: {String.t() | nil, String.t() | nil}
+  def repository_type(java, class), do: repository_entity(java, class) || {nil, nil}
+
+  defp no_repository_bean?(class), do: find(Java.annotations(class), @no_repository_bean) != nil
+
+  defp raw_repository?(class) do
+    (class.attributes["type_parameters"] || []) == [] and
+      Enum.any?(class.attributes["interfaces"] || [], &data_interface?/1)
+  end
+
+  defp data_interface?(name),
+    do: Regex.match?(~r/\Aorg\.springframework\.data\.[\w.$]*Repository\z/, name)
+
+  # Repositories with their entity, its tables, and their store if it is
+  # not JPA.
+  defp repositories(java, classes, entity_tables) do
+    implementers = Daos.implementers(java)
+
+    for class <- classes,
+        class.attributes["kind"] == "interface",
+        not no_repository_bean?(class),
+        {data, entity} <- [repository_entity(java, class)],
+        entity != nil,
+        do: %{
+          class: class,
+          entity: entity,
+          entity_name: entity_name_of(java, entity),
+          store: store(java, data, entity),
+          tables: Map.get(entity_tables, entity, []),
+          methods: Java.methods(java, class),
+          fragments: fragment_methods(java, class, implementers)
+        }
+  end
+
+  # The names of the methods of a repository's fragments: interfaces of
+  # the map it extends that a class of the artifact implements, such as
+  # `OwnerRepositoryCustom` with `OwnerRepositoryImpl`. Their code reads
+  # and writes, not the names of their methods.
+  defp fragment_methods(java, class, implementers) do
+    for name <- class.attributes["interfaces"] || [],
+        Map.has_key?(implementers, name),
+        fragment = java.types[name],
+        fragment != nil,
+        m <- Java.methods(java, fragment),
+        into: MapSet.new(),
+        do: Java.method_name(m)
+  end
+
+  # The Spring Data interface a repository extends and its entity, the
+  # first type argument, followed through the base interfaces the map
+  # knows; the entity is nil if it is a type variable left open.
+  defp repository_entity(java, class) do
+    open = Map.new(class.attributes["type_parameters"] || [], &{&1, nil})
+    data_entity(java, super_interfaces(class), open, 0)
+  end
+
+  defp data_entity(java, generics, bound, depth) do
+    Enum.find_value(generics, {nil, nil}, fn generic ->
+      {raw, args} = Java.type_arguments(generic)
+      super_entity(java, raw, Enum.map(args, &Map.get(bound, &1, &1)), depth)
+    end)
+  end
+
+  defp super_entity(java, raw, args, depth) do
+    cond do
+      data_interface?(raw) and args != [] ->
+        {raw, hd(args)}
+
+      data_interface?(raw) ->
+        nil
+
+      depth < @max_base_depth and java.types[raw] != nil ->
+        base_entity(java, java.types[raw], args, depth)
+
+      true ->
+        nil
+    end
+  end
+
+  # A base interface's type parameters are bound to the arguments; those
+  # it is not given stay open (nil).
+  defp base_entity(java, base, args, depth) do
+    params = base.attributes["type_parameters"] || []
+    bound = Map.new(params, &{&1, nil}) |> Map.merge(Map.new(Enum.zip(params, args)))
+
+    case data_entity(java, super_interfaces(base), bound, depth + 1) do
+      {nil, nil} -> nil
+      found -> found
+    end
+  end
+
+  defp super_interfaces(class),
+    do: class.attributes["generic_interfaces"] || class.attributes["interfaces"] || []
+
+  # The store of a repository other than JPA: by the package of its Spring
+  # Data interface, or else by the annotations of its entity.
+  defp store(java, data, entity) do
+    module = data |> String.split(".") |> Enum.at(3)
+
+    case @stores[module] do
+      nil -> entity_store(java.types[entity])
+      store -> store
+    end
+  end
+
+  defp entity_store(nil), do: nil
+
+  defp entity_store(entity),
+    do: Enum.find_value(Java.annotations(entity), &@store_entities[&1["type"]])
+
+  ## Repositories
+
+  defp repository_access(ctx, repo) do
+    Enum.flat_map(repo.methods, &method_access(ctx, repo, &1))
+  end
+
+  defp method_access(ctx, repo, method) do
+    annotations = Java.annotations(method)
+
+    cond do
+      a = find(annotations, @procedure) ->
+        name = Java.string(a, "procedureName") || Java.string(a, "value") || method_name(method)
+        [{:requests, method, routine_address(name), "procedure"}]
+
+      a = find(annotations, @query) ->
+        query_access(ctx, repo, method, a, find(annotations, @modifying) != nil)
+
+      named = ctx.named["#{repo.entity_name}.#{method_name(method)}"] ->
+        named_access(ctx, repo, method, named, find(annotations, @modifying) != nil)
+
+      true ->
+        derived_access(ctx, repo, method)
+    end
+  end
+
+  defp query_access(ctx, repo, method, annotation, modifying?) do
+    text = Java.string(annotation, "value") || ""
+    native? = true in Java.values(annotation, "nativeQuery")
+    text = String.replace(text, "\#{#entityName}", repo.entity_name)
+    query_text_access(ctx, repo, method, text, native?, modifying?)
+  end
+
+  # A named query `Entity.method`, which Spring Data runs for the method
+  # before it derives one from the name.
+  defp named_access(ctx, repo, method, %{"query" => text} = named, modifying?)
+       when is_binary(text),
+       do: query_text_access(ctx, repo, method, text, named["native"] == true, modifying?)
+
+  defp named_access(ctx, repo, method, _named, _modifying?), do: derived_access(ctx, repo, method)
+
+  defp query_text_access(ctx, repo, method, text, native?, modifying?) do
+    uses = SdmapSql.uses(text)
+    reads = read_tables(ctx, uses, text, native?)
+    writes = resolve(ctx, uses.writes, native?)
+
+    # A query that names no known table uses the entity's tables.
+    {reads, writes} =
+      case {reads, writes} do
+        {[], []} ->
+          if modifying?, do: {[], repo.tables}, else: {Enum.map(repo.tables, &{&1, []}), []}
+
+        found ->
+          found
+      end
+
+    # A query that selects loads the entities it returns.
+    loads =
+      if modifying?,
+        do: %{},
+        else:
+          method
+          |> Lifecycle.query_entities(ctx.entities, ctx.java.classes, repo.entity)
+          |> Enum.reduce(%{}, &Lifecycle.put(&2, ctx.lifecycles, &1, ["load"]))
+
+    for(t <- reads, do: {"reads", method, elem(t, 0), via(loads, elem(t, 1))}) ++
+      for t <- writes, do: {"writes", method, t, %{}}
+  end
+
+  # Tables of names in native SQL, or of entity names in JPQL.
+  defp resolve(ctx, paths, true = _native?),
+    do: paths |> Enum.map(&table(ctx, &1)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+  defp resolve(ctx, paths, false),
+    do:
+      paths
+      |> Enum.flat_map(&Map.get(ctx.entities, Enum.join(&1, "."), []))
+      |> Enum.uniq()
+
+  # Tables of the entities that the joins of a JPQL query reach through
+  # associations (`SdmapSpring.Joins`).
+  defp joined(_ctx, _text, true = _native?), do: []
+
+  defp joined(ctx, text, false),
+    do: ctx.entity_java |> SdmapSpring.Joins.reached(ctx.keys, text) |> reached_tables(ctx)
+
+  defp reached_tables(found, ctx) do
+    Enum.flat_map(found, fn
+      {:entity, key, via} ->
+        for t <- Map.get(ctx.entities, key, []), do: {t, via}
+
+      {:collection, key, field, via} ->
+        for t <- Map.get(ctx.collections, {key, field}, []), do: {t, via}
+    end)
+  end
+
+  # The tables a query reads, each with how it reaches them, sorted: `nil`
+  # if it names the table itself, `{root class, path}` for each join.
+  defp read_tables(ctx, uses, text, native?) do
+    direct = for t <- resolve(ctx, uses.reads, native?), do: {t, nil}
+
+    (direct ++ joined(ctx, text, native?))
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {t, vias} -> {t, vias |> Enum.uniq() |> Enum.sort()} end)
+    |> Enum.sort()
+  end
+
+  # The attributes `via` and `named` of a link: how joins reach the table,
+  # and whether the query names it as well (`nil`, which sorts first).
+  defp via(attrs, []), do: attrs
+  defp via(attrs, [nil]), do: attrs
+  defp via(attrs, [nil | vias]), do: attrs |> via(vias) |> Map.put("named", true)
+
+  defp via(attrs, vias),
+    do: Map.put(attrs, "via", for({root, path} <- vias, do: %{"entity" => root, "path" => path}))
+
+  # The writes of the entities that an access with a lifecycle cascades to.
+  defp cascades(ctx, {_type, _method, _table, attrs} = access) when is_map(attrs),
+    do: SdmapSpring.Cascades.accesses(access, ctx.entity_java, ctx.lifecycles, ctx.entities)
+
+  defp cascades(_ctx, _access), do: []
+
+  # One access per kind, method and table, in the order found: the ways
+  # joins reach the table joined, named if any access names it or reaches
+  # it without joins, heuristic only if each is.
+  defp merge_access(access) do
+    {order, groups} =
+      Enum.reduce(access, {[], %{}}, fn a, {order, groups} ->
+        key = access_key(a)
+
+        case groups do
+          %{^key => prev} -> {order, Map.put(groups, key, merge_attrs(prev, a))}
+          _ -> {[key | order], Map.put(groups, key, a)}
+        end
+      end)
+
+    order |> Enum.reverse() |> Enum.map(&groups[&1])
+  end
+
+  defp access_key({type, method, table, attrs}) when is_map(attrs), do: {type, method.id, table}
+  defp access_key(other), do: other
+
+  defp merge_attrs({type, method, table, a}, {_, _, _, b}) when is_map(a) do
+    vias =
+      Enum.uniq((a["via"] || []) ++ (b["via"] || [])) |> Enum.sort_by(&{&1["entity"], &1["path"]})
+
+    heuristic? = a["heuristic"] == true and b["heuristic"] == true
+    named? = vias != [] and (names?(a) or names?(b))
+    attrs = a |> Map.drop(["via", "named", "heuristic"])
+    attrs = if heuristic?, do: Map.put(attrs, "heuristic", true), else: attrs
+    attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
+    attrs = if named?, do: Map.put(attrs, "named", true), else: attrs
+    {type, method, table, Lifecycle.merge(attrs, b["lifecycle"])}
+  end
+
+  defp merge_attrs(first, _other), do: first
+
+  defp names?(attrs), do: attrs["named"] == true or not Map.has_key?(attrs, "via")
+
+  # A derived query reads or writes the entity's tables by its name, and
+  # reads the tables that the associations of its properties reach
+  # (`findByCustomerName` reads the customer's), as joins would.
+  defp derived_access(ctx, repo, method) do
+    name = method_name(method)
+
+    case kind(name) do
+      nil ->
+        []
+
+      type ->
+        events = Lifecycle.method_events(method, ctx.entities, ctx.java.classes)
+        attrs = Lifecycle.put(%{}, ctx.lifecycles, repo.entity, events)
+
+        for(table <- repo.tables, do: {type, method, table, attrs}) ++
+          property_reads(ctx, repo, method, name)
+    end
+  end
+
+  defp property_reads(ctx, repo, method, name) do
+    for prop <- SdmapSpring.DerivedQueries.properties(name),
+        fields = SdmapSpring.DerivedQueries.path(ctx.entity_java, repo.entity, prop),
+        fields != nil,
+        {table, via} <-
+          ctx.entity_java
+          |> SdmapSpring.Joins.along(ctx.keys, repo.entity, fields)
+          |> reached_tables(ctx),
+        do: {"reads", method, table, via(%{}, [via])}
+  end
+
+  defp kind(name) do
+    cond do
+      Enum.any?(@writes, &String.starts_with?(name, &1)) -> "writes"
+      Enum.any?(@reads, &String.starts_with?(name, &1)) -> "reads"
+      true -> nil
+    end
+  end
+
+  ## Calls in the code
+
+  defp code_access(ctx, class, repos, read) do
+    by_name = Map.new(repos, &{&1.class.key, &1})
+
+    with true <- class.attributes["kind"] != "interface",
+         {:ok, bytes} <- read.(class),
+         jpa? = EntityManager.candidate?(bytes),
+         jdbc? = :binary.match(bytes, @jdbc_marker) != :nomatch,
+         {:ok, parsed} <- ClassFile.parse(bytes, parse_options(jpa?, jdbc?)) do
+      methods = Map.new(Java.methods(ctx.java, class), &{&1.key, &1})
+
+      for m <- parsed.methods,
+          element = methods["#{class.key}##{m.name}#{m.descriptor}"],
+          element != nil,
+          access <-
+            inherited_calls(ctx, m, element, by_name) ++
+              jdbc_calls(m, element) ++
+              jdbc_queries(ctx, m, element) ++
+              jpa_access(jpa?, ctx, m, element) ++
+              dao_calls(ctx, m, element) ++ dynamic_projections(ctx, m),
+          do: access
+    else
+      _ -> []
+    end
+  end
+
+  # The EntityManager's calls need the types of their arguments, queries
+  # the values the code assembles.
+  defp parse_options(jpa?, jdbc?) do
+    addresses =
+      if(jpa?, do: EntityManager.query_targets(), else: []) ++
+        if jdbc?, do: jdbc_targets(), else: []
+
+    if(jpa?, do: [arguments: EntityManager.argument_targets()], else: []) ++
+      if addresses == [], do: [], else: [addresses: addresses]
+  end
+
+  defp jdbc_targets,
+    do: for(t <- @jdbc_templates, n <- @jdbc_methods, do: {t, n}) ++ [{@jdbc_client, "sql"}]
+
+  # The texts of a query that the code assembles, with its parameters
+  # followed into the callers (`SdmapJavaArchive.Addresses.trace/4`) and
+  # unknown parts as `{}`; none without a constant part.
+  defp assembled_texts(ctx, element, value) do
+    element
+    |> Addresses.trace(value, CodeValues.callers(ctx.values))
+    |> Enum.filter(&Addresses.anchored?/1)
+    |> Enum.map(&Addresses.render(&1, fn _ -> nil end))
+    |> Enum.uniq()
+  end
+
+  # Calls of a repository's methods that it does not declare itself: by
+  # what the method of a custom base class does (`SdmapSpring.RepositoryBase`,
+  # heuristic), else, unless a fragment has it, by the name.
+  defp inherited_calls(ctx, m, element, repos) do
+    for {:call, {owner, name, _}} <- m.sequence,
+        repo = repos[owner],
+        repo != nil,
+        not Enum.any?(repo.methods, &(method_name(&1) == name)),
+        {type, attrs} <- inherited_types(ctx, repo, name),
+        table <- repo.tables,
+        uniq: true,
+        do: {type, element, table, attrs}
+  end
+
+  # A base class's interface is implemented by a class of the artifact
+  # too, but is no fragment: the base class does not know the entity.
+  defp inherited_types(ctx, repo, name) do
+    based = RepositoryBase.types(ctx.bases, repo.class.key, name)
+
+    cond do
+      based != nil -> for type <- based, do: {type, %{"heuristic" => true}}
+      MapSet.member?(repo.fragments, name) -> []
+      true -> for type <- List.wrap(kind(name)), do: {type, lifecycle(ctx, repo, name)}
+    end
+  end
+
+  defp lifecycle(ctx, repo, name),
+    do: Lifecycle.put(%{}, ctx.lifecycles, repo.entity, Lifecycle.repository_events(name))
+
+  defp jdbc_calls(m, element) do
+    targets = for n <- ~w(withSchemaName withFunctionName withProcedureName), do: {@jdbc_call, n}
+
+    {calls, _schema} =
+      m
+      |> ClassFile.call_sites(targets)
+      |> Enum.reduce({[], nil}, fn
+        %{call: {_, "withSchemaName", _}, strings: [schema | _]}, {acc, _} ->
+          {acc, schema}
+
+        %{call: {_, call, _}, strings: [name | _]}, {acc, schema} ->
+          path = if schema, do: schema <> "." <> name, else: name
+          kind = if call == "withFunctionName", do: "function", else: "procedure"
+          {[{:requests, element, routine_address(path), kind} | acc], nil}
+
+        _, acc ->
+          acc
+      end)
+
+    Enum.reverse(calls)
+  end
+
+  defp jdbc_queries(ctx, m, element) do
+    for site <- ClassFile.call_sites(m, jdbc_targets()),
+        sql <- jdbc_texts(ctx, m, element, site),
+        uses = SdmapSql.uses(sql),
+        {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
+        path <- paths,
+        table = table(ctx, path),
+        table != nil,
+        uniq: true,
+        do: {type, element, table, %{"heuristic" => true}}
+  end
+
+  # The SQL of a JDBC call: what the code assembles, else a constant of
+  # the statement.
+  defp jdbc_texts(ctx, m, element, site) do
+    case {EntityManager.assembled(m, site), site.strings} do
+      {[{:text, sql}], _} -> [sql]
+      {[_ | _] = value, _} -> assembled_texts(ctx, element, value)
+      {_, [sql | _]} -> [sql]
+      _ -> []
+    end
+  end
+
+  # Access, access whose entity the class does not know, calls, and the
+  # sources of projections.
+  defp split_found(found) do
+    {projections, rest} = Enum.split_with(found, &match?({:projection, _}, &1))
+    {unresolved, rest} = Enum.split_with(rest, &match?({:unresolved, _, _}, &1))
+    {calls, access} = Enum.split_with(rest, &match?({:calls, _, _}, &1))
+
+    {access, for({:unresolved, m, type} <- unresolved, do: {m, type}),
+     for({:calls, m, list} <- calls, do: {m, list}), for({:projection, p} <- projections, do: p)}
+  end
+
+  # The methods of repositories that take the class of a dynamic
+  # projection (`<T> List<T> findByStatus(String s, Class<T> type)`), with
+  # their entity, by owner and name.
+  defp dynamic_methods(repos) do
+    for r <- repos,
+        r.store == nil,
+        m <- r.methods,
+        "java.lang.Class" in (m.attributes["parameters"] || []),
+        into: %{},
+        do: {{r.class.key, method_name(m)}, r.entity}
+  end
+
+  # The class constants passed to such methods.
+  defp dynamic_projections(%{dynamic: dynamic}, _m) when map_size(dynamic) == 0, do: []
+
+  defp dynamic_projections(ctx, m) do
+    for %{call: {owner, name, _}, classes: classes} <-
+          ClassFile.call_sites(m, Map.keys(ctx.dynamic)),
+        class <- classes,
+        Map.has_key?(ctx.java.classes, class),
+        uniq: true,
+        do: {:projection, {:dynamic, ctx.dynamic[{owner, name}], class}}
+  end
+
+  # The calls of a method of classes of the artifact, for `SdmapSpring.Daos`,
+  # and its calls of Spring Data's own interfaces, whose entity a generic
+  # class does not know.
+  defp dao_calls(ctx, m, element) do
+    calls =
+      for {:call, {owner, name, _}} <- m.sequence,
+          Map.has_key?(ctx.java.classes, owner),
+          uniq: true,
+          do: {owner, name}
+
+    open =
+      for {:call, {owner, name, _}} <- m.sequence,
+          data_interface?(owner),
+          type = kind(name),
+          type != nil,
+          uniq: true,
+          do: {:unresolved, element, type}
+
+    if calls == [], do: open, else: [{:calls, element, calls} | open]
+  end
+
+  # Access through the EntityManager, a Hibernate Session or a
+  # HibernateTemplate (`SdmapSpring.EntityManager`).
+  defp jpa_access(false, _ctx, _m, _element), do: []
+
+  defp jpa_access(true, ctx, m, element) do
+    m
+    |> EntityManager.uses()
+    |> Enum.flat_map(fn {use, call} -> jpa_use(ctx, element, use, call) end)
+    |> Enum.uniq()
+  end
+
+  defp jpa_use(ctx, element, {:query, text, native?}) do
+    uses = SdmapSql.uses(text)
+    h = %{"heuristic" => true}
+
+    access =
+      for(
+        {table, vias} <- read_tables(ctx, uses, text, native?),
+        do: {"reads", element, table, via(h, vias)}
+      ) ++
+        for table <- resolve(ctx, uses.writes, native?), do: {"writes", element, table, h}
+
+    if native?, do: access, else: [{:projection, {:query, text}} | access]
+  end
+
+  # An assembled query is no source of projections: its selection may be
+  # one of its unknown parts.
+  defp jpa_use(ctx, element, {:assembled, value, native?}) do
+    for text <- assembled_texts(ctx, element, value),
+        use <- jpa_use(ctx, element, {:query, text, native?}),
+        not match?({:projection, _}, use),
+        do: use
+  end
+
+  defp jpa_use(ctx, element, {:named, name}) do
+    case ctx.named[name] do
+      %{"procedure" => procedure} ->
+        [{:requests, element, routine_address(procedure), "procedure"}]
+
+      %{"query" => query} = named ->
+        jpa_use(ctx, element, {:query, query, named["native"] == true})
+
+      nil ->
+        []
+    end
+  end
+
+  defp jpa_use(_ctx, element, {:procedure, name}),
+    do: [{:requests, element, routine_address(name), "procedure"}]
+
+  # An entity of a call goes through the life of its objects, as
+  # `SdmapSpring.Lifecycle` says.
+  defp jpa_use(ctx, element, {:entity, type, classes, heuristic?}, {owner, name, _}) do
+    attrs = if heuristic?, do: %{"heuristic" => true}, else: %{}
+
+    case Enum.find(classes, &ctx.entities[&1]) do
+      nil ->
+        [{:unresolved, element, type}]
+
+      class ->
+        events = Lifecycle.call_events(owner, name)
+        attrs = Lifecycle.put(attrs, ctx.lifecycles, class, events)
+        for table <- ctx.entities[class], do: {type, element, table, attrs}
+    end
+  end
+
+  defp jpa_use(ctx, element, use, _call), do: jpa_use(ctx, element, use)
+
+  # The artifact's code with the classes of the whole map as types, by
+  # name (the artifact's own first, else the first by id): entities and
+  # their super classes may be in other artifacts, such as a module of
+  # entities that the artifact depends on but does not bundle.
+  defp with_all_classes(java, class_by_id) do
+    all =
+      class_by_id
+      |> Map.values()
+      |> Enum.sort_by(& &1.id, :desc)
+      |> Map.new(&{&1.key, &1})
+
+    %{java | types: Map.merge(all, java.types)}
+  end
+
+  # What `SdmapSpring.Projections` needs: entity classes by entity and class
+  # name, and their fields by column, from the `maps` links.
+  defp projection_context(java, class_by_id, links) do
+    maps =
+      for l <- links,
+          l.type == "maps",
+          l.attributes["collection"] != true,
+          class = class_by_id[l.from],
+          class != nil,
+          do: {class, l}
+
+    entities =
+      for {class, _} <- maps,
+          name <- [class.key, entity_name(class)],
+          into: %{},
+          do: {name, class.key}
+
+    columns =
+      maps
+      |> Enum.group_by(fn {class, _} -> class.key end, fn {_, l} ->
+        l.attributes["fields"] || []
+      end)
+      |> Map.new(fn {key, lists} ->
+        {key,
+         for(
+           %{"field" => f, "column" => c} <- Enum.concat(lists),
+           into: %{},
+           do: {String.downcase(c), f}
+         )}
+      end)
+
+    %{java: java, entities: entities, columns: columns}
+  end
+
+  # The queries of `META-INF/jpa-named-queries.properties` by name (JPQL).
+  defp file_queries(nil), do: %{}
+
+  defp file_queries(content) do
+    for {name, query} <- SdmapJavaArchive.Properties.parse_properties(content),
+        into: %{},
+        do: {name, %{"name" => name, "query" => query}}
+  end
+
+  # The named queries of the XML mapping files outside the entities, on
+  # the artifact (`jpa.named_queries`), by name.
+  defp unit_queries(elements, artifact) do
+    for %{id: id} = e <- elements,
+        id == artifact.id,
+        q <- List.wrap(get_in(e.attributes, ["jpa", "named_queries"])),
+        into: %{},
+        do: {q["name"], q}
+  end
+
+  # The named queries of the entities (`jpa.named_queries`) by name; the
+  # first by class name wins if two have the same.
+  defp named_queries(class_by_id) do
+    class_by_id
+    |> Map.values()
+    |> Enum.sort_by(& &1.key)
+    |> Enum.flat_map(&List.wrap(get_in(&1.attributes, ["jpa", "named_queries"])))
+    |> Enum.reverse()
+    |> Map.new(&{&1["name"], &1})
+  end
+
+  ## Names
+
+  # The table of a name as written: its address, or the only table of
+  # that name in any schema.
+  defp table(ctx, path) do
+    address = SdmapSql.Schema.key(path)
+
+    case ctx.datasets do
+      %{^address => id} -> id
+      datasets -> only_suffix(datasets, "." <> address)
+    end
+  end
+
+  defp only_suffix(datasets, suffix) do
+    case for({a, id} <- datasets, String.ends_with?(a, suffix), do: id) do
+      [only] -> only
+      _ -> nil
+    end
+  end
+
+  defp routine_address(name),
+    do: name |> String.split(".") |> Enum.map(&String.trim(&1, "\"")) |> SdmapSql.Schema.key()
+
+  # A routine that is not in the map, in the application's namespace.
+  defp operation(%{home: home, ns: ns}, address, kind) do
+    schema = address |> String.split(".") |> Enum.drop(-1)
+
+    Element.new("operation", home.source, Contract.key("sql", ns, address),
+      name: address,
+      parent: home.id,
+      layers: ["database"],
+      attributes: %{
+        "contract" => Contract.attribute("call", "sql", ns, address),
+        "sql" =>
+          if(schema == [],
+            do: %{"routine" => kind},
+            else: %{"routine" => kind, "schema" => Enum.join(schema, ".")}
+          )
+      }
+    )
+  end
+
+  defp method_name(method),
+    do: method.key |> String.split("#") |> Enum.at(1, "") |> String.split("(") |> hd()
+
+  defp find(annotations, type), do: Enum.find(annotations, &(&1["type"] == type))
+end

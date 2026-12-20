@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule SdmSdk.Aspect.IndexTest do
+defmodule SdmapSdk.Aspect.IndexTest do
   use ExUnit.Case, async: true
 
-  alias SdmSdk.{Aspect, Element, Link}
-  alias SdmSdk.Aspect.Index
+  alias SdmapSdk.{Aspect, Element, Link}
+  alias SdmapSdk.Aspect.Index
 
   # An artifact with a package org.shop.service: the beans OrderService
   # and PaymentService (each represented by a Spring component) and the

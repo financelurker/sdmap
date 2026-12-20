@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Changelog
 
-All notable changes to `sdm_cli` are documented in this file.
+All notable changes to `sdmap_cli` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The built-in dialect `htmx` and analyzer `js`: htmx requests and the
   functions and navigations of HTML event handlers are interactions of
   the map.
-- The CLI bundles the dialect `thymeleaf_spring` (`sdm_thymeleaf_spring`):
+- The CLI bundles the dialect `thymeleaf_spring` (`sdmap_thymeleaf_spring`):
   Thymeleaf templates of Spring MVC get the URL of their page, the
   classes and fields their forms carry and show, the validation errors
   they show and the message texts of `spring.messages.basename`; the
@@ -52,26 +52,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sdmap diagram sequence` frames a call that saves, removes or finds an
   entity with its callbacks, as the web map does.
 
-- The CLI bundles the dialect `thymeleaf` (`sdm_thymeleaf`) of the
+- The CLI bundles the dialect `thymeleaf` (`sdmap_thymeleaf`) of the
   analyzer `html`: a layout's navigation becomes one shared area, links
   and forms send to the addresses of their link expressions, and message
   keys get their texts. A test builds the pet clinic fixture
   `petclinic-thymeleaf-app` end to end.
 
 - `sdmap query chain` and `impact` pass the JPA callbacks of a save, remove
-  or find (see `sdm_core`). The views show methods that run as
+  or find (see `sdmap_core`). The views show methods that run as
   cross-cutting behaviour, such as package-private callbacks, as well.
 
 - The output `mermaid` documents user interfaces: their flow, screens and
-  interactions (see `sdm_mermaid`). A test builds the pet clinic fixture
+  interactions (see `sdmap_mermaid`). A test builds the pet clinic fixture
   `petclinic-app` (plain HTML pages) end to end.
 - `sdmap query aspects` lists the callbacks of an entity class, such as
   JPA lifecycle callbacks, with their events (`event persist, update`).
 
-- The CLI bundles the analyzer `ui` (`sdm_ui`): where the interactions
+- The CLI bundles the analyzer `ui` (`sdmap_ui`): where the interactions
   of a user interface lead, from the templates that the code serving
   their requests renders, and `unserved_request` diagnostics.
-- The CLI bundles the analyzer `html` (`sdm_html_analyzer`): screens,
+- The CLI bundles the analyzer `html` (`sdmap_html_analyzer`): screens,
   forms, links and buttons of an artifact's HTML documents and templates,
   the interactions they offer and the requests they send. The
   configuration's `dialects` member gives dialects options or excludes
@@ -95,6 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   common prefix:` with their common prefix after a tab.
 
 ### Changed
+
+- Renamed the Mix application `sdm_cli` to `sdmap_cli` and its modules from
+  `SdmCli` to `SdmapCli`.
 
 - Renamed from SDM to SDMap: the command is `sdmap` (release `sdmap`,
   `bin/sdmap`, container image `sdmap`), the default configuration file
@@ -172,11 +175,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colors in the text, by default when standard output is a terminal that
   takes them, as `sdmap help` does.
 
-- The CLI bundles the inferencer `match` (`SdmSimilarity.Match`), which
+- The CLI bundles the inferencer `match` (`SdmapSimilarity.Match`), which
   rates how likely two contracts joined by a `matches` link meet at run
   time; it runs only if the configuration lists it.
 
-- The CLI bundles the analyzer `java_io` (`sdm_java_io`), which finds the
+- The CLI bundles the analyzer `java_io` (`sdmap_java_io`), which finds the
   files and folders that Java code reads and writes.
 
 - `LICENSES/` in the release: the license texts of everything it bundles and
@@ -194,7 +197,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   data as a class, table or message: those that links prove first, then
   the estimates of the map's inferencers, the highest value first, as
   `~ 0.83` with the field pairs. The map server leaves it to the client.
-- The built-in inferencer `similarity` (`sdm_similarity`): estimates which
+- The built-in inferencer `similarity` (`sdmap_similarity`): estimates which
   data structures hold the same data, across Java, SQL and protobuf.
 
 - `sdmap diagram structure ENTRY` prints the Mermaid class diagram of the
@@ -242,13 +245,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chain ends ("no provider in the map"). The JSON answer has the new fields `shown`, `condition`,
   `after`, `then` and `end`. `--view code` keeps the chain of all calls.
 
-- The CLI bundles the analyzer `lognet_grpc` (`sdm_lognet_grpc`), which
+- The CLI bundles the analyzer `lognet_grpc` (`sdmap_lognet_grpc`), which
   links the gRPC services that LogNet's starter registers to `grpc`
   contracts.
-- The CLI bundles the analyzer `grpc_spring` (`sdm_grpc_spring`), which
+- The CLI bundles the analyzer `grpc_spring` (`sdmap_grpc_spring`), which
   links the gRPC services and stubs that grpc-spring (`net.devh`) sets up
   to `grpc` contracts.
-- The CLI bundles the analyzer `grpc_java` (`sdm_grpc_java`), which maps
+- The CLI bundles the analyzer `grpc_java` (`sdmap_grpc_java`), which maps
   generated grpc-java code to gRPC methods and links plain grpc-java
   services and clients to `grpc` contracts.
 - `sdmap query --view NAME`: a query sees the map in one of its views, as
@@ -333,9 +336,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a container or a BEAM, and starts it as a detached container. With Bash
   completion.
 
-- The CLI bundles the analyzer `flyway` (`sdm_flyway`), which adds the
+- The CLI bundles the analyzer `flyway` (`sdmap_flyway`), which adds the
   tables and stored routines of an application's Flyway migrations.
-- The CLI bundles the analyzer `jpa` (`sdm_jpa`), which links JPA entities
+- The CLI bundles the analyzer `jpa` (`sdmap_jpa`), which links JPA entities
   to their tables.
 - `sdmap query chain ELEMENT [--depth N]`: what happens from a method or a
   contract on, across HTTP operations and message channels to the code on

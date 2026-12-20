@@ -1,10 +1,10 @@
 # templates/fragments/layout.html
-%SdmSdk.Dialect.Result{
+%SdmapSdk.Dialect.Result{
   offers: [],
   addresses: [],
   bindings: [],
   marks: [
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 18,
       kind: nil,
       label: "Home",
@@ -13,7 +13,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 21,
       kind: nil,
       label: "Find owners",
@@ -22,7 +22,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 24,
       kind: nil,
       label: "Veterinarians",
@@ -42,10 +42,10 @@
   warnings: []
 }
 # templates/owners/createOrUpdateOwnerForm.html
-%SdmSdk.Dialect.Result{
+%SdmapSdk.Dialect.Result{
   offers: [],
   addresses: [
-    %SdmSdk.Dialect.Address{
+    %SdmapSdk.Dialect.Address{
       node: 15,
       technology: "http",
       address: "POST /owners/{}/edit",
@@ -58,7 +58,7 @@
   ],
   bindings: [],
   marks: [
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 12,
       kind: nil,
       label: "Owner",
@@ -67,7 +67,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 17,
       kind: nil,
       label: "First Name",
@@ -76,7 +76,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 20,
       kind: nil,
       label: "First Name",
@@ -85,7 +85,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 22,
       kind: nil,
       label: "Last Name",
@@ -94,7 +94,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 25,
       kind: nil,
       label: "Last Name",
@@ -103,7 +103,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 30,
       kind: nil,
       label: "Telephone",
@@ -112,7 +112,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 33,
       kind: nil,
       label: "Telephone",
@@ -121,7 +121,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 39,
       kind: nil,
       label: "Cancel",
@@ -135,7 +135,7 @@
   fragments: [],
   includes: [],
   presents: [
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 20,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: [],
@@ -144,7 +144,7 @@
       object_errors: nil,
       heuristic: true
     },
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 25,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: [],
@@ -153,7 +153,7 @@
       object_errors: nil,
       heuristic: true
     },
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 25,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: [],
@@ -162,7 +162,7 @@
       object_errors: nil,
       heuristic: true
     },
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 27,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: [],
@@ -171,7 +171,7 @@
       object_errors: nil,
       heuristic: true
     },
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 33,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: [],
@@ -182,7 +182,7 @@
     }
   ],
   carries: [
-    %SdmSdk.Dialect.Carries{
+    %SdmapSdk.Dialect.Carries{
       node: 15,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       input: ["firstName", "lastName", "telephone"],
@@ -196,12 +196,12 @@
   warnings: []
 }
 # templates/owners/findOwners.html
-%SdmSdk.Dialect.Result{
+%SdmapSdk.Dialect.Result{
   offers: [],
   addresses: [],
   bindings: [],
   marks: [
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 12,
       kind: nil,
       label: "Find owners",
@@ -210,7 +210,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 17,
       kind: nil,
       label: "Last Name",
@@ -219,7 +219,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 20,
       kind: nil,
       label: "Last Name",
@@ -228,7 +228,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 25,
       kind: nil,
       label: "Find Owner",
@@ -237,7 +237,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 29,
       kind: nil,
       label: "Add Owner",
@@ -251,7 +251,7 @@
   fragments: [],
   includes: [],
   presents: [
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 20,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: [],
@@ -260,7 +260,7 @@
       object_errors: nil,
       heuristic: true
     },
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 22,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: [],
@@ -271,7 +271,7 @@
     }
   ],
   carries: [
-    %SdmSdk.Dialect.Carries{
+    %SdmapSdk.Dialect.Carries{
       node: 15,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       input: ["lastName"],
@@ -285,10 +285,10 @@
   warnings: []
 }
 # templates/owners/ownerDetails.html
-%SdmSdk.Dialect.Result{
+%SdmapSdk.Dialect.Result{
   offers: [],
   addresses: [
-    %SdmSdk.Dialect.Address{
+    %SdmapSdk.Dialect.Address{
       node: 35,
       technology: "http",
       address: "GET /owners/{}/pets/new",
@@ -301,7 +301,7 @@
   ],
   bindings: [],
   marks: [
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 12,
       kind: nil,
       label: "Owner Information",
@@ -310,7 +310,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 32,
       kind: nil,
       label: "Edit Owner",
@@ -319,7 +319,7 @@
       repeated: nil,
       dynamic_text: nil
     },
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 35,
       kind: nil,
       label: "Add New Pet",
@@ -333,7 +333,7 @@
   fragments: [],
   includes: [],
   presents: [
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 18,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: ["firstName"],
@@ -342,7 +342,7 @@
       object_errors: nil,
       heuristic: true
     },
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 18,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: ["lastName"],
@@ -351,7 +351,7 @@
       object_errors: nil,
       heuristic: true
     },
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 22,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: ["telephone"],
@@ -360,7 +360,7 @@
       object_errors: nil,
       heuristic: true
     },
-    %SdmSdk.Dialect.Presents{
+    %SdmapSdk.Dialect.Presents{
       node: 28,
       target: "c6455fdaa3576bdc963db9b35388aa72245cf68f5508cd00f2380075a6ee10b7",
       shows: ["pets.name"],
@@ -376,12 +376,12 @@
   warnings: []
 }
 # templates/owners/ownersList.html
-%SdmSdk.Dialect.Result{
+%SdmapSdk.Dialect.Result{
   offers: [],
   addresses: [],
   bindings: [],
   marks: [
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 12,
       kind: nil,
       label: "Owners",
@@ -401,12 +401,12 @@
   warnings: []
 }
 # templates/vets/vetList.html
-%SdmSdk.Dialect.Result{
+%SdmapSdk.Dialect.Result{
   offers: [],
   addresses: [],
   bindings: [],
   marks: [
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 12,
       kind: nil,
       label: "Veterinarians",
@@ -426,12 +426,12 @@
   warnings: []
 }
 # templates/welcome.html
-%SdmSdk.Dialect.Result{
+%SdmapSdk.Dialect.Result{
   offers: [],
   addresses: [],
   bindings: [],
   marks: [
-    %SdmSdk.Dialect.Mark{
+    %SdmapSdk.Dialect.Mark{
       node: 12,
       kind: nil,
       label: "Welcome",

@@ -1,15 +1,15 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmJar.AnalyzerTest do
+defmodule SdmapJar.AnalyzerTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  import SdmJar.TestHelper
+  import SdmapJar.TestHelper
 
-  alias SdmJar.Analyzer
-  alias SdmSdk.{Element, Link}
-  alias SdmSpec.CanonicalJson
+  alias SdmapJar.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
 
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
@@ -358,11 +358,11 @@ defmodule SdmJar.AnalyzerTest do
 
   test "reports a broken module descriptor and keeps the API without exported" do
     jar = File.read!(@library)
-    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
+    {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
 
     files =
       for e <- entries do
-        {:ok, content} = SdmJavaArchive.Zip.read(jar, e)
+        {:ok, content} = SdmapJavaArchive.Zip.read(jar, e)
         {e.name, if(e.name == "module-info.class", do: "broken", else: content)}
       end
 
@@ -377,11 +377,11 @@ defmodule SdmJar.AnalyzerTest do
 
   test "takes the module descriptor of the highest version of a multi-release JAR" do
     jar = File.read!(@library)
-    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
+    {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
 
     files =
       Enum.flat_map(entries, fn e ->
-        {:ok, content} = SdmJavaArchive.Zip.read(jar, e)
+        {:ok, content} = SdmapJavaArchive.Zip.read(jar, e)
 
         if e.name == "module-info.class",
           do: [
@@ -553,9 +553,9 @@ defmodule SdmJar.AnalyzerTest do
       input(<<>>)
       | sources:
           for {id, bytes} <- sources do
-            sha = SdmSpec.Id.digest(bytes)
+            sha = SdmapSpec.Id.digest(bytes)
 
-            %SdmSdk.Analyzer.SnapshotSource{
+            %SdmapSdk.Analyzer.SnapshotSource{
               id: id,
               type: "jar",
               mode: :pinned,
@@ -823,11 +823,11 @@ defmodule SdmJar.AnalyzerTest do
 
   test "skips a broken class file with a warning and keeps the rest" do
     jar = fixture()
-    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
+    {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
 
     files =
       for e <- entries do
-        {:ok, content} = SdmJavaArchive.Zip.read(jar, e)
+        {:ok, content} = SdmapJavaArchive.Zip.read(jar, e)
         content = if String.ends_with?(e.name, "OwnerApi.class"), do: "broken", else: content
         {e.name, content}
       end
@@ -893,9 +893,9 @@ defmodule SdmJar.AnalyzerTest do
 
   test "reads plain JARs" do
     jar = fixture()
-    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
+    {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
     lib = Enum.find(entries, &(&1.name == "BOOT-INF/lib/greeting-lib-1.0.0.jar"))
-    {:ok, lib_bytes} = SdmJavaArchive.Zip.read(jar, lib)
+    {:ok, lib_bytes} = SdmapJavaArchive.Zip.read(jar, lib)
 
     {:ok, c} = Analyzer.analyze(input(lib_bytes))
     types = c.elements |> Enum.map(&{&1.type, &1.key}) |> Enum.sort()
@@ -985,8 +985,8 @@ defmodule SdmJar.AnalyzerTest do
 
   property "the result does not depend on the order of entries in the JAR" do
     jar = fixture()
-    {:ok, entries, _} = SdmJavaArchive.Zip.entries(jar)
-    files = for e <- entries, do: {e.name, elem(SdmJavaArchive.Zip.read(jar, e), 1)}
+    {:ok, entries, _} = SdmapJavaArchive.Zip.entries(jar)
+    files = for e <- entries, do: {e.name, elem(SdmapJavaArchive.Zip.read(jar, e), 1)}
     {:ok, expected} = Analyzer.analyze(input(zip(files)))
     expected = canonical(%{expected | elements: Enum.map(expected.elements, &strip_digests/1)})
 

@@ -3,18 +3,18 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# JAR plugin (`sdm_jar`)
+# JAR plugin (`sdmap_jar`)
 
 Reads a built Java artifact (JAR, Spring Boot JAR, WAR or EAR) and turns
 it into the Java structure of the map. Of an EAR it lists the modules
 (`.war`, `.jar`, `.rar` at its top level) and the JARs in `lib/` as
-libraries; their code is described by their own maps (see `plugins/sdm_map`). Nothing in the JAR is executed or loaded; it
+libraries; their code is described by their own maps (see `plugins/map_references`). Nothing in the JAR is executed or loaded; it
 is only parsed.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmJar.Connector` | connector `jar` | Delivers the file at `options.path` as item `artifact`, with revision `sha256:<digest>` |
-| `SdmJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` (ranked by `order`) and `references` |
+| `SdmapJar.Connector` | connector `jar` | Delivers the file at `options.path` as item `artifact`, with revision `sha256:<digest>` |
+| `SdmapJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` (ranked by `order`) and `references` |
 
 Example source in a project configuration; the analyzer `jar` starts on
 its own when there is a source of type `jar`:
@@ -31,7 +31,7 @@ its own when there is a source of type `jar`:
 The analyzer accepts the options `max_entries`, `max_entry_size`,
 `max_total_size` and `max_ratio`, which tighten or relax the limits that
 protect against oversized archives and decompression bombs (see
-`SdmJavaArchive.Zip` in `libs/java_archive`).
+`SdmapJavaArchive.Zip` in `libs/java_archive`).
 
 Each method with code gets the attribute `control_flow`: its control flow
 read from the bytecode, as a graph in the terms of a UML activity (calls,
