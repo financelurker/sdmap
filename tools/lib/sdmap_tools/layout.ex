@@ -14,6 +14,11 @@ defmodule SdmapTools.Layout do
     * everything else (`core/`, `cli/`, `plugins/`, `libs/`, `tools/`,
       repository root): AGPL-3.0-only
 
+  The files that the web map output copies into every output
+  (`plugins/webmap/priv/app/`) are AGPL-3.0-only with the SDMap Output
+  Exception, so that an output belongs to whoever generated it. No other
+  file may carry the exception.
+
   Third-party files copied into the repository live in a folder named
   `vendor/` and keep their own license, which `REUSE.toml` declares and which
   must be on the dependency license allowlist.
@@ -44,6 +49,8 @@ defmodule SdmapTools.Layout do
 
   @allowed_licenses ~w(MIT Apache-2.0 BSD-2-Clause BSD-3-Clause ISC)
 
+  @output_license "AGPL-3.0-only WITH AdditionRef-SDMap-output-exception"
+
   @doc "File extensions whose files must carry an SPDX header."
   @spec checked_extensions() :: [String.t()]
   def checked_extensions, do: @checked_extensions
@@ -67,6 +74,7 @@ defmodule SdmapTools.Layout do
 
   def expected_license("sdk/" <> _), do: "Apache-2.0"
   def expected_license("agents/" <> _), do: "Apache-2.0"
+  def expected_license("plugins/webmap/priv/app/" <> _), do: @output_license
   def expected_license(_path), do: "AGPL-3.0-only"
 
   @doc """

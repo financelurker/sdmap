@@ -177,6 +177,13 @@ licensed under [Apache-2.0](LICENSES/Apache-2.0.txt). The specification is
 licensed under Apache-2.0 for schemas and reference code and
 [CC-BY-4.0](LICENSES/CC-BY-4.0.txt) for its text.
 
+What SDMap generates belongs to you: you decide under which terms you share
+or publish a map, its JSON, Markdown, Mermaid diagrams or web map. The few
+files that the web map output copies from SDMap into every output (its page,
+scripts and style) carry the
+[SDMap Output Exception](LICENSES/AdditionRef-SDMap-output-exception.txt),
+which lets you convey them as part of an output under terms of your choice.
+
 Every source file states its license in an SPDX header. Files that cannot
 carry one, such as JSON, and vendored third-party files, which keep their own
 license, are listed in [`REUSE.toml`](REUSE.toml).

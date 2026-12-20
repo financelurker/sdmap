@@ -17,6 +17,11 @@ defmodule SdmapTools.SpdxTest do
                "CC-BY-4.0"
     end
 
+    test "reads an identifier with an exception" do
+      assert Spdx.declared_license(header("AGPL-3.0-only WITH AdditionRef-X")) ==
+               "AGPL-3.0-only WITH AdditionRef-X"
+    end
+
     test "ignores identifiers after the first 10 lines" do
       content = String.duplicate("\n", 10) <> header("MIT")
       assert Spdx.declared_license(content) == nil
@@ -36,6 +41,23 @@ defmodule SdmapTools.SpdxTest do
       ]
 
       assert Spdx.check_files(files) == []
+    end
+
+    test "expects the output exception on the files the web map copies into outputs, and nowhere else" do
+      exception = "AGPL-3.0-only WITH AdditionRef-SDMap-output-exception"
+
+      files = [
+        {"plugins/webmap/priv/app/uml.js", "// SPDX-License-Identifier: #{exception}\n"},
+        {"plugins/webmap/priv/app/map.css", "/* SPDX-License-Identifier: AGPL-3.0-only */\n"},
+        {"plugins/webmap/lib/a.ex", header(exception)},
+        {"core/lib/a.ex", header(exception)}
+      ]
+
+      assert Spdx.check_files(files) == [
+               {"core/lib/a.ex", {:mismatch, exception, "AGPL-3.0-only"}},
+               {"plugins/webmap/lib/a.ex", {:mismatch, exception, "AGPL-3.0-only"}},
+               {"plugins/webmap/priv/app/map.css", {:mismatch, "AGPL-3.0-only", exception}}
+             ]
     end
 
     test "reports missing and wrong headers" do
