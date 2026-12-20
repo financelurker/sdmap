@@ -25,7 +25,8 @@ defmodule SdmCli.Steps do
 
   @word 12
   @bar 20
-  @tick 200
+  # Progress is drawn at most once per interval, and only when it changed.
+  @interval 100
 
   @typedoc "The settings: whether to draw progress, use color and show details; the width."
   @type settings :: %{
@@ -78,7 +79,12 @@ defmodule SdmCli.Steps do
 
   @impl true
   def init({settings, config_path}) do
-    if settings.progress, do: Process.send_after(self(), :tick, @tick)
+    if settings.progress do
+      # The cursor would blink over the bars; finish/2 shows it again, and
+      # bin/sdm does so too if the command ends otherwise.
+      IO.write(:stderr, "\e[?25l")
+      Process.send_after(self(), :tick, @interval)
+    end
 
     {name, sources} =
       case Config.load(config_path) do
@@ -91,6 +97,9 @@ defmodule SdmCli.Steps do
        started: now(),
        step: nil,
        drawn: 0,
+       shown: [],
+       drawn_at: nil,
+       interval: Map.get(settings, :interval, @interval),
        last: nil,
        printed: [],
        errors: 0,
@@ -111,7 +120,7 @@ defmodule SdmCli.Steps do
 
   @impl true
   def handle_info(:tick, st) do
-    Process.send_after(self(), :tick, @tick)
+    Process.send_after(self(), :tick, @interval)
     {:noreply, draw(st)}
   end
 
@@ -170,6 +179,7 @@ defmodule SdmCli.Steps do
       end
 
     st = st |> blank() |> status(word, text, color)
+    if st.progress, do: IO.write(:stderr, "\e[?25h")
     {:reply, :ok, st}
   end
 
@@ -318,9 +328,8 @@ defmodule SdmCli.Steps do
   defp diagnostics(st, []), do: st
 
   defp diagnostics(st, list) do
-    st = if st.last == :status, do: blank(st), else: st
-    st = clear(st)
-    Enum.each(list, &IO.write(:stderr, block(&1, st)))
+    apart = if st.last == :status, do: "\n", else: ""
+    st = output(st, apart <> Enum.map_join(list, &block(&1, st)))
 
     %{
       st
@@ -378,45 +387,66 @@ defmodule SdmCli.Steps do
   ## Drawing
 
   defp status(st, word, text, color \\ :green) do
-    st = if st.last == :diagnostic, do: blank(st), else: st
-    st = clear(st)
-
-    IO.write(
-      :stderr,
-      paint(String.pad_leading(word, @word), color, st.color) <> " " <> text <> "\n"
-    )
-
-    %{st | last: :status}
+    apart = if st.last == :diagnostic, do: "\n", else: ""
+    line = paint(String.pad_leading(word, @word), color, st.color) <> " " <> text <> "\n"
+    %{output(st, apart <> line) | last: :status}
   end
 
   defp blank(st) do
-    st = clear(st)
-    if st.last != nil, do: IO.write(:stderr, "\n")
-    %{st | last: :blank}
+    text = if st.last != nil, do: "\n", else: ""
+    %{output(st, text) | last: :blank}
   end
 
-  defp step(st, step), do: st |> clear() |> Map.put(:step, step)
+  # The progress display goes when the next line is written or it is drawn
+  # again, not before: an empty display in between would flicker.
+  defp step(st, step), do: %{st | step: step}
 
-  defp clear(%{drawn: 0} = st), do: st
-
-  defp clear(st) do
-    IO.write(:stderr, "\r\e[K" <> String.duplicate("\e[1A\e[K", st.drawn - 1))
-    %{st | drawn: 0}
+  # Writes `text` where the progress display is, in one piece with what
+  # erases the display, so that a terminal never shows it half drawn. The
+  # display is drawn again at once after it.
+  defp output(st, text) do
+    IO.write(:stderr, erase(st) <> text)
+    %{st | drawn: 0, shown: [], drawn_at: nil}
   end
+
+  defp erase(%{drawn: 0}), do: ""
+  defp erase(st), do: home(st) <> "\e[J"
+
+  # Back to the first column of the first line of the display.
+  defp home(%{drawn: 1}), do: "\r"
+  defp home(%{drawn: n}), do: "\r\e[#{n - 1}A"
 
   defp draw(%{progress: false} = st), do: st
 
   defp draw(st) do
-    case lines(st) do
-      [] ->
-        clear(st)
+    lines = st |> display() |> Enum.map(&fit(&1, st.width))
+    now = now()
 
-      lines ->
-        st = clear(st)
-        # Diagnostics stand apart from what follows them.
-        lines = if st.last == :diagnostic, do: ["" | lines], else: lines
-        IO.write(:stderr, Enum.map_join(lines, "\n", &fit(&1, st.width)))
-        %{st | drawn: length(lines)}
+    cond do
+      lines == st.shown ->
+        st
+
+      st.drawn_at != nil and now - st.drawn_at < st.interval ->
+        st
+
+      lines == [] ->
+        output(st, "")
+
+      true ->
+        # Each line overwrites the one before it and erases what is left of
+        # it; what is below the display goes.
+        text = Enum.map_join(lines, "\n", &(&1 <> "\e[K")) <> "\e[J"
+        IO.write(:stderr, if(st.drawn == 0, do: "", else: home(st)) <> text)
+        %{st | drawn: length(lines), shown: lines, drawn_at: now}
+    end
+  end
+
+  # Diagnostics stand apart from what follows them.
+  defp display(st) do
+    case lines(st) do
+      [] -> []
+      lines when st.last == :diagnostic -> ["" | lines]
+      lines -> lines
     end
   end
 
@@ -502,5 +532,30 @@ defmodule SdmCli.Steps do
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  defp since(t), do: :erlang.float_to_binary((now() - t) / 1000, decimals: 1) <> " s"
+  defp since(t), do: duration(now() - t)
+
+  @doc """
+  Formats a duration in milliseconds: tenths of a second below a minute,
+  whole hours, minutes and seconds from a minute on, leaving out the units
+  that are 0.
+
+      iex> SdmCli.Steps.duration(2_345)
+      "2.3 s"
+
+      iex> SdmCli.Steps.duration(65_400)
+      "1 min 5 s"
+
+      iex> SdmCli.Steps.duration(3_725_000)
+      "1 h 2 min 5 s"
+  """
+  @spec duration(non_neg_integer()) :: String.t()
+  def duration(ms) when ms < 60_000, do: :erlang.float_to_binary(ms / 1000, decimals: 1) <> " s"
+
+  def duration(ms) do
+    s = div(ms, 1000)
+
+    [{div(s, 3600), "h"}, {div(rem(s, 3600), 60), "min"}, {rem(s, 60), "s"}]
+    |> Enum.reject(fn {n, _} -> n == 0 end)
+    |> Enum.map_join(" ", fn {n, unit} -> "#{n} #{unit}" end)
+  end
 end

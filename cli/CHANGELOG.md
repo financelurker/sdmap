@@ -128,6 +128,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The progress display of `acquire`, `build` and `run` no longer flickers:
+  it is drawn over itself in one write, only when it changed and at most
+  ten times a second, and a line that replaces it erases it in the same
+  write. In a terminal, the cursor is hidden while the progress shows;
+  `bin/sdm` shows it again however the command ends.
+- Durations of a minute or more read `1 min 5 s` or `1 h 2 min 5 s`
+  instead of `65.0 s`; units that are 0 are left out.
 - `query impact` names a gRPC method without the package of its
   service (`Pricing/GetQuote`), as the diagrams do; the key that
   `--details` prints keeps the full name.

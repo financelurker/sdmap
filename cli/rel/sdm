@@ -20,4 +20,16 @@ while [ -h "$self" ]; do
   esac
 done
 
-exec "$(dirname "$self")/sdm-release" eval 'SdmCli.main(System.argv())' "$@"
+run() {
+  "$(dirname "$self")/sdm-release" eval 'SdmCli.main(System.argv())' "$@"
+}
+
+# In a terminal, acquire, build and run hide the cursor while they show
+# their progress; it comes back however the command ends, Ctrl-C included.
+if [ -t 2 ]; then
+  trap 'printf "\033[?25h" >&2' EXIT
+  trap 'exit 130' INT TERM
+  run "$@"
+else
+  exec "$(dirname "$self")/sdm-release" eval 'SdmCli.main(System.argv())' "$@"
+fi
