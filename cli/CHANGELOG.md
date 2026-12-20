@@ -118,6 +118,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The release no longer carries Leaflet's license
   (`BSD-2-Clause-Leaflet.txt`): the web map no longer bundles Leaflet.
 
+### Fixed
+
+- `query impact` names a gRPC method without the package of its
+  service (`Pricing/GetQuote`), as the diagrams do; the key that
+  `--details` prints keeps the full name.
+
 ### Added
 
 - `sdm query impact ELEMENT`: for a method, a contract (an endpoint, a
