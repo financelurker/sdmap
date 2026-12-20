@@ -168,6 +168,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The page, scripts and style that the output copies into every web map
+  carry the SDMap Output Exception (`AGPL-3.0-only WITH
+  AdditionRef-SDMap-output-exception`): as part of an output, they may be
+  conveyed under terms of your choice, so a web map belongs to whoever
+  generated it.
 - Renamed the Mix application `sdm_webmap` to `sdmap_webmap` and its modules from
   `SdmWebmap` to `SdmapWebmap`.
 

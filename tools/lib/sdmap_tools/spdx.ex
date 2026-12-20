@@ -15,7 +15,7 @@ defmodule SdmapTools.Spdx do
   alias SdmapTools.{Layout, Reuse}
 
   @header_lines 10
-  @pattern ~r/SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)/
+  @pattern ~r/SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+(?:\s+WITH\s+[A-Za-z0-9.+-]+)?)/
 
   @typedoc "A finding: the file path and what is wrong with it."
   @type issue ::

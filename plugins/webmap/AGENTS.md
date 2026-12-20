@@ -12,7 +12,10 @@ Details are in the [README](README.md), the rules for the whole repository
 in the [root `AGENTS.md`](../../AGENTS.md).
 
 - License: AGPL-3.0-only. Every source file carries the matching SPDX
-  header.
+  header. The files in `priv/app/`, which the output copies into every web
+  map, carry `AGPL-3.0-only WITH AdditionRef-SDMap-output-exception`
+  instead, so that an output belongs to whoever generated it; a new file
+  copied into outputs needs the same, and `SdmapTools.Layout` must list it.
 - May depend on `spec`, `sdk` and libraries, never another plugin, declared
   with `sdmap_dep/2` in `mix.exs`.
 - A user-visible change adds an entry under `## [Unreleased]` in

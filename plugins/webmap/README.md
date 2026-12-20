@@ -358,3 +358,11 @@ one per core).
 ## License
 
 [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt).
+
+## License of outputs
+
+A web map belongs to whoever generated it. The page, scripts and style that
+the output copies from `priv/app/` into every web map carry the
+[SDMap Output Exception](LICENSES/AdditionRef-SDMap-output-exception.txt): as
+part of an output, they may be conveyed under terms of your choice. On their
+own, or as part of SDMap or another program, they stay AGPL-3.0-only.

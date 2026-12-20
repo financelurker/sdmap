@@ -1,0 +1,14 @@
+SDMap Output Exception
+
+As an additional permission under section 7 of the GNU Affero General Public
+License, version 3, you may convey a file that carries this exception, and
+modified versions of it, as part of an output that Software Documentation Map
+generated, under terms of your choice, without the requirements of that
+license.
+
+This permission applies only while the file is part of such an output. It
+does not apply to the file when it is conveyed on its own or as part of
+Software Documentation Map or another program.
+
+If you modify Software Documentation Map, you may extend this exception to
+your version of the file, but you are not obliged to do so.

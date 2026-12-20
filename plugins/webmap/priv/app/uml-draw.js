@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 financelurker
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SDMap-output-exception
 //
 // The pieces the UML view is drawn of, one renderer for each kind:
 // lines, text, ports, the shapes of contracts, arrow heads, and the tests

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 financelurker
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SDMap-output-exception
 //
 // The levels of detail of the UML view: what of an element shows at which
 // zoom. uml.js asks only here; its drawing functions draw what the answer

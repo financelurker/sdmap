@@ -28,6 +28,10 @@ defmodule SdmapCli.Release do
   def license_files do
     [
       %{source: "LICENSES/AGPL-3.0-only.txt", target: "AGPL-3.0-only.txt"},
+      %{
+        source: "LICENSES/AdditionRef-SDMap-output-exception.txt",
+        target: "AdditionRef-SDMap-output-exception.txt"
+      },
       %{source: "LICENSES/Apache-2.0.txt", target: "Apache-2.0.txt"},
       %{source: "LICENSES/CC-BY-4.0.txt", target: "CC-BY-4.0.txt"}
     ]
