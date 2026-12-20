@@ -95,6 +95,13 @@ defmodule SdmSpecTest do
 
       assert {:error, _} = SdmSpec.validate(:map, with_flow.(Map.delete(flow, "truncated")))
 
+      # A call on `this`: only `true`.
+      on_this = fn value -> put_in(flow, ["nodes", Access.at(2), "this"], value) end
+      assert SdmSpec.validate(:map, with_flow.(on_this.(true))) == :ok
+
+      assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/this", _}]} =
+               SdmSpec.validate(:map, with_flow.(on_this.(false)))
+
       # The rules: numbers of nodes and order.
       broken = %{
         flow

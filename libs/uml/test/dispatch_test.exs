@@ -215,6 +215,46 @@ defmodule SdmUml.DispatchTest do
     assert Dispatch.class_name(index, outer) == "Outer"
   end
 
+  # Report.render() calls header() on `this` (and on another Report, a
+  # parameter); AuditReport extends Report and overrides header().
+  defp report_map do
+    report = class("x.Report")
+    audit = class("x.AuditReport", %{"super" => "x.Report"})
+    header = method(report, "header")
+    audit_header = method(audit, "header")
+    call = %{"kind" => "call", "method" => header.key, "dispatch" => true}
+
+    render =
+      method(report, "render", %{
+        "control_flow" => %{"nodes" => [Map.put(call, "this", true), call]}
+      })
+
+    elements = [report, audit, header, audit_header, render]
+    index = Dispatch.index(elements, [], %{header.id => [header, audit_header]})
+    %{index: index, header: header, render: render, call: call, audit: audit}
+  end
+
+  test "a call on this runs the method of the object's class" do
+    r = report_map()
+    on_this = Map.put(r.call, "this", true)
+
+    keys = fn node, this ->
+      for {c, m} <- Dispatch.targets(r.index, r.header, node, r.render, nil, this),
+          do: {c.key, m.key}
+    end
+
+    both = [{"x.AuditReport", "x.AuditReport#header()V"}, {"x.Report", "x.Report#header()V"}]
+    assert keys.(on_this, nil) == both
+    assert keys.(on_this, r.audit) == [{"x.AuditReport", "x.AuditReport#header()V"}]
+    # A call on another object of the class may reach both.
+    assert keys.(r.call, r.audit) == both
+  end
+
+  test "a method that inherits into a class with other targets has a variant for it" do
+    r = report_map()
+    assert Dispatch.variants(r.index) == %{r.render.id => [r.audit]}
+  end
+
   property "the targets do not depend on the order of elements and links" do
     m = map()
     injects = Link.new("injects", m.svc.id, m.notifier.id)

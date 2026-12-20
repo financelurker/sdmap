@@ -1001,10 +1001,11 @@ test.describe("behaviours dispatch", () => {
   const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"importAll()\"))";
 
   // importAll() calls Notifier.notify(), which MailNotifier and
-  // LogNotifier implement, and Auditor.audit(), which nothing in the map
-  // implements. In the sequence both are extension points: each call is
-  // an alt frame named after the called method, one alternative per
-  // implementation.
+  // LogNotifier implement, and a lambda of ImportController, and
+  // Auditor.audit(), which nothing in the map implements. In the sequence
+  // both are extension points: each call is an alt frame named after the
+  // called method, one alternative per implementation, as in the
+  // activity; the lambda's is a row named by its line.
   test("shows a call of an extension point as alternatives in the sequence", async ({ page }) => {
     const errors = await open(page, "behaviours");
     await page.selectOption("#uml-flow-mode", "sequence");
@@ -1014,11 +1015,11 @@ test.describe("behaviours dispatch", () => {
     await expectClean(page, "sequence of POST /import");
     const flow = box + " > g.flow";
     expect(await texts(page, flow + " > text.flow-alt-text")).toEqual(["alt Notifier.notify()", "alt Auditor.audit()"]);
-    expect(await texts(page, flow + " > text.flow-alt-guard")).toEqual(["[LogNotifier]", "[MailNotifier]", "no implementation in the map"]);
+    expect(await texts(page, flow + " > text.flow-alt-guard")).toEqual(["[λ:60]", "[LogNotifier]", "[MailNotifier]", "no implementation in the map"]);
     // Each alt is a frame of a row that names the called method and a row
     // per alternative, with a dashed line between two alternatives.
-    expect(await page.locator(flow + " > path.flow-alt").count()).toBe(4);
-    expect(await page.locator(flow + " > line.flow-alt-sep").count()).toBe(1);
+    expect(await page.locator(flow + " > path.flow-alt").count()).toBe(5);
+    expect(await page.locator(flow + " > line.flow-alt-sep").count()).toBe(2);
     // Each implementation is a ref to its own method on its bean.
     const refs = await texts(page, flow + " > text.flow-ref-text");
     expect(refs).toContain("MailNotifier.notify()");

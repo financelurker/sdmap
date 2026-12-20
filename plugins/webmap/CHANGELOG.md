@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The sequence shows a dispatched call as the activity does, at each
+  place that makes it: one `alt` per call, with the same targets (from
+  `SdmUml.Dispatch`) and the same names of their classes
+  (`Outer.NestedStrategy`, `Op.ADD`, `λ:10` for a lambda of the caller's
+  class, which is a row of its own); a call with only one target is a
+  call of it, on the lifeline of the class or bean that runs it, also
+  where that class inherits the method.
+- Zooming into a call of a method on an object of a class below the
+  method's own shows what the method runs for that class: an activity of
+  the method for the class (key `method@class` in the file of the
+  method), and in the sequence its calls for the class (`calls_on` of
+  the method's element), where a call on `this` reaches other methods
+  there, such as `AuditReport.header()` inside `Report.render()`.
 - A request made in a lambda shows in the sequence, as an arrow to its
   handler with a `ref` and a reply, as one made by the method itself; in
   the activity the lambda is a node of its own, named after its request

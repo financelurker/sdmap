@@ -453,6 +453,73 @@ defmodule SdmWebmap.UmlTest do
            ]
   end
 
+  test "a dispatched call is an alt at each place that makes it, and on this for the object's class" do
+    base = input()
+    a = Enum.find(base.elements, &(&1.key == "com.x.A"))
+    b = Enum.find(base.elements, &(&1.key == "com.x.B"))
+    c = Enum.find(base.elements, &(&1.key == "com.x.C"))
+    c = %{c | attributes: Map.put(c.attributes, "super", "com.x.B")}
+    others = Enum.reject(base.elements, &(&1.key in ["com.x.A#run()V", "com.x.C"]))
+
+    method = fn class, name, nodes ->
+      Element.new("method", "s", class.key <> "#" <> name <> "()V",
+        name: name <> "()",
+        parent: class.id,
+        layers: ["java"],
+        attributes: %{
+          "access" => ["public"],
+          "control_flow" => %{"nodes" => nodes, "edges" => []}
+        }
+      )
+    end
+
+    # A.run calls header() of a B twice; B.render calls it on this. C
+    # extends B and overrides header().
+    call = %{"kind" => "call", "method" => "com.x.B#header()V", "dispatch" => true}
+    run = method.(a, "run", [call, call])
+    render = method.(b, "render", [Map.put(call, "this", true)])
+    header = method.(b, "header", [])
+    c_header = method.(c, "header", [])
+
+    links = [
+      Link.new("calls", run.id, header.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("calls", render.id, header.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("overrides", c_header.id, header.id)
+    ]
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([c, run, render, header, c_header | others], & &1.id),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+      })
+
+    elements =
+      for {"uml/" <> _, content} <- files,
+          {f, [_ | _] = args} = call(content),
+          f in ["map", "diagram"],
+          reduce: %{} do
+        acc -> Map.merge(acc, List.last(args)["elements"] || %{})
+      end
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+
+    alt = [
+      "alt",
+      "B.header()",
+      [[number.(header), number.(b)], [number.(c_header), number.(c)]],
+      ["B", "C"]
+    ]
+
+    assert elements["#{number.(run)}"]["calls"] == [alt, alt]
+    assert elements["#{number.(render)}"]["calls"] == [alt]
+
+    assert elements["#{number.(render)}"]["calls_on"] == %{
+             "#{number.(c)}" => [["alt", "B.header()", [[number.(c_header), number.(c)]], ["C"]]]
+           }
+  end
+
   test "a call to an operation of the map names the parameters of the method that serves it" do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))

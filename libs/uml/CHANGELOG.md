@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Dispatch`: a call on `this` runs the methods of the caller's
+  class and below, or of the class given to `targets/6`, never a lambda.
+  `variants/1` names, for each method that makes such a call, the classes
+  below its own that inherit it and run other code there.
 - `SdmUml.Dispatch`: what a dispatched call may run, for each class of
   the map that its object may be of (the call's `receiver` or a class
   below it that may have objects), the method that runs for it, its own

@@ -160,6 +160,8 @@ defmodule SdmWebmap.Activity do
           optional(:dispatch) => SdmUml.Dispatch.t(),
           optional(:caller) => SdmSdk.Element.t(),
           optional(:position) => non_neg_integer(),
+          optional(:variants) => %{String.t() => [SdmSdk.Element.t()]},
+          optional(:this) => SdmSdk.Element.t(),
           optional(:calling) => MapSet.t(String.t()),
           optional(:builders) => SdmUml.Prepare.builders(),
           optional(:offered) => %{String.t() => [effect()]},
@@ -278,14 +280,14 @@ defmodule SdmWebmap.Activity do
             {acc, next, outside}
 
           {activity, refs} ->
+            {acc, refs} = variants(m, env, own, Map.put(acc, place(m, env), activity), refs)
             # Methods of other beans are built in their bean's file.
             refs = Enum.reject(refs, &match?({:bean, _, _}, &1))
 
             {inside, more} =
               Enum.split_with(refs, &(env[:in_classes] == true or not match?({:class, _, _}, &1)))
 
-            {Map.put(acc, place(m, env), activity), next ++ Enum.map(inside, &target/1),
-             outside ++ Enum.map(more, &target/1)}
+            {acc, next ++ Enum.map(inside, &target/1), outside ++ Enum.map(more, &target/1)}
         end
       end)
 
@@ -298,10 +300,37 @@ defmodule SdmWebmap.Activity do
     reach(next, env, own, {acc, outside}, seen)
   end
 
+  # The activities of `m` for objects of the classes below its own that
+  # run it with other targets (see `SdmUml.Dispatch.variants/1`), next to
+  # its own, under its key and that of the class (see `variant/3`).
+  defp variants(m, env, own, acc, refs) do
+    for class <- env |> Map.get(:variants, %{}) |> Map.get(m.id, []),
+        key = variant(m, class, env),
+        key != nil,
+        {activity, more} <- [with_helpers(m, Map.put(env, :this, class), own)],
+        reduce: {acc, refs} do
+      {acc, refs} -> {Map.put(acc, place(m, env, key), activity), refs ++ more}
+    end
+  end
+
+  # The key of the activity of `m` for objects of `class`, if it has one:
+  # its own and the class's number, such as "12@40".
+  defp variant(m, class, env) do
+    with [_ | _] = classes <- env |> Map.get(:variants, %{}) |> Map.get(m.id),
+         true <- Enum.any?(classes, &(&1.id == class.id)),
+         n when n != nil <- env.numbers[class.id] do
+      key(m, env) <> "@" <> Integer.to_string(n)
+    else
+      _ -> nil
+    end
+  end
+
   # Where an activity goes: under its key in the bean's file, or in the
   # file of its class.
-  defp place(m, env),
-    do: if(env[:in_classes] == true, do: {class_file(m, env), key(m, env)}, else: key(m, env))
+  defp place(m, env, key \\ nil) do
+    key = key || key(m, env)
+    if env[:in_classes] == true, do: {class_file(m, env), key}, else: key
+  end
 
   defp target({:class, _file, element}), do: element
   defp target({:bean, _file, element}), do: element
@@ -1088,6 +1117,8 @@ defmodule SdmWebmap.Activity do
     do: for({_label, h, _effects, _end} <- steps, h != nil, do: h)
 
   defp called({:lambda, _, h, _effects, _end}) when h != nil, do: [h]
+  defp called({:action, _, _, _, _, {:variant, nil, _key}}), do: []
+  defp called({:action, _, _, _, _, {:variant, h, _key}}), do: [h]
   defp called({:action, _, _, _, _, h}), do: [h]
 
   defp called({:pipeline, _, _, _, steps}),
@@ -1354,10 +1385,24 @@ defmodule SdmWebmap.Activity do
         named_call(target, key, line, env, own, class)
 
       match?({:class, _, _}, helper = helper(target, env, own)) ->
-        {:action, line, name_of(bean, env) <> "." <> target.name, n, leaving(target, env), helper}
+        {:action, line, name_of(bean, env) <> "." <> target.name, n, leaving(target, env),
+         with_variant(helper, target, class, env)}
+
+      variant = with_variant(nil, target, class, env) ->
+        {:action, line, name_of(bean, env) <> "." <> target.name, n, leaving(target, env),
+         variant}
 
       true ->
         {:action, line, name_of(bean, env) <> "." <> target.name, n, leaving(target, env)}
+    end
+  end
+
+  # An action of a method on an object of a class that runs it with other
+  # targets opens the method's activity for that class.
+  defp with_variant(helper, target, class, env) do
+    case variant(target, class, env) do
+      nil -> helper
+      key -> {:variant, helper, key}
     end
   end
 
@@ -1425,7 +1470,14 @@ defmodule SdmWebmap.Activity do
         []
 
       index ->
-        SdmUml.Dispatch.targets(index, target, n, Map.get(env, :caller), Map.get(env, :position))
+        SdmUml.Dispatch.targets(
+          index,
+          target,
+          n,
+          Map.get(env, :caller),
+          Map.get(env, :position),
+          Map.get(env, :this)
+        )
     end
   end
 
@@ -2213,8 +2265,7 @@ defmodule SdmWebmap.Activity do
         ["create", line, label, nil, ins, outs, nil]
 
       {:action, line, label, n, effects} ->
-        file = if not boundary?(env.by_id[env.ids[n]], env), do: file(n, env)
-        ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
+        action_json(line, label, n, effects, ins, outs, env)
 
       {:object, dir, text} ->
         ["object", nil, text, nil, ins, outs, Atom.to_string(dir)]
@@ -2228,6 +2279,18 @@ defmodule SdmWebmap.Activity do
   # file of the method's class.
   defp calling_json({:action, line, label, n, effects, {:class, file, _method}}, ins, outs, env),
     do: ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
+
+  # An action that opens the activity of the method for the object's
+  # class: its key as the third entry.
+  defp calling_json({:action, line, label, n, effects, {:variant, helper, key}}, ins, outs, env) do
+    [kind, line, label, n, ins, outs, [file, effects_json]] =
+      case helper do
+        nil -> action_json(line, label, n, effects, ins, outs, env)
+        helper -> calling_json({:action, line, label, n, effects, helper}, ins, outs, env)
+      end
+
+    [kind, line, label, n, ins, outs, [file, effects_json, key]]
+  end
 
   defp calling_json({:pipeline, line, family, intype, steps}, ins, outs, env) do
     effects =
@@ -2288,6 +2351,11 @@ defmodule SdmWebmap.Activity do
     outs = Enum.uniq(outs ++ SdmUml.Prepare.results(prepared))
     label = SdmUml.Prepare.label(prepared)
     ["prepare", line, label, nil, ins, outs, internal(calls, reaches, steps, env)]
+  end
+
+  defp action_json(line, label, n, effects, ins, outs, env) do
+    file = if not boundary?(env.by_id[env.ids[n]], env), do: file(n, env)
+    ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
   end
 
   defp internal(calls, reaches, steps, env) do

@@ -24,7 +24,7 @@ arrays truncated=false
 check truncated=false
   0 initial
   1 decision condition=value instanceof Owner line=82
-  2 call line=83 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  2 call line=83 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V this=true
   3 merge
   4 return line=85
   5 final
@@ -38,7 +38,7 @@ check truncated=false
 computed truncated=false
   0 initial
   1 decision computed=true line=73
-  2 call line=74 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  2 call line=74 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V this=true
   3 return line=75
   4 return line=77
   5 final
@@ -51,9 +51,9 @@ computed truncated=false
 
 constants truncated=false
   0 initial
-  1 call arguments=_,4 line=172 method=org.sdm.flow.Flows#pick(Ljava/lang/Object;I)V
-  2 call arguments=Owner.class,_ line=173 method=org.sdm.flow.Flows#pick(Ljava/lang/Object;I)V
-  3 call line=174 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  1 call arguments=_,4 line=172 method=org.sdm.flow.Flows#pick(Ljava/lang/Object;I)V this=true
+  2 call arguments=Owner.class,_ line=173 method=org.sdm.flow.Flows#pick(Ljava/lang/Object;I)V this=true
+  3 call line=174 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V this=true
   4 call lambda=true line=175 method=org.sdm.flow.Flows#lambda$constants$1(Ljava/util/List;)Ljava/util/List;
   5 call arguments=Owner.class,_ line=175 method=org.sdm.flow.Flows#with(Ljava/lang/Class;Ljava/util/function/Supplier;)V
   6 call arguments=1,2 line=176 method=java.util.List#subList(II)Ljava/util/List;
@@ -90,7 +90,7 @@ counted truncated=false
   0 initial
   1 call line=163 method=org.sdm.flow.Owner#count(Ljava/lang/String;)I
   2 decision condition=count(…) > 0 line=163
-  3 call line=164 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  3 call line=164 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V this=true
   4 return line=165
   5 return line=167
   6 final
@@ -132,9 +132,9 @@ greet truncated=false
 guarded truncated=false
   0 initial
   1 call line=63 method=org.sdm.flow.Owner#getName()Ljava/lang/String;
-  2 call line=63 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  2 call line=63 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V this=true
   3 write class=org.sdm.flow.Flows field=current line=67
-  4 call line=65 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  4 call line=65 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V this=true
   5 write class=org.sdm.flow.Flows field=current line=67
   6 write class=org.sdm.flow.Flows field=current line=67
   7 throw line=68
@@ -222,7 +222,7 @@ straight truncated=false
   1 call line=16 method=org.sdm.flow.Owner#setName(Ljava/lang/String;)V
   2 write class=org.sdm.flow.Flows field=current line=17
   3 call line=18 method=org.sdm.flow.Owner#getName()Ljava/lang/String;
-  4 call line=18 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V
+  4 call line=18 method=org.sdm.flow.Flows#log(Ljava/lang/String;)V this=true
   5 return line=19
   6 final
   0 -> 1

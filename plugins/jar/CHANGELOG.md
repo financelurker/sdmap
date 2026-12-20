@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls in control flows that are made on `this` have `this: true`
+  (see the spec).
 - Calls that name an interface or class of a bundled library, which
   classes of the artifact implement or extend directly, reach those
   classes' methods: the type is in the map, in its library, with the

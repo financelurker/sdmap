@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmJavaArchive.ControlFlow`: a call on `this` (slot 0, loaded right
+  before the call's arguments, in an instance method that never stores
+  to it) has `"this": true`. `build/6` takes whether the method is an
+  instance method.
 - `SdmJavaArchive.Hierarchy.new/2` takes the types known to exist
   outside the classes, such as in bundled libraries; a call that names
   one that the classes extend or implement directly is inherited, and
