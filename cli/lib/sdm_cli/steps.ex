@@ -79,7 +79,12 @@ defmodule SdmCli.Steps do
 
   @impl true
   def init({settings, config_path}) do
-    if settings.progress, do: Process.send_after(self(), :tick, @interval)
+    if settings.progress do
+      # The cursor would blink over the bars; finish/2 shows it again, and
+      # bin/sdm does so too if the command ends otherwise.
+      IO.write(:stderr, "\e[?25l")
+      Process.send_after(self(), :tick, @interval)
+    end
 
     {name, sources} =
       case Config.load(config_path) do
@@ -174,6 +179,7 @@ defmodule SdmCli.Steps do
       end
 
     st = st |> blank() |> status(word, text, color)
+    if st.progress, do: IO.write(:stderr, "\e[?25h")
     {:reply, :ok, st}
   end
 
@@ -526,5 +532,30 @@ defmodule SdmCli.Steps do
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  defp since(t), do: :erlang.float_to_binary((now() - t) / 1000, decimals: 1) <> " s"
+  defp since(t), do: duration(now() - t)
+
+  @doc """
+  Formats a duration in milliseconds: tenths of a second below a minute,
+  whole hours, minutes and seconds from a minute on, leaving out the units
+  that are 0.
+
+      iex> SdmCli.Steps.duration(2_345)
+      "2.3 s"
+
+      iex> SdmCli.Steps.duration(65_400)
+      "1 min 5 s"
+
+      iex> SdmCli.Steps.duration(3_725_000)
+      "1 h 2 min 5 s"
+  """
+  @spec duration(non_neg_integer()) :: String.t()
+  def duration(ms) when ms < 60_000, do: :erlang.float_to_binary(ms / 1000, decimals: 1) <> " s"
+
+  def duration(ms) do
+    s = div(ms, 1000)
+
+    [{div(s, 3600), "h"}, {div(rem(s, 3600), 60), "min"}, {rem(s, 60), "s"}]
+    |> Enum.reject(fn {n, _} -> n == 0 end)
+    |> Enum.map_join(" ", fn {n, unit} -> "#{n} #{unit}" end)
+  end
 end

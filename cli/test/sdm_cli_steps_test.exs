@@ -11,6 +11,18 @@ defmodule SdmCliStepsTest do
 
   @plain %{details: false, color: false}
 
+  doctest Steps
+
+  test "a duration shows only the units it has, hours only when it took hours" do
+    assert Steps.duration(0) == "0.0 s"
+    assert Steps.duration(59_949) == "59.9 s"
+    assert Steps.duration(60_000) == "1 min"
+    assert Steps.duration(120_999) == "2 min"
+    assert Steps.duration(3_600_000) == "1 h"
+    assert Steps.duration(3_605_000) == "1 h 5 s"
+    assert Steps.duration(90_061_000) == "25 h 1 min 1 s"
+  end
+
   test "a warning names classes without their package and its place only with details" do
     d = %Diagnostic{
       severity: :warning,
@@ -71,6 +83,9 @@ defmodule SdmCliStepsTest do
   test "in a terminal, progress is drawn below the steps and overwritten without flicker" do
     err = run_build(%{interval: 0})
 
+    # The cursor is hidden while progress is shown.
+    assert String.starts_with?(err, "\e[?25l")
+    assert String.ends_with?(err, "\e[?25h")
     assert err =~ ~r/   Analyzing jar  0 done, \d+\.\d s/
     assert err =~ ~r/         jar █{10}░{10}  5\/10 classes/u
     assert err =~ ~r/     Writing ░{20}  0\/1 outputs  \/tmp\/out/u
@@ -78,7 +93,7 @@ defmodule SdmCliStepsTest do
     # A line replaces the display in the same write that erases it, and the
     # display is redrawn over itself: nothing is erased on its own. An
     # unchanged display is not drawn again.
-    refute err =~ ~r/\r(\e\[\d+A)?\e\[J(\r|\e|$)/
+    refute err =~ ~r/\r(\e\[\d+A)?\e\[J(\r|\e\[\d|\e\[[JK]|$)/
     draws = String.split(err, "\r")
     refute Enum.any?(Enum.chunk_every(draws, 2, 1, :discard), fn [a, b] -> a == b end)
 
@@ -103,7 +118,7 @@ defmodule SdmCliStepsTest do
   # up, "\e[K" erases the rest of the line and "\e[J" also all lines below.
   defp screen(text) do
     ~r/\r|\e\[\d+A|\e\[K|\e\[J|\n/
-    |> Regex.split(text, include_captures: true)
+    |> Regex.split(String.replace(text, ~r/\e\[\?25[lh]/, ""), include_captures: true)
     |> Enum.reduce({[""], 0, 0}, fn
       "\r", {lines, row, _col} ->
         {lines, row, 0}
