@@ -59,7 +59,7 @@ defmodule SdmCliStepsTest do
     capture_io(:stderr, fn ->
       steps =
         Steps.start(
-          Map.merge(%{progress: true, color: false, details: false, width: 80}, settings),
+          Map.merge(%{progress: true, color: false, details: false, width: 100}, settings),
           "none"
         )
 
@@ -69,14 +69,19 @@ defmodule SdmCliStepsTest do
       report.({:cache, :miss})
       report.({:analyzers, 3})
       report.({:analyzer, "jar", :started})
-      for done <- 1..10, do: report.({:analyzer, "jar", {:progress, done, 10, "classes"}})
-      report.({:analyzer, "jar", {:progress, 10, 10, "classes"}})
+      report.({:analyzer, "jar", {:progress, 0, 2, "sources"}})
+
+      for done <- 1..10,
+          do: report.({:analyzer, "jar", {:progress, "app", done, 10, "classes"}})
+
+      report.({:analyzer, "jar", {:progress, 1, 2, "sources"}})
       report.({:analyzer, "jar", {:done, []}})
       report.({:map, :started})
       for done <- 0..5, do: report.({:map, {:checking, done, 5}})
       report.({:map, {:built, 3, 2, []}})
       report.({:outputs, 1})
       report.({:output, "/tmp/out", :started})
+      for done <- 0..4, do: report.({:output, "/tmp/out", {:progress, done, 4, "steps"}})
       report.({:output, "/tmp/out", :written})
       assert Steps.built(steps, {:ok, %{diagnostics: [], outputs: ["/x/out"], kept: []}}) == 0
       assert Steps.finish(steps, 0) == 0
@@ -89,11 +94,18 @@ defmodule SdmCliStepsTest do
     # The cursor is hidden while progress is shown.
     assert String.starts_with?(err, "\e[?25l")
     assert String.ends_with?(err, "\e[?25h")
-    assert err =~ ~r/    Checking █{15}░{15}  1\/2 steps  map cache  \d+\.\d s/u
-    assert err =~ ~r/   Analyzing ░{30}  0\/3 analyzers  jar  \d+\.\d s/u
-    assert err =~ ~r/         jar █{15}░{15}  5\/10 classes\e/u
-    assert err =~ ~r/    Building █{18}░{12}  3\/5 elements and links  map  \d+\.\d s/u
-    assert err =~ ~r/     Writing ░{30}  0\/1 outputs  \/tmp\/out  \d+\.\d s/u
+    assert err =~ ~r/    Checking     █{15}░{15}  1\/2 steps  map cache  \d+\.\d s/u
+    assert err =~ ~r/   Analyzing     ░{30}  0\/3 analyzers  jar  \d+\.\d s/u
+    assert err =~ ~r/    Building     █{18}░{12}  3\/5 elements and links  \d+\.\d s/u
+    assert err =~ ~r/     Writing     ░{30}  0\/1 outputs  \/tmp\/out  \d+\.\d s/u
+
+    # Work inside a step shows as a tree below it: the analyzer with its
+    # sources and the source with its classes; the output with its steps.
+    assert err =~
+             ~r/   Analyzing     ░{30}  0\/3 analyzers  \d+\.\d s\e\[K\n    └ jar        █{15}░{15}  1\/2 sources\e\[K\n      └ app      █{30}  10\/10 classes/u
+
+    assert err =~
+             ~r/     Writing     ░{30}  0\/1 outputs  \d+\.\d s\e\[K\n      └ \/tmp\/out █{15}░{15}  2\/4 steps/u
 
     # Every line of the display is a bar.
     progress =
@@ -103,7 +115,7 @@ defmodule SdmCliStepsTest do
           do: String.replace(line, ~r/\e\[[0-9;?]*[A-Za-z]/, "")
 
     assert progress != []
-    assert Enum.all?(progress, &(&1 =~ ~r/^ *\S+ [█░]{30}  \d+\/\d+ \S/u))
+    assert Enum.all?(progress, &(&1 =~ ~r/^ *(└ )?\S+ +[█░]{30}  \d+\/\d+ \S/u))
 
     # A line replaces the display in the same write that erases it, and the
     # display is redrawn over itself: nothing is erased on its own. An

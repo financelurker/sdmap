@@ -164,9 +164,13 @@ defmodule SdmJpa.Analyzer do
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     results =
-      for artifact <- input.elements,
-          artifact.type == "artifact",
-          do: analyze_artifact(artifact, input)
+      SdmSdk.Analyzer.map_nested(
+        input,
+        Enum.filter(input.elements, &(&1.type == "artifact")),
+        "artifacts",
+        & &1.source,
+        &analyze_artifact/2
+      )
 
     # Tables of modules that several artifacts map end up in one dataset.
     new_tables =
@@ -282,7 +286,7 @@ defmodule SdmJpa.Analyzer do
       |> Enum.with_index(1)
       |> Enum.map(fn {{_key, class}, done} ->
         mappings = entity(class, ctx)
-        input.progress.(done, total, "entities of #{artifact.source}")
+        input.progress.(done, total, "entities")
         {class, mappings}
       end)
 

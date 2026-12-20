@@ -63,4 +63,47 @@ defmodule SdmSdkTest do
     assert SdmSpec.validate(:map, map) == :ok
     assert Link.sort_key(link) == {class.id, "references", other.id}
   end
+
+  test "map_nested reports the items and gives each call the item's nested progress" do
+    test = self()
+
+    input = %SdmSdk.Analyzer.Input{
+      sources: [],
+      read: fn _, _ -> {:error, nil} end,
+      elements: [],
+      links: [],
+      options: %{},
+      progress: fn done, total, unit -> send(test, {:outer, done, total, unit}) end,
+      nested: fn name ->
+        fn done, total, unit -> send(test, {:inner, name, done, total, unit}) end
+      end
+    }
+
+    result =
+      SdmSdk.Analyzer.map_nested(input, ["a", "b"], "sources", &String.upcase/1, fn item, input ->
+        input.progress.(1, 1, "classes")
+        item <> "!"
+      end)
+
+    assert result == ["a!", "b!"]
+
+    assert collect() == [
+             {:outer, 0, 2, "sources"},
+             {:inner, "A", 1, 1, "classes"},
+             {:outer, 1, 2, "sources"},
+             {:inner, "B", 1, 1, "classes"},
+             {:outer, 2, 2, "sources"}
+           ]
+
+    assert SdmSdk.Analyzer.map_nested(input, [], "sources", & &1, fn _, _ -> :x end) == []
+    assert collect() == []
+  end
+
+  defp collect do
+    receive do
+      message -> [message | collect()]
+    after
+      0 -> []
+    end
+  end
 end

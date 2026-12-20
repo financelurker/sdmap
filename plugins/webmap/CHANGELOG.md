@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The output reports its progress through `progress` in its input, for
+  the progress bar of `sdm run`: over the seven steps of preparing its
+  files, then over the files as it makes each; its files do not depend
+  on it.
 - The sequence shows a dispatched call as the activity does, at each
   place that makes it: one `alt` per call, with the same targets (from
   `SdmUml.Dispatch`) and the same names of their classes

@@ -261,8 +261,14 @@ defmodule SdmJsAnalyzer.AnalyzerTest do
     test = self()
     in1 = input()
     report = fn done, total, unit -> send(test, {:progress, done, total, unit}) end
-    assert canonical(analyze(%{in1 | progress: report})) == canonical(analyze(in1))
-    assert_received {:progress, total, total, unit}
-    assert unit =~ "scripts of "
+
+    nested = fn name ->
+      fn done, total, unit -> send(test, {:nested, name, done, total, unit}) end
+    end
+
+    in2 = %{in1 | progress: report, nested: nested}
+    assert canonical(analyze(in2)) == canonical(analyze(in1))
+    assert_received {:progress, total, total, "sources"}
+    assert_received {:nested, _source, scripts, scripts, "scripts"}
   end
 end

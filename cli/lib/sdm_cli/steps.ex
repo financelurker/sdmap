@@ -25,11 +25,13 @@ defmodule SdmCli.Steps do
     A line of the progress display of `SdmCli.Steps`. Every line of the
     display is one of these, drawn by one function, so that each shows a
     bar: how many of `total` `unit` are `done`, what is being worked on
-    (`detail`) and since when (`since`, monotonic milliseconds).
+    (`detail`) and since when (`since`, monotonic milliseconds). A bar of
+    `depth` 1 or 2 shows the work inside the bar above it, such as the
+    running analyzer and its current source.
     """
 
     @enforce_keys [:label, :done, :total, :unit]
-    defstruct [:label, :done, :total, :unit, detail: nil, since: nil]
+    defstruct [:label, :done, :total, :unit, detail: nil, since: nil, depth: 0]
 
     @type t :: %__MODULE__{
             label: String.t(),
@@ -37,7 +39,8 @@ defmodule SdmCli.Steps do
             total: non_neg_integer(),
             unit: String.t(),
             detail: String.t() | nil,
-            since: integer() | nil
+            since: integer() | nil,
+            depth: 0..2
           }
   end
 
@@ -45,6 +48,8 @@ defmodule SdmCli.Steps do
   alias SdmSdk.Diagnostic
 
   @word 12
+  # The column the bars start after: room for two levels of labels.
+  @label 16
   @bar 30
   # Progress is drawn at most once per interval, and only when it changed.
   @interval 100
@@ -135,6 +140,7 @@ defmodule SdmCli.Steps do
        checking: nil,
        outputs: {0, 0},
        outputs_started: {nil, 0, now()},
+       output_bar: nil,
        build_started: nil,
        map_started: nil,
        name: name,
@@ -234,12 +240,15 @@ defmodule SdmCli.Steps do
   defp event(st, {:analyzer, type, :started}) do
     since = if st.analyzing, do: st.analyzing.since, else: now()
 
-    %{st | analyzing: %{since: since, current: type, started: now(), bar: nil}}
+    %{st | analyzing: %{since: since, current: type, started: now(), bar: nil, nested: nil}}
     |> step(:analyzing)
   end
 
   defp event(st, {:analyzer, _type, {:progress, done, total, unit}}),
     do: put_in(st.analyzing.bar, {done, total, unit})
+
+  defp event(st, {:analyzer, _type, {:progress, name, done, total, unit}}),
+    do: put_in(st.analyzing.nested, {name, done, total, unit})
 
   defp event(st, {:analyzer, type, {_done_or_failed, diagnostics}}) do
     st = %{st | analyzers: st.analyzers + 1}
@@ -277,8 +286,11 @@ defmodule SdmCli.Steps do
 
   defp event(st, {:output, dir, :started}) do
     {_, n, t} = st.outputs_started
-    %{st | outputs_started: {Path.relative_to_cwd(dir), n, t}}
+    %{st | outputs_started: {Path.relative_to_cwd(dir), n, t}, output_bar: nil}
   end
+
+  defp event(st, {:output, _dir, {:progress, done, total, unit}}),
+    do: %{st | output_bar: {done, total, unit}}
 
   defp event(st, {:output, _dir, _status}) do
     {done, n} = st.outputs
@@ -482,8 +494,12 @@ defmodule SdmCli.Steps do
 
   # The lines of the display: bars, and nothing else; one without a total
   # yet is left out.
-  defp lines(st),
-    do: st |> bars() |> Enum.filter(&(&1.total > 0)) |> Enum.map(&render(&1, st))
+  defp lines(st) do
+    case st |> bars() |> Enum.filter(&(&1.total > 0)) do
+      [] -> []
+      [top | _] = bars -> Enum.map(bars, &render(&1, top.label, st))
+    end
+  end
 
   @spec bars(map()) :: [Bar.t()]
   defp bars(%{step: :acquiring, sources: s}),
@@ -511,19 +527,25 @@ defmodule SdmCli.Steps do
     ]
 
   defp bars(%{step: :analyzing, analyzing: a} = st) do
-    all = %Bar{
-      label: "Analyzing",
-      done: st.analyzers,
-      total: max(st.candidates, st.analyzers + 1),
-      unit: "analyzers",
-      detail: a.current,
-      since: a.since
-    }
+    inner =
+      for {done, total, unit} <- [a.bar],
+          do: %Bar{label: a.current, done: done, total: total, unit: unit, depth: 1}
 
-    case a.bar do
-      nil -> [all]
-      {done, total, unit} -> [all, %Bar{label: a.current, done: done, total: total, unit: unit}]
-    end
+    nested =
+      for {name, done, total, unit} <- [a.nested],
+          do: %Bar{label: name, done: done, total: total, unit: unit, depth: 2}
+
+    [
+      %Bar{
+        label: "Analyzing",
+        done: st.analyzers,
+        total: max(st.candidates, st.analyzers + 1),
+        unit: "analyzers",
+        detail: if(inner == [], do: a.current),
+        since: a.since
+      }
+      | inner ++ if(inner == [], do: [], else: nested)
+    ]
   end
 
   # Until the map check reports, the map document is built: a moment.
@@ -536,27 +558,55 @@ defmodule SdmCli.Steps do
         done: done,
         total: total,
         unit: "elements and links",
-        detail: map_name(st),
         since: st.map_started
       }
     ]
 
-  defp bars(%{step: :writing, outputs: {done, n}, outputs_started: {dir, _, t}}),
-    do: [%Bar{label: "Writing", done: done, total: n, unit: "outputs", detail: dir, since: t}]
+  defp bars(%{step: :writing, outputs: {done, n}, outputs_started: {dir, _, t}} = st) do
+    inner =
+      for {d, total, unit} <- [st.output_bar],
+          dir != nil,
+          do: %Bar{label: dir, done: d, total: total, unit: unit, depth: 1}
+
+    [
+      %Bar{
+        label: "Writing",
+        done: done,
+        total: n,
+        unit: "outputs",
+        detail: if(inner == [], do: dir),
+        since: t
+      }
+      | inner
+    ]
+  end
 
   defp bars(_st), do: []
 
-  # The one way a line of the display is drawn.
-  defp render(%Bar{} = b, st) do
+  # The one way a line of the display is drawn. All bars start in the same
+  # column; the label of a bar inside another starts under the first
+  # letter of the step's word, one more for each level, after a "└ ".
+  defp render(%Bar{} = b, word, st) do
     [
-      paint(String.pad_leading(b.label, @word), :cyan, st.color) <>
-        " " <> bar(b.done, b.total, st),
+      paint(label(b, word), :cyan, st.color) <> " " <> bar(b.done, b.total, st),
       "#{b.done}/#{b.total} #{b.unit}",
       b.detail,
       b.since && since(b.since)
     ]
     |> Enum.reject(&is_nil/1)
     |> Enum.join("  ")
+  end
+
+  defp label(%Bar{depth: 0, label: label}, _word),
+    do: String.pad_trailing(String.pad_leading(label, @word), @label)
+
+  defp label(%Bar{depth: depth, label: label}, word) do
+    indent = String.duplicate(" ", @word - String.length(word) + 1 + 2 * (depth - 1))
+    text = indent <> "└ " <> label
+
+    if String.length(text) > @label,
+      do: String.slice(text, 0, @label - 1) <> "…",
+      else: String.pad_trailing(text, @label)
   end
 
   defp bar(_done, 0, _st), do: ""

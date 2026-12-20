@@ -792,22 +792,29 @@ defmodule SdmJar.AnalyzerTest do
     assert canonical(a) == canonical(b)
   end
 
-  test "reports its progress over the classes and libraries; the result does not depend on it" do
+  test "reports its progress over the sources and their classes and libraries; the result does not depend on it" do
     test = self()
     in1 = input(fixture())
     progress = fn done, total, unit -> send(test, {:progress, done, total, unit}) end
-    {:ok, a} = Analyzer.analyze(%{in1 | progress: progress}, max_concurrency: 4)
+
+    nested = fn name ->
+      fn done, total, unit -> send(test, {:nested, name, done, total, unit}) end
+    end
+
+    {:ok, a} = Analyzer.analyze(%{in1 | progress: progress, nested: nested}, max_concurrency: 4)
     {:ok, b} = Analyzer.analyze(in1, max_concurrency: 4)
     assert canonical(a) == canonical(b)
 
-    calls =
-      for {:messages, ms} <- [Process.info(self(), :messages)],
-          {:progress, d, t, u} <- ms,
-          do: {d, t, u}
+    {:messages, ms} = Process.info(self(), :messages)
 
-    assert [{_, total, "classes and libraries of app"} | _] = calls
+    assert for({:progress, d, t, u} <- ms, do: {d, t, u}) == [
+             {0, 1, "sources"},
+             {1, 1, "sources"}
+           ]
 
-    assert Enum.all?(calls, fn {_, t, u} -> t == total and u == "classes and libraries of app" end)
+    calls = for {:nested, "app", d, t, u} <- ms, do: {d, t, u}
+    assert [{_, total, "classes and libraries"} | _] = calls
+    assert Enum.all?(calls, fn {_, t, u} -> t == total and u == "classes and libraries" end)
 
     dones = Enum.map(calls, &elem(&1, 0))
     assert dones == Enum.sort(dones) and List.last(dones) == total

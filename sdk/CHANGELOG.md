@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   items done, their total and their unit, so that SDM can show a progress
   bar. Its result must not depend on the call. By default it does nothing
   (`SdmSdk.Analyzer.no_progress/3`), so existing analyzers keep working.
+- `nested` in `SdmSdk.Analyzer.Input`: for work inside one item of
+  `progress`, such as the classes of one source, it returns a progress
+  function for a bar under the analyzer's own. By default the functions
+  it returns do nothing (`SdmSdk.Analyzer.no_nested/1`).
+- `SdmSdk.Analyzer.map_nested/5`: maps a function over items, such as
+  sources, reports them to `progress` and gives each call the input with
+  the item's `nested` progress.
+- `progress` in `SdmSdk.Output.Input`, with the rules of the analyzers'
+  `progress`, so that an output can report how far its rendering has got.
 
 - `SdmSdk.Ui.script_address/2`: the address `script <name> in <file>` of
   an interaction whose function a script of the page itself declares;

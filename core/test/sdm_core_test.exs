@@ -164,6 +164,18 @@ defmodule SdmCoreTest do
       |> Enum.drop_while(&(elem(&1, 0) == :analyzer))
       |> Enum.split_with(&match?({:map, {:checking, _, _}}, &1))
 
+    {written, rest} =
+      Enum.split_with(rest, &match?({:output, _, {:progress, _, _, "files written"}}, &1))
+
+    # Each output's files, written one at a time.
+    assert written ==
+             for(
+               out <- [one, two],
+               total = out |> Path.join("**") |> Path.wildcard() |> Enum.count(&File.regular?/1),
+               done <- 0..total,
+               do: {:output, out, {:progress, done, total, "files written"}}
+             )
+
     assert [
              {:map, :started},
              {:map, {:built, 8, links, diagnostics}},

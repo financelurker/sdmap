@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The analyzer reports its progress over the classes and libraries of
-  each source through `progress` in its input, for the progress bar of
-  `sdm run`; its result does not depend on it.
+- The analyzer reports its progress over the sources through `progress`
+  in its input, and over the classes and libraries of each through `nested`, for the
+  progress bars of `sdm run`; its result does not depend on it.
 
 ### Changed
 

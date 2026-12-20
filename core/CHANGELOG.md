@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `build` reports when the key of the map cache is known, how many
   analyzers may run, and how far the check of the map has got over its
   elements and links.
+- `build` passes analyzers the `nested` progress of the SDK and outputs
+  their own `progress`, and reports both as events. Writing an output's
+  files reports its progress the same way, in `files written`.
 
 ### Fixed
 
