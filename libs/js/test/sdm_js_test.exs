@@ -334,6 +334,29 @@ b")).value == "ab"
     end
   end
 
+  test "declared_functions: the top level's function declarations, in order" do
+    code = """
+    async function load() { if (a) { function inner() {} } }
+    var save = function () {}
+    let remove = async (id) => fetch(id)
+    const show = id => id, count = 2
+    const total = (a + b) * 2
+    x = function notDeclared() {}
+    function confirmDelete(id) { return confirm(`Delete ${id}?`) }; function load() {}
+    """
+
+    assert SdmJs.declared_functions(code) ==
+             {:ok, ["load", "save", "remove", "show", "confirmDelete"]}
+
+    assert {:ok, []} = SdmJs.declared_functions("")
+
+    assert {:error, %{code: :unterminated_string}} =
+             SdmJs.declared_functions("function a() { 'b }")
+
+    assert {:error, %{code: :limit_exceeded, detail: "max_bytes"}} =
+             SdmJs.declared_functions("function a() {}", max_bytes: 4)
+  end
+
   test "Tree" do
     assert Tree.path(expr!("a.b.c")) == "a.b.c"
     assert Tree.path(expr!("a?.b")) == nil

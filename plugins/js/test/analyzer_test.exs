@@ -86,6 +86,47 @@ defmodule SdmJsAnalyzer.AnalyzerTest do
            ]
   end
 
+  test "a function that a script of the page declares is the page's, by the declaring file" do
+    vets =
+      ~s|<html><body><button id="remove" type="button" onclick="confirmDelete(2)">Remove</button>| <>
+        ~s|<button id="show" type="button" onclick="showPet(1)">Show</button>\n| <>
+        ~s|<script>function confirmDelete(id) { return confirm(id) }</script></body></html>|
+
+    layout = ~s|<html><body><script>const showPet = (id) => id</script></body></html>|
+    vets_key = "templates/vets/vetList.html"
+    layout_path = "BOOT-INF/classes/templates/fragments/layout.html"
+
+    input =
+      input(files: files() ++ [{vets_key, vets}, {"templates/fragments/layout.html", layout}])
+
+    # The layout's script, as a dialect copies it into the page.
+    {offset, length} = :binary.match(layout, "const showPet = (id) => id")
+    copied = %{"language" => "js", "kind" => "script", "path" => layout_path, "offset" => offset}
+    copied = Map.merge(copied, %{"length" => length, "line" => 1, "column" => offset + 1})
+
+    template =
+      Element.new("template", "app", vets_key,
+        attributes: %{"path" => "BOOT-INF/classes/" <> vets_key}
+      )
+
+    elements =
+      for e <- input.elements do
+        if e.type == "screen" and e.key == vets_key,
+          do: update_in(e.attributes["embedded_code"], &(&1 ++ [copied])),
+          else: e
+      end
+
+    c = analyze(%{input | elements: [template | elements]})
+    names = for e <- c.elements, e.type == "interaction", do: e.name
+
+    assert "script confirmDelete in templates/vets/vetList.html" in names
+    # Without a document of the map, the path in the artifact.
+    assert ("script showPet in " <> layout_path) in names
+    # Owner details declares neither: its calls stay the application's.
+    assert "script confirmDelete" in names
+    assert "script showPet" in names
+  end
+
   test "a navigation to another host is only requested, in its namespace", %{c: c} do
     [docs] =
       for e <- c.elements,

@@ -19,7 +19,9 @@ defmodule SdmJsAnalyzer.Analyzer do
   It is parsed with `SdmJs`, never run.
 
   Scripts (`script`, `external_script`) are imperative code, which it
-  does not read: each is a `script_not_analyzed` diagnostic.
+  does not read: each is a `script_not_analyzed` diagnostic. Of the
+  page's own scripts (`script`) it only reads which functions they
+  declare at their top level (`SdmJs.declared_functions/2`).
 
   ## What it adds
 
@@ -28,7 +30,15 @@ defmodule SdmJsAnalyzer.Analyzer do
     * for a call of a function of the page, such as
       `confirmDelete(this.dataset.id)`: the `web` interaction
       `script confirmDelete` (`SdmSdk.Ui.script_address/1`), which the
-      element `offers`. Not if the element, or one inside it, already
+      element `offers`. If a script of the page declares the function
+      (a script of the topmost screen or area above the element, or of
+      the areas in it, also one that a dialect copied in from another
+      file), the address names the file that declares it,
+      `script confirmDelete in templates/owners/ownerDetails.html`
+      (`SdmSdk.Ui.script_address/2`): the key of the map's `template` or
+      `resource_file` with that `path`, else the path in the artifact.
+      Where several scripts declare it, the last wins, with the scripts
+      in the order of their holders' keys. Not if the element, or one inside it, already
       offers an interaction (the markup's link or submit, which the
       handler goes with), unless the handler cancels it (`return false`,
       `event.preventDefault()`);
@@ -118,7 +128,8 @@ defmodule SdmJsAnalyzer.Analyzer do
       by_id: by_id,
       offered: offered(input),
       children: children(input.elements),
-      namespaces: namespaces(input)
+      namespaces: namespaces(input),
+      file_keys: file_keys(input.elements)
     }
 
     holders =
@@ -166,6 +177,17 @@ defmodule SdmJsAnalyzer.Analyzer do
     end
   end
 
+  # The key of the map's document of each path in the artifact.
+  defp file_keys(elements) do
+    for e <- elements,
+        e.type in ["template", "resource_file"],
+        path = e.attributes["path"],
+        is_binary(path),
+        reduce: %{} do
+      acc -> Map.update(acc, {e.source, path}, e.key, &min(&1, e.key))
+    end
+  end
+
   # The elements that offer an interaction already.
   defp offered(input) do
     for l <- input.links, l.type == "offers", into: MapSet.new(), do: l.from
@@ -208,6 +230,8 @@ defmodule SdmJsAnalyzer.Analyzer do
 
       files = Map.new(files)
       namespaces = Map.get(ctx.namespaces, artifact.source, [nil])
+
+      ctx = Map.put(ctx, :declared, declared(holders, artifact, files, ctx))
 
       found =
         for holder <- Enum.sort_by(holders, & &1.id),
@@ -257,6 +281,31 @@ defmodule SdmJsAnalyzer.Analyzer do
         Map.put(loc, "entry", path)
       )
 
+  # The functions that the page's own scripts declare, by the id of the
+  # topmost screen or area above each script: the key of the file that
+  # declares each name. Scripts are taken in the order of their holders'
+  # keys (the screen first), each in its order; a later declaration of a
+  # name wins, as in the browser.
+  defp declared(holders, artifact, files, ctx) do
+    for holder <- Enum.sort_by(holders, & &1.key),
+        %{"kind" => "script"} = entry <- js_code(holder),
+        {:ok, code} <- [code(entry, files[entry["path"]])],
+        {:ok, names} <- [SdmJs.declared_functions(code)],
+        file = Map.get(ctx.file_keys, {artifact.source, entry["path"]}, entry["path"]),
+        name <- names,
+        reduce: %{} do
+      acc -> Map.update(acc, page(holder, ctx), %{name => file}, &Map.put(&1, name, file))
+    end
+  end
+
+  # The id of the topmost screen or area at or above an element, or nil.
+  defp page(element, ctx) do
+    case state(element, ctx) do
+      nil -> nil
+      s -> if state(ctx.by_id[s.parent], ctx), do: page(ctx.by_id[s.parent], ctx), else: s.id
+    end
+  end
+
   ## One entry of embedded code
 
   defp entry(%{"kind" => "handler"} = entry, holder, artifact, files, namespaces, ctx) do
@@ -280,7 +329,7 @@ defmodule SdmJsAnalyzer.Analyzer do
           for(
             name <- h.calls,
             ns <- namespaces,
-            item <- offer(holder, artifact, ns, Ui.script_address(name), event),
+            item <- offer(holder, artifact, ns, script_address(name, holder, ctx), event),
             do: item
           )
 
@@ -292,6 +341,15 @@ defmodule SdmJsAnalyzer.Analyzer do
 
     incomplete = if h.complete, do: [], else: [not_analyzed(entry, holder, ctx)]
     calls ++ navigations ++ incomplete
+  end
+
+  # `script name in file` for a function that a script of the page
+  # declares, else `script name`.
+  defp script_address(name, holder, ctx) do
+    case ctx.declared[page(holder, ctx)][name] do
+      nil -> Ui.script_address(name)
+      file -> Ui.script_address(name, file)
+    end
   end
 
   defp event("href"), do: "click"

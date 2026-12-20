@@ -222,6 +222,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `web` interactions handled by a script: a function that a script of
+  the page itself declares has the file that declares it in its address
+  (`script <name> in <file>`), so that functions of the same name on
+  different pages are different interactions.
 - `spring.model`: `source: method` also stands for a `@ModelAttribute`
   method of a `@ControllerAdvice` that applies to the controller, and for
   one that returns nothing and adds attributes to its `Model`.

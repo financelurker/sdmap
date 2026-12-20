@@ -166,16 +166,39 @@ defmodule SdmSdk.Ui do
   end
 
   @doc """
+  The address of such an interaction whose function a script of the page
+  itself declares: `script`, the name, `in` and the key of the file that
+  declares it (see `spec/docs/technologies/web.md`). Raises
+  `ArgumentError` for another name or an empty file.
+
+      iex> SdmSdk.Ui.script_address("confirmDelete", "templates/owners/ownerDetails.html")
+      "script confirmDelete in templates/owners/ownerDetails.html"
+  """
+  @spec script_address(String.t(), String.t()) :: String.t()
+  def script_address(function, file) do
+    unless is_binary(file) and String.trim(file) != "",
+      do: raise(ArgumentError, "not a file: #{inspect(file)}")
+
+    script_address(function) <> " in " <> file
+  end
+
+  @doc """
   Whether `address` is the address of an interaction that a script
-  handles in the browser (`script_address/1`).
+  handles in the browser (`script_address/1`, `script_address/2`).
 
       iex> SdmSdk.Ui.script_address?("script confirmDelete")
+      true
+      iex> SdmSdk.Ui.script_address?("script confirmDelete in templates/vets/vetList.html")
       true
       iex> SdmSdk.Ui.script_address?("GET /owners")
       false
   """
   @spec script_address?(String.t()) :: boolean()
-  def script_address?("script " <> function), do: Regex.match?(@script_name, function)
+  def script_address?("script " <> rest) do
+    function = rest |> String.split(" in ", parts: 2) |> hd()
+    Regex.match?(@script_name, function)
+  end
+
   def script_address?(_address), do: false
 
   ## Attributes
