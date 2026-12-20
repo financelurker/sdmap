@@ -134,6 +134,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A dispatched call in an activity has a branch for each class that its
+  object may be of, named after the class (`Outer.Inner`, `Op.ADD` for an
+  enum constant's body), running the method the class declares or
+  inherits (`SdmUml.Dispatch`). Abstract classes and interfaces have no
+  branch; a call on a field that gets beans injected branches only to
+  beans, without lambdas, and one on a field with type arguments only to
+  classes with those. A single target is called directly and named after
+  its bean or class, also where it inherits the method. A bean that
+  inherits the method from a class that is no bean is an action of the
+  bean that zooms into that method's activity.
+
 - gRPC messages show only where a message is handed over: at the action
   of the gRPC call itself, in place of the contract (the request in on
   its left, the response out on its right), and on the frame of the

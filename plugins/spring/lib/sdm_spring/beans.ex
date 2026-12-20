@@ -77,7 +77,10 @@ defmodule SdmSpring.Beans do
   methods annotated `@Autowired`, `@Inject` or `@Resource`, and parameters
   of its `@Bean` methods, and the classes of the beans its Spring XML
   definitions refer to. Parameters and fields annotated `@Value` are
-  configuration, not beans.
+  configuration, not beans. Where the generic type is a collection,
+  map, `Optional` or provider of beans (`List<Strategy>`,
+  `Map<String, Strategy>`, `ObjectProvider<Strategy>`), Spring injects
+  beans of its element type: that type counts.
   """
   @spec injected_types(Java.t(), SdmSdk.Element.t()) :: [String.t()]
   def injected_types(java, class) do
@@ -108,7 +111,7 @@ defmodule SdmSpring.Beans do
           a = Map.get(f, "annotations", []),
           injection_point?(java, a) or Enum.any?(@resource, &Java.has?(java, a, &1)),
           not Java.has?(java, a, @value),
-          do: f["type"]
+          do: generic_type(f)
 
     xml =
       for bean <- Map.get(java.xml_beans, class.key, []),
@@ -117,8 +120,44 @@ defmodule SdmSpring.Beans do
           type != nil,
           do: type
 
-    (params ++ fields ++ xml) |> Enum.uniq() |> Enum.sort()
+    (Enum.map(params ++ fields, &bean_type/1) ++ xml) |> Enum.uniq() |> Enum.sort()
   end
+
+  @containers ~w(java.util.List java.util.Set java.util.Collection java.util.Map
+                 java.util.Optional org.springframework.beans.factory.ObjectProvider
+                 javax.inject.Provider jakarta.inject.Provider)
+
+  defp generic_type(field), do: field["generic_type"] || field["type"]
+
+  # The class of the beans that a parameter or field of a (generic) type
+  # gets: the element type of a container of beans, else the erased type.
+  defp bean_type(type) do
+    case String.split(type, "<", parts: 2) do
+      [base, args] when base in @containers ->
+        args |> String.trim_trailing(">") |> last_argument() |> erased()
+
+      [base | _] ->
+        base
+    end
+  end
+
+  # The last top-level type argument of "A, B<C, D>".
+  defp last_argument(args) do
+    {parts, current, _depth} =
+      args
+      |> String.graphemes()
+      |> Enum.reduce({[], "", 0}, fn
+        ",", {parts, current, 0} -> {[current | parts], "", 0}
+        "<" = c, {parts, current, d} -> {parts, current <> c, d + 1}
+        ">" = c, {parts, current, d} -> {parts, current <> c, d - 1}
+        c, {parts, current, d} -> {parts, current <> c, d}
+      end)
+
+    [current | parts] |> hd() |> String.trim()
+  end
+
+  defp erased(type),
+    do: type |> String.replace_prefix("? extends ", "") |> String.split("<", parts: 2) |> hd()
 
   @doc """
   Where a bean gets other beans injected, as fields are recorded (`name`,
@@ -156,7 +195,10 @@ defmodule SdmSpring.Beans do
     do: Enum.any?([@autowired | @inject], &Java.has?(java, annotations, &1))
 
   defp parameters(method) do
-    types = Map.get(method.attributes, "parameters", [])
+    types =
+      Map.get(method.attributes, "generic_parameters") ||
+        Map.get(method.attributes, "parameters", [])
+
     annotations = Map.get(method.attributes, "parameter_annotations", [])
 
     Enum.zip(

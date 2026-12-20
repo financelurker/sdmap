@@ -507,6 +507,7 @@ defmodule SdmWebmap.Uml do
       classes: class_files(ctx.by_id, full_links),
       calling: calling(full_links, ctx.by_id),
       implementations: implementations,
+      dispatch: SdmUml.Dispatch.index(Map.values(ctx.by_id), full_links, implementations),
       effects: Activity.effects(full_links, ctx.by_id, implementations),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,

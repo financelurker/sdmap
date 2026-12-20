@@ -142,8 +142,9 @@ defmodule SdmWebmap.ActivityTest do
   # and Item (23, no bean) implement.
   defp dispatch_env do
     env = env()
-    repo = env.by_key["com.x.Repo"]
-    item = env.by_key["com.x.Item"]
+    implementing = %{"interfaces" => ["com.x.Api"]}
+    repo = %{env.by_key["com.x.Repo"] | attributes: implementing}
+    item = %{env.by_key["com.x.Item"] | attributes: implementing}
 
     api =
       Element.new("class", "s", "com.x.Api", name: "Api", attributes: %{"kind" => "interface"})
@@ -159,7 +160,7 @@ defmodule SdmWebmap.ActivityTest do
     api_run = m.(api, "run", %{"access" => ["public", "abstract"]})
     repo_run = m.(repo, "run", %{})
     item_run = m.(item, "run", %{})
-    added = [{api, 20}, {api_run, 21}, {repo_run, 22}, {item_run, 23}]
+    added = [{api, 20}, {api_run, 21}, {repo, 2}, {item, 6}, {repo_run, 22}, {item_run, 23}]
 
     %{
       env
@@ -169,6 +170,17 @@ defmodule SdmWebmap.ActivityTest do
         ids: Map.merge(env.ids, Map.new(added, fn {e, n} -> {n, e.id} end))
     }
     |> Map.put(:implementations, %{api_run.id => [item_run, repo_run]})
+    |> indexed()
+  end
+
+  # The env with the dispatch index of its elements and implementations;
+  # Repo is a bean.
+  defp indexed(env) do
+    represents =
+      SdmSdk.Link.new("represents", env.ids[11], env.ids[2])
+
+    index = SdmUml.Dispatch.index(Map.values(env.by_id), [represents], env.implementations)
+    Map.put(env, :dispatch, index)
   end
 
   test "a dispatched call is a decision with a branch per implementation" do
@@ -297,6 +309,8 @@ defmodule SdmWebmap.ActivityTest do
         implementations: Map.new(env.implementations, fn {k, _} -> {k, [body]} end)
     }
 
+    env = indexed(env)
+
     dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
     a = Activity.build(method(straight([dispatched])), env, 10)
 
@@ -319,7 +333,13 @@ defmodule SdmWebmap.ActivityTest do
   test "a dispatched call with one implementation is a call of it" do
     env = dispatch_env()
     [_item, repo_run] = env.implementations |> Map.values() |> hd()
-    env = %{env | implementations: Map.new(env.implementations, fn {k, _} -> {k, [repo_run]} end)}
+
+    env =
+      indexed(%{
+        env
+        | implementations: Map.new(env.implementations, fn {k, _} -> {k, [repo_run]} end)
+      })
+
     dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
     a = Activity.build(method(straight([dispatched])), env, 10)
     assert Enum.at(a["nodes"], 1) == ["action", 7, "RepoBean.run()", 22, [], [], [nil, []]]
@@ -327,8 +347,74 @@ defmodule SdmWebmap.ActivityTest do
     refute Enum.any?(a["nodes"], &match?(["merge" | _], &1))
   end
 
+  test "a class that inherits the method it runs names the call" do
+    env = dispatch_env()
+    item = env.by_key["com.x.Item"]
+    abstract = %{item | attributes: Map.put(item.attributes, "access", ["public", "abstract"])}
+    sub = Element.new("class", "s", "com.x.Sub", name: "Sub", attributes: %{"super" => item.key})
+    [item_run, _repo_run] = env.implementations |> Map.values() |> hd()
+
+    env =
+      indexed(%{
+        env
+        | by_key: Map.merge(env.by_key, %{item.key => abstract, sub.key => sub}),
+          by_id: Map.merge(env.by_id, %{item.id => abstract, sub.id => sub}),
+          implementations: Map.new(env.implementations, fn {k, _} -> {k, [item_run]} end)
+      })
+
+    dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
+    a = Activity.build(method(straight([dispatched])), env, 10)
+
+    assert [
+             "internal",
+             7,
+             nil,
+             nil,
+             [],
+             [],
+             [["Sub.run()"], [], [["Sub.run()", nil, [], "no code"]], []]
+           ] =
+             Enum.at(a["nodes"], 1)
+
+    # A bean that inherits the method: an action of the bean.
+    bean = Element.new("component", "s", "sub", name: "SubBean")
+
+    bean_env = %{
+      env
+      | by_id: Map.put(env.by_id, bean.id, bean),
+        numbers: Map.merge(env.numbers, %{sub.id => 30, bean.id => 31}),
+        ids: Map.merge(env.ids, %{30 => sub.id, 31 => bean.id}),
+        beans: Map.put(env.beans, 30, 31)
+    }
+
+    a = Activity.build(method(straight([dispatched])), bean_env, 10)
+
+    assert ["action", 7, "SubBean.run()", 23, [], [], [nil, []]] = Enum.at(a["nodes"], 1)
+
+    # With code in a class that is no bean: the action opens it there.
+    flowing = %{item_run | attributes: %{"control_flow" => straight([])}}
+    api_run = env.by_key["com.x.Api#run()V"]
+
+    coded =
+      indexed(%{
+        bean_env
+        | by_key: Map.put(bean_env.by_key, flowing.key, flowing),
+          by_id: Map.put(bean_env.by_id, flowing.id, flowing),
+          implementations: %{api_run.id => [flowing]}
+      })
+
+    a =
+      Activity.build(
+        method(straight([dispatched])),
+        Map.put(coded, :classes, %{item.id => "c-item"}),
+        10
+      )
+
+    assert ["action", 7, "SubBean.run()", 23, [], [], ["c-item", []]] = Enum.at(a["nodes"], 1)
+  end
+
   test "an abstract method that nothing in the map implements is a call like any other" do
-    env = %{dispatch_env() | implementations: %{}}
+    env = indexed(%{dispatch_env() | implementations: %{}})
     dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
     a = Activity.build(method(straight([dispatched])), env, 10)
 

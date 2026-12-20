@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmUml.Dispatch`: what a dispatched call may run, for each class of
+  the map that its object may be of (the call's `receiver` or a class
+  below it that may have objects), the method that runs for it, its own
+  or the nearest inherited one, and each lambda that implements it. A
+  field of the caller's class that the call is made on narrows the
+  classes to beans where it gets beans injected, and to those with its
+  type arguments where it has some. A call on neither a field nor a known
+  receiver, in a method that creates lambdas implementing the called
+  method, runs those lambdas alone. Classes below the receiver come from
+  their `super` and `interfaces`, and from `implements` and `overrides`
+  links of their methods.
+
 - User interfaces: what a node presents has `object_errors`, whether it
   shows the validation errors of the object as a whole.
 - `SdmUml.Requests.contract_name/1`: how diagrams name a contract (a gRPC

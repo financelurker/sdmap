@@ -157,6 +157,9 @@ defmodule SdmWebmap.Activity do
           optional(:classes) => %{String.t() => String.t()},
           optional(:in_classes) => boolean(),
           optional(:implementations) => %{String.t() => [SdmSdk.Element.t()]},
+          optional(:dispatch) => SdmUml.Dispatch.t(),
+          optional(:caller) => SdmSdk.Element.t(),
+          optional(:position) => non_neg_integer(),
           optional(:calling) => MapSet.t(String.t()),
           optional(:builders) => SdmUml.Prepare.builders(),
           optional(:offered) => %{String.t() => [effect()]},
@@ -819,7 +822,10 @@ defmodule SdmWebmap.Activity do
     case Map.get(attributes, "control_flow") do
       %{"nodes" => [_ | _] = nodes, "edges" => edges} = flow when is_list(edges) ->
         placement = placement(method, env)
-        {activity, helpers, requests} = activity(nodes, flow, attributes, env, own, placement)
+
+        {activity, helpers, requests} =
+          activity(nodes, flow, attributes, Map.put(env, :caller, method), own, placement)
+
         {direct, _all} = leaving(method, env)
 
         activity =
@@ -979,7 +985,7 @@ defmodule SdmWebmap.Activity do
     cond do
       links = placement.calls[i] -> request(line(n), links, env)
       Map.has_key?(placement.joined, i) -> {:return, nil}
-      true -> classify(n, env, own)
+      true -> classify(n, Map.put(env, :position, i), own)
     end
   end
 
@@ -1082,6 +1088,7 @@ defmodule SdmWebmap.Activity do
     do: for({_label, h, _effects, _end} <- steps, h != nil, do: h)
 
   defp called({:lambda, _, h, _effects, _end}) when h != nil, do: [h]
+  defp called({:action, _, _, _, _, h}), do: [h]
 
   defp called({:pipeline, _, _, _, steps}),
     do: for(%{helper: h} <- steps, h != nil, do: h)
@@ -1154,7 +1161,7 @@ defmodule SdmWebmap.Activity do
   defp plain_call(n, key, target, env, own) do
     case target && accessor(target, env) do
       {dir, field} -> {:object, dir, field}
-      _ -> dispatch(n["dispatch"] == true, target, key, line(n), env, own)
+      _ -> dispatch(n["dispatch"] == true, n, target, key, env, own)
     end
   end
 
@@ -1332,42 +1339,120 @@ defmodule SdmWebmap.Activity do
     end
   end
 
-  # A dispatched call of an extension point (an abstract method, or one
-  # that others override): a decision on the call with a call of each
-  # method with code it may reach. One method is called directly, unless
-  # it is the body of a lambda, which keeps its branch to say where it
-  # is; an abstract method that nothing in the map implements is called
-  # like any other method, with its effects and where it ends.
-  defp dispatch(true, %SdmSdk.Element{} = target, key, line, env, own) do
-    label = call_label(key, target, env)
+  # A call of `target` on an object of `class` (a target of dispatch, see
+  # `SdmUml.Dispatch`): as any call, named after the object's bean or
+  # class, so that a branch says on what it runs. On another bean it is
+  # an action of that bean, also where the bean inherits the method from
+  # a class that is no bean: that action opens the method's activity in
+  # the class's file.
+  defp call(target, key, line, env, own, class) do
+    bean = class_bean(class, env)
+    n = env.numbers[target.id]
 
-    case env |> Map.get(:implementations, %{}) |> Map.get(target.id) do
-      [m] ->
-        if lambda_body?(m.key, m),
-          do: {:dispatch, line, label, [{class_label(m, env), branch_node(m, line, env, own)}]},
-          else: call(m, m.key, line, env, own)
+    cond do
+      bean == nil or bean == own or n == nil ->
+        named_call(target, key, line, env, own, class)
 
-      [_ | _] = methods ->
-        branches = for m <- methods, do: {class_label(m, env), branch_node(m, line, env, own)}
-        {:dispatch, line, label, branches}
+      match?({:class, _, _}, helper = helper(target, env, own)) ->
+        {:action, line, name_of(bean, env) <> "." <> target.name, n, leaving(target, env), helper}
 
-      _ ->
-        call(target, key, line, env, own)
+      true ->
+        {:action, line, name_of(bean, env) <> "." <> target.name, n, leaving(target, env)}
     end
   end
 
-  defp dispatch(_dispatch?, target, key, line, env, own), do: call(target, key, line, env, own)
+  defp named_call(target, key, line, env, own, class) do
+    name =
+      case class_bean(class, env) do
+        nil -> SdmUml.Dispatch.class_name(env.dispatch, class)
+        bean -> name_of(bean, env)
+      end
 
-  # A branch of a dispatched call: a call of the method, or the body of a
-  # lambda that implements the called method, as a lambda.
-  defp branch_node(method, line, env, own) do
-    if lambda_body?(method.key, method),
-      do: lambda(line, method, env, own),
-      else: call(method, method.key, line, env, own)
+    case call(target, key, line, env, own) do
+      {:action, l, _label, n, effects} ->
+        {:action, l, name <> "." <> target.name, n, effects}
+
+      {:fold, l, [_label], reaches, [{_, helper, effects, ends}], prepared} ->
+        label = name <> "." <> (target.name |> String.split("(", parts: 2) |> hd()) <> "()"
+        {:fold, l, [label], reaches, [{label, helper, effects, ends}], prepared}
+
+      other ->
+        other
+    end
   end
 
-  defp class_label(method, env),
-    do: SdmUml.Sequence.alternative(method, simple(owner_key(method, env) || method.key))
+  defp class_bean(%SdmSdk.Element{id: id}, env) do
+    case env.numbers[id] do
+      nil -> nil
+      n -> env.beans[n]
+    end
+  end
+
+  # A dispatched call: a decision on the call with a branch for each
+  # class of object it may be made on, calling the method that runs for
+  # that class, and one for each lambda (see `SdmUml.Dispatch.targets/4`).
+  # A single target is called directly, named after its class, unless it
+  # is the body of a lambda, which keeps its branch to say where it is. A
+  # call that the map knows no target of is called like any other method,
+  # with its effects and where it ends.
+  defp dispatch(true, n, %SdmSdk.Element{} = target, key, env, own) do
+    line = line(n)
+
+    case targets(target, n, env) do
+      [] ->
+        call(target, key, line, env, own)
+
+      [{class, m}] when class != nil ->
+        if class.id == m.parent,
+          do: call(m, m.key, line, env, own),
+          else: call(m, m.key, line, env, own, class)
+
+      targets ->
+        branches =
+          for {class, m} <- targets,
+              do: {branch_label(class, m, env), branch_node(class, m, line, env, own)}
+
+        {:dispatch, line, call_label(key, target, env), branches}
+    end
+  end
+
+  defp dispatch(_dispatch?, n, target, key, env, own),
+    do: call(target, key, line(n), env, own)
+
+  defp targets(target, n, env) do
+    case Map.get(env, :dispatch) do
+      nil ->
+        []
+
+      index ->
+        SdmUml.Dispatch.targets(index, target, n, Map.get(env, :caller), Map.get(env, :position))
+    end
+  end
+
+  # A branch of a dispatched call: a call of the method on an object of
+  # the class, or the body of a lambda that implements the called method,
+  # as a lambda.
+  defp branch_node(nil, method, line, env, own), do: lambda(line, method, env, own)
+
+  defp branch_node(class, method, line, env, own),
+    do: call(method, method.key, line, env, own, class)
+
+  defp branch_label(nil, method, env), do: class_label(method, env)
+
+  defp branch_label(class, _method, env),
+    do: SdmUml.Dispatch.class_name(env.dispatch, class)
+
+  # The name of a method's class, as `SdmUml.Dispatch.class_name/2` gives
+  # it, for a lambda body with where it is.
+  defp class_label(method, env) do
+    class =
+      case {Map.get(env, :dispatch), env.by_id[method.parent]} do
+        {%{} = index, %SdmSdk.Element{type: "class"} = c} -> SdmUml.Dispatch.class_name(index, c)
+        _ -> simple(owner_key(method, env) || method.key)
+      end
+
+    SdmUml.Sequence.alternative(method, class)
+  end
 
   defp shown_call(target, n, line, env, own) do
     bean = bean_of(target, env)
@@ -2138,6 +2223,11 @@ defmodule SdmWebmap.Activity do
         calling_json(node, ins, outs, env)
     end
   end
+
+  # An action of a bean on a method it inherits: its activity is in the
+  # file of the method's class.
+  defp calling_json({:action, line, label, n, effects, {:class, file, _method}}, ins, outs, env),
+    do: ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
 
   defp calling_json({:pipeline, line, family, intype, steps}, ins, outs, env) do
     effects =
