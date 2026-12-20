@@ -124,6 +124,74 @@ defmodule SdmCoreTest do
     refute third.map["sources"] == first_report.map["sources"]
   end
 
+  test "acquire and build report their progress in order; the result does not depend on it", %{
+    tmp_dir: dir
+  } do
+    config = write_config(dir)
+    test = self()
+    progress = &send(test, {:progress, &1})
+
+    {:ok, _} = SdmCore.acquire(config, plugins(), now: now(), progress: progress)
+
+    assert events() == [
+             {:sources, 2},
+             {:source, "a", :started},
+             {:source, "a", :acquired},
+             {:source, "b", :started},
+             {:source, "b", :acquired}
+           ]
+
+    {:ok, first} = SdmCore.build(config, plugins(), progress: progress)
+    outputs = tree(Path.join(dir, "out"))
+    one = Path.join(dir, "out/one")
+    two = Path.join(dir, "out/two")
+
+    assert [
+             {:cache, :miss},
+             {:analyzer, "fake", :started},
+             {:analyzer, "fake", {:progress, 1, 2, "sources"}},
+             {:analyzer, "fake", {:progress, 2, 2, "sources"}},
+             {:analyzer, "fake", {:done, [%{code: :note, location: %{"analyzer" => "fake"}}]}}
+             | rest
+           ] = events()
+
+    assert {:analyzer, "dependent", {:done, []}} in rest
+
+    assert Enum.drop_while(rest, &(elem(&1, 0) == :analyzer)) == [
+             {:map, :started},
+             {:outputs, 2},
+             {:output, one, :started},
+             {:output, one, :written},
+             {:output, two, :started},
+             {:output, two, :written}
+           ]
+
+    {:ok, second} = SdmCore.build(config, plugins(), progress: progress)
+
+    assert events() == [
+             {:cache, :hit},
+             {:map, :started},
+             {:outputs, 2},
+             {:output, one, :started},
+             {:output, one, :kept},
+             {:output, two, :started},
+             {:output, two, :kept}
+           ]
+
+    {:ok, quiet} = SdmCore.build(config, plugins(), cache: false)
+    assert first.map == second.map
+    assert quiet.map == first.map
+    assert tree(Path.join(dir, "out")) == outputs
+  end
+
+  defp events do
+    receive do
+      {:progress, event} -> [event | events()]
+    after
+      0 -> []
+    end
+  end
+
   test "the order of sources and analyzers in the configuration does not change the map", %{
     tmp_dir: dir
   } do

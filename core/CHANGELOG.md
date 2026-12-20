@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `acquire` and `build` take the option `progress`, a function that gets
+  each step as it happens (sources, cache hit or miss, analyzers with
+  their own progress and diagnostics, the map, outputs), for a progress
+  display. Outputs and the map do not depend on it.
+
 ### Fixed
 
 - `impact` says for every trigger whether code of the map sends to it

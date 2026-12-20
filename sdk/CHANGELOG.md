@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `progress` in `SdmSdk.Analyzer.Input`: an analyzer may call it with the
+  items done, their total and their unit, so that SDM can show a progress
+  bar. Its result must not depend on the call. By default it does nothing
+  (`SdmSdk.Analyzer.no_progress/3`), so existing analyzers keep working.
+
 - `SdmSdk.Ui.script_address/2`: the address `script <name> in <file>` of
   an interaction whose function a script of the page itself declares;
   `SdmSdk.Ui.script_address?/1` accepts it.
