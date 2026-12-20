@@ -37,11 +37,14 @@ defmodule SdmThymeleaf.Expand do
   @calls [{"replace", :replace}, {"insert", :insert}]
 
   @doc "The document's tree with its calls expanded, and diagnostics of calls left at a limit."
-  @spec expand(Document.t(), map()) :: {:ok, SdmHtml.Document.t(), [UiDiagnostic.t()]}
-  def expand(%Document{tree: tree} = document, options) do
+  @spec expand(Document.t(), SdmSdk.Dialect.Context.t()) ::
+          {:ok, SdmHtml.Document.t(), [UiDiagnostic.t()]}
+  def expand(%Document{tree: tree} = document, context) do
     state = %{
       document: document,
-      options: options,
+      context: context,
+      options: context.options,
+      keys: Dialect.template_keys(context, document.source),
       root: Messages.root(document),
       files: %{document.key => {:ok, nil, tree}},
       budget: @max_nodes,
@@ -120,7 +123,7 @@ defmodule SdmThymeleaf.Expand do
   defp file(nil, path, tree, state), do: {:ok, path, tree, state}
 
   defp file(template, _path, _tree, state) do
-    key = state.options["prefix"] <> String.trim_leading(template, "/") <> state.options["suffix"]
+    key = Dialect.document_key(template, state.keys, state.options)
 
     case Map.get_lazy(state.files, key, fn -> read(key, state) end) do
       {:ok, path, tree} = found -> {:ok, path, tree, put_in(state.files[key], found)}
@@ -128,9 +131,9 @@ defmodule SdmThymeleaf.Expand do
     end
   end
 
-  defp read(key, %{document: %Document{read: read}, root: root, options: options})
+  defp read(key, %{document: %Document{read: read}, root: root, context: context})
        when is_function(read, 1) do
-    closing = if Dialect.self_closing?(key, options), do: :all, else: :void
+    closing = if Dialect.self_closing?(key, context), do: :all, else: :void
 
     with {:ok, bytes} when is_binary(bytes) <- read.(root <> key),
          {:ok, tree} <- SdmHtml.parse(bytes, self_closing: closing) do

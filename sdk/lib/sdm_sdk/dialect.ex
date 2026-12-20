@@ -105,10 +105,11 @@ defmodule SdmSdk.Dialect do
   base analyzer keys documents) so that a start tag ending in `/>`
   closes the element, whatever its name, as Thymeleaf's parser does.
   The base analyzer then parses it that way. It MUST be a pure and cheap
-  function of `key` and the dialect's `options`. A dialect that does not
-  implement it says no.
+  function of `key` and the context, with the dialect's `options` (such
+  as the templates that earlier analyzers found). A dialect that does
+  not implement it says no.
   """
-  @callback self_closing?(key :: String.t(), options :: map()) :: boolean()
+  @callback self_closing?(key :: String.t(), Context.t()) :: boolean()
 
   @doc """
   Rebuilds the document's tree as the template engine would before it is
@@ -221,10 +222,10 @@ defmodule SdmSdk.Dialect do
     Enum.any?(entries, fn {m, options} ->
       Code.ensure_loaded(m)
 
+      context = %{context | options: options || %{}}
+
       m.language() == language and function_exported?(m, :self_closing?, 2) and
-        guarded(fn ->
-          applies?(m, %{context | options: options}) and m.self_closing?(key, options || %{})
-        end) == {:ok, true}
+        guarded(fn -> applies?(m, context) and m.self_closing?(key, context) end) == {:ok, true}
     end)
   end
 

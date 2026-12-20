@@ -15,7 +15,7 @@ defmodule SdmThymeleaf.Dialect do
   | `th:method`, `th:formmethod` | the HTTP method of a form's address; `put`, `patch` and `delete` as a hidden `_method` input would make them |
   | `th:object`, `th:field` | bindings `object` and `field` by name (`*{lastName}`, `${owner}`); types are not known here |
   | `th:fragment` | a fragment, which the `html` analyzer records as a shared area |
-  | `th:replace`, `th:insert`, `th:include`, `th:substituteby` | an include of a fragment `~{template :: name}`; the template's key is `prefix`, the name and `suffix`. What is not a fragment name (a markup selector, a whole template, an expression) is reported as `unresolved_fragment`, except a bare `${p}` where `p` is a parameter of the fragment around it: the place where a layout shows the caller's content |
+  | `th:replace`, `th:insert`, `th:include`, `th:substituteby` | an include of a fragment `~{template :: name}`; the template's key is that of the map's template with this view name (such as one below `spring.thymeleaf.prefix`, which `spring` reads), or else `prefix`, the name and `suffix`. What is not a fragment name (a markup selector, a whole template, an expression) is reported as `unresolved_fragment`, except a bare `${p}` where `p` is a parameter of the fragment around it: the place where a layout shows the caller's content |
   | `th:if`, `th:unless`, `th:case` | the node and every node in it, up to the fragment it is in, are `conditional`; so are includes there |
   | `th:each` | likewise `repeated` |
   | `th:text`, `th:utext` (and `th:value` of buttons) with a message expression `#{key}` | `label_key`, and as `label` the key's text in the default message bundle, if it has the key (otherwise the markup's text stays the label). A `<label for>` gives them to its field |
@@ -46,7 +46,8 @@ defmodule SdmThymeleaf.Dialect do
   The dialect applies to every run; a document without Thymeleaf
   attributes gives an empty result. Documents below `prefix` with
   `suffix` are templates, which Thymeleaf's parser reads with `/>`
-  closing every element (`self_closing?/2`).
+  closing every element (`self_closing?/2`), and so are the map's
+  templates that have a view name.
   """
 
   @behaviour SdmSdk.Dialect
@@ -94,9 +95,37 @@ defmodule SdmThymeleaf.Dialect do
   def prefixes, do: ["data-th-", "th:"]
 
   @impl true
-  def self_closing?(key, options) do
-    options = Map.merge(@defaults, options)
-    String.starts_with?(key, options["prefix"]) and String.ends_with?(key, options["suffix"])
+  def self_closing?(key, context) do
+    options = Map.merge(@defaults, context.options || %{})
+
+    (String.starts_with?(key, options["prefix"]) and String.ends_with?(key, options["suffix"])) or
+      Enum.any?(context.elements, fn e ->
+        e.type == "template" and e.key == key and e.attributes["view_name"] != nil
+      end)
+  end
+
+  @doc """
+  The key of each template of `source` that the map names by its view
+  name, such as `fragments/layout` for `views/fragments/layout.html`
+  where the templates are kept in `views/`; the smallest key if two
+  have one name.
+  """
+  @spec template_keys(SdmSdk.Dialect.Context.t(), String.t()) :: %{String.t() => String.t()}
+  def template_keys(context, source) do
+    for e <- context.elements,
+        e.type == "template" and e.source == source,
+        view = e.attributes["view_name"],
+        is_binary(view),
+        reduce: %{} do
+      acc -> Map.update(acc, view, e.key, &min(&1, e.key))
+    end
+  end
+
+  @doc "The document key of a template name: a template of the map by its view name, or `prefix`, the name and `suffix`."
+  @spec document_key(String.t(), %{String.t() => String.t()}, map()) :: String.t()
+  def document_key(template, keys, options) do
+    name = String.trim_leading(template, "/")
+    Map.get(keys, name) || options["prefix"] <> name <> options["suffix"]
   end
 
   @doc """
@@ -105,7 +134,8 @@ defmodule SdmThymeleaf.Dialect do
   """
   @impl true
   def expand(document, context),
-    do: Expand.expand(document, Map.merge(@defaults, context.options || %{}))
+    do:
+      Expand.expand(document, %{context | options: Map.merge(@defaults, context.options || %{})})
 
   @impl true
   def validate_options(options) do
@@ -149,7 +179,8 @@ defmodule SdmThymeleaf.Dialect do
       elements: elements,
       by_id: Map.new(elements, &{&1.id, &1}),
       parents: parents(document.tree.children, nil, %{}),
-      attributes: Map.new(elements, &{&1.id, own(&1)})
+      attributes: Map.new(elements, &{&1.id, own(&1)}),
+      keys: template_keys(context, document.source)
     }
 
     fragments = fragments(ctx)
@@ -324,11 +355,7 @@ defmodule SdmThymeleaf.Dialect do
   end
 
   defp document_key(nil, ctx), do: ctx.document.key
-
-  defp document_key(template, ctx) do
-    name = String.trim_leading(template, "/")
-    ctx.options["prefix"] <> name <> ctx.options["suffix"]
-  end
+  defp document_key(template, ctx), do: document_key(template, ctx.keys, ctx.options)
 
   ## Addresses
 

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A fragment's template is found by its view name among the map's
+  templates before `prefix` and `suffix` are used, and those templates
+  are parsed with `/>` closing every element, so that templates below
+  another `spring.thymeleaf.prefix` include their layout.
 - A fragment that `th:replace` or `th:insert` calls with constant
   arguments (text literals, message expressions) is put in place of the
   call with the arguments in place of its parameters, so that the pet
