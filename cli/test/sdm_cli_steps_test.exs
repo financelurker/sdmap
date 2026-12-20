@@ -65,12 +65,15 @@ defmodule SdmCliStepsTest do
 
       report = Steps.progress(steps)
       :ok = Steps.building(steps)
+      report.({:cache, :keyed})
       report.({:cache, :miss})
+      report.({:analyzers, 3})
       report.({:analyzer, "jar", :started})
       for done <- 1..10, do: report.({:analyzer, "jar", {:progress, done, 10, "classes"}})
       report.({:analyzer, "jar", {:progress, 10, 10, "classes"}})
       report.({:analyzer, "jar", {:done, []}})
       report.({:map, :started})
+      for done <- 0..5, do: report.({:map, {:checking, done, 5}})
       report.({:map, {:built, 3, 2, []}})
       report.({:outputs, 1})
       report.({:output, "/tmp/out", :started})
@@ -86,9 +89,21 @@ defmodule SdmCliStepsTest do
     # The cursor is hidden while progress is shown.
     assert String.starts_with?(err, "\e[?25l")
     assert String.ends_with?(err, "\e[?25h")
-    assert err =~ ~r/   Analyzing jar  0 done, \d+\.\d s/
-    assert err =~ ~r/         jar █{10}░{10}  5\/10 classes/u
-    assert err =~ ~r/     Writing ░{20}  0\/1 outputs  \/tmp\/out/u
+    assert err =~ ~r/    Checking █{15}░{15}  1\/2 steps  map cache  \d+\.\d s/u
+    assert err =~ ~r/   Analyzing ░{30}  0\/3 analyzers  jar  \d+\.\d s/u
+    assert err =~ ~r/         jar █{15}░{15}  5\/10 classes\e/u
+    assert err =~ ~r/    Building █{18}░{12}  3\/5 elements and links  map  \d+\.\d s/u
+    assert err =~ ~r/     Writing ░{30}  0\/1 outputs  \/tmp\/out  \d+\.\d s/u
+
+    # Every line of the display is a bar.
+    progress =
+      for draw <- String.split(err, ["\r", "\e[1A"]),
+          line <- String.split(draw, "\n"),
+          String.contains?(line, "\e[K"),
+          do: String.replace(line, ~r/\e\[[0-9;?]*[A-Za-z]/, "")
+
+    assert progress != []
+    assert Enum.all?(progress, &(&1 =~ ~r/^ *\S+ [█░]{30}  \d+\/\d+ \S/u))
 
     # A line replaces the display in the same write that erases it, and the
     # display is redrawn over itself: nothing is erased on its own. An

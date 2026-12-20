@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each step as it happens (sources, cache hit or miss, analyzers with
   their own progress and diagnostics, the map, outputs), for a progress
   display. Outputs and the map do not depend on it.
+- `build` reports when the key of the map cache is known, how many
+  analyzers may run, and how far the check of the map has got over its
+  elements and links.
 
 ### Fixed
 

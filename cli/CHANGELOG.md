@@ -103,6 +103,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   soon as they are known; warnings name Java classes without their package
   and say where they come from only with the new option `--details`.
   Logs of `--verbose` go to standard error, one line each.
+- Every line of the progress display is a bar, 30 characters wide:
+  `Checking` over its two steps, `Analyzing` over the analyzers that may
+  run, `Building` over the elements and links of the map as they are
+  checked.
 
 - `query impact` answers in Markdown: the sections `## element`,
   `## triggered by`, `## effects` and, for data, `## shown to users`, each

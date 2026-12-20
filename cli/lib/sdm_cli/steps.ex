@@ -20,11 +20,32 @@ defmodule SdmCli.Steps do
 
   use GenServer
 
+  defmodule Bar do
+    @moduledoc """
+    A line of the progress display of `SdmCli.Steps`. Every line of the
+    display is one of these, drawn by one function, so that each shows a
+    bar: how many of `total` `unit` are `done`, what is being worked on
+    (`detail`) and since when (`since`, monotonic milliseconds).
+    """
+
+    @enforce_keys [:label, :done, :total, :unit]
+    defstruct [:label, :done, :total, :unit, detail: nil, since: nil]
+
+    @type t :: %__MODULE__{
+            label: String.t(),
+            done: non_neg_integer(),
+            total: non_neg_integer(),
+            unit: String.t(),
+            detail: String.t() | nil,
+            since: integer() | nil
+          }
+  end
+
   alias SdmCore.{Config, Snapshot}
   alias SdmSdk.Diagnostic
 
   @word 12
-  @bar 20
+  @bar 30
   # Progress is drawn at most once per interval, and only when it changed.
   @interval 100
 
@@ -107,8 +128,11 @@ defmodule SdmCli.Steps do
        sources: %{},
        old: [],
        built?: false,
+       keyed: false,
+       candidates: 0,
        analyzers: 0,
        analyzing: nil,
+       checking: nil,
        outputs: {0, 0},
        outputs_started: {nil, 0, now()},
        build_started: nil,
@@ -203,6 +227,10 @@ defmodule SdmCli.Steps do
 
   defp event(st, {:cache, :miss}), do: st
 
+  defp event(st, {:cache, :keyed}), do: %{st | keyed: true}
+
+  defp event(st, {:analyzers, n}), do: %{st | candidates: n}
+
   defp event(st, {:analyzer, type, :started}) do
     since = if st.analyzing, do: st.analyzing.since, else: now()
 
@@ -235,6 +263,8 @@ defmodule SdmCli.Steps do
 
     %{st | map_started: now()} |> step(:building)
   end
+
+  defp event(st, {:map, {:checking, done, total}}), do: %{st | checking: {done, total}}
 
   defp event(st, {:map, {:built, elements, links, diagnostics}}) do
     st = diagnostics(st, diagnostics -- st.printed)
@@ -450,52 +480,84 @@ defmodule SdmCli.Steps do
     end
   end
 
-  defp lines(%{step: :acquiring, sources: s} = st),
+  # The lines of the display: bars, and nothing else; one without a total
+  # yet is left out.
+  defp lines(st),
+    do: st |> bars() |> Enum.filter(&(&1.total > 0)) |> Enum.map(&render(&1, st))
+
+  @spec bars(map()) :: [Bar.t()]
+  defp bars(%{step: :acquiring, sources: s}),
     do: [
-      line(
-        st,
-        "Acquiring",
-        bar(s.done, s.total, st) <>
-          "  #{s.done}/#{s.total} sources  #{if s.current, do: s.current <> "  "}#{since(s.since)}"
-      )
+      %Bar{
+        label: "Acquiring",
+        done: s.done,
+        total: s.total,
+        unit: "sources",
+        detail: s.current,
+        since: s.since
+      }
     ]
 
-  defp lines(%{step: :analyzing, analyzing: a} = st) do
-    first =
-      line(
-        st,
-        "Analyzing",
-        "#{a.current}  " <> dim("#{st.analyzers} done, #{since(a.since)}", st)
-      )
+  defp bars(%{step: :checking} = st),
+    do: [
+      %Bar{
+        label: "Checking",
+        done: if(st.keyed, do: 1, else: 0),
+        total: 2,
+        unit: "steps",
+        detail: "map cache",
+        since: st.build_started
+      }
+    ]
+
+  defp bars(%{step: :analyzing, analyzing: a} = st) do
+    all = %Bar{
+      label: "Analyzing",
+      done: st.analyzers,
+      total: max(st.candidates, st.analyzers + 1),
+      unit: "analyzers",
+      detail: a.current,
+      since: a.since
+    }
 
     case a.bar do
-      nil ->
-        [first]
-
-      {done, total, unit} ->
-        [first, line(st, a.current, bar(done, total, st) <> "  #{done}/#{total} #{unit}")]
+      nil -> [all]
+      {done, total, unit} -> [all, %Bar{label: a.current, done: done, total: total, unit: unit}]
     end
   end
 
-  defp lines(%{step: :building} = st),
-    do: [line(st, "Building", "#{map_name(st)}, #{since(st.map_started)}")]
+  # Until the map check reports, the map document is built: a moment.
+  defp bars(%{step: :building, checking: nil}), do: []
 
-  defp lines(%{step: :writing, outputs: {done, n}, outputs_started: {dir, _, t}} = st),
+  defp bars(%{step: :building, checking: {done, total}} = st),
     do: [
-      line(
-        st,
-        "Writing",
-        bar(done, n, st) <> "  #{done}/#{n} outputs  #{if dir, do: dir <> "  "}#{since(t)}"
-      )
+      %Bar{
+        label: "Building",
+        done: done,
+        total: total,
+        unit: "elements and links",
+        detail: map_name(st),
+        since: st.map_started
+      }
     ]
 
-  defp lines(%{step: :checking} = st),
-    do: [line(st, "Checking", "map cache, #{since(st.build_started)}")]
+  defp bars(%{step: :writing, outputs: {done, n}, outputs_started: {dir, _, t}}),
+    do: [%Bar{label: "Writing", done: done, total: n, unit: "outputs", detail: dir, since: t}]
 
-  defp lines(_st), do: []
+  defp bars(_st), do: []
 
-  defp line(st, word, text),
-    do: paint(String.pad_leading(word, @word), :cyan, st.color) <> " " <> text
+  # The one way a line of the display is drawn.
+  defp render(%Bar{} = b, st) do
+    [
+      paint(String.pad_leading(b.label, @word), :cyan, st.color) <>
+        " " <> bar(b.done, b.total, st),
+      "#{b.done}/#{b.total} #{b.unit}",
+      b.detail,
+      b.since && since(b.since)
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("  ")
+  end
 
   defp bar(_done, 0, _st), do: ""
 
