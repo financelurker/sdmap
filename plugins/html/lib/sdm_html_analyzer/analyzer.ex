@@ -198,7 +198,8 @@ defmodule SdmHtmlAnalyzer.Analyzer do
       dialects: dialects,
       context: context,
       read: input.read,
-      analyzers: input.analyzers
+      analyzers: input.analyzers,
+      progress: input.progress
     }
 
     results =
@@ -359,11 +360,16 @@ defmodule SdmHtmlAnalyzer.Analyzer do
             not Enum.any?(run.exclude, &Glob.match?(&1, String.trim_leading(key, "/"))),
             do: {key, e}
 
+      total = length(documents)
+
       {pages, problems} =
         documents
         |> Enum.sort()
-        |> Enum.map(fn {key, entry} ->
-          page(artifact, key, entry, bytes, namespaces, run, loc)
+        |> Enum.with_index(1)
+        |> Enum.map(fn {{key, entry}, done} ->
+          page = page(artifact, key, entry, bytes, namespaces, run, loc)
+          run.progress.(done, total, "templates of #{artifact.source}")
+          page
         end)
         |> Enum.split_with(&is_map/1)
 

@@ -2121,4 +2121,13 @@ defmodule SdmSpring.AnalyzerTest do
       assert {op, role, "data_type"} in carried
     end
   end
+
+  test "reports its progress; the result does not depend on it" do
+    test = self()
+    in1 = input()
+    report = fn done, total, unit -> send(test, {:progress, done, total, unit}) end
+    assert canonical(analyze(%{in1 | progress: report})) == canonical(analyze(in1))
+    assert_received {:progress, total, total, unit}
+    assert unit =~ "steps of "
+  end
 end

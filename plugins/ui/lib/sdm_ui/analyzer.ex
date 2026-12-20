@@ -96,8 +96,9 @@ defmodule SdmUi.Analyzer do
   def analyze(input) do
     by_id = Map.new(input.elements, &{&1.id, &1})
     flow = Flow.build(input.elements, input.links)
-
+    input.progress.(1, 2, "steps")
     {[], links, [], warnings} = Ui.contribute([], flow.leads_to, by_id, input.links)
+    input.progress.(2, 2, "steps")
 
     enrichments =
       Enum.map(flow.outcomes, fn {id, outcomes} ->

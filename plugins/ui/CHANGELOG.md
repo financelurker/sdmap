@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The analyzer reports its progress over its two steps through `progress` in
+  its input, for the progress bar of `sdm run`; its result does not
+  depend on it.
+
 ### Fixed
 
 - A request whose constant path segment does not fit the typed path

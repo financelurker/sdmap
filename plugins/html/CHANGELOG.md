@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The analyzer reports its progress over the templates of each source through `progress` in
+  its input, for the progress bar of `sdm run`; its result does not
+  depend on it.
+
 ### Fixed
 
 - A text with bytes that could not be decoded (U+FFFD), such as that of a

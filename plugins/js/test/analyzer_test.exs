@@ -256,4 +256,13 @@ defmodule SdmJsAnalyzer.AnalyzerTest do
       assert canonical(analyze(input(elements: e, links: l))) == expected
     end
   end
+
+  test "reports its progress; the result does not depend on it" do
+    test = self()
+    in1 = input()
+    report = fn done, total, unit -> send(test, {:progress, done, total, unit}) end
+    assert canonical(analyze(%{in1 | progress: report})) == canonical(analyze(in1))
+    assert_received {:progress, total, total, unit}
+    assert unit =~ "scripts of "
+  end
 end
