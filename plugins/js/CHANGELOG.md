@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The analyzer reports its progress over the scripts of each source through `progress` in
-  its input, for the progress bar of `sdm run`; its result does not
-  depend on it.
+- The analyzer reports its progress over the sources through `progress`
+  in its input, and over the scripts of each through `nested`, for the
+  progress bars of `sdm run`; its result does not depend on it.
 
 - Analyzer `js`: reads the code of HTML event handlers (`on…`
   attributes and `javascript:` URLs) that `html` marks, parses it with

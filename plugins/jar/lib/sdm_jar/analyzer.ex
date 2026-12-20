@@ -162,9 +162,15 @@ defmodule SdmJar.Analyzer do
     opts = Keyword.put(opts, :control_flow, Map.get(input.options, "control_flow", true))
 
     results =
-      for source <- input.sources, source.type == "jar" do
-        analyze_source(source, input.read, limits, Keyword.put(opts, :progress, input.progress))
-      end
+      SdmSdk.Analyzer.map_nested(
+        input,
+        Enum.filter(input.sources, &(&1.type == "jar")),
+        "sources",
+        & &1.id,
+        fn source, input ->
+          analyze_source(source, input.read, limits, Keyword.put(opts, :progress, input.progress))
+        end
+      )
 
     {elements, links} =
       external_in_sources(
@@ -307,7 +313,7 @@ defmodule SdmJar.Analyzer do
 
     lib_entries = library_entries(jar, lib_prefixes)
     class_entries = class_entries(jar, classes_prefix)
-    report = progress(opts[:progress], length(lib_entries) + length(class_entries), jar.source.id)
+    report = progress(opts[:progress], length(lib_entries) + length(class_entries))
     {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report)
 
     {classes, package_infos, class_warnings} =
@@ -455,17 +461,17 @@ defmodule SdmJar.Analyzer do
 
   ## Libraries
 
-  # Reports `done` of `total` classes and libraries of a source to the
-  # progress function of the input, about a hundred times at most.
-  defp progress(nil, _total, _source), do: fn _done -> :ok end
-  defp progress(_fun, 0, _source), do: fn _done -> :ok end
+  # Reports `done` of `total` classes and libraries of a source to its
+  # progress function, about a hundred times at most.
+  defp progress(nil, _total), do: fn _done -> :ok end
+  defp progress(_fun, 0), do: fn _done -> :ok end
 
-  defp progress(fun, total, source) do
+  defp progress(fun, total) do
     step = max(div(total, 100), 1)
 
     fn done ->
       if rem(done, step) == 0 or done == total,
-        do: fun.(done, total, "classes and libraries of #{source}"),
+        do: fun.(done, total, "classes and libraries"),
         else: :ok
     end
   end

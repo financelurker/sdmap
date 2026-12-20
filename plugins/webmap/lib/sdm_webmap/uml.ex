@@ -59,6 +59,10 @@ defmodule SdmWebmap.Uml do
                        amqp jms grpc spring flyway jpa required secret env jvm_property
                        argument file)
 
+  # The steps of preparing the files, for the progress of the output;
+  # making the files then reports one per file.
+  @steps 7
+
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmSdk.Output.Input.t()) :: [{String.t(), iodata()}]
   def files(input) do
@@ -107,11 +111,14 @@ defmodule SdmWebmap.Uml do
 
   defp view_files(input, others) do
     {full_elements, full_links} = others.full
+    step = &input.progress.(&1, @steps, "steps")
+    step.(0)
 
     roots = SdmUml.diagrams(input.elements, input.links, others.full)
 
     layout = Layout.layout(roots)
     mermaid = roots |> SdmUml.mermaid() |> Map.new(&{&1.node, &1.text})
+    step.(1)
     in_view = Map.new(input.elements, &{&1.id, &1})
     # Elements that a representer stands for (such as the class of a bean)
     # are not in the view, but in the full map.
@@ -128,6 +135,8 @@ defmodule SdmWebmap.Uml do
       |> Enum.sort_by(&{&1.name, &1.id})
       |> Enum.with_index()
       |> Map.new(fn {e, i} -> {e.id, i} end)
+
+    step.(2)
 
     # Their links are those of the full map.
     shadowed = for {id, _} <- numbers, not Map.has_key?(in_view, id), into: MapSet.new(), do: id
@@ -148,6 +157,7 @@ defmodule SdmWebmap.Uml do
     used_in = used_in(numbers, by_id, resolve, structures)
     requests = SdmUml.Requests.index(Map.values(by_id), full_links)
     elements = Map.values(by_id)
+    step.(3)
 
     dispatch =
       SdmUml.Dispatch.index(
@@ -168,6 +178,8 @@ defmodule SdmWebmap.Uml do
         builders,
         requests
       )
+
+    step.(4)
 
     ctx = %{
       hashes: hashes,
@@ -193,6 +205,7 @@ defmodule SdmWebmap.Uml do
 
     {flows, classes} = flows(boxes, ctx, beans, full_links)
     ctx = %{ctx | flow_boxes: flows |> Enum.map(&elem(&1, 0)) |> MapSet.new()}
+    step.(5)
 
     map = %{
       "name" => input.name,
@@ -212,41 +225,75 @@ defmodule SdmWebmap.Uml do
       "element_files" => element_numbers(lineage, used_in, numbers)
     }
 
+    step.(6)
+    shown = shown_structures(flows ++ classes, structures, structure_env, numbers)
+    step.(7)
+
     diagrams =
       for {%Box{inner: inner} = box, _chain} <- boxes, inner != nil do
-        {"uml/d/#{hashes[box.id]}.js", script("diagram", [hashes[box.id], diagram(box, ctx)])}
+        {"uml/d/#{hashes[box.id]}.js",
+         fn -> script("diagram", [hashes[box.id], diagram(box, ctx)]) end}
       end
-
-    shown = shown_structures(flows ++ classes, structures, structure_env, numbers)
 
     flow_files =
       for {id, activities} <- flows do
-        {"uml/f/#{hashes[id]}.js", script("flows", flows_args(hashes[id], activities, shown))}
+        {"uml/f/#{hashes[id]}.js",
+         fn -> script("flows", flows_args(hashes[id], activities, shown)) end}
       end
 
     class_files =
       for {"c-" <> hash = file, activities} <- classes do
-        {"uml/c/#{hash}.js", script("flows", flows_args(file, activities, shown))}
+        {"uml/c/#{hash}.js", fn -> script("flows", flows_args(file, activities, shown)) end}
       end
 
     structure_files =
       for {key, {hash, _found}} <- structures do
-        {"uml/s/#{hash}.js", script("structure", [hash, shown[key]])}
+        {"uml/s/#{hash}.js", fn -> script("structure", [hash, shown[key]]) end}
       end
 
     element_files =
       for n <- element_numbers(lineage, used_in, numbers) do
         id = ctx.ids[n]
-        json = element_flow(id, Map.get(lineage, id), Map.get(used_in, id, []), ctx)
-        {"uml/e/#{n}.js", script("element", [n, json])}
+
+        {"uml/e/#{n}.js",
+         fn ->
+           json = element_flow(id, Map.get(lineage, id), Map.get(used_in, id, []), ctx)
+           script("element", [n, json])
+         end}
       end
 
-    search = search(by_id, numbers, locations, unlisted(others.shadows, full_links, by_id))
+    unlisted = unlisted(others.shadows, full_links, by_id)
 
-    [
-      {"uml/map.js", script("map", [map])},
-      {"uml/search.js", script("search", [search])}
-    ] ++ Enum.sort(diagrams ++ flow_files ++ class_files ++ structure_files ++ element_files)
+    files =
+      Enum.sort_by(
+        diagrams ++ flow_files ++ class_files ++ structure_files ++ element_files,
+        &elem(&1, 0)
+      )
+
+    make_files(
+      [
+        {"uml/map.js", fn -> script("map", [map]) end},
+        {"uml/search.js",
+         fn -> script("search", [search(by_id, numbers, locations, unlisted)]) end}
+        | files
+      ],
+      input.progress
+    )
+  end
+
+  # Makes the files, each from its function, reporting one file done after
+  # each.
+  defp make_files(files, progress) do
+    total = length(files)
+    progress.(0, total, "files")
+
+    files
+    |> Enum.with_index(1)
+    |> Enum.map(fn {{path, make}, done} ->
+      file = {path, make.()}
+      progress.(done, total, "files")
+      file
+    end)
   end
 
   # The arguments of a file of activities: its name, the activities, and

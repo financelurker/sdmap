@@ -139,20 +139,19 @@ defmodule SdmJsAnalyzer.Analyzer do
 
     artifacts = for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
 
+    sources =
+      Enum.filter(input.sources, &(Map.get(holders, &1.id, []) != [] and artifacts[&1.id] != nil))
+
     results =
-      for source <- input.sources,
-          list = Map.get(holders, source.id, []),
-          list != [],
-          artifact = artifacts[source.id],
-          artifact != nil do
+      SdmSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, fn source, input ->
         analyze_source(
-          artifact,
-          list,
+          artifacts[source.id],
+          Map.fetch!(holders, source.id),
           input.read,
           limits,
           Map.put(ctx, :progress, input.progress)
         )
-      end
+      end)
 
     found = Enum.flat_map(results, & &1.found)
 
@@ -178,7 +177,7 @@ defmodule SdmJsAnalyzer.Analyzer do
   # The items of one script, reported as `done` of `total` scripts.
   defp script(entry, holder, artifact, files, namespaces, ctx, {done, total}) do
     items = entry(entry, holder, artifact, files, namespaces, ctx)
-    ctx.progress.(done, total, "scripts of #{artifact.source}")
+    ctx.progress.(done, total, "scripts")
     items
   end
 

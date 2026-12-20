@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The analyzer reports its progress over the entities of each source through `progress` in
-  its input, for the progress bar of `sdm run`; its result does not
-  depend on it.
+- The analyzer reports its progress over the artifacts through `progress`
+  in its input, and over the entities of each through `nested`, for the
+  progress bars of `sdm run`; its result does not depend on it.
 
 - A relation's `targetEntity` (`target-entity` in `orm.xml`) names the
   entity it joins, for its join column, references and join tables.

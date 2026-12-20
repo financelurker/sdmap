@@ -43,6 +43,11 @@ defmodule SdmSdk.Output do
     Their `layers` are resolved: a view without `layers` lists all layers
     of the elements the output gets, sorted. How a view shows the map is
     specified in `data-model.md`, "Representation and views".
+
+    `progress` is a function the output MAY call to say how far it has
+    got, with the rules of `progress` in `SdmSdk.Analyzer.Input`: the items
+    done, their total and their unit (such as `"files"`); the result MUST
+    NOT depend on it. By default it does nothing.
     """
     @enforce_keys [:name, :sources, :elements, :links]
     defstruct [
@@ -53,7 +58,8 @@ defmodule SdmSdk.Output do
       analyzers: [],
       inferencers: nil,
       inferences: [],
-      views: []
+      views: [],
+      progress: &SdmSdk.Analyzer.no_progress/3
     ]
 
     @typedoc """
@@ -81,7 +87,8 @@ defmodule SdmSdk.Output do
             links: [SdmSdk.Link.t()],
             inferencers: [%{type: String.t(), version: String.t(), status: :ran | :failed}] | nil,
             inferences: [SdmSdk.Inference.t()],
-            views: [view()]
+            views: [view()],
+            progress: SdmSdk.Analyzer.progress()
           }
   end
 end

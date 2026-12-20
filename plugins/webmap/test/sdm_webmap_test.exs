@@ -49,6 +49,21 @@ defmodule SdmWebmapTest do
     assert index =~ "<title>Demo &lt;app&gt;</title>"
   end
 
+  test "reports its progress over its steps, then its files; the files do not depend on it" do
+    test = self()
+    report = fn done, total, unit -> send(test, {:progress, done, total, unit}) end
+    assert SdmWebmap.render(%{input() | progress: report}, %{}) == SdmWebmap.render(input(), %{})
+
+    {:messages, messages} = Process.info(self(), :messages)
+    reports = for {:progress, done, total, unit} <- messages, do: {done, total, unit}
+    {:ok, files} = SdmWebmap.render(input(), %{})
+    made = Enum.count(files, fn {path, _} -> String.starts_with?(path, "uml/") end)
+
+    assert reports ==
+             for(done <- 0..7, do: {done, 7, "steps"}) ++
+               for(done <- 0..made, do: {done, made, "files"})
+  end
+
   test "passes on only attributes meant for display" do
     {:ok, files} = SdmWebmap.render(input(), %{})
     text = Enum.map_join(files, fn {_, c} -> IO.iodata_to_binary(c) end)

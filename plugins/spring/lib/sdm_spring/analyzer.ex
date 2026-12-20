@@ -202,8 +202,9 @@ defmodule SdmSpring.Analyzer do
   alias SdmSpringConfig.Yaml
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
-  # The steps of building one artifact, for the progress of the analyzer.
-  @steps 8
+  # The steps of building one artifact, for the progress of the analyzer:
+  # one after each analysis, so that the bar moves with the work.
+  @steps 29
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
   @media_types %{
     ".css" => "text/css",
@@ -306,15 +307,15 @@ defmodule SdmSpring.Analyzer do
     artifacts =
       for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
 
+    sources = Enum.filter(input.sources, &(&1.type == "jar" and artifacts[&1.id] != nil))
+
     results =
-      for source <- input.sources,
-          source.type == "jar",
-          artifact = artifacts[source.id],
-          artifact != nil do
-        java = Java.index(artifact, input.elements)
-        step = &input.progress.(&1, @steps, "steps of #{source.id}")
+      SdmSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, fn source, input ->
+        step = &input.progress.(&1, @steps, "steps")
+        step.(0)
+        java = Java.index(artifacts[source.id], input.elements)
         analyze_artifact(java, input.read, limits, input.links, input.elements, step)
-      end
+      end)
 
     {:ok,
      %Contribution{
@@ -375,37 +376,47 @@ defmodule SdmSpring.Analyzer do
     views = views ++ thymeleaf_views(values)
     templates = for f <- files, template?(f, views), do: template(java, f, views)
     resources = for f <- files, not template?(f, views), do: resource(java, f)
-
     archive.step.(1)
 
     {tables, table_warnings} = tables(java, files)
     {known_tables, tables} = Enum.split_with(tables, &Map.has_key?(java.by_id, &1.id))
+    archive.step.(2)
 
     classes = Java.classes(java)
     {routes, route_warnings} = routes(java, archive, classes)
     served = endpoints(java, classes, routes, deployments(values))
     endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
+    archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
     injects = injects(java, classes)
+    archive.step.(4)
     {renders, render_warnings} = renders(java, archive, classes, templates)
+    archive.step.(5)
     {components, represents} = components(java, classes)
-    archive.step.(2)
+    archive.step.(6)
 
     receivers = MessagingSetup.send_receivers(java, classes, &class_bytes(archive, &1))
+    archive.step.(7)
 
     {kafka_templates, unresolved_templates} =
       MessagingSetup.templates(java, classes, &class_bytes(archive, &1), values, receivers != %{})
 
+    archive.step.(8)
+
     {factories, unresolved_factories} =
       MessagingSetup.factories(java, classes, &class_bytes(archive, &1))
+
+    archive.step.(9)
 
     {rabbit_factories, unresolved_rabbit} =
       MessagingSetup.rabbit_factories(java, classes, &class_bytes(archive, &1))
 
+    archive.step.(10)
+
     {rabbit_templates, unresolved_rabbit_templates} =
       MessagingSetup.rabbit_templates(java, classes, &class_bytes(archive, &1))
 
-    archive.step.(3)
+    archive.step.(11)
 
     {channels, listens, channel_problems} =
       channels(
@@ -420,20 +431,25 @@ defmodule SdmSpring.Analyzer do
         )
       )
 
-    {events, event_links, event_warnings} = events(java, classes, &class_bytes(archive, &1))
+    archive.step.(12)
 
-    archive.step.(4)
+    {events, event_links, event_warnings} = events(java, classes, &class_bytes(archive, &1))
+    archive.step.(13)
 
     {clients, client_problems, unresolved_urls} =
       HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
 
+    archive.step.(14)
+
     {bean_clients, unresolved_interceptors} =
       HttpClientSetup.clients(java, classes, &class_bytes(archive, &1))
+
+    archive.step.(15)
 
     {feign_clients, unresolved_feign} =
       HttpClientSetup.feign_clients(java, classes, &class_bytes(archive, &1), values)
 
-    archive.step.(5)
+    archive.step.(16)
 
     http_clients = bean_clients ++ feign_clients
 
@@ -446,7 +462,9 @@ defmodule SdmSpring.Analyzer do
     }
 
     file_access = Resources.analyze(java, classes, code, resources, values)
+    archive.step.(17)
     file_triggers = FileTriggers.analyze(java, classes, code, files, values)
+    archive.step.(18)
 
     {remotes, requests} = remotes(java, classes, clients, feign_clients)
     problems = client_problems ++ channel_problems
@@ -460,7 +478,7 @@ defmodule SdmSpring.Analyzer do
     {sources, source_links} =
       Environment.contracts(java, environment, values, Map.new(properties, &{&1.key, &1}))
 
-    archive.step.(6)
+    archive.step.(19)
 
     data =
       Data.analyze(
@@ -473,6 +491,8 @@ defmodule SdmSpring.Analyzer do
         named_queries_file(archive)
       )
 
+    archive.step.(20)
+
     security =
       SecurityRules.analyze(
         java,
@@ -481,9 +501,12 @@ defmodule SdmSpring.Analyzer do
         Enum.map(served, &elem(&1, 2))
       )
 
+    archive.step.(21)
+
     aspects = Aspects.analyze(java, classes, values, security.targets)
+    archive.step.(22)
     aop = Aop.analyze(java, classes, &class_bytes(archive, &1), files, values)
-    archive.step.(7)
+    archive.step.(23)
 
     web_aspects =
       WebAspects.analyze(
@@ -494,8 +517,12 @@ defmodule SdmSpring.Analyzer do
         war_filters
       )
 
+    archive.step.(24)
+
     {grpc_elements, grpc_links} =
       grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
+
+    archive.step.(25)
 
     # Each setup sees the components of those before it, so that the
     # shared setup components are created once.
@@ -507,6 +534,8 @@ defmodule SdmSpring.Analyzer do
         archive.links ++ represents
       )
 
+    archive.step.(26)
+
     {kafka_elements, kafka_links} =
       messaging_setup(
         java,
@@ -516,6 +545,8 @@ defmodule SdmSpring.Analyzer do
         Map.new(components ++ grpc_elements ++ http_elements, &{&1.id, &1}),
         archive.links ++ represents
       )
+
+    archive.step.(27)
 
     {amqp_elements, amqp_links} =
       messaging_setup(
@@ -527,9 +558,9 @@ defmodule SdmSpring.Analyzer do
         archive.links ++ represents
       )
 
-    archive.step.(8)
+    archive.step.(28)
 
-    %{
+    result = %{
       elements:
         templates ++
           resources ++
@@ -593,6 +624,9 @@ defmodule SdmSpring.Analyzer do
           aop.diagnostics ++
           security.diagnostics ++ web_aspects.diagnostics
     }
+
+    archive.step.(29)
+    result
   end
 
   # A WAR's servlet prefix and XML beans, from web.xml and the Spring XML

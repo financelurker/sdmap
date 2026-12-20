@@ -202,14 +202,18 @@ defmodule SdmHtmlAnalyzer.Analyzer do
       progress: input.progress
     }
 
+    sources =
+      Enum.filter(input.sources, fn source ->
+        artifact = artifacts[source.id]
+        source.type == "jar" and artifact != nil and artifact.attributes["layout"] != "ear"
+      end)
+
     results =
-      for source <- input.sources,
-          source.type == "jar",
-          artifact = artifacts[source.id],
-          artifact != nil,
-          artifact.attributes["layout"] != "ear" do
-        analyze_artifact(artifact, Map.get(namespaces, artifact.source, [nil]), run)
-      end
+      SdmSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, fn source, input ->
+        artifact = artifacts[source.id]
+        namespaces = Map.get(namespaces, artifact.source, [nil])
+        analyze_artifact(artifact, namespaces, %{run | progress: input.progress})
+      end)
 
     pages = Enum.flat_map(results, & &1.pages)
 
@@ -368,7 +372,7 @@ defmodule SdmHtmlAnalyzer.Analyzer do
         |> Enum.with_index(1)
         |> Enum.map(fn {{key, entry}, done} ->
           page = page(artifact, key, entry, bytes, namespaces, run, loc)
-          run.progress.(done, total, "templates of #{artifact.source}")
+          run.progress.(done, total, "templates")
           page
         end)
         |> Enum.split_with(&is_map/1)

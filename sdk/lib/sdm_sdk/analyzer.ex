@@ -36,6 +36,37 @@ defmodule SdmSdk.Analyzer do
   @spec no_progress(non_neg_integer(), pos_integer(), String.t()) :: :ok
   def no_progress(_done, _total, _unit), do: :ok
 
+  @doc "The `nested` function that gives progress functions that do nothing, the default of an input."
+  @spec no_nested(String.t()) :: progress()
+  def no_nested(_name), do: &no_progress/3
+
+  @doc """
+  Maps `fun` over `items`, such as the sources an analyzer works on one
+  after another, and reports them to the input's `progress` in `unit` as
+  they are done. `fun` gets each item and the input with `progress` set to
+  `nested` of the item's name (`name`), so that what it reports shows
+  under the analyzer's own bar. Returns what `fun` returns, in order; the
+  result does not depend on the progress.
+  """
+  @spec map_nested(
+          SdmSdk.Analyzer.Input.t(),
+          [item],
+          String.t(),
+          (item -> String.t()),
+          (item, SdmSdk.Analyzer.Input.t() -> result)
+        ) :: [result]
+        when item: term(), result: term()
+  def map_nested(input, items, unit, name, fun) do
+    total = length(items)
+    if total > 0, do: input.progress.(0, total, unit)
+
+    for {item, done} <- Enum.with_index(items, 1) do
+      result = fun.(item, %{input | progress: input.nested.(name.(item))})
+      input.progress.(done, total, unit)
+      result
+    end
+  end
+
   @doc "The analyzer type, as used in the configuration."
   @callback type() :: String.t()
 
@@ -133,6 +164,12 @@ defmodule SdmSdk.Analyzer do
       `"classes"`), for a progress bar. It returns `:ok` and nothing the
       result may depend on, and it may be called from any process. By
       default it does nothing.
+    * `nested`: for work inside one of the items of `progress`, such as
+      the classes of one source while `progress` counts the sources: a
+      function that takes the name of that item (`"app"`) and returns a
+      progress function like `progress`, for a bar under the analyzer's
+      own. Its rules are those of `progress`. By default the functions it
+      returns do nothing.
     """
     @enforce_keys [:sources, :read, :elements, :links, :options]
     defstruct [
@@ -143,7 +180,8 @@ defmodule SdmSdk.Analyzer do
       :options,
       dialects: [],
       analyzers: [],
-      progress: &SdmSdk.Analyzer.no_progress/3
+      progress: &SdmSdk.Analyzer.no_progress/3,
+      nested: &SdmSdk.Analyzer.no_nested/1
     ]
 
     @type t :: %__MODULE__{
@@ -154,7 +192,8 @@ defmodule SdmSdk.Analyzer do
             options: map(),
             dialects: [SdmSdk.Dialect.entry()],
             analyzers: [String.t()],
-            progress: SdmSdk.Analyzer.progress()
+            progress: SdmSdk.Analyzer.progress(),
+            nested: (String.t() -> SdmSdk.Analyzer.progress())
           }
   end
 

@@ -87,8 +87,9 @@ defmodule SdmCore.Build do
     * `{:analyzers, total}`: the number of analyzers that may run, before
       the first one starts; those that do not apply only show at the end;
     * `{:analyzer, type, :started}`, then any number of
-      `{:analyzer, type, {:progress, done, total, unit}}` (see
-      `SdmSdk.Analyzer.Input`), then `{:analyzer, type, {:done,
+      `{:analyzer, type, {:progress, done, total, unit}}` and, for its
+      `nested` progress, `{:analyzer, type, {:progress, name, done, total,
+      unit}}` (see `SdmSdk.Analyzer.Input`), then `{:analyzer, type, {:done,
       diagnostics}}` or `{:analyzer, type, {:failed, diagnostics}}`, with
       the analyzer's own diagnostics;
     * `{:map, :started}`: the map document is built and checked, with
@@ -97,10 +98,12 @@ defmodule SdmCore.Build do
       `{:map, {:built, elements, links, diagnostics}}` with the numbers of
       its elements and links and all diagnostics of the map so far,
       including those of the analyzers;
-    * `{:outputs, total}`, then for each output `{:output, dir, :started}`
-      and `{:output, dir, :written | :kept | :failed}`.
+    * `{:outputs, total}`, then for each output `{:output, dir, :started}`,
+      any number of `{:output, dir, {:progress, done, total, unit}}` from
+      the output (see `SdmSdk.Output.Input`), and `{:output, dir, :written
+      | :kept | :failed}`.
 
-  Progress of an analyzer may come from any process; the rest comes from
+  Progress of an analyzer or output may come from any process; the rest comes from
   the process that runs the build.
   """
   @type event ::
@@ -109,13 +112,19 @@ defmodule SdmCore.Build do
           | {:analyzer, String.t(),
              :started
              | {:progress, non_neg_integer(), pos_integer(), String.t()}
+             | {:progress, String.t(), non_neg_integer(), pos_integer(), String.t()}
              | {:done | :failed, [Diagnostic.t()]}}
           | {:map,
              :started
              | {:checking, non_neg_integer(), pos_integer()}
              | {:built, non_neg_integer(), non_neg_integer(), [Diagnostic.t()]}}
           | {:outputs, non_neg_integer()}
-          | {:output, Path.t(), :started | :written | :kept | :failed}
+          | {:output, Path.t(),
+             :started
+             | {:progress, non_neg_integer(), pos_integer(), String.t()}
+             | :written
+             | :kept
+             | :failed}
 
   @typedoc """
   What happened: the map document, the diagnostics, the output
@@ -616,6 +625,12 @@ defmodule SdmCore.Build do
       | progress: fn done, total, unit ->
           report.({:analyzer, type, {:progress, done, total, unit}})
           :ok
+        end,
+        nested: fn name ->
+          fn done, total, unit ->
+            report.({:analyzer, type, {:progress, name, done, total, unit}})
+            :ok
+          end
         end
     }
 
@@ -962,7 +977,7 @@ defmodule SdmCore.Build do
             Logger.info("output #{output.type} unchanged, kept #{output.dir}")
             {:kept, output.dir}
           else
-            render_output(config, output, module, built, key, loc)
+            render_output(config, output, module, built, key, loc, progress)
           end
 
         progress.({:output, output.dir, output_status(result)})
@@ -1006,11 +1021,18 @@ defmodule SdmCore.Build do
   defp output_key(config, output, built, module),
     do: OutputCache.key(config, output, built.key, built.map, module)
 
-  defp render_output(config, output, module, built, key, loc) do
+  defp render_output(config, output, module, built, key, loc, progress) do
     if key, do: OutputCache.delete(config.cache_dir, output.pointer)
 
-    with {:ok, files} <- call_output(module, output_input(config, built), output.options, loc),
-         :ok <- Writer.write(output.dir, files, loc) do
+    report = fn done, total, unit ->
+      progress.({:output, output.dir, {:progress, done, total, unit}})
+      :ok
+    end
+
+    input = %{output_input(config, built) | progress: report}
+
+    with {:ok, files} <- call_output(module, input, output.options, loc),
+         :ok <- Writer.write(output.dir, files, loc, report) do
       if key, do: OutputCache.put(config.cache_dir, output.pointer, key, OutputCache.files(files))
       {:ok, output.dir}
     end

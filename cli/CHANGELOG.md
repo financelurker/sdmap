@@ -107,6 +107,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Checking` over its two steps, `Analyzing` over the analyzers that may
   run, `Building` over the elements and links of the map as they are
   checked.
+- Work inside a step shows as a tree of bars below it: the running
+  analyzer with its sources, the current source with its classes, steps
+  or templates, and the output being written with its steps. All bars
+  start in one column.
 
 - `query impact` answers in Markdown: the sections `## element`,
   `## triggered by`, `## effects` and, for data, `## shown to users`, each
