@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The analyzer reports its progress over the classes and libraries of
+  each source through `progress` in its input, for the progress bar of
+  `sdm run`; its result does not depend on it.
+
 ### Changed
 
 - A method that implements a method without code (an abstract or
