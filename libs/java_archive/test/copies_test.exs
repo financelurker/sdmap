@@ -8,14 +8,14 @@ defmodule SdmapJavaArchive.CopiesTest do
 
   # Classes built by javac from test/fixtures/copies/src (build.sh).
   @jar Path.expand("fixtures/copies/copies.jar", __DIR__)
-  @customer "org.sdm.copies.Customer"
-  @dto "org.sdm.copies.CustomerDto"
-  @view "org.sdm.copies.CustomerView"
+  @customer "io.sdmap.copies.Customer"
+  @dto "io.sdmap.copies.CustomerDto"
+  @view "io.sdmap.copies.CustomerView"
 
   defp class(name, opts \\ [copies: true]) do
     jar = File.read!(@jar)
     {:ok, entries, _} = Zip.entries(jar)
-    entry = Enum.find(entries, &(&1.name == "org/sdm/copies/" <> name <> ".class"))
+    entry = Enum.find(entries, &(&1.name == "io/sdmap/copies/" <> name <> ".class"))
     {:ok, bytes} = Zip.read(jar, entry)
     {:ok, class} = ClassFile.parse(bytes, opts)
     class

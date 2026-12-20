@@ -86,10 +86,10 @@ defmodule SdmapUml.BuildTest do
     } do
       code = find(app, "Code")
 
-      # Packages nest by name; `org` and `org.sdm` hold nothing else and
-      # merge into `org.sdm.sample`.
-      assert names(code.children) == ["org.sdm.sample"]
-      sample = find(code, "org.sdm.sample")
+      # Packages nest by name; `org` and `io.sdmap` hold nothing else and
+      # merge into `io.sdmap.sample`.
+      assert names(code.children) == ["io.sdmap.sample"]
+      sample = find(code, "io.sdmap.sample")
       assert ["jobs", "owner" | classes] = names(sample.children)
       assert classes != []
 
@@ -370,10 +370,10 @@ defmodule SdmapUml.BuildTest do
       a =
         element("artifact", "a.jar",
           name: "shop 1.0.0",
-          attributes: %{"group" => "org.sdm", "artifact" => "shop"}
+          attributes: %{"group" => "io.sdmap", "artifact" => "shop"}
         )
 
-      pkg = element("package", "org.sdm.shop", parent: a.id, name: "org.sdm.shop")
+      pkg = element("package", "io.sdmap.shop", parent: a.id, name: "io.sdmap.shop")
       cls = class(pkg, "Orders")
       m = method(cls, "place")
       audit_cls = class(pkg, "Audit")
@@ -402,13 +402,13 @@ defmodule SdmapUml.BuildTest do
       end
 
       placed =
-        channel.("spring_event", "org.sdm:shop", "org.sdm.shop.OrderPlaced", %{
-          "class" => "org.sdm.shop.OrderPlaced"
+        channel.("spring_event", "io.sdmap:shop", "io.sdmap.shop.OrderPlaced", %{
+          "class" => "io.sdmap.shop.OrderPlaced"
         })
 
       nested =
-        channel.("spring_event", "org.sdm:shop", "org.sdm.shop.Order$Shipped", %{
-          "class" => "org.sdm.shop.Order$Shipped"
+        channel.("spring_event", "io.sdmap:shop", "io.sdmap.shop.Order$Shipped", %{
+          "class" => "io.sdmap.shop.Order$Shipped"
         })
 
       local = channel.("kafka", "localhost:9092", "orders", %{"topic" => "orders"})
@@ -511,7 +511,7 @@ defmodule SdmapUml.BuildTest do
     test "each interface knows who uses its entries, by how they use them", %{root: root} do
       api = find(root, "Emitted events")
       listened = find(root, "Consumed events")
-      m = find(find(find(root, "Code"), "org.sdm.shop"), "Orders").operations |> hd()
+      m = find(find(find(root, "Code"), "io.sdmap.shop"), "Orders").operations |> hd()
       [shown_orders] = for x <- Node.section_members(listened), do: x.element
 
       # Emitted events are used by what publishes to them, Consumed events
@@ -524,7 +524,7 @@ defmodule SdmapUml.BuildTest do
 
     test "an event inside the artifact is an edge from its publisher to its listener",
          %{root: root} do
-      pkg = find(find(root, "Code"), "org.sdm.shop")
+      pkg = find(find(root, "Code"), "io.sdmap.shop")
       orders = find(pkg, "Orders")
       audit = find(pkg, "Audit")
 
@@ -542,7 +542,7 @@ defmodule SdmapUml.BuildTest do
   describe "files" do
     setup do
       a = element("artifact", "a.jar", name: "billing 1.0.0")
-      pkg = element("package", "org.sdm.billing", parent: a.id, name: "org.sdm.billing")
+      pkg = element("package", "io.sdmap.billing", parent: a.id, name: "io.sdmap.billing")
       cls = class(pkg, "Invoices")
       write = method(cls, "write")
       read = method(cls, "read")

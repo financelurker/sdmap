@@ -12,7 +12,7 @@ defmodule SdmapCliImpactTest do
   # writes the order and announces express orders, which a listener ships.
   @fixture Path.expand("../../plugins/jar/test/fixtures/order-app/order-app.jar", __DIR__)
   @golden Path.expand("golden/order-app.queries.txt", __DIR__)
-  @service "method:org.sdm.orders.order.OrderService#place(Ljava/lang/String;)Z"
+  @service "method:io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z"
 
   setup_all do
     dir = Path.join(System.tmp_dir!(), "sdmap-impact-#{System.unique_integer([:positive])}")
@@ -80,11 +80,11 @@ defmodule SdmapCliImpactTest do
     ["path", "kafka cart.checked-out", "shipments", "--format", "json"],
     ["path", "kafka orders.placed", "POST /orders"],
     ["path", "POST /orders", "POST /orders"],
-    ["impact", "component:org.sdm.orders.inventory.Stock"],
+    ["impact", "component:io.sdmap.orders.inventory.Stock"],
     [
       "path",
-      "component:org.sdm.orders.checkout.CheckoutListener",
-      "class:org.sdm.orders.inventory.Stock",
+      "component:io.sdmap.orders.checkout.CheckoutListener",
+      "class:io.sdmap.orders.inventory.Stock",
       "--view",
       "code"
     ]
@@ -162,8 +162,8 @@ defmodule SdmapCliImpactTest do
   end
 
   test "impact and path name their errors", %{config: config} do
-    assert {2, "", err} = query(["impact", "package:org.sdm.orders.order"], config)
-    assert err =~ "cannot start from org.sdm.orders.order, a package"
+    assert {2, "", err} = query(["impact", "package:io.sdmap.orders.order"], config)
+    assert err =~ "cannot start from io.sdmap.orders.order, a package"
     assert err =~ "[unsupported_start]"
     assert {2, "", err} = query(["path", "POST /orders"], config)
     assert err =~ "query path needs exactly two elements: FROM TO"

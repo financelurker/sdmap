@@ -12,8 +12,8 @@ defmodule SdmapSpring.EventsTest do
   alias SdmapSpring.Analyzer
 
   @golden Path.expand("golden/events-app.jsonl", __DIR__)
-  @o "org.sdm.events.order."
-  @n "org.sdm.events.notify."
+  @o "io.sdmap.events.order."
+  @n "io.sdmap.events.notify."
 
   defp analyze(elements \\ events_elements()) do
     {:ok, c} = Analyzer.analyze(input(events(), elements))
@@ -48,7 +48,7 @@ defmodule SdmapSpring.EventsTest do
              SdmapSpec.Contract.attribute(
                "message",
                "spring_event",
-               "org.sdm:events-app",
+               "io.sdmap:events-app",
                @o <> "OrderPlaced"
              )
 
@@ -67,11 +67,11 @@ defmodule SdmapSpring.EventsTest do
     assert {@o <> "OrderService#cancel(J)V", channel(@o <> "OrderCancelled"),
             %{"heuristic" => true}} in publishes
 
-    assert {@o <> "OrderService#ship(Lorg/sdm/events/order/OrderShipped;)V",
+    assert {@o <> "OrderService#ship(Lio/sdmap/events/order/OrderShipped;)V",
             channel(@o <> "OrderShipped"), %{"heuristic" => true}} in publishes
 
     assert {@n <>
-              "Notifications#shipOnPlace(Lorg/sdm/events/order/OrderPlaced;)Lorg/sdm/events/order/OrderShipped;",
+              "Notifications#shipOnPlace(Lio/sdmap/events/order/OrderPlaced;)Lio/sdmap/events/order/OrderShipped;",
             channel(@o <> "OrderShipped"), %{"heuristic" => true}} in publishes
 
     refute Enum.any?(publishes, fn {from, _, _} -> String.contains?(from, "#forward(") end)
@@ -100,19 +100,19 @@ defmodule SdmapSpring.EventsTest do
     listens = links(c, n, "listens")
 
     expected = [
-      {@n <> "Notifications#placed(Lorg/sdm/events/order/OrderPlaced;)V",
+      {@n <> "Notifications#placed(Lio/sdmap/events/order/OrderPlaced;)V",
        channel(@o <> "OrderPlaced"), %{"synchronous" => true}},
       {@n <> "Notifications#cancelled()V", channel(@o <> "OrderCancelled"),
        %{"synchronous" => true, "condition" => "#root.event.id > 0"}},
-      {@n <> "Notifications#rolledBack(Lorg/sdm/events/order/OrderPlaced;)V",
+      {@n <> "Notifications#rolledBack(Lio/sdmap/events/order/OrderPlaced;)V",
        channel(@o <> "OrderPlaced"), %{"phase" => "after_rollback"}},
-      {@n <> "Notifications#inModule(Lorg/sdm/events/order/OrderPlaced;)V",
+      {@n <> "Notifications#inModule(Lio/sdmap/events/order/OrderPlaced;)V",
        channel(@o <> "OrderPlaced"), %{"phase" => "after_commit"}},
       {@n <>
          "Notifications#ready(Lorg/springframework/boot/context/event/ApplicationReadyEvent;)V",
        channel("org.springframework.boot.context.event.ApplicationReadyEvent"),
        %{"synchronous" => true}},
-      {@n <> "ShippingListener#onApplicationEvent(Lorg/sdm/events/order/OrderShipped;)V",
+      {@n <> "ShippingListener#onApplicationEvent(Lio/sdmap/events/order/OrderShipped;)V",
        channel(@o <> "OrderShipped"), %{"synchronous" => true}}
     ]
 
@@ -126,7 +126,7 @@ defmodule SdmapSpring.EventsTest do
 
   test "a listener of a super class listens on the channels of its published subclasses" do
     {c, n} = analyze()
-    any = @n <> "Notifications#any(Lorg/sdm/events/order/OrderEvent;)V"
+    any = @n <> "Notifications#any(Lio/sdmap/events/order/OrderEvent;)V"
 
     assert Enum.sort(for {^any, to, attrs} <- links(c, n, "listens"), do: {to, attrs}) == [
              {channel(@o <> "OrderCancelled"), %{}},
@@ -139,7 +139,7 @@ defmodule SdmapSpring.EventsTest do
     {c, n} = analyze()
 
     ship_all =
-      @n <> "Notifications#shipAll(Lorg/sdm/events/order/OrderCancelled;)Ljava/util/List;"
+      @n <> "Notifications#shipAll(Lio/sdmap/events/order/OrderCancelled;)Ljava/util/List;"
 
     payload =
       @n <> "Notifications#payload(Lorg/springframework/context/PayloadApplicationEvent;)V"
@@ -185,7 +185,7 @@ defmodule SdmapSpring.EventsTest do
     assert "listener" in roles[@n <> "Notifications#cancelled()V"]
 
     assert "listener" in roles[
-             @n <> "ShippingListener#onApplicationEvent(Lorg/sdm/events/order/OrderShipped;)V"
+             @n <> "ShippingListener#onApplicationEvent(Lio/sdmap/events/order/OrderShipped;)V"
            ]
   end
 

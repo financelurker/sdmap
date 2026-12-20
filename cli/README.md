@@ -233,7 +233,7 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   section. `--details` adds the key, the id (its first 8 digits) and the
   artifact, package and class the element is in, and under each item the
   methods it comes through (`via "Orders.save"`) and its id and key
-  (`id "0b84ee98", key "sql org.sdm:order-app orders"`): in double
+  (`id "0b84ee98", key "sql io.sdmap:order-app orders"`): in double
   quotes, so that either can be copied into another query. For the decisions between a trigger and an effect, ask `path`. It
   reads the whole map in every view; the view only names the methods. A
   class or a bean stands for its methods and a data type (such as a gRPC

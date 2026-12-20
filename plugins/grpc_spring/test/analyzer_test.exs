@@ -70,16 +70,18 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
 
     assert uses(input, analyze(input)) == [
              {"CollectorService.collectNames", "exposes",
-              "grpc greeter-devh sdm.greeter.v1.Greeter/CollectNames", %{}},
+              "grpc greeter-devh io.sdmap.greeter.v1.Greeter/CollectNames", %{}},
              {"GreeterService.sayHello", "exposes",
-              "grpc greeter-devh sdm.greeter.v1.Greeter/SayHello", %{}},
-             {"MirrorClient.mirror", "requests", "grpc mirror-a sdm.greeter.v1.Greeter/SayHello",
+              "grpc greeter-devh io.sdmap.greeter.v1.Greeter/SayHello", %{}},
+             {"MirrorClient.mirror", "requests",
+              "grpc mirror-a io.sdmap.greeter.v1.Greeter/SayHello",
               %{
                 "clients" => ["grpc_spring channel mirror-a"],
                 "heuristic" => true,
                 "lines" => [25]
               }},
-             {"MirrorClient.mirror", "requests", "grpc mirror-b sdm.greeter.v1.Greeter/SayHello",
+             {"MirrorClient.mirror", "requests",
+              "grpc mirror-b io.sdmap.greeter.v1.Greeter/SayHello",
               %{
                 "clients" => ["grpc_spring channel mirror-b"],
                 "heuristic" => true,
@@ -88,10 +90,11 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
              {"OrderGateway.place", "requests",
               "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder",
               %{"clients" => ["grpc_spring channel orders"], "lines" => [20]}},
-             {"PricingClient.quote", "requests", "grpc pricing sdm.greeter.v1.Greeter/SayHello",
+             {"PricingClient.quote", "requests",
+              "grpc pricing io.sdmap.greeter.v1.Greeter/SayHello",
               %{"clients" => ["grpc_spring channel pricing"], "lines" => [18]}},
              {"PricingClient.quote", "requests",
-              "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello",
+              "grpc pricing.prod.svc io.sdmap.greeter.v1.Greeter/SayHello",
               %{"clients" => ["grpc_spring channel pricing"], "lines" => [18]}}
            ]
   end
@@ -103,7 +106,7 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
     assert prod.layers == ["grpc"]
 
     assert prod.attributes["grpc"] == %{
-             "service" => "sdm.greeter.v1.Greeter",
+             "service" => "io.sdmap.greeter.v1.Greeter",
              "method" => "SayHello",
              "streaming" => "unary"
            }
@@ -132,11 +135,11 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
     c = analyze(input)
 
     [operation] =
-      for e <- c.elements, e.key =~ "greeter-devh sdm.greeter.v1.Greeter/SayHello", do: e
+      for e <- c.elements, e.key =~ "greeter-devh io.sdmap.greeter.v1.Greeter/SayHello", do: e
 
     [method] =
       for e <- input.elements,
-          String.starts_with?(e.key, "org.sdm.dgrpc.GreeterService#sayHello"),
+          String.starts_with?(e.key, "io.sdmap.dgrpc.GreeterService#sayHello"),
           do: e
 
     other = %{operation | id: SdmapSpec.Id.digest("elsewhere"), key: "grpc - x"}
@@ -211,7 +214,7 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
     services =
       for e <- c.elements, e.type == "component", "grpc" in e.layers do
         assert e.attributes["framework"] == "grpc"
-        assert e.attributes["grpc"]["services"] == ["sdm.greeter.v1.Greeter"]
+        assert e.attributes["grpc"]["services"] == ["io.sdmap.greeter.v1.Greeter"]
 
         represented =
           for l <- c.links, l.type == "represents", l.from == e.id, do: by_id[l.to].key
@@ -220,8 +223,8 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
       end
 
     assert Enum.sort(services) == [
-             {"grpc org.sdm.dgrpc.CollectorService", ["org.sdm.dgrpc.CollectorService"]},
-             {"grpc org.sdm.dgrpc.GreeterService", ["org.sdm.dgrpc.GreeterService"]}
+             {"grpc io.sdmap.dgrpc.CollectorService", ["io.sdmap.dgrpc.CollectorService"]},
+             {"grpc io.sdmap.dgrpc.GreeterService", ["io.sdmap.dgrpc.GreeterService"]}
            ]
   end
 
@@ -316,7 +319,7 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
       end
 
     assert Enum.sort(intercepts) == [
-             {"AuditInterceptor", "grpc org.sdm.dgrpc.GreeterService", %{}},
+             {"AuditInterceptor", "grpc io.sdmap.dgrpc.GreeterService", %{}},
              {"InterceptorConfig#tracing()Lio/grpc/ClientInterceptor;",
               "grpc_spring channel mirror-a", %{"global" => true}},
              {"InterceptorConfig#tracing()Lio/grpc/ClientInterceptor;",
@@ -325,9 +328,9 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
               "grpc_spring channel orders", %{"global" => true}},
              {"InterceptorConfig#tracing()Lio/grpc/ClientInterceptor;",
               "grpc_spring channel pricing", %{"global" => true}},
-             {"LoggingInterceptor", "grpc org.sdm.dgrpc.CollectorService",
+             {"LoggingInterceptor", "grpc io.sdmap.dgrpc.CollectorService",
               %{"global" => true, "order" => 20}},
-             {"LoggingInterceptor", "grpc org.sdm.dgrpc.GreeterService",
+             {"LoggingInterceptor", "grpc io.sdmap.dgrpc.GreeterService",
               %{"global" => true, "order" => 20}},
              {"RetryInterceptor", "grpc_spring channel pricing", %{}}
            ]

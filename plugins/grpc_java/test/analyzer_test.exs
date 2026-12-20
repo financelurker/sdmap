@@ -122,8 +122,8 @@ defmodule SdmapGrpcJava.AnalyzerTest do
              l.type not in ["represents", "carries"],
              do: {keys[l.from], l.type, keys[l.to]}
            ) == [
-             {"org.sdm.lgrpc.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;", "requests",
-              "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"}
+             {"io.sdmap.lgrpc.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;",
+              "requests", "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"}
            ]
   end
 
@@ -136,8 +136,8 @@ defmodule SdmapGrpcJava.AnalyzerTest do
              l.type not in ["represents", "carries"],
              do: {keys[l.from], l.type, keys[l.to]}
            ) == [
-             {"org.sdm.sgrpc.LegacyServer$LegacyGreeter#streamGreetings(Lorg/sdm/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
-              "exposes", "grpc - sdm.greeter.v1.Greeter/StreamGreetings"}
+             {"io.sdmap.sgrpc.LegacyServer$LegacyGreeter#streamGreetings(Lio/sdmap/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
+              "exposes", "grpc - io.sdmap.greeter.v1.Greeter/StreamGreetings"}
            ]
   end
 
@@ -162,12 +162,12 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     exposed = for {from, "exposes", to} <- keys(analyze(input())), do: {from, to}
 
     assert Enum.sort(exposed) == [
-             {"org.sdm.grpc.app.GreeterService#chat(Lio/grpc/stub/StreamObserver;)Lio/grpc/stub/StreamObserver;",
-              "grpc - sdm.greeter.v1.Greeter/Chat"},
-             {"org.sdm.grpc.app.GreeterService#sayHello(Lorg/sdm/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
-              "grpc - sdm.greeter.v1.Greeter/SayHello"},
-             {"org.sdm.grpc.app.GreeterService#streamGreetings(Lorg/sdm/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
-              "grpc - sdm.greeter.v1.Greeter/StreamGreetings"}
+             {"io.sdmap.grpc.app.GreeterService#chat(Lio/grpc/stub/StreamObserver;)Lio/grpc/stub/StreamObserver;",
+              "grpc - io.sdmap.greeter.v1.Greeter/Chat"},
+             {"io.sdmap.grpc.app.GreeterService#sayHello(Lio/sdmap/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
+              "grpc - io.sdmap.greeter.v1.Greeter/SayHello"},
+             {"io.sdmap.grpc.app.GreeterService#streamGreetings(Lio/sdmap/grpc/greeter/HelloRequest;Lio/grpc/stub/StreamObserver;)V",
+              "grpc - io.sdmap.greeter.v1.Greeter/StreamGreetings"}
            ]
   end
 
@@ -175,9 +175,9 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     requested = for {from, "requests", to} <- keys(analyze(input())), do: {from, to}
 
     assert Enum.sort(requested) == [
-             {"org.sdm.grpc.app.OrderClient#find(Ljava/lang/String;)Ljava/lang/String;",
+             {"io.sdmap.grpc.app.OrderClient#find(Ljava/lang/String;)Ljava/lang/String;",
               "grpc orders.shop.svc shop.orders.v1.OrderService/GetOrder"},
-             {"org.sdm.grpc.app.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;",
+             {"io.sdmap.grpc.app.OrderClient#place(Ljava/lang/String;)Ljava/lang/String;",
               "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder"}
            ]
   end
@@ -190,7 +190,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     # from GrpcChannels.audit(), whose target is an environment variable;
     # the Spring clients' channels are injected.
     assert for(l <- c.links, l.type == "requests", do: {keys[l.from], keys[l.to]}) == [
-             {"org.sdm.shop.client.AuditClient#price(Ljava/lang/String;Ljava/lang/String;)J",
+             {"io.sdmap.shop.client.AuditClient#price(Ljava/lang/String;Ljava/lang/String;)J",
               "grpc shop shop.v1.Pricing/GetQuote"}
            ]
 
@@ -202,16 +202,16 @@ defmodule SdmapGrpcJava.AnalyzerTest do
 
   test "a stub on a channel from elsewhere gets no link, only the mark of its call" do
     c = analyze(input())
-    key = "org.sdm.grpc.app.FactoryClient#greet(Ljava/lang/String;)Ljava/lang/Object;"
+    key = "io.sdmap.grpc.app.FactoryClient#greet(Ljava/lang/String;)Ljava/lang/Object;"
 
     assert enrichment(c, key).attributes["grpc"]["requests"] == [
              %{
-               "address" => "sdm.greeter.v1.Greeter/SayHello",
+               "address" => "io.sdmap.greeter.v1.Greeter/SayHello",
                "lines" => [19],
-               "request" => "sdm.greeter.v1.HelloRequest",
+               "request" => "io.sdmap.greeter.v1.HelloRequest",
                "streaming" => "unary",
-               "response" => "sdm.greeter.v1.HelloReply",
-               "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub"
+               "response" => "io.sdmap.greeter.v1.HelloReply",
+               "stub" => "io.sdmap.grpc.greeter.GreeterGrpc$GreeterFutureStub"
              }
            ]
 
@@ -229,13 +229,13 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     keys = Map.new(app_elements() ++ c.elements, &{&1.id, &1.key})
     [service] = for e <- c.elements, e.type == "component", "grpc" in e.layers, do: e
 
-    assert service.key == "grpc org.sdm.grpc.app.GreeterService"
+    assert service.key == "grpc io.sdmap.grpc.app.GreeterService"
     assert service.layers == ["grpc"]
 
     assert service.attributes == %{
              "framework" => "grpc",
              "stereotypes" => ["grpc_service"],
-             "grpc" => %{"services" => ["sdm.greeter.v1.Greeter"]}
+             "grpc" => %{"services" => ["io.sdmap.greeter.v1.Greeter"]}
            }
 
     assert for(
@@ -244,7 +244,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
              l.from == service.id,
              do: {l.from, keys[l.to]}
            ) == [
-             {service.id, "org.sdm.grpc.app.GreeterService"}
+             {service.id, "io.sdmap.grpc.app.GreeterService"}
            ]
   end
 
@@ -256,12 +256,12 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     assert Map.keys(setup) == [
              "grpc_java channel dns:///Orders.Shop.svc:8443",
              "grpc_java descriptors",
-             "grpc_java interceptor org.sdm.grpc.app.AuditInterceptor",
-             "grpc_java interceptor org.sdm.grpc.app.LoggingInterceptor",
-             "grpc_java interceptor org.sdm.grpc.app.TracingInterceptor",
+             "grpc_java interceptor io.sdmap.grpc.app.AuditInterceptor",
+             "grpc_java interceptor io.sdmap.grpc.app.LoggingInterceptor",
+             "grpc_java interceptor io.sdmap.grpc.app.TracingInterceptor",
              "grpc_java server",
              "grpc_java stub com.example.orders.api.OrderServiceGrpc$OrderServiceBlockingStub",
-             "grpc_java stub org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub",
+             "grpc_java stub io.sdmap.grpc.greeter.GreeterGrpc$GreeterFutureStub",
              "setup",
              "setup grpc"
            ]
@@ -291,18 +291,18 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     # it; the channel represents it.
     assert Enum.sort(represents) == [
              {"grpc_java channel dns:///Orders.Shop.svc:8443",
-              "org.sdm.grpc.app.OrderClient#<init>()V"},
-             {"grpc_java descriptors", "org.sdm.grpc.greeter.GreeterGrpc"},
-             {"grpc_java descriptors", "org.sdm.grpc.greeter.GreeterProto"},
-             {"grpc_java interceptor org.sdm.grpc.app.AuditInterceptor",
-              "org.sdm.grpc.app.AuditInterceptor"},
-             {"grpc_java interceptor org.sdm.grpc.app.LoggingInterceptor",
-              "org.sdm.grpc.app.LoggingInterceptor"},
-             {"grpc_java interceptor org.sdm.grpc.app.TracingInterceptor",
-              "org.sdm.grpc.app.TracingInterceptor"},
-             {"grpc_java server", "org.sdm.grpc.app.GrpcServer#main([Ljava/lang/String;)V"},
-             {"grpc_java stub org.sdm.grpc.greeter.GreeterGrpc$GreeterFutureStub",
-              "org.sdm.grpc.app.FactoryClient#<init>(Lio/grpc/Channel;)V"}
+              "io.sdmap.grpc.app.OrderClient#<init>()V"},
+             {"grpc_java descriptors", "io.sdmap.grpc.greeter.GreeterGrpc"},
+             {"grpc_java descriptors", "io.sdmap.grpc.greeter.GreeterProto"},
+             {"grpc_java interceptor io.sdmap.grpc.app.AuditInterceptor",
+              "io.sdmap.grpc.app.AuditInterceptor"},
+             {"grpc_java interceptor io.sdmap.grpc.app.LoggingInterceptor",
+              "io.sdmap.grpc.app.LoggingInterceptor"},
+             {"grpc_java interceptor io.sdmap.grpc.app.TracingInterceptor",
+              "io.sdmap.grpc.app.TracingInterceptor"},
+             {"grpc_java server", "io.sdmap.grpc.app.GrpcServer#main([Ljava/lang/String;)V"},
+             {"grpc_java stub io.sdmap.grpc.greeter.GreeterGrpc$GreeterFutureStub",
+              "io.sdmap.grpc.app.FactoryClient#<init>(Lio/grpc/Channel;)V"}
            ]
 
     for e <- Map.values(setup), e.key not in ["setup", "setup grpc"] do
@@ -332,9 +332,9 @@ defmodule SdmapGrpcJava.AnalyzerTest do
       end
 
     assert Enum.sort(intercepts) == [
-             {"AuditInterceptor", "grpc org.sdm.grpc.app.GreeterService",
+             {"AuditInterceptor", "grpc io.sdmap.grpc.app.GreeterService",
               %{"binding" => "registration", "order" => 0, "heuristic" => true}},
-             {"LoggingInterceptor", "grpc org.sdm.grpc.app.GreeterService",
+             {"LoggingInterceptor", "grpc io.sdmap.grpc.app.GreeterService",
               %{"binding" => "global", "global" => true, "heuristic" => true}},
              {"TracingInterceptor", "grpc_java channel dns:///Orders.Shop.svc:8443",
               %{"binding" => "registration", "order" => 0, "heuristic" => true}}
@@ -357,7 +357,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
           by_id[l.from].name == "AuditInterceptor",
           do: by_id[l.to].key
 
-    assert represented == ["org.sdm.grpc.app.AuditInterceptor"]
+    assert represented == ["io.sdmap.grpc.app.AuditInterceptor"]
   end
 
   test "every realization link is heuristic and every operation is a grpc call" do
@@ -383,18 +383,18 @@ defmodule SdmapGrpcJava.AnalyzerTest do
   test "marks implementations of services that nothing registers, without links" do
     c = analyze(input())
 
-    assert enrichment(c, "org.sdm.grpc.app.AuditedGreeter").attributes == %{
-             "grpc" => %{"implements" => ["sdm.greeter.v1.Greeter"]}
+    assert enrichment(c, "io.sdmap.grpc.app.AuditedGreeter").attributes == %{
+             "grpc" => %{"implements" => ["io.sdmap.greeter.v1.Greeter"]}
            }
 
     method =
-      "org.sdm.grpc.app.AuditedGreeter#collectNames(Lio/grpc/stub/StreamObserver;)Lio/grpc/stub/StreamObserver;"
+      "io.sdmap.grpc.app.AuditedGreeter#collectNames(Lio/grpc/stub/StreamObserver;)Lio/grpc/stub/StreamObserver;"
 
     assert enrichment(c, method).attributes["grpc"] == %{
              "role" => "implementation",
-             "address" => "sdm.greeter.v1.Greeter/CollectNames",
-             "request" => "sdm.greeter.v1.HelloRequest",
-             "response" => "sdm.greeter.v1.HelloReply",
+             "address" => "io.sdmap.greeter.v1.Greeter/CollectNames",
+             "request" => "io.sdmap.greeter.v1.HelloRequest",
+             "response" => "io.sdmap.greeter.v1.HelloReply",
              "streaming" => "client"
            }
 
@@ -403,24 +403,24 @@ defmodule SdmapGrpcJava.AnalyzerTest do
 
   test "marks calls of injected stubs, without links" do
     c = analyze(input())
-    key = "org.sdm.grpc.app.GreeterClient#greet(Ljava/lang/String;)Ljava/lang/String;"
+    key = "io.sdmap.grpc.app.GreeterClient#greet(Ljava/lang/String;)Ljava/lang/String;"
 
     assert enrichment(c, key).attributes["grpc"]["requests"] == [
              %{
-               "address" => "sdm.greeter.v1.Greeter/SayHello",
+               "address" => "io.sdmap.greeter.v1.Greeter/SayHello",
                "lines" => [21],
-               "request" => "sdm.greeter.v1.HelloRequest",
-               "response" => "sdm.greeter.v1.HelloReply",
+               "request" => "io.sdmap.greeter.v1.HelloRequest",
+               "response" => "io.sdmap.greeter.v1.HelloReply",
                "streaming" => "unary",
-               "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterBlockingStub"
+               "stub" => "io.sdmap.grpc.greeter.GreeterGrpc$GreeterBlockingStub"
              },
              %{
-               "address" => "sdm.greeter.v1.Greeter/StreamGreetings",
+               "address" => "io.sdmap.greeter.v1.Greeter/StreamGreetings",
                "lines" => [20],
-               "request" => "sdm.greeter.v1.HelloRequest",
-               "response" => "sdm.greeter.v1.HelloReply",
+               "request" => "io.sdmap.greeter.v1.HelloRequest",
+               "response" => "io.sdmap.greeter.v1.HelloReply",
                "streaming" => "server",
-               "stub" => "org.sdm.grpc.greeter.GreeterGrpc$GreeterBlockingStub"
+               "stub" => "io.sdmap.grpc.greeter.GreeterGrpc$GreeterBlockingStub"
              }
            ]
 
@@ -429,31 +429,31 @@ defmodule SdmapGrpcJava.AnalyzerTest do
 
   test "a method with the name of a gRPC method but other parameters is no implementation" do
     c = analyze(input())
-    assert enrichment(c, "org.sdm.grpc.app.GreeterService#sayHello(Ljava/lang/String;)V") == nil
+    assert enrichment(c, "io.sdmap.grpc.app.GreeterService#sayHello(Ljava/lang/String;)V") == nil
   end
 
   test "marks generated classes and the methods that stand for gRPC methods" do
     c = analyze(input())
 
-    assert enrichment(c, "org.sdm.grpc.greeter.GreeterGrpc").attributes == %{
-             "grpc" => %{"generated" => true, "service" => "sdm.greeter.v1.Greeter"}
+    assert enrichment(c, "io.sdmap.grpc.greeter.GreeterGrpc").attributes == %{
+             "grpc" => %{"generated" => true, "service" => "io.sdmap.greeter.v1.Greeter"}
            }
 
     assert enrichment(
              c,
-             "org.sdm.grpc.greeter.GreeterGrpc$GreeterBlockingStub#sayHello(Lorg/sdm/grpc/greeter/HelloRequest;)Lorg/sdm/grpc/greeter/HelloReply;"
+             "io.sdmap.grpc.greeter.GreeterGrpc$GreeterBlockingStub#sayHello(Lio/sdmap/grpc/greeter/HelloRequest;)Lio/sdmap/grpc/greeter/HelloReply;"
            ).attributes["grpc"] == %{
              "role" => "stub",
-             "address" => "sdm.greeter.v1.Greeter/SayHello",
-             "request" => "sdm.greeter.v1.HelloRequest",
-             "response" => "sdm.greeter.v1.HelloReply",
+             "address" => "io.sdmap.greeter.v1.Greeter/SayHello",
+             "request" => "io.sdmap.greeter.v1.HelloRequest",
+             "response" => "io.sdmap.greeter.v1.HelloReply",
              "streaming" => "unary"
            }
 
     # bindService calls every descriptor, so it stands for none.
     assert enrichment(
              c,
-             "org.sdm.grpc.greeter.GreeterGrpc#bindService(Lorg/sdm/grpc/greeter/GreeterGrpc$AsyncService;)Lio/grpc/ServerServiceDefinition;"
+             "io.sdmap.grpc.greeter.GreeterGrpc#bindService(Lio/sdmap/grpc/greeter/GreeterGrpc$AsyncService;)Lio/grpc/ServerServiceDefinition;"
            ) == nil
   end
 
@@ -531,8 +531,8 @@ defmodule SdmapGrpcJava.AnalyzerTest do
       types = for e <- c.elements, e.type == "data_type", into: %{}, do: {e.key, e}
 
       assert Map.keys(types) == [
-               "grpc sdm.greeter.v1.HelloReply",
-               "grpc sdm.greeter.v1.HelloRequest",
+               "grpc io.sdmap.greeter.v1.HelloReply",
+               "grpc io.sdmap.greeter.v1.HelloRequest",
                "grpc shop.orders.v1.GetOrderRequest",
                "grpc shop.orders.v1.OrderStatus",
                "grpc shop.orders.v1.PlaceOrderReply",
@@ -584,10 +584,12 @@ defmodule SdmapGrpcJava.AnalyzerTest do
       # The order messages are in a bundled library, whose classes the map
       # does not hold.
       assert Enum.sort(represented) == [
-               {"grpc sdm.greeter.v1.HelloReply", "org.sdm.grpc.greeter.HelloReply"},
-               {"grpc sdm.greeter.v1.HelloRequest", "org.sdm.grpc.greeter.HelloRequest"},
-               {"grpc sdm.greeter.v1.HelloRequest", "org.sdm.grpc.greeter.HelloRequest$Builder"},
-               {"grpc sdm.greeter.v1.HelloRequest", "org.sdm.grpc.greeter.HelloRequestOrBuilder"}
+               {"grpc io.sdmap.greeter.v1.HelloReply", "io.sdmap.grpc.greeter.HelloReply"},
+               {"grpc io.sdmap.greeter.v1.HelloRequest", "io.sdmap.grpc.greeter.HelloRequest"},
+               {"grpc io.sdmap.greeter.v1.HelloRequest",
+                "io.sdmap.grpc.greeter.HelloRequest$Builder"},
+               {"grpc io.sdmap.greeter.v1.HelloRequest",
+                "io.sdmap.grpc.greeter.HelloRequestOrBuilder"}
              ]
     end
 

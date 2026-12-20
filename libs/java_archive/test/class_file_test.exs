@@ -28,8 +28,8 @@ defmodule SdmapJavaArchive.ClassFileTest do
   end
 
   test "reads class, fields, methods, annotations and calls" do
-    {:ok, c} = ClassFile.parse(class_bytes("org.sdm.sample.owner.OwnerService"))
-    assert c.name == "org.sdm.sample.owner.OwnerService"
+    {:ok, c} = ClassFile.parse(class_bytes("io.sdmap.sample.owner.OwnerService"))
+    assert c.name == "io.sdmap.sample.owner.OwnerService"
     assert c.kind == "class"
     assert c.super == "java.lang.Object"
 
@@ -48,18 +48,18 @@ defmodule SdmapJavaArchive.ClassFileTest do
 
     welcome = Enum.find(c.methods, &(&1.name == "welcome"))
 
-    assert {"org.sdm.sample.owner.OwnerRepository", "findById", "(J)Ljava/util/Optional;"} in welcome.calls
+    assert {"io.sdmap.sample.owner.OwnerRepository", "findById", "(J)Ljava/util/Optional;"} in welcome.calls
 
     # The lambda body is reached through invokedynamic.
     assert Enum.any?(welcome.calls, fn {_, name, _} ->
              String.starts_with?(name, "lambda$welcome$")
            end)
 
-    assert "org.sdm.greeting.Greeter" in c.references
+    assert "io.sdmap.greeting.Greeter" in c.references
 
     # `repository.findById(id).map(o -> …).orElse("")`, in this order.
     assert [
-             {"org.sdm.sample.owner.OwnerRepository", "findById", "(J)Ljava/util/Optional;"},
+             {"io.sdmap.sample.owner.OwnerRepository", "findById", "(J)Ljava/util/Optional;"},
              {_, "lambda$welcome$" <> _, _},
              {"java.util.Optional", "map", _},
              {"java.util.Optional", "orElse", _}
@@ -70,7 +70,7 @@ defmodule SdmapJavaArchive.ClassFileTest do
     # How each call is invoked: the lambda body, a private instance method,
     # is behind a method handle of kind REF_invokeVirtual.
     assert [
-             {{"org.sdm.sample.owner.OwnerRepository", "findById", _}, :virtual},
+             {{"io.sdmap.sample.owner.OwnerRepository", "findById", _}, :virtual},
              {{_, "lambda$welcome$" <> _, _}, :virtual},
              {{"java.util.Optional", "map", _}, :virtual},
              {{"java.util.Optional", "orElse", _}, :virtual}
@@ -81,7 +81,7 @@ defmodule SdmapJavaArchive.ClassFileTest do
 
     # The same entries in bytecode order, with lambda targets marked.
     assert [
-             {:call, {"org.sdm.sample.owner.OwnerRepository", "findById", _}},
+             {:call, {"io.sdmap.sample.owner.OwnerRepository", "findById", _}},
              {:lambda, {_, "lambda$welcome$" <> _, _}},
              {:call, {"java.util.Optional", "map", _}},
              {:string, ""},
@@ -90,7 +90,7 @@ defmodule SdmapJavaArchive.ClassFileTest do
 
     # The lambda implements java.util.function.Function.apply(Object).
     assert [
-             {{"org.sdm.sample.owner.OwnerService", "lambda$welcome$" <> _, _},
+             {{"io.sdmap.sample.owner.OwnerService", "lambda$welcome$" <> _, _},
               {"java.util.function.Function", "apply", "(Ljava/lang/Object;)Ljava/lang/Object;"}}
            ] = welcome.lambdas
 
@@ -98,7 +98,7 @@ defmodule SdmapJavaArchive.ClassFileTest do
   end
 
   test "reads enum constants, arrays and parameter annotations" do
-    {:ok, api} = ClassFile.parse(class_bytes("org.sdm.sample.owner.OwnerApi"))
+    {:ok, api} = ClassFile.parse(class_bytes("io.sdmap.sample.owner.OwnerApi"))
     ping = Enum.find(api.methods, &(&1.name == "ping"))
 
     assert [
@@ -117,7 +117,7 @@ defmodule SdmapJavaArchive.ClassFileTest do
 
     assert ping.strings == ["pong"]
 
-    {:ok, controller} = ClassFile.parse(class_bytes("org.sdm.sample.owner.OwnerController"))
+    {:ok, controller} = ClassFile.parse(class_bytes("io.sdmap.sample.owner.OwnerController"))
     show = Enum.find(controller.methods, &(&1.name == "show"))
 
     assert show.parameter_annotations == [
@@ -133,21 +133,21 @@ defmodule SdmapJavaArchive.ClassFileTest do
   end
 
   test "recognizes records and enums" do
-    assert {:ok, %{kind: "record"}} = ClassFile.parse(class_bytes("org.sdm.sample.owner.Owner"))
+    assert {:ok, %{kind: "record"}} = ClassFile.parse(class_bytes("io.sdmap.sample.owner.Owner"))
 
     assert {:ok, %{kind: "enum"}} =
-             ClassFile.parse(class_bytes("org.sdm.sample.owner.Owner$Status"))
+             ClassFile.parse(class_bytes("io.sdmap.sample.owner.Owner$Status"))
   end
 
   test "finds plain getters and setters by their bytecode" do
-    {:ok, props} = ClassFile.parse(class_bytes("org.sdm.sample.SampleProperties"))
+    {:ok, props} = ClassFile.parse(class_bytes("io.sdmap.sample.SampleProperties"))
     by_name = Map.new(props.methods, &{&1.name, &1.property})
     assert by_name["getPageSize"] == {:read, "pageSize"}
     assert by_name["setPageSize"] == {:write, "pageSize"}
     assert by_name["<init>"] == nil
 
     # The accessors of a record's components are getters, too.
-    {:ok, owner} = ClassFile.parse(class_bytes("org.sdm.sample.owner.Owner"))
+    {:ok, owner} = ClassFile.parse(class_bytes("io.sdmap.sample.owner.Owner"))
     by_name = Map.new(owner.methods, &{&1.name, &1.property})
     assert by_name["name"] == {:read, "name"}
     assert by_name["id"] == {:read, "id"}
@@ -316,7 +316,7 @@ defmodule SdmapJavaArchive.ClassFileTest do
   end
 
   test "reads parameter names and generic results of the sample app" do
-    {:ok, c} = ClassFile.parse(class_bytes("org.sdm.sample.owner.OwnerService"))
+    {:ok, c} = ClassFile.parse(class_bytes("io.sdmap.sample.owner.OwnerService"))
     by_name = Map.new(c.methods, &{&1.name, &1})
 
     assert by_name["welcome"].parameter_names == ["id"]
@@ -325,7 +325,7 @@ defmodule SdmapJavaArchive.ClassFileTest do
 
     assert by_name["all"].signature == %{
              parameters: [],
-             returns: "java.util.List<org.sdm.sample.owner.Owner>"
+             returns: "java.util.List<io.sdmap.sample.owner.Owner>"
            }
 
     assert by_name["welcome"].signature == nil
@@ -632,14 +632,14 @@ defmodule SdmapJavaArchive.ClassFileTest do
       utf8.("module-info") <>
         <<7, 1::16>> <>
         utf8.("Module") <>
-        utf8.("org.sdm.lib") <>
+        utf8.("io.sdmap.lib") <>
         <<19, 4::16>> <>
         utf8.("java.logging") <>
         <<19, 6::16>> <>
-        utf8.("org/sdm/lib") <>
+        utf8.("io/sdmap/lib") <>
         <<20, 8::16>> <>
-        utf8.("org/sdm/lib/spi") <>
-        <<20, 10::16>> <> utf8.("org.sdm.app") <> <<19, 12::16>>
+        utf8.("io/sdmap/lib/spi") <>
+        <<20, 10::16>> <> utf8.("io.sdmap.app") <> <<19, 12::16>>
 
     <<0xCAFEBABE::32, 0::16, 61::16, 14::16>> <>
       pool <>
@@ -647,8 +647,8 @@ defmodule SdmapJavaArchive.ClassFileTest do
       attribute
   end
 
-  # Module org.sdm.lib, requiring java.logging, exporting org.sdm.lib to
-  # all modules and org.sdm.lib.spi to org.sdm.app, with no opens, uses or
+  # Module io.sdmap.lib, requiring java.logging, exporting io.sdmap.lib to
+  # all modules and io.sdmap.lib.spi to io.sdmap.app, with no opens, uses or
   # provides.
   defp module_attribute do
     <<5::16, 0::16, 0::16, 1::16, 7::16, 0::16, 0::16, 2::16, 9::16, 0::16, 0::16, 11::16, 0::16,
@@ -660,15 +660,15 @@ defmodule SdmapJavaArchive.ClassFileTest do
     assert c.kind == "module"
 
     assert c.module == %{
-             name: "org.sdm.lib",
+             name: "io.sdmap.lib",
              requires: ["java.logging"],
              exports: [
-               %{package: "org.sdm.lib", to: []},
-               %{package: "org.sdm.lib.spi", to: ["org.sdm.app"]}
+               %{package: "io.sdmap.lib", to: []},
+               %{package: "io.sdmap.lib.spi", to: ["io.sdmap.app"]}
              ]
            }
 
-    {:ok, other} = ClassFile.parse(class_bytes("org.sdm.sample.owner.OwnerService"))
+    {:ok, other} = ClassFile.parse(class_bytes("io.sdmap.sample.owner.OwnerService"))
     assert other.module == nil
   end
 
@@ -722,14 +722,14 @@ defmodule SdmapJavaArchive.ClassFileTest do
   end
 
   test "reports malformed class files" do
-    bytes = class_bytes("org.sdm.sample.owner.OwnerService")
+    bytes = class_bytes("io.sdmap.sample.owner.OwnerService")
     assert {:error, :not_a_class_file} = ClassFile.parse("nope")
     assert {:error, _} = ClassFile.parse(binary_part(bytes, 0, 100))
     assert {:error, _} = ClassFile.parse(bytes <> "x")
   end
 
   property "never raises on damaged class files" do
-    bytes = class_bytes("org.sdm.sample.owner.OwnerApi")
+    bytes = class_bytes("io.sdmap.sample.owner.OwnerApi")
 
     check all(
             pos <- integer(8..(byte_size(bytes) - 1)),

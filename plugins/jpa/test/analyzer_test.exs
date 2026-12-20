@@ -58,7 +58,7 @@ defmodule SdmapJpa.AnalyzerTest do
       Enum.filter(c.elements, fn e ->
         Enum.all?(
           e.attributes["jpa"]["entities"],
-          &String.starts_with?(&1, "org.sdm.shop.order.")
+          &String.starts_with?(&1, "io.sdmap.shop.order.")
         )
       end)
 
@@ -104,14 +104,14 @@ defmodule SdmapJpa.AnalyzerTest do
           do: {keys[to] |> String.split(" ") |> List.last(), a}
 
     assert Enum.sort(writes) == [
-             {"customer_aud", %{"entities" => ["org.sdm.cb.Customer"]}},
-             {"orders_aud", %{"entities" => ["org.sdm.cb.Order"]}},
+             {"customer_aud", %{"entities" => ["io.sdmap.cb.Customer"]}},
+             {"orders_aud", %{"entities" => ["io.sdmap.cb.Order"]}},
              {"revinfo", %{}}
            ]
 
     orders_aud = Enum.find(c.elements, &(&1.name == "orders_AUD"))
     assert orders_aud.attributes["sql"]["primary_key"] == ["id", "REV"]
-    assert orders_aud.attributes["jpa"] == %{"audits" => ["org.sdm.cb.Order"]}
+    assert orders_aud.attributes["jpa"] == %{"audits" => ["io.sdmap.cb.Order"]}
   end
 
   test "audit tables take the configured prefix and suffix and join entities of one table" do
@@ -142,11 +142,11 @@ defmodule SdmapJpa.AnalyzerTest do
     # Customer is audited as well; orm.xml adds a default listener and
     # names renamed() as a callback.
     assert [
-             {"org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "org.sdm.cb.Customer", trail},
-             {"org.sdm.cb.Stamped#touch()V", "org.sdm.cb.Customer", customer},
-             {"org.sdm.cb.Customer#renamed()V", "org.sdm.cb.Customer", renamed},
-             {"aspect hibernate_envers audit", "org.sdm.cb.Customer", _}
-           ] = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Customer"))
+             {"io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "io.sdmap.cb.Customer", trail},
+             {"io.sdmap.cb.Stamped#touch()V", "io.sdmap.cb.Customer", customer},
+             {"io.sdmap.cb.Customer#renamed()V", "io.sdmap.cb.Customer", renamed},
+             {"aspect hibernate_envers audit", "io.sdmap.cb.Customer", _}
+           ] = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.Customer"))
 
     assert trail == %{
              "mechanism" => "callback",
@@ -167,26 +167,26 @@ defmodule SdmapJpa.AnalyzerTest do
     assert %{"binding" => "registration", "event" => "update", "order" => 2} = renamed
 
     # OrderLine excludes the default listener.
-    assert [{"org.sdm.cb.OrderLine#priced()V", _, %{"event" => "persist", "order" => 0}}] =
-             Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.OrderLine"))
+    assert [{"io.sdmap.cb.OrderLine#priced()V", _, %{"event" => "persist", "order" => 0}}] =
+             Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.OrderLine"))
 
-    order = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Order"))
+    order = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.Order"))
 
     assert Enum.map(order, fn {code, _, a} -> {code, a["event"], a["phase"], a["order"]} end) ==
              [
-               {"org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "persist", "after_returning",
+               {"io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "persist", "after_returning",
                 0},
                {"aspect spring_data audit", ~w(persist update), "before", 1},
-               {"org.sdm.cb.OrderListener#check(Lorg/sdm/cb/Order;)V", ~w(persist update),
+               {"io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V", ~w(persist update),
                 "before", 2},
-               {"org.sdm.cb.OrderListener#created(Lorg/sdm/cb/Order;)V", "persist",
+               {"io.sdmap.cb.OrderListener#created(Lio/sdmap/cb/Order;)V", "persist",
                 "after_returning", 3},
-               {"org.sdm.cb.OrderListener#mixed(Lorg/sdm/cb/Order;)V", ~w(persist update),
+               {"io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V", ~w(persist update),
                 "around", 4},
-               {"org.sdm.cb.OrderListener#removing(Ljava/lang/Object;)V", "remove", "before", 5},
-               {"org.sdm.cb.Stamped#touch()V", "update", "before", 6},
-               {"org.sdm.cb.Order#loaded()V", "load", "after_returning", 7},
-               {"org.sdm.cb.Order#number()V", "persist", "before", 8},
+               {"io.sdmap.cb.OrderListener#removing(Ljava/lang/Object;)V", "remove", "before", 5},
+               {"io.sdmap.cb.Stamped#touch()V", "update", "before", 6},
+               {"io.sdmap.cb.Order#loaded()V", "load", "after_returning", 7},
+               {"io.sdmap.cb.Order#number()V", "persist", "before", 8},
                {"aspect hibernate_envers audit", ~w(persist remove update), "after_returning",
                 nil}
              ]
@@ -201,7 +201,7 @@ defmodule SdmapJpa.AnalyzerTest do
   test "a listener of a super class counts unless excluded; an unknown one is reported" do
     elements =
       Enum.map(callbacks_elements(), fn
-        %Element{key: "org.sdm.cb.Customer"} = e ->
+        %Element{key: "io.sdmap.cb.Customer"} = e ->
           annotations =
             Enum.reject(
               e.attributes["annotations"],
@@ -221,14 +221,15 @@ defmodule SdmapJpa.AnalyzerTest do
       end)
 
     c = analyze(input(callbacks(), elements))
-    customer = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.Customer"))
+    customer = Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.Customer"))
 
     assert Enum.map(customer, fn {code, _, a} -> {code, a["event"], a["binding"], a["order"]} end) ==
              [
-               {"org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "persist", "registration", 0},
+               {"io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V", "persist", "registration",
+                0},
                {"aspect spring_data audit", ~w(persist update), "registration", 1},
-               {"org.sdm.cb.Stamped#touch()V", "update", "annotation", 2},
-               {"org.sdm.cb.Customer#renamed()V", "update", "registration", 3},
+               {"io.sdmap.cb.Stamped#touch()V", "update", "annotation", 2},
+               {"io.sdmap.cb.Customer#renamed()V", "update", "registration", 3},
                {"aspect hibernate_envers audit", ~w(persist remove update), "annotation", nil}
              ]
 
@@ -270,7 +271,7 @@ defmodule SdmapJpa.AnalyzerTest do
   test "reads properties, secondary tables, formulas, order and map key columns" do
     input = with_flyway()
     c = analyze(input)
-    carrier = "org.sdm.shop.shipping.Carrier"
+    carrier = "io.sdmap.shop.shipping.Carrier"
     by_id = Map.new(c.elements ++ input.elements, &{&1.id, &1})
 
     fields =
@@ -318,20 +319,20 @@ defmodule SdmapJpa.AnalyzerTest do
 
     assert [customer] = order_tables(c)
     assert customer.type == "dataset"
-    assert customer.attributes["jpa"] == %{"entities" => ["org.sdm.shop.order.CustomerAccount"]}
+    assert customer.attributes["jpa"] == %{"entities" => ["io.sdmap.shop.order.CustomerAccount"]}
 
     assert customer.attributes["sql"] == %{
              "columns" => [
                %{"name" => "account_id", "type" => "java.lang.Long"},
                %{"name" => "display_name", "type" => "java.lang.String"},
-               %{"name" => "last_order_id", "type" => "org.sdm.shop.order.PurchaseOrder"}
+               %{"name" => "last_order_id", "type" => "io.sdmap.shop.order.PurchaseOrder"}
              ],
              "primary_key" => ["account_id"],
              "references" => ["shop.orders"]
            }
 
     assert customer.attributes["contract"] ==
-             SdmapSpec.Contract.attribute("data", "sql", "org.sdm:shop-app", "customer")
+             SdmapSpec.Contract.attribute("data", "sql", "io.sdmap:shop-app", "customer")
 
     assert c.diagnostics == []
   end
@@ -350,14 +351,14 @@ defmodule SdmapJpa.AnalyzerTest do
   test "a relation's targetEntity names the entity it joins" do
     many_to_one = %{
       "type" => "jakarta.persistence.ManyToOne",
-      "values" => %{"targetEntity" => %{"class" => "org.sdm.shop.order.CustomerAccount"}}
+      "values" => %{"targetEntity" => %{"class" => "io.sdmap.shop.order.CustomerAccount"}}
     }
 
     buyer = %{"name" => "buyer", "type" => "java.lang.Object", "annotations" => [many_to_one]}
 
     elements =
       Enum.map(shop_elements(), fn
-        %{key: "org.sdm.shop.order.PurchaseOrder"} = e ->
+        %{key: "io.sdmap.shop.order.PurchaseOrder"} = e ->
           put_in(e.attributes["fields"], e.attributes["fields"] ++ [buyer])
 
         e ->
@@ -397,8 +398,8 @@ defmodule SdmapJpa.AnalyzerTest do
     c = analyze(input(with_entry(callbacks(), entry, xml), elements))
 
     # Neither @PrePersist on priced() nor @ExcludeDefaultListeners count.
-    assert [{"org.sdm.cb.AuditTrail#stamp(Ljava/lang/Object;)V", _, _}] =
-             Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "org.sdm.cb.OrderLine"))
+    assert [{"io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V", _, _}] =
+             Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.OrderLine"))
   end
 
   test "an inverse one-to-one relation has no column in its entity's table" do
@@ -406,13 +407,13 @@ defmodule SdmapJpa.AnalyzerTest do
 
     audit = %{
       "name" => "audit",
-      "type" => "org.sdm.shop.order.OrderAudit",
+      "type" => "io.sdmap.shop.order.OrderAudit",
       "annotations" => [one_to_one]
     }
 
     elements =
       Enum.map(shop_elements(), fn
-        %{key: "org.sdm.shop.order.PurchaseOrder"} = e ->
+        %{key: "io.sdmap.shop.order.PurchaseOrder"} = e ->
           put_in(e.attributes["fields"], e.attributes["fields"] ++ [audit])
 
         e ->
@@ -451,7 +452,7 @@ defmodule SdmapJpa.AnalyzerTest do
            } =
              Enum.find(c.enrichments, fn e ->
                e.element ==
-                 Enum.find(shop_elements(), &(&1.key == "org.sdm.shop.order.CustomerAccount")).id
+                 Enum.find(shop_elements(), &(&1.key == "io.sdmap.shop.order.CustomerAccount")).id
              end)
   end
 
@@ -500,15 +501,15 @@ defmodule SdmapJpa.AnalyzerTest do
 
   # The maps links of a class, by table name, with their attributes.
   defp maps_of(c, class) do
-    id = Enum.find(shop_elements(), &(&1.key == "org.sdm.shop.catalog." <> class)).id
+    id = Enum.find(shop_elements(), &(&1.key == "io.sdmap.shop.catalog." <> class)).id
     names = Map.new(c.elements, &{&1.id, &1.name})
     for l <- c.links, l.type == "maps", l.from == id, into: %{}, do: {names[l.to], l.attributes}
   end
 
   defp table(c, name), do: Enum.find(c.elements, &(&1.name == name))
 
-  @base "org.sdm.shop.catalog.BaseEntity"
-  @product "org.sdm.shop.catalog.Product"
+  @base "io.sdmap.shop.catalog.BaseEntity"
+  @product "io.sdmap.shop.catalog.Product"
 
   test "a single-table hierarchy stores every class in the root's table, with a discriminator" do
     c = analyze(input())
@@ -538,7 +539,7 @@ defmodule SdmapJpa.AnalyzerTest do
     assert product["sql"]["primary_key"] == ["id"]
 
     assert product["jpa"]["entities"] ==
-             Enum.map(~w(Book Gadget Product), &("org.sdm.shop.catalog." <> &1))
+             Enum.map(~w(Book Gadget Product), &("io.sdmap.shop.catalog." <> &1))
   end
 
   test "a joined hierarchy maps a subclass to its own table and to the root's" do
@@ -571,13 +572,13 @@ defmodule SdmapJpa.AnalyzerTest do
              %{
                "field" => "id",
                "column" => "id",
-               "declared_in" => "org.sdm.shop.catalog.Document"
+               "declared_in" => "io.sdmap.shop.catalog.Document"
              },
              %{"field" => "number", "column" => "number"},
              %{
                "field" => "title",
                "column" => "title",
-               "declared_in" => "org.sdm.shop.catalog.Document"
+               "declared_in" => "io.sdmap.shop.catalog.Document"
              }
            ]
 
@@ -600,14 +601,14 @@ defmodule SdmapJpa.AnalyzerTest do
     boot =
       Element.new("artifact", "boot", "artifact",
         name: "boot",
-        attributes: %{"group" => "org.sdm", "artifact" => "boot-app", "version" => "1.0.0"}
+        attributes: %{"group" => "io.sdmap", "artifact" => "boot-app", "version" => "1.0.0"}
       )
 
     library =
-      Element.new("library", "boot", "pkg:maven/org.sdm/shop-app@1.0.0",
+      Element.new("library", "boot", "pkg:maven/io.sdmap/shop-app@1.0.0",
         name: "shop-app 1.0.0",
         parent: boot.id,
-        attributes: %{"group" => "org.sdm", "artifact" => "shop-app", "version" => "1.0.0"}
+        attributes: %{"group" => "io.sdmap", "artifact" => "shop-app", "version" => "1.0.0"}
       )
 
     base = input()
@@ -616,7 +617,7 @@ defmodule SdmapJpa.AnalyzerTest do
     orders = Enum.find(c.elements, &(&1.name == "shop.orders"))
     assert orders.source == "boot"
     assert orders.parent == boot.id
-    assert orders.attributes["contract"]["namespace"] == "org.sdm:boot-app"
+    assert orders.attributes["contract"]["namespace"] == "io.sdmap:boot-app"
 
     # Every table is the application's; no table stays in the module.
     assert Enum.all?(c.elements, &(&1.source == "boot"))
@@ -637,16 +638,16 @@ defmodule SdmapJpa.AnalyzerTest do
           name: "boot",
           attributes:
             Map.merge(
-              %{"group" => "org.sdm", "artifact" => "boot-app", "version" => "1.0.0"},
+              %{"group" => "io.sdmap", "artifact" => "boot-app", "version" => "1.0.0"},
               attributes
             )
         )
 
       library =
-        Element.new("library", "boot", "pkg:maven/org.sdm/shop-app@1.0.0",
+        Element.new("library", "boot", "pkg:maven/io.sdmap/shop-app@1.0.0",
           name: "shop-app 1.0.0",
           parent: boot.id,
-          attributes: %{"group" => "org.sdm", "artifact" => "shop-app", "version" => "1.0.0"}
+          attributes: %{"group" => "io.sdmap", "artifact" => "shop-app", "version" => "1.0.0"}
         )
 
       [boot, library | module]
@@ -678,14 +679,14 @@ defmodule SdmapJpa.AnalyzerTest do
     boot =
       Element.new("artifact", "boot", "artifact",
         name: "boot",
-        attributes: %{"group" => "org.sdm", "artifact" => "boot-app", "version" => "1.0.0"}
+        attributes: %{"group" => "io.sdmap", "artifact" => "boot-app", "version" => "1.0.0"}
       )
 
     library =
-      Element.new("library", "boot", "pkg:maven/org.sdm/shop-app@1.0.0",
+      Element.new("library", "boot", "pkg:maven/io.sdmap/shop-app@1.0.0",
         name: "shop-app 1.0.0",
         parent: boot.id,
-        attributes: %{"group" => "org.sdm", "artifact" => "shop-app", "version" => "1.0.0"}
+        attributes: %{"group" => "io.sdmap", "artifact" => "shop-app", "version" => "1.0.0"}
       )
 
     props = "spring.jpa.properties.hibernate.default_schema=sales\n"
@@ -730,7 +731,7 @@ defmodule SdmapJpa.AnalyzerTest do
              %{
                "field" => "attachments",
                "column" => "document_id",
-               "declared_in" => "org.sdm.shop.catalog.Document"
+               "declared_in" => "io.sdmap.shop.catalog.Document"
              }
            ]
 
@@ -749,7 +750,7 @@ defmodule SdmapJpa.AnalyzerTest do
     c = analyze(input())
 
     jpa = fn class ->
-      id = Enum.find(shop_elements(), &(&1.key == "org.sdm.shop.catalog." <> class)).id
+      id = Enum.find(shop_elements(), &(&1.key == "io.sdmap.shop.catalog." <> class)).id
       Enum.find(c.enrichments, &(&1.element == id)).attributes["jpa"]["named_queries"]
     end
 

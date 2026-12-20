@@ -80,7 +80,7 @@ defmodule SdmapFlyway.AnalyzerTest do
            ]
 
     assert orders.attributes["contract"] ==
-             SdmapSpec.Contract.attribute("data", "sql", "org.sdm:shop-app", "shop.orders")
+             SdmapSpec.Contract.attribute("data", "sql", "io.sdmap:shop-app", "shop.orders")
 
     assert orders.layers == ["database"]
   end

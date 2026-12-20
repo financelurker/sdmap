@@ -68,7 +68,7 @@ APP="$WORK/app"
 mkdir -p "$APP/BOOT-INF/classes" "$APP/BOOT-INF/lib" "$APP/META-INF"
 # shellcheck disable=SC2046
 $JAVAC -cp "$WORK/stubs:$API" -d "$APP/BOOT-INF/classes" \
-  $(sources $GRPC/app/src/org/sdm/grpc/greeter) $(sources app/src)
+  $(sources $GRPC/app/src/io/sdmap/grpc/greeter) $(sources app/src)
 cp -R app/resources/. "$APP/BOOT-INF/classes/"
 mv "$APP/BOOT-INF/classes/META-INF/maven" "$APP/META-INF/maven"
 rmdir "$APP/BOOT-INF/classes/META-INF"
@@ -78,7 +78,7 @@ cat > "$WORK/app.mf" <<MF
 Manifest-Version: 1.0
 Created-By: SDM test fixture
 Main-Class: org.springframework.boot.loader.launch.JarLauncher
-Start-Class: org.sdm.dgrpc.DevhApplication
+Start-Class: io.sdmap.dgrpc.DevhApplication
 Spring-Boot-Version: 4.1.0
 Spring-Boot-Classes: BOOT-INF/classes/
 Spring-Boot-Lib: BOOT-INF/lib/

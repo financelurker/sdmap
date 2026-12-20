@@ -35,7 +35,7 @@ defmodule SdmapCliClientsTest do
     "http" => ["http-clients-app/http-clients-app.jar", "order-app/order-app.jar"]
   }
 
-  @checkout "org.sdm.shop.client.CheckoutService#checkout(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+  @checkout "io.sdmap.shop.client.CheckoutService#checkout(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
 
   defp run(args) do
     parent = self()
@@ -249,7 +249,7 @@ defmodule SdmapCliClientsTest do
     tmp_dir: dir
   } do
     build(dir, "shop")
-    indirect = "org.sdm.shop.client.IndirectService#"
+    indirect = "io.sdmap.shop.client.IndirectService#"
     keys = element_keys(dir)
 
     lambdas =
@@ -271,7 +271,7 @@ defmodule SdmapCliClientsTest do
 
     calls =
       for {"elements", elements} <- parts(dir, "d"),
-          {_n, %{"key" => "org.sdm.shop.client.IndirectService#" <> rest, "calls" => calls}} <-
+          {_n, %{"key" => "io.sdmap.shop.client.IndirectService#" <> rest, "calls" => calls}} <-
             elements,
           into: %{},
           do: {rest |> String.split("(") |> hd(), for(["request", label | _] <- calls, do: label)}
@@ -291,7 +291,7 @@ defmodule SdmapCliClientsTest do
   } do
     config = build(dir, "shop")
     # QuoteService gets one of three channel beans, unnamed.
-    quote = "org.sdm.shop.client.QuoteService#quote(Ljava/lang/String;Ljava/lang/String;)J"
+    quote = "io.sdmap.shop.client.QuoteService#quote(Ljava/lang/String;Ljava/lang/String;)J"
 
     assert [{22, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", target}] =
              activities(dir)[quote]
@@ -300,16 +300,16 @@ defmodule SdmapCliClientsTest do
 
     assert {0, out, _} = run(["query", "chain", quote, "--depth", "2", "--config", config])
     assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Pricing\/GetQuote\t.*\talways\t/m
-    assert out =~ ~r/^  exposes\tcomponent\tgrpc org\.sdm\.shop\.server\.PricingEndpoint\t/m
+    assert out =~ ~r/^  exposes\tcomponent\tgrpc io\.sdmap\.shop\.server\.PricingEndpoint\t/m
   end
 
   test "a stub on a channel of a factory method of another class reaches the host of its target",
        %{tmp_dir: dir} do
     config = build(dir, "shop")
-    audit = "org.sdm.shop.client.AuditClient#price(Ljava/lang/String;Ljava/lang/String;)J"
+    audit = "io.sdmap.shop.client.AuditClient#price(Ljava/lang/String;Ljava/lang/String;)J"
 
     stock =
-      "org.sdm.shop.client.StockCheck#check(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+      "io.sdmap.shop.client.StockCheck#check(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
 
     assert [{13, "Pricing/GetQuote → PricingEndpoint.getQuote(…) (heuristic)", _}] =
              activities(dir)[audit]
@@ -327,7 +327,7 @@ defmodule SdmapCliClientsTest do
     tmp_dir: dir
   } do
     config = build(dir, "shop")
-    client = "org.sdm.shop.client."
+    client = "io.sdmap.shop.client."
     refund = client <> "RefundService#refund(Ljava/lang/String;Ljava/lang/String;)J"
 
     restock =
@@ -361,7 +361,7 @@ defmodule SdmapCliClientsTest do
     tmp_dir: dir
   } do
     config = build(dir, "http")
-    report = "org.sdm.clients.feign.StockReport#report()Ljava/lang/String;"
+    report = "io.sdmap.clients.feign.StockReport#report()Ljava/lang/String;"
 
     args = ["diagram", "sequence", report, "--view", "code", "--depth", "1", "--config", config]
     assert {0, out, _} = run(args)

@@ -12,7 +12,7 @@ procedure).
 **Namespace:** the application that uses the database, so that the
 databases of different applications never meet in one contract: for a
 Java artifact its Maven `group:artifact` without version (such as
-`org.sdm:shop-app`), else the id of its source in the project's
+`io.sdmap:shop-app`), else the id of its source in the project's
 configuration. A
 later view of the runtime environment can show that two applications
 share one database.

@@ -12,7 +12,7 @@ defmodule SdmapSpring.AspectsTest do
   alias SdmapSpring.Analyzer
 
   @golden Path.expand("golden/aspects-app.jsonl", __DIR__)
-  @a "org.sdm.aspects."
+  @a "io.sdmap.aspects."
   @tx "aspect spring transaction"
   @enable "org.springframework.transaction.annotation.EnableTransactionManagement"
 
@@ -96,7 +96,7 @@ defmodule SdmapSpring.AspectsTest do
              # proxy reaches, none of the final, static and private ones.
              (@a <> "OrderService#find(J)Ljava/util/Optional;") =>
                proxy(%{"read_only" => true}, ordered),
-             (@a <> "OrderService#place(Lorg/sdm/aspects/Order;)Lorg/sdm/aspects/Order;") =>
+             (@a <> "OrderService#place(Lio/sdmap/aspects/Order;)Lio/sdmap/aspects/Order;") =>
                proxy(
                  %{
                    "propagation" => "requires_new",
@@ -209,8 +209,8 @@ defmodule SdmapSpring.AspectsTest do
     {c, n} = analyze(elements)
     links = intercepts(c, n)
     assert links[@a <> "OrderService#archive()V"]["mechanism"] == "weaving"
-    refute Map.has_key?(links, @a <> "OrderService#check(Lorg/sdm/aspects/Order;)V")
-    refute Map.has_key?(links, @a <> "OrderService#none()Lorg/sdm/aspects/OrderService;")
+    refute Map.has_key?(links, @a <> "OrderService#check(Lio/sdmap/aspects/Order;)V")
+    refute Map.has_key?(links, @a <> "OrderService#none()Lio/sdmap/aspects/OrderService;")
   end
 
   defp at(attributes, extra \\ %{}),

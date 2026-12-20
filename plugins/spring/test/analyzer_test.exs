@@ -122,11 +122,11 @@ defmodule SdmapSpring.AnalyzerTest do
 
     # The path and the searches of the annotations; `trending` is hidden.
     assert Enum.sort(exposed) == [
-             {"org.sdm.shop.catalog.TagRepository", "GET /api/rest/labels"},
-             {"org.sdm.shop.catalog.TagRepository", "GET /api/rest/labels/{id}"},
-             {"org.sdm.shop.catalog.TagRepository#byName(Ljava/lang/String;)Ljava/util/List;",
+             {"io.sdmap.shop.catalog.TagRepository", "GET /api/rest/labels"},
+             {"io.sdmap.shop.catalog.TagRepository", "GET /api/rest/labels/{id}"},
+             {"io.sdmap.shop.catalog.TagRepository#byName(Ljava/lang/String;)Ljava/util/List;",
               "GET /api/rest/labels/search/byName"},
-             {"org.sdm.shop.catalog.TagRepository#byPrefix(Ljava/lang/String;)Ljava/util/List;",
+             {"io.sdmap.shop.catalog.TagRepository#byPrefix(Ljava/lang/String;)Ljava/util/List;",
               "GET /api/rest/labels/search/prefixed"}
            ]
 
@@ -178,7 +178,7 @@ defmodule SdmapSpring.AnalyzerTest do
     sends =
       for l <- c.links,
           l.type == "publishes",
-          String.starts_with?(n[l.from], "org.sdm.messaging.ShipmentService#"),
+          String.starts_with?(n[l.from], "io.sdmap.messaging.ShipmentService#"),
           do: {n[l.from] |> String.split("#") |> List.last(), n[l.to], l.attributes["heuristic"]}
 
     assert Enum.sort(sends) == [
@@ -296,13 +296,13 @@ defmodule SdmapSpring.AnalyzerTest do
              {"CatalogService", "http catalog GET /products",
               ["spring http client catalogClient"]},
              {"InventoryApi", "http inventory GET /stock",
-              ["spring http client org.sdm.clients.feign.InventoryApi"]},
+              ["spring http client io.sdmap.clients.feign.InventoryApi"]},
              {"OrderPlacer", "http orders POST /orders", ["spring http client paymentClient"]},
              {"PaymentService", "http audit POST /events", ["spring http client auditClient"]},
              {"PaymentService", "http payments POST /charges",
               ["spring http client paymentClient"]},
              {"PricingApi", "http pricing GET /prices",
-              ["spring http client org.sdm.clients.feign.PricingApi"]},
+              ["spring http client io.sdmap.clients.feign.PricingApi"]},
              {"StockService", "http stock GET /levels", ["spring http client stockClient"]}
            ]
 
@@ -320,8 +320,8 @@ defmodule SdmapSpring.AnalyzerTest do
     filter =
       "filter(Lorg/springframework/web/reactive/function/client/ClientRequest;Lorg/springframework/web/reactive/function/client/ExchangeFunction;)Ljava/lang/Object;"
 
-    inventory = "spring http client org.sdm.clients.feign.InventoryApi"
-    pricing = "spring http client org.sdm.clients.feign.PricingApi"
+    inventory = "spring http client io.sdmap.clients.feign.InventoryApi"
+    pricing = "spring http client io.sdmap.clients.feign.PricingApi"
 
     assert Enum.sort(intercepts) == [
              {"spring http client auditClient", 0, intercept, "around", "registration"},
@@ -331,14 +331,14 @@ defmodule SdmapSpring.AnalyzerTest do
              {"spring http client catalogClient", 1,
               "catalogClient()Lorg/springframework/web/client/RestClient;", "around",
               "registration"},
-             {"spring http client ledgerClient", 0, intercept, "around", "registration"},
-             {"spring http client ledgerClient", 1, intercept, "around", "registration"},
              {inventory, 0, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
              {inventory, 1, "inventoryKey()Lfeign/RequestInterceptor;", "before", "registration"},
              {inventory, 2, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
              {pricing, 0, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
              {pricing, 1, "apply(Lfeign/RequestTemplate;)V", "before", "global"},
              {pricing, 2, "apply(Lfeign/RequestTemplate;)V", "before", "registration"},
+             {"spring http client ledgerClient", 0, intercept, "around", "registration"},
+             {"spring http client ledgerClient", 1, intercept, "around", "registration"},
              {"spring http client paymentClient", 0, intercept, "around", "registration"},
              {"spring http client paymentClient", 1, intercept, "around", "global"},
              {"spring http client stockClient", 0, filter, "around", "registration"}
@@ -387,16 +387,17 @@ defmodule SdmapSpring.AnalyzerTest do
     test "services expose and clients request in the namespaces of their configuration", ctx do
       assert ctx.uses == [
                {"GreeterEndpoint.sayHello", "exposes",
-                "grpc greeter sdm.greeter.v1.Greeter/SayHello", %{}},
+                "grpc greeter io.sdmap.greeter.v1.Greeter/SayHello", %{}},
                {"NameCollector.collectNames", "exposes",
-                "grpc greeter sdm.greeter.v1.Greeter/CollectNames", %{}},
+                "grpc greeter io.sdmap.greeter.v1.Greeter/CollectNames", %{}},
                {"OrderGateway.place", "requests",
                 "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder",
                 %{"lines" => [21]}},
-               {"PricingClient.quote", "requests", "grpc pricing sdm.greeter.v1.Greeter/SayHello",
+               {"PricingClient.quote", "requests",
+                "grpc pricing io.sdmap.greeter.v1.Greeter/SayHello",
                 %{"heuristic" => true, "lines" => [21]}},
                {"PricingClient.quote", "requests",
-                "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello",
+                "grpc pricing.prod.svc io.sdmap.greeter.v1.Greeter/SayHello",
                 %{"heuristic" => true, "lines" => [21]}}
              ]
     end
@@ -470,11 +471,11 @@ defmodule SdmapSpring.AnalyzerTest do
             do: {e.key, {e.name, e.attributes["setup"]["side"]}}
 
       assert interceptors == %{
-               "spring interceptor org.sdm.sgrpc.AuditInterceptor" =>
+               "spring interceptor io.sdmap.sgrpc.AuditInterceptor" =>
                  {"AuditInterceptor", "server"},
-               "spring interceptor org.sdm.sgrpc.AuthInterceptor" =>
+               "spring interceptor io.sdmap.sgrpc.AuthInterceptor" =>
                  {"AuthInterceptor", "server"},
-               "spring interceptor org.sdm.sgrpc.GrpcConfig#tracing()Lio/grpc/ClientInterceptor;" =>
+               "spring interceptor io.sdmap.sgrpc.GrpcConfig#tracing()Lio/grpc/ClientInterceptor;" =>
                  {"tracing", "client"}
              }
 
@@ -493,10 +494,10 @@ defmodule SdmapSpring.AnalyzerTest do
         end
 
       assert Enum.sort(intercepts) == [
-               {"AuditInterceptor", "grpc org.sdm.sgrpc.GreeterEndpoint", %{}},
-               {"AuthInterceptor", "grpc org.sdm.sgrpc.GreeterEndpoint",
+               {"AuditInterceptor", "grpc io.sdmap.sgrpc.GreeterEndpoint", %{}},
+               {"AuthInterceptor", "grpc io.sdmap.sgrpc.GreeterEndpoint",
                 %{"global" => true, "order" => 10}},
-               {"AuthInterceptor", "grpc org.sdm.sgrpc.NameCollector",
+               {"AuthInterceptor", "grpc io.sdmap.sgrpc.NameCollector",
                 %{"global" => true, "order" => 10}},
                {"GrpcConfig#tracing()Lio/grpc/ClientInterceptor;", "spring channel orders",
                 %{"global" => true, "order" => 5}},
@@ -514,23 +515,23 @@ defmodule SdmapSpring.AnalyzerTest do
             do: {by_id[l.from].name, {by_id[l.to].type, by_id[l.to].key}}
 
       assert represented == %{
-               "AuditInterceptor" => {"class", "org.sdm.sgrpc.AuditInterceptor"},
-               "AuthInterceptor" => {"component", "org.sdm.sgrpc.AuthInterceptor"},
+               "AuditInterceptor" => {"class", "io.sdmap.sgrpc.AuditInterceptor"},
+               "AuthInterceptor" => {"component", "io.sdmap.sgrpc.AuthInterceptor"},
                "tracing" =>
-                 {"method", "org.sdm.sgrpc.GrpcConfig#tracing()Lio/grpc/ClientInterceptor;"}
+                 {"method", "io.sdmap.sgrpc.GrpcConfig#tracing()Lio/grpc/ClientInterceptor;"}
              }
     end
 
     test "an operation records where its namespace came from", ctx do
       [prod] =
         for e <- ctx.c.elements,
-            e.key == "grpc pricing.prod.svc sdm.greeter.v1.Greeter/SayHello",
+            e.key == "grpc pricing.prod.svc io.sdmap.greeter.v1.Greeter/SayHello",
             do: e
 
       assert prod.layers == ["grpc"]
 
       assert prod.attributes["grpc"] == %{
-               "service" => "sdm.greeter.v1.Greeter",
+               "service" => "io.sdmap.greeter.v1.Greeter",
                "method" => "SayHello",
                "streaming" => "unary"
              }
@@ -568,12 +569,14 @@ defmodule SdmapSpring.AnalyzerTest do
 
     test "a method that an earlier analyzer linked gets no second link", ctx do
       [operation] =
-        for e <- ctx.c.elements, e.key == "grpc greeter sdm.greeter.v1.Greeter/SayHello", do: e
+        for e <- ctx.c.elements,
+            e.key == "grpc greeter io.sdmap.greeter.v1.Greeter/SayHello",
+            do: e
 
       [endpoint] =
         for {_, e} <- ctx.by_id,
             e.type == "method",
-            String.starts_with?(e.key, "org.sdm.sgrpc.GreeterEndpoint#sayHello"),
+            String.starts_with?(e.key, "io.sdmap.sgrpc.GreeterEndpoint#sayHello"),
             do: e
 
       other = %{operation | id: SdmapSpec.Id.digest("elsewhere"), key: "grpc - x"}
@@ -603,10 +606,10 @@ defmodule SdmapSpring.AnalyzerTest do
         end
 
       assert Enum.sort(services) == [
-               {"grpc org.sdm.sgrpc.GreeterEndpoint", ["sdm.greeter.v1.Greeter"],
-                [{"component", "spring", "org.sdm.sgrpc.GreeterEndpoint"}]},
-               {"grpc org.sdm.sgrpc.NameCollector", ["sdm.greeter.v1.Greeter"],
-                [{"component", "spring", "org.sdm.sgrpc.NameCollector"}]}
+               {"grpc io.sdmap.sgrpc.GreeterEndpoint", ["io.sdmap.greeter.v1.Greeter"],
+                [{"component", "spring", "io.sdmap.sgrpc.GreeterEndpoint"}]},
+               {"grpc io.sdmap.sgrpc.NameCollector", ["io.sdmap.greeter.v1.Greeter"],
+                [{"component", "spring", "io.sdmap.sgrpc.NameCollector"}]}
              ]
 
       represented = for l <- ctx.c.links, l.type == "represents", do: l.to
@@ -622,7 +625,7 @@ defmodule SdmapSpring.AnalyzerTest do
                match?(%{attributes: %{"contract" => %{"technology" => "grpc"}}}, by_id[l.to])
              end)
 
-      [service] = for e <- input.elements, e.key == "org.sdm.lgrpc.GreeterService", do: e
+      [service] = for e <- input.elements, e.key == "io.sdmap.lgrpc.GreeterService", do: e
       assert Enum.any?(c.links, &(&1.type == "represents" and &1.to == service.id))
     end
 
@@ -637,12 +640,12 @@ defmodule SdmapSpring.AnalyzerTest do
             do: {by_id[l.from].key |> String.split("(") |> hd(), l.type, to.key}
 
       assert grpc == [
-               {"org.sdm.dgrpc.SpringGreeter#streamGreetings", "exposes",
-                "grpc greeter-devh sdm.greeter.v1.Greeter/StreamGreetings"}
+               {"io.sdmap.dgrpc.SpringGreeter#streamGreetings", "exposes",
+                "grpc greeter-devh io.sdmap.greeter.v1.Greeter/StreamGreetings"}
              ]
 
       # grpc-spring's services are beans all the same.
-      [service] = for e <- input.elements, e.key == "org.sdm.dgrpc.GreeterService", do: e
+      [service] = for e <- input.elements, e.key == "io.sdmap.dgrpc.GreeterService", do: e
       assert Enum.any?(c.links, &(&1.type == "represents" and &1.to == service.id))
     end
 
@@ -682,13 +685,13 @@ defmodule SdmapSpring.AnalyzerTest do
       end
 
       assert Enum.sort(requests) == [
-               {"org.sdm.shop.client.RefundService#refund", "grpc shop shop.v1.Pricing/GetQuote",
+               {"io.sdmap.shop.client.RefundService#refund", "grpc shop shop.v1.Pricing/GetQuote",
                 attributes.(22)},
-               {"org.sdm.shop.client.RefundService#refund",
+               {"io.sdmap.shop.client.RefundService#refund",
                 "grpc shop-staging shop.v1.Pricing/GetQuote", attributes.(22)},
-               {"org.sdm.shop.client.ReturnService#restock",
+               {"io.sdmap.shop.client.ReturnService#restock",
                 "grpc shop shop.v1.Warehouse/Reserve", attributes.(18)},
-               {"org.sdm.shop.client.ReturnService#restock",
+               {"io.sdmap.shop.client.ReturnService#restock",
                 "grpc shop-staging shop.v1.Warehouse/Reserve", attributes.(18)}
              ]
     end
@@ -1004,7 +1007,7 @@ defmodule SdmapSpring.AnalyzerTest do
     assert owners.attributes["contract"]["namespace"] == nil
     assert [%{type: "exposes"}] = Enum.filter(c.links, &(&1.to == owners.id))
 
-    assert {"org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;", "GET /owners/{id}"} in links(
+    assert {"io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;", "GET /owners/{id}"} in links(
              c,
              "exposes"
            )
@@ -1116,9 +1119,9 @@ defmodule SdmapSpring.AnalyzerTest do
     refute canonical(c) =~ "Hello"
 
     reads = links(c, "reads_config")
-    assert {"org.sdm.sample.owner.OwnerService", "sample.greeting"} in reads
-    assert {"org.sdm.sample.SampleProperties", "sample.page-size"} in reads
-    refute {"org.sdm.sample.SampleProperties", "sample.greeting"} in reads
+    assert {"io.sdmap.sample.owner.OwnerService", "sample.greeting"} in reads
+    assert {"io.sdmap.sample.SampleProperties", "sample.page-size"} in reads
+    refute {"io.sdmap.sample.SampleProperties", "sample.greeting"} in reads
   end
 
   test "files below spring.thymeleaf.prefix are templates with their view names" do
@@ -1145,7 +1148,7 @@ defmodule SdmapSpring.AnalyzerTest do
     assert by_type(c, "template") == ["templates/owners/details.html"]
     assert [trigger] = Enum.filter(c.elements, &(&1.type == "trigger"))
     assert {trigger.key, trigger.name} == {"schedule - cron 0 0 3 * * *", "CleanupJob.run"}
-    assert links(c, "handles") == [{"org.sdm.sample.jobs.CleanupJob#run()V", "CleanupJob.run"}]
+    assert links(c, "handles") == [{"io.sdmap.sample.jobs.CleanupJob#run()V", "CleanupJob.run"}]
 
     assert [%{attributes: %{"sql" => %{"schema_files" => ["BOOT-INF/classes/schema.sql"]}}}] =
              Enum.filter(c.elements, &(&1.type == "dataset"))
@@ -1153,7 +1156,7 @@ defmodule SdmapSpring.AnalyzerTest do
     assert by_type(c, "resource_file") |> Enum.sort() ==
              ["application.properties", "schema.sql", "static/css/sample.css"]
 
-    assert {"org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;",
+    assert {"io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;",
             "templates/owners/details.html"} in links(c, "renders")
 
     assert Enum.all?(
@@ -1188,8 +1191,8 @@ defmodule SdmapSpring.AnalyzerTest do
     defp lifecycle(entities, events),
       do: %{"lifecycle" => for(e <- entities, do: %{"entity" => e, "events" => events})}
 
-    @order ["org.sdm.shop.order.PurchaseOrder"]
-    @products for c <- ~w(Book Gadget Product), do: "org.sdm.shop.catalog." <> c
+    @order ["io.sdmap.shop.order.PurchaseOrder"]
+    @products for c <- ~w(Book Gadget Product), do: "io.sdmap.shop.catalog." <> c
 
     test "repository methods read and write the tables of their entity or query" do
       input = shop_with_tables()
@@ -1268,14 +1271,14 @@ defmodule SdmapSpring.AnalyzerTest do
       boot =
         Element.new("artifact", "boot", "artifact",
           name: "boot",
-          attributes: %{"group" => "org.sdm", "artifact" => "boot-app", "version" => "1.0.0"}
+          attributes: %{"group" => "io.sdmap", "artifact" => "boot-app", "version" => "1.0.0"}
         )
 
       library =
-        Element.new("library", "boot", "pkg:maven/org.sdm/shop-app@1.0.0",
+        Element.new("library", "boot", "pkg:maven/io.sdmap/shop-app@1.0.0",
           name: "shop-app 1.0.0",
           parent: boot.id,
-          attributes: %{"group" => "org.sdm", "artifact" => "shop-app", "version" => "1.0.0"}
+          attributes: %{"group" => "io.sdmap", "artifact" => "shop-app", "version" => "1.0.0"}
         )
 
       # The tables and routines move to the application, as the flyway and
@@ -1285,7 +1288,7 @@ defmodule SdmapSpring.AnalyzerTest do
             e.type in ["dataset", "operation"],
             %{"technology" => "sql"} = contract <- [e.attributes["contract"]],
             into: %{} do
-          ns = "org.sdm:boot-app"
+          ns = "io.sdmap:boot-app"
           contract = %{contract | "namespace" => ns}
           key = SdmapSpec.Contract.key("sql", ns, contract["address"])
 
@@ -1343,9 +1346,9 @@ defmodule SdmapSpring.AnalyzerTest do
       # The entity of the repository and each concrete entity below it.
       assert {calls <> "recent(J)I", "product", lifecycle(@products, ["load"])} in reads
 
-      tag = ["org.sdm.shop.catalog.Tag"]
+      tag = ["io.sdmap.shop.catalog.Tag"]
 
-      assert {calls <> "tag(Ljava/lang/String;)Lorg/sdm/shop/catalog/Tag;", "tag",
+      assert {calls <> "tag(Ljava/lang/String;)Lio/sdmap/shop/catalog/Tag;", "tag",
               lifecycle(tag, ["load"])} in reads
 
       # deleteById finds what it removes.
@@ -1376,14 +1379,14 @@ defmodule SdmapSpring.AnalyzerTest do
       input = shop_with_tables()
 
       # Tag.byName moves from the entity to the artifact.
-      tag = Enum.find(input.elements, &(&1.key == "org.sdm.shop.catalog.Tag"))
+      tag = Enum.find(input.elements, &(&1.key == "io.sdmap.shop.catalog.Tag"))
 
       {[query], rest} =
         Enum.split_with(tag.attributes["jpa"]["named_queries"], &(&1["name"] == "Tag.byName"))
 
       elements =
         Enum.map(input.elements, fn
-          %{key: "org.sdm.shop.catalog.Tag"} = e ->
+          %{key: "io.sdmap.shop.catalog.Tag"} = e ->
             put_in(e.attributes["jpa"]["named_queries"], rest)
 
           %{type: "artifact", source: "app"} = e ->
@@ -1414,10 +1417,10 @@ defmodule SdmapSpring.AnalyzerTest do
 
       # Class constants: find (which loads), getReference (which does
       # not) and Criteria. A query string goes past the life of objects.
-      assert {dao <> "product(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Product;", "product",
+      assert {dao <> "product(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Product;", "product",
               lifecycle(@products, ["load"])} in reads
 
-      assert {dao <> "tagReference(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Tag;",
+      assert {dao <> "tagReference(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Tag;",
               "tag", %{}} in reads
 
       assert {dao <> "criteria()Ljakarta/persistence/criteria/CriteriaQuery;", "product", %{}} in reads
@@ -1425,8 +1428,10 @@ defmodule SdmapSpring.AnalyzerTest do
 
       # The type of the object: declared (heuristic) or created right there;
       # persisting it goes through the life of a Tag.
-      persisted = lifecycle(["org.sdm.shop.catalog.Tag"], ["persist"])
-      assert {dao <> "add(Lorg/sdm/shop/catalog/Tag;)V", "tag", Map.merge(h, persisted)} in writes
+      persisted = lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"])
+
+      assert {dao <> "add(Lio/sdmap/shop/catalog/Tag;)V", "tag", Map.merge(h, persisted)} in writes
+
       assert {dao <> "addNew()V", "tag", persisted} in writes
 
       # Named queries and procedures.
@@ -1448,7 +1453,7 @@ defmodule SdmapSpring.AnalyzerTest do
       tagged = dao <> "tagged(Ljava/lang/String;)Ljava/util/List;"
 
       via = fn path ->
-        Map.put(h, "via", [%{"entity" => "org.sdm.shop.catalog.Product", "path" => path}])
+        Map.put(h, "via", [%{"entity" => "io.sdmap.shop.catalog.Product", "path" => path}])
       end
 
       assert for({^tagged, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() == [
@@ -1461,19 +1466,19 @@ defmodule SdmapSpring.AnalyzerTest do
       legacy = "LegacyDao#"
 
       # Hibernate's Session goes through the life of objects too.
-      assert {legacy <> "product(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Product;", "product",
+      assert {legacy <> "product(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Product;", "product",
               lifecycle(@products, ["load"])} in reads
 
-      assert {legacy <> "store(Lorg/sdm/shop/catalog/Tag;)V", "tag", Map.merge(h, persisted)} in writes
+      assert {legacy <> "store(Lio/sdmap/shop/catalog/Tag;)V", "tag", Map.merge(h, persisted)} in writes
       assert {legacy <> "tags()Ljava/util/List;", "tag", h} in reads
       assert {legacy <> "products(Ljava/lang/String;)Ljava/util/List;", "product", h} in reads
       assert {legacy <> "clearTags()I", "tag", h} in writes
-      tag = ["org.sdm.shop.catalog.Tag"]
+      tag = ["io.sdmap.shop.catalog.Tag"]
 
-      assert {legacy <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag",
+      assert {legacy <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag",
               lifecycle(tag, ["load"])} in reads
 
-      assert {legacy <> "drop(Lorg/sdm/shop/catalog/Tag;)V", "tag",
+      assert {legacy <> "drop(Lio/sdmap/shop/catalog/Tag;)V", "tag",
               Map.merge(h, lifecycle(tag, ["remove"]))} in writes
     end
 
@@ -1483,7 +1488,7 @@ defmodule SdmapSpring.AnalyzerTest do
       # The entity classes come from a module of entities that the
       # artifact does not bundle: not of the artifact's own code.
       model =
-        ~w(org.sdm.shop.catalog.Product org.sdm.shop.catalog.Tag org.sdm.shop.catalog.BaseEntity)
+        ~w(io.sdmap.shop.catalog.Product io.sdmap.shop.catalog.Tag io.sdmap.shop.catalog.BaseEntity)
 
       elements =
         for e <- input.elements do
@@ -1501,7 +1506,7 @@ defmodule SdmapSpring.AnalyzerTest do
     test "accesses through the life of objects name the entities and events" do
       input = callbacks_app()
       c = analyze(input)
-      order = ["org.sdm.cb.Order"]
+      order = ["io.sdmap.cb.Order"]
       repo = "OrderRepository#"
 
       assert {repo <> "save(Ljava/lang/Object;)Ljava/lang/Object;", "orders",
@@ -1525,7 +1530,7 @@ defmodule SdmapSpring.AnalyzerTest do
       # A bulk update and JDBC go past the life of objects.
       assert {repo <> "closeAll()I", "orders", %{}} in data_links(c, input, "writes")
 
-      assert {"OrderListener#created(Lorg/sdm/cb/Order;)V", "order_log", %{"heuristic" => true}} in data_links(
+      assert {"OrderListener#created(Lio/sdmap/cb/Order;)V", "order_log", %{"heuristic" => true}} in data_links(
                c,
                input,
                "writes"
@@ -1535,7 +1540,7 @@ defmodule SdmapSpring.AnalyzerTest do
     test "accesses write the tables of the entities they cascade to" do
       input = callbacks_app()
       c = analyze(input)
-      lines = ["org.sdm.cb.OrderLine"]
+      lines = ["io.sdmap.cb.OrderLine"]
       repo = "OrderRepository#"
       writes = data_links(c, input, "writes")
 
@@ -1555,7 +1560,7 @@ defmodule SdmapSpring.AnalyzerTest do
       input = shop_with_tables()
       reads = data_links(analyze(input), input, "reads")
       repo = "ProductRepository#"
-      via = %{"via" => [%{"entity" => "org.sdm.shop.catalog.Product", "path" => "tags"}]}
+      via = %{"via" => [%{"entity" => "io.sdmap.shop.catalog.Product", "path" => "tags"}]}
 
       tags = repo <> "findByTags_NameOrderByNameAsc(Ljava/lang/String;)Ljava/util/List;"
 
@@ -1573,7 +1578,7 @@ defmodule SdmapSpring.AnalyzerTest do
       repo = "TagRepository#"
 
       # They select tags, so they load them.
-      tags = lifecycle(["org.sdm.shop.catalog.Tag"], ["load"])
+      tags = lifecycle(["io.sdmap.shop.catalog.Tag"], ["load"])
 
       # @Query with #{#entityName}.
       assert {repo <> "byPrefix(Ljava/lang/String;)Ljava/util/List;", "tag", tags} in reads
@@ -1582,7 +1587,7 @@ defmodule SdmapSpring.AnalyzerTest do
       # META-INF/jpa-named-queries.properties with a join.
       assert {repo <> "byName(Ljava/lang/String;)Ljava/util/List;", "tag", tags} in reads
       trending = repo <> "trending()Ljava/util/List;"
-      via = %{"via" => [%{"entity" => "org.sdm.shop.catalog.Tag", "path" => "products"}]}
+      via = %{"via" => [%{"entity" => "io.sdmap.shop.catalog.Tag", "path" => "products"}]}
 
       assert for({^trending, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() ==
                [{"product", Map.merge(via, tags)}, {"tag", tags}]
@@ -1593,19 +1598,19 @@ defmodule SdmapSpring.AnalyzerTest do
       assert {sub, "product_images",
               %{
                 "heuristic" => true,
-                "via" => [%{"entity" => "org.sdm.shop.catalog.Product", "path" => "images"}]
+                "via" => [%{"entity" => "io.sdmap.shop.catalog.Product", "path" => "images"}]
               }} in reads
 
       # A table that the query names and also joins: `named` keeps the
       # direct read next to the join.
       related = "CatalogDao#relatedTags(Ljava/lang/String;)Ljava/util/List;"
-      tags_via = [%{"entity" => "org.sdm.shop.catalog.Tag", "path" => "products.tags"}]
+      tags_via = [%{"entity" => "io.sdmap.shop.catalog.Tag", "path" => "products.tags"}]
 
       assert for({^related, table, attrs} <- reads, do: {table, attrs}) |> Enum.sort() == [
                {"product",
                 %{
                   "heuristic" => true,
-                  "via" => [%{"entity" => "org.sdm.shop.catalog.Tag", "path" => "products"}]
+                  "via" => [%{"entity" => "io.sdmap.shop.catalog.Tag", "path" => "products"}]
                 }},
                {"product_tag", %{"heuristic" => true, "via" => tags_via}},
                {"tag", %{"heuristic" => true, "named" => true, "via" => tags_via}}
@@ -1622,10 +1627,10 @@ defmodule SdmapSpring.AnalyzerTest do
 
       # @EnableJpaRepositories(repositoryBaseClass = OrderRepositoryBase.class):
       # em.refresh(entity), an assembled update and its own findById.
-      assert {service <> "reload(Lorg/sdm/shop/order/PurchaseOrder;)V", "shop.orders", h} in reads
+      assert {service <> "reload(Lio/sdmap/shop/order/PurchaseOrder;)V", "shop.orders", h} in reads
       assert {service <> "archiveAll()I", "shop.orders", h} in writes
 
-      assert {service <> "require(J)Lorg/sdm/shop/order/PurchaseOrder;", "shop.orders", h} in reads
+      assert {service <> "require(J)Lio/sdmap/shop/order/PurchaseOrder;", "shop.orders", h} in reads
 
       refute Enum.any?(writes, fn {from, _, _} -> from =~ "reload" or from =~ "require" end)
       refute Enum.any?(reads, fn {from, _, _} -> from =~ "archiveAll" end)
@@ -1652,27 +1657,27 @@ defmodule SdmapSpring.AnalyzerTest do
       facade = "CatalogFacade#"
 
       # GenericDao<T>: em.find(type, id) and em.persist(entity); TagDao binds Tag.
-      assert {facade <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag", h} in reads
-      assert {facade <> "keepTag(Lorg/sdm/shop/catalog/Tag;)V", "tag", h} in writes
+      assert {facade <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag", h} in reads
+      assert {facade <> "keepTag(Lio/sdmap/shop/catalog/Tag;)V", "tag", h} in writes
 
       # EntityService<K, E> over a JpaRepository<E, K>, called through an
       # interface that its subclass, bound to Product, implements.
-      assert {facade <> "add(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Product;",
+      assert {facade <> "add(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Product;",
               "product", h} in writes
 
       # A method of the generic service that calls one of its own (update
       # calls keep), through the subclass bound to Product.
       admin = "CatalogAdmin#"
 
-      assert {admin <> "change(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Product;",
+      assert {admin <> "change(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Product;",
               "product", h} in writes
 
       # The subclass calls the generic method itself (super.keep).
-      assert {"ProductCatalogService#rename(Lorg/sdm/shop/catalog/Product;)Lorg/sdm/shop/catalog/Product;",
+      assert {"ProductCatalogService#rename(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Product;",
               "product", h} in writes
 
       # A field of the generic type binds the entity (GenericDao<Tag>).
-      assert {admin <> "tag(Ljava/lang/Long;)Lorg/sdm/shop/catalog/Tag;", "tag", h} in reads
+      assert {admin <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag", h} in reads
 
       # The generic classes themselves get no links.
       refute Enum.any?(reads ++ writes, fn {from, _, _} ->
@@ -1695,9 +1700,9 @@ defmodule SdmapSpring.AnalyzerTest do
 
       assert Enum.sort(warnings) == [
                {:unresolved_entity,
-                "org.sdm.shop.catalog.NoteRepository: its entity org.sdm.shop.catalog.Note maps to no table"},
+                "io.sdmap.shop.catalog.NoteRepository: its entity io.sdmap.shop.catalog.Note maps to no table"},
                {:unsupported_data_store,
-                "org.sdm.shop.catalog.ReviewRepository: a MongoDB repository; its data access is not analyzed"}
+                "io.sdmap.shop.catalog.ReviewRepository: a MongoDB repository; its data access is not analyzed"}
              ]
 
       refute Enum.any?(data_links(c, input, "reads"), fn {from, _, _} ->
@@ -1721,19 +1726,19 @@ defmodule SdmapSpring.AnalyzerTest do
     n = names(c)
     e = Map.new(c.enrichments, &{n[&1.element], &1})
 
-    assert e["org.sdm.sample.owner.OwnerService"].attributes == %{
+    assert e["io.sdmap.sample.owner.OwnerService"].attributes == %{
              "spring" => %{"stereotypes" => ["service"]}
            }
 
-    assert e["org.sdm.sample.owner.OwnerService"].layers == ["spring"]
+    assert e["io.sdmap.sample.owner.OwnerService"].layers == ["spring"]
 
-    assert e["org.sdm.sample.jobs.CleanupJob#run()V"].attributes == %{
+    assert e["io.sdmap.sample.jobs.CleanupJob#run()V"].attributes == %{
              "spring" => %{"roles" => ["scheduled"]}
            }
 
-    refute Map.has_key?(e, "org.sdm.sample.owner.Owner")
+    refute Map.has_key?(e, "io.sdmap.sample.owner.Owner")
 
-    assert {"org.sdm.sample.owner.OwnerService", "org.sdm.sample.owner.OwnerRepository"} in links(
+    assert {"io.sdmap.sample.owner.OwnerService", "io.sdmap.sample.owner.OwnerRepository"} in links(
              c,
              "injects"
            )
@@ -1741,12 +1746,12 @@ defmodule SdmapSpring.AnalyzerTest do
 
   test "a collection, map or provider of beans injects beans of its element type" do
     constructor =
-      "org.sdm.sample.owner.OwnerService#<init>(Lorg/sdm/sample/owner/OwnerRepository;)V"
+      "io.sdmap.sample.owner.OwnerService#<init>(Lio/sdmap/sample/owner/OwnerRepository;)V"
 
     for generic <- [
-          "java.util.List<org.sdm.sample.owner.OwnerRepository>",
-          "java.util.Map<java.lang.String, org.sdm.sample.owner.OwnerRepository>",
-          "org.springframework.beans.factory.ObjectProvider<? extends org.sdm.sample.owner.OwnerRepository>"
+          "java.util.List<io.sdmap.sample.owner.OwnerRepository>",
+          "java.util.Map<java.lang.String, io.sdmap.sample.owner.OwnerRepository>",
+          "org.springframework.beans.factory.ObjectProvider<? extends io.sdmap.sample.owner.OwnerRepository>"
         ] do
       elements =
         Enum.map(jar_elements(), fn
@@ -1761,16 +1766,16 @@ defmodule SdmapSpring.AnalyzerTest do
 
       injects = links(analyze(input(fixture(), elements)), "injects")
 
-      assert {"org.sdm.sample.owner.OwnerService", "org.sdm.sample.owner.OwnerRepository"} in injects
+      assert {"io.sdmap.sample.owner.OwnerService", "io.sdmap.sample.owner.OwnerRepository"} in injects
     end
   end
 
   test "resolves the artifact's own meta-annotations" do
     elements =
       Enum.map(jar_elements(), fn
-        %{key: "org.sdm.sample.owner.OwnerService"} = e ->
+        %{key: "io.sdmap.sample.owner.OwnerService"} = e ->
           put_in(e.attributes["annotations"], [
-            %{"type" => "org.sdm.sample.MyService", "values" => %{}}
+            %{"type" => "io.sdmap.sample.MyService", "values" => %{}}
           ])
 
         e ->
@@ -1778,15 +1783,15 @@ defmodule SdmapSpring.AnalyzerTest do
       end)
 
     artifact = Enum.find(elements, &(&1.type == "artifact"))
-    package = Enum.find(elements, &(&1.key == "org.sdm.sample"))
+    package = Enum.find(elements, &(&1.key == "io.sdmap.sample"))
 
     meta =
-      Element.new("class", "app", "org.sdm.sample.MyService",
+      Element.new("class", "app", "io.sdmap.sample.MyService",
         parent: package.id,
         attributes: %{
           "kind" => "annotation",
           "annotations" => [
-            %{"type" => "org.sdm.sample.MyService", "values" => %{}},
+            %{"type" => "io.sdmap.sample.MyService", "values" => %{}},
             %{"type" => "org.springframework.stereotype.Service", "values" => %{}}
           ]
         }
@@ -1797,13 +1802,13 @@ defmodule SdmapSpring.AnalyzerTest do
     n = names(c)
 
     stereotypes =
-      for x <- c.enrichments, n[x.element] == "org.sdm.sample.owner.OwnerService", do: x
+      for x <- c.enrichments, n[x.element] == "io.sdmap.sample.owner.OwnerService", do: x
 
     assert [%{attributes: %{"spring" => %{"stereotypes" => ["service"]}}}] = stereotypes
 
     components = for e <- c.elements, e.type == "component", do: e.key
-    assert "org.sdm.sample.owner.OwnerService" in components
-    refute "org.sdm.sample.MyService" in components
+    assert "io.sdmap.sample.owner.OwnerService" in components
+    refute "io.sdmap.sample.MyService" in components
   end
 
   test "each bean is a component that represents its class" do
@@ -1815,14 +1820,14 @@ defmodule SdmapSpring.AnalyzerTest do
              layers: ["spring"],
              name: "OwnerService",
              attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
-           } = components["org.sdm.sample.owner.OwnerService"]
+           } = components["io.sdmap.sample.owner.OwnerService"]
 
     represents = for l <- c.links, l.type == "represents", do: {n[l.from], n[l.to]}
     assert length(represents) == map_size(components)
 
-    assert {"org.sdm.sample.owner.OwnerService", "org.sdm.sample.owner.OwnerService"} in represents
+    assert {"io.sdmap.sample.owner.OwnerService", "io.sdmap.sample.owner.OwnerService"} in represents
 
-    refute Map.has_key?(components, "org.sdm.sample.owner.Owner")
+    refute Map.has_key?(components, "io.sdmap.sample.owner.Owner")
   end
 
   test "reads the keys of YAML configuration files" do
@@ -1857,14 +1862,14 @@ defmodule SdmapSpring.AnalyzerTest do
   end
 
   test "inherits mappings from interfaces and super classes" do
-    package = Enum.find(jar_elements(), &(&1.key == "org.sdm.sample"))
+    package = Enum.find(jar_elements(), &(&1.key == "io.sdmap.sample"))
 
     ann = fn type, values ->
       %{"type" => "org.springframework.web.bind.annotation." <> type, "values" => values}
     end
 
     class = fn name, attrs ->
-      Element.new("class", "app", "org.sdm.sample." <> name,
+      Element.new("class", "app", "io.sdmap.sample." <> name,
         parent: package.id,
         attributes: attrs
       )
@@ -1883,7 +1888,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
     impl =
       class.("PetController", %{
-        "interfaces" => ["org.sdm.sample.PetApi"],
+        "interfaces" => ["io.sdmap.sample.PetApi"],
         "annotations" => [ann.("RestController", %{})]
       })
 
@@ -1892,7 +1897,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
     status =
       class.("StatusController", %{
-        "super" => "org.sdm.sample.BaseController",
+        "super" => "io.sdmap.sample.BaseController",
         "annotations" => [
           ann.("RestController", %{}),
           ann.("RequestMapping", %{"value" => ["/status"]})
@@ -1922,9 +1927,9 @@ defmodule SdmapSpring.AnalyzerTest do
     n = Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})
     exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
 
-    assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
+    assert {"io.sdmap.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
 
-    assert {"org.sdm.sample.BaseController#health()Ljava/lang/String;", "GET /status/health"} in exposes
+    assert {"io.sdmap.sample.BaseController#health()Ljava/lang/String;", "GET /status/health"} in exposes
 
     # The interface and the abstract base class serve nothing themselves.
     refute "GET /{id}" in names_of(c, "operation")
@@ -1933,7 +1938,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
   test "inherits mappings from an interface bundled from a module's map" do
     library = Enum.find(jar_elements(), &(&1.type == "library"))
-    package = Enum.find(jar_elements(), &(&1.key == "org.sdm.sample"))
+    package = Enum.find(jar_elements(), &(&1.key == "io.sdmap.sample"))
 
     ann = fn type, values ->
       %{"type" => "org.springframework.web.bind.annotation." <> type, "values" => values}
@@ -1944,13 +1949,13 @@ defmodule SdmapSpring.AnalyzerTest do
     # The interface lives in a module; the sdmap analyzer bundled it below
     # the library, with the id of its source "petapi".
     module_package =
-      Element.new("package", "petapi", "org.sdm.api",
+      Element.new("package", "petapi", "io.sdmap.api",
         parent: library.id,
         attributes: %{"origin" => origin.("p")}
       )
 
     api =
-      Element.new("class", "petapi", "org.sdm.api.PetApi",
+      Element.new("class", "petapi", "io.sdmap.api.PetApi",
         parent: module_package.id,
         attributes: %{
           "kind" => "interface",
@@ -1972,10 +1977,10 @@ defmodule SdmapSpring.AnalyzerTest do
       )
 
     impl =
-      Element.new("class", "app", "org.sdm.sample.PetController",
+      Element.new("class", "app", "io.sdmap.sample.PetController",
         parent: package.id,
         attributes: %{
-          "interfaces" => ["org.sdm.api.PetApi"],
+          "interfaces" => ["io.sdmap.api.PetApi"],
           "annotations" => [ann.("RestController", %{})]
         }
       )
@@ -1991,7 +1996,7 @@ defmodule SdmapSpring.AnalyzerTest do
     n = Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})
     exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
 
-    assert {"org.sdm.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
+    assert {"io.sdmap.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
 
     # The bundled interface is not a controller of this artifact.
     refute "GET /{id}" in names_of(c, "operation")
@@ -2013,26 +2018,26 @@ defmodule SdmapSpring.AnalyzerTest do
       jar_elements()
       |> Enum.map(
         annotate.(
-          "org.sdm.sample.owner.OwnerService",
+          "io.sdmap.sample.owner.OwnerService",
           "org.springframework.boot.autoconfigure.AutoConfiguration"
         )
       )
-      |> Enum.map(annotate.("org.sdm.sample.owner.OwnerRepository", "jakarta.inject.Named"))
+      |> Enum.map(annotate.("io.sdmap.sample.owner.OwnerRepository", "jakarta.inject.Named"))
 
     c = analyze(input(fixture(), elements))
     n = names(c)
     e = Map.new(c.enrichments, &{n[&1.element], &1.attributes})
 
-    assert e["org.sdm.sample.owner.OwnerService"] == %{
+    assert e["io.sdmap.sample.owner.OwnerService"] == %{
              "spring" => %{"stereotypes" => ["configuration"]}
            }
 
-    assert e["org.sdm.sample.owner.OwnerRepository"] == %{
+    assert e["io.sdmap.sample.owner.OwnerRepository"] == %{
              "spring" => %{"stereotypes" => ["component"]}
            }
 
     # A configuration gets its dependencies injected like any bean.
-    assert {"org.sdm.sample.owner.OwnerService", "org.sdm.sample.owner.OwnerRepository"} in links(
+    assert {"io.sdmap.sample.owner.OwnerService", "io.sdmap.sample.owner.OwnerRepository"} in links(
              c,
              "injects"
            )
@@ -2061,7 +2066,7 @@ defmodule SdmapSpring.AnalyzerTest do
     elements =
       for e <- jar_elements(),
           e.type not in ["class", "method"] or
-            String.starts_with?(e.key, "org.sdm.sample.SampleApplication"),
+            String.starts_with?(e.key, "io.sdmap.sample.SampleApplication"),
           do: e
 
     c = analyze(input(fixture(), [spring | elements]))

@@ -14,7 +14,7 @@ defmodule SdmapSpring.SecurityRulesTest do
   @golden Path.expand("golden/security-app.jsonl", __DIR__)
   @golden5 Path.expand("golden/security5-app.jsonl", __DIR__)
   @interceptor "aspect spring security"
-  @config "org.sdm.secure.config.SecurityConfig"
+  @config "io.sdmap.secure.config.SecurityConfig"
 
   defp analyze(input, elements) do
     {:ok, c} = Analyzer.analyze(input)
@@ -207,8 +207,8 @@ defmodule SdmapSpring.SecurityRulesTest do
   test "Spring Boot without a chain of its own guards every endpoint with its default chain" do
     elements =
       Enum.reject(security_app_elements(), fn e ->
-        String.starts_with?(e.key, "org.sdm.secure.config.") or
-          String.starts_with?(e.key, "org.sdm.secure.reactive.")
+        String.starts_with?(e.key, "io.sdmap.secure.config.") or
+          String.starts_with?(e.key, "io.sdmap.secure.reactive.")
       end)
 
     {c, n} = analyze6(elements)
@@ -230,8 +230,8 @@ defmodule SdmapSpring.SecurityRulesTest do
     elements =
       security_app_elements()
       |> Enum.reject(fn e ->
-        String.starts_with?(e.key, "org.sdm.secure.config.") or
-          String.starts_with?(e.key, "org.sdm.secure.reactive.") or
+        String.starts_with?(e.key, "io.sdmap.secure.config.") or
+          String.starts_with?(e.key, "io.sdmap.secure.reactive.") or
           (e.type == "library" and String.contains?(e.key, "spring-security-web"))
       end)
 

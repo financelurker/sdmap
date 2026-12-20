@@ -166,7 +166,7 @@ defmodule SdmapJavaIo.AnalyzerTest do
 
   test "a classpath resource reads the resource file, a relative name in the package first",
        %{uses: u} do
-    assert {"Catalog#defaults", "reads_resource", "org/sdm/files/catalog/defaults.properties"} in u
+    assert {"Catalog#defaults", "reads_resource", "io/sdmap/files/catalog/defaults.properties"} in u
     assert {"Catalog#banner", "reads_resource", "banner.txt"} in u
   end
 

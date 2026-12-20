@@ -14,7 +14,7 @@ defmodule SdmapSpring.AopTest do
 
   @golden Path.expand("golden/aop-app.jsonl", __DIR__)
   @jar Path.expand("../../jar/test/fixtures/aop-app/aop-app.jar", __DIR__)
-  @a "org.sdm.aop."
+  @a "io.sdmap.aop."
   @logging @a <> "aspect.LoggingAspect"
   @audit @a <> "aspect.AuditAspect"
 
@@ -59,7 +59,7 @@ defmodule SdmapSpring.AopTest do
              "mechanism" => "proxy",
              "binding" => "pattern",
              "stage" => "invocation",
-             "pattern" => "execution(* org.sdm.aop.service..*(..))",
+             "pattern" => "execution(* io.sdmap.aop.service..*(..))",
              "order" => 1,
              "scope" => %{
                "represented_by" => %{"framework" => "spring"},
@@ -93,12 +93,12 @@ defmodule SdmapSpring.AopTest do
 
     assert %{"phase" => "after_returning", "order" => 2, "pattern" => pattern} =
              intercepts(c, n)[
-               {@audit <> "#audit(Lorg/sdm/aop/audit/Audited;Ljava/lang/Object;)V",
+               {@audit <> "#audit(Lio/sdmap/aop/audit/Audited;Ljava/lang/Object;)V",
                 @a <> "service.OrderService#place(Ljava/lang/String;I)Ljava/lang/String;"}
              ]
 
     assert pattern ==
-             "org.sdm.aop.aspect.Pointcuts.service() && org.sdm.aop.aspect.Pointcuts.audited(audited)"
+             "io.sdmap.aop.aspect.Pointcuts.service() && io.sdmap.aop.aspect.Pointcuts.audited(audited)"
   end
 
   test "bean() with a negated execution leaves out the excluded methods" do

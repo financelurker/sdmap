@@ -7,7 +7,7 @@ A default listener for every entity, and a callback of Customer that only
 this file names.
 -->
 <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.1">
-  <package>org.sdm.cb</package>
+  <package>io.sdmap.cb</package>
   <persistence-unit-metadata>
     <persistence-unit-defaults>
       <entity-listeners>

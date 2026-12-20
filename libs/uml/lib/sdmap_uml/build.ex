@@ -315,7 +315,7 @@ defmodule SdmapUml.Build do
   defp one_per_name(_technology, ops), do: ops
 
   # Operations by their short names (see `contract_name/1`): `Greeter/Chat`
-  # for `sdm.greeter.v1.Greeter/Chat`, unless two of them would then share
+  # for `io.sdmap.greeter.v1.Greeter/Chat`, unless two of them would then share
   # a name: those keep their full names.
   defp short_members(ops) do
     counts = Enum.frequencies_by(ops, &contract_name/1)

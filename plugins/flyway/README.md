@@ -33,7 +33,7 @@ dialect is PostgreSQL; statements the reader does not understand are
 skipped.
 
 The namespace of the tables and routines is the application: its Maven
-`group:artifact` without version (such as `org.sdm:shop-app`), else the
+`group:artifact` without version (such as `io.sdmap:shop-app`), else the
 id of the JAR source in `sdmap.json`. So the databases of two services never
 meet in one contract, even if both have a table `orders`; the same holds
 for the `spring` analyzer's `schema.sql` tables.

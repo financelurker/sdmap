@@ -5,7 +5,7 @@ defmodule SdmapLognetGrpc.MixProject do
   use Mix.Project
 
   @version "0.0.0-dev"
-  @source_url "https://github.com/financelurker/software-documentation-map"
+  @source_url "https://github.com/financelurker/sdmap"
 
   def project do
     [

@@ -1166,9 +1166,9 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     {elements, links} = sample_app()
     by_key = Map.new(elements, &{&1.key, &1})
     artifact = Enum.find(elements, &(&1.type == "artifact"))
-    show = by_key["org.sdm.sample.owner.OwnerController#show(J)Ljava/lang/String;"]
-    service = by_key["org.sdm.sample.owner.OwnerService"]
-    find = by_key["org.sdm.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"]
+    show = by_key["io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;"]
+    service = by_key["io.sdmap.sample.owner.OwnerService"]
+    find = by_key["io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"]
     page = Enum.find_value(links, &(&1.type == "exposes" and &1.from == show.id and &1.to))
 
     framework =
@@ -1187,10 +1187,10 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         %{}
       )
 
-    package = by_key["org.sdm.sample"] || Enum.find(elements, &(&1.type == "package"))
+    package = by_key["io.sdmap.sample"] || Enum.find(elements, &(&1.type == "package"))
 
     filter_class =
-      Element.new("class", artifact.source, "org.sdm.sample.web.AuditFilter",
+      Element.new("class", artifact.source, "io.sdmap.sample.web.AuditFilter",
         name: "AuditFilter",
         parent: package.id,
         layers: ["java"],
@@ -1201,7 +1201,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       Element.new(
         "method",
         artifact.source,
-        "org.sdm.sample.web.AuditFilter#doFilter(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V",
+        "io.sdmap.sample.web.AuditFilter#doFilter(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V",
         name: "doFilter(ServletRequest, ServletResponse, FilterChain)",
         parent: filter_class.id,
         layers: ["java"]
@@ -1259,7 +1259,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       )
 
     tracing_class =
-      Element.new("class", artifact.source, "org.sdm.sample.web.TracingInterceptor",
+      Element.new("class", artifact.source, "io.sdmap.sample.web.TracingInterceptor",
         name: "TracingInterceptor",
         parent: package.id,
         layers: ["java"],
@@ -1270,7 +1270,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       Element.new(
         "method",
         artifact.source,
-        "org.sdm.sample.web.TracingInterceptor#interceptCall(Lio/grpc/MethodDescriptor;Lio/grpc/CallOptions;Lio/grpc/Channel;)Lio/grpc/ClientCall;",
+        "io.sdmap.sample.web.TracingInterceptor#interceptCall(Lio/grpc/MethodDescriptor;Lio/grpc/CallOptions;Lio/grpc/Channel;)Lio/grpc/ClientCall;",
         name: "interceptCall(MethodDescriptor, CallOptions, Channel)",
         parent: tracing_class.id,
         layers: ["java"]

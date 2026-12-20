@@ -20,7 +20,7 @@ defmodule SdmapThymeleafSpring.DialectTest do
              )
   @golden Path.expand("golden/petclinic.txt", __DIR__)
   @root "BOOT-INF/classes/"
-  @p "org.sdm.petclinic.owner."
+  @p "io.sdmap.petclinic.owner."
 
   ## The map as the jar and spring analyzers leave it
 

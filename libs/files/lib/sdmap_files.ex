@@ -28,7 +28,7 @@ defmodule SdmapFiles do
 
   @typedoc """
   Where a location is: a file by its path, a resource in the classpath
-  by its name (and the package, as a path such as `org/sdm/app`, that a
+  by its name (and the package, as a path such as `io/sdmap/app`, that a
   relative name is looked up in first, or nil), or elsewhere (`https:`,
   `jar:` and other schemes).
   """
@@ -52,8 +52,8 @@ defmodule SdmapFiles do
       {:classpath, "rates/eur.csv", nil}
       iex> SdmapFiles.location("file:/var/in/orders.csv", :classpath)
       {:file, "/var/in/orders.csv"}
-      iex> SdmapFiles.location("defaults.json", {:classpath, "org/sdm/app"})
-      {:classpath, "defaults.json", "org/sdm/app"}
+      iex> SdmapFiles.location("defaults.json", {:classpath, "io/sdmap/app"})
+      {:classpath, "defaults.json", "io/sdmap/app"}
       iex> SdmapFiles.location("https://example.org/a.csv", :file)
       :other
       iex> SdmapFiles.location("C:/data/a.csv", :file)
@@ -211,10 +211,10 @@ defmodule SdmapFiles do
   `{}`. A name relative to `package` is looked up there first, and else
   in any package.
 
-      iex> files = %{"rates/eur.csv" => "e", "rates/usd.csv" => "u", "org/sdm/a/x.json" => "x"}
+      iex> files = %{"rates/eur.csv" => "e", "rates/usd.csv" => "u", "io/sdmap/a/x.json" => "x"}
       iex> SdmapFiles.resources(files, "rates/*.csv", nil)
       {:ok, ["e", "u"]}
-      iex> SdmapFiles.resources(files, "x.json", "org/sdm/b")
+      iex> SdmapFiles.resources(files, "x.json", "io/sdmap/b")
       {:ok, ["x"]}
       iex> SdmapFiles.resources(files, "{}", nil)
       :unresolved

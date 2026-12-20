@@ -49,8 +49,8 @@ step, and the server with a web app.
 Build the container image (needs Docker or Podman):
 
 ```sh
-git clone https://github.com/financelurker/software-documentation-map.git
-cd software-documentation-map
+git clone https://github.com/financelurker/sdmap.git
+cd sdmap
 docker build -t sdmap .
 ```
 

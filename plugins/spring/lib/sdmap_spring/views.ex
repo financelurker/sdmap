@@ -305,11 +305,11 @@ defmodule SdmapSpring.Views do
   `List` after the element type for an array or a collection whose
   element type is known; nil if it cannot be told from the type.
 
-      iex> SdmapSpring.Views.convention("org.sdm.Owner", nil)
+      iex> SdmapSpring.Views.convention("io.sdmap.Owner", nil)
       "owner"
-      iex> SdmapSpring.Views.convention("java.util.List", "java.util.List<org.sdm.PetType>")
+      iex> SdmapSpring.Views.convention("java.util.List", "java.util.List<io.sdmap.PetType>")
       "petTypeList"
-      iex> SdmapSpring.Views.convention("org.sdm.URLInfo", nil)
+      iex> SdmapSpring.Views.convention("io.sdmap.URLInfo", nil)
       "URLInfo"
   """
   @spec convention(String.t() | nil, String.t() | nil) :: String.t() | nil
