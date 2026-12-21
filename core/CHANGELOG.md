@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Query.impact/4` on a class of a large map no longer takes minutes (on
+  a map of 163,003 elements: 22 s instead of over 25 minutes from the
+  query index, 14 s instead of 170 s from the map server), with the same
+  answers. The query index finds a row through a hash table instead of
+  a binary search (`hash.bin` in place of `keys.bin` and `rows.bin`,
+  store format 4, so the index is written again by the next `build`)
+  and keeps the `intercepts` and `represents` links to each element in
+  rows of their own. `impact` reads each row once (`Query.Index.cached/2`),
+  resolves what intercepts an element once, skips that if the map has no
+  `intercepts` links, reads only callers it has not seen, and ends the
+  search without dispatch once it has found every effect.
 - The map server reads the query index into memory instead of reading
   its files through a file server process for each question, which made
   questions to the server slower than without it. `QueryStore.open/3`

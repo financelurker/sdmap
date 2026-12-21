@@ -22,7 +22,7 @@ defmodule SdmapCore.Query.Index do
   alias SdmapSdk.{Element, Link}
 
   @enforce_keys [:table, :ids, :search]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [cache: nil]
 
   @typedoc """
     * `table`: the ETS table with the rows:
@@ -43,6 +43,11 @@ defmodule SdmapCore.Query.Index do
         sorted by id,
       * `{{:places, id}, ids}`: where the code `id` intercepts (see
         `places/2`),
+      * `{{:intercepted, id}, links}`: the `intercepts` links to the
+        element, sorted as `in`, and `{{:represented, id}, ids}`: the
+        `from` of its `represents` links, in that order; only these of all
+        links to an element are what `aspect_access/1` reads,
+      * `{:intercepts, boolean}`: whether the map has `intercepts` links,
       * `{:entries, entries}`: every entry of `SdmapCore.Query.entries/5`
         as `{id, method ids, type, technology, exported}`, sorted, so that
         entries can be chosen without reading their elements;
@@ -52,12 +57,15 @@ defmodule SdmapCore.Query.Index do
       `{id, key, type, lowercase key, lowercase name}`, all sorted by
       key and id, for `find`.
 
-  In an index in files, all three are the open `SdmapCore.Query.Index.Files`.
+  In an index in files, all three are the open `SdmapCore.Query.Index.Files`;
+  `cache` is then an ETS table that keeps the rows read (see `cached/2`),
+  or nil.
   """
   @type t :: %__MODULE__{
           table: :ets.tid() | Files.t(),
           ids: tuple() | Files.t(),
-          search: {binary(), tuple(), tuple()} | Files.t()
+          search: {binary(), tuple(), tuple()} | Files.t(),
+          cache: :ets.tid() | nil
         }
 
   @realization SdmapSpec.Contract.realization_links()
@@ -123,6 +131,7 @@ defmodule SdmapCore.Query.Index do
       chain(elements, known, by_id),
       {:entries, entries(elements, known, by_id)},
       place_rows(known, by_id),
+      aspect_rows(known),
       {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
     ]
 
@@ -197,6 +206,19 @@ defmodule SdmapCore.Query.Index do
     end
   end
 
+  defp aspect_rows(known) do
+    intercepts = Enum.filter(known, &(&1.type == "intercepts"))
+
+    [
+      {:intercepts, intercepts != []},
+      groups(:intercepted, Enum.group_by(intercepts, & &1.to)),
+      groups(
+        :represented,
+        known |> Enum.filter(&(&1.type == "represents")) |> Enum.group_by(& &1.to, & &1.from)
+      )
+    ]
+  end
+
   defp refs(elements) do
     rows =
       elements
@@ -269,6 +291,53 @@ defmodule SdmapCore.Query.Index do
     :ok
   end
 
+  @doc """
+  Runs `fun` with the index and returns its result. An index in files
+  then keeps each row it reads in an ETS table of the calling process, so
+  that a question that reads the same rows again and again (such as
+  `SdmapCore.Query.impact/4`) reads each only once; the table is deleted
+  afterwards. The rows are the same, so are the answers.
+  """
+  @spec cached(t(), (t() -> result)) :: result when result: term()
+  def cached(%__MODULE__{table: %Files{}, cache: nil} = index, fun) do
+    cache = :ets.new(__MODULE__, [:set, :private])
+
+    try do
+      fun.(%{index | cache: cache})
+    after
+      :ets.delete(cache)
+    end
+  end
+
+  def cached(index, fun), do: fun.(index)
+
+  @doc """
+  `fun.()`, kept under `key` while the index is `cached/2`, so that a
+  question computes it once. `fun` must depend only on the index and
+  `key`.
+  """
+  @spec memo(t(), term(), (-> value)) :: value when value: term()
+  def memo(%__MODULE__{cache: nil}, _key, fun), do: fun.()
+
+  def memo(%__MODULE__{cache: cache}, key, fun) do
+    case :ets.lookup(cache, {:memo, key}) do
+      [{_, value}] ->
+        value
+
+      [] ->
+        value = fun.()
+        :ets.insert(cache, {{:memo, key}, value})
+        value
+    end
+  end
+
+  @doc """
+  Whether the map has `intercepts` links; `true` if the index does not
+  say, so that nothing is left out.
+  """
+  @spec intercepts?(t()) :: boolean()
+  def intercepts?(index), do: lookup(index, :intercepts, true) != false
+
   @doc "The element with this id, or `nil`."
   @spec element(t(), String.t()) :: Element.t() | nil
   def element(index, id), do: lookup(index, {:e, id}, nil)
@@ -315,10 +384,8 @@ defmodule SdmapCore.Query.Index do
   def aspect_access(index) do
     %{
       element: &element(index, &1),
-      intercepts_to: fn id -> for l <- links(index, :in, id), l.type == "intercepts", do: l end,
-      represented_by: fn id ->
-        for l <- links(index, :in, id), l.type == "represents", do: l.from
-      end,
+      intercepts_to: &lookup(index, {:intercepted, &1}, []),
+      represented_by: &lookup(index, {:represented, &1}, []),
       mapped_by: fn id -> for l <- links(index, :in, id), l.type == "maps", do: l.from end
     }
   end
@@ -386,8 +453,20 @@ defmodule SdmapCore.Query.Index do
   @spec entry_links(t()) :: [Link.t()]
   def entry_links(index), do: lookup(index, :entry_links, [])
 
-  defp lookup(%__MODULE__{table: %Files{} = files}, key, default),
+  defp lookup(%__MODULE__{table: %Files{} = files, cache: nil}, key, default),
     do: Files.lookup(files, key, default)
+
+  defp lookup(%__MODULE__{table: %Files{} = files, cache: cache}, key, default) do
+    case :ets.lookup(cache, key) do
+      [{_, value}] ->
+        value
+
+      [] ->
+        value = Files.lookup(files, key, default)
+        :ets.insert(cache, {key, value})
+        value
+    end
+  end
 
   defp lookup(%__MODULE__{table: table}, key, default) do
     case :ets.lookup(table, key) do

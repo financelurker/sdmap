@@ -50,7 +50,7 @@ defmodule SdmapCore.Query.Impact do
           outgoing: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
           receivers: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
           ends?: (Element.t() -> boolean()),
-          callers: (Element.t() -> [Element.t()]),
+          callers: (Element.t() -> [String.t()]),
           users: (Element.t() -> [Element.t()]),
           offered: (Element.t() -> [Element.t()]),
           entry?: (Element.t() -> boolean())
@@ -116,8 +116,10 @@ defmodule SdmapCore.Query.Impact do
   """
   @spec effects([Element.t()], access()) :: %{effects: [effect()], cut: boolean()}
   def effects(starts, access) do
-    all = search(starts, access, true)
-    sure = search(starts, access, false)
+    all = search(starts, access, true, nil)
+    # The search without dispatch only tells which of these effects are
+    # sure; it ends once it has found them all.
+    sure = search(starts, access, false, map_size(all.effects))
 
     effects =
       all.order
@@ -180,14 +182,28 @@ defmodule SdmapCore.Query.Impact do
   ## Effects
 
   # A depth-first search from the starts; `possible`: whether to follow
-  # calls by dispatch and receivers through `matches` links.
-  defp search(starts, access, possible) do
+  # calls by dispatch and receivers through `matches` links. It ends
+  # early once it has found `wanted` effects (nil: never).
+  defp search(starts, access, possible, wanted) do
     stack = Enum.map(starts, &{:node, &1, nil})
-    state = %{seen: MapSet.new(), effects: %{}, order: [], visits: 0, cut: false}
+
+    state = %{
+      seen: MapSet.new(),
+      effects: %{},
+      order: [],
+      visits: 0,
+      cut: false,
+      wanted: wanted
+    }
+
     walk(stack, access, possible, state)
   end
 
   defp walk([], _access, _possible, state), do: state
+
+  defp walk(_stack, _access, _possible, %{wanted: wanted, effects: effects} = state)
+       when map_size(effects) == wanted,
+       do: state
 
   defp walk(_stack, _access, _possible, %{visits: v} = state) when v >= @max_visits,
     do: %{state | cut: true}
@@ -711,7 +727,9 @@ defmodule SdmapCore.Query.Impact do
     next =
       frontier
       |> Enum.flat_map(fn x ->
-        if contract?(x), do: access.users.(x), else: access.callers.(x) ++ access.offered.(x)
+        if contract?(x),
+          do: access.users.(x),
+          else: unseen_callers(x, access, seen) ++ access.offered.(x)
       end)
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(&{&1.key, &1.id})
@@ -719,6 +737,15 @@ defmodule SdmapCore.Query.Impact do
 
     seen = Enum.into(Enum.map(next, & &1.id), seen)
     walk_back(next, access, seen, acc ++ next, visits + length(next))
+  end
+
+  # The callers (ids, see `t:access/0`) not seen yet: only these are read.
+  defp unseen_callers(method, access, seen) do
+    for id <- access.callers.(method),
+        not MapSet.member?(seen, id),
+        caller = access.element.(id),
+        caller != nil,
+        do: caller
   end
 
   defp target?(%Element{id: id}, ctx), do: MapSet.member?(ctx.targets, id)

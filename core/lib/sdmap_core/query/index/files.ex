@@ -8,13 +8,14 @@ defmodule SdmapCore.Query.Index.Files do
 
   One index is a folder with these files:
 
-      keys.bin    the keys of the rows, each in the external term format
-                  (`:deterministic`), one after the other, sorted
-      values.bin  per row `{key, value}`, likewise, in the order of the keys;
-                  the key again, so that a row read is known to be the one
-                  asked for
-      rows.bin    per row 24 bytes: offset and size of its key, offset and
-                  size of its value (unsigned, big-endian: 64, 32, 64, 32 bits)
+      values.bin  per row `{key, value}` in the external term format
+                  (`:deterministic`), one after the other, in the order of
+                  the encoded keys; the key is in it, so that a row read is
+                  known to be the one asked for
+      hash.bin    the hash table of the rows: per slot 16 bytes, the check
+                  of the row's encoded key, the offset and the size of the
+                  row in values.bin (unsigned, big-endian: 32, 64, 32 bits),
+                  or zeros if the slot is empty
       ids.bin     the ids of all elements, sorted, 64 bytes each
       search.bin  the lowercase keys and names, as in the index in memory
       starts.bin  per element of the search, its offset in search.bin (64 bits)
@@ -22,10 +23,13 @@ defmodule SdmapCore.Query.Index.Files do
                   lowercase name}`, in the external term format
       infos.idx   per element of the search: offset and size in infos.bin
 
-  A row is found by binary search over `rows.bin`, comparing the encoded
-  keys; each step reads 24 bytes and one key with `:file.pread/3`. The same
-  rows give the same bytes, since everything is sorted and encoded with
-  `:deterministic`.
+  A row is found through the hash table: its slot is the `:erlang.phash2/2`
+  of the encoded key, or the next free one (linear probing). The table has
+  at least twice as many slots as rows, a power of two. A lookup reads
+  the slot and, if the check matches, the row: mostly two reads with
+  `:file.pread/3`. Both hashes are portable, the rows are sorted and
+  encoded with `:deterministic`, and the slots are filled in the order of
+  the keys, so the same rows give the same bytes.
 
   The files are SDMap's own, but they are read as untrusted data: each
   offset is checked against the size of its file, each term is decoded
@@ -41,23 +45,23 @@ defmodule SdmapCore.Query.Index.Files do
     defexception [:message]
   end
 
-  @enforce_keys [:dir, :fds, :sizes, :rows, :ids]
+  @enforce_keys [:dir, :fds, :sizes, :slots, :ids]
   defstruct @enforce_keys
 
   @typedoc """
   An open index: its folder, the open files (or their content, see
-  `open/3`), their sizes and the numbers of rows and ids.
+  `open/3`), their sizes and the numbers of slots and ids.
   """
   @type t :: %__MODULE__{
           dir: Path.t(),
           fds: %{atom() => :file.io_device() | binary()},
           sizes: %{atom() => non_neg_integer()},
-          rows: non_neg_integer(),
+          slots: pos_integer(),
           ids: non_neg_integer()
         }
 
-  @files ~w(keys values rows ids search starts infos)a
-  @row 24
+  @files ~w(values hash ids search starts infos)a
+  @slot 16
   @id 64
 
   @doc "The files of an index, without their folder."
@@ -79,12 +83,6 @@ defmodule SdmapCore.Query.Index.Files do
       |> Enum.map(fn {key, value} -> {encode(key), encode({key, value})} end)
       |> Enum.sort_by(&elem(&1, 0))
 
-    {table, _koff, _voff} =
-      Enum.reduce(rows, {[], 0, 0}, fn {k, v}, {acc, koff, voff} ->
-        row = <<koff::64, byte_size(k)::32, voff::64, byte_size(v)::32>>
-        {[row | acc], koff + byte_size(k), voff + byte_size(v)}
-      end)
-
     encoded_infos = infos |> Tuple.to_list() |> Enum.map(&encode/1)
 
     {infos_idx, _} =
@@ -93,9 +91,8 @@ defmodule SdmapCore.Query.Index.Files do
       end)
 
     files = [
-      keys: Enum.map(rows, &elem(&1, 0)),
       values: Enum.map(rows, &elem(&1, 1)),
-      rows: Enum.reverse(table),
+      hash: slots(rows),
       ids: ids |> Tuple.to_list() |> Enum.map(&id_bytes/1),
       search: blob,
       starts: starts |> Tuple.to_list() |> Enum.map(&<<&1::64>>),
@@ -112,6 +109,29 @@ defmodule SdmapCore.Query.Index.Files do
   end
 
   defp encode(term), do: :erlang.term_to_binary(term, [:deterministic])
+
+  # The hash table of the encoded rows, filled in their order.
+  defp slots(rows) do
+    count = slot_count(length(rows))
+
+    {table, _offset} =
+      Enum.reduce(rows, {%{}, 0}, fn {k, v}, {table, offset} ->
+        slot = free(table, :erlang.phash2(k, count), count)
+        entry = <<check(k)::32, offset::64, byte_size(v)::32>>
+        {Map.put(table, slot, entry), offset + byte_size(v)}
+      end)
+
+    for slot <- 0..(count - 1), do: Map.get(table, slot, <<0::128>>)
+  end
+
+  defp slot_count(rows), do: Integer.pow(2, max(1, ceil(:math.log2(max(rows, 1) * 2))))
+
+  defp free(table, slot, count),
+    do: if(Map.has_key?(table, slot), do: free(table, rem(slot + 1, count), count), else: slot)
+
+  # A second hash of an encoded key, so that a slot of another key is
+  # mostly passed without reading its row.
+  defp check(k), do: :erlang.phash2([k], 0x100000000)
 
   # Ids are 64 hexadecimal digits; anything else cannot be in a map.
   defp id_bytes(id) when byte_size(id) == @id, do: id
@@ -144,14 +164,15 @@ defmodule SdmapCore.Query.Index.Files do
       end)
 
     with {:ok, fds, sizes} <- opened do
-      if rem(sizes.rows, @row) == 0 and rem(sizes.ids, @id) == 0 and
+      if rem(sizes.hash, @slot) == 0 and power_of_two?(div(sizes.hash, @slot)) and
+           rem(sizes.ids, @id) == 0 and
            rem(sizes.starts, 8) == 0 and sizes.infos_idx == div(sizes.starts, 8) * 12 do
         {:ok,
          %__MODULE__{
            dir: dir,
            fds: fds,
            sizes: sizes,
-           rows: div(sizes.rows, @row),
+           slots: div(sizes.hash, @slot),
            ids: div(sizes.ids, @id)
          }}
       else
@@ -182,34 +203,44 @@ defmodule SdmapCore.Query.Index.Files do
   @doc "The value of the row `key`, or `default`."
   @spec lookup(t(), term(), term()) :: term()
   def lookup(files, key, default) do
-    case find_row(files, encode(key), 0, files.rows) do
-      nil ->
-        default
+    k = encode(key)
+    probe(files, key, :erlang.phash2(k, files.slots), check(k), files.slots, default)
+  end
 
-      {voff, vsize} ->
-        files |> read(:values, voff, vsize) |> decode() |> value(key)
+  # The value of the row at `offset` if it is the row of `key`.
+  defp row(files, key, offset, size) do
+    case files |> read(:values, offset, size) |> decode() do
+      {^key, value} ->
+        if valid?(key, value), do: {:ok, value}, else: invalid("a row of another form")
+
+      {_other, _value} ->
+        :other
+
+      _ ->
+        invalid("a row of another form")
     end
   end
 
-  # The value of a decoded row, checked against the key it was found by.
-  defp value({key, value}, key) do
-    if valid?(key, value), do: value, else: invalid("a row of another form")
-  end
+  defp power_of_two?(n), do: n >= 2 and Bitwise.band(n, n - 1) == 0
 
-  defp value(_row, _key), do: invalid("a row of another key")
+  # Linear probing from `slot`, over at most `left` slots: an empty slot
+  # ends it; a slot with the key's check is read, and holds the key or not.
+  defp probe(_files, _key, _slot, _check, 0, default), do: default
 
-  # Binary search for the row whose key has the bytes `k`.
-  defp find_row(_files, _k, low, high) when low >= high, do: nil
+  defp probe(files, key, slot, check, left, default) do
+    case read(files, :hash, slot * @slot, @slot) do
+      <<_::32, _::64, 0::32>> ->
+        default
 
-  defp find_row(files, k, low, high) do
-    mid = div(low + high, 2)
-    <<koff::64, ksize::32, voff::64, vsize::32>> = read(files, :rows, mid * @row, @row)
-    key = read(files, :keys, koff, ksize)
+      <<^check::32, offset::64, size::32>> ->
+        case row(files, key, offset, size) do
+          {:ok, value} -> value
+          :other -> probe(files, key, rem(slot + 1, files.slots), check, left - 1, default)
+        end
 
-    cond do
-      key == k -> {voff, vsize}
-      key < k -> find_row(files, k, mid + 1, high)
-      true -> find_row(files, k, low, mid)
+      <<_::32, offset::64, size::32>> ->
+        if offset + size > files.sizes.values, do: invalid("a slot past the end of the rows")
+        probe(files, key, rem(slot + 1, files.slots), check, left - 1, default)
     end
   end
 
@@ -282,11 +313,16 @@ defmodule SdmapCore.Query.Index.Files do
   # The form of the value of each kind of row (see SdmapCore.Query.Index).
   defp valid?({:e, _id}, value), do: element?(value)
 
-  defp valid?({kind, _id}, value) when kind in [:out, :in, :calls, :uses, :offered],
-    do: is_list(value) and Enum.all?(value, &link?/1)
+  defp valid?({kind, _id}, value)
+       when kind in [:out, :in, :calls, :uses, :offered, :intercepted],
+       do: is_list(value) and Enum.all?(value, &link?/1)
 
   defp valid?({:ref, _kind, _value}, value), do: ids?(value)
-  defp valid?({kind, _id}, value) when kind in [:overriders, :contract, :places], do: ids?(value)
+
+  defp valid?({kind, _id}, value) when kind in [:overriders, :contract, :places, :represented],
+    do: ids?(value)
+
+  defp valid?(:intercepts, value), do: is_boolean(value)
   defp valid?({:shadow, _id}, value), do: is_binary(value)
   defp valid?(:entry_links, value), do: is_list(value) and Enum.all?(value, &link?/1)
 

@@ -885,6 +885,34 @@ defmodule SdmapCore.QueryTest do
     end
   end
 
+  @tag :tmp_dir
+  test "an index in files finds every row through its hash table, and no other", %{tmp_dir: tmp} do
+    # Enough rows that many share a slot and are found by probing on.
+    elements = for i <- 1..1500, do: el("unit", "p.C#{i}", name: "C#{i}")
+
+    links =
+      for i <- 2..1500,
+          do: Link.new("calls", Enum.at(elements, i - 2).id, Enum.at(elements, i - 1).id)
+
+    :ok = Index.write(tmp, elements, links)
+    sizes = Map.new(File.ls!(tmp), &{&1, File.stat!(Path.join(tmp, &1)).size})
+    {:ok, files} = Index.open(tmp, sizes)
+    memory = Index.new(elements, links)
+
+    for e <- elements, kind <- [:out, :in] do
+      assert Index.element(files, e.id) == e
+      assert Index.links(files, kind, e.id) == Index.links(memory, kind, e.id)
+    end
+
+    for i <- 1501..3000 do
+      assert Index.element(files, el("unit", "p.C#{i}").id) == nil
+      assert Index.links(files, :out, el("unit", "p.C#{i}").id) == []
+    end
+
+    Index.delete(files)
+    Index.delete(memory)
+  end
+
   defp written_once(tmp, elements, links) do
     dir = Path.join(tmp, "first")
 
