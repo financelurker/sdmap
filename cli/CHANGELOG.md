@@ -147,10 +147,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The release starts the VM with a literal area of 16 GiB (reserved
-  address space, not memory) instead of 1 GiB, so that a build of a
-  large map shares its data between processes instead of aborting or
-  falling back to working in turn.
+- `bin/sdmap` starts the VM with a literal area as large as the memory
+  of the system or its cgroup, but at most a quarter of `ulimit -v`,
+  instead of 1 GiB, so that a build of a large map shares its data
+  between processes instead of working in turn. It is address space,
+  which takes memory only as it fills; a `+MIscs` in
+  `ELIXIR_ERL_OPTIONS` overrides it.
 
 - The progress display of `acquire`, `build` and `run` no longer flickers:
   it is drawn over itself in one write, only when it changed and at most
