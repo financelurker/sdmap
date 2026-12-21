@@ -20,6 +20,37 @@ while [ -h "$self" ]; do
   esac
 done
 
+# The VM's literal area holds the persistent terms through which a build
+# shares large data between processes without copying it. Its size is fixed
+# when the VM starts: 1 GiB by default, too little for large maps. It is
+# address space, which takes memory only as terms fill it, so it is sized
+# to the memory of the system (or of its cgroup), but to at most a quarter
+# of the address space a process may have (`ulimit -v`). Should a term not
+# fit, the build works without sharing it. A `+MIscs` in
+# ELIXIR_ERL_OPTIONS comes later and wins.
+literal_area_mb() {
+  mb=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)
+  [ -n "$mb" ] || mb=$(sysctl -n hw.memsize 2>/dev/null | awk '{ print int($1 / 1048576) }')
+  for limit in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+    [ -r "$limit" ] && mb=$(awk -v mb="$mb" '$1 ~ /^[0-9]+$/ && (mb == "" || $1 / 1048576 < mb) { mb = int($1 / 1048576) } END { print mb }' "$limit")
+  done
+  space=$(ulimit -v 2>/dev/null || true)
+  case "$space" in
+    '' | unlimited) ;;
+    *) mb=$(awk -v mb="$mb" -v kb="$space" 'BEGIN { q = int(kb / 4096); print (mb == "" || q < mb) ? q : mb }') ;;
+  esac
+  case "$mb" in
+    '' | *[!0-9]*) ;;
+    *) [ "$mb" -gt 1024 ] && echo "$mb" ;;
+  esac
+}
+
+literal_mb=$(literal_area_mb || true)
+if [ -n "$literal_mb" ]; then
+  ELIXIR_ERL_OPTIONS="+MIscs $literal_mb${ELIXIR_ERL_OPTIONS:+ $ELIXIR_ERL_OPTIONS}"
+  export ELIXIR_ERL_OPTIONS
+fi
+
 run() {
   "$(dirname "$self")/sdmap-release" eval 'SdmapCli.main(System.argv())' "$@"
 }
