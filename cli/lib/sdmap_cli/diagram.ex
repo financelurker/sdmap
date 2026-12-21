@@ -81,7 +81,7 @@ defmodule SdmapCli.Diagram do
           element: (String.t() -> Element.t() | nil)
         }
 
-  @structure_types ~w(method class data_type)
+  @structure_types ~w(function unit data_type)
 
   @uses ~w(requests publishes)
   @offers ~w(exposes listens)
@@ -209,14 +209,14 @@ defmodule SdmapCli.Diagram do
             with {:ok, class_ref, method} <- member_query(query) do
               classes =
                 for e <- elements,
-                    e.type == "class",
+                    e.type == "unit",
                     class_ref in names(e),
                     into: MapSet.new(),
                     do: e.id
 
               Enum.filter(
                 elements,
-                &(&1.type == "method" and MapSet.member?(classes, &1.parent) and
+                &(&1.type == "function" and MapSet.member?(classes, &1.parent) and
                     method_named?(&1, method))
               )
             end
@@ -330,7 +330,7 @@ defmodule SdmapCli.Diagram do
         link <- Index.links(index, :in, element.id),
         link.type in @entry_links,
         method = Index.element(index, link.from),
-        method != nil and method.type == "method" do
+        method != nil and method.type == "function" do
       %{element: element, method: method}
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
@@ -381,9 +381,11 @@ defmodule SdmapCli.Diagram do
               simple = method |> String.split("(", parts: 2) |> hd()
 
               for class <- named.(class_ref),
-                  class.type == "class",
+                  class.type == "unit",
                   {id, _key, _lk, _ln} <-
-                    Index.candidates(index, String.downcase("#{class.key}##{simple}("), ["method"]),
+                    Index.candidates(index, String.downcase("#{class.key}##{simple}("), [
+                      "function"
+                    ]),
                   m = Index.element(index, id),
                   m != nil and m.parent == class.id and method_named?(m, method),
                   do: m
@@ -398,7 +400,7 @@ defmodule SdmapCli.Diagram do
         {:key, key} ->
           index
           |> Index.refs(:key, key)
-          |> Enum.filter(&(&1.type in ["class", "data_type"]))
+          |> Enum.filter(&(&1.type in ["unit", "data_type"]))
           |> Enum.min_by(& &1.id, fn -> nil end)
 
         {:represented, id} ->
@@ -430,7 +432,7 @@ defmodule SdmapCli.Diagram do
   end
 
   defp methods(elements, query),
-    do: Enum.filter(elements, &(&1.type == "method" and query in [&1.key, &1.id]))
+    do: Enum.filter(elements, &(&1.type == "function" and query in [&1.key, &1.id]))
 
   # The part of the map the diagrams of `starts` can reach, `depth` deep.
   defp reachable(index, starts, depth) do
@@ -478,7 +480,7 @@ defmodule SdmapCli.Diagram do
 
     classes =
       elements
-      |> Enum.filter(&(&1.type == "method" and &1.parent != nil))
+      |> Enum.filter(&(&1.type == "function" and &1.parent != nil))
       |> Enum.map(& &1.parent)
       |> Enum.uniq()
       |> then(&Index.elements(index, &1))
@@ -548,7 +550,7 @@ defmodule SdmapCli.Diagram do
       ) ++
         for o <- offers,
             target = Index.element(index, o.from),
-            target.type == "method",
+            target.type == "function",
             do: {target, budget - 1}
 
     {queue, budgets} =
@@ -586,7 +588,7 @@ defmodule SdmapCli.Diagram do
   defp callback_methods(index, callbacks) do
     for l <- callbacks,
         target = Index.element(index, l.from),
-        target != nil and target.type == "method",
+        target != nil and target.type == "function",
         do: target.id
   end
 
@@ -594,7 +596,7 @@ defmodule SdmapCli.Diagram do
   defp advice(index, access, id) do
     for l <- SdmapSdk.Aspect.Index.resolve(access, id),
         target = Index.element(index, l.from),
-        target != nil and target.type == "method",
+        target != nil and target.type == "function",
         do: target.id
   end
 
@@ -710,7 +712,7 @@ defmodule SdmapCli.Diagram do
           if structures? do
             methods =
               [start | Enum.flat_map(page.items, &[Map.get(&1, :via), &1.element])]
-              |> Enum.filter(&match?(%Element{type: "method"}, &1))
+              |> Enum.filter(&match?(%Element{type: "function"}, &1))
               |> Enum.uniq_by(& &1.id)
 
             [section("#", start.name, ": sequence", out)] ++
@@ -781,7 +783,7 @@ defmodule SdmapCli.Diagram do
     end
   end
 
-  defp represented(%Element{type: "class", id: id}, access),
+  defp represented(%Element{type: "unit", id: id}, access),
     do: access.resolve.({:represented, id})
 
   defp represented(_element, _access), do: nil
@@ -793,7 +795,7 @@ defmodule SdmapCli.Diagram do
         structure != nil do
       class =
         case method.parent && access.element.(method.parent) do
-          %Element{type: "class"} = class -> class
+          %Element{type: "unit"} = class -> class
           _ -> nil
         end
 

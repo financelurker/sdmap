@@ -87,7 +87,7 @@ defmodule SdmapUi.TestHelper do
 
   @doc "A controller method of the pet clinic."
   def method(name) do
-    Element.new("method", "app", "org.example.OwnerController#" <> name <> "V",
+    Element.new("function", "app", "org.example.OwnerController#" <> name <> "V",
       parent: artifact().id
     )
   end

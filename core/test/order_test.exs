@@ -37,9 +37,9 @@ defmodule SdmapCore.OrderTest do
 
   test "enrichments are kinds of their own" do
     analyzers = [
-      a("a", reads: ["class.jpa"]),
-      a("b", provides: ["class.spring"]),
-      a("c", provides: ["class.jpa"])
+      a("a", reads: ["unit.jpa"]),
+      a("b", provides: ["unit.spring"]),
+      a("c", provides: ["unit.jpa"])
     ]
 
     assert {["b", "c", "a", :matches], []} = Order.plan(analyzers)
@@ -113,12 +113,12 @@ defmodule SdmapCore.OrderTest do
 
   test "consecutive analyzers that do not read what earlier ones provide form a batch" do
     analyzers = [
-      a("a", provides: ["class"]),
-      a("b", provides: ["x"], reads: ["class"]),
-      a("c", provides: ["y"], reads: ["class"]),
+      a("a", provides: ["unit"]),
+      a("b", provides: ["x"], reads: ["unit"]),
+      a("c", provides: ["y"], reads: ["unit"]),
       a("d", provides: ["z"], reads: ["x"]),
       a("e", reads: ["z"], requires: []),
-      a("f", provides: ["w"], reads: ["class"], requires: ["e"])
+      a("f", provides: ["w"], reads: ["unit"], requires: ["e"])
     ]
 
     {steps, []} = Order.plan(analyzers)

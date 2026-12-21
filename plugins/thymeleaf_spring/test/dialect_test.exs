@@ -31,7 +31,7 @@ defmodule SdmapThymeleafSpring.DialectTest do
 
   defp classes do
     [
-      el("class", @p <> "Person",
+      el("unit", @p <> "Person",
         name: "Person",
         attributes: %{
           "fields" => [
@@ -40,7 +40,7 @@ defmodule SdmapThymeleafSpring.DialectTest do
           ]
         }
       ),
-      el("class", @p <> "Owner",
+      el("unit", @p <> "Owner",
         name: "Owner",
         attributes: %{
           "super" => @p <> "Person",
@@ -51,7 +51,7 @@ defmodule SdmapThymeleafSpring.DialectTest do
           ]
         }
       ),
-      el("class", @p <> "Pet",
+      el("unit", @p <> "Pet",
         name: "Pet",
         attributes: %{"fields" => [field("name", "java.lang.String")]}
       )
@@ -66,7 +66,7 @@ defmodule SdmapThymeleafSpring.DialectTest do
 
   defp handler(name, path, views, model \\ [owner_model()]) do
     method =
-      el("method", @p <> "OwnerController##{name}()V",
+      el("function", @p <> "OwnerController##{name}()V",
         name: name,
         attributes: %{"spring" => %{"views" => views, "model" => model}}
       )
@@ -165,7 +165,7 @@ defmodule SdmapThymeleafSpring.DialectTest do
         files
       )
 
-  defp class_id(name), do: Element.new("class", "app", @p <> name).id
+  defp class_id(name), do: Element.new("unit", "app", @p <> name).id
 
   ## Tests
 
@@ -302,7 +302,7 @@ defmodule SdmapThymeleafSpring.DialectTest do
         |> then(fn c ->
           Context.new(
             Enum.map(c.elements, fn
-              %{type: "method", name: "showOwner"} = m ->
+              %{type: "function", name: "showOwner"} = m ->
                 put_in(m.attributes["spring"]["model"], [Map.put(owner_model(), "flash", true)])
 
               e ->

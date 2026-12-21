@@ -13,7 +13,7 @@ defmodule SdmapUml.StructureTest do
   defp class(key, kind, fields, extra \\ %{}) do
     %Element{
       id: "class " <> key,
-      type: "class",
+      type: "unit",
       key: key,
       name: key |> String.split([".", "$"]) |> List.last(),
       source: "s",
@@ -29,7 +29,7 @@ defmodule SdmapUml.StructureTest do
   defp method(key, name, attributes),
     do: %Element{
       id: "method " <> key,
-      type: "method",
+      type: "function",
       key: key,
       name: name,
       source: "s",

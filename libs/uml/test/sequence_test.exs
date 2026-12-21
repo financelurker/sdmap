@@ -85,12 +85,12 @@ defmodule SdmapUml.SequenceTest do
   # then the lambda body l; l calls b.z; b.x calls back a.a.
   defp small(extra_links \\ []) do
     artifact = element("artifact", "app.jar", name: "app")
-    pkg = element("package", "p", parent: artifact.id)
-    a = element("class", "p.A", name: "A", parent: pkg.id, attributes: %{"kind" => "class"})
-    b = element("class", "p.B", name: "B", parent: pkg.id, attributes: %{"kind" => "class"})
+    pkg = element("namespace", "p", parent: artifact.id)
+    a = element("unit", "p.A", name: "A", parent: pkg.id, attributes: %{"kind" => "class"})
+    b = element("unit", "p.B", name: "B", parent: pkg.id, attributes: %{"kind" => "class"})
 
     m = fn class, key, name, attrs ->
-      element("method", key, name: name, parent: class.id, attributes: attrs)
+      element("function", key, name: name, parent: class.id, attributes: attrs)
     end
 
     aa = m.(a, "p.A#a()", "a()", %{})
@@ -137,17 +137,17 @@ defmodule SdmapUml.SequenceTest do
   # Base.run() calling Two.help().
   defp dispatching(extra \\ []) do
     artifact = element("artifact", "app.jar", name: "app")
-    pkg = element("package", "p", parent: artifact.id)
+    pkg = element("namespace", "p", parent: artifact.id)
 
     class = fn key, name ->
-      element("class", key, name: name, parent: pkg.id, attributes: %{"kind" => "class"})
+      element("unit", key, name: name, parent: pkg.id, attributes: %{"kind" => "class"})
     end
 
     [a, api, one, base, two] =
       Enum.map(~w(A Api One Base Two), &class.("p." <> &1, &1))
 
     m = fn class, key, name, attrs ->
-      element("method", key, name: name, parent: class.id, attributes: attrs)
+      element("function", key, name: name, parent: class.id, attributes: attrs)
     end
 
     go = m.(a, "p.A#go()", "go()", %{})
@@ -275,7 +275,7 @@ defmodule SdmapUml.SequenceTest do
   end
 
   test "an alternative is labelled with its class, a lambda's also with its line" do
-    m = fn key, attributes -> element("method", key, name: key, attributes: attributes) end
+    m = fn key, attributes -> element("function", key, name: key, attributes: attributes) end
 
     flow = %{
       "nodes" => [%{"kind" => "initial"}, %{"kind" => "call", "line" => 14}, %{"line" => 12}]
@@ -311,14 +311,14 @@ defmodule SdmapUml.SequenceTest do
   # Text.handle(Object), which calls Text.handle(String), which Sub
   # overrides; and by Odd.handle(Object), a bridge that calls nothing.
   defp bridged do
-    pkg = element("package", "p")
+    pkg = element("namespace", "p")
 
     [handler, text, sub, odd] =
       for name <- ~w(Handler Text Sub Odd),
-          do: element("class", "p." <> name, name: name, parent: pkg.id)
+          do: element("unit", "p." <> name, name: name, parent: pkg.id)
 
     m = fn class, key, access ->
-      element("method", key, name: key, parent: class.id, attributes: %{"access" => access})
+      element("function", key, name: key, parent: class.id, attributes: %{"access" => access})
     end
 
     handle = m.(handler, "p.Handler#handle(Object)", ["public", "abstract"])
@@ -401,9 +401,9 @@ defmodule SdmapUml.SequenceTest do
       )
     end
 
-    s = Element.new("class", "inv", "q.S", name: "S", attributes: %{"kind" => "class"})
-    get = Element.new("method", "inv", "q.S#get()", name: "get()", parent: s.id)
-    on = Element.new("method", "inv", "q.S#on()", name: "on()", parent: s.id)
+    s = Element.new("unit", "inv", "q.S", name: "S", attributes: %{"kind" => "class"})
+    get = Element.new("function", "inv", "q.S#get()", name: "get()", parent: s.id)
+    on = Element.new("function", "inv", "q.S#on()", name: "on()", parent: s.id)
     requested = contract.("operation", "call", "http", "GET /stock", "app")
     served = contract.("operation", "call", "http", "GET /stock", "inv")
     published = contract.("channel", "message", "kafka", "orders", "app")
@@ -484,7 +484,7 @@ defmodule SdmapUml.SequenceTest do
              ["GET /a", "GET /stock", "orders"]
 
     # A library: only its API.
-    library = Enum.filter(elements, &(&1.type in ["class", "method"] or &1.id == api.id))
+    library = Enum.filter(elements, &(&1.type in ["unit", "function"] or &1.id == api.id))
     assert [%{element: ^api, method: ^get}] = Sequence.entry_points(library, links)
   end
 
@@ -495,7 +495,7 @@ defmodule SdmapUml.SequenceTest do
 
     many =
       for i <- 1..(Sequence.max_messages() + 50) do
-        element("method", "p.B#m#{i}()", name: "m#{i}()", parent: b.id)
+        element("function", "p.B#m#{i}()", name: "m#{i}()", parent: b.id)
       end
 
     calls =
@@ -516,8 +516,8 @@ defmodule SdmapUml.SequenceTest do
 
   test "calls that prepare a message are one note on the caller" do
     artifact = element("artifact", "app.jar", name: "app")
-    pkg = element("package", "p", parent: artifact.id)
-    class = fn key, name -> element("class", key, name: name, parent: pkg.id) end
+    pkg = element("namespace", "p", parent: artifact.id)
+    class = fn key, name -> element("unit", key, name: name, parent: pkg.id) end
 
     [a, b, hello, builder] = [
       class.("p.A", "A"),
@@ -526,7 +526,7 @@ defmodule SdmapUml.SequenceTest do
       class.("p.Hello$Builder", "Hello.Builder")
     ]
 
-    m = fn class, key, name -> element("method", key, name: name, parent: class.id) end
+    m = fn class, key, name -> element("function", key, name: name, parent: class.id) end
     go = m.(a, "p.A#go()V", "go()")
     new = m.(hello, "p.Hello#newBuilder()Lp/Hello$Builder;", "newBuilder()")
     set = m.(builder, "p.Hello$Builder#setName(Ljava/lang/String;)Lp/Hello$Builder;", "setName()")
@@ -581,7 +581,10 @@ defmodule SdmapUml.SequenceTest do
     check all({elements, links} <- hostile_map(), seed <- StreamData.integer(), max_runs: 50) do
       # Every method an entry point, so that the hostile calls are drawn.
       endpoint = element("operation", "http - GET /entry", name: "GET /entry")
-      exposes = for e <- elements, e.type == "method", do: Link.new("exposes", e.id, endpoint.id)
+
+      exposes =
+        for e <- elements, e.type == "function", do: Link.new("exposes", e.id, endpoint.id)
+
       elements = [endpoint | elements]
       links = links ++ exposes
       expected = SdmapUml.sequences(elements, links, 3)

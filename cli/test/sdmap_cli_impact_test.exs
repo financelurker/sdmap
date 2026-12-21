@@ -12,7 +12,7 @@ defmodule SdmapCliImpactTest do
   # writes the order and announces express orders, which a listener ships.
   @fixture Path.expand("../../plugins/jar/test/fixtures/order-app/order-app.jar", __DIR__)
   @golden Path.expand("golden/order-app.queries.txt", __DIR__)
-  @service "method:io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z"
+  @service "function:io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z"
 
   setup_all do
     dir = Path.join(System.tmp_dir!(), "sdmap-impact-#{System.unique_integer([:positive])}")
@@ -84,7 +84,7 @@ defmodule SdmapCliImpactTest do
     [
       "path",
       "component:io.sdmap.orders.checkout.CheckoutListener",
-      "class:io.sdmap.orders.inventory.Stock",
+      "unit:io.sdmap.orders.inventory.Stock",
       "--view",
       "code"
     ]
@@ -162,8 +162,8 @@ defmodule SdmapCliImpactTest do
   end
 
   test "impact and path name their errors", %{config: config} do
-    assert {2, "", err} = query(["impact", "package:io.sdmap.orders.order"], config)
-    assert err =~ "cannot start from io.sdmap.orders.order, a package"
+    assert {2, "", err} = query(["impact", "namespace:io.sdmap.orders.order"], config)
+    assert err =~ "cannot start from io.sdmap.orders.order, a namespace"
     assert err =~ "[unsupported_start]"
     assert {2, "", err} = query(["path", "POST /orders"], config)
     assert err =~ "query path needs exactly two elements: FROM TO"

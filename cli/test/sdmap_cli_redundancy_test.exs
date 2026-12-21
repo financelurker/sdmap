@@ -173,7 +173,7 @@ defmodule SdmapCliRedundancyTest do
   defp listed_parts(search, generated) do
     unlisted = MapSet.new(search["unlisted"])
 
-    for {[_, "method", k | _], n} <- Enum.with_index(search["entries"]),
+    for {[_, "function", k | _], n} <- Enum.with_index(search["entries"]),
         k |> String.split("#") |> hd() |> then(&(&1 in generated)),
         not MapSet.member?(unlisted, n),
         do: k

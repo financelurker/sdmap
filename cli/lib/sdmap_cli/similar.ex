@@ -23,7 +23,7 @@ defmodule SdmapCli.Similar do
   alias SdmapSdk.{Element, Inference, Link}
 
   @same_data ~w(maps copies represents)
-  @structures ~w(class dataset data_type)
+  @structures ~w(unit dataset data_type)
 
   @typedoc """
   A partner: the other structure, the link type that proves it or the
@@ -129,7 +129,7 @@ defmodule SdmapCli.Similar do
   fields of a class, the columns of a table, the fields of a message.
   """
   @spec fields(Element.t()) :: [{String.t(), String.t() | nil}]
-  def fields(%Element{type: "class"} = e) do
+  def fields(%Element{type: "unit"} = e) do
     for f <- List.wrap(e.attributes["fields"]),
         is_binary(f["name"]),
         not Enum.any?(f["access"] || [], &(&1 in ["static", "synthetic"])),

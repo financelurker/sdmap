@@ -44,8 +44,8 @@ defmodule SdmapSdk.Grpc do
     exposing =
       for l <- links,
           l.type == "exposes",
-          %{type: "method", parent: parent} <- [by_id[l.from]],
-          %{type: "class"} = class <- [by_id[parent]],
+          %{type: "function", parent: parent} <- [by_id[l.from]],
+          %{type: "unit"} = class <- [by_id[parent]],
           %{attributes: %{"contract" => %{"technology" => "grpc", "address" => address}}} <-
             [by_id[l.to]],
           uniq: true,
@@ -194,9 +194,9 @@ defmodule SdmapSdk.Grpc do
   def intercept_call(artifact, class, by_id) do
     [@server_call, @client_call]
     |> Enum.map(
-      &SdmapSpec.Id.element_id("method", artifact.source, class <> "#interceptCall" <> &1)
+      &SdmapSpec.Id.element_id("function", artifact.source, class <> "#interceptCall" <> &1)
     )
-    |> Enum.find(&match?(%Element{type: "method"}, by_id[&1]))
+    |> Enum.find(&match?(%Element{type: "function"}, by_id[&1]))
   end
 
   @doc """

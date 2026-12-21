@@ -85,14 +85,14 @@ flowchart TB
   end
   n2["«application»<br/>SampleApplication"]
   n3["«configuration_properties»<br/>SampleProperties"]
-  n6 -.->|"use"| n5
-  n6 -->|"nested in"| n5
   n10 -.->|"use"| n5
   n10 -.->|"call, inject, use"| n9
   n5 -.->|"use"| n6
-  n9 -.->|"use"| n6
-  n9 -.->|"use"| n5
   n8 -.->|"call, inject, use"| n10
+  n6 -.->|"use"| n5
+  n6 -->|"nested in"| n5
+  n9 -.->|"use"| n5
+  n9 -.->|"use"| n6
   n7 -.->|"call, inject, use"| n10
 ```
 
@@ -161,14 +161,14 @@ classDiagram
     ~archive() int
     +welcome(long) String
   }
-  n1 ..> n0 : use
-  n1 --> n0 : nested in
   n5 ..> n0 : use
   n5 ..> n4 : call, inject, use
   n0 ..> n1 : use
-  n4 ..> n1 : use
-  n4 ..> n0 : use
   n3 ..> n5 : call, inject, use
+  n1 ..> n0 : use
+  n1 --> n0 : nested in
+  n4 ..> n0 : use
+  n4 ..> n1 : use
   n2 ..> n5 : call, inject, use
 ```
 

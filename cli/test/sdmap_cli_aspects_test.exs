@@ -11,7 +11,7 @@ defmodule SdmapCliAspectsTest do
   # who intercepts what and where interceptors sit in a chain.
   @fixture Path.expand("../../plugins/jar/test/fixtures/aop-app/aop-app.jar", __DIR__)
   @golden Path.expand("golden/aop-app.queries.txt", __DIR__)
-  @service "class:io.sdmap.aop.service.OrderService"
+  @service "unit:io.sdmap.aop.service.OrderService"
 
   setup_all do
     dir = Path.join(System.tmp_dir!(), "sdmap-aspects-#{System.unique_integer([:positive])}")

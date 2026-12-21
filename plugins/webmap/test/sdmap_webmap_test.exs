@@ -12,10 +12,10 @@ defmodule SdmapWebmapTest do
     lib =
       Element.new("library", "s", "pkg:maven/g/a@1", parent: artifact.id, layers: ["libraries"])
 
-    pkg = Element.new("package", "s", "com.x", parent: artifact.id, layers: ["java"])
+    pkg = Element.new("namespace", "s", "com.x", parent: artifact.id, layers: ["java"])
 
     cls =
-      Element.new("class", "s", "com.x.A",
+      Element.new("unit", "s", "com.x.A",
         name: "A",
         parent: pkg.id,
         layers: ["java"],
@@ -23,7 +23,7 @@ defmodule SdmapWebmapTest do
       )
 
     m =
-      Element.new("method", "s", "com.x.A#run()V",
+      Element.new("function", "s", "com.x.A#run()V",
         name: "run()",
         parent: cls.id,
         layers: ["java"]

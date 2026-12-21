@@ -199,6 +199,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Queries name code elements by the new types of the specification:
+  `unit:KEY`, `function:KEY` and `namespace:KEY` instead of `class:`,
+  `method:` and `package:`, also in `--type`.
+
 - The outputs and the query index are made at the same time from the map,
   which they share as a persistent term instead of each copying it; the
   outputs are written one after another in the configured order, so the

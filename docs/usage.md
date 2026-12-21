@@ -198,7 +198,7 @@ sdmap query links "GET /owners/{id}" --direction in --depth 2
 sdmap query similar Owner
 sdmap query impact "POST /orders"
 sdmap query path "POST /orders" "kafka orders.placed"
-sdmap query aspects class:org.example.OrderService
+sdmap query aspects unit:org.example.OrderService
 ```
 
 `entries` lists what the map exposes: HTTP endpoints, channels, jobs. The
@@ -225,7 +225,7 @@ copy into other queries:
 ```text
 ## element
 
-- «method» OrderService.place
+- «function» OrderService.place
 - source: app
 
 ## triggered by

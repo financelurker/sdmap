@@ -42,7 +42,7 @@ defmodule SdmapCore.Test.Analyzer do
   @impl true
   def requires, do: []
   @impl true
-  def provides, do: ["artifact", "class", "references"]
+  def provides, do: ["artifact", "unit", "references"]
   @impl true
   def reads, do: []
   @impl true
@@ -63,7 +63,7 @@ defmodule SdmapCore.Test.Analyzer do
           for item <- s.items do
             {:ok, content} = input.read.(s.id, item.key)
 
-            {Element.new("class", s.id, item.key,
+            {Element.new("unit", s.id, item.key,
                parent: artifact.id,
                layers: ["java"],
                attributes: %{"content" => content}
@@ -101,9 +101,9 @@ defmodule SdmapCore.Test.Dependent do
   @impl true
   def requires, do: ["fake"]
   @impl true
-  def provides, do: ["method"]
+  def provides, do: ["function"]
   @impl true
-  def reads, do: ["class"]
+  def reads, do: ["unit"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -111,8 +111,8 @@ defmodule SdmapCore.Test.Dependent do
   @impl true
   def analyze(input) do
     elements =
-      for e <- input.elements, e.type == "class" do
-        Element.new("method", e.source, e.key <> "#run()V", parent: e.id, layers: ["java"])
+      for e <- input.elements, e.type == "unit" do
+        Element.new("function", e.source, e.key <> "#run()V", parent: e.id, layers: ["java"])
       end
 
     {:ok, %Contribution{elements: elements}}
@@ -151,9 +151,9 @@ defmodule SdmapCore.Test.Enricher do
   @impl true
   def requires, do: ["fake"]
   @impl true
-  def provides, do: ["class.content", "class.extra", "class.java", "class.role"]
+  def provides, do: ["unit.content", "unit.extra", "unit.java", "unit.role"]
   @impl true
-  def reads, do: ["class"]
+  def reads, do: ["unit"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -161,7 +161,7 @@ defmodule SdmapCore.Test.Enricher do
   # for an invalid enrichment.
   @impl true
   def analyze(input) do
-    classes = for e <- input.elements, e.type == "class", do: e
+    classes = for e <- input.elements, e.type == "unit", do: e
     {:ok, %Contribution{enrichments: enrichments(input.options["case"], classes)}}
   end
 
@@ -313,9 +313,9 @@ defmodule SdmapCore.Test.Auto do
   @impl true
   def requires, do: ["fake"]
   @impl true
-  def provides, do: ["class.auto"]
+  def provides, do: ["unit.auto"]
   @impl true
-  def reads, do: ["class"]
+  def reads, do: ["unit"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -328,7 +328,7 @@ defmodule SdmapCore.Test.Auto do
   def analyze(input) do
     enrichments =
       for e <- input.elements,
-          e.type == "class",
+          e.type == "unit",
           do: Enrichment.new(e.id, attributes: %{"auto" => true})
 
     {:ok, %Contribution{enrichments: enrichments}}
@@ -347,11 +347,11 @@ defmodule SdmapCore.Test.Afterward do
   @impl true
   def requires, do: ["fake"]
   @impl true
-  def provides, do: ["class.saw_auto"]
+  def provides, do: ["unit.saw_auto"]
   @impl true
   # Before `auto` by type, but reads what it adds, so runs after it if it
   # runs.
-  def reads, do: ["class", "class.auto"]
+  def reads, do: ["unit", "unit.auto"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -363,7 +363,7 @@ defmodule SdmapCore.Test.Afterward do
   def analyze(input) do
     enrichments =
       for e <- input.elements,
-          e.type == "class",
+          e.type == "unit",
           do: Enrichment.new(e.id, attributes: %{"saw_auto" => e.attributes["auto"] == true})
 
     {:ok, %Contribution{enrichments: enrichments}}
@@ -389,7 +389,7 @@ defmodule SdmapCore.Test.Pairs do
   @impl true
   def infer(input) do
     value = Map.get(input.options, "value", 50)
-    classes = for e <- input.elements, e.type == "class", do: e.id
+    classes = for e <- input.elements, e.type == "unit", do: e.id
 
     pairs =
       for a <- classes, b <- classes, a < b do
@@ -549,9 +549,9 @@ defmodule SdmapCore.Test.Hosting do
   @impl true
   def requires, do: ["fake"]
   @impl true
-  def provides, do: ["class.analyzers", "class.dialects"]
+  def provides, do: ["unit.analyzers", "unit.dialects"]
   @impl true
-  def reads, do: ["class"]
+  def reads, do: ["unit"]
   @impl true
   def validate_options(_), do: :ok
 
@@ -561,7 +561,7 @@ defmodule SdmapCore.Test.Hosting do
 
     enrichments =
       for e <- input.elements,
-          e.type == "class",
+          e.type == "unit",
           do:
             Enrichment.new(e.id,
               attributes: %{"dialects" => got, "analyzers" => input.analyzers}

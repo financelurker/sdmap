@@ -12,10 +12,10 @@ defmodule SdmapSdk.GrpcTest do
   # gRPC operation for each of the first two, and their exposes links.
   defp example do
     artifact = Element.new("artifact", "s", "app")
-    class = Element.new("class", "s", "p.Greeter", name: "Greeter", parent: artifact.id)
-    say = Element.new("method", "s", "p.Greeter#sayHello()V", parent: class.id)
-    chat = Element.new("method", "s", "p.Greeter#chat()V", parent: class.id)
-    helper = Element.new("method", "s", "p.Greeter#helper()V", parent: class.id)
+    class = Element.new("unit", "s", "p.Greeter", name: "Greeter", parent: artifact.id)
+    say = Element.new("function", "s", "p.Greeter#sayHello()V", parent: class.id)
+    chat = Element.new("function", "s", "p.Greeter#chat()V", parent: class.id)
+    helper = Element.new("function", "s", "p.Greeter#helper()V", parent: class.id)
 
     op = fn address ->
       Element.new("operation", "s", "grpc - " <> address,
@@ -94,7 +94,7 @@ defmodule SdmapSdk.GrpcTest do
 
     call =
       Element.new(
-        "method",
+        "function",
         "s",
         "p.Auth#interceptCall(Lio/grpc/ServerCall;Lio/grpc/Metadata;" <>
           "Lio/grpc/ServerCallHandler;)Lio/grpc/ServerCall$Listener;"

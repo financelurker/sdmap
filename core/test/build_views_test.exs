@@ -8,7 +8,7 @@ defmodule SdmapCore.BuildViewsTest do
   alias SdmapSdk.{Element, Link}
 
   describe "views" do
-    defp layered(key, layers), do: %{Element.new("class", "s", key) | layers: layers}
+    defp layered(key, layers), do: %{Element.new("unit", "s", key) | layers: layers}
 
     test "default views: augmented with all abstractions, then code" do
       class = layered("class", ["java", "spring"])

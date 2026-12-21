@@ -17,8 +17,8 @@ defmodule SdmapReachTest do
     call = contract("client", id)
     served = contract("server", id)
     joined = contract("legacy", other)
-    handler = Element.new("method", "server", "PricingEndpoint#getQuote(Basket,StreamObserver)")
-    legacy = Element.new("method", "legacy", "LegacyPricing#quote(Basket,StreamObserver)")
+    handler = Element.new("function", "server", "PricingEndpoint#getQuote(Basket,StreamObserver)")
+    legacy = Element.new("function", "legacy", "LegacyPricing#quote(Basket,StreamObserver)")
 
     links = [
       Link.new("exposes", handler.id, served.id),
@@ -80,14 +80,14 @@ defmodule SdmapReachTest do
     key = "com.g.PricingStub#getQuote(Lshop/Basket;)Lshop/Quote;"
 
     stub =
-      Element.new("method", "s", key,
+      Element.new("function", "s", key,
         attributes: %{"grpc" => %{"role" => "stub", "address" => address}}
       )
 
-    plain = Element.new("method", "s", "com.x.A#run()V")
+    plain = Element.new("function", "s", "com.x.A#run()V")
 
     requesting =
-      Element.new("method", "s", "com.x.B#run()V",
+      Element.new("function", "s", "com.x.B#run()V",
         attributes: %{
           "grpc" => %{"requests" => [%{"stub" => "com.g.PricingStub", "address" => address}]}
         }

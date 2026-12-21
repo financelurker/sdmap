@@ -76,17 +76,17 @@ defmodule SdmapSpring.WarTest do
         attributes: %{"layout" => "war", "sha256" => String.duplicate("a", 64)}
       )
 
-    package = Element.new("package", "app", "org.example.legacy", parent: artifact.id)
+    package = Element.new("namespace", "app", "org.example.legacy", parent: artifact.id)
 
     class = fn name, attrs ->
-      Element.new("class", "app", "org.example.legacy." <> name,
+      Element.new("unit", "app", "org.example.legacy." <> name,
         parent: package.id,
         attributes: Map.merge(%{"super" => "java.lang.Object"}, attrs)
       )
     end
 
     method = fn owner, sig, attrs ->
-      Element.new("method", "app", owner.key <> "#" <> sig, parent: owner.id, attributes: attrs)
+      Element.new("function", "app", owner.key <> "#" <> sig, parent: owner.id, attributes: attrs)
     end
 
     controller =
@@ -244,7 +244,7 @@ defmodule SdmapSpring.WarTest do
 
     filter = fn name ->
       class =
-        Element.new("class", "app", "org.example.legacy." <> name,
+        Element.new("unit", "app", "org.example.legacy." <> name,
           attributes: %{
             "super" => "java.lang.Object",
             "interfaces" => ["javax.servlet.Filter"],
@@ -254,7 +254,7 @@ defmodule SdmapSpring.WarTest do
 
       method =
         Element.new(
-          "method",
+          "function",
           "app",
           class.key <>
             "#doFilter(Ljavax/servlet/ServletRequest;Ljavax/servlet/ServletResponse;" <>

@@ -92,13 +92,13 @@ defmodule SdmapLognetGrpc.Analyzer do
   def reads,
     do: [
       "artifact",
-      "class",
+      "unit",
       "component",
       "data_type",
       "exposes:grpc",
       "library",
-      "method",
-      "method.grpc",
+      "function",
+      "function.grpc",
       "operation:grpc",
       "represents",
       "requests:grpc"
@@ -112,7 +112,7 @@ defmodule SdmapLognetGrpc.Analyzer do
   def applies?(input) do
     Enum.any?(input.elements, fn
       %{type: "library", attributes: %{"group" => "io.github.lognet"}} -> true
-      %{type: "class"} = class -> annotated?(class, @service)
+      %{type: "unit"} = class -> annotated?(class, @service)
       _ -> false
     end)
   end
@@ -200,7 +200,7 @@ defmodule SdmapLognetGrpc.Analyzer do
   defp services(elements, links, by_id) do
     classes =
       for e <- elements,
-          e.type == "class",
+          e.type == "unit",
           not Map.has_key?(e.attributes, "origin"),
           annotated?(e, @service),
           into: MapSet.new(),
@@ -215,7 +215,7 @@ defmodule SdmapLognetGrpc.Analyzer do
           do: {l.from, address}
 
     for m <- elements,
-        m.type == "method",
+        m.type == "function",
         MapSet.member?(classes, m.parent),
         %{"role" => "implementation", "address" => address} = grpc <- [m.attributes["grpc"]],
         not MapSet.member?(linked, {m.id, address}),
@@ -346,11 +346,11 @@ defmodule SdmapLognetGrpc.Analyzer do
           not Map.has_key?(e.attributes, "origin"),
           do: e
 
-    classes = for e <- own, e.type == "class", into: %{}, do: {e.key, e}
+    classes = for e <- own, e.type == "unit", into: %{}, do: {e.key, e}
 
     services =
       for u <- uses,
-          %{type: "class"} = class <- [by_id[u.method.parent]],
+          %{type: "unit"} = class <- [by_id[u.method.parent]],
           uniq: true,
           do: {class.key, service_annotation(class)}
 
@@ -361,8 +361,8 @@ defmodule SdmapLognetGrpc.Analyzer do
 
     global =
       for e <- own,
-          e.type in ["class", "method"],
-          e.type == "class" or Map.has_key?(classes, parent_key(e)),
+          e.type in ["unit", "function"],
+          e.type == "unit" or Map.has_key?(classes, parent_key(e)),
           annotated?(e, @global),
           do: {e, accepting}
 
@@ -398,7 +398,7 @@ defmodule SdmapLognetGrpc.Analyzer do
 
   defp parent_key(method), do: method.key |> String.split("#", parts: 2) |> hd()
 
-  defp name(%{type: "method"} = m),
+  defp name(%{type: "function"} = m),
     do: m.key |> String.split("#", parts: 2) |> List.last() |> String.split("(") |> hd()
 
   defp name(class), do: class.name
@@ -414,7 +414,7 @@ defmodule SdmapLognetGrpc.Analyzer do
   # builds it. LogNet's interceptors are server interceptors.
   defp interceptor_thing(i, by_id, existing) do
     represented =
-      if i.element.type == "class",
+      if i.element.type == "unit",
         do: SdmapSdk.Grpc.representative(i.element, by_id, existing),
         else: i.element
 

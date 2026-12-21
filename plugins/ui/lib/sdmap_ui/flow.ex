@@ -248,7 +248,7 @@ defmodule SdmapUi.Flow do
   map, by attribute name.
   """
   @spec views(Element.t() | nil) :: [map()]
-  def views(%Element{type: "method", attributes: attributes}) do
+  def views(%Element{type: "function", attributes: attributes}) do
     for {_name, %{"views" => views}} <- Enum.sort(attributes),
         is_list(views),
         %{"kind" => kind, "target" => target} = view <- views,

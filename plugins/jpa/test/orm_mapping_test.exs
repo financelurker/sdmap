@@ -25,7 +25,7 @@ defmodule SdmapJpa.OrmMappingTest do
   defp class(key, annotations, fields) do
     %SdmapSdk.Element{
       id: "class " <> key,
-      type: "class",
+      type: "unit",
       key: key,
       name: key,
       source: "app",
@@ -39,7 +39,7 @@ defmodule SdmapJpa.OrmMappingTest do
   defp method(class, name, annotations) do
     %SdmapSdk.Element{
       id: "method " <> name,
-      type: "method",
+      type: "function",
       key: class.key <> "#" <> name <> "()",
       name: name <> "()",
       source: "app",

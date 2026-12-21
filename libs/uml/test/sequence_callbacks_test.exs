@@ -17,14 +17,14 @@ defmodule SdmapUml.SequenceCallbacksTest do
   # before one is removed, and Envers after it is persisted.
   defp shop do
     artifact = element("artifact", "app.jar", name: "app")
-    pkg = element("package", "p", parent: artifact.id)
-    class = fn name -> element("class", "p." <> name, name: name, parent: pkg.id) end
+    pkg = element("namespace", "p", parent: artifact.id)
+    class = fn name -> element("unit", "p." <> name, name: name, parent: pkg.id) end
 
     [controller, repo, order, listener, log] =
       Enum.map(~w(Controller Repo Order Listener Log), class)
 
     m = fn class, name ->
-      element("method", "#{class.key}##{name}()", name: "#{name}()", parent: class.id)
+      element("function", "#{class.key}##{name}()", name: "#{name}()", parent: class.id)
     end
 
     handle = m.(controller, "handle")

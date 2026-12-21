@@ -129,7 +129,7 @@ defmodule SdmapJpa.Analyzer do
   def provides,
     do: [
       "artifact.jpa",
-      "class.jpa",
+      "unit.jpa",
       "component",
       "dataset:sql",
       "intercepts",
@@ -139,7 +139,7 @@ defmodule SdmapJpa.Analyzer do
 
   @doc "Reads the tables (`dataset`) found so far: entities map those of a schema."
   @impl true
-  def reads, do: ["artifact", "class", "dataset:sql", "library", "method"]
+  def reads, do: ["artifact", "unit", "dataset:sql", "library", "function"]
 
   @doc "Applies if a class is annotated with `@Entity` (Jakarta or `javax`)."
   @impl true
@@ -152,7 +152,7 @@ defmodule SdmapJpa.Analyzer do
 
   defp jpa_library?(_), do: false
 
-  defp entity?(%{type: "class", attributes: %{"annotations" => annotations}}),
+  defp entity?(%{type: "unit", attributes: %{"annotations" => annotations}}),
     do: annotation(annotations, "Entity") != nil
 
   defp entity?(_), do: false
@@ -227,7 +227,7 @@ defmodule SdmapJpa.Analyzer do
     classes =
       for e <- input.elements,
           e.source == artifact.source,
-          e.type == "class",
+          e.type == "unit",
           not Map.has_key?(e.attributes, "origin"),
           into: %{},
           do: {e.key, e}
@@ -270,7 +270,7 @@ defmodule SdmapJpa.Analyzer do
 
     input.elements
     |> Enum.filter(
-      &(&1.type == "method" and &1.source == artifact.source and MapSet.member?(ids, &1.parent))
+      &(&1.type == "function" and &1.source == artifact.source and MapSet.member?(ids, &1.parent))
     )
     |> Enum.group_by(& &1.parent)
   end

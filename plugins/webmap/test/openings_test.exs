@@ -30,7 +30,7 @@ defmodule SdmapWebmap.OpeningsTest do
 
   defp input(classes) do
     artifact = Element.new("artifact", "s", "artifact", name: "app 1.0")
-    pkg = Element.new("package", "s", "com.x", parent: artifact.id, layers: ["java"])
+    pkg = Element.new("namespace", "s", "com.x", parent: artifact.id, layers: ["java"])
 
     table =
       Element.new("dataset", "s", "sql - t",
@@ -85,7 +85,7 @@ defmodule SdmapWebmap.OpeningsTest do
 
   defp shape(c, bean?, methods, pkg, artifact) do
     class =
-      Element.new("class", "s", "com.x.C#{c}",
+      Element.new("unit", "s", "com.x.C#{c}",
         name: "C#{c}",
         parent: pkg.id,
         layers: ["java"],
@@ -121,7 +121,7 @@ defmodule SdmapWebmap.OpeningsTest do
             flow(Enum.map(called, &%{"kind" => "call", "method" => &1, "line" => 1}))
           )
 
-    {Element.new("method", "s", class.key <> "#m#{m}()V",
+    {Element.new("function", "s", class.key <> "#m#{m}()V",
        name: "m#{m}()",
        parent: class.id,
        layers: ["java"],

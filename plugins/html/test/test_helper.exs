@@ -50,7 +50,7 @@ defmodule SdmapHtmlAnalyzer.TestHelper do
       end
 
     method =
-      Element.new("method", "app", "org.example.OwnerController#find()V", parent: artifact.id)
+      Element.new("function", "app", "org.example.OwnerController#find()V", parent: artifact.id)
 
     operations =
       for address <- ["GET /owners/find", "POST /owners/{}/edit"] do
@@ -66,7 +66,7 @@ defmodule SdmapHtmlAnalyzer.TestHelper do
 
   @doc "The `exposes` links of the operations in `elements`."
   def links(elements) do
-    method = Enum.find(elements, &(&1.type == "method"))
+    method = Enum.find(elements, &(&1.type == "function"))
     for e <- elements, e.type == "operation", do: Link.new("exposes", method.id, e.id)
   end
 

@@ -33,7 +33,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
   defp method(source, key, name, flow, parent \\ nil),
     do:
-      Element.new("method", source, key,
+      Element.new("function", source, key,
         name: name,
         parent: parent,
         attributes: %{"control_flow" => flow}
@@ -45,7 +45,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
   # under a condition it cannot name. The inventory reads its table to
   # answer.
   defp shop do
-    controller = Element.new("class", "shop", "shop.OrderController", name: "OrderController")
+    controller = Element.new("unit", "shop", "shop.OrderController", name: "OrderController")
     bean = Element.new("component", "shop", "shop.OrderController", name: "OrderController")
 
     place_flow = %{

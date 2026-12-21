@@ -15,7 +15,7 @@ defmodule SdmapUml.PrepareTest do
     a = element("data_type", "grpc a.Hello", name: "Hello", attributes: java.("p.Hello"))
     b = element("data_type", "grpc b.Hello", name: "Greeting", attributes: java.("p.Hello"))
     plain = element("data_type", "grpc c.Bare", name: "Bare")
-    class = element("class", "p.Hello", name: "Hello")
+    class = element("unit", "p.Hello", name: "Hello")
 
     builders = Prepare.builders([b, plain, class, a])
     {winner, _} = Enum.min_by([{a.name, a.id}, {b.name, b.id}], &elem(&1, 1))

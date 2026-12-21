@@ -48,7 +48,7 @@ defmodule SdmapSimilarity.Structures do
   @spec all([Element.t()], [Link.t()]) :: [t()]
   def all(elements, links) do
     children = Enum.group_by(elements, & &1.parent)
-    classes = for e <- elements, e.type == "class", into: MapSet.new(), do: e.key
+    classes = for e <- elements, e.type == "unit", into: MapSet.new(), do: e.key
     messages = for e <- elements, e.type == "data_type", into: MapSet.new(), do: grpc_name(e)
     by_id = Map.new(elements, &{&1.id, &1})
 
@@ -70,7 +70,7 @@ defmodule SdmapSimilarity.Structures do
     |> Enum.sort_by(& &1.id)
   end
 
-  defp structure(%Element{type: "class"} = e, ctx) do
+  defp structure(%Element{type: "unit"} = e, ctx) do
     if data_class?(e, ctx) do
       fields =
         for f <- List.wrap(e.attributes["fields"]),
@@ -145,7 +145,7 @@ defmodule SdmapSimilarity.Structures do
   defp mostly_accessors?(e, ctx) do
     methods =
       for m <- Map.get(ctx.children, e.id, []),
-          m.type == "method",
+          m.type == "function",
           method_name(m.key) not in @plain_methods,
           "synthetic" not in (m.attributes["access"] || []),
           do: m

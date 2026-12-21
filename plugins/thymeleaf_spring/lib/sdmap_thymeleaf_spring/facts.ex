@@ -49,7 +49,7 @@ defmodule SdmapThymeleafSpring.Facts do
 
     views =
       for e <- context.elements,
-          e.type == "method",
+          e.type == "function",
           v <- get_in(e.attributes, ["spring", "views"]) || [],
           v["kind"] == "view",
           is_binary(v["target"]),
@@ -59,7 +59,7 @@ defmodule SdmapThymeleafSpring.Facts do
 
     %__MODULE__{
       by_id: by_id,
-      classes: for(e <- context.elements, e.type == "class", into: %{}, do: {e.key, e}),
+      classes: for(e <- context.elements, e.type == "unit", into: %{}, do: {e.key, e}),
       views: Map.new(views, fn {k, ids} -> {k, ids |> Enum.uniq() |> Enum.sort()} end),
       renders: group(context.links, "renders", by_id),
       exposes: group(context.links, "exposes", by_id),

@@ -215,7 +215,7 @@ defmodule SdmapUml.Build do
         components(base, of.("component"), full, children) ++
         data_types(base, of.("data_type")) ++
         [
-          code(base, of.("package"), children),
+          code(base, of.("namespace"), children),
           database(base, datasets),
           configuration(base, of.("config_property")),
           environment(base, of.("config_source")),
@@ -263,7 +263,7 @@ defmodule SdmapUml.Build do
 
   defp known_types,
     do:
-      ~w(package dataset config_property config_source template trigger resource_file library component data_type channel)
+      ~w(namespace dataset config_property config_source template trigger resource_file library component data_type channel)
 
   defp plain(element) do
     %Node{
@@ -536,7 +536,7 @@ defmodule SdmapUml.Build do
       carries: carried(links, by_id),
       same: same_channels(elements),
       same_operations: same_operations(elements),
-      classes: for(e <- elements, e.type == "class", into: %{}, do: {e.key, e}),
+      classes: for(e <- elements, e.type == "unit", into: %{}, do: {e.key, e}),
       links: links
     }
   end
@@ -883,15 +883,15 @@ defmodule SdmapUml.Build do
   defp use_shape("config_source", _tech), do: "config"
   defp use_shape(_type, _tech), do: "other"
 
-  defp methods_of(%{type: "class"} = c, full) do
+  defp methods_of(%{type: "unit"} = c, full) do
     for m <- Map.get(full.children, c.id, []),
-        m.type == "method",
+        m.type == "function",
         "synthetic" not in Map.get(m.attributes, "access", []),
         not String.contains?(m.key, "#<clinit>("),
         do: m
   end
 
-  defp methods_of(%{type: "method"} = m, _full), do: [m]
+  defp methods_of(%{type: "function"} = m, _full), do: [m]
 
   # A component that represents a component (a gRPC service its bean) has
   # the methods of what that one represents.
@@ -909,7 +909,7 @@ defmodule SdmapUml.Build do
   defp package_of(e, full) do
     case e.parent && full.by_id[e.parent] do
       nil -> %{key: "(default package)"}
-      %{type: "package"} = p -> p
+      %{type: "namespace"} = p -> p
       parent -> package_of(parent, full)
     end
   end
@@ -919,7 +919,7 @@ defmodule SdmapUml.Build do
   defp code(base, packages, children) do
     entries =
       for p <- packages do
-        classes = descendants_of_type(p.id, children, "class")
+        classes = descendants_of_type(p.id, children, "unit")
 
         package = %Node{
           id: p.id,
@@ -1008,7 +1008,7 @@ defmodule SdmapUml.Build do
 
     all_methods =
       for m <- Map.get(children, c.id, []),
-          m.type == "method",
+          m.type == "function",
           "synthetic" not in Map.get(m.attributes, "access", []),
           not String.contains?(m.key, "#<clinit>("),
           do: m
@@ -1798,7 +1798,7 @@ defmodule SdmapUml.Build do
 
   # {from element, to element, kind, label, heuristic?}
   defp relations(elements, by_id, links) do
-    class_ids = for e <- elements, e.type == "class", into: %{}, do: {e.key, e.id}
+    class_ids = for e <- elements, e.type == "unit", into: %{}, do: {e.key, e.id}
 
     # `overrides` and `implements` links between methods add nothing to a diagram: the
     # generalizations and realizations of their classes already show them.
@@ -1814,7 +1814,7 @@ defmodule SdmapUml.Build do
       end
 
     from_classes =
-      for e <- elements, e.type == "class", rel <- class_relations(e, class_ids, by_id), do: rel
+      for e <- elements, e.type == "unit", rel <- class_relations(e, class_ids, by_id), do: rel
 
     from_links ++ from_classes
   end
@@ -1830,7 +1830,7 @@ defmodule SdmapUml.Build do
   # `event_name/1`), as its node in the artifact's code: the event's data
   # structure. Of events of the same name, the one of the first class.
   defp event_types(elements, roots) do
-    class_ids = for e <- elements, e.type == "class", into: %{}, do: {e.key, e.id}
+    class_ids = for e <- elements, e.type == "unit", into: %{}, do: {e.key, e.id}
 
     nodes =
       roots |> all_nodes() |> Enum.filter(&(&1.kind == :class)) |> Map.new(&{&1.element, &1})
@@ -1891,7 +1891,7 @@ defmodule SdmapUml.Build do
 
     nesting =
       case by_id[class.parent] do
-        %{type: "class", id: outer} -> [{class.id, outer, :nesting, nil, false}]
+        %{type: "unit", id: outer} -> [{class.id, outer, :nesting, nil, false}]
         _ -> []
       end
 

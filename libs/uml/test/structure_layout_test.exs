@@ -12,7 +12,7 @@ defmodule SdmapUml.Structure.LayoutTest do
   defp class(key, kind, fields, extra \\ %{}) do
     %Element{
       id: "c " <> key,
-      type: "class",
+      type: "unit",
       key: key,
       name: key,
       source: "s",
@@ -55,7 +55,7 @@ defmodule SdmapUml.Structure.LayoutTest do
   defp register do
     %Element{
       id: "m",
-      type: "method",
+      type: "function",
       key: "a.C#register(La/OwnerForm;La/Side;)V",
       name: "register(OwnerForm, Side)",
       source: "s",

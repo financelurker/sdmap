@@ -600,7 +600,7 @@ defmodule SdmapUml.Ui do
   end
 
   # A method with the name of its class, such as `OwnerController.show(long)`.
-  defp code_name(%Element{type: "method", parent: parent} = method, ctx) do
+  defp code_name(%Element{type: "function", parent: parent} = method, ctx) do
     case ctx.by_id[parent] do
       nil -> method.name
       class -> class.name |> String.split(".") |> List.last() |> Kernel.<>("." <> method.name)

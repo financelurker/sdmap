@@ -34,9 +34,9 @@ defmodule SdmapCoreTest do
     assert length(report.map["elements"]) == 2 + 3 + 3
 
     one = File.read!(Path.join(dir, "out/one/elements.txt"))
-    assert one =~ "class x.Y\n"
-    assert one =~ "class p.Q\n"
-    assert one =~ "method p.Q#run()V\n"
+    assert one =~ "unit x.Y\n"
+    assert one =~ "unit p.Q\n"
+    assert one =~ "function p.Q#run()V\n"
     assert File.read!(Path.join(dir, "out/two/elements.txt")) == one
     assert File.read!(Path.join(dir, "out/one/sub/links.txt")) =~ "references"
     assert File.exists?(Path.join(dir, "out/one/.sdmap-output"))
@@ -272,7 +272,7 @@ defmodule SdmapCoreTest do
 
     {:ok, _} = SdmapCore.acquire(config, plugins(), now: now())
     assert {:ok, report} = SdmapCore.build(config, plugins())
-    classes = for e <- report.map["elements"], e["type"] == "class", do: e
+    classes = for e <- report.map["elements"], e["type"] == "unit", do: e
     assert classes != []
 
     for c <- classes do
@@ -389,7 +389,7 @@ defmodule SdmapCoreTest do
              &(&1.message =~ "requires the analyzers fake, which did not run")
            )
 
-    refute File.read!(Path.join(dir, "out/two/elements.txt")) =~ "class"
+    refute File.read!(Path.join(dir, "out/two/elements.txt")) =~ "unit"
   end
 
   test "an analyzer that is not listed runs when it applies, after what it requires", %{
@@ -404,7 +404,7 @@ defmodule SdmapCoreTest do
     assert status["auto"] == "ran"
     assert status["enricher"] == "not_applicable"
 
-    classes = for e <- report.map["elements"], e["type"] == "class", do: e
+    classes = for e <- report.map["elements"], e["type"] == "unit", do: e
     assert classes != [] and Enum.all?(classes, &(&1["attributes"]["auto"] == true))
   end
 
@@ -414,7 +414,7 @@ defmodule SdmapCoreTest do
     assert {:ok, report} = SdmapCore.build(config, plugins())
 
     # `afterward` comes before `auto` by type, but waits for it.
-    classes = for e <- report.map["elements"], e["type"] == "class", do: e
+    classes = for e <- report.map["elements"], e["type"] == "unit", do: e
     assert classes != [] and Enum.all?(classes, &(&1["attributes"]["saw_auto"] == true))
 
     # Without `auto`, it runs all the same.
@@ -426,7 +426,7 @@ defmodule SdmapCoreTest do
     assert {:ok, report} = SdmapCore.build(config, plugins())
     status = Map.new(report.map["analyzers"], &{&1["type"], &1["status"]})
     assert status["afterward"] == "ran"
-    classes = for e <- report.map["elements"], e["type"] == "class", do: e
+    classes = for e <- report.map["elements"], e["type"] == "unit", do: e
     assert classes != [] and Enum.all?(classes, &(&1["attributes"]["saw_auto"] == false))
   end
 
@@ -554,7 +554,7 @@ defmodule SdmapCoreTest do
     {:ok, _} = SdmapCore.acquire(config, plugins(), now: now())
     assert {:ok, report} = SdmapCore.build(config, plugins())
 
-    [class | _] = for e <- report.map["elements"], e["type"] == "class", do: e
+    [class | _] = for e <- report.map["elements"], e["type"] == "unit", do: e
 
     assert class["attributes"]["dialects"] == [
              %{"type" => "alpha", "options" => %{}},
@@ -569,7 +569,7 @@ defmodule SdmapCoreTest do
       })
 
     assert {:ok, report} = SdmapCore.build(config, plugins())
-    [class | _] = for e <- report.map["elements"], e["type"] == "class", do: e
+    [class | _] = for e <- report.map["elements"], e["type"] == "unit", do: e
     assert class["attributes"]["dialects"] == [%{"type" => "zeta", "options" => %{}}]
   end
 
@@ -577,7 +577,7 @@ defmodule SdmapCoreTest do
     config = write_config(dir, %{"analyzers" => [%{"type" => "fake"}, %{"type" => "hosting"}]})
     {:ok, _} = SdmapCore.acquire(config, plugins(), now: now())
     assert {:ok, report} = SdmapCore.build(config, plugins())
-    [class | _] = for e <- report.map["elements"], e["type"] == "class", do: e
+    [class | _] = for e <- report.map["elements"], e["type"] == "unit", do: e
     all = class["attributes"]["analyzers"]
     assert all == Enum.sort(all)
     assert "crashing" in all and "hosting" in all and "fake" in all
@@ -593,7 +593,7 @@ defmodule SdmapCoreTest do
       })
 
     assert {:ok, report} = SdmapCore.build(config, plugins())
-    [class | _] = for e <- report.map["elements"], e["type"] == "class", do: e
+    [class | _] = for e <- report.map["elements"], e["type"] == "unit", do: e
     assert class["attributes"]["analyzers"] == all -- ["crashing"]
   end
 

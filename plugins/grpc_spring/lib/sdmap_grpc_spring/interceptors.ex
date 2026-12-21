@@ -155,7 +155,7 @@ defmodule SdmapGrpcSpring.Interceptors do
       end)
 
     name =
-      if element.type == "method",
+      if element.type == "function",
         do:
           element.key |> String.split("#", parts: 2) |> List.last() |> String.split("(") |> hd(),
         else: element.name

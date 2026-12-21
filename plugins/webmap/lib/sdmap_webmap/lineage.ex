@@ -86,7 +86,7 @@ defmodule SdmapWebmap.Lineage do
     direct =
       for %Link{type: type, from: from, to: to} = l <- links,
           Map.has_key?(@produce, type),
-          match?(%Element{type: "method"}, by_id[from]),
+          match?(%Element{type: "function"}, by_id[from]),
           Map.has_key?(by_id, to),
           do: {to, @produce[type], type, from, access(l)}
 

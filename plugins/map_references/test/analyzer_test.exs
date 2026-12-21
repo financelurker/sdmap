@@ -33,16 +33,16 @@ defmodule SdmapMapReferences.AnalyzerTest do
         attributes: %{"purl" => @purl, "sha256" => @sha}
       )
 
-    package = Element.new("package", "jar", "org.example.api", parent: artifact.id)
+    package = Element.new("namespace", "jar", "org.example.api", parent: artifact.id)
 
     api =
-      Element.new("class", "jar", "org.example.api.OwnerApi",
+      Element.new("unit", "jar", "org.example.api.OwnerApi",
         parent: package.id,
         layers: ["java", "spring"],
         attributes: %{"kind" => "interface"}
       )
 
-    impl = Element.new("class", "jar", "org.example.api.Impl", parent: package.id)
+    impl = Element.new("unit", "jar", "org.example.api.Impl", parent: package.id)
     lib = Element.new("library", "jar", "pkg:maven/x/y@1", parent: artifact.id)
 
     elements = [artifact, package, api, impl, lib]
@@ -170,7 +170,7 @@ defmodule SdmapMapReferences.AnalyzerTest do
   test "a map whose elements would get the same id is only referenced" do
     map = module_map()
     [artifact | _] = for e <- map["elements"], e["type"] == "artifact", do: e
-    twin = Element.new("package", "other", "org.example.api", parent: artifact["id"])
+    twin = Element.new("namespace", "other", "org.example.api", parent: artifact["id"])
 
     map = %{
       map

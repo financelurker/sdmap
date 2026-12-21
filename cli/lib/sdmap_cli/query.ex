@@ -567,7 +567,7 @@ defmodule SdmapCli.Query do
 
       base =
         cond do
-          owner != nil and owner.id != method.id and owner.type != "method" -> owner.name
+          owner != nil and owner.id != method.id and owner.type != "function" -> owner.name
           method.parent != nil and element.(method.parent) != nil -> element.(method.parent).name
           true -> "?"
         end

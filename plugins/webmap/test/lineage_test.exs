@@ -8,7 +8,7 @@ defmodule SdmapWebmap.LineageTest do
   alias SdmapSdk.{Element, Link}
   alias SdmapWebmap.Lineage
 
-  defp method(key), do: Element.new("method", "s", key, name: key <> "()")
+  defp method(key), do: Element.new("function", "s", key, name: key <> "()")
 
   defp contract(type, key, tech),
     do:

@@ -32,7 +32,7 @@ defmodule SdmapUml.RequestsTest do
   defp call(key, line), do: %{"kind" => "call", "method" => key, "line" => line}
 
   defp method(key, nodes, attributes \\ %{}) do
-    element("method", key,
+    element("function", key,
       attributes: Map.put(attributes, "control_flow", %{"nodes" => nodes, "edges" => []})
     )
   end
@@ -44,7 +44,7 @@ defmodule SdmapUml.RequestsTest do
     a = operation("grpc", "shop", @quote)
     b = operation("grpc", "shop.prod", @quote)
     other = operation("grpc", "shop", "shop.v1.Warehouse/Reserve")
-    stub = element("method", @stub <> "#getQuote(Lshop/api/Basket;)Lshop/api/Quote;")
+    stub = element("function", @stub <> "#getQuote(Lshop/api/Basket;)Lshop/api/Quote;")
     stub = %{stub | attributes: %{"grpc" => %{"role" => "stub", "address" => @quote}}}
 
     m =
@@ -81,7 +81,7 @@ defmodule SdmapUml.RequestsTest do
 
   test "by lines: the library call outside the JDK, with its fluent chain" do
     op = operation("http", "orders", "POST /orders")
-    pkg = element("package", "app")
+    pkg = element("namespace", "app")
 
     m =
       method("app.Placer#place()V", [
@@ -124,8 +124,8 @@ defmodule SdmapUml.RequestsTest do
   test "handlers are the code offering the contract, those of other namespaces only possible" do
     client = operation("grpc", "shop", @quote)
     joined = operation("grpc", "legacy", @quote)
-    handler = element("method", "srv.PricingEndpoint#getQuote()V", name: "getQuote")
-    other = element("method", "old.Pricing#getQuote()V", name: "getQuote")
+    handler = element("function", "srv.PricingEndpoint#getQuote()V", name: "getQuote")
+    other = element("function", "old.Pricing#getQuote()V", name: "getQuote")
     m = method("app.Checkout#run()V", [])
     request = Link.new("requests", m.id, client.id)
 

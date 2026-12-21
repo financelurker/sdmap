@@ -10,11 +10,11 @@ defmodule SdmapUml.DispatchTest do
 
   defp class(key, attributes \\ %{}, parent \\ nil) do
     name = key |> String.split(~r/[.$]/) |> List.last()
-    Element.new("class", "s", key, name: name, attributes: attributes, parent: parent)
+    Element.new("unit", "s", key, name: name, attributes: attributes, parent: parent)
   end
 
   defp method(class, name, attributes \\ %{}) do
-    Element.new("method", "s", class.key <> "#" <> name <> "()V",
+    Element.new("function", "s", class.key <> "#" <> name <> "()V",
       name: name <> "()",
       parent: class.id,
       attributes: attributes

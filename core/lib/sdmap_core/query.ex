@@ -588,7 +588,7 @@ defmodule SdmapCore.Query do
         _ -> []
       end
 
-    if element.type == "class", do: [element | methods], else: methods
+    if element.type == "unit", do: [element | methods], else: methods
   end
 
   # The methods that intercept the methods among `starts` when they are
@@ -596,9 +596,9 @@ defmodule SdmapCore.Query do
   defp advice(starts, index) do
     access = Index.aspect_access(index)
 
-    for %Element{type: "method"} = m <- starts,
+    for %Element{type: "function"} = m <- starts,
         l <- SdmapSdk.Aspect.Index.resolve(access, m.id),
-        %Element{type: "method"} = code <- [Index.element(index, l.from)],
+        %Element{type: "function"} = code <- [Index.element(index, l.from)],
         uniq: true,
         do: code
   end
@@ -646,10 +646,10 @@ defmodule SdmapCore.Query do
   # The methods and contracts an element stands for, sorted by key and id.
   defp starts(index, element) do
     cond do
-      element.type == "method" or SdmapSpec.Contract.concept(element.type) != nil ->
+      element.type == "function" or SdmapSpec.Contract.concept(element.type) != nil ->
         {:ok, [element]}
 
-      element.type == "class" ->
+      element.type == "unit" ->
         {:ok, methods_of(index, element)}
 
       element.type == "component" ->
@@ -668,7 +668,7 @@ defmodule SdmapCore.Query do
       l <- Index.links(index, :out, component.id),
       l.type == "represents",
       class = Index.element(index, l.to),
-      class != nil and class.type == "class",
+      class != nil and class.type == "unit",
       m <- methods_of(index, class),
       do: m
     )
@@ -694,7 +694,7 @@ defmodule SdmapCore.Query do
     prefix = class.key <> "#"
 
     ids =
-      for {id, key, _, _} <- Index.candidates(index, String.downcase(prefix), ["method"]),
+      for {id, key, _, _} <- Index.candidates(index, String.downcase(prefix), ["function"]),
           String.starts_with?(key, prefix),
           do: id
 
@@ -732,7 +732,7 @@ defmodule SdmapCore.Query do
             l <- Index.links(index, :in, c.id),
             l.type in @effect_links,
             m = Index.element(index, l.from),
-            m != nil and m.type == "method",
+            m != nil and m.type == "function",
             do: m
       end,
       offered: fn method ->
@@ -755,7 +755,7 @@ defmodule SdmapCore.Query do
       for(
         {il, code, _} <- Aspects.around([receiver], contract, aspects),
         il.type == "intercepts",
-        code.type == "method",
+        code.type == "function",
         do: {il, code, possible}
       ) ++ [{l, m, possible}]
     end)

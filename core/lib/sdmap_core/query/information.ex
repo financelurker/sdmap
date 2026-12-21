@@ -42,7 +42,7 @@ defmodule SdmapCore.Query.Information do
     classes =
       case element.type do
         "dataset" -> element |> sources(access, "maps") |> reaching(access)
-        t when t in ["class", "data_type"] -> reaching([element], access)
+        t when t in ["unit", "data_type"] -> reaching([element], access)
         _ -> []
       end
 

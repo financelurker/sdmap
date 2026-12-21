@@ -98,10 +98,10 @@ defmodule SdmapJavaIo.Analyzer do
     do: [
       "artifact",
       "calls",
-      "class",
+      "unit",
       "dataset:file",
       "handles:file",
-      "method",
+      "function",
       "resource_file",
       "trigger:file"
     ]
@@ -145,7 +145,7 @@ defmodule SdmapJavaIo.Analyzer do
   @call_kinds ["call", "create"]
   @prefixes for {class, name} <- Apis.targets(), do: "#{class}##{name}("
 
-  defp calls_files?(%Element{type: "method"} = method), do: call_nodes(method) != []
+  defp calls_files?(%Element{type: "function"} = method), do: call_nodes(method) != []
   defp calls_files?(_), do: false
 
   defp call_nodes(method) do
@@ -202,7 +202,7 @@ defmodule SdmapJavaIo.Analyzer do
   defp own_classes(elements, artifact) do
     classes =
       for e <- elements,
-          e.type == "class",
+          e.type == "unit",
           e.source == artifact.source,
           not Map.has_key?(e.attributes, "origin"),
           into: %{},
@@ -210,7 +210,7 @@ defmodule SdmapJavaIo.Analyzer do
 
     methods =
       elements
-      |> Enum.filter(&(&1.type == "method" and Map.has_key?(classes, &1.parent)))
+      |> Enum.filter(&(&1.type == "function" and Map.has_key?(classes, &1.parent)))
       |> Enum.group_by(& &1.parent)
 
     Map.new(classes, fn {id, c} ->
@@ -411,7 +411,7 @@ defmodule SdmapJavaIo.Analyzer do
 
     for caller_id <- archive.callers |> Map.get(method.id, []) |> Enum.uniq() |> Enum.sort(),
         caller = archive.by_id[caller_id],
-        caller != nil and caller.type == "method",
+        caller != nil and caller.type == "function",
         class = archive.by_id[caller.parent],
         class != nil,
         {:ok, bytes} <- [class_bytes(archive, class.key)],

@@ -68,14 +68,14 @@ defmodule SdmapGrpcSpring.Uses do
   def find(elements, links, by_id) do
     classes =
       elements
-      |> Enum.filter(&(&1.type == "class" and not Map.has_key?(&1.attributes, "origin")))
+      |> Enum.filter(&(&1.type == "unit" and not Map.has_key?(&1.attributes, "origin")))
       |> Enum.sort_by(& &1.key)
 
     class_ids = MapSet.new(classes, & &1.id)
 
     methods_of =
       elements
-      |> Enum.filter(&(&1.type == "method" and MapSet.member?(class_ids, &1.parent)))
+      |> Enum.filter(&(&1.type == "function" and MapSet.member?(class_ids, &1.parent)))
       |> Enum.sort_by(& &1.key)
       |> Enum.group_by(& &1.parent)
 

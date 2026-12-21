@@ -156,20 +156,20 @@ defmodule SdmapGrpcJava.Analyzer do
   def provides,
     do: [
       "carries:grpc",
-      "class.grpc",
+      "unit.grpc",
       "component",
       "data_type",
       "exposes:grpc",
       "intercepts",
       "library.grpc",
-      "method.grpc",
+      "function.grpc",
       "operation:grpc",
       "represents",
       "requests:grpc"
     ]
 
   @impl true
-  def reads, do: ["artifact", "class", "library", "method"]
+  def reads, do: ["artifact", "unit", "library", "function"]
 
   @doc """
   Applies if the `jar` analyzer found grpc-java: a bundled library of the
@@ -181,7 +181,7 @@ defmodule SdmapGrpcJava.Analyzer do
   def applies?(input) do
     Enum.any?(input.elements, fn
       %{type: "library", attributes: %{"group" => "io.grpc"}} -> true
-      %{type: "class", attributes: attributes} -> grpc_class?(attributes)
+      %{type: "unit", attributes: attributes} -> grpc_class?(attributes)
       _ -> false
     end)
   end
@@ -282,7 +282,7 @@ defmodule SdmapGrpcJava.Analyzer do
 
     own_classes =
       elements
-      |> Enum.filter(&(&1.type == "class" and not Map.has_key?(&1.attributes, "origin")))
+      |> Enum.filter(&(&1.type == "unit" and not Map.has_key?(&1.attributes, "origin")))
       |> Enum.sort_by(& &1.key)
 
     parsed = parse_own(own_classes, archive)
@@ -551,7 +551,7 @@ defmodule SdmapGrpcJava.Analyzer do
 
   defp generated_for(class, by_key) do
     for {key, e} <- by_key,
-        e.type == "class",
+        e.type == "unit",
         key == class or key == class <> "OrBuilder" or key == class <> "$Builder" or
           Regex.match?(~r/\A#{Regex.escape(class)}\$[0-9]+\z/, key),
         do: e

@@ -219,12 +219,12 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # serves the other endpoints, so that all are in the API.
   defp hostile_map do
     elements = hostile_elements()
-    classes = for e <- elements, e.type == "class", do: e
+    classes = for e <- elements, e.type == "unit", do: e
     endpoint = Enum.find(elements, &(&1.type == "operation" and &1.key == "http - GET /0"))
 
     methods =
       for {c, i} <- Enum.with_index(classes) do
-        Element.new("method", "app", "p.C#{i}#m()", name: Enum.at(@nasty, i), parent: c.id)
+        Element.new("function", "app", "p.C#{i}#m()", name: Enum.at(@nasty, i), parent: c.id)
       end
 
     calls =
@@ -243,11 +243,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
   defp hostile_elements do
     artifact = Element.new("artifact", "app", "artifact", name: Enum.at(@nasty, 0))
-    package = Element.new("package", "app", "p", name: Enum.at(@nasty, 1), parent: artifact.id)
+    package = Element.new("namespace", "app", "p", name: Enum.at(@nasty, 1), parent: artifact.id)
 
     classes =
       for {text, i} <- Enum.with_index(@nasty) do
-        Element.new("class", "app", "p.C#{i}",
+        Element.new("unit", "app", "p.C#{i}",
           name: text,
           parent: package.id,
           layers: [text],
@@ -279,7 +279,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # an endpoint by calling importOwners().
   defp behaviours_map do
     artifact = Element.new("artifact", "app", "artifact", name: "clinic 1.0")
-    package = Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+    package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
     clinic = fixture_class(package, "ClinicService", [])
     owners = fixture_class(package, "OwnerRepository", [])
     pets = fixture_class(package, "PetRepository", [])
@@ -454,7 +454,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # Receipt goes out.
   defp messages_map do
     artifact = Element.new("artifact", "app", "artifact", name: "billing 1.0")
-    package = Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+    package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
     billing = fixture_class(package, "BillingService", [])
     client = fixture_class(package, "BillingClient", [])
     server = fixture_class(package, "BillingServer", [])
@@ -592,7 +592,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # configuration make the interface Configuration.
   defp contracts_map do
     artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
-    package = Element.new("package", "app", "com.shop", parent: artifact.id, layers: ["java"])
+    package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
 
     classes =
       for n <- ~w(OrderController OrderService EventHub OrderRepository),
@@ -692,7 +692,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   defp shop_class(package, name) do
-    Element.new("class", "app", "com.shop." <> name,
+    Element.new("unit", "app", "com.shop." <> name,
       name: name,
       parent: package.id,
       layers: ["java"],
@@ -729,7 +729,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     artifact = Element.new("artifact", "app", "artifact", name: "clinic 1.0")
 
     package =
-      Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+      Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
 
     service = fixture_class(package, "OwnerRegistrationAndAppointmentSchedulingService", [])
     repository = fixture_class(package, "OwnerWithPetsAndVisitsJpaRepository", [])
@@ -761,7 +761,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # similar to CustomerDto and, less, to CustomerAudit.
   defp similar_map do
     artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
-    package = Element.new("package", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+    package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
     customer = fixture_class(package, "Customer", ~w(id name email))
     dto = fixture_class(package, "CustomerDto", ~w(customerId fullName email))
     audit = fixture_class(package, "CustomerAudit", ~w(id note))
@@ -1031,7 +1031,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   defp fixture_class(package, name, fields) do
-    Element.new("class", "app", "com.clinic." <> name,
+    Element.new("unit", "app", "com.clinic." <> name,
       name: name,
       parent: package.id,
       layers: ["java"],
@@ -1048,7 +1048,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   defp fixture_method(class, name, access, extra \\ %{}) do
-    Element.new("method", "app", class.key <> "#" <> name,
+    Element.new("function", "app", class.key <> "#" <> name,
       name: name,
       parent: class.id,
       layers: ["java"],
@@ -1113,7 +1113,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
   defp large_package(p, classes_per_package, artifact) do
     package =
-      Element.new("package", "app", "com.example.p#{p}", parent: artifact.id, layers: ["java"])
+      Element.new("namespace", "app", "com.example.p#{p}", parent: artifact.id, layers: ["java"])
 
     parts = for c <- 1..classes_per_package, do: large_class(p, c, package)
 
@@ -1128,7 +1128,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
           do: %{"name" => "field#{f}", "type" => "java.lang.String", "access" => ["private"]}
 
     class =
-      Element.new("class", "app", key,
+      Element.new("unit", "app", key,
         name: "Class#{c}",
         parent: package.id,
         layers: ["java"],
@@ -1137,7 +1137,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     methods =
       for m <- 1..5 do
-        Element.new("method", "app", "#{key}#method#{m}()V",
+        Element.new("function", "app", "#{key}#method#{m}()V",
           name: "method#{m}()",
           parent: class.id,
           layers: ["java"],
@@ -1153,7 +1153,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     links =
       for t <- targets, t != key do
-        Link.new("references", class.id, Element.new("class", "app", t).id)
+        Link.new("references", class.id, Element.new("unit", "app", t).id)
       end
 
     {[class | methods], links}
@@ -1187,10 +1187,10 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         %{}
       )
 
-    package = by_key["io.sdmap.sample"] || Enum.find(elements, &(&1.type == "package"))
+    package = by_key["io.sdmap.sample"] || Enum.find(elements, &(&1.type == "namespace"))
 
     filter_class =
-      Element.new("class", artifact.source, "io.sdmap.sample.web.AuditFilter",
+      Element.new("unit", artifact.source, "io.sdmap.sample.web.AuditFilter",
         name: "AuditFilter",
         parent: package.id,
         layers: ["java"],
@@ -1199,7 +1199,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     do_filter =
       Element.new(
-        "method",
+        "function",
         artifact.source,
         "io.sdmap.sample.web.AuditFilter#doFilter(Ljakarta/servlet/ServletRequest;Ljakarta/servlet/ServletResponse;Ljakarta/servlet/FilterChain;)V",
         name: "doFilter(ServletRequest, ServletResponse, FilterChain)",
@@ -1259,7 +1259,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       )
 
     tracing_class =
-      Element.new("class", artifact.source, "io.sdmap.sample.web.TracingInterceptor",
+      Element.new("unit", artifact.source, "io.sdmap.sample.web.TracingInterceptor",
         name: "TracingInterceptor",
         parent: package.id,
         layers: ["java"],
@@ -1268,7 +1268,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     intercept_call =
       Element.new(
-        "method",
+        "function",
         artifact.source,
         "io.sdmap.sample.web.TracingInterceptor#interceptCall(Lio/grpc/MethodDescriptor;Lio/grpc/CallOptions;Lio/grpc/Channel;)Lio/grpc/ClientCall;",
         name: "interceptCall(MethodDescriptor, CallOptions, Channel)",

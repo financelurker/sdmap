@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer makes code elements of the new types `namespace`, `unit`
+  and `function`, and gives each function its `kind` (`method`,
+  `constructor` or `static_initializer`).
+
 - The analyzer reads the bundled libraries of an artifact in parallel; its
   result and the order of its progress do not change.
 - Renamed the Mix application `sdm_jar` to `sdmap_jar` and its modules from

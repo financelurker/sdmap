@@ -29,7 +29,7 @@ if (!mapsDir) throw new Error("set SDMAP_BROWSER_MAPS to the directory of the bu
 // SDMAP_LOD_MAPS and SDMAP_LOD_GOLDEN pick other maps and another folder for
 // their files, for trying a change on maps outside the test set.
 const MAPS = process.env.SDMAP_LOD_MAPS ? process.env.SDMAP_LOD_MAPS.split(",") : ["behaviours", "contracts", "messages", "sample-app"];
-const STOPS = [["component", 3, null], ["method", 3, null], ["method", 3, "sequence"]];
+const STOPS = [["component", 3, null], ["function", 3, null], ["function", 3, "sequence"]];
 const ZOOMS = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64];
 const goldenDir = process.env.SDMAP_LOD_GOLDEN || path.join(__dirname, "golden", "lod");
 

@@ -74,7 +74,7 @@ defmodule SdmapCli.Query.Impact do
   end
 
   defp element_lines(element, st) do
-    name = if element.type == "method", do: st.label.(element), else: display(element)
+    name = if element.type == "function", do: st.label.(element), else: display(element)
 
     ["- «#{stereotype(element)}» " <> paint(st, :heading, name)] ++
       if(element.source, do: ["- source: #{Query.text(element.source)}"], else: []) ++
@@ -730,7 +730,7 @@ defmodule SdmapCli.Query.Impact do
   defp name(element, st) do
     cond do
       contract?(element) -> contract(element)
-      element.type == "method" -> st.label.(element)
+      element.type == "function" -> st.label.(element)
       true -> Query.text(element.name)
     end
   end

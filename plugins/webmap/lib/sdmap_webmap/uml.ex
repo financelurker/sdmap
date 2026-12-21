@@ -395,7 +395,7 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp key_structure("method:" <> id, {resolve, _data_models, by_id}) do
-    with %SdmapSdk.Element{type: "method"} = m <- by_id[id],
+    with %SdmapSdk.Element{type: "function"} = m <- by_id[id],
          %SdmapUml.Structure{} = s <- SdmapUml.Structure.of(m, resolve) do
       {s, SdmapUml.Structure.Layout.layout(s), m.name |> String.split("(", parts: 2) |> hd()}
     else
@@ -649,7 +649,7 @@ defmodule SdmapWebmap.Uml do
     by_key =
       ctx.by_id
       |> Map.values()
-      |> Enum.filter(&(&1.type in ["class", "method"]))
+      |> Enum.filter(&(&1.type in ["unit", "function"]))
       |> Enum.sort_by(& &1.id)
       |> Map.new(&{&1.key, &1})
 
@@ -662,7 +662,7 @@ defmodule SdmapWebmap.Uml do
       behaviours: behaviours,
       roots:
         for(
-          %{type: "package", key: k} <- Map.values(ctx.by_id),
+          %{type: "namespace", key: k} <- Map.values(ctx.by_id),
           into: MapSet.new(),
           do: Activity.root(k)
         ),
@@ -711,10 +711,10 @@ defmodule SdmapWebmap.Uml do
   defp class_files(by_id, full_links) do
     beans = for %{type: "represents", to: to} <- full_links, into: MapSet.new(), do: to
 
-    for {_, %{type: "method", parent: parent, attributes: attributes}} <- by_id,
+    for {_, %{type: "function", parent: parent, attributes: attributes}} <- by_id,
         is_binary(parent) and is_map(Map.get(attributes, "control_flow")),
         not MapSet.member?(beans, parent),
-        match?(%{type: "class"}, by_id[parent]),
+        match?(%{type: "unit"}, by_id[parent]),
         uniq: true,
         into: %{},
         do: {parent, "c-" <> binary_part(SdmapSpec.Id.digest(parent), 0, 20)}
@@ -729,7 +729,7 @@ defmodule SdmapWebmap.Uml do
   defp called_from_outside(full_links, ctx, beans, behaviours, implementations) do
     bean_of = fn id ->
       case ctx.by_id[id] do
-        %{type: "method", parent: parent} when is_binary(parent) ->
+        %{type: "function", parent: parent} when is_binary(parent) ->
           beans[ctx.numbers[parent]]
 
         _ ->
@@ -757,7 +757,7 @@ defmodule SdmapWebmap.Uml do
   # The methods that call a method of the application.
   defp calling(full_links, by_id) do
     for %{type: "calls", from: from, to: to} <- full_links,
-        match?(%{type: "method"}, by_id[to]),
+        match?(%{type: "function"}, by_id[to]),
         into: MapSet.new(),
         do: from
   end
@@ -861,7 +861,7 @@ defmodule SdmapWebmap.Uml do
         do: {id, {path, 0}}
   end
 
-  defp operation?(%{type: "method"} = m) do
+  defp operation?(%{type: "function"} = m) do
     "synthetic" not in Map.get(m.attributes, "access", []) and
       not String.contains?(m.key, "#<clinit>(") and
       not match?(%{"name" => _, "access" => _}, m.attributes["property"])
@@ -940,7 +940,7 @@ defmodule SdmapWebmap.Uml do
     env = %{
       ordered: ordered,
       by_id: by_id,
-      by_key: for(e <- Map.values(by_id), e.type == "method", into: %{}, do: {e.key, e}),
+      by_key: for(e <- Map.values(by_id), e.type == "function", into: %{}, do: {e.key, e}),
       numbers: numbers,
       dispatches: dispatches,
       dispatch: dispatch,
@@ -957,7 +957,7 @@ defmodule SdmapWebmap.Uml do
     plain =
       for from <- Enum.uniq(froms),
           Map.has_key?(numbers, from),
-          match?(%{type: "method"}, by_id[from]),
+          match?(%{type: "function"}, by_id[from]),
           into: %{},
           do: {from, calls_json(from, env, beans)}
 
@@ -1186,7 +1186,7 @@ defmodule SdmapWebmap.Uml do
   defp target_label(nil, method, _owner, env) do
     class =
       case env.by_id[method.parent] do
-        %SdmapSdk.Element{type: "class"} = c -> SdmapUml.Dispatch.class_name(env.dispatch, c)
+        %SdmapSdk.Element{type: "unit"} = c -> SdmapUml.Dispatch.class_name(env.dispatch, c)
         _ -> method.parent || method.key
       end
 
@@ -1314,14 +1314,14 @@ defmodule SdmapWebmap.Uml do
   # `Greeting.greet()`.
   defp called_name(called, by_id) do
     case by_id[called.parent] do
-      %{type: "class", name: class} -> class <> "." <> called.name
+      %{type: "unit", name: class} -> class <> "." <> called.name
       _ -> called.name
     end
   end
 
   # A plain getter or setter (the method attribute `property`) as an
   # access of its field.
-  defp state_access(%{type: "method", parent: parent, attributes: %{"property" => p}})
+  defp state_access(%{type: "function", parent: parent, attributes: %{"property" => p}})
        when is_binary(parent) do
     case p do
       %{"name" => field, "access" => "read"} when is_binary(field) ->
@@ -1339,7 +1339,7 @@ defmodule SdmapWebmap.Uml do
 
   # The lifeline of a method is its class; anything else (such as a bean
   # that a call moved to in a view) is its own.
-  defp class_number(%{type: "method", parent: parent}, numbers) when is_binary(parent),
+  defp class_number(%{type: "function", parent: parent}, numbers) when is_binary(parent),
     do: numbers[parent]
 
   defp class_number(_element, _numbers), do: nil
@@ -1376,7 +1376,7 @@ defmodule SdmapWebmap.Uml do
 
   # A method says how the code reads it (`label`, if more than its name)
   # and names the file of its data structure, if it has one.
-  defp with_signature(json, %SdmapSdk.Element{type: "method"} = e, structures) do
+  defp with_signature(json, %SdmapSdk.Element{type: "function"} = e, structures) do
     label = SdmapUml.Signature.label(e)
     json = if label != e.name, do: Map.put(json, "label", label), else: json
 
@@ -1394,7 +1394,7 @@ defmodule SdmapWebmap.Uml do
   # `calls`, `[method, frames]` for each method it calls with any, by
   # number. Left out where there are none, so maps without cross-cutting
   # behaviour stay as they were.
-  defp with_aspects(json, %SdmapSdk.Element{type: "method"} = e, calls, ctx) do
+  defp with_aspects(json, %SdmapSdk.Element{type: "function"} = e, calls, ctx) do
     index = ctx.aspects
     own = Activity.Aspects.own(index, e.id)
 

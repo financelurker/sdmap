@@ -70,7 +70,7 @@ flowchart TB
 
 ## code › sample-app 0.1.0 › Code › io.sdmap.sample
 
-[io-sdmap-sample-638babd7952c.mmd](diagrams/code/io-sdmap-sample-638babd7952c.mmd)
+[io-sdmap-sample-f49d29499284.mmd](diagrams/code/io-sdmap-sample-f49d29499284.mmd)
 
 ```mermaid
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
@@ -88,20 +88,20 @@ flowchart TB
   end
   n2["«application»<br/>SampleApplication"]
   n3["«configuration_properties»<br/>SampleProperties"]
-  n6 -.->|"use"| n5
-  n6 -->|"nested in"| n5
   n10 -.->|"use"| n5
   n10 -.->|"call, inject, use"| n9
   n5 -.->|"use"| n6
-  n9 -.->|"use"| n6
-  n9 -.->|"use"| n5
   n8 -.->|"call, inject, use"| n10
+  n6 -.->|"use"| n5
+  n6 -->|"nested in"| n5
+  n9 -.->|"use"| n5
+  n9 -.->|"use"| n6
   n7 -.->|"call, inject, use"| n10
 ```
 
 ## code › sample-app 0.1.0 › Code › io.sdmap.sample › jobs
 
-[jobs-050dae897a0d.mmd](diagrams/code/jobs-050dae897a0d.mmd)
+[jobs-022608bf9854.mmd](diagrams/code/jobs-022608bf9854.mmd)
 
 ```mermaid
 classDiagram
@@ -115,7 +115,7 @@ classDiagram
 
 ## code › sample-app 0.1.0 › Code › io.sdmap.sample › owner
 
-[owner-1b107d54547c.mmd](diagrams/code/owner-1b107d54547c.mmd)
+[owner-0c5f7955b38e.mmd](diagrams/code/owner-0c5f7955b38e.mmd)
 
 ```mermaid
 classDiagram
@@ -168,20 +168,20 @@ classDiagram
     ~archive() int
     +welcome(long) String
   }
-  n1 ..> n0 : use
-  n1 --> n0 : nested in
   n5 ..> n0 : use
   n5 ..> n4 : call, inject, use
   n0 ..> n1 : use
-  n4 ..> n1 : use
-  n4 ..> n0 : use
   n3 ..> n5 : call, inject, use
+  n1 ..> n0 : use
+  n1 --> n0 : nested in
+  n4 ..> n0 : use
+  n4 ..> n1 : use
   n2 ..> n5 : call, inject, use
 ```
 
 ## code › sample-app 0.1.0 › Code › io.sdmap.sample › SampleApplication
 
-[sampleapplication-6c7cb534aa9b.mmd](diagrams/code/sampleapplication-6c7cb534aa9b.mmd)
+[sampleapplication-2bb003735a26.mmd](diagrams/code/sampleapplication-2bb003735a26.mmd)
 
 ```mermaid
 classDiagram
@@ -194,7 +194,7 @@ classDiagram
 
 ## code › sample-app 0.1.0 › Code › io.sdmap.sample › SampleProperties
 
-[sampleproperties-21a1b455c6b6.mmd](diagrams/code/sampleproperties-21a1b455c6b6.mmd)
+[sampleproperties-da451826c7e7.mmd](diagrams/code/sampleproperties-da451826c7e7.mmd)
 
 ```mermaid
 classDiagram
@@ -458,14 +458,14 @@ flowchart TB
     n1["«record»<br/>Owner"]
     n2["«enum»<br/>Owner.Status"]
   end
+  n1 -.->|"use"| n2
   n2 -.->|"use"| n1
   n2 -->|"nested in"| n1
-  n1 -.->|"use"| n2
 ```
 
 ## spring › sample-app 0.1.0 › Code › io.sdmap.sample.owner
 
-[io-sdmap-sample-owner-6e1f2cac7589.mmd](diagrams/spring/io-sdmap-sample-owner-6e1f2cac7589.mmd)
+[io-sdmap-sample-owner-e9b91144c313.mmd](diagrams/spring/io-sdmap-sample-owner-e9b91144c313.mmd)
 
 ```mermaid
 classDiagram
@@ -487,9 +487,9 @@ classDiagram
     +valueOf(String) Owner.Status$
     +values() Owner.Status#91;#93;$
   }
+  n0 ..> n1 : use
   n1 ..> n0 : use
   n1 --> n0 : nested in
-  n0 ..> n1 : use
 ```
 
 ## spring › sample-app 0.1.0 › Database
@@ -590,7 +590,7 @@ flowchart TB
 
 ## Sequences › CleanupJob.run
 
-[cleanupjob-run-989a82d5e377.mmd](diagrams/cleanupjob-run-989a82d5e377.mmd)
+[cleanupjob-run-f38a4575d901.mmd](diagrams/cleanupjob-run-f38a4575d901.mmd)
 
 ```mermaid
 sequenceDiagram
@@ -602,7 +602,7 @@ sequenceDiagram
 
 ## Sequences › GET /api/owners
 
-[get-api-owners-4a23a95da21f.mmd](diagrams/get-api-owners-4a23a95da21f.mmd)
+[get-api-owners-b65d07009a5a.mmd](diagrams/get-api-owners-b65d07009a5a.mmd)
 
 ```mermaid
 sequenceDiagram
@@ -616,7 +616,7 @@ sequenceDiagram
 
 ## Sequences › GET /api/ping
 
-[get-api-ping-5c18c8e4b9f4.mmd](diagrams/get-api-ping-5c18c8e4b9f4.mmd)
+[get-api-ping-96e29bb8c544.mmd](diagrams/get-api-ping-96e29bb8c544.mmd)
 
 ```mermaid
 sequenceDiagram
@@ -628,7 +628,7 @@ sequenceDiagram
 
 ## Sequences › GET /owners/\{id\}
 
-[get-owners-id-07919ccee9a0.mmd](diagrams/get-owners-id-07919ccee9a0.mmd)
+[get-owners-id-8219e5f895d4.mmd](diagrams/get-owners-id-8219e5f895d4.mmd)
 
 ```mermaid
 sequenceDiagram
@@ -642,7 +642,7 @@ sequenceDiagram
 
 ## Sequences › POST /api/owners/archive
 
-[post-api-owners-archive-0cdbbd9f786a.mmd](diagrams/post-api-owners-archive-0cdbbd9f786a.mmd)
+[post-api-owners-archive-9a6372f41761.mmd](diagrams/post-api-owners-archive-9a6372f41761.mmd)
 
 ```mermaid
 sequenceDiagram

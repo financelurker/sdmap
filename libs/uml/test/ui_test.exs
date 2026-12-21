@@ -127,19 +127,19 @@ defmodule SdmapUml.UiTest do
     op_save = operation("POST /owners/1/edit")
 
     controller =
-      Element.new("class", "app", "org.app.OwnerController",
+      Element.new("unit", "app", "org.app.OwnerController",
         name: "org.app.OwnerController",
         parent: app.id
       )
 
     init =
-      Element.new("method", "app", "org.app.OwnerController#initEdit()",
+      Element.new("function", "app", "org.app.OwnerController#initEdit()",
         name: "initEdit()",
         parent: controller.id
       )
 
     process =
-      Element.new("method", "app", "org.app.OwnerController#processEdit()",
+      Element.new("function", "app", "org.app.OwnerController#processEdit()",
         name: "processEdit()",
         parent: controller.id
       )

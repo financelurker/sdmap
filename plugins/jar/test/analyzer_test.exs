@@ -528,7 +528,7 @@ defmodule SdmapJar.AnalyzerTest do
     by_id = Map.new(c.elements, &{&1.id, &1})
     gateway = Enum.find(c.elements, &(&1.key == "io.sdmap.ext.api.Gateway"))
 
-    assert gateway.type == "class"
+    assert gateway.type == "unit"
     assert gateway.attributes == %{"kind" => "interface"}
     assert by_id[gateway.parent].type == "library"
 
@@ -592,7 +592,7 @@ defmodule SdmapJar.AnalyzerTest do
     {:ok, c} = Analyzer.analyze(input(File.read!(@external_app)))
 
     names =
-      for %{type: "class", key: "io.sdmap.ext.app.Op" <> _} = e <- c.elements,
+      for %{type: "unit", key: "io.sdmap.ext.app.Op" <> _} = e <- c.elements,
           do: {e.key, e.name}
 
     assert Enum.sort(names) == [
@@ -689,6 +689,7 @@ defmodule SdmapJar.AnalyzerTest do
     assert accept.name == "accept(Object)"
 
     assert accept.attributes == %{
+             "kind" => "method",
              "descriptor" => "(Ljava/lang/Object;)V",
              "parameters" => ["java.lang.Object"],
              "returns" => "void",
@@ -736,24 +737,26 @@ defmodule SdmapJar.AnalyzerTest do
     assert lib.parent == artifact.id
     assert lib.layers == ["libraries"]
 
-    status = by_key[{"class", "io.sdmap.sample.owner.Owner$Status"}]
+    status = by_key[{"unit", "io.sdmap.sample.owner.Owner$Status"}]
     assert status.name == "Status"
-    assert status.parent == by_key[{"class", "io.sdmap.sample.owner.Owner"}].id
+    assert status.parent == by_key[{"unit", "io.sdmap.sample.owner.Owner"}].id
 
     # Library classes are not part of the artifact's own structure.
-    refute Map.has_key?(by_key, {"class", "io.sdmap.greeting.Greeter"})
+    refute Map.has_key?(by_key, {"unit", "io.sdmap.greeting.Greeter"})
 
-    show = by_key[{"method", "io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;"}]
+    show = by_key[{"function", "io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;"}]
 
     welcome =
-      by_key[{"method", "io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"}]
+      by_key[{"function", "io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"}]
 
     assert show.name == "show(long)"
     assert Link.new("calls", show.id, welcome.id, %{"order" => 0, "dispatch" => true}) in c.links
 
     # welcome calls findById, then its lambda body: ranked in code order.
     find =
-      by_key[{"method", "io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}]
+      by_key[
+        {"function", "io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}
+      ]
 
     calls = for %Link{type: "calls", from: from} = l <- c.links, from == welcome.id, do: l
 
@@ -775,7 +778,9 @@ defmodule SdmapJar.AnalyzerTest do
     by_key = Map.new(c.elements, &{{&1.type, &1.key}, &1})
 
     find =
-      by_key[{"method", "io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}]
+      by_key[
+        {"function", "io.sdmap.sample.owner.OwnerRepository#findById(J)Ljava/util/Optional;"}
+      ]
 
     assert find.attributes["returns"] == "java.util.Optional"
     assert find.attributes["generic_returns"] == "java.util.Optional<io.sdmap.sample.owner.Owner>"
@@ -783,12 +788,12 @@ defmodule SdmapJar.AnalyzerTest do
     # A generic form only where it says more than the erased one.
     refute Map.has_key?(find.attributes, "generic_parameters")
 
-    repository = by_key[{"class", "io.sdmap.sample.owner.OwnerRepository"}]
+    repository = by_key[{"unit", "io.sdmap.sample.owner.OwnerRepository"}]
     owners = Enum.find(repository.attributes["fields"], &(&1["name"] == "owners"))
     assert owners["type"] == "java.util.List"
     assert owners["generic_type"] == "java.util.List<io.sdmap.sample.owner.Owner>"
 
-    status = by_key[{"class", "io.sdmap.sample.owner.Owner$Status"}]
+    status = by_key[{"unit", "io.sdmap.sample.owner.Owner$Status"}]
     refute Enum.any?(status.attributes["fields"], &Map.has_key?(&1, "generic_type"))
   end
 
@@ -909,13 +914,13 @@ defmodule SdmapJar.AnalyzerTest do
 
     assert types == [
              {"artifact", "artifact"},
-             {"class", "io.sdmap.greeting.Greeter"},
-             {"method", "io.sdmap.greeting.Greeter#<init>()V"},
-             {"method",
+             {"function", "io.sdmap.greeting.Greeter#<init>()V"},
+             {"function",
               "io.sdmap.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
+             {"namespace", "io.sdmap.greeting"},
              {"operation",
               "java io.sdmap:greeting-lib io.sdmap.greeting.Greeter#greet(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"},
-             {"package", "io.sdmap.greeting"}
+             {"unit", "io.sdmap.greeting.Greeter"}
            ]
 
     assert Enum.find(c.elements, &(&1.type == "artifact")).attributes["purl"] ==
@@ -978,7 +983,7 @@ defmodule SdmapJar.AnalyzerTest do
   end
 
   test "gives each method with code its control flow, unless switched off" do
-    method = fn c, key -> Enum.find(c.elements, &(&1.type == "method" and &1.key == key)) end
+    method = fn c, key -> Enum.find(c.elements, &(&1.type == "function" and &1.key == key)) end
     key = "io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String;"
 
     {:ok, on} = Analyzer.analyze(input(fixture()))

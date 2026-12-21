@@ -4562,7 +4562,7 @@
   // represents between classes, tables and messages), then those that an
   // inferencer estimates similar, with the value as "~ 0.83" (how well
   // the fields match, not a probability) and the field pairs.
-  var STRUCTURES = { "class": true, dataset: true, data_type: true };
+  var STRUCTURES = { unit: true, dataset: true, data_type: true };
   var SAME_DATA = { maps: true, copies: true, represents: true };
 
   function sameData(e) {

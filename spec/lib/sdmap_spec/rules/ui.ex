@@ -13,9 +13,9 @@ defmodule SdmapSpec.Rules.Ui do
   """
 
   @structure ~w(screen area ui_element)
-  @offerers ~w(screen area ui_element method)
+  @offerers ~w(screen area ui_element function)
   @states ~w(screen area)
-  @data_holders ~w(class data_type)
+  @data_holders ~w(unit data_type)
 
   @doc """
   The errors of these rules in the elements and links of a map that
@@ -44,7 +44,7 @@ defmodule SdmapSpec.Rules.Ui do
   defp link_error(%{"type" => "offers"}, from, _to, path) do
     if from["type"] in @offerers,
       do: [],
-      else: [{path, "must lead from a screen, an area, a ui_element or a method"}]
+      else: [{path, "must lead from a screen, an area, a ui_element or a function"}]
   end
 
   defp link_error(%{"type" => "includes"}, from, to, path) do
@@ -65,7 +65,7 @@ defmodule SdmapSpec.Rules.Ui do
       if from["type"] in @structure and to["type"] in @data_holders,
         do: [],
         else: [
-          {path, "must lead from a screen, an area or a ui_element to a class or a data_type"}
+          {path, "must lead from a screen, an area or a ui_element to a unit or a data_type"}
         ]
 
     fields =
@@ -97,7 +97,7 @@ defmodule SdmapSpec.Rules.Ui do
       _ ->
         [
           {path,
-           "must lead from an operation to a data_type, or from an interaction to a class or a data_type"}
+           "must lead from an operation to a data_type, or from an interaction to a unit or a data_type"}
         ]
     end
   end

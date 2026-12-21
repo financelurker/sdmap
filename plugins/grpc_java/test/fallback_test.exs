@@ -34,7 +34,7 @@ defmodule SdmapGrpcJava.FallbackTest do
     ]
 
     method =
-      Element.new("method", "app", "shop.Refund#refund()V",
+      Element.new("function", "app", "shop.Refund#refund()V",
         name: "refund()",
         parent: artifact.id,
         attributes: %{"grpc" => %{"requests" => requests}}
@@ -48,7 +48,7 @@ defmodule SdmapGrpcJava.FallbackTest do
       )
 
     basket = Element.new("data_type", "app", SdmapSdk.Grpc.data_type_key("shop.v1.Basket"))
-    plain = Element.new("method", "app", "shop.Other#run()V", name: "run()")
+    plain = Element.new("function", "app", "shop.Other#run()V", name: "run()")
 
     %Input{
       sources: [],

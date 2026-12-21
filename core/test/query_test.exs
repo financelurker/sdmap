@@ -13,12 +13,12 @@ defmodule SdmapCore.QueryTest do
 
   defp map do
     app = el("artifact", "app")
-    pkg = el("package", "com.x", parent: app.id)
-    foo = el("class", "com.x.Foo", name: "Foo", parent: pkg.id)
+    pkg = el("namespace", "com.x", parent: app.id)
+    foo = el("unit", "com.x.Foo", name: "Foo", parent: pkg.id)
     bean = el("component", "com.x.Foo", name: "Foo")
-    run = el("method", "com.x.Foo#run()V", name: "run()", parent: foo.id)
-    helper = el("method", "com.x.Foo#helper()V", name: "helper()", parent: foo.id)
-    deep = el("method", "com.x.Bar#deep()V", name: "deep()", parent: pkg.id)
+    run = el("function", "com.x.Foo#run()V", name: "run()", parent: foo.id)
+    helper = el("function", "com.x.Foo#helper()V", name: "helper()", parent: foo.id)
+    deep = el("function", "com.x.Bar#deep()V", name: "deep()", parent: pkg.id)
 
     ep =
       el("operation", "http - GET /foo",
@@ -119,14 +119,14 @@ defmodule SdmapCore.QueryTest do
   # publishes an event the inventory listens to; the inventory writes a
   # table and reads a variable of its environment.
   defp services do
-    order = el("method", "shop.Orders#place()V", name: "place()")
-    client = el("method", "shop.Client#stock()I", name: "stock()")
+    order = el("function", "shop.Orders#place()V", name: "place()")
+    client = el("function", "shop.Client#stock()I", name: "stock()")
     requested = contract("operation", "call", "http", "GET /stock")
     published = contract("channel", "message", "kafka", "orders")
 
-    stock = Element.new("method", "inv", "inv.Stock#get()I", name: "get()")
+    stock = Element.new("function", "inv", "inv.Stock#get()I", name: "get()")
     served = contract("operation", "call", "http", "GET /stock", source: "inv")
-    listener = Element.new("method", "inv", "inv.Events#on()V", name: "on()")
+    listener = Element.new("function", "inv", "inv.Events#on()V", name: "on()")
     heard = contract("channel", "message", "kafka", "orders", source: "inv")
     table = contract("dataset", "data", "sql", "stock", source: "inv")
     env = contract("config_source", "configuration", "env", "DB_URL", source: "inv")
@@ -182,15 +182,15 @@ defmodule SdmapCore.QueryTest do
   # stores them. It also requests the archive, whose server takes any path
   # below /files. A log folder that nobody watches ends the chain.
   defp file_services do
-    export = el("method", "exp.Export#run()V", name: "run()")
+    export = el("function", "exp.Export#run()V", name: "run()")
     written = file_contract("dataset", "data", "/out/orders/", ["{}.csv"], "app")
     log = file_contract("dataset", "data", "/var/log/exp/", [], "app")
     arrived = file_contract("trigger", "trigger", "/in/orders/", ["{}.csv"], "imp")
-    import = Element.new("method", "imp", "imp.Import#on()V", name: "on()")
+    import = Element.new("function", "imp", "imp.Import#on()V", name: "on()")
     table = contract("dataset", "data", "sql", "orders", source: "imp")
     requested = contract("operation", "call", "http", "GET /files/{}/{}", source: "imp")
     served = contract("operation", "call", "http", "GET /files/**", source: "arc")
-    archive = Element.new("method", "arc", "arc.Files#get()V", name: "get()")
+    archive = Element.new("function", "arc", "arc.Files#get()V", name: "get()")
 
     elements = [export, written, log, arrived, import, table, requested, served, archive]
 
@@ -328,12 +328,12 @@ defmodule SdmapCore.QueryTest do
   end
 
   test "complete leaves out references that a shell cannot complete" do
-    elements = [el("class", "a.B", name: "Bad\nname"), el("class", "a.C", name: "Ä Ö")]
+    elements = [el("unit", "a.B", name: "Bad\nname"), el("unit", "a.C", name: "Ä Ö")]
     assert Query.complete(elements, "b", 50).items == []
     assert Query.complete(elements, "ä", 50) == %{items: ["Ä Ö"], total: 1, common: "Ä Ö"}
 
     # A common prefix ends at a whole character.
-    elements = [el("class", "x1", name: "aé"), el("class", "x2", name: "aè")]
+    elements = [el("unit", "x1", name: "aé"), el("unit", "x2", name: "aè")]
     assert Query.complete(elements, "a", 50).common == "a"
   end
 
@@ -385,13 +385,13 @@ defmodule SdmapCore.QueryTest do
   # A call marked dispatch to an abstract method, implemented twice, and
   # overridden once more further down.
   defp dispatching do
-    api = el("method", "a.Api#run()V", name: "run()", attributes: %{"access" => ["abstract"]})
-    impl = el("method", "a.Impl#run()V", name: "run()")
-    sub = el("method", "a.Sub#run()V", name: "run()")
-    other = el("method", "a.Other#run()V", name: "run()")
-    caller = el("method", "a.Caller#go()V", name: "go()")
-    direct = el("method", "a.Caller#direct()V", name: "direct()")
-    work = el("method", "a.Impl#work()V", name: "work()")
+    api = el("function", "a.Api#run()V", name: "run()", attributes: %{"access" => ["abstract"]})
+    impl = el("function", "a.Impl#run()V", name: "run()")
+    sub = el("function", "a.Sub#run()V", name: "run()")
+    other = el("function", "a.Other#run()V", name: "run()")
+    caller = el("function", "a.Caller#go()V", name: "go()")
+    direct = el("function", "a.Caller#direct()V", name: "direct()")
+    work = el("function", "a.Impl#work()V", name: "work()")
 
     links = [
       Link.new("calls", caller.id, api.id, %{"order" => 0, "dispatch" => true}),
@@ -494,38 +494,38 @@ defmodule SdmapCore.QueryTest do
       %{"nodes" => nodes, "edges" => for(i <- 0..(n - 2), do: edge.(i, i + 1, nil))}
     end
 
-    orders = el("class", "shop.Orders", name: "Orders")
+    orders = el("unit", "shop.Orders", name: "Orders")
     bean = el("component", "shop.Orders", name: "Orders")
 
     place =
-      el("method", "shop.Orders#place()V",
+      el("function", "shop.Orders#place()V",
         name: "place()",
         parent: orders.id,
         attributes: %{"control_flow" => place_flow}
       )
 
     validate =
-      el("method", "shop.Orders#validate()V",
+      el("function", "shop.Orders#validate()V",
         name: "validate()",
         parent: orders.id,
         attributes: %{"control_flow" => straight.([])}
       )
 
     express =
-      el("method", "shop.Orders#express()Z",
+      el("function", "shop.Orders#express()Z",
         name: "express()",
         parent: orders.id,
         attributes: %{"control_flow" => straight.([])}
       )
 
     ship =
-      el("method", "shop.Client#ship()V",
+      el("function", "shop.Client#ship()V",
         name: "ship()",
         attributes: %{"control_flow" => straight.([{"http.Rest#post()V", 30}])}
       )
 
     save =
-      el("method", "shop.Repo#save()V",
+      el("function", "shop.Repo#save()V",
         name: "save()",
         attributes: %{"control_flow" => straight.([])}
       )
@@ -537,7 +537,7 @@ defmodule SdmapCore.QueryTest do
     parcels = contract("dataset", "data", "sql", "parcels", source: "ship")
 
     handle =
-      Element.new("method", "ship", "ship.Api#handle()V",
+      Element.new("function", "ship", "ship.Api#handle()V",
         name: "handle()",
         attributes: %{"control_flow" => straight.([])}
       )
@@ -633,7 +633,7 @@ defmodule SdmapCore.QueryTest do
     }
 
     cancel =
-      el("method", "shop.Orders#cancel()V",
+      el("function", "shop.Orders#cancel()V",
         name: "cancel()",
         parent: place.parent,
         attributes: %{"control_flow" => flow}
@@ -666,14 +666,14 @@ defmodule SdmapCore.QueryTest do
     stub_key = "shop.PricingStub#getQuote()V"
 
     stub =
-      el("method", stub_key,
+      el("function", stub_key,
         name: "getQuote()",
         attributes: %{"grpc" => %{"role" => "stub", "address" => "shop.Pricing/GetQuote"}}
       )
 
     # A Feign method: abstract, its request has no lines.
     api =
-      el("method", "shop.StockApi#stock()V",
+      el("function", "shop.StockApi#stock()V",
         name: "stock()",
         attributes: %{"access" => ["abstract"]}
       )
@@ -689,7 +689,7 @@ defmodule SdmapCore.QueryTest do
     flow = %{"nodes" => nodes, "edges" => for(i <- 0..3, do: %{"from" => i, "to" => i + 1})}
 
     buy =
-      el("method", "shop.Orders#buy()V",
+      el("function", "shop.Orders#buy()V",
         name: "buy()",
         parent: place.parent,
         attributes: %{"control_flow" => flow}
@@ -745,8 +745,8 @@ defmodule SdmapCore.QueryTest do
   # (`app?` false) only the API, as a library has.
   defp with_api(app?) do
     art = el("artifact", "lib")
-    run = el("method", "com.x.Foo#run()V", name: "run()", parent: art.id)
-    help = el("method", "com.y.Help#help()V", name: "help()", parent: art.id)
+    run = el("function", "com.x.Foo#run()V", name: "run()", parent: art.id)
+    help = el("function", "com.y.Help#help()V", name: "help()", parent: art.id)
 
     java = fn key, exported ->
       el("operation", "java g:a " <> key,
@@ -858,7 +858,7 @@ defmodule SdmapCore.QueryTest do
   property "an index answers every command like the lists, in any order", %{tmp_dir: tmp} do
     for {elements, links} <- [map(), services(), dispatching(), with_api(true), with_api(false)] do
       refs = Enum.map(elements, & &1.id) ++ ["run()", "go()", "com.x.Foo", "nope", "GET /stock"]
-      types = [[], ["operation"], ["method", "class"]]
+      types = [[], ["operation"], ["function", "unit"]]
 
       check all(
               e <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
@@ -937,7 +937,7 @@ defmodule SdmapCore.QueryTest do
   defp information do
     form = el("screen", "ui:edit", name: "Edit owner")
     saved = contract("interaction", "interaction", "html", "POST /owners/{}/edit")
-    owner = el("class", "app.Owner", name: "Owner")
+    owner = el("unit", "app.Owner", name: "Owner")
     address = el("data_type", "app.Address", name: "Address")
     requested = contract("operation", "call", "http", "POST /owners/{}/edit")
 

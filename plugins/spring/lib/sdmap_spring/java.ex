@@ -94,12 +94,12 @@ defmodule SdmapSpring.Java do
   def index(artifact, elements) do
     own = for e <- elements, e.source == artifact.source, do: e
     bundled = bundled(artifact, elements)
-    classes = for e <- own, e.type == "class", into: %{}, do: {e.key, e}
-    bundled_classes = for e <- bundled, e.type == "class", into: %{}, do: {e.key, e}
+    classes = for e <- own, e.type == "unit", into: %{}, do: {e.key, e}
+    bundled_classes = for e <- bundled, e.type == "unit", into: %{}, do: {e.key, e}
 
     methods_of =
       (own ++ bundled)
-      |> Enum.filter(&(&1.type == "method"))
+      |> Enum.filter(&(&1.type == "function"))
       |> Enum.group_by(& &1.parent)
       |> Map.new(fn {parent, methods} -> {parent, Enum.sort_by(methods, & &1.key)} end)
 

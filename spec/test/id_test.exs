@@ -9,9 +9,9 @@ defmodule SdmapSpec.IdTest do
   doctest Id
 
   test "element ids are stable, documented digests" do
-    # The digest of the canonical JSON ["class","app","com.example.Foo"].
-    assert Id.element_id("class", "app", "com.example.Foo") ==
-             Id.digest(~s(["class","app","com.example.Foo"]))
+    # The digest of the canonical JSON ["unit","app","com.example.Foo"].
+    assert Id.element_id("unit", "app", "com.example.Foo") ==
+             Id.digest(~s(["unit","app","com.example.Foo"]))
 
     assert Id.digest("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   end

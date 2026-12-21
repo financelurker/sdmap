@@ -27,7 +27,7 @@ defmodule SdmapSpring.CascadesTest do
   defp class(key, fields, super \\ nil) do
     attributes = %{"fields" => fields}
     attributes = if super, do: Map.put(attributes, "super", super), else: attributes
-    Element.new("class", "app", key, attributes: attributes)
+    Element.new("unit", "app", key, attributes: attributes)
   end
 
   # Order → lines (ALL, orphans) → product (PERSIST) → order (MERGE): a circle.

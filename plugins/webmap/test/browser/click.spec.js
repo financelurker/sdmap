@@ -22,7 +22,7 @@ const mapsDir = process.env.SDMAP_BROWSER_MAPS;
 if (!mapsDir) throw new Error("set SDMAP_BROWSER_MAPS to the directory of the built maps");
 
 const MAPS = ["behaviours", "contracts", "messages", "sample-app", "similar", "long-names", "hostile", "large"];
-const STOPS = ["component", "method"];
+const STOPS = ["component", "function"];
 const ZOOMS = [0.25, 1, 4, 16];
 // Shapes clicked per kind (tag and class) at one stop.
 const PER_KIND = 2;

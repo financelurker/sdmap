@@ -74,9 +74,9 @@ leads in a circle.
 |---|---|---|
 | `artifact` | A shippable artifact, such as a JAR | none |
 | `library` | An artifact contained in another one, such as a JAR in `BOOT-INF/lib/` or a module of an EAR | `artifact` |
-| `package` | A Java package | `artifact` |
-| `class` | A class, interface, enum, record or annotation type | `package` |
-| `method` | A method or constructor | `class` |
+| `namespace` | A namespace of code units, such as a Java package (see [Code elements](#code-elements)) | `artifact` |
+| `unit` | A unit of code, such as a Java class, interface, enum, record or annotation type; its `kind` says which | `namespace` |
+| `function` | Something code can call, such as a Java method or constructor; its `kind` says which | `unit` |
 | `config_property` | A configuration key the artifact defines or reads | `artifact` |
 | `template` | A view template contained in the artifact | `artifact` |
 | `resource_file` | Any other file contained in the artifact | `artifact` |
@@ -105,6 +105,16 @@ or remove a layer or an attribute value that is already there. The
 attribute tables in this specification name, for each attribute, the
 analyzer that adds it when it is not the one that finds the element.
 
+### Code elements
+
+The code of a map is in three element types that do not depend on a
+language: a `namespace` holds `unit`s, and a `unit` holds `function`s
+(and nested `unit`s). The attribute `kind` of a unit or a function says
+what it is in its language, such as `class` or `interface` for a Java
+unit and `method` or `constructor` for a Java function. The language is
+a [layer](#layers) of the element, such as `java`. Keys and further
+attributes are specified per language.
+
 ### Attributes of Java elements
 
 Class names are binary names in dotted form, such as
@@ -119,9 +129,9 @@ strings, as are integers beyond the range of attribute values.
 |---|---|---|
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
-| `package` | the package name, or `(default package)` | `annotations` (from `package-info`) |
-| `class` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
-| `method` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
+| `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
+| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
+| `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
 
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class. Its
@@ -604,18 +614,18 @@ these.
 
 | Type | From → to |
 |---|---|
-| `calls` | method → method |
-| `references` | class → class it uses |
-| `injects` | class → class injected into it by a framework |
-| `reads_config` | class or method → `config_property` |
-| `reads_resource` | method → `resource_file` of its artifact that it reads from the classpath, such as through `getResourceAsStream` or a `classpath:` location (structural, not a realization: the file is part of the artifact, not an interface to another system) |
-| `renders` | method → `template` |
-| `exposes` | method or `db_routine` → `operation` it serves (realization, role `in`) |
-| `requests` | method → `operation` it calls (realization, role `out`); also a `ui_element` or `screen` → the `operation` that the browser or toolkit calls for it, such as the HTTP request of a form or a link |
-| `listens` | method → `channel` it receives messages from (realization, role `in`) |
-| `publishes` | method → `channel` it sends messages to (realization, role `out`) |
-| `reads` | method or `db_routine` → `dataset` it reads (realization, role `in`); attribute `via` for a table that a query reaches through joins of associations: each root entity of the query (`entity`, its class name) with the path of fields from it (`path`, such as `availabilities.prices`), sorted by `entity`, then `path`; a table without `via` is one the query names itself; attribute `named` (`true`, only together with `via`) for a table that the query both names itself and reaches through joins |
-| `writes` | method or `db_routine` → `dataset` it writes (realization, role `out`) |
+| `calls` | function → function |
+| `references` | unit → unit it uses |
+| `injects` | unit → unit injected into it by a framework |
+| `reads_config` | unit or function → `config_property` |
+| `reads_resource` | function → `resource_file` of its artifact that it reads from the classpath, such as through `getResourceAsStream` or a `classpath:` location (structural, not a realization: the file is part of the artifact, not an interface to another system) |
+| `renders` | function → `template` |
+| `exposes` | function or `db_routine` → `operation` it serves (realization, role `in`) |
+| `requests` | function → `operation` it calls (realization, role `out`); also a `ui_element` or `screen` → the `operation` that the browser or toolkit calls for it, such as the HTTP request of a form or a link |
+| `listens` | function → `channel` it receives messages from (realization, role `in`) |
+| `publishes` | function → `channel` it sends messages to (realization, role `out`) |
+| `reads` | function or `db_routine` → `dataset` it reads (realization, role `in`); attribute `via` for a table that a query reaches through joins of associations: each root entity of the query (`entity`, its class name) with the path of fields from it (`path`, such as `availabilities.prices`), sorted by `entity`, then `path`; a table without `via` is one the query names itself; attribute `named` (`true`, only together with `via`) for a table that the query both names itself and reaches through joins |
+| `writes` | function or `db_routine` → `dataset` it writes (realization, role `out`) |
 
 A `reads` or `writes` link may have the attribute `lifecycle` where the
 access surely goes through the life of objects of an entity, so that the
@@ -647,24 +657,24 @@ whose objects alone it accesses the data, such as Hibernate Envers
 writing the audit table of an entity's table. Such an access happens
 only where that code runs as a callback for one of them; readers that
 follow the code otherwise leave it out.
-| `handles` | method → `trigger` that starts it (realization, role `in`) |
-| `requires` | method, class or `config_property` → `config_source` it needs a value from (realization, role `out`) |
+| `handles` | function → `trigger` that starts it (realization, role `in`) |
+| `requires` | function, unit or `config_property` → `config_source` it needs a value from (realization, role `out`) |
 | `provides` | element of a runtime environment → `config_source` it gives a value through (realization, role `in`) |
-| `offers` | `screen`, `area`, `ui_element` or `method` → `interaction` that it lets a human start (realization, role `in`; see [User interfaces](#user-interfaces)) |
+| `offers` | `screen`, `area`, `ui_element` or `function` → `interaction` that it lets a human start (realization, role `in`; see [User interfaces](#user-interfaces)) |
 | `uses` | element that stands in for a human, such as the method of a UI test or a script → `interaction` it starts (realization, role `out`) |
 | `includes` | `screen` or `area` → shared `area` that it shows, such as the navigation bar of a layout (structural); attribute `conditional: true` if it is shown only under a condition; never in a circle |
 | `leads_to` | `interaction` → `screen` or `area` that a human is on after it ends with one of the `outcomes` (structural); see [Flow](#flow) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
-| `overrides` | method → method with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
-| `implements` | method → method without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
-| `maps` | `class` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |
-| `copies` | `class` → `class` that code copies field values into (see [Copies between classes](#copies-between-classes)) |
-| `derives` | `class` → `class` it is derived from, such as a Spring Data projection → its entity (UML: abstraction «derive»); attribute `fields`: each derived property (`field`) and the path of fields it comes from (`path`, such as `customer.name`); a property computed from fields rather than copied has an entry for each path it reads, each with the `expression` as written in the source (such as `concat(o.number, c.name)` or `#{target.firstName + ' ' + target.lastName}`), read but never evaluated; sorted by `field`, `path`, then `expression`; `heuristic: true` where paired by name |
+| `overrides` | function → function with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
+| `implements` | function → function without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
+| `maps` | `unit` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |
+| `copies` | `unit` → `unit` that code copies field values into (see [Copies between classes](#copies-between-classes)) |
+| `derives` | `unit` → `unit` it is derived from, such as a Spring Data projection → its entity (UML: abstraction «derive»); attribute `fields`: each derived property (`field`) and the path of fields it comes from (`path`, such as `customer.name`); a property computed from fields rather than copied has an entry for each path it reads, each with the `expression` as written in the source (such as `concat(o.number, c.name)` or `#{target.firstName + ' ' + target.lastName}`), read but never evaluated; sorted by `field`, `path`, then `expression`; `heuristic: true` where paired by name |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
-| `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `class` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); structural, not a realization |
-| `presents` | `screen`, `area` or `ui_element` → `class` or `data_type` whose fields it shows or edits, with the attributes `shows`, `edits` and `errors` (see [Information](#information)); structural, not a realization |
+| `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `unit` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); structural, not a realization |
+| `presents` | `screen`, `area` or `ui_element` → `unit` or `data_type` whose fields it shows or edits, with the attributes `shows`, `edits` and `errors` (see [Information](#information)); structural, not a realization |
 | `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern`, `suffix` or `namespace`) |
-| `intercepts` | the code that runs (a `method`, or else the interceptor's `component`) → the place where it runs: a `method`; an `artifact`, `library`, `package`, `class` or `component` for all the methods within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; see [Cross-cutting behaviour](#cross-cutting-behaviour) |
+| `intercepts` | the code that runs (a `function`, or else the interceptor's `component`) → the place where it runs: a `function`; an `artifact`, `library`, `namespace`, `unit` or `component` for all the functions within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; see [Cross-cutting behaviour](#cross-cutting-behaviour) |
 
 There is at most one link of a type between two elements.
 
@@ -767,7 +777,7 @@ A class of the map may inherit a method from a type outside the map, as
 `interface MyConsumer extends Consumer<String>` inherits `accept(Object)`
 from `java.util.function.Consumer`. Where code calls such a method
 virtually through the class (`consumer.accept(x)` with a `MyConsumer`),
-the map holds it as a `method` of that class with the attribute
+the map holds it as a `function` of that class with the attribute
 `inherited`, so that the call has a `calls` link (with `dispatch: true`,
 unless the class is `final`) and the methods of the map that override or
 implement it can link to it. For Java, `inherited` lists the first super
@@ -787,7 +797,7 @@ method.
 A call may also name the outside type itself, as `gateway.charge(..)`
 with a field of an interface `PaymentGateway` from a library that the
 artifact bundles. If classes of the map extend or implement that type
-directly, the map holds the type as a `class` whose parent is the
+directly, the map holds the type as a `unit` whose parent is the
 `library` that contains it, with only its `kind`, and each method that
 such calls name as an inherited method of it (`inherited` lists the type
 itself). So the call has a `calls` link, and the methods of the map that
@@ -1143,12 +1153,12 @@ Further attributes of the link:
   such as for a pointcut that depends on the values passed.
 - `scope`: with `to` a container, which of the methods within it the
   link stands for. It names one or both of:
-  - `represented_by` (with `to` an `artifact`, `library` or `package`):
+  - `represented_by` (with `to` an `artifact`, `library` or `namespace`):
     attributes of a `component`; the link stands only for the methods of
     classes that a component with all these attribute values
     `represents`, such as `{"represented_by": {"framework": "spring"}}`
     for the Spring beans in a package, where a proxy reaches beans only.
-  - `methods` (with `to` an `artifact`, `library`, `package` or `class`):
+  - `methods` (with `to` an `artifact`, `library`, `namespace` or `unit`):
     which methods count, by their `access`: `access_none` (sorted) leaves
     out a method with any of these values, `access_any` (sorted) keeps
     only a method with at least one of them, and `initializers: false`
@@ -1305,7 +1315,7 @@ flow holds only what analyzers recognize.
 ### Information
 
 An interaction carries its input and output as a structure, as an
-operation carries its request and response: it `carries` each `class` or
+operation carries its request and response: it `carries` each `unit` or
 `data_type` whose fields it takes from the human or gives to them, such
 as the model object of a form. The elements of the structure point to
 the fields: a `screen`, `area` or `ui_element` `presents` each class or

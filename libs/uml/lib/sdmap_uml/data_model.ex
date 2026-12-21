@@ -456,7 +456,7 @@ defmodule SdmapUml.DataModel do
     returned =
       index.by_id
       |> Map.values()
-      |> Enum.filter(&(&1.type == "method" and &1.parent == p.id))
+      |> Enum.filter(&(&1.type == "function" and &1.parent == p.id))
       |> Enum.sort_by(& &1.key)
       |> Enum.find_value(&accessor_type(&1, accessors))
 

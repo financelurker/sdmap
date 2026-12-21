@@ -50,14 +50,14 @@ defmodule SdmapCore.QueryImpactTest do
   end
 
   defp method(class, name, flow) do
-    el("method", "o.#{class}##{name}(Ljava/lang/String;)V",
+    el("function", "o.#{class}##{name}(Ljava/lang/String;)V",
       name: "#{name}(String)",
-      parent: el("class", "o.#{class}", name: class).id,
+      parent: el("unit", "o.#{class}", name: class).id,
       attributes: if(flow, do: %{"control_flow" => flow}, else: %{})
     )
   end
 
-  defp package, do: el("package", "o", name: "o")
+  defp package, do: el("namespace", "o", name: "o")
 
   defp key(class, name), do: "o.#{class}##{name}(Ljava/lang/String;)V"
 
@@ -65,7 +65,7 @@ defmodule SdmapCore.QueryImpactTest do
     classes =
       for c <-
             ~w(Controller Checkout Service Customers Inventory Stock Payments Orders Events Audit Shipping),
-          do: el("class", "o.#{c}", name: c)
+          do: el("unit", "o.#{c}", name: c)
 
     post = contract("operation", "http", nil, "POST /orders")
     payments = contract("operation", "http", "pay", "POST /payments")
@@ -432,15 +432,15 @@ defmodule SdmapCore.QueryImpactTest do
     {:ok, r} = Query.path(elements, links, "POST /orders", "orders.placed", depth: 2)
     assert r.paths == []
 
-    assert {:error, {:no_start, %{type: "package"}}} =
-             Query.impact(elements ++ [package()], links, "package:o", [])
+    assert {:error, {:no_start, %{type: "namespace"}}} =
+             Query.impact(elements ++ [package()], links, "namespace:o", [])
   end
 
   test "a class, a bean and a data type stand for their methods and operations" do
     {elements, links} = map()
     {:ok, method} = Query.impact(elements, links, service_key(), [])
 
-    for ref <- ["class:o.Service", "component:o.Service"] do
+    for ref <- ["unit:o.Service", "component:o.Service"] do
       {:ok, r} = Query.impact(elements, links, ref, [])
       assert Enum.map(r.starts, & &1.name) == ["place(String)"]
       assert r.downstream == method.downstream
@@ -459,9 +459,9 @@ defmodule SdmapCore.QueryImpactTest do
 
   test "impact names the information of a class and a table: what carries and presents it" do
     table = contract("dataset", "sql", "ns", "owners")
-    owner = el("class", "o.Owner", name: "Owner")
-    form = el("class", "o.OwnerForm", name: "OwnerForm")
-    other = el("class", "o.Other", name: "Other")
+    owner = el("unit", "o.Owner", name: "Owner")
+    form = el("unit", "o.OwnerForm", name: "OwnerForm")
+    other = el("unit", "o.Other", name: "Other")
     saved = contract("interaction", "html", "ns", "POST /owners")
     details = el("screen", "ui:details", name: "Owner details")
     name = el("ui_element", "ui:details>name", name: "name")
@@ -488,8 +488,8 @@ defmodule SdmapCore.QueryImpactTest do
              {"OwnerForm", "carries", "POST /owners"}
            ]
 
-    assert information.("class:o.OwnerForm") == [{"OwnerForm", "carries", "POST /owners"}]
-    assert information.("class:o.Owner") == information.("owners")
+    assert information.("unit:o.OwnerForm") == [{"OwnerForm", "carries", "POST /owners"}]
+    assert information.("unit:o.Owner") == information.("owners")
 
     index = Index.new(elements, links)
 

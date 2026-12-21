@@ -164,7 +164,7 @@ defmodule SdmapSpring.Data do
           binary() | nil
         ) :: result()
   def analyze(java, classes, tables, links, read, elements, named_file \\ nil) do
-    class_by_id = for e <- elements, e.type == "class", into: %{}, do: {e.id, e}
+    class_by_id = for e <- elements, e.type == "unit", into: %{}, do: {e.id, e}
     known = elements ++ tables
 
     named =

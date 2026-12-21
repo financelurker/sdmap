@@ -124,7 +124,7 @@ defmodule SdmapUml.Structure do
   def resolver(elements, links) do
     by_key =
       elements
-      |> Enum.filter(&(&1.type in ["class", "data_type"]))
+      |> Enum.filter(&(&1.type in ["unit", "data_type"]))
       |> Enum.sort_by(& &1.id)
       |> Enum.reduce(%{}, fn e, acc -> Map.put_new(acc, e.key, e) end)
 
@@ -148,7 +148,7 @@ defmodule SdmapUml.Structure do
   element.
   """
   @spec of(Element.t(), resolver()) :: t() | nil
-  def of(%Element{type: "method"} = method, resolve) do
+  def of(%Element{type: "function"} = method, resolve) do
     root = method_node(method)
     refs = method_refs(method)
 
@@ -157,7 +157,7 @@ defmodule SdmapUml.Structure do
       else: nil
   end
 
-  def of(%Element{type: type} = element, resolve) when type in ["class", "data_type"] do
+  def of(%Element{type: type} = element, resolve) when type in ["unit", "data_type"] do
     element = shown(element, resolve)
     expand(box(element), refs(element), resolve)
   end
@@ -270,7 +270,7 @@ defmodule SdmapUml.Structure do
   defp target({:java, text}, resolve) do
     with {:ok, type} <- parse(text),
          {name, multiplicity} <- unwrap(type, nil),
-         %Element{type: "class"} = class <- resolve.({:key, name}) do
+         %Element{type: "unit"} = class <- resolve.({:key, name}) do
       {shown(class, resolve), multiplicity}
     else
       _ -> nil
@@ -279,12 +279,12 @@ defmodule SdmapUml.Structure do
 
   defp target({:key, key}, resolve) do
     case resolve.({:key, key}) do
-      %Element{type: "class"} = class -> {shown(class, resolve), nil}
+      %Element{type: "unit"} = class -> {shown(class, resolve), nil}
       _ -> nil
     end
   end
 
-  defp shown(%Element{type: "class"} = class, resolve),
+  defp shown(%Element{type: "unit"} = class, resolve),
     do: resolve.({:represented, class.id}) || class
 
   defp shown(element, _resolve), do: element
@@ -656,10 +656,10 @@ defmodule SdmapUml.Structure do
   name of the box.
   """
   @spec title(Element.t(), Element.t() | nil) :: String.t()
-  def title(%Element{type: "method"} = method, %Element{} = class),
+  def title(%Element{type: "function"} = method, %Element{} = class),
     do: Build.simple_type(class.key) <> "." <> Signature.label(method)
 
-  def title(%Element{type: "method"} = method, nil), do: Signature.label(method)
-  def title(%Element{type: "class"} = class, _parent), do: Build.simple_type(class.key)
+  def title(%Element{type: "function"} = method, nil), do: Signature.label(method)
+  def title(%Element{type: "unit"} = class, _parent), do: Build.simple_type(class.key)
   def title(element, _parent), do: element.name
 end

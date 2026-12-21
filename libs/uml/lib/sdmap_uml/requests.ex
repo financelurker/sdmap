@@ -64,9 +64,9 @@ defmodule SdmapUml.Requests do
         |> Enum.group_by(& &1.from)
         |> Map.new(fn {id, ls} -> {id, Enum.sort_by(ls, &{&1.type, &1.to})} end),
       by_id: Map.new(sorted, &{&1.id, &1}),
-      by_key: for(e <- sorted, e.type in ["class", "method"], into: %{}, do: {e.key, e}),
+      by_key: for(e <- sorted, e.type in ["unit", "function"], into: %{}, do: {e.key, e}),
       builders: SdmapUml.Prepare.builders(elements),
-      roots: for(%{type: "package", key: k} <- sorted, into: MapSet.new(), do: root(k)),
+      roots: for(%{type: "namespace", key: k} <- sorted, into: MapSet.new(), do: root(k)),
       reach: SdmapReach.access(elements, links)
     }
   end

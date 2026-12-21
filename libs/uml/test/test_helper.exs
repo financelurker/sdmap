@@ -95,10 +95,10 @@ defmodule SdmapUml.TestHelper do
   defp build_map(names, picks) do
     [n1, n2, n3, n4, n5, n6, n7, n8 | more] = names
     artifact = element("artifact", "app.jar", name: n1)
-    package = element("package", "p", name: n2, parent: artifact.id)
+    package = element("namespace", "p", name: n2, parent: artifact.id)
 
     class =
-      element("class", "p.C",
+      element("unit", "p.C",
         name: n3,
         parent: package.id,
         attributes: %{
@@ -110,10 +110,10 @@ defmodule SdmapUml.TestHelper do
       )
 
     inner =
-      element("class", "p.C$I", name: n7, parent: class.id, attributes: %{"kind" => "interface"})
+      element("unit", "p.C$I", name: n7, parent: class.id, attributes: %{"kind" => "interface"})
 
     method =
-      element("method", "p.C#m(int)",
+      element("function", "p.C#m(int)",
         name: "m",
         parent: class.id,
         attributes: %{
