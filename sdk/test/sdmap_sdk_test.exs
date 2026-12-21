@@ -93,16 +93,32 @@ defmodule SdmapSdkTest do
 
     assert result == ["a!", "b!"]
 
-    assert collect() == [
+    # The items are worked on at the same time: the outer progress comes in
+    # order, each item's own before it is reported done.
+    events = collect()
+
+    assert for({:outer, _, _, _} = e <- events, do: e) == [
              {:outer, 0, 2, "sources"},
-             {:inner, "A", 1, 1, "classes"},
              {:outer, 1, 2, "sources"},
-             {:inner, "B", 1, 1, "classes"},
              {:outer, 2, 2, "sources"}
            ]
 
+    for {name, done} <- [{"A", 1}, {"B", 2}] do
+      assert Enum.find_index(events, &(&1 == {:inner, name, 1, 1, "classes"})) <
+               Enum.find_index(events, &(&1 == {:outer, done, 2, "sources"}))
+    end
+
+    assert length(events) == 5
+
     assert SdmapSdk.Analyzer.map_nested(input, [], "sources", & &1, fn _, _ -> :x end) == []
     assert collect() == []
+
+    assert_raise ArgumentError, "b", fn ->
+      SdmapSdk.Analyzer.map_nested(input, ["a", "b"], "sources", & &1, fn
+        "b", _ -> raise ArgumentError, "b"
+        item, _ -> item
+      end)
+    end
   end
 
   defp collect do

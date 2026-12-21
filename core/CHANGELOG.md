@@ -190,6 +190,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Analyzers that read nothing an analyzer before them in the order
+  provides run at the same time (`SdmapCore.Order.batches/2`), on the map
+  as it was before them; their contributions are merged in the order, so
+  the map is the same.
+- The map is checked against the specification on all schedulers, in
+  about a hundred chunks; its progress comes after each chunk.
 - The analyzers run in an order that follows from what they provide,
   read, fill and require (`SdmapCore.Order`), never from the names of
   other analyzers; the `matches` links are found as a step of that order,

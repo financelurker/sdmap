@@ -51,11 +51,26 @@ defmodule SdmapJavaArchive.Descriptor do
       ["com.a.B", "com.a.C"]
   """
   @spec classes(String.t()) :: [String.t()]
-  def classes(descriptor) do
-    ~r/L([^;]+);/
-    |> Regex.scan(descriptor, capture: :all_but_first)
-    |> Enum.map(fn [name] -> internal_to_dotted(name) end)
+  def classes(descriptor), do: classes(descriptor, [])
+
+  # Each `L` up to the next `;`, with at least one byte between, from left
+  # to right; an `L` without one is skipped.
+  defp classes(<<?L, rest::binary>>, acc) do
+    case :binary.match(rest, ";") do
+      {0, _} ->
+        classes(rest, acc)
+
+      {pos, 1} ->
+        <<name::binary-size(^pos), ?;, tail::binary>> = rest
+        classes(tail, [internal_to_dotted(name) | acc])
+
+      :nomatch ->
+        Enum.reverse(acc)
+    end
   end
+
+  defp classes(<<_, rest::binary>>, acc), do: classes(rest, acc)
+  defp classes(<<>>, acc), do: Enum.reverse(acc)
 
   @doc """
   Turns an internal class name (`java/lang/String`) or an array class name

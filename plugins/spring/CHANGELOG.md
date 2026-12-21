@@ -219,6 +219,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer reads each class of an artifact once, finds archive
+  entries by name, and works on data access, HTTP clients and gRPC beside
+  its other steps; its result does not change.
 - Renamed the Mix application `sdm_spring` to `sdmap_spring` and its modules from
   `SdmSpring` to `SdmapSpring`.
 

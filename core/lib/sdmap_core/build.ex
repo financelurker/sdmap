@@ -106,8 +106,11 @@ defmodule SdmapCore.Build do
       the output (see `SdmapSdk.Output.Input`), and `{:output, dir, :written
       | :kept | :failed}`.
 
-  Progress of an analyzer or output may come from any process; the rest comes from
-  the process that runs the build.
+  Analyzers that run at the same time (see `SdmapCore.Order.batches/2`)
+  report their start and progress as they go, interleaved; their `:done`
+  or `:failed` come in the order of the plan. The start and progress of an
+  analyzer, and the progress of an output, may come from any process; the
+  rest comes from the process that runs the build.
   """
   @type event ::
           {:cache, :keyed | :hit | :miss}
@@ -497,14 +500,15 @@ defmodule SdmapCore.Build do
       view: nil
     }
 
-    {steps, cycles} = plan(candidates, plugins)
+    {batches, cycles} = plan(candidates, plugins)
     initial = Enum.reduce(cycles, initial, &cycle/2)
+    context = {listed, plugins, sources, read, source_ids}
 
     state =
-      steps
+      batches
       |> Enum.reduce(initial, fn
-        :matches, state -> add_matches(state)
-        analyzer, state -> step(analyzer, listed, plugins, sources, read, source_ids, state)
+        [:matches], state -> add_matches(state)
+        batch, state -> run_batch(batch, context, state)
       end)
       |> then(fn state ->
         candidates
@@ -524,12 +528,13 @@ defmodule SdmapCore.Build do
 
   # The steps in their order (`SdmapCore.Order`): the candidates, which are
   # sorted by type, and the `matches` links.
+  # The steps of the plan in batches (see `SdmapCore.Order.batches/2`), each
+  # analyzer with its configuration.
   defp plan(candidates, plugins) do
     by_type = Map.new(candidates, &{&1.type, &1})
 
-    {steps, cycles} =
-      candidates
-      |> Enum.map(fn analyzer ->
+    declared =
+      Enum.map(candidates, fn analyzer ->
         module = Map.fetch!(plugins.analyzers, analyzer.type)
 
         %{
@@ -540,9 +545,14 @@ defmodule SdmapCore.Build do
           fills: fills(module)
         }
       end)
-      |> Order.plan()
 
-    {Enum.map(steps, &Map.get(by_type, &1, &1)), cycles}
+    {steps, cycles} = Order.plan(declared)
+
+    batches =
+      for batch <- Order.batches(steps, declared),
+          do: Enum.map(batch, &Map.get(by_type, &1, &1))
+
+    {batches, cycles}
   end
 
   defp fills(module),
@@ -570,20 +580,50 @@ defmodule SdmapCore.Build do
   # Runs an analyzer whose requirements have run and that is listed in the
   # configuration or applies to what is found so far. Any other one is
   # left out at the end.
-  defp step(analyzer, listed, plugins, sources, read, source_ids, state) do
-    module = Map.fetch!(plugins.analyzers, analyzer.type)
+  # The analyzers of a batch read nothing that the others provide, so all
+  # of them see the map as it is before the batch, and run at the same
+  # time; their contributions are merged in the order of the plan, as if
+  # they ran one after another.
+  defp run_batch(batch, {listed, plugins, sources, read, source_ids}, state) do
+    {state, view} = view(state)
 
-    if Enum.all?(module.requires(), &MapSet.member?(state.done, &1)) do
-      {state, probe} = view(state)
+    runs =
+      for analyzer <- batch,
+          module = Map.fetch!(plugins.analyzers, analyzer.type),
+          Enum.all?(module.requires(), &MapSet.member?(state.done, &1)),
+          do: {analyzer, module, runs?(analyzer, module, listed, state, view, sources, read)}
 
-      if Map.has_key?(listed, analyzer.type) or
-           applies?(module, input(state, probe, sources, read, %{})),
-         do: run_analyzer(state, analyzer, module, sources, read, source_ids),
-         else: %{state | status: Map.put(state.status, analyzer.type, :not_applicable)}
-    else
-      state
-    end
+    report = state.progress
+
+    running =
+      for {analyzer, module, true} <- runs,
+          do: {analyzer, module, input(state, view, sources, read, analyzer.options)}
+
+    results =
+      case running do
+        [one] ->
+          [analyzer_result(one, report)]
+
+        _ ->
+          running
+          |> Task.async_stream(&analyzer_result(&1, report), ordered: true, timeout: :infinity)
+          |> Enum.map(fn {:ok, result} -> result end)
+      end
+      |> Map.new()
+
+    Enum.reduce(runs, state, fn
+      {analyzer, module, true}, state ->
+        merge_result(state, analyzer, module, results[analyzer.type], source_ids)
+
+      {analyzer, _module, false}, state ->
+        %{state | status: Map.put(state.status, analyzer.type, :not_applicable)}
+    end)
   end
+
+  defp runs?(analyzer, module, listed, state, view, sources, read),
+    do:
+      Map.has_key?(listed, analyzer.type) or
+        applies?(module, input(state, view, sources, read, %{}))
 
   # What becomes of a candidate that never got to run: a listed one is
   # skipped and reported, any other one did not apply.
@@ -689,13 +729,12 @@ defmodule SdmapCore.Build do
     }
   end
 
-  defp run_analyzer(state, analyzer, module, sources, read, source_ids) do
+  # Runs an analyzer on its input.
+  defp analyzer_result({analyzer, module, input}, report) do
     type = analyzer.type
-    report = state.progress
-    {state, view} = view(state)
 
     input = %{
-      input(state, view, sources, read, analyzer.options)
+      input
       | progress: fn done, total, unit ->
           report.({:analyzer, type, {:progress, done, total, unit}})
           :ok
@@ -708,14 +747,21 @@ defmodule SdmapCore.Build do
         end
     }
 
-    loc = location(analyzer)
     report.({:analyzer, type, :started})
     started = System.monotonic_time(:millisecond)
-    result = call_analyzer(module, input, loc)
+    result = call_analyzer(module, input, location(analyzer))
 
     Logger.info(
       "analyzer #{analyzer.type} took #{System.monotonic_time(:millisecond) - started} ms"
     )
+
+    {type, result}
+  end
+
+  defp merge_result(state, analyzer, module, result, source_ids) do
+    type = analyzer.type
+    report = state.progress
+    loc = location(analyzer)
 
     with {:ok, contribution} <- result,
          {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc),
@@ -1045,17 +1091,30 @@ defmodule SdmapCore.Build do
 
     total = length(items)
     if total > 0, do: progress.({:map, {:checking, 0, total}})
-    report = every_percent(&progress.({:map, {:checking, &1, &2}}), total)
 
-    errors =
-      schema_errors(schema, %{map | "elements" => [], "links" => []}, "") ++
-        (items
-         |> Enum.with_index(1)
-         |> Enum.flat_map(fn {{pointer, item_schema, item}, done} ->
-           errors = schema_errors(item_schema, item, pointer)
-           report.(done)
-           errors
-         end))
+    # In about a hundred chunks, checked on all schedulers and reported in
+    # order as each is done.
+    item_errors =
+      items
+      |> Enum.chunk_every(max(div(total + 99, 100), 1))
+      |> Task.async_stream(
+        fn chunk ->
+          {length(chunk),
+           Enum.flat_map(chunk, fn {pointer, item_schema, item} ->
+             schema_errors(item_schema, item, pointer)
+           end)}
+        end,
+        ordered: true,
+        timeout: :infinity
+      )
+      |> Enum.map_reduce(0, fn {:ok, {n, errors}}, done ->
+        progress.({:map, {:checking, done + n, total}})
+        {errors, done + n}
+      end)
+      |> elem(0)
+      |> Enum.concat()
+
+    errors = schema_errors(schema, %{map | "elements" => [], "links" => []}, "") ++ item_errors
 
     case errors do
       [] -> SdmapSpec.Rules.check(:map, map)
@@ -1067,16 +1126,6 @@ defmodule SdmapCore.Build do
     case SdmapSpec.Schema.validate(schema, value) do
       :ok -> []
       {:error, errors} -> for {path, message} <- errors, do: {pointer <> path, message}
-    end
-  end
-
-  # Calls `report` with done and total each time another percent is done.
-  defp every_percent(_report, 0), do: fn _done -> :ok end
-
-  defp every_percent(report, total) do
-    fn done ->
-      if div(done * 100, total) != div((done - 1) * 100, total), do: report.(done, total)
-      :ok
     end
   end
 

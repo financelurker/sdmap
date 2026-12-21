@@ -52,6 +52,7 @@ defmodule SdmapJpa.TestHelper do
   @doc "An analyzer input with the JAR as jar source `app`."
   def input(bytes \\ shop(), elements \\ shop_elements(), options \\ %{}) do
     sha = SdmapSpec.Id.digest(bytes)
+    test = self()
 
     source = %SdmapSdk.Analyzer.SnapshotSource{
       id: "app",
@@ -72,7 +73,7 @@ defmodule SdmapJpa.TestHelper do
       sources: [source],
       read: fn
         "app", "artifact" -> {:ok, bytes}
-        source, item -> read_other(source, item)
+        source, item -> read_other(test, source, item)
       end,
       elements: elements,
       links: [],
@@ -80,11 +81,14 @@ defmodule SdmapJpa.TestHelper do
     }
   end
 
-  # Other artifacts of a test, by `Process.put({:artifact, source}, bytes)`.
-  defp read_other(source, "artifact") do
-    case Process.get({:artifact, source}) do
+  # Other artifacts of a test, by `Process.put({:artifact, source}, bytes)`
+  # in the test's process; the analyzer may read them from another one.
+  defp read_other(test, source, "artifact") do
+    {:dictionary, dictionary} = Process.info(test, :dictionary)
+
+    case List.keyfind(dictionary, {:artifact, source}, 0) do
       nil -> {:error, :not_found}
-      bytes -> {:ok, bytes}
+      {_, bytes} -> {:ok, bytes}
     end
   end
 end
