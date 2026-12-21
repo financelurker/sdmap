@@ -108,9 +108,11 @@ defmodule SdmapCore.Build do
 
   Analyzers that run at the same time (see `SdmapCore.Order.batches/2`)
   report their start and progress as they go, interleaved; their `:done`
-  or `:failed` come in the order of the plan. The start and progress of an
-  analyzer, and the progress of an output, may come from any process; the
-  rest comes from the process that runs the build.
+  or `:failed` come in the order of the plan. Outputs, too, render at the
+  same time and interleave their start and progress; their `:written`,
+  `:kept` or `:failed` come in the configured order. The start and
+  progress of an analyzer or output may come from any process; the rest
+  comes from the process that runs the build.
   """
   @type event ::
           {:cache, :keyed | :hit | :miss}
@@ -173,11 +175,20 @@ defmodule SdmapCore.Build do
          {:ok, built} <- map(config, plugins, opts) do
       use_cache = Keyword.get(opts, :cache, true) != false
 
-      {written, kept, output_diagnostics} =
-        render_outputs(config, plugins, built, use_cache, progress(opts))
+      # The outputs and the query index read the map at the same time; it
+      # is shared as a persistent term, so that no task copies it.
+      shared = {__MODULE__, make_ref()}
+      :persistent_term.put(shared, built)
 
-      put_view_names(config, built)
-      store_diagnostics = put_store(config, built, opts)
+      {{written, kept, output_diagnostics}, store_diagnostics} =
+        try do
+          store = Task.async(fn -> put_store(config, :persistent_term.get(shared), opts) end)
+          outputs = render_outputs(config, plugins, shared, use_cache, progress(opts))
+          put_view_names(config, built)
+          {outputs, Task.await(store, :infinity)}
+        after
+          :persistent_term.erase(shared)
+        end
 
       Logger.info(
         "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
@@ -1132,32 +1143,46 @@ defmodule SdmapCore.Build do
   ## Outputs
 
   # Each output is rendered and written, unless the output cache finds it
-  # unchanged; then its directory stays as it is.
-  defp render_outputs(config, plugins, built, use_cache, progress) do
+  # unchanged; then its directory stays as it is. The outputs render at the
+  # same time, from the shared map, and are written one after another in
+  # the configured order, so directories are replaced as if they rendered
+  # in turn.
+  defp render_outputs(config, plugins, shared, use_cache, progress) do
     progress.({:outputs, length(config.outputs)})
 
     results =
-      for output <- config.outputs do
-        module = Map.fetch!(plugins.outputs, output.type)
-        loc = %{"output" => output.type, "pointer" => output.pointer}
-        key = output_key(config, output, built, module)
-        progress.({:output, output.dir, :started})
-
-        result =
-          if use_cache and key != nil and
-               OutputCache.fresh?(config.cache_dir, output.pointer, key, output.dir) do
-            Logger.info("output #{output.type} unchanged, kept #{output.dir}")
-            {:kept, output.dir}
-          else
-            render_output(config, output, module, built, key, loc, progress)
-          end
-
+      config.outputs
+      |> Task.async_stream(&prepare_output(&1, config, plugins, shared, use_cache, progress),
+        ordered: true,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, {output, prepared}} ->
+        result = finish_output(prepared, config, output, progress)
         progress.({:output, output.dir, output_status(result)})
         result
-      end
+      end)
 
     {for({status, dir} <- results, status in [:ok, :kept], do: dir),
      for({:kept, dir} <- results, do: dir), for({:error, ds} <- results, d <- ds, do: d)}
+  end
+
+  defp prepare_output(output, config, plugins, shared, use_cache, progress) do
+    built = :persistent_term.get(shared)
+    module = Map.fetch!(plugins.outputs, output.type)
+    loc = %{"output" => output.type, "pointer" => output.pointer}
+    key = output_key(config, output, built, module)
+    progress.({:output, output.dir, :started})
+
+    prepared =
+      if use_cache and key != nil and
+           OutputCache.fresh?(config.cache_dir, output.pointer, key, output.dir) do
+        Logger.info("output #{output.type} unchanged, kept #{output.dir}")
+        {:kept, output.dir}
+      else
+        render_output(config, output, module, built, key, loc, progress)
+      end
+
+    {output, prepared}
   end
 
   # The query index, if the caller says how views project the map.
@@ -1196,17 +1221,25 @@ defmodule SdmapCore.Build do
   defp render_output(config, output, module, built, key, loc, progress) do
     if key, do: OutputCache.delete(config.cache_dir, output.pointer)
 
-    report = fn done, total, unit ->
-      progress.({:output, output.dir, {:progress, done, total, unit}})
-      :ok
-    end
-
-    input = %{output_input(config, built) | progress: report}
+    input = %{output_input(config, built) | progress: output_report(output, progress)}
 
     with {:ok, files} <- call_output(module, input, output.options, loc),
-         :ok <- Writer.write(output.dir, files, loc, report) do
+         do: {:rendered, files, key, loc}
+  end
+
+  defp finish_output({:rendered, files, key, loc}, config, output, progress) do
+    with :ok <- Writer.write(output.dir, files, loc, output_report(output, progress)) do
       if key, do: OutputCache.put(config.cache_dir, output.pointer, key, OutputCache.files(files))
       {:ok, output.dir}
+    end
+  end
+
+  defp finish_output(result, _config, _output, _progress), do: result
+
+  defp output_report(output, progress) do
+    fn done, total, unit ->
+      progress.({:output, output.dir, {:progress, done, total, unit}})
+      :ok
     end
   end
 

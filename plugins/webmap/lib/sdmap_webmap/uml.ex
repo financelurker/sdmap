@@ -233,71 +233,112 @@ defmodule SdmapWebmap.Uml do
     shown = shown_structures(flows ++ classes, structures, structure_env, numbers)
     step.(7)
 
+    unlisted = unlisted(others.shadows, full_links, by_id)
+
+    # The files are made on all schedulers. What they read is shared as a
+    # persistent term, so that each task does not copy it; each function
+    # of `file_list/2` takes it from there.
+    key = {__MODULE__, make_ref()}
+
+    :persistent_term.put(key, %{
+      ctx: ctx,
+      shown: shown,
+      lineage: lineage,
+      used_in: used_in,
+      search: fn -> search(by_id, numbers, locations, unlisted) end
+    })
+
+    parts = %{
+      boxes: boxes,
+      hashes: hashes,
+      flows: flows,
+      classes: classes,
+      structures: structures,
+      elements: for(n <- element_numbers(lineage, used_in, numbers), do: {n, ctx.ids[n]})
+    }
+
+    try do
+      make_files(
+        [
+          {"uml/map.js", fn -> script("map", [map]) end},
+          {"uml/search.js", fn -> script("search", [shared(key).search.()]) end}
+          | file_list(key, parts)
+        ],
+        input.progress
+      )
+    after
+      :persistent_term.erase(key)
+    end
+  end
+
+  # The files of the diagrams, activities, structures and elements, sorted
+  # by path, each with the function that makes it.
+  defp file_list(key, parts) do
+    %{boxes: boxes, hashes: hashes, flows: flows, classes: classes} = parts
+
     diagrams =
       for {%Box{inner: inner} = box, _chain} <- boxes, inner != nil do
-        {"uml/d/#{hashes[box.id]}.js",
-         fn -> script("diagram", [hashes[box.id], diagram(box, ctx)]) end}
+        hash = hashes[box.id]
+        {"uml/d/#{hash}.js", fn -> script("diagram", [hash, diagram(box, shared(key).ctx)]) end}
       end
 
     flow_files =
       for {id, activities} <- flows do
-        {"uml/f/#{hashes[id]}.js",
-         fn -> script("flows", flows_args(hashes[id], activities, shown)) end}
+        hash = hashes[id]
+
+        {"uml/f/#{hash}.js",
+         fn -> script("flows", flows_args(hash, activities, shared(key).shown)) end}
       end
 
     class_files =
       for {"c-" <> hash = file, activities} <- classes do
-        {"uml/c/#{hash}.js", fn -> script("flows", flows_args(file, activities, shown)) end}
+        {"uml/c/#{hash}.js",
+         fn -> script("flows", flows_args(file, activities, shared(key).shown)) end}
       end
 
     structure_files =
-      for {key, {hash, _found}} <- structures do
-        {"uml/s/#{hash}.js", fn -> script("structure", [hash, shown[key]]) end}
+      for {s_key, {hash, _found}} <- parts.structures do
+        {"uml/s/#{hash}.js", fn -> script("structure", [hash, shared(key).shown[s_key]]) end}
       end
 
     element_files =
-      for n <- element_numbers(lineage, used_in, numbers) do
-        id = ctx.ids[n]
-
+      for {n, id} <- parts.elements do
         {"uml/e/#{n}.js",
          fn ->
+           %{lineage: lineage, used_in: used_in, ctx: ctx} = shared(key)
            json = element_flow(id, Map.get(lineage, id), Map.get(used_in, id, []), ctx)
            script("element", [n, json])
          end}
       end
 
-    unlisted = unlisted(others.shadows, full_links, by_id)
-
-    files =
-      Enum.sort_by(
-        diagrams ++ flow_files ++ class_files ++ structure_files ++ element_files,
-        &elem(&1, 0)
-      )
-
-    make_files(
-      [
-        {"uml/map.js", fn -> script("map", [map]) end},
-        {"uml/search.js",
-         fn -> script("search", [search(by_id, numbers, locations, unlisted)]) end}
-        | files
-      ],
-      input.progress
+    Enum.sort_by(
+      diagrams ++ flow_files ++ class_files ++ structure_files ++ element_files,
+      &elem(&1, 0)
     )
   end
 
-  # Makes the files, each from its function, reporting one file done after
-  # each.
+  defp shared(key), do: :persistent_term.get(key)
+
+  # Makes the files, each from its function, on all schedulers, reporting
+  # the files done after each chunk, in order.
   defp make_files(files, progress) do
     total = length(files)
     progress.(0, total, "files")
 
     files
-    |> Enum.with_index(1)
-    |> Enum.map(fn {{path, make}, done} ->
-      file = {path, make.()}
+    |> chunks()
+    |> Task.async_stream(fn chunk -> Enum.map(chunk, fn {path, make} -> {path, make.()} end) end,
+      max_concurrency: System.schedulers_online(),
+      ordered: true,
+      timeout: :infinity
+    )
+    |> Enum.map_reduce(0, fn {:ok, made}, done ->
+      done = done + length(made)
       progress.(done, total, "files")
-      file
+      {made, done}
     end)
+    |> elem(0)
+    |> Enum.concat()
   end
 
   # The arguments of a file of activities: its name, the activities, and
@@ -327,7 +368,7 @@ defmodule SdmapWebmap.Uml do
     keys = Enum.sort(keys)
 
     json =
-      parallel_map(keys, fn key ->
+      shared_map(keys, {structures, env, numbers}, fn key, {structures, env, numbers} ->
         found =
           case structures do
             %{^key => {_hash, found}} -> found
@@ -391,7 +432,7 @@ defmodule SdmapWebmap.Uml do
 
     keys = contracts ++ for({id, _} <- numbers, p <- ["method:", "table:"], do: p <> id)
 
-    for {key, found} <- Enum.zip(keys, parallel_map(keys, &key_structure(&1, env))),
+    for {key, found} <- Enum.zip(keys, shared_map(keys, env, &key_structure/2)),
         found != nil,
         into: %{},
         do: {key, {binary_part(SdmapSpec.Id.digest(key), 0, 20), found}}
@@ -405,17 +446,33 @@ defmodule SdmapWebmap.Uml do
   defp parallel_map([], _fun), do: []
 
   defp parallel_map(list, fun) do
-    workers = System.schedulers_online()
-    size = max(div(length(list) + 4 * workers - 1, 4 * workers), 1)
-
     list
-    |> Enum.chunk_every(size)
+    |> chunks()
     |> Task.async_stream(&Enum.map(&1, fun),
-      max_concurrency: workers,
+      max_concurrency: System.schedulers_online(),
       ordered: true,
       timeout: :infinity
     )
     |> Enum.flat_map(fn {:ok, results} -> results end)
+  end
+
+  # `parallel_map/2` with `shared` as a second argument, which the tasks
+  # read as a persistent term instead of copying it.
+  defp shared_map(list, shared, fun) do
+    key = {__MODULE__, make_ref()}
+    :persistent_term.put(key, shared)
+
+    try do
+      parallel_map(list, &fun.(&1, :persistent_term.get(key)))
+    after
+      :persistent_term.erase(key)
+    end
+  end
+
+  # About four chunks for each scheduler.
+  defp chunks(list) do
+    workers = System.schedulers_online()
+    Enum.chunk_every(list, max(div(length(list) + 4 * workers - 1, 4 * workers), 1))
   end
 
   @doc """
@@ -586,11 +643,14 @@ defmodule SdmapWebmap.Uml do
           own = box.element && ctx.numbers[box.element],
           items = behaviour_items(box),
           extra = Map.get(called, own, []),
-          items != [] or extra != [],
-          {activities, outside} = activities(items, extra, own, env, ctx),
-          activities != %{} do
-        {box.id, activities, outside}
+          items != [] or extra != [] do
+        {box.id, items, extra, own}
       end
+      |> shared_map({env, ctx}, fn {id, items, extra, own}, {env, ctx} ->
+        {activities, outside} = activities(items, extra, own, env, ctx)
+        {id, activities, outside}
+      end)
+      |> Enum.reject(fn {_id, activities, _outside} -> activities == %{} end)
 
     outside =
       found

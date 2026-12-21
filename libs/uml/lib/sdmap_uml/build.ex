@@ -484,6 +484,20 @@ defmodule SdmapUml.Build do
 
   defp full_context({elements, links}) do
     by_id = Map.new(elements, &{&1.id, &1})
+
+    uses =
+      for(
+        {type, _} <- SdmapSpec.Contract.realization_links(),
+        l <- links,
+        l.type == type,
+        Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
+        not java?(by_id[l.to]),
+        do: {l.from, {type, l.to}}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end)
+
+    callees = callees(elements, links)
     pairs = fn type -> for l <- links, l.type == type, do: {l.from, l.to} end
 
     # Contracts realized by each method: operations it serves or requests,
@@ -516,18 +530,9 @@ defmodule SdmapUml.Build do
       # it an entry of its bean: one that only uses a table, a service or a
       # value keeps its place among the public operations.
       offered: realized_by.(@entry_links),
-      uses:
-        for(
-          {type, _} <- SdmapSpec.Contract.realization_links(),
-          l <- links,
-          l.type == type,
-          Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
-          not java?(by_id[l.to]),
-          do: {l.from, {type, l.to}}
-        )
-        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-        |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end),
-      callees: callees(elements, links),
+      uses: uses,
+      callees: callees,
+      use_reach: use_reach(callees, uses),
       carries: carried(links, by_id),
       same: same_channels(elements),
       same_operations: same_operations(elements),
@@ -707,7 +712,7 @@ defmodule SdmapUml.Build do
   # and id.
   defp uses(method, full) do
     own = Map.get(full.uses, method, [])
-    reached = reach([method], full.callees, MapSet.new([method])) |> MapSet.delete(method)
+    reached = full.use_reach |> Map.get(method, MapSet.new()) |> MapSet.delete(method)
 
     class = parent_of(full, method)
 
@@ -768,17 +773,83 @@ defmodule SdmapUml.Build do
     end
   end
 
-  defp reach([], _callees, seen), do: seen
+  # For each method, the methods with uses (in `uses`) that it reaches by
+  # one or more calls, as a set; computed once for all methods over the
+  # strongly connected components of the calls (Tarjan's algorithm), which
+  # come callees first, so each component unites those of its callees.
+  @doc false
+  # Public for its property test only.
+  @spec use_reach(%{String.t() => [String.t()]}, %{String.t() => term()}) ::
+          %{String.t() => MapSet.t(String.t())}
+  def use_reach(callees, uses) do
+    st = %{i: 0, index: %{}, low: %{}, stack: [], on: MapSet.new(), reach: %{}}
 
-  defp reach(ids, callees, seen) do
-    next =
-      for id <- ids,
-          c <- Map.get(callees, id, []),
-          not MapSet.member?(seen, c),
-          uniq: true,
-          do: c
+    callees
+    |> Map.keys()
+    |> Enum.sort()
+    |> Enum.reduce(st, fn v, st ->
+      if Map.has_key?(st.index, v), do: st, else: connect(v, callees, uses, st)
+    end)
+    |> Map.fetch!(:reach)
+  end
 
-    reach(next, callees, Enum.reduce(next, seen, &MapSet.put(&2, &1)))
+  defp connect(v, callees, uses, st) do
+    st = %{
+      st
+      | index: Map.put(st.index, v, st.i),
+        low: Map.put(st.low, v, st.i),
+        i: st.i + 1,
+        stack: [v | st.stack],
+        on: MapSet.put(st.on, v)
+    }
+
+    st =
+      Enum.reduce(Map.get(callees, v, []), st, fn w, st ->
+        cond do
+          not Map.has_key?(st.index, w) ->
+            st = connect(w, callees, uses, st)
+            %{st | low: Map.update!(st.low, v, &min(&1, st.low[w]))}
+
+          MapSet.member?(st.on, w) ->
+            %{st | low: Map.update!(st.low, v, &min(&1, st.index[w]))}
+
+          true ->
+            st
+        end
+      end)
+
+    if st.low[v] == st.index[v], do: component(v, callees, uses, st), else: st
+  end
+
+  # Pops the component of `v` and sets the reach of each of its methods:
+  # the methods with uses among its callees outside it and what they reach,
+  # and, if it is a cycle, its own methods with uses.
+  defp component(v, callees, uses, st) do
+    {members, [^v | stack]} = Enum.split_while(st.stack, &(&1 != v))
+    members = [v | members]
+    in_component = MapSet.new(members)
+
+    own =
+      if length(members) > 1,
+        do: for(m <- members, Map.has_key?(uses, m), into: MapSet.new(), do: m),
+        else: MapSet.new()
+
+    reach =
+      for m <- members,
+          w <- Map.get(callees, m, []),
+          not MapSet.member?(in_component, w),
+          reduce: own do
+        acc ->
+          acc = if Map.has_key?(uses, w), do: MapSet.put(acc, w), else: acc
+          MapSet.union(acc, Map.get(st.reach, w, MapSet.new()))
+      end
+
+    %{
+      st
+      | stack: stack,
+        on: MapSet.difference(st.on, in_component),
+        reach: Enum.reduce(members, st.reach, &Map.put(&2, &1, reach))
+    }
   end
 
   defp use_of(type, contract, deep?) do

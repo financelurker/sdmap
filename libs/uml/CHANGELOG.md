@@ -119,6 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The contracts a behaviour uses through the methods it calls are found
+  from the strongly connected components of the calls, once for all
+  methods, instead of by a search for each method; the diagrams are the
+  same.
 - Renamed the Mix application `sdm_uml` to `sdmap_uml` and its modules from
   `SdmUml` to `SdmapUml`.
 
