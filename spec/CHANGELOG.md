@@ -225,6 +225,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `matches` links are found once every analyzer that adds contracts has
+  run, before the analyzers that read them; `ui` follows them to the code
+  that serves a request instead of comparing address patterns itself.
 - Renamed the Mix application `sdm_spec` to `sdmap_spec` and its modules from
   `SdmSpec` to `SdmapSpec`.
 

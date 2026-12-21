@@ -81,9 +81,30 @@ defmodule SdmapJavaIo.Analyzer do
   @impl true
   def requires, do: ["jar"]
 
-  @doc "Runs after `spring`, whose resource files it links to."
   @impl true
-  def runs_after, do: ["spring"]
+  def provides,
+    do: [
+      "dataset:file",
+      "handles:file",
+      "reads:file",
+      "reads_resource",
+      "trigger:file",
+      "writes:file"
+    ]
+
+  @doc "Reads the resource files that a framework found, to link them."
+  @impl true
+  def reads,
+    do: [
+      "artifact",
+      "calls",
+      "class",
+      "dataset:file",
+      "handles:file",
+      "method",
+      "resource_file",
+      "trigger:file"
+    ]
 
   @doc "Applies if a method of the artifact calls one of the JDK's file methods."
   @impl true

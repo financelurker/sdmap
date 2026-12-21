@@ -72,12 +72,32 @@ defmodule SdmapUi.Analyzer do
   @impl true
   def requires, do: []
 
+  @impl true
+  def provides, do: ["area.diagnostics", "interaction.outcomes", "leads_to", "screen.diagnostics"]
+
   @doc """
-  The analyzers that offer interactions or render templates: `html`,
-  `js` and `spring`. One that does not run does not hold this one back.
+  Reads what offers interactions and renders templates, whoever found
+  it, and the `matches` of operations.
   """
   @impl true
-  def runs_after, do: ["html", "js", "spring"]
+  def reads,
+    do: [
+      "area",
+      "exposes",
+      "includes",
+      "interaction",
+      "matches",
+      "method",
+      "method.spring",
+      "offers",
+      "operation",
+      "renders",
+      "represents",
+      "requests",
+      "screen",
+      "template",
+      "ui_element"
+    ]
 
   @doc "Applies if the map has an `interaction`."
   @impl true

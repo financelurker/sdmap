@@ -273,10 +273,11 @@ defmodule SdmapCoreTest do
     assert Enum.all?(report.diagnostics, &(&1.severity != :error))
   end
 
-  test "enrichments never change what is there; such a contribution is left out", %{
-    tmp_dir: dir
-  } do
-    for kind <- ~w(conflict twice unknown layer) do
+  test "enrichments never change what is there nor add what the analyzer does not provide; such a contribution is left out",
+       %{
+         tmp_dir: dir
+       } do
+    for kind <- ~w(conflict twice unknown layer undeclared) do
       sub = Path.join(dir, kind)
       File.mkdir_p!(sub)
 

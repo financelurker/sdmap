@@ -118,6 +118,26 @@ defmodule SdmapJar.Analyzer do
   @impl true
   def requires, do: []
 
+  @impl true
+  def provides,
+    do: [
+      "artifact",
+      "calls",
+      "class",
+      "copies",
+      "exposes:java",
+      "implements",
+      "library",
+      "method",
+      "operation:java",
+      "overrides",
+      "package",
+      "references"
+    ]
+
+  @impl true
+  def reads, do: []
+
   @doc "Applies if the snapshot has a source of type `jar`."
   @impl true
   def applies?(input), do: Enum.any?(input.sources, &(&1.type == "jar"))
@@ -314,7 +334,7 @@ defmodule SdmapJar.Analyzer do
     lib_entries = library_entries(jar, lib_prefixes)
     class_entries = class_entries(jar, classes_prefix)
     report = progress(opts[:progress], length(lib_entries) + length(class_entries))
-    {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report)
+    {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report, opts)
 
     {classes, package_infos, class_warnings} =
       classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
@@ -486,12 +506,16 @@ defmodule SdmapJar.Analyzer do
         do: e
   end
 
-  defp libraries(jar, jars, artifact, report) do
+  defp libraries(jar, jars, artifact, report, opts) do
     {found, warnings} =
       jars
+      |> Task.async_stream(&library(jar, &1),
+        max_concurrency: Keyword.fetch!(opts, :max_concurrency),
+        ordered: true,
+        timeout: :infinity
+      )
       |> Enum.with_index(1)
-      |> Enum.map(fn {entry, done} ->
-        result = library(jar, entry)
+      |> Enum.map(fn {{:ok, result}, done} ->
         report.(done)
         result
       end)

@@ -153,7 +153,23 @@ defmodule SdmapGrpcJava.Analyzer do
   def requires, do: ["jar"]
 
   @impl true
-  def runs_after, do: []
+  def provides,
+    do: [
+      "carries:grpc",
+      "class.grpc",
+      "component",
+      "data_type",
+      "exposes:grpc",
+      "intercepts",
+      "library.grpc",
+      "method.grpc",
+      "operation:grpc",
+      "represents",
+      "requests:grpc"
+    ]
+
+  @impl true
+  def reads, do: ["artifact", "class", "library", "method"]
 
   @doc """
   Applies if the `jar` analyzer found grpc-java: a bundled library of the
@@ -395,7 +411,15 @@ defmodule SdmapGrpcJava.Analyzer do
       |> Enum.filter(&library_entry?/1)
       |> Enum.sort_by(& &1.name)
 
-    results = for lib <- libs, do: {lib.name, library_classes(lib, wanted, archive)}
+    # One library per scheduler, in their order: the result is the same.
+    results =
+      libs
+      |> Task.async_stream(&{&1.name, library_classes(&1, wanted, archive)},
+        max_concurrency: System.schedulers_online(),
+        ordered: true,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, result} -> result end)
 
     classes = for {_, {:ok, list}} <- results, c <- list, do: c
 

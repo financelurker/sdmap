@@ -424,8 +424,8 @@ way for every technology:
 - From an `interaction`, it follows the elements that `offers` it, their
   `requests` links to operations, and the code that `exposes` such an
   operation: one with the same contract id, or else one of the same
-  technology and namespace whose address overlaps, by the rules of
-  [Matching contracts](#matching-contracts). From that code it follows
+  technology and namespace that `matches` joins with it (see
+  [Matching contracts](#matching-contracts)). From that code it follows
   the `renders` links to templates, and from them, backwards, the
   `represents` links to the screens and areas that show them. The
   interaction `leads_to` each of them, with `heuristic: true`.
@@ -959,9 +959,10 @@ service that offers the address. [`grpc`](technologies/grpc.md) says so
 How likely two such contracts are to meet at run time is an estimate: an
 [inference](#inferences) of the kind `match`, not a fact of the link.
 
-The `matches` links of a map are found after its analyzers have run, by
-the rules of the technologies, so that every map decides the same way
-whichever analyzer found the contracts.
+The `matches` links of a map are found once every analyzer that adds
+contracts has run, by the rules of the technologies, so that every map
+decides the same way whichever analyzer found the contracts. Analyzers
+that read them, such as `ui`, run after that.
 
 ### Configuration values
 

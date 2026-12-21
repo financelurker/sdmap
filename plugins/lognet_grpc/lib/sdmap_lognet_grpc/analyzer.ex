@@ -73,9 +73,36 @@ defmodule SdmapLognetGrpc.Analyzer do
   @impl true
   def requires, do: ["jar", "grpc_java"]
 
-  @doc "Runs after `spring`, if it runs, so that the beans of service classes exist."
   @impl true
-  def runs_after, do: ["spring"]
+  def provides,
+    do: [
+      "carries:grpc",
+      "component",
+      "exposes:grpc",
+      "intercepts",
+      "operation:grpc",
+      "represents"
+    ]
+
+  @doc """
+  Reads the beans (`component`, `represents`) that a framework found, so
+  that a service represents the bean of its class.
+  """
+  @impl true
+  def reads,
+    do: [
+      "artifact",
+      "class",
+      "component",
+      "data_type",
+      "exposes:grpc",
+      "library",
+      "method",
+      "method.grpc",
+      "operation:grpc",
+      "represents",
+      "requests:grpc"
+    ]
 
   @doc """
   Applies if the `jar` analyzer found LogNet: a bundled library of the

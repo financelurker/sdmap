@@ -266,14 +266,14 @@ defmodule SdmapUi.AnalyzerTest do
       assert c.links == [] and c.enrichments == []
     end
 
-    test "serves a request through an operation whose pattern overlaps", ctx do
+    test "serves a request through an operation that it matches", ctx do
       pattern = operation("shop", "GET /{}")
 
       elements = ctx.elements ++ [pattern]
 
       links =
         ctx.links ++
-          [Link.new("exposes", method("home()").id, pattern.id)]
+          [Link.new("exposes", method("home()").id, pattern.id) | matches(elements)]
 
       c = analyze(elements, links)
 
@@ -295,7 +295,10 @@ defmodule SdmapUi.AnalyzerTest do
       }
 
       elements = ctx.elements ++ [pattern]
-      links = ctx.links ++ [Link.new("exposes", method("home()").id, pattern.id)]
+
+      links =
+        ctx.links ++ [Link.new("exposes", method("home()").id, pattern.id) | matches(elements)]
+
       c = analyze(elements, links)
 
       refute Enum.any?(flow(elements, c), &match?({"web shop GET /gone", _, _}, &1))

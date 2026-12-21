@@ -16,15 +16,16 @@ defmodule SdmapCore.Build do
      sorted by type, with their options from the configuration; an
      analyzer of a base language, such as `html`, runs those of its
      language where they apply. Every analyzer SDMap knows is a candidate,
-     except those with `"enabled": false`. In each round the first
-     candidate by type runs whose required analyzers have run and that
-     is listed in the configuration or applies to what was found so far
-     (`c:SdmapSdk.Analyzer.applies?/1`), unless it should run after another
-     candidate that is also ready (`c:SdmapSdk.Analyzer.runs_after/0`); if
-     every ready candidate waits for another one, the first by type runs.
-     Then the next round starts. Each
-     analyzer runs at most once, so the build ends, and the order depends
-     only on the input. Each gets the elements and links found so far,
+     except those with `"enabled": false`. They run in the order that
+     follows from what each provides, reads and requires
+     (`SdmapCore.Order`), together with SDMap's own `matches` links
+     (`SdmapCore.Matches`), which join the contracts whose address
+     patterns overlap once every analyzer that provides contracts has
+     run. When its turn comes, an analyzer runs if its required analyzers
+     have run and it is listed in the configuration or applies to what
+     was found so far (`c:SdmapSdk.Analyzer.applies?/1`). Each analyzer
+     runs at most once, and the order depends only on the analyzers.
+     Each gets the elements and links found so far,
      sorted as in a map. The map records every analyzer with the version
      of its plugin and whether it ran, failed, was skipped (listed, but a
      required analyzer did not run), was excluded or did not apply.
@@ -32,13 +33,12 @@ defmodule SdmapCore.Build do
      type, source and key; sources, parents and link ends must exist; ids
      must be new. Enrichments may only name elements of earlier analyzers
      and only add layers, new attributes and entries of `diagnostics`
-     (see `SdmapSdk.Enrichment`). A
+     (see `SdmapSdk.Enrichment`). Every element type, link type and
+     enriched attribute or layer must be one the analyzer provides
+     (`c:SdmapSdk.Analyzer.provides/0`). A
      failing or crashing analyzer, or an invalid contribution, is reported
      and left out; the build goes on. Analyzers that require it are
      skipped.
-
-     Then the contracts whose address patterns overlap are joined by
-     `matches` links (`SdmapCore.Matches`).
 
      Steps 2 and 3 are skipped if the map cache (`SdmapCore.MapCache`) has
      their result for the same snapshot, configuration and code; otherwise
@@ -60,12 +60,15 @@ defmodule SdmapCore.Build do
   @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
   # The one attribute that an enrichment may add entries to (see `SdmapSdk.Enrichment`).
   @appendable "diagnostics"
+  # How many bytes of snapshot items the analysis keeps once read.
+  @read_cache_bytes 2 * 1024 * 1024 * 1024
 
   alias SdmapCore.{
     Config,
     Infer,
     MapCache,
     Matches,
+    Order,
     OutputCache,
     Plugins,
     QueryStore,
@@ -341,10 +344,15 @@ defmodule SdmapCore.Build do
 
   defp analyze_snapshot(config, plugins, manifest, sources, progress) do
     started = System.monotonic_time(:millisecond)
-    read = reader(config.snapshot_dir, manifest)
+    read_cache = :ets.new(:sdmap_read_cache, [:set, :public, read_concurrency: true])
+    read = reader(config.snapshot_dir, manifest, read_cache)
 
     {elements, links, analyzers, diagnostics} =
-      analyze(config, plugins, sources, read, progress)
+      try do
+        analyze(config, plugins, sources, read, progress)
+      after
+        :ets.delete(read_cache)
+      end
 
     Logger.info("analyzed the snapshot in #{System.monotonic_time(:millisecond) - started} ms")
     inferred = Infer.run(config, plugins, elements, links)
@@ -425,15 +433,25 @@ defmodule SdmapCore.Build do
     }
   end
 
-  defp reader(dir, manifest) do
+  # Reads an item of the snapshot and checks its digest. Every analyzer
+  # reads the artifacts it works on, so an item that was read and checked
+  # is kept in `cache` for the rest of the analysis, as long as all kept
+  # items stay within @read_cache_bytes; it is the same either way.
+  defp reader(dir, manifest, cache) do
     items = for s <- manifest["sources"], i <- s["items"], into: %{}, do: {{s["id"], i["key"]}, i}
+    :ets.insert(cache, {:bytes, 0})
 
     fn source_id, key ->
-      case Map.fetch(items, {source_id, key}) do
-        {:ok, item} ->
-          Snapshot.read_item(dir, item)
+      case {:ets.lookup(cache, {source_id, key}), Map.fetch(items, {source_id, key})} do
+        {[{_, bytes}], _} ->
+          {:ok, bytes}
 
-        :error ->
+        {[], {:ok, item}} ->
+          item
+          |> then(&Snapshot.read_item(dir, &1))
+          |> tap(&keep(cache, {source_id, key}, &1))
+
+        {[], :error} ->
           {:error,
            Diagnostic.error(:unknown_item, "the snapshot has no such item", %{
              "source" => source_id,
@@ -442,6 +460,13 @@ defmodule SdmapCore.Build do
       end
     end
   end
+
+  defp keep(cache, id, {:ok, bytes}) do
+    if :ets.update_counter(cache, :bytes, byte_size(bytes)) <= @read_cache_bytes,
+      do: :ets.insert(cache, {id, bytes})
+  end
+
+  defp keep(_cache, _id, _error), do: :ok
 
   ## Analyzers
 
@@ -468,10 +493,24 @@ defmodule SdmapCore.Build do
       diagnostics: [],
       done: MapSet.new(),
       status: Map.new(disabled, &{&1.type, :excluded}),
-      progress: progress
+      progress: progress,
+      view: nil
     }
 
-    state = run_rounds(candidates, listed, plugins, sources, read, source_ids, initial)
+    {steps, cycles} = plan(candidates, plugins)
+    initial = Enum.reduce(cycles, initial, &cycle/2)
+
+    state =
+      steps
+      |> Enum.reduce(initial, fn
+        :matches, state -> add_matches(state)
+        analyzer, state -> step(analyzer, listed, plugins, sources, read, source_ids, state)
+      end)
+      |> then(fn state ->
+        candidates
+        |> Enum.reject(&Map.has_key?(state.status, &1.type))
+        |> Enum.reduce(state, &leave_out(&1, &2, listed, plugins))
+      end)
 
     elements = state.elements |> Map.values() |> Enum.sort_by(& &1.id)
 
@@ -480,44 +519,69 @@ defmodule SdmapCore.Build do
         %{type: type, version: version(Map.fetch!(plugins.analyzers, type)), status: status}
       end
 
-    links =
-      (sorted_links(state) ++ Matches.links(elements))
-      |> Enum.uniq_by(&Link.sort_key/1)
-      |> Enum.sort_by(&Link.sort_key/1)
-
-    {elements, links, analyzers, state.diagnostics}
+    {elements, sorted_links(state), analyzers, state.diagnostics}
   end
 
-  # Runs, one at a time, the first candidate by type whose requirements have
-  # run and that is listed in the configuration or applies to what is found
-  # so far, and that need not wait for another such candidate, until none
-  # is left. Each analyzer runs at most once, so this ends; the order
-  # depends only on the input.
-  defp run_rounds(candidates, listed, plugins, sources, read, source_ids, state) do
-    probe = input(state, sources, read, %{})
+  # The steps in their order (`SdmapCore.Order`): the candidates, which are
+  # sorted by type, and the `matches` links.
+  defp plan(candidates, plugins) do
+    by_type = Map.new(candidates, &{&1.type, &1})
 
-    ready =
-      for analyzer <- candidates,
-          module = Map.fetch!(plugins.analyzers, analyzer.type),
-          Enum.all?(module.requires(), &MapSet.member?(state.done, &1)),
-          Map.has_key?(listed, analyzer.type) or applies?(module, probe),
-          do: {analyzer, module}
+    {steps, cycles} =
+      candidates
+      |> Enum.map(fn analyzer ->
+        module = Map.fetch!(plugins.analyzers, analyzer.type)
 
-    ready_types = MapSet.new(ready, fn {analyzer, _} -> analyzer.type end)
-
-    next =
-      Enum.find(ready, List.first(ready), fn {_, module} ->
-        not Enum.any?(runs_after(module), &MapSet.member?(ready_types, &1))
+        %{
+          type: analyzer.type,
+          requires: module.requires(),
+          provides: module.provides() ++ fills(module),
+          reads: module.reads() ++ fills(module),
+          fills: fills(module)
+        }
       end)
+      |> Order.plan()
 
-    case next do
-      {analyzer, module} ->
-        state = run_analyzer(state, analyzer, module, sources, read, source_ids)
-        rest = List.delete(candidates, analyzer)
-        run_rounds(rest, listed, plugins, sources, read, source_ids, state)
+    {Enum.map(steps, &Map.get(by_type, &1, &1)), cycles}
+  end
 
-      nil ->
-        Enum.reduce(candidates, state, &leave_out(&1, &2, listed, plugins))
+  defp fills(module),
+    do: if(function_exported?(module, :fills, 0), do: module.fills(), else: [])
+
+  defp cycle({waiting, first}, state) do
+    d =
+      Diagnostic.warning(
+        :analyzer_cycle,
+        "the analyzers #{Enum.join(waiting, ", ")} read what the others provide; " <>
+          "#{first} runs first",
+        %{"analyzer" => first}
+      )
+
+    %{state | diagnostics: state.diagnostics ++ [d]}
+  end
+
+  # The `matches` links between the contracts found so far. Every analyzer
+  # that provides contracts has run (`SdmapCore.Order`).
+  defp add_matches(state) do
+    {state, input} = view(state)
+    %{state | links: [Matches.links(input.elements) | state.links], view: nil}
+  end
+
+  # Runs an analyzer whose requirements have run and that is listed in the
+  # configuration or applies to what is found so far. Any other one is
+  # left out at the end.
+  defp step(analyzer, listed, plugins, sources, read, source_ids, state) do
+    module = Map.fetch!(plugins.analyzers, analyzer.type)
+
+    if Enum.all?(module.requires(), &MapSet.member?(state.done, &1)) do
+      {state, probe} = view(state)
+
+      if Map.has_key?(listed, analyzer.type) or
+           applies?(module, input(state, probe, sources, read, %{})),
+         do: run_analyzer(state, analyzer, module, sources, read, source_ids),
+         else: %{state | status: Map.put(state.status, analyzer.type, :not_applicable)}
+    else
+      state
     end
   end
 
@@ -541,10 +605,6 @@ defmodule SdmapCore.Build do
     end
   end
 
-  defp runs_after(module) do
-    if function_exported?(module, :runs_after, 0), do: module.runs_after(), else: []
-  end
-
   # An analyzer without the optional callback applies only if listed. A
   # crash counts as not applying; the analyzer's own run would report it.
   defp applies?(module, input) do
@@ -553,12 +613,25 @@ defmodule SdmapCore.Build do
     _ -> false
   end
 
-  defp input(state, sources, read, options) do
+  # The elements and links found so far, sorted as in a map. They are
+  # sorted once after each change and kept for the steps that follow.
+  defp view(%{view: nil} = state) do
+    view = %{
+      elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
+      links: sorted_links(state)
+    }
+
+    {%{state | view: view}, view}
+  end
+
+  defp view(state), do: {state, state.view}
+
+  defp input(state, view, sources, read, options) do
     %Input{
       sources: sources,
       read: read,
-      elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
-      links: sorted_links(state),
+      elements: view.elements,
+      links: view.links,
       options: options,
       dialects: state.dialects,
       analyzers: state.analyzers
@@ -619,9 +692,10 @@ defmodule SdmapCore.Build do
   defp run_analyzer(state, analyzer, module, sources, read, source_ids) do
     type = analyzer.type
     report = state.progress
+    {state, view} = view(state)
 
     input = %{
-      input(state, sources, read, analyzer.options)
+      input(state, view, sources, read, analyzer.options)
       | progress: fn done, total, unit ->
           report.({:analyzer, type, {:progress, done, total, unit}})
           :ok
@@ -645,7 +719,9 @@ defmodule SdmapCore.Build do
 
     with {:ok, contribution} <- result,
          {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc),
-         {:ok, enriched} <- enrich(contribution.enrichments, state.elements, loc) do
+         {:ok, enriched} <- enrich(contribution.enrichments, state.elements, loc),
+         :ok <-
+           check_provided(contribution, module.provides() ++ fills(module), state.elements, loc) do
       found = Enum.map(contribution.diagnostics, &locate(&1, loc))
       report.({:analyzer, type, {:done, found}})
 
@@ -653,6 +729,7 @@ defmodule SdmapCore.Build do
         state
         | elements: state.elements |> Map.merge(enriched) |> Map.merge(new_elements),
           links: [contribution.links | state.links],
+          view: nil,
           diagnostics: state.diagnostics ++ found,
           done: MapSet.put(state.done, analyzer.type),
           status: Map.put(state.status, analyzer.type, :ran)
@@ -694,6 +771,49 @@ defmodule SdmapCore.Build do
   end
 
   defp locate(%Diagnostic{} = d, loc), do: %{d | location: Map.merge(loc, d.location)}
+
+  # Every kind of fact in the contribution must be one the analyzer
+  # provides, so that the order of the analyzers holds.
+  defp check_provided(c, provides, existing, loc) do
+    all = Map.merge(existing, Map.new(c.elements, &{&1.id, &1}))
+
+    kinds =
+      Enum.map(c.elements, &kind(&1.type, all[&1.id])) ++
+        Enum.map(c.links, &kind(&1.type, contract_end(all, &1))) ++
+        for(
+          e <- c.enrichments,
+          name <- Map.keys(e.attributes) ++ e.layers,
+          do: existing[e.element].type <> "." <> name
+        )
+
+    missing =
+      kinds
+      |> Enum.uniq()
+      |> Enum.reject(fn kind -> kind in provides or base_kind(kind) in provides end)
+      |> Enum.sort()
+
+    check(
+      missing == [],
+      "the contribution has #{Enum.join(missing, ", ")}, which the analyzer does not provide",
+      loc
+    )
+  end
+
+  # The kind of an element or link: its type, with the technology of its
+  # contract (`requests:grpc`).
+  defp kind(type, %Element{attributes: %{"contract" => %{"technology" => t}}}) when is_binary(t),
+    do: type <> ":" <> t
+
+  defp kind(type, _), do: type
+
+  defp base_kind(kind), do: kind |> String.split(":", parts: 2) |> hd()
+
+  defp contract_end(all, link) do
+    case {all[link.to], all[link.from]} do
+      {%Element{attributes: %{"contract" => _}} = to, _} -> to
+      {_, from} -> from
+    end
+  end
 
   defp check_contribution(c, existing, source_ids, loc) do
     with :ok <-

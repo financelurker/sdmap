@@ -12,10 +12,20 @@ defmodule SdmapSdk.Analyzer do
   `progress` in its input: it MAY call it to say how far it has got, but its
   result MUST NOT depend on that call.
 
-  SDMap runs analyzers one after another, each after the analyzers it
-  `requires/0` and, if they run, after those it should run after
-  (`c:runs_after/0`), and passes each one the elements and links found so
-  far.
+  SDMap runs analyzers one after another and passes each one the elements
+  and links found so far. The order follows from what each analyzer
+  `c:provides/0` and `c:reads/0`, never from the names of other
+  analyzers: an analyzer runs after every analyzer that provides a kind
+  of fact it reads, and after the analyzers it `c:requires/0`. A kind is
+  an element type (`"operation"`), a link type (`"exposes"`), or an
+  element type and the name of an attribute or layer that an enrichment
+  adds to such elements (`"method.spring"`). An element or link type of
+  contracts may name their technology after a colon (`"requests:grpc"`);
+  without one, it stands for all of them. Two analyzers that both
+  provide and read a kind, because each adds what the other has not
+  found, such as tables, do not wait for each other on that kind. Other
+  ties go by type, so the order depends only on the analyzers.
+
   Analyzers that the configuration does not list start on their own when
   they say they apply (`c:applies?/1`), so that, for example, a framework
   analyzer runs whenever a language analyzer found that framework. It can
@@ -36,7 +46,10 @@ defmodule SdmapSdk.Analyzer do
   @spec no_progress(non_neg_integer(), pos_integer(), String.t()) :: :ok
   def no_progress(_done, _total, _unit), do: :ok
 
-  @doc "The `nested` function that gives progress functions that do nothing, the default of an input."
+  @doc """
+  The `nested` function that gives progress functions that do nothing,
+  the default of an input.
+  """
   @spec no_nested(String.t()) :: progress()
   def no_nested(_name), do: &no_progress/3
 
@@ -79,9 +92,9 @@ defmodule SdmapSdk.Analyzer do
   @doc """
   Whether the analyzer can work on the input, which holds the snapshot's
   sources and what earlier analyzers found; `options` are empty. SDMap asks
-  every analyzer that is not listed in the configuration, after each
-  analyzer that ran, and runs it if it answers `true`. A listed analyzer
-  always runs.
+  every analyzer that is not listed in the configuration once, when its
+  turn in the order comes, and runs it if it answers `true`. A listed
+  analyzer always runs.
 
   Like `analyze/1`, it MUST be a pure function of its input. It should be
   cheap: look at source types or at elements, not at items' bytes. An
@@ -90,21 +103,34 @@ defmodule SdmapSdk.Analyzer do
   @callback applies?(SdmapSdk.Analyzer.Input.t()) :: boolean()
 
   @doc """
-  The types of the analyzers that should run before this one if they run
-  at all, such as an analyzer whose elements this one links to when they
-  are there. Unlike `c:requires/0`, this analyzer still runs if they do
-  not.
-
-  SDMap holds this analyzer back while one of them is ready to run (its
-  requirements have run, and it is listed or applies). One that is not
-  ready yet does not hold it back: it may never become ready. If every
-  ready analyzer is held back by another one, the first of them by type
-  runs. An analyzer that does not implement this callback runs after its
-  requirements only.
+  The kinds of facts the analyzer adds (see the module documentation):
+  the types of the elements and links it creates, and `type.name` for
+  each attribute or layer `name` it adds to elements of `type` with an
+  enrichment, such as `"screen.diagnostics"`. SDMap leaves out a
+  contribution with a kind that is not listed, so that every analyzer
+  that reads it can rely on running after it.
   """
-  @callback runs_after() :: [String.t()]
+  @callback provides() :: [String.t()]
 
-  @optional_callbacks applies?: 1, runs_after: 0
+  @doc """
+  The kinds of facts, found by other analyzers, that the analyzer's
+  result or `c:applies?/1` depends on, such as `"template"` or
+  `"method.spring"`. It runs after every analyzer that provides one of
+  them, and after SDMap's own `matches` links if it reads `"matches"`.
+  An analyzer that provides none of them does not hold it back.
+  """
+  @callback reads() :: [String.t()]
+
+  @doc """
+  The kinds of facts the analyzer adds only where no other analyzer
+  added them, as a fallback, such as `"requests:grpc"` for calls of gRPC
+  stubs that no framework analyzer linked. It runs after every analyzer
+  that provides one of them, and they never wait for it. These kinds
+  count as provided and read. By default none.
+  """
+  @callback fills() :: [String.t()]
+
+  @optional_callbacks applies?: 1, fills: 0
 
   @doc """
   Checks the analyzer's `options` from the configuration. Errors carry JSON

@@ -32,6 +32,17 @@ defmodule SdmapCore.Matches do
   alias SdmapSpec.{Contract, Pattern}
 
   @doc """
+  The kinds of facts (see `SdmapSdk.Analyzer`) the links depend on: the
+  contract elements, and the attributes of them that are compared, should
+  an analyzer add them to such an element later.
+  """
+  @spec reads() :: [String.t()]
+  def reads do
+    types = Contract.concepts() |> Map.keys() |> Enum.sort()
+    types ++ for(t <- types, a <- ["contract", "file", "http"], do: t <> "." <> a)
+  end
+
+  @doc """
   The `matches` links between the contracts among `elements`, sorted by
   `SdmapSdk.Link.sort_key/1`. The result does not depend on the order of
   `elements`.
@@ -112,11 +123,25 @@ defmodule SdmapCore.Matches do
   defp family(concept) when concept in ["data", "trigger"], do: "data"
   defp family(concept), do: concept
 
+  # Each contract against those after it, on all schedulers: the links
+  # are sorted afterwards, so the result does not depend on scheduling.
   defp group_links(technology, group) do
     sorted = Enum.sort_by(group, & &1.id)
 
-    for {a, i} <- Enum.with_index(sorted),
-        b <- Enum.drop(sorted, i + 1),
+    sorted
+    |> tails()
+    |> Task.async_stream(fn [a | rest] -> row_links(technology, a, rest) end,
+      ordered: true,
+      timeout: :infinity
+    )
+    |> Enum.flat_map(fn {:ok, links} -> links end)
+  end
+
+  defp tails([]), do: []
+  defp tails([_ | rest] = list), do: [list | tails(rest)]
+
+  defp row_links(technology, a, rest) do
+    for b <- rest,
         a.contract_id != b.contract_id,
         basis = Pattern.best_overlap(technology, a.paths, b.paths),
         basis != nil,
