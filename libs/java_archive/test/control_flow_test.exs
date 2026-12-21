@@ -138,6 +138,29 @@ defmodule SdmapJavaArchive.ControlFlowTest do
            ]
   end
 
+  test "keeps branches that only change variables as updates, and names array lengths" do
+    {:ok, c} = ClassFile.parse(class("Loops"), control_flow: true)
+    flows = Map.new(c.methods, &{&1.name, &1.control_flow})
+    kinds = fn name -> for n <- flows[name]["nodes"], do: {n["kind"], n["variables"]} end
+
+    # The body of the counted loop adds up and counts on: one update that
+    # loops back to the decision, whose condition names the array's length.
+    nodes = flows["arrays"]["nodes"]
+    assert Enum.any?(nodes, &(&1["condition"] == "i < counts.length"))
+    assert Enum.count(kinds.("arrays"), &(elem(&1, 0) == "update")) == 1
+    assert {"update", ["i", "total"]} in kinds.("arrays")
+
+    # A branch that only assigns: its own update before the merge.
+    flow = flows["clamp"]
+    update = Enum.find_index(flow["nodes"], &(&1["kind"] == "update"))
+    assert Enum.at(flow["nodes"], update)["variables"] == ["result"]
+    assert %{"guard" => "true"} = Enum.find(flow["edges"], &(&1["to"] == update))
+
+    # A path that has steps of its own, or reaches no decision again, gets none.
+    for name <- ["each", "nested", "prune", "legacy"],
+        do: refute(Enum.any?(kinds.(name), &(elem(&1, 0) == "update")))
+  end
+
   test "joins flows in merges, loops back, and guards the edges of a decision" do
     flow = flows()["count"]
     merge = Enum.find_index(flow["nodes"], &(&1["kind"] == "merge"))

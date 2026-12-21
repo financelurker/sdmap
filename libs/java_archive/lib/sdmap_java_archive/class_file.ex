@@ -1960,24 +1960,23 @@ defmodule SdmapJavaArchive.ClassFile do
        when op in 0x15..0x19,
        do: {:load, slot}
 
-  # Stores of references (astore), which may replace `this`.
-  defp instruction(<<0x3A, slot, _::binary>>, _pc, _pool, _bootstrap), do: {:store, slot}
-
-  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x4B..0x4E,
-    do: {:store, op - 0x4B}
-
-  defp instruction(<<0xC4, 0x3A, slot::16, _::binary>>, _pc, _pool, _bootstrap),
+  # Stores to local variables (istore to astore): a store to slot 0 may
+  # replace `this`; the counter and length of a loop over an array; and
+  # the variables a path that has no other step changes.
+  defp instruction(<<op, slot, _::binary>>, _pc, _pool, _bootstrap) when op in 0x36..0x3A,
     do: {:store, slot}
 
-  # Stores of ints (istore), for the counter and length of a loop over an
-  # array.
-  defp instruction(<<0x36, slot, _::binary>>, _pc, _pool, _bootstrap), do: {:store, slot}
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x3B..0x4E,
+    do: {:store, rem(op - 0x3B, 4)}
 
-  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x3B..0x3E,
-    do: {:store, op - 0x3B}
+  defp instruction(<<0xC4, op, slot::16, _::binary>>, _pc, _pool, _bootstrap)
+       when op in 0x36..0x3A,
+       do: {:store, slot}
 
-  defp instruction(<<0xC4, 0x36, slot::16, _::binary>>, _pc, _pool, _bootstrap),
-    do: {:store, slot}
+  defp instruction(<<0x84, slot, _::binary>>, _pc, _pool, _bootstrap), do: {:iinc, slot}
+
+  defp instruction(<<0xC4, 0x84, slot::16, _::binary>>, _pc, _pool, _bootstrap),
+    do: {:iinc, slot}
 
   defp instruction(<<0xBE, _::binary>>, _pc, _pool, _bootstrap), do: :array_length
 

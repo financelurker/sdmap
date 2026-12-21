@@ -68,4 +68,13 @@ public class Loops {
     }
     return total;
   }
+
+  /** A branch that only changes a variable. */
+  public int clamp(int value, int max) {
+    int result = value;
+    if (value > max) {
+      result = max;
+    }
+    return result;
+  }
 }

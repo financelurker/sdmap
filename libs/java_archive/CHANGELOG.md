@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.ControlFlow`: an `update` node, with the sorted
+  `"variables"` it stores to, for a branch of a decision that has no other
+  step and would otherwise vanish into the decision (the body of a loop
+  that only adds up) or into the merge after it. Conditions name the
+  length of an array (`i < counts.length`). The control flow decoder
+  reads stores of every type and `iinc`.
 - `SdmapJavaArchive.DataFlow`: where the values that a method's calls get
   come from, by a forward simulation of the operand stack and the local
   variables through the basic blocks, joined where paths meet. The

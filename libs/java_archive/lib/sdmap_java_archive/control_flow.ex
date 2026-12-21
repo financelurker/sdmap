@@ -33,6 +33,10 @@ defmodule SdmapJavaArchive.ControlFlow do
         `Iterable`, an `Iterator`, an `Enumeration` or an array (see
         `loops/3`);
       * `"merge"`: where two or more flows join, such as the head of a loop;
+      * `"update"`: the named local `"variables"` (sorted) that a branch
+        of a decision changes when it has no other step, such as the body
+        of a loop that only adds up (`total += x; i++`), so that the
+        branch keeps a place of its own;
       * `"throw"` and `"return"`; a return of a value has the `"value"`
         it returns, where the data flow proves it (as `"on"` and `"from"`
         of calls).
@@ -49,10 +53,10 @@ defmodule SdmapJavaArchive.ControlFlow do
     * `"truncated"`: whether the graph was cut at #{500} nodes.
 
   Arithmetic, local variables, constants and static fields are no nodes:
-  blocks of only those are passed through. A decision's condition is named
+  blocks of only those are passed through, but for the updates above. A decision's condition is named
   when the values it compares come straight from calls, fields, named local
-  variables or number constants (`owner == null`, `isNew()`, `count > 0`,
-  `x instanceof Owner`). Conditions are written as the source most likely
+  variables, lengths of arrays or number constants (`owner == null`,
+  `isNew()`, `count > 0`, `i < counts.length`, `x instanceof Owner`). Conditions are written as the source most likely
   states them: javac jumps over the `then` part when the condition fails,
   so the condition is the negation of the jump's, and the flow that falls
   through has the guard `"true"`. A string constant never appears with its
@@ -92,6 +96,7 @@ defmodule SdmapJavaArchive.ControlFlow do
           | {:const, String.t(), String.t()}
           | {:load, non_neg_integer()}
           | {:store, non_neg_integer()}
+          | {:iinc, non_neg_integer()}
           | :compare
           | {:instanceof, String.t()}
           | :array_length
@@ -136,6 +141,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     this? = this? and not Enum.any?(instructions, &match?({_, {:store, 0}}, &1))
     blocks = blocks |> Enum.map(&with_nodes(&1, locals, this?)) |> loops(instructions, locals)
     succs = Enum.map(Enum.with_index(blocks), fn {b, i} -> successors(b, i, blocks, block_at) end)
+    blocks = updates(blocks, succs, locals)
 
     {real, resolved} = resolve(blocks, succs)
     entry = Map.get(resolved, 0)
@@ -492,6 +498,64 @@ defmodule SdmapJavaArchive.ControlFlow do
     do: %{"kind" => "decision", "condition" => text}
 
   defp decision(_), do: %{"kind" => "decision", "computed" => true}
+
+  ## Updates
+
+  # An update node in each block without nodes that a decision leads to,
+  # where the branch would otherwise vanish: its flow reaches the decision
+  # again (the body of a loop) or the same step as another branch of it.
+  # It names the local variables the block stores to; the variable of a
+  # loop over elements is named by its decision already.
+  defp updates(blocks, succs, locals) do
+    {_real, resolved} = resolve(blocks, succs)
+
+    vanishing =
+      for {{b, ways}, d} <- Enum.with_index(Enum.zip(blocks, succs)),
+          {_, %{"kind" => "decision"} = decision} <- [List.last(b.nodes)],
+          targets = Enum.map(ways, fn {t, _} -> resolved[t] end),
+          {t, _guard} <- ways,
+          resolved[t] != nil,
+          resolved[t] == d or Enum.count(targets, &(&1 == resolved[t])) > 1,
+          reduce: %{},
+          do: (acc ->
+                 Map.update(acc, t, loop_variables(decision), &(&1 ++ loop_variables(decision))))
+
+    starts = blocks |> Enum.drop(1) |> Enum.map(& &1.start) |> Kernel.++([nil])
+
+    blocks
+    |> Enum.zip(starts)
+    |> Enum.with_index()
+    |> Enum.map(fn {{b, after_pc}, i} ->
+      with true <- b.nodes == [] and Map.has_key?(vanishing, i),
+           [_ | _] = names <- assigned(b.instrs, after_pc, locals) -- vanishing[i] do
+        {pc, _} = hd(b.instrs)
+        %{b | nodes: [{pc, %{"kind" => "update", "variables" => names}}]}
+      else
+        _ -> b
+      end
+    end)
+  end
+
+  defp loop_variables(%{"for_each" => %{"variable" => name}}), do: [name]
+  defp loop_variables(_decision), do: []
+
+  # The names of the local variables a block stores to, sorted. A store's
+  # variable starts at the next instruction.
+  defp assigned(instrs, after_pc, locals) do
+    nexts = instrs |> Enum.drop(1) |> Enum.map(&elem(&1, 0)) |> Kernel.++([after_pc])
+
+    instrs
+    |> Enum.zip(nexts)
+    |> Enum.flat_map(fn
+      {{_pc, {:store, slot}}, next} when next != nil -> [local(locals, slot, next)]
+      {{pc, {:iinc, slot}}, _next} -> [local(locals, slot, pc)]
+      _ -> []
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
 
   ## Successors
 
@@ -851,6 +915,11 @@ defmodule SdmapJavaArchive.ControlFlow do
       nil when named? -> :error
       nil -> {:ok, "?", "?", rest}
     end
+  end
+
+  defp operand([{_, :array_length} | rest], locals, depth, named?) do
+    with {:ok, array, _, rest} <- operand(rest, locals, depth + 1, named?),
+         do: {:ok, array <> ".length", "I", rest}
   end
 
   defp operand([{_, {:get_static, {_, name, type}}} | rest], _locals, _depth, _named?),
